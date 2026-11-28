@@ -126,11 +126,11 @@ KaldiGuiRenderer::KaldiGuiRenderer(Gfx::ResourceFactory& factory,
 	}};
 
 	colourShader_ = Lotte::Gfx::Pipeline(
-		Lotte::Gfx::compileShaderProgram(nullptr, colourStages, options),
+		Lotte::Gfx::compileShaderProgram(nullptr, colourStages, options, settings.shaderCache),
 		attributesOf(ColouredGuiVertex::getVertexDescriptor()),
 		sizeof(ColouredGuiVertex));
 	texturedShader_ = Lotte::Gfx::Pipeline(
-		Lotte::Gfx::compileShaderProgram(nullptr, texturedStages, options),
+		Lotte::Gfx::compileShaderProgram(nullptr, texturedStages, options, settings.shaderCache),
 		attributesOf(ColouredTexturedGuiVertex::getVertexDescriptor()),
 		sizeof(ColouredTexturedGuiVertex));
 

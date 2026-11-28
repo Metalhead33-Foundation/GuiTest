@@ -32,6 +32,21 @@ and prints its size and SPIR-V magic, so the build-time half of the Naga experim
 on every run; the runtime half is Lotte's GUI/text pipelines. Both paths are described in
 [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md).
 
+Compiled shaders are cached: `GameSystem` builds a `Lotte::Gfx::ShaderCache` over the PhysFS
+system, so the six stages of the GUI and text pipelines are stored in
+`overwrite/shadercache/vulkan/<id>.spv` the first time and read back from there afterwards.
+`[Graphics] bShaderCache = false` in `config.ini` turns it off, and the start-up log reports what
+it did:
+
+```text
+[shadercache] /shadercache: 6 hit(s), 0 miss(es), 0 store(s), 0 rejected; compiler ran 0.00 ms, cache I/O 0.09 ms
+```
+
+That line is the measurement the cache exists to make possible: on this machine the six stages
+compile in under three milliseconds, so the shader compiler is not what makes the sandbox slow
+to start. The numbers, and the one ~300 ms cost a cold run pays for probing a mounted USB drive,
+are in [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md).
+
 ## JavaScript
 
 The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*.

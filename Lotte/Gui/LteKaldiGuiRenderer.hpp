@@ -74,6 +74,15 @@ struct KaldiGuiRendererSettings {
 	 * (tests, offline recording).
 	 */
 	std::optional<Kld::ClipSpaceYAxis> clipSpaceYAxis;
+	/**
+	 * @brief Optional compiled-shader cache.
+	 *
+	 * When set, the two pipelines are looked up in it before they are compiled,
+	 * which is what keeps Naga off the interactive start-up path. Only the
+	 * constructor uses it, so the cache does not have to outlive the renderer -
+	 * but it must outlive the construction call.
+	 */
+	Gfx::ShaderCache* shaderCache = nullptr;
 };
 
 /**

@@ -175,6 +175,7 @@ SOURCES += \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
     tests/ShaderAssetTests.cpp \
+    tests/ShaderCacheTests.cpp \
     tests/ShaderCompileTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \

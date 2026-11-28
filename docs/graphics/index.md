@@ -2,15 +2,16 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 1 — 2026-11-24). Two notes cover the graphics stack: one is a
-hands-on guide to the HAL, the other is the shading-language policy. The API itself is
-in the headers and in the [`Kaldi`](../modules/index.md) module pages; these notes hold
-the reasoning a header comment cannot carry.
+Status: index (revision 2 — 2026-11-28). Three notes cover the graphics stack: a
+hands-on guide to the HAL, the shading-language policy, and the compiled-shader
+cache. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
+module pages; these notes hold the reasoning a header comment cannot carry.
 
 | Note | What it covers |
 |---|---|
 | \subpage doc_kaldi_tutorial | The raw `GfxOp` command stream and the object-oriented facade side by side, a complete textured triangle, the retirement/lifetime/threading contracts and the per-backend differences. **Start here** before writing a renderer. |
 | \subpage doc_shaders | WGSL authored one module per stage, compiled to SPIR-V 1.0 for Vulkan 1.0 by Naga (runtime) and `naga-cli` (build time), then cross-compiled by SPIRV-Cross for the other backends; what the Naga experiment replaced, gained and lost. |
+| \subpage doc_shader_cache | Why compiled stages are stored on disk, how a shader gets its 128-bit identity, the per-API directory layout, the failure rules, and the measured answer to "is the start-up slow because of the shader compiler?" (it is not). |
 
 The module pages these notes describe:
 

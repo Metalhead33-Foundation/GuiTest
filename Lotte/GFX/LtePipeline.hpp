@@ -64,6 +64,24 @@
 namespace Lotte {
 namespace Gfx {
 
+class ShaderCache;
+
+/**
+ * @brief Identity of the shader compiler behind @ref compileShaderProgram.
+ *
+ * The tag names the bridge ABI, the Naga version and the SPIR-V target the bridge
+ * is pinned to. It is part of every shader id (@ref computeShaderId), which is what
+ * makes an upgraded compiler invalidate the cache instead of serving a module the
+ * previous one wrote: the caller never has to remember to clear it.
+ *
+ * A build tool that wants to pre-populate the cache must use this same tag, which
+ * is why it is public and why `naga-cli` is built from the same vendored crate.
+ *
+ * @return A stable, human-readable tag, for example
+ *         `"naga 30.0.0 bridge-abi 1 vulkan-spirv1.0"`.
+ */
+MH_LOTTE_API std::string shaderToolchainTag();
+
 /**
  * @brief Shading language the stage sources are authored in.
  *
@@ -78,6 +96,26 @@ enum class ShaderSourceLanguage : uint8_t {
 	/** @brief OpenGL shading language, one stage per source, `#version` required. */
 	Glsl
 };
+
+/**
+ * @brief Stable lower-case name of a source language.
+ * @param language Language to name.
+ * @return `"wgsl"` or `"glsl"`; also the spelling that enters a shader id.
+ */
+MH_LOTTE_API const char* shaderSourceLanguageName(ShaderSourceLanguage language) noexcept;
+
+/**
+ * @brief Stable lower-case name of a pipeline stage.
+ *
+ * Covers all six `Kld::ShaderStage` values, including the two Naga cannot compile,
+ * because a diagnostic has to be able to name what was asked for. The same
+ * spelling is part of every shader cache key, so it must not change casually.
+ *
+ * @param stage Stage to name.
+ * @return `"vertex"`, `"fragment"`, `"geometry"`, `"tess-control"`,
+ *         `"tess-evaluation"` or `"compute"`.
+ */
+MH_LOTTE_API const char* shaderStageName(Kld::ShaderStage stage) noexcept;
 
 /**
  * @brief Resolution hook for `#include` directives.
@@ -285,6 +323,12 @@ private:
  *        Naga sees the source (see @ref ShaderIncludeResolver).
  * @param stages Source of every stage of the program.
  * @param options Language, entry point and debug-info knobs.
+ * @param cache Optional shader cache; @c nullptr compiles every call.
+ *        When given, each stage is looked up by the id of its *expanded* source
+ *        (see @ref computeShaderId) and a hit skips the compiler entirely, so a
+ *        warm cache removes Naga from the start-up path. The cache owns the
+ *        decision to store; this function only offers the fresh bytes, and it
+ *        records its own compiler time in the cache's stats.
  * @return One SPIR-V binary per entry of @p stages.
  *
  * @throws std::invalid_argument When the stage list is empty, a stage is duplicated,
@@ -293,12 +337,18 @@ private:
  * @throws std::runtime_error When Naga rejects the source or fails to emit SPIR-V;
  *         the message contains Naga's diagnostics.
  *
+ * @note A cached entry is trusted only as far as @ref shaderArtifactIsValid can
+ * check it: a truncated file is rejected and recompiled, but the cache cannot tell
+ * whether a well-formed module is *current*. That is why the toolchain tag is part
+ * of the id rather than a version stored in the file.
+ *
  * @note The bridge keeps no state between calls, but Naga is not documented as
  * reentrant with respect to one another. Compile from one thread at a time.
  */
 std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 											   std::span<const ShaderStageSource> stages,
-											   const ShaderCompileOptions& options = {});
+											   const ShaderCompileOptions& options = {},
+											   ShaderCache* cache = nullptr);
 
 }
 }

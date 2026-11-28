@@ -8,6 +8,7 @@
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Lotte/GFX/LteKaldiContext.hpp>
+#include <Lotte/GFX/LteShaderCache.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Lotte/Gui/LteCursor.hpp>
 #include <Lotte/Gui/LteKaldiGuiRenderer.hpp>
@@ -94,6 +95,14 @@ private:
 	 * this context's dispatcher, so they must be released before it.
 	 */
 	std::unique_ptr<Lotte::Gfx::KaldiContext> kaldi;
+	/**
+	 * @brief Compiled-shader cache, or null when `[Graphics] bShaderCache` is off.
+	 *
+	 * Declared before the renderers because both take the pointer and use it while
+	 * they construct, and because the cache must outlive the log line that reports
+	 * its counters.
+	 */
+	std::unique_ptr<Lotte::Gfx::ShaderCache> shaderCache;
 	/** @brief Records GUI geometry into the context's dispatcher. */
 	std::unique_ptr<Lotte::Gui::KaldiGuiRenderer> guiRenderer;
 	/**
@@ -135,6 +144,8 @@ private:
 	void startGraphics();
 	/** @brief Loads the `.wodf` face and creates the text renderer; lays out no text. */
 	void loadFont();
+	/** @brief Logs the shader cache's hit/miss counters and timings. */
+	void logShaderCache();
 	/** @brief Decodes the cursor PNGs and builds their @ref Lotte::Gui::Cursor objects. */
 	void loadCursors();
 	/** @brief Replaces the active cursor's anchor and re-resolves its origin. */

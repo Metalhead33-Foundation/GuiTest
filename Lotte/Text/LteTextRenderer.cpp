@@ -115,7 +115,7 @@ TextRenderer::TextRenderer(Gfx::ResourceFactory& factory, FontRepository& reposi
 		{ Kld::ShaderStage::Fragment, textFragmentSource, "lotte_text.frag.wgsl" }
 	}};
 	shader_ = Lotte::Gfx::Pipeline(
-		Lotte::Gfx::compileShaderProgram(nullptr, stages, options),
+		Lotte::Gfx::compileShaderProgram(nullptr, stages, options, settings.shaderCache),
 		attributesOf(TextGuiVertex::getVertexDescriptor()), sizeof(TextGuiVertex));
 	input_ = shader_.vertexInput();
 	descriptors_ = shader_.shaderDescriptors();

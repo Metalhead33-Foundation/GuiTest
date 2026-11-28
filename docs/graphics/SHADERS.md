@@ -216,6 +216,8 @@ possible: Naga has no HLSL front end.
 - [`../../UnitTests/shaders`](../../UnitTests/shaders) and
   [`../../Sandbox/shaders`](../../Sandbox/shaders) — the assets the CLI compiles.
 - \ref mod_lotte — the module that owns the compiler call.
+- \ref doc_shader_cache — where the compiled stages of this pipeline are kept
+  between launches, and the measured cost of the compiler this note describes.
 - \ref mod_kaldivk — the backend that consumes SPIR-V directly, and the set table
   the WGSL groups follow.
 - \ref mod_kaldiglcommon and \ref mod_kaldid3dcommon — the SPIR-V → GLSL / HLSL

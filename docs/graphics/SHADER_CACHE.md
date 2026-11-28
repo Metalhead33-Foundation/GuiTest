@@ -1,0 +1,259 @@
+# Shader cache {#doc_shader_cache}
+
+*Content-addressed compiled shaders, and what they are actually worth*
+
+Status: experiment record (revision 1 — 2026-11-28). `Lotte::Gfx::ShaderCache`
+stores one compiled artefact per shader identity under
+`<root>/<target>/<id>.<ext>`, and `compileShaderProgram()` consults it before it
+enters the compiler. The Vulkan path is implemented and measured; the GL, GLES and
+D3D directories are defined and reserved (§7). Audience: anyone touching
+`Lotte/GFX/LteShaderCache.*`, the compile path, or a start-up profile.
+
+## 1. Document map
+
+| Section | Question it answers |
+|---|---|
+| §2 | Why is there a cache, and what is it not? |
+| §3 | How is a shader's identity computed, and what enters it? |
+| §4 | What is the on-disk layout, and why that name? |
+| §5 | What does it cost and what does it save, measured? |
+| §6 | What happens when an entry is missing, corrupt or unwritable? |
+| §7 | What is deliberately not done? |
+| §8 | Result: does this help the start-up time it was written for? |
+| §9 | References |
+
+## 2. Why a cache, and what it is not
+
+Compiling WGSL is the only expensive thing that happens between `main()` and the
+first frame: Naga parses, validates and writes SPIR-V for every stage of every
+pipeline. The input is a text file and a compiler version; the output is a byte
+blob. Nothing about that changes between two launches of the same build, so the
+work is done once and then repeated for no reason.
+
+The cache exists to stop the repetition, and it stops there:
+
+- it is **not** an asset pipeline. It decides nothing about what to compile, when,
+  or how; `compileShaderProgram()` is still the only place a shader becomes SPIR-V.
+- it is **not** a hot-reload mechanism. A changed source is a different identity,
+  so it simply misses; nothing is invalidated by hand.
+- it is **not** a build step. The same class and the same ids serve a build tool
+  that wants to pre-populate the directory, which is why the identity function and
+  the toolchain tag are public.
+
+The identity is the whole design. Everything else is `open`, `read` and `write`
+through `Elv::Io::System`, so the cache works on PhysFS, on a plain filesystem and
+on the in-memory double the tests use, and no new I/O abstraction was invented for
+it.
+
+## 3. The identity of a shader
+
+`computeShaderId()` hashes a sequence of length-prefixed fields into a 128-bit
+FNV-1a value, and the text form of that value is the file name:
+
+| Field | Why it is there |
+|---|---|
+| format tag (`lotte-shader-cache/1`) | a key-layout change must not silently reuse old entries |
+| toolchain tag | Naga version, bridge ABI, SPIR-V target: an upgraded compiler invalidates everything |
+| source language | `wgsl` and `glsl` can both contain the same text |
+| stage | one module per stage; the same source compiled as two stages is two modules |
+| entry point | Naga writes one entry point per blob |
+| debug-info flag | `OpSource`/`OpLine` change the bytes |
+| debug name | **only** when debug info is on, because only then does the name reach the module |
+| the fully include-expanded source | the text the compiler actually reads |
+
+Three consequences are worth stating, because each one was a decision:
+
+- **The key covers the text after `#include` expansion.** An edit to an included
+  file changes the expanded text and therefore the id, without the include file
+  being hashed separately - one identity, one invalidation path.
+- **Nothing environmental enters the key.** Not the file name, not the mtime, not
+  the window size, not the mount point. Renaming a shader or moving the project
+  keeps the entry, so the cache survives a refactor that changes no bytes.
+- **The identity is cross-API.** The same shader compiled for Vulkan and for D3D11
+  has one id and therefore two files in two directories, which is what makes the id
+  usable as a cache key for artefacts Lotte does not produce itself (§7).
+
+FNV-1a 128 lives in `Elvavena/Util/ElvChecksum.hpp` next to the 32- and 64-bit
+variants and is checked against the three published reference vectors. It is a
+non-cryptographic hash and it is used as a *name*, not as a security boundary: an
+attacker who can write into the cache directory owns the process anyway.
+
+
+## 4. The on-disk layout
+
+```text
+<root>/vulkan/<id>.spv      the SPIR-V module itself, byte for byte
+<root>/gl/<id>.glsl         reserved: SPIRV-Cross output for desktop GL
+<root>/gles/<id>.glsl       reserved: SPIRV-Cross output for OpenGL ES
+<root>/d3d11/<id>.hlsl      reserved: SPIRV-Cross output
+<root>/d3d11/<id>.dxil      reserved: FXC/DXC output
+<root>/d3d12/<id>.hlsl      reserved: SPIRV-Cross output
+<root>/d3d12/<id>.dxil      reserved: DXC output
+```
+
+`<id>` is the 36-character UUID form of the hash, `8-4-4-4-12`. The `<target>`
+directory is named by `Lotte::Gfx::ShaderCacheTarget` and the extension by
+`ShaderArtifactKind`, and those two name tables *are* the layout: changing a name
+moves every file, which is why both are enums with one name function rather than
+strings assembled at the call site.
+
+An entry is **the artefact and nothing else**. `<id>.spv` is a SPIR-V module, so
+`spirv-dis` and `spirv-val` read it directly, a build tool can copy it into a
+package, and the file does not have to be parsed by this class to be useful. The
+price is that the file carries no checksum of its own (§6).
+
+The default root is `/shadercache`, which under PhysFS means "inside the write
+directory the application set", so the Sandbox writes
+`overwrite/shadercache/vulkan/*.spv` next to its configuration.
+
+## 5. What it costs and what it saves
+
+The numbers below are from one machine: an eight-core desktop, a SATA SSD for the
+project, and - this matters - a **mounted directory on a sleeping USB hard disk**
+in PhysFS's search path. They are the whole reason this note has a §8.
+
+| Run | Stages | Cache hits | Compiler time | Cache I/O | Files written |
+|---|---|---|---|---|---|
+| Cold (empty cache) | 6 | 0 | 0.9 - 2.9 ms | 288 - 305 ms | 6 |
+| Warm (populated) | 6 | 6 | **0.00 ms** | **0.1 - 0.2 ms** | 0 |
+
+The GUI renderer compiles two programs (coloured and textured) and the text
+renderer one, so "6 stages" is three vertex/fragment pairs.
+
+Two readings, and the second is the surprising one:
+
+- **The cache does what it says.** A warm start does not enter Naga at all - the
+  counter proves it, and `ShaderCacheTests` asserts it - and six entries cost a
+  fifth of a millisecond of I/O to serve.
+- **Six stages of Naga cost under three milliseconds.** Whatever the owner's
+  2.87-second start-up is made of, it is not shader compilation. The cache cannot
+  fix it, and on a cold run this machine actually pays *more* for the cache than
+  it pays Naga.
+
+The cold-run 300 ms is not the writes: writing the same six files through the same
+PhysFS API takes 0.3 ms, and `PHYSFS_mkdir` is free. It is the **first miss**, which
+is a search-path walk: PhysFS probes every mounted directory in order to decide that
+`/shadercache/vulkan/<id>.spv` is absent, and one of those mounts is the sleeping
+USB drive. Probing a missing file inside that mount costs about 300 ms on this
+machine, measured directly with 20 `stat` calls on the mount (5.98 s total). The
+first entry that is stored creates `/shadercache/vulkan` inside the write directory,
+which is the *first* mount in the search path, so every later lookup and store is
+answered without reaching the slow mount.
+
+Two mitigations, one implemented and one recorded:
+
+- `ShaderCache::load()` asks whether the target directory exists before it probes
+  for a file. That turns a cold run's per-stage probes into one directory probe and
+  keeps the cost at one slow walk per process with an empty cache. The pathological
+  case that remains is a cache directory that exists while individual entries are
+  missing, where each new shader pays one walk.
+- An index file (one file listing the ids present per target) would remove the
+  remaining probes entirely. It is deliberately not implemented: it adds write
+  consistency to a cache whose current failure mode is "compile it again", and it
+  should be written with the numbers of a real game shader set in hand.
+
+## 6. Missing, corrupt, or unwritable
+
+The cache is on the critical path of a start-up and must therefore be unable to
+fail it. The rules, in the order they are applied:
+
+| Situation | What happens |
+|---|---|
+| The entry is absent | a miss; the caller compiles and stores |
+| The target directory is absent | a miss without a file probe (see §5) |
+| The entry is present but not valid | rejected: not served, counted, and **left on disk** so the next store overwrites it |
+| The store fails, or the filesystem is read-only | counted in `storeFailures` and ignored; the compile that produced the bytes already succeeded |
+| The I/O system throws | treated as a miss or a failed store, never propagated |
+| The cache is disabled (`iosys == nullptr`) | pass-through, and the counters still work |
+
+"Not valid" is deliberately narrow: a SPIR-V payload must be non-empty,
+word-aligned and start with the SPIR-V magic number, and a text payload must be
+non-empty. There is no checksum, so an in-place bit flip inside an otherwise
+well-formed module is **not** detected here; it is caught by the backend's own
+validation when the module is turned into a pipeline, which is the same gate an
+uncached compile faces. The alternative - a header with a CRC - would have cost the
+one property §4 is built on, that the file *is* the artefact.
+
+A torn entry can only be produced by a crash during the single `write()` that
+creates it, because the cache never rewrites an entry in place and never stores a
+partial buffer: `compileShaderProgram()` offers the words only after the compiler
+returned them. There is no rename in the `Elv::Io::System` seam, so a
+write-then-rename dance is not available; that is why the "reject and let the next
+store heal it" rule exists.
+
+
+## 7. What is deliberately not done
+
+The layout reserves room for artefacts this branch does not produce. Each row is a
+real plan, not a placeholder, and each is blocked on something concrete:
+
+| Artefact | Directory | Blocked on |
+|---|---|---|
+| GLSL for desktop GL and GLES | `gl/`, `gles/` | SPIRV-Cross runs in the backend (`KaldiGLCommon/GlSpirvShader`), not in Lotte, so the backend must call `ShaderCache` with the same id |
+| HLSL and DXIL for D3D11/D3D12 | `d3d11/`, `d3d12/` | FXC/DXC can only be run and validated on Windows; this tree cannot even link those backends on Linux |
+| GL SPIR-V (`ARB_gl_spirv`) | `gl/` | embedding glslang for *GL* SPIR-V needs a GLAD regeneration, and the extension must stay optional with plain GLSL as the fallback |
+| Linked program binaries (`GL_OES_get_program_binary`) | `gles/` | same GLAD regeneration, same optionality |
+
+Also out of scope, on purpose:
+
+- **A purge or a size budget.** Deleting entries correctly needs a policy (by age,
+  by compiler version, by total size) and a lock against a concurrent run. The
+  directory is a handful of kilobytes per shader; a manual `rm -rf` is honest until
+  a game ships hundreds of megabytes of them.
+- **Asynchronous compilation or loading.** The compile happens during start-up on
+  the main thread today. Moving it to a worker needs the pipeline creation order to
+  change, which is a bigger change than "do not compile twice".
+- **A pre-population tool.** The identity function and the toolchain tag are public
+  so that a build-time tool can compute exactly the same ids with `naga-cli`, but
+  writing that tool is a separate step and would need the CLI's Naga to be provably
+  the same revision as the bridge's (it is the same vendored crate, which is a
+  start, not a proof).
+- **Compression.** The artefacts are a few kilobytes; a decompressor on the start-up
+  path would cost more than it saves.
+
+
+## 8. Result
+
+The cache is correct, cheap when warm, and measured - and it is **not** the answer
+to the question it was built for.
+
+| Claim | Status |
+|---|---|
+| A warm start never runs the compiler | proven: `compileNanos == 0` with six hits, and the words are byte-identical to a fresh compile |
+| The cache survives a compiler upgrade | proven by construction: the toolchain tag is part of the id |
+| The cache survives renaming a shader | proven by construction: the debug name is not part of the id |
+| The cache shortens start-up on this machine | **no**: it saves 0.9 ms of compilation and costs about 0.1 ms warm, but a cold run costs one ~300 ms search-path walk |
+| Shader compilation explains the 2.87-second start-up | **no**: six stages of Naga take under three milliseconds |
+
+The useful outcome is the negative result plus the number that produced it: the
+shader compiler is roughly 0.1% of the start-up, so the remaining 2.8 seconds are
+elsewhere. The ~300 ms cost of a *single missing file probe* inside the mounted USB
+music directory is a strong hint about where to look next, and it is a property of
+the search path rather than of the shaders: any asset lookup that has to probe that
+mount pays it.
+
+The cache is kept because a real game shader set is orders of magnitude more
+expensive per stage than the GUI and text shaders measured here, and because the
+mechanism - content-addressed artefacts in a per-API directory - is also how the
+cross-compiled GLSL and HLSL will be stored once the backends produce them.
+
+## 9. References
+
+- [`Lotte/GFX/LteShaderCache.hpp`](../../Lotte/GFX/LteShaderCache.hpp) - the
+  contract: identity, layout, settings, statistics and the failure rules.
+- [`Lotte/GFX/LtePipeline.hpp`](../../Lotte/GFX/LtePipeline.hpp) -
+  `compileShaderProgram()`, `shaderToolchainTag()` and the cache parameter that ties
+  the two together.
+- [`Elvavena/Util/ElvChecksum.hpp`](../../Elvavena/Util/ElvChecksum.hpp) - CRC-32C,
+  FNV-1a 32/64 and the 128-bit variant the identity is built from.
+- [`UnitTests/tests/ShaderCacheTests.cpp`](../../UnitTests/tests/ShaderCacheTests.cpp)
+  - the behaviour above as executable specification, including the warm-run
+  assertion that the compiler time stays zero.
+- [`Sandbox/GameSystem.cpp`](../../Sandbox/GameSystem.cpp) - the only place that
+  constructs a cache, logs its counters, and can switch it off with
+  `[Graphics] bShaderCache`.
+- \subpage doc_shaders - the shader pipeline itself: WGSL, Naga, and what that
+  experiment cost.
+- The FNV reference page for the algorithm and its test vectors:
+  <https://github.com/FNV/fnv>.
+

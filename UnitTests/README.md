@@ -10,7 +10,7 @@ when a format or a codec changes.
 
 The manual, human-driven scenarios live in [`../Sandbox`](../Sandbox/README.md).
 
-**Status: implemented and passing.** 296 test cases / 13210 assertions covering the
+**Status: implemented and passing.** 303 test cases / 13390 assertions covering the
 asset runtime, compression, image codecs, the font containers, configuration,
 bit-level packet coding, the networking foundation (transport/session/clock/RPC,
 snapshots, field deltas, interpolation, prediction, lockstep and the reference
@@ -35,6 +35,10 @@ instead of hand-written SPIR-V words. Three independent paths are covered:
 - `tests/ShaderCompileTests.cpp` drives `Lotte::Gfx::compileShaderProgram()` at run
   time (the same entry point a game or tool uses), including `#include` expansion
   and the GUI/text WGSL sources through SPIRV-Cross.
+- `tests/ShaderCacheTests.cpp` covers the content-addressed cache around that
+  compile path: FNV-1a 128 reference vectors, the identity of a stage, the
+  `<root>/<target>/<id>.<ext>` layout over an in-memory filesystem, and the
+  compile-through case where a second call must report zero compiler nanoseconds.
 - `shaders/*.wgsl` are compiled to `.spv` **at build time** by `UnitTests.pro`,
   using `QMAKE_EXTRA_COMPILERS` exactly like the WasmJit test harness compiles
   AssemblyScript to `.wasm`. `tests/ShaderAssetTests.cpp` then loads those blobs
@@ -88,6 +92,7 @@ The suite exits non-zero when a check fails, so it can be used as a gate. Useful
 ./UnitTests/UnitTests "[http]"             # parser; "[http][socket]" also TCP/UDP
 ./UnitTests/UnitTests "[fielddelta]"       # snapshot field-level delta
 ./UnitTests/UnitTests "[shader]"           # WGSL/GLSL -> SPIR-V (+ SPIRV-Cross)
+./UnitTests/UnitTests "[shadercache]"      # shader identity, cache layout, warm-run compile
 ./UnitTests/UnitTests "[naga]"             # the C ABI over Naga
 ./UnitTests/UnitTests "[format]"           # Vulkan/DXGI format tables
 ./UnitTests/UnitTests "[backend]"          # Kaldi backend configuration contract
@@ -140,6 +145,7 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/NetSnapshotTests.cpp` | Full spawn baseline, ack-gated deltas, changed/removed component masks, despawns, rejected tags, malformed magic/version/truncation; schema field-delta full/delta modes |
 | `tests/NetTransportTests.cpp` | Wrap-safe sequence comparison and ack windows; CRC-32C/FNV-1a vectors; ring-buffer ordering, overwrite and move-only elements; endpoint value semantics; loopback latency, loss, duplication, oversize rejection and endpoint lifecycle |
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
+| `tests/ShaderCacheTests.cpp` | The content-addressed shader cache: FNV-1a 128 reference vectors, the identity's sensitivity to every field (and its insensitivity to a renamed debug name), the UUID text round-trip, the `<root>/<target>/<id>.<ext>` layout, store/load/remove over an in-memory filesystem, rejection of a corrupt entry and the read/write/disabled policies. Includes the compile-through-cache case that asserts a warm run reports **zero** compiler nanoseconds while producing byte-identical words |
 | `tests/ShaderCompileTests.cpp` | Lotte's WGSL/GLSL -> SPIR-V compiler: one blob per stage, `Kld::ShaderBinaryDescriptor` views consistent with the stored words, empty/duplicate/diagnostic/include failure paths, `Pipeline` ownership |
 | `tests/NagaBridgeTests.cpp` | the raw C ABI: ABI revision, SPIR-V 1.0 header words, stage/entry-point/parse diagnostics, invalid arguments, null-safe frees |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |

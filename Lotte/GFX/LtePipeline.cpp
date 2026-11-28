@@ -21,7 +21,9 @@
  *    expanded here, before the source reaches Naga.
  */
 #include "LtePipeline.hpp"
+#include "LteShaderCache.hpp"
 #include <NagaBridge.h>
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -127,20 +129,6 @@ namespace {
 // Naga plumbing
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** @brief Human-readable stage name for diagnostics. */
-const char* stageName(Kld::ShaderStage stage)
-{
-	switch (stage) {
-		case Kld::ShaderStage::Vertex: return "vertex";
-		case Kld::ShaderStage::Fragment: return "fragment";
-		case Kld::ShaderStage::Geometry: return "geometry";
-		case Kld::ShaderStage::TessControl: return "tessellation control";
-		case Kld::ShaderStage::TessEvaluation: return "tessellation evaluation";
-		case Kld::ShaderStage::Compute: return "compute";
-	}
-	return "unknown";
-}
-
 /**
  * @brief Maps a Kaldi stage onto the bridge's stage ids.
  * @return @c false for a stage Naga cannot express (geometry, tessellation).
@@ -243,9 +231,46 @@ bool expandIncludes(std::string_view source, std::string_view requestingFile,
 
 } // namespace
 
+const char* shaderSourceLanguageName(ShaderSourceLanguage language) noexcept
+{
+	switch (language) {
+		case ShaderSourceLanguage::Wgsl: return "wgsl";
+		case ShaderSourceLanguage::Glsl: return "glsl";
+	}
+	return "wgsl";
+}
+
+const char* shaderStageName(Kld::ShaderStage stage) noexcept
+{
+	switch (stage) {
+		case Kld::ShaderStage::Vertex: return "vertex";
+		case Kld::ShaderStage::Fragment: return "fragment";
+		case Kld::ShaderStage::Geometry: return "geometry";
+		case Kld::ShaderStage::TessControl: return "tess-control";
+		case Kld::ShaderStage::TessEvaluation: return "tess-evaluation";
+		case Kld::ShaderStage::Compute: return "compute";
+	}
+	return "unknown";
+}
+
+std::string shaderToolchainTag()
+{
+	// Everything that decides how a module is written: the bridge ABI, the Naga
+	// version behind it, and the target the writer is pinned to. `naga_bridge_abi_version`
+	// is what would catch a *layout* change in the C ABI, which no version string
+	// can; the Naga version catches a compiler upgrade.
+	std::string tag("naga ");
+	tag.append(naga_bridge_version());
+	tag.append(" bridge-abi ");
+	tag.append(std::to_string(naga_bridge_abi_version()));
+	tag.append(" vulkan-spirv1.0");
+	return tag;
+}
+
 std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 											   std::span<const ShaderStageSource> stages,
-											   const ShaderCompileOptions& options)
+											   const ShaderCompileOptions& options,
+										   ShaderCache* cache)
 {
 	if (stages.empty()) {
 		throw std::invalid_argument("Lotte::Gfx::compileShaderProgram: no shader stages were supplied");
@@ -257,6 +282,9 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 	const uint32_t language = options.language == ShaderSourceLanguage::Wgsl
 								  ? NAGA_BRIDGE_LANGUAGE_WGSL
 								  : NAGA_BRIDGE_LANGUAGE_GLSL;
+	// Fixed for the lifetime of the process, so it is asked for once instead of
+	// once per stage.
+	const std::string toolchainTag = cache != nullptr ? shaderToolchainTag() : std::string();
 
 	std::vector<ShaderBinary> binaries;
 	binaries.reserve(stages.size());
@@ -266,12 +294,12 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 	for (const ShaderStageSource& stage : stages) {
 		if (stage.source.empty()) {
 			throw std::invalid_argument(std::string("Lotte::Gfx::compileShaderProgram: empty ") +
-										stageName(stage.stage) + " stage source");
+										shaderStageName(stage.stage) + " stage source");
 		}
 		for (Kld::ShaderStage previous : seenStages) {
 			if (previous == stage.stage) {
 				throw std::invalid_argument(std::string("Lotte::Gfx::compileShaderProgram: duplicate ") +
-											stageName(stage.stage) + " stage");
+											shaderStageName(stage.stage) + " stage");
 			}
 		}
 		seenStages.push_back(stage.stage);
@@ -279,14 +307,14 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 		uint32_t nagaStage = 0;
 		if (!toNagaStage(stage.stage, nagaStage)) {
 			throw std::invalid_argument(std::string("Lotte::Gfx::compileShaderProgram: Naga cannot compile the ") +
-										stageName(stage.stage) +
+										shaderStageName(stage.stage) +
 										" stage; it knows vertex, fragment and compute only");
 		}
 
 		std::string expanded;
 		if (!expandIncludes(stage.source, stage.debugName, includes, 0, expanded)) {
 			std::string message = "Lotte::Gfx::compileShaderProgram: could not expand the ";
-			message.append(stageName(stage.stage));
+			message.append(shaderStageName(stage.stage));
 			message.append(" stage");
 			if (!stage.debugName.empty()) {
 				message.append(" (");
@@ -300,6 +328,29 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 			throw std::runtime_error(message);
 		}
 
+		// The cache is keyed by the expanded text, so it can only be consulted
+		// after the includes - and the expansion is done once, for both paths.
+		ShaderId id;
+		if (cache != nullptr) {
+			ShaderCacheKey key;
+			key.language = options.language;
+			key.stage = stage.stage;
+			key.entryPoint = entryPoint;
+			key.source = expanded;
+			key.generateDebugInfo = options.generateDebugInfo;
+			key.debugName = stage.debugName;
+			id = computeShaderId(key, toolchainTag);
+
+			std::vector<std::byte> cached;
+			if (cache->load(id, ShaderCacheTarget::Vulkan, ShaderArtifactKind::SpirV, cached)) {
+				// A hit skips Naga completely; the words are the module itself.
+				std::vector<uint32_t> words(cached.size() / sizeof(uint32_t));
+				std::memcpy(words.data(), cached.data(), cached.size());
+				binaries.emplace_back(stage.stage, std::move(words));
+				continue;
+			}
+		}
+
 		const std::string debugName(stage.debugName);
 		NagaBridgeCompileRequest request{};
 		request.source = expanded.data();
@@ -310,10 +361,15 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 		request.stage = nagaStage;
 		request.flags = options.generateDebugInfo ? NAGA_BRIDGE_FLAG_DEBUG_INFO : 0u;
 
+		const auto compileStarted = std::chrono::steady_clock::now();
 		NagaBridgeResult result = naga_bridge_compile(&request);
+		if (cache != nullptr) {
+			cache->addCompileTime(std::chrono::duration_cast<std::chrono::nanoseconds>(
+				std::chrono::steady_clock::now() - compileStarted));
+		}
 		if (result.status != NAGA_BRIDGE_STATUS_OK) {
 			std::string message = "Lotte::Gfx: failed to compile the ";
-			message.append(stageName(stage.stage));
+			message.append(shaderStageName(stage.stage));
 			message.append(" stage");
 			if (!debugName.empty()) {
 				message.append(" (");
@@ -332,7 +388,13 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 		naga_bridge_free_words(result.words, result.wordCount);
 		if (words.empty()) {
 			throw std::runtime_error(std::string("Lotte::Gfx::compileShaderProgram: Naga produced no SPIR-V for the ") +
-									 stageName(stage.stage) + " stage");
+									 shaderStageName(stage.stage) + " stage");
+		}
+		if (cache != nullptr) {
+			// Offer the fresh module. A store that fails is counted inside the cache
+			// and must not fail the compile that produced the bytes.
+			cache->store(id, ShaderCacheTarget::Vulkan, ShaderArtifactKind::SpirV,
+						 std::as_bytes(std::span<const uint32_t>(words.data(), words.size())));
 		}
 		binaries.emplace_back(stage.stage, std::move(words));
 	}

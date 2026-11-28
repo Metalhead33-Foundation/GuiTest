@@ -41,6 +41,7 @@ SOURCES += \
     GFX/LteKaldiContext.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
+    GFX/LteShaderCache.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/LteCursor.cpp \
     Gui/LteGuiRenderable.cpp \
@@ -76,6 +77,7 @@ HEADERS += \
     GFX/LteMesh.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
+    GFX/LteShaderCache.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \

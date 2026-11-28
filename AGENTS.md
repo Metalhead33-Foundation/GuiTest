@@ -118,3 +118,13 @@ Whenever calling `git`, always use `--no-pager`.
    *canvas* units by `Sandbox::GuiScene` and re-derived on every viewport change - never cache a
    pixel rectangle in a script. A layout may use `0..1` fractions (`UI.x(0.5)`) instead of
    numbers, but it must not branch on the window size to fake scaling.
+
+**A cache entry is named by its content, never by a path or a timestamp.**
+   `Lotte::Gfx::ShaderCache` keys an entry on a 128-bit hash of everything that can change the
+   bytes - the include-expanded source, entry point, stage, language, flags and
+   `shaderToolchainTag()` - and on nothing else, so renaming a file or moving a mount point keeps
+   the entry while a compiler upgrade drops it. A new cached artefact keeps that rule: derive the
+   id with `computeShaderId`, put it under `<root>/<cache target>/<id>.<extension>` using the
+   `ShaderCacheTarget`/`ShaderArtifactKind` name tables (never a hand-built string), and let a
+   miss recompile rather than adding an invalidation knob. The reasoning, the measured cost and
+   the reserved GL/D3D directories are in `docs/graphics/SHADER_CACHE.md`.
