@@ -8,7 +8,8 @@ Every claim below was measured on this machine on that date with the versions in
 nothing is quoted from a manual. The probes are in §8 so the study can be re-run.
 
 **The rule that frames all of it:** `glslang`, `dxc`, `slangc`, `naga`, `llc`,
-`llvm-spirv` and `cargo-gpu` are **host tooling, never vendored** (`AGENTS.md`).
+`llvm-spirv` and `cargo-gpu` are **host tooling, never vendored**
+([`SHADERS.md`](SHADERS.md) §1, rule 4).
 No library in this tree links one, and none of them is a build dependency of
 anything that ships. This note studies them the way one studies a supplier, not
 the way one adopts a dependency.
@@ -279,7 +280,7 @@ commands are in §2-§5; the tool paths and versions in §3.
 - **No pixel comparison.** The three-backend visual check lives in
   [`../Sandbox/README.md`](../../Sandbox/README.md); this study is about artefacts.
 - **No vendored tool.** Installing one of these into the build would undo
-  `offline-shaders-experiment` and `AGENTS.md` in one step.
+  `offline-shaders-experiment` and rule 4 of [`SHADERS.md`](SHADERS.md) §1 in one step.
 
 ## References
 

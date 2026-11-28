@@ -22,6 +22,15 @@ enums. Only the Sandbox and the UnitTests link `nlohmann_json`, and only their l
 - the same rule keeps the algorithm layer pure: `buildGuiAtlas()` takes settings, not a
   document.
 
+**The same holds for YAML, and no user-visible string lives in C++.** `libyaml` is a
+dependency of `Sandbox` (and of the tests that compile its loader) only:
+`Sandbox/LocalizationYaml.cpp` fills a plain `Euph::Loc::Localization`, which is what a
+library is allowed to expose. Captions, labels and menu entries are keys looked up at
+runtime; a missing key renders as the key itself, never as an empty widget, and a new
+caption is a new line under `Sandbox/localization/<language>/` - not a string literal next
+to the code that shows it. The loader's own quirks (the reference dialect it rewrites into
+strict YAML) are in `Sandbox/README.md`.
+
 **Enums where the set of values is fixed.** An element is a `ThemeElement`, a text role
 a `ThemeTextRole`, an atlas source a `ThemeAtlasSource`, an atlas rectangle a
 `GuiAtlasPart`. A string exists only at the file boundary, and each enum owns one name
@@ -104,7 +113,9 @@ document this by accepting any nearest cell).
 ## 5. Noise: one provider, gradient first
 
 Every generator a recipe needs lives in `EuphNoise.hpp`; the procedural stack composes
-them and never rolls its own. That rule is not tidiness - it was a bug report.
+them and never rolls its own. That rule is not tidiness - it was a bug report. Concretely:
+no local hash, no hand-rolled grating, no private smoothstep or remap - a helper that a
+second recipe would want belongs in `EuphNoise.hpp` next to the ones it would duplicate.
 
 **The parchment hatched.** A diagonal grating appeared across the sheet. There were two
 independent causes, and both are worth remembering:
@@ -191,6 +202,11 @@ Two rules make that safe to use:
   plain struct, and a broken block is reported by `validate()` instead of throwing at
   draw time. Without `LTE_WITH_LIBCSS` the block is reported and ignored, so a theme
   document stays usable in a build that dropped the dependency.
+- **libcss resolves it, no second parser.** A loader never hand-parses `font-size`, `color`,
+  `padding` or any other declaration: it stores the text of the block, and
+  `Lotte::Gui::resolveThemeCss` wraps it in a universal rule and reads the computed values
+  back. Two parsers would disagree about `em`, `pt` and shorthand sooner or later, and the
+  CSS one is already tested by its own suite.
 
 ## 7. The GPU plan
 

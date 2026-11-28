@@ -24,7 +24,8 @@ by `UnitTests` and by nothing that ships.
 ## The rule this module lives under
 
 No compiler is in the loop and none may be added: `dxc`, `naga` and `glslang` stay
-build-time host tools (`AGENTS.md`). This module accepts **no text input at all** - a
+build-time host tools (`docs/graphics/SHADERS.md` §1). This module accepts **no text input
+at all** - a
 module is built from C++ calls today and from the node graph tomorrow. That is what
 keeps it out of `offline-shaders-experiment`'s way: the build-time pipeline still owns
 "shader source exists"; this owns "no source exists and never did".
@@ -49,5 +50,7 @@ else.
 - \ref doc_spirv_asm - the design, the milestones and the open questions.
 - \ref doc_shader_provenance - which toolchains can produce the SPIR-V this assembles.
 - \ref doc_offline_shaders - why nothing here is a compiler.
-- `AGENTS.md` - the "no vendored shading-language compiler" and "JSON is an application
-  concern" rules.
+- [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) §1 - the "no vendored
+  shading-language compiler" rule.
+- [`docs/PROCEDURAL.md`](../docs/PROCEDURAL.md) §1 - the "JSON is an application
+  concern" rule.

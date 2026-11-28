@@ -60,6 +60,31 @@ The consequences that matter when authoring a shader:
   emits plain Vulkan clip space, which the CPU-side transform already matches. Both
   paths were verified pixel-identical (§6 of [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md)).
 
+### The rules a change has to keep
+
+These are the invariants a reviewer checks, in the order they are usually broken:
+
+1. **Nothing in a running process compiles a shader.** No WGSL→SPIR-V, no HLSL→SPIR-V and
+   no shading-language compiler *library* in any runtime link line: `Lotte` depends on
+   neither Naga nor SPIRV-Tools, and `compileShaderProgram()` no longer exists. If a
+   feature seems to need a run-time compile, it needs the build instead.
+2. **A new shader is a manifest line plus a source file** - never a string literal in C++,
+   never a run-time compile, never a check-in of a `.spv`. A new *cached* artefact is a
+   `ShaderGen` manifest column, not a cache key.
+3. **Embedding is plain generated C++** (`LotteShaders.cpp` in the build tree). Qt's
+   `qrc` is not an option in a non-Qt tree that is headed for CMake.
+4. **No compiler is vendored, ever.** `dxc`, `naga` and `glslang` are host tools found on
+   `PATH` (every rule has a `DXC=`/`NAGA=` override); the tree carries neither their
+   sources nor a submodule, and there is no Rust anywhere. A build artefact a tool
+   produces still goes into `build/`, and a new tool invocation is a line in `ShaderGen`
+   or a `.pro` rule.
+5. **`glslang` has exactly one future job**: GLSL → **OpenGL** SPIR-V for precaching on
+   `GL_ARB_gl_spirv` (§5.1). Vulkan SPIR-V is not accepted there, it is documented and
+   not wired up, and it must never appear as `-lglslang` on a runtime link line.
+6. **The only other way to produce a module is assembling one**, and that route accepts
+   no text at all ([`SPIRV_ASM.md`](SPIRV_ASM.md)). A module that needs a compiler belongs
+   to `ShaderGen`; a module that needs a graph belongs to `SpirvAsm`.
+
 ## 2. The one compilation path
 
 ### 2.1 `ShaderGen`: the only program that runs a shader compiler
@@ -79,7 +104,7 @@ optimization, so a broken shader never reaches a binary.
 
 Neither `dxc` nor `naga` is **vendored**: both are host tools looked up on `PATH`, and the
 tree carries no copy, no submodule and no Rust subproject of them. That is a rule, not an
-accident - see `AGENTS.md`, and `ShaderGen/README.md` for the overrides.
+accident - it is rule 4 of §1, and `ShaderGen/README.md` documents the overrides.
 
 ### 2.2 The generated table
 

@@ -138,6 +138,12 @@ and that trade-off is a policy this tree has not decided yet.
 A widget created *before* any layout exists lives on a canvas equal to the window, i.e. canvas
 units are pixels - which is what an old pixel-based script expects.
 
+Two things a layout must never do, because they reintroduce the resolution the canvas exists to
+hide: **storing a pixel rectangle** (a widget's box is kept in canvas units by `Sandbox::GuiScene`
+and re-derived on every viewport change) and **branching on the window size** to fake scaling
+(`if (width > 1920) { bigger }`). A fraction (`x: UI.x(0.5)`) is the supported way to be
+relative; `UI.resolution` is for screenshots and debug overlays, not for layout decisions.
+
 ### The script modules
 
 | Module | Surface | Backing engine type |
@@ -222,6 +228,11 @@ reference dialect (`menu_new_game:0 "New Game"`), which is *not* valid YAML - a 
 contain `": "` - so the loader rewrites those lines into strict quoted pairs before libyaml parses
 the structure, and anything nested below a key is skipped with a reported problem. Files live in
 `localization/<language>/` and are copied next to the executable by the qmake project.
+
+The rule that reaches further than this directory: **no user-visible string lives in C++.** A
+label, caption or menu entry is a key looked up at run time, a missing key renders as the key
+itself (never as an empty widget, so the gap is visible), and a new caption is a new line in
+`localization/<language>/` - not a string literal next to the widget that shows it.
 
 **JSON is only linked here.** `nlohmann_json` is a dependency of the Sandbox and the
 tests, never of a library: `Sandbox/ThemeJson.cpp` is the one loader, it parses into

@@ -21,7 +21,7 @@
  *    set/binding carries it. Binding allocation is the generator's job, and the
  *    decision (fixed slots versus declared slots) is still open.
  *  - **No localisation.** `NodeType::labelKey` is a *key* the UI looks up; a caption
- *    never lives in C++ (`AGENTS.md`).
+ *    never lives in C++ (`docs/PROCEDURAL.md` §1).
  */
 #include <cstdint>
 #include <optional>

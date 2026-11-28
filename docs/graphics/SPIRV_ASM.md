@@ -61,7 +61,7 @@ editor; never a production-grade shader compiler.
 
 Everything above the writer is replaceable; the writer is the part that is already
 proven (§5). Note the direction of the JSON arrow: the **Sandbox** owns the document
-format, because `AGENTS.md` forbids a parser inside a library. `UnitTests` compiles
+format, because `PROCEDURAL.md` §1 forbids a parser inside a library. `UnitTests` compiles
 `Sandbox/SpirvGraphJson.cpp` the same way it compiles `ThemeJson.cpp`, so the test
 exercises the real codec rather than a copy of it.
 
@@ -318,7 +318,7 @@ spirv-cross storage_vertex.spv --hlsl --shader-model 50 | head -1   # register(u
   replace.
 - [`SHADERS.md`](SHADERS.md) - the authoring policy and the descriptor conventions.
 - `SpirvAsm/README.md` - the file table and the module's own rules.
-- `AGENTS.md` - "no vendored shading-language compiler" and "JSON is an
-  application concern".
+- [`SHADERS.md`](SHADERS.md) §1 - "no vendored shading-language compiler" (rule 4).
+- [`../PROCEDURAL.md`](../PROCEDURAL.md) §1 - "JSON is an application concern".
 - `Kaldi/KldDevice.hpp` - the two virtual functions a null backend has to implement,
   which is why milestone (i)'s "runs on a null backend" was cheap.

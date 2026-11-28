@@ -67,6 +67,18 @@ The entry on disk is `'K','G','L','P'`, a version, the driver's `GLenum` format 
 byte count, then the blob - so a truncated, foreign or stale file is *detected*, not
 trusted.
 
+Three rules follow, and they are what a new cache has to keep:
+
+- **Key on what can change the bytes.** Not the file name, the modification time, the mount
+  point or the window size: those are the values that make a cache look useless after a
+  refactor that changed nothing.
+- **Let a miss recompute; do not add an invalidation knob.** A version bump in the entry
+  header and a content key are the whole mechanism - there is no "clear the cache" flag
+  anywhere in this tree.
+- **An artefact only one driver can use is keyed on that driver and lives in its own
+  namespace** (`gl/`, `gles/`), instead of pretending a program binary travels between
+  machines.
+
 ## 3. Failure rules
 
 A cache must never be able to break rendering, so every failure falls through to the

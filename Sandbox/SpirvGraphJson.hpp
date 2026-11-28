@@ -4,8 +4,8 @@
  * @file SpirvGraphJson.hpp
  * @brief The one JSON reader/writer for `Spirv::Graph::Graph` (Sandbox policy).
  *
- * The library cannot parse anything (`AGENTS.md`: "JSON is an application concern,
- * not a library one"), so the format lives here, in the Sandbox, next to
+ * The library cannot parse anything (`docs/PROCEDURAL.md` §1: "JSON is an application
+ * concern"), so the format lives here, in the Sandbox, next to
  * `ThemeJson.cpp` and `LocalizationYaml.cpp`. UnitTests compiles this file the same
  * way it compiles those two, so the round-trip test exercises the real codec.
  *

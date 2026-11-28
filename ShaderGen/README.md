@@ -86,4 +86,5 @@ exists when the rule first runs.
   build consumes.
 - [`../Lotte/GFX/LteEmbeddedShader.hpp`](../Lotte/GFX/LteEmbeddedShader.hpp) — the API
   the generated table feeds.
-- `AGENTS.md` — the rule that a shading-language compiler is a host tool, never vendored.
+- [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) §1 — the rule that a
+  shading-language compiler is a host tool, never vendored (rule 4).
