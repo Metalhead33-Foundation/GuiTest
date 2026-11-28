@@ -64,12 +64,45 @@ was copied verbatim.
 | `GUI/MhGuiRenderer.hpp`, `GFX/Advanced/MhHardwareAcceleratedGuiRenderer.*` | `Lotte/Gui/LteGuiRenderer.hpp` | Primitive vocabulary and batching policy kept; the implementation is deliberately absent and documented as a gap. `uintptr_t texturePtr` → `GuiTextureBinding`. |
 | `MhLib/Media/GFX/MhPipeline.hpp` | *not salvaged* | Too low-level: Kaldi already has `Pipeline`, binding layouts and `OpBind*` opcodes. Recorded as a non-goal instead of adding a wrapper that would duplicate the HAL. |
 | `Renderer/Shared/GuiRenderer.hpp` (`GuiTest-legacy`) | *not salvaged* | Cruder than its `NewBeginning` equivalent, which is itself only partly reusable. |
+| `/home/metalhead33/MEGA/…/Buzhum/Unreal/light.cpp` | `Lotte/GFX/LteLightClusters.hpp` / `.cpp`, `UnitTests/shaders/light_cluster.comp.wgsl`, `docs/graphics/CLUSTERED_LIGHTS.md` | The clustered forward-light assignment: a per-light AABB projected into the cluster grid, a half-open per-axis range, and an append per covered cell. The CPU pass is the reference and is tested (`[lotte][clusters]`); the GPU pass is a WGSL compute shader compiled offline by the same `naga` asset pipeline the other test shaders use. Fixed: clip-space depth needed a convention, the inclusive end index lost a cell, capacity overflow overwrote a light (now counted), and a volume crossing the eye plane vanished (now the whole grid). |
 
 ## Salvaged into `Elvavena`
 
 | Old source | New location | Notes |
 |---|---|---|
 | `GUI/sigslot.h` (third-party) | `Elvavena/Util/ElvSignal.hpp` | `Signal<Args...>`, `Connection`, `ScopedConnection`. Same two ideas (fan-out plus lifetime-scoped connections) without the third-party header; emission walks a snapshot, so a slot may disconnect during emission. |
+| `MhLib/Util/MhUUID.{hpp,cpp}` | `Elvavena/Util/ElvUuid.hpp` / `.cpp` | `Uuid`: 16 bytes, canonical text form, the legacy time+random layouts and stream operators. `charToHex` returned 0 for any non-hex character, so `"zzzz…"` parsed as the nil UUID; parsing is now `tryParse` (optional) and `fromString` (throws), with the hyphen positions checked. The nil tail of a short buffer is zero-padded instead of left uninitialised. The string form is **not** RFC 4122 (no version nibble), because the legacy layout never stamped one. |
+| `MhLib/Util/MhSnowflake.hpp` | `Elvavena/Util/ElvSnowflake.hpp` | Same 41/5/5/12 layout and the same steady-clock base. The epoch is a template parameter with a `static_assert` instead of a silently wrong constant, `constexpr` field decoders (`epochMillisOf`, `workerIdOf`, `datacenterIdOf`, `sequenceOf`) were added, and a backwards clock jump waits instead of reusing a timestamp. `(datacenter, worker)` must still differ per process; `init` validates the range. |
+| `MhLib/Util/MhRNG.{hpp,cpp}` | `Elvavena/Util/ElvRng.hpp` / `.cpp` | The legacy word recurrence, bit for bit, but the type now models the standard engine vocabulary (`result_type`, static `min`/`max`, `operator()`), so it drives `std::uniform_int_distribution`, `std::shuffle` and every Euphemy generator that used to name `std::mt19937`. The unused `RandomNumberGenerator` trait became two concepts (`UniformRandomEngine`, `SeededRandomEngine`). `generate(0)` and an inverted range return instead of dividing by zero; the weird `operator<<` on `std::deque` is gone. |
+| `MhLib/Util/MhFixedStack.hpp` | `Elvavena/Util/ElvFixedStack.hpp` | `FixedStack<T, Capacity>` for frame stacks in recursive traversals. `push()` now **returns the frame** (the reason to use it: a `std::vector` reallocates and therefore invalidates the references a scene-graph walk hands out), `emplace` builds a frame in place, `pushScope()` is an RAII pop, and overflow throws instead of writing past the array. |
+
+## Shared primitives pulled back into `Elvavena`
+
+A later pass asked a different question from the salvage tables above: not "what was carried
+over" but "what is implemented twice". The rule applied is the same one the tree already
+uses for the allocators and the checksums - if two modules need the same primitive, it lives
+in `Elvavena` and the callers include it instead of carrying a copy.
+
+| Duplicate found | Where it was | Where it lives now |
+|---|---|---|
+| `lerp` | `Euphemy/Util/EuphNoise.cpp`, `Lotte/Procedural/LteGuiMaterials.cpp`, `Lotte/Procedural/LteSurfaceCanvas.cpp` | `Elv::Util::lerp` in `ElvInterpolation.hpp`; the call sites are `using` declarations, so there is no second formula |
+| Bilinear corner weights and field sampling | `EuphNoise`'s `bilinearAverage`, `GuiField::sample` in `LteGuiMaterials.cpp`, the bilinear kernel of `Euphemy/Media/Image/EuphImage.hpp` | `Elv::Util::blerp`, `BilinearWeights` and the clamped `bilinearSample` grid sampler |
+| Trilinear interpolation | Nowhere - and two volume-shaped call sites were about to grow one | `Elv::Util::tlerp`, `TrilinearWeights`, `trilinearSample` |
+| `clamp01` | `Lotte/Gui/LteSlider.cpp`, `LteGuiMaterials.cpp`, `LteSurfaceCanvas.cpp` | `Elv::Util::clamp01` in `ElvMathUtil.hpp` |
+| `value * 255 + 0.5` packing and `/ 255` unpacking | `LteThemeCss.cpp`, `LteGuiAtlas.cpp`, `LteCssStyle.cpp`, `LteMarkupColour.cpp`, `LteMarkupStack.cpp`, `LteRichText.cpp`, `LteCursor.cpp` | `Elv::Util::toUnorm8` / `fromUnorm8`, which also fixed the truncating variants |
+| Hermite smoothstep | `EuphNoise.cpp` | `Elv::Util::smoothStep`; `Euph::Util::Noise::smoothStep` forwards to it, so the materials keep their API |
+
+Deliberately left alone:
+
+- `Lotte/Text/LteFontFace.hpp`'s `FixedPoint26_6` is the FontPacker *format* constant, not a
+  fixed-point math type. Expressing it through `ElvFixedPoint.hpp` would make a wire format
+  depend on a template's rounding rules, which is the opposite of what a format wants.
+- `Sandbox/ThemeDemo.cpp` and the JS bridge still carry their own one-line colour clamps. The
+  Sandbox is the playground (its own README says so) and is not part of the gate; rewriting it
+  would blur the line between "example" and "library".
+- `ElvFixedPointMath.hpp` and `ElvEdgeFunction.hpp` gained no new caller: `EuphImage` already
+  used the edge function, and nothing in the tree does fixed-point *math*, so nothing was
+  moved merely for symmetry.
 
 ## Consequences worth remembering
 

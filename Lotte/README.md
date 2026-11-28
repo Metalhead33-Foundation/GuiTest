@@ -197,6 +197,7 @@ context.endFrame();
 | `Gui/LteThemeCss.hpp` / `.cpp` | Turns a theme document's CSS declaration block into a text style, metrics and atlas hints through libcss: the explicit JSON values become a `* { ... }` rule, the document's block follows it, and the computed padding/border/colour come back as `ThemeMetrics` and `GuiAtlasSettings` (bevel + face tint). Resolved once in `DefinitionTheme`, so no widget ever parses CSS while drawing |
 | `Gui/LteThemeDefinition.hpp` / `.cpp` | The data form of a theme: `ThemeDefinition` (atlases, `(stateMask, skin)` variants per element, metrics, one text style per role), the enum name tables (`parseThemeElement`, `parseThemeTextRole`, `parseThemeAtlasRecipe`, ...), `validate()`, and `DefinitionTheme` which resolves a definition plus a texture resolver into the `Theme` interface (pixel rect + atlas size become UVs; the most specific matching state mask wins). A skin may name a `GuiAtlasPart` instead of a rect, and the atlas binding then answers the rectangle from its manifest, which is what lets a generated atlas stay valid across seeds and sizes |
 | `GFX/LteMesh.hpp` | `MeshView` (buffer handles + layout + counts + index width + `MeshDrawRange` groups) with inline `recordBind`/`recordDraw`/`recordDrawInstanced`, and `MeshBuilder<Vertex>` that owns the buffers and records uploads |
+| `GFX/LteLightClusters.hpp` / `.cpp` | The clustered-light assignment salvaged from `Buzhum/Unreal/light.cpp`: `LightBounds`, `ClusterGrid` (+ `ClipDepthRange`), `projectBounds`, `clusterRangeFor` and `assignLightsToClusters` into a capacity-bounded `ClusterLightLists`. One pass over the lights, a half-open cell range per light, and drops counted instead of overwritten. The GPU counterpart is `UnitTests/shaders/light_cluster.comp.wgsl`; the reasoning is in `docs/graphics/CLUSTERED_LIGHTS.md` |
 
 ### FontPacker binary formats
 
@@ -287,7 +288,9 @@ However, this decision is to be revisited in the future - just like [the potenti
       are the standalone `.wodf` loaders and use an `Elv::Io::System` (or an existing
       `Elv::Io::Device`), never a host path directly.
 - [ ] No 3D rendering features (scene graph, lighting, shadows, post-processing). `GFX/LteMesh.hpp`
-      only covers vertex/index storage and draw recording.
+      only covers vertex/index storage and draw recording, and `GFX/LteLightClusters.hpp` only
+      answers "which lights touch which cell" — no material, no shading, no consumer inside
+      Lotte yet.
 - [ ] `MhPipeline`-style wrappers are intentionally absent: Kaldi's `Pipeline`, binding
       layouts and `OpBind*` opcodes already cover that level, and a second wrapper would
       duplicate the HAL.

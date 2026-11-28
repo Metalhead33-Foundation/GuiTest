@@ -1,4 +1,5 @@
 #include "LteMarkupColour.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 
 #include <Euphemy/Media/Image/EuphStandardColour.hpp>
 #include <algorithm>
@@ -58,8 +59,8 @@ bool parseHexColour(std::string_view digits, Colour& colour)
 			components[i] = nibbles[i * 2] * 16u + nibbles[i * 2 + 1];
 		}
 	}
-	colour = Colour(float(components[0]) / 255.0f, float(components[1]) / 255.0f,
-					float(components[2]) / 255.0f, float(components[3]) / 255.0f);
+	colour = Colour(Elv::Util::fromUnorm8(components[0]), Elv::Util::fromUnorm8(components[1]),
+					Elv::Util::fromUnorm8(components[2]), Elv::Util::fromUnorm8(components[3]));
 	return true;
 }
 
@@ -98,7 +99,8 @@ bool parseNamedColour(std::string_view specification, Colour& colour)
 	const auto it = palette.find(lowered);
 	if (it == palette.end()) return false;
 	const Euph::Media::Image::PixelRGB_U8& rgb = Euph::Media::Image::getStandardColour(it->second);
-	colour = Colour(float(rgb.r) / 255.0f, float(rgb.g) / 255.0f, float(rgb.b) / 255.0f, 1.0f);
+	colour = Colour(Elv::Util::fromUnorm8(rgb.r), Elv::Util::fromUnorm8(rgb.g),
+					Elv::Util::fromUnorm8(rgb.b), 1.0f);
 	return true;
 }
 

@@ -16,7 +16,9 @@ SOURCES += \
     Util/ElvDynamicLib.cpp \
     Util/ElvEventLoop.cpp \
     Util/ElvPollingEventLoop.cpp \
-    Util/ElvThreadPool.cpp
+    Util/ElvRng.cpp \
+    Util/ElvThreadPool.cpp \
+    Util/ElvUuid.cpp
 
 HEADERS += \
     Io/ElvAsyncCompletion.hpp \
@@ -73,6 +75,7 @@ HEADERS += \
     Util/ElvException.hpp \
     Util/ElvFixedPoint.hpp \
     Util/ElvFixedPointMath.hpp \
+    Util/ElvFixedStack.hpp \
     Util/ElvFreelist.hpp \
     Util/ElvFuzzy.hpp \
     Util/ElvHeapArray.hpp \
@@ -84,7 +87,9 @@ HEADERS += \
     Util/ElvNormDenorm.hpp \
     Util/ElvObserv.hpp \
     Util/ElvRingBuffer.hpp \
+    Util/ElvRng.hpp \
     Util/ElvScopeGuard.hpp \
+    Util/ElvSnowflake.hpp \
     Util/ElvSpanHelpers.hpp \
     Util/ElvStackAllocator.hpp \
     Util/ElvStringhashMap.hpp \
@@ -92,6 +97,7 @@ HEADERS += \
     Util/ElvThreadsafeContainer.hpp \
     Util/ElvThreadsafeQueue.hpp \
     Util/ElvUtilGlobals.hpp \
+    Util/ElvUuid.hpp \
     Util/half.hpp
 
 DISTFILES += \

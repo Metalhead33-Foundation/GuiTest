@@ -1,4 +1,5 @@
 #include "LteSlider.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -9,10 +10,7 @@ namespace Gui {
 namespace {
 
 /** @brief Clamps one component into `[0, 1]`. */
-float clamp01(float value) noexcept
-{
-	return std::clamp(value, 0.0f, 1.0f);
-}
+using Elv::Util::clamp01;
 
 } // namespace
 

@@ -1,4 +1,5 @@
 #include "LteThemeCss.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <exception>
@@ -54,8 +55,7 @@ Text::TextAttributes toAttributes(const ThemeTextStyleDefinition& style)
 std::string baseRuleFor(const ThemeTextStyleDefinition& style)
 {
 	const auto hex = [](float value) {
-		const float clamped = std::clamp(value, 0.0f, 1.0f);
-		const unsigned channel = unsigned(clamped * 255.0f + 0.5f);
+		const unsigned channel = Elv::Util::toUnorm8(value);
 		char text[3];
 		std::snprintf(text, sizeof(text), "%02x", channel);
 		return std::string(text);

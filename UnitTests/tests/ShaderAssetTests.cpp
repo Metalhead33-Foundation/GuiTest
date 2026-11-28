@@ -63,7 +63,7 @@ std::string crossCompile(Kld::ShaderStage stage, const std::vector<std::uint32_t
 TEST_CASE("naga emitted valid SPIR-V for every WGSL asset", "[shader][wgsl][build]")
 {
 	const char* const assets[] = { "triangle.vert.spv", "triangle.frag.spv",
-				       "compute.comp.spv" };
+				       "compute.comp.spv", "light_cluster.comp.spv" };
 	for (const char* asset : assets) {
 		const std::vector<std::uint32_t> words = loadShader(asset);
 		INFO(asset);
@@ -101,6 +101,20 @@ TEST_CASE("the WGSL compute asset cross-compiles with its workgroup size", "[sha
 	CHECK(glsl.find("local_size_x = 64") != std::string::npos);
 	// The storage buffer becomes a std430 SSBO block in GLSL.
 	CHECK(glsl.find("std430") != std::string::npos);
+	CHECK(glsl.find("buffer ") != std::string::npos);
+}
+
+TEST_CASE("the salvaged cluster-light compute shader cross-compiles with its atomics", "[shader][wgsl]")
+{
+	// The GPU half of `Lotte/GFX/LteLightClusters.cpp`. It is the only asset in the tree that
+	// uses storage-buffer atomics, so a regression in how Kaldi's slot model maps onto
+	// GLSL/GLSL-ES would show up here rather than as a silently wrong light list.
+	const std::string glsl =
+		crossCompile(Kld::ShaderStage::Compute, loadShader("light_cluster.comp.spv"));
+	CHECK(glsl.find("local_size_x = 64") != std::string::npos);
+	CHECK(glsl.find("atomicAdd") != std::string::npos);
+	// Compare-exchange is how the shader keeps a cluster's count below its capacity.
+	CHECK(glsl.find("atomicCompSwap") != std::string::npos);
 	CHECK(glsl.find("buffer ") != std::string::npos);
 }
 

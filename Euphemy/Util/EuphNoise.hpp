@@ -11,9 +11,12 @@
  *
  * - **No global RNG.** The legacy `rand_*` overloads called `srand()`/`rand()`, so two
  *   generators running at once (or a generator and a library) fought over one
- *   process-wide state and a "seeded" result was not reproducible. Every seeded
- *   entry point here owns a `std::mt19937`, and every random entry point takes a
- *   callable or a C++ generator, so the caller decides where the entropy comes from.
+ *   process-wide state and a "seeded" result was not reproducible. Every random entry
+ *   point here takes an engine or a callable, and every seeded entry point is a template
+ *   over @ref Elv::Util::SeededRandomEngine whose default instantiation is
+ *   `std::mt19937`: `whiteNoise(output, seed)` keeps its old meaning, and
+ *   `whiteNoise<Elv::Util::Rng>(output, seed)` asks for the Elvavena generator instead.
+ *   Nothing in this header is married to one engine.
  * - **Spans, not raw pointers.** A width/height pair next to a `float*` cannot be
  *   checked; `std::span` makes the size part of the type, and the 2D overloads take
  *   one flat span with explicit extents.
@@ -40,10 +43,13 @@
  *       so every simplex entry point here really is bounded by `[-1, 1]`.
  */
 #include <Euphemy/Config/EuphLib.hpp>
+#include <Elvavena/Util/ElvRng.hpp>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -121,7 +127,7 @@ MH_EUPH_API void whiteNoise(std::span<float> output, std::uint32_t seed);
  * @param output Destination samples.
  * @param rng Generator advanced by the call.
  */
-template <typename Rng>
+template <Elv::Util::UniformRandomEngine Rng>
 void rngWhiteNoise(std::span<float> output, Rng& rng)
 {
 	// The generator's own range is the divisor, so the result stays in [0, 1] for any
@@ -130,6 +136,22 @@ void rngWhiteNoise(std::span<float> output, Rng& rng)
 	for (float& sample : output) {
 		sample = static_cast<float>(rng()) / divisor;
 	}
+}
+
+/**
+ * @brief Fills a span with white noise in `[0, 1]` from a named engine type.
+ * @tparam Engine Seeded engine type; `std::mt19937` is what the non-template overload uses.
+ * @param output Destination samples.
+ * @param seed Seed passed to the engine's constructor.
+ * @note This is the extension point the header's other seeded overloads follow: the
+ *       non-template `whiteNoise(span, seed)` always means `std::mt19937`, and this
+ *       template is how a caller asks for a different engine without the API naming one.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void whiteNoise(std::span<float> output, std::uint32_t seed)
+{
+	Engine engine(seed);
+	rngWhiteNoise(output, engine);
 }
 
 /** @brief Interpolation used when a noise lattice is resampled. */
@@ -277,7 +299,7 @@ MH_EUPH_API void valueNoise2D(std::span<float> output, std::uint32_t outWidth,
  * @param pointCount Number of lattice values.
  * @param interpolation Easing applied between neighbouring lattice values.
  */
-template <typename Rng>
+template <Elv::Util::UniformRandomEngine Rng>
 void rngValueNoise1D(std::span<float> output, Rng& rng, std::uint32_t pointCount,
 					Interpolation interpolation = Interpolation::Linear)
 {
@@ -297,7 +319,7 @@ void rngValueNoise1D(std::span<float> output, Rng& rng, std::uint32_t pointCount
  * @param inHeight Lattice height in samples.
  * @param interpolation Easing applied between four neighbouring lattice values.
  */
-template <typename Rng>
+template <Elv::Util::UniformRandomEngine Rng>
 void rngValueNoise2D(std::span<float> output, std::uint32_t outWidth, std::uint32_t outHeight,
 					Rng& rng, std::uint32_t inWidth, std::uint32_t inHeight,
 					Interpolation interpolation = Interpolation::Linear)
@@ -306,6 +328,42 @@ void rngValueNoise2D(std::span<float> output, std::uint32_t outWidth, std::uint3
 	rngWhiteNoise(std::span<float>(lattice), rng);
 	valueNoise2D(output, outWidth, outHeight, std::span<const float>(lattice), inWidth, inHeight,
 				interpolation);
+}
+
+/**
+ * @brief Fills a span with value noise over a random lattice, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples.
+ * @param seed Seed passed to the engine's constructor.
+ * @param pointCount Number of lattice values.
+ * @param interpolation Easing applied between neighbouring lattice values.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void valueNoise1D(std::span<float> output, std::uint32_t seed, std::uint32_t pointCount,
+				  Interpolation interpolation = Interpolation::Linear)
+{
+	Engine engine(seed);
+	rngValueNoise1D(output, engine, pointCount, interpolation);
+}
+
+/**
+ * @brief Fills a flat destination with value noise over a random lattice, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; `outWidth * outHeight` entries are written.
+ * @param outWidth Destination width in samples.
+ * @param outHeight Destination height in samples.
+ * @param seed Seed passed to the engine's constructor.
+ * @param inWidth Lattice width in samples.
+ * @param inHeight Lattice height in samples.
+ * @param interpolation Easing applied between four neighbouring lattice values.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void valueNoise2D(std::span<float> output, std::uint32_t outWidth, std::uint32_t outHeight,
+				  std::uint32_t seed, std::uint32_t inWidth, std::uint32_t inHeight,
+				  Interpolation interpolation = Interpolation::Linear)
+{
+	Engine engine(seed);
+	rngValueNoise2D(output, outWidth, outHeight, engine, inWidth, inHeight, interpolation);
 }
 
 ///@}
@@ -389,6 +447,48 @@ MH_EUPH_API void perlin2D(std::span<float> output, std::uint32_t width, std::uin
 						std::uint32_t seed, std::uint32_t octaves, float scaleBias = 2.0f,
 						bool shouldNormalize = false);
 
+/**
+ * @brief Fills a span with octave-summed 1D Perlin noise, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples.
+ * @param seed Seed of the engine that generates the lattice.
+ * @param octaves Number of octaves to sum.
+ * @param scaleBias Per-octave frequency multiplier.
+ * @param shouldNormalize Rescale the finished span into `[0, 1]`.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void perlin1D(std::span<float> output, std::uint32_t seed, std::uint32_t octaves,
+			  float scaleBias = 2.0f, bool shouldNormalize = false)
+{
+	Engine engine(seed);
+	std::vector<float> lattice(output.size());
+	rngWhiteNoise(std::span<float>(lattice), engine);
+	perlin1D(output, std::span<const float>(lattice), octaves, scaleBias, shouldNormalize);
+}
+
+/**
+ * @brief Fills a flat destination with octave-summed 2D Perlin noise, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; `width * height` entries are written.
+ * @param width Destination width in samples.
+ * @param height Destination height in samples.
+ * @param seed Seed of the engine that generates the lattice.
+ * @param octaves Number of octaves to sum.
+ * @param scaleBias Per-octave frequency multiplier.
+ * @param shouldNormalize Rescale the finished span into `[0, 1]`.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void perlin2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
+			  std::uint32_t seed, std::uint32_t octaves, float scaleBias = 2.0f,
+			  bool shouldNormalize = false)
+{
+	Engine engine(seed);
+	std::vector<float> lattice(std::size_t(width) * height);
+	rngWhiteNoise(std::span<float>(lattice), engine);
+	perlin2D(output, width, height, std::span<const float>(lattice), octaves, scaleBias,
+			 shouldNormalize);
+}
+
 ///@}
 
 /// @name Bilinear Perlin noise (perlin detail over a bilinear ramp)
@@ -462,6 +562,56 @@ MH_EUPH_API void bilinearPerlin2D(std::span<float> output, std::uint32_t width,
 								float bottomLeft, float bottomRight,
 								float scaleBias = 2.0f, float cornerBias = 0.5f);
 
+/**
+ * @brief Seeded convenience overload of @ref bilinearPerlin1D, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples.
+ * @param seed Seed of the engine that generates the lattice.
+ * @param octaves Number of octaves.
+ * @param valA Ramp value at the first sample.
+ * @param valB Ramp value at the last sample.
+ * @param scaleBias Per-octave frequency multiplier.
+ * @param cornerBias Weight of the ramp relative to the detail.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void bilinearPerlin1D(std::span<float> output, std::uint32_t seed, std::uint32_t octaves,
+					  float valA, float valB, float scaleBias = 2.0f, float cornerBias = 0.5f)
+{
+	Engine engine(seed);
+	std::vector<float> lattice(output.size());
+	rngWhiteNoise(std::span<float>(lattice), engine);
+	bilinearPerlin1D(output, std::span<const float>(lattice), octaves, valA, valB, scaleBias,
+					 cornerBias);
+}
+
+/**
+ * @brief Seeded convenience overload of @ref bilinearPerlin2D, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; `width * height` entries are written.
+ * @param width Destination width in samples.
+ * @param height Destination height in samples.
+ * @param seed Seed of the engine that generates the lattice.
+ * @param octaves Number of octaves.
+ * @param topLeft Ramp value at the top-left corner.
+ * @param topRight Ramp value at the top-right corner.
+ * @param bottomLeft Ramp value at the bottom-left corner.
+ * @param bottomRight Ramp value at the bottom-right corner.
+ * @param scaleBias Per-octave frequency multiplier.
+ * @param cornerBias Weight of the ramp relative to the detail.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void bilinearPerlin2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
+					  std::uint32_t seed, std::uint32_t octaves, float topLeft, float topRight,
+					  float bottomLeft, float bottomRight, float scaleBias = 2.0f,
+					  float cornerBias = 0.5f)
+{
+	Engine engine(seed);
+	std::vector<float> lattice(std::size_t(width) * height);
+	rngWhiteNoise(std::span<float>(lattice), engine);
+	bilinearPerlin2D(output, width, height, std::span<const float>(lattice), octaves, topLeft,
+					 topRight, bottomLeft, bottomRight, scaleBias, cornerBias);
+}
+
 ///@}
 
 /// @name Simplex noise
@@ -476,6 +626,42 @@ using SimplexPermutationTable = std::array<std::uint8_t, 512>;
  * @return A 512-entry table (the 0..255 permutation emitted twice).
  */
 MH_EUPH_API SimplexPermutationTable makeSimplexPermutation(std::uint32_t seed);
+
+/**
+ * @brief Builds a deterministically shuffled simplex permutation table from a caller-owned engine.
+ * @tparam Engine Uniform engine type; anything the standard `<random>` algorithms accept works.
+ * @param engine Engine advanced by the shuffle.
+ * @return A 512-entry table (the 0..255 permutation emitted twice).
+ * @note This is the form a caller wants when the same engine also drives other work: the
+ *       table walk and the noise share one stream instead of two engines seeded alike.
+ */
+template <Elv::Util::UniformRandomEngine Engine>
+SimplexPermutationTable makeSimplexPermutation(Engine& engine)
+{
+	SimplexPermutationTable table {};
+	std::array<std::uint8_t, 256> base {};
+	for (std::size_t index = 0; index < base.size(); ++index) {
+		base[index] = static_cast<std::uint8_t>(index);
+	}
+	std::shuffle(base.begin(), base.end(), engine);
+	for (std::size_t index = 0; index < table.size(); ++index) {
+		table[index] = base[index & 255u];
+	}
+	return table;
+}
+
+/**
+ * @brief Builds a permutation table from a seed, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param seed Seed passed to the engine's constructor.
+ * @return A 512-entry table (the 0..255 permutation emitted twice).
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+SimplexPermutationTable makeSimplexPermutation(std::uint32_t seed)
+{
+	Engine engine(seed);
+	return makeSimplexPermutation(engine);
+}
 
 /**
  * @brief Gradient of the 1D simplex kernel.
@@ -543,6 +729,38 @@ using RandomOffset1D = std::function<std::uint32_t(std::uint32_t max)>;
 
 /** @brief Returns a random 2D lattice offset in `[0, max)` per axis. */
 using RandomOffset2D = std::function<NoisePoint2D(NoisePoint2D max)>;
+
+/**
+ * @brief Builds a sector-offset callable over a caller-owned engine.
+ * @tparam Engine Uniform engine type.
+ * @param engine Engine advanced by every offset draw.
+ * @return A callable suitable for @ref sectorVoronoi1D.
+ * @warning The callable holds a reference to @p engine, so the engine must outlive it.
+ */
+template <Elv::Util::UniformRandomEngine Engine> RandomOffset1D seededOffset1D(Engine& engine)
+{
+	return [&engine](std::uint32_t max) {
+		return max == 0 ? 0u : std::uniform_int_distribution<std::uint32_t>(0, max - 1)(engine);
+	};
+}
+
+/**
+ * @brief Builds a 2D sector-offset callable over a caller-owned engine.
+ * @tparam Engine Uniform engine type.
+ * @param engine Engine advanced by every offset draw.
+ * @return A callable suitable for @ref sectorVoronoi2D.
+ * @warning The callable holds a reference to @p engine, so the engine must outlive it.
+ */
+template <Elv::Util::UniformRandomEngine Engine> RandomOffset2D seededOffset2D(Engine& engine)
+{
+	return [&engine](NoisePoint2D max) {
+		return NoisePoint2D {
+			max.x == 0 ? 0u
+					   : std::uniform_int_distribution<std::uint32_t>(0, max.x - 1)(engine),
+			max.y == 0 ? 0u
+					   : std::uniform_int_distribution<std::uint32_t>(0, max.y - 1)(engine) };
+	};
+}
 
 /**
  * @brief Fills a span with the distance to the nearest of @p points.
@@ -620,6 +838,44 @@ MH_EUPH_API void sectorVoronoi2D(std::span<float> output, std::uint32_t width,
 								std::uint32_t height, std::uint32_t sectorWidth,
 								std::uint32_t sectorHeight, std::uint32_t seed,
 								bool squared = true, bool invert = false);
+
+/**
+ * @brief Seeded convenience overload of @ref sectorVoronoi1D, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples.
+ * @param sectorSize Width of one sector in samples.
+ * @param seed Seed passed to the engine's constructor.
+ * @param invert Mirror the normalized result.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void sectorVoronoi1D(std::span<float> output, std::uint32_t sectorSize, std::uint32_t seed,
+					 bool invert = false)
+{
+	Engine engine(seed);
+	sectorVoronoi1D(output, sectorSize, seededOffset1D(engine), invert);
+}
+
+/**
+ * @brief Seeded convenience overload of @ref sectorVoronoi2D, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; `width * height` entries are written.
+ * @param width Destination width in samples.
+ * @param height Destination height in samples.
+ * @param sectorWidth Width of one sector in samples.
+ * @param sectorHeight Height of one sector in samples.
+ * @param seed Seed passed to the engine's constructor.
+ * @param squared Keep the squared distance instead of the Euclidean one.
+ * @param invert Mirror the normalized result.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void sectorVoronoi2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
+					 std::uint32_t sectorWidth, std::uint32_t sectorHeight, std::uint32_t seed,
+					 bool squared = true, bool invert = false)
+{
+	Engine engine(seed);
+	sectorVoronoi2D(output, width, height, sectorWidth, sectorHeight, seededOffset2D(engine),
+					squared, invert);
+}
 
 ///@}
 
@@ -699,6 +955,27 @@ struct VoronoiOffset {
 using VoronoiOffsetGenerator =
 	std::function<VoronoiOffset(std::uint32_t tileX, std::uint32_t tileY, std::uint32_t tileWidth,
 								std::uint32_t tileHeight)>;
+
+/**
+ * @brief Builds the default random point placement over a caller-owned engine.
+ * @tparam Engine Uniform engine type.
+ * @param engine Engine advanced by every offset draw.
+ * @return A generator that drops one random point inside every tile.
+ * @warning The generator holds a reference to @p engine, so the engine must outlive it.
+ */
+template <Elv::Util::UniformRandomEngine Engine>
+VoronoiOffsetGenerator seededVoronoiOffsets(Engine& engine)
+{
+	return [&engine](std::uint32_t, std::uint32_t, std::uint32_t tileWidth,
+					 std::uint32_t tileHeight) {
+		const auto pick = [&engine](std::uint32_t limit) -> std::int32_t {
+			if (limit == 0) return 0;
+			return static_cast<std::int32_t>(
+				std::uniform_int_distribution<std::uint32_t>(0, limit - 1)(engine));
+		};
+		return VoronoiOffset { pick(tileWidth), pick(tileHeight) };
+	};
+}
 
 /** @brief Everything one pixel needs to know about its neighbourhood. */
 struct VoronoiSample {
@@ -791,6 +1068,69 @@ MH_EUPH_API void voronoiBorder(std::span<float> output, const VoronoiSettings& s
  */
 MH_EUPH_API void voronoiCellIndices(std::span<std::uint32_t> output,
 									const VoronoiSettings& settings, std::uint32_t seed);
+
+/**
+ * @brief Fills a grid with point records placed by a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples.
+ * @param settings Tile grid, metric and normalization.
+ * @param seed Seed passed to the engine's constructor.
+ * @throws std::invalid_argument When the destination span is too small.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void voronoi(std::span<VoronoiSample> output, const VoronoiSettings& settings,
+			 std::uint32_t seed)
+{
+	Engine engine(seed);
+	voronoi(output, settings, seededVoronoiOffsets(engine));
+}
+
+/**
+ * @brief Seeded convenience overload of @ref voronoiDistance, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; one per pixel.
+ * @param settings Tile grid, metric and normalization.
+ * @param seed Seed passed to the engine's constructor.
+ * @throws std::invalid_argument When the destination span is too small.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void voronoiDistance(std::span<float> output, const VoronoiSettings& settings,
+					 std::uint32_t seed)
+{
+	Engine engine(seed);
+	voronoiDistance(output, settings, seededVoronoiOffsets(engine));
+}
+
+/**
+ * @brief Seeded convenience overload of @ref voronoiBorder, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; one per pixel.
+ * @param settings Tile grid, metric and normalization.
+ * @param seed Seed passed to the engine's constructor.
+ * @throws std::invalid_argument When the destination span is too small.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void voronoiBorder(std::span<float> output, const VoronoiSettings& settings, std::uint32_t seed)
+{
+	Engine engine(seed);
+	voronoiBorder(output, settings, seededVoronoiOffsets(engine));
+}
+
+/**
+ * @brief Seeded convenience overload of @ref voronoiCellIndices, using a named engine type.
+ * @tparam Engine Seeded engine type; the non-template overload uses `std::mt19937`.
+ * @param output Destination samples; one per pixel.
+ * @param settings Tile grid and metric.
+ * @param seed Seed passed to the engine's constructor.
+ * @throws std::invalid_argument When the destination span is too small.
+ */
+template <Elv::Util::SeededRandomEngine Engine>
+void voronoiCellIndices(std::span<std::uint32_t> output, const VoronoiSettings& settings,
+						std::uint32_t seed)
+{
+	Engine engine(seed);
+	voronoiCellIndices(output, settings, seededVoronoiOffsets(engine));
+}
 
 ///@}
 

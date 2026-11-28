@@ -1,4 +1,5 @@
 #include "LteMarkupStack.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 
 #include <utility>
 
@@ -31,7 +32,8 @@ void MarkupStack::pushColour(const glm::fvec3& rgb)
 
 void MarkupStack::pushColour(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a)
 {
-	pushColour(Colour(float(r) / 255.0f, float(g) / 255.0f, float(b) / 255.0f, float(a) / 255.0f));
+	pushColour(Colour(Elv::Util::fromUnorm8(r), Elv::Util::fromUnorm8(g),
+					  Elv::Util::fromUnorm8(b), Elv::Util::fromUnorm8(a)));
 }
 
 void MarkupStack::pushFont(std::string familyName)

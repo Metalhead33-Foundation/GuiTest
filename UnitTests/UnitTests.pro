@@ -159,6 +159,7 @@ SOURCES += \
     tests/CssStyleTests.cpp \
     tests/CursorTests.cpp \
     tests/DocumentationTests.cpp \
+    tests/ElvavenaUtilTests.cpp \
     tests/FontRoundTripTests.cpp \
     tests/FormatTranslationTests.cpp \
     tests/GuiSliderTests.cpp \
@@ -172,6 +173,7 @@ SOURCES += \
     tests/KaldiDispatchTests.cpp \
     tests/KaldiGuiRendererTests.cpp \
     tests/KaldiHalTests.cpp \
+    tests/LightClusterTests.cpp \
     tests/LocalizationTests.cpp \
     tests/NativeWindowTests.cpp \
     tests/NetClockRpcTests.cpp \
@@ -204,4 +206,5 @@ DISTFILES += \
     README.md \
     shaders/triangle.vert.wgsl \
     shaders/triangle.frag.wgsl \
-    shaders/compute.comp.wgsl
+    shaders/compute.comp.wgsl \
+    shaders/light_cluster.comp.wgsl

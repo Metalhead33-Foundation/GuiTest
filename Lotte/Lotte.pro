@@ -41,6 +41,7 @@ SOURCES += \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
     GFX/LteKaldiContext.cpp \
+    GFX/LteLightClusters.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteEmbeddedShader.cpp \
@@ -76,6 +77,7 @@ HEADERS += \
     GFX/LteClipSpaceConventions.hpp \
     GFX/LteImageConvert.hpp \
     GFX/LteKaldiContext.hpp \
+    GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
@@ -119,6 +121,7 @@ HEADERS += \
     LotteLib.hpp
 
 DISTFILES += \
+    ../docs/graphics/CLUSTERED_LIGHTS.md \
     ../docs/text/MML_CSS.md \
     ../docs/text/index.md \
     Lotte.pri \
