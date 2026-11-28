@@ -22,6 +22,7 @@
  */
 #include "LtePipeline.hpp"
 #include "LteShaderCache.hpp"
+#include "LteSpirvOptimizer.hpp"
 #include <NagaBridge.h>
 #include <chrono>
 #include <cstring>
@@ -263,7 +264,10 @@ std::string shaderToolchainTag()
 	tag.append(naga_bridge_version());
 	tag.append(" bridge-abi ");
 	tag.append(std::to_string(naga_bridge_abi_version()));
-	tag.append(" vulkan-spirv1.0");
+	tag.append(" vulkan-spirv1.0 ");
+	// The optimizer is part of the identity: an SPIRV-Tools upgrade changes the
+	// bytes of every module, so it has to invalidate the entries the old one wrote.
+	tag.append(spirvOptimizerTag());
 	return tag;
 }
 
@@ -389,6 +393,14 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 		if (words.empty()) {
 			throw std::runtime_error(std::string("Lotte::Gfx::compileShaderProgram: Naga produced no SPIR-V for the ") +
 									 shaderStageName(stage.stage) + " stage");
+		}
+		// Optimize before the cache is offered the bytes: a stored entry is then
+		// already optimized, and a warm start never runs spirv-opt either. A module
+		// spirv-opt refuses is used as Naga wrote it - optimization is never allowed
+		// to fail a compile.
+		SpirvOptimization optimization = optimizeSpirv(words);
+		if (optimization.optimized) {
+			words = std::move(optimization.words);
 		}
 		if (cache != nullptr) {
 			// Offer the fresh module. A store that fails is counted inside the cache

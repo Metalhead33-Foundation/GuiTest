@@ -76,6 +76,20 @@ KaldiContext::KaldiContext(const SDL_SysWMinfo& window, std::uint16_t width,
 	// device derives from it single-inherited, so the cast is the identity.
 	device_ = reinterpret_cast<Kld::Device*>(handle_);
 	capabilities_ = device_->capabilities();
+	// Optional: a backend that links shaders itself accepts the host's artefact
+	// store here. It is probed rather than required, so every backend that does not
+	// have one keeps loading unchanged.
+	if (const MhAttachShaderCache attachCache =
+				library_->sym<MhAttachShaderCache>("kld_attach_shader_cache")) {
+		if (settings.shaderCacheSystem != nullptr) {
+			MhShaderCacheBinding binding {};
+			binding.ioSystem = settings.shaderCacheSystem;
+			binding.directory = settings.shaderCacheDirectory.c_str();
+			binding.log = settings.shaderCacheLog;
+			binding.logUserData = settings.shaderCacheLogUserData;
+			attachedShaderCache_ = attachCache(&binding) != 0;
+		}
+	}
 	// Creation commands recorded before the first frame still have to reach the
 	// backend, so the factory needs the device immediately.
 	resources_.setDevice(device_);

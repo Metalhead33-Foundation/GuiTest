@@ -126,5 +126,10 @@ Whenever calling `git`, always use `--no-pager`.
    the entry while a compiler upgrade drops it. A new cached artefact keeps that rule: derive the
    id with `computeShaderId`, put it under `<root>/<cache target>/<id>.<extension>` using the
    `ShaderCacheTarget`/`ShaderArtifactKind` name tables (never a hand-built string), and let a
-   miss recompile rather than adding an invalidation knob. The reasoning, the measured cost and
-   the reserved GL/D3D directories are in `docs/graphics/SHADER_CACHE.md`.
+   miss recompile rather than adding an invalidation knob. Two more rules follow from it: the
+   optimizer is part of the identity (`shaderToolchainTag()` includes `spirvOptimizerTag()`, so
+   a SPIRV-Tools upgrade invalidates what the old one wrote), and an artefact that only one
+   driver can use is keyed on that driver - `GlProgramCache` mixes `GL_VENDOR`/`GL_RENDERER`/
+   `GL_VERSION` into its key and deliberately lives in its own `gl/`/`gles/` namespace instead of
+   pretending a program binary travels between machines. The reasoning, the measured cost, the
+   SPIR-V optimization step and the per-backend directories are in `docs/graphics/SHADER_CACHE.md`.

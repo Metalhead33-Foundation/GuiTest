@@ -18,7 +18,7 @@ D3D directories are defined and reserved (§7). Audience: anyone touching
 | §4 | What is the on-disk layout, and why that name? |
 | §5 | What does it cost and what does it save, measured? |
 | §6 | What happens when an entry is missing, corrupt or unwritable? |
-| §7 | What is deliberately not done? |
+| §7 | What is the state of the GL, GLES and D3D artefacts? |
 | §8 | Result: does this help the start-up time it was written for? |
 | §9 | References |
 
@@ -125,6 +125,10 @@ Two readings, and the second is the surprising one:
 - **The cache does what it says.** A warm start does not enter Naga at all - the
   counter proves it, and `ShaderCacheTests` asserts it - and six entries cost a
   fifth of a millisecond of I/O to serve.
+
+The same six entries serve the whole GL family as well: `KaldiGL` and `KaldiGLES`
+consume those exact SPIR-V words and translate them to GLSL, so a warm cache removes
+Naga from all three backends and there is nothing GL-specific to store (§7).
 - **Six stages of Naga cost under three milliseconds.** Whatever the owner's
   2.87-second start-up is made of, it is not shader compilation. The cache cannot
   fix it, and on a cold run this machine actually pays *more* for the cache than
@@ -182,19 +186,95 @@ write-then-rename dance is not available; that is why the "reject and let the ne
 store heal it" rule exists.
 
 
-## 7. What is deliberately not done
+## 7. The other backends: what is already true
 
-The layout reserves room for artefacts this branch does not produce. Each row is a
-real plan, not a placeholder, and each is blocked on something concrete:
+Two claims in the first revision of this note were wrong, and checking them changed
+the plan: GLAD was already installed, and the loader it generates for OpenGL ES
+already had `GL_OES_get_program_binary` with both entry points, while desktop GL has
+had `glGetProgramBinary`/`glProgramBinary` since 4.1. Nothing about program binaries
+was ever blocked on the loader.
 
-| Artefact | Directory | Blocked on |
+| Artefact | Directory | State |
 |---|---|---|
-| GLSL for desktop GL and GLES | `gl/`, `gles/` | SPIRV-Cross runs in the backend (`KaldiGLCommon/GlSpirvShader`), not in Lotte, so the backend must call `ShaderCache` with the same id |
-| HLSL and DXIL for D3D11/D3D12 | `d3d11/`, `d3d12/` | FXC/DXC can only be run and validated on Windows; this tree cannot even link those backends on Linux |
-| GL SPIR-V (`ARB_gl_spirv`) | `gl/` | embedding glslang for *GL* SPIR-V needs a GLAD regeneration, and the extension must stay optional with plain GLSL as the fallback |
-| Linked program binaries (`GL_OES_get_program_binary`) | `gles/` | same GLAD regeneration, same optionality |
+| Vulkan SPIR-V | `vulkan/<id>.spv` | **implemented** - what `compileShaderProgram` reads and writes |
+| OpenGL / OpenGL ES | *none needed* | **served from the same entries.** Both GL backends consume those exact words and translate them with SPIRV-Cross, so the cached module removes Naga from their start-up too and only the translation and the driver's own compile remain |
+| GLSL text | `gl/`, `gles/` | the seam exists (`GlslCacheCallbacks` in `GlSpirvShader`) and is unused: the backend would have to name the entry itself, because the id Lotte derives from the WGSL never reaches it (§7.2) |
+| Driver program binaries | `gl/*.bin`, `gles/*.bin` | entry points present (core GL 4.1 and `GL_OES_get_program_binary`); **implemented**: the GL and GLES backends store the driver's linked program and install it again on a warm start, which removes SPIRV-Cross *and* the driver's compile (§7.2) |
+| HLSL and DXIL | `d3d11/`, `d3d12/` | blocked on Windows: FXC/DXC cannot be run or validated here, and the D3D backends do not link on Linux |
 
-Also out of scope, on purpose:
+### 7.1 A rejected experiment: feeding the Vulkan module to `GL_ARB_gl_spirv`
+
+`GL_ARB_gl_spirv` would let desktop GL take the module directly (`glShaderBinary` +
+`glSpecializeShader`) and drop SPIRV-Cross from that backend, which is why it was
+tried. It was measured, it was wrong, and it was reverted:
+
+| Observation | Result |
+|---|---|
+| GLAD regenerated with the extension; six Sandbox stages specialized in the real window | **no error** - accepted and linked |
+| What the GL window showed | near-black rectangles: no atlas texture, no glyphs |
+| The same build with the path disabled | identical to the Vulkan frame, 8 pixels of cursor rounding apart |
+
+**`ARB_gl_spirv` consumes OpenGL SPIR-V.** A Vulkan module (what Naga writes, §2) is a
+different environment profile of the same format: no descriptor sets, a different
+clip-space origin, different interface rules. A driver is not required to reject it,
+and NVIDIA's did not - hence a link that succeeds and pixels that are nonsense. The
+legal desktop chain is Vulkan SPIR-V -> SPIRV-Cross -> GLSL -> glslang (OpenGL
+profile) -> OpenGL SPIR-V, which means **SPIRV-Cross is never skipped on GL**: it
+feeds the glslang step rather than being replaced by the driver. Adding glslang back
+would make the desktop path longer, to save a driver GLSL compile, for about a
+millisecond of shader work per start-up.
+
+So the cache stays as the table says: the GL family reads the `vulkan/` entries and
+translates them. `docs/graphics/SHADERS.md` §5.1 states the same finding from the
+pipeline side, and `Sandbox/README.md` documents the three-backend pixel check that
+caught it.
+
+### 7.2 The driver's linked program: `gl/*.bin`, `gles/*.bin`
+
+A program binary is the strongest artefact available on the GL family. Installing one
+skips SPIRV-Cross, `glShaderSource`, the driver's GLSL compile *and* the link - it is
+the only thing that removes the driver's work rather than shortening it. Both halves
+are implemented:
+
+| Piece | Where |
+|---|---|
+| `glGetProgramBinary` / `glProgramBinary` (core GL 4.1) | `GlExecutorPipelines::linkProgram` |
+| `glGetProgramBinaryOES` / `glProgramBinaryOES` (ES) | the same function, `KALDIGL_IS_GLES` |
+| Store, key policy, entry format | `KaldiGLCommon/GlProgramCache` |
+| The seam | the optional `kld_attach_shader_cache` export, probed by `KaldiContext` |
+
+The seam is what took the design work, because a backend never sees the WGSL-derived
+id - it is handed `Kld::ShaderBinaryDescriptor` and nothing else - and the HAL has no
+command that returns a linked program. Rather than grow the command vocabulary, the
+host hands the backend its own `Elv::Io::System` plus the cache root through one
+optional export, and the backend keeps its own keys in its own namespace:
+
+- the key is a 128-bit hash of the **dialect**, the **driver identity**
+  (`GL_VENDOR`, `GL_RENDERER`, `GL_VERSION`) and the module words of every stage;
+- an entry is `Kglp` + format + length + the driver blob, and a wrong magic, a length
+  mismatch or a driver that rejects the blob all fall through to a normal compile.
+
+The consequence is the one §3 predicted: two namespaces, not one. `vulkan/<id>.spv` is
+named after the source; `gl/<key>.bin` is named after the driver's view of the compiled
+program. Merging them needs the HAL to carry a caller-supplied key and to hand back a
+linked program, which is a contract change nobody needs yet - the entries are per
+backend and per driver anyway, and a program binary must not travel between machines.
+
+Measured on this tree (llvmpipe under Xvfb, one cold and one warm run):
+
+```text
+cold: [shadercache] stored linked program (4932 bytes) as 69ae0a37-...
+      [shadercache] stored linked program (5437 bytes) as c95a2690-...
+      [shadercache] stored linked program (6445 bytes) as 69f56027-...
+warm: [shadercache] linked program served from the cache   (x3)
+      [shadercache] 6 hit(s), 0 miss(es); compiler ran 0.00 ms, cache I/O 0.21 ms
+```
+
+The warm frame is pixel-identical to the Vulkan one, which is the check that matters:
+`glProgramBinary` can "succeed" and still be wrong (`GL_LINK_STATUS` is re-read after
+installing, and a rejection compiles instead).
+
+### 7.3 Out of scope, on purpose
 
 - **A purge or a size budget.** Deleting entries correctly needs a policy (by age,
   by compiler version, by total size) and a lock against a concurrent run. The
@@ -222,6 +302,7 @@ to the question it was built for.
 | A warm start never runs the compiler | proven: `compileNanos == 0` with six hits, and the words are byte-identical to a fresh compile |
 | The cache survives a compiler upgrade | proven by construction: the toolchain tag is part of the id |
 | The cache survives renaming a shader | proven by construction: the debug name is not part of the id |
+| The GL family reuses the Vulkan entries | proven by running the Sandbox on `libKaldiGL.so` and `libKaldiGLES.so`: 6 hits, 0 misses, and the frames match the Vulkan one to within eight cursor pixels |
 | The cache shortens start-up on this machine | **no**: it saves 0.9 ms of compilation and costs about 0.1 ms warm, but a cold run costs one ~300 ms search-path walk |
 | Shader compilation explains the 2.87-second start-up | **no**: six stages of Naga take under three milliseconds |
 

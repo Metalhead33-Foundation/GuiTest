@@ -15,10 +15,11 @@ only target one GLSL dialect at a time.
 | `EglDisplay.hpp` / `EglDisplay.cpp` | Reference-counted `EGLDisplay` owner shared by every EGL context, plus `eglErrorName()` |
 | `EglContext.hpp` / `EglContext.cpp` | EGL implementation of `Context`: window surface, `ContextConfig`-driven config/context attributes, error reporting |
 | `GlUtil.hpp` / `GlUtil.cpp` | Euphemy `Format` -> GL format translation, `DecodeTarget`/`ImageView` uploads, `Kld::VertexDescriptor` -> vertex attribute state (classic and explicit-binding overloads), `Kld::BufferMapAccess` -> `GL_MAP_*` bits |
-| `GlSpirvShader.hpp` / `GlSpirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL / GLSL ES text through SPIRV-Cross, with optional external cache hooks; the input is HLSL authored at Shader Model 4/5 level and compiled to SPIR-V 1.0 by Lotte (see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)) |
+| `GlSpirvShader.hpp` / `GlSpirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> GLSL / GLSL ES text through SPIRV-Cross, with optional external cache hooks; the input is the Vulkan SPIR-V 1.0 Lotte emits from WGSL (see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)). This is the only shader path for both dialects: loading the module directly through `GL_ARB_gl_spirv` was tried and rendered black (see the TODO list below) |
 | `GlDeviceConfig.hpp` / `GlDeviceConfig.cpp` | `DeviceConfig` (context + executor policy) and its `Kld::ConfigProvider`: UT-inspired keys (`bGlDebugLabels`, `bGlForceNearestFiltering`, `bGlForceTrilinear`, `fGlTextureLodBias`, `fGlMaxAnisotropy`, `iGlMaxTextureSize`) composed with the context fields |
 | `GlCommandExecutor.hpp` / `GlCommandExecutor.cpp` | The `Kld::Device::processCommandQueue()` implementation and its dispatch stream, handle registries, tracked state, frame/present path, clears, render passes and debug labels |
 | `GlExecutorResources.cpp` / `GlExecutorPipelines.cpp` / `GlExecutorTransfer.cpp` | Resource creation/updates, SPIR-V pipelines + binding + draw handlers, and copies/readbacks/queries/fences |
+| `GlProgramCache.hpp` / `GlProgramCache.cpp` | `ProgramCache` - the driver's linked programs, stored through the host's `Elv::Io::System` as `<root>/<gl|gles>/<key>.bin`. The key is a 128-bit hash of the dialect, the driver identity and the module words of every stage, because a program binary is only valid on the driver that produced it; `linkProgram()` tries an entry first, re-checks `GL_LINK_STATUS` after installing it, and stores the freshly linked program afterwards |
 | `GlExecutorMapping.hpp` | Inline Kaldi -> GL enum tables (blend, compare, stencil, filters, wrapping, index type, barriers, formats) shared by the executor translation units |
 | `KaldiGLCommon.pri` | Adds the include path and exposes `$$KALDIGL_COMMON_SOURCES` / `$$KALDIGL_COMMON_HEADERS` |
 
@@ -189,11 +190,56 @@ values clamped, text re-parsed).
 
 ## Why a shared directory instead of `glad/`?
 
-`glad/` is vendored third-party loader code and is regenerated from
-<https://gen.glad.sh>; hand-written backend code must not be mixed into it.
+`glad/` is vendored third-party loader code and is regenerated with the `glad2`
+tool; hand-written backend code must not be mixed into it.
 `KaldiGLCommon/` follows the same pattern the repository already uses for
 `Kaldi/Kaldi.pri`: an include path plus a source list that consuming projects
 pull in. Nothing here is a subproject, so `Project.pro` does not list it.
+
+### Regenerating the loader
+
+The generated headers record the exact command in their banner, and that banner is
+the specification to regenerate with: `glad` adds the extensions the requested ones
+imply, so a hand-edited list and a regenerated one drift apart silently. The
+committed desktop set is `gl:core=4.3` and the committed ES set is `gles2=3.2`, each
+with the extension list its header prints; an extension that is not in that list
+does not exist as far as the backends are concerned, whatever the driver offers.
+
+```sh
+cd "$REPO"
+python3 -m glad --api='gl:core=4.3' --extensions='the list from the gl.h banner' \
+    --out-path=glad --reproducible c --alias --loader
+```
+
+What the current lists do and do not contain is worth knowing before planning work
+around them: `GL_OES_get_program_binary` (both entry points) is already in the ES
+set, `glGetProgramBinary`/`glProgramBinary` are core 4.1 and already in the desktop
+set, and `GL_ARB_gl_spirv` is in neither - it was added, tried and removed again
+(see the TODOs).
+
+## TODOs and known gaps
+
+- **No direct SPIR-V loading, because OpenGL cannot take it.** `GL_ARB_gl_spirv`
+  consumes **OpenGL** SPIR-V, not the Vulkan SPIR-V Naga writes: it is a different
+  environment profile of the format, and producing it needs a GLSL front end with the
+  OpenGL target (`glslang`). The desktop chain is therefore Vulkan SPIR-V ->
+  SPIRV-Cross (this file) -> GLSL -> glslang -> OpenGL SPIR-V, so SPIRV-Cross is never
+  skipped. Handing the Vulkan module to `glShaderBinary` was tried: every stage
+  specialized, the program linked, and the window rendered near-black - the driver
+  does not validate the environment. The gain it would have bought is the driver's
+  GLSL compile, for about a millisecond of shader work per start-up; the extension is
+  not in the committed loader and the code was reverted. See
+  [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) §5.1.
+- **Program binaries are cached per driver, not per shader.** `GlProgramCache` keys an
+  entry on the dialect, the driver identity and the module words of every stage, because
+  a program binary is only valid on the driver that produced it. That is a second
+  namespace next to Lotte's `vulkan/<id>.spv`: a backend never sees the WGSL-derived id,
+  and giving it one would be a HAL contract change (`docs/graphics/SHADER_CACHE.md` §7.2).
+- **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
+  dialect rather than temporary.
+- **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded
+  command stream, not pixels; the three-backend visual check is the recipe in
+  [`../Sandbox/README.md`](../Sandbox/README.md).
 
 ## Dialect differences that are handled here
 

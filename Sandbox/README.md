@@ -32,9 +32,13 @@ and prints its size and SPIR-V magic, so the build-time half of the Naga experim
 on every run; the runtime half is Lotte's GUI/text pipelines. Both paths are described in
 [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md).
 
-Compiled shaders are cached: `GameSystem` builds a `Lotte::Gfx::ShaderCache` over the PhysFS
-system, so the six stages of the GUI and text pipelines are stored in
-`overwrite/shadercache/vulkan/<id>.spv` the first time and read back from there afterwards.
+Compiled shaders are cached in two layers, and `GameSystem` sets both up over the same PhysFS
+system. Lotte's `ShaderCache` stores the six stages of the GUI and text pipelines as
+`overwrite/shadercache/vulkan/<id>.spv` and reads them back afterwards; on the GL family the
+same store is handed to the backend, which additionally keeps the driver's linked program as
+`overwrite/shadercache/gl/<key>.bin` (or `gles/`) - the only artefact that also removes the
+driver's compile. A warm run therefore reports six SPIR-V hits and three linked programs served
+from the cache, with the compiler at 0.00 ms.
 `[Graphics] bShaderCache = false` in `config.ini` turns it off, and the start-up log reports what
 it did:
 
@@ -46,6 +50,40 @@ That line is the measurement the cache exists to make possible: on this machine 
 compile in under three milliseconds, so the shader compiler is not what makes the sandbox slow
 to start. The numbers, and the one ~300 ms cost a cold run pays for probing a mounted USB drive,
 are in [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md).
+
+## Verifying the three backends
+
+The frame a backend produces can be compared without a compositor and without a GPU:
+`Xvfb` keeps the framebuffer in server memory, so capturing the virtual screen returns
+what the backend drew, and Mesa's software drivers cover every API at once -
+`lavapipe` for Vulkan, `llvmpipe` for OpenGL and OpenGL ES.
+
+```sh
+Xvfb :99 -screen 0 1024x768x24 &
+# sBackendLibrary lives in overwrite/config.ini; change it per run.
+DISPLAY=:99 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+    ./Sandbox/Sandbox &                                   # libKaldiVK.so
+DISPLAY=:99 xwd -root -silent | magick xwd:- -crop 640x480+0+0 +repage vk.png
+
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 ./Sandbox/Sandbox &   # libKaldiGL.so
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 \
+    __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    ./Sandbox/Sandbox &                                   # libKaldiGLES.so
+
+magick compare -metric AE vk.png gl.png null:      # 8 pixels: cursor rounding
+magick compare -metric AE vk.png gles.png null:    # the same 8
+```
+
+A backend that renders nothing does not fail loudly: it produces a uniform fill and a
+handful of distinct colours instead of roughly 4200. That is how the `ARB_gl_spirv`
+experiment was caught - every stage specialized and the program linked, and the window
+came out near-black (see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) §5.1).
+
+**Note.** A capture of a *GPU-backed* window through `XGetImage` is not reliable without a
+compositor, for OpenGL and Vulkan alike: the pixels are presented, not copied into the
+X server. The virtual display above exists to make the capture trustworthy, so compare
+frames that came from it and not from the real screen.
+
 
 ## JavaScript
 

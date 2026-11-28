@@ -19,7 +19,7 @@ or changing a shader-asset rule.
 | Compilation (run time) | `Lotte::Gfx::compileShaderProgram()` → `libnaga_bridge` | WGSL or GLSL → **Vulkan SPIR-V 1.0**; Naga parses, validates, and writes one module per requested entry point |
 | Compilation (build time) | `UnitTests/UnitTests.pro`, `Sandbox/Sandbox.pro` → `naga-cli` | the `.wgsl` assets → `.spv`, with the same target and the same coordinate-space choice as the runtime path |
 | Vulkan | `KaldiVK` | consumes the SPIR-V words as-is (`Kld::ShaderBinaryDescriptor`), no cross-compiler |
-| OpenGL / OpenGL ES | `KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross |
+| OpenGL / OpenGL ES | `KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross. Desktop GL could load the module directly through `GL_ARB_gl_spirv`; that was tried and the module rendered black, so the translation is still the only path (see the note on GL below) |
 | Direct3D 11 / 12 | `KaldiD3DCommon/D3DSPirvShader` | SPIR-V → HLSL through SPIRV-Cross (Shader Model 5.0 / 5.1) |
 
 The consequences that matter when authoring a shader:
@@ -173,6 +173,45 @@ Lost or made worse:
   either path.
 - **Shaders had to be rewritten.** Every HLSL source in the tree (the GUI and text
   pipelines, three test assets) became WGSL, which is the bulk of the diff.
+
+### 5.1 A rejected shortcut: feeding the Vulkan module to `GL_ARB_gl_spirv`
+
+`GL_ARB_gl_spirv` lets a desktop GL driver take a module through `glShaderBinary` +
+`glSpecializeShader`, and it is tempting to hand it the blob this pipeline already
+has. That is wrong, and it was tried before the reason was written down here:
+
+| Observation | Result |
+|---|---|
+| GLAD regenerated with the extension; six Sandbox stages passed to `glShaderBinary` | **no error**: every stage specialized and the program linked |
+| What the GL window showed | near-black rectangles: no atlas texture, no glyphs |
+| The same build with the extension path removed (SPIRV-Cross again) | identical to the Vulkan frame, 8 pixels of cursor rounding apart |
+
+**`ARB_gl_spirv` consumes OpenGL SPIR-V, not Vulkan SPIR-V.** They are two
+environment profiles of the same binary format: an OpenGL module has to satisfy the
+OpenGL rules (`spirv-val --target-env opengl4.3`), where the descriptor set carries
+no meaning, the clip-space origin is the other one, and the interface rules are
+different. A Vulkan module is not a legal input, and a driver is not obliged to
+reject it - NVIDIA's did not, which is why the failure looked like a rendering bug
+instead of a load error.
+
+So the desktop GL chain is, and stays:
+
+```text
+WGSL -> Naga -> Vulkan SPIR-V -> SPIRV-Cross -> GLSL -> glslang (OpenGL profile)
+     -> OpenGL SPIR-V -> glShaderBinary + glSpecializeShader -> driver
+```
+
+**SPIRV-Cross cannot be skipped.** It is what turns the one blob every backend
+shares into the GLSL that glslang needs, and glslang is what produces a module the
+GL driver may legally consume. Adding glslang back would make the desktop path
+*longer* than the translation it replaces, to save the driver's own GLSL compile -
+for work that measures at about a millisecond per start-up on this tree (§5). The
+extension is therefore not in the committed loader, the code was reverted, and
+`GlSpirvShader` remains the only desktop path.
+
+The lasting lesson is the verification one: a shader that *links* can still render
+garbage, so a backend change is done when the pixels have been compared. That is what
+`Sandbox/README.md` documents for Vulkan, OpenGL and OpenGL ES.
 
 
 ## 6. Acceptance gate and result

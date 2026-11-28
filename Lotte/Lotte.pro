@@ -26,6 +26,18 @@ include($$PWD/../NagaBridge/naga.pri)
 # Might. No guarantees. Still, to be considered, to keep the library lean.
 LIBS += -lassimp
 
+# spirv-opt post-processing (SPIRV-Tools). Optional: without the library Lotte stores
+# Naga's module unoptimized and reports that in the toolchain tag, which keeps the
+# tree buildable on a host that has no SPIRV-Tools while making the difference
+# visible instead of silent.
+CONFIG += link_pkgconfig
+system(pkg-config --exists SPIRV-Tools) {
+    PKGCONFIG += SPIRV-Tools
+    DEFINES += LTE_WITH_SPIRV_TOOLS
+} else {
+    message("SPIRV-Tools not found: SPIR-V optimization is disabled")
+}
+
 # CSS support for MML is optional. libcss (NetSurf) is a C library needed by one
 # module only, and `Text/LteCssStyle.cpp` compiles to nothing without the define,
 # so the library keeps building on hosts that do not have it installed. The vendored
@@ -42,6 +54,7 @@ SOURCES += \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteShaderCache.cpp \
+    GFX/LteSpirvOptimizer.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/LteCursor.cpp \
     Gui/LteGuiRenderable.cpp \
@@ -78,6 +91,7 @@ HEADERS += \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
     GFX/LteShaderCache.hpp \
+    GFX/LteSpirvOptimizer.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \

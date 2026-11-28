@@ -13,7 +13,12 @@ include(../Kaldi/Kaldi.pri)
 # each backend separately so the GLES_IMPLEMENTATION dialect switch works.
 include(../KaldiGLCommon/KaldiGLCommon.pri)
 
-# Shader cross-compilation support (SPIR-V -> GLSL ES) is a backend concern.
+# The host attaches its own shader-artefact store through `kld_attach_shader_cache`,
+# so the driver's linked-program binaries are written through `Elv::Io::System`
+# rather than a backend-private file API. That is the same dependency KaldiVK has.
+LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
+
+# Shader cross-compilation support (SPIR-V -> GLSL) is a backend concern.
 LIBS += -lspirv-cross-core -lspirv-cross-glsl
 
 # Avoid build errors with no files:

@@ -4,10 +4,13 @@
  */
 #include "GlCommandExecutor.hpp"
 #include "GlExecutorMapping.hpp"
+#include "GlProgramCache.hpp"
 #include "GlSpirvShader.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace KALDIGL_NS {
@@ -66,6 +69,67 @@ std::string programInfoLog(GLuint program)
 	return std::string(text.data());
 }
 
+/**
+ * @brief Reports whether the driver exposes a program-binary entry point pair.
+ * @return True when both retrieval and installation are available.
+ */
+bool canMoveProgramBinaries() noexcept
+{
+#if KALDIGL_IS_GLES
+	// The ES extension is preferred; glad aliases it to the ES 3.0 core entry points
+	// when the driver only has those, so a null here means neither exists.
+	return glad_glGetProgramBinaryOES != nullptr && glad_glProgramBinaryOES != nullptr;
+#else
+	return glad_glGetProgramBinary != nullptr && glad_glProgramBinary != nullptr;
+#endif
+}
+
+/** @brief Installs a driver program blob into @p program. */
+void installProgramBinary(GLuint program, std::uint32_t binaryFormat,
+						  std::span<const std::uint8_t> bytes) noexcept
+{
+#if KALDIGL_IS_GLES
+	glProgramBinaryOES(program, static_cast<GLenum>(binaryFormat), bytes.data(),
+					   static_cast<GLint>(bytes.size()));
+#else
+	glProgramBinary(program, static_cast<GLenum>(binaryFormat), bytes.data(),
+					static_cast<GLsizei>(bytes.size()));
+#endif
+}
+
+/**
+ * @brief Reads the driver's compiled program back.
+ * @return True when the driver produced a non-empty blob.
+ */
+bool fetchProgramBinary(GLuint program, std::uint32_t& binaryFormat,
+						std::vector<std::uint8_t>& bytes)
+{
+	GLint length = 0;
+#if KALDIGL_IS_GLES
+	glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH_OES, &length);
+#else
+	glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
+#endif
+	if (length <= 0) {
+		return false;
+	}
+	bytes.resize(static_cast<std::size_t>(length));
+	GLsizei written = 0;
+	GLenum format = 0;
+#if KALDIGL_IS_GLES
+	glGetProgramBinaryOES(program, length, &written, &format, bytes.data());
+#else
+	glGetProgramBinary(program, length, &written, &format, bytes.data());
+#endif
+	if (written <= 0) {
+		bytes.clear();
+		return false;
+	}
+	bytes.resize(static_cast<std::size_t>(written));
+	binaryFormat = format;
+	return true;
+}
+
 } // namespace
 
 Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* binaries,
@@ -74,6 +138,34 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 	if (binaries == nullptr || count == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand,
 			    "a pipeline needs at least one shader binary");
+	}
+	// The driver's own compiled program is the only artefact that also removes the
+	// driver's work, so when the host attached a store it is tried first. Every
+	// failure below falls through to the normal compile path, because a cache must
+	// never be able to break pipeline creation.
+	const GlProgramKey cacheKey = canMoveProgramBinaries()
+			? ProgramCache::keyFor(binaries, count) : GlProgramKey {};
+	if (!cacheKey.empty()) {
+		std::uint32_t binaryFormat = 0;
+		std::vector<std::uint8_t> blob;
+		if (ProgramCache::load(cacheKey, binaryFormat, blob)) {
+			program = glCreateProgram();
+			if (program == 0) {
+				return fail(Kld::HalStatusCode::AllocationFailed,
+					    "glCreateProgram returned no name");
+			}
+			installProgramBinary(program, binaryFormat, blob);
+			GLint restored = 0;
+			glGetProgramiv(program, GL_LINK_STATUS, &restored);
+			if (restored == GL_TRUE) {
+				ProgramCache::report("linked program served from the cache");
+				return Kld::HalOk;
+			}
+			// A blob from another driver, or a stale one: drop it and compile.
+			glDeleteProgram(program);
+			program = 0;
+			ProgramCache::report("cached program binary rejected; compiling");
+		}
 	}
 	program = glCreateProgram();
 	if (program == 0) {
@@ -117,6 +209,10 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 		glAttachShader(program, shader);
 		shaders.push_back(shader);
 	}
+	if (!cacheKey.empty()) {
+		// Without the hint a driver may link in a way it cannot hand back.
+		glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+	}
 	glLinkProgram(program);
 	GLint linked = 0;
 	glGetProgramiv(program, GL_LINK_STATUS, &linked);
@@ -129,6 +225,18 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 	for (const GLuint shader : shaders) {
 		glDetachShader(program, shader);
 		glDeleteShader(shader);
+	}
+	if (!cacheKey.empty()) {
+		std::uint32_t binaryFormat = 0;
+		std::vector<std::uint8_t> blob;
+		if (fetchProgramBinary(program, binaryFormat, blob)
+				&& ProgramCache::store(cacheKey, binaryFormat, blob)) {
+			std::string message = "stored linked program (";
+			message.append(std::to_string(blob.size()));
+			message.append(" bytes) as ");
+			message.append(cacheKey.toString());
+			ProgramCache::report(message.c_str());
+		}
 	}
 	return Kld::HalOk;
 }

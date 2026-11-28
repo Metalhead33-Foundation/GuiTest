@@ -42,6 +42,7 @@
 #include <Kaldi/KldHal.hpp>
 #include <Elvavena/Util/ElvDynamicLib.hpp>
 #include <SDL2/SDL_syswm.h>
+#include <Elvavena/Io/ElvIoSystem.hpp>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -60,6 +61,22 @@ struct KaldiContextSettings {
 	std::string backendLibrary = "libKaldiVK.so";
 	/** @brief Linear RGBA the window is cleared to every frame. */
 	float clearColor[4] = { 0.05f, 0.06f, 0.09f, 1.0f };
+	/**
+	 * @brief Optional store for backend-side shader artefacts.
+	 *
+	 * A backend that links shaders itself can keep the driver's compiled program,
+	 * which is the only artefact that also removes the driver's compile from a warm
+	 * start. It receives this system and @ref shaderCacheDirectory through the
+	 * optional `kld_attach_shader_cache` export; backends without that export
+	 * (KaldiVK consumes SPIR-V directly) ignore both fields.
+	 */
+	Elv::Io::System* shaderCacheSystem = nullptr;
+	/** @brief Cache root handed to the backend; it appends `gl` or `gles` itself. */
+	std::string shaderCacheDirectory = "/shadercache";
+	/** @brief Optional sink for the backend's own cache diagnostics. */
+	void (*shaderCacheLog)(void* userData, const char* message) = nullptr;
+	/** @brief Forwarded to @ref shaderCacheLog unchanged. */
+	void* shaderCacheLogUserData = nullptr;
 };
 
 /** @brief Run-time-loaded Kaldi backend, its device, and the recording dispatcher. */
@@ -100,6 +117,13 @@ public:
 	std::string_view backendVersion() const noexcept { return backendVersion_; }
 	/** @brief The HAL contract version the device reports. */
 	std::string halVersionName() const;
+
+	/**
+	 * @brief Reports whether the backend accepted a shader-artefact store.
+	 * @return True when the backend exports `kld_attach_shader_cache`, a store was
+	 *         configured and the attach call succeeded.
+	 */
+	bool hasShaderCache() const noexcept { return attachedShaderCache_; }
 
 	/** @brief The dispatcher every resource and frame command is recorded into. */
 	CommandBuffer& commands() noexcept { return commands_; }
@@ -142,6 +166,8 @@ private:
 	std::string rendererName_;
 	std::string backendVersion_;
 	float clearColor_[4] = { 0.05f, 0.06f, 0.09f, 1.0f };
+	/** @brief True when the backend accepted the host's artefact store. */
+	bool attachedShaderCache_ = false;
 	/** @brief Recording dispatcher; destroyed before the device. */
 	CommandBuffer commands_;
 	/** @brief Factory over @ref commands_ and @ref device_. */

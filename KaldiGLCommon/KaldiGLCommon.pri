@@ -30,7 +30,8 @@ KALDIGL_COMMON_SOURCES += \
     $$PWD/GlCommandExecutor.cpp \
     $$PWD/GlExecutorResources.cpp \
     $$PWD/GlExecutorPipelines.cpp \
-    $$PWD/GlExecutorTransfer.cpp
+    $$PWD/GlExecutorTransfer.cpp \
+    $$PWD/GlProgramCache.cpp
 
 KALDIGL_COMMON_HEADERS += \
     $$PWD/GlBackend.hpp \
@@ -43,5 +44,6 @@ KALDIGL_COMMON_HEADERS += \
     $$PWD/GlUtil.hpp \
     $$PWD/GlCapabilities.hpp \
     $$PWD/GlCommandExecutor.hpp \
-    $$PWD/GlExecutorMapping.hpp
+    $$PWD/GlExecutorMapping.hpp \
+    $$PWD/GlProgramCache.hpp
 

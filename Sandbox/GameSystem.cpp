@@ -77,6 +77,12 @@ void postQuitEvent()
 	SDL_PushEvent(&quitEvent);
 }
 
+/** @brief Routes a backend's shader-cache diagnostics into the SDL log. */
+void logShaderCacheMessage(void*, const char* message)
+{
+	SDL_Log("[shadercache] %s", message != nullptr ? message : "");
+}
+
 /** @brief Short name of a clip-space y axis, for the startup log. */
 const char* clipSpaceAxisName(Kld::ClipSpaceYAxis axis) noexcept
 {
@@ -192,6 +198,21 @@ void GameSystem::startGraphics()
 	for (int index = 0; index < 4; ++index) {
 		settings.clearColor[index] = clearColor[index];
 	}
+	// Compiled shaders are content-addressed, so the GUI and text pipelines are
+	// compiled once per source/compiler pair instead of once per launch. The
+	// directory lives under the write dir PhysFS was given in `main()`, and the same
+	// store is offered to the backend for its own artefacts (a driver's linked
+	// program cannot be produced by Lotte, which never sees a GL context).
+	if (config.getBool("Graphics", "bShaderCache", true)) {
+		Lotte::Gfx::ShaderCacheSettings cacheSettings;
+		cacheSettings.iosys = &iosys;
+		cacheSettings.directory = "/shadercache";
+		shaderCache = std::make_unique<Lotte::Gfx::ShaderCache>(cacheSettings);
+		settings.shaderCacheSystem = cacheSettings.iosys;
+		settings.shaderCacheDirectory = cacheSettings.directory;
+		settings.shaderCacheLog = logShaderCacheMessage;
+		settings.shaderCacheLogUserData = nullptr;
+	}
 	try {
 		kaldi = std::make_unique<Lotte::Gfx::KaldiContext>(windowInfo,
 				std::uint16_t(width), std::uint16_t(height), settings);
@@ -200,15 +221,8 @@ void GameSystem::startGraphics()
 			kaldi->backendVersion().data(),
 			clipSpaceAxisName(kaldi->resources().conventions().yAxis()),
 			static_cast<unsigned>(packedColor));
-		// Compiled shaders are content-addressed, so the GUI and text pipelines are
-		// compiled once per source/compiler pair instead of once per launch. The
-		// directory lives under the write dir PhysFS was given in `main()`.
-		if (config.getBool("Graphics", "bShaderCache", true)) {
-			Lotte::Gfx::ShaderCacheSettings cacheSettings;
-			cacheSettings.iosys = &iosys;
-			cacheSettings.directory = "/shadercache";
-			shaderCache = std::make_unique<Lotte::Gfx::ShaderCache>(cacheSettings);
-		}
+		SDL_Log("[shadercache] backend artefact store: %s",
+			kaldi->hasShaderCache() ? "attached" : "not available");
 		Lotte::Gui::KaldiGuiRendererSettings guiSettings;
 		guiSettings.viewportWidth = std::uint16_t(width);
 		guiSettings.viewportHeight = std::uint16_t(height);

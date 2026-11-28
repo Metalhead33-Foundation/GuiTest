@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <KaldiGLCommon/GlSpirvShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteSpirvOptimizer.hpp>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
@@ -260,4 +261,37 @@ TEST_CASE("Lotte pipelines own their binaries and expose Kaldi views", "[shader]
 	pipeline.setVertexAttributes({ makeAttribute("POSITION", 0, Kld::PrimitiveType::F32x2, 0) }, 8);
 	CHECK(pipeline.vertexInput().stride == 8);
 	CHECK(pipeline.vertexInput().descriptors.size() == 1);
+}
+
+/**
+ * @brief The `-O` step must leave a valid module and be a fixed point.
+ *
+ * A second pass over an already optimized module is the cheapest end-to-end check of
+ * the optimizer: the words still start with the SPIR-V magic, the call succeeds, and
+ * optimizing again cannot make the module bigger. It also keeps `spirvOptimizerTag()`
+ * honest, because that string is part of every shader cache key.
+ */
+TEST_CASE("The SPIR-V optimizer keeps a compiled module valid", "[shader][spirvopt]")
+{
+	using namespace Lotte::Gfx;
+
+	const std::vector<ShaderStageSource> stages = {
+		{ Kld::ShaderStage::Vertex, wgslVertexSource, "opt.vert.wgsl" },
+	};
+	const std::vector<ShaderBinary> binaries = compileShaderProgram(nullptr, stages);
+	REQUIRE(binaries.size() == 1);
+	REQUIRE_FALSE(binaries.front().words().empty());
+	CHECK(binaries.front().words().front() == spirvMagic);
+
+	const std::string tag = spirvOptimizerTag();
+	CHECK_FALSE(tag.empty());
+	CHECK(tag.find("spirv-opt") != std::string::npos);
+
+	SpirvOptimization again = optimizeSpirv(binaries.front().words());
+	REQUIRE_FALSE(again.words.empty());
+	CHECK(again.words.front() == spirvMagic);
+	CHECK(again.words.size() <= binaries.front().words().size());
+	if (spirvOptimizerAvailable()) {
+		CHECK(again.optimized);
+	}
 }

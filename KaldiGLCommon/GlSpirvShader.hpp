@@ -4,11 +4,21 @@
  * @file GlSpirvShader.hpp
  * @brief SPIR-V to GLSL / GLSL ES cross-compilation shared by KaldiGL and KaldiGLES.
  *
- * Kaldi's HAL contract is SPIR-V-only (`Kld::ShaderBinaryDescriptor`), so every
- * GL-family backend has to turn those words back into GLSL text that
- * `glShaderSource()` can consume. That translation is identical for desktop
+ * Kaldi's HAL contract is SPIR-V-only (`Kld::ShaderBinaryDescriptor`) and that blob
+ * is always Vulkan SPIR-V, so every GL-family backend has to turn it back into GLSL
+ * text that `glShaderSource()` consumes. That translation is identical for desktop
  * OpenGL and OpenGL ES apart from the version, the `es` flag and the default
  * precisions - which is exactly what `GlslOptions` parameterises.
+ *
+ * @note This is the only shader path for **both** dialects, and it has to be.
+ * `GL_ARB_gl_spirv` does **not** consume Vulkan SPIR-V: it takes OpenGL SPIR-V, a
+ * different environment profile of the same format, which only a GLSL front end
+ * (`glslang` with the OpenGL target) can produce. The chain on desktop GL is
+ * therefore Vulkan SPIR-V -> this translation -> GLSL -> glslang -> OpenGL SPIR-V,
+ * and feeding the Vulkan module to `glShaderBinary` directly is not a shortcut but a
+ * bug: the driver need not reject it, and the one that was tried linked happily and
+ * drew near-black frames. OpenGL ES has no SPIR-V loader at all. The measurement is
+ * in `docs/graphics/SHADERS.md` §5.1.
  *
  * This header used to live in `KaldiGL/` and carried the legacy
  * `ShaderModuleCreateInfo(Ref)` structs. Both are gone: the entry points either
