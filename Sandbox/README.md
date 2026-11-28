@@ -32,18 +32,19 @@ and prints its size and SPIR-V magic, so the build-time half of the Naga experim
 on every run; the runtime half is Lotte's GUI/text pipelines. Both paths are described in
 [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md).
 
-Compiled shaders are cached in two layers, and `GameSystem` sets both up over the same PhysFS
-system. Lotte's `ShaderCache` stores the six stages of the GUI and text pipelines as
-`overwrite/shadercache/vulkan/<id>.spv` and reads them back afterwards; on the GL family the
-same store is handed to the backend, which additionally keeps the driver's linked program as
-`overwrite/shadercache/gl/<key>.bin` (or `gles/`) - the only artefact that also removes the
-driver's compile. A warm run therefore reports six SPIR-V hits and three linked programs served
-from the cache, with the compiler at 0.00 ms.
-`[Graphics] bShaderCache = false` in `config.ini` turns it off, and the start-up log reports what
-it did:
+Shaders are **not** compiled at run time any more: Lotte's six GUI and text modules are
+compiled by `dxc` at build time and embedded in the library, and `GameSystem` logs them
+at start-up (`[shaders] … embedded at build time by …`). What is still cached on disk is
+the **driver's** linked program, which Lotte can never produce: on the GL family the
+backend keeps it as `overwrite/shadercache/gl/<key>.bin` (or `gles/`), and a warm run
+serves the three pipelines from there instead of letting the driver compile them again.
+
+`[Graphics] bShaderCache = false` in `config.ini` turns that backend store off. The
+start-up log reports what it did:
 
 ```text
-[shadercache] /shadercache: 6 hit(s), 0 miss(es), 0 store(s), 0 rejected; compiler ran 0.00 ms, cache I/O 0.09 ms
+[shadercache] linked program served from the cache
+[shadercache] 6 hit(s), 0 miss(es), 0 store(s), 0 rejected; compiler ran 0.00 ms, cache I/O 0.09 ms
 ```
 
 That line is the measurement the cache exists to make possible: on this machine the six stages

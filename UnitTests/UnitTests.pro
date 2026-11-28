@@ -19,6 +19,10 @@ include($$PWD/../extern/netsurf/netsurf.pri)
 # qmake command line overrides the CLI (the Rust build itself lives in the
 # NagaBridge subproject and is overridden with `NAGA_CARGO=`).
 include($$PWD/../NagaBridge/naga.pri)
+# The shader tests validate what the build embedded, with the same SPIRV-Tools the
+# generator used (`ShaderGen`), so the test and the build agree on what "valid" is.
+CONFIG += link_pkgconfig
+PKGCONFIG += SPIRV-Tools
 !isEmpty(NAGA): NAGA_CLI = $$NAGA
 
 
@@ -174,9 +178,8 @@ SOURCES += \
     tests/NoiseTests.cpp \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
+    tests/EmbeddedShaderTests.cpp \
     tests/ShaderAssetTests.cpp \
-    tests/ShaderCacheTests.cpp \
-    tests/ShaderCompileTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
     tests/TextRenderingTests.cpp \

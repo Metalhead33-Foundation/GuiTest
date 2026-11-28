@@ -10,7 +10,7 @@ when a format or a codec changes.
 
 The manual, human-driven scenarios live in [`../Sandbox`](../Sandbox/README.md).
 
-**Status: implemented and passing.** 304 test cases / 13399 assertions covering the
+**Status: implemented and passing.** 292 test cases / 13305 assertions covering the
 asset runtime, compression, image codecs, the font containers, configuration,
 bit-level packet coding, the networking foundation (transport/session/clock/RPC,
 snapshots, field deltas, interpolation, prediction, lockstep and the reference
@@ -32,13 +32,11 @@ instead of hand-written SPIR-V words. Three independent paths are covered:
 - `tests/NagaBridgeTests.cpp` calls the raw C ABI (`NagaBridge.h`): status codes,
   the SPIR-V 1.0 header, entry-point and parse diagnostics, null handling and the
   ownership of the returned buffers.
-- `tests/ShaderCompileTests.cpp` drives `Lotte::Gfx::compileShaderProgram()` at run
-  time (the same entry point a game or tool uses), including `#include` expansion
-  and the GUI/text WGSL sources through SPIRV-Cross.
-- `tests/ShaderCacheTests.cpp` covers the content-addressed cache around that
-  compile path: FNV-1a 128 reference vectors, the identity of a stage, the
-  `<root>/<target>/<id>.<ext>` layout over an in-memory filesystem, and the
-  compile-through case where a second call must report zero compiler nanoseconds.
+- `tests/EmbeddedShaderTests.cpp` checks what the build actually embedded: every
+  module validates as Vulkan 1.0 SPIR-V with SPIRV-Tools (the same library the
+  generator validates with), cross-compiles to GLSL with SPIRV-Cross, and the six
+  names the GUI and text renderers ask for are present. There is no run-time
+  compiler to test any more - `offline-shaders-experiment` moved it into the build.
 - `shaders/*.wgsl` are compiled to `.spv` **at build time** by `UnitTests.pro`,
   using `QMAKE_EXTRA_COMPILERS` exactly like the WasmJit test harness compiles
   AssemblyScript to `.wasm`. `tests/ShaderAssetTests.cpp` then loads those blobs
@@ -145,8 +143,7 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/NetSnapshotTests.cpp` | Full spawn baseline, ack-gated deltas, changed/removed component masks, despawns, rejected tags, malformed magic/version/truncation; schema field-delta full/delta modes |
 | `tests/NetTransportTests.cpp` | Wrap-safe sequence comparison and ack windows; CRC-32C/FNV-1a vectors; ring-buffer ordering, overwrite and move-only elements; endpoint value semantics; loopback latency, loss, duplication, oversize rejection and endpoint lifecycle |
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
-| `tests/ShaderCacheTests.cpp` | The content-addressed shader cache: FNV-1a 128 reference vectors, the identity's sensitivity to every field (and its insensitivity to a renamed debug name), the UUID text round-trip, the `<root>/<target>/<id>.<ext>` layout, store/load/remove over an in-memory filesystem, rejection of a corrupt entry and the read/write/disabled policies. Includes the compile-through-cache case that asserts a warm run reports **zero** compiler nanoseconds while producing byte-identical words |
-| `tests/ShaderCompileTests.cpp` | Lotte's WGSL/GLSL -> SPIR-V compiler: one blob per stage, `Kld::ShaderBinaryDescriptor` views consistent with the stored words, empty/duplicate/diagnostic/include failure paths, `Pipeline` ownership |
+| `tests/EmbeddedShaderTests.cpp` | The offline shader table: every embedded module is valid Vulkan 1.0 SPIR-V (SPIRV-Tools), translates to GLSL (`#version` + `void main`), exposes a consistent `Kld::ShaderBinaryDescriptor`, and the names `KaldiGuiRenderer`/`TextRenderer` ask for exist; names are unique, an unknown name is `nullptr`/`std::out_of_range`, and a `Pipeline` built from two modules keeps their words |
 | `tests/NagaBridgeTests.cpp` | the raw C ABI: ABI revision, SPIR-V 1.0 header words, stage/entry-point/parse diagnostics, invalid arguments, null-safe frees |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |
 | `tests/DocumentationTests.cpp` | The note tree: every note declares a `{#doc_...}` id and is listed in its folder index, every `\subpage` row resolves, every module README is a `\page mod_<folder>` page listed in `docs/modules/index.md`, page ids are unique, `## References` is the last section of every note, and every image a note references exists with a base name Doxygen can copy without collision |

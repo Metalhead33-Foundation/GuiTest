@@ -33,7 +33,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | add or edit a header, a note or a module README | \subpage doc_documentation | the comment policy, the note tree, the checks |
 | find out what a module implements | \subpage docs_modules_index | one page per module: status, implemented surface, TODOs |
 | ask where a salvaged concept came from | \subpage doc_salvage | the decision log for the older trees and what was deliberately dropped |
-| find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial, the shader pipeline and the shader cache |
+| find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial, the offline shader pipeline and the retired cache |
 | find a text note | \subpage docs_text_index | the combined MML specification and CSS integration study |
 | find a networking or platform note | \subpage docs_networking_index | netcode, HTTP and the platform I/O wrappers |
 

@@ -131,13 +131,6 @@ struct TextRendererSettings {
 	 * dominating at 64 px.
 	 */
 	float weightBias = -0.010f;
-	/**
-	 * @brief Optional compiled-shader cache.
-	 *
-	 * Same contract as the GUI renderer's setting: consulted once, during
-	 * construction, to keep Naga off the start-up path.
-	 */
-	Gfx::ShaderCache* shaderCache = nullptr;
 };
 
 /**

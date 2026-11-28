@@ -119,6 +119,19 @@ Whenever calling `git`, always use `--no-pager`.
    pixel rectangle in a script. A layout may use `0..1` fractions (`UI.x(0.5)`) instead of
    numbers, but it must not branch on the window size to fake scaling.
 
+**No process in this tree compiles a shader.** Since `offline-shaders-experiment` there is no
+   WGSL->SPIR-V, no HLSL->SPIR-V and no shader compiler *library* in any runtime link line:
+   `Lotte` does not depend on Naga or SPIRV-Tools, and `compileShaderProgram()` no longer
+   exists. A module is compiled by the `ShaderGen` subproject at build time - `dxc` for HLSL
+   (the tree's primary authoring language), `naga-cli` for WGSL, both listed with their stage
+   in `Lotte/Shaders/shaders.manifest` - validated and optimized with SPIRV-Tools there, and
+   embedded as a `const std::uint32_t` array in the build tree. A new shader is a manifest
+   line plus a source file, never a string literal in C++ and never a run-time compile; a new
+   cached artefact is a `ShaderGen` manifest column, not a cache key. Embedding is plain
+   generated C++ on purpose: Qt's `qrc` is not an option in a non-Qt tree that is headed for
+   CMake. `docs/graphics/OFFLINE_SHADERS.md` is the record and `docs/graphics/SHADERS.md` the
+   policy.
+
 **A cache entry is named by its content, never by a path or a timestamp.**
    `Lotte::Gfx::ShaderCache` keys an entry on a 128-bit hash of everything that can change the
    bytes - the include-expanded source, entry point, stage, language, flags and
@@ -131,5 +144,7 @@ Whenever calling `git`, always use `--no-pager`.
    a SPIRV-Tools upgrade invalidates what the old one wrote), and an artefact that only one
    driver can use is keyed on that driver - `GlProgramCache` mixes `GL_VENDOR`/`GL_RENDERER`/
    `GL_VERSION` into its key and deliberately lives in its own `gl/`/`gles/` namespace instead of
-   pretending a program binary travels between machines. The reasoning, the measured cost, the
-   SPIR-V optimization step and the per-backend directories are in `docs/graphics/SHADER_CACHE.md`.
+   pretending a program binary travels between machines. That rule now covers one surviving
+   cache: the frontend `ShaderCache` it was written for went away with the run-time compiler,
+   and `GlProgramCache` is what is left. The measured cost and the per-backend directories are
+   in `docs/graphics/SHADER_CACHE.md`, which is a record of the retired cache.

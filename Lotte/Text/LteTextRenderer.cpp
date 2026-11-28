@@ -1,4 +1,5 @@
 #include "LteTextRenderer.hpp"
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include <algorithm>
 #include <array>
@@ -11,73 +12,6 @@ namespace Lotte {
 namespace Text {
 
 namespace {
-
-/** @brief Vertex stage shared by glyphs and solid decoration quads. */
-constexpr std::string_view textVertexSource = R"wgsl(
-struct VsOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) colour: vec4<f32>,
-    @location(2) params: vec4<f32>,
-};
-
-@vertex
-fn main(@location(0) position: vec2<f32>,
-        @location(1) uv: vec2<f32>,
-        @location(2) colour: vec4<f32>,
-        @location(3) params: vec4<f32>) -> VsOutput {
-    var output: VsOutput;
-    output.position = vec4<f32>(position, 0.0, 1.0);
-    output.uv = uv;
-    output.colour = colour;
-    output.params = params;
-    return output;
-}
-)wgsl";
-
-/**
- * @brief Fragment stage for SDF, MSDF, MSDFA and solid quads.
- *
- * `params.x` selects the channel interpretation, `params.y`/`z` are the distance
- * range in screen pixels and `params.w` is the weight threshold offset in pixels
- * (positive dilates, negative thins). The median is what reconstructs the contour
- * from an MSDF; averaging would blur it. MSDFA's alpha channel is preserved by the
- * RGBA8 atlas and is available for a glow/bevel pass; the default fill uses the
- * RGB median for the contour.
- */
-constexpr std::string_view textFragmentSource = R"wgsl(
-@group(0) @binding(0) var textTexture: texture_2d<f32>;
-@group(1) @binding(0) var textSampler: sampler;
-
-fn median3(r: f32, g: f32, b: f32) -> f32 {
-    return max(min(r, g), min(max(r, g), b));
-}
-
-@fragment
-fn main(@location(0) uv: vec2<f32>, @location(1) colour: vec4<f32>,
-        @location(2) params: vec4<f32>) -> @location(0) vec4<f32> {
-    if (params.x > 2.5) {
-        // Solid mode: underline and strikethrough quads. The quad is expanded by
-        // one pixel around the intended line, so fwidth() gives its pixel size and
-        // the distance to the intended edge can fade the extra margin out.
-        let uvWidth = max(fwidth(uv), vec2<f32>(1.0e-5, 1.0e-5));
-        let edgeDistance = min(uv, vec2<f32>(1.0) - uv) / uvWidth - vec2<f32>(1.0);
-        let coverage = clamp(min(edgeDistance.x, edgeDistance.y) + 0.5, 0.0, 1.0);
-        return vec4<f32>(colour.rgb, colour.a * coverage);
-    }
-    let raw = textureSample(textTexture, textSampler, uv);
-    let signedDistance = select(median3(raw.r, raw.g, raw.b), raw.r, params.x < 0.5);
-    let pxRange = max(max(params.y, params.z), 1.0);
-    // params.w is the weight threshold offset *in pixels*, so it belongs in the
-    // distance domain, not in the alpha domain: adding it after the pxRange
-    // conversion made a 1.4 px dilation saturate the whole glyph quad (the padding
-    // runway too), which turned a bold title into a blob. Positive dilates,
-    // negative thins.
-    let weightOffset = params.w / pxRange;
-    let alpha = clamp((signedDistance - 0.5 + weightOffset) * pxRange + 0.5, 0.0, 1.0);
-    return vec4<f32>(colour.rgb, colour.a * alpha);
-}
-)wgsl";
 
 /** @brief Copies a Kaldi vertex descriptor's attributes into an owning vector. */
 std::vector<Kld::AttributeDescriptor> attributesOf(const Kld::VertexDescriptor& descriptor)
@@ -109,13 +43,15 @@ TextRenderer::TextRenderer(Gfx::ResourceFactory& factory, FontRepository& reposi
 		static_cast<std::uint8_t>(Kld::COLOR_WRITE_ALL)
 	};
 
-	const Lotte::Gfx::ShaderCompileOptions options {};
-	const std::array<Lotte::Gfx::ShaderStageSource, 2> stages = {{
-		{ Kld::ShaderStage::Vertex, textVertexSource, "lotte_text.vert.wgsl" },
-		{ Kld::ShaderStage::Fragment, textFragmentSource, "lotte_text.frag.wgsl" }
-	}};
+	// The text pipeline is assembled from the two modules compiled offline from
+	// `Shaders/text.vert.hlsl` and `Shaders/text.frag.hlsl`; the same HLSL produced
+	// the WGSL this file used to hold, so the MSDF/SDF and solid-line paths are
+	// unchanged (`docs/graphics/OFFLINE_SHADERS.md`).
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("text.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("text.frag");
 	shader_ = Lotte::Gfx::Pipeline(
-		Lotte::Gfx::compileShaderProgram(nullptr, stages, options, settings.shaderCache),
+		{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+		  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
 		attributesOf(TextGuiVertex::getVertexDescriptor()), sizeof(TextGuiVertex));
 	input_ = shader_.vertexInput();
 	descriptors_ = shader_.shaderDescriptors();

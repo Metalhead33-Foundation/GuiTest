@@ -7,12 +7,13 @@ DEFINES += MH_LOTTE_EXPORT
 INCLUDEPATH += $$PWD/..
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
-# Shader compilation is Naga, reached through the C ABI in `NagaBridge/include`.
-# The bridge is a Rust cdylib built by the NagaBridge subproject; including the
-# .pri adds its include directory, links `-lnaga_bridge` and puts the build-tree
-# directory on the rpath. Naga emits Vulkan SPIR-V 1.0, the one blob every
-# backend consumes (see `docs/graphics/SHADERS.md`).
-include($$PWD/../NagaBridge/naga.pri)
+# There is **no shader compiler in this library** (`offline-shaders-experiment`).
+# Every module Lotte ships is compiled, validated and optimized at build time by the
+# ShaderGen subproject and linked here as a `const std::uint32_t` array
+# (`GFX/LteEmbeddedShader.hpp`). That is why `NagaBridge` no longer appears in this
+# file and why SPIRV-Tools is no longer linked: both are build-time tools now.
+# `docs/graphics/SHADERS.md` records the decision and `docs/graphics/OFFLINE_SHADERS.md`
+# the experiment that led to it.
 
 # Kaldi is used by Lotte as a header-only dependency. Do not add -lKaldi
 # or libKaldi here; there is no Kaldi library target to link against.
@@ -25,18 +26,6 @@ include($$PWD/../NagaBridge/naga.pri)
 # We MIGHT create tooling that converts assimp-importable assets into our own bespoke format.
 # Might. No guarantees. Still, to be considered, to keep the library lean.
 LIBS += -lassimp
-
-# spirv-opt post-processing (SPIRV-Tools). Optional: without the library Lotte stores
-# Naga's module unoptimized and reports that in the toolchain tag, which keeps the
-# tree buildable on a host that has no SPIRV-Tools while making the difference
-# visible instead of silent.
-CONFIG += link_pkgconfig
-system(pkg-config --exists SPIRV-Tools) {
-    PKGCONFIG += SPIRV-Tools
-    DEFINES += LTE_WITH_SPIRV_TOOLS
-} else {
-    message("SPIRV-Tools not found: SPIR-V optimization is disabled")
-}
 
 # CSS support for MML is optional. libcss (NetSurf) is a C library needed by one
 # module only, and `Text/LteCssStyle.cpp` compiles to nothing without the define,
@@ -53,8 +42,7 @@ SOURCES += \
     GFX/LteKaldiContext.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
-    GFX/LteShaderCache.cpp \
-    GFX/LteSpirvOptimizer.cpp \
+    GFX/LteEmbeddedShader.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/LteCursor.cpp \
     Gui/LteGuiRenderable.cpp \
@@ -90,8 +78,7 @@ HEADERS += \
     GFX/LteMesh.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
-    GFX/LteShaderCache.hpp \
-    GFX/LteSpirvOptimizer.hpp \
+    GFX/LteEmbeddedShader.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \
@@ -136,3 +123,41 @@ DISTFILES += \
     Lotte.pri \
     README.md \
     Text/MML.md
+
+# ---------------------------------------------------------------------------
+# Offline shaders (`offline-shaders-experiment`)
+#
+# `ShaderGen` compiles `Shaders/shaders.manifest` with dxc (HLSL) or naga-cli
+# (WGSL), validates and optimizes every module, and writes `LotteShaders.cpp` and
+# `LotteShaders.hpp` into this build directory. This library then links the
+# generated arrays, so a shipped Lotte needs no shader file and no compiler.
+#
+# The rule lives here rather than in Project.pro because the generated file is a
+# source of *this* library; `Lotte.depends = NagaBridge ShaderGen ...` in
+# Project.pro is what guarantees the tool exists before this project builds.
+#
+# The stamp is the generated file itself, so editing a `.hlsl` file, the manifest or
+# the tool regenerates it, while an unchanged tree does not run dxc again.
+# ---------------------------------------------------------------------------
+SHADERGEN = $$clean_path($$OUT_PWD/../ShaderGen/ShaderGen)
+win32: SHADERGEN = $$SHADERGEN.exe
+# A `wgsl` entry in the manifest is compiled with the `naga-cli` that the
+# NagaBridge subproject builds (override with `NAGA=` on the qmake command line).
+NAGA_CLI = $$clean_path($$OUT_PWD/../naga-cli/release/naga)
+win32: NAGA_CLI = $$NAGA_CLI.exe
+!isEmpty(NAGA): NAGA_CLI = $$NAGA
+SHADER_STAMP = $$OUT_PWD/LotteShaders.cpp
+
+shadergen.target = $$SHADER_STAMP
+shadergen.commands = $$shell_quote($$SHADERGEN) \
+    $$shell_quote($$PWD/Shaders/shaders.manifest) $$shell_quote($$OUT_PWD) \
+    --naga $$shell_quote($$NAGA_CLI)
+shadergen.depends = $$SHADERGEN $$PWD/Shaders/shaders.manifest \
+    $$files($$PWD/Shaders/*.hlsl) $$files($$PWD/Shaders/*.wgsl)
+QMAKE_EXTRA_TARGETS += shadergen
+PRE_TARGETDEPS += $$SHADER_STAMP
+
+SOURCES += $$SHADER_STAMP
+# `LteEmbeddedShader.cpp` includes the generated header, so the build directory is
+# on the include path of this project only (it is not part of the public API).
+INCLUDEPATH += $$OUT_PWD

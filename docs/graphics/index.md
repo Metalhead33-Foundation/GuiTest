@@ -2,16 +2,18 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 2 — 2026-11-28). Three notes cover the graphics stack: a
-hands-on guide to the HAL, the shading-language policy, and the compiled-shader
-cache. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
+Status: index (revision 3 — 2026-11-28). Four notes cover the graphics stack: a
+hands-on guide to the HAL, the shading-language policy, the offline-shader experiment
+that made compilation a build step, and the compiled-shader cache that experiment
+retired. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
 module pages; these notes hold the reasoning a header comment cannot carry.
 
 | Note | What it covers |
 |---|---|
 | \subpage doc_kaldi_tutorial | The raw `GfxOp` command stream and the object-oriented facade side by side, a complete textured triangle, the retirement/lifetime/threading contracts and the per-backend differences. **Start here** before writing a renderer. |
-| \subpage doc_shaders | WGSL authored one module per stage, compiled to SPIR-V 1.0 for Vulkan 1.0 by Naga (runtime) and `naga-cli` (build time), then cross-compiled by SPIRV-Cross for the other backends; what the Naga experiment replaced, gained and lost. |
-| \subpage doc_shader_cache | Why compiled stages are stored on disk, how a shader gets its 128-bit identity, the per-API directory layout, the failure rules, and the measured answer to "is the start-up slow because of the shader compiler?" (it is not). |
+| \subpage doc_shaders | HLSL (primary) or WGSL, authored one module per stage, compiled **offline** to SPIR-V 1.0 for Vulkan 1.0 by `dxc` / `naga-cli`, then cross-compiled by SPIRV-Cross for the other backends; the authoring rules and the history of the three compiler eras. |
+| \subpage doc_offline_shaders | The `offline-shaders-experiment`: why the frontend has no compiler, how `ShaderGen` embeds the modules, what it measured, what it deleted and what it kept. |
+| \subpage doc_shader_cache | The run-time cache of the Naga era (superseded): why compiled stages were stored on disk, how a shader got its 128-bit identity, the per-API layout, the failure rules, and the measured answer to "is start-up slow because of the shader compiler?" (it was not). Its per-driver program-binary half survived. |
 
 The module pages these notes describe:
 
@@ -28,7 +30,9 @@ The module pages these notes describe:
 - [`../index.md`](../index.md) — the documentation tree this folder is a child of.
 - [`../../Kaldi/KldCommandBuffer.hpp`](../../Kaldi/KldCommandBuffer.hpp) — the facade,
   documented in place; the tutorial is its walkthrough.
-- [`../../Lotte/GFX/LtePipeline.cpp`](../../Lotte/GFX/LtePipeline.cpp) — the only place
-  in the tree that compiles shaders.
+- [`../../ShaderGen/ShaderGen.cpp`](../../ShaderGen/ShaderGen.cpp) — the only place in
+  the tree that runs a shader compiler.
+- [`../../Lotte/Shaders/shaders.manifest`](../../Lotte/Shaders/shaders.manifest) — the
+  modules a build contains.
 - [`../../UnitTests/tests/KaldiCommandBufferTests.cpp`](../../UnitTests/tests/KaldiCommandBufferTests.cpp)
   — the facade's behaviour as executable spec.

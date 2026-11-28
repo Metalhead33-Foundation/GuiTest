@@ -1,4 +1,13 @@
-# Shader cache {#doc_shader_cache}
+# Compiled-shader cache: the run-time era {#doc_shader_cache}
+
+> **Superseded.** `offline-shaders-experiment` removed the run-time shader compiler
+> and with it the reason for this cache: a module is now compiled at build time and
+> linked into the library, so there is nothing to hit, miss or invalidate. This note
+> is kept because it is the record of what the cache measured (the answer to "is
+> start-up slow because of the shader compiler?" was **no** - six stages cost under
+> 3 ms) and because **one half still runs**: the per-driver linked-program cache in
+> the OpenGL backends (§7.2), which Lotte can never produce. The replacement is
+> described in [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md).
 
 *Content-addressed compiled shaders, and what they are actually worth*
 

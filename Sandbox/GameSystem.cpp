@@ -198,18 +198,14 @@ void GameSystem::startGraphics()
 	for (int index = 0; index < 4; ++index) {
 		settings.clearColor[index] = clearColor[index];
 	}
-	// Compiled shaders are content-addressed, so the GUI and text pipelines are
-	// compiled once per source/compiler pair instead of once per launch. The
-	// directory lives under the write dir PhysFS was given in `main()`, and the same
-	// store is offered to the backend for its own artefacts (a driver's linked
-	// program cannot be produced by Lotte, which never sees a GL context).
+	// The frontend has no shader compiler to cache any more: Lotte's modules are
+	// embedded at build time. What is still worth storing is the *driver's* artefact,
+	// which Lotte can never produce - it never sees a GL context. That is the
+	// backend's own store (`GlProgramCache`), and it is attached through these three
+	// fields. The directory lives under the write dir PhysFS was given in `main()`.
 	if (config.getBool("Graphics", "bShaderCache", true)) {
-		Lotte::Gfx::ShaderCacheSettings cacheSettings;
-		cacheSettings.iosys = &iosys;
-		cacheSettings.directory = "/shadercache";
-		shaderCache = std::make_unique<Lotte::Gfx::ShaderCache>(cacheSettings);
-		settings.shaderCacheSystem = cacheSettings.iosys;
-		settings.shaderCacheDirectory = cacheSettings.directory;
+		settings.shaderCacheSystem = &iosys;
+		settings.shaderCacheDirectory = "/shadercache";
 		settings.shaderCacheLog = logShaderCacheMessage;
 		settings.shaderCacheLogUserData = nullptr;
 	}
@@ -226,7 +222,6 @@ void GameSystem::startGraphics()
 		Lotte::Gui::KaldiGuiRendererSettings guiSettings;
 		guiSettings.viewportWidth = std::uint16_t(width);
 		guiSettings.viewportHeight = std::uint16_t(height);
-		guiSettings.shaderCache = shaderCache.get();
 		guiRenderer = std::make_unique<Lotte::Gui::KaldiGuiRenderer>(kaldi->resources(), guiSettings);
 		guiScene = std::make_unique<Sandbox::GuiScene>(kaldi->resources());
 		// Until a script asks for a designed canvas (`new GUI.Layout`), the canvas is the
@@ -240,7 +235,7 @@ void GameSystem::startGraphics()
 				viewportSettings, glm::fvec2(float(width), float(height))));
 		}
 		loadFont();
-		logShaderCache();
+		logEmbeddedShaders();
 		loadCursors();
 		// Pipeline creation, texture creation and the initial texture uploads are
 		// all recorded; hand them to the backend before the first frame.
@@ -293,29 +288,22 @@ void GameSystem::stopScript()
 }
 
 /**
- * @brief Reports what the shader cache saved and what it cost.
+ * @brief Logs the shader modules that were compiled into this build.
  *
- * The two timings are the answer to "how much of the start-up is the shader
- * compiler": a cold run pays `compiler` for every stage, a warm run pays only
- * `cache I/O` (the counters are reset by nothing, so this is the first-frame
- * snapshot).
+ * `offline-shaders-experiment` removed the run-time compiler, so the interesting
+ * number is no longer "how long did compiling take" but "what is in this binary".
+ * The list comes from the table `ShaderGen` generated, and the tag names the DX
+ * compiler and the SPIR-V optimizer that produced it.
  */
-void GameSystem::logShaderCache()
+void GameSystem::logEmbeddedShaders()
 {
-	if (!shaderCache) {
-		SDL_Log("[shadercache] disabled by [Graphics] bShaderCache");
-		return;
+	const std::span<const Lotte::Gfx::EmbeddedShader> shaders = Lotte::Gfx::embeddedShaders();
+	SDL_Log("[shaders] %zu module(s) embedded at build time by %s", shaders.size(),
+			Lotte::Gfx::embeddedShaderToolchainTag().data());
+	for (const Lotte::Gfx::EmbeddedShader& shader : shaders) {
+		SDL_Log("[shaders]   %-18s %-9s %5zu bytes (%s)", shader.name,
+				Lotte::Gfx::shaderStageName(shader.stage), shader.byteSize(), shader.sourceLanguage);
 	}
-	const Lotte::Gfx::ShaderCacheStats& stats = shaderCache->stats();
-	SDL_Log("[shadercache] %s: %llu hit(s), %llu miss(es), %llu store(s), %llu rejected; "
-			"compiler ran %.2f ms, cache I/O %.2f ms",
-			shaderCache->settings().directory.c_str(),
-			static_cast<unsigned long long>(stats.hits),
-			static_cast<unsigned long long>(stats.misses),
-			static_cast<unsigned long long>(stats.stores),
-			static_cast<unsigned long long>(stats.rejected),
-			static_cast<double>(stats.compileNanos) / 1.0e6,
-			static_cast<double>(stats.ioNanos) / 1.0e6);
 }
 
 void GameSystem::loadFont()
@@ -337,7 +325,6 @@ void GameSystem::loadFont()
 		Lotte::Text::TextRendererSettings rendererSettings;
 		rendererSettings.viewportWidth = std::uint16_t(width);
 		rendererSettings.viewportHeight = std::uint16_t(height);
-		rendererSettings.shaderCache = shaderCache.get();
 		textRenderer = std::make_unique<Lotte::Text::TextRenderer>(kaldi->resources(),
 																   *fontRepository,
 																   rendererSettings);

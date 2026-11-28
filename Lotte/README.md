@@ -24,7 +24,7 @@ input routing are still on the TODO list.
 | qmake target | `Lotte` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_LOTTE_EXPORT` while building, `MH_LOTTE_API` for consumers |
 | Consumer hook | `include(Lotte/Lotte.pri)` adds the include path and links Lotte/Euphemy/Elvavena |
-| Dependencies | Elvavena, Euphemy, Kaldi headers, GLM, utfcpp (header-only, `#include <utf8cpp/utf8.h>`), `libnaga_bridge` (the `NagaBridge` C ABI over Naga, linked from the build tree) |
+| Dependencies | Elvavena, Euphemy, Kaldi headers, GLM, utfcpp (header-only, `#include <utf8cpp/utf8.h>`). **No shader compiler**: modules are embedded at build time by the `ShaderGen` subproject |
 
 Compiled units: `Asset/LteGpuAssetStreamer.cpp`, `Conf/LteBackendConfig.cpp`,
 `GFX/LteKaldiContext.cpp`, `GFX/LtePipeline.cpp`, `GFX/LteResourceFactory.cpp`,
@@ -39,28 +39,44 @@ recording helpers).
 Kaldi is consumed header-only through `Kaldi.pri`. Do not add `-lKaldi` or `libKaldi`
 to Lotte; use the top-level include path.
 
-## Shader compilation
+## Shaders
 
-`GFX/LtePipeline.cpp` is the only place in the tree that compiles shaders, and it
-calls the **Naga C ABI** (`NagaBridge/include/NagaBridge.h`, linked as
-`-lnaga_bridge`). **WGSL** is the engine's authoring language (GLSL is accepted as
-a second front end); the compiler always emits *Vulkan* SPIR-V 1.0 so a single
-blob serves every backend: Vulkan consumes it as-is, while the GL/GLES and
-D3D11/D3D12 backends cross-compile it with SPIRV-Cross.
+**Lotte contains no shader compiler.** `offline-shaders-experiment` removed the
+run-time path entirely: no Naga, no SPIRV-Tools, no `compileShaderProgram()`, no
+compiled-shader cache - `ldd libLotte.so` shows neither library.
 
-Two properties are easy to lose and are therefore tested: the SPIR-V version is
-pinned to 1.0, and Naga's coordinate-space adjustment is **off** on both the
-runtime path and the `naga-cli` path, because `Gfx::ClipSpaceConventions` already
-maps clip space per backend. WGSL has no linker and no preprocessor, so stages are
-compiled independently and `#include` is expanded by Lotte before Naga sees the
-source.
+Every module the library ships is produced **at build time** by the `ShaderGen`
+subproject from `Shaders/shaders.manifest`:
 
-This is an **experiment** on the `naga-experiment` branch: it replaced glslang's
-HLSL front end (deprecated upstream since April 2026, see
-[issue #4210](https://github.com/KhronosGroup/glslang/issues/4210)) and HLSL as the
-authoring language. [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)
-records what the switch gained, what it cost, the flags both paths share and the
-acceptance gate - including how to revert it.
+1. `dxc -spirv -T <profile> -E main -fspv-target-env=vulkan1.0` for an `hlsl` entry,
+   `naga-cli --keep-coordinate-space` for a `wgsl` one (**HLSL is the primary
+   authoring language**; WGSL is supported through the same offline step);
+2. validated with SPIRV-Tools, optimized with `spirv-opt -O`, validated again;
+3. written into `LotteShaders.cpp` in the build tree as `const std::uint32_t` arrays
+   plus an `EmbeddedShader` table, which this project compiles in.
+
+At run time the only step left is a lookup:
+
+```cpp
+const Lotte::Gfx::EmbeddedShader& vs = Lotte::Gfx::embeddedShader("gui.colour.vert");
+const Lotte::Gfx::EmbeddedShader& fs = Lotte::Gfx::embeddedShader("gui.colour.frag");
+Lotte::Gfx::Pipeline pipeline({ Gfx::ShaderBinary(vs.stage, vs.wordSpan()),
+                                Gfx::ShaderBinary(fs.stage, fs.wordSpan()) },
+                              attributes, stride);
+```
+
+The modules are *Vulkan* SPIR-V 1.0, so one blob per stage serves every backend:
+Vulkan consumes it, the GL/GLES and D3D11/D3D12 backends cross-compile it with
+SPIRV-Cross. That translation is the one compile that still happens in the process,
+and the GL backends additionally cache the driver's own linked program
+(`GlProgramCache`).
+
+Two properties are tested rather than assumed: every embedded module validates as
+Vulkan 1.0 SPIR-V and cross-compiles to GLSL (`[shader][embedded]`), and the six names
+the GUI and text renderers ask for are part of every build.
+[`docs/graphics/OFFLINE_SHADERS.md`](../docs/graphics/OFFLINE_SHADERS.md) records the
+experiment (what it measured, deleted and kept) and
+[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) is the policy.
 
 ## Implemented
 
@@ -72,10 +88,9 @@ acceptance gate - including how to revert it.
 | `Text/LteFontFace.hpp` | FontPacker-compatible `WODF` font-face format (versions 1-3): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), deterministic absolute-offset TOC, and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
 | `VectorGraphic/LteStoredVectorImage.hpp` | FontPacker-compatible `WODI` stored-vector-image format with mip levels, encoding flags and stream import/export |
 | `Conf/LteBackendConfig.hpp` / `.cpp` | Bridge between `Kld::ConfigProvider` and `Euph::Conf::Configuration`: writes a backend's field defaults into an `.ini`, serializes/parses the text, loads/saves through `Elv::Io::System`, and applies the file back through a `Kld::ConfigReader` (which clamps every value) |
-| `GFX/LtePipeline.hpp` / `.cpp` | `compileShaderProgram()` (Naga through the `NagaBridge` C ABI, see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md); WGSL or GLSL input, always emits **Vulkan** SPIR-V 1.0 so one blob serves every backend, one entry point per stage, pluggable `ShaderIncludeResolver` that expands Lotte's `#include` lines), the owning `ShaderBinary` (SPIR-V words + stage, convertible to `Kld::ShaderBinaryDescriptor`) and `Pipeline` (owns stages + vertex attributes and exposes Kaldi views) |
-
-| `GFX/LteSpirvOptimizer.hpp` / `.cpp` | `optimizeSpirv()` - one `spirv-opt -O` pass (SPIRV-Tools' performance pipeline) on every module the runtime path produces, before it is cached, plus `spirvOptimizerTag()` for the cache key. Optional dependency: without SPIRV-Tools the module is passed through and the tag says `spirv-opt disabled`. Measured on the test triangle: 868 bytes from Naga, 580 after |
-| `GFX/LteShaderCache.hpp` / `.cpp` | `ShaderCache` - content-addressed store for compiled artefacts, one entry per 128-bit shader id (`computeShaderId`, FNV-1a 128 over the expanded source + entry point + stage + language + flags + `shaderToolchainTag()`), laid out as `<root>/<target>/<id>.<ext>` with a `ShaderCacheTarget`/`ShaderArtifactKind` vocabulary that the GL and D3D backends share. Validity is checked on load, a miss compiles, a failed store is counted and ignored; `ShaderCacheStats` carries hit/miss/store/reject counters plus the compiler and I/O time. See [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md) |
+| `GFX/LtePipeline.hpp` / `.cpp` | `ShaderBinary` (owning SPIR-V blob + its `Kld::ShaderBinaryDescriptor` view), `Pipeline` (the stages and vertex input of one pipeline, plus `shaderDescriptors()` for the create command) and `shaderStageName()`. **No compiler**: this file stopped compiling shaders on `offline-shaders-experiment` - it owns data the offline step produced. |
+| `GFX/LteEmbeddedShader.hpp` / `.cpp` | The shader modules compiled into this library at build time: `EmbeddedShader` (name, stage, entry point, language, words), `embeddedShaders()`, `findEmbeddedShader()`, `embeddedShader()` (throws with the available names) and `embeddedShaderToolchainTag()`. Backed by the table `ShaderGen` generates into the build tree, so a shipped Lotte needs no shader file and no compiler. |
+| `Shaders/` | The HLSL sources of Lotte's own pipelines (`gui_colour.*`, `gui_textured.*`, `text.*`), their `shaders.manifest`, and nothing else. The manifest is what the `ShaderGen` subproject compiles, validates, optimizes and embeds; editing a `.hlsl` file rebuilds them. |
 
 ### `GFX/` and `Gui/` - context, resources, cursor
 
@@ -86,7 +101,7 @@ acceptance gate - including how to revert it.
 | `GFX/LteWriteableTexture2D.hpp` / `.cpp` | `WriteableTexture2D` - CPU RGBA8 surface mirrored by a Kaldi texture with a dirty rectangle: `setPixel`, `fill`, `blitRgba8` (atlas stamping), `resize`, and `recordUpdate()` which records one `UpdateTexture2D` per dirty row (one for a full-width rectangle) |
 | `GFX/LteImageConvert.hpp` | Header-only Euphemy → GUI conversion: `Rgba8Image`, `toRgba8()` for the 8-bit `RGBA/BGRA/RGB/BGR/RG/R` layouts, and `isRgba8Convertible()` |
 | `GFX/LteClipSpaceConventions.hpp` / `.cpp` | `ClipSpaceConventions` - the single place that knows how a backend interprets clip space, and the fix for the whole family of "everything is upside down on Vulkan" bugs: `pixelToClip()` (2D, top-left pixels), `projection()`/`perspective()`/`orthographic()` (3D, y-up `[0,1]` depth adapted per backend), `frontFace()` (winding follows a mirrored projection) and `halRect()` (top-left pixels → the HAL's bottom-left viewport/scissor rectangles). Renderers get it from `ResourceFactory::conventions()` |
-| `Gui/LteKaldiGuiRenderer.hpp` / `.cpp` | The first concrete `GuiRenderer`: two runtime-compiled WGSL pipelines (coloured `ColouredGuiVertex`, textured `ColouredTexturedGuiVertex`), CPU pixel→clip-space transform via `ClipSpaceConventions` (so Vulkan's y-down clip space and OpenGL/Direct3D's y-up both render upright), `GuiGeometryBatch` per pipeline, texture-state runs and straight-alpha blending. `beginFrame()` resets the caches, `flush()` records uploads + draws |
+| `Gui/LteKaldiGuiRenderer.hpp` / `.cpp` | The first concrete `GuiRenderer`: two pipelines built from embedded modules (coloured `ColouredGuiVertex`, textured `ColouredTexturedGuiVertex`), CPU pixel→clip-space transform via `ClipSpaceConventions` (so Vulkan's y-down clip space and OpenGL/Direct3D's y-up both render upright), `GuiGeometryBatch` per pipeline, texture-state runs and straight-alpha blending. `beginFrame()` resets the caches, `flush()` records uploads + draws |
 | `Gui/LteCursor.hpp` / `.cpp` | `AlphaCoverage` (alpha mask) + `CursorMetadata` (anchor, crawl mode, threshold, explicit hotspot, scale, visibility) + `Cursor`. Nine anchors (four corners, four edge midpoints, center) and five crawl modes (`NoCrawl`, `Diagonal`, `Vertical`, `Horizontal`, `Radial`); a 2D image visual (with atlas UVs) or a 3D model visual with a model-space origin and `modelPlacement()` |
 
 #### Backend conventions are not a caller concern
