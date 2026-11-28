@@ -7,12 +7,13 @@ DEFINES += MH_LOTTE_EXPORT
 INCLUDEPATH += $$PWD/..
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
-# glslang compiles HLSL/GLSL to SPIR-V. `glslang-default-resource-limits` provides
-# the upstream default TBuiltInResource that compileShaderProgram() hands to
-# TShader::parse(); linking it avoids maintaining our own copy of the limits table.
-# Also, glslang's HLSL part is deprecated and will be removed in the future.
-# We might replace it with DXC or make HLSL-to-SPIRV compilations offline-only in the future.
-LIBS += -lglslang -lSPIRV -lglslang-default-resource-limits
+# Shader compilation is Naga, reached through the C ABI in `NagaBridge/include`.
+# The bridge is a Rust cdylib built by the NagaBridge subproject; including the
+# .pri adds its include directory, links `-lnaga_bridge` and puts the build-tree
+# directory on the rpath. Naga emits Vulkan SPIR-V 1.0, the one blob every
+# backend consumes (see `docs/graphics/SHADERS.md`).
+include($$PWD/../NagaBridge/naga.pri)
+
 # Kaldi is used by Lotte as a header-only dependency. Do not add -lKaldi
 # or libKaldi here; there is no Kaldi library target to link against.
 #

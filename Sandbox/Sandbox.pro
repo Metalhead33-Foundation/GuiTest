@@ -19,6 +19,11 @@ QMAKE_CXXFLAGS += -isystem /usr/include/mozjs-153
 LIBS += -lmozjs-153
 INCLUDEPATH += -I/usr/include/nspr
 
+# The Naga C ABI comes in through Lotte's dependency, but the .pri also exports
+# the `naga-cli` path used by the offline-shader rule below (and keeps the
+# bridge's build-tree directory on the rpath).
+include($$PWD/../NagaBridge/naga.pri)
+
 # nlohmann_json is the theme/procedural data parser. It is deliberately only linked
 # here (and in UnitTests): no library of ours may depend on a JSON parser, and no
 # algorithm works on JSON directly - the loaders in this directory parse into the
@@ -95,6 +100,25 @@ gfx_fld.files = $$files($$PWD/gfx/*)
 gfx_fld.path = $$OUT_PWD/gfx
 COPIES += gfx_fld
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Offline shader compilation
+#
+# `shaders/*.wgsl` is compiled to SPIR-V with `naga-cli` (built by the
+# NagaBridge subproject) and written next to the executable, where `main.cpp`
+# reads it at startup. The flags match `UnitTests.pro` and the runtime bridge:
+# SPIR-V 1.0, and no coordinate-space adjustment.
+# ─────────────────────────────────────────────────────────────────────────────
+SANDBOX_SHADER_DIR = $$OUT_PWD/shaders
+SANDBOX_SHADER_SOURCES = $$files($$PWD/shaders/*.wgsl)
+
+sandbox_shader.name = WGSL $$QMAKE_FILE_IN
+sandbox_shader.input = SANDBOX_SHADER_SOURCES
+sandbox_shader.output = $$SANDBOX_SHADER_DIR/${QMAKE_FILE_BASE}.spv
+sandbox_shader.commands = $$QMAKE_MKDIR $$SANDBOX_SHADER_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+sandbox_shader.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += sandbox_shader
+
 DISTFILES += \
     README.md \
-    scripts/main.js
+    scripts/main.js \
+    shaders/naga_smoke.wgsl

@@ -16,6 +16,16 @@
    env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
    ```
 
+**Rust is built by one cargo subproject, and its output goes into `build/` too.** `NagaBridge`
+   is the only Rust in the tree: `NagaBridge/NagaBridge.pro` runs `cargo` twice (the
+   `libnaga_bridge` cdylib that Lotte links, and the vendored `naga-cli`) with an explicit
+   `CARGO_TARGET_DIR` under the build tree. `cargo` must be on `PATH` or be passed as
+   `qmake NAGA_CARGO=/path/to/cargo`, and a manual `cargo build` must set
+   `CARGO_TARGET_DIR=.../build/...` as well - a `target/` directory in the source tree is
+   the same violation as a stray `Makefile`. Consumers get the include path, the library
+   and the `naga-cli` path from `NagaBridge/naga.pri`; never hard-code the build-tree path
+   in a `.pro` file.
+
 **Call the compiler through `env` too.** The `argv[0]` rewrite hits the GCC driver as well: a bare
    `/usr/bin/g++ ...` typed into the Cursor terminal resolves its own program prefix (where `cc1plus`,
    `cc1`, `as`, `ld` live) from the rewritten `argv[0]`, so it looks next to the Cursor AppImage instead

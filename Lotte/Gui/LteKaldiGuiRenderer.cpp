@@ -18,80 +18,65 @@ namespace {
  * applied the viewport transform. That keeps the pipeline free of uniforms, so a
  * GUI batch never has to update a constant buffer before drawing it.
  */
-constexpr std::string_view colourVertexSource = R"hlsl(
-struct VsInput {
-    float2 position : POSITION;
-    float4 color : COLOR;
-};
-
+constexpr std::string_view colourVertexSource = R"wgsl(
 struct VsOutput {
-    float4 position : SV_Position;
-    float4 color : COLOR;
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
 };
 
-VsOutput main(VsInput input) {
-    VsOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.color = input.color;
+@vertex
+fn main(@location(0) position: vec2<f32>, @location(1) colour: vec4<f32>) -> VsOutput {
+    var output: VsOutput;
+    output.position = vec4<f32>(position, 0.0, 1.0);
+    output.colour = colour;
     return output;
 }
-)hlsl";
+)wgsl";
 
 /** @brief Fragment stage of the coloured pipeline: pass the interpolated colour through. */
-constexpr std::string_view colourFragmentSource = R"hlsl(
-struct VsOutput {
-    float4 position : SV_Position;
-    float4 color : COLOR;
-};
-
-float4 main(VsOutput input) : SV_Target {
-    return input.color;
+constexpr std::string_view colourFragmentSource = R"wgsl(
+@fragment
+fn main(@location(0) colour: vec4<f32>) -> @location(0) vec4<f32> {
+    return colour;
 }
-)hlsl";
+)wgsl";
 
 /** @brief Vertex stage of the textured pipeline. */
-constexpr std::string_view texturedVertexSource = R"hlsl(
-struct VsInput {
-    float2 position : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-};
-
+constexpr std::string_view texturedVertexSource = R"wgsl(
 struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
 };
 
-VsOutput main(VsInput input) {
-    VsOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.uv = input.uv;
-    output.color = input.color;
+@vertex
+fn main(@location(0) position: vec2<f32>,
+        @location(1) uv: vec2<f32>,
+        @location(2) colour: vec4<f32>) -> VsOutput {
+    var output: VsOutput;
+    output.position = vec4<f32>(position, 0.0, 1.0);
+    output.uv = uv;
+    output.colour = colour;
     return output;
 }
-)hlsl";
+)wgsl";
 
 /**
  * @brief Fragment stage of the textured pipeline.
  *
- * The bindings follow the Kaldi -> Vulkan mapping: set 0 holds sampled textures and
- * set 1 holds samplers, with the portable slot number as the binding.
+ * The bindings follow the Kaldi -> Vulkan mapping: `@group(0)` holds sampled
+ * textures and `@group(1)` holds samplers, with the portable slot number as the
+ * binding.
  */
-constexpr std::string_view texturedFragmentSource = R"hlsl(
-[[vk::binding(0, 0)]] Texture2D<float4> guiTexture : register(t0);
-[[vk::binding(0, 1)]] SamplerState guiSampler : register(s0);
+constexpr std::string_view texturedFragmentSource = R"wgsl(
+@group(0) @binding(0) var guiTexture: texture_2d<f32>;
+@group(1) @binding(0) var guiSampler: sampler;
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-};
-
-float4 main(VsOutput input) : SV_Target {
-    return guiTexture.Sample(guiSampler, input.uv) * input.color;
+@fragment
+fn main(@location(0) uv: vec2<f32>, @location(1) colour: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureSample(guiTexture, guiSampler, uv) * colour;
 }
-)hlsl";
+)wgsl";
 
 /** @brief Copies a Kaldi vertex descriptor's attributes into an owning vector. */
 std::vector<Kld::AttributeDescriptor> attributesOf(const Kld::VertexDescriptor& descriptor)
@@ -132,12 +117,12 @@ KaldiGuiRenderer::KaldiGuiRenderer(Gfx::ResourceFactory& factory,
 
 	const Lotte::Gfx::ShaderCompileOptions options {};
 	const std::array<Lotte::Gfx::ShaderStageSource, 2> colourStages = {{
-		{ Kld::ShaderStage::Vertex, colourVertexSource, "lotte_gui_colour.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, colourFragmentSource, "lotte_gui_colour.ps.hlsl" }
+		{ Kld::ShaderStage::Vertex, colourVertexSource, "lotte_gui_colour.vert.wgsl" },
+		{ Kld::ShaderStage::Fragment, colourFragmentSource, "lotte_gui_colour.frag.wgsl" }
 	}};
 	const std::array<Lotte::Gfx::ShaderStageSource, 2> texturedStages = {{
-		{ Kld::ShaderStage::Vertex, texturedVertexSource, "lotte_gui_textured.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, texturedFragmentSource, "lotte_gui_textured.ps.hlsl" }
+		{ Kld::ShaderStage::Vertex, texturedVertexSource, "lotte_gui_textured.vert.wgsl" },
+		{ Kld::ShaderStage::Fragment, texturedFragmentSource, "lotte_gui_textured.frag.wgsl" }
 	}};
 
 	colourShader_ = Lotte::Gfx::Pipeline(

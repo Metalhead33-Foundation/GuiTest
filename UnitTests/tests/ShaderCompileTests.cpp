@@ -1,10 +1,10 @@
 /**
  * @file ShaderCompileTests.cpp
- * @brief Verifies that Lotte turns authored shader sources into SPIR-V modules.
+ * @brief Verifies that Lotte turns authored WGSL/GLSL sources into SPIR-V modules.
  *
  * These tests exercise the Lotte -> Kaldi shader contract only: no graphics
- * device, no context, no backend. They are the runnable proof that the
- * `ShaderModuleCreateInfo` removal did not leave a hole: the compiler emits
+ * device, no context, no backend. They are the runnable proof that the Naga
+ * bridge replaced glslang without leaving a hole: the compiler emits
  * `Lotte::Gfx::ShaderBinary` blobs whose `Kld::ShaderBinaryDescriptor` views are
  * consistent with the stored words.
  */
@@ -22,35 +22,27 @@ namespace {
 /** @brief SPIR-V magic number from the Khronos specification. */
 constexpr uint32_t spirvMagic = 0x07230203u;
 
-/** @brief Minimal HLSL vertex stage using stage-io semantics. */
-constexpr std::string_view hlslVertexSource = R"(
-struct VsInput {
-    float3 position : POSITION;
-    float2 uv : TEXCOORD0;
-};
-
+/** @brief Minimal WGSL vertex stage using explicit locations. */
+constexpr std::string_view wgslVertexSource = R"(
 struct VsOutput {
-    float4 position : SV_POSITION;
-    float2 uv : TEXCOORD0;
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
 };
 
-VsOutput main(VsInput input) {
-    VsOutput output;
-    output.position = float4(input.position, 1.0);
-    output.uv = input.uv;
+@vertex
+fn main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>) -> VsOutput {
+    var output: VsOutput;
+    output.position = vec4<f32>(position, 1.0);
+    output.uv = uv;
     return output;
 }
 )";
 
-/** @brief Minimal HLSL fragment stage matching the vertex stage interface. */
-constexpr std::string_view hlslFragmentSource = R"(
-struct PsInput {
-    float4 position : SV_POSITION;
-    float2 uv : TEXCOORD0;
-};
-
-float4 main(PsInput input) : SV_TARGET {
-    return float4(input.uv, 0.0, 1.0);
+/** @brief Minimal WGSL fragment stage matching the vertex stage's locations. */
+constexpr std::string_view wgslFragmentSource = R"(
+@fragment
+fn main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(uv, 0.0, 1.0);
 }
 )";
 
@@ -83,17 +75,17 @@ Kld::AttributeDescriptor makeAttribute(std::string_view semantic, unsigned index
 
 }
 
-TEST_CASE("Lotte compiles an HLSL program into one SPIR-V blob per stage", "[shader][lotte]")
+TEST_CASE("Lotte compiles a WGSL program into one SPIR-V blob per stage", "[shader][lotte]")
 {
 	using namespace Lotte::Gfx;
 
 	const std::vector<ShaderStageSource> stages = {
-		{ Kld::ShaderStage::Vertex, hlslVertexSource, "test.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, hlslFragmentSource, "test.ps.hlsl" },
+		{ Kld::ShaderStage::Vertex, wgslVertexSource, "test.vert.wgsl" },
+		{ Kld::ShaderStage::Fragment, wgslFragmentSource, "test.frag.wgsl" },
 	};
 
 	ShaderCompileOptions options;
-	options.language = ShaderSourceLanguage::Hlsl;
+	options.language = ShaderSourceLanguage::Wgsl;
 
 	const std::vector<ShaderBinary> binaries = compileShaderProgram(nullptr, stages, options);
 	REQUIRE(binaries.size() == 2);
@@ -115,9 +107,8 @@ TEST_CASE("Lotte compiles an HLSL program into one SPIR-V blob per stage", "[sha
 
 // The source stays Vulkan GLSL: Lotte always emits Vulkan SPIR-V, because that single
 // blob is consumed unchanged by the Vulkan backend and cross-compiled by the GL/GLES and
-// D3D backends through SPIRV-Cross. An OpenGL-flavoured module (`-G`: OriginLowerLeft,
-// extra gl_VertexID/gl_InstanceID inputs) is not legal Vulkan SPIR-V, and glslang cannot
-// even compile HLSL under OpenGL semantics.
+// D3D backends through SPIRV-Cross. Naga parses GLSL as a second front end, which keeps
+// a GLSL-only tool or an older shader usable without a hand-written WGSL translation.
 TEST_CASE("Lotte compiles GLSL sources into Vulkan SPIR-V", "[shader][lotte]")
 {
 	using namespace Lotte::Gfx;
@@ -138,20 +129,20 @@ TEST_CASE("Lotte compiles GLSL sources into Vulkan SPIR-V", "[shader][lotte]")
 	}
 }
 
-// End-to-end proof of the intended pipeline: Lotte compiles the HLSL once into Vulkan
+// End-to-end proof of the intended pipeline: Lotte compiles the WGSL once into Vulkan
 // SPIR-V, and the GL backend turns that same blob into GLSL text with SPIRV-Cross. If the
-// blob were OpenGL-flavoured (`-G`), SPIRV-Cross would be consuming input it does not
-// target, and the Vulkan backend would not be able to use it at all.
+// blob were OpenGL-flavoured, SPIRV-Cross would be consuming input it does not target, and
+// the Vulkan backend would not be able to use it at all.
 TEST_CASE("Lotte's Vulkan SPIR-V cross-compiles to GLSL through SPIRV-Cross", "[shader][lotte][spirv-cross]")
 {
 	using namespace Lotte::Gfx;
 
 	const std::vector<ShaderStageSource> stages = {
-		{ Kld::ShaderStage::Vertex, hlslVertexSource, "test.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, hlslFragmentSource, "test.ps.hlsl" },
+		{ Kld::ShaderStage::Vertex, wgslVertexSource, "test.vert.wgsl" },
+		{ Kld::ShaderStage::Fragment, wgslFragmentSource, "test.frag.wgsl" },
 	};
 	ShaderCompileOptions options;
-	options.language = ShaderSourceLanguage::Hlsl;
+	options.language = ShaderSourceLanguage::Wgsl;
 
 	const std::vector<ShaderBinary> binaries = compileShaderProgram(nullptr, stages, options);
 	REQUIRE(binaries.size() == 2);
@@ -164,7 +155,7 @@ TEST_CASE("Lotte's Vulkan SPIR-V cross-compiles to GLSL through SPIRV-Cross", "[
 	// Desktop defaults from GL::defaultGlslOptions().
 	CHECK(vertexGlsl.find("#version 430") != std::string::npos);
 	CHECK(fragmentGlsl.find("#version 430") != std::string::npos);
-	// The stage I/O of the HLSL sources has to survive the round trip.
+	// The stage I/O of the WGSL sources has to survive the round trip.
 	CHECK(vertexGlsl.find("gl_Position") != std::string::npos);
 	CHECK(fragmentGlsl.find("main") != std::string::npos);
 }
@@ -176,23 +167,23 @@ TEST_CASE("Lotte rejects empty stage lists, empty sources and duplicate stages",
 	CHECK_THROWS_AS(compileShaderProgram(nullptr, std::span<const ShaderStageSource>()), std::invalid_argument);
 
 	const std::vector<ShaderStageSource> emptySource = {
-		{ Kld::ShaderStage::Vertex, std::string_view(), "empty.vs.hlsl" },
+		{ Kld::ShaderStage::Vertex, std::string_view(), "empty.vert.wgsl" },
 	};
 	CHECK_THROWS_AS(compileShaderProgram(nullptr, emptySource), std::invalid_argument);
 
 	const std::vector<ShaderStageSource> duplicate = {
-		{ Kld::ShaderStage::Vertex, hlslVertexSource, "a.vs.hlsl" },
-		{ Kld::ShaderStage::Vertex, hlslVertexSource, "b.vs.hlsl" },
+		{ Kld::ShaderStage::Vertex, wgslVertexSource, "a.vert.wgsl" },
+		{ Kld::ShaderStage::Vertex, wgslVertexSource, "b.vert.wgsl" },
 	};
 	CHECK_THROWS_AS(compileShaderProgram(nullptr, duplicate), std::invalid_argument);
 }
 
-TEST_CASE("Lotte surfaces glslang diagnostics for broken sources", "[shader][lotte]")
+TEST_CASE("Lotte surfaces Naga diagnostics for broken sources", "[shader][lotte]")
 {
 	using namespace Lotte::Gfx;
 
 	const std::vector<ShaderStageSource> stages = {
-		{ Kld::ShaderStage::Fragment, "float4 main() : SV_TARGET { return undefinedSymbol(); }", "broken.ps.hlsl" },
+		{ Kld::ShaderStage::Fragment, "@fragment\nfn main() -> @location(0) vec4<f32> { return undefinedSymbol(); }\n", "broken.frag.wgsl" },
 	};
 
 	CHECK_THROWS_AS(compileShaderProgram(nullptr, stages), std::runtime_error);
@@ -203,10 +194,39 @@ TEST_CASE("Lotte rejects include directives when no resolver is supplied", "[sha
 	using namespace Lotte::Gfx;
 
 	const std::vector<ShaderStageSource> stages = {
-		{ Kld::ShaderStage::Vertex, "#include \"missing.hlsl\"\nfloat4 main() : SV_POSITION { return 0; }", "include.vs.hlsl" },
+		{ Kld::ShaderStage::Vertex, "#include \"missing.wgsl\"\n@vertex\nfn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }\n", "include.vert.wgsl" },
 	};
 
 	CHECK_THROWS_AS(compileShaderProgram(nullptr, stages), std::runtime_error);
+}
+
+TEST_CASE("Lotte expands #include through the resolver before Naga sees the source", "[shader][lotte]")
+{
+	// WGSL has no preprocessor, so this is Lotte's own expansion step: a fake
+	// resolver hands back a WGSL type declaration, and the result must parse.
+	class MemoryResolver final : public Lotte::Gfx::ShaderIncludeResolver {
+	public:
+		bool resolve(std::string_view name, std::string_view, std::string& outSource) override
+		{
+			if (name != "vs_types.wgsl") {
+				return false;
+			}
+			outSource = "struct Payload { @builtin(position) position: vec4<f32> };\n";
+			return true;
+		}
+	};
+
+	MemoryResolver resolver;
+	const std::vector<Lotte::Gfx::ShaderStageSource> stages = {
+		{ Kld::ShaderStage::Vertex,
+		  "#include \"vs_types.wgsl\"\n@vertex\nfn main() -> Payload { return Payload(vec4<f32>(0.0)); }\n",
+		  "include.vert.wgsl" },
+	};
+
+	const std::vector<Lotte::Gfx::ShaderBinary> binaries =
+		Lotte::Gfx::compileShaderProgram(&resolver, stages);
+	REQUIRE(binaries.size() == 1);
+	CHECK(binaries.front().words().front() == spirvMagic);
 }
 
 TEST_CASE("Lotte pipelines own their binaries and expose Kaldi views", "[shader][lotte]")

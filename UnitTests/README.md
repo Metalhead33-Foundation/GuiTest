@@ -10,45 +10,49 @@ when a format or a codec changes.
 
 The manual, human-driven scenarios live in [`../Sandbox`](../Sandbox/README.md).
 
-**Status: implemented and passing.** 223 test cases / 2920 assertions covering the
+**Status: implemented and passing.** 296 test cases / 13210 assertions covering the
 asset runtime, compression, image codecs, the font containers, configuration,
 bit-level packet coding, the networking foundation (transport/session/clock/RPC,
 snapshots, field deltas, interpolation, prediction, lockstep and the reference
 pipeline), the minimal HTTP parser/client/server, the platform wrappers and a
-localhost UDP smoke test, plus the graphics side: HLSL/GLSL -> SPIR-V shader
-compilation and SPIR-V -> GLSL cross-compilation, the Vulkan/DXGI format tables,
-backend configuration clamping (including the GL executor policy keys), the SDL
-window-handle extraction, the Kaldi HAL capability fallbacks, the Kaldi
-command-dispatch layer (both the computed-goto and the `switch` structure), the
-object-oriented recording facade (`Kaldi/KldCommandBuffer.hpp`), the GUI
-render-tree/widget/theme contract, and the documentation tree itself (`[docs]`).
+localhost UDP smoke test, plus the graphics side: WGSL/GLSL -> SPIR-V shader
+compilation (through the Naga C ABI) and SPIR-V -> GLSL cross-compilation, the
+Vulkan/DXGI format tables, backend configuration clamping (including the GL
+executor policy keys), the SDL window-handle extraction, the Kaldi HAL capability
+fallbacks, the Kaldi command-dispatch layer (both the computed-goto and the
+`switch` structure), the object-oriented recording facade
+(`Kaldi/KldCommandBuffer.hpp`), the GUI render-tree/widget/theme contract, and the
+documentation tree itself (`[docs]`).
 
 ## Shader assets
 
-HLSL is the project's primary shading language, so the suite compiles real HLSL
-instead of hand-written SPIR-V words. Two independent paths are covered:
+WGSL is the project's primary shading language, so the suite compiles real shaders
+instead of hand-written SPIR-V words. Three independent paths are covered:
 
+- `tests/NagaBridgeTests.cpp` calls the raw C ABI (`NagaBridge.h`): status codes,
+  the SPIR-V 1.0 header, entry-point and parse diagnostics, null handling and the
+  ownership of the returned buffers.
 - `tests/ShaderCompileTests.cpp` drives `Lotte::Gfx::compileShaderProgram()` at run
-  time (the same entry point a game or tool uses).
-- `shaders/*.hlsl` are compiled to `.spv` **at build time** by `UnitTests.pro`,
+  time (the same entry point a game or tool uses), including `#include` expansion
+  and the GUI/text WGSL sources through SPIRV-Cross.
+- `shaders/*.wgsl` are compiled to `.spv` **at build time** by `UnitTests.pro`,
   using `QMAKE_EXTRA_COMPILERS` exactly like the WasmJit test harness compiles
   AssemblyScript to `.wasm`. `tests/ShaderAssetTests.cpp` then loads those blobs
   from the build tree and feeds them to the SPIR-V -> GLSL cross-compiler, so a
   broken shader file breaks the build/test run rather than a backend later.
 
-The build-time rule needs `glslang` (Khronos). It defaults to `/usr/bin/glslang`
-and can be pointed elsewhere with `qmake UnitTests.pro GLSLANG=/path/to/glslang`;
-if the compiler is missing the rule is disabled with a configure-time warning and
-the asset tests are compiled out.
+The build-time rule needs `naga-cli`, which the `NagaBridge` subproject builds into
+`build/<config>/naga-cli/release/naga`; `qmake UnitTests.pro NAGA=/path/to/naga`
+points it at another binary. Both the CLI and the runtime bridge target SPIR-V 1.0
+and pass `--keep-coordinate-space` / clear `ADJUST_COORDINATE_SPACE`, so the two
+paths produce comparable modules - [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)
+explains why that flag matters and what the Naga experiment replaced.
 
-Note that **glslang's HLSL front-end is deprecated upstream** (as of April 2026,
-removed at the next major version; KhronosGroup/glslang issue #4210). The rule is
-kept because it is the only build-time proof that the shader assets compile at
-all; the intended replacement is DXC with `-HV 2016` plus its legacy flags, which
-keeps the accepted language at Shader Model 4/5 level even though DXC only emits
-Shader Model 6 profiles. The migration is **deferred indefinitely**, and
-[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) records the reference `dxc` invocation,
-what every flag does, and the acceptance gate for the switch.
+
+Revision 1 of this suite used glslang for the same rule. It was replaced because
+that front end is deprecated upstream (April 2026; KhronosGroup/glslang issue
+#4210), and because the engine moved from HLSL to WGSL. The `[naga]` and `[shader]`
+tags cover the replacement; `[docs]` keeps this README honest.
 
 ## Build and run
 
@@ -83,7 +87,8 @@ The suite exits non-zero when a check fails, so it can be used as a gate. Useful
 ./UnitTests/UnitTests "[pipeline]"         # per-peer replication server/client
 ./UnitTests/UnitTests "[http]"             # parser; "[http][socket]" also TCP/UDP
 ./UnitTests/UnitTests "[fielddelta]"       # snapshot field-level delta
-./UnitTests/UnitTests "[shader]"           # HLSL/GLSL -> SPIR-V (+ SPIRV-Cross)
+./UnitTests/UnitTests "[shader]"           # WGSL/GLSL -> SPIR-V (+ SPIRV-Cross)
+./UnitTests/UnitTests "[naga]"             # the C ABI over Naga
 ./UnitTests/UnitTests "[format]"           # Vulkan/DXGI format tables
 ./UnitTests/UnitTests "[backend]"          # Kaldi backend configuration contract
 ./UnitTests/UnitTests "[nativewindow]"     # SDL -> native window handles
@@ -135,7 +140,8 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/NetSnapshotTests.cpp` | Full spawn baseline, ack-gated deltas, changed/removed component masks, despawns, rejected tags, malformed magic/version/truncation; schema field-delta full/delta modes |
 | `tests/NetTransportTests.cpp` | Wrap-safe sequence comparison and ack windows; CRC-32C/FNV-1a vectors; ring-buffer ordering, overwrite and move-only elements; endpoint value semantics; loopback latency, loss, duplication, oversize rejection and endpoint lifecycle |
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
-| `tests/ShaderCompileTests.cpp` | Lotte's HLSL/GLSL -> SPIR-V compiler: one blob per stage, `Kld::ShaderBinaryDescriptor` views consistent with the stored words, empty/duplicate/diagnostic/include failure paths, `Pipeline` ownership |
+| `tests/ShaderCompileTests.cpp` | Lotte's WGSL/GLSL -> SPIR-V compiler: one blob per stage, `Kld::ShaderBinaryDescriptor` views consistent with the stored words, empty/duplicate/diagnostic/include failure paths, `Pipeline` ownership |
+| `tests/NagaBridgeTests.cpp` | the raw C ABI: ABI revision, SPIR-V 1.0 header words, stage/entry-point/parse diagnostics, invalid arguments, null-safe frees |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |
 | `tests/DocumentationTests.cpp` | The note tree: every note declares a `{#doc_...}` id and is listed in its folder index, every `\subpage` row resolves, every module README is a `\page mod_<folder>` page listed in `docs/modules/index.md`, page ids are unique, `## References` is the last section of every note, and every image a note references exists with a base name Doxygen can copy without collision |
 

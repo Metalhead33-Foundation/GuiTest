@@ -1,154 +1,228 @@
-# Shader pipeline: HLSL → SPIR-V → every backend {#doc_shaders}
+# Shader pipeline: WGSL → SPIR-V → every backend {#doc_shaders}
 
-This page records the shading-language policy: what the engine authors shaders in,
-which compiler turns them into SPIR-V, how each backend consumes that SPIR-V, and
-the state of the `glslang` → `DXC` question. It is documentation only; no build
-step changes because of it.
+*What the engine authors, what compiles it, and the Naga experiment that replaced glslang*
 
-## The pipeline
+Status: experiment note (revision 2 — 2026-11-28). The authoring language is now
+**WGSL**, compiled by **Naga** through a hand-written C ABI (`NagaBridge`) at run
+time and by **`naga-cli`** at build time. The previous revision of this note
+documented HLSL compiled by glslang's HLSL front end and a deferred DXC migration;
+that history is kept in §4 because it explains what the change cost. The branch
+that carries the experiment is `naga-experiment`, and §7 says how to undo it.
+Audience: anyone authoring a shader, touching `Lotte::Gfx::compileShaderProgram()`,
+or changing a shader-asset rule.
+
+## 1. The pipeline
 
 | Stage | Where | What happens |
 |---|---|---|
-| Authoring | game / engine code | HLSL written with **Shader Model 4** (Direct3D 10) and **Shader Model 5 / 5.1** (Direct3D 11 / 12) semantics in mind |
-| Compilation | `Lotte::Gfx::compileShaderProgram()` at run time, `UnitTests/UnitTests.pro` at build time | HLSL → **SPIR-V 1.0** targeting Vulkan 1.0 (`EShClientVulkan`, `EShTargetVulkan_1_0`, `EShTargetSpv_1_0`) |
+| Authoring | game / engine code | **WGSL**, one module per stage, written against the WebGPU Shading Language specification |
+| Compilation (run time) | `Lotte::Gfx::compileShaderProgram()` → `libnaga_bridge` | WGSL or GLSL → **Vulkan SPIR-V 1.0**; Naga parses, validates, and writes one module per requested entry point |
+| Compilation (build time) | `UnitTests/UnitTests.pro`, `Sandbox/Sandbox.pro` → `naga-cli` | the `.wgsl` assets → `.spv`, with the same target and the same coordinate-space choice as the runtime path |
 | Vulkan | `KaldiVK` | consumes the SPIR-V words as-is (`Kld::ShaderBinaryDescriptor`), no cross-compiler |
 | OpenGL / OpenGL ES | `KaldiGLCommon/GlSpirvShader` | SPIR-V → GLSL through SPIRV-Cross |
 | Direct3D 11 / 12 | `KaldiD3DCommon/D3DSPirvShader` | SPIR-V → HLSL through SPIRV-Cross (Shader Model 5.0 / 5.1) |
 
 The consequences that matter when authoring a shader:
 
-- One blob per stage serves every backend, so a shader is never written twice.
-- **SPIR-V 1.0 / Vulkan 1.0 is the floor.** Newer SPIR-V versions, Vulkan 1.1+
-  features or SPIR-V extensions are outside the contract even if a driver would
-  accept them.
+- One blob per stage serves every backend, so a shader is still never written
+  twice. Only the source language changed.
+- **SPIR-V 1.0 / Vulkan 1.0 is the floor.** Both paths pin it: the bridge sets
+  `lang_version = (1, 0)`, the CLI gets `--spirv-version 1.0`.
 - The SPIR-V must stay lowerable by SPIRV-Cross to GLSL 4.x / ES 3.2 *and* to
-  Shader Model 5.0/5.1. That rules out Shader Model 6 constructs — bindless and
-  descriptor-indexing resources, wave intrinsics, 16-bit types, dynamic resources
-  — regardless of which compiler produced the blob.
-- Resources are bound explicitly, `[[vk::binding(slot, set)]]`, with one
-  descriptor set per Kaldi binding kind. The mapping is documented in
-  \ref mod_kaldivk.
+  Shader Model 5.0/5.1. That still rules out Shader Model 6 / WebGPU extension
+  features: bindless and descriptor-indexing resources, wave/subgroup intrinsics,
+  16-bit types, dynamic resources. Naga's validator is run with
+  `Capabilities::empty()`, so a module that needs an optional capability is
+  rejected at compile time rather than by a driver later.
+- **Bindings are explicit.** WGSL requires `@group(g) @binding(b)` on every
+  resource, and those numbers *are* the Kaldi → Vulkan mapping: group 0 holds
+  sampled textures, group 1 samplers, group 3 storage buffers, with the portable
+  slot number as the binding (the table is in \ref mod_kaldivk). There is no
+  `[[vk::binding(...)]]` and no auto-shifting any more; the attributes are the
+  contract.
+- **Locations are the vertex descriptor indices.** `@location(0)` is the first
+  attribute of `Kld::VertexDescriptor::descriptors`, because the GL and Vulkan
+  backends address attributes by location and only the Direct3D input layout uses
+  `SemanticName`/`SemanticIndex`. A WGSL vertex input that numbers its locations
+  differently silently reads the wrong bytes on GL and Vulkan.
+- **`#include` is a Lotte extension, not a language feature.** WGSL has no
+  preprocessor and Naga has no includer hook, so `compileShaderProgram()` expands
+  `#include "name"` / `#include <name>` lines itself before Naga sees the source
+  (`ShaderIncludeResolver`). The CLI does not expand anything: a build-time asset
+  must be self-contained.
+- **Coordinates are not flipped.** Naga's writer flag `ADJUST_COORDINATE_SPACE`
+  would negate the vertex position's `y` to bridge WGSL's y-up normalised device
+  coordinates and Vulkan's y-down framebuffer. The engine already does that in
+  `Gfx::ClipSpaceConventions`, so the bridge **clears** the flag and the CLI is
+  given `--keep-coordinate-space`. Enabling it on one path only draws the GUI
+  upside down - and it is on by default in `naga-cli`, which is exactly the kind
+  of asymmetry the two call sites are commented to prevent.
 
-## Compiler status
+## 2. The two compilation paths
 
-### glslang — what the repository uses today
+### 2.1 Runtime: Lotte and NagaBridge
 
-> "The HLSL front-end is deprecated as of April 2026 and will be removed at the
-> next major version of glslang. See
-> [issue #4210](https://github.com/KhronosGroup/glslang/issues/4210) for rationale
-> and migration guidance." — [KhronosGroup/glslang](https://github.com/KhronosGroup/glslang)
+`Lotte/GFX/LtePipeline.cpp` is the only consumer. For every stage it expands
+includes, fills a `NagaBridgeCompileRequest`, calls `naga_bridge_compile()` and
+copies the returned words into a `Lotte::Gfx::ShaderBinary`. A non-OK status
+becomes a `std::runtime_error` carrying Naga's diagnostic, so a broken shader
+fails the constructor of the renderer that wanted it, with a source snippet.
 
-The deprecation covers only the **HLSL** front-end; the GLSL front-end and the
-SPIR-V generator are unaffected. This repository currently uses it for both
-halves of shader work:
+Naga publishes no C or C++ bindings, so `NagaBridge` is a Rust `cdylib` behind a
+hand-written header. That is the entire Rust footprint of the engine: Lotte,
+Sandbox and UnitTests consume a `.so` with a C header, and only the `NagaBridge`
+subproject is built with cargo. See \ref mod_nagabridge.
 
-- run time: `Lotte/GFX/LtePipeline.cpp` (`compileShaderProgram()`);
-- build time: `UnitTests/UnitTests.pro`, which compiles `UnitTests/shaders/` to
-  `.spv` with the `GLSLANG=` knob (default `/usr/bin/glslang`).
+### 2.2 Build time: `naga-cli`
 
-It emits SPIR-V 1.0 for Vulkan 1.0, which is exactly the contract above. It's also very lean *(footprint of only ~2.1MB)*, which makes the deprecation rather regrettable.
-
-### DXC — the intended replacement
-
-[DXC](https://github.com/microsoft/DirectXShaderCompiler) is the go-to option.
-Its one notable flaw for this engine is that it targets **Shader Model 6.x**,
-while the engine deliberately authors SM 4/5-level HLSL. That is a
-compiler-profile mismatch rather than a language mismatch: `-HV 2016` keeps the
-SM 5-era language rules, and `-T ps_6_0` is merely the lowest profile DXC accepts.
-
-| Flag | Why it is there |
-|---|---|
-| `-spirv` | emit SPIR-V instead of DXIL |
-| `-fspv-target-env=vulkan1.0` | SPIR-V 1.0 / Vulkan 1.0, matching the `glslang` target |
-| `-T ps_6_0` | profile (`vs_6_0` for vertex, `cs_6_0` for compute, ...); the *lowest* SM 6 profile, not an authoring level |
-| `-E main` | entry-point name, which `compileShaderProgram()` already requires |
-| `-HV 2016` | HLSL language version: SM 5-era parsing (`in`/`out`, `cbuffer`, `Texture2D`/`SamplerState`, no SM 6 template resources) |
-| `-flegacy-macro-expansion` | pre-SM 6 macro expansion |
-| `-flegacy-resource-reservation` | reserve slots for declared-but-unused resources, keeping register numbering stable between stages |
-| `-fvk-auto-shift-bindings` | shift bindings per resource class so `t0` and `s0` do not both land on binding 0; only *register-derived* bindings are shifted, an explicit `[[vk::binding(slot, set)]]` is honoured verbatim (see the set table in \ref mod_kaldivk) |
-| `-fvk-use-gl-layout` | GL-style layout rules for constant/structured buffers, matching what SPIRV-Cross and the GL backends expect |
-
-Reference invocation, one stage at a time (repeat with the matching `-T`):
+`UnitTests.pro` compiles `UnitTests/shaders/*.wgsl` to `.spv` with
+`QMAKE_EXTRA_COMPILERS`, and `Sandbox.pro` does the same for its own smoke asset.
+Both invocations are:
 
 ```sh
-dxc -spirv -fspv-target-env=vulkan1.0 -T ps_6_0 -E main \
-    -HV 2016 -flegacy-macro-expansion -flegacy-resource-reservation \
-    -fvk-auto-shift-bindings -fvk-use-gl-layout \
-    shader.hlsl -Fo shader.spv
+naga --keep-coordinate-space --spirv-version 1.0 input.wgsl output.spv
 ```
 
-A major flaw of DXC is that it's not lean at all, having an approximate footprint of ~19.7MB. Which is a bummer that warrants giving a serious look to potential alternatives.
+`--keep-coordinate-space` and `--spirv-version 1.0` are what make the offline
+output equivalent to the runtime output; without them the CLI writes a different
+shader than the engine would. The binary is built by the `NagaBridge` subproject
+into `build/<config>/naga-cli/release/naga` and can be overridden with
+`qmake UnitTests.pro NAGA=/usr/bin/naga`.
 
-### Slang — worth examining
+## 3. What the experiment changed
 
-[Slang](https://github.com/shader-slang/slang) is worth examining as a third
-option (it has an HLSL-compatible front-end and direct SPIR-V output), but no
-evaluation has been done and no dependency is planned.
+| Concern | glslang era (revision 1 of this note) | Naga era (this revision) |
+|---|---|---|
+| Authoring language | HLSL, Shader Model 4/5 semantics | WGSL |
+| Runtime compiler | glslang's HLSL front end, linked (`-lglslang -lSPIRV -lglslang-default-resource-limits`) | Naga, through the `NagaBridge` C ABI |
+| Build-time compiler | `/usr/bin/glslang` | `naga-cli`, built from the vendored submodule |
+| Resource bindings | `[[vk::binding(slot, set)]]` plus `register(t0)` | `@group(set) @binding(slot)` only |
+| Stage interface | one `TProgram` per pipeline, linked | independent modules, no linking |
+| Includes | `glslang::TShader::Includer` | Lotte's textual expansion, same resolver |
+| Debug info | `SpvOptions::generateDebugInfo` | `NAGA_BRIDGE_FLAG_DEBUG_INFO` (`OpSource`/`OpLine`) |
+| Dependencies of Lotte | glslang + SPIRV-Tools | `libnaga_bridge.so` (Rust standard library included) |
+| Languages in the build | C++ | C++ plus one cargo subproject |
 
-SPIRV-Cross, the other half of the pipeline, is unaffected by this choice: it
-consumes SPIR-V, so it does not care which compiler emitted it.
+Invariants that did not change: one SPIR-V blob per stage, SPIR-V 1.0 / Vulkan 1.0,
+Vulkan as the only compile target, the Kaldi → Vulkan binding sets, and the
+SPIRV-Cross step in the GL/GLES/D3D backends.
 
-A major flaw of Slang is that it's not lean at all, having an approximate footprint of ~32.3MB.
+## 4. The compiler question (history)
 
-### Tinyshader
+Revision 1 chose glslang and documented a migration to DXC. That context is worth
+keeping, because it is why a Rust compiler was considered at all:
 
-[Tinyshader](https://github.com/felipeagc/tinyshader) is a rather lean *(footprint of approximately 200 KB, making it smaller than even Glslang!)* HLSL-to-SPIRV compiler written in C99. However, it has a major flaw: [it's incomplete](https://github.com/felipeagc/tinyshader/issues/1).
+- **glslang.** The repository used its HLSL front end for both the runtime and the
+  build-time half. That front end is deprecated upstream — *"The HLSL front-end is
+  deprecated as of April 2026 and will be removed at the next major version of
+  glslang"* ([issue #4210](https://github.com/KhronosGroup/glslang/issues/4210)).
+  The GLSL front end and the SPIR-V generator are unaffected. It is very lean
+  (~2.1 MB), which is why the deprecation was regrettable.
+- **DXC** is the intended successor for HLSL, but it targets Shader Model 6.x
+  (the engine authors SM 4/5-level code, so it needed `-HV 2016` plus the legacy
+  flags) and it is ~19.7 MB. It never became a dependency here.
+- **Slang** (~32.3 MB) was named as worth examining and was never evaluated.
+- **Tinyshader** (~200 KB, C99) is smaller than glslang but
+  [incomplete](https://github.com/felipeagc/tinyshader/issues/1).
+- **Naga** is WGSL-first, and validates more than glslang did. Upstream quotes
+  ~2.2 MB stripped; the `libnaga_bridge` cdylib of this branch is ~3.6 MB
+  (Rust standard library included, `wgsl-in` + `glsl-in` + `spv-out`). Its flaw
+  is the one this note is about: it is a Rust crate with no C bindings, and the
+  project owner has political objections to Rust. Its licensing is Apache-2.0 /
+  MIT, which is compatible with this repository.
+- **Tint** (Google, part of Dawn) is the C++ counterpart: WGSL → SPIR-V, ~5.3 MB,
+  and slower than Naga according to
+  [Branimir Karadžić's survey](https://bkaradzic.github.io/posts/ideal-shader-compiler/).
+  It remains the obvious fallback if Rust is rejected on principle rather than on
+  evidence.
 
-### Naga & Tint
+The experiment answers the empirical half: whether a thin C ABI makes Naga usable
+from this C++ tree without the Rust toolchain leaking into the libraries. It
+cannot answer the political half, and does not try to.
 
-[Naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) is a WGSL-to-SPIRV compiler written in Rust, supposedly rather lean *(~2.2MB stripped)*. It has one a half major flaws:
-- **It's written in Rust.** I'd prefer to keep this project C++ only. Multi-language interoperability is always a major headache. Additionally, as the creator of this library, I have major political objections to Rust itself, the Rust communtiy and the Rust foundation, and their partisan political activism. Plus, [Branimir Karadžić's himself pointed out its non-viability for a C++ project](https://bkaradzic.github.io/posts/ideal-shader-compiler/).
-- Its langauge of input is WGSL... **which isn't really a flaw, because this project isn't married to the HLSL language.** HLSL merely happens to be the closest equivalent to a universal shader language that can be *"made to sing in"* Direct3D, Vulkan *(when compiled to SPIRV)* and OpenGL *(when compiled to SPIRV, which is then decompiled into GLSL via spirv-cross)*. **Replacing HLSL with WGSL is a decision I am not inherently against.** As long as it produces valid SPIRV that can be decompiled to GLSL and HLSL via spirv-cross, pivoting from HLSL to WGSL is **not** a dealbreaker for me.
+## 5. What was gained and what was lost
 
-Since Rust is a dealbreaker, [Tint](https://dawn.googlesource.com/dawn/+/refs/heads/main/src/tint/) might be explored as a viable alternative, which is Google's WGSL-to-SPIRV compiler, and part of the Chromium browser, though it is less lean *(~5.3MB large)* and slower than Naga according to Karadžić's survey.
+Gained:
 
-### The Nuclear Option — No Runtime Compilation
+- One shading language for every target the project cares about, and a compiler
+  that is actively developed instead of deprecated.
+- Stronger static checking: Naga validates types, resource bindings and uniformity
+  (`ValidationFlags::all()`), and rejects anything outside the
+  `Capabilities::empty()` set, which is closer to the Vulkan 1.0 floor than
+  glslang's HLSL front end was.
+- Bindings and locations are part of the source instead of a decoration and a
+  register-naming convention, so the Kaldi mapping is visible where the shader is
+  written.
+- No `-lglslang -lSPIRV -lglslang-default-resource-limits` in Lotte's link line,
+  and no system `glslang` binary in the test build.
 
-This document would be incomplete if we did not mention the possibiltiy of not having any sort of runtime HLSL-to-SPIRV compilation capability at all in the first place in Lotte.
+Lost or made worse:
 
-You read that right. Instead of fighting over Glslang vs Slang vs DXC, we could just not have any sort of HLSL-to-SPIRV compiler in Lotte, using DXC, Slang or Glslang to compile HLSL to SPIRV strictly offline. Why? Because removing any runtime dependency on Glslang, Slang or DXC would make the library more lean, which is crucial on some platforms *(critical on Android, among others)*. Plus, **we already have a precedent for it** in the form of [FontPacker](https://github.com/Metalhead33-Foundation/FontPacker/), which takes the various font formats that [FreeType](https://freetype.org/) supports and compiles them into [our own bespoke font package format](https://github.com/Metalhead33-Foundation/FontPacker/blob/master/BINARY_FORMAT.md).
+- **A Rust dependency in the build graph.** It is contained in one subproject and
+  crosses the boundary as a `.so` plus a C header, but `cargo` is now a build
+  requirement and the first build needs network access.
+- **No cross-stage linking.** glslang could report a vertex/fragment interface
+  mismatch while compiling the program; Naga compiles one module per stage, so the
+  mismatch surfaces at pipeline creation.
+- **No geometry or tessellation stages.** Naga's WGSL front end has neither, and
+  the C ABI rejects them explicitly.
+- **`#include` is Lotte's code**, not the compiler's, and the offline CLI does not
+  support it at all.
+- **The coordinate-space flag is a trap.** Naga flips `y` by default and the CLI
+  enables the flip unless told not to; the engine must never let that happen on
+  either path.
+- **Shaders had to be rewritten.** Every HLSL source in the tree (the GUI and text
+  pipelines, three test assets) became WGSL, which is the bulk of the diff.
 
-Or, if online, runtime SPIRV shader generation turns out to be a non-negotiable, we might the possibility of using a SPIRV **assembler** rather than a compiler, or writing our own bespoke SPIRV generator that takes some kind of a node graph as an input rather than written code. Hardcoded SPIRV is, in general going to be things that don't need to change, e.g. basic GUI rendering shaders or text rendering shaders. The precedent is all the [AI-written WebAssembly WAT assembly in WasmJIT's unit tests](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master/Test/wasm_wat).
 
-## Migration status: deferred indefinitely
+## 6. Acceptance gate and result
 
-The `glslang` → `DXC` migration is **indefinitely deferred**. The compiler is a
-system dependency of Lotte (`-lglslang`) and of the test build (`/usr/bin/glslang`),
-not a vendored copy, so no build graph changes. The trigger to migrate is a system
-`glslang` upgrade that lands *past* the front-end removal: at that point HLSL
-compilation in `Lotte::Gfx::compileShaderProgram()` and the shader-asset rule break
-together. Until then, pinning the current `glslang` (or simply not upgrading past
-the removal) keeps everything working.
+The gate is a set of existing, runnable checks plus their new members:
 
-When the migration happens, the work is mechanical and bounded:
+| Check | Proves |
+|---|---|
+| `UnitTests "[naga]"` | the C ABI: status codes, the SPIR-V 1.0 header, entry-point and parse diagnostics, null handling, ownership of the returned buffers |
+| `UnitTests "[shader]"` | Lotte compiles WGSL and GLSL, the GUI/text WGSL sources compile at run time, Naga's SPIR-V cross-compiles to GLSL through SPIRV-Cross, `#include` expansion, and the build-time `naga-cli` assets |
+| `UnitTests "[docs]"` | the note tree and the module pages, this note included |
+| `Sandbox` startup | prints the size and magic of the `naga-cli`-produced blob, so the offline path is exercised on every manual run |
 
-1. Switch the compiler in `Lotte::Gfx::compileShaderProgram()` (run time) and in
-   the `UnitTests.pro` rule (build time), keeping the `GLSLANG=`-style override so
-   a machine can point at either tool.
-2. Use `-HV 2016` plus the legacy flags above so the accepted language stays at
-   SM 4/5 semantics; the authoring level must not drift to Shader Model 6 merely
-   because the compiler only speaks SM 6 profiles.
-3. Keep `[[vk::binding(slot, set)]]` in the shader assets, which keeps the
-   Kaldi → Vulkan descriptor mapping unchanged.
-4. Re-run `UnitTests "[shader]"` (SPIR-V magic, stage entry points, binding
-   survival, GLSL cross-compilation) and the Vulkan triangle smoke (per-pixel
-   readback) as the acceptance gate.
+**Result: the experiment succeeds on the runtime and build-time translation
+paths.** The `[naga]` and `[shader]` suites pass with Naga (SPIR-V 1.0 modules
+that SPIRV-Cross lowers to GLSL 4.30), and the build emits every asset through
+`naga-cli`. What is *not* verified is a live device: no Vulkan or OpenGL context
+was created on this branch, so "Naga's blob actually draws the GUI" rests on the
+existing Vulkan triangle smoke, which was not re-run. That is the next step before
+the experiment could be called a replacement rather than a prototype.
 
-Nothing else in the backend matrix moves: the Vulkan backend consumes the blob
-as-is, and the GL/GLES/D3D backends only ever see SPIR-V through SPIRV-Cross.
+## 7. If the experiment is reverted
+
+The branch is the unit: `git switch master` restores glslang, HLSL and the whole
+previous pipeline, and nothing on `master` depends on this note's decisions. A
+partial keep is also possible — `NagaBridge` is self-contained, so it can be
+dropped (delete the module, `-lnaga_bridge` from `Lotte.pro`, the `naga.pri`
+includes and the CLI rules) while the WGSL shaders stay, if another WGSL compiler
+is chosen. Reverting only the shaders (WGSL → HLSL) while keeping Naga is *not*
+possible: Naga has no HLSL front end.
 
 ## References
 
-- [`../index.md`](../index.md) — the graphics folder this note belongs to.
-- [`../../Lotte/GFX/LtePipeline.cpp`](../../Lotte/GFX/LtePipeline.cpp) — the runtime
-  compiler this note's policy is implemented in.
-- [`../../UnitTests/UnitTests.pro`](../../UnitTests/UnitTests.pro) — the build-time
-  HLSL -> SPIR-V rule and its `GLSLANG=` override.
-- \ref mod_lotte — the module that owns the compiler.
-- \ref mod_kaldivk — the backend that consumes SPIR-V directly.
-- \ref mod_kaldiglcommon — the GL family's SPIR-V -> GLSL step.
-- \ref mod_kaldid3dcommon — the D3D family's SPIR-V -> HLSL step.
+- \ref mod_nagabridge — the C ABI, its build rules and the flags both paths share.
+- [`../../Lotte/GFX/LtePipeline.cpp`](../../Lotte/GFX/LtePipeline.cpp) — the
+  runtime consumer.
+- [`../../Lotte/GFX/LtePipeline.hpp`](../../Lotte/GFX/LtePipeline.hpp) — the
+  compile API, the options and what changed in their contract.
+- [`../../UnitTests/UnitTests.pro`](../../UnitTests/UnitTests.pro) — the
+  build-time `naga-cli` rule and the `NAGA=` override.
+- [`../../UnitTests/shaders`](../../UnitTests/shaders) and
+  [`../../Sandbox/shaders`](../../Sandbox/shaders) — the assets the CLI compiles.
+- \ref mod_lotte — the module that owns the compiler call.
+- \ref mod_kaldivk — the backend that consumes SPIR-V directly, and the set table
+  the WGSL groups follow.
+- \ref mod_kaldiglcommon and \ref mod_kaldid3dcommon — the SPIR-V → GLSL / HLSL
+  steps that did not change.
+- [Naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) — the vendored compiler.
 - [KhronosGroup/glslang issue 4210](https://github.com/KhronosGroup/glslang/issues/4210)
-  — the HLSL front-end deprecation this note plans around.
-- [Branimir Karadžić's Shader compiler survey](https://bkaradzic.github.io/posts/ideal-shader-compiler/)
+  — the HLSL front-end deprecation that started the search.
+- [Branimir Karadžić's shader-compiler survey](https://bkaradzic.github.io/posts/ideal-shader-compiler/)
+  — the size and speed comparison quoted in §4.
 

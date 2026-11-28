@@ -2,25 +2,30 @@
  * @file LtePipeline.cpp
  * @brief Implements shader compilation and pipeline ownership declared in LtePipeline.hpp.
  *
- * The glslang workflow is deliberately one-pass: the includer is handed straight
- * to `TShader::parse()`, so the source is tokenised exactly once. The legacy
- * implementation preprocessed the source into a string first, parsed that string
- * again, and leaked the include cache; all of that is gone.
+ * Shader compilation is a call into the Naga C ABI
+ * (`NagaBridge/include/NagaBridge.h`). Naga is the WGSL front end of the wgpu
+ * project; the bridge is the only Rust in the build, and this file is the only
+ * place in Lotte that touches it.
  *
- * The HLSL front-end of glslang is deprecated upstream (April 2026, removal at the
- * next major version). The migration to DXC is deferred indefinitely; see
- * `docs/graphics/SHADERS.md`. Whatever compiler is wired in later, two properties must
- * survive: the target stays SPIR-V 1.0 for Vulkan 1.0, and the shader assets keep
- * their explicit `[[vk::binding(slot, set)]]` decorations, because that is what
- * the Vulkan executor and the SPIRV-Cross cross-compilers depend on.
+ * Three details are easy to get wrong and are therefore stated here:
+ *
+ *  - **One stage per call.** Naga's SPIR-V writer takes a `PipelineOptions` that
+ *    selects a single entry point, so `compileShaderProgram()` runs the bridge
+ *    once per stage instead of linking stages together. A WGSL module is one
+ *    stage; there is nothing to link.
+ *  - **No coordinate flip.** The bridge clears Naga's `ADJUST_COORDINATE_SPACE`
+ *    writer flag, because `Gfx::ClipSpaceConventions` already maps the engine's
+ *    top-left pixel space onto each backend. Letting Naga flip `y` as well draws
+ *    the GUI upside down on Vulkan.
+ *  - **`#include` is Lotte's job.** WGSL has no preprocessor, so the includes are
+ *    expanded here, before the source reaches Naga.
  */
 #include "LtePipeline.hpp"
-#include <glslang/Public/ResourceLimits.h>
-#include <glslang/Public/ShaderLang.h>
-#include <glslang/SPIRV/GlslangToSpv.h>
-#include <memory>
+#include <NagaBridge.h>
+#include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -119,38 +124,8 @@ const ShaderBinary* Pipeline::findStage(Kld::ShaderStage stage) const noexcept
 namespace {
 
 // ─────────────────────────────────────────────────────────────────────────────
-// glslang plumbing
+// Naga plumbing
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** @brief Initialises glslang exactly once for the lifetime of the process. */
-class GlslangRuntime {
-public:
-	GlslangRuntime() { glslang::InitializeProcess(); }
-	~GlslangRuntime() { glslang::FinalizeProcess(); }
-	GlslangRuntime(const GlslangRuntime&) = delete;
-	GlslangRuntime& operator=(const GlslangRuntime&) = delete;
-};
-
-/** @brief Ensures glslang's global pool exists before the first parse. */
-void ensureGlslangInitialised()
-{
-	static GlslangRuntime runtime;
-	(void)runtime;
-}
-
-/** @brief Maps a Kaldi pipeline stage onto glslang's stage enum. */
-EShLanguage toGlslangStage(Kld::ShaderStage stage)
-{
-	switch (stage) {
-		case Kld::ShaderStage::Vertex: return EShLangVertex;
-		case Kld::ShaderStage::Fragment: return EShLangFragment;
-		case Kld::ShaderStage::Geometry: return EShLangGeometry;
-		case Kld::ShaderStage::TessControl: return EShLangTessControl;
-		case Kld::ShaderStage::TessEvaluation: return EShLangTessEvaluation;
-		case Kld::ShaderStage::Compute: return EShLangCompute;
-	}
-	return EShLangVertex;
-}
 
 /** @brief Human-readable stage name for diagnostics. */
 const char* stageName(Kld::ShaderStage stage)
@@ -167,105 +142,103 @@ const char* stageName(Kld::ShaderStage stage)
 }
 
 /**
- * @brief `glslang::TShader::Includer` over a `ShaderIncludeResolver`.
- *
- * Every resolved include is owned by this object until glslang calls
- * `releaseInclude()`, which is exactly the lifetime contract glslang documents.
+ * @brief Maps a Kaldi stage onto the bridge's stage ids.
+ * @return @c false for a stage Naga cannot express (geometry, tessellation).
  */
-class GlslangIncluder final : public glslang::TShader::Includer {
-public:
-	explicit GlslangIncluder(ShaderIncludeResolver* resolver)
-		: resolver_(resolver)
-	{
-	}
-
-	IncludeResult* includeSystem(const char* headerName, const char* includerName, size_t /*inclusionDepth*/) override
-	{
-		return include(headerName, includerName);
-	}
-
-	IncludeResult* includeLocal(const char* headerName, const char* includerName, size_t /*inclusionDepth*/) override
-	{
-		return include(headerName, includerName);
-	}
-
-	void releaseInclude(IncludeResult* result) override
-	{
-		if (result == nullptr) {
-			return;
-		}
-		for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-			if (it->get() == result->userData) {
-				entries_.erase(it);
-				return;
-			}
-		}
-	}
-
-private:
-	/** @brief One resolved include; the strings must outlive the `IncludeResult`. */
-	struct Entry {
-		Entry(std::string requestedName, std::string contents)
-			: name(std::move(requestedName))
-			, text(std::move(contents))
-			, result(name, text.data(), text.size(), this)
-		{
-		}
-		std::string name;
-		std::string text;
-		IncludeResult result;
-	};
-
-	IncludeResult* include(const char* headerName, const char* includerName)
-	{
-		if (resolver_ == nullptr || headerName == nullptr) {
-			return nullptr;
-		}
-		std::string contents;
-		if (!resolver_->resolve(headerName, includerName != nullptr ? includerName : "", contents)) {
-			return nullptr;
-		}
-		auto entry = std::make_unique<Entry>(headerName, std::move(contents));
-		entries_.push_back(std::move(entry));
-		return &entries_.back()->result;
-	}
-
-	ShaderIncludeResolver* resolver_;
-	std::vector<std::unique_ptr<Entry>> entries_;
-};
-
-/** @brief Builds the exception text for a failed parse. */
-std::string parseErrorMessage(const ShaderStageSource& stage, glslang::TShader& shader)
+bool toNagaStage(Kld::ShaderStage stage, uint32_t& outStage)
 {
-	std::string message = "Lotte::Gfx: failed to compile the ";
-	message.append(stageName(stage.stage));
-	message.append(" stage");
-	if (!stage.debugName.empty()) {
-		message.append(" (");
-		message.append(stage.debugName);
-		message.append(")");
+	switch (stage) {
+		case Kld::ShaderStage::Vertex: outStage = NAGA_BRIDGE_STAGE_VERTEX; return true;
+		case Kld::ShaderStage::Fragment: outStage = NAGA_BRIDGE_STAGE_FRAGMENT; return true;
+		case Kld::ShaderStage::Compute: outStage = NAGA_BRIDGE_STAGE_COMPUTE; return true;
+		case Kld::ShaderStage::Geometry:
+		case Kld::ShaderStage::TessControl:
+		case Kld::ShaderStage::TessEvaluation:
+			return false;
 	}
-	message.append(":\n");
-	message.append(shader.getInfoLog());
-	const char* debugLog = shader.getInfoDebugLog();
-	if (debugLog != nullptr && *debugLog != '\0') {
-		message.append("\n");
-		message.append(debugLog);
+	return false;
+}
+
+/** @brief Copies the bridge's diagnostic into a string and releases it. */
+std::string takeMessage(NagaBridgeResult& result)
+{
+	std::string message;
+	if (result.message != nullptr) {
+		message.assign(result.message);
+		naga_bridge_free_string(result.message);
+		result.message = nullptr;
 	}
 	return message;
 }
 
-/** @brief Builds the exception text for a failed program link. */
-std::string linkErrorMessage(glslang::TProgram& program)
+/** @brief Deepest `#include` nesting accepted before the expansion gives up. */
+constexpr int maxIncludeDepth = 16;
+
+/**
+ * @brief Expands Lotte's `#include` lines into @p out.
+ *
+ * WGSL has no preprocessor, so this is the only include mechanism: a line whose
+ * first token is `#include "name"` or `#include <name>` is replaced by the
+ * resolver's text, recursively. Everything else is copied verbatim.
+ *
+ * @return @c false when a directive is malformed, no resolver exists, the name
+ *         cannot be resolved or the nesting exceeds @ref maxIncludeDepth.
+ */
+bool expandIncludes(std::string_view source, std::string_view requestingFile,
+					ShaderIncludeResolver* resolver, int depth, std::string& out)
 {
-	std::string message = "Lotte::Gfx: failed to link the shader program:\n";
-	message.append(program.getInfoLog());
-	const char* debugLog = program.getInfoDebugLog();
-	if (debugLog != nullptr && *debugLog != '\0') {
-		message.append("\n");
-		message.append(debugLog);
+	if (depth > maxIncludeDepth) {
+		return false;
 	}
-	return message;
+	std::size_t begin = 0;
+	while (begin < source.size()) {
+		std::size_t end = source.find('\n', begin);
+		if (end == std::string_view::npos) {
+			end = source.size();
+		}
+		const std::string_view line = source.substr(begin, end - begin);
+		begin = end + 1;
+
+		std::string_view directive = line;
+		while (!directive.empty() && (directive.front() == ' ' || directive.front() == '\t'
+									  || directive.front() == '\r')) {
+			directive.remove_prefix(1);
+		}
+		if (!directive.starts_with("#include")) {
+			out.append(line);
+			out.push_back('\n');
+			continue;
+		}
+
+		std::string_view rest = directive.substr(std::strlen("#include"));
+		while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) {
+			rest.remove_prefix(1);
+		}
+		if (rest.size() < 2) {
+			return false;
+		}
+		const char open = rest.front();
+		const char close = open == '"' ? '"' : (open == '<' ? '>' : '\0');
+		if (close == '\0') {
+			return false;
+		}
+		const std::size_t closing = rest.find(close, 1);
+		if (closing == std::string_view::npos) {
+			return false;
+		}
+		if (resolver == nullptr) {
+			return false;
+		}
+		const std::string_view name = rest.substr(1, closing - 1);
+		std::string included;
+		if (!resolver->resolve(name, requestingFile, included)) {
+			return false;
+		}
+		if (!expandIncludes(included, name, resolver, depth + 1, out)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 } // namespace
@@ -277,36 +250,16 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 	if (stages.empty()) {
 		throw std::invalid_argument("Lotte::Gfx::compileShaderProgram: no shader stages were supplied");
 	}
-	ensureGlslangInitialised();
 
-	// Always the Vulkan environment, for three independent reasons:
-	//  1. glslang refuses HLSL under OpenGL semantics outright, so an "OpenGL"
-	//     target could not compile our authoring language at all;
-	//  2. the produced blob is handed to the Vulkan backend unchanged, and an
-	//     OpenGL-flavoured module (`OriginLowerLeft`, extra `gl_VertexID`/
-	//     `gl_InstanceID` inputs) is not legal Vulkan SPIR-V;
-	//  3. the GL/GLES and D3D backends cross-compile this same blob with
-	//     SPIRV-Cross, whose supported input is Vulkan SPIR-V.
-	// The SPIR-V -> GLSL/GLSL ES/HLSL step therefore lives in the backends.
-	constexpr EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
-	constexpr glslang::EShClient client = glslang::EShClientVulkan;
-	constexpr glslang::EShTargetClientVersion clientVersion = glslang::EShTargetVulkan_1_0;
-	const glslang::EShSource source = (options.language == ShaderSourceLanguage::Hlsl) ? glslang::EShSourceHlsl : glslang::EShSourceGlsl;
-	// TShader keeps the pointer it is given, so the string has to outlive the parse.
+	// The bridge reads these through raw pointers for the duration of one call,
+	// so they have to outlive the loop body that fills the request.
 	const std::string entryPoint(options.entryPoint);
+	const uint32_t language = options.language == ShaderSourceLanguage::Wgsl
+								  ? NAGA_BRIDGE_LANGUAGE_WGSL
+								  : NAGA_BRIDGE_LANGUAGE_GLSL;
 
-	// glslang 16 exports the default limits in the global namespace; older
-	// releases declared the same function inside `namespace glslang`.
-	const TBuiltInResource* resources = ::GetDefaultResources();
-	if (resources == nullptr) {
-		throw std::runtime_error("Lotte::Gfx::compileShaderProgram: glslang has no default resource limits");
-	}
-
-	glslang::TProgram program;
-	GlslangIncluder includer(includes);
-	// TProgram only stores raw pointers, so the shaders must stay alive here.
-	std::vector<std::unique_ptr<glslang::TShader>> shaders;
-	shaders.reserve(stages.size());
+	std::vector<ShaderBinary> binaries;
+	binaries.reserve(stages.size());
 	std::vector<Kld::ShaderStage> seenStages;
 	seenStages.reserve(stages.size());
 
@@ -323,53 +276,62 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 		}
 		seenStages.push_back(stage.stage);
 
-		const EShLanguage language = toGlslangStage(stage.stage);
-		auto shader = std::make_unique<glslang::TShader>(language);
-
-		// `setStringsWithLengths` accepts non-terminated views, which is exactly
-		// what std::string_view gives us.
-		const char* sourceText = stage.source.data();
-		const int sourceLength = static_cast<int>(stage.source.size());
-		shader->setStringsWithLengths(&sourceText, &sourceLength, 1);
-		shader->setEnvInput(source, language, client, options.defaultVersion);
-		shader->setEnvClient(client, clientVersion);
-		shader->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
-		shader->setEntryPoint(entryPoint.c_str());
-		shader->setSourceEntryPoint(entryPoint.c_str());
-		shader->setAutoMapBindings(options.autoMapBindings);
-		shader->setAutoMapLocations(options.autoMapBindings);
-
-		if (!shader->parse(resources, options.defaultVersion, false, messages, includer)) {
-			throw std::runtime_error(parseErrorMessage(stage, *shader));
+		uint32_t nagaStage = 0;
+		if (!toNagaStage(stage.stage, nagaStage)) {
+			throw std::invalid_argument(std::string("Lotte::Gfx::compileShaderProgram: Naga cannot compile the ") +
+										stageName(stage.stage) +
+										" stage; it knows vertex, fragment and compute only");
 		}
-		program.addShader(shader.get());
-		shaders.push_back(std::move(shader));
-	}
 
-	if (!program.link(messages)) {
-		throw std::runtime_error(linkErrorMessage(program));
-	}
-
-	glslang::SpvOptions spvOptions;
-	spvOptions.disableOptimizer = false;
-	spvOptions.generateDebugInfo = options.generateDebugInfo;
-	spvOptions.optimizeSize = options.optimizeSize;
-	spvOptions.validate = options.validate;
-	spvOptions.compileOnly = false;
-	spvOptions.disassemble = false;
-
-	std::vector<ShaderBinary> binaries;
-	binaries.reserve(stages.size());
-	for (const ShaderStageSource& stage : stages) {
-		glslang::TIntermediate* intermediate = program.getIntermediate(toGlslangStage(stage.stage));
-		if (intermediate == nullptr) {
-			throw std::runtime_error(std::string("Lotte::Gfx::compileShaderProgram: no linked program for the ") +
-									 stageName(stage.stage) + " stage");
+		std::string expanded;
+		if (!expandIncludes(stage.source, stage.debugName, includes, 0, expanded)) {
+			std::string message = "Lotte::Gfx::compileShaderProgram: could not expand the ";
+			message.append(stageName(stage.stage));
+			message.append(" stage");
+			if (!stage.debugName.empty()) {
+				message.append(" (");
+				message.append(stage.debugName);
+				message.append(")");
+			}
+			message.append(": an #include directive is unresolved (missing resolver, unknown name "
+						   "or nesting deeper than ");
+			message.append(std::to_string(maxIncludeDepth));
+			message.append(")");
+			throw std::runtime_error(message);
 		}
+
+		const std::string debugName(stage.debugName);
+		NagaBridgeCompileRequest request{};
+		request.source = expanded.data();
+		request.sourceLength = expanded.size();
+		request.fileName = debugName.empty() ? nullptr : debugName.c_str();
+		request.entryPoint = entryPoint.c_str();
+		request.language = language;
+		request.stage = nagaStage;
+		request.flags = options.generateDebugInfo ? NAGA_BRIDGE_FLAG_DEBUG_INFO : 0u;
+
+		NagaBridgeResult result = naga_bridge_compile(&request);
+		if (result.status != NAGA_BRIDGE_STATUS_OK) {
+			std::string message = "Lotte::Gfx: failed to compile the ";
+			message.append(stageName(stage.stage));
+			message.append(" stage");
+			if (!debugName.empty()) {
+				message.append(" (");
+				message.append(debugName);
+				message.append(")");
+			}
+			message.append(":\n");
+			message.append(takeMessage(result));
+			throw std::runtime_error(message);
+		}
+
 		std::vector<uint32_t> words;
-		glslang::GlslangToSpv(*intermediate, words, &spvOptions);
+		if (result.words != nullptr && result.wordCount != 0) {
+			words.assign(result.words, result.words + result.wordCount);
+		}
+		naga_bridge_free_words(result.words, result.wordCount);
 		if (words.empty()) {
-			throw std::runtime_error(std::string("Lotte::Gfx::compileShaderProgram: glslang produced no SPIR-V for the ") +
+			throw std::runtime_error(std::string("Lotte::Gfx::compileShaderProgram: Naga produced no SPIR-V for the ") +
 									 stageName(stage.stage) + " stage");
 		}
 		binaries.emplace_back(stage.stage, std::move(words));
@@ -379,3 +341,4 @@ std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 
 }
 }
+

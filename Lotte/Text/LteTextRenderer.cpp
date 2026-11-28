@@ -13,30 +13,27 @@ namespace Text {
 namespace {
 
 /** @brief Vertex stage shared by glyphs and solid decoration quads. */
-constexpr std::string_view textVertexSource = R"hlsl(
-struct VsInput {
-    float2 position : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-    float4 params : TEXCOORD1;
-};
-
+constexpr std::string_view textVertexSource = R"wgsl(
 struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-    float4 params : TEXCOORD1;
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) params: vec4<f32>,
 };
 
-VsOutput main(VsInput input) {
-    VsOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.uv = input.uv;
-    output.color = input.color;
-    output.params = input.params;
+@vertex
+fn main(@location(0) position: vec2<f32>,
+        @location(1) uv: vec2<f32>,
+        @location(2) colour: vec4<f32>,
+        @location(3) params: vec4<f32>) -> VsOutput {
+    var output: VsOutput;
+    output.position = vec4<f32>(position, 0.0, 1.0);
+    output.uv = uv;
+    output.colour = colour;
+    output.params = params;
     return output;
 }
-)hlsl";
+)wgsl";
 
 /**
  * @brief Fragment stage for SDF, MSDF, MSDFA and solid quads.
@@ -48,44 +45,39 @@ VsOutput main(VsInput input) {
  * RGBA8 atlas and is available for a glow/bevel pass; the default fill uses the
  * RGB median for the contour.
  */
-constexpr std::string_view textFragmentSource = R"hlsl(
-[[vk::binding(0, 0)]] Texture2D<float4> textTexture : register(t0);
-[[vk::binding(0, 1)]] SamplerState textSampler : register(s0);
+constexpr std::string_view textFragmentSource = R"wgsl(
+@group(0) @binding(0) var textTexture: texture_2d<f32>;
+@group(1) @binding(0) var textSampler: sampler;
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-    float4 params : TEXCOORD1;
-};
-
-float median3(float r, float g, float b) {
+fn median3(r: f32, g: f32, b: f32) -> f32 {
     return max(min(r, g), min(max(r, g), b));
 }
 
-float4 main(VsOutput input) : SV_Target {
-    if (input.params.x > 2.5) {
+@fragment
+fn main(@location(0) uv: vec2<f32>, @location(1) colour: vec4<f32>,
+        @location(2) params: vec4<f32>) -> @location(0) vec4<f32> {
+    if (params.x > 2.5) {
         // Solid mode: underline and strikethrough quads. The quad is expanded by
         // one pixel around the intended line, so fwidth() gives its pixel size and
         // the distance to the intended edge can fade the extra margin out.
-        float2 uvWidth = max(fwidth(input.uv), float2(1.0e-5, 1.0e-5));
-        float2 edgeDistance = min(input.uv, 1.0 - input.uv) / uvWidth - 1.0;
-        float coverage = saturate(min(edgeDistance.x, edgeDistance.y) + 0.5);
-        return float4(input.color.rgb, input.color.a * coverage);
+        let uvWidth = max(fwidth(uv), vec2<f32>(1.0e-5, 1.0e-5));
+        let edgeDistance = min(uv, vec2<f32>(1.0) - uv) / uvWidth - vec2<f32>(1.0);
+        let coverage = clamp(min(edgeDistance.x, edgeDistance.y) + 0.5, 0.0, 1.0);
+        return vec4<f32>(colour.rgb, colour.a * coverage);
     }
-    float4 raw = textTexture.Sample(textSampler, input.uv);
-    float distance = (input.params.x < 0.5) ? raw.r : median3(raw.r, raw.g, raw.b);
-    float pxRange = max(max(input.params.y, input.params.z), 1.0);
+    let raw = textureSample(textTexture, textSampler, uv);
+    let signedDistance = select(median3(raw.r, raw.g, raw.b), raw.r, params.x < 0.5);
+    let pxRange = max(max(params.y, params.z), 1.0);
     // params.w is the weight threshold offset *in pixels*, so it belongs in the
     // distance domain, not in the alpha domain: adding it after the pxRange
     // conversion made a 1.4 px dilation saturate the whole glyph quad (the padding
     // runway too), which turned a bold title into a blob. Positive dilates,
     // negative thins.
-    float weightOffset = input.params.w / pxRange;
-    float alpha = saturate((distance - 0.5 + weightOffset) * pxRange + 0.5);
-    return float4(input.color.rgb, input.color.a * alpha);
+    let weightOffset = params.w / pxRange;
+    let alpha = clamp((signedDistance - 0.5 + weightOffset) * pxRange + 0.5, 0.0, 1.0);
+    return vec4<f32>(colour.rgb, colour.a * alpha);
 }
-)hlsl";
+)wgsl";
 
 /** @brief Copies a Kaldi vertex descriptor's attributes into an owning vector. */
 std::vector<Kld::AttributeDescriptor> attributesOf(const Kld::VertexDescriptor& descriptor)
@@ -119,8 +111,8 @@ TextRenderer::TextRenderer(Gfx::ResourceFactory& factory, FontRepository& reposi
 
 	const Lotte::Gfx::ShaderCompileOptions options {};
 	const std::array<Lotte::Gfx::ShaderStageSource, 2> stages = {{
-		{ Kld::ShaderStage::Vertex, textVertexSource, "lotte_text.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, textFragmentSource, "lotte_text.ps.hlsl" }
+		{ Kld::ShaderStage::Vertex, textVertexSource, "lotte_text.vert.wgsl" },
+		{ Kld::ShaderStage::Fragment, textFragmentSource, "lotte_text.frag.wgsl" }
 	}};
 	shader_ = Lotte::Gfx::Pipeline(
 		Lotte::Gfx::compileShaderProgram(nullptr, stages, options),

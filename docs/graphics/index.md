@@ -10,7 +10,7 @@ the reasoning a header comment cannot carry.
 | Note | What it covers |
 |---|---|
 | \subpage doc_kaldi_tutorial | The raw `GfxOp` command stream and the object-oriented facade side by side, a complete textured triangle, the retirement/lifetime/threading contracts and the per-backend differences. **Start here** before writing a renderer. |
-| \subpage doc_shaders | HLSL authored at Shader Model 4/5 level, compiled to SPIR-V 1.0 for Vulkan 1.0 and cross-compiled by SPIRV-Cross for the other backends; the `glslang` deprecation and the deferred DXC migration. |
+| \subpage doc_shaders | WGSL authored one module per stage, compiled to SPIR-V 1.0 for Vulkan 1.0 by Naga (runtime) and `naga-cli` (build time), then cross-compiled by SPIRV-Cross for the other backends; what the Naga experiment replaced, gained and lost. |
 
 The module pages these notes describe:
 

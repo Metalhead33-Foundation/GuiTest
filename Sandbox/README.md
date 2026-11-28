@@ -26,6 +26,12 @@ The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_
 required - including the Kaldi backend the graphics context loads at run time (`KaldiVK`, and
 `KaldiGL`/`KaldiGLES` when those are selected).
 
+`Sandbox.pro` also compiles `shaders/naga_smoke.wgsl` to SPIR-V with `naga-cli` (built by the
+`NagaBridge` subproject) next to the executable. `main()` reads `/shaders/naga_smoke.spv` back
+and prints its size and SPIR-V magic, so the build-time half of the Naga experiment is visible
+on every run; the runtime half is Lotte's GUI/text pipelines. Both paths are described in
+[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md).
+
 ## JavaScript
 
 The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*.
@@ -115,12 +121,13 @@ widgets  ->  script context  ->  host  ->  renderer  ->  renderer context
 **Leaving the loop.** `System.quit()`, Escape and the window's close button all post an
 `SDL_QUIT` event; nothing calls `SDL_Quit()` while the loop is still polling, because that
 tears the event subsystem down underneath it. After the explicit teardown, `main()` leaves
-through `std::_Exit(0)` on purpose: glslang/SPIRV-Tools keep process-global tables whose
-static destructors walk the heap at exit, and once a Kaldi device has existed that teardown
-aborts with a corrupted arena on roughly two out of three runs. A run without a device
-(`--theme`, or `SDL_VIDEODRIVER=dummy`) and a standalone shader-compile probe both exit
-normally, which is why this is treated as the toolchain's problem - revisit it if the
-shader stack is updated.
+through `std::_Exit(0)` on purpose: process-global tables whose static destructors walk the
+heap at exit used to abort that teardown with a corrupted arena on roughly two out of three
+runs once a Kaldi device had existed (glslang and SPIRV-Tools were the documented cause;
+the Naga bridge replaced them, but the exit path has not been re-validated since). A run
+without a device (`--theme`, or `SDL_VIDEODRIVER=dummy`) and a standalone shader-compile
+probe both exit normally, which is why this is treated as the toolchain's problem - revisit
+it if the shader stack is updated.
 
 Two rules follow for anything added here: a wrapper's finalizer must not set
 `JSCLASS_BACKGROUND_FINALIZE` (background finalization runs on a GC helper thread and would race the
@@ -217,7 +224,7 @@ window is closed or ESC is pressed:
 The graphics half is the project's first end-to-end texture path. `KaldiContext` `dlopen`s the
 backend, calls `kld_create_rendering_device(window, size)` and reinterprets the handle as the
 `Kld::Device` it wraps; it then owns the `CommandBuffer` and the `ResourceFactory` that record
-everything else. Startup compiles two HLSL programs with
+everything else. Startup compiles two WGSL programs with
 `Lotte::Gfx::compileShaderProgram`, creates the pipelines/sampler, decodes both cursor PNGs out of
 `cursors/`, converts them to RGBA8 (`WriteableTexture2D::fromDecodeTarget`), queues the initial
 texture upload and submits that batch. Each frame is:

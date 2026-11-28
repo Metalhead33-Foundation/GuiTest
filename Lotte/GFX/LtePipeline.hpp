@@ -17,19 +17,21 @@
  *
  *  - the same `compileShaderProgram()` can be driven by a build tool for offline
  *    pre-compilation *or* at runtime for hot-reload/generated shaders, because it
- *    has no global state beyond glslang's one-time initialisation;
+ *    has no global state between calls;
  *  - Lotte stops at SPIR-V. Cross-compiling SPIR-V to GLSL/HLSL is a backend
  *    concern (`KaldiGLCommon/GlSpirvShader.hpp`, `KaldiD3DCommon/D3DSPirvShader.hpp`),
  *    exactly like the Vulkan backend consuming SPIR-V directly.
  *
- * **Which compiler?** Today it is the HLSL front-end of glslang. That front-end is
- * deprecated upstream (as of April 2026, removed at the next major version; see
- * KhronosGroup/glslang issue #4210) and the intended replacement is DXC, whose
- * only notable flaw for this engine is that it targets Shader Model 6.x while
- * shaders here are authored at Shader Model 4/5 level. The migration is deferred
- * indefinitely; `docs/graphics/SHADERS.md` records the rationale, the reference `dxc`
- * invocation and the acceptance gate. Nothing in this header changes either way:
- * the contract is SPIR-V 1.0 words plus a stage, not a compiler.
+ * **Which compiler?** [Naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga). This
+ * header used to wrap glslang's HLSL front end; the `naga-experiment` branch
+ * replaced it, and WGSL replaced HLSL as the authoring language. Naga is a Rust
+ * crate, so the call goes through the C ABI declared in
+ * `NagaBridge/include/NagaBridge.h` (see \ref mod_nagabridge). Nothing outside that
+ * subproject depends on Rust, and nothing in this header depends on the bridge:
+ * the contract is still SPIR-V 1.0 words plus a stage, not a compiler.
+ * `docs/graphics/SHADERS.md` records why, what the change costs (no cross-stage
+ * linking, no `#include` in the language, the coordinate-space flag) and what was
+ * verified.
  *
  * **Is "Pipeline" too low level for Lotte?** A `Pipeline` here is a thin owning
  * container of compiled stages plus the vertex input Kaldi needs. Materials,
@@ -62,11 +64,18 @@
 namespace Lotte {
 namespace Gfx {
 
-/** @brief Shading language the stage sources are authored in. */
+/**
+ * @brief Shading language the stage sources are authored in.
+ *
+ * HLSL is gone: from the `naga-experiment` branch on, WGSL is the engine's
+ * authoring language. GLSL stays because Naga parses it as well, and a tool that
+ * only has GLSL (or a shader ported from an older tree) should not need a
+ * hand-written WGSL translation.
+ */
 enum class ShaderSourceLanguage : uint8_t {
-	/** @brief High-level shading language (the engine's authoring language). */
-	Hlsl,
-	/** @brief OpenGL shading language. */
+	/** @brief WebGPU Shading Language (the engine's authoring language). */
+	Wgsl,
+	/** @brief OpenGL shading language, one stage per source, `#version` required. */
 	Glsl
 };
 
@@ -76,6 +85,12 @@ enum class ShaderSourceLanguage : uint8_t {
  * Lotte deliberately does not depend on a specific file system here, so the
  * engine can feed includes from a PhysFS archive, a memory blob or the real
  * filesystem. Implementations must return the *complete* text of the include.
+ *
+ * @note WGSL has no `#include` directive, and Naga therefore has no includer
+ * hook. `compileShaderProgram()` expands `#include "name"` / `#include <name>`
+ * lines itself, recursively and with a depth limit, before the source reaches
+ * Naga. Without a resolver an `#include` is an error rather than a silently
+ * unparsable token.
  */
 class MH_LOTTE_API ShaderIncludeResolver {
 public:
@@ -128,40 +143,33 @@ struct ShaderStageSource {
  * @brief Options for compileShaderProgram().
  *
  * @note There is deliberately no "target environment" option. Lotte always emits
- * **Vulkan** SPIR-V, because that single blob has to serve every backend:
+ * **Vulkan** SPIR-V 1.0, because that single blob has to serve every backend:
  *
- *  - the Vulkan backend consumes it as-is, so it must be Vulkan-legal
- *    (a `-G`/OpenGL module carries `OriginLowerLeft` and extra built-in inputs that
- *    Vulkan rejects);
+ *  - the Vulkan backend consumes it as-is, so it must be Vulkan-legal;
  *  - the GL/GLES and D3D11/D3D12 backends cross-compile it with SPIRV-Cross, whose
  *    tested and documented input is Vulkan SPIR-V;
- *  - glslang itself refuses HLSL input under OpenGL semantics
- *    ("Using HLSL input under OpenGL semantics is not currently supported"), so an
- *    OpenGL target could never compile HLSL at all.
+ *  - Naga's output is Vulkan SPIR-V by construction, so a second target would be a
+ *    second contract.
  *
- * Consequently the SPIR-V -> GLSL/GLSL ES/HLSL translation belongs to the backends
+ * The SPIR-V -> GLSL/GLSL ES/HLSL translation belongs to the backends
  * (`KaldiGLCommon/GlSpirvShader`, `KaldiD3DCommon/D3DSpirvShader`), not to Lotte.
+ *
+ * @note Validation is not optional: Naga's SPIR-V writer consumes the module *and*
+ * its `ModuleInfo`, so a module that validates is the only module that can be
+ * written. The old `validate` knob would have meant writing unvalidated SPIR-V.
  */
 struct ShaderCompileOptions {
 	/** @brief Language of the supplied sources. */
-	ShaderSourceLanguage language = ShaderSourceLanguage::Hlsl;
+	ShaderSourceLanguage language = ShaderSourceLanguage::Wgsl;
 	/** @brief Entry point name inside every stage. */
 	std::string_view entryPoint = "main";
-	/** @brief Automatically assign binding/location decorations when the target needs it. */
-	bool autoMapBindings = true;
-	/** @brief Emit SPIR-V debug info (`OpLine`, names). */
-	bool generateDebugInfo = false;
-	/** @brief Optimise the SPIR-V for size instead of speed. */
-	bool optimizeSize = false;
-	/** @brief Run the SPIR-V validator after translation. */
-	bool validate = true;
 	/**
-	 * @brief GLSL version glslang assumes when a source has no `#version` directive.
+	 * @brief Emit `OpSource`/`OpLine` debug information.
 	 *
-	 * Ignored for HLSL input. Vulkan SPIR-V requires a modern GLSL version, so the
-	 * default is 450 rather than glslang's own ancient default.
+	 * Useful for a SPIR-V disassembler or a debugger; it makes the blob larger and
+	 * is therefore off by default.
 	 */
-	int defaultVersion = 450;
+	bool generateDebugInfo = false;
 };
 
 /**
@@ -260,25 +268,33 @@ private:
 };
 
 /**
- * @brief Compiles a set of stages as one glslang program and emits one SPIR-V blob per stage.
+ * @brief Compiles every stage independently to one Vulkan SPIR-V 1.0 blob per stage.
  *
- * All stages are parsed and linked together, so interface mismatches between
- * (for example) a vertex and a fragment stage are reported by glslang instead of
- * by the driver. The ordering of the result matches the ordering of @p stages.
+ * @note **Stages are no longer linked together.** glslang could parse a vertex and
+ * a fragment stage as one program and report an interface mismatch up front; a
+ * WGSL module *is* one stage, and Naga has no linker, so a mismatched `@location`
+ * between two stages is caught by the driver/pipeline creation instead. The one
+ * thing that still catches mistakes early is within-module validation: types,
+ * resource bindings and uniformity are checked per stage before any SPIR-V is
+ * emitted.
+ *
+ * The ordering of the result matches the ordering of @p stages.
  *
  * @param includes Optional include resolver; pass @c nullptr to reject `#include`.
+ *        WGSL has no `#include`, so this expands Lotte's `#include` lines before
+ *        Naga sees the source (see @ref ShaderIncludeResolver).
  * @param stages Source of every stage of the program.
- * @param options Language, target environment and SPIR-V tuning knobs.
+ * @param options Language, entry point and debug-info knobs.
  * @return One SPIR-V binary per entry of @p stages.
  *
- * @throws std::invalid_argument When the stage list is empty, a stage is duplicated
- *         or a source is empty.
- * @throws std::runtime_error When glslang fails to parse or link the program; the
- *         message contains glslang's info log.
+ * @throws std::invalid_argument When the stage list is empty, a stage is duplicated,
+ *         a source is empty or a stage Naga cannot express (geometry, tessellation)
+ *         is requested.
+ * @throws std::runtime_error When Naga rejects the source or fails to emit SPIR-V;
+ *         the message contains Naga's diagnostics.
  *
- * @note glslang keeps a small amount of process-global state; the first call
- * initialises it. Do not call this from several threads at the same time unless
- * your glslang build is thread-safe.
+ * @note The bridge keeps no state between calls, but Naga is not documented as
+ * reentrant with respect to one another. Compile from one thread at a time.
  */
 std::vector<ShaderBinary> compileShaderProgram(ShaderIncludeResolver* includes,
 											   std::span<const ShaderStageSource> stages,

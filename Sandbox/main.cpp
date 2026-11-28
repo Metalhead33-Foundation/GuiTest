@@ -1,7 +1,10 @@
 #include "sandbox.hpp"
 #include "GameSystem.hpp"
 #include "ThemeDemo.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <Euphemy/Io/PhysFS.hpp>
 #include <sstream>
@@ -42,6 +45,29 @@ int main(int argc, char *argv[])
 	}
 	physfsSystem.mount("/home/legacy/blenda","/");
 	physfsSystem.mount("/home/legacy/zene/GameMusic/Unreal Tournament/mod","/music");
+	// Offline shader path (see `Sandbox.pro`): `naga-cli` compiles
+	// `shaders/naga_smoke.wgsl` during the build, and this reads the blob back,
+	// so a broken tool or a skipped step is visible on every run instead of
+	// staying a claim in a README. The runtime half of the same experiment is
+	// Lotte's `compileShaderProgram()`, reached through the GUI and text renderers.
+	{
+		auto shaderBlob = physfsSystem.open("/shaders/naga_smoke.spv", Elv::Io::Mode::READ);
+		if (shaderBlob->isValid()) {
+			const auto bytes = shaderBlob->readAllAsVector<std::byte>();
+			std::uint32_t magic = 0;
+			if (bytes.size() >= sizeof(magic)) {
+				std::memcpy(&magic, bytes.data(), sizeof(magic));
+			}
+			std::cout << "[naga] naga-cli wrote " << bytes.size() << " bytes, magic 0x"
+					  << std::hex << magic << std::dec
+					  << (magic == 0x07230203u ? " (SPIR-V)" : " (NOT SPIR-V)")
+					  << std::endl;
+		} else {
+			std::cout << "[naga] /shaders/naga_smoke.spv is missing; the build-time "
+						 "shader step did not run" << std::endl;
+		}
+	}
+
 	// A terminal-only path: parse the theme document, generate its procedural atlas,
 	// dump the PNG next to the working directory and exit. It needs no window, no GPU
 	// and no audio device, which is what makes it usable from CI.

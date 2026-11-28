@@ -23,8 +23,9 @@
  *
  * @section lte_kaldi_gui_renderer_shaders Shaders
  *
- * The HLSL is embedded in the `.cpp` and compiled at construction time with
- * @ref Lotte::Gfx::compileShaderProgram (glslang's HLSL front-end, Vulkan SPIR-V).
+ * The WGSL is embedded in the `.cpp` and compiled at construction time with
+ * @ref Lotte::Gfx::compileShaderProgram (Naga through the `NagaBridge` C ABI,
+ * Vulkan SPIR-V 1.0).
  * The texture and sampler use the binding numbers the Vulkan backend documents
  * (`[[vk::binding(0, 0)]]` / `[[vk::binding(0, 1)]]`: set 0 is sampled textures,
  * set 1 is samplers), so the same pipeline also works on the GL backend, which

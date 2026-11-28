@@ -13,6 +13,15 @@ PKGCONFIG += catch2-with-main
 # the tests for it are guarded by the same define, so they disappear with it. The define
 # and the include path must match Lotte's exactly, which is what the shared .pri ensures.
 include($$PWD/../extern/netsurf/netsurf.pri)
+# The Naga C ABI: the test binary links the same `libnaga_bridge` Lotte links, so
+# `tests/NagaBridgeTests.cpp` can exercise the contract directly, and the .pri
+# exports the `naga-cli` path the shader-asset rule below invokes. `NAGA=` on the
+# qmake command line overrides the CLI (the Rust build itself lives in the
+# NagaBridge subproject and is overridden with `NAGA_CARGO=`).
+include($$PWD/../NagaBridge/naga.pri)
+!isEmpty(NAGA): NAGA_CLI = $$NAGA
+
+
 
 # Link to our local libraries
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
@@ -62,67 +71,64 @@ LIBS += -lspirv-cross-core -lspirv-cross-glsl
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# HLSL -> SPIR-V at build time
+# WGSL -> SPIR-V at build time
 #
-# HLSL is the project's primary shading language: it is compiled to SPIR-V here
-# with glslang, and the resulting blobs are what the unit tests hand to the same
-# SPIR-V -> GLSL cross-compiler the OpenGL backends use. That makes the whole
-# "one shader language, every backend" pipeline a build-time, verified fact
-# instead of a claim in a README.
+# WGSL is the project's authoring language: the assets under `shaders/` are
+# compiled to SPIR-V here with `naga-cli`, and the tests hand those blobs to the
+# same SPIR-V -> GLSL cross-compiler the OpenGL backends use. That keeps "one
+# shader language, every backend" a build-time, verified fact instead of a claim
+# in a README.
 #
 # This mirrors the WasmJit test harness, which compiles AssemblyScript sources
 # into .wasm modules with `QMAKE_EXTRA_COMPILERS` and loads them at run time.
-# Override the compiler from the command line:
-#     qmake UnitTests.pro GLSLANG=/opt/glslang/bin/glslang
+# The binary is built by the NagaBridge subproject
+# (`build/<config>/naga-cli/release/naga`); override it from the command line:
+#     qmake UnitTests.pro NAGA=/usr/bin/naga
 #
-# NOTE: glslang's HLSL front-end is deprecated upstream (April 2026; removed at the
-# next major version of glslang, see KhronosGroup/glslang#4210). This rule is kept
-# because it is the only build-time proof that the shader assets compile at all.
-# The intended replacement is DXC with `-HV 2016` plus its legacy flags, which keeps
-# the accepted language at Shader Model 4/5 level even though DXC only emits Shader
-# Model 6 profiles. The migration is deferred indefinitely; `docs/graphics/SHADERS.md` has the
-# reference `dxc` invocation, the flag-by-flag rationale and the acceptance gate.
+# `--keep-coordinate-space` is not cosmetic. naga-cli enables Naga's
+# `ADJUST_COORDINATE_SPACE` writer flag by default, while the runtime bridge
+# clears it, because `Gfx::ClipSpaceConventions` already maps clip space for each
+# backend and a second flip draws the GUI upside down. Both paths have to produce
+# the same shader, so both pass the same choice. `--spirv-version 1.0` pins the
+# target to the Vulkan 1.0 floor the engine promises.
 # ─────────────────────────────────────────────────────────────────────────────
-isEmpty(GLSLANG) {
-    GLSLANG = /usr/bin/glslang
-}
-
 SHADER_BUILD_DIR = $$OUT_PWD/shaders
 
-exists($$GLSLANG) {
-    DEFINES += KALDI_TEST_HAS_HLSL_SHADERS
-    DEFINES += KALDI_TEST_SHADER_DIR=\\\"$$SHADER_BUILD_DIR/\\\"
-
-    HLSL_VERTEX_SOURCES = $$files($$PWD/shaders/*.vert.hlsl)
-    HLSL_FRAGMENT_SOURCES = $$files($$PWD/shaders/*.frag.hlsl)
-    HLSL_COMPUTE_SOURCES = $$files($$PWD/shaders/*.comp.hlsl)
-
-    hlsl_vert.name = HLSL vertex $$QMAKE_FILE_IN
-    hlsl_vert.input = HLSL_VERTEX_SOURCES
-    hlsl_vert.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
-    hlsl_vert.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$GLSLANG -D -V --target-env vulkan1.0 -S vert -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
-    hlsl_vert.dependency_type = TYPE_C
-    hlsl_vert.CONFIG += no_link target_predeps
-    QMAKE_EXTRA_COMPILERS += hlsl_vert
-
-    hlsl_frag.name = HLSL fragment $$QMAKE_FILE_IN
-    hlsl_frag.input = HLSL_FRAGMENT_SOURCES
-    hlsl_frag.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
-    hlsl_frag.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$GLSLANG -D -V --target-env vulkan1.0 -S frag -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
-    hlsl_frag.dependency_type = TYPE_C
-    hlsl_frag.CONFIG += no_link target_predeps
-    QMAKE_EXTRA_COMPILERS += hlsl_frag
-
-    hlsl_comp.name = HLSL compute $$QMAKE_FILE_IN
-    hlsl_comp.input = HLSL_COMPUTE_SOURCES
-    hlsl_comp.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
-    hlsl_comp.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$GLSLANG -D -V --target-env vulkan1.0 -S comp -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
-    hlsl_comp.dependency_type = TYPE_C
-    hlsl_comp.CONFIG += no_link target_predeps
-    QMAKE_EXTRA_COMPILERS += hlsl_comp
-} else {
-    warning("glslang was not found at $$GLSLANG; the HLSL->SPIR-V shader tests are disabled")
+!exists($$NAGA_CLI) {
+    warning("$$NAGA_CLI does not exist yet; the NagaBridge subproject builds it (or pass NAGA=/path/to/naga)")
 }
+
+DEFINES += KALDI_TEST_HAS_WGSL_SHADERS
+DEFINES += KALDI_TEST_SHADER_DIR=\\\"$$SHADER_BUILD_DIR/\\\"
+
+WGSL_VERTEX_SOURCES = $$files($$PWD/shaders/*.vert.wgsl)
+WGSL_FRAGMENT_SOURCES = $$files($$PWD/shaders/*.frag.wgsl)
+WGSL_COMPUTE_SOURCES = $$files($$PWD/shaders/*.comp.wgsl)
+
+wgsl_vert.name = WGSL vertex $$QMAKE_FILE_IN
+wgsl_vert.input = WGSL_VERTEX_SOURCES
+wgsl_vert.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
+wgsl_vert.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+wgsl_vert.dependency_type = TYPE_C
+wgsl_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += wgsl_vert
+
+wgsl_frag.name = WGSL fragment $$QMAKE_FILE_IN
+wgsl_frag.input = WGSL_FRAGMENT_SOURCES
+wgsl_frag.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
+wgsl_frag.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+wgsl_frag.dependency_type = TYPE_C
+wgsl_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += wgsl_frag
+
+wgsl_comp.name = WGSL compute $$QMAKE_FILE_IN
+wgsl_comp.input = WGSL_COMPUTE_SOURCES
+wgsl_comp.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
+wgsl_comp.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+wgsl_comp.dependency_type = TYPE_C
+wgsl_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += wgsl_comp
+
 
 INCLUDEPATH += $$PWD/..
 INCLUDEPATH += $$PWD
@@ -156,6 +162,7 @@ SOURCES += \
     tests/KaldiGuiRendererTests.cpp \
     tests/KaldiHalTests.cpp \
     tests/LocalizationTests.cpp \
+    tests/NagaBridgeTests.cpp \
     tests/NativeWindowTests.cpp \
     tests/NetClockRpcTests.cpp \
     tests/NetPredictionInterpolationTests.cpp \
@@ -183,6 +190,6 @@ HEADERS += \
 
 DISTFILES += \
     README.md \
-    shaders/triangle.vert.hlsl \
-    shaders/triangle.frag.hlsl \
-    shaders/compute.comp.hlsl
+    shaders/triangle.vert.wgsl \
+    shaders/triangle.frag.wgsl \
+    shaders/compute.comp.wgsl

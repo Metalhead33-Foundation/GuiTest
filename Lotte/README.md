@@ -24,7 +24,7 @@ input routing are still on the TODO list.
 | qmake target | `Lotte` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_LOTTE_EXPORT` while building, `MH_LOTTE_API` for consumers |
 | Consumer hook | `include(Lotte/Lotte.pri)` adds the include path and links Lotte/Euphemy/Elvavena |
-| Dependencies | Elvavena, Euphemy, Kaldi headers, GLM, utfcpp (header-only, `#include <utf8cpp/utf8.h>`), glslang + glslang-default-resource-limits + SPIRV (shader compilation) |
+| Dependencies | Elvavena, Euphemy, Kaldi headers, GLM, utfcpp (header-only, `#include <utf8cpp/utf8.h>`), `libnaga_bridge` (the `NagaBridge` C ABI over Naga, linked from the build tree) |
 
 Compiled units: `Asset/LteGpuAssetStreamer.cpp`, `Conf/LteBackendConfig.cpp`,
 `GFX/LteKaldiContext.cpp`, `GFX/LtePipeline.cpp`, `GFX/LteResourceFactory.cpp`,
@@ -42,20 +42,25 @@ to Lotte; use the top-level include path.
 ## Shader compilation
 
 `GFX/LtePipeline.cpp` is the only place in the tree that compiles shaders, and it
-uses the **HLSL front-end of glslang** (linked as `-lglslang -lSPIRV
--lglslang-default-resource-limits`). HLSL is the engine's authoring language; the
-compiler always emits *Vulkan* SPIR-V 1.0 (`EShClientVulkan`,
-`EShTargetVulkan_1_0`, `EShTargetSpv_1_0`) so a single blob serves every backend:
-Vulkan consumes it as-is, while the GL/GLES and D3D11/D3D12 backends cross-compile
-it with SPIRV-Cross.
+calls the **Naga C ABI** (`NagaBridge/include/NagaBridge.h`, linked as
+`-lnaga_bridge`). **WGSL** is the engine's authoring language (GLSL is accepted as
+a second front end); the compiler always emits *Vulkan* SPIR-V 1.0 so a single
+blob serves every backend: Vulkan consumes it as-is, while the GL/GLES and
+D3D11/D3D12 backends cross-compile it with SPIRV-Cross.
 
-**glslang's HLSL front-end is deprecated** (as of April 2026, removed at the next
-major version; see [issue #4210](https://github.com/KhronosGroup/glslang/issues/4210)).
-The intended replacement is [DXC](https://github.com/microsoft/DirectXShaderCompiler),
-whose only notable flaw here is that it targets Shader Model 6.x while this engine
-authors HLSL at Shader Model 4/5 level. The migration is **deferred indefinitely**;
-[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) records the reference `dxc` invocation,
-what each flag does, and the acceptance gate for the switch.
+Two properties are easy to lose and are therefore tested: the SPIR-V version is
+pinned to 1.0, and Naga's coordinate-space adjustment is **off** on both the
+runtime path and the `naga-cli` path, because `Gfx::ClipSpaceConventions` already
+maps clip space per backend. WGSL has no linker and no preprocessor, so stages are
+compiled independently and `#include` is expanded by Lotte before Naga sees the
+source.
+
+This is an **experiment** on the `naga-experiment` branch: it replaced glslang's
+HLSL front end (deprecated upstream since April 2026, see
+[issue #4210](https://github.com/KhronosGroup/glslang/issues/4210)) and HLSL as the
+authoring language. [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)
+records what the switch gained, what it cost, the flags both paths share and the
+acceptance gate - including how to revert it.
 
 ## Implemented
 
@@ -67,7 +72,7 @@ what each flag does, and the acceptance gate for the switch.
 | `Text/LteFontFace.hpp` | FontPacker-compatible `WODF` font-face format (versions 1-3): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), deterministic absolute-offset TOC, and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
 | `VectorGraphic/LteStoredVectorImage.hpp` | FontPacker-compatible `WODI` stored-vector-image format with mip levels, encoding flags and stream import/export |
 | `Conf/LteBackendConfig.hpp` / `.cpp` | Bridge between `Kld::ConfigProvider` and `Euph::Conf::Configuration`: writes a backend's field defaults into an `.ini`, serializes/parses the text, loads/saves through `Elv::Io::System`, and applies the file back through a `Kld::ConfigReader` (which clamps every value) |
-| `GFX/LtePipeline.hpp` / `.cpp` | `compileShaderProgram()` (glslang's HLSL front-end, see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md); HLSL or GLSL input, always emits **Vulkan** SPIR-V 1.0 so one blob serves every backend, pluggable `ShaderIncludeResolver`), the owning `ShaderBinary` (SPIR-V words + stage, convertible to `Kld::ShaderBinaryDescriptor`) and `Pipeline` (owns stages + vertex attributes and exposes Kaldi views) |
+| `GFX/LtePipeline.hpp` / `.cpp` | `compileShaderProgram()` (Naga through the `NagaBridge` C ABI, see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md); WGSL or GLSL input, always emits **Vulkan** SPIR-V 1.0 so one blob serves every backend, one entry point per stage, pluggable `ShaderIncludeResolver` that expands Lotte's `#include` lines), the owning `ShaderBinary` (SPIR-V words + stage, convertible to `Kld::ShaderBinaryDescriptor`) and `Pipeline` (owns stages + vertex attributes and exposes Kaldi views) |
 
 ### `GFX/` and `Gui/` - context, resources, cursor
 
@@ -78,7 +83,7 @@ what each flag does, and the acceptance gate for the switch.
 | `GFX/LteWriteableTexture2D.hpp` / `.cpp` | `WriteableTexture2D` - CPU RGBA8 surface mirrored by a Kaldi texture with a dirty rectangle: `setPixel`, `fill`, `blitRgba8` (atlas stamping), `resize`, and `recordUpdate()` which records one `UpdateTexture2D` per dirty row (one for a full-width rectangle) |
 | `GFX/LteImageConvert.hpp` | Header-only Euphemy → GUI conversion: `Rgba8Image`, `toRgba8()` for the 8-bit `RGBA/BGRA/RGB/BGR/RG/R` layouts, and `isRgba8Convertible()` |
 | `GFX/LteClipSpaceConventions.hpp` / `.cpp` | `ClipSpaceConventions` - the single place that knows how a backend interprets clip space, and the fix for the whole family of "everything is upside down on Vulkan" bugs: `pixelToClip()` (2D, top-left pixels), `projection()`/`perspective()`/`orthographic()` (3D, y-up `[0,1]` depth adapted per backend), `frontFace()` (winding follows a mirrored projection) and `halRect()` (top-left pixels → the HAL's bottom-left viewport/scissor rectangles). Renderers get it from `ResourceFactory::conventions()` |
-| `Gui/LteKaldiGuiRenderer.hpp` / `.cpp` | The first concrete `GuiRenderer`: two runtime-compiled HLSL pipelines (coloured `ColouredGuiVertex`, textured `ColouredTexturedGuiVertex`), CPU pixel→clip-space transform via `ClipSpaceConventions` (so Vulkan's y-down clip space and OpenGL/Direct3D's y-up both render upright), `GuiGeometryBatch` per pipeline, texture-state runs and straight-alpha blending. `beginFrame()` resets the caches, `flush()` records uploads + draws |
+| `Gui/LteKaldiGuiRenderer.hpp` / `.cpp` | The first concrete `GuiRenderer`: two runtime-compiled WGSL pipelines (coloured `ColouredGuiVertex`, textured `ColouredTexturedGuiVertex`), CPU pixel→clip-space transform via `ClipSpaceConventions` (so Vulkan's y-down clip space and OpenGL/Direct3D's y-up both render upright), `GuiGeometryBatch` per pipeline, texture-state runs and straight-alpha blending. `beginFrame()` resets the caches, `flush()` records uploads + draws |
 | `Gui/LteCursor.hpp` / `.cpp` | `AlphaCoverage` (alpha mask) + `CursorMetadata` (anchor, crawl mode, threshold, explicit hotspot, scale, visibility) + `Cursor`. Nine anchors (four corners, four edge midpoints, center) and five crawl modes (`NoCrawl`, `Diagonal`, `Vertical`, `Horizontal`, `Radial`); a 2D image visual (with atlas UVs) or a 3D model visual with a model-space origin and `modelPlacement()` |
 
 #### Backend conventions are not a caller concern
