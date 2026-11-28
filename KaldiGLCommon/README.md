@@ -220,21 +220,23 @@ set, and `GL_ARB_gl_spirv` is in neither - it was added, tried and removed again
 ## TODOs and known gaps
 
 - **No direct SPIR-V loading, because OpenGL cannot take it.** `GL_ARB_gl_spirv`
-  consumes **OpenGL** SPIR-V, not the Vulkan SPIR-V Naga writes: it is a different
+  consumes **OpenGL** SPIR-V, not the Vulkan SPIR-V Lotte embeds: it is a different
   environment profile of the format, and producing it needs a GLSL front end with the
-  OpenGL target (`glslang`). The desktop chain is therefore Vulkan SPIR-V ->
-  SPIRV-Cross (this file) -> GLSL -> glslang -> OpenGL SPIR-V, so SPIRV-Cross is never
-  skipped. Handing the Vulkan module to `glShaderBinary` was tried: every stage
-  specialized, the program linked, and the window rendered near-black - the driver
-  does not validate the environment. The gain it would have bought is the driver's
-  GLSL compile, for about a millisecond of shader work per start-up; the extension is
-  not in the committed loader and the code was reverted. See
-  [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) §5.1.
-- **Program binaries are cached per driver, not per shader.** `GlProgramCache` keys an
-  entry on the dialect, the driver identity and the module words of every stage, because
-  a program binary is only valid on the driver that produced it. That is a second
-  namespace next to Lotte's `vulkan/<id>.spv`: a backend never sees the WGSL-derived id,
-  and giving it one would be a HAL contract change (`docs/graphics/SHADER_CACHE.md` §7.2).
+  OpenGL target (`glslang`, a build-time host tool). The desktop chain would therefore be
+  Vulkan SPIR-V -> SPIRV-Cross (this file) -> GLSL -> glslang -> OpenGL SPIR-V, so
+  SPIRV-Cross is never skipped. Handing the Vulkan module to `glShaderBinary` was tried:
+  every stage specialized, the program linked, and the window rendered near-black - the
+  driver does not validate the environment. The extension is not in the committed loader
+  and the code was reverted. See [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)
+  §5.1 and [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md) §4.
+- **The precache that *is* implemented is the driver's program binary.**
+  `GlProgramCache` stores `glGetProgramBinary` output under `<root>/gl|gles/<key>.bin`
+  and installs it with `glProgramBinary`, which skips SPIRV-Cross, the GLSL compile and
+  the link. A program binary is only valid on the driver that produced it, so the key
+  mixes `GL_VENDOR`/`GL_RENDERER`/`GL_VERSION` in - it is a per-driver namespace, not a
+  per-shader one, and copying the directory to another machine must miss. The measured
+  behaviour and the failure rules are in
+  [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md) §1-§3.
 - **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
   dialect rather than temporary.
 - **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded

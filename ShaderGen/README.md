@@ -5,7 +5,7 @@
 `ShaderGen` is the **offline shader compiler**: the only program in the tree that runs
 a shading-language compiler. It reads a five-column manifest
 (`name language stage entry file`), compiles each entry with `dxc` (HLSL) or
-`naga-cli` (WGSL) to Vulkan SPIR-V 1.0, validates it with SPIRV-Tools, optimizes it
+`naga` (WGSL) to Vulkan SPIR-V 1.0, validates it with SPIRV-Tools, optimizes it
 with `spirv-opt -O`, and writes `LotteShaders.cpp`/`.hpp` into the build tree, where
 Lotte links the modules as `const std::uint32_t` arrays.
 
@@ -61,8 +61,8 @@ QMAKE_EXTRA_TARGETS += shadergen
 PRE_TARGETDEPS += $$SHADER_STAMP
 ```
 
-`Project.pro` builds `ShaderGen` before `Lotte` (`Lotte.depends = NagaBridge ShaderGen …`),
-so the tool exists when the rule first runs.
+`Project.pro` builds `ShaderGen` before `Lotte` (`Lotte.depends = ShaderGen …`), so the tool
+exists when the rule first runs.
 
 ## 5. TODO
 
@@ -86,4 +86,4 @@ so the tool exists when the rule first runs.
   build consumes.
 - [`../Lotte/GFX/LteEmbeddedShader.hpp`](../Lotte/GFX/LteEmbeddedShader.hpp) — the API
   the generated table feeds.
-- \ref mod_nagabridge — where `naga-cli` comes from.
+- `AGENTS.md` — the rule that a shading-language compiler is a host tool, never vendored.

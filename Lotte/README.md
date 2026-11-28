@@ -49,7 +49,7 @@ Every module the library ships is produced **at build time** by the `ShaderGen`
 subproject from `Shaders/shaders.manifest`:
 
 1. `dxc -spirv -T <profile> -E main -fspv-target-env=vulkan1.0` for an `hlsl` entry,
-   `naga-cli --keep-coordinate-space` for a `wgsl` one (**HLSL is the primary
+   `naga --keep-coordinate-space` for a `wgsl` one (**HLSL is the primary
    authoring language**; WGSL is supported through the same offline step);
 2. validated with SPIRV-Tools, optimized with `spirv-opt -O`, validated again;
 3. written into `LotteShaders.cpp` in the build tree as `const std::uint32_t` arrays

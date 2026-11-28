@@ -10,7 +10,8 @@
  * removed the run-time compiler from this library completely: `compileShaderProgram()`,
  * its include resolver, its language enum and the shader cache that existed only to
  * make that call cheap are all gone. Modules are produced at build time by
- * `ShaderGen` (dxc for HLSL, naga-cli for WGSL), validated, optimized and linked
+  * `ShaderGen` (dxc for HLSL, naga for WGSL - both host tools, never vendored),
+ * validated, optimized and linked
  * into the binary; @ref Lotte::Gfx::embeddedShader looks them up by name. A pipeline
  * is therefore built from data that cannot fail, cannot be missing and costs nothing
  * to obtain - see `docs/graphics/OFFLINE_SHADERS.md`.

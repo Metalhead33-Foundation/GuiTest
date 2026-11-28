@@ -30,7 +30,7 @@
  * @section lteembedded_toolchain What produced the words
  *
  * HLSL goes through `dxc -spirv ... -fspv-target-env=vulkan1.0`, WGSL through
- * `naga-cli --keep-coordinate-space`, and every module is validated and optimized
+  * `naga --keep-coordinate-space`, and every module is validated and optimized
  * (`spirv-opt -O`) by the same tool before it is embedded. `ShaderGen` records the
  * versions it used in `embeddedShaderToolchainTag()` - the build log is the
  * evidence, and the string is what a stale binary reports when it is asked.

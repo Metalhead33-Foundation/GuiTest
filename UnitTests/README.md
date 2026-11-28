@@ -10,7 +10,7 @@ when a format or a codec changes.
 
 The manual, human-driven scenarios live in [`../Sandbox`](../Sandbox/README.md).
 
-**Status: implemented and passing.** 292 test cases / 13305 assertions covering the
+**Status: implemented and passing.** 281 test cases / 13244 assertions covering the
 asset runtime, compression, image codecs, the font containers, configuration,
 bit-level packet coding, the networking foundation (transport/session/clock/RPC,
 snapshots, field deltas, interpolation, prediction, lockstep and the reference
@@ -26,35 +26,28 @@ documentation tree itself (`[docs]`).
 
 ## Shader assets
 
-WGSL is the project's primary shading language, so the suite compiles real shaders
-instead of hand-written SPIR-V words. Three independent paths are covered:
+The suite is built around **offline** shaders: nothing in this tree compiles a shader at
+run time any more, so the tests check what a build actually produced.
 
-- `tests/NagaBridgeTests.cpp` calls the raw C ABI (`NagaBridge.h`): status codes,
-  the SPIR-V 1.0 header, entry-point and parse diagnostics, null handling and the
-  ownership of the returned buffers.
-- `tests/EmbeddedShaderTests.cpp` checks what the build actually embedded: every
-  module validates as Vulkan 1.0 SPIR-V with SPIRV-Tools (the same library the
-  generator validates with), cross-compiles to GLSL with SPIRV-Cross, and the six
-  names the GUI and text renderers ask for are present. There is no run-time
-  compiler to test any more - `offline-shaders-experiment` moved it into the build.
-- `shaders/*.wgsl` are compiled to `.spv` **at build time** by `UnitTests.pro`,
-  using `QMAKE_EXTRA_COMPILERS` exactly like the WasmJit test harness compiles
-  AssemblyScript to `.wasm`. `tests/ShaderAssetTests.cpp` then loads those blobs
-  from the build tree and feeds them to the SPIR-V -> GLSL cross-compiler, so a
-  broken shader file breaks the build/test run rather than a backend later.
+- `tests/EmbeddedShaderTests.cpp` checks what the build embedded: every module
+  validates as Vulkan 1.0 SPIR-V with SPIRV-Tools (the same library the generator
+  validates with), cross-compiles to GLSL with SPIRV-Cross, and the six names the GUI
+  and text renderers ask for are present.
+- `shaders/*.wgsl` are compiled to `.spv` **at build time** by `UnitTests.pro`, using
+  `QMAKE_EXTRA_COMPILERS` exactly like the WasmJit test harness compiles AssemblyScript
+  to `.wasm`; `tests/ShaderAssetTests.cpp` then loads those blobs from the build tree and
+  feeds them to the SPIR-V -> GLSL cross-compiler. WGSL is the *second* authoring
+  language, so this rule needs `naga` - a **host tool on `PATH`**, not a vendored one.
+  When a host has no `naga`, `UnitTests.pro` skips the rule and compiles the WGSL-only
+  assets out with `KALDI_TEST_HAS_WGSL_SHADERS`, so the rest of the suite still runs;
+  `qmake UnitTests.pro NAGA=/path/to/naga` points it at another binary.
+- The HLSL half of the toolchain is covered by the embedded modules above: `ShaderGen`
+  drives `dxc` at build time, and a broken `.hlsl` file fails the build before a test runs.
 
-The build-time rule needs `naga-cli`, which the `NagaBridge` subproject builds into
-`build/<config>/naga-cli/release/naga`; `qmake UnitTests.pro NAGA=/path/to/naga`
-points it at another binary. Both the CLI and the runtime bridge target SPIR-V 1.0
-and pass `--keep-coordinate-space` / clear `ADJUST_COORDINATE_SPACE`, so the two
-paths produce comparable modules - [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md)
-explains why that flag matters and what the Naga experiment replaced.
-
-
-Revision 1 of this suite used glslang for the same rule. It was replaced because
-that front end is deprecated upstream (April 2026; KhronosGroup/glslang issue
-#4210), and because the engine moved from HLSL to WGSL. The `[naga]` and `[shader]`
-tags cover the replacement; `[docs]` keeps this README honest.
+Revision 1 of this suite used glslang to compile HLSL assets for the same purpose; it was
+removed with the run-time compiler; the shader pipeline in
+[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) explains what replaced it and why
+no compiler is vendored.
 
 ## Build and run
 
@@ -91,7 +84,6 @@ The suite exits non-zero when a check fails, so it can be used as a gate. Useful
 ./UnitTests/UnitTests "[fielddelta]"       # snapshot field-level delta
 ./UnitTests/UnitTests "[shader]"           # WGSL/GLSL -> SPIR-V (+ SPIRV-Cross)
 ./UnitTests/UnitTests "[shadercache]"      # shader identity, cache layout, warm-run compile
-./UnitTests/UnitTests "[naga]"             # the C ABI over Naga
 ./UnitTests/UnitTests "[format]"           # Vulkan/DXGI format tables
 ./UnitTests/UnitTests "[backend]"          # Kaldi backend configuration contract
 ./UnitTests/UnitTests "[nativewindow]"     # SDL -> native window handles
@@ -144,7 +136,6 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/NetTransportTests.cpp` | Wrap-safe sequence comparison and ack windows; CRC-32C/FNV-1a vectors; ring-buffer ordering, overwrite and move-only elements; endpoint value semantics; loopback latency, loss, duplication, oversize rejection and endpoint lifecycle |
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
 | `tests/EmbeddedShaderTests.cpp` | The offline shader table: every embedded module is valid Vulkan 1.0 SPIR-V (SPIRV-Tools), translates to GLSL (`#version` + `void main`), exposes a consistent `Kld::ShaderBinaryDescriptor`, and the names `KaldiGuiRenderer`/`TextRenderer` ask for exist; names are unique, an unknown name is `nullptr`/`std::out_of_range`, and a `Pipeline` built from two modules keeps their words |
-| `tests/NagaBridgeTests.cpp` | the raw C ABI: ABI revision, SPIR-V 1.0 header words, stage/entry-point/parse diagnostics, invalid arguments, null-safe frees |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |
 | `tests/DocumentationTests.cpp` | The note tree: every note declares a `{#doc_...}` id and is listed in its folder index, every `\subpage` row resolves, every module README is a `\page mod_<folder>` page listed in `docs/modules/index.md`, page ids are unique, `## References` is the last section of every note, and every image a note references exists with a base name Doxygen can copy without collision |
 

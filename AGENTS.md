@@ -16,15 +16,16 @@
    env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
    ```
 
-**Rust is built by one cargo subproject, and its output goes into `build/` too.** `NagaBridge`
-   is the only Rust in the tree: `NagaBridge/NagaBridge.pro` runs `cargo` twice (the
-   `libnaga_bridge` cdylib that Lotte links, and the vendored `naga-cli`) with an explicit
-   `CARGO_TARGET_DIR` under the build tree. `cargo` must be on `PATH` or be passed as
-   `qmake NAGA_CARGO=/path/to/cargo`, and a manual `cargo build` must set
-   `CARGO_TARGET_DIR=.../build/...` as well - a `target/` directory in the source tree is
-   the same violation as a stray `Makefile`. Consumers get the include path, the library
-   and the `naga-cli` path from `NagaBridge/naga.pri`; never hard-code the build-tree path
-   in a `.pro` file.
+**No shading-language compiler is vendored, ever.** `dxc`, `naga` and `glslang` are **host
+   tools**: the build scripts call them from `PATH` (every rule has a `DXC=`/`NAGA=` override)
+   and the tree carries neither their sources nor a submodule of them. There is no Rust
+   anywhere any more - `NagaBridge`, the cargo subproject that used to wrap Naga, was deleted
+   with the runtime compiler. A build artefact a tool produces still goes into `build/`, and a
+   new tool invocation is a line in `ShaderGen` or a `.pro` rule, never a check-in of its
+   output. `glslang` has exactly one future job: GLSL -> **OpenGL** SPIR-V for precaching on
+   `GL_ARB_gl_spirv` (Vulkan SPIR-V is not accepted there, see `docs/graphics/SHADERS.md`
+   §5.1); it is documented and not wired up, so do not add a `-lglslang` to any runtime link
+   line.
 
 **Call the compiler through `env` too.** The `argv[0]` rewrite hits the GCC driver as well: a bare
    `/usr/bin/g++ ...` typed into the Cursor terminal resolves its own program prefix (where `cc1plus`,
@@ -123,7 +124,7 @@ Whenever calling `git`, always use `--no-pager`.
    WGSL->SPIR-V, no HLSL->SPIR-V and no shader compiler *library* in any runtime link line:
    `Lotte` does not depend on Naga or SPIRV-Tools, and `compileShaderProgram()` no longer
    exists. A module is compiled by the `ShaderGen` subproject at build time - `dxc` for HLSL
-   (the tree's primary authoring language), `naga-cli` for WGSL, both listed with their stage
+   (the tree's primary authoring language), `naga` for WGSL (both host tools), listed with their stage
    in `Lotte/Shaders/shaders.manifest` - validated and optimized with SPIRV-Tools there, and
    embedded as a `const std::uint32_t` array in the build tree. A new shader is a manifest
    line plus a source file, never a string literal in C++ and never a run-time compile; a new
@@ -132,19 +133,15 @@ Whenever calling `git`, always use `--no-pager`.
    CMake. `docs/graphics/OFFLINE_SHADERS.md` is the record and `docs/graphics/SHADERS.md` the
    policy.
 
-**A cache entry is named by its content, never by a path or a timestamp.**
-   `Lotte::Gfx::ShaderCache` keys an entry on a 128-bit hash of everything that can change the
-   bytes - the include-expanded source, entry point, stage, language, flags and
-   `shaderToolchainTag()` - and on nothing else, so renaming a file or moving a mount point keeps
-   the entry while a compiler upgrade drops it. A new cached artefact keeps that rule: derive the
-   id with `computeShaderId`, put it under `<root>/<cache target>/<id>.<extension>` using the
-   `ShaderCacheTarget`/`ShaderArtifactKind` name tables (never a hand-built string), and let a
-   miss recompile rather than adding an invalidation knob. Two more rules follow from it: the
-   optimizer is part of the identity (`shaderToolchainTag()` includes `spirvOptimizerTag()`, so
-   a SPIRV-Tools upgrade invalidates what the old one wrote), and an artefact that only one
-   driver can use is keyed on that driver - `GlProgramCache` mixes `GL_VENDOR`/`GL_RENDERER`/
-   `GL_VERSION` into its key and deliberately lives in its own `gl/`/`gles/` namespace instead of
-   pretending a program binary travels between machines. That rule now covers one surviving
-   cache: the frontend `ShaderCache` it was written for went away with the run-time compiler,
-   and `GlProgramCache` is what is left. The measured cost and the per-backend directories are
-   in `docs/graphics/SHADER_CACHE.md`, which is a record of the retired cache.
+**A cache entry is named by its content, never by a path or a timestamp.** One cache still
+   runs: `KaldiGLCommon/GlProgramCache`, the GL/GLES driver's linked program. Its key is a
+   128-bit FNV-1a hash over a format tag, the dialect, the driver identity
+   (`GL_VENDOR`/`GL_RENDERER`/`GL_VERSION`) and every stage's words - and nothing else, so
+   renaming a file or moving a mount point keeps the entry while a driver upgrade drops it.
+   A new cached artefact keeps that rule: hash what can change the bytes, put it under its
+   own target directory, and let a miss recompute rather than adding an invalidation knob.
+   An artefact only one driver can use is keyed on that driver and lives in its own
+   namespace (`gl/`, `gles/`) instead of pretending a program binary travels between
+   machines. The retired front-end `ShaderCache` of the Naga era followed the same rule for
+   SPIR-V (`computeShaderId`, `<root>/<target>/<id>.<ext>`); it went away with the run-time
+   compiler and `docs/graphics/SHADER_CACHE.md` is the record of both.

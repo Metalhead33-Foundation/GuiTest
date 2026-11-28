@@ -2,7 +2,7 @@
  * @file ShaderAssetTests.cpp
  * @brief Verifies the build-time WGSL -> SPIR-V asset pipeline and its consumers.
  *
- * `UnitTests.pro` compiles every `.wgsl` file under `shaders/` with `naga-cli`
+ * `UnitTests.pro` compiles every `.wgsl` file under `shaders/` with `naga`
  * during the build (the same `QMAKE_EXTRA_COMPILERS` technique the WasmJit tests
  * use to turn AssemblyScript sources into `.wasm` modules). These tests load those
  * blobs and push them through the SPIR-V -> GLSL cross-compiler the OpenGL
@@ -60,7 +60,7 @@ std::string crossCompile(Kld::ShaderStage stage, const std::vector<std::uint32_t
 
 } // namespace
 
-TEST_CASE("naga-cli emitted valid SPIR-V for every WGSL asset", "[shader][wgsl][build]")
+TEST_CASE("naga emitted valid SPIR-V for every WGSL asset", "[shader][wgsl][build]")
 {
 	const char* const assets[] = { "triangle.vert.spv", "triangle.frag.spv",
 				       "compute.comp.spv" };

@@ -14,7 +14,7 @@ There is **no shading-language compiler in any running process of this tree**.
 - A shader module is produced **once, at build time**, validated, optimized and then
   linked into the binary as a `const std::uint32_t` array.
 - There is no canonical shading language. **HLSL is the primary authoring language**
-  (compiled by `dxc`); WGSL is supported through the same offline step (`naga-cli`).
+  (compiled by `dxc`); WGSL is supported through the same offline step (`naga`).
   A single pipeline may mix them, because the artefact both produce is the same
   Vulkan SPIR-V 1.0.
 
@@ -31,7 +31,7 @@ Lotte/Shaders/shaders.manifest
         ▼
    ShaderGen (build time, C++)
         ├─ hlsl → dxc -spirv -T <profile> -E main -fspv-target-env=vulkan1.0
-        ├─ wgsl → naga-cli --keep-coordinate-space
+        ├─ wgsl → naga --keep-coordinate-space
         ├─ spirv-val (SPIRV-Tools library, SPV_ENV_VULKAN_1_0)
         ├─ spirv-opt -O (performance pipeline)
         ▼
@@ -67,9 +67,9 @@ generated C++ - a `const std::uint32_t` array per module plus one table of
 can consume. Nothing in the generated file knows about qmake; only the rule that runs
 `ShaderGen` does, and that rule is one stanza in `Lotte/Lotte.pro`.
 
-The generated files are written to the **build tree** (`$$OUT_PWD`), like the Rust
-artefacts of `NagaBridge`, so a checkout never contains generated code and `git
-status` stays honest after a build.
+The generated files are written to the **build tree** (`$$OUT_PWD`), like every other
+build product of this tree, so a checkout never contains generated code and `git status`
+stays honest after a build.
 
 ## 4. What the generator does, measured
 
@@ -104,14 +104,14 @@ Two observations that matter:
 |---|---|
 | `Gfx::compileShaderProgram()` | `ShaderGen` (build time) |
 | `Gfx::ShaderStageSource`, `ShaderCompileOptions`, `ShaderSourceLanguage` | the manifest's `language`/`stage` columns |
-| `Gfx::ShaderIncludeResolver`, `IoShaderIncludeResolver` | `dxc -I` / naga-cli, resolved by the build |
+| `Gfx::ShaderIncludeResolver`, `IoShaderIncludeResolver` | `dxc -I` / `naga`, resolved by the build |
 | `Gfx::ShaderCache`, `computeShaderId`, `shaderToolchainTag()` | deleted; nothing left to key |
 | `Gfx::optimizeSpirv()`, `spirvOptimizerTag()` | `ShaderGen` (SPIRV-Tools library) |
 | `-lnaga_bridge`, `-lSPIRV-Tools*` in `Lotte.pro` | gone from the link line |
 
 | Kept, deliberately | Why |
 |---|---|
-| `NagaBridge` (Rust) | it still builds `naga-cli`, which is how WGSL stays supported offline, and the bridge tests still pin the C ABI |
+| the *idea* of WGSL support | a `wgsl` manifest entry is compiled by `naga` - but as a **host tool on `PATH`**, not as a vendored crate. `NagaBridge`, the Rust subproject that used to wrap Naga, was deleted in the follow-up cleanup together with the `extern/wgpu` submodule |
 | `Gfx::ShaderBinary`, `Gfx::Pipeline` | they own data, not compilation; `Pipeline` is still the thing a material layer will produce |
 | SPIR-V → GLSL/HLSL translation | GL, GLES and D3D cannot consume Vulkan SPIR-V; this is the one compile that must stay in the process |
 | `GlProgramCache` (backend) | a *driver's* linked program is worth keeping and Lotte can never produce it |
@@ -140,7 +140,7 @@ In-process evidence, from the sandbox log:
 [shadercache] 3 count(s) served from the driver cache     (GL/GLES, unchanged)
 ```
 
-Tests: **292 cases / 13,305 assertions** pass (four new `[shader][embedded]` cases
+Tests: **281 cases / 13,244 assertions** pass (four new `[shader][embedded]` cases
 validate every module with SPIRV-Tools, cross-compile every module to GLSL, and pin
 that the six names the renderers ask for exist). `doxygen Doxyfile` reports nothing.
 
@@ -149,10 +149,10 @@ that the six names the renderers ask for exist). `doxygen Doxyfile` reports noth
 - **A shader edit needs a rebuild**, and a rebuild runs `dxc` for every module. The
   generator's dependency list is the manifest plus every `*.hlsl`/`*.wgsl`, so an
   untouched tree does not recompile any of them.
-- **`dxc` is a build dependency now.** It is looked up on `PATH` and overridable
-  (`qmake ShaderGen.pro DXC=/path/to/dxc`), like `cargo` for `NagaBridge`. Windows is
-  unverified on this branch: the generator shells out with `system()`/`popen()`, which
-  is POSIX-flavoured.
+- **`dxc` is a build dependency now** - and, like `naga` and `glslang`, deliberately not
+  a *vendored* one: it is looked up on `PATH` and overridable
+  (`qmake ShaderGen.pro DXC=/path/to/dxc`). Windows is unverified on this branch: the
+  generator shells out with `system()`/`popen()`, which is POSIX-flavoured.
 - **No per-backend shader variants** and no hot reload. Both become possible again by
   adding manifest columns and a second table; neither is needed for the GUI and text
   pipelines.

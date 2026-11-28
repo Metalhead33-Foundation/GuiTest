@@ -10,8 +10,9 @@ LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 # There is **no shader compiler in this library** (`offline-shaders-experiment`).
 # Every module Lotte ships is compiled, validated and optimized at build time by the
 # ShaderGen subproject and linked here as a `const std::uint32_t` array
-# (`GFX/LteEmbeddedShader.hpp`). That is why `NagaBridge` no longer appears in this
-# file and why SPIRV-Tools is no longer linked: both are build-time tools now.
+# (`GFX/LteEmbeddedShader.hpp`). That is why no shader compiler library appears in
+# this file: `dxc`, `naga` and SPIRV-Tools are build-time tools on the host, not
+# dependencies of the library.
 # `docs/graphics/SHADERS.md` records the decision and `docs/graphics/OFFLINE_SHADERS.md`
 # the experiment that led to it.
 
@@ -127,24 +128,24 @@ DISTFILES += \
 # ---------------------------------------------------------------------------
 # Offline shaders (`offline-shaders-experiment`)
 #
-# `ShaderGen` compiles `Shaders/shaders.manifest` with dxc (HLSL) or naga-cli
-# (WGSL), validates and optimizes every module, and writes `LotteShaders.cpp` and
+# `ShaderGen` compiles `Shaders/shaders.manifest` with dxc (HLSL) or naga (WGSL,
+# from PATH), validates and optimizes every module, and writes `LotteShaders.cpp` and
 # `LotteShaders.hpp` into this build directory. This library then links the
 # generated arrays, so a shipped Lotte needs no shader file and no compiler.
 #
 # The rule lives here rather than in Project.pro because the generated file is a
-# source of *this* library; `Lotte.depends = NagaBridge ShaderGen ...` in
-# Project.pro is what guarantees the tool exists before this project builds.
+# source of *this* library; `Lotte.depends = ShaderGen ...` in Project.pro is what
+# guarantees the tool exists before this project builds.
 #
 # The stamp is the generated file itself, so editing a `.hlsl` file, the manifest or
 # the tool regenerates it, while an unchanged tree does not run dxc again.
 # ---------------------------------------------------------------------------
 SHADERGEN = $$clean_path($$OUT_PWD/../ShaderGen/ShaderGen)
 win32: SHADERGEN = $$SHADERGEN.exe
-# A `wgsl` entry in the manifest is compiled with the `naga-cli` that the
-# NagaBridge subproject builds (override with `NAGA=` on the qmake command line).
-NAGA_CLI = $$clean_path($$OUT_PWD/../naga-cli/release/naga)
-win32: NAGA_CLI = $$NAGA_CLI.exe
+# A `wgsl` entry in the manifest is compiled with the `naga` found on PATH: the tree
+# vendors no compiler any more. `NAGA=/path/to/naga` on the qmake command line
+# overrides it; without one, an HLSL-only manifest still builds (that is Lotte's own).
+NAGA_CLI = naga
 !isEmpty(NAGA): NAGA_CLI = $$NAGA
 SHADER_STAMP = $$OUT_PWD/LotteShaders.cpp
 

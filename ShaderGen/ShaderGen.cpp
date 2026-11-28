@@ -60,7 +60,7 @@ struct Entry {
 #ifndef SHADERGEN_DXC
 #define SHADERGEN_DXC "dxc"
 #endif
-/** @brief The `naga-cli` the build was configured with. */
+/** @brief The `naga` the build was configured with (a host tool, never vendored). */
 #ifndef SHADERGEN_NAGA
 #define SHADERGEN_NAGA "naga"
 #endif

@@ -2,18 +2,19 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 3 — 2026-11-28). Four notes cover the graphics stack: a
-hands-on guide to the HAL, the shading-language policy, the offline-shader experiment
-that made compilation a build step, and the compiled-shader cache that experiment
-retired. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
+Status: index (revision 4 — 2026-11-28). Four notes cover the graphics stack: a
+hands-on guide to the HAL, the shading-language policy (HLSL first, WGSL supported, both
+compiled offline by host tools), the offline-shader experiment that made compilation a
+build step, and shader caching - the driver's linked program, which is the one cache that
+still runs. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
 module pages; these notes hold the reasoning a header comment cannot carry.
 
 | Note | What it covers |
 |---|---|
 | \subpage doc_kaldi_tutorial | The raw `GfxOp` command stream and the object-oriented facade side by side, a complete textured triangle, the retirement/lifetime/threading contracts and the per-backend differences. **Start here** before writing a renderer. |
-| \subpage doc_shaders | HLSL (primary) or WGSL, authored one module per stage, compiled **offline** to SPIR-V 1.0 for Vulkan 1.0 by `dxc` / `naga-cli`, then cross-compiled by SPIRV-Cross for the other backends; the authoring rules and the history of the three compiler eras. |
+| \subpage doc_shaders | HLSL (primary) or WGSL, authored one module per stage, compiled **offline** to SPIR-V 1.0 for Vulkan 1.0 by `dxc` / `naga` (host tools, never vendored), then cross-compiled by SPIRV-Cross for the other backends; the authoring rules and the history of the three compiler eras. |
 | \subpage doc_offline_shaders | The `offline-shaders-experiment`: why the frontend has no compiler, how `ShaderGen` embeds the modules, what it measured, what it deleted and what it kept. |
-| \subpage doc_shader_cache | The run-time cache of the Naga era (superseded): why compiled stages were stored on disk, how a shader got its 128-bit identity, the per-API layout, the failure rules, and the measured answer to "is start-up slow because of the shader compiler?" (it was not). Its per-driver program-binary half survived. |
+| \subpage doc_shader_cache | **What is cached today**: the OpenGL/OpenGL ES driver's linked program (`gl/*.bin`, `<driver identity, module words>`-keyed), how it is installed and refused, and what it costs. Plus the record of the retired run-time SPIR-V cache - including the measured answer to "is start-up slow because of the shader compiler?" (it was not). |
 
 The module pages these notes describe:
 

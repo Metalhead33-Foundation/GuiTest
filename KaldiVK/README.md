@@ -32,11 +32,13 @@ the portable slot number as the binding:
 | 3 | storage buffers (`BindStorageBuffer`) | `@group(3) @binding(slot) var<storage, read_write> b: ...` |
 | 4 | storage images (`BindStorageImage`) | `@group(4) @binding(slot) var i: texture_storage_2d<rgba8unorm, write>` |
 
-That is exactly what Naga emits for those attributes: the WGSL group becomes the
-`DescriptorSet` decoration and the binding the `Binding` decoration, one to one,
-so the shader author's slot numbers need no renumbering and no compiler flag
-shifts them. See [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) for the
-current compiler and the Naga experiment that replaced glslang. A pipeline that
+That is exactly what the offline step's compilers emit for those attributes: in HLSL a
+`[[vk::binding(slot, set)]]` attribute, in WGSL a `@group(set) @binding(slot)`, becomes the
+`DescriptorSet` and `Binding` decorations one to one, so the shader author's slot numbers
+need no renumbering and no compiler flag shifts them. See
+[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) for the pipeline that produces
+those modules (offline, `dxc` or `naga`) and `docs/graphics/OFFLINE_SHADERS.md` for why the
+run-time compiler is gone. A pipeline that
 declares a binding slot requires a matching bound resource before it draws;
 otherwise the draw fails with `InvalidResourceState` (a Vulkan draw with an
 unwritten descriptor is undefined behaviour, not an ignored binding).

@@ -21,8 +21,7 @@ in each module's own TODO list.
 | \subpage mod_haruka | Partial | The pull-based audio graph: mixers, panners, resamplers, streamers and the dry/wet effect chain. No output device yet. |
 | \subpage mod_kaldi | Implemented (contract + facade) | The graphics HAL/RHI: the 98-opcode command vocabulary, HAL 1.0–1.2, the header-only recording facade, and the C ABI the backends implement. |
 | \subpage mod_lotte | Partial | The graphics/GUI layer above Kaldi: shader compilation, GPU asset streaming, the FontPacker font/vector formats, the rich-text pipeline, geometry batches and the GUI base hierarchy. |
-| \subpage mod_shadergen | Implemented (experiment) | The offline shader compiler: a console tool that turns a manifest of HLSL/WGSL sources into `dxc`/`naga-cli` SPIR-V, validates and optimizes it, and generates the byte arrays Lotte links. No runtime compiler exists any more. |
-| \subpage mod_nagabridge | Implemented (experiment) | The C ABI over Naga: a Rust `cdylib` plus a hand-written header that turns WGSL or GLSL into Vulkan SPIR-V 1.0 for Lotte, and the cargo rules that also build `naga-cli` for the build-time asset rules. |
+| \subpage mod_shadergen | Implemented (experiment) | The offline shader compiler: a console tool that turns a manifest of HLSL/WGSL sources into `dxc`/`naga` SPIR-V, validates and optimizes it, and generates the byte arrays Lotte links. No runtime compiler exists any more. |
 
 ## 2. The graphics backends
 

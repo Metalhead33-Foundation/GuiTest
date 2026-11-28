@@ -19,10 +19,10 @@ QMAKE_CXXFLAGS += -isystem /usr/include/mozjs-153
 LIBS += -lmozjs-153
 INCLUDEPATH += -I/usr/include/nspr
 
-# The Naga C ABI comes in through Lotte's dependency, but the .pri also exports
-# the `naga-cli` path used by the offline-shader rule below (and keeps the
-# bridge's build-tree directory on the rpath).
-include($$PWD/../NagaBridge/naga.pri)
+# Lotte's dependencies come in through the library; nothing here compiles shaders at
+# run time any more. The offline-shader rule below calls `dxc` from PATH (override with
+# `qmake Sandbox.pro DXC=/path/to/dxc`), which is the same external tool the `ShaderGen`
+# subproject uses for Lotte's own modules - no compiler is vendored in this tree.
 
 # nlohmann_json is the theme/procedural data parser. It is deliberately only linked
 # here (and in UnitTests): no library of ours may depend on a JSON parser, and no
@@ -103,22 +103,25 @@ COPIES += gfx_fld
 # ─────────────────────────────────────────────────────────────────────────────
 # Offline shader compilation
 #
-# `shaders/*.wgsl` is compiled to SPIR-V with `naga-cli` (built by the
-# NagaBridge subproject) and written next to the executable, where `main.cpp`
-# reads it at startup. The flags match `UnitTests.pro` and the runtime bridge:
-# SPIR-V 1.0, and no coordinate-space adjustment.
+# `shaders/*.hlsl` is compiled to SPIR-V with `dxc` (external, on PATH) and written
+# next to the executable, where `main.cpp` reads it at startup. HLSL is the primary
+# authoring language of the tree and this is the same compiler `ShaderGen` drives, so
+# a broken offline pipeline shows up here on every run. The flags pin the target to
+# Vulkan SPIR-V 1.0, the floor every backend of this tree accepts.
 # ─────────────────────────────────────────────────────────────────────────────
 SANDBOX_SHADER_DIR = $$OUT_PWD/shaders
-SANDBOX_SHADER_SOURCES = $$files($$PWD/shaders/*.wgsl)
+SANDBOX_SHADER_SOURCES = $$files($$PWD/shaders/*.hlsl)
 
-sandbox_shader.name = WGSL $$QMAKE_FILE_IN
+isEmpty(DXC): DXC = dxc
+
+sandbox_shader.name = HLSL $$QMAKE_FILE_IN
 sandbox_shader.input = SANDBOX_SHADER_SOURCES
 sandbox_shader.output = $$SANDBOX_SHADER_DIR/${QMAKE_FILE_BASE}.spv
-sandbox_shader.commands = $$QMAKE_MKDIR $$SANDBOX_SHADER_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+sandbox_shader.commands = $$QMAKE_MKDIR $$SANDBOX_SHADER_DIR && $$DXC -spirv -T vs_6_0 -E main -fspv-target-env=vulkan1.0 -Fo ${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
 sandbox_shader.CONFIG += no_link target_predeps
 QMAKE_EXTRA_COMPILERS += sandbox_shader
 
 DISTFILES += \
     README.md \
     scripts/main.js \
-    shaders/naga_smoke.wgsl
+    shaders/offline_smoke.hlsl

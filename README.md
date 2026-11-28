@@ -76,8 +76,8 @@ list, and the headers are the API reference.
 | [Kaldi](Kaldi/README.md) | Contract + facade implemented | HAL 1.0/1.1/1.2 contract, 98-opcode command vocabulary, header-only recording facade, merge/deferred-destroy helpers, `KldNativeWindow.hpp` (SDL → native handles) and `KldConfig.hpp` (backend configuration contract) | Swapchain/render-pass RAII proxies; tests for the facade; a portable capability fallback |
 | [KaldiGL](KaldiGL/README.md), [KaldiGLES](KaldiGLES/README.md), [KaldiVK](KaldiVK/README.md), [KaldiD3D11](KaldiD3D11/README.md), [KaldiD3D12](KaldiD3D12/README.md) | GL/GLES: working; Vulkan: working, HAL 1.2; D3D11/D3D12: stubs | Shared library target and C ABI exports; real context/device creation (GL/GLES: EGL or GLX, WGL on Windows; Vulkan: instance/surface/device/queues; D3D11/D3D12: device + swap chain, unverified); format/vertex-input/sampler translation tables (`KaldiGLCommon/GlUtil`, `KaldiVK/VkUtil`, `KaldiD3DCommon/D3DUtil`); SPIR-V → GLSL/HLSL cross-compilation; complete GL/GLES and Vulkan `processCommandQueue` implementations (GL names retired by the driver, Vulkan with three frames in flight, fence-driven retirement and a descriptor ring); explicit swapchain objects on GL/GLES and Vulkan; Vulkan debug labels via `VK_EXT_debug_utils` | Direct3D 11/12 command translation; Vulkan depth/stencil readback; verification of the Windows-only halves |
 | [KaldiGLCommon](KaldiGLCommon/README.md), [KaldiD3DCommon](KaldiD3DCommon/README.md) | Shared sources (no library) | GL/GLES and D3D11/D3D12 common helpers: context layer (`Context`, `ContextConfig`, EGL/GLX), format tables, texture uploads, vertex layouts, SPIR-V cross-compilers, chained through a `.pri` | Nothing pending; grows with each backend |
-| [Lotte](Lotte/README.md) | Partial | Kaldi facade aliases, WGSL/GLSL → SPIR-V shader compilation through Naga (`NagaBridge`, an experiment — see [`docs/graphics/SHADERS.md`](docs/graphics/SHADERS.md) — owning `ShaderBinary` + `Kld::ShaderBinaryDescriptor` views), CPU→GPU asset streamer, FontPacker font (`WODF` versions 1-3) and vector-image (`WODI`) formats, MML parser, rich-text runs, text layout with the SDF padding runway, lazy multi-page SDF glyph atlases, a family/style font repository, an SDF/MSDF/MSDFA text renderer with per-vertex colour and weight-derived threshold offsets, glyph quads, mesh and GUI geometry batches, a GUI render-tree/widget base with per-state textured widgets, and an abstract theme/nine-slice contract | Renderer, concrete GUI controls/layout/input, 3D |
-| [NagaBridge](NagaBridge/README.md) | Implemented (experiment) | The C ABI over Naga: a Rust `cdylib` behind a hand-written header (WGSL/GLSL → Vulkan SPIR-V 1.0, one entry point per call) plus the cargo rules that build it and `naga-cli` | Windows/macOS builds; a device-level check of the emitted blobs |
+| [Lotte](Lotte/README.md) | Partial | Kaldi facade aliases, GPU asset streaming, the FontPacker font/vector formats, the rich-text pipeline, geometry batches and the GUI hierarchy. **No shader compiler**: its modules are compiled offline by [`ShaderGen`](ShaderGen/README.md) and embedded in the library (see [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md)) |
+| [ShaderGen](ShaderGen/README.md) | Implemented (experiment) | The offline shader compiler: a console tool that drives `dxc` (HLSL) or `naga` (WGSL), validates and optimizes the modules with SPIRV-Tools, and generates the `const std::uint32_t` tables Lotte links. Build-time only; neither compiler is vendored |
 | [UnitTests](UnitTests/README.md) | Working | Catch2 suite: asset runtime behaviour, zstd/Snappy round-trips, PNG/TGA round-trips, font `WODF`/`WODI` round-trips, configuration round-trip, shader compilation, Vulkan/DXGI format tables, SDL window-handle extraction, backend config clamping, bit-stream/loopback/session netcode, clock/RPC/replication core, snapshot delta baselines and field deltas, interpolation/jitter, prediction/rollback, lockstep, reference pipeline, HTTP parser/TCP/UDP client-server, ring-buffer/event-loop/event-poller/io_uring paths, localhost UDP, and the `[docs]` note-tree checks | More codec and Kaldi backend coverage; WinSock/IPv6/kqueue paths |
 | [Sandbox](Sandbox/README.md) | Manual playground | Ad-hoc scenarios: GPU asset streamer, async I/O, image dumps, audio effects, text pipeline, signals, geometry batches, netcode loopback replication | Grows as needed by hand; not part of the gate |
 
@@ -106,12 +106,20 @@ Use the absolute `make`/`qmake6` paths: a terminal may rewrite `argv[0]`, and GN
 then derives a wrong `MAKE` variable and spawns new IDE windows instead of recursive
 builds. See `AGENTS.md` for the full rule.
 
-The build also needs a **Rust toolchain**: the `NagaBridge` subproject builds the C ABI
-over Naga and the `naga-cli` binary with `cargo`, and writes both under `build/`
-(`naga-bridge/release/`, `naga-cli/release/`). `cargo` must be on `PATH`, or passed as
-`/usr/bin/qmake6 ../../Project.pro NAGA_CARGO=/path/to/cargo`; the first build fetches
-Naga's dependencies from crates.io. Nothing else in the tree is Rust - Lotte, Sandbox and
-UnitTests consume a shared library with a C header (see [`NagaBridge`](NagaBridge/README.md)).
+The build also needs the **shader compilers the offline pipeline drives**, and vendors
+none of them:
+
+| Tool | Needed for | Where |
+|---|---|---|
+| `dxc` | HLSL → Vulkan SPIR-V (Lotte's own modules, the Sandbox smoke asset) | `ShaderGen`, `Sandbox.pro` |
+| `naga` | WGSL → Vulkan SPIR-V (optional; only a `wgsl` manifest entry needs it) | `ShaderGen`, `UnitTests.pro` |
+| SPIRV-Tools library | validation (`Validate()`) and optimization (`RegisterPerformancePasses()`) of every module | `ShaderGen`, linked in |
+| `glslang` | GLSL → **OpenGL** SPIR-V, for precaching on `GL_ARB_gl_spirv` (documented option, not wired up) | none yet |
+
+They are looked up on `PATH` and every build rule has an override
+(`qmake <project>.pro DXC=… NAGA=…`). Nothing in the tree is Rust any more. The reason the
+compilers are host tools rather than dependencies is in
+[`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md).
 
 ## Testing
 

@@ -19,6 +19,3 @@
 [submodule "extern/netsurf/buildsystem"]
 	path = extern/netsurf/buildsystem
 	url = git://git.netsurf-browser.org/buildsystem.git
-[submodule "extern/wgpu"]
-	path = extern/wgpu
-	url = https://github.com/gfx-rs/wgpu.git

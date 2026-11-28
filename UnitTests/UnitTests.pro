@@ -13,16 +13,16 @@ PKGCONFIG += catch2-with-main
 # the tests for it are guarded by the same define, so they disappear with it. The define
 # and the include path must match Lotte's exactly, which is what the shared .pri ensures.
 include($$PWD/../extern/netsurf/netsurf.pri)
-# The Naga C ABI: the test binary links the same `libnaga_bridge` Lotte links, so
-# `tests/NagaBridgeTests.cpp` can exercise the contract directly, and the .pri
-# exports the `naga-cli` path the shader-asset rule below invokes. `NAGA=` on the
-# qmake command line overrides the CLI (the Rust build itself lives in the
-# NagaBridge subproject and is overridden with `NAGA_CARGO=`).
-include($$PWD/../NagaBridge/naga.pri)
 # The shader tests validate what the build embedded, with the same SPIRV-Tools the
 # generator used (`ShaderGen`), so the test and the build agree on what "valid" is.
 CONFIG += link_pkgconfig
 PKGCONFIG += SPIRV-Tools
+
+# `naga` is **not vendored**: the WGSL asset rule below calls whatever `naga` is on
+# PATH, and `NAGA=/path/to/naga` overrides it. When it is missing the rule is left
+# out and the WGSL-only tests are compiled out with it, so a host that has only HLSL
+# tooling (`dxc`) still builds and runs everything else.
+NAGA_CLI = naga
 !isEmpty(NAGA): NAGA_CLI = $$NAGA
 
 
@@ -77,31 +77,27 @@ LIBS += -lspirv-cross-core -lspirv-cross-glsl
 # ─────────────────────────────────────────────────────────────────────────────
 # WGSL -> SPIR-V at build time
 #
-# WGSL is the project's authoring language: the assets under `shaders/` are
-# compiled to SPIR-V here with `naga-cli`, and the tests hand those blobs to the
-# same SPIR-V -> GLSL cross-compiler the OpenGL backends use. That keeps "one
-# shader language, every backend" a build-time, verified fact instead of a claim
-# in a README.
+# WGSL is the *second* supported authoring language (HLSL is the first, and the
+# modules Lotte ships come from `dxc` through `ShaderGen`). These assets keep the
+# WGSL half honest: they are compiled to SPIR-V here with `naga` and the tests hand
+# the blobs to the same SPIR-V -> GLSL cross-compiler the OpenGL backends use.
 #
 # This mirrors the WasmJit test harness, which compiles AssemblyScript sources
 # into .wasm modules with `QMAKE_EXTRA_COMPILERS` and loads them at run time.
-# The binary is built by the NagaBridge subproject
-# (`build/<config>/naga-cli/release/naga`); override it from the command line:
-#     qmake UnitTests.pro NAGA=/usr/bin/naga
+# `naga` comes from PATH; `qmake UnitTests.pro NAGA=/usr/bin/naga` overrides it.
 #
-# `--keep-coordinate-space` is not cosmetic. naga-cli enables Naga's
-# `ADJUST_COORDINATE_SPACE` writer flag by default, while the runtime bridge
-# clears it, because `Gfx::ClipSpaceConventions` already maps clip space for each
-# backend and a second flip draws the GUI upside down. Both paths have to produce
-# the same shader, so both pass the same choice. `--spirv-version 1.0` pins the
+# `--keep-coordinate-space` is not cosmetic. naga enables Naga's
+# `ADJUST_COORDINATE_SPACE` writer flag by default, while `ShaderGen` passes the
+# same flag for a WGSL entry, because `Gfx::ClipSpaceConventions` already maps clip
+# space for each backend and a second flip would draw the GUI upside down. Both
+# paths have to produce the same shader, so both pass the same choice. `--spirv-version 1.0` pins the
 # target to the Vulkan 1.0 floor the engine promises.
 # ─────────────────────────────────────────────────────────────────────────────
 SHADER_BUILD_DIR = $$OUT_PWD/shaders
-
-!exists($$NAGA_CLI) {
-    warning("$$NAGA_CLI does not exist yet; the NagaBridge subproject builds it (or pass NAGA=/path/to/naga)")
-}
-
+NAGA_AVAILABLE = $$system($$NAGA_CLI --version 2>/dev/null)
+isEmpty(NAGA_AVAILABLE) {
+    message("naga not found on PATH: the WGSL offline-compilation assets are skipped (pass NAGA=/path/to/naga to build them)")
+} else {
 DEFINES += KALDI_TEST_HAS_WGSL_SHADERS
 DEFINES += KALDI_TEST_SHADER_DIR=\\\"$$SHADER_BUILD_DIR/\\\"
 
@@ -132,6 +128,7 @@ wgsl_comp.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coord
 wgsl_comp.dependency_type = TYPE_C
 wgsl_comp.CONFIG += no_link target_predeps
 QMAKE_EXTRA_COMPILERS += wgsl_comp
+}
 
 
 INCLUDEPATH += $$PWD/..
@@ -166,7 +163,6 @@ SOURCES += \
     tests/KaldiGuiRendererTests.cpp \
     tests/KaldiHalTests.cpp \
     tests/LocalizationTests.cpp \
-    tests/NagaBridgeTests.cpp \
     tests/NativeWindowTests.cpp \
     tests/NetClockRpcTests.cpp \
     tests/NetPredictionInterpolationTests.cpp \
