@@ -1,13 +1,17 @@
 /**
  * @file ShaderAssetTests.cpp
- * @brief Verifies the build-time HLSL -> SPIR-V asset pipeline and its consumers.
+ * @brief Verifies the build-time WGSL -> SPIR-V asset pipeline and its consumers.
  *
- * `UnitTests.pro` compiles every HLSL file under `shaders/` with glslang during
- * the build (the same `QMAKE_EXTRA_COMPILERS` technique the WasmJit tests use to turn
- * AssemblyScript sources into `.wasm` modules). These tests load those blobs and
- * push them through the SPIR-V -> GLSL cross-compiler the OpenGL backends use, so
- * a broken shader or a broken compiler invocation fails the suite instead of a
- * backend at run time.
+ * `UnitTests.pro` compiles every `.wgsl` file under `shaders/` with `naga`
+ * during the build (the same `QMAKE_EXTRA_COMPILERS` technique the WasmJit tests
+ * use to turn AssemblyScript sources into `.wasm` modules). These tests load those
+ * blobs and push them through the SPIR-V -> GLSL cross-compiler the OpenGL
+ * backends use, so a broken shader or a broken compiler invocation fails the suite
+ * instead of a backend at run time.
+ *
+ * The CLI and the runtime bridge are configured to agree: both target SPIR-V 1.0
+ * and both keep the source's coordinate space (`--keep-coordinate-space` here,
+ * a cleared `ADJUST_COORDINATE_SPACE` flag in the bridge).
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Kaldi/KaldiOperation.hpp>
@@ -19,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#ifdef KALDI_TEST_HAS_HLSL_SHADERS
+#ifdef KALDI_TEST_HAS_WGSL_SHADERS
 
 namespace {
 
@@ -56,7 +60,7 @@ std::string crossCompile(Kld::ShaderStage stage, const std::vector<std::uint32_t
 
 } // namespace
 
-TEST_CASE("glslang emitted valid SPIR-V for every HLSL asset", "[shader][hlsl][build]")
+TEST_CASE("naga emitted valid SPIR-V for every WGSL asset", "[shader][wgsl][build]")
 {
 	const char* const assets[] = { "triangle.vert.spv", "triangle.frag.spv",
 				       "compute.comp.spv" };
@@ -70,7 +74,7 @@ TEST_CASE("glslang emitted valid SPIR-V for every HLSL asset", "[shader][hlsl][b
 	}
 }
 
-TEST_CASE("the HLSL vertex asset cross-compiles to GLSL clip-space output", "[shader][hlsl]")
+TEST_CASE("the WGSL vertex asset cross-compiles to GLSL clip-space output", "[shader][wgsl]")
 {
 	const std::string glsl =
 		crossCompile(Kld::ShaderStage::Vertex, loadShader("triangle.vert.spv"));
@@ -79,7 +83,7 @@ TEST_CASE("the HLSL vertex asset cross-compiles to GLSL clip-space output", "[sh
 	CHECK(glsl.find("void main") != std::string::npos);
 }
 
-TEST_CASE("the HLSL fragment asset keeps its texture and sampler binding", "[shader][hlsl]")
+TEST_CASE("the WGSL fragment asset keeps its texture and sampler binding", "[shader][wgsl]")
 {
 	const std::string glsl =
 		crossCompile(Kld::ShaderStage::Fragment, loadShader("triangle.frag.spv"));
@@ -90,7 +94,7 @@ TEST_CASE("the HLSL fragment asset keeps its texture and sampler binding", "[sha
 	CHECK(glsl.find("void main") != std::string::npos);
 }
 
-TEST_CASE("the HLSL compute asset cross-compiles with its thread group size", "[shader][hlsl]")
+TEST_CASE("the WGSL compute asset cross-compiles with its workgroup size", "[shader][wgsl]")
 {
 	const std::string glsl =
 		crossCompile(Kld::ShaderStage::Compute, loadShader("compute.comp.spv"));
@@ -100,4 +104,4 @@ TEST_CASE("the HLSL compute asset cross-compiles with its thread group size", "[
 	CHECK(glsl.find("buffer ") != std::string::npos);
 }
 
-#endif // KALDI_TEST_HAS_HLSL_SHADERS
+#endif // KALDI_TEST_HAS_WGSL_SHADERS

@@ -12,86 +12,20 @@ namespace Gui {
 namespace {
 
 /**
- * @brief Vertex stage of the coloured pipeline.
- *
- * Positions arrive in clip space because @ref KaldiGuiRenderer::toNdc() already
- * applied the viewport transform. That keeps the pipeline free of uniforms, so a
- * GUI batch never has to update a constant buffer before drawing it.
+ * @brief Builds the stage list of one pipeline from two embedded modules.
+ * @param vertexName Manifest name of the vertex stage.
+ * @param fragmentName Manifest name of the fragment stage.
+ * @return Owning binaries ready for a @ref Lotte::Gfx::Pipeline.
+ * @throws std::out_of_range When the build does not contain one of the modules,
+ *         which is a packaging error rather than a run-time condition.
  */
-constexpr std::string_view colourVertexSource = R"hlsl(
-struct VsInput {
-    float2 position : POSITION;
-    float4 color : COLOR;
-};
-
-struct VsOutput {
-    float4 position : SV_Position;
-    float4 color : COLOR;
-};
-
-VsOutput main(VsInput input) {
-    VsOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.color = input.color;
-    return output;
+std::vector<Lotte::Gfx::ShaderBinary> stagesOf(const char* vertexName, const char* fragmentName)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader(vertexName);
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader(fragmentName);
+	return { Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			 Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) };
 }
-)hlsl";
-
-/** @brief Fragment stage of the coloured pipeline: pass the interpolated colour through. */
-constexpr std::string_view colourFragmentSource = R"hlsl(
-struct VsOutput {
-    float4 position : SV_Position;
-    float4 color : COLOR;
-};
-
-float4 main(VsOutput input) : SV_Target {
-    return input.color;
-}
-)hlsl";
-
-/** @brief Vertex stage of the textured pipeline. */
-constexpr std::string_view texturedVertexSource = R"hlsl(
-struct VsInput {
-    float2 position : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-};
-
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-};
-
-VsOutput main(VsInput input) {
-    VsOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.uv = input.uv;
-    output.color = input.color;
-    return output;
-}
-)hlsl";
-
-/**
- * @brief Fragment stage of the textured pipeline.
- *
- * The bindings follow the Kaldi -> Vulkan mapping: set 0 holds sampled textures and
- * set 1 holds samplers, with the portable slot number as the binding.
- */
-constexpr std::string_view texturedFragmentSource = R"hlsl(
-[[vk::binding(0, 0)]] Texture2D<float4> guiTexture : register(t0);
-[[vk::binding(0, 1)]] SamplerState guiSampler : register(s0);
-
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR;
-};
-
-float4 main(VsOutput input) : SV_Target {
-    return guiTexture.Sample(guiSampler, input.uv) * input.color;
-}
-)hlsl";
 
 /** @brief Copies a Kaldi vertex descriptor's attributes into an owning vector. */
 std::vector<Kld::AttributeDescriptor> attributesOf(const Kld::VertexDescriptor& descriptor)
@@ -130,22 +64,16 @@ KaldiGuiRenderer::KaldiGuiRenderer(Gfx::ResourceFactory& factory,
 		static_cast<std::uint8_t>(Kld::COLOR_WRITE_ALL)
 	};
 
-	const Lotte::Gfx::ShaderCompileOptions options {};
-	const std::array<Lotte::Gfx::ShaderStageSource, 2> colourStages = {{
-		{ Kld::ShaderStage::Vertex, colourVertexSource, "lotte_gui_colour.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, colourFragmentSource, "lotte_gui_colour.ps.hlsl" }
-	}};
-	const std::array<Lotte::Gfx::ShaderStageSource, 2> texturedStages = {{
-		{ Kld::ShaderStage::Vertex, texturedVertexSource, "lotte_gui_textured.vs.hlsl" },
-		{ Kld::ShaderStage::Fragment, texturedFragmentSource, "lotte_gui_textured.ps.hlsl" }
-	}};
-
+	// Both pipelines are assembled from modules compiled, validated and optimized at
+	// build time (`Lotte/Shaders/*.hlsl` through `ShaderGen`). Nothing here can fail
+	// for a reason a shader could have caused, which is the point of the offline
+	// experiment: no compiler, no diagnostics, no cache lookup.
 	colourShader_ = Lotte::Gfx::Pipeline(
-		Lotte::Gfx::compileShaderProgram(nullptr, colourStages, options),
+		stagesOf("gui.colour.vert", "gui.colour.frag"),
 		attributesOf(ColouredGuiVertex::getVertexDescriptor()),
 		sizeof(ColouredGuiVertex));
 	texturedShader_ = Lotte::Gfx::Pipeline(
-		Lotte::Gfx::compileShaderProgram(nullptr, texturedStages, options),
+		stagesOf("gui.textured.vert", "gui.textured.frag"),
 		attributesOf(ColouredTexturedGuiVertex::getVertexDescriptor()),
 		sizeof(ColouredTexturedGuiVertex));
 

@@ -1,5 +1,6 @@
 #include "KaldiGLESDevice.hpp"
 #include "GlCapabilities.hpp"
+#include "GlProgramCache.hpp"
 #include <stdexcept>
 #include <string>
 
@@ -124,6 +125,18 @@ const char* kld_get_version(void)
 {
 	return "0.1.0";
 }
+int kld_attach_shader_cache(const MhShaderCacheBinding* binding)
+{
+	if (binding == nullptr) {
+		KALDIGL_NS::ProgramCache::detach();
+		return 0;
+	}
+	KALDIGL_NS::ProgramCache::attach(static_cast<Elv::Io::System*>(binding->ioSystem),
+									 binding->directory != nullptr ? binding->directory : "",
+									 binding->log, binding->logUserData);
+	return 1;
+}
+
 const char* kld_get_last_error_message(void)
 {
 	return glesLastError.empty() ? nullptr : glesLastError.c_str();

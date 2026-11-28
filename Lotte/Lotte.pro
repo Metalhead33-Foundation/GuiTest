@@ -7,12 +7,15 @@ DEFINES += MH_LOTTE_EXPORT
 INCLUDEPATH += $$PWD/..
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
-# glslang compiles HLSL/GLSL to SPIR-V. `glslang-default-resource-limits` provides
-# the upstream default TBuiltInResource that compileShaderProgram() hands to
-# TShader::parse(); linking it avoids maintaining our own copy of the limits table.
-# Also, glslang's HLSL part is deprecated and will be removed in the future.
-# We might replace it with DXC or make HLSL-to-SPIRV compilations offline-only in the future.
-LIBS += -lglslang -lSPIRV -lglslang-default-resource-limits
+# There is **no shader compiler in this library** (`offline-shaders-experiment`).
+# Every module Lotte ships is compiled, validated and optimized at build time by the
+# ShaderGen subproject and linked here as a `const std::uint32_t` array
+# (`GFX/LteEmbeddedShader.hpp`). That is why no shader compiler library appears in
+# this file: `dxc`, `naga` and SPIRV-Tools are build-time tools on the host, not
+# dependencies of the library.
+# `docs/graphics/SHADERS.md` records the decision and `docs/graphics/OFFLINE_SHADERS.md`
+# the experiment that led to it.
+
 # Kaldi is used by Lotte as a header-only dependency. Do not add -lKaldi
 # or libKaldi here; there is no Kaldi library target to link against.
 #
@@ -40,6 +43,7 @@ SOURCES += \
     GFX/LteKaldiContext.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
+    GFX/LteEmbeddedShader.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/LteCursor.cpp \
     Gui/LteGuiRenderable.cpp \
@@ -75,6 +79,7 @@ HEADERS += \
     GFX/LteMesh.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
+    GFX/LteEmbeddedShader.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \
@@ -119,3 +124,41 @@ DISTFILES += \
     Lotte.pri \
     README.md \
     Text/MML.md
+
+# ---------------------------------------------------------------------------
+# Offline shaders (`offline-shaders-experiment`)
+#
+# `ShaderGen` compiles `Shaders/shaders.manifest` with dxc (HLSL) or naga (WGSL,
+# from PATH), validates and optimizes every module, and writes `LotteShaders.cpp` and
+# `LotteShaders.hpp` into this build directory. This library then links the
+# generated arrays, so a shipped Lotte needs no shader file and no compiler.
+#
+# The rule lives here rather than in Project.pro because the generated file is a
+# source of *this* library; `Lotte.depends = ShaderGen ...` in Project.pro is what
+# guarantees the tool exists before this project builds.
+#
+# The stamp is the generated file itself, so editing a `.hlsl` file, the manifest or
+# the tool regenerates it, while an unchanged tree does not run dxc again.
+# ---------------------------------------------------------------------------
+SHADERGEN = $$clean_path($$OUT_PWD/../ShaderGen/ShaderGen)
+win32: SHADERGEN = $$SHADERGEN.exe
+# A `wgsl` entry in the manifest is compiled with the `naga` found on PATH: the tree
+# vendors no compiler any more. `NAGA=/path/to/naga` on the qmake command line
+# overrides it; without one, an HLSL-only manifest still builds (that is Lotte's own).
+NAGA_CLI = naga
+!isEmpty(NAGA): NAGA_CLI = $$NAGA
+SHADER_STAMP = $$OUT_PWD/LotteShaders.cpp
+
+shadergen.target = $$SHADER_STAMP
+shadergen.commands = $$shell_quote($$SHADERGEN) \
+    $$shell_quote($$PWD/Shaders/shaders.manifest) $$shell_quote($$OUT_PWD) \
+    --naga $$shell_quote($$NAGA_CLI)
+shadergen.depends = $$SHADERGEN $$PWD/Shaders/shaders.manifest \
+    $$files($$PWD/Shaders/*.hlsl) $$files($$PWD/Shaders/*.wgsl)
+QMAKE_EXTRA_TARGETS += shadergen
+PRE_TARGETDEPS += $$SHADER_STAMP
+
+SOURCES += $$SHADER_STAMP
+# `LteEmbeddedShader.cpp` includes the generated header, so the build directory is
+# on the include path of this project only (it is not part of the public API).
+INCLUDEPATH += $$OUT_PWD

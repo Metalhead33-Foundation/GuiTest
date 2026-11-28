@@ -13,6 +13,23 @@ PKGCONFIG += catch2-with-main
 # the tests for it are guarded by the same define, so they disappear with it. The define
 # and the include path must match Lotte's exactly, which is what the shared .pri ensures.
 include($$PWD/../extern/netsurf/netsurf.pri)
+# The shader tests validate what the build embedded, with the same SPIRV-Tools the
+# generator used (`ShaderGen`), so the test and the build agree on what "valid" is.
+CONFIG += link_pkgconfig
+PKGCONFIG += SPIRV-Tools
+# The SPIR-V assembler writes its three modules here so the CLI checks in
+# `docs/graphics/SPIRV_ASM.md` can be re-run against the same bytes the suite
+# validated (spirv-val, spirv-cross --reflect, spirv-dis).
+DEFINES += SPIRV_ASM_MODULE_DIR=\\\"$$OUT_PWD/shaders/spirvasm/\\\"
+
+# `naga` is **not vendored**: the WGSL asset rule below calls whatever `naga` is on
+# PATH, and `NAGA=/path/to/naga` overrides it. When it is missing the rule is left
+# out and the WGSL-only tests are compiled out with it, so a host that has only HLSL
+# tooling (`dxc`) still builds and runs everything else.
+NAGA_CLI = naga
+!isEmpty(NAGA): NAGA_CLI = $$NAGA
+
+
 
 # Link to our local libraries
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
@@ -22,6 +39,9 @@ LIBS += -L$$OUT_PWD/../Haruka -lHaruka
 # VkUtil is a pure translation layer shipped inside the (otherwise stubbed)
 # Vulkan backend, so the test binary can link it without creating a device.
 LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
+# The programmatic SPIR-V assembler (`docs/graphics/SPIRV_ASM.md`): a static library,
+# linked by this suite only - nothing shipped depends on it yet.
+LIBS += -L$$OUT_PWD/../SpirvAsm -lSpirvAsm
 INCLUDEPATH += $$PWD/../glad/include
 # GlContext.hpp only needs SDL's window-manager structs, so the context tests can
 # include it without linking a GL library.
@@ -44,6 +64,9 @@ SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
+# The SPIR-V node graph serializer is JSON, so it lives in the Sandbox by the same rule;
+# the round-trip test compiles the real codec instead of a copy of it.
+SOURCES += ../Sandbox/SpirvGraphJson.cpp
 
 SOURCES += ../KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -62,67 +85,61 @@ LIBS += -lspirv-cross-core -lspirv-cross-glsl
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# HLSL -> SPIR-V at build time
+# WGSL -> SPIR-V at build time
 #
-# HLSL is the project's primary shading language: it is compiled to SPIR-V here
-# with glslang, and the resulting blobs are what the unit tests hand to the same
-# SPIR-V -> GLSL cross-compiler the OpenGL backends use. That makes the whole
-# "one shader language, every backend" pipeline a build-time, verified fact
-# instead of a claim in a README.
+# WGSL is the *second* supported authoring language (HLSL is the first, and the
+# modules Lotte ships come from `dxc` through `ShaderGen`). These assets keep the
+# WGSL half honest: they are compiled to SPIR-V here with `naga` and the tests hand
+# the blobs to the same SPIR-V -> GLSL cross-compiler the OpenGL backends use.
 #
 # This mirrors the WasmJit test harness, which compiles AssemblyScript sources
 # into .wasm modules with `QMAKE_EXTRA_COMPILERS` and loads them at run time.
-# Override the compiler from the command line:
-#     qmake UnitTests.pro GLSLANG=/opt/glslang/bin/glslang
+# `naga` comes from PATH; `qmake UnitTests.pro NAGA=/usr/bin/naga` overrides it.
 #
-# NOTE: glslang's HLSL front-end is deprecated upstream (April 2026; removed at the
-# next major version of glslang, see KhronosGroup/glslang#4210). This rule is kept
-# because it is the only build-time proof that the shader assets compile at all.
-# The intended replacement is DXC with `-HV 2016` plus its legacy flags, which keeps
-# the accepted language at Shader Model 4/5 level even though DXC only emits Shader
-# Model 6 profiles. The migration is deferred indefinitely; `docs/graphics/SHADERS.md` has the
-# reference `dxc` invocation, the flag-by-flag rationale and the acceptance gate.
+# `--keep-coordinate-space` is not cosmetic. naga enables Naga's
+# `ADJUST_COORDINATE_SPACE` writer flag by default, while `ShaderGen` passes the
+# same flag for a WGSL entry, because `Gfx::ClipSpaceConventions` already maps clip
+# space for each backend and a second flip would draw the GUI upside down. Both
+# paths have to produce the same shader, so both pass the same choice. `--spirv-version 1.0` pins the
+# target to the Vulkan 1.0 floor the engine promises.
 # ─────────────────────────────────────────────────────────────────────────────
-isEmpty(GLSLANG) {
-    GLSLANG = /usr/bin/glslang
-}
-
 SHADER_BUILD_DIR = $$OUT_PWD/shaders
-
-exists($$GLSLANG) {
-    DEFINES += KALDI_TEST_HAS_HLSL_SHADERS
-    DEFINES += KALDI_TEST_SHADER_DIR=\\\"$$SHADER_BUILD_DIR/\\\"
-
-    HLSL_VERTEX_SOURCES = $$files($$PWD/shaders/*.vert.hlsl)
-    HLSL_FRAGMENT_SOURCES = $$files($$PWD/shaders/*.frag.hlsl)
-    HLSL_COMPUTE_SOURCES = $$files($$PWD/shaders/*.comp.hlsl)
-
-    hlsl_vert.name = HLSL vertex $$QMAKE_FILE_IN
-    hlsl_vert.input = HLSL_VERTEX_SOURCES
-    hlsl_vert.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
-    hlsl_vert.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$GLSLANG -D -V --target-env vulkan1.0 -S vert -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
-    hlsl_vert.dependency_type = TYPE_C
-    hlsl_vert.CONFIG += no_link target_predeps
-    QMAKE_EXTRA_COMPILERS += hlsl_vert
-
-    hlsl_frag.name = HLSL fragment $$QMAKE_FILE_IN
-    hlsl_frag.input = HLSL_FRAGMENT_SOURCES
-    hlsl_frag.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
-    hlsl_frag.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$GLSLANG -D -V --target-env vulkan1.0 -S frag -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
-    hlsl_frag.dependency_type = TYPE_C
-    hlsl_frag.CONFIG += no_link target_predeps
-    QMAKE_EXTRA_COMPILERS += hlsl_frag
-
-    hlsl_comp.name = HLSL compute $$QMAKE_FILE_IN
-    hlsl_comp.input = HLSL_COMPUTE_SOURCES
-    hlsl_comp.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
-    hlsl_comp.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$GLSLANG -D -V --target-env vulkan1.0 -S comp -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
-    hlsl_comp.dependency_type = TYPE_C
-    hlsl_comp.CONFIG += no_link target_predeps
-    QMAKE_EXTRA_COMPILERS += hlsl_comp
+NAGA_AVAILABLE = $$system($$NAGA_CLI --version 2>/dev/null)
+isEmpty(NAGA_AVAILABLE) {
+    message("naga not found on PATH: the WGSL offline-compilation assets are skipped (pass NAGA=/path/to/naga to build them)")
 } else {
-    warning("glslang was not found at $$GLSLANG; the HLSL->SPIR-V shader tests are disabled")
+DEFINES += KALDI_TEST_HAS_WGSL_SHADERS
+DEFINES += KALDI_TEST_SHADER_DIR=\\\"$$SHADER_BUILD_DIR/\\\"
+
+WGSL_VERTEX_SOURCES = $$files($$PWD/shaders/*.vert.wgsl)
+WGSL_FRAGMENT_SOURCES = $$files($$PWD/shaders/*.frag.wgsl)
+WGSL_COMPUTE_SOURCES = $$files($$PWD/shaders/*.comp.wgsl)
+
+wgsl_vert.name = WGSL vertex $$QMAKE_FILE_IN
+wgsl_vert.input = WGSL_VERTEX_SOURCES
+wgsl_vert.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
+wgsl_vert.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+wgsl_vert.dependency_type = TYPE_C
+wgsl_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += wgsl_vert
+
+wgsl_frag.name = WGSL fragment $$QMAKE_FILE_IN
+wgsl_frag.input = WGSL_FRAGMENT_SOURCES
+wgsl_frag.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
+wgsl_frag.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+wgsl_frag.dependency_type = TYPE_C
+wgsl_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += wgsl_frag
+
+wgsl_comp.name = WGSL compute $$QMAKE_FILE_IN
+wgsl_comp.input = WGSL_COMPUTE_SOURCES
+wgsl_comp.output = $$SHADER_BUILD_DIR/${QMAKE_FILE_BASE}.spv
+wgsl_comp.commands = $$QMAKE_MKDIR $$SHADER_BUILD_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+wgsl_comp.dependency_type = TYPE_C
+wgsl_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += wgsl_comp
 }
+
 
 INCLUDEPATH += $$PWD/..
 INCLUDEPATH += $$PWD
@@ -167,8 +184,10 @@ SOURCES += \
     tests/NoiseTests.cpp \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
+    tests/EmbeddedShaderTests.cpp \
     tests/ShaderAssetTests.cpp \
-    tests/ShaderCompileTests.cpp \
+    tests/SpirvAsmModulesTests.cpp \
+    tests/SpirvGraphTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
     tests/TextRenderingTests.cpp \
@@ -183,6 +202,6 @@ HEADERS += \
 
 DISTFILES += \
     README.md \
-    shaders/triangle.vert.hlsl \
-    shaders/triangle.frag.hlsl \
-    shaders/compute.comp.hlsl
+    shaders/triangle.vert.wgsl \
+    shaders/triangle.frag.wgsl \
+    shaders/compute.comp.wgsl

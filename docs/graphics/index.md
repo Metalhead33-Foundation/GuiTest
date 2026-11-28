@@ -2,15 +2,22 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 1 — 2026-11-24). Two notes cover the graphics stack: one is a
-hands-on guide to the HAL, the other is the shading-language policy. The API itself is
-in the headers and in the [`Kaldi`](../modules/index.md) module pages; these notes hold
-the reasoning a header comment cannot carry.
+Status: index (revision 5 — 2026-11-28). Six notes cover the graphics stack: a hands-on
+guide to the HAL, the shading-language policy (HLSL first, WGSL supported, both compiled
+offline by host tools), the offline-shader experiment that made compilation a build step,
+shader caching (the driver's linked program - the one cache that still runs), a measured
+survey of every toolchain that can emit Vulkan SPIR-V, and the programmatic SPIR-V
+assembler that needs no compiler at all. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
+module pages; these notes hold the reasoning a header comment cannot carry.
 
 | Note | What it covers |
 |---|---|
 | \subpage doc_kaldi_tutorial | The raw `GfxOp` command stream and the object-oriented facade side by side, a complete textured triangle, the retirement/lifetime/threading contracts and the per-backend differences. **Start here** before writing a renderer. |
-| \subpage doc_shaders | HLSL authored at Shader Model 4/5 level, compiled to SPIR-V 1.0 for Vulkan 1.0 and cross-compiled by SPIRV-Cross for the other backends; the `glslang` deprecation and the deferred DXC migration. |
+| \subpage doc_shaders | HLSL (primary) or WGSL, authored one module per stage, compiled **offline** to SPIR-V 1.0 for Vulkan 1.0 by `dxc` / `naga` (host tools, never vendored), then cross-compiled by SPIRV-Cross for the other backends; the authoring rules and the history of the three compiler eras. |
+| \subpage doc_offline_shaders | The `offline-shaders-experiment`: why the frontend has no compiler, how `ShaderGen` embeds the modules, what it measured, what it deleted and what it kept. |
+| \subpage doc_shader_cache | **What is cached today**: the OpenGL/OpenGL ES driver's linked program (`gl/*.bin`, `<driver identity, module words>`-keyed), how it is installed and refused, and what it costs. Plus the record of the retired run-time SPIR-V cache - including the measured answer to "is start-up slow because of the shader compiler?" (it was not). |
+| \subpage doc_shader_provenance | Every producer of Vulkan SPIR-V measured against the tree's five targets (Vulkan 1.0, GL 4.5, GLES 3.1, D3D11 SM 5.0, D3D12): glslang (GLSL and its deprecated HLSL mode), `dxc`, Slang, `naga`, `llc`/`llvm-spirv` and Rust, each with the version, the exact diagnostic when it fails, and the measured answer to "does the frontend have to know the API?" |
+| \subpage doc_spirv_asm | Assembling modules in `uint32_t` from code: the writer, the three hand-built milestone modules (compute, vertex reading an SSBO, constant-colour fragment), the node-graph model and its JSON round trip, and the deliberately open design questions for code generation. No compiler, no text. |
 
 The module pages these notes describe:
 
@@ -27,7 +34,9 @@ The module pages these notes describe:
 - [`../index.md`](../index.md) — the documentation tree this folder is a child of.
 - [`../../Kaldi/KldCommandBuffer.hpp`](../../Kaldi/KldCommandBuffer.hpp) — the facade,
   documented in place; the tutorial is its walkthrough.
-- [`../../Lotte/GFX/LtePipeline.cpp`](../../Lotte/GFX/LtePipeline.cpp) — the only place
-  in the tree that compiles shaders.
+- [`../../ShaderGen/ShaderGen.cpp`](../../ShaderGen/ShaderGen.cpp) — the only place in
+  the tree that runs a shader compiler.
+- [`../../Lotte/Shaders/shaders.manifest`](../../Lotte/Shaders/shaders.manifest) — the
+  modules a build contains.
 - [`../../UnitTests/tests/KaldiCommandBufferTests.cpp`](../../UnitTests/tests/KaldiCommandBufferTests.cpp)
   — the facade's behaviour as executable spec.

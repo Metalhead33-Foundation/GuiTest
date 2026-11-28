@@ -23,8 +23,10 @@
  *
  * @section lte_kaldi_gui_renderer_shaders Shaders
  *
- * The HLSL is embedded in the `.cpp` and compiled at construction time with
- * @ref Lotte::Gfx::compileShaderProgram (glslang's HLSL front-end, Vulkan SPIR-V).
+ * The HLSL lives in `Lotte/Shaders/` and is compiled **at build time** by the
+ * `ShaderGen` subproject into the modules this file looks up through
+ * @ref Lotte::Gfx::embeddedShader (dxc, Vulkan SPIR-V 1.0, `spirv-opt -O`). Nothing
+ * is compiled at construction time; see `docs/graphics/OFFLINE_SHADERS.md`.
  * The texture and sampler use the binding numbers the Vulkan backend documents
  * (`[[vk::binding(0, 0)]]` / `[[vk::binding(0, 1)]]`: set 0 is sampled textures,
  * set 1 is samplers), so the same pipeline also works on the GL backend, which
@@ -45,6 +47,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Gui/LteGuiRenderCache.hpp>

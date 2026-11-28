@@ -1,0 +1,27 @@
+# Offline shader manifest for Lotte's own pipelines.
+#
+# Every line is one module:
+#
+#   <name>  <language>  <stage>  <entry>  <file>
+#
+# `name` is the identifier code looks the module up by (`Gfx::embeddedShader()`),
+# `language` is `hlsl` (compiled with dxc) or `wgsl` (compiled with naga-cli),
+# `stage` is one of `vertex`, `fragment`, `compute`, `geometry`, `tess-control`,
+# `tess-evaluation`, and `file` is relative to this directory.
+#
+# The entry point must be `main`: `Kld::ShaderBinaryDescriptor` carries no entry
+# point name, so a module with another one could never be bound by the backends.
+#
+# Nothing here is compiled at run time. `ShaderGen` turns this list into
+# `LotteShaders.cpp` in the build tree, and Lotte links those byte arrays.
+#
+# HLSL is the primary language of the tree (`docs/graphics/SHADERS.md`); WGSL is
+# supported through the same offline step, and a single pipeline may mix them.
+#
+# name              language  stage      entry  file
+gui.colour.vert     hlsl      vertex     main   gui_colour.vert.hlsl
+gui.colour.frag     hlsl      fragment   main   gui_colour.frag.hlsl
+gui.textured.vert   hlsl      vertex     main   gui_textured.vert.hlsl
+gui.textured.frag   hlsl      fragment   main   gui_textured.frag.hlsl
+text.vert           hlsl      vertex     main   text.vert.hlsl
+text.frag           hlsl      fragment   main   text.frag.hlsl

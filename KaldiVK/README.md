@@ -15,7 +15,7 @@ implemented except the handful listed under "Deliberate gaps" below, which answe
 nothing. A textured, tinted triangle drawn into a 64x64 image and read back per pixel has
 been validated on NVIDIA and lavapipe, together with buffers, the default swapchain path,
 an explicit swapchain (create, acquire, draw, resize, present, destroy), a 4x multisampled
-attachment with resolve, compute dispatch and the HLSL -> SPIR-V -> pipeline route. The
+attachment with resolve, compute dispatch and the WGSL -> SPIR-V -> pipeline route. The
 whole flow runs clean under `VK_LAYER_KHRONOS_validation`.
 
 ## Descriptor sets
@@ -24,23 +24,24 @@ Vulkan has one binding namespace per descriptor set, while Kaldi numbers each
 binding kind independently. The executor maps each kind to its own set and keeps
 the portable slot number as the binding:
 
-| Set | Kaldi binding kind | HLSL declaration |
+| Set | Kaldi binding kind | WGSL declaration |
 |---|---|---|
-| 0 | sampled textures (`BindTexture`) | `[[vk::binding(slot, 0)]] Texture2D` |
-| 1 | samplers (`BindSampler`) | `[[vk::binding(slot, 1)]] SamplerState` |
-| 2 | uniform buffers (`BindUniformBuffer`) | `[[vk::binding(slot, 2)]] cbuffer` |
-| 3 | storage buffers (`BindStorageBuffer`) | `[[vk::binding(slot, 3)]] RWStructuredBuffer` |
-| 4 | storage images (`BindStorageImage`) | `[[vk::binding(slot, 4)]] RWTexture2D` |
+| 0 | sampled textures (`BindTexture`) | `@group(0) @binding(slot) var t: texture_2d<f32>` |
+| 1 | samplers (`BindSampler`) | `@group(1) @binding(slot) var s: sampler` |
+| 2 | uniform buffers (`BindUniformBuffer`) | `@group(2) @binding(slot) var<uniform> u: ...` |
+| 3 | storage buffers (`BindStorageBuffer`) | `@group(3) @binding(slot) var<storage, read_write> b: ...` |
+| 4 | storage images (`BindStorageImage`) | `@group(4) @binding(slot) var i: texture_storage_2d<rgba8unorm, write>` |
 
-That is exactly what glslang's HLSL front-end emits for explicitly bound resources,
-so the shader author's slot numbers need no renumbering. DXC honours the same
-explicit decorations (`-fvk-auto-shift-bindings` only renumbers *register-derived*
-bindings), so the mapping survives a compiler switch; see
-[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) for the current compiler, its deprecation
-and the deferred DXC migration. A pipeline that declares a
-binding slot requires a matching bound resource before it draws; otherwise the
-draw fails with `InvalidResourceState` (a Vulkan draw with an unwritten
-descriptor is undefined behaviour, not an ignored binding).
+That is exactly what the offline step's compilers emit for those attributes: in HLSL a
+`[[vk::binding(slot, set)]]` attribute, in WGSL a `@group(set) @binding(slot)`, becomes the
+`DescriptorSet` and `Binding` decorations one to one, so the shader author's slot numbers
+need no renumbering and no compiler flag shifts them. See
+[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) for the pipeline that produces
+those modules (offline, `dxc` or `naga`) and `docs/graphics/OFFLINE_SHADERS.md` for why the
+run-time compiler is gone. A pipeline that
+declares a binding slot requires a matching bound resource before it draws;
+otherwise the draw fails with `InvalidResourceState` (a Vulkan draw with an
+unwritten descriptor is undefined behaviour, not an ignored binding).
 
 The sets come from a **per-frame-slot descriptor ring**. Each frame slot owns one
 descriptor pool (plus extra pools if a frame needs more than a pool holds), the

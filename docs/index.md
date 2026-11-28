@@ -23,7 +23,8 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | If you are about to… | Read only | It owns |
 |---|---|---|
 | draw anything through Kaldi, or choose between the raw and the object-oriented API | \subpage doc_kaldi_tutorial | the command stream, the facade, a complete textured triangle, retirement/lifetime/threading, the per-backend differences |
-| author, compile or port a shader | \subpage doc_shaders | HLSL → SPIR-V 1.0, how each backend consumes it, the glslang deprecation and the deferred DXC migration |
+| author, compile or port a shader | \subpage doc_shaders | WGSL → SPIR-V 1.0, how each backend consumes it, the Naga experiment and what it replaced |
+| stop recompiling the same shader on every launch | \subpage doc_shader_cache | shader identity, the per-API cache layout, the failure rules, the measured start-up cost |
 | generate textures, GUI atlases or a theme file | \subpage doc_procedural | the JSON and enum policies, the noise/Voronoi API, the SDF/material/lighting pipeline, the theme schema |
 | write, parse or style MML text, or ask what CSS may promise | \subpage doc_mml | the MML language specification, the CSS integration study, resolved attributes, landmines and what may not be promised |
 | touch the networking layer (session, snapshots, RPC, prediction) | \subpage doc_netcode | the Elvavena/Euphemy split, the wire contract, the milestones |
@@ -32,7 +33,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | add or edit a header, a note or a module README | \subpage doc_documentation | the comment policy, the note tree, the checks |
 | find out what a module implements | \subpage docs_modules_index | one page per module: status, implemented surface, TODOs |
 | ask where a salvaged concept came from | \subpage doc_salvage | the decision log for the older trees and what was deliberately dropped |
-| find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial and the shader pipeline |
+| find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial, the offline shader pipeline and the retired cache |
 | find a text note | \subpage docs_text_index | the combined MML specification and CSS integration study |
 | find a networking or platform note | \subpage docs_networking_index | netcode, HTTP and the platform I/O wrappers |
 

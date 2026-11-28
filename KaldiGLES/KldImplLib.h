@@ -38,6 +38,17 @@ MH_KALDI_IMPL_API const char* kld_get_version(void);
  */
 MH_KALDI_IMPL_API const char* kld_get_last_error_message(void);
 
+/**
+ * @brief Attaches the host's linked-program store (@ref MhShaderCacheBinding).
+ *
+ * Optional export: the host probes for it, so a backend that does not implement it
+ * (KaldiVK does not need one - it consumes SPIR-V directly) simply compiles.
+ *
+ * @param binding Store, cache root and optional log sink; a null `ioSystem` detaches.
+ * @return 1 when the binding was accepted.
+ */
+MH_KALDI_IMPL_API int kld_attach_shader_cache(const MhShaderCacheBinding* binding);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,7 +1,10 @@
 #include "sandbox.hpp"
 #include "GameSystem.hpp"
 #include "ThemeDemo.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <Euphemy/Io/PhysFS.hpp>
 #include <sstream>
@@ -42,6 +45,29 @@ int main(int argc, char *argv[])
 	}
 	physfsSystem.mount("/home/legacy/blenda","/");
 	physfsSystem.mount("/home/legacy/zene/GameMusic/Unreal Tournament/mod","/music");
+	// Offline shader path (see `Sandbox.pro`): `dxc` compiles
+	// `shaders/offline_smoke.hlsl` during the build, and this reads the blob back, so
+	// a broken toolchain or a skipped step is visible on every run instead of staying a
+	// claim in a README. Lotte's own modules take the same route one step further -
+	// `ShaderGen` compiles, validates, optimizes and embeds them in the library.
+	{
+		auto shaderBlob = physfsSystem.open("/shaders/offline_smoke.spv", Elv::Io::Mode::READ);
+		if (shaderBlob->isValid()) {
+			const auto bytes = shaderBlob->readAllAsVector<std::byte>();
+			std::uint32_t magic = 0;
+			if (bytes.size() >= sizeof(magic)) {
+				std::memcpy(&magic, bytes.data(), sizeof(magic));
+			}
+			std::cout << "[shader] dxc wrote " << bytes.size() << " bytes, magic 0x"
+					  << std::hex << magic << std::dec
+					  << (magic == 0x07230203u ? " (SPIR-V)" : " (NOT SPIR-V)")
+					  << std::endl;
+		} else {
+			std::cout << "[shader] /shaders/offline_smoke.spv is missing; the build-time "
+						 "shader step did not run" << std::endl;
+		}
+	}
+
 	// A terminal-only path: parse the theme document, generate its procedural atlas,
 	// dump the PNG next to the working directory and exit. It needs no window, no GPU
 	// and no audio device, which is what makes it usable from CI.
@@ -93,15 +119,14 @@ int main(int argc, char *argv[])
 	std::cerr.flush();
 	// Everything this program owns has been released by now: `GameSystem` left its scope
 	// above (the sound player, the script context, the renderer and the resource factory
-	// are its members in the order that matters), and the two explicit shutdowns are done.
-	// What is left is third-party process-global state. glslang and SPIRV-Tools keep
-	// tables whose own static destructors walk the heap at exit, and once a Kaldi device
-	// has been created and destroyed that teardown is not reliable: glibc reports a
-	// corrupted arena from `~unordered_set<spv::Op>` in libSPIRV-Tools on roughly two out
-	// of three runs (a run without a device - `--theme`, or `SDL_VIDEODRIVER=dummy` -
-	// exits normally, and so does a standalone shader-compile probe). Leaving through
-	// `_Exit` skips static destruction on purpose instead of depending on that; the
-	// streams above are flushed, so nothing is lost. Revisit this if the shader toolchain
-	// is ever updated or replaced.
-	std::_Exit(0);
+	// are its members in the order that matters), and the two explicit shutdowns are done,
+	// so `main` returns normally and static destructors run.
+	//
+	// This used to be `std::_Exit(0)`. While Lotte linked glslang and SPIRV-Tools, their
+	// static tables corrupted the heap during exit - glibc reported a corrupted arena from
+	// `~unordered_set<spv::Op>` on about two runs in three - so skipping the teardown was
+	// the only reliable end. `offline-shaders-experiment` removed both libraries (no
+	// process in this tree compiles a shader any more) and the ordinary return is clean
+	// again: verified over five consecutive device runs, Vulkan, software driver.
+	return 0;
 }

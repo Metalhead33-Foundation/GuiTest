@@ -39,7 +39,7 @@ compiled without Position-Independent Code (`-fPIC`)
 
 | File | State |
 |---|---|
-| `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message` |
+| `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message`, and the optional `kld_attach_shader_cache` (the host's `Elv::Io::System` for `GlProgramCache`); the library links Elvavena for it, like KaldiVK already does |
 | `KaldiGLESDevice.hpp` | `GLES::Device : Kld::Device`; owns the EGL `Context` and a `CommandExecutor`, implements `capabilities()` and `processCommandQueue()`, exposes `context()`, `executor()`, `apiName()`, `swapBuffers()` |
 | `KaldiGLESDevice.cpp` | EGL context creation/make-current/GL loading, the capability probe, executor construction and teardown; the C ABI creates/destroys a real device and keeps a thread-local error message |
 | `../KaldiGLCommon/GlContext.*`, `EglDisplay.*`, `EglContext.*` | Shared context contract (`Context`, `ContextConfig`, `createContext()`), EGL display refcounting and the EGL implementation |

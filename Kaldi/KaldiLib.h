@@ -50,6 +50,34 @@ typedef const char* (*MhGetVersion)(void);
 /** @brief Function pointer for the `kld_get_last_error_message` backend export. */
 typedef const char* (*MhGetLastError)(void);
 
+/**
+ * @brief Host-supplied backing store for driver-specific shader artefacts.
+ *
+ * A backend that links its shaders itself can keep the driver's linked-program
+ * binary, which is the only artefact that lets a later launch skip both the
+ * translation and the driver's compile. The host owns the storage policy, so it
+ * hands over its own `Elv::Io::System` (as an opaque pointer, which keeps this
+ * header C-only; the backend casts it back and is therefore built against the same
+ * Elvavena) plus the cache root. The backend picks its own subdirectory - `gl` or
+ * `gles` - and its own keys, because it is the only side that knows the driver.
+ *
+ * @warning A program binary is **driver- and machine-specific**: copying a cache
+ *          directory to another GPU is not supported, which is why the backend
+ *          mixes the driver identity into every key.
+ */
+typedef struct MhShaderCacheBinding_t {
+/** @brief The host's `Elv::Io::System*`, or null to detach the cache. */
+	void* ioSystem;
+	/** @brief Cache root the backend appends its own subdirectory to. */
+	const char* directory;
+	/** @brief Optional diagnostic sink; may be null. */
+	void (*log)(void* userData, const char* message);
+	/** @brief Forwarded to @ref log unchanged. */
+	void* logUserData;
+} MhShaderCacheBinding;
+/** @brief Function pointer for the optional `kld_attach_shader_cache` backend export. */
+typedef int (*MhAttachShaderCache)(const MhShaderCacheBinding* binding);
+
 #ifdef __cplusplus
 }
 #endif

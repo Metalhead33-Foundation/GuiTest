@@ -26,6 +26,66 @@ The sibling shared libraries are not found through an rpath, so the `LD_LIBRARY_
 required - including the Kaldi backend the graphics context loads at run time (`KaldiVK`, and
 `KaldiGL`/`KaldiGLES` when those are selected).
 
+`Sandbox.pro` also compiles `shaders/offline_smoke.hlsl` to SPIR-V with `dxc` (an external
+tool on `PATH`, the same compiler `ShaderGen` drives) next to the executable. `main()` reads
+`/shaders/offline_smoke.spv` back and prints its size and SPIR-V magic, so the offline
+pipeline is visible on every run instead of being a claim in a README. The rest of the
+pipeline is described in [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md).
+
+Shaders are **not** compiled at run time any more: Lotte's six GUI and text modules are
+compiled by `dxc` at build time and embedded in the library, and `GameSystem` logs them
+at start-up (`[shaders] … embedded at build time by …`). What is still cached on disk is
+the **driver's** linked program, which Lotte can never produce: on the GL family the
+backend keeps it as `overwrite/shadercache/gl/<key>.bin` (or `gles/`), and a warm run
+serves the three pipelines from there instead of letting the driver compile them again.
+
+`[Graphics] bShaderCache = false` in `config.ini` turns that backend store off. The
+start-up log reports what it did:
+
+```text
+[shadercache] linked program served from the cache
+[shadercache] 6 hit(s), 0 miss(es), 0 store(s), 0 rejected; compiler ran 0.00 ms, cache I/O 0.09 ms
+```
+
+That line is the measurement the cache exists to make possible: on this machine the six stages
+compile in under three milliseconds, so the shader compiler is not what makes the sandbox slow
+to start. The numbers, and the one ~300 ms cost a cold run pays for probing a mounted USB drive,
+are in [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md).
+
+## Verifying the three backends
+
+The frame a backend produces can be compared without a compositor and without a GPU:
+`Xvfb` keeps the framebuffer in server memory, so capturing the virtual screen returns
+what the backend drew, and Mesa's software drivers cover every API at once -
+`lavapipe` for Vulkan, `llvmpipe` for OpenGL and OpenGL ES.
+
+```sh
+Xvfb :99 -screen 0 1024x768x24 &
+# sBackendLibrary lives in overwrite/config.ini; change it per run.
+DISPLAY=:99 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+    ./Sandbox/Sandbox &                                   # libKaldiVK.so
+DISPLAY=:99 xwd -root -silent | magick xwd:- -crop 640x480+0+0 +repage vk.png
+
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 ./Sandbox/Sandbox &   # libKaldiGL.so
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 \
+    __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    ./Sandbox/Sandbox &                                   # libKaldiGLES.so
+
+magick compare -metric AE vk.png gl.png null:      # 8 pixels: cursor rounding
+magick compare -metric AE vk.png gles.png null:    # the same 8
+```
+
+A backend that renders nothing does not fail loudly: it produces a uniform fill and a
+handful of distinct colours instead of roughly 4200. That is how the `ARB_gl_spirv`
+experiment was caught - every stage specialized and the program linked, and the window
+came out near-black (see [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) §5.1).
+
+**Note.** A capture of a *GPU-backed* window through `XGetImage` is not reliable without a
+compositor, for OpenGL and Vulkan alike: the pixels are presented, not copied into the
+X server. The virtual display above exists to make the capture trustworthy, so compare
+frames that came from it and not from the real screen.
+
+
 ## JavaScript
 
 The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended to be embedded into any of the libraries in our project *(or even in the Sandbox for the long term)*. It is in there for demonstration purposes - our intended long-term trajectory is swapping it for a combination of [WasmJIT](https://github.com/Metalhead33-Foundation/Wasmjit/tree/master) and either [quickjs](https://github.com/bellard/quickjs) or [mquickjs](https://github.com/bellard/mquickjs) *(plus, WasmJIT itself is slated for integration into this project - MhLib - in the long term)*.
@@ -78,6 +138,12 @@ and that trade-off is a policy this tree has not decided yet.
 A widget created *before* any layout exists lives on a canvas equal to the window, i.e. canvas
 units are pixels - which is what an old pixel-based script expects.
 
+Two things a layout must never do, because they reintroduce the resolution the canvas exists to
+hide: **storing a pixel rectangle** (a widget's box is kept in canvas units by `Sandbox::GuiScene`
+and re-derived on every viewport change) and **branching on the window size** to fake scaling
+(`if (width > 1920) { bigger }`). A fraction (`x: UI.x(0.5)`) is the supported way to be
+relative; `UI.resolution` is for screenshots and debug overlays, not for layout decisions.
+
 ### The script modules
 
 | Module | Surface | Backing engine type |
@@ -114,13 +180,12 @@ widgets  ->  script context  ->  host  ->  renderer  ->  renderer context
 
 **Leaving the loop.** `System.quit()`, Escape and the window's close button all post an
 `SDL_QUIT` event; nothing calls `SDL_Quit()` while the loop is still polling, because that
-tears the event subsystem down underneath it. After the explicit teardown, `main()` leaves
-through `std::_Exit(0)` on purpose: glslang/SPIRV-Tools keep process-global tables whose
-static destructors walk the heap at exit, and once a Kaldi device has existed that teardown
-aborts with a corrupted arena on roughly two out of three runs. A run without a device
-(`--theme`, or `SDL_VIDEODRIVER=dummy`) and a standalone shader-compile probe both exit
-normally, which is why this is treated as the toolchain's problem - revisit it if the
-shader stack is updated.
+tears the event subsystem down underneath it. After the explicit teardown `main()` returns
+normally and static destructors run. It used to leave through `std::_Exit(0)`: while Lotte
+linked glslang and SPIRV-Tools, their process-global tables aborted the teardown with a
+corrupted arena on roughly two out of three runs once a Kaldi device had existed.
+`offline-shaders-experiment` removed both libraries, and the ordinary return was verified
+clean over five consecutive device runs, so the workaround is gone.
 
 Two rules follow for anything added here: a wrapper's finalizer must not set
 `JSCLASS_BACKGROUND_FINALIZE` (background finalization runs on a GC helper thread and would race the
@@ -163,6 +228,11 @@ reference dialect (`menu_new_game:0 "New Game"`), which is *not* valid YAML - a 
 contain `": "` - so the loader rewrites those lines into strict quoted pairs before libyaml parses
 the structure, and anything nested below a key is skipped with a reported problem. Files live in
 `localization/<language>/` and are copied next to the executable by the qmake project.
+
+The rule that reaches further than this directory: **no user-visible string lives in C++.** A
+label, caption or menu entry is a key looked up at run time, a missing key renders as the key
+itself (never as an empty widget, so the gap is visible), and a new caption is a new line in
+`localization/<language>/` - not a string literal next to the widget that shows it.
 
 **JSON is only linked here.** `nlohmann_json` is a dependency of the Sandbox and the
 tests, never of a library: `Sandbox/ThemeJson.cpp` is the one loader, it parses into
@@ -217,7 +287,7 @@ window is closed or ESC is pressed:
 The graphics half is the project's first end-to-end texture path. `KaldiContext` `dlopen`s the
 backend, calls `kld_create_rendering_device(window, size)` and reinterprets the handle as the
 `Kld::Device` it wraps; it then owns the `CommandBuffer` and the `ResourceFactory` that record
-everything else. Startup compiles two HLSL programs with
+everything else. Startup compiles two WGSL programs with
 `Lotte::Gfx::compileShaderProgram`, creates the pipelines/sampler, decodes both cursor PNGs out of
 `cursors/`, converts them to RGBA8 (`WriteableTexture2D::fromDecodeTarget`), queues the initial
 texture upload and submits that batch. Each frame is:

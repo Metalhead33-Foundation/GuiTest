@@ -1,0 +1,150 @@
+/**
+ * @file EmbeddedShaderTests.cpp
+ * @brief Verifies the offline shader table (`offline-shaders-experiment`).
+ *
+ * The run-time compiler is gone, so what a test can and must check changed with it:
+ * not "does Naga accept this source" but "is what the build embedded valid, complete
+ * and translatable". Three properties carry the experiment:
+ *
+ *  - every module validates as Vulkan 1.0 SPIR-V, with the same SPIRV-Tools the
+ *    generator used (a module that only its own compiler likes is not portable);
+ *  - every module survives the SPIR-V -> GLSL translation the OpenGL backends run,
+ *    which is the one compile step that cannot move offline;
+ *  - the names the GUI and text renderers ask for exist, and a wrong name fails
+ *    loudly instead of rendering nothing.
+ */
+#include <catch2/catch_test_macros.hpp>
+#include <KaldiGLCommon/GlSpirvShader.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LtePipeline.hpp>
+#include <spirv-tools/libspirv.hpp>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+/** @brief SPIR-V magic number from the Khronos specification. */
+constexpr std::uint32_t spirvMagic = 0x07230203u;
+
+/**
+ * @brief Modules every build must contain.
+ *
+ * These are the six entry points of Lotte's two GUI pipelines and its text pipeline;
+ * `KaldiGuiRenderer` and `TextRenderer` look them up by these exact names, so a
+ * rename that misses one of them breaks the sandbox at start-up, not at build time.
+ */
+constexpr std::string_view requiredModules[] = {
+	"gui.colour.vert", "gui.colour.frag", "gui.textured.vert", "gui.textured.frag",
+	"text.vert", "text.frag"
+};
+
+} // namespace
+
+TEST_CASE("Every embedded module is valid Vulkan SPIR-V 1.0", "[shader][embedded]")
+{
+	using namespace Lotte::Gfx;
+
+	const std::span<const EmbeddedShader> modules = embeddedShaders();
+	REQUIRE(modules.size() >= 6);
+
+	spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_0);
+	std::string diagnostics;
+	validator.SetMessageConsumer([&diagnostics](spv_message_level_t, const char*, const spv_position_t& position,
+												const char* message) {
+		diagnostics.append(std::to_string(position.line));
+		diagnostics.append(": ");
+		diagnostics.append(message != nullptr ? message : "");
+		diagnostics.push_back('\n');
+	});
+
+	for (const EmbeddedShader& module : modules) {
+		CAPTURE(module.name);
+		REQUIRE(module.words != nullptr);
+		REQUIRE(module.wordCount > 5);
+		CHECK(module.words[0] == spirvMagic);
+		CHECK(module.byteSize() == module.wordCount * sizeof(std::uint32_t));
+		CHECK(std::string_view(module.entryPoint) == "main");
+		const std::string_view language(module.sourceLanguage);
+		CHECK((language == "hlsl" || language == "wgsl"));
+		CHECK(module.descriptor().spirv == module.words);
+		CHECK(module.descriptor().wordCount == module.wordCount);
+		CHECK(module.descriptor().stage == module.stage);
+
+		diagnostics.clear();
+		const bool valid = validator.Validate(module.words, module.wordCount);
+		INFO("spirv-val said:\n" << diagnostics);
+		CHECK(valid);
+	}
+	CHECK_FALSE(embeddedShaderToolchainTag().empty());
+}
+
+TEST_CASE("Every embedded module translates to GLSL", "[shader][embedded]")
+{
+	using namespace Lotte::Gfx;
+
+	// The offline step stops at Vulkan SPIR-V; GL and GLES still cross-compile, so a
+	// module that SPIRV-Cross cannot consume would break two of three backends while
+	// validating perfectly.
+	for (const EmbeddedShader& module : embeddedShaders()) {
+		CAPTURE(module.name);
+		std::string glsl;
+		CHECK_NOTHROW(glsl = GL::spirvToGlsl(module.descriptor()));
+		CHECK(glsl.find("#version") != std::string::npos);
+		CHECK(glsl.find("void main") != std::string::npos);
+	}
+}
+
+TEST_CASE("The modules the renderers need are part of the build", "[shader][embedded]")
+{
+	using namespace Lotte::Gfx;
+
+	for (const std::string_view name : requiredModules) {
+		CAPTURE(name);
+		const EmbeddedShader* module = findEmbeddedShader(name);
+		REQUIRE(module != nullptr);
+		CHECK(&embeddedShader(name) == module);
+		const bool vertexStage = name.find(".vert") != std::string_view::npos;
+		CHECK(module->stage == (vertexStage ? Kld::ShaderStage::Vertex : Kld::ShaderStage::Fragment));
+	}
+
+	// Names are unique, otherwise a lookup would return whichever came first.
+	const std::span<const EmbeddedShader> modules = embeddedShaders();
+	for (std::size_t left = 0; left < modules.size(); ++left) {
+		for (std::size_t right = left + 1; right < modules.size(); ++right) {
+			CHECK(std::string_view(modules[left].name) != std::string_view(modules[right].name));
+		}
+	}
+
+	CHECK(findEmbeddedShader("does.not.exist") == nullptr);
+	CHECK_THROWS_AS(embeddedShader("does.not.exist"), std::out_of_range);
+}
+
+TEST_CASE("A pipeline built from embedded modules keeps their words", "[shader][embedded]")
+{
+	using namespace Lotte::Gfx;
+
+	const EmbeddedShader& vertex = embeddedShader("gui.colour.vert");
+	const EmbeddedShader& fragment = embeddedShader("gui.colour.frag");
+	Pipeline pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+						ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					  {}, 0);
+	REQUIRE(pipeline.shaderBinaries().size() == 2);
+	// The embedded table is static, the pipeline owns a copy: both must agree.
+	CHECK(pipeline.shaderBinaries()[0].words()
+		  == std::vector<std::uint32_t>(vertex.wordSpan().begin(), vertex.wordSpan().end()));
+	CHECK(pipeline.shaderBinaries()[0].byteSize() == vertex.byteSize());
+
+	const std::vector<Kld::ShaderBinaryDescriptor> descriptors = pipeline.shaderDescriptors();
+	REQUIRE(descriptors.size() == 2);
+	CHECK(descriptors[0].stage == Kld::ShaderStage::Vertex);
+	CHECK(descriptors[0].spirv == pipeline.shaderBinaries()[0].words().data());
+	CHECK(descriptors[0].wordCount == vertex.wordCount);
+	CHECK(descriptors[1].stage == Kld::ShaderStage::Fragment);
+
+	CHECK(pipeline.findStage(Kld::ShaderStage::Fragment) != nullptr);
+	CHECK(pipeline.findStage(Kld::ShaderStage::Compute) == nullptr);
+	CHECK(pipeline.vertexInput().descriptors.empty());
+}

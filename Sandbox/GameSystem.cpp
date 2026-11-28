@@ -77,6 +77,12 @@ void postQuitEvent()
 	SDL_PushEvent(&quitEvent);
 }
 
+/** @brief Routes a backend's shader-cache diagnostics into the SDL log. */
+void logShaderCacheMessage(void*, const char* message)
+{
+	SDL_Log("[shadercache] %s", message != nullptr ? message : "");
+}
+
 /** @brief Short name of a clip-space y axis, for the startup log. */
 const char* clipSpaceAxisName(Kld::ClipSpaceYAxis axis) noexcept
 {
@@ -192,6 +198,17 @@ void GameSystem::startGraphics()
 	for (int index = 0; index < 4; ++index) {
 		settings.clearColor[index] = clearColor[index];
 	}
+	// The frontend has no shader compiler to cache any more: Lotte's modules are
+	// embedded at build time. What is still worth storing is the *driver's* artefact,
+	// which Lotte can never produce - it never sees a GL context. That is the
+	// backend's own store (`GlProgramCache`), and it is attached through these three
+	// fields. The directory lives under the write dir PhysFS was given in `main()`.
+	if (config.getBool("Graphics", "bShaderCache", true)) {
+		settings.shaderCacheSystem = &iosys;
+		settings.shaderCacheDirectory = "/shadercache";
+		settings.shaderCacheLog = logShaderCacheMessage;
+		settings.shaderCacheLogUserData = nullptr;
+	}
 	try {
 		kaldi = std::make_unique<Lotte::Gfx::KaldiContext>(windowInfo,
 				std::uint16_t(width), std::uint16_t(height), settings);
@@ -200,9 +217,12 @@ void GameSystem::startGraphics()
 			kaldi->backendVersion().data(),
 			clipSpaceAxisName(kaldi->resources().conventions().yAxis()),
 			static_cast<unsigned>(packedColor));
-		guiRenderer = std::make_unique<Lotte::Gui::KaldiGuiRenderer>(kaldi->resources(),
-			Lotte::Gui::KaldiGuiRendererSettings{ std::uint16_t(width),
-							      std::uint16_t(height) });
+		SDL_Log("[shadercache] backend artefact store: %s",
+			kaldi->hasShaderCache() ? "attached" : "not available");
+		Lotte::Gui::KaldiGuiRendererSettings guiSettings;
+		guiSettings.viewportWidth = std::uint16_t(width);
+		guiSettings.viewportHeight = std::uint16_t(height);
+		guiRenderer = std::make_unique<Lotte::Gui::KaldiGuiRenderer>(kaldi->resources(), guiSettings);
 		guiScene = std::make_unique<Sandbox::GuiScene>(kaldi->resources());
 		// Until a script asks for a designed canvas (`new GUI.Layout`), the canvas is the
 		// window itself: one canvas unit is one pixel, which is what a layout written in
@@ -215,6 +235,7 @@ void GameSystem::startGraphics()
 				viewportSettings, glm::fvec2(float(width), float(height))));
 		}
 		loadFont();
+		logEmbeddedShaders();
 		loadCursors();
 		// Pipeline creation, texture creation and the initial texture uploads are
 		// all recorded; hand them to the backend before the first frame.
@@ -264,6 +285,25 @@ void GameSystem::stopScript()
 	theme.reset();
 	jsCore.reset();
 	scriptHost.reset();
+}
+
+/**
+ * @brief Logs the shader modules that were compiled into this build.
+ *
+ * `offline-shaders-experiment` removed the run-time compiler, so the interesting
+ * number is no longer "how long did compiling take" but "what is in this binary".
+ * The list comes from the table `ShaderGen` generated, and the tag names the DX
+ * compiler and the SPIR-V optimizer that produced it.
+ */
+void GameSystem::logEmbeddedShaders()
+{
+	const std::span<const Lotte::Gfx::EmbeddedShader> shaders = Lotte::Gfx::embeddedShaders();
+	SDL_Log("[shaders] %zu module(s) embedded at build time by %s", shaders.size(),
+			Lotte::Gfx::embeddedShaderToolchainTag().data());
+	for (const Lotte::Gfx::EmbeddedShader& shader : shaders) {
+		SDL_Log("[shaders]   %-18s %-9s %5zu bytes (%s)", shader.name,
+				Lotte::Gfx::shaderStageName(shader.stage), shader.byteSize(), shader.sourceLanguage);
+	}
 }
 
 void GameSystem::loadFont()
