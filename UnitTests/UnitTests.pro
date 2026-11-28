@@ -17,6 +17,10 @@ include($$PWD/../extern/netsurf/netsurf.pri)
 # generator used (`ShaderGen`), so the test and the build agree on what "valid" is.
 CONFIG += link_pkgconfig
 PKGCONFIG += SPIRV-Tools
+# The SPIR-V assembler writes its three modules here so the CLI checks in
+# `docs/graphics/SPIRV_ASM.md` can be re-run against the same bytes the suite
+# validated (spirv-val, spirv-cross --reflect, spirv-dis).
+DEFINES += SPIRV_ASM_MODULE_DIR=\\\"$$OUT_PWD/shaders/spirvasm/\\\"
 
 # `naga` is **not vendored**: the WGSL asset rule below calls whatever `naga` is on
 # PATH, and `NAGA=/path/to/naga` overrides it. When it is missing the rule is left
@@ -35,6 +39,9 @@ LIBS += -L$$OUT_PWD/../Haruka -lHaruka
 # VkUtil is a pure translation layer shipped inside the (otherwise stubbed)
 # Vulkan backend, so the test binary can link it without creating a device.
 LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
+# The programmatic SPIR-V assembler (`docs/graphics/SPIRV_ASM.md`): a static library,
+# linked by this suite only - nothing shipped depends on it yet.
+LIBS += -L$$OUT_PWD/../SpirvAsm -lSpirvAsm
 INCLUDEPATH += $$PWD/../glad/include
 # GlContext.hpp only needs SDL's window-manager structs, so the context tests can
 # include it without linking a GL library.
@@ -57,6 +64,9 @@ SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
+# The SPIR-V node graph serializer is JSON, so it lives in the Sandbox by the same rule;
+# the round-trip test compiles the real codec instead of a copy of it.
+SOURCES += ../Sandbox/SpirvGraphJson.cpp
 
 SOURCES += ../KaldiGLCommon/GlContextConfig.cpp
 # The device provider composes the context provider with the executor policy keys.
@@ -176,6 +186,8 @@ SOURCES += \
     tests/ProceduralAtlasTests.cpp \
     tests/EmbeddedShaderTests.cpp \
     tests/ShaderAssetTests.cpp \
+    tests/SpirvAsmModulesTests.cpp \
+    tests/SpirvGraphTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
     tests/TextRenderingTests.cpp \

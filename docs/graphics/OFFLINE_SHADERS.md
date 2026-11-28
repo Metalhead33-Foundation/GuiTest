@@ -140,9 +140,11 @@ In-process evidence, from the sandbox log:
 [shadercache] 3 count(s) served from the driver cache     (GL/GLES, unchanged)
 ```
 
-Tests: **281 cases / 13,244 assertions** pass (four new `[shader][embedded]` cases
-validate every module with SPIRV-Tools, cross-compile every module to GLSL, and pin
-that the six names the renderers ask for exist). `doxygen Doxyfile` reports nothing.
+Tests at the end of this experiment: **281 cases / 13,244 assertions** (four new
+`[shader][embedded]` cases validate every module with SPIRV-Tools, cross-compile every
+module to GLSL, and pin that the six names the renderers ask for exist).
+`spirv-asm-experiment` later added ten more cases: **291 / 13,373**.
+`doxygen Doxyfile` reports nothing in either state.
 
 ## 7. Costs and open questions
 
@@ -165,6 +167,10 @@ that the six names the renderers ask for exist). `doxygen Doxyfile` reports noth
 ## References
 
 - [`SHADERS.md`](SHADERS.md) — the policy this experiment produced.
+- [`SHADER_PROVENANCE.md`](SHADER_PROVENANCE.md) — the measured survey of the host
+  compilers this pipeline drives.
+- [`SPIRV_ASM.md`](SPIRV_ASM.md) — the complement: modules built from a graph, with no
+  compiler and no source at all.
 - [`SHADER_CACHE.md`](SHADER_CACHE.md) — the cache this experiment removed, kept as a
   record of what it measured and why the backend half survives.
 - [`../../ShaderGen/ShaderGen.cpp`](../../ShaderGen/ShaderGen.cpp) — the tool.

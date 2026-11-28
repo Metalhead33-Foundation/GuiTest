@@ -5,7 +5,7 @@ TEMPLATE = subdirs
 # PATH, and Lotte links only the modules it embedded. ShaderGen is therefore the
 # first subproject - Lotte compiles its generated table in.
 # Order matters: Elvavena is a utility lib, Euphemy likely uses it
-SUBDIRS = ShaderGen Elvavena Euphemy Lotte Haruka Kaldi KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 UnitTests Sandbox
+SUBDIRS = ShaderGen Elvavena Euphemy Lotte Haruka Kaldi KaldiGL KaldiGLES KaldiVK KaldiD3D11 KaldiD3D12 SpirvAsm UnitTests Sandbox
 
 KaldiGL.depends = Kaldi Elvavena
 KaldiGLES.depends = Kaldi Elvavena
@@ -19,6 +19,6 @@ Haruka.depends = Elvavena Euphemy
 
 # UnitTests is the automated (Catch2) suite; Sandbox is the manual playground.
 # UnitTests also links the KaldiVK stub to exercise VkUtil's format tables.
-UnitTests.depends = Euphemy Elvavena Lotte Haruka KaldiVK
+UnitTests.depends = Euphemy Elvavena Lotte Haruka KaldiVK SpirvAsm
 Sandbox.depends = Euphemy Elvavena Lotte Haruka
 

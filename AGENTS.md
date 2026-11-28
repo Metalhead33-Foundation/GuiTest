@@ -133,6 +133,18 @@ Whenever calling `git`, always use `--no-pager`.
    CMake. `docs/graphics/OFFLINE_SHADERS.md` is the record and `docs/graphics/SHADERS.md` the
    policy.
 
+**A module may also be assembled, but never from text.** `SpirvAsm` (`spirv-asm-experiment`)
+builds `uint32_t` modules in memory - from C++ calls today, from the node graph in
+`SpirvAsm/Graph/` next. The one rule that keeps it from re-litigating the experiment above:
+**it accepts no source text, ever.** A module that needs a compiler belongs to `ShaderGen`;
+a module that needs a graph belongs here. Its public headers carry no `spv::` types (modules
+travel as `std::vector<std::uint32_t>`) because SPIR-V-Headers' `spirv.hpp11` and
+SPIRV-Cross's own `spirv.hpp` cannot share a translation unit; its JSON document lives in
+`Sandbox/SpirvGraphJson.cpp` like every other parser in this tree. `docs/graphics/SPIRV_ASM.md`
+holds the milestones and the questions that are deliberately still open, and
+`docs/graphics/SHADER_PROVENANCE.md` the measured survey of which toolchains can produce
+what this assembles by hand.
+
 **A cache entry is named by its content, never by a path or a timestamp.** One cache still
    runs: `KaldiGLCommon/GlProgramCache`, the GL/GLES driver's linked program. Its key is a
    128-bit FNV-1a hash over a format tag, the dialect, the driver identity

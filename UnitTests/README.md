@@ -10,13 +10,14 @@ when a format or a codec changes.
 
 The manual, human-driven scenarios live in [`../Sandbox`](../Sandbox/README.md).
 
-**Status: implemented and passing.** 281 test cases / 13244 assertions covering the
+**Status: implemented and passing.** 291 test cases / 13373 assertions covering the
 asset runtime, compression, image codecs, the font containers, configuration,
 bit-level packet coding, the networking foundation (transport/session/clock/RPC,
 snapshots, field deltas, interpolation, prediction, lockstep and the reference
 pipeline), the minimal HTTP parser/client/server, the platform wrappers and a
-localhost UDP smoke test, plus the graphics side: WGSL/GLSL -> SPIR-V shader
-compilation (through the Naga C ABI) and SPIR-V -> GLSL cross-compilation, the
+localhost UDP smoke test, plus the graphics side: the **embedded** shader table
+(SPIR-V validation plus SPIR-V -> GLSL cross-compilation), the programmatic SPIR-V
+assembler and its node graph (`[spirv]`), the
 Vulkan/DXGI format tables, backend configuration clamping (including the GL
 executor policy keys), the SDL window-handle extraction, the Kaldi HAL capability
 fallbacks, the Kaldi command-dispatch layer (both the computed-goto and the
@@ -137,6 +138,8 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
 | `tests/EmbeddedShaderTests.cpp` | The offline shader table: every embedded module is valid Vulkan 1.0 SPIR-V (SPIRV-Tools), translates to GLSL (`#version` + `void main`), exposes a consistent `Kld::ShaderBinaryDescriptor`, and the names `KaldiGuiRenderer`/`TextRenderer` ask for exist; names are unique, an unknown name is `nullptr`/`std::out_of_range`, and a `Pipeline` built from two modules keeps their words |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |
+| `tests/SpirvAsmModulesTests.cpp` | Milestones (i)-(iii) of `docs/graphics/SPIRV_ASM.md`: a do-nothing compute module, an SSBO-reading vertex module and a constant-colour fragment module are assembled in `uint32_t`, validated with SPIRV-Tools, reflected with SPIRV-Cross, translated by `GL::spirvToGlsl()` and handed to a null `Kld::Device` unchanged |
+| `tests/SpirvGraphTests.cpp` | Milestone (iv): the node registry and its name tables, `validateGraph()`'s four findings, a three-node graph through JSON and back (`operator==`, plus byte-identical re-serialization) and the code generator refusing with a reason |
 | `tests/DocumentationTests.cpp` | The note tree: every note declares a `{#doc_...}` id and is listed in its folder index, every `\subpage` row resolves, every module README is a `\page mod_<folder>` page listed in `docs/modules/index.md`, page ids are unique, `## References` is the last section of every note, and every image a note references exists with a base name Doxygen can copy without collision |
 
 `DocumentationTests.cpp` reads the repository through the `UNITTESTS_SOURCE_ROOT` define that `UnitTests.pro` injects, so it never depends on the working directory and never looks at `extern/` or `build/`. It checks structure, not prose quality: the other half of the documentation gate is the `doxygen Doxyfile` render in `docs/DOCUMENTATION.md` §8. The image check exists because Doxygen emits an `<img>` tag for a Markdown image even when it cannot find the file, copies nothing and reports no warning — a moved or renamed mascot used to disappear from the site silently.

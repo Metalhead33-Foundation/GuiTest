@@ -1,0 +1,53 @@
+\page mod_spirvasm SpirvAsm
+
+# SpirvAsm
+
+`SpirvAsm` **assembles Vulkan SPIR-V in memory from code instead of text**: no
+compiler, no shading language, no build step. It is the foundation of the
+node-graph-to-SPIR-V experiment, and it is the one producer in this tree that no
+shading-language compiler touches.
+
+**Status: Implemented (experiment, milestones i-iv).** The branch is
+`spirv-asm-experiment`; [`docs/graphics/SPIRV_ASM.md`](../docs/graphics/SPIRV_ASM.md)
+records the design, the done criteria and the questions deliberately left open
+(including code generation, which is a stub that refuses). `libSpirvAsm.a` is linked
+by `UnitTests` and by nothing that ships.
+
+| File | What it is |
+|---|---|
+| `ModuleWriter.hpp/.cpp` | The word-level writer: instruction packing, id allocation, the module header. Nothing above it knows what a shader is |
+| `BuiltinModules.hpp/.cpp` | Milestones (i)-(iii): the do-nothing compute module, the storage-buffer vertex module and the constant-colour fragment module, one comment per opcode |
+| `Graph/Graph.hpp` | The node model: `PortType`, `NodeKind`, `Node`, `Link`, `Graph`. Data only |
+| `Graph/NodeRegistry.hpp/.cpp` | The node catalogue, its name tables (`nodeKindName`/`parseNodeKind`, ...) and `validateGraph()` |
+| `Graph/CodeGen.hpp/.cpp` | The graph-to-SPIR-V boundary - an interface and a stub that refuses with a reason |
+
+## The rule this module lives under
+
+No compiler is in the loop and none may be added: `dxc`, `naga` and `glslang` stay
+build-time host tools (`AGENTS.md`). This module accepts **no text input at all** - a
+module is built from C++ calls today and from the node graph tomorrow. That is what
+keeps it out of `offline-shaders-experiment`'s way: the build-time pipeline still owns
+"shader source exists"; this owns "no source exists and never did".
+
+The JSON serialization of a graph is **not** here: `Sandbox/SpirvGraphJson.cpp` owns
+it, because no library in this tree may include a parser. The unit tests compile that
+file directly, the way they compile `ThemeJson.cpp` and `LocalizationYaml.cpp`.
+
+## Build and test
+
+```sh
+cd build/Desktop-Debug && env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK:SpirvAsm ./UnitTests/UnitTests "[spirv]"
+```
+
+The suite is the only consumer: `libSpirvAsm.a` is linked into `UnitTests` and into
+nothing that ships. `SpirvAsm` depends on SPIRV-Headers (header-only) and on nothing
+else.
+
+## References
+
+- \ref doc_spirv_asm - the design, the milestones and the open questions.
+- \ref doc_shader_provenance - which toolchains can produce the SPIR-V this assembles.
+- \ref doc_offline_shaders - why nothing here is a compiler.
+- `AGENTS.md` - the "no vendored shading-language compiler" and "JSON is an application
+  concern" rules.
