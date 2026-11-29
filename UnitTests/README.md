@@ -42,13 +42,33 @@ run time any more, so the tests check what a build actually produced.
   When a host has no `naga`, `UnitTests.pro` skips the rule and compiles the WGSL-only
   assets out with `KALDI_TEST_HAS_WGSL_SHADERS`, so the rest of the suite still runs;
   `qmake UnitTests.pro NAGA=/path/to/naga` points it at another binary.
-- The HLSL half of the toolchain is covered by the embedded modules above: `ShaderGen`
+- The HLSL half of the *toolchain* is covered by the embedded modules above: `ShaderGen`
   drives `dxc` at build time, and a broken `.hlsl` file fails the build before a test runs.
+- `shaders/provenance/` holds the **same three probes in every language the provenance
+  study measured**: HLSL, GLSL, WGSL, Slang and LLVM IR. `UnitTests.pro` compiles each of
+  them with each producer the host has (`dxc`, `glslang` in both modes, `naga`, `slangc`,
+  `llc`, `llvm-spirv`) into `build/.../UnitTests/shaders/provenance/`, and
+  `tests/ShaderProvenanceTests.cpp` checks the artefacts against
+  [`docs/graphics/SHADER_PROVENANCE.md`](../docs/graphics/SHADER_PROVENANCE.md): module
+  version, source language, capabilities, the reflected `(set, binding)`, and the
+  SPIR-V -> GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 translations, all in process.
+  Every producer is optional exactly like `naga`; `qmake DXCPATH=/path/to/dxc` (and
+  `GLSLANG`, `SLANGC`, `LLC`, `LLVMSPIRV`) points a rule elsewhere.
+- **Some of those tests fail on purpose.** A producer that emits a module a Vulkan 1.0
+  validator rejects is a finding of the study, not a regression here, so the case carries
+  Catch2's `[!shouldfail]`: the suite stays green while the behaviour is broken, the case
+  turns **red** when the behaviour is fixed (the prompt to update the note), and the run
+  summary still shows the count (`4 failed as expected`). `./UnitTests/UnitTests
+  "[provenance]"` runs the whole set; `-s` shows the assertions behind a known failure.
 
-Revision 1 of this suite used glslang to compile HLSL assets for the same purpose; it was
-removed with the run-time compiler; the shader pipeline in
-[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md) explains what replaced it and why
-no compiler is vendored.
+Revision 1 of this suite compiled HLSL assets with glslang so the HLSL path had a test;
+that half disappeared when, after the run-time compiler was removed, the assets were
+rewritten in WGSL and only WGSL was left - even though HLSL is the language `ShaderGen`
+drives. The provenance probes restore HLSL and add the two languages the study compared
+against it, so "which language can sing on this backend" is answerable by running the
+suite. The shader pipeline itself is in
+[`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md), which also explains why no
+compiler is vendored.
 
 ## Build and run
 
@@ -84,6 +104,7 @@ The suite exits non-zero when a check fails, so it can be used as a gate. Useful
 ./UnitTests/UnitTests "[http]"             # parser; "[http][socket]" also TCP/UDP
 ./UnitTests/UnitTests "[fielddelta]"       # snapshot field-level delta
 ./UnitTests/UnitTests "[shader]"           # WGSL/GLSL -> SPIR-V (+ SPIRV-Cross)
+./UnitTests/UnitTests "[provenance]"       # the producer matrix, incl. 4 known failures
 ./UnitTests/UnitTests "[shadercache]"      # shader identity, cache layout, warm-run compile
 ./UnitTests/UnitTests "[format]"           # Vulkan/DXGI format tables
 ./UnitTests/UnitTests "[backend]"          # Kaldi backend configuration contract
@@ -136,6 +157,7 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/NetSnapshotTests.cpp` | Full spawn baseline, ack-gated deltas, changed/removed component masks, despawns, rejected tags, malformed magic/version/truncation; schema field-delta full/delta modes |
 | `tests/NetTransportTests.cpp` | Wrap-safe sequence comparison and ack windows; CRC-32C/FNV-1a vectors; ring-buffer ordering, overwrite and move-only elements; endpoint value semantics; loopback latency, loss, duplication, oversize rejection and endpoint lifecycle |
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
+| `tests/ShaderProvenanceTests.cpp` | The provenance study as tests: HLSL, GLSL, WGSL, Slang and LLVM probes compiled by every producer the host has, then checked against `docs/graphics/SHADER_PROVENANCE.md` - module version, source language, capabilities, reflected `(set, binding)`, and the GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 translations. Four cases are known failures (`[!shouldfail]`) and are expected to stay that way |
 | `tests/EmbeddedShaderTests.cpp` | The offline shader table: every embedded module is valid Vulkan 1.0 SPIR-V (SPIRV-Tools), translates to GLSL (`#version` + `void main`), exposes a consistent `Kld::ShaderBinaryDescriptor`, and the names `KaldiGuiRenderer`/`TextRenderer` ask for exist; names are unique, an unknown name is `nullptr`/`std::out_of_range`, and a `Pipeline` built from two modules keeps their words |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |
 | `tests/SpirvAsmModulesTests.cpp` | Milestones (i)-(iii) of `docs/graphics/SPIRV_ASM.md`: a do-nothing compute module, an SSBO-reading vertex module and a constant-colour fragment module are assembled in `uint32_t`, validated with SPIRV-Tools, reflected with SPIRV-Cross, translated by `GL::spirvToGlsl()` and handed to a null `Kld::Device` unchanged |

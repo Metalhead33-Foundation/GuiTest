@@ -2,10 +2,16 @@
 
 *Every toolchain that can emit Vulkan SPIR-V, measured against this tree's five targets*
 
-Status: study (revision 1 — 2026-11-28). Audience: anyone choosing an authoring
+Status: study (revision 3 — 2026-11-29). Audience: anyone choosing an authoring
 language, adding a backend, or wondering whether a favourite compiler is viable here.
-Every claim below was measured on this machine on that date with the versions in §3;
-nothing is quoted from a manual. The probes are in §8 so the study can be re-run.
+Every claim below was measured on this machine with the versions in §3; nothing is quoted
+from a manual. Revision 2 made the study **executable**: the probes are checked into
+`UnitTests/shaders/provenance/`, every producer is re-run at build time, and
+`UnitTests/tests/ShaderProvenanceTests.cpp` asserts the matrix - including the rows that
+fail, on purpose (§9). Revision 3 re-ran everything after the host's SPIRV-Tools and
+SPIRV-Cross were rebuilt: validation now happens in the tests, and the validator column
+corrected itself from 12/15 to **14/15** because the old validator was rejecting a source
+language rather than a module (§5.3).
 
 **The rule that frames all of it:** `glslang`, `dxc`, `slangc`, `naga`, `llc`,
 `llvm-spirv` and `cargo-gpu` are **host tooling, never vendored**
@@ -53,8 +59,8 @@ about a driver's behaviour.
 | naga | `~/.cargo/bin/naga` | 30.0.2 |
 | llc / llvm-spirv | `/usr/lib/llvm/23/bin/` | LLVM 23.1.6 |
 | cargo-gpu | `~/.cargo/bin/cargo-gpu` | 0.11.0 |
-| spirv-val / spirv-dis | `/usr/local/bin/` | SPIRV-Tools "v2018.3", 2026-11-15 build — **accepts up to SPIR-V 1.3 / Vulkan 1.1 only**, which matters in §4 |
-| spirv-cross | `/usr/local/bin/spirv-cross` | vulkan-sdk-1.4.363.0-62 |
+| spirv-val / spirv-dis | `/usr/bin/` | SPIRV-Tools v2026.4.1 (2026-10-12) - accepts the current revisions, and the Slang source-language enumerator (§4) |
+| spirv-cross | `/usr/local/bin/spirv-cross` | vulkan-sdk-1.4.363.0-96-g78b75e2d (the same library the tests link) |
 
 Two naming traps cost time and are worth recording: **dxc profiles are `cs_`/`vs_`/
 `ps_`, never `comp_`** (`-T comp_6_0` fails with "unknown shader module: invalid"),
@@ -71,13 +77,21 @@ vertex read from an SSBO, a constant colour.
 | glslang (GLSL) | comp/vert/frag | 804/1104/364 B, 1.0 | ok | ok | ok | ok | ok |
 | glslang (HLSL) | comp/vert/frag | 716/820/384 B, 1.0 | ok | ok | ok | ok | ok |
 | dxc (HLSL) | comp/vert/frag | 628/736/352 B, 1.0 | ok | ok | ok | ok | ok |
-| slangc (Slang) | comp/vert/frag | 704/860/360 B, **1.5** | **NO**: 1.5 not 1.0 | ok | **NO** on vert (§4.3) | ok | ok |
+| slangc (Slang) | comp/vert/frag | 640/796/360 B, **1.0 / 1.3 / 1.0** | ok / **NO**: 1.3 on vert / ok | ok | **NO** on vert (§5.3) | ok | ok |
 | naga (WGSL) | comp/vert/frag | 684/796/336 B, 1.0 | ok | ok | ok | ok | ok |
 
 Totals over the 15 producer/stage pairs: **15/15** translate to GLSL 4.50 and to
 HLSL 5.0 (and 15/15 of those HLSL texts parse with `dxc`), **14/15** translate to
-ESSL 3.10, **12/15** validate as Vulkan 1.0 SPIR-V. The three failures are all
-Slang, and all three have the same root: Slang emits SPIR-V 1.5.
+ESSL 3.10, **14/15** validate as Vulkan 1.0 SPIR-V. The two failures are the same module:
+Slang's vertex probe, whose 1.3 header and whose `BaseVertex` requirement have one cause
+(§5.3).
+
+**Revision 3 re-measured the validator column after the host's SPIRV-Tools was rebuilt.**
+The previous build (v2018.3) also rejected the Slang compute and fragment modules with
+`Invalid source language operand: 11`, which is why revisions 1 and 2 counted them as
+invalid and reported 12/15. They are valid modules: the enumerator is newer than the tool,
+not newer than the format. The source-language value stays in §5.3 as a portability hazard,
+because a 1.0-era validator - or a strict driver - may still refuse it.
 
 ## 5. What each producer is actually like
 
@@ -104,20 +118,33 @@ today. This is the path `ShaderGen` already drives; nothing in this study change
 
 ### 5.3 slangc — Slang: a fine language with a version problem
 
-Slang compiles all three probes, and the *code* is good: `[[vk::binding]]` is
-honoured, the HLSL output parses, the GLSL output keeps the binding. What it does not
-do is emit a module this tree can accept:
+Slang compiles all three probes, and the *code* is good: `[[vk::binding]]` is honoured,
+the HLSL output parses, the GLSL output keeps the binding. What it does not do is emit a
+module this tree can accept, for **one** structural reason and one portability hazard:
 
-- **It emits SPIR-V 1.5** (`; Version: 1.5`) even with `-profile spirv_1_0`. The
-  `spirv_1_0` profile does emit a 1.0 header, but with `SourceLanguage = 11`
-  (`Slang`, a 1.6-era enumerator), and the validator rejects that combination:
-  `error: 23: Invalid source language operand: 11`.
-- **Its vertex module needs `OpCapability DrawParameters`** (it uses `BaseVertex`),
-  and SPIRV-Cross refuses that in an ES profile:
-  `SPIRV-Cross threw an exception: BaseVertex not supported in ES profile.`
-  GLSL 4.50 is fine, ESSL is not.
-- `-emit-spirv-via-glsl` routes through glslang but still emits 1.3, so it does not
-  produce a 1.0 module either.
+1. **The vertex module cannot stay at 1.0.** Reading `SV_VertexID` makes Slang use
+   `BaseVertex`, which needs `OpCapability DrawParameters`; the header is raised to **1.3**
+   even under `-profile spirv_1_0`, and SPIRV-Cross refuses that capability in an ES
+   profile: `BaseVertex not supported in ES profile.` GLSL 4.50 and HLSL are fine. Both
+   symptoms - the version and the ESSL refusal - are the same cause, which is why §4's two
+   failures are one row.
+2. **The source language is newer than the format's first revision.** The compute and
+   fragment modules are valid Vulkan 1.0 with a current validator, but their `OpSource`
+   names language **11** (`Slang`), which did not exist in SPIR-V 1.0. The v2018.3 validator
+   this study first used rejected them outright (`Invalid source language operand: 11`);
+   SPIRV-Tools v2026.4.1 accepts them. That is a hazard, not a failure: a 1.0-era tool, or a
+   strict driver, can still refuse the module, so a pipeline that must run everywhere should
+   not rely on it.
+3. `-emit-spirv-via-glsl` routes through glslang but still emits 1.3, so it does not
+   produce a 1.0 module either. Without `-profile spirv_1_0`, all three modules are
+   `; Version: 1.5`.
+
+The history is worth keeping because it changed a verdict twice. Revision 1 measured
+without the profile, saw 1.5 everywhere and also recorded the source-language rejection.
+Revision 2 added the profile, saw 1.0 headers on two modules, and recorded the enumerator as
+a second hard failure. Revision 3 re-ran the validator after the host was rebuilt: the two
+modules were valid all along. "Slang emits 1.5" was too narrow, "Slang's source language
+fails" was a fact about the tool, and only the vertex module is a fact about the language.
 
 Verdict: **usable as an authoring language only behind a down-conversion step**, or
 for a backend that accepts SPIR-V 1.3+ (Vulkan 1.1+). KaldiVK promises Vulkan 1.0,
@@ -222,7 +249,7 @@ Kaldi's HAL describes", not "can this language compile".
 | **WGSL (naga)** | yes | yes | yes (parse only) | yes | **supported** - the second language, `ShaderGen --naga` |
 | GLSL (glslang) | yes | yes | yes (parse only) | yes | usable; not used for the tree's own modules (HLSL is the authoring language) |
 | HLSL (glslang) | yes | yes | yes (parse only) | yes | **avoid**: the front end is deprecated upstream |
-| Slang | **no** (1.5) | yes / **no** on vertex | yes (parse only) | yes | **not a drop-in**: needs a 1.0 down-conversion and avoids `BaseVertex` |
+| Slang | yes on comp/frag, **no** on vertex (1.3) | yes / **no** on vertex | yes (parse only) | yes | **not a drop-in**: the vertex stage needs a 1.0 down-conversion and avoids `BaseVertex` |
 | LLVM IR (`llc`) | **no** (1.4) | - | - | - | **no**: wrong module version |
 | LLVM IR (`llvm-spirv`) | **no** (OpenCL flavour) | - | - | - | **no**: Vulkan rejects `OpCapability Addresses` |
 | Rust (`rustc_codegen_spirv`) | untested | untested | untested | untested | needs a pinned nightly; not attempted (§5.6) |
@@ -264,13 +291,21 @@ VsOut main(uint id : SV_VertexID) { VsOut o; o.position = float4(positions[id], 
 
 // probe.frag.hlsl
 struct FsOut { float4 colour : SV_Target0; };
-FsOut main() { FsOut o; o.colour = vec4(1.0, 0.5, 0.25, 1.0); return o; }
+FsOut main() { FsOut o; o.colour = float4(1.0, 0.5, 0.25, 1.0); return o; }
 ```
 
 Slang takes the HLSL probes verbatim once each file carries one `[shader("...")]`
 attribute; WGSL uses `@group(0) @binding(0)`; the LLVM probe is the one from the
 brief (`spirv-unknown-vulkan1.0-compute` with `"hlsl.numthreads"` attributes). The
 commands are in §2-§5; the tool paths and versions in §3.
+
+**These listings are now the checked-in files**, not prose: `UnitTests/shaders/provenance/`
+holds all of them (plus the Slang, WGSL and LLVM variants) and `UnitTests.pro` re-compiles
+them, so §8 and the tree cannot disagree any more. Writing them down as files immediately
+found a defect in this section: the fragment probe used `vec4`, which is the GLSL spelling;
+`dxc` rejects it with `use of undeclared identifier 'vec4'`. The checked-in HLSL says
+`float4`, and the 352-byte fragment module in §4 was produced from that spelling. The first
+line of the file records the mistake so nobody "fixes" it back.
 
 ### What was deliberately not done
 
@@ -282,9 +317,87 @@ commands are in §2-§5; the tool paths and versions in §3.
 - **No vendored tool.** Installing one of these into the build would undo
   `offline-shaders-experiment` and rule 4 of [`SHADERS.md`](SHADERS.md) §1 in one step.
 
+## 9. How this study is checked now
+
+`UnitTests/tests/ShaderProvenanceTests.cpp` is the executable form of §4 and §6. It does not
+compile anything itself: the build does, once, per probe and per producer, under
+`build/.../UnitTests/shaders/provenance/`. Each producer has its own `QMAKE_EXTRA_COMPILERS`
+rule, guarded by a `command -v` probe, so a host without `dxc` still builds and runs the rest:
+
+| Producer | Rule | Module suffix |
+|---|---|---|
+| dxc | `dxc -spirv -T cs_/vs_/ps_6_0 -E main -fspv-target-env=vulkan1.0` | `.dxc.spv` |
+| glslang (GLSL) | `glslang -V --target-env vulkan1.0 -S comp/vert/frag` | `.glslang.spv` |
+| glslang (HLSL) | `glslang -D -V --target-env vulkan1.0 -S ... -e main` | `.glslanghlsl.spv` |
+| naga | `naga --keep-coordinate-space --spirv-version 1.0` | `.naga.spv` |
+| slangc | `slangc -target spirv -profile spirv_1_0` | `.slang.spv` |
+| llc | `llc -mtriple=spirv-unknown-vulkan1.0-compute -filetype=obj` | `.llc.spv` |
+| llvm-spirv | `llvm-spirv probe.comp.ll` | `.llvmspirv.spv` |
+
+The rules are the evidence for two things the note could previously only claim: the same
+three probes live in **every** measured language (HLSL, GLSL, WGSL, Slang, LLVM IR) under
+`UnitTests/shaders/provenance/`, and each one still compiles today.
+
+The tests then read the artefacts and assert, in process:
+
+- the module header: magic, schema, version and `OpSource` language - exactly the table in
+  §4, plus the two LLVM rows of §7;
+- **validity**: every module is fed to `spvtools::SpirvTools(SPV_ENV_VULKAN_1_0)`, the same
+  library the embedded-module tests use, so the §4 Vulkan column is the validator's own
+  answer and a claimed failure has to quote a diagnostic;
+- the translations: GLSL 4.50 and ESSL 3.10 through `GL::spirvToGlsl` (the same function the
+  GL backends call) and HLSL SM 5.0 through `spirv_cross::CompilerHLSL`, which is why
+  `UnitTests.pro` links `-lspirv-cross-hlsl`;
+- the binding identity of §6.1: the first storage buffer reflects `set 0, binding 0` for every
+  producer, and the emitted GLSL still says `binding = 0`;
+- §4's headline totals (15/15 GLSL, 15/15 HLSL, 14/15 ESSL, 14/15 Vulkan), re-derived from the
+  same table so the prose and the data cannot drift apart.
+
+### Failures are part of the specification
+
+Four cases are **expected to fail**, and they are marked `[!shouldfail]` rather than deleted
+or skipped:
+
+| Case | Why it fails today |
+|---|---|
+| Slang's vertex module validates as Vulkan 1.0 | it is 1.3, because of `DrawParameters` |
+| Slang's vertex module translates to ESSL 3.10 | `BaseVertex` is not in the ES profile |
+| `llc` emits a Vulkan 1.0 module | it emits 1.4 whatever the triple says |
+| `llvm-spirv` emits a graphics shader | it emits OpenCL: `Kernel` and `Addresses` |
+
+`[!shouldfail]` is Catch2's "this must fail" marker: the suite stays green (a suite that is
+red by design stops being a signal), the run summary still counts the failures
+(`4 failed as expected`), and the case turns **red the day the behaviour is fixed** - which
+is the prompt to update this note rather than leave a stale verdict in a table. Run them
+with `./UnitTests/UnitTests "[provenance]"`, and `-s` if a known failure hides a second
+assertion behind the first.
+
+What stays manual, deliberately:
+
+- **the `dxc` parse of the HLSL column.** The tests emit the HLSL in process but do not feed
+  it back to a compiler: that would put a compiler in the loop at test time, which is the
+  rule this tree spends `OFFLINE_SHADERS.md` defending. The parse was measured in §4 and is
+  reproducible with one command.
+- **the visual comparison.** It lives in the Sandbox, as §8 already says.
+
+Overrides, for a host whose tools are not on `PATH`:
+
+```sh
+/usr/bin/qmake6 UnitTests.pro DXC=/opt/dxc/bin/dxc GLSLANG=/usr/bin/glslang \
+    SLANGC=/usr/bin/slangc LLC=/usr/lib/llvm/23/bin/llc \
+    LLVMSPIRV=/usr/lib/llvm/23/bin/llvm-spirv NAGA=~/.cargo/bin/naga
+```
+
 ## References
 
 - [`SHADERS.md`](SHADERS.md) - the authoring policy and the compile pipeline.
+- [`../../UnitTests/tests/ShaderProvenanceTests.cpp`](../../UnitTests/tests/ShaderProvenanceTests.cpp) -
+  the study as tests: header, capabilities, translations, binding identity and the five
+  expected failures.
+- [`../../UnitTests/shaders/provenance/`](../../UnitTests/shaders/provenance/) - the probes
+  themselves, in every language this note measured.
+- [`../../UnitTests/README.md`](../../UnitTests/README.md) - how the suite compiles them at
+  build time and what `[!shouldfail]` means for the run.
 - [`../modules/index.md`](../modules/index.md) - `mod_shadergen` and `mod_spirvasm`,
   the two modules that consume the verdicts here.
 - [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) - why the compilers are build-time tools.
