@@ -417,6 +417,7 @@ DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 
 SOURCES += \
     tests/AssetRuntimeTests.cpp \
+    tests/AssimpMeshTests.cpp \
     tests/BackendConfigTests.cpp \
     tests/BitStreamTests.cpp \
     tests/CompressionTests.cpp \
@@ -444,6 +445,9 @@ SOURCES += \
     tests/LightClusterTests.cpp \
     tests/LocalizationTests.cpp \
     tests/MaterialLibraryTests.cpp \
+    tests/MeshDataTests.cpp \
+    tests/MeshFormatTests.cpp \
+    tests/MeshUploadTests.cpp \
     tests/NativeWindowTests.cpp \
     tests/NetClockRpcTests.cpp \
     tests/NetPredictionInterpolationTests.cpp \
@@ -459,6 +463,7 @@ SOURCES += \
     tests/EmbeddedShaderTests.cpp \
     tests/ShaderAssetTests.cpp \
     tests/ShaderProvenanceTests.cpp \
+    tests/SkinPaletteTests.cpp \
     tests/SpirvAsmModulesTests.cpp \
     tests/SpirvGraphTests.cpp \
     tests/SoundPlaybackTests.cpp \

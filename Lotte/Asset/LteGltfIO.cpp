@@ -7,6 +7,8 @@
 #include <charconv>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <variant>
@@ -705,6 +707,33 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 	for (const fastgltf::Accessor& accessor : source.accessors)
 		asset.accessors.push_back(accessorFrom(accessor));
 
+	for (const fastgltf::BufferView& view : source.bufferViews) {
+		GltfBufferView converted;
+		converted.buffer = static_cast<std::uint32_t>(view.bufferIndex);
+		converted.byteOffset = view.byteOffset;
+		converted.byteLength = view.byteLength;
+		if (view.byteStride) {
+			converted.byteStride = static_cast<std::uint32_t>(*view.byteStride);
+			converted.hasByteStride = true;
+		}
+		asset.bufferViews.push_back(converted);
+	}
+	// Buffer bytes are retained only when the loader already had them (GLB chunks and data
+	// URIs); an external .bin that was not requested stays an empty entry, which is what
+	// GltfAsset::hasBuffers reports. The mesh builder needs the bytes, the material importer
+	// never did.
+	for (const fastgltf::Buffer& buffer : source.buffers) {
+		std::vector<std::byte> bytes;
+		if (const auto* array = std::get_if<fastgltf::sources::Array>(&buffer.data)) {
+			bytes.assign(array->bytes.begin(), array->bytes.end());
+		} else if (const auto* view = std::get_if<fastgltf::sources::ByteView>(&buffer.data)) {
+			bytes.assign(view->bytes.begin(), view->bytes.end());
+		} else if (const auto* vector = std::get_if<fastgltf::sources::Vector>(&buffer.data)) {
+			bytes = vector->bytes;
+		}
+		asset.buffers.push_back(std::move(bytes));
+	}
+
 	// glTF gives every texture its own sampler, and so does this model: each binding takes
 	// the sampler of *its own* texture. The material-wide override stays unset here - it is
 	// the opt-in a hand-written multi-texture material uses, not something an importer
@@ -766,25 +795,17 @@ constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_t
 	| fastgltf::Extensions::KHR_materials_ior
 	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
 
-} // namespace
-
-GltfVersion detectGltfVersion(std::span<const std::byte> bytes)
-{
-	const std::string_view json = glbJsonChunk(bytes);
-	if (!json.empty())
-		return detectGltfVersion(json);
-	if (bytes.empty())
-		return {};
-	return detectGltfVersion(
-		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-}
-
-GltfVersion detectGltfVersion(std::string_view json)
-{
-	return parseVersionString(findAssetVersionText(json));
-}
-
-GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view nameHint)
+/**
+ * @brief The one import path the public functions share.
+ * @param bytes Document bytes.
+ * @param directory Directory external buffers and images resolve against.
+ * @param options fastgltf options (whether to load sidecar files).
+ * @param nameHint Asset name to prefer.
+ * @return The result.
+ */
+GltfImportResult importBytes(std::span<const std::byte> bytes,
+							 const std::filesystem::path& directory,
+							 fastgltf::Options options, std::string_view nameHint)
 {
 	GltfImportResult result;
 	if (bytes.empty()) {
@@ -809,8 +830,7 @@ GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view n
 		return result;
 	}
 	fastgltf::Parser parser(kExtensions);
-	auto document = parser.loadGltf(*data, std::filesystem::path(), fastgltf::Options::None,
-									fastgltf::Category::All);
+	auto document = parser.loadGltf(*data, directory, options, fastgltf::Category::All);
 	if (!document) {
 		result.status = GltfImportStatus::ParseError;
 		result.message = fastgltf::getErrorMessage(document.error());
@@ -820,40 +840,58 @@ GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view n
 	if (result.version.major == 0)
 		result.version = GltfVersion { 2, 0 };
 	return result;
+}
+
+} // namespace
+
+GltfVersion detectGltfVersion(std::span<const std::byte> bytes)
+{
+	const std::string_view json = glbJsonChunk(bytes);
+	if (!json.empty())
+		return detectGltfVersion(json);
+	if (bytes.empty())
+		return {};
+	return detectGltfVersion(
+		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+}
+
+GltfVersion detectGltfVersion(std::string_view json)
+{
+	return parseVersionString(findAssetVersionText(json));
+}
+
+GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view nameHint)
+{
+	return importBytes(bytes, std::filesystem::path(), fastgltf::Options::None, nameHint);
+}
+
+GltfImportResult importGltfFile(const std::filesystem::path& path, std::string_view nameHint)
+{
+	GltfImportResult result;
+	std::ifstream file(path, std::ios::binary);
+	if (!file) {
+		result.status = GltfImportStatus::EmptyInput;
+		result.message = "the file could not be opened: " + path.string();
+		return result;
+	}
+	const std::vector<char> raw((std::istreambuf_iterator<char>(file)),
+								std::istreambuf_iterator<char>());
+	std::vector<std::byte> bytes(raw.size());
+	if (!raw.empty())
+		std::memcpy(bytes.data(), raw.data(), raw.size());
+
+	const std::string fallback = path.stem().string();
+	const std::string_view name = nameHint.empty() ? std::string_view(fallback) : nameHint;
+	return importBytes(bytes, path.parent_path(), fastgltf::Options::LoadExternalBuffers, name);
 }
 
 GltfImportResult importGltfText(std::string_view json, std::string_view nameHint)
 {
-	GltfImportResult result;
-	if (json.empty()) {
-		result.status = GltfImportStatus::EmptyInput;
-		result.message = "the document is empty";
-		return result;
-	}
-	result.version = detectGltfVersion(json);
-	if (result.version.major != 0 && !result.version.isSupported()) {
-		result.status = GltfImportStatus::UnsupportedVersion;
-		result.message = "glTF " + std::to_string(result.version.major) + "."
-			+ std::to_string(result.version.minor)
-			+ " is not supported: this importer reads 2.0. The 1.0 up-conversion table is in "
-			  "docs/graphics/MATERIALS.md section 6.";
-		return result;
-	}
-
-	fastgltf::GltfDataString data(json);
-	fastgltf::Parser parser(kExtensions);
-	auto document = parser.loadGltfJson(data, std::filesystem::path(), fastgltf::Options::None,
-									   fastgltf::Category::All);
-	if (!document) {
-		result.status = GltfImportStatus::ParseError;
-		result.message = fastgltf::getErrorMessage(document.error());
-		return result;
-	}
-	result.asset = buildAsset(*document, nameHint);
-	if (result.version.major == 0)
-		result.version = GltfVersion { 2, 0 };
-	return result;
+	const auto* begin = reinterpret_cast<const std::byte*>(json.data());
+	return importBytes(std::span<const std::byte>(begin, json.size()),
+					   std::filesystem::path(), fastgltf::Options::None, nameHint);
 }
+
 
 } // namespace Asset
 } // namespace Lotte

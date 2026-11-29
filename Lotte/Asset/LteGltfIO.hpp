@@ -56,6 +56,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -295,6 +296,21 @@ struct GltfScene {
 	std::vector<std::uint32_t> roots;
 };
 
+/** @brief One buffer view: a typed slice of one buffer. */
+struct GltfBufferView {
+	/// @brief Index of the buffer this view belongs to.
+	std::uint32_t buffer = Material::NoIndex;
+	/// @brief Byte offset of the view inside its buffer.
+	std::uint64_t byteOffset = 0;
+	/// @brief Byte length of the view.
+	std::uint64_t byteLength = 0;
+	/// @brief Byte stride between elements, or `0` for tightly packed data.
+	std::uint32_t byteStride = 0;
+
+	/// @brief Whether the document declared an explicit byte stride.
+	bool hasByteStride = false;
+};
+
 /** @brief What an animation contains, without its keyframe data. */
 struct GltfAnimationSummary {
 	/// @brief Name from the document, empty when absent.
@@ -330,6 +346,14 @@ struct GltfAsset {
 	std::vector<GltfImage> images;
 	/// @brief Accessors, index for index with the document.
 	std::vector<GltfAccessor> accessors;
+	/// @brief Buffer views, index for index with the document.
+	std::vector<GltfBufferView> bufferViews;
+	/// @brief Raw buffer bytes, index for index with the document.
+	///
+	/// Embedded buffers (GLB, data URIs) and external files the loader was asked to fetch are
+	/// here; an external file it was not asked to fetch leaves its entry empty, and
+	/// @ref hasBuffers answers whether the mesh builder can read accessors at all.
+	std::vector<std::vector<std::byte>> buffers;
 	/// @brief Meshes.
 	std::vector<GltfMesh> meshes;
 	/// @brief Cameras.
@@ -356,6 +380,21 @@ struct GltfAsset {
 	 * @return True when at least one animation exists.
 	 */
 	[[nodiscard]] bool hasAnimations() const noexcept { return !animations.empty(); }
+
+	/**
+	 * @brief Says whether every buffer the document declares was loaded.
+	 * @return True when @ref buffers holds bytes and none of them is empty.
+	 */
+	[[nodiscard]] bool hasBuffers() const noexcept
+	{
+		if (buffers.empty())
+			return false;
+		for (const std::vector<std::byte>& buffer : buffers) {
+			if (buffer.empty())
+				return false;
+		}
+		return true;
+	}
 };
 
 /** @brief The result of one import: a status, a message and the asset. */
@@ -384,6 +423,20 @@ struct GltfImportResult {
  */
 MH_LOTTE_API GltfImportResult importGltf(std::span<const std::byte> bytes,
 										 std::string_view nameHint = {});
+
+/**
+ * @brief Imports one glTF 2.0 file from disk, external buffers included.
+ * @param path File to read; a `.gltf` may reference `.bin` files next to it.
+ * @param nameHint Asset name; the file stem when empty.
+ * @return The import result, with @ref GltfAsset::buffers filled when the sidecar files were
+ *         readable.
+ *
+ * This is the entry point a real asset needs: a `.gltf` next to a `.bin` cannot be imported
+ * from bytes alone, because the document names its buffer by a relative path. The bytes
+ * overload stays for embedded documents (GLB, data URIs), which is what tests and tools use.
+ */
+MH_LOTTE_API GltfImportResult importGltfFile(const std::filesystem::path& path,
+											 std::string_view nameHint = {});
 
 /**
  * @brief Imports one glTF 2.0 JSON document from text.

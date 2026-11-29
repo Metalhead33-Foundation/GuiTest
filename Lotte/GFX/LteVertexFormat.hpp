@@ -117,12 +117,26 @@ MH_LOTTE_API std::string_view channelSemanticName(VertexChannel channel);
  */
 MH_LOTTE_API std::uint32_t channelSemanticIndex(VertexChannel channel);
 
-/**
- * @brief Short, stable name of a channel.
+/** @brief Short, stable name of a channel.
  * @param channel Channel to name.
  * @return A lower-case name (`position`, `texCoord0`, `custom2`), for diagnostics and tests.
  */
 MH_LOTTE_API std::string_view channelName(VertexChannel channel);
+
+/**
+ * @brief Recovers a channel from the Direct3D semantic a descriptor carries.
+ * @param semantic Semantic name, as `Kld::AttributeDescriptor::SemanticName` holds it.
+ * @param index Semantic index.
+ * @param channel Receives the channel on success.
+ * @return True when the pair names a channel.
+ *
+ * This is the inverse of @ref channelSemanticName / @ref channelSemanticIndex, and it is what
+ * lets a producer hand over an attribute *name* (a glTF `TEXCOORD_1`, an Assimp
+ * `mTextureCoords[1]`) and receive the channel the layout speaks.
+ */
+MH_LOTTE_API bool channelFromSemantic(std::string_view semantic, std::uint32_t index,
+									  VertexChannel& channel);
+
 
 /**
  * @brief Byte size of one attribute of a primitive type.

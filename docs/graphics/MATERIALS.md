@@ -278,18 +278,28 @@ graph's per-frame updates to exist first. The plan, so that the deferral stays a
   64 bytes per joint, so 256 joints is exactly 16 KiB - the floor the APIs guarantee
   (`VkPhysicalDeviceLimits::maxUniformBufferRange` and the GL 3.3 minimum). One 256-bone
   character would consume a draw's entire uniform budget, and per-draw palette rebinding
-  would break batching on top of that. Hence: an **SSBO indexed by joint id** as the primary
-  path, with a **frequently-updated float texture** (one matrix per texel row) as the
-  fallback for devices without storage buffers - the same "SSBO, texture fallback" idiom the
-  clustered light assignment already uses.
-- **Matrices or dual quaternions: still open, deliberately.** A dual quaternion is 8 floats
-  instead of 16 and blends better across joints, at the cost of a per-joint conversion and of
-  losing the shear a matrix can express (which this engine never wants). Nothing can settle it
-  before a palette exists to measure, so the model does not commit, and the *storage*
-  decision above is representation-agnostic. The "96 bits" idea - a quaternion plus
-  translation in three 32-bit lanes, the matrix rebuilt in the vertex shader - is a **packing
-  option inside** the matrix representation (it does not apply to a dual quaternion), and a
-  bandwidth decision for later, not a third representation.
+  would break batching on top of that. Hence two storage forms behind one payload:
+  - **SSBO (primary)**: one `mat4` per joint, indexed by joint id - the natural form, and the
+    one `LteSkinPalette` uploads.
+  - **`RGBA32F` texture (fallback)**: a matrix is **four `RGBA32F` texels** - column `c` of
+    joint `j` at texel `(c, j)`, 128 bits per texel and 512 bits per matrix - and the vertex
+    shader does four `texelFetch`es and assembles the `mat4` from the returned `vec4`s. No
+    packed quaternion, no reconstruction arithmetic: the texel *is* the column. The same form
+    carries a **dual quaternion** in **two texels** (the real part and the dual part, 8 floats,
+    256 bits), so the fallback is representation-agnostic - 4 fetches for a matrix, 2 for a
+    dual quaternion - and the choice stays in the shader.
+
+  Both are the same bytes in a different envelope, which is why the engine writes one and
+  reads the other without a second data model. It is the same "SSBO, texture fallback" idiom
+  the clustered light assignment already uses.
+- **Matrices first, dual quaternions as the opt-in second.** A mat4 palette is the industry
+  default and covers ~95% of cases, so it is the path this engine implements first. A dual
+  quaternion is 8 floats instead of 16 and blends better across joints, at the cost of a
+  per-joint conversion and of losing the shear a matrix can express (which this engine never
+  wants) - which is why it is the ~5% path, not the default: high-quality hero and cinematic
+  rigs opt in, everything else pays neither the conversion nor the bandwidth. Both fit the
+  storage above without a change, because the palette is a buffer of per-joint payloads
+  either way; what changes is the vertex shader's per-joint gather.
 - **Assimp is the rig bridge.** Lotte already links Assimp at run time, and it provides what
   this importer deliberately only summarises: `aiBone` chains with per-vertex
   `mBoneWeights`, `aiAnimation` channels, and a material model a converter can map onto §5.
@@ -301,9 +311,13 @@ graph's per-frame updates to exist first. The plan, so that the deferral stays a
   sampler table per animation (times plus values, strides included), uploaded once and read
   by the same shader that skins. An animated node's TRS then replaces the static TRS the
   importer stored - `GltfNode` already carries it.
-- **What must exist first:** the mesh builder that turns `GltfAccessor` metadata into vertex
-  and index buffers with `Kld::VertexDescriptor`s (§8.1 is its vertex-format half), and a
-  frame-graph pass that updates the palette before the skinned draws.
+- **What exists, and what is left.** The mesh builder (§8.3) and the palette are in:
+  `Gfx::SkinPalette` composes `jointWorld * inverseBind` per joint,
+  `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
+  fallback needs). What is *not* there is the draw itself: a skinned vertex shader module, the
+  palette binding in a pipeline layout, and the frame-graph pass that calls `recordUpdate`
+  before the skinned draws. That is a pipeline decision (binding slot, descriptor set, shader
+  variant per skinning mode) and is deferred as such rather than guessed.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -377,6 +391,59 @@ this engine intends to support and has **not** designed yet. glTF expresses it a
 - **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`;
   there is no new asset concept, only the existing weight vector.
 
+### 8.3 The mesh pipeline: three inputs, one type, one file
+
+```
+glTF accessors ──► Asset/LteGltfMesh ──┐
+aiMesh         ──► Asset/LteAssimpMesh ─┼──► Gfx::MeshData ──► MeshBuilder ──► Kaldi buffers
+.lmesh         ──► Gfx/LteMeshFormat ──┘            │
+                                                    └──► writeMesh() ──► .lmesh
+```
+
+`MeshData` is the hinge: an interleaved vertex blob plus the `VertexLayout` that describes it
+(§8.1), an index buffer, and submeshes. Every producer writes it, every consumer reads it, and
+because the layout travels with the bytes a mesh from glTF, from Assimp and from our own file
+are the same object.
+
+**glTF** splits in two on purpose: `LteGltfIO` imports structure and materials without touching
+vertex data, `LteGltfMesh` reads accessors into channels. That keeps a tool that only wants to
+inspect a document cheap, and it is why the buffer bytes are retained (`GltfAsset::buffers`)
+rather than decoded eagerly. Two entry points matter: `importGltf(bytes)` for embedded
+documents (GLB, data URIs) and `importGltfFile(path)` for the real case - a `.gltf` beside a
+`.bin`, which cannot be resolved from bytes alone because the buffer is named by a relative
+path. `GltfMeshOptions` chooses each channel's storage, so the same document produces a fat
+editor mesh or a packed shipping one.
+
+**Assimp** is the opposite shape: `aiMesh` hands over decoded arrays and per-bone sparse
+`aiBone::mWeights`, so `LteAssimpMesh` inverts the influence list into per-vertex joints and
+weights, keeps the strongest four and renormalises, and fan-triangulates any face with more
+than three indices. It is the only mesh file that includes an Assimp header.
+
+**`.lmesh`** is the format §8.1 enabled: magic, version, name, stride, vertex count, the
+channel list (channel id plus `Kld::PrimitiveType`), the vertex blob, the indices (big-endian
+words) and the submeshes. Every scalar goes through `Elv::Io::DataStream` (big-endian), so the
+file is byte-identical on every host, and the layout is *reconstructed* on read - a file cannot
+describe a stride it does not have, because the reader rebuilds the layout and compares.
+Compression and encryption are **device** concerns, not format fields: `ZstdCompressor` /
+`ZstdDecompressor` and `CryptoProxyDevice` wrap the device, so a `.lmesh.zst` is written and
+read through a proxy with no format switch (`[mesh]` tests the zstd composition). Quantisation
+is likewise already there - a channel's *format* is its quantisation, and `writeAttribute` is
+the single place a future fixed-point `PrimitiveType` would learn.
+
+A real rigged asset - 73 nodes, one 66-joint skin, an external `.bin` - goes through the whole
+path today: `importGltfFile` → `buildMeshes` (5986 vertices, 8862 indices, a 40-byte stride
+carrying position, normal, UV, joints and weights) → `writeMesh` (274 961 bytes) → `readMesh`
+(same 5986 vertices). Its palette is equally live: `buildSkinPalette` reads the inverse bind
+accessor (a `Mat4` accessor, which the accessor reader handles as four `vec4` columns) and
+fills `Gfx::SkinPalette` - 66 joints, 4224 bytes, 1056 floats in texel order.
+
+The last hop is one call: `uploadMesh(commands, meshData)` records the two buffer creations
+and `drawRangesOf(meshData)` turns submeshes into `MeshDrawRange`s, which is what
+`recordBind`/`recordDraw` consume. The `MeshData` outlives the recorded commands (Kaldi
+payloads hold pointers) and outlives the `MeshView` (the view borrows the layout), so a mesh
+is uploaded once and drawn while it lives - the same contract `MeshBuilder` documents.
+
+
 
 ## 9. What is tested
 
@@ -384,7 +451,12 @@ this engine intends to support and has **not** designed yet. glTF expresses it a
 |---|---|
 | `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler`), the Quake aliases and their switch, diagnostic line numbers, recovery, the writer's round trip, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
 | `VertexFormatTests.cpp` | primitive-type byte sizes against the Kaldi bitfield, offsets and stride for a channel set, packing (`F3x16`/`F2x16`/`UN8x4`), canonical ordering regardless of insertion order, channel override/removal, and that a copied or moved layout keeps its descriptor pointing at its own array |
-| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, and a GLB container matching its JSON |
+| `MeshDataTests.cpp` | channel packing round trips (including `F2x16` and `UN8x4` precision), refusal of a channel the layout lacks, submesh index/vertex ranges, stride-invariant vertex appends, half-float conversion |
+| `MeshFormatTests.cpp` | `.lmesh` round trip (layout, bytes, indices, submeshes, name), a foreign stream refused by magic, a layout-less mesh refused on write, and the zstd device composition |
+| `AssimpMeshTests.cpp` | `aiMesh` channel extraction, quad fan-triangulation, and the five-influence case capped to four and renormalised |
+| `MeshUploadTests.cpp` | the two buffer creations (sizes, usages, and payloads that point at the mesh's own bytes), the view borrowing the mesh's layout, submesh→draw-range conversion, and the empty-mesh no-op |
+| `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
+| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
 
 The glTF cases compile only with `GLTF=1`, because their symbols live in an opt-in
 translation unit; the surface-script cases always run, because the dialect has no dependency.

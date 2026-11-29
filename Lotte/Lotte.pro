@@ -38,6 +38,7 @@ include($$PWD/../extern/netsurf/netsurf.pri)
 
 SOURCES += \
     Asset/LteAssimpIO.cpp \
+    Asset/LteAssimpMesh.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
@@ -46,6 +47,10 @@ SOURCES += \
     GFX/LteLightClusters.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
+    GFX/LteMeshData.cpp \
+    GFX/LteMeshFormat.cpp \
+    GFX/LteMeshUpload.cpp \
+    GFX/LteSkinPalette.cpp \
     GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
@@ -79,6 +84,7 @@ SOURCES += \
 
 HEADERS += \
     Asset/LteAssimpIO.hpp \
+    Asset/LteAssimpMesh.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \
     GFX/LteClipSpaceConventions.hpp \
@@ -86,6 +92,10 @@ HEADERS += \
     GFX/LteKaldiContext.hpp \
     GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
+    GFX/LteMeshData.hpp \
+    GFX/LteMeshFormat.hpp \
+    GFX/LteMeshUpload.hpp \
+    GFX/LteSkinPalette.hpp \
     GFX/LteVertexFormat.hpp \
     GFX/LteOcclusion.hpp \
     GFX/LtePipeline.hpp \
@@ -197,7 +207,9 @@ INCLUDEPATH += $$OUT_PWD
 # `docs/graphics/MATERIALS.md` §6 owns the reasoning and the alternative (our own reader).
 !isEmpty(GLTF) {
     SOURCES += Asset/LteGltfIO.cpp
+    SOURCES += Asset/LteGltfMesh.cpp
     HEADERS += Asset/LteGltfIO.hpp
+    HEADERS += Asset/LteGltfMesh.hpp
     # The CMake install of fastgltf puts the static library in `/usr/local/lib64`;
     # `FASTGLTF_LIBDIR` overrides that on a host which installs it elsewhere.
     !isEmpty(FASTGLTF_LIBDIR): LIBS += -L$$FASTGLTF_LIBDIR

@@ -157,6 +157,52 @@ std::string_view channelName(VertexChannel channel)
 	return index < VertexChannelCount ? kNames[index] : std::string_view {};
 }
 
+bool channelFromSemantic(std::string_view semantic, std::uint32_t index, VertexChannel& channel)
+{
+	if (semantic == "POSITION") {
+		channel = VertexChannel::Position;
+		return true;
+	}
+	if (semantic == "NORMAL") {
+		channel = VertexChannel::Normal;
+		return true;
+	}
+	if (semantic == "TANGENT") {
+		channel = VertexChannel::Tangent;
+		return true;
+	}
+	if (semantic == "BITANGENT") {
+		channel = VertexChannel::Bitangent;
+		return true;
+	}
+	if (semantic == "COLOR" && index < 4) {
+		channel = static_cast<VertexChannel>(static_cast<std::uint8_t>(VertexChannel::Colour0)
+											 + index);
+		return true;
+	}
+	if (semantic == "TEXCOORD" && index < 8) {
+		channel = static_cast<VertexChannel>(static_cast<std::uint8_t>(VertexChannel::TexCoord0)
+											 + index);
+		return true;
+	}
+	if (semantic == "JOINTS" && index < 2) {
+		channel = static_cast<VertexChannel>(static_cast<std::uint8_t>(VertexChannel::Joints0)
+											 + index * 2);
+		return true;
+	}
+	if (semantic == "WEIGHTS" && index < 2) {
+		channel = static_cast<VertexChannel>(static_cast<std::uint8_t>(VertexChannel::Weights0)
+											 + index * 2);
+		return true;
+	}
+	if (semantic == "CUSTOM" && index < 4) {
+		channel = static_cast<VertexChannel>(static_cast<std::uint8_t>(VertexChannel::Custom0)
+											 + index);
+		return true;
+	}
+	return false;
+}
+
 VertexLayout::VertexLayout(std::vector<Kld::AttributeDescriptor> attributes)
 	: entries(std::move(attributes))
 {

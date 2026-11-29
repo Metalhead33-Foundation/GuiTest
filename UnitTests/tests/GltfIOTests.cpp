@@ -11,8 +11,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Asset/LteGltfIO.hpp>
+#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -134,7 +138,99 @@ std::vector<std::byte> toBytes(const std::string& text)
 	return bytes;
 }
 
+/// @brief Base64-encodes bytes, as a glTF data URI needs.
+/// @param bytes Bytes to encode.
+/// @return The encoded text.
+std::string encodeBase64(std::span<const std::byte> bytes)
+{
+	static constexpr char kTable[]
+		= "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string text;
+	text.reserve((bytes.size() + 2) / 3 * 4);
+	std::size_t index = 0;
+	for (; index + 2 < bytes.size(); index += 3) {
+		const auto a = std::to_integer<unsigned>(bytes[index]);
+		const auto b = std::to_integer<unsigned>(bytes[index + 1]);
+		const auto c = std::to_integer<unsigned>(bytes[index + 2]);
+		text.push_back(kTable[a >> 2]);
+		text.push_back(kTable[((a & 0x03u) << 4) | (b >> 4)]);
+		text.push_back(kTable[((b & 0x0Fu) << 2) | (c >> 6)]);
+		text.push_back(kTable[c & 0x3Fu]);
+	}
+	const std::size_t rest = bytes.size() - index;
+	if (rest == 1) {
+		const auto a = std::to_integer<unsigned>(bytes[index]);
+		text.push_back(kTable[a >> 2]);
+		text.push_back(kTable[(a & 0x03u) << 4]);
+		text += "==";
+	} else if (rest == 2) {
+		const auto a = std::to_integer<unsigned>(bytes[index]);
+		const auto b = std::to_integer<unsigned>(bytes[index + 1]);
+		text.push_back(kTable[a >> 2]);
+		text.push_back(kTable[((a & 0x03u) << 4) | (b >> 4)]);
+		text.push_back(kTable[(b & 0x0Fu) << 2]);
+		text.push_back('=');
+	}
+	return text;
+}
+
+/// @brief Appends floats to a byte vector.
+/// @param bytes Destination.
+/// @param values Floats to append.
+void appendFloats(std::vector<std::byte>& bytes, std::initializer_list<float> values)
+{
+	for (const float value : values) {
+		std::byte raw[4] {};
+		std::memcpy(raw, &value, 4);
+		bytes.insert(bytes.end(), raw, raw + 4);
+	}
+}
+
+/// @brief A triangle with real vertex bytes, so the mesh builder has something to read.
+/// @return The document text.
+std::string meshDocument()
+{
+	// layout: positions 3x12 at 0, uvs 3x8 at 36, indices 3x2 at 60 = 66 bytes.
+	std::vector<std::byte> buffer;
+	appendFloats(buffer, { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f });
+	appendFloats(buffer, { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f });
+	const std::uint16_t indices[3] { 0, 1, 2 };
+	for (const std::uint16_t index : indices) {
+		std::byte raw[2] {};
+		std::memcpy(raw, &index, 2);
+		buffer.insert(buffer.end(), raw, raw + 2);
+	}
+	REQUIRE(buffer.size() == 66);
+
+	std::string json = R"json({
+  "asset": { "version": "2.0" },
+  "buffers": [ { "byteLength": 66,
+                 "uri": "data:application/octet-stream;base64,)json";
+	json += encodeBase64(buffer);
+	json += R"json(" } ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0,  "byteLength": 36, "target": 34962 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 24, "target": 34962 },
+    { "buffer": 0, "byteOffset": 60, "byteLength": 6,  "target": 34963 }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+      "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" },
+    { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "materials": [ { "name": "plain" } ],
+  "meshes": [ { "name": "Triangle", "primitives": [ {
+    "attributes": { "POSITION": 0, "TEXCOORD_0": 1 },
+    "indices": 2,
+    "material": 0
+  } ] } ]
+})json";
+	return json;
+}
+
 } // namespace
+
 
 TEST_CASE("A glTF 2.0 material becomes the unified material", "[gltf][material]")
 {
@@ -315,6 +411,67 @@ TEST_CASE("An empty or malformed document is reported, not thrown", "[gltf][vers
 	CHECK_FALSE(malformed.ok());
 	CHECK(malformed.status == GltfImportStatus::ParseError);
 	CHECK_FALSE(malformed.message.empty());
+}
+
+TEST_CASE("glTF accessors become a channel-described mesh", "[gltf][mesh]")
+{
+	const auto result = Lotte::Asset::importGltfText(meshDocument());
+	REQUIRE(result.ok());
+	REQUIRE(result.asset.hasBuffers());
+	REQUIRE(result.asset.bufferViews.size() == 3);
+
+	const auto meshes = Lotte::Asset::buildMeshes(result.asset);
+	REQUIRE(meshes.size() == 1);
+	const auto& mesh = meshes.front();
+	CHECK(mesh.name() == "Triangle#0");
+	// The layout derives from the attributes the document has, not from a fixed struct.
+	CHECK(mesh.vertexLayout().stride() == 20); // F32x3 + F32x2
+	CHECK(mesh.vertexCount() == 3);
+	CHECK(mesh.indexCount() == 3);
+	REQUIRE(mesh.submeshes().size() == 1);
+	CHECK(mesh.submeshes()[0].material == 0);
+
+	float out[4] {};
+	REQUIRE(mesh.vertexChannel(1, Lotte::Gfx::VertexChannel::Position, out) == 3);
+	CHECK(out[0] == Catch::Approx(1.0f));
+	CHECK(out[1] == Catch::Approx(0.0f));
+	REQUIRE(mesh.vertexChannel(2, Lotte::Gfx::VertexChannel::TexCoord0, out) == 2);
+	CHECK(out[1] == Catch::Approx(1.0f));
+	CHECK(mesh.indices()[2] == 2);
+
+	// The same document, packed: the formats are a policy, not a fact of the importer.
+	Lotte::Asset::GltfMeshOptions packed;
+	packed.positionFormat = Kld::F3x16;
+	packed.texCoordFormat = Kld::F2x16;
+	const auto repacked = Lotte::Asset::buildMeshes(result.asset, packed);
+	REQUIRE(repacked.size() == 1);
+	CHECK(repacked.front().vertexLayout().stride() == 12); // 6 aligned to 8, + 4
+	REQUIRE(repacked.front().vertexChannel(0, Lotte::Gfx::VertexChannel::Position, out) == 3);
+	CHECK(out[0] == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A skin without bind matrices yields the joint world transforms", "[gltf][skin]")
+{
+	const auto result = Lotte::Asset::importGltfText(sampleDocument());
+	REQUIRE(result.ok());
+	REQUIRE(result.asset.skins.size() == 1);
+
+	const std::vector<glm::mat4> worlds {
+		glm::mat4(1.0f), glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f))
+	};
+	Lotte::Gfx::SkinPalette palette;
+	std::string error;
+	REQUIRE(Lotte::Asset::buildSkinPalette(result.asset, 0, worlds, palette, &error));
+	CHECK(error.empty());
+	CHECK(palette.jointCount() == 2);
+	CHECK(palette.matrices()[1][3].y == Catch::Approx(1.0f));
+
+	// Refusals, not crashes: a skin that does not exist, and too few joint transforms.
+	CHECK_FALSE(Lotte::Asset::buildSkinPalette(result.asset, 9, worlds, palette, &error));
+	CHECK_FALSE(error.empty());
+	error.clear();
+	CHECK_FALSE(Lotte::Asset::buildSkinPalette(result.asset, 0, {}, palette, &error));
+	CHECK_FALSE(error.empty());
 }
 
 TEST_CASE("A GLB container imports like its JSON", "[gltf][glb]")

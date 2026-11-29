@@ -188,6 +188,17 @@ context.endFrame();
 | `Material/LteSurfaceScript.hpp` / `.cpp` | The Lotte surface script (`.lss`), a rebranded Quake-style material text format: `ScriptParser` (line oriented, `std::istream`, diagnostics with line numbers, Quake spellings accepted as aliases), `writeSurfaceScripts()` for the canonical normalised form, `resolveTexturePaths()` and `toMaterial()`. It parses *our* format in two files and adds no dependency; `docs/graphics/MATERIALS.md` §3-§4 is the grammar and the divergence table |
 | `Asset/LteGltfIO.hpp` / `.cpp` | glTF 2.0 import (JSON or GLB) into the same model: materials, samplers, textures, images-by-reference, accessor metadata with bounds, primitives with `VertexSemantic` streams, cameras, nodes (TRS, with the matrix form decomposed), skins and scenes; animations as summaries. glTF 1.0 is detected and refused by name (§6.2 of the same note). **fastgltf is private to the `.cpp` and opt-in**: `qmake GLTF=1`, because it also needs simdjson and simdutf |
 
+### The mesh pipeline - one type, three inputs, one file
+
+| Header | Contents |
+|---|---|
+| `GFX/LteMeshData.hpp` / `.cpp` | `MeshData`: the CPU mesh the whole pipeline speaks - an interleaved vertex blob plus the `VertexLayout` that describes it, an index buffer, and submeshes. `pushVertex`/`setVertexChannel` write floats into whatever the layout says (`F2x16`, `UN8x4`, ...), so no importer writes packing code; `readAttribute`/`writeAttribute`/`toHalfFloat` are the conversion core |
+| `GFX/LteMeshFormat.hpp` / `.cpp` | The `.lmesh` binary: magic, version, name, stride, channel list, vertex blob, big-endian indices, submeshes; the layout is rebuilt on read and compared against the stride. Compression and encryption are *device* composition (`ZstdCompressor`, `CryptoProxyDevice`), not format flags |
+| `Asset/LteGltfMesh.hpp` / `.cpp` | **Opt-in with the importer (`GLTF=1`).** Accessors to `MeshData`: attribute semantics become channels, `GltfMeshOptions` picks each channel's storage, one mesh per primitive. Needs `importGltfFile()` (the bytes overload cannot resolve a sidecar `.bin`) |
+| `Asset/LteAssimpMesh.hpp` / `.cpp` | `aiMesh` to `MeshData`: positions/normals/tangents/bitangents/8 UV sets/4 colour sets, per-bone `mWeights` inverted into per-vertex influences with a four-influence cap and renormalisation, and quads fan-triangulated. The only mesh file that includes an Assimp header |
+| `GFX/LteMeshUpload.hpp` / `.cpp` | The last hop: `uploadMesh()` records the vertex and index buffer creations from a `MeshData` (payloads point at its bytes, so it outlives the commands), `UploadedMesh::view()` borrows the layout, `drawRangesOf()` turns submeshes into `MeshDrawRange`s |
+| `GFX/LteSkinPalette.hpp` / `.cpp` | The joint palette: `jointWorld * inverseBind` per joint, `UploadedSkinPalette` recording the SSBO (one `mat4` per joint), and `texels()` producing the `RGBA32F` fallback image (four texels per matrix; two for a dual quaternion) |
+
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
 
 | Header | Contents |
@@ -268,9 +279,10 @@ However, this decision is to be revisited in the future - just like [the potenti
 - [ ] glTF animations, skins and instancing are **planned, not implemented**: the importer
       records that an asset has them (summaries, joint lists, `GltfNode::instanced`) and the
       plan - hard skinning only, a joint palette in an SSBO or a float texture, baked
-      keyframes - is written down in `docs/graphics/MATERIALS.md` §7-§8. The mesh builder
-      that turns `GltfAccessor` metadata into Kaldi buffers is the missing piece; its
-      vertex-format half exists (`GFX/LteVertexFormat`).
+      keyframes - is written down in `docs/graphics/MATERIALS.md` §7-§8. The meshes are done
+      (`GFX/LteMeshData` + upload + the glTF/Assimp producers + `.lmesh`) and so is the palette
+      (`GFX/LteSkinPalette`, SSBO); what is missing is the skinned draw - a vertex shader
+      module, the palette binding in a pipeline layout, and the per-frame `recordUpdate`.
 - [ ] Morph (blend-shape) targets are **deferred with a plan**: glTF's
       `primitives[].targets[]` and the weight vectors are ignored by the importer today, and
       `docs/graphics/MATERIALS.md` §8.2 records why they belong with the skinning palette
