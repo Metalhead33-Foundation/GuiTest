@@ -2,7 +2,7 @@
 
 *Every toolchain that can emit Vulkan SPIR-V, measured against this tree's five targets*
 
-Status: study (revision 3 — 2026-11-29). Audience: anyone choosing an authoring
+Status: study (revision 4 — 2026-11-29). Audience: anyone choosing an authoring
 language, adding a backend, or wondering whether a favourite compiler is viable here.
 Every claim below was measured on this machine with the versions in §3; nothing is quoted
 from a manual. Revision 2 made the study **executable**: the probes are checked into
@@ -11,7 +11,8 @@ from a manual. Revision 2 made the study **executable**: the probes are checked 
 fail, on purpose (§9). Revision 3 re-ran everything after the host's SPIRV-Tools and
 SPIRV-Cross were rebuilt: validation now happens in the tests, and the validator column
 corrected itself from 12/15 to **14/15** because the old validator was rejecting a source
-language rather than a module (§5.3).
+language rather than a module (§5.3). Revision 4 finally **measured Rust** instead of
+declining to: `cargo-gpu` works, and the answer is "Vulkan 1.1, not 1.0" (§5.6).
 
 **The rule that frames all of it:** `glslang`, `dxc`, `slangc`, `naga`, `llc`,
 `llvm-spirv` and `cargo-gpu` are **host tooling, never vendored**
@@ -61,6 +62,9 @@ about a driver's behaviour.
 | cargo-gpu | `~/.cargo/bin/cargo-gpu` | 0.11.0 |
 | spirv-val / spirv-dis | `/usr/bin/` | SPIRV-Tools v2026.4.1 (2026-10-12) - accepts the current revisions, and the Slang source-language enumerator (§4) |
 | spirv-cross | `/usr/local/bin/spirv-cross` | vulkan-sdk-1.4.363.0-96-g78b75e2d (the same library the tests link) |
+| cargo-gpu | `~/.cargo/bin/cargo-gpu` | 0.11.0 (rev 62401280) |
+| rust-gpu | `spirv-std` / `rustc_codegen_spirv` | 0.11.0 |
+| rust-gpu toolchain | `rustup` | `nightly-2026-08-15`, 1.99.0-nightly (d453bdd8f), components `rust-src`, `rustc-dev`, `llvm-tools` |
 
 Two naming traps cost time and are worth recording: **dxc profiles are `cs_`/`vs_`/
 `ps_`, never `comp_`** (`-T comp_6_0` fails with "unknown shader module: invalid"),
@@ -92,6 +96,12 @@ The previous build (v2018.3) also rejected the Slang compute and fragment module
 invalid and reported 12/15. They are valid modules: the enumerator is newer than the tool,
 not newer than the format. The source-language value stays in §5.3 as a portability hazard,
 because a 1.0-era validator - or a strict driver - may still refuse it.
+
+The **Rust** probe (§5.6) is a single compute module, so it sits outside the 15 pairs:
+768 bytes, SPIR-V **1.3**, valid at `vulkan1.1` and not at `vulkan1.0`, translating to
+GLSL 4.50, ESSL 3.10 and HLSL SM 5.0 unchanged. It is the one row that reaches 1.3 by
+*construction* rather than through a capability it could drop: `rustc_codegen_spirv` always
+adds the Vulkan memory model.
 
 ## 5. What each producer is actually like
 
@@ -175,13 +185,59 @@ need a Vulkan-flavoured front end on top (which is what `llc`'s SPIR-V backend i
 becoming, but not with this LLVM's output version). The honest verdict is "possible
 later, not today" — and not worth pursuing while dxc exists.
 
-### 5.6 Rust — `rustc_codegen_spirv` / `cargo-gpu`: not attempted
+### 5.6 Rust — `rust-gpu`: measurable, and it answers "Vulkan 1.1"
 
-`cargo-gpu` 0.11.0 is installed, but rust-gpu needs a **pinned nightly toolchain**
-(this machine has only `stable`) plus crates from crates.io. Installing those is a
-network operation, so it was deliberately not run: the brief asks for a survey, not
-for a new toolchain. Nothing in the language discussion depends on the answer —
-Rust-to-SPIR-V would be one more producer emitting the same 1.0 modules.
+Revisions 1-3 said "not attempted": rust-gpu wants a pinned nightly and crates from
+crates.io, and the brief asked for a survey. Revision 4 ran it, because a verdict nobody
+measured is the weakest thing in a note about measurements. It works - and the answer is
+not the one the earlier revisions assumed:
+
+```sh
+# fails
+cargo-gpu build --shader-crate UnitTests/shaders/provenance/rust \
+    --target spirv-unknown-vulkan1.0
+# 768-byte module, SPIR-V 1.3
+cargo-gpu build --shader-crate UnitTests/shaders/provenance/rust \
+    --target spirv-unknown-vulkan1.1
+```
+
+| Attempt | Result |
+|---|---|
+| `--target spirv-unknown-vulkan1.0` | **fails**: `StorageClass.StorageBuffer` needs `SPV_KHR_storage_buffer_storage_class` |
+| the same, plus `--extensions SPV_KHR_storage_buffer_storage_class` | **fails**: `SPV_KHR_vulkan_memory_model extension requires SPIR-V version 1.3 or later` |
+| `--target spirv-unknown-vulkan1.1` | ok: **SPIR-V 1.3**, `OpCapability VulkanMemoryModel`, `OpExtension "SPV_KHR_vulkan_memory_model"`, `OpMemoryModel Logical Vulkan`, generator `Google rspirv` |
+| `spirv-val --target-env vulkan1.0` | **NO**: `Invalid SPIR-V binary version 1.3 ...` |
+| `spirv-val --target-env vulkan1.1` | ok |
+| GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 (SPIRV-Cross) | ok / ok / ok |
+
+The blocker is not the toolchain and not the language: `rustc_codegen_spirv` always adds
+the Vulkan memory model, which SPIR-V only allows from 1.3, so **Rust cannot emit a 1.0
+module at all** in this version. Reaching the tree's 1.0 floor would need the same kind of
+down-conversion Slang needs, or a backend that accepts Vulkan 1.1. Between the two, Rust is
+the more expensive experiment: Slang at least produces a 1.0 header for two of its three
+probes.
+
+Three host traps were hit while measuring, and each costs an hour if it is met cold:
+
+- **`cargo gpu generate` needs a TTY.** It is a `cargo-generate` wrapper that prompts, so in
+  a script it dies with `IO error: not a terminal`. The book's own escape hatch is the
+  `generated/` directory of the template repository; the probe here is a two-file crate
+  instead, which needs neither the template nor a terminal.
+- **`cargo-gpu` needs the rustup proxy.** It shells out to `cargo +nightly-…`, and with the
+  distribution's `/usr/bin/cargo` first on `PATH` the build dies with
+  `no such command: +nightly-2026-08-15`. `~/.cargo/bin` has to come first.
+- **The toolchain is a network operation**: a pinned nightly (1.6 GB with `rustc-dev`),
+  `rustc_codegen_spirv` built from source on first use, and `spirv-std` resolved from
+  crates.io. That is why the suite's rule for this producer is **opt-in**
+  (`qmake6 UnitTests.pro PROVENANCE_RUST=1`, §9) rather than part of every build.
+
+Verdict: **usable on a Vulkan 1.1+ backend**; for the Vulkan 1.0 floor this tree promises it
+needs a down-conversion, which puts it in the same bracket as Slang - with a heavier
+toolchain and no 1.0 header anywhere. The probe's `Cargo.lock` is checked in, so
+`spirv-std 0.11.0` and its twelve dependencies are pinned: the recorded module is
+reproducible from the tree, and a dependency bump shows up as a lockfile diff rather than
+as silently different bytes. Cargo's target tree itself is redirected under `build/`
+(`CARGO_TARGET_DIR`) and ignored, because it is 186 MB of codegen artefacts.
 
 ## 6. Consistency: the frontend must not know the API
 
@@ -252,7 +308,7 @@ Kaldi's HAL describes", not "can this language compile".
 | Slang | yes on comp/frag, **no** on vertex (1.3) | yes / **no** on vertex | yes (parse only) | yes | **not a drop-in**: the vertex stage needs a 1.0 down-conversion and avoids `BaseVertex` |
 | LLVM IR (`llc`) | **no** (1.4) | - | - | - | **no**: wrong module version |
 | LLVM IR (`llvm-spirv`) | **no** (OpenCL flavour) | - | - | - | **no**: Vulkan rejects `OpCapability Addresses` |
-| Rust (`rustc_codegen_spirv`) | untested | untested | untested | untested | needs a pinned nightly; not attempted (§5.6) |
+| Rust (`rust-gpu` 0.11) | **no** (1.3) | yes (translated) | yes (translated) | yes (translated) | **Vulkan 1.1+ only**: the codegen always adds the Vulkan memory model (§5.6) |
 | **hand-assembled** (`SpirvAsm`) | yes | yes | yes (parse only) | yes | **yes** - see `SPIRV_ASM.md`; this is the only producer with no compiler in the loop at all |
 
 ## 8. The probes (so this can be re-run)
@@ -296,7 +352,10 @@ FsOut main() { FsOut o; o.colour = float4(1.0, 0.5, 0.25, 1.0); return o; }
 
 Slang takes the HLSL probes verbatim once each file carries one `[shader("...")]`
 attribute; WGSL uses `@group(0) @binding(0)`; the LLVM probe is the one from the
-brief (`spirv-unknown-vulkan1.0-compute` with `"hlsl.numthreads"` attributes). The
+brief (`spirv-unknown-vulkan1.0-compute` with `"hlsl.numthreads"` attributes). Rust is the
+one language that is not a re-spelling of §8 but a small crate of its own
+(`UnitTests/shaders/provenance/rust/`, §5.6): the entry point has to be written the way
+`spirv-std` expects, and the crate is what makes the toolchain pin visible. The
 commands are in §2-§5; the tool paths and versions in §3.
 
 **These listings are now the checked-in files**, not prose: `UnitTests/shaders/provenance/`
@@ -333,10 +392,17 @@ rule, guarded by a `command -v` probe, so a host without `dxc` still builds and 
 | slangc | `slangc -target spirv -profile spirv_1_0` | `.slang.spv` |
 | llc | `llc -mtriple=spirv-unknown-vulkan1.0-compute -filetype=obj` | `.llc.spv` |
 | llvm-spirv | `llvm-spirv probe.comp.ll` | `.llvmspirv.spv` |
+| rust-gpu | `cargo-gpu build --target spirv-unknown-vulkan1.1` (**opt-in**) | `.rust.spv` |
+
+The rust-gpu row is the one exception to "runs whenever the tool exists": it resolves crates
+from crates.io and builds a codegen backend on first use, so `qmake6 UnitTests.pro PROVENANCE_RUST=1` opts
+in, and the matching test row is compiled in only then. Every other producer is a single
+short command against a checked-in source.
 
 The rules are the evidence for two things the note could previously only claim: the same
 three probes live in **every** measured language (HLSL, GLSL, WGSL, Slang, LLVM IR) under
-`UnitTests/shaders/provenance/`, and each one still compiles today.
+`UnitTests/shaders/provenance/`, plus the Rust crate in `rust/`, and each one still compiles
+today.
 
 The tests then read the artefacts and assert, in process:
 

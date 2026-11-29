@@ -365,6 +365,47 @@ prov_llvmspirv.CONFIG += no_link target_predeps
 QMAKE_EXTRA_COMPILERS += prov_llvmspirv
 }
 
+# ─────────────────────────────────────────────────────────────────────────────
+# rust-gpu: the Rust producer, **opt-in**
+#
+# `cargo gpu build` resolves crates from crates.io and builds `rustc_codegen_spirv` the
+# first time (minutes), so this rule is not part of a normal build: pass
+# `PROVENANCE_RUST=1` (or `RUST_GPU=1`) to qmake. It is worth the trouble because the
+# study's "not attempted" verdict for Rust was the one row nobody had measured
+# (`docs/graphics/SHADER_PROVENANCE.md` §5.6).
+#
+# Two host details the rule has to work around, both measured:
+#   * `cargo gpu generate` needs a TTY, so the probe is a checked-in crate, not a template;
+#   * `cargo-gpu` shells out to `cargo +<toolchain>`, which only the **rustup proxy**
+#     understands, so the recipe puts `~/.cargo/bin` first on PATH. On this host the
+#     distro's cargo shadowed it and the build died with "no such command: +nightly-...".
+# ─────────────────────────────────────────────────────────────────────────────
+CARGO_GPU_PATH = cargo-gpu
+!isEmpty(CARGO_GPU): CARGO_GPU_PATH = $$CARGO_GPU
+CARGO_GPU_AVAILABLE = $$system(command -v $$CARGO_GPU_PATH 2>/dev/null)
+RUST_PROVENANCE_ENABLED =
+!isEmpty(PROVENANCE_RUST): RUST_PROVENANCE_ENABLED = 1
+!isEmpty(RUST_GPU): RUST_PROVENANCE_ENABLED = 1
+
+!isEmpty(RUST_PROVENANCE_ENABLED) {
+!isEmpty(CARGO_GPU_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_RUST
+
+PROV_SOURCES_RUST = $$files($$PROVENANCE_SOURCE_DIR/rust/Cargo.toml)
+prov_rust.name = rust-gpu compute probe
+prov_rust.input = PROV_SOURCES_RUST
+prov_rust.output = $$PROVENANCE_DIR/probe.comp.rust.spv
+# `CARGO_TARGET_DIR` keeps cargo's 186 MB codegen tree out of the source directory: the rule
+# must not leave artefacts next to the crate, exactly like every other output of this project.
+prov_rust.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && PATH=$$(HOME)/.cargo/bin:$$(PATH) CARGO_TARGET_DIR=$$OUT_PWD/provenance-rust-target $$CARGO_GPU_PATH build --shader-crate $$PROVENANCE_SOURCE_DIR/rust --output-dir $$PROVENANCE_DIR --target spirv-unknown-vulkan1.1 --auto-install-rust-toolchain && mv $$PROVENANCE_DIR/probe_comp.spv ${QMAKE_FILE_OUT}
+prov_rust.dependency_type = TYPE_C
+prov_rust.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_rust
+} else {
+message("PROVENANCE_RUST was requested but cargo-gpu is not on PATH; the Rust probe is skipped")
+}
+}
+
 
 INCLUDEPATH += $$PWD/..
 INCLUDEPATH += $$PWD
@@ -450,4 +491,7 @@ DISTFILES += \
     shaders/provenance/probe.comp.slang \
     shaders/provenance/probe.vert.slang \
     shaders/provenance/probe.frag.slang \
-    shaders/provenance/probe.comp.ll
+    shaders/provenance/probe.comp.ll \
+    shaders/provenance/rust/Cargo.toml \
+    shaders/provenance/rust/rust-toolchain.toml \
+    shaders/provenance/rust/src/lib.rs

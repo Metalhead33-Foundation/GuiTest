@@ -54,6 +54,13 @@ run time any more, so the tests check what a build actually produced.
   SPIR-V -> GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 translations, all in process.
   Every producer is optional exactly like `naga`; `qmake DXCPATH=/path/to/dxc` (and
   `GLSLANG`, `SLANGC`, `LLC`, `LLVMSPIRV`) points a rule elsewhere.
+- The **Rust** probe (`shaders/provenance/rust/`) is the one **opt-in** producer: `cargo gpu
+  build` resolves crates from crates.io and compiles `rustc_codegen_spirv` on first use, so
+  it runs only when qmake is told to (`/usr/bin/qmake6 UnitTests.pro PROVENANCE_RUST=1`, or
+  `RUST_GPU=1`). It is measured, not assumed:
+  rust-gpu 0.11 emits SPIR-V 1.3 with `SPV_KHR_vulkan_memory_model`, so the module is valid
+  at `vulkan1.1` and not at `vulkan1.0`, and `spirv-unknown-vulkan1.0` does not compile at
+  all (`docs/graphics/SHADER_PROVENANCE.md` §5.6).
 - **Some of those tests fail on purpose.** A producer that emits a module a Vulkan 1.0
   validator rejects is a finding of the study, not a regression here, so the case carries
   Catch2's `[!shouldfail]`: the suite stays green while the behaviour is broken, the case

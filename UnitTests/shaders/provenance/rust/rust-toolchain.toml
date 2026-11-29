@@ -1,0 +1,9 @@
+# The toolchain rust-gpu 0.11 asks for: a pinned nightly with the compiler sources and the
+# LLVM tools, because `rustc_codegen_spirv` is built as a codegen backend.
+#
+# `cargo gpu install`/`build` can install this itself (`--auto-install-rust-toolchain`), but
+# keeping the pin in the tree is what makes "which nightly produced the probe" answerable
+# six months from now. Measured with 1.99.0-nightly (d453bdd8f 2026-08-14).
+[toolchain]
+channel = "nightly-2026-08-15"
+components = ["rust-src", "rustc-dev", "llvm-tools"]

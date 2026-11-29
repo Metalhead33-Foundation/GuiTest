@@ -87,3 +87,13 @@ theme_out/*
 # A stray cargo target directory: the real build writes under `build/`
 NagaBridge/target
 NagaBridge/target/*
+
+# The rust-gpu provenance probe (`UnitTests/shaders/provenance/rust/`, opt-in via
+# `PROVENANCE_RUST=1`). Its rule redirects cargo's target directory under `build/`
+# (`UnitTests.pro`, CARGO_TARGET_DIR); these two catch a hand-run `cargo gpu build` in the
+# crate directory, which leaves 186 MB of codegen artefacts and a module beside the source.
+# `Cargo.lock` is *not* ignored: it pins `spirv-std` and its dependencies, and the study's
+# recorded module is only reproducible because of it.
+UnitTests/shaders/provenance/rust/target
+UnitTests/shaders/provenance/rust/target/*
+UnitTests/shaders/provenance/rust/*.spv

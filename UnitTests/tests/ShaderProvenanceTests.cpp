@@ -78,7 +78,8 @@ enum class Producer : std::uint8_t {
 	Naga,        ///< WGSL through naga, the second supported language.
 	Slang,       ///< Slang, the study's "not a drop-in" candidate.
 	Llc,         ///< LLVM IR through `llc`'s SPIR-V backend.
-	LlvmSpirv    ///< LLVM IR through `llvm-spirv`.
+	LlvmSpirv,   ///< LLVM IR through `llvm-spirv`.
+	Rust         ///< Rust through rust-gpu's `cargo gpu build` (opt-in, §5.6).
 };
 
 /// @brief File-name suffix the build gives a producer's module.
@@ -92,6 +93,7 @@ const char* producerSuffix(Producer producer)
 		case Producer::Slang: return ".slang.spv";
 		case Producer::Llc: return ".llc.spv";
 		case Producer::LlvmSpirv: return ".llvmspirv.spv";
+		case Producer::Rust: return ".rust.spv";
 	}
 	return "";
 }
@@ -107,6 +109,7 @@ const char* producerName(Producer producer)
 		case Producer::Slang: return "slangc (Slang)";
 		case Producer::Llc: return "llc (LLVM IR)";
 		case Producer::LlvmSpirv: return "llvm-spirv (LLVM IR)";
+		case Producer::Rust: return "rust-gpu (Rust)";
 	}
 	return "";
 }
@@ -136,6 +139,9 @@ bool producerBuilt(Producer producer)
 #endif
 #ifdef KALDI_TEST_HAS_PROVENANCE_LLVM_SPIRV
 		case Producer::LlvmSpirv: return true;
+#endif
+#ifdef KALDI_TEST_HAS_PROVENANCE_RUST
+		case Producer::Rust: return true;
 #endif
 		default: return false;
 	}
@@ -184,6 +190,10 @@ const Claim claims[] = {
 	// The two LLVM routes, which the note rejects outright.
 	{ Producer::Llc, "comp", 0x00010400u, 0, false, true, true, true },
 	{ Producer::LlvmSpirv, "comp", spirvVersion10, 0, false, false, false, false },
+	// rust-gpu 0.11, opt-in: it always adds `SPV_KHR_vulkan_memory_model`, so the module is
+	// 1.3 and belongs to the Vulkan 1.1 tier; `spirv-unknown-vulkan1.0` does not compile at
+	// all with an SSBO. It has no `OpSource`, and it translates to all three targets.
+	{ Producer::Rust, "comp", 0x00010300u, -1, false, true, true, true },
 };
 
 /// @brief Loads one probe module the build emitted.
@@ -422,23 +432,25 @@ TEST_CASE("provenance: the validator's verdict matches the study", "[shader][pro
 
 TEST_CASE("provenance: every descriptor probe reflects set 0, binding 0", "[shader][provenance]")
 {
-// The compute and vertex probes carry one SSBO at `set = 0, binding = 0`; the fragment probe
-// has no descriptors, which is why it is not in this loop. The point of the check is §6.1 of
-// the note: the *name* of the buffer is whatever the compiler felt like, but the number the
-// engine binds by survives every producer and every translation.
-const Producer producers[] = { Producer::Dxc, Producer::GlslangGlsl, Producer::GlslangHlsl,
-   Producer::Naga, Producer::Slang };
-for (const Producer producer : producers) {
-if (!producerBuilt(producer)) continue;
-for (const char* stage : { "comp", "vert" }) {
-INFO(producerName(producer) << " " << stage);
-const std::vector<std::uint32_t> words = loadProbe(stage, producer);
-const std::optional<DescriptorBinding> binding = firstStorageBuffer(words);
-REQUIRE(binding.has_value());
-CHECK(binding->set == 0u);
-CHECK(binding->binding == 0u);
+	// The compute and vertex probes carry one SSBO at `set = 0, binding = 0`; the fragment probe
+	// has no descriptors, which is why it is not in this loop. The point of the check is §6.1 of
+	// the note: the *name* of the buffer is whatever the compiler felt like, but the number the
+	// engine binds by survives every producer and every translation.
+	const Producer producers[] = { Producer::Dxc,   Producer::GlslangGlsl, Producer::GlslangHlsl,
+								   Producer::Naga,  Producer::Slang,       Producer::Rust };
+	for (const Producer producer : producers) {
+		if (!producerBuilt(producer)) continue;
+		for (const char* stage : { "comp", "vert" }) {
+			// The Rust probe is compute-only; every other producer has all three stages.
+			if (producer == Producer::Rust && std::strcmp(stage, "vert") == 0) continue;
+			INFO(producerName(producer) << " " << stage);
+			const std::vector<std::uint32_t> words = loadProbe(stage, producer);
+			const std::optional<DescriptorBinding> binding = firstStorageBuffer(words);
+			REQUIRE(binding.has_value());
+			CHECK(binding->set == 0u);
+			CHECK(binding->binding == 0u);
 
-// And the translation keeps it: this is the pair Kaldi's flat slot maps onto GL.
+			// And the translation keeps it: this is the pair Kaldi's flat slot maps onto GL.
 			const Translation glsl = translateGlsl(words, stageOf(stage), 450, false);
 			REQUIRE(glsl.ok);
 			CHECK(glsl.text.find("binding = 0") != std::string::npos);
@@ -455,7 +467,10 @@ TEST_CASE("provenance: the study's totals are the totals of its own table", "[sh
 	int essl = 0;
 	int vulkan = 0;
 	for (const Claim& claim : claims) {
-		if (claim.producer == Producer::Llc || claim.producer == Producer::LlvmSpirv) continue;
+		if (claim.producer == Producer::Llc || claim.producer == Producer::LlvmSpirv ||
+			claim.producer == Producer::Rust) {
+			continue; // single-module routes, not part of the 15 producer/stage pairs
+		}
 		++pairs;
 		glsl += claim.glsl450 ? 1 : 0;
 		essl += claim.essl310 ? 1 : 0;
