@@ -166,19 +166,54 @@ TEST_CASE("A glTF 2.0 material becomes the unified material", "[gltf][material]"
 	CHECK(material.state.cull == Kld::CullMode::NoCulling);
 	CHECK_FALSE(material.state.alphaTest.enabled);
 
-	// Bindings and the sampler the material resolved to.
+	// Bindings and the sampler each binding resolved to: glTF's per-texture model survives.
 	CHECK(Lotte::Material::textureAt(material, Lotte::Material::TextureSlot::BaseColour).texture
 		  == 0);
 	CHECK(Lotte::Material::textureAt(material, Lotte::Material::TextureSlot::Normal).factor
 		  == Catch::Approx(0.5f));
-	CHECK(material.sampler.wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
-	CHECK(material.sampler.wrapT == Kld::SamplerWrapping::MIRRORED_REPEAT);
-	CHECK(material.sampler.filtering == Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR);
+	const auto& sampler = Lotte::Material::samplerFor(material,
+													  Lotte::Material::TextureSlot::BaseColour);
+	CHECK(sampler.wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	CHECK(sampler.wrapT == Kld::SamplerWrapping::MIRRORED_REPEAT);
+	CHECK(sampler.filtering == Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR);
+	CHECK_FALSE(material.samplerOverride.has_value());
 
 	// The image stays a reference: the importer never decodes pixels.
 	REQUIRE(result.asset.images.size() == 1);
 	CHECK(result.asset.images.front().source == Lotte::Asset::GltfImageSource::File);
 	CHECK(result.asset.images.front().uri == "textures/painted.png");
+}
+
+TEST_CASE("glTF keeps one sampler per texture", "[gltf][material]")
+{
+	const std::string document = R"json({
+  "asset": { "version": "2.0" },
+  "images": [ { "uri": "a.png" }, { "uri": "b.png" } ],
+  "samplers": [
+    { "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 },
+    { "minFilter": 9728, "wrapS": 33071, "wrapT": 33071 }
+  ],
+  "textures": [ { "sampler": 0, "source": 0 }, { "sampler": 1, "source": 1 } ],
+  "materials": [ {
+    "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } },
+    "normalTexture": { "index": 1 }
+  } ]
+})json";
+	const auto result = Lotte::Asset::importGltfText(document);
+	REQUIRE(result.ok());
+	REQUIRE(result.asset.materials.size() == 1);
+	const auto& material = result.asset.materials.front();
+
+	const auto& base = Lotte::Material::samplerFor(material,
+												   Lotte::Material::TextureSlot::BaseColour);
+	const auto& normal
+		= Lotte::Material::samplerFor(material, Lotte::Material::TextureSlot::Normal);
+	CHECK(base.wrapS == Kld::SamplerWrapping::REPEAT);
+	CHECK(base.filtering == Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR);
+	CHECK(normal.wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	CHECK(normal.filtering == Kld::SamplerFiltering::NEAREST);
+	// The importer must not collapse them into one material-wide sampler.
+	CHECK_FALSE(material.samplerOverride.has_value());
 }
 
 TEST_CASE("glTF geometry keeps its accessor metadata", "[gltf][geometry]")

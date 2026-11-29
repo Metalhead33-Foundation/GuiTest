@@ -264,6 +264,21 @@ const TextureBinding& textureAt(const MaterialDescription& material, TextureSlot
 	return material.textures[static_cast<std::size_t>(slot)];
 }
 
+const SamplerDescription& samplerFor(const MaterialDescription& material,
+									 const TextureBinding& binding)
+{
+	if (binding.sampler)
+		return *binding.sampler;
+	if (material.samplerOverride)
+		return *material.samplerOverride;
+	return defaultSampler;
+}
+
+const SamplerDescription& samplerFor(const MaterialDescription& material, TextureSlot slot)
+{
+	return samplerFor(material, textureAt(material, slot));
+}
+
 RenderState resolveRenderState(AlphaMode mode, bool doubleSided, float alphaCutoff)
 {
 	RenderState state;

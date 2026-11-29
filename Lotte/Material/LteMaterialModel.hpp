@@ -315,6 +315,14 @@ struct SamplerDescription {
 	bool operator==(const SamplerDescription&) const = default;
 };
 
+/**
+ * @brief The sampler a material falls back to: repeat wrapping, trilinear filtering.
+ *
+ * glTF's own default is "repeat, auto filter". A sampler has no "auto", so the model states
+ * the one the renderer uses, once, here - not as a default argument repeated in five places.
+ */
+inline constexpr SamplerDescription defaultSampler {};
+
 /** @brief One texture a material binds, with its coordinate set and optional transform. */
 struct TextureBinding {
 	/// @brief Index into the asset's texture table, or @ref NoIndex when unbound.
@@ -325,10 +333,20 @@ struct TextureBinding {
 	float factor = 1.0f;
 	/// @brief Per-binding UV transform.
 	UvTransform transform;
+	/**
+	 * @brief Sampler for this texture alone, when the material states one.
+	 *
+	 * This is glTF's own model - one sampler per texture - and it is the default: an asset
+	 * whose normal map clamps while its base colour repeats keeps both behaviours. When it
+	 * is empty, @ref MaterialDescription::samplerOverride applies; when that is empty too,
+	 * @ref defaultSampler applies.
+	 */
+	std::optional<SamplerDescription> sampler;
 
 	/// @brief True when a texture is bound.
 	[[nodiscard]] bool isBound() const noexcept { return texture != NoIndex; }
 };
+
 
 /** @brief One periodic function a script uses for colour, alpha, UVs or deformation. */
 struct WaveformSpec {
@@ -503,8 +521,12 @@ struct MaterialDescription {
 	float normalScale = 1.0f;
 	/// @brief Occlusion strength (`occlusionTexture.strength`).
 	float occlusionStrength = 1.0f;
-	/// @brief Sampler used by every binding of this material.
-	SamplerDescription sampler;
+	/// @brief Sampler applied to every binding that does not carry its own, when set.
+	///
+	/// Empty by default, because glTF gives every texture its own sampler. It is the
+	/// *opt-in* for a multi-texture material whose author decides that one sampler is the
+	/// whole story - a surface script writes it once instead of once per stage.
+	std::optional<SamplerDescription> samplerOverride;
 	/// @brief Surface flags from a script; `0` for a pure glTF material.
 	SurfaceFlags surfaceFlags = 0;
 	/// @brief Index of the surface script this material was resolved from, or @ref NoIndex.
@@ -528,6 +550,27 @@ struct MaterialDescription {
  */
 MH_LOTTE_API const TextureBinding& textureAt(const MaterialDescription& material,
 											 TextureSlot slot);
+
+/**
+ * @brief The sampler a binding is used with.
+ * @param material Material that owns the binding.
+ * @param slot Slot to resolve, or specify @p binding directly.
+ * @return The binding's own sampler, else the material's override, else
+ *         @ref defaultSampler.
+ */
+MH_LOTTE_API const SamplerDescription& samplerFor(const MaterialDescription& material,
+												  TextureSlot slot);
+
+/**
+ * @brief The sampler a binding is used with.
+ * @param material Material that owns the binding.
+ * @param binding Binding to resolve.
+ * @return The binding's own sampler, else the material's override, else
+ *         @ref defaultSampler.
+ */
+MH_LOTTE_API const SamplerDescription& samplerFor(const MaterialDescription& material,
+												  const TextureBinding& binding);
+
 
 /**
  * @brief Derives the render state glTF's material description implies.

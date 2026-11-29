@@ -46,6 +46,7 @@ SOURCES += \
     GFX/LteLightClusters.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
+    GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
     GFX/LteWriteableTexture2D.cpp \
@@ -85,6 +86,7 @@ HEADERS += \
     GFX/LteKaldiContext.hpp \
     GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
+    GFX/LteVertexFormat.hpp \
     GFX/LteOcclusion.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \

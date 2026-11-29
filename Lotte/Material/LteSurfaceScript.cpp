@@ -294,6 +294,39 @@ bool blendFrom(const std::vector<Token>& arguments, BlendState& blend, std::stri
 }
 
 /**
+ * @brief Parses `sampler <filter> <wrapS> [wrapT]`.
+ * @param arguments Tokens after the keyword.
+ * @param sampler Receives the sampler.
+ * @param problem Receives a message on failure.
+ * @return True when the arguments parsed.
+ *
+ * One directive for the whole sampler rather than a keyword per field, because a sampler is
+ * a small value and a script that states it once should state it in one line.
+ */
+bool samplerFrom(const std::vector<Token>& arguments, SamplerDescription& sampler,
+				 std::string& problem)
+{
+	if (arguments.size() < 2) {
+		problem = "sampler needs a filter and a wrap mode";
+		return false;
+	}
+	if (!parseSamplerFiltering(arguments[0].text, sampler.filtering)) {
+		problem = "unknown sampler filter '" + arguments[0].text + "'";
+		return false;
+	}
+	if (!parseSamplerWrapping(arguments[1].text, sampler.wrapS)) {
+		problem = "unknown wrap mode '" + arguments[1].text + "'";
+		return false;
+	}
+	sampler.wrapT = sampler.wrapS;
+	if (arguments.size() > 2 && !parseSamplerWrapping(arguments[2].text, sampler.wrapT)) {
+		problem = "unknown wrap mode '" + arguments[2].text + "'";
+		return false;
+	}
+	return true;
+}
+
+/**
  * @brief Applies one surface-level directive.
  * @param script Surface being filled.
  * @param tokens Whole line, keyword first.
@@ -445,6 +478,16 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.editorImage = arguments[0].text;
 		return;
 	}
+	if (matches(tokens[0], options, "sampler")) {
+		std::string problem;
+		SamplerDescription sampler;
+		if (!samplerFrom(arguments, sampler, problem)) {
+			fail(problem);
+			return;
+		}
+		script.sampler = sampler;
+		return;
+	}
 	if (matches(tokens[0], options, "stage")) {
 		fail("'stage' must be followed by a block on the next line");
 		return;
@@ -479,6 +522,16 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 		if (!need(1))
 			return;
 		stage.texture.texture = script.addTexturePath(arguments[0].text);
+		return;
+	}
+	if (matches(tokens[0], options, "sampler")) {
+		std::string problem;
+		SamplerDescription sampler;
+		if (!samplerFrom(arguments, sampler, problem)) {
+			fail(problem);
+			return;
+		}
+		stage.texture.sampler = sampler;
 		return;
 	}
 	if (matches(tokens[0], options, "textureAnimation", "animMap")) {
@@ -910,6 +963,7 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	// rather than polished chrome.
 	material.metallicFactor = 0.0f;
 	material.roughnessFactor = 1.0f;
+	material.samplerOverride = script.sampler;
 	material.state = script.state;
 	material.stages = script.stages;
 	if (!material.stages.empty())
@@ -988,6 +1042,20 @@ std::string pathOf(const SurfaceScript& script, std::uint32_t index)
 }
 
 /**
+ * @brief Writes one sampler as `sampler <filter> <wrapS> <wrapT>`.
+ * @param output Stream to write to.
+ * @param indent Indentation of the directive.
+ * @param sampler Sampler to write.
+ */
+void writeSampler(std::ostream& output, std::string_view indent,
+				  const SamplerDescription& sampler)
+{
+	output << indent << "sampler " << samplerFilteringName(sampler.filtering) << ' '
+		   << samplerWrappingName(sampler.wrapS) << ' ' << samplerWrappingName(sampler.wrapT)
+		   << '\n';
+}
+
+/**
  * @brief Writes one stage block.
  * @param output Stream to write to.
  * @param script Script that owns the stage.
@@ -998,6 +1066,8 @@ void writeStage(std::ostream& output, const SurfaceScript& script, const Materia
 	output << "\tstage\n\t{\n";
 	if (stage.texture.texture != NoIndex)
 		output << "\t\ttexture \"" << pathOf(script, stage.texture.texture) << "\"\n";
+	if (stage.texture.sampler)
+		writeSampler(output, "\t\t", *stage.texture.sampler);
 	if (!stage.animationFrames.empty()) {
 		output << "\t\ttextureAnimation";
 		for (const std::uint32_t frame : stage.animationFrames)
@@ -1101,6 +1171,8 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (!script.editorImage.empty())
 		output << "\teditorImage \"" << script.editorImage << "\"\n";
+	if (script.sampler)
+		writeSampler(output, "\t", *script.sampler);
 	if (script.state.cull != defaults.cull)
 		output << "\tcull " << cullModeName(script.state.cull) << '\n';
 	if (!script.state.depth.testEnabled)

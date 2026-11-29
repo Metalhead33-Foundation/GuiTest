@@ -468,6 +468,7 @@ SOURCES += \
     tests/ThemeDefinitionTests.cpp \
     tests/ThemedWidgetTests.cpp \
     tests/UdpTransportTests.cpp \
+    tests/VertexFormatTests.cpp \
     tests/WriteableTexture2DTests.cpp
 
 # The glTF importer is opt-in in Lotte (`qmake GLTF=1` there, see `Lotte/Lotte.pro`). Its

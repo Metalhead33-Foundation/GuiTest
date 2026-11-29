@@ -110,6 +110,12 @@ struct SurfaceScript {
 	std::vector<MaterialStage> stages;
 	/// @brief Tool-only preview texture (`editorImage`); never loaded by the renderer.
 	std::string editorImage;
+	/// @brief Sampler the script applies to every stage that does not state its own.
+	///
+	/// Empty when the script says nothing, which is the common case: a stage that binds a
+	/// texture gets the default sampler. Writing `sampler` once at surface level is the
+	/// opt-in for a multi-stage material whose passes share one sampler.
+	std::optional<SamplerDescription> sampler;
 	/// @brief Script-local texture name table; stage indices index into this.
 	std::vector<std::string> texturePaths;
 

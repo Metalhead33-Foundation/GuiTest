@@ -102,6 +102,7 @@ Surface directives:
 | `queue <name> [bias]` | `RenderQueue` plus a signed ordering bias |
 | `polygonOffset <factor> <units>` | decal and z-fighting surfaces |
 | `fog <on\|off>` | whether fog applies |
+| `sampler <filter> <wrapS> [wrapT]` | the sampler every stage uses unless it states its own |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -110,6 +111,7 @@ Stage directives:
 | Directive | Meaning |
 |---|---|
 | `texture "<path>"` | the pass's texture (a script-local path, see §3.1) |
+| `sampler <filter> <wrapS> [wrapT]` | the sampler *this* texture uses, overriding the surface's |
 | `textureAnimation "<a>" "<b>" ... <fps>` | a frame sequence and its rate |
 | `uvSource <base\|lightmap\|environment>` | which coordinates the pass samples |
 | `uvMod <scroll\|scale\|rotate\|stretch\|turbulent> <args>` | ordered UV modifications |
@@ -189,11 +191,14 @@ The mapping is the definition, and it lives next to the conversion
 | images and textures | `GltfImage` (buffer view, file, or an embedded URI that is not retained) and `GltfTexture`; **bytes are never decoded here** |
 | animations | `GltfAnimationSummary` only - see §7 |
 
-Two limitations are recorded rather than papered over. **One sampler per material**, where
-glTF allows one per texture: the material takes the sampler of its first bound texture, and
-a material whose normal map and base colour disagree already has a `KHR_texture_transform`
-problem worth fixing in the asset. And **one sampler description, not one per coordinate
-set**, for the same reason.
+**Samplers resolve in three steps**, and the first step is glTF's own model: a
+`TextureBinding` may carry its own sampler (one sampler per *texture*, the glTF rule and the
+default for every importer); if it does not, the material's `samplerOverride` applies - the
+opt-in for a multi-texture material whose author decided one sampler is the whole story; if
+that is empty too, `defaultSampler` (repeat, trilinear) applies. `samplerFor()` performs the
+resolution, so no caller re-implements it and no importer has to collapse two textures'
+samplers into one. A `.lss` script writes `sampler` at surface level for the override or in
+a stage for that stage's texture.
 
 Document indices are preserved everywhere: a message that names material 7 still names
 material 7 after the import, which matters when the log line and the file are compared.
@@ -269,21 +274,42 @@ graph's per-frame updates to exist first. The plan, so that the deferral stays a
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
   skinning is not a feature this engine will carry: it buys nothing a rigid palette does not,
   and it costs a second bone transform per joint.
-- **The joint palette is a device-side buffer.** First choice is an SSBO indexed by joint id,
-  which every backend has; the fallback for a device without storage buffers is a
-  frequently-updated float texture, one matrix per texel row. The "96 bits" question -
-  storing a quaternion plus translation in three 32-bit lanes and rebuilding the matrix in
-  the vertex shader - is a *bandwidth* decision, deferred until a palette exists to measure;
-  the model does not commit to a representation.
+- **The joint palette is a device-side buffer, and a UBO cannot be it.** A mat4 palette is
+  64 bytes per joint, so 256 joints is exactly 16 KiB - the floor the APIs guarantee
+  (`VkPhysicalDeviceLimits::maxUniformBufferRange` and the GL 3.3 minimum). One 256-bone
+  character would consume a draw's entire uniform budget, and per-draw palette rebinding
+  would break batching on top of that. Hence: an **SSBO indexed by joint id** as the primary
+  path, with a **frequently-updated float texture** (one matrix per texel row) as the
+  fallback for devices without storage buffers - the same "SSBO, texture fallback" idiom the
+  clustered light assignment already uses.
+- **Matrices or dual quaternions: still open, deliberately.** A dual quaternion is 8 floats
+  instead of 16 and blends better across joints, at the cost of a per-joint conversion and of
+  losing the shear a matrix can express (which this engine never wants). Nothing can settle it
+  before a palette exists to measure, so the model does not commit, and the *storage*
+  decision above is representation-agnostic. The "96 bits" idea - a quaternion plus
+  translation in three 32-bit lanes, the matrix rebuilt in the vertex shader - is a **packing
+  option inside** the matrix representation (it does not apply to a dual quaternion), and a
+  bandwidth decision for later, not a third representation.
+- **Assimp is the rig bridge.** Lotte already links Assimp at run time, and it provides what
+  this importer deliberately only summarises: `aiBone` chains with per-vertex
+  `mBoneWeights`, `aiAnimation` channels, and a material model a converter can map onto §5.
+  It is therefore the source for bones *and* a second opinion on materials - and, like
+  fastgltf, a dependency that may move to tooling later (deferred indefinitely, see §6.1).
+  Assimp does **not** cap influences per vertex, so the four-influence limit above is the
+  engine's, applied at import.
 - **Keyframes are baked.** glTF's `LINEAR`, `STEP` and `CUBICSPLINE` channels become one flat
   sampler table per animation (times plus values, strides included), uploaded once and read
   by the same shader that skins. An animated node's TRS then replaces the static TRS the
   importer stored - `GltfNode` already carries it.
 - **What must exist first:** the mesh builder that turns `GltfAccessor` metadata into vertex
-  and index buffers with `Kld::VertexDescriptor`s, and a frame-graph pass that updates the
-  palette before the skinned draws.
+  and index buffers with `Kld::VertexDescriptor`s (§8.1 is its vertex-format half), and a
+  frame-graph pass that updates the palette before the skinned draws.
 
-## 8. Instancing and batching
+A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
+`JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
+facts intact - the importer is not the part that is missing.
+
+## 8. Instancing, batching and vertex formats
 
 `EXT_mesh_gpu_instancing` is a node extension, so the importer reports it per node
 (`GltfNode::instanced`) and leaves the data as accessor metadata like every other attribute.
@@ -298,12 +324,67 @@ Two renderer strategies are planned and neither is implemented yet:
 The importer's part in both is done: document indices stay intact so the builder can group by
 them.
 
+### 8.1 Vertex formats: channels and a builder, not a struct per combination
+
+An imported mesh cannot have a compile-time vertex type. glTF offers up to eight UV sets,
+four colour sets, tangents, bitangents, joints and weights, and semantics it does not name;
+Assimp's `aiMesh` mirrors that (`mTextureCoords[8]`, `mColors[8]`, `mTangents`,
+`mBitangents`). Enumerating the combinations as structs - and writing a `Kld::VertexDescriptor`
+for each - is a permutation explosion with no upside.
+
+[`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) therefore does what Direct3D's
+Flexible Vertex Format did in 1996: **channels as an enum, storage as a `Kld::PrimitiveType`
+per channel, offsets and stride computed**. `VertexLayoutBuilder` names the channels and the
+packing; `VertexLayout` owns the attribute array that Kaldi's `std::span`-holding descriptor
+points into, and keeps that pointer valid across copies and moves.
+
+Three consequences are worth stating, because they are the decisions:
+
+- **Defaults are the shipping defaults, not the fat ones.** `F32x3` position and normals,
+  `F32x2` UVs, `UN8x4` colours, `U8x4` joints, `UN8x4` weights. A caller that wants
+  `F2x16` UVs writes one `with(channel, format)` call; nothing in the layer forces 32-bit
+  floats on a field that does not need them.
+- **Layout order is canonical, and locations are positions.** Kaldi's GL/Vulkan backends
+  address an attribute by its index in the descriptor array (semantic names exist for the
+  Direct3D input layout), so a channel's location is its *rank among the present channels*.
+  The builder sorts by the enum, so two layouts with the same channels agree; dropping a
+  channel shifts the ones after it, which is why a shader is authored per layout and why the
+  pipeline cache keys on the layout.
+- **Four generic channels, on purpose.** `Custom0`-`Custom3` carry a stream the header has no
+  name for (a splat mask set, a foliage pivot, a wind weight) by *channel packing* rather than
+  by a new semantic per project - the same answer a AAA pipeline gives when it packs four
+  greyscale masks into one RGBA attribute.
+
+What is deliberately absent: packed formats Kaldi cannot express yet (10-10-10-2 normals, an
+11-11-10), morph-target channels, per-instance streams (they need a divisor, not a channel)
+and multi-stream descriptors (one buffer binding, as Kaldi models it). Each is a change to
+one small layer, not a redesign.
+
+### 8.2 Morph targets: deferred
+
+Morph (blend-shape) animation - a face whose nose, jaw and chin follow sliders - is a feature
+this engine intends to support and has **not** designed yet. glTF expresses it as
+`primitives[].targets[]` (an array of attribute deltas) plus `mesh.weights` and per-node
+`weights`; the importer currently ignores both, and the plan is:
+
+- **A target is a channel, not a struct.** A morph target is per-vertex *deltas* for the
+  channels it touches, so it is the same channel vocabulary as §8.1 with an index: the
+  builder grows an optional second attribute array per target, and the shader blends by
+  weight in the vertex stage.
+- **Weights are uniform data, not vertex data.** A handful of scalars per mesh, uploaded like
+  the joint palette, which is why morph targets and skinning should land together: both are
+  "per-mesh parameters the vertex shader reads from a buffer".
+- **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`;
+  there is no new asset concept, only the existing weight vector.
+
+
 ## 9. What is tested
 
 | Suite | Covers |
 |---|---|
-| `SurfaceScriptTests.cpp` | every surface and stage directive, the Quake aliases and their switch, diagnostic line numbers, recovery, the writer's round trip, script-to-material conversion, texture path resolution, and the enum name tables |
-| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, sampler mapping, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, and a GLB container matching its JSON |
+| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler`), the Quake aliases and their switch, diagnostic line numbers, recovery, the writer's round trip, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
+| `VertexFormatTests.cpp` | primitive-type byte sizes against the Kaldi bitfield, offsets and stride for a channel set, packing (`F3x16`/`F2x16`/`UN8x4`), canonical ordering regardless of insertion order, channel override/removal, and that a copied or moved layout keeps its descriptor pointing at its own array |
+| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, and a GLB container matching its JSON |
 
 The glTF cases compile only with `GLTF=1`, because their symbols live in an opt-in
 translation unit; the surface-script cases always run, because the dialect has no dependency.
@@ -316,6 +397,14 @@ translation unit; the surface-script cases always run, because the dialect has n
 - [fastgltf](https://github.com/spnda/fastgltf) - the reader behind the opt-in importer.
 - [Quake 3 shader manual](https://graphics.stanford.edu/courses/cs448-00-spring/q3ashader_manual.pdf) -
   the dialect this one is a rebranding of; §4 is the difference list.
+- [opengl-tutorial.org #22](https://ogldev.org/www/tutorial22/tutorial22.html) and
+  [#38](https://ogldev.org/www/tutorial38/tutorial38.html) - the Assimp mesh-loading and
+  skeletal-animation walkthroughs §7 and §8.1 answer; the second is also the source of the
+  256-bone estimate the palette section disproves for UBOs.
+- [Assimp `aiMesh` reference](https://documentation.help/assimp/structai_mesh.html) - the
+  per-vertex vocabulary (§8.1) that `LteVertexFormat` generalises into channels.
+- [`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
+  the layout builder.
 - [`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp) - the model these notes
   describe.
 - [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp) and

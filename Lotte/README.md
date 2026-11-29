@@ -193,6 +193,7 @@ context.endFrame();
 | Header | Contents |
 |---|---|
 | `Gui/LteGuiVertex.hpp` | `ColouredGuiVertex`, `TexturedGuiVertex`, `ColouredTexturedGuiVertex` with Kaldi `VertexDescriptor`s, and `appendGlyphVertices()` |
+| `GFX/LteVertexFormat.hpp` / `.cpp` | Vertex layouts from a *channel set* instead of a struct per combination: `VertexChannel` (position, normal, tangent, 4 colour sets, 8 UV sets, two joint/weight sets, four custom channels), a `Kld::PrimitiveType` per channel with packing defaults, and `VertexLayoutBuilder`/`VertexLayout` computing offsets, stride and the `Kld::VertexDescriptor` Kaldi consumes. The FVF answer to the import permutation problem; `docs/graphics/MATERIALS.md` §8.1 |
 | `Gui/LteGuiRenderCache.hpp` | `GuiGeometryBatch<Vertex>` - CPU vertex/index cache that records create/resize/upload, bind and indexed draw commands, with an explicit sub-range |
 | `Gui/LteGuiRenderer.hpp` | GUI primitive vocabulary (`ColouredQuad`, `GradientQuad`, `TexturedQuad`, ...) and the abstract `GuiRenderer` with its bulk-submission helpers |
 | `Gui/LteGuiRenderable.hpp` / `.cpp` | Abstract `Renderable` node: local/accumulated z-index, two `updateRenderList()` overloads (optional min/max tracking), stable painting-order sort and child-iteration callbacks |
@@ -268,7 +269,13 @@ However, this decision is to be revisited in the future - just like [the potenti
       records that an asset has them (summaries, joint lists, `GltfNode::instanced`) and the
       plan - hard skinning only, a joint palette in an SSBO or a float texture, baked
       keyframes - is written down in `docs/graphics/MATERIALS.md` §7-§8. The mesh builder
-      that turns `GltfAccessor` metadata into Kaldi buffers is the missing piece.
+      that turns `GltfAccessor` metadata into Kaldi buffers is the missing piece; its
+      vertex-format half exists (`GFX/LteVertexFormat`).
+- [ ] Morph (blend-shape) targets are **deferred with a plan**: glTF's
+      `primitives[].targets[]` and the weight vectors are ignored by the importer today, and
+      `docs/graphics/MATERIALS.md` §8.2 records why they belong with the skinning palette
+      (both are per-mesh parameters the vertex shader reads from a buffer) rather than with
+      the vertex layout itself.
 - [x] A GUI base hierarchy exists: `Renderable`, `Widget`, `TexturedWidget` and
       `RootNode`, plus the abstract `Theme`/`ThemeSkin`/`ThemeMetrics` contract.
       `TexturedWidget` selects its atlas rectangle from the state bitmask and is

@@ -40,9 +40,11 @@ textures/sfx/cloudshadow
     polygonOffset -1 -2
     fog off
     editorImage "textures/sfx/cloudshadow_ed.tga"
+    sampler trilinear clamp border
     stage
     {
         texture "textures/sfx/cloudshadow.tga"
+        sampler nearest repeat
         uvMod scroll 0.05 0.1
         uvMod stretch 0.2 wave triangle 0.5 0.5 0 2
         colourGen wave sine 0.6 0.4 0 1
@@ -105,6 +107,10 @@ TEST_CASE("A surface script parses every surface directive", "[material][script]
 	CHECK(script.state.polygonOffsetUnits == Catch::Approx(-2.0f));
 	CHECK_FALSE(script.state.fog);
 	CHECK(script.editorImage == "textures/sfx/cloudshadow_ed.tga");
+	REQUIRE(script.sampler.has_value());
+	CHECK(script.sampler->filtering == Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR);
+	CHECK(script.sampler->wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	CHECK(script.sampler->wrapT == Kld::SamplerWrapping::CLAMP_TO_BORDER);
 }
 
 TEST_CASE("A surface script parses stages in order", "[material][script]")
@@ -121,6 +127,10 @@ TEST_CASE("A surface script parses stages in order", "[material][script]")
 
 	const MaterialStage& first = script.stages[0];
 	CHECK(first.texture.texture == 0);
+	REQUIRE(first.texture.sampler.has_value());
+	CHECK(first.texture.sampler->filtering == Kld::SamplerFiltering::NEAREST);
+	CHECK(first.texture.sampler->wrapS == Kld::SamplerWrapping::REPEAT);
+	CHECK(first.texture.sampler->wrapT == Kld::SamplerWrapping::REPEAT);
 	REQUIRE(first.uvModifiers.size() == 2);
 	CHECK(first.uvModifiers[0].kind == UvModifierKind::Scroll);
 	CHECK(first.uvModifiers[0].scroll.x == Catch::Approx(0.05f));
@@ -239,11 +249,13 @@ TEST_CASE("The writer round-trips the parser's output", "[material][script]")
 	CHECK(after.name == before.name);
 	CHECK(after.surfaceFlags == before.surfaceFlags);
 	CHECK(after.editorImage == before.editorImage);
+	CHECK(after.sampler == before.sampler);
 	CHECK(after.state == before.state);
 	CHECK(after.texturePaths == before.texturePaths);
 	REQUIRE(after.stages.size() == before.stages.size());
 	for (std::size_t index = 0; index < before.stages.size(); ++index) {
 		CHECK(after.stages[index].texture.texture == before.stages[index].texture.texture);
+		CHECK(after.stages[index].texture.sampler == before.stages[index].texture.sampler);
 		CHECK(after.stages[index].uvModifiers.size() == before.stages[index].uvModifiers.size());
 		CHECK(after.stages[index].deforms.size() == before.stages[index].deforms.size());
 		CHECK(after.stages[index].colour.source == before.stages[index].colour.source);
@@ -254,7 +266,7 @@ TEST_CASE("The writer round-trips the parser's output", "[material][script]")
 TEST_CASE("A script becomes a material without a second material system", "[material][script]")
 {
 	const std::string text = "textures/glass\n{\n    surfaceParm trans\n    surfaceParm noLighting\n"
-							"    cull none\n    blend alpha\n    stage\n    {\n"
+							"    cull none\n    blend alpha\n    sampler linear repeat\n    stage\n    {\n"
 							"        texture \"textures/glass.tga\"\n    }\n}\n";
 	std::istringstream input(text);
 	std::vector<SurfaceScript> scripts;
@@ -265,6 +277,9 @@ TEST_CASE("A script becomes a material without a second material system", "[mate
 	CHECK(material.name == "textures/glass");
 	CHECK(material.script == 4);
 	CHECK(material.unlit);
+	REQUIRE(material.samplerOverride.has_value());
+	CHECK(material.samplerOverride->filtering == Kld::SamplerFiltering::LINEAR);
+	CHECK(material.samplerOverride->wrapS == Kld::SamplerWrapping::REPEAT);
 	CHECK(material.alphaMode == AlphaMode::Blend);
 	CHECK(material.doubleSided);
 	CHECK(material.metallicFactor == Catch::Approx(0.0f));
@@ -297,6 +312,33 @@ TEST_CASE("Texture paths resolve through a caller-supplied table", "[material][s
 	CHECK(resolved.stages.front().animationFrames[0] == 7);
 	CHECK(resolved.stages.front().animationFrames[1] == 9);
 	CHECK(resolved.stages.front().animationFps == Catch::Approx(8.0f));
+}
+
+TEST_CASE("A sampler resolves per binding, then per material, then by default", "[material]")
+{
+	MaterialDescription material;
+	// 1. Nothing set anywhere: the model's default sampler applies.
+	CHECK(&samplerFor(material, TextureSlot::BaseColour) == &defaultSampler);
+
+	// 2. A material-wide override is the opt-in for a multi-texture surface.
+	SamplerDescription override;
+	override.filtering = Kld::SamplerFiltering::NEAREST;
+	override.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	material.samplerOverride = override;
+	CHECK(samplerFor(material, TextureSlot::Normal).filtering == Kld::SamplerFiltering::NEAREST);
+
+	// 3. A binding's own sampler wins over the override, which is glTF's model.
+	SamplerDescription own;
+	own.filtering = Kld::SamplerFiltering::LINEAR;
+	own.wrapS = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	material.textures[static_cast<std::size_t>(TextureSlot::Normal)].sampler = own;
+	CHECK(samplerFor(material, TextureSlot::Normal).filtering
+		  == Kld::SamplerFiltering::LINEAR);
+	CHECK(samplerFor(material, TextureSlot::Normal).wrapS
+		  == Kld::SamplerWrapping::MIRRORED_REPEAT);
+	// ... and the other slots still take the override.
+	CHECK(samplerFor(material, TextureSlot::BaseColour).filtering
+		  == Kld::SamplerFiltering::NEAREST);
 }
 
 TEST_CASE("Every enum name table round-trips", "[material][model]")

@@ -705,19 +705,22 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 	for (const fastgltf::Accessor& accessor : source.accessors)
 		asset.accessors.push_back(accessorFrom(accessor));
 
-	// A material's sampler comes from the first bound texture, because the unified model
-	// carries one sampler per material while glTF allows one per texture. A material whose
-	// two textures use different samplers therefore keeps the base colour's.
+	// glTF gives every texture its own sampler, and so does this model: each binding takes
+	// the sampler of *its own* texture. The material-wide override stays unset here - it is
+	// the opt-in a hand-written multi-texture material uses, not something an importer
+	// should invent.
 	for (Material::MaterialDescription& material : asset.materials) {
-		for (const Material::TextureBinding& binding : material.textures) {
+		for (Material::TextureBinding& binding : material.textures) {
 			if (!binding.isBound() || binding.texture >= asset.textures.size())
 				continue;
 			const std::uint32_t sampler = asset.textures[binding.texture].sampler;
-			if (sampler != Material::NoIndex && sampler < asset.samplers.size()) {
-				material.sampler = asset.samplers[sampler];
-				break;
-			}
+			if (sampler != Material::NoIndex && sampler < asset.samplers.size())
+				binding.sampler = asset.samplers[sampler];
 		}
+		// Stage 0 mirrors the base-colour binding, so it takes the resolved sampler too.
+		if (!material.stages.empty())
+			material.stages.front().texture
+				= material.textures[static_cast<std::size_t>(Material::TextureSlot::BaseColour)];
 	}
 
 	for (const fastgltf::Mesh& mesh : source.meshes) {
