@@ -335,3 +335,37 @@ TEST_CASE("Elvavena math: the unit clamp, the byte quantizer and the easing", "[
 }
 
 
+
+namespace {
+
+using namespace Elv::Util::literals;
+
+/// @brief A compile-time identifier: the literal's real payoff.
+constexpr Elv::Util::Uuid PanelId = "{6f9619ff-8b86-d011-b42d-00c04fc964ff}"_guid;
+
+/// @brief A type keyed by an identifier, which only works while the value is `constexpr`.
+template <Elv::Util::Uuid Id> struct Tagged {
+static constexpr Elv::Util::Uuid id = Id;
+};
+
+using PanelTag = Tagged<PanelId>;
+
+} // namespace
+
+TEST_CASE("Elvavena Uuid: the literal parses at compile time", "[elvavena][uuid]")
+{
+// These two are the contract: the bytes are right at compile time, and the compile-time
+// parser and the run-time one produce the same value.
+static_assert(PanelId.bytes[0] == 0x6f, "the literal must decode its first byte");
+static_assert(PanelId.bytes[15] == 0xff, "the literal must decode its last byte");
+static_assert(*Elv::Util::Uuid::tryParse("6f9619ff-8b86-d011-b42d-00c04fc964ff") == PanelId,
+  "the constexpr parser and the literal must agree");
+
+REQUIRE(PanelId.toString() == "{6f9619ff-8b86-d011-b42d-00c04fc964ff}");
+REQUIRE(PanelTag::id == PanelId);
+// The run-time parser accepts the upper-case spelling of the same value.
+REQUIRE(Elv::Util::Uuid::fromString("6F9619FF-8B86-D011-B42D-00C04FC964FF") == PanelId);
+
+constexpr Elv::Util::Uuid Nil = "00000000-0000-0000-0000-000000000000"_guid;
+REQUIRE(Nil.isNil());
+}

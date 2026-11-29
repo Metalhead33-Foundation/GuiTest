@@ -721,6 +721,133 @@ MH_EUPH_API void simplexNoise2D(const SimplexPermutationTable& perm, std::span<f
 
 ///@}
 
+/// @name Structured patterns (checker, grid, waves)
+///@{
+
+/**
+ * @brief Hashes one integer lattice cell to `[0, 1]`.
+ * @param cellX Cell coordinate along X; negatives are fine.
+ * @param cellY Cell coordinate along Y; negatives are fine.
+ * @param seed Hash seed.
+ * @return A deterministic value in `[0, 1]` for that cell.
+ *
+ * This is the primitive every *structured* pattern needs and the noise had no public name
+ * for: a brick's hue, a plank's grain offset, a tile's palette index, a star's brightness and
+ * a speckle's placement are all "one random value per cell", not "a smooth field". The hash is
+ * the same integer mix the hashed lattice noise uses, so a cell value and a lattice sample
+ * agree about what cell they are in.
+ *
+ * @note Consecutive cells are independent by construction; there is no correlation to exploit
+ *       and none to worry about.
+ */
+MH_EUPH_API float cellRandom2D(std::int32_t cellX, std::int32_t cellY, std::uint32_t seed) noexcept;
+
+/**
+ * @brief Checkerboard pattern: 0 or 1 per cell.
+ * @param x Sample position in pixels.
+ * @param y Sample position in pixels.
+ * @param cellSize Cell edge in pixels; zero or negative returns 0.
+ * @return 1 on odd cells, 0 on even ones.
+ * @note Unfiltered by design: a checker is a calibration pattern, and anti-aliasing it here
+ *       would hide the aliasing a caller is trying to see.
+ */
+MH_EUPH_API float checker2D(float x, float y, float cellSize) noexcept;
+
+/**
+ * @brief Fills a flat, row-major image with a checkerboard.
+ * @param output Destination samples; `width * height` entries are written.
+ * @param width Destination width in samples.
+ * @param height Destination height in samples.
+ * @param cellSize Cell edge in samples; zero or negative fills with zeros.
+ * @throws std::invalid_argument When the destination span is too small.
+ */
+MH_EUPH_API void checker2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
+						   float cellSize);
+
+/**
+ * @brief Grid-line mask: 1 on a cell boundary, 0 inside a cell.
+ * @param x Sample position in pixels.
+ * @param y Sample position in pixels.
+ * @param cellSize Cell edge in pixels; zero or negative returns 0.
+ * @param thickness Full width of the line in pixels; zero or negative returns 0.
+ * @return A soft-edged mask, 1 within half the thickness and fading to 0 at @p thickness.
+ */
+MH_EUPH_API float gridMask2D(float x, float y, float cellSize, float thickness) noexcept;
+
+/**
+ * @brief Fills a flat, row-major image with a grid-line mask.
+ * @param output Destination samples; `width * height` entries are written.
+ * @param width Destination width in samples.
+ * @param height Destination height in samples.
+ * @param cellSize Cell edge in samples.
+ * @param thickness Full width of the line in samples.
+ * @throws std::invalid_argument When the destination span is too small.
+ */
+MH_EUPH_API void gridMask2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
+							float cellSize, float thickness);
+
+/** @brief The four periodic waveforms a stripe or ripple recipe needs. */
+enum class Waveform : std::uint8_t {
+	Sine,     /**< Smooth, `0` at the start of each cycle. */
+	Triangle, /**< Linear up then down. */
+	Sawtooth, /**< Linear ramp, `0` to just under `1`. */
+	Square    /**< Two levels, duty-cycle controlled. */
+};
+
+/**
+ * @brief Evaluates a waveform at a phase measured in turns.
+ * @param kind Waveform to evaluate.
+ * @param phase Position in cycles; `1.0` is one full turn, negatives wrap.
+ * @param dutyCycle High fraction of a square wave, in `(0, 1)`; ignored by the others.
+ * @return The waveform value in `[0, 1]`.
+ *
+ * Everything is in **turns**, not radians: a recipe says "eight rings across this plank" and
+ * writes `phase = distance * 8`, which is the arithmetic a texture wants. `std::sin` is used
+ * only by the sine case.
+ */
+MH_EUPH_API float waveform(Waveform kind, float phase, float dutyCycle = 0.5f) noexcept;
+
+/**
+ * @brief Sine wave, `0` at every integer phase.
+ * @param phase Position in cycles.
+ * @return A value in `[0, 1]`.
+ */
+MH_EUPH_API float sineWave(float phase) noexcept;
+
+/**
+ * @brief Triangle wave, `0` at every integer phase.
+ * @param phase Position in cycles.
+ * @return A value in `[0, 1]`.
+ */
+MH_EUPH_API float triangleWave(float phase) noexcept;
+
+/**
+ * @brief Sawtooth wave, rising from `0` towards `1` over one cycle.
+ * @param phase Position in cycles.
+ * @return A value in `[0, 1)`.
+ */
+MH_EUPH_API float sawtoothWave(float phase) noexcept;
+
+/**
+ * @brief Square wave.
+ * @param phase Position in cycles.
+ * @param dutyCycle High fraction of the cycle, clamped into `(0, 1)`.
+ * @return 1 during the high part, 0 otherwise.
+ */
+MH_EUPH_API float squareWave(float phase, float dutyCycle = 0.5f) noexcept;
+
+/**
+ * @brief Fills a span with a periodic waveform across its whole length.
+ * @param output Destination samples.
+ * @param kind Waveform to fill with.
+ * @param cycles Number of full turns across the span; zero fills with the waveform at phase 0.
+ * @param dutyCycle High fraction of a square wave, in `(0, 1)`.
+ */
+MH_EUPH_API void wavePattern1D(std::span<float> output, Waveform kind, float cycles,
+							   float dutyCycle = 0.5f);
+
+///@}
+
 /// @name Voronoi / Worley noise over explicit points
 ///@{
 

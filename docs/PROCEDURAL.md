@@ -2,8 +2,9 @@
 
 *Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are*
 
-Status: policy note (revision 1 — 2026-11-26). It owns the JSON rule, the "enums over
-strings" rule, what was salvaged from the old trees and what was deliberately dropped.
+Status: policy note (revision 2 — 2026-11-28). It owns the JSON rule, the "enums over
+strings" rule, what was salvaged from the old trees and what was deliberately dropped, the
+structured-pattern primitives and the natural-material library that compose them.
 The API reference lives in the headers ([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp),
 `Lotte/Procedural/*`,
 [`LteThemeDefinition.hpp`](../Lotte/Gui/LteThemeDefinition.hpp)); the module pages list
@@ -150,6 +151,74 @@ Practical rules that follow from the above:
   detail;
 - sample a stretched field in a rotated frame, and only ever with **one** octave.
 
+### 5.1 The structured patterns
+
+Noise is a field. A brick wall, a checker calibration grid, a water ripple and a galaxy's star
+field are not fields; they are *structures*, and thresholding an fbm into one is how a brick
+wall ends up looking like mud. `EuphNoise.hpp` therefore has a small pattern section next to the
+noise:
+
+| Primitive | Answers | Used by |
+|---|---|---|
+| `cellRandom2D(x, y, seed)` | one random value per integer cell | brick hues, speckles, pores, stars |
+| `checker2D(x, y, cellSize)` | 0/1 parity per cell, plus a fill overload | calibration, UV tests, tile masks |
+| `gridMask2D(x, y, cellSize, thickness)` | a soft line on the cell boundaries | mortar, seams, plating |
+| `waveform(kind, phase, duty)` and `sineWave`/`triangleWave`/`sawtoothWave`/`squareWave` | periodic shaping in **turns** | rings, veins, ripples, bands |
+| `wavePattern1D(span, kind, cycles, duty)` | a filled stripe/ramp image | ramps, gradients, calibration strips |
+
+Three rules are baked into that table:
+
+- **Phase is in turns, not radians.** A recipe says "eight rings across this plank" and writes
+  `phase = distance * 8`; requiring `2π` at every call site invites a factor-of-tau bug in every
+  recipe.
+- **Degenerate parameters return instead of dividing.** `cellSize <= 0` has no cells,
+  `thickness <= 0` has no line, and a zero duty cycle is an always-low square wave. A caller
+  that passes zero by accident gets a defined picture, not a NaN.
+- **The checker is unfiltered on purpose.** It is a calibration pattern; anti-aliasing it hides
+  the aliasing a caller is trying to see. The grid mask, which is a texture component, is soft
+  at its edge instead.
+
+Gradients and ramps need no primitive of their own: they are `Elv::Util::lerp` between two tones
+with a `smoothStep`-shaped or linear factor, both of which already exist and are shared.
+
+### 5.2 The material library
+
+`Lotte/Procedural/LteGuiMaterials.hpp` paints the furniture of a fantasy interface (slate,
+gold, gems, parchment). `Lotte/Procedural/LteMaterialLibrary.hpp` paints the world around it,
+and both use the same contract - a material is `(position, signedDistance) -> MaterialSample`,
+a pure per-pixel function of position.
+
+| Family | Recipes | Structure |
+|---|---|---|
+| Wood | oak, walnut, cherry, ebony, pine | a warped sine across the grain for rings, one stretched octave for fibre, cell hashes for pores |
+| Stone | marble (white/green/black/rose), granite (grey/red/dark/beige) | a warped sine ridge for veins, or a mottled field plus two cell-hash speckle channels |
+| Metal | brushed steel, with optional edge corrosion | stretched one-octave detail along the brush, cell hashes across it for scratches, the layer's signed distance for where rust can appear |
+| Masonry | running-bond brick | a cell grid with a half-brick row offset, a `smoothStep` joint, one cell hash per brick for its tone |
+| Ground | sand, snow, dirt | triangle-wave ripples or fbm drifts, cell-hash sparkle/pebbles, an fbm ridge for cracks |
+| Terrain | a band blend over a caller-supplied height field | the two layers the pixel sits between, cross-faded over a blend width; the elevation itself is the caller's noise |
+| Atmosphere | water, clouds | two crossing warped waves plus a foam mask, or a broad and a fine fbm for coverage |
+| Space | galaxy | a warped sine band, a two-colour fbm nebula, cell-hash stars above a high threshold |
+
+Every recipe is the same three steps, which is what makes them reviewable side by side:
+
+1. a **structure** (ring, vein, joint, band, cell) from a waveform, a grid or a cell hash;
+2. a **warp** of that structure's coordinate by low-frequency fbm, so it is not a mathematical
+   pattern;
+3. a **surface** (albedo tint, grain height, metalness/gloss) from the structure plus one-octave
+   detail.
+
+What the library deliberately does not do:
+
+- **No GPU path.** Each recipe is a per-pixel function, so it *can* be a compute shader, and
+  §7 keeps that as the plan; the CPU version is the reference image and the editor-time path.
+- **No world generation.** `terrainMaterial` blends the ground bands a height field puts a pixel between; producing that field (and deciding what a mountain is) is the caller's job, because it is a gameplay and art decision, not a texturing one.
+- **No volumetric or animated materials.** These are flat 2D textures; a 3D world projects them
+  onto surfaces. Animation is a time parameter the caller would add, and none of the recipes
+  promises it yet.
+- **No lighting.** Water cannot refract and metal cannot reflect, because a material answers
+  albedo and micro-height, and `SurfaceCanvas::shade` (or a future shader) answers light.
+
+
 ## 6. What the theme schema owns
 
 `ThemeDefinition` is the data form of `LteTheme.hpp`'s interface: atlases (file or
@@ -222,6 +291,8 @@ resolution: those are layout decisions that run once per theme.
   degenerate-input rules.
 - [`Lotte/Procedural/LteSurfaceCanvas.hpp`](../Lotte/Procedural/LteSurfaceCanvas.hpp) -
   the painter and the lighting pass.
+- [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
+  the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
 - [`Lotte/Gui/LteThemeDefinition.hpp`](../Lotte/Gui/LteThemeDefinition.hpp) - the theme
   data form and `DefinitionTheme`.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) - the comment and note-tree policy this note

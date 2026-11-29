@@ -41,10 +41,12 @@ SOURCES += \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
     GFX/LteKaldiContext.cpp \
+    GFX/LteOcclusion.cpp \
     GFX/LteLightClusters.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteEmbeddedShader.cpp \
+    GFX/LteFrameGraph.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/LteCursor.cpp \
     Gui/LteGuiRenderable.cpp \
@@ -58,6 +60,7 @@ SOURCES += \
     Gui/LteThemeCss.cpp \
     Procedural/LteGuiAtlas.cpp \
     Procedural/LteGuiMaterials.cpp \
+    Procedural/LteMaterialLibrary.cpp \
     Procedural/LteSurfaceCanvas.cpp \
     Text/LteCssStyle.cpp \
     Text/LteFontAtlas.cpp \
@@ -79,9 +82,11 @@ HEADERS += \
     GFX/LteKaldiContext.hpp \
     GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
+    GFX/LteOcclusion.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
+    GFX/LteFrameGraph.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \
@@ -100,6 +105,7 @@ HEADERS += \
     Procedural/LteGuiAtlas.hpp \
     Procedural/LteGuiAtlasParts.hpp \
     Procedural/LteGuiMaterials.hpp \
+    Procedural/LteMaterialLibrary.hpp \
     Procedural/LteSdf.hpp \
     Procedural/LteSurfaceCanvas.hpp \
     LteKld.hpp \
@@ -122,6 +128,8 @@ HEADERS += \
 
 DISTFILES += \
     ../docs/graphics/CLUSTERED_LIGHTS.md \
+    ../docs/graphics/CULLING.md \
+    ../docs/graphics/FRAME_GRAPH.md \
     ../docs/text/MML_CSS.md \
     ../docs/text/index.md \
     Lotte.pri \

@@ -8,6 +8,7 @@
  * inputs, and a brute-force cross-check of the tile Voronoi's distances and cell
  * indices.
  */
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
 #include <algorithm>
@@ -318,4 +319,112 @@ TEST_CASE("Euphemy noise: the octave walk handles rotation, lacunarity and no oc
 	const float plain = latticeFbm2D(3.5f, -1.25f, 5u, 4, 0.0f);
 	REQUIRE(plain == latticeFbm2D(3.5f, -1.25f, 5u, 4));
 	REQUIRE(plain != latticeFbm2D(3.5f, -1.25f, 5u, 4, 0.7f));
+}
+
+TEST_CASE("Euphemy noise: the waveforms are periodic and bounded", "[noise][pattern]")
+{
+	// Zero at every integer phase, one at every half phase, for the two smooth shapes.
+	for (const float phase : { 0.0f, 1.0f, 2.0f, -1.0f, -2.0f }) {
+		REQUIRE(sineWave(phase) == Catch::Approx(0.0f).margin(1e-6f));
+		REQUIRE(triangleWave(phase) == Catch::Approx(0.0f).margin(1e-6f));
+	}
+	REQUIRE(sineWave(0.5f) == Catch::Approx(1.0f).margin(1e-6f));
+	REQUIRE(triangleWave(0.5f) == Catch::Approx(1.0f).margin(1e-6f));
+	REQUIRE(triangleWave(0.25f) == Catch::Approx(0.5f).margin(1e-6f));
+	// The sawtooth ramps and the square switches; both wrap for negative phases.
+	REQUIRE(sawtoothWave(0.25f) == Catch::Approx(0.25f));
+	REQUIRE(sawtoothWave(-0.25f) == Catch::Approx(0.75f));
+	REQUIRE(squareWave(0.25f) == 1.0f);
+	REQUIRE(squareWave(0.75f) == 0.0f);
+	REQUIRE(squareWave(0.25f, 0.9f) == 1.0f);
+	REQUIRE(squareWave(0.75f, 0.9f) == 1.0f);
+	// A degenerate duty cycle is still a defined answer instead of a coin flip.
+	REQUIRE(squareWave(0.5f, 0.0f) == 0.0f);
+	REQUIRE(squareWave(0.5f, 1.0f) == 1.0f);
+
+	for (std::size_t index = 0; index < 256; ++index) {
+		const float phase = static_cast<float>(index) / 17.0f - 7.0f;
+		for (const Waveform kind : { Waveform::Sine, Waveform::Triangle, Waveform::Sawtooth,
+ Waveform::Square }) {
+			const float value = waveform(kind, phase);
+			REQUIRE(value >= 0.0f);
+			REQUIRE(value <= 1.0f);
+		}
+	}
+}
+
+TEST_CASE("Euphemy noise: wavePattern1D spans the requested cycles", "[noise][pattern]")
+{
+	std::vector<float> pattern(65);
+	wavePattern1D(std::span<float>(pattern), Waveform::Sine, 2.0f);
+	// 65 samples over two cycles: a trough at both ends and at the halfway point, a crest at
+	// the quarter points, and half height in between.
+	REQUIRE(pattern.front() == Catch::Approx(0.0f).margin(1e-6f));
+	REQUIRE(pattern[16] == Catch::Approx(1.0f).margin(1e-6f));
+	REQUIRE(pattern[32] == Catch::Approx(0.0f).margin(1e-6f));
+	REQUIRE(pattern[48] == Catch::Approx(1.0f).margin(1e-6f));
+	REQUIRE(pattern.back() == Catch::Approx(0.0f).margin(1e-6f));
+	REQUIRE(pattern[8] == Catch::Approx(0.5f).margin(1e-6f));
+
+	// Zero cycles is a constant, and an empty span is not touched.
+	std::vector<float> constant(8);
+	wavePattern1D(std::span<float>(constant), Waveform::Triangle, 0.0f);
+	for (const float value : constant) REQUIRE(value == 0.0f);
+	std::vector<float> empty;
+	wavePattern1D(std::span<float>(empty), Waveform::Sine, 3.0f);
+}
+
+TEST_CASE("Euphemy noise: the checkerboard alternates and the grid mask has lines", "[noise][pattern]")
+{
+	REQUIRE(checker2D(0.0f, 0.0f, 8.0f) == 0.0f);
+	REQUIRE(checker2D(8.0f, 0.0f, 8.0f) == 1.0f);
+	REQUIRE(checker2D(0.0f, 8.0f, 8.0f) == 1.0f);
+	REQUIRE(checker2D(8.0f, 8.0f, 8.0f) == 0.0f);
+	// Negative coordinates keep the same parity rule.
+	REQUIRE(checker2D(-1.0f, 0.0f, 8.0f) == 1.0f);
+	// A degenerate cell has no cells to be odd or even.
+	REQUIRE(checker2D(3.0f, 4.0f, 0.0f) == 0.0f);
+
+	std::vector<float> checker(8 * 8);
+	checker2D(std::span<float>(checker), 8, 8, 2.0f);
+	REQUIRE(checker[0] == 0.0f);
+	REQUIRE(checker[2] == 1.0f);
+	REQUIRE(checker[2 * 8 + 0] == 1.0f);
+	REQUIRE(checker[2 * 8 + 2] == 0.0f);
+
+	// The grid mask is one on a cell boundary and zero in the middle of a cell.
+	REQUIRE(gridMask2D(0.0f, 4.0f, 8.0f, 2.0f) == Catch::Approx(1.0f));
+	REQUIRE(gridMask2D(4.0f, 4.0f, 8.0f, 2.0f) == Catch::Approx(0.0f));
+	REQUIRE(gridMask2D(8.0f, 4.0f, 8.0f, 2.0f) == Catch::Approx(1.0f));
+	REQUIRE(gridMask2D(4.0f, 4.0f, 8.0f, 0.0f) == 0.0f);
+
+	std::vector<float> grid(8 * 8);
+	gridMask2D(std::span<float>(grid), 8, 8, 4.0f, 2.0f);
+	REQUIRE(grid[0] == Catch::Approx(1.0f));          // a cell corner is on both lines
+	REQUIRE(grid[0 * 8 + 4] == Catch::Approx(1.0f));  // the vertical line at x = 4
+	REQUIRE(grid[4 * 8 + 0] == Catch::Approx(1.0f));  // the horizontal line at y = 4
+	REQUIRE(grid[2 * 8 + 2] == Catch::Approx(0.0f));  // the centre of the first cell
+}
+
+TEST_CASE("Euphemy noise: cellRandom2D is a stable per-cell hash", "[noise][pattern]")
+{
+	const float first = cellRandom2D(3, 4, 7u);
+	REQUIRE(first == cellRandom2D(3, 4, 7u));
+	REQUIRE(first >= 0.0f);
+	REQUIRE(first <= 1.0f);
+	REQUIRE(first != cellRandom2D(4, 4, 7u));
+	REQUIRE(first != cellRandom2D(3, 4, 8u));
+	// Negative cells are ordinary cells, not a hole in the hash.
+	REQUIRE(cellRandom2D(-3, 4, 7u) == cellRandom2D(-3, 4, 7u));
+	REQUIRE(cellRandom2D(-3, 4, 7u) != first);
+
+	// The distribution is roughly uniform, which is what a brick or star palette needs.
+	int buckets[4] = { 0, 0, 0, 0 };
+	for (int y = 0; y < 32; ++y) {
+		for (int x = 0; x < 32; ++x) {
+			const float value = cellRandom2D(x, y, 11u);
+			++buckets[std::min(3, int(value * 4.0f))];
+		}
+	}
+	for (const int count : buckets) REQUIRE(count > 128);
 }

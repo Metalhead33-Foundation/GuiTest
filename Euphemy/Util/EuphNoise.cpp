@@ -820,6 +820,110 @@ float latticeGradientFbm2D(float x, float y, std::uint32_t seed, std::uint32_t o
 	return normalisation > 0.0f ? sum / normalisation : 0.0f;
 }
 
+// Structured patterns. These are deliberately not noise: a brick is not a smooth field, and
+// building one out of thresholded fbm is how a wall starts to look like clouds.
+
+float cellRandom2D(std::int32_t cellX, std::int32_t cellY, std::uint32_t seed) noexcept
+{
+	return hashToUnit(
+		hashUints(static_cast<std::uint32_t>(cellX), static_cast<std::uint32_t>(cellY), seed));
+}
+
+float checker2D(float x, float y, float cellSize) noexcept
+{
+	if (!(cellSize > 0.0f)) return 0.0f;
+	const auto cellX = static_cast<std::int32_t>(std::floor(x / cellSize));
+	const auto cellY = static_cast<std::int32_t>(std::floor(y / cellSize));
+	// Two's complement makes the parity test work for negative cells too.
+	return ((cellX + cellY) & 1) != 0 ? 1.0f : 0.0f;
+}
+
+void checker2D(std::span<float> output, std::uint32_t width, std::uint32_t height, float cellSize)
+{
+	requireExtent(output.size(), std::uint64_t(width) * height);
+	if (width == 0 || height == 0) return;
+	for (std::uint32_t y = 0; y < height; ++y) {
+		float* const row = &output[std::size_t(y) * width];
+		for (std::uint32_t x = 0; x < width; ++x) {
+			row[x] = checker2D(static_cast<float>(x), static_cast<float>(y), cellSize);
+		}
+	}
+}
+
+float gridMask2D(float x, float y, float cellSize, float thickness) noexcept
+{
+	if (!(cellSize > 0.0f) || !(thickness > 0.0f)) return 0.0f;
+	const float cellX = x / cellSize - std::floor(x / cellSize);
+	const float cellY = y / cellSize - std::floor(y / cellSize);
+	const float distanceX = std::min(cellX, 1.0f - cellX) * cellSize;
+	const float distanceY = std::min(cellY, 1.0f - cellY) * cellSize;
+	const float distance = std::min(distanceX, distanceY);
+	// Fully opaque within half the width, then a soft falloff to zero at the full width: a hard
+	// binary line aliases into a dotted mess as soon as the grid is not axis-aligned.
+	return 1.0f - smoothStep(thickness * 0.5f, thickness, distance);
+}
+
+void gridMask2D(std::span<float> output, std::uint32_t width, std::uint32_t height, float cellSize,
+				float thickness)
+{
+	requireExtent(output.size(), std::uint64_t(width) * height);
+	if (width == 0 || height == 0) return;
+	for (std::uint32_t y = 0; y < height; ++y) {
+		float* const row = &output[std::size_t(y) * width];
+		for (std::uint32_t x = 0; x < width; ++x) {
+			row[x] = gridMask2D(static_cast<float>(x), static_cast<float>(y), cellSize, thickness);
+		}
+	}
+}
+
+float sineWave(float phase) noexcept
+{
+	// 0 at integer phases and 1 at half phases; `cos` keeps the result in [0, 1] with no clamp.
+	return 0.5f - 0.5f * std::cos(phase * 2.0f * Pi);
+}
+
+float triangleWave(float phase) noexcept
+{
+	const float fraction = phase - std::floor(phase);
+	return fraction < 0.5f ? fraction * 2.0f : 2.0f - fraction * 2.0f;
+}
+
+float sawtoothWave(float phase) noexcept
+{
+	return phase - std::floor(phase);
+}
+
+float squareWave(float phase, float dutyCycle) noexcept
+{
+	const float fraction = phase - std::floor(phase);
+	const float duty = dutyCycle <= 0.0f ? 0.0f : (dutyCycle >= 1.0f ? 1.0f : dutyCycle);
+	return fraction < duty ? 1.0f : 0.0f;
+}
+
+float waveform(Waveform kind, float phase, float dutyCycle) noexcept
+{
+	switch (kind) {
+		case Waveform::Triangle:
+			return triangleWave(phase);
+		case Waveform::Sawtooth:
+			return sawtoothWave(phase);
+		case Waveform::Square:
+			return squareWave(phase, dutyCycle);
+		case Waveform::Sine:
+		default:
+			return sineWave(phase);
+	}
+}
+
+void wavePattern1D(std::span<float> output, Waveform kind, float cycles, float dutyCycle)
+{
+	if (output.empty()) return;
+	const float span = static_cast<float>(output.size() - 1);
+	for (std::size_t index = 0; index < output.size(); ++index) {
+		const float position = span > 0.0f ? static_cast<float>(index) / span : 0.0f;
+		output[index] = waveform(kind, position * cycles, dutyCycle);
+	}
+}
 
 // Tile Voronoi: block placement, the 3x3 search, then the three projections.
 

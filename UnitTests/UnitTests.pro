@@ -157,10 +157,12 @@ SOURCES += \
     tests/ClipSpaceConventionsTests.cpp \
     tests/ConfigTests.cpp \
     tests/CssStyleTests.cpp \
+    tests/CullingTests.cpp \
     tests/CursorTests.cpp \
     tests/DocumentationTests.cpp \
     tests/ElvavenaUtilTests.cpp \
     tests/FontRoundTripTests.cpp \
+    tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
     tests/GuiSliderTests.cpp \
     tests/GuiViewportTests.cpp \
@@ -175,6 +177,7 @@ SOURCES += \
     tests/KaldiHalTests.cpp \
     tests/LightClusterTests.cpp \
     tests/LocalizationTests.cpp \
+    tests/MaterialLibraryTests.cpp \
     tests/NativeWindowTests.cpp \
     tests/NetClockRpcTests.cpp \
     tests/NetPredictionInterpolationTests.cpp \
@@ -184,6 +187,7 @@ SOURCES += \
     tests/NetSnapshotTests.cpp \
     tests/NetTransportTests.cpp \
     tests/NoiseTests.cpp \
+    tests/OcclusionTests.cpp \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
     tests/EmbeddedShaderTests.cpp \

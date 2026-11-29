@@ -15,15 +15,6 @@ namespace Util {
 
 namespace {
 
-/// @brief Converts one hexadecimal digit to its value, or -1 when it is not a digit.
-int hexDigit(char digit) noexcept
-{
-	if (digit >= '0' && digit <= '9') return digit - '0';
-	if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
-	if (digit >= 'A' && digit <= 'F') return digit - 'A' + 10;
-	return -1;
-}
-
 /// @brief Writes a 32-bit word most-significant byte first.
 void writeBigEndian32(std::uint8_t* destination, std::uint32_t value) noexcept
 {
@@ -93,38 +84,6 @@ Uuid::Uuid(Rng& rng, bool encodeTime)
 {
 	if (encodeTime) fromTimeAndRandom(rng);
 	else fromRandom(rng);
-}
-
-std::optional<Uuid> Uuid::tryParse(std::string_view text) noexcept
-{
-	// 36 characters bare, 38 with braces; anything else cannot be canonical.
-	const bool braced = text.size() >= 2 && text.front() == '{' && text.back() == '}';
-	if (braced) text = text.substr(1, text.size() - 2);
-	if (text.size() != 36) return std::nullopt;
-
-	// The hyphens sit at fixed positions; checking them here is what stops a mis-typed
-	// separator from being read as a digit.
-	static constexpr std::size_t hyphenPositions[] = { 8, 13, 18, 23 };
-	for (const std::size_t position : hyphenPositions) {
-		if (text[position] != '-') return std::nullopt;
-	}
-
-	Uuid result;
-	std::size_t byteIndex = 0;
-	for (std::size_t position = 0; position < text.size();) {
-		if (text[position] == '-') {
-			++position;
-			continue;
-		}
-		if (position + 1 >= text.size()) return std::nullopt;
-		const int high = hexDigit(text[position]);
-		const int low = hexDigit(text[position + 1]);
-		if (high < 0 || low < 0) return std::nullopt;
-		result.bytes[byteIndex++] = static_cast<std::uint8_t>((high << 4) | low);
-		position += 2;
-	}
-	if (byteIndex != size) return std::nullopt;
-	return result;
 }
 
 Uuid Uuid::fromString(std::string_view text)

@@ -15,6 +15,7 @@ SOURCES += \
     Net/ElvHttp.cpp \
     Util/ElvDynamicLib.cpp \
     Util/ElvEventLoop.cpp \
+    Util/ElvFrustum.cpp \
     Util/ElvPollingEventLoop.cpp \
     Util/ElvRng.cpp \
     Util/ElvThreadPool.cpp \
@@ -75,7 +76,9 @@ HEADERS += \
     Util/ElvException.hpp \
     Util/ElvFixedPoint.hpp \
     Util/ElvFixedPointMath.hpp \
+    Util/ElvBounds.hpp \
     Util/ElvFixedStack.hpp \
+    Util/ElvFrustum.hpp \
     Util/ElvFreelist.hpp \
     Util/ElvFuzzy.hpp \
     Util/ElvHeapArray.hpp \

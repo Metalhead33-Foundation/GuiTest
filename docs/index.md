@@ -24,6 +24,8 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 |---|---|---|
 | draw anything through Kaldi, or choose between the raw and the object-oriented API | \subpage doc_kaldi_tutorial | the command stream, the facade, a complete textured triangle, retirement/lifetime/threading, the per-backend differences |
 | assign lights to a cluster grid, or port that pass to a shader | \subpage doc_clustered_lights | the salvaged scatter pass, the depth convention, the capacity/drop contract, the CPU reference and its compute-shader twin |
+| cull by frustum, or ask whether something is already hidden | \subpage doc_culling | bounds in Elvavena, the frustum planes and their depth convention, the ADL culler, and the two occlusion sources behind one gate |
+| add a render pass, or wonder why there is no scene graph yet | \subpage doc_frame_graph | passes, resources, hazards and the linear scheduler, plus what a real frame graph adds |
 | author, compile or port a shader | \subpage doc_shaders | WGSL → SPIR-V 1.0, how each backend consumes it, the Naga experiment and what it replaced |
 | stop recompiling the same shader on every launch | \subpage doc_shader_cache | shader identity, the per-API cache layout, the failure rules, the measured start-up cost |
 | generate textures, GUI atlases or a theme file | \subpage doc_procedural | the JSON and enum policies, the noise/Voronoi API, the SDF/material/lighting pipeline, the theme schema |

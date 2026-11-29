@@ -1,0 +1,147 @@
+/**
+ * @file FrameGraphTests.cpp
+ * @brief Checks the frame-graph seam: ordering, hazards, cycles and resource validation.
+ *
+ * The stub's job is not to render; it is to prove that a list of passes can be turned into a
+ * schedule that respects every read and write, and to refuse the graphs that have no schedule.
+ * These checks are that proof.
+ */
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteFrameGraph.hpp>
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Lotte::Gfx::FrameGraphDependency;
+using Lotte::Gfx::FrameGraphHazard;
+using Lotte::Gfx::FrameGraphPassDesc;
+using Lotte::Gfx::FrameGraphResourceDesc;
+using Lotte::Gfx::FrameGraphResourceId;
+using Lotte::Gfx::FrameGraphResourceKind;
+using Lotte::Gfx::LinearFrameGraph;
+
+/// @brief Declares one resource and returns its handle.
+FrameGraphResourceId declare(LinearFrameGraph& graph, const char* name,
+							 FrameGraphResourceKind kind = FrameGraphResourceKind::RenderTarget)
+{
+	return graph.declareResource(FrameGraphResourceDesc { name, kind });
+}
+
+/// @brief True when the plan contains a hazard of the given kind on the given resource.
+bool hasHazard(std::span<const FrameGraphHazard> hazards, FrameGraphDependency kind,
+			   FrameGraphResourceId resource)
+{
+	return std::any_of(hazards.begin(), hazards.end(), [&](const FrameGraphHazard& hazard) {
+		return hazard.dependency == kind && hazard.resource == resource;
+	});
+}
+
+} // namespace
+
+TEST_CASE("frame graph: a chain is ordered by its dependencies, not by insertion", "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId scene = declare(graph, "scene");
+	const FrameGraphResourceId lit = declare(graph, "lit");
+	const FrameGraphResourceId image = declare(graph, "image", FrameGraphResourceKind::Texture);
+
+	// Added in the reverse of the order they must run in.
+	const std::uint32_t present = graph.addPass(FrameGraphPassDesc { "present", { image }, {} });
+	const std::uint32_t tonemap = graph.addPass(FrameGraphPassDesc { "tonemap", { lit }, { image } });
+	const std::uint32_t light = graph.addPass(FrameGraphPassDesc { "light", { scene }, { lit } });
+	const std::uint32_t geometry = graph.addPass(FrameGraphPassDesc { "geometry", {}, { scene } });
+
+	REQUIRE(graph.compile());
+	const std::vector<std::uint32_t> expected { geometry, light, tonemap, present };
+	REQUIRE(std::vector<std::uint32_t>(graph.executionOrder().begin(),
+									  graph.executionOrder().end()) == expected);
+	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::ReadAfterWrite, scene));
+	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::ReadAfterWrite, lit));
+	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::ReadAfterWrite, image));
+	REQUIRE(graph.errors().empty());
+}
+
+TEST_CASE("frame graph: independent passes keep their insertion order", "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId first = declare(graph, "first");
+	const FrameGraphResourceId second = declare(graph, "second");
+	graph.addPass(FrameGraphPassDesc { "a", {}, { first } });
+	graph.addPass(FrameGraphPassDesc { "b", {}, { second } });
+	graph.addPass(FrameGraphPassDesc { "c", {}, {} });
+	REQUIRE(graph.compile());
+	REQUIRE(graph.executionOrder().size() == 3u);
+	REQUIRE(graph.executionOrder()[0] == 0u);
+	REQUIRE(graph.executionOrder()[1] == 1u);
+	REQUIRE(graph.executionOrder()[2] == 2u);
+	// No shared resource, so no ordering constraint at all.
+	REQUIRE(graph.hazards().empty());
+}
+
+TEST_CASE("frame graph: write-after-read and write-after-write are both recorded", "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId target = declare(graph, "target");
+	const FrameGraphResourceId spare = declare(graph, "spare");
+	graph.addPass(FrameGraphPassDesc { "produce", {}, { target } });
+	graph.addPass(FrameGraphPassDesc { "consume", { target }, { spare } });
+	graph.addPass(FrameGraphPassDesc { "produce-again", {}, { target } });
+	REQUIRE(graph.compile());
+	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::ReadAfterWrite, target));
+	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::WriteAfterRead, target));
+	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::WriteAfterWrite, target));
+	// The second producer must run after both the first and the consumer.
+	const auto position = [&](std::uint32_t pass) {
+		const auto begin = graph.executionOrder().begin();
+		return std::find(begin, graph.executionOrder().end(), pass) - begin;
+	};
+	REQUIRE(position(2) > position(0));
+	REQUIRE(position(2) > position(1));
+}
+
+TEST_CASE("frame graph: a read-write cycle has no schedule", "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId first = declare(graph, "first");
+	const FrameGraphResourceId second = declare(graph, "second");
+	// p0 reads R1 and writes R2; p1 reads R2 and writes R1: each waits for the other.
+	graph.addPass(FrameGraphPassDesc { "forward", { first }, { second } });
+	graph.addPass(FrameGraphPassDesc { "backward", { second }, { first } });
+	REQUIRE_FALSE(graph.compile());
+	REQUIRE(graph.executionOrder().empty());
+	REQUIRE(graph.hazards().empty());
+	REQUIRE_FALSE(graph.errors().empty());
+}
+
+TEST_CASE("frame graph: an undeclared resource is refused before any sorting", "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	graph.addPass(FrameGraphPassDesc { "rogue", { 7u }, {} });
+	REQUIRE_FALSE(graph.compile());
+	REQUIRE_FALSE(graph.errors().empty());
+	REQUIRE(graph.errors()[0].find("rogue") != std::string::npos);
+	REQUIRE(graph.errors()[0].find("7") != std::string::npos);
+}
+
+TEST_CASE("frame graph: reset returns the graph to its initial state", "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId resource = declare(graph, "resource");
+	graph.addPass(FrameGraphPassDesc { "write", {}, { resource } });
+	REQUIRE(graph.compile());
+	REQUIRE(graph.resources().size() == 1u);
+	REQUIRE(graph.passes().size() == 1u);
+
+	graph.reset();
+	REQUIRE(graph.resources().empty());
+	REQUIRE(graph.passes().empty());
+	REQUIRE(graph.executionOrder().empty());
+	REQUIRE(graph.hazards().empty());
+	REQUIRE(graph.errors().empty());
+	// A fresh graph with no passes compiles to an empty plan.
+	REQUIRE(graph.compile());
+	REQUIRE(graph.executionOrder().empty());
+}

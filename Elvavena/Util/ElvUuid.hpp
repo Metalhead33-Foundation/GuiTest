@@ -23,6 +23,9 @@
  *   because saved identifiers decode with them.
  * - **Streaming is a free function on `DataStream`.** It moves exactly the 16 bytes, so a
  *   UUID is also usable in a bespoke record format without a schema.
+ * - **Canonical text can be a literal.** `"{6f9619ff-…}"_guid` (namespace
+ *   `Elv::Util::literals`) parses at compile time, so a malformed identifier is a build
+ *   error and a valid one costs nothing at run time and can even be a template argument.
  *
  * @note The time-based layout is `int64 milliseconds || 64 random bits` (or
  *       `int64 || uint32 || uint32`); it is **not** RFC 4122 version 1. No version or
@@ -41,6 +44,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 namespace Elv {
@@ -104,8 +108,10 @@ struct Uuid {
 	 * @brief Parses the canonical text form without throwing.
 	 * @param text Candidate string.
 	 * @return The parsed identifier, or `std::nullopt` when @p text is not canonical.
+	 * @note This is `constexpr`, which is what lets the `_guid` literal validate a UUID at
+	 *       compile time instead of at start-up.
 	 */
-	[[nodiscard]] static std::optional<Uuid> tryParse(std::string_view text) noexcept;
+	[[nodiscard]] static constexpr std::optional<Uuid> tryParse(std::string_view text) noexcept;
 
 	/**
 	 * @brief Parses the canonical text form.
@@ -187,7 +193,94 @@ struct Uuid {
 	 * @return The comparison result of the two byte arrays.
 	 */
 	auto operator<=>(const Uuid&) const noexcept = default;
+
+private:
+	/**
+	 * @brief Converts one hexadecimal digit to its value.
+	 * @param digit Character to decode.
+	 * @return The nibble value, or -1 when @p digit is not a hexadecimal digit.
+	 */
+	static constexpr int hexValue(char digit) noexcept;
 };
+
+constexpr int Uuid::hexValue(char digit) noexcept
+{
+	if (digit >= '0' && digit <= '9') return digit - '0';
+	if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+	if (digit >= 'A' && digit <= 'F') return digit - 'A' + 10;
+	return -1;
+}
+
+constexpr std::optional<Uuid> Uuid::tryParse(std::string_view text) noexcept
+{
+	// 36 characters bare, 38 with braces; anything else cannot be canonical.
+	const bool braced = text.size() >= 2 && text.front() == '{' && text.back() == '}';
+	if (braced) text = text.substr(1, text.size() - 2);
+	if (text.size() != 36) return std::nullopt;
+
+	// The hyphens sit at fixed positions; checking them here is what stops a mis-typed
+	// separator from being read as a digit.
+	constexpr std::size_t hyphenPositions[] = { 8, 13, 18, 23 };
+	for (const std::size_t position : hyphenPositions) {
+		if (text[position] != '-') return std::nullopt;
+	}
+
+	Uuid result;
+	std::size_t byteIndex = 0;
+	for (std::size_t position = 0; position < text.size();) {
+		if (text[position] == '-') {
+			++position;
+			continue;
+		}
+		if (position + 1 >= text.size()) return std::nullopt;
+		const int high = hexValue(text[position]);
+		const int low = hexValue(text[position + 1]);
+		if (high < 0 || low < 0) return std::nullopt;
+		result.bytes[byteIndex++] = static_cast<std::uint8_t>((high << 4) | low);
+		position += 2;
+	}
+	if (byteIndex != size) return std::nullopt;
+	return result;
+}
+
+namespace literals {
+
+/**
+ * @brief Parses a canonical UUID literal at compile time.
+ * @param text Text of the literal, `8-4-4-4-12` hex digits, braces optional.
+ * @param length Length of @p text as the compiler saw it.
+ * @return The parsed identifier.
+ *
+ * ```cpp
+ * using namespace Elv::Util::literals;
+ * constexpr Elv::Util::Uuid Panel = "{6f9619ff-8b86-d011-b42d-00c04fc964ff}"_guid;
+ * ```
+ *
+ * Three consequences are worth knowing:
+ *
+ * - **A malformed literal is a compile error**, not a nil UUID that only shows up when the
+ *   wrong asset is loaded. The literal is `consteval`, so there is no run-time parser and no
+ *   way to ignore the failure.
+ * - **The value is a constant expression**, so it can be a template argument
+ *   (`template <Elv::Util::Uuid Id> struct Tag {};`), which `Uuid` supports because its
+ *   state is one public `std::array` - that is what makes it a structural type.
+ * - **It costs the same as writing the 16 bytes out by hand.** Nothing runs at start-up;
+ *   the array is materialised in `.rodata` (or folded away entirely when only compared).
+ *
+ * @note The suffix is `_guid`, not `_uuid` as well. Two spellings of one literal are two
+ *       vocabularies to keep in sync, and the tree's rule is one name per concept.
+ */
+consteval Uuid operator""_guid(const char* text, std::size_t length)
+{
+	const std::optional<Uuid> parsed = Uuid::tryParse(std::string_view(text, length));
+	if (!parsed) {
+		throw std::invalid_argument("Uuid literal: not a canonical 8-4-4-4-12 hex identifier");
+	}
+	return *parsed;
+}
+
+} // namespace literals
+
 
 /**
  * @brief Writes an identifier's 16 bytes to a stream, unchanged by endianness.

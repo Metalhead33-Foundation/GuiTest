@@ -198,6 +198,9 @@ context.endFrame();
 | `Gui/LteThemeDefinition.hpp` / `.cpp` | The data form of a theme: `ThemeDefinition` (atlases, `(stateMask, skin)` variants per element, metrics, one text style per role), the enum name tables (`parseThemeElement`, `parseThemeTextRole`, `parseThemeAtlasRecipe`, ...), `validate()`, and `DefinitionTheme` which resolves a definition plus a texture resolver into the `Theme` interface (pixel rect + atlas size become UVs; the most specific matching state mask wins). A skin may name a `GuiAtlasPart` instead of a rect, and the atlas binding then answers the rectangle from its manifest, which is what lets a generated atlas stay valid across seeds and sizes |
 | `GFX/LteMesh.hpp` | `MeshView` (buffer handles + layout + counts + index width + `MeshDrawRange` groups) with inline `recordBind`/`recordDraw`/`recordDrawInstanced`, and `MeshBuilder<Vertex>` that owns the buffers and records uploads |
 | `GFX/LteLightClusters.hpp` / `.cpp` | The clustered-light assignment salvaged from `Buzhum/Unreal/light.cpp`: `LightBounds`, `ClusterGrid` (+ `ClipDepthRange`), `projectBounds`, `clusterRangeFor` and `assignLightsToClusters` into a capacity-bounded `ClusterLightLists`. One pass over the lights, a half-open cell range per light, and drops counted instead of overwritten. The GPU counterpart is `UnitTests/shaders/light_cluster.comp.wgsl`; the reasoning is in `docs/graphics/CLUSTERED_LIGHTS.md` |
+| `GFX/LteOcclusion.hpp` / `.cpp` | Occlusion culling behind one seam: `HierarchicalDepthBuffer` (a conservative max/min depth pyramid over a window-space image, with a clip-depth convention and CPU `test`), the `OcclusionGate` interface, `HierarchicalOcclusionGate`, and `QueryOcclusionGate` (the documented contract for Kaldi's query pool, answering `Unknown` until a renderer wires it). `cullBoxes` composes the frustum test with a gate |
+| `GFX/LteFrameGraph.hpp` / `.cpp` | The frame-graph seam: `FrameGraph` (reset, declare, add pass, compile, order), `FrameGraphPassDesc`/`FrameGraphResourceDesc`/`FrameGraphHazard`, and `LinearFrameGraph` - producer binding in either declaration order, `ReadAfterWrite`/`WriteAfterRead`/`WriteAfterWrite` hazards, cycle refusal and undeclared-resource validation. Scheduling only: no barriers, aliasing or recording yet |
+| `Procedural/LteMaterialLibrary.hpp` / `.cpp` | The world-material recipes: wood (five species), marble and granite (four families each), brushed metal with edge corrosion, running-bond brick, sand, snow, dirt, water, clouds and a galaxy, plus `terrainMaterial`, which blends ground bands by a caller-supplied elevation field. Each is a `SurfaceMaterial`, i.e. a pure per-pixel function, composed from the noise/pattern primitives plus `Elv::Util::lerp`/`smoothStep` |
 
 ### FontPacker binary formats
 
@@ -291,6 +294,19 @@ However, this decision is to be revisited in the future - just like [the potenti
       only covers vertex/index storage and draw recording, and `GFX/LteLightClusters.hpp` only
       answers "which lights touch which cell" — no material, no shading, no consumer inside
       Lotte yet.
+- [ ] The material library is CPU-only and 2D. Each recipe is a per-pixel pure function,
+      which is what makes a compute/fragment port a translation rather than a rewrite; that
+      port, time animation and any volumetric use are deferred (`docs/PROCEDURAL.md` 5.2).
+- [ ] `QueryOcclusionGate` is a contract, not an implementation: it answers `Unknown` until a
+      renderer records `ResetQueryPool`/`BeginQuery`/`EndQuery` and resolves an earlier frame
+      with `ReadQueryResults`. The hierarchical path is implemented and tested on the CPU
+      (`docs/graphics/CULLING.md`).
+- [ ] `LinearFrameGraph` schedules only. Barriers, transient resource aliasing, async-compute
+      queue assignment, dead-pass culling and translation to `Kld::GfxOp` are recorded as the
+      next steps in `docs/graphics/FRAME_GRAPH.md`.
+- [ ] There is no scene graph, and the culler does not assume one: `Elv::Util::cullByFrustum`
+      takes a span of volumes and finds `classify` by ADL. A BSP/sector/spatial-hash layer is a
+      future index over that span, not a replacement for it.
 - [ ] `MhPipeline`-style wrappers are intentionally absent: Kaldi's `Pipeline`, binding
       layouts and `OpBind*` opcodes already cover that level, and a second wrapper would
       duplicate the HAL.

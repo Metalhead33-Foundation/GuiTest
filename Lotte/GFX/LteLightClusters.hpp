@@ -39,6 +39,7 @@
  *       a cluster's list as a set. Determinism *is* promised for the set and for the counts.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Elvavena/Util/ElvFrustum.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -59,11 +60,14 @@ struct LightBounds {
 	glm::vec3 maximum { 0.0f }; ///< Corner with the largest coordinates.
 };
 
-/** @brief Which depth convention the projection matrix uses. */
-enum class ClipDepthRange : std::uint8_t {
-	MinusOneToOne, ///< OpenGL and Vulkan clip space, `z` in `[-1, 1]`.
-	ZeroToOne      ///< Direct3D and Unreal clip space, `z` in `[0, 1]`.
-};
+/**
+ * @brief Which depth convention the projection matrix uses.
+ *
+ * The enum itself lives in Elvavena (`Elv::Util::ClipDepthRange`) because the frustum
+ * extraction needs the same answer and two enums with the same two enumerators is how a
+ * driver bug gets written twice. This alias keeps the existing spelling in this namespace.
+ */
+using ClipDepthRange = Elv::Util::ClipDepthRange;
 
 /**
  * @brief The cluster grid's dimensions and depth convention.
