@@ -1,0 +1,863 @@
+#include <Lotte/Asset/LteGltfIO.hpp>
+#include <fastgltf/core.hpp>
+#include <fastgltf/parser.hpp>
+#include <fastgltf/types.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <array>
+#include <charconv>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace Lotte {
+namespace Asset {
+
+namespace {
+
+/**
+ * @brief Parses `major.minor` out of a version string.
+ * @param text Version text, as written in `asset.version`.
+ * @return The parsed version; `{0, 0}` when @p text is not a version.
+ */
+GltfVersion parseVersionString(std::string_view text)
+{
+	GltfVersion version;
+	std::size_t index = 0;
+	std::uint32_t* targets[] { &version.major, &version.minor };
+	for (std::uint32_t* target : targets) {
+		std::uint32_t value = 0;
+		std::size_t digits = 0;
+		while (index < text.size() && text[index] >= '0' && text[index] <= '9') {
+			value = value * 10 + static_cast<std::uint32_t>(text[index] - '0');
+			++index;
+			++digits;
+		}
+		if (digits == 0)
+			break;
+		*target = value;
+		if (index < text.size() && text[index] == '.')
+			++index;
+		else
+			break;
+	}
+	return version;
+}
+
+/**
+ * @brief Finds the JSON string that `asset.version` holds.
+ * @param json Document text.
+ * @return The version text, or an empty view when it cannot be found.
+ *
+ * A thirty-line scan rather than a JSON parse: the question is one string in a document
+ * this library is not allowed to parse with its own parser, and fastgltf has not been
+ * handed the bytes yet when the version decides whether it should be.
+ */
+std::string_view findAssetVersionText(std::string_view json)
+{
+	std::size_t position = json.find("\"asset\"");
+	if (position == std::string_view::npos)
+		return {};
+	position = json.find("\"version\"", position);
+	if (position == std::string_view::npos)
+		return {};
+	position = json.find(':', position);
+	if (position == std::string_view::npos)
+		return {};
+	const std::size_t quote = json.find('"', position);
+	if (quote == std::string_view::npos)
+		return {};
+	const std::size_t end = json.find('"', quote + 1);
+	if (end == std::string_view::npos)
+		return {};
+	return json.substr(quote + 1, end - quote - 1);
+}
+
+/**
+ * @brief Extracts the JSON chunk of a GLB container.
+ * @param bytes Container bytes.
+ * @return The JSON text, or an empty view when @p bytes is not a GLB.
+ */
+std::string_view glbJsonChunk(std::span<const std::byte> bytes)
+{
+	if (bytes.size() < 20)
+		return {};
+	if (std::memcmp(bytes.data(), "glTF", 4) != 0)
+		return {};
+	std::uint32_t chunkLength = 0;
+	std::uint32_t chunkType = 0;
+	std::memcpy(&chunkLength, bytes.data() + 12, 4);
+	std::memcpy(&chunkType, bytes.data() + 16, 4);
+	if (chunkType != 0x4E4F534A) // 'JSON' little endian
+		return {};
+	const std::size_t available = bytes.size() - 20;
+	return { reinterpret_cast<const char*>(bytes.data() + 20), std::min<std::size_t>(chunkLength, available) };
+}
+
+/**
+ * @brief Converts one accessor element shape.
+ * @param shape fastgltf shape.
+ * @return Lotte's shape.
+ */
+AccessorShape shapeFrom(fastgltf::AccessorType shape)
+{
+	switch (shape) {
+	case fastgltf::AccessorType::Vec2:
+		return AccessorShape::Vec2;
+	case fastgltf::AccessorType::Vec3:
+		return AccessorShape::Vec3;
+	case fastgltf::AccessorType::Vec4:
+		return AccessorShape::Vec4;
+	case fastgltf::AccessorType::Mat2:
+		return AccessorShape::Mat2;
+	case fastgltf::AccessorType::Mat3:
+		return AccessorShape::Mat3;
+	case fastgltf::AccessorType::Mat4:
+		return AccessorShape::Mat4;
+	case fastgltf::AccessorType::Scalar:
+	case fastgltf::AccessorType::Invalid:
+	default:
+		return AccessorShape::Scalar;
+	}
+}
+
+/**
+ * @brief Converts one accessor component type.
+ * @param component fastgltf component type.
+ * @return Lotte's component type.
+ */
+AccessorComponent componentFrom(fastgltf::ComponentType component)
+{
+	switch (component) {
+	case fastgltf::ComponentType::Byte:
+		return AccessorComponent::Int8;
+	case fastgltf::ComponentType::UnsignedByte:
+		return AccessorComponent::Uint8;
+	case fastgltf::ComponentType::Short:
+		return AccessorComponent::Int16;
+	case fastgltf::ComponentType::UnsignedShort:
+		return AccessorComponent::Uint16;
+	case fastgltf::ComponentType::UnsignedInt:
+		return AccessorComponent::Uint32;
+	case fastgltf::ComponentType::Float:
+	default:
+		return AccessorComponent::Float;
+	}
+}
+
+/**
+ * @brief Converts one primitive topology.
+ * @param type fastgltf topology.
+ * @return Lotte's topology.
+ */
+PrimitiveTopology topologyFrom(fastgltf::PrimitiveType type)
+{
+	switch (type) {
+	case fastgltf::PrimitiveType::Points:
+		return PrimitiveTopology::Points;
+	case fastgltf::PrimitiveType::Lines:
+		return PrimitiveTopology::Lines;
+	case fastgltf::PrimitiveType::LineLoop:
+		return PrimitiveTopology::LineLoop;
+	case fastgltf::PrimitiveType::LineStrip:
+		return PrimitiveTopology::LineStrip;
+	case fastgltf::PrimitiveType::TriangleStrip:
+		return PrimitiveTopology::TriangleStrip;
+	case fastgltf::PrimitiveType::TriangleFan:
+		return PrimitiveTopology::TriangleFan;
+	case fastgltf::PrimitiveType::Triangles:
+	default:
+		return PrimitiveTopology::Triangles;
+	}
+}
+
+/**
+ * @brief Converts one alpha mode.
+ * @param mode fastgltf alpha mode.
+ * @return Lotte's alpha mode.
+ */
+Material::AlphaMode alphaModeFrom(fastgltf::AlphaMode mode)
+{
+	switch (mode) {
+	case fastgltf::AlphaMode::Mask:
+		return Material::AlphaMode::Mask;
+	case fastgltf::AlphaMode::Blend:
+		return Material::AlphaMode::Blend;
+	case fastgltf::AlphaMode::Opaque:
+	default:
+		return Material::AlphaMode::Opaque;
+	}
+}
+
+} // namespace
+
+namespace {
+
+/**
+ * @brief Converts one sampler.
+ * @param sampler fastgltf sampler.
+ * @return Lotte's sampler description.
+ *
+ * glTF declares magnification and minification filters separately while Kaldi's
+ * @ref Kld::SamplerFiltering carries one combined mode. The minification filter wins when
+ * both are present because it is the one that names mip behaviour; a document that only
+ * sets magnification keeps linear or nearest filtering without mipmaps, which is what the
+ * author asked for.
+ */
+Material::SamplerDescription samplerFrom(const fastgltf::Sampler& sampler)
+{
+	Material::SamplerDescription description;
+	const auto wrap = [](fastgltf::Wrap mode) {
+		switch (mode) {
+		case fastgltf::Wrap::ClampToEdge:
+			return Kld::SamplerWrapping::CLAMP_TO_EDGE;
+		case fastgltf::Wrap::MirroredRepeat:
+			return Kld::SamplerWrapping::MIRRORED_REPEAT;
+		case fastgltf::Wrap::Repeat:
+		default:
+			return Kld::SamplerWrapping::REPEAT;
+		}
+	};
+	description.wrapS = wrap(sampler.wrapS);
+	description.wrapT = wrap(sampler.wrapT);
+	description.wrapR = Kld::SamplerWrapping::REPEAT;
+
+	const auto filter = [](fastgltf::Filter mode) {
+		switch (mode) {
+		case fastgltf::Filter::Nearest:
+			return Kld::SamplerFiltering::NEAREST;
+		case fastgltf::Filter::Linear:
+			return Kld::SamplerFiltering::LINEAR;
+		case fastgltf::Filter::NearestMipMapNearest:
+			return Kld::SamplerFiltering::NEAREST_MIPMAP_NEAREST;
+		case fastgltf::Filter::LinearMipMapNearest:
+			return Kld::SamplerFiltering::LINEAR_MIPMAP_NEAREST;
+		case fastgltf::Filter::NearestMipMapLinear:
+			return Kld::SamplerFiltering::NEAREST_MIPMAP_LINEAR;
+		case fastgltf::Filter::LinearMipMapLinear:
+		default:
+			return Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR;
+		}
+	};
+	if (sampler.minFilter) {
+		description.filtering = filter(*sampler.minFilter);
+	} else if (sampler.magFilter) {
+		description.filtering = filter(*sampler.magFilter);
+	}
+	return description;
+}
+
+/**
+ * @brief Copies one glTF texture reference into a binding.
+ * @param binding Binding to fill.
+ * @param info glTF texture reference.
+ */
+void fillBinding(Material::TextureBinding& binding, const fastgltf::TextureInfo& info)
+{
+	binding.texture = static_cast<std::uint32_t>(info.textureIndex);
+	binding.texCoord = static_cast<std::uint32_t>(info.texCoordIndex);
+	if (!info.transform)
+		return;
+	binding.transform.enabled = true;
+	binding.transform.offset = glm::vec2(info.transform->uvOffset[0], info.transform->uvOffset[1]);
+	binding.transform.scale = glm::vec2(info.transform->uvScale[0], info.transform->uvScale[1]);
+	binding.transform.rotation = info.transform->rotation;
+	if (info.transform->texCoordIndex)
+		binding.texCoord = static_cast<std::uint32_t>(*info.transform->texCoordIndex);
+}
+
+/**
+ * @brief Copies a float component triple out of a fastgltf vector.
+ * @tparam Count Number of components.
+ * @tparam Vector fastgltf vector type.
+ * @param source fastgltf vector.
+ * @return The components, in declaration order.
+ */
+template <std::size_t Count, typename Vector>
+std::array<float, Count> componentsOf(const Vector& source)
+{
+	std::array<float, Count> components {};
+	for (std::size_t index = 0; index < Count; ++index)
+		components[index] = static_cast<float>(source[index]);
+	return components;
+}
+
+/**
+ * @brief Converts one material into the unified model.
+ * @param source fastgltf material.
+ * @return The converted material.
+ *
+ * The conversion is the *definition* of how a glTF material becomes Lotte state:
+ *
+ * | glTF | Lotte |
+ * |---|---|
+ * | `alphaMode` | @ref Material::AlphaMode; `mask` enables the alpha test, `blend` enables alpha blending |
+ * | `alphaCutoff` | @ref Material::AlphaTestState::reference |
+ * | `doubleSided` | @ref Kld::CullMode::NoCulling |
+ * | `pbrMetallicRoughness` | base colour, metalness, roughness and their two textures |
+ * | `normalTexture.scale`, `occlusionTexture.strength` | @ref Material::TextureBinding::factor |
+ * | `emissiveFactor`, `KHR_materials_emissive_strength` | @ref Material::MaterialDescription::emissiveFactor and `emissiveStrength` |
+ * | `KHR_materials_unlit` | @ref Material::MaterialDescription::unlit |
+ * | `KHR_materials_pbrSpecularGlossiness` | approximated: diffuse becomes base colour, glossiness becomes `1 - roughness`, metalness becomes `0` |
+ *
+ * The specular-glossiness approximation is recorded rather than hidden: the extension is
+ * archived, and a document that still uses it loses only the specular tint.
+ */
+Material::MaterialDescription convertMaterial(const fastgltf::Material& source)
+{
+	Material::MaterialDescription material;
+	material.name = source.name;
+	material.alphaMode = alphaModeFrom(source.alphaMode);
+	material.alphaCutoff = static_cast<float>(source.alphaCutoff);
+	material.doubleSided = source.doubleSided;
+	material.unlit = source.unlit;
+
+	const auto baseColour = componentsOf<4>(source.pbrData.baseColorFactor);
+	material.baseColourFactor = glm::vec4(baseColour[0], baseColour[1], baseColour[2], baseColour[3]);
+	material.metallicFactor = static_cast<float>(source.pbrData.metallicFactor);
+	material.roughnessFactor = static_cast<float>(source.pbrData.roughnessFactor);
+	const auto emissive = componentsOf<3>(source.emissiveFactor);
+	material.emissiveFactor = glm::vec3(emissive[0], emissive[1], emissive[2]);
+	material.emissiveStrength = static_cast<float>(source.emissiveStrength);
+
+	const auto slotIndex = [](Material::TextureSlot slot) {
+		return static_cast<std::size_t>(slot);
+	};
+	if (source.pbrData.baseColorTexture)
+		fillBinding(material.textures[slotIndex(Material::TextureSlot::BaseColour)],
+					*source.pbrData.baseColorTexture);
+	if (source.pbrData.metallicRoughnessTexture)
+		fillBinding(material.textures[slotIndex(Material::TextureSlot::MetallicRoughness)],
+					*source.pbrData.metallicRoughnessTexture);
+	if (source.normalTexture) {
+		auto& binding = material.textures[slotIndex(Material::TextureSlot::Normal)];
+		fillBinding(binding, *source.normalTexture);
+		binding.factor = static_cast<float>(source.normalTexture->scale);
+		material.normalScale = binding.factor;
+	}
+	if (source.occlusionTexture) {
+		auto& binding = material.textures[slotIndex(Material::TextureSlot::Occlusion)];
+		fillBinding(binding, *source.occlusionTexture);
+		binding.factor = static_cast<float>(source.occlusionTexture->strength);
+		material.occlusionStrength = binding.factor;
+	}
+	if (source.emissiveTexture)
+		fillBinding(material.textures[slotIndex(Material::TextureSlot::Emissive)],
+					*source.emissiveTexture);
+
+	if (source.specularGlossiness) {
+		const auto diffuse = componentsOf<4>(source.specularGlossiness->diffuseFactor);
+		material.baseColourFactor
+			= glm::vec4(diffuse[0], diffuse[1], diffuse[2], diffuse[3]);
+		material.metallicFactor = 0.0f;
+		material.roughnessFactor
+			= 1.0f - static_cast<float>(source.specularGlossiness->glossinessFactor);
+		if (source.specularGlossiness->diffuseTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::BaseColour)],
+						*source.specularGlossiness->diffuseTexture);
+	}
+
+	material.state = Material::resolveRenderState(material.alphaMode, material.doubleSided,
+												  material.alphaCutoff);
+	Material::MaterialStage stage;
+	stage.texture = material.textures[slotIndex(Material::TextureSlot::BaseColour)];
+	material.stages.push_back(stage);
+	return material;
+}
+
+/**
+ * @brief Classifies one glTF attribute name.
+ * @param name Attribute name, for example `TEXCOORD_1`.
+ * @param stream Receives the semantic and the set index.
+ *
+ * glTF attribute names are the one place where a string is unavoidable: the format itself
+ * spells them `POSITION`, `TEXCOORD_0` and so on. Converting them here means the rest of
+ * the tree sees @ref VertexSemantic and never a name, and an unknown name stays a string in
+ * @ref VertexStream::name rather than being silently dropped.
+ */
+void classifyAttribute(const std::string& name, VertexStream& stream)
+{
+	const auto withSet = [&](std::string_view prefix, VertexSemantic semantic) {
+		if (name.size() <= prefix.size() + 1 || name[prefix.size()] != '_')
+			return false;
+		if (name.compare(0, prefix.size(), prefix) != 0)
+			return false;
+		int set = 0;
+		const char* begin = name.data() + prefix.size() + 1;
+		const char* end = name.data() + name.size();
+		const auto result = std::from_chars(begin, end, set);
+		if (result.ec != std::errc {} || result.ptr != end || set < 0)
+			return false;
+		stream.semantic = semantic;
+		stream.set = static_cast<std::uint32_t>(set);
+		return true;
+	};
+
+	stream.name.clear();
+	stream.set = 0;
+	if (name == "POSITION") {
+		stream.semantic = VertexSemantic::Position;
+	} else if (name == "NORMAL") {
+		stream.semantic = VertexSemantic::Normal;
+	} else if (name == "TANGENT") {
+		stream.semantic = VertexSemantic::Tangent;
+	} else if (withSet("TEXCOORD", VertexSemantic::TexCoord)
+			   || withSet("COLOR", VertexSemantic::Colour)
+			   || withSet("JOINTS", VertexSemantic::Joints)
+			   || withSet("WEIGHTS", VertexSemantic::Weights)) {
+		// The set-indexed forms are handled inside withSet.
+	} else {
+		stream.semantic = VertexSemantic::Custom;
+		stream.name = name;
+	}
+}
+
+/**
+ * @brief Converts one accessor's metadata.
+ * @param source fastgltf accessor.
+ * @return Lotte's accessor metadata.
+ */
+GltfAccessor accessorFrom(const fastgltf::Accessor& source)
+{
+	GltfAccessor accessor;
+	accessor.shape = shapeFrom(source.type);
+	accessor.component = componentFrom(source.componentType);
+	accessor.count = static_cast<std::uint32_t>(source.count);
+	accessor.normalized = source.normalized;
+	accessor.byteOffset = source.byteOffset;
+	accessor.bufferView = source.bufferViewIndex
+		? static_cast<std::uint32_t>(*source.bufferViewIndex)
+		: Material::NoIndex;
+
+	if (source.min && source.max && source.min->size() >= 3 && source.max->size() >= 3) {
+		const auto read = [](const fastgltf::AccessorBoundsArray& bounds, glm::vec3& target) {
+			if (bounds.isType<double>()) {
+				for (std::size_t index = 0; index < 3; ++index)
+					target[static_cast<glm::length_t>(index)]
+						= static_cast<float>(bounds.get<double>(index));
+				return true;
+			}
+			if (bounds.isType<std::int64_t>()) {
+				for (std::size_t index = 0; index < 3; ++index)
+					target[static_cast<glm::length_t>(index)]
+						= static_cast<float>(bounds.get<std::int64_t>(index));
+				return true;
+			}
+			return false;
+		};
+		if (read(*source.min, accessor.minimum) && read(*source.max, accessor.maximum))
+			accessor.hasBounds = true;
+	}
+	return accessor;
+}
+
+/**
+ * @brief Spells one MIME type the way `image.mimeType` would.
+ * @param type fastgltf MIME type.
+ * @return The MIME string, empty for @ref fastgltf::MimeType::None.
+ */
+std::string mimeTypeName(fastgltf::MimeType type)
+{
+	switch (type) {
+	case fastgltf::MimeType::JPEG:
+		return "image/jpeg";
+	case fastgltf::MimeType::PNG:
+		return "image/png";
+	case fastgltf::MimeType::KTX2:
+		return "image/ktx2";
+	case fastgltf::MimeType::DDS:
+		return "image/vnd-ms.dds";
+	case fastgltf::MimeType::WEBP:
+		return "image/webp";
+	case fastgltf::MimeType::AVIF:
+		return "image/avif";
+	case fastgltf::MimeType::GltfBuffer:
+	case fastgltf::MimeType::OctetStream:
+		return "application/octet-stream";
+	case fastgltf::MimeType::None:
+	default:
+		return {};
+	}
+}
+
+/**
+ * @brief Converts one image reference.
+ * @param source fastgltf image.
+ * @return Lotte's image reference.
+ *
+ * Bytes are never copied. An image inside a buffer view is reachable through
+ * @ref GltfImage::bufferView, an external one through @ref GltfImage::uri, and an image
+ * that arrived in a data URI is reported as @ref GltfImageSource::Uri with an empty URI,
+ * because its decoded bytes live only as long as fastgltf's document.
+ */
+GltfImage convertImage(const fastgltf::Image& source)
+{
+	GltfImage image;
+	image.name = source.name;
+	if (const auto* bufferView = std::get_if<fastgltf::sources::BufferView>(&source.data)) {
+		image.source = GltfImageSource::BufferView;
+		image.bufferView = static_cast<std::uint32_t>(bufferView->bufferViewIndex);
+		image.mimeType = mimeTypeName(bufferView->mimeType);
+	} else if (const auto* uri = std::get_if<fastgltf::sources::URI>(&source.data)) {
+		image.source = GltfImageSource::File;
+		image.uri = std::string(uri->uri->string());
+		image.mimeType = mimeTypeName(uri->mimeType);
+	} else if (const auto* array = std::get_if<fastgltf::sources::Array>(&source.data)) {
+		image.source = GltfImageSource::Uri;
+		image.mimeType = mimeTypeName(array->mimeType);
+	} else if (const auto* vector = std::get_if<fastgltf::sources::Vector>(&source.data)) {
+		image.source = GltfImageSource::Uri;
+		image.mimeType = mimeTypeName(vector->mimeType);
+	} else if (const auto* view = std::get_if<fastgltf::sources::ByteView>(&source.data)) {
+		image.source = GltfImageSource::Uri;
+		image.mimeType = mimeTypeName(view->mimeType);
+	}
+	return image;
+}
+
+/**
+ * @brief Converts one texture reference.
+ * @param source fastgltf texture.
+ * @return Lotte's texture reference.
+ */
+GltfTexture convertTexture(const fastgltf::Texture& source)
+{
+	GltfTexture texture;
+	texture.name = source.name;
+	if (source.imageIndex)
+		texture.image = static_cast<std::uint32_t>(*source.imageIndex);
+	if (source.samplerIndex)
+		texture.sampler = static_cast<std::uint32_t>(*source.samplerIndex);
+	return texture;
+}
+
+/**
+ * @brief Converts one primitive.
+ * @param source fastgltf primitive.
+ * @return Lotte's primitive.
+ */
+GltfPrimitive convertPrimitive(const fastgltf::Primitive& source)
+{
+	GltfPrimitive primitive;
+	primitive.topology = topologyFrom(source.type);
+	if (source.materialIndex)
+		primitive.material = static_cast<std::uint32_t>(*source.materialIndex);
+	if (source.indicesAccessor)
+		primitive.indices = static_cast<std::uint32_t>(*source.indicesAccessor);
+	for (const fastgltf::Attribute& attribute : source.attributes) {
+		VertexStream stream;
+		classifyAttribute(attribute.name, stream);
+		stream.accessor = static_cast<std::uint32_t>(attribute.accessorIndex);
+		primitive.attributes.push_back(std::move(stream));
+	}
+	return primitive;
+}
+
+/**
+ * @brief Converts one camera.
+ * @param source fastgltf camera.
+ * @return Lotte's camera.
+ */
+GltfCamera convertCamera(const fastgltf::Camera& source)
+{
+	GltfCamera camera;
+	camera.name = source.name;
+	if (const auto* perspective = std::get_if<fastgltf::Camera::Perspective>(&source.camera)) {
+		camera.kind = CameraKind::Perspective;
+		camera.yfov = static_cast<float>(perspective->yfov);
+		camera.aspectRatio
+			= perspective->aspectRatio ? static_cast<float>(*perspective->aspectRatio) : 0.0f;
+		camera.znear = static_cast<float>(perspective->znear);
+		camera.zfar = perspective->zfar ? static_cast<float>(*perspective->zfar) : 0.0f;
+	} else if (const auto* orthographic
+			   = std::get_if<fastgltf::Camera::Orthographic>(&source.camera)) {
+		camera.kind = CameraKind::Orthographic;
+		camera.xmag = static_cast<float>(orthographic->xmag);
+		camera.ymag = static_cast<float>(orthographic->ymag);
+		camera.znear = static_cast<float>(orthographic->znear);
+		camera.zfar = static_cast<float>(orthographic->zfar);
+	}
+	return camera;
+}
+
+/**
+ * @brief Copies a fastgltf matrix into a GLM matrix.
+ * @param source fastgltf column-major matrix.
+ * @return The same matrix.
+ */
+glm::mat4 toGlm(const fastgltf::math::nmat4x4& source)
+{
+	glm::mat4 result(1.0f);
+	for (std::size_t column = 0; column < 4; ++column) {
+		for (std::size_t row = 0; row < 4; ++row)
+			result[static_cast<glm::length_t>(column)][static_cast<glm::length_t>(row)]
+				= static_cast<float>(source[column][row]);
+	}
+	return result;
+}
+
+/**
+ * @brief Converts one scene graph node.
+ * @param source fastgltf node.
+ * @return Lotte's node.
+ *
+ * glTF allows either TRS components or one 4x4 matrix per node. The matrix form is
+ * decomposed into translation, rotation and scale here, because the renderer wants TRS: a
+ * scene graph that carries both forms would force every consumer to handle two cases.
+ */
+GltfNode convertNode(const fastgltf::Node& source)
+{
+	GltfNode node;
+	node.name = source.name;
+	if (const auto* trs = std::get_if<fastgltf::TRS>(&source.transform)) {
+		node.translation = glm::vec3(static_cast<float>(trs->translation[0]),
+									 static_cast<float>(trs->translation[1]),
+									 static_cast<float>(trs->translation[2]));
+		node.rotation = glm::quat(static_cast<float>(trs->rotation[3]),
+								  static_cast<float>(trs->rotation[0]),
+								  static_cast<float>(trs->rotation[1]),
+								  static_cast<float>(trs->rotation[2]));
+		node.scale = glm::vec3(static_cast<float>(trs->scale[0]),
+							   static_cast<float>(trs->scale[1]),
+							   static_cast<float>(trs->scale[2]));
+	} else if (const auto* matrix = std::get_if<fastgltf::math::nmat4x4>(&source.transform)) {
+		// Decomposed by hand rather than with GLM's `gtx/matrix_decompose`, which is an
+		// experimental extension: this tree does not define GLM_ENABLE_EXPERIMENTAL and
+		// should not start to for one call. Columns give the basis, their lengths the
+		// scale, and the orthonormalised basis the rotation.
+		const glm::mat4 local = toGlm(*matrix);
+		node.translation = glm::vec3(local[3]);
+		glm::vec3 basis0(local[0]);
+		glm::vec3 basis1(local[1]);
+		glm::vec3 basis2(local[2]);
+		float scaleX = glm::length(basis0);
+		float scaleY = glm::length(basis1);
+		float scaleZ = glm::length(basis2);
+		if (scaleX > 0.0f)
+			basis0 /= scaleX;
+		if (scaleY > 0.0f)
+			basis1 /= scaleY;
+		if (scaleZ > 0.0f)
+			basis2 /= scaleZ;
+		// A mirrored basis has a negative determinant; keep the mirror in the scale so the
+		// rotation stays a rotation.
+		if (glm::dot(basis0, glm::cross(basis1, basis2)) < 0.0f) {
+			scaleX = -scaleX;
+			basis0 = -basis0;
+		}
+		node.scale = glm::vec3(scaleX, scaleY, scaleZ);
+		node.rotation = glm::quat_cast(glm::mat3(basis0, basis1, basis2));
+	}
+	for (const std::size_t child : source.children)
+		node.children.push_back(static_cast<std::uint32_t>(child));
+	if (source.meshIndex)
+		node.mesh = static_cast<std::uint32_t>(*source.meshIndex);
+	if (source.cameraIndex)
+		node.camera = static_cast<std::uint32_t>(*source.cameraIndex);
+	if (source.skinIndex)
+		node.skin = static_cast<std::uint32_t>(*source.skinIndex);
+	node.instanced = !source.instancingAttributes.empty();
+	return node;
+}
+
+/**
+ * @brief Converts one skin.
+ * @param source fastgltf skin.
+ * @return Lotte's skin.
+ */
+GltfSkin convertSkin(const fastgltf::Skin& source)
+{
+	GltfSkin skin;
+	skin.name = source.name;
+	for (const std::size_t joint : source.joints)
+		skin.joints.push_back(static_cast<std::uint32_t>(joint));
+	if (source.skeleton)
+		skin.skeleton = static_cast<std::uint32_t>(*source.skeleton);
+	if (source.inverseBindMatrices)
+		skin.inverseBindMatrices = static_cast<std::uint32_t>(*source.inverseBindMatrices);
+	return skin;
+}
+
+/**
+ * @brief Converts a parsed fastgltf document into Lotte's asset.
+ * @param source Parsed document.
+ * @param nameHint Asset name to prefer when the document has none.
+ * @return The converted asset.
+ */
+GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
+{
+	GltfAsset asset;
+	asset.generator = source.assetInfo.generator;
+	asset.name = nameHint.empty() ? asset.generator : std::string(nameHint);
+	if (asset.name.empty())
+		asset.name = "gltf";
+	asset.extensionsUsed = source.extensionsUsed;
+
+	for (const fastgltf::Sampler& sampler : source.samplers)
+		asset.samplers.push_back(samplerFrom(sampler));
+	for (const fastgltf::Texture& texture : source.textures)
+		asset.textures.push_back(convertTexture(texture));
+	for (const fastgltf::Image& image : source.images)
+		asset.images.push_back(convertImage(image));
+	for (const fastgltf::Material& material : source.materials)
+		asset.materials.push_back(convertMaterial(material));
+	for (const fastgltf::Accessor& accessor : source.accessors)
+		asset.accessors.push_back(accessorFrom(accessor));
+
+	// A material's sampler comes from the first bound texture, because the unified model
+	// carries one sampler per material while glTF allows one per texture. A material whose
+	// two textures use different samplers therefore keeps the base colour's.
+	for (Material::MaterialDescription& material : asset.materials) {
+		for (const Material::TextureBinding& binding : material.textures) {
+			if (!binding.isBound() || binding.texture >= asset.textures.size())
+				continue;
+			const std::uint32_t sampler = asset.textures[binding.texture].sampler;
+			if (sampler != Material::NoIndex && sampler < asset.samplers.size()) {
+				material.sampler = asset.samplers[sampler];
+				break;
+			}
+		}
+	}
+
+	for (const fastgltf::Mesh& mesh : source.meshes) {
+		GltfMesh converted;
+		converted.name = mesh.name;
+		for (const fastgltf::Primitive& primitive : mesh.primitives)
+			converted.primitives.push_back(convertPrimitive(primitive));
+		asset.meshes.push_back(std::move(converted));
+	}
+	for (const fastgltf::Camera& camera : source.cameras)
+		asset.cameras.push_back(convertCamera(camera));
+	for (const fastgltf::Node& node : source.nodes)
+		asset.nodes.push_back(convertNode(node));
+	for (const fastgltf::Skin& skin : source.skins)
+		asset.skins.push_back(convertSkin(skin));
+	for (const fastgltf::Scene& scene : source.scenes) {
+		GltfScene converted;
+		converted.name = scene.name;
+		for (const std::size_t root : scene.nodeIndices)
+			converted.roots.push_back(static_cast<std::uint32_t>(root));
+		asset.scenes.push_back(std::move(converted));
+	}
+	if (source.defaultScene)
+		asset.defaultScene = static_cast<std::uint32_t>(*source.defaultScene);
+	for (const fastgltf::Animation& animation : source.animations) {
+		asset.animations.push_back({ animation.name,
+									 static_cast<std::uint32_t>(animation.channels.size()),
+									 static_cast<std::uint32_t>(animation.samplers.size()) });
+	}
+	return asset;
+}
+
+} // namespace
+
+namespace {
+
+/// @brief Extensions the importer enables, and therefore the ones it can honour.
+constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_transform
+	| fastgltf::Extensions::KHR_materials_emissive_strength
+	| fastgltf::Extensions::KHR_materials_unlit
+	| fastgltf::Extensions::KHR_materials_pbrSpecularGlossiness
+	| fastgltf::Extensions::KHR_materials_specular
+	| fastgltf::Extensions::KHR_materials_ior
+	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
+
+} // namespace
+
+GltfVersion detectGltfVersion(std::span<const std::byte> bytes)
+{
+	const std::string_view json = glbJsonChunk(bytes);
+	if (!json.empty())
+		return detectGltfVersion(json);
+	if (bytes.empty())
+		return {};
+	return detectGltfVersion(
+		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+}
+
+GltfVersion detectGltfVersion(std::string_view json)
+{
+	return parseVersionString(findAssetVersionText(json));
+}
+
+GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view nameHint)
+{
+	GltfImportResult result;
+	if (bytes.empty()) {
+		result.status = GltfImportStatus::EmptyInput;
+		result.message = "the document is empty";
+		return result;
+	}
+	result.version = detectGltfVersion(bytes);
+	if (result.version.major != 0 && !result.version.isSupported()) {
+		result.status = GltfImportStatus::UnsupportedVersion;
+		result.message = "glTF " + std::to_string(result.version.major) + "."
+			+ std::to_string(result.version.minor)
+			+ " is not supported: this importer reads 2.0. The 1.0 up-conversion table is in "
+			  "docs/graphics/MATERIALS.md section 6.";
+		return result;
+	}
+
+	auto data = fastgltf::GltfDataBuffer::FromBytes(bytes.data(), bytes.size());
+	if (!data) {
+		result.status = GltfImportStatus::InvalidContainer;
+		result.message = fastgltf::getErrorMessage(data.error());
+		return result;
+	}
+	fastgltf::Parser parser(kExtensions);
+	auto document = parser.loadGltf(*data, std::filesystem::path(), fastgltf::Options::None,
+									fastgltf::Category::All);
+	if (!document) {
+		result.status = GltfImportStatus::ParseError;
+		result.message = fastgltf::getErrorMessage(document.error());
+		return result;
+	}
+	result.asset = buildAsset(*document, nameHint);
+	if (result.version.major == 0)
+		result.version = GltfVersion { 2, 0 };
+	return result;
+}
+
+GltfImportResult importGltfText(std::string_view json, std::string_view nameHint)
+{
+	GltfImportResult result;
+	if (json.empty()) {
+		result.status = GltfImportStatus::EmptyInput;
+		result.message = "the document is empty";
+		return result;
+	}
+	result.version = detectGltfVersion(json);
+	if (result.version.major != 0 && !result.version.isSupported()) {
+		result.status = GltfImportStatus::UnsupportedVersion;
+		result.message = "glTF " + std::to_string(result.version.major) + "."
+			+ std::to_string(result.version.minor)
+			+ " is not supported: this importer reads 2.0. The 1.0 up-conversion table is in "
+			  "docs/graphics/MATERIALS.md section 6.";
+		return result;
+	}
+
+	fastgltf::GltfDataString data(json);
+	fastgltf::Parser parser(kExtensions);
+	auto document = parser.loadGltfJson(data, std::filesystem::path(), fastgltf::Options::None,
+									   fastgltf::Category::All);
+	if (!document) {
+		result.status = GltfImportStatus::ParseError;
+		result.message = fastgltf::getErrorMessage(document.error());
+		return result;
+	}
+	result.asset = buildAsset(*document, nameHint);
+	if (result.version.major == 0)
+		result.version = GltfVersion { 2, 0 };
+	return result;
+}
+
+} // namespace Asset
+} // namespace Lotte
+
+
+
+
+
+
+

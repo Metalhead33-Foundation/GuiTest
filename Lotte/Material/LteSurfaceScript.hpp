@@ -1,0 +1,254 @@
+#ifndef LTESURFACESCRIPT_HPP
+#define LTESURFACESCRIPT_HPP
+/**
+ * @file LteSurfaceScript.hpp
+ * @brief The Lotte surface script dialect: a Quake-style material text file, parsed into
+ *        the unified material model and written back out.
+ *
+ * A *surface script* - `.lss` - is Lotte's rebranding of the Quake 3 "shader" file. The
+ * rename is not cosmetic: in this tree "shader" already means a SPIR-V module
+ * ([`docs/graphics/SHADERS.md`](../../docs/graphics/SHADERS.md)), and a surface script is
+ * not a shader - it is the description of a *surface*: which textures it draws, in how many
+ * passes, with which blend and depth state, and which flags the game logic attaches to it.
+ *
+ * @section lte_surface_script_why Why the dialect exists at all
+ *
+ * glTF can describe a PBR surface completely and cannot describe a *material class*
+ * (`noSteps`, `metal`, `lava`), a multi-pass surface (base pass plus an additive glow), or
+ * the render state a legacy engine attached to a texture name. Physically based rendering
+ * does not remove the need for those; it moves them out of the renderer into the tooling.
+ * A surface script is the compact text form of the parts glTF leaves to the engine, and it
+ * is *unified* with glTF by construction: both produce
+ * [`MaterialDescription`](LteMaterialModel.hpp).
+ *
+ * @section lte_surface_script_grammar The grammar
+ *
+ * Line oriented, like every Quake-era material file - one directive per line, `{` and `}`
+ * on their own lines or after the opener, `//` to end of line. Tokens are whitespace
+ * separated; a token may be a double-quoted string, which is how a texture path with spaces
+ * survives.
+ *
+ * @code
+ * textures/sfx/cloudshadow
+ * {
+ *     surfaceParm noMarks
+ *     surfaceParm castShadow
+ *     cull none
+ *     blend additive        // or: blendFunc one one
+ *     depthWrite off
+ *     queue transparent
+ *     stage
+ *     {
+ *         texture "textures/sfx/cloudshadow.tga"
+ *         uvMod scroll 0.05 0
+ *         colourGen wave sine 0.6 0.4 0 0.5
+ *     }
+ * }
+ * @endcode
+ *
+ * The canonical spelling of every keyword is camel case (`surfaceParm`, `blendFunc`,
+ * `uvMod`, `colourGen`, `deform`, `queue`). Keyword matching folds case, so `surfaceparm`
+ * and `surfaceParm` are already the same word; the Quake spellings that are *different*
+ * words (`map` for `texture`, `animMap` for `textureAnimation`, `tcMod` for `uvMod`,
+ * `rgbGen` for `colourGen`, `blendfunc` for `blend`, `sort` for `queue`, `deformVertexes`
+ * for `deform`, `qer_editorimage` for `editorImage`, `alphaFunc` for `alphaTest`,
+ * `clampmap` for `texture`) are accepted as *compatibility aliases* when
+ * @ref Lotte::Material::ScriptParseOptions::allowLegacyKeywords is set, which is the
+ * default. The keyword table, the divergence from Quake 3, and the reasons are in
+ * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §3-§5.
+ *
+ * @section lte_surface_script_paths Texture paths
+ *
+ * The dialect names textures by *path*, the model binds them by *index*. A script therefore
+ * carries a small string table (@ref Lotte::Material::SurfaceScript::texturePaths) and its
+ * stages index into it; resolving those indices against an asset's texture table is the
+ * caller's job (@ref Lotte::Material::resolveTexturePaths). Nothing in the model ever holds
+ * a path, which is what keeps a shipped material free of file system knowledge.
+ *
+ * @note No third-party parser, and no JSON. The lexer is a hundred lines of `std::istream`
+ *       work in the `.cpp` and the keyword tables are the model's enum tables, exactly as
+ *       [`docs/PROCEDURAL.md`](../../docs/PROCEDURAL.md) §1 requires.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iosfwd>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Lotte {
+namespace Material {
+
+/** @brief One problem found while parsing, with the line it was found on. */
+struct ScriptDiagnostic {
+	/// @brief One-based line number; `0` when the problem is not tied to a line.
+	std::size_t line = 0;
+	/// @brief What went wrong, in one sentence.
+	std::string message;
+};
+
+/**
+ * @brief One parsed surface: its flags, its state, its stages and its texture names.
+ *
+ * This is the *authored* form. `state` starts at @ref RenderState's defaults and is
+ * overwritten only by the directives the file actually writes, which is what lets
+ * @ref toMaterial distinguish "the script said back-face culling" from "the script said
+ * nothing".
+ */
+struct SurfaceScript {
+	/// @brief The surface's name - the string a mesh or a map refers to it by.
+	std::string name;
+	/// @brief Flags the script set through `surfaceParm`.
+	SurfaceFlags surfaceFlags = 0;
+	/// @brief Authored render state.
+	RenderState state;
+	/// @brief Passes, in draw order.
+	std::vector<MaterialStage> stages;
+	/// @brief Tool-only preview texture (`editorImage`); never loaded by the renderer.
+	std::string editorImage;
+	/// @brief Script-local texture name table; stage indices index into this.
+	std::vector<std::string> texturePaths;
+
+	/**
+	 * @brief Returns the index of a texture path, appending it when it is new.
+	 * @param path Path as written in the file.
+	 * @return Index into @ref texturePaths.
+	 */
+	std::uint32_t addTexturePath(std::string_view path);
+
+	/**
+	 * @brief Returns the index of a texture path.
+	 * @param path Path to look for.
+	 * @return Index into @ref texturePaths, or @ref NoIndex when absent.
+	 */
+	[[nodiscard]] std::uint32_t findTexturePath(std::string_view path) const;
+};
+
+/** @brief Switches that change what the parser accepts. */
+struct ScriptParseOptions {
+	/// @brief Accept Quake's spellings as aliases of the canonical keywords.
+	bool allowLegacyKeywords = true;
+	/// @brief Reject an unknown keyword instead of reporting it and continuing.
+	bool strict = false;
+};
+
+/**
+ * @brief Parses `.lss` text into surface scripts.
+ *
+ * The parser is a value: constructing it is free, @ref parse can be called repeatedly, and
+ * @ref diagnostics accumulates until @ref clearDiagnostics. A malformed directive is
+ * reported and skipped - the rest of the file still parses - because one bad line in a
+ * hand-written material file must not hide the other twenty surfaces.
+ */
+class MH_LOTTE_API ScriptParser
+{
+  public:
+	/**
+	 * @brief Constructs a parser.
+	 * @param options Accept/diagnose policy.
+	 */
+	explicit ScriptParser(ScriptParseOptions options = {});
+
+	/**
+	 * @brief Parses every surface in a stream.
+	 * @param input Text to parse.
+	 * @param surfaces Receives the surfaces in file order; appended to.
+	 * @return True when the text parsed without a diagnostic.
+	 */
+	bool parse(std::istream& input, std::vector<SurfaceScript>& surfaces);
+
+	/**
+	 * @brief Every diagnostic produced so far, in line order.
+	 * @return The diagnostics.
+	 */
+	[[nodiscard]] const std::vector<ScriptDiagnostic>& diagnostics() const noexcept
+	{
+		return messages;
+	}
+
+	/**
+	 * @brief Reports whether anything was diagnosed.
+	 * @return True when at least one diagnostic was produced.
+	 */
+	[[nodiscard]] bool hasErrors() const noexcept { return !messages.empty(); }
+
+	/** @brief Forgets every diagnostic. */
+	void clearDiagnostics() noexcept { messages.clear(); }
+
+  private:
+	/// @brief Accept/diagnose policy.
+	ScriptParseOptions options;
+	/// @brief Diagnostics collected so far.
+	std::vector<ScriptDiagnostic> messages;
+};
+
+/**
+ * @brief Parses `.lss` text in one call.
+ * @param input Text to parse.
+ * @param surfaces Receives the surfaces.
+ * @param diagnostics Optional sink for the parser's diagnostics.
+ * @param options Accept/diagnose policy.
+ * @return True when the text parsed without a diagnostic.
+ */
+MH_LOTTE_API bool parseSurfaceScripts(std::istream& input, std::vector<SurfaceScript>& surfaces,
+									  std::vector<ScriptDiagnostic>* diagnostics = nullptr,
+									  ScriptParseOptions options = {});
+
+/**
+ * @brief Writes surfaces back as canonical `.lss` text.
+ * @param output Stream to write to.
+ * @param surfaces Surfaces to write, in order.
+ *
+ * The writer emits the canonical spellings, so `write(parse(text))` is the normalised form
+ * of @p text: parsing it again yields the same surfaces. That round trip is what the tests
+ * pin, and it is what makes the writer usable for converting a Quake material into a
+ * readable Lotte one.
+ */
+MH_LOTTE_API void writeSurfaceScripts(std::ostream& output,
+									  std::span<const SurfaceScript> surfaces);
+
+/**
+ * @brief Finds a surface script by name.
+ * @param scripts Scripts to search.
+ * @param name Name to look for.
+ * @return The script, or `nullptr` when absent.
+ */
+MH_LOTTE_API const SurfaceScript* findSurfaceScript(std::span<const SurfaceScript> scripts,
+													std::string_view name);
+
+/**
+ * @brief Resolves a script's texture indices against an external table.
+ * @param script Script whose paths are resolved; held by reference, not modified.
+ * @param lookup Callback mapping a path to a global texture index, or @ref NoIndex.
+ * @return A copy of @p script with every stage index replaced by the resolved one.
+ */
+MH_LOTTE_API SurfaceScript resolveTexturePaths(
+	const SurfaceScript& script,
+	const std::function<std::uint32_t(std::string_view)>& lookup);
+
+/**
+ * @brief Converts an authored script into the unified material description.
+ * @param script Script to convert.
+ * @param scriptIndex Index of @p script in its table; stored in
+ *        @ref MaterialDescription::script.
+ * @return A material whose state starts from glTF's rules and is then overridden by what
+ *         the script wrote.
+ *
+ * The two flags that change the *appearance* rather than the state are applied here:
+ * `noLighting` sets @ref MaterialDescription::unlit, and `trans` promotes the alpha mode to
+ * @ref AlphaMode::Blend when the script did not say otherwise. Everything else is state,
+ * flags and stages.
+ */
+MH_LOTTE_API MaterialDescription toMaterial(const SurfaceScript& script,
+											std::uint32_t scriptIndex = NoIndex);
+
+} // namespace Material
+} // namespace Lotte
+
+#endif // LTESURFACESCRIPT_HPP
+
+

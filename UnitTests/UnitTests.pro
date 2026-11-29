@@ -463,11 +463,22 @@ SOURCES += \
     tests/SpirvGraphTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
+    tests/SurfaceScriptTests.cpp \
     tests/TextRenderingTests.cpp \
     tests/ThemeDefinitionTests.cpp \
     tests/ThemedWidgetTests.cpp \
     tests/UdpTransportTests.cpp \
     tests/WriteableTexture2DTests.cpp
+
+# The glTF importer is opt-in in Lotte (`qmake GLTF=1` there, see `Lotte/Lotte.pro`). Its
+# cases follow the same switch - pass `GLTF=1` here too - because without it `libLotte` has no
+# importer symbols and these cases would not link. With the switch, the read-only fixture in
+# `tests/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
+# graph and the version gate.
+!isEmpty(GLTF) {
+    SOURCES += tests/GltfIOTests.cpp
+}
+
 
 HEADERS += \
     support/DispatchProbe.hpp \

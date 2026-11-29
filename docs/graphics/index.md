@@ -2,14 +2,16 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 8 — 2026-11-29). Nine notes cover the graphics stack: a hands-on
+Status: index (revision 9 — 2026-11-29). Ten notes cover the graphics stack: a hands-on
 guide to the HAL, the shading-language policy (HLSL first, WGSL supported, both compiled
 offline by host tools), the offline-shader experiment that made compilation a build step,
 shader caching (the driver's linked program - the one cache that still runs), a measured
 survey of every toolchain that can emit Vulkan SPIR-V, the programmatic SPIR-V
 assembler that needs no compiler at all, the clustered light assignment that a
-compute shader and a CPU reference implement side by side, and the culling and frame-graph
-seams a renderer is built on. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
+compute shader and a CPU reference implement side by side, the culling and frame-graph
+seams a renderer is built on, and the one material model the glTF importer and the
+Quake-style surface scripts both produce. The API itself is in the headers and in the
+[`Kaldi`](../modules/index.md)
 module pages; these notes hold the reasoning a header comment cannot carry.
 
 | Note | What it covers |
@@ -23,6 +25,7 @@ module pages; these notes hold the reasoning a header comment cannot carry.
 | \subpage doc_clustered_lights | Projecting light volumes into a cluster grid: the salvaged scatter pass, the clip-space depth convention, the capacity/drop contract, and the two implementations (CPU reference plus a WGSL compute shader compiled offline) with the four legacy defects each repair answers. |
 | \subpage doc_culling | Bounds in Elvavena, the frustum-plane extraction and its depth-convention split, the ADL extension point that keeps the culler agnostic about world representation, and the two occlusion sources behind one gate with the conservative depth-pyramid rule. |
 | \subpage doc_frame_graph | What a frame graph is (and why it is not a scene graph), the interface and the linear scheduler that proves producer binding, hazard reporting and cycle refusal, and the barrier/aliasing/async features that are deferred on purpose. |
+| \subpage doc_materials | **One** material model with two border dialects: glTF 2.0 (metallic-roughness, imported through an opt-in fastgltf dependency) and the Quake-style `.lss` surface script (32 surface flags, multi-pass stages, UV modifiers, waveforms), the divergence table from Quake 3 and Call of Duty, the glTF 1.0 up-conversion plan, and the deferred animation/skin/instancing plan. |
 
 The module pages these notes describe:
 

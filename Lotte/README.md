@@ -180,6 +180,14 @@ context.endFrame();
 | `Procedural/LteGuiAtlasParts.hpp` | The atlas vocabulary on its own: `GuiAtlasPart`, its name table and `GuiAtlasRect`. Split out so the theme schema can name a part without pulling in the painter |
 | `Procedural/LteGuiAtlas.hpp` / `.cpp` | Element recipes (panel, four button states, slot, title plate, two checkbox states, two radio states, slider track and thumb, parchment, inset bar, up/down arrows, dropdown triangle, scroll track and thumb, active/inactive tab, wide text/portrait frame, inventory slot group, nine-sliceable border strip and a gem icon tile) shaded and shelf-packed into one RGBA8 image, with an enum-keyed manifest (`GuiAtlasPart`, `guiAtlasPartName`/`parseGuiAtlasPart`). No file output: the caller encodes |
 
+### `Material/` and `Asset/LteGltfIO` - one material model, two dialects
+
+| Header | Contents |
+|---|---|
+| `Material/LteMaterialModel.hpp` / `.cpp` | The unified `MaterialDescription`: PBR appearance (glTF's metallic-roughness), per-slot texture bindings, a sampler, and the resolved `RenderState` (Kaldi's `CullMode`/`CompareOp`/`BlendFactor`/`BlendOp`/`SamplerFiltering`/`SamplerWrapping`, never a second vocabulary), plus `MaterialStage` for multi-pass surfaces. `resolveRenderState()` derives state from `alphaMode`/`doubleSided` once, so both importers agree. Every enum owns one name table and every table round-trips |
+| `Material/LteSurfaceScript.hpp` / `.cpp` | The Lotte surface script (`.lss`), a rebranded Quake-style material text format: `ScriptParser` (line oriented, `std::istream`, diagnostics with line numbers, Quake spellings accepted as aliases), `writeSurfaceScripts()` for the canonical normalised form, `resolveTexturePaths()` and `toMaterial()`. It parses *our* format in two files and adds no dependency; `docs/graphics/MATERIALS.md` §3-§4 is the grammar and the divergence table |
+| `Asset/LteGltfIO.hpp` / `.cpp` | glTF 2.0 import (JSON or GLB) into the same model: materials, samplers, textures, images-by-reference, accessor metadata with bounds, primitives with `VertexSemantic` streams, cameras, nodes (TRS, with the matrix form decomposed), skins and scenes; animations as summaries. glTF 1.0 is detected and refused by name (§6.2 of the same note). **fastgltf is private to the `.cpp` and opt-in**: `qmake GLTF=1`, because it also needs simdjson and simdutf |
+
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
 
 | Header | Contents |
@@ -247,13 +255,20 @@ However, this decision is to be revisited in the future - just like [the potenti
 - [x] A concrete GUI renderer exists (`Gui/LteKaldiGuiRenderer`) for the 2D primitive
       vocabulary: coloured/textured/gradient quads, triangles and lines, batched per
       pipeline and flushed on texture change.
-- [ ] No render graph, material/shader management, camera, 3D scene or post-processing.
-      The renderer converts pixels to clip space itself and owns no camera; a 3D
-      pipeline still has to be added on top of `KaldiContext`. The portability work it
-      needs is already done, though: `GFX/LteClipSpaceConventions` supplies the
-      projection builders (y-up `[0,1]` depth, adapted per backend), the winding
-      compensation and the top-left pixel rectangle conversion, so a 3D renderer can
-      be written without a single backend check.
+- [ ] No render graph, camera, 3D scene or post-processing. A **material system exists**
+      (`Material/LteMaterialModel`, the `.lss` surface scripts and the opt-in glTF importer,
+      see [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md)), but nothing binds
+      it to a `Pipeline` yet and there is still no camera or 3D scene. The renderer converts
+      pixels to clip space itself and owns no camera; a 3D pipeline still has to be added on
+      top of `KaldiContext`. The portability work it needs is already done, though:
+      `GFX/LteClipSpaceConventions` supplies the projection builders (y-up `[0,1]` depth,
+      adapted per backend), the winding compensation and the top-left pixel rectangle
+      conversion, so a 3D renderer can be written without a single backend check.
+- [ ] glTF animations, skins and instancing are **planned, not implemented**: the importer
+      records that an asset has them (summaries, joint lists, `GltfNode::instanced`) and the
+      plan - hard skinning only, a joint palette in an SSBO or a float texture, baked
+      keyframes - is written down in `docs/graphics/MATERIALS.md` §7-§8. The mesh builder
+      that turns `GltfAccessor` metadata into Kaldi buffers is the missing piece.
 - [x] A GUI base hierarchy exists: `Renderable`, `Widget`, `TexturedWidget` and
       `RootNode`, plus the abstract `Theme`/`ThemeSkin`/`ThemeMetrics` contract.
       `TexturedWidget` selects its atlas rectangle from the state bitmask and is
