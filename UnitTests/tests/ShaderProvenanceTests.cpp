@@ -161,13 +161,13 @@ struct Claim {
 	int sourceLanguage;    ///< Expected `OpSource` language, or -1 for none.
 	bool vulkan10;         ///< The note's `spirv-val --target-env vulkan1.0` column.
 	bool glsl450;          ///< The note's GLSL 4.50 column.
-	bool essl310;          ///< The note's ESSL 3.10 column.
+	bool essl320;          ///< The note's ESSL 3.20 column.
 	bool hlsl50;           ///< The note's HLSL SM 5.0 column.
 };
 
 /// @brief The measured matrix: five producers x three stages, plus the two LLVM routes.
 const Claim claims[] = {
-	// Producer, stage, version, source language, Vulkan 1.0, GLSL 4.50, ESSL 3.10, HLSL SM 5.0
+	// Producer, stage, version, source language, Vulkan 1.0, GLSL 4.50, ESSL 3.20, HLSL SM 5.0
 	{ Producer::GlslangGlsl, "comp", spirvVersion10, 2, true, true, true, true },
 	{ Producer::GlslangGlsl, "vert", spirvVersion10, 2, true, true, true, true },
 	{ Producer::GlslangGlsl, "frag", spirvVersion10, 2, true, true, true, true },
@@ -405,9 +405,12 @@ const Translation glsl = translateGlsl(words, stage, 450, false);
 CHECK(glsl.ok == claim.glsl450);
 if (glsl.ok) CHECK(glsl.text.find("#version 450") != std::string::npos);
 
-const Translation essl = translateGlsl(words, stage, 310, true);
-CHECK(essl.ok == claim.essl310);
-if (essl.ok) CHECK(essl.text.find("#version 310 es") != std::string::npos);
+// 320 is not arbitrary: `defaultGlslOptions()` picks 4.30 for desktop and 3.20 for the ES
+// dialect, and `GlContext` asks EGL for a 3.2 context - so this column is the production
+// configuration, not a hypothetical one.
+const Translation essl = translateGlsl(words, stage, 320, true);
+CHECK(essl.ok == claim.essl320);
+if (essl.ok) CHECK(essl.text.find("#version 320 es") != std::string::npos);
 
 const Translation hlsl = translateHlsl(words);
 CHECK(hlsl.ok == claim.hlsl50);
@@ -473,7 +476,7 @@ TEST_CASE("provenance: the study's totals are the totals of its own table", "[sh
 		}
 		++pairs;
 		glsl += claim.glsl450 ? 1 : 0;
-		essl += claim.essl310 ? 1 : 0;
+		essl += claim.essl320 ? 1 : 0;
 		// Validity comes from the validator's own verdict, not from a rule about the header.
 		// With a current SPIRV-Tools the only Slang module that fails is the vertex one (1.3);
 		// an older validator also rejected the compute and fragment modules over their
@@ -520,13 +523,13 @@ TEST_CASE("provenance (known failure): Slang's vertex module validates as Vulkan
 	CHECK(validation.ok);
 }
 
-TEST_CASE("provenance (known failure): Slang's vertex module translates to ESSL 3.10",
+TEST_CASE("provenance (known failure): Slang's vertex module translates to ESSL 3.20",
 		  "[shader][provenance][!shouldfail]")
 {
 	// The same `BaseVertex` is not part of the ES profile, so SPIRV-Cross refuses with
 	// "BaseVertex not supported in ES profile." - the other symptom of one cause.
 	const std::vector<std::uint32_t> words = loadProbe("vert", Producer::Slang);
-	const Translation essl = translateGlsl(words, Kld::ShaderStage::Vertex, 310, true);
+	const Translation essl = translateGlsl(words, Kld::ShaderStage::Vertex, 320, true);
 	CHECK(essl.ok);
 }
 #endif // KALDI_TEST_HAS_PROVENANCE_SLANG

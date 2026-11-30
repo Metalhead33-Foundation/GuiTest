@@ -267,15 +267,17 @@ However, this decision is to be revisited in the future - just like [the potenti
 - [x] A concrete GUI renderer exists (`Gui/LteKaldiGuiRenderer`) for the 2D primitive
       vocabulary: coloured/textured/gradient quads, triangles and lines, batched per
       pipeline and flushed on texture change.
-- [ ] No render graph, camera, 3D scene or post-processing. A **material system exists**
-      (`Material/LteMaterialModel`, the `.lss` surface scripts and the opt-in glTF importer,
-      see [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md)), but nothing binds
-      it to a `Pipeline` yet and there is still no camera or 3D scene. The renderer converts
-      pixels to clip space itself and owns no camera; a 3D pipeline still has to be added on
-      top of `KaldiContext`. The portability work it needs is already done, though:
-      `GFX/LteClipSpaceConventions` supplies the projection builders (y-up `[0,1]` depth,
-      adapted per backend), the winding compensation and the top-left pixel rectangle
-      conversion, so a 3D renderer can be written without a single backend check.
+- [ ] **No renderer**: no camera, no render target, no 3D scene, no post-processing. A
+      **material system exists** (`Material/LteMaterialModel`, the `.lss` surface scripts and
+      the opt-in glTF importer, see [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md))
+      and so does the whole CPU mesh pipeline, but nothing binds a material to a `Pipeline` yet.
+      The portability work a 3D renderer needs is already done: `GFX/LteClipSpaceConventions`
+      supplies the projection builders (y-up `[0,1]` depth, adapted per backend), the winding
+      compensation and the top-left pixel rectangle conversion, so a 3D renderer can be written
+      without a single backend check. **The plan is written down, not implied**:
+      [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) names the
+      three missing seams (a camera, a pass that owns a target, a surface function), orders
+      every feature family by dependency, and states the test each one ships with.
 - [ ] glTF animations, skins and instancing are **planned, not implemented**: the importer
       records that an asset has them (summaries, joint lists, `GltfNode::instanced`) and the
       plan - hard skinning only, a joint palette in an SSBO or a float texture, baked
@@ -324,10 +326,62 @@ However, this decision is to be revisited in the future - just like [the potenti
       owns one lazily created atlas per face. `loadFontFace()` / `addFaceFromFile()`
       are the standalone `.wodf` loaders and use an `Elv::Io::System` (or an existing
       `Elv::Io::Device`), never a host path directly.
-- [ ] No 3D rendering features (scene graph, lighting, shadows, post-processing). `GFX/LteMesh.hpp`
-      only covers vertex/index storage and draw recording, and `GFX/LteLightClusters.hpp` only
-      answers "which lights touch which cell" — no material, no shading, no consumer inside
-      Lotte yet.
+- [ ] **3D rendering features are planned, not present.** `GFX/LteMeshData`/`LteMeshUpload` and
+      `GFX/LteSkinPalette` cover geometry and joint palettes, and
+      `GFX/LteLightClusters` only answers "which lights touch which cell" - no shading, no
+      consumer inside Lotte yet. The families below are all **documentation-only** for now;
+      [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) carries the
+      reasoning, the dependency tier and the test story for each one, and the section in
+      parentheses is where to read it. None of them has a stub in the tree, deliberately.
+  - [ ] **Tier 0, the seams**: a `Camera` (view/projection/near-far plus the frustum from
+        `ElvFrustum`), a `RenderTarget` with colour and depth-stencil, and a scoped pass over
+        `OpBeginRenderPass`/`OpEndRenderPass` - the one change that also unblocks the frame
+        graph's barriers and aliasing (§3, §7).
+  - [ ] **Surface detail**: normal mapping (tangents are already in the vertex vocabulary),
+        bump mapping (free once normals exist), parallax mapping and parallax occlusion mapping
+        (needs a `heightMap`/`heightScale` material input), shell textures for fur and foliage,
+        and displacement/tessellation - which is **not** blocked by the platform: all five
+        targets have the tessellation stages (GLES via 3.2, where ESSL 3.20 has them in core)
+        and Kaldi already carries the stages; what is missing is patch topology in `MeshData`
+        (§5.1).
+  - [ ] **Lighting and BRDF**: Blinn-Phong in the CPU reference only, then GGX Cook-Torrance
+        as the shipping model, point/spot/directional lights (a small `Light` record beside the
+        cluster grid), area lights via linearly transformed cosines, image-based lighting
+        (irradiance plus the split-sum specular chain, both baked offline), then **clustered
+        forward** shading on top of `LteLightClusters` (§5.2).
+  - [ ] **Shadows**: one directional shadow map first, then cascades with texel snapping, point
+        and spot shadows, and - consciously deferred - stencil shadow volumes and PCSS/VSM
+        quality tiers (§5.3).
+  - [ ] **Ambient occlusion and reflections**: the SSAO family (HBAO/SAO/GTAO) over a
+        depth-plus-normal pair, planar reflections for floors, box-projected reflection probes,
+        and stochastic screen-space reflections behind a Hi-Z trace. The depth pyramid in
+        `GFX/LteOcclusion` is the multi-resolution input they all want (§5.4).
+  - [ ] **Global illumination**: radiance cascades (2D first, probes later) as the flagship
+        compute experiment, with DDGI-style probes and baked lightmaps as the honest
+        alternatives. It is the one family that must wait for a frame-cost baseline (§5.5).
+  - [ ] **Transparency**: sorted blending and alpha test from the existing `RenderState`,
+        hashed alpha testing (needs TAA to look right), weighted blended OIT as the default
+        answer, and layered/stochastic WBOIT as the quality upgrade. Deferred shading costs us
+        alpha-tested foliage, *not* OIT - the compatibility table is in the note (§5.6).
+  - [ ] **Post-processing**: an HDR `RGBA16F` pipeline, tonemapping (Reinhard/ACES/Hable/
+        Lottes), dither and VDR quantisation, bloom (physical variant included), depth of field
+        with bokeh, motion blur, film grain, and an AA - MSAA needs a resolve our pass does not
+        record yet, so SMAA and TAA are the practical pair (§5.7).
+  - [ ] **Geometry and scale**: instancing through `OpDrawTrianglesInstanced` with per-instance
+        data in an SSBO (the vertex descriptor has no instance step mode), batching by material,
+        GPU-driven indirect draws, LOD chains, large-world camera-relative rendering, and 3D
+        picking - the latter needs a `Ray` in Elvavena, which `ElvBounds` does not have yet
+        (§5.8).
+  - [ ] **Sky, water and particles**: skybox and cubemaps (which double as the IBL source),
+        a precomputed atmosphere, FFT-based fBm for water (a compute shader with a forward-DFT
+        CPU reference, exactly the light-cluster pattern), GPU particles, and froxel
+        volumetrics on the cluster grid (§5.9).
+  - [ ] **Explicitly refused** for now, with the reason in the note: hardware ray tracing, mesh
+        shaders, bindless/descriptor indexing, variable-rate shading, volumetric 3D-texture GI
+        and stereo rendering. The five-target promise (Vulkan 1.0, GL 4.5, GLES 3.2,
+        D3D11 SM 5.0, D3D12) is what refuses them, not taste (§8). Two things that *used* to be
+        on this list - per-sample shading and hardware tessellation - turned out to be available
+        on every target and moved to "planned", which is why the note keeps the two lists apart.
 - [ ] The material library is CPU-only and 2D. Each recipe is a per-pixel pure function,
       which is what makes a compute/fragment port a translation rather than a rewrite; that
       port, time animation and any volumetric use are deferred (`docs/PROCEDURAL.md` 5.2).

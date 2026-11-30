@@ -51,7 +51,7 @@ run time any more, so the tests check what a build actually produced.
   `tests/ShaderProvenanceTests.cpp` checks the artefacts against
   [`docs/graphics/SHADER_PROVENANCE.md`](../docs/graphics/SHADER_PROVENANCE.md): module
   version, source language, capabilities, the reflected `(set, binding)`, and the
-  SPIR-V -> GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 translations, all in process.
+  SPIR-V -> GLSL 4.50 / ESSL 3.20 / HLSL SM 5.0 translations, all in process.
   Every producer is optional exactly like `naga`; `qmake DXCPATH=/path/to/dxc` (and
   `GLSLANG`, `SLANGC`, `LLC`, `LLVMSPIRV`) points a rule elsewhere.
 - The **Rust** probe (`shaders/provenance/rust/`) is the one **opt-in** producer: `cargo gpu
@@ -164,7 +164,7 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/NetSnapshotTests.cpp` | Full spawn baseline, ack-gated deltas, changed/removed component masks, despawns, rejected tags, malformed magic/version/truncation; schema field-delta full/delta modes |
 | `tests/NetTransportTests.cpp` | Wrap-safe sequence comparison and ack windows; CRC-32C/FNV-1a vectors; ring-buffer ordering, overwrite and move-only elements; endpoint value semantics; loopback latency, loss, duplication, oversize rejection and endpoint lifecycle |
 | `tests/PlatformWrappersTests.cpp` | Contiguous ring-buffer spans/wrap/bulk copy/resize; event-poller factory; epoll pipe readiness with modify/remove; polling loop commands/readiness/wakeup; kqueue stub; io_uring NOP when available; IOCP unavailable stub |
-| `tests/ShaderProvenanceTests.cpp` | The provenance study as tests: HLSL, GLSL, WGSL, Slang and LLVM probes compiled by every producer the host has, then checked against `docs/graphics/SHADER_PROVENANCE.md` - module version, source language, capabilities, reflected `(set, binding)`, and the GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 translations. Four cases are known failures (`[!shouldfail]`) and are expected to stay that way |
+| `tests/ShaderProvenanceTests.cpp` | The provenance study as tests: HLSL, GLSL, WGSL, Slang and LLVM probes compiled by every producer the host has, then checked against `docs/graphics/SHADER_PROVENANCE.md` - module version, source language, capabilities, reflected `(set, binding)`, and the GLSL 4.50 / ESSL 3.20 / HLSL SM 5.0 translations. Four cases are known failures (`[!shouldfail]`) and are expected to stay that way |
 | `tests/EmbeddedShaderTests.cpp` | The offline shader table: every embedded module is valid Vulkan 1.0 SPIR-V (SPIRV-Tools), translates to GLSL (`#version` + `void main`), exposes a consistent `Kld::ShaderBinaryDescriptor`, and the names `KaldiGuiRenderer`/`TextRenderer` ask for exist; names are unique, an unknown name is `nullptr`/`std::out_of_range`, and a `Pipeline` built from two modules keeps their words |
 | `tests/UdpTransportTests.cpp` | Localhost non-blocking UDP request/reply through `Euph::Net::UdpTransport` and `Euph::Io::Socket`, including ephemeral-port binding and source-endpoint capture |
 | `tests/SpirvAsmModulesTests.cpp` | Milestones (i)-(iii) of `docs/graphics/SPIRV_ASM.md`: a do-nothing compute module, an SSBO-reading vertex module and a constant-colour fragment module are assembled in `uint32_t`, validated with SPIRV-Tools, reflected with SPIRV-Cross, translated by `GL::spirvToGlsl()` and handed to a null `Kld::Device` unchanged |

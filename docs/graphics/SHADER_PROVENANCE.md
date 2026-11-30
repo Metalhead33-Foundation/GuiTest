@@ -2,7 +2,7 @@
 
 *Every toolchain that can emit Vulkan SPIR-V, measured against this tree's five targets*
 
-Status: study (revision 4 — 2026-11-29). Audience: anyone choosing an authoring
+Status: study (revision 5 — 2026-11-30). Audience: anyone choosing an authoring
 language, adding a backend, or wondering whether a favourite compiler is viable here.
 Every claim below was measured on this machine with the versions in §3; nothing is quoted
 from a manual. Revision 2 made the study **executable**: the probes are checked into
@@ -12,7 +12,11 @@ fail, on purpose (§9). Revision 3 re-ran everything after the host's SPIRV-Tool
 SPIRV-Cross were rebuilt: validation now happens in the tests, and the validator column
 corrected itself from 12/15 to **14/15** because the old validator was rejecting a source
 language rather than a module (§5.3). Revision 4 finally **measured Rust** instead of
-declining to: `cargo-gpu` works, and the answer is "Vulkan 1.1, not 1.0" (§5.6).
+declining to: `cargo-gpu` works, and the answer is "Vulkan 1.1, not 1.0" (§5.6). Revision 5
+corrects the **ES target**: the engine has always asked for an OpenGL ES **3.2** context and
+translates to `#version 320 es` (§2), so the study's fourth target is ESSL 3.20, not 3.10. The
+column was re-measured at 320 and **every verdict is unchanged** - the one failure is an ES
+*profile* restriction (`BaseVertex`), not a version one.
 
 **The rule that frames all of it:** `glslang`, `dxc`, `slangc`, `naga`, `llc`,
 `llvm-spirv` and `cargo-gpu` are **host tooling, never vendored**
@@ -30,7 +34,7 @@ Kaldi's HAL hands every backend one thing: a `Kld::ShaderBinaryDescriptor` — a
 1. it can emit SPIR-V 1.0 that `spirv-val --target-env vulkan1.0` accepts;
 2. the module expresses what the engine needs — a storage buffer at a known
    `(set, binding)`, `VertexIndex` in, `Position`/colour out;
-3. SPIRV-Cross can turn it into GLSL 4.50, ESSL 3.10 and HLSL that a D3D front end
+3. SPIRV-Cross can turn it into GLSL 4.50, ESSL 3.20 and HLSL that a D3D front end
    parses — because GL, GLES and D3D cannot consume Vulkan SPIR-V (`SHADERS.md` §2).
 
 A language that fails (1) can still be an authoring language if a build step
@@ -42,9 +46,17 @@ downgrades the module; a language that fails (3) cannot reach those backends at 
 |---|---|---|
 | Vulkan 1.0 | the module itself | `spirv-val --target-env vulkan1.0` |
 | OpenGL 4.5 | `spirv-cross --version 450` | translation succeeds; `layout(binding = 0)` survives |
-| OpenGL ES 3.1 | `spirv-cross --es --version 310` | translation succeeds |
+| OpenGL ES 3.2 | `spirv-cross --es --version 320` | translation succeeds |
 | Direct3D 11 | `spirv-cross --hlsl --shader-model 50` | translation succeeds, then `dxc -T <ps/vs/cs>_5_0` **parses** it |
 | Direct3D 12 | the same HLSL, SM 5.1/6.x | the same parse. Per the brief there is no DXIL cross-compilation and no Wine: "is this syntactically valid HLSL?" is the whole D3D check on Linux |
+
+The ES row is **3.2** because that is what this tree asks for: `GlContext.hpp` defaults the GLES
+dialect to a 3.2 context (no profile bits, since ES has none), `EglContext` passes the
+`MAJOR`/`MINOR` pair to `eglCreateContext` wherever `KHR_create_context` exists, and
+`defaultGlslOptions()` emits `#version 320 es` for the dialect. Measuring at 3.10 would describe
+a target the engine never requests - and it would understate it, because ESSL 3.20 is where
+image atomics, the sample variables and the tessellation stages became core instead of
+`#extension`-gated.
 
 The D3D column is deliberately weaker than the others and is labelled so in every
 row: a successful `dxc` run proves the HLSL front end accepted the text, nothing
@@ -76,7 +88,7 @@ Five producers × three stages. `ok` means the command exited 0; a `NO` carries 
 first diagnostic line. Every probe is the same shape (§8): an SSBO increment, a
 vertex read from an SSBO, a constant colour.
 
-| Producer | Stage | Module | vulkan1.0 | GLSL 450 | ESSL 310 | HLSL SM5.0 | dxc parse |
+| Producer | Stage | Module | vulkan1.0 | GLSL 450 | ESSL 320 | HLSL SM5.0 | dxc parse |
 |---|---|---|---|---|---|---|---|
 | glslang (GLSL) | comp/vert/frag | 804/1104/364 B, 1.0 | ok | ok | ok | ok | ok |
 | glslang (HLSL) | comp/vert/frag | 716/820/384 B, 1.0 | ok | ok | ok | ok | ok |
@@ -86,7 +98,7 @@ vertex read from an SSBO, a constant colour.
 
 Totals over the 15 producer/stage pairs: **15/15** translate to GLSL 4.50 and to
 HLSL 5.0 (and 15/15 of those HLSL texts parse with `dxc`), **14/15** translate to
-ESSL 3.10, **14/15** validate as Vulkan 1.0 SPIR-V. The two failures are the same module:
+ESSL 3.20, **14/15** validate as Vulkan 1.0 SPIR-V. The two failures are the same module:
 Slang's vertex probe, whose 1.3 header and whose `BaseVertex` requirement have one cause
 (§5.3).
 
@@ -99,7 +111,7 @@ because a 1.0-era validator - or a strict driver - may still refuse it.
 
 The **Rust** probe (§5.6) is a single compute module, so it sits outside the 15 pairs:
 768 bytes, SPIR-V **1.3**, valid at `vulkan1.1` and not at `vulkan1.0`, translating to
-GLSL 4.50, ESSL 3.10 and HLSL SM 5.0 unchanged. It is the one row that reaches 1.3 by
+GLSL 4.50, ESSL 3.20 and HLSL SM 5.0 unchanged. It is the one row that reaches 1.3 by
 *construction* rather than through a capability it could drop: `rustc_codegen_spirv` always
 adds the Vulkan memory model.
 
@@ -208,7 +220,7 @@ cargo-gpu build --shader-crate UnitTests/shaders/provenance/rust \
 | `--target spirv-unknown-vulkan1.1` | ok: **SPIR-V 1.3**, `OpCapability VulkanMemoryModel`, `OpExtension "SPV_KHR_vulkan_memory_model"`, `OpMemoryModel Logical Vulkan`, generator `Google rspirv` |
 | `spirv-val --target-env vulkan1.0` | **NO**: `Invalid SPIR-V binary version 1.3 ...` |
 | `spirv-val --target-env vulkan1.1` | ok |
-| GLSL 4.50 / ESSL 3.10 / HLSL SM 5.0 (SPIRV-Cross) | ok / ok / ok |
+| GLSL 4.50 / ESSL 3.20 / HLSL SM 5.0 (SPIRV-Cross) | ok / ok / ok |
 
 The blocker is not the toolchain and not the language: `rustc_codegen_spirv` always adds
 the Vulkan memory model, which SPIR-V only allows from 1.3, so **Rust cannot emit a 1.0
@@ -250,7 +262,7 @@ picture on Vulkan, GL, GLES and D3D?". That decomposes into two measurable claim
 For the compute probe (one SSBO), every producer reflects the same pair and every
 translation keeps it:
 
-| Producer | `spirv-cross --reflect` | GLSL 4.50 | ESSL 3.10 | HLSL SM 5.0 |
+| Producer | `spirv-cross --reflect` | GLSL 4.50 | ESSL 3.20 | HLSL SM 5.0 |
 |---|---|---|---|---|
 | glslang (GLSL) | `Data`, set 0, binding 0 | `layout(binding = 0, std430) buffer Data` | same | `RWByteAddressBuffer _10 : register(u0)` |
 | glslang (HLSL) | `values`, set 0, binding 0 | `buffer values` | same | `register(u0)` |
@@ -299,7 +311,7 @@ Kaldi's HAL describes", not "can this language compile".
 
 ## 7. Verdicts
 
-| Language | Vulkan 1.0 | GL 4.5 / GLES 3.1 | D3D11 SM5.0 | D3D12 | Verdict for this tree |
+| Language | Vulkan 1.0 | GL 4.5 / GLES 3.2 | D3D11 SM5.0 | D3D12 | Verdict for this tree |
 |---|---|---|---|---|---|
 | **HLSL (dxc)** | yes | yes | yes (parse only) | yes | **the primary language** - already `ShaderGen`'s path |
 | **WGSL (naga)** | yes | yes | yes (parse only) | yes | **supported** - the second language, `ShaderGen --naga` |
@@ -411,9 +423,11 @@ The tests then read the artefacts and assert, in process:
 - **validity**: every module is fed to `spvtools::SpirvTools(SPV_ENV_VULKAN_1_0)`, the same
   library the embedded-module tests use, so the §4 Vulkan column is the validator's own
   answer and a claimed failure has to quote a diagnostic;
-- the translations: GLSL 4.50 and ESSL 3.10 through `GL::spirvToGlsl` (the same function the
+- the translations: GLSL 4.50 and ESSL 3.20 through `GL::spirvToGlsl` (the same function the
   GL backends call) and HLSL SM 5.0 through `spirv_cross::CompilerHLSL`, which is why
-  `UnitTests.pro` links `-lspirv-cross-hlsl`;
+  `UnitTests.pro` links `-lspirv-cross-hlsl`; the ES column uses the 3.20 that
+  `defaultGlslOptions()` hands the ES dialect, so it measures the shipping configuration and
+  not a hypothetical one;
 - the binding identity of §6.1: the first storage buffer reflects `set 0, binding 0` for every
   producer, and the emitted GLSL still says `binding = 0`;
 - §4's headline totals (15/15 GLSL, 15/15 HLSL, 14/15 ESSL, 14/15 Vulkan), re-derived from the
@@ -427,7 +441,7 @@ or skipped:
 | Case | Why it fails today |
 |---|---|
 | Slang's vertex module validates as Vulkan 1.0 | it is 1.3, because of `DrawParameters` |
-| Slang's vertex module translates to ESSL 3.10 | `BaseVertex` is not in the ES profile |
+| Slang's vertex module translates to ESSL 3.20 | `BaseVertex` is not in the ES profile |
 | `llc` emits a Vulkan 1.0 module | it emits 1.4 whatever the triple says |
 | `llvm-spirv` emits a graphics shader | it emits OpenCL: `Kernel` and `Addresses` |
 
