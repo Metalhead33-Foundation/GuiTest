@@ -13,6 +13,7 @@
 #include <Euphemy/Media/Image/EuphImageType.hpp>
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
 #include <Elvavena/Util/ElvEdgeFunction.hpp>
+#include <Elvavena/Util/ElvInterpolation.hpp>
 #include <Elvavena/Util/ElvSpanHelpers.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
 
@@ -792,13 +793,12 @@ inline void sampleTexture(const ImageType& image, const glm::fvec2& pos, const g
 				glm::uvec2(static_cast<unsigned>(std::floor(tmp.x)), static_cast<unsigned>(std::ceil(tmp.y))),
 				glm::uvec2(static_cast<unsigned>(std::ceil(tmp.x)), static_cast<unsigned>(std::ceil(tmp.y)))
 			};
-			const float weights[4] = {
-				(1.0f - xW) * (1.0f - yW),
-				xW * (1.0f - yW),
-				(1.0f - xW) * yW,
-				xW * yW
-			};
-
+			// The four corner weights are Elvavena's: the same struct the trilinear path and
+			// the field sampler use, so an image resample cannot drift from them.
+			const Elv::Util::BilinearWeights<float> bilinear =
+				Elv::Util::BilinearWeights<float>::fromWeights(xW, yW);
+			const float weights[4] = { bilinear.topLeft, bilinear.topRight, bilinear.bottomLeft,
+									   bilinear.bottomRight };
 			glm::fvec4 colours[4];
 			for(int i = 0; i < 4; ++i) {
 				image.getPixel(coords[i], colours[i], wrap);

@@ -1,4 +1,6 @@
 #include "LteSurfaceCanvas.hpp"
+#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -9,16 +11,10 @@ namespace Procedural {
 namespace {
 
 /// @brief Clamps a float into `[0, 1]`.
-float clamp01(float value)
-{
-	return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
-}
+using Elv::Util::clamp01;
 
 /// @brief Linear interpolation.
-float lerp(float a, float b, float t)
-{
-	return a + (b - a) * t;
-}
+using Elv::Util::lerp;
 
 /// @brief Separable box blur of a single-channel field.
 void boxBlur(std::vector<float>& field, int width, int height, int radius)
@@ -48,7 +44,7 @@ void boxBlur(std::vector<float>& field, int width, int height, int radius)
 /// @brief Converts a `[0, 1]` value to an 8-bit channel.
 std::uint8_t toByte(float value)
 {
-	return static_cast<std::uint8_t>(clamp01(value) * 255.0f + 0.5f);
+	return Elv::Util::toUnorm8(value);
 }
 
 } // namespace

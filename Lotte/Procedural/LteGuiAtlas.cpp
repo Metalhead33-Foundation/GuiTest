@@ -1,4 +1,5 @@
 #include "LteGuiAtlas.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -600,16 +601,16 @@ const std::uint32_t tx = x + sx;
 if (tx >= atlas.width) break;
 const std::size_t sourceIndex = (std::size_t(sy) * source.width + sx) * 4u;
 const std::size_t targetIndex = (std::size_t(ty) * atlas.width + tx) * 4u;
-const float alpha = static_cast<float>(source.pixels[sourceIndex + 3u]) / 255.0f;
-for (std::uint32_t channel = 0; channel < 3; ++channel) {
-const float from = static_cast<float>(source.pixels[sourceIndex + channel]);
-const float to = static_cast<float>(atlas.pixels[targetIndex + channel]);
-atlas.pixels[targetIndex + channel] =
-static_cast<std::uint8_t>(from * alpha + to * (1.0f - alpha) + 0.5f);
-}
-const float targetAlpha = static_cast<float>(atlas.pixels[targetIndex + 3u]) / 255.0f;
-atlas.pixels[targetIndex + 3u] =
-static_cast<std::uint8_t>((alpha + targetAlpha * (1.0f - alpha)) * 255.0f + 0.5f);
+			const float alpha = Elv::Util::fromUnorm8(source.pixels[sourceIndex + 3u]);
+			for (std::uint32_t channel = 0; channel < 3; ++channel) {
+				const float from = static_cast<float>(source.pixels[sourceIndex + channel]);
+				const float to = static_cast<float>(atlas.pixels[targetIndex + channel]);
+				atlas.pixels[targetIndex + channel] =
+					static_cast<std::uint8_t>(from * alpha + to * (1.0f - alpha) + 0.5f);
+			}
+			const float targetAlpha = Elv::Util::fromUnorm8(atlas.pixels[targetIndex + 3u]);
+			atlas.pixels[targetIndex + 3u] =
+				Elv::Util::toUnorm8(alpha + targetAlpha * (1.0f - alpha));
 }
 }
 }

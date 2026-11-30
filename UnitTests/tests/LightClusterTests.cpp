@@ -1,0 +1,202 @@
+/**
+ * @file LightClusterTests.cpp
+ * @brief Checks the clustered light assignment salvaged from `Buzhum/Unreal/light.cpp`.
+ *
+ * The salvage fixed four things a rendering bug would otherwise hide: the clip-space depth
+ * convention, the inclusive end index, the ring-buffer overwrite when a cluster is full, and a
+ * volume that crosses the eye plane. Each test below fails if one of them comes back.
+ */
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteLightClusters.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <cmath>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using Lotte::Gfx::ClipDepthRange;
+using Lotte::Gfx::ClusterGrid;
+using Lotte::Gfx::LightBounds;
+
+/// @brief A box around one point, half a unit in every direction.
+LightBounds boxAround(float x, float y, float z, float halfExtent = 0.5f)
+{
+	LightBounds bounds;
+	bounds.minimum = glm::vec3(x - halfExtent, y - halfExtent, z - halfExtent);
+	bounds.maximum = glm::vec3(x + halfExtent, y + halfExtent, z + halfExtent);
+	return bounds;
+}
+
+} // namespace
+
+TEST_CASE("cluster lights: an identity projection maps the clip volume onto the grid", "[lotte][clusters]")
+{
+	ClusterGrid grid;
+	grid.x = 2;
+	grid.y = 2;
+	grid.z = 2;
+	grid.depthRange = ClipDepthRange::MinusOneToOne;
+
+	LightBounds everything;
+	everything.minimum = glm::vec3(-1.0f);
+	everything.maximum = glm::vec3(1.0f);
+
+	const Lotte::Gfx::ClipBounds clip = Lotte::Gfx::projectBounds(glm::mat4(1.0f), everything);
+	REQUIRE_FALSE(clip.unbounded);
+	REQUIRE(clip.minimum.x == -1.0f);
+	REQUIRE(clip.maximum.z == 1.0f);
+
+	const Lotte::Gfx::ClusterRange range = Lotte::Gfx::clusterRangeFor(grid, clip);
+	REQUIRE_FALSE(range.empty());
+	REQUIRE(range.xBegin == 0u);
+	REQUIRE(range.xEnd == 2u);
+	REQUIRE(range.yEnd == 2u);
+	REQUIRE(range.zEnd == 2u);
+
+	const Lotte::Gfx::ClusterLightLists lists =
+		Lotte::Gfx::assignLightsToClusters(grid, std::span<const LightBounds>(&everything, 1),
+										   glm::mat4(1.0f), 4u);
+	REQUIRE(lists.clusterCount() == 8u);
+	for (std::size_t cluster = 0; cluster < lists.clusterCount(); ++cluster) {
+		REQUIRE(lists.count(cluster) == 1u);
+		REQUIRE(lists.lights(cluster).front() == 0u);
+	}
+	REQUIRE(lists.totalDropped() == 0u);
+}
+
+TEST_CASE("cluster lights: a small box touches exactly the cell it lands in", "[lotte][clusters]")
+{
+	ClusterGrid grid;
+	grid.x = 2;
+	grid.y = 2;
+	grid.z = 2;
+
+	// A box from 0.1 to 0.9 on every axis: floor(0.55 * 2) == 1 is the start and
+	// ceil(0.95 * 2) == 2 is the exclusive end, so one cell covers it.
+	const LightBounds small = boxAround(0.5f, 0.5f, 0.5f, 0.4f);
+	const Lotte::Gfx::ClusterLightLists lists =
+		Lotte::Gfx::assignLightsToClusters(grid, std::span<const LightBounds>(&small, 1),
+										   glm::mat4(1.0f), 4u);
+	REQUIRE(lists.clusterCount() == 8u);
+	std::size_t touched = 0;
+	for (std::size_t cluster = 0; cluster < lists.clusterCount(); ++cluster) {
+		if (lists.count(cluster) != 0u) {
+			++touched;
+			// The linearisation is X fastest, then Y, then Z.
+			REQUIRE(cluster == 7u);
+		}
+	}
+	REQUIRE(touched == 1u);
+}
+
+TEST_CASE("cluster lights: a box outside the volume touches nothing", "[lotte][clusters]")
+{
+	ClusterGrid grid;
+	grid.x = 4;
+	grid.y = 4;
+	grid.z = 4;
+
+	std::vector<LightBounds> lights;
+	lights.push_back(boxAround(4.0f, 0.0f, 0.0f, 0.25f));  // right of the volume
+	lights.push_back(boxAround(0.0f, -4.0f, 0.0f, 0.25f)); // below it
+	lights.push_back(boxAround(0.0f, 0.0f, -4.0f, 0.25f)); // behind it
+
+	const Lotte::Gfx::ClusterLightLists lists = Lotte::Gfx::assignLightsToClusters(
+		grid, std::span<const LightBounds>(lights), glm::mat4(1.0f), 4u);
+	REQUIRE(lists.totalDropped() == 0u);
+	for (std::size_t cluster = 0; cluster < lists.clusterCount(); ++cluster) {
+		REQUIRE(lists.count(cluster) == 0u);
+	}
+}
+
+TEST_CASE("cluster lights: the depth convention decides which slices a box covers", "[lotte][clusters]")
+{
+	// A box over the upper half of zero-to-one depth, with a single column of two slices.
+	Lotte::Gfx::ClipBounds clip;
+	clip.minimum = glm::vec3(-1.0f, -1.0f, 0.0f);
+	clip.maximum = glm::vec3(1.0f, 1.0f, 1.0f);
+
+	ClusterGrid grid;
+	grid.x = 1;
+	grid.y = 1;
+	grid.z = 2;
+	grid.depthRange = ClipDepthRange::ZeroToOne;
+	Lotte::Gfx::ClusterRange range = Lotte::Gfx::clusterRangeFor(grid, clip);
+	REQUIRE(range.zBegin == 0u);
+	REQUIRE(range.zEnd == 2u);
+
+	grid.depthRange = ClipDepthRange::MinusOneToOne;
+	range = Lotte::Gfx::clusterRangeFor(grid, clip);
+	REQUIRE(range.zBegin == 1u);
+	REQUIRE(range.zEnd == 2u);
+
+	// A box below minus one is outside an OpenGL clip volume entirely.
+	clip.minimum.z = -4.0f;
+	clip.maximum.z = -3.0f;
+	REQUIRE(Lotte::Gfx::clusterRangeFor(grid, clip).empty());
+}
+
+TEST_CASE("cluster lights: a volume crossing the eye plane covers the whole grid", "[lotte][clusters]")
+{
+	const glm::mat4 projection = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	// The camera looks down -Z, so a box around the origin has corners on both sides of the eye
+	// and `w` changes sign inside it: the projected extent is unbounded.
+	const LightBounds aroundEye = boxAround(0.0f, 0.0f, 0.0f, 0.5f);
+	const Lotte::Gfx::ClipBounds clip = Lotte::Gfx::projectBounds(projection, aroundEye);
+	REQUIRE(clip.unbounded);
+
+	ClusterGrid grid;
+	grid.x = 3;
+	grid.y = 3;
+	grid.z = 3;
+	const Lotte::Gfx::ClusterRange range = Lotte::Gfx::clusterRangeFor(grid, clip);
+	REQUIRE_FALSE(range.empty());
+	REQUIRE(range.xEnd == 3u);
+	REQUIRE(range.yEnd == 3u);
+	REQUIRE(range.zEnd == 3u);
+}
+
+TEST_CASE("cluster lights: a full cluster drops lights instead of overwriting them", "[lotte][clusters]")
+{
+	ClusterGrid grid;
+	grid.x = 1;
+	grid.y = 1;
+	grid.z = 1;
+
+	std::vector<LightBounds> lights;
+	lights.push_back(boxAround(0.0f, 0.0f, 0.0f, 0.9f));
+	lights.push_back(boxAround(0.0f, 0.0f, 0.0f, 0.9f));
+
+	const Lotte::Gfx::ClusterLightLists squeezed = Lotte::Gfx::assignLightsToClusters(
+		grid, std::span<const LightBounds>(lights), glm::mat4(1.0f), 1u);
+	REQUIRE(squeezed.maxLightsPerCluster() == 1u);
+	REQUIRE(squeezed.count(0) == 1u);
+	REQUIRE(squeezed.lights(0).size() == 1u);
+	REQUIRE(squeezed.lights(0).front() == 0u);
+	REQUIRE(squeezed.dropped(0) == 1u);
+	REQUIRE(squeezed.totalDropped() == 1u);
+
+	const Lotte::Gfx::ClusterLightLists roomy = Lotte::Gfx::assignLightsToClusters(
+		grid, std::span<const LightBounds>(lights), glm::mat4(1.0f), 2u);
+	REQUIRE(roomy.count(0) == 2u);
+	REQUIRE(roomy.dropped(0) == 0u);
+	REQUIRE(roomy.lights(0)[0] == 0u);
+	REQUIRE(roomy.lights(0)[1] == 1u);
+
+	// A zero capacity is the "count overlaps only" mode, which the GPU path also supports.
+	const Lotte::Gfx::ClusterLightLists counted = Lotte::Gfx::assignLightsToClusters(
+		grid, std::span<const LightBounds>(lights), glm::mat4(1.0f), 0u);
+	REQUIRE(counted.count(0) == 0u);
+	REQUIRE(counted.totalDropped() == 2u);
+}
+
+TEST_CASE("cluster lights: an empty grid is rejected", "[lotte][clusters]")
+{
+	ClusterGrid grid;
+	grid.x = 0;
+	std::vector<LightBounds> lights;
+	REQUIRE_THROWS_AS(Lotte::Gfx::assignLightsToClusters(
+						  grid, std::span<const LightBounds>(lights), glm::mat4(1.0f), 4u),
+					  std::invalid_argument);
+}

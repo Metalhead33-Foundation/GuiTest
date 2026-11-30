@@ -28,6 +28,7 @@ LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 # Might. No guarantees. Still, to be considered, to keep the library lean.
 LIBS += -lassimp
 
+
 # CSS support for MML is optional. libcss (NetSurf) is a C library needed by one
 # module only, and `Text/LteCssStyle.cpp` compiles to nothing without the define,
 # so the library keeps building on hosts that do not have it installed. The vendored
@@ -37,13 +38,22 @@ include($$PWD/../extern/netsurf/netsurf.pri)
 
 SOURCES += \
     Asset/LteAssimpIO.cpp \
+    Asset/LteAssimpMesh.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
     GFX/LteKaldiContext.cpp \
+    GFX/LteOcclusion.cpp \
+    GFX/LteLightClusters.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
+    GFX/LteMeshData.cpp \
+    GFX/LteMeshFormat.cpp \
+    GFX/LteMeshUpload.cpp \
+    GFX/LteSkinPalette.cpp \
+    GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
+    GFX/LteFrameGraph.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/LteCursor.cpp \
     Gui/LteGuiRenderable.cpp \
@@ -55,8 +65,11 @@ SOURCES += \
     Gui/LteSlider.cpp \
     Gui/LteGuiViewport.cpp \
     Gui/LteThemeCss.cpp \
+    Material/LteMaterialModel.cpp \
+    Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
     Procedural/LteGuiMaterials.cpp \
+    Procedural/LteMaterialLibrary.cpp \
     Procedural/LteSurfaceCanvas.cpp \
     Text/LteCssStyle.cpp \
     Text/LteFontAtlas.cpp \
@@ -71,15 +84,24 @@ SOURCES += \
 
 HEADERS += \
     Asset/LteAssimpIO.hpp \
+    Asset/LteAssimpMesh.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \
     GFX/LteClipSpaceConventions.hpp \
     GFX/LteImageConvert.hpp \
     GFX/LteKaldiContext.hpp \
+    GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
+    GFX/LteMeshData.hpp \
+    GFX/LteMeshFormat.hpp \
+    GFX/LteMeshUpload.hpp \
+    GFX/LteSkinPalette.hpp \
+    GFX/LteVertexFormat.hpp \
+    GFX/LteOcclusion.hpp \
     GFX/LtePipeline.hpp \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
+    GFX/LteFrameGraph.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \
@@ -95,9 +117,12 @@ HEADERS += \
     Gui/LteSlider.hpp \
     Gui/LteGuiViewport.hpp \
     Gui/LteThemeCss.hpp \
+    Material/LteMaterialModel.hpp \
+    Material/LteSurfaceScript.hpp \
     Procedural/LteGuiAtlas.hpp \
     Procedural/LteGuiAtlasParts.hpp \
     Procedural/LteGuiMaterials.hpp \
+    Procedural/LteMaterialLibrary.hpp \
     Procedural/LteSdf.hpp \
     Procedural/LteSurfaceCanvas.hpp \
     LteKld.hpp \
@@ -119,6 +144,9 @@ HEADERS += \
     LotteLib.hpp
 
 DISTFILES += \
+    ../docs/graphics/CLUSTERED_LIGHTS.md \
+    ../docs/graphics/CULLING.md \
+    ../docs/graphics/FRAME_GRAPH.md \
     ../docs/text/MML_CSS.md \
     ../docs/text/index.md \
     Lotte.pri \
@@ -162,3 +190,34 @@ SOURCES += $$SHADER_STAMP
 # `LteEmbeddedShader.cpp` includes the generated header, so the build directory is
 # on the include path of this project only (it is not part of the public API).
 INCLUDEPATH += $$OUT_PWD
+
+# --- glTF import: opt-in while the dependency question is open --------------------------
+#
+# `Asset/LteGltfIO.cpp` imports glTF 2.0 through [fastgltf](https://github.com/spnda/fastgltf),
+# and fastgltf is not a self-contained static library: it links `simdjson` and `simdutf`, and
+# the installed archive is 10.6 MB. Adopting three link-time dependencies into a graphics
+# library is a decision that has been **deferred indefinitely**, so the importer is a switch
+# and not a fact of the build:
+#
+#     qmake Lotte.pro GLTF=1          # then build as usual
+#
+# Without it, nothing here mentions fastgltf, `simdjson` or `simdutf`, and the library has no
+# glTF code in it at all - the header stays, the translation unit does not. The switch exists
+# because the importer is finished and tested: turning it on must be one word, not a port.
+# `docs/graphics/MATERIALS.md` §6 owns the reasoning and the alternative (our own reader).
+!isEmpty(GLTF) {
+    SOURCES += Asset/LteGltfIO.cpp
+    SOURCES += Asset/LteGltfMesh.cpp
+    HEADERS += Asset/LteGltfIO.hpp
+    HEADERS += Asset/LteGltfMesh.hpp
+    # The CMake install of fastgltf puts the static library in `/usr/local/lib64`;
+    # `FASTGLTF_LIBDIR` overrides that on a host which installs it elsewhere.
+    !isEmpty(FASTGLTF_LIBDIR): LIBS += -L$$FASTGLTF_LIBDIR
+    else: LIBS += -L/usr/local/lib64
+    LIBS += -lfastgltf
+    # fastgltf's own CMake package requires simdjson >= 5.3 and simdutf >= 9.3, and both are
+    # consumed through pkg-config exactly like every other non-Qt dependency in this tree.
+    CONFIG += link_pkgconfig
+    PKGCONFIG += simdjson simdutf
+}
+

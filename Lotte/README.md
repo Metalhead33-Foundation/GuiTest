@@ -180,11 +180,31 @@ context.endFrame();
 | `Procedural/LteGuiAtlasParts.hpp` | The atlas vocabulary on its own: `GuiAtlasPart`, its name table and `GuiAtlasRect`. Split out so the theme schema can name a part without pulling in the painter |
 | `Procedural/LteGuiAtlas.hpp` / `.cpp` | Element recipes (panel, four button states, slot, title plate, two checkbox states, two radio states, slider track and thumb, parchment, inset bar, up/down arrows, dropdown triangle, scroll track and thumb, active/inactive tab, wide text/portrait frame, inventory slot group, nine-sliceable border strip and a gem icon tile) shaded and shelf-packed into one RGBA8 image, with an enum-keyed manifest (`GuiAtlasPart`, `guiAtlasPartName`/`parseGuiAtlasPart`). No file output: the caller encodes |
 
+### `Material/` and `Asset/LteGltfIO` - one material model, two dialects
+
+| Header | Contents |
+|---|---|
+| `Material/LteMaterialModel.hpp` / `.cpp` | The unified `MaterialDescription`: PBR appearance (glTF's metallic-roughness), per-slot texture bindings, a sampler, and the resolved `RenderState` (Kaldi's `CullMode`/`CompareOp`/`BlendFactor`/`BlendOp`/`SamplerFiltering`/`SamplerWrapping`, never a second vocabulary), plus `MaterialStage` for multi-pass surfaces. `resolveRenderState()` derives state from `alphaMode`/`doubleSided` once, so both importers agree. Every enum owns one name table and every table round-trips |
+| `Material/LteSurfaceScript.hpp` / `.cpp` | The Lotte surface script (`.lss`), a rebranded Quake-style material text format: `ScriptParser` (line oriented, `std::istream`, diagnostics with line numbers, Quake spellings accepted as aliases), `writeSurfaceScripts()` for the canonical normalised form, `resolveTexturePaths()` and `toMaterial()`. It parses *our* format in two files and adds no dependency; `docs/graphics/MATERIALS.md` §3-§4 is the grammar and the divergence table |
+| `Asset/LteGltfIO.hpp` / `.cpp` | glTF 2.0 import (JSON or GLB) into the same model: materials, samplers, textures, images-by-reference, accessor metadata with bounds, primitives with `VertexSemantic` streams, cameras, nodes (TRS, with the matrix form decomposed), skins and scenes; animations as summaries. glTF 1.0 is detected and refused by name (§6.2 of the same note). **fastgltf is private to the `.cpp` and opt-in**: `qmake GLTF=1`, because it also needs simdjson and simdutf |
+
+### The mesh pipeline - one type, three inputs, one file
+
+| Header | Contents |
+|---|---|
+| `GFX/LteMeshData.hpp` / `.cpp` | `MeshData`: the CPU mesh the whole pipeline speaks - an interleaved vertex blob plus the `VertexLayout` that describes it, an index buffer, and submeshes. `pushVertex`/`setVertexChannel` write floats into whatever the layout says (`F2x16`, `UN8x4`, ...), so no importer writes packing code; `readAttribute`/`writeAttribute`/`toHalfFloat` are the conversion core |
+| `GFX/LteMeshFormat.hpp` / `.cpp` | The `.lmesh` binary: magic, version, name, stride, channel list, vertex blob, big-endian indices, submeshes; the layout is rebuilt on read and compared against the stride. Compression and encryption are *device* composition (`ZstdCompressor`, `CryptoProxyDevice`), not format flags |
+| `Asset/LteGltfMesh.hpp` / `.cpp` | **Opt-in with the importer (`GLTF=1`).** Accessors to `MeshData`: attribute semantics become channels, `GltfMeshOptions` picks each channel's storage, one mesh per primitive. Needs `importGltfFile()` (the bytes overload cannot resolve a sidecar `.bin`) |
+| `Asset/LteAssimpMesh.hpp` / `.cpp` | `aiMesh` to `MeshData`: positions/normals/tangents/bitangents/8 UV sets/4 colour sets, per-bone `mWeights` inverted into per-vertex influences with a four-influence cap and renormalisation, and quads fan-triangulated. The only mesh file that includes an Assimp header |
+| `GFX/LteMeshUpload.hpp` / `.cpp` | The last hop: `uploadMesh()` records the vertex and index buffer creations from a `MeshData` (payloads point at its bytes, so it outlives the commands), `UploadedMesh::view()` borrows the layout, `drawRangesOf()` turns submeshes into `MeshDrawRange`s |
+| `GFX/LteSkinPalette.hpp` / `.cpp` | The joint palette: `jointWorld * inverseBind` per joint, `UploadedSkinPalette` recording the SSBO (one `mat4` per joint), and `texels()` producing the `RGBA32F` fallback image (four texels per matrix; two for a dual quaternion) |
+
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
 
 | Header | Contents |
 |---|---|
 | `Gui/LteGuiVertex.hpp` | `ColouredGuiVertex`, `TexturedGuiVertex`, `ColouredTexturedGuiVertex` with Kaldi `VertexDescriptor`s, and `appendGlyphVertices()` |
+| `GFX/LteVertexFormat.hpp` / `.cpp` | Vertex layouts from a *channel set* instead of a struct per combination: `VertexChannel` (position, normal, tangent, 4 colour sets, 8 UV sets, two joint/weight sets, four custom channels), a `Kld::PrimitiveType` per channel with packing defaults, and `VertexLayoutBuilder`/`VertexLayout` computing offsets, stride and the `Kld::VertexDescriptor` Kaldi consumes. The FVF answer to the import permutation problem; `docs/graphics/MATERIALS.md` §8.1 |
 | `Gui/LteGuiRenderCache.hpp` | `GuiGeometryBatch<Vertex>` - CPU vertex/index cache that records create/resize/upload, bind and indexed draw commands, with an explicit sub-range |
 | `Gui/LteGuiRenderer.hpp` | GUI primitive vocabulary (`ColouredQuad`, `GradientQuad`, `TexturedQuad`, ...) and the abstract `GuiRenderer` with its bulk-submission helpers |
 | `Gui/LteGuiRenderable.hpp` / `.cpp` | Abstract `Renderable` node: local/accumulated z-index, two `updateRenderList()` overloads (optional min/max tracking), stable painting-order sort and child-iteration callbacks |
@@ -197,6 +217,10 @@ context.endFrame();
 | `Gui/LteThemeCss.hpp` / `.cpp` | Turns a theme document's CSS declaration block into a text style, metrics and atlas hints through libcss: the explicit JSON values become a `* { ... }` rule, the document's block follows it, and the computed padding/border/colour come back as `ThemeMetrics` and `GuiAtlasSettings` (bevel + face tint). Resolved once in `DefinitionTheme`, so no widget ever parses CSS while drawing |
 | `Gui/LteThemeDefinition.hpp` / `.cpp` | The data form of a theme: `ThemeDefinition` (atlases, `(stateMask, skin)` variants per element, metrics, one text style per role), the enum name tables (`parseThemeElement`, `parseThemeTextRole`, `parseThemeAtlasRecipe`, ...), `validate()`, and `DefinitionTheme` which resolves a definition plus a texture resolver into the `Theme` interface (pixel rect + atlas size become UVs; the most specific matching state mask wins). A skin may name a `GuiAtlasPart` instead of a rect, and the atlas binding then answers the rectangle from its manifest, which is what lets a generated atlas stay valid across seeds and sizes |
 | `GFX/LteMesh.hpp` | `MeshView` (buffer handles + layout + counts + index width + `MeshDrawRange` groups) with inline `recordBind`/`recordDraw`/`recordDrawInstanced`, and `MeshBuilder<Vertex>` that owns the buffers and records uploads |
+| `GFX/LteLightClusters.hpp` / `.cpp` | The clustered-light assignment salvaged from `Buzhum/Unreal/light.cpp`: `LightBounds`, `ClusterGrid` (+ `ClipDepthRange`), `projectBounds`, `clusterRangeFor` and `assignLightsToClusters` into a capacity-bounded `ClusterLightLists`. One pass over the lights, a half-open cell range per light, and drops counted instead of overwritten. The GPU counterpart is `UnitTests/shaders/light_cluster.comp.wgsl`; the reasoning is in `docs/graphics/CLUSTERED_LIGHTS.md` |
+| `GFX/LteOcclusion.hpp` / `.cpp` | Occlusion culling behind one seam: `HierarchicalDepthBuffer` (a conservative max/min depth pyramid over a window-space image, with a clip-depth convention and CPU `test`), the `OcclusionGate` interface, `HierarchicalOcclusionGate`, and `QueryOcclusionGate` (the documented contract for Kaldi's query pool, answering `Unknown` until a renderer wires it). `cullBoxes` composes the frustum test with a gate |
+| `GFX/LteFrameGraph.hpp` / `.cpp` | The frame-graph seam: `FrameGraph` (reset, declare, add pass, compile, order), `FrameGraphPassDesc`/`FrameGraphResourceDesc`/`FrameGraphHazard`, and `LinearFrameGraph` - producer binding in either declaration order, `ReadAfterWrite`/`WriteAfterRead`/`WriteAfterWrite` hazards, cycle refusal and undeclared-resource validation. Scheduling only: no barriers, aliasing or recording yet |
+| `Procedural/LteMaterialLibrary.hpp` / `.cpp` | The world-material recipes: wood (five species), marble and granite (four families each), brushed metal with edge corrosion, running-bond brick, sand, snow, dirt, water, clouds and a galaxy, plus `terrainMaterial`, which blends ground bands by a caller-supplied elevation field. Each is a `SurfaceMaterial`, i.e. a pure per-pixel function, composed from the noise/pattern primitives plus `Elv::Util::lerp`/`smoothStep` |
 
 ### FontPacker binary formats
 
@@ -243,13 +267,29 @@ However, this decision is to be revisited in the future - just like [the potenti
 - [x] A concrete GUI renderer exists (`Gui/LteKaldiGuiRenderer`) for the 2D primitive
       vocabulary: coloured/textured/gradient quads, triangles and lines, batched per
       pipeline and flushed on texture change.
-- [ ] No render graph, material/shader management, camera, 3D scene or post-processing.
-      The renderer converts pixels to clip space itself and owns no camera; a 3D
-      pipeline still has to be added on top of `KaldiContext`. The portability work it
-      needs is already done, though: `GFX/LteClipSpaceConventions` supplies the
-      projection builders (y-up `[0,1]` depth, adapted per backend), the winding
-      compensation and the top-left pixel rectangle conversion, so a 3D renderer can
-      be written without a single backend check.
+- [ ] **No renderer**: no camera, no render target, no 3D scene, no post-processing. A
+      **material system exists** (`Material/LteMaterialModel`, the `.lss` surface scripts and
+      the opt-in glTF importer, see [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md))
+      and so does the whole CPU mesh pipeline, but nothing binds a material to a `Pipeline` yet.
+      The portability work a 3D renderer needs is already done: `GFX/LteClipSpaceConventions`
+      supplies the projection builders (y-up `[0,1]` depth, adapted per backend), the winding
+      compensation and the top-left pixel rectangle conversion, so a 3D renderer can be written
+      without a single backend check. **The plan is written down, not implied**:
+      [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) names the
+      three missing seams (a camera, a pass that owns a target, a surface function), orders
+      every feature family by dependency, and states the test each one ships with.
+- [ ] glTF animations, skins and instancing are **planned, not implemented**: the importer
+      records that an asset has them (summaries, joint lists, `GltfNode::instanced`) and the
+      plan - hard skinning only, a joint palette in an SSBO or a float texture, baked
+      keyframes - is written down in `docs/graphics/MATERIALS.md` §7-§8. The meshes are done
+      (`GFX/LteMeshData` + upload + the glTF/Assimp producers + `.lmesh`) and so is the palette
+      (`GFX/LteSkinPalette`, SSBO); what is missing is the skinned draw - a vertex shader
+      module, the palette binding in a pipeline layout, and the per-frame `recordUpdate`.
+- [ ] Morph (blend-shape) targets are **deferred with a plan**: glTF's
+      `primitives[].targets[]` and the weight vectors are ignored by the importer today, and
+      `docs/graphics/MATERIALS.md` §8.2 records why they belong with the skinning palette
+      (both are per-mesh parameters the vertex shader reads from a buffer) rather than with
+      the vertex layout itself.
 - [x] A GUI base hierarchy exists: `Renderable`, `Widget`, `TexturedWidget` and
       `RootNode`, plus the abstract `Theme`/`ThemeSkin`/`ThemeMetrics` contract.
       `TexturedWidget` selects its atlas rectangle from the state bitmask and is
@@ -286,8 +326,75 @@ However, this decision is to be revisited in the future - just like [the potenti
       owns one lazily created atlas per face. `loadFontFace()` / `addFaceFromFile()`
       are the standalone `.wodf` loaders and use an `Elv::Io::System` (or an existing
       `Elv::Io::Device`), never a host path directly.
-- [ ] No 3D rendering features (scene graph, lighting, shadows, post-processing). `GFX/LteMesh.hpp`
-      only covers vertex/index storage and draw recording.
+- [ ] **3D rendering features are planned, not present.** `GFX/LteMeshData`/`LteMeshUpload` and
+      `GFX/LteSkinPalette` cover geometry and joint palettes, and
+      `GFX/LteLightClusters` only answers "which lights touch which cell" - no shading, no
+      consumer inside Lotte yet. The families below are all **documentation-only** for now;
+      [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) carries the
+      reasoning, the dependency tier and the test story for each one, and the section in
+      parentheses is where to read it. None of them has a stub in the tree, deliberately.
+  - [ ] **Tier 0, the seams**: a `Camera` (view/projection/near-far plus the frustum from
+        `ElvFrustum`), a `RenderTarget` with colour and depth-stencil, and a scoped pass over
+        `OpBeginRenderPass`/`OpEndRenderPass` - the one change that also unblocks the frame
+        graph's barriers and aliasing (§3, §7).
+  - [ ] **Surface detail**: normal mapping (tangents are already in the vertex vocabulary),
+        bump mapping (free once normals exist), parallax mapping and parallax occlusion mapping
+        (needs a `heightMap`/`heightScale` material input), shell textures for fur and foliage,
+        and displacement/tessellation - which is **not** blocked by the platform: all five
+        targets have the tessellation stages (GLES via 3.2, where ESSL 3.20 has them in core)
+        and Kaldi already carries the stages; what is missing is patch topology in `MeshData`
+        (§5.1).
+  - [ ] **Lighting and BRDF**: Blinn-Phong in the CPU reference only, then GGX Cook-Torrance
+        as the shipping model, point/spot/directional lights (a small `Light` record beside the
+        cluster grid), area lights via linearly transformed cosines, image-based lighting
+        (irradiance plus the split-sum specular chain, both baked offline), then **clustered
+        forward** shading on top of `LteLightClusters` (§5.2).
+  - [ ] **Shadows**: one directional shadow map first, then cascades with texel snapping, point
+        and spot shadows, and - consciously deferred - stencil shadow volumes and PCSS/VSM
+        quality tiers (§5.3).
+  - [ ] **Ambient occlusion and reflections**: the SSAO family (HBAO/SAO/GTAO) over a
+        depth-plus-normal pair, planar reflections for floors, box-projected reflection probes,
+        and stochastic screen-space reflections behind a Hi-Z trace. The depth pyramid in
+        `GFX/LteOcclusion` is the multi-resolution input they all want (§5.4).
+  - [ ] **Global illumination**: radiance cascades (2D first, probes later) as the flagship
+        compute experiment, with DDGI-style probes and baked lightmaps as the honest
+        alternatives. It is the one family that must wait for a frame-cost baseline (§5.5).
+  - [ ] **Transparency**: sorted blending and alpha test from the existing `RenderState`,
+        hashed alpha testing (needs TAA to look right), weighted blended OIT as the default
+        answer, and layered/stochastic WBOIT as the quality upgrade. Deferred shading costs us
+        alpha-tested foliage, *not* OIT - the compatibility table is in the note (§5.6).
+  - [ ] **Post-processing**: an HDR `RGBA16F` pipeline, tonemapping (Reinhard/ACES/Hable/
+        Lottes), dither and VDR quantisation, bloom (physical variant included), depth of field
+        with bokeh, motion blur, film grain, and an AA - MSAA needs a resolve our pass does not
+        record yet, so SMAA and TAA are the practical pair (§5.7).
+  - [ ] **Geometry and scale**: instancing through `OpDrawTrianglesInstanced` with per-instance
+        data in an SSBO (the vertex descriptor has no instance step mode), batching by material,
+        GPU-driven indirect draws, LOD chains, large-world camera-relative rendering, and 3D
+        picking - the latter needs a `Ray` in Elvavena, which `ElvBounds` does not have yet
+        (§5.8).
+  - [ ] **Sky, water and particles**: skybox and cubemaps (which double as the IBL source),
+        a precomputed atmosphere, FFT-based fBm for water (a compute shader with a forward-DFT
+        CPU reference, exactly the light-cluster pattern), GPU particles, and froxel
+        volumetrics on the cluster grid (§5.9).
+  - [ ] **Explicitly refused** for now, with the reason in the note: hardware ray tracing, mesh
+        shaders, bindless/descriptor indexing, variable-rate shading, volumetric 3D-texture GI
+        and stereo rendering. The five-target promise (Vulkan 1.0, GL 4.5, GLES 3.2,
+        D3D11 SM 5.0, D3D12) is what refuses them, not taste (§8). Two things that *used* to be
+        on this list - per-sample shading and hardware tessellation - turned out to be available
+        on every target and moved to "planned", which is why the note keeps the two lists apart.
+- [ ] The material library is CPU-only and 2D. Each recipe is a per-pixel pure function,
+      which is what makes a compute/fragment port a translation rather than a rewrite; that
+      port, time animation and any volumetric use are deferred (`docs/PROCEDURAL.md` 5.2).
+- [ ] `QueryOcclusionGate` is a contract, not an implementation: it answers `Unknown` until a
+      renderer records `ResetQueryPool`/`BeginQuery`/`EndQuery` and resolves an earlier frame
+      with `ReadQueryResults`. The hierarchical path is implemented and tested on the CPU
+      (`docs/graphics/CULLING.md`).
+- [ ] `LinearFrameGraph` schedules only. Barriers, transient resource aliasing, async-compute
+      queue assignment, dead-pass culling and translation to `Kld::GfxOp` are recorded as the
+      next steps in `docs/graphics/FRAME_GRAPH.md`.
+- [ ] There is no scene graph, and the culler does not assume one: `Elv::Util::cullByFrustum`
+      takes a span of volumes and finds `classify` by ADL. A BSP/sector/spatial-hash layer is a
+      future index over that span, not a replacement for it.
 - [ ] `MhPipeline`-style wrappers are intentionally absent: Kaldi's `Pipeline`, binding
       layouts and `OpBind*` opcodes already cover that level, and a second wrapper would
       duplicate the HAL.

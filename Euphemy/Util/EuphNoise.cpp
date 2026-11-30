@@ -1,4 +1,6 @@
 #include "EuphNoise.hpp"
+#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -14,16 +16,13 @@ namespace {
 /// @brief Pi as a float, so the easings stay in single precision.
 constexpr float Pi = 3.14159265358979323846f;
 
+/// @brief Linear interpolation, shared with the rest of the tree.
+using Elv::Util::lerp;
+
 /// @brief Floors towards negative infinity (the legacy `fastfloor`).
 int fastFloor(float x)
 {
 	return x > 0.0f ? static_cast<int>(x) : static_cast<int>(x) - 1;
-}
-
-/// @brief Linear interpolation between two values.
-float lerp(float a, float b, float t)
-{
-	return a + (b - a) * t;
 }
 
 /// @brief Applies one of the three lattice easings to a `[0, 1]` factor.
@@ -52,24 +51,17 @@ void requireExtent(std::size_t available, std::uint64_t needed)
 
 float smoothStep(float edge0, float edge1, float value)
 {
-	// A degenerate range is a step at that edge; dividing by it would be a NaN, and a NaN
-	// that reaches an albedo turns the whole quad black on some drivers.
-	const float span = edge1 - edge0;
-	if (span == 0.0f) return value < edge0 ? 0.0f : 1.0f;
-	float t = (value - edge0) / span;
-	t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-	return t * t * (3.0f - 2.0f * t);
+	// The shared easing lives in Elvavena so a material ramp, a shader-side constant and this
+	// generator all clamp the same way; a degenerate range is a step there instead of a NaN.
+	return Elv::Util::smoothStep(edge0, edge1, value);
 }
 
 float bilinearAverage(float tX, float tY, float topLeft, float topRight, float bottomLeft,
 					float bottomRight)
 {
-	const float weightTopLeft = (1.0f - tX) * (1.0f - tY);
-	const float weightTopRight = tX * (1.0f - tY);
-	const float weightBottomLeft = (1.0f - tX) * tY;
-	const float weightBottomRight = tX * tY;
-	return topLeft * weightTopLeft + topRight * weightTopRight + bottomLeft * weightBottomLeft +
-		bottomRight * weightBottomRight;
+	// Elvavena's `blerp` is the same four-term blend with the same axis weights; keeping one
+	// implementation is what stops the noise and the image resampler from disagreeing.
+	return Elv::Util::blerp(topLeft, topRight, bottomLeft, bottomRight, tX, tY);
 }
 
 void normalize(std::span<float> output)
@@ -105,8 +97,10 @@ void remapToUnsigned(std::span<float> output)
 
 void whiteNoise(std::span<float> output, std::uint32_t seed)
 {
-	std::mt19937 rng(seed);
-	rngWhiteNoise(output, rng);
+	// The only thing the exported overload decides is the engine; every other seeded entry
+	// point below delegates the same way, so `whiteNoise<Elv::Util::Rng>` is a one-word
+	// difference rather than a second implementation.
+	whiteNoise<std::mt19937>(output, seed);
 }
 
 void valueNoise1D(std::span<float> output, std::span<const float> points,
@@ -172,19 +166,15 @@ void valueNoise2D(std::span<float> output, std::uint32_t outWidth, std::uint32_t
 void valueNoise1D(std::span<float> output, std::uint32_t seed, std::uint32_t pointCount,
 				Interpolation interpolation)
 {
-	std::vector<float> lattice(pointCount);
-	whiteNoise(std::span<float>(lattice), seed);
-	valueNoise1D(output, std::span<const float>(lattice), interpolation);
+	valueNoise1D<std::mt19937>(output, seed, pointCount, interpolation);
 }
 
 void valueNoise2D(std::span<float> output, std::uint32_t outWidth, std::uint32_t outHeight,
 				std::uint32_t seed, std::uint32_t inWidth, std::uint32_t inHeight,
 				Interpolation interpolation)
 {
-	std::vector<float> lattice(std::size_t(inWidth) * inHeight);
-	whiteNoise(std::span<float>(lattice), seed);
-	valueNoise2D(output, outWidth, outHeight, std::span<const float>(lattice), inWidth, inHeight,
-				interpolation);
+	valueNoise2D<std::mt19937>(output, outWidth, outHeight, seed, inWidth, inHeight,
+							   interpolation);
 }
 
 float perlin1D(std::span<const float> seed, std::uint32_t x, std::uint32_t pitch)
@@ -271,19 +261,14 @@ void perlin2D(std::span<float> output, std::uint32_t width, std::uint32_t height
 void perlin1D(std::span<float> output, std::uint32_t seed, std::uint32_t octaves,
 			float scaleBias, bool shouldNormalize)
 {
-	std::vector<float> lattice(output.size());
-	whiteNoise(std::span<float>(lattice), seed);
-	perlin1D(output, std::span<const float>(lattice), octaves, scaleBias, shouldNormalize);
+	perlin1D<std::mt19937>(output, seed, octaves, scaleBias, shouldNormalize);
 }
 
 void perlin2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
 			std::uint32_t seed, std::uint32_t octaves, float scaleBias,
 			bool shouldNormalize)
 {
-	std::vector<float> lattice(std::size_t(width) * height);
-	whiteNoise(std::span<float>(lattice), seed);
-	perlin2D(output, width, height, std::span<const float>(lattice), octaves, scaleBias,
-			shouldNormalize);
+	perlin2D<std::mt19937>(output, width, height, seed, octaves, scaleBias, shouldNormalize);
 }
 
 void bilinearPerlin1D(std::span<float> output, std::span<const float> seed,
@@ -356,35 +341,20 @@ void bilinearPerlin2D(std::span<float> output, std::uint32_t width, std::uint32_
 void bilinearPerlin1D(std::span<float> output, std::uint32_t seed, std::uint32_t octaves,
 					float valA, float valB, float scaleBias, float cornerBias)
 {
-	std::vector<float> lattice(output.size());
-	whiteNoise(std::span<float>(lattice), seed);
-	bilinearPerlin1D(output, std::span<const float>(lattice), octaves, valA, valB, scaleBias,
-					cornerBias);
+	bilinearPerlin1D<std::mt19937>(output, seed, octaves, valA, valB, scaleBias, cornerBias);
 }
 
 void bilinearPerlin2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
 					std::uint32_t seed, std::uint32_t octaves, float topLeft, float topRight,
 					float bottomLeft, float bottomRight, float scaleBias, float cornerBias)
 {
-	std::vector<float> lattice(std::size_t(width) * height);
-	whiteNoise(std::span<float>(lattice), seed);
-	bilinearPerlin2D(output, width, height, std::span<const float>(lattice), octaves, topLeft,
-					topRight, bottomLeft, bottomRight, scaleBias, cornerBias);
+	bilinearPerlin2D<std::mt19937>(output, width, height, seed, octaves, topLeft, topRight,
+								   bottomLeft, bottomRight, scaleBias, cornerBias);
 }
 
 SimplexPermutationTable makeSimplexPermutation(std::uint32_t seed)
 {
-	SimplexPermutationTable table {};
-	std::array<std::uint8_t, 256> base {};
-	for (std::size_t index = 0; index < base.size(); ++index) {
-		base[index] = static_cast<std::uint8_t>(index);
-	}
-	std::mt19937 rng(seed);
-	std::shuffle(base.begin(), base.end(), rng);
-	for (std::size_t index = 0; index < table.size(); ++index) {
-		table[index] = base[index & 255u];
-	}
-	return table;
+	return makeSimplexPermutation<std::mt19937>(seed);
 }
 
 float simplexGrad1D(std::uint32_t hash, float x)
@@ -608,27 +578,15 @@ void sectorVoronoi2D(std::span<float> output, std::uint32_t width, std::uint32_t
 void sectorVoronoi1D(std::span<float> output, std::uint32_t sectorSize, std::uint32_t seed,
 					bool invert)
 {
-	std::mt19937 rng(seed);
-	sectorVoronoi1D(output, sectorSize,
-					[&rng](std::uint32_t max) {
-						return max == 0 ? 0u : std::uniform_int_distribution<std::uint32_t>(0, max - 1)(rng);
-					},
-					invert);
+	sectorVoronoi1D<std::mt19937>(output, sectorSize, seed, invert);
 }
 
 void sectorVoronoi2D(std::span<float> output, std::uint32_t width, std::uint32_t height,
 					std::uint32_t sectorWidth, std::uint32_t sectorHeight, std::uint32_t seed,
 					bool squared, bool invert)
 {
-	std::mt19937 rng(seed);
-	sectorVoronoi2D(
-		output, width, height, sectorWidth, sectorHeight,
-		[&rng](NoisePoint2D max) {
-			return NoisePoint2D{
-				max.x == 0 ? 0u : std::uniform_int_distribution<std::uint32_t>(0, max.x - 1)(rng),
-				max.y == 0 ? 0u : std::uniform_int_distribution<std::uint32_t>(0, max.y - 1)(rng)};
-		},
-		squared, invert);
+	sectorVoronoi2D<std::mt19937>(output, width, height, sectorWidth, sectorHeight, seed, squared,
+								  invert);
 }
 
 void sumOfSines1D(std::span<float> output, float periodicity, std::uint32_t periods,
@@ -862,6 +820,110 @@ float latticeGradientFbm2D(float x, float y, std::uint32_t seed, std::uint32_t o
 	return normalisation > 0.0f ? sum / normalisation : 0.0f;
 }
 
+// Structured patterns. These are deliberately not noise: a brick is not a smooth field, and
+// building one out of thresholded fbm is how a wall starts to look like clouds.
+
+float cellRandom2D(std::int32_t cellX, std::int32_t cellY, std::uint32_t seed) noexcept
+{
+	return hashToUnit(
+		hashUints(static_cast<std::uint32_t>(cellX), static_cast<std::uint32_t>(cellY), seed));
+}
+
+float checker2D(float x, float y, float cellSize) noexcept
+{
+	if (!(cellSize > 0.0f)) return 0.0f;
+	const auto cellX = static_cast<std::int32_t>(std::floor(x / cellSize));
+	const auto cellY = static_cast<std::int32_t>(std::floor(y / cellSize));
+	// Two's complement makes the parity test work for negative cells too.
+	return ((cellX + cellY) & 1) != 0 ? 1.0f : 0.0f;
+}
+
+void checker2D(std::span<float> output, std::uint32_t width, std::uint32_t height, float cellSize)
+{
+	requireExtent(output.size(), std::uint64_t(width) * height);
+	if (width == 0 || height == 0) return;
+	for (std::uint32_t y = 0; y < height; ++y) {
+		float* const row = &output[std::size_t(y) * width];
+		for (std::uint32_t x = 0; x < width; ++x) {
+			row[x] = checker2D(static_cast<float>(x), static_cast<float>(y), cellSize);
+		}
+	}
+}
+
+float gridMask2D(float x, float y, float cellSize, float thickness) noexcept
+{
+	if (!(cellSize > 0.0f) || !(thickness > 0.0f)) return 0.0f;
+	const float cellX = x / cellSize - std::floor(x / cellSize);
+	const float cellY = y / cellSize - std::floor(y / cellSize);
+	const float distanceX = std::min(cellX, 1.0f - cellX) * cellSize;
+	const float distanceY = std::min(cellY, 1.0f - cellY) * cellSize;
+	const float distance = std::min(distanceX, distanceY);
+	// Fully opaque within half the width, then a soft falloff to zero at the full width: a hard
+	// binary line aliases into a dotted mess as soon as the grid is not axis-aligned.
+	return 1.0f - smoothStep(thickness * 0.5f, thickness, distance);
+}
+
+void gridMask2D(std::span<float> output, std::uint32_t width, std::uint32_t height, float cellSize,
+				float thickness)
+{
+	requireExtent(output.size(), std::uint64_t(width) * height);
+	if (width == 0 || height == 0) return;
+	for (std::uint32_t y = 0; y < height; ++y) {
+		float* const row = &output[std::size_t(y) * width];
+		for (std::uint32_t x = 0; x < width; ++x) {
+			row[x] = gridMask2D(static_cast<float>(x), static_cast<float>(y), cellSize, thickness);
+		}
+	}
+}
+
+float sineWave(float phase) noexcept
+{
+	// 0 at integer phases and 1 at half phases; `cos` keeps the result in [0, 1] with no clamp.
+	return 0.5f - 0.5f * std::cos(phase * 2.0f * Pi);
+}
+
+float triangleWave(float phase) noexcept
+{
+	const float fraction = phase - std::floor(phase);
+	return fraction < 0.5f ? fraction * 2.0f : 2.0f - fraction * 2.0f;
+}
+
+float sawtoothWave(float phase) noexcept
+{
+	return phase - std::floor(phase);
+}
+
+float squareWave(float phase, float dutyCycle) noexcept
+{
+	const float fraction = phase - std::floor(phase);
+	const float duty = dutyCycle <= 0.0f ? 0.0f : (dutyCycle >= 1.0f ? 1.0f : dutyCycle);
+	return fraction < duty ? 1.0f : 0.0f;
+}
+
+float waveform(Waveform kind, float phase, float dutyCycle) noexcept
+{
+	switch (kind) {
+		case Waveform::Triangle:
+			return triangleWave(phase);
+		case Waveform::Sawtooth:
+			return sawtoothWave(phase);
+		case Waveform::Square:
+			return squareWave(phase, dutyCycle);
+		case Waveform::Sine:
+		default:
+			return sineWave(phase);
+	}
+}
+
+void wavePattern1D(std::span<float> output, Waveform kind, float cycles, float dutyCycle)
+{
+	if (output.empty()) return;
+	const float span = static_cast<float>(output.size() - 1);
+	for (std::size_t index = 0; index < output.size(); ++index) {
+		const float position = span > 0.0f ? static_cast<float>(index) / span : 0.0f;
+		output[index] = waveform(kind, position * cycles, dutyCycle);
+	}
+}
 
 // Tile Voronoi: block placement, the 3x3 search, then the three projections.
 
@@ -1006,16 +1068,7 @@ void voronoi(std::span<VoronoiSample> output, const VoronoiSettings& settings,
 
 void voronoi(std::span<VoronoiSample> output, const VoronoiSettings& settings, std::uint32_t seed)
 {
-	std::mt19937 rng(seed);
-	voronoi(output, settings,
-			[&rng](std::uint32_t, std::uint32_t, std::uint32_t tileWidth, std::uint32_t tileHeight) {
-				const auto pick = [&rng](std::uint32_t limit) {
-					if (limit == 0) return std::int32_t(0);
-					return static_cast<std::int32_t>(
-						std::uniform_int_distribution<std::uint32_t>(0, limit - 1)(rng));
-				};
-				return VoronoiOffset{pick(tileWidth), pick(tileHeight)};
-			});
+	voronoi<std::mt19937>(output, settings, seed);
 }
 
 namespace {
@@ -1085,48 +1138,18 @@ void voronoiCellIndices(std::span<std::uint32_t> output, const VoronoiSettings& 
 
 void voronoiDistance(std::span<float> output, const VoronoiSettings& settings, std::uint32_t seed)
 {
-	std::mt19937 rng(seed);
-	voronoiDistance(output, settings,
-					[&rng](std::uint32_t, std::uint32_t, std::uint32_t tileWidth,
-						std::uint32_t tileHeight) {
-						const auto pick = [&rng](std::uint32_t limit) {
-							if (limit == 0) return std::int32_t(0);
-							return static_cast<std::int32_t>(
-								std::uniform_int_distribution<std::uint32_t>(0, limit - 1)(rng));
-						};
-						return VoronoiOffset{pick(tileWidth), pick(tileHeight)};
-					});
+	voronoiDistance<std::mt19937>(output, settings, seed);
 }
 
 void voronoiBorder(std::span<float> output, const VoronoiSettings& settings, std::uint32_t seed)
 {
-	std::mt19937 rng(seed);
-	voronoiBorder(output, settings,
-				[&rng](std::uint32_t, std::uint32_t, std::uint32_t tileWidth,
-						std::uint32_t tileHeight) {
-					const auto pick = [&rng](std::uint32_t limit) {
-						if (limit == 0) return std::int32_t(0);
-						return static_cast<std::int32_t>(
-							std::uniform_int_distribution<std::uint32_t>(0, limit - 1)(rng));
-					};
-					return VoronoiOffset{pick(tileWidth), pick(tileHeight)};
-				});
+	voronoiBorder<std::mt19937>(output, settings, seed);
 }
 
 void voronoiCellIndices(std::span<std::uint32_t> output, const VoronoiSettings& settings,
 						std::uint32_t seed)
 {
-	std::mt19937 rng(seed);
-	voronoiCellIndices(output, settings,
-					[&rng](std::uint32_t, std::uint32_t, std::uint32_t tileWidth,
-							std::uint32_t tileHeight) {
-						const auto pick = [&rng](std::uint32_t limit) {
-							if (limit == 0) return std::int32_t(0);
-							return static_cast<std::int32_t>(
-								std::uniform_int_distribution<std::uint32_t>(0, limit - 1)(rng));
-						};
-						return VoronoiOffset{pick(tileWidth), pick(tileHeight)};
-					});
+	voronoiCellIndices<std::mt19937>(output, settings, seed);
 }
 
 } // namespace Noise

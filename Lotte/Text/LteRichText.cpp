@@ -1,4 +1,5 @@
 #include "LteRichText.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 
 #include "LteUtf.hpp"
 #include <utility>
@@ -85,7 +86,8 @@ void RichTextProcessor::setCurrentColour(const glm::fvec3& rgb)
 void RichTextProcessor::setCurrentColour(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a)
 {
 	flush();
-	currentAttributes.colour = Colour(float(r) / 255.0f, float(g) / 255.0f, float(b) / 255.0f, float(a) / 255.0f);
+	currentAttributes.colour = Colour(Elv::Util::fromUnorm8(r), Elv::Util::fromUnorm8(g),
+									Elv::Util::fromUnorm8(b), Elv::Util::fromUnorm8(a));
 }
 
 void RichTextProcessor::enableBold()

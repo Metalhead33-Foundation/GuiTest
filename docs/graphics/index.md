@@ -2,12 +2,17 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 5 — 2026-11-28). Six notes cover the graphics stack: a hands-on
+Status: index (revision 11 — 2026-11-30). Eleven notes cover the graphics stack: a hands-on
 guide to the HAL, the shading-language policy (HLSL first, WGSL supported, both compiled
 offline by host tools), the offline-shader experiment that made compilation a build step,
 shader caching (the driver's linked program - the one cache that still runs), a measured
-survey of every toolchain that can emit Vulkan SPIR-V, and the programmatic SPIR-V
-assembler that needs no compiler at all. The API itself is in the headers and in the [`Kaldi`](../modules/index.md)
+survey of every toolchain that can emit Vulkan SPIR-V, the programmatic SPIR-V
+assembler that needs no compiler at all, the clustered light assignment that a
+compute shader and a CPU reference implement side by side, the culling and frame-graph
+seams a renderer is built on, the one material *and mesh* pipeline the glTF importer,
+Assimp and the Quake-style surface scripts all feed, and the roadmap that orders the
+renderer's remaining feature families without writing a line of their code. The API itself is
+in the headers and in the [`Kaldi`](../modules/index.md)
 module pages; these notes hold the reasoning a header comment cannot carry.
 
 | Note | What it covers |
@@ -16,8 +21,13 @@ module pages; these notes hold the reasoning a header comment cannot carry.
 | \subpage doc_shaders | HLSL (primary) or WGSL, authored one module per stage, compiled **offline** to SPIR-V 1.0 for Vulkan 1.0 by `dxc` / `naga` (host tools, never vendored), then cross-compiled by SPIRV-Cross for the other backends; the authoring rules and the history of the three compiler eras. |
 | \subpage doc_offline_shaders | The `offline-shaders-experiment`: why the frontend has no compiler, how `ShaderGen` embeds the modules, what it measured, what it deleted and what it kept. |
 | \subpage doc_shader_cache | **What is cached today**: the OpenGL/OpenGL ES driver's linked program (`gl/*.bin`, `<driver identity, module words>`-keyed), how it is installed and refused, and what it costs. Plus the record of the retired run-time SPIR-V cache - including the measured answer to "is start-up slow because of the shader compiler?" (it was not). |
-| \subpage doc_shader_provenance | Every producer of Vulkan SPIR-V measured against the tree's five targets (Vulkan 1.0, GL 4.5, GLES 3.1, D3D11 SM 5.0, D3D12): glslang (GLSL and its deprecated HLSL mode), `dxc`, Slang, `naga`, `llc`/`llvm-spirv` and Rust, each with the version, the exact diagnostic when it fails, and the measured answer to "does the frontend have to know the API?" |
+| \subpage doc_shader_provenance | Every producer of Vulkan SPIR-V measured against the tree's five targets (Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0, D3D12): glslang (GLSL and its deprecated HLSL mode), `dxc`, Slang, `naga`, `llc`/`llvm-spirv` and Rust, each with the version, the exact diagnostic when it fails, and the measured answer to "does the frontend have to know the API?" Revision 5 moves the ES column to ESSL 3.20 - the version the engine actually requests - and re-measures it with no verdict changing. Revision 4 makes the study executable: the probes are checked in per language and the `[provenance]` tests re-derive the matrix - validity included, through the validator itself - with the four expected failures recorded; Rust is measured too, as an opt-in producer |
 | \subpage doc_spirv_asm | Assembling modules in `uint32_t` from code: the writer, the three hand-built milestone modules (compute, vertex reading an SSBO, constant-colour fragment), the node-graph model and its JSON round trip, and the deliberately open design questions for code generation. No compiler, no text. |
+| \subpage doc_clustered_lights | Projecting light volumes into a cluster grid: the salvaged scatter pass, the clip-space depth convention, the capacity/drop contract, and the two implementations (CPU reference plus a WGSL compute shader compiled offline) with the four legacy defects each repair answers. |
+| \subpage doc_culling | Bounds in Elvavena, the frustum-plane extraction and its depth-convention split, the ADL extension point that keeps the culler agnostic about world representation, and the two occlusion sources behind one gate with the conservative depth-pyramid rule. |
+| \subpage doc_frame_graph | What a frame graph is (and why it is not a scene graph), the interface and the linear scheduler that proves producer binding, hazard reporting and cycle refusal, and the barrier/aliasing/async features that are deferred on purpose. |
+| \subpage doc_materials | **One** material model with two border dialects - glTF 2.0 (opt-in fastgltf) and the Quake-style `.lss` surface script - plus the mesh pipeline built on the same channel vocabulary: `MeshData`, the three producers (glTF accessors, `aiMesh`, `.lmesh`), the `.lmesh` binary and its device-level compression story, the divergence table from Quake 3 and Call of Duty, the glTF 1.0 up-conversion plan, and the deferred animation/skin/instancing/morph plan. |
+| \subpage doc_rendering_roadmap | **What the renderer still needs, in the order it can be built.** The three missing seams (camera, a pass that owns a target, a surface function), the six dependency tiers, then each family in turn - surface detail (normal/parallax/shells), the BRDF ladder and area lights, shadows, SSAO and reflections, radiance cascades, transparency and the honest answer to "does deferred kill OIT?", HDR/tonemap/bloom/DOF/motion blur/AA, instancing and GPU-driven draws, sky/water/particles - each with the API it stands on, the five-target constraint, and the test it ships with. Ends with the late-1990s feature checklist mapped to modern replacements, the first five pull requests, and what is refused. |
 
 The module pages these notes describe:
 

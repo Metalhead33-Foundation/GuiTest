@@ -1,4 +1,6 @@
 #include "LteGuiMaterials.hpp"
+#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
 #include <algorithm>
 #include <cmath>
@@ -9,22 +11,7 @@ namespace Procedural {
 namespace {
 
 /// @brief Clamps a float into `[0, 1]`.
-float clamp01(float value)
-{
-	return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
-}
-
-/// @brief Linear interpolation.
-float lerp(float a, float b, float t)
-{
-	return a + (b - a) * t;
-}
-
-/// @brief Linear RGB mix.
-glm::fvec3 mix(glm::fvec3 a, glm::fvec3 b, float t)
-{
-	return a + (b - a) * t;
-}
+using Elv::Util::clamp01;
 
 /// @brief The shared easing, so a recipe cannot drift from the rest of the tree.
 using Euph::Util::Noise::smoothStep;
@@ -47,19 +34,11 @@ float fbm(glm::fvec2 position, std::uint32_t seed, std::uint32_t octaves = 4)
 float GuiField::sample(glm::fvec2 position) const noexcept
 {
 if (!isValid()) return 0.0f;
-const float maxX = static_cast<float>(width - 1);
-const float maxY = static_cast<float>(height - 1);
-const float x = std::clamp(position.x, 0.0f, maxX);
-const float y = std::clamp(position.y, 0.0f, maxY);
-const auto x0 = static_cast<std::uint32_t>(x);
-const auto y0 = static_cast<std::uint32_t>(y);
-const std::uint32_t x1 = std::min(x0 + 1, width - 1);
-const std::uint32_t y1 = std::min(y0 + 1, height - 1);
-const float tx = x - static_cast<float>(x0);
-const float ty = y - static_cast<float>(y0);
-const float top = lerp(samples[std::size_t(y0) * width + x0], samples[std::size_t(y0) * width + x1], tx);
-const float bottom = lerp(samples[std::size_t(y1) * width + x0], samples[std::size_t(y1) * width + x1], tx);
-return lerp(top, bottom, ty);
+// Bilinear field sampling is Elvavena's `bilinearSample`: it clamps the coordinate (not the
+// index) and blends the four corners, so this layer cannot disagree with the noise fill or
+// the image resampler about what a fractional position means.
+return Elv::Util::bilinearSample(std::span<const float>(samples), width, height, position.x,
+								 position.y);
 }
 
 GuiStoneStyle stoneStyle(StonePalette palette, std::uint32_t seed)
@@ -199,15 +178,15 @@ const float fineStrokes = fbm(glm::fvec2(u * 0.085f * scale, v * 0.65f * scale),
 		float tone = 0.28f * coarse + 0.44f * strokes * style.streak + 0.17f * fineStrokes + 0.11f * grain;
 		const float bias = 0.5f * (0.28f + 0.44f * style.streak + 0.28f);
 		tone = clamp01((tone - bias) * 2.8f + 0.5f);
-		glm::fvec3 colour = tone < 0.5f ? mix(style.dark, style.mid, tone * 2.0f)
-										: mix(style.mid, style.light, (tone - 0.5f) * 2.0f);
+		glm::fvec3 colour = tone < 0.5f ? Elv::Util::lerp(style.dark, style.mid, tone * 2.0f)
+										: Elv::Util::lerp(style.mid, style.light, (tone - 0.5f) * 2.0f);
 		colour *= (1.0f - style.crack * 0.62f * crack) * (1.0f - 0.22f * pits);
 
 		// Chipped, frosted edge wear: irregular so it reads as stone rather than a rim.
 		const float wearNoise = fbm(position * 0.24f, style.seed + 55u, 3);
 		const float wearMask = (1.0f - smoothStep(0.0f, style.wearWidth, -distance)) *
 							   smoothStep(0.30f, 0.60f, wearNoise + 0.3f * (1.0f - smoothStep(0.0f, 1.6f, -distance)));
-		colour = mix(colour, style.frost, clamp01(wearMask * style.wear));
+		colour = Elv::Util::lerp(colour, style.frost, clamp01(wearMask * style.wear));
 
 		MaterialSample sample;
 		sample.albedo = colour;
@@ -223,7 +202,7 @@ SurfaceMaterial goldMaterial(std::uint32_t seed, float brightness)
 	return [seed, brightness](glm::fvec2 position, float) -> MaterialSample {
 		const float noise = fbm(position * 0.2f, seed, 3);
 		MaterialSample sample;
-		sample.albedo = mix(glm::fvec3(0.486f, 0.290f, 0.063f), glm::fvec3(0.890f, 0.675f, 0.251f),
+		sample.albedo = Elv::Util::lerp(glm::fvec3(0.486f, 0.290f, 0.063f), glm::fvec3(0.890f, 0.675f, 0.251f),
 clamp01(0.30f + noise * 0.85f)) * brightness;
 		sample.micro = noise * 0.12f;
 		sample.metal = 1.0f;
@@ -249,7 +228,7 @@ SurfaceMaterial gemMaterial(glm::fvec3 deep, glm::fvec3 bright, float depth)
 	return [deep, bright, depth](glm::fvec2, float distance) -> MaterialSample {
 		MaterialSample sample;
 		const float t = depth > 0.0f ? clamp01(-distance / depth) : 1.0f;
-		sample.albedo = mix(deep, bright, t);
+		sample.albedo = Elv::Util::lerp(deep, bright, t);
 		sample.shine = 0.95f;
 		sample.gloss = 46.0f;
 		return sample;
@@ -264,9 +243,9 @@ SurfaceMaterial parchmentMaterial(std::uint32_t seed)
 		// coarser layer gives the uneven soak of a real sheet.
 		const float mottle = fbm(position * 0.022f, seed + 1u, 4);
 		const float broad = fbm(position * 0.008f, seed + 61u, 3);
-		glm::fvec3 colour = mix(glm::fvec3(0.839f, 0.612f, 0.369f),
+		glm::fvec3 colour = Elv::Util::lerp(glm::fvec3(0.839f, 0.612f, 0.369f),
 								glm::fvec3(0.922f, 0.741f, 0.486f), mottle);
-		colour = mix(colour, glm::fvec3(0.788f, 0.596f, 0.396f), broad * 0.35f);
+		colour = Elv::Util::lerp(colour, glm::fvec3(0.788f, 0.596f, 0.396f), broad * 0.35f);
 
 		// Fibres: ONE stretched lattice with a single octave. An anisotropic *fbm* is a
 		// stack of gratings, and that stack is what used to hatch the sheet at 45 degrees:
@@ -288,11 +267,11 @@ SurfaceMaterial parchmentMaterial(std::uint32_t seed)
 
 		const float edge = 1.0f - smoothStep(0.0f, 30.0f, -distance);
 		const float burn = edge * (0.4f + 0.6f * fbm(position * 0.09f, seed + 9u, 3));
-		colour = mix(colour, glm::fvec3(0.576f, 0.349f, 0.165f), burn * 0.6f);
+		colour = Elv::Util::lerp(colour, glm::fvec3(0.576f, 0.349f, 0.165f), burn * 0.6f);
 		const float stain = smoothStep(0.62f, 0.8f, fbm(position * 0.02f, seed + 21u, 3));
-		colour = mix(colour, glm::fvec3(0.690f, 0.478f, 0.267f), stain * 0.5f);
+		colour = Elv::Util::lerp(colour, glm::fvec3(0.690f, 0.478f, 0.267f), stain * 0.5f);
 		const float blot = smoothStep(0.55f, 0.75f, fbm(position * 0.06f, seed + 41u, 3));
-		colour = mix(colour, glm::fvec3(0.788f, 0.561f, 0.333f), blot * 0.35f);
+		colour = Elv::Util::lerp(colour, glm::fvec3(0.788f, 0.561f, 0.333f), blot * 0.35f);
 
 		MaterialSample sample;
 		sample.albedo = colour;

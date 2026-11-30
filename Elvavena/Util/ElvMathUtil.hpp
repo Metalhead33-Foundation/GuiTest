@@ -8,6 +8,7 @@
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
  */
+#include <cstdint>
 #include <type_traits>
 namespace Elv {
 namespace Util {
@@ -45,6 +46,62 @@ div_ceil(T a, T b) {
 	 * Otherwise, return the quotient plus one to round up to the nearest whole number.
 	 */
 	return (a % b == 0)? (a / b) : (a / b) + 1;
+}
+
+/**
+ * @brief Clamps a floating-point value into `[0, 1]`.
+ * @param value Value to clamp.
+ * @return 0 below zero, 1 above one, and @p value in between.
+ *
+ * Three modules had written this same four-line helper (`Lotte/Gui/LteSlider.cpp`,
+ * `Lotte/Procedural/LteGuiMaterials.cpp`, `Lotte/Procedural/LteSurfaceCanvas.cpp`) before
+ * it moved here; a colour, a coverage or a shading term is meaningless outside the unit
+ * range, so the clamp belongs next to the quantisation helpers rather than in each caller.
+ */
+inline constexpr float clamp01(float value) noexcept {
+	return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+}
+
+/**
+ * @brief Quantizes a `[0, 1]` value to an 8-bit unorm channel.
+ * @param value Value to quantize; clamped into `[0, 1]` first.
+ * @return `round(clamp01(value) * 255)` as an unsigned byte.
+ *
+ * The rounding term is the reason this is a function: `static_cast<uint8_t>(value * 255)`
+ * truncates, which turns 1.0 into 255 (fine) but 0.5 into 127 (half a step dark) and
+ * accumulates a visible bias when a whole image is packed through it.
+ */
+inline std::uint8_t toUnorm8(float value) noexcept {
+	return static_cast<std::uint8_t>(clamp01(value) * 255.0f + 0.5f);
+}
+
+/**
+ * @brief Dequantizes an 8-bit unorm channel to `[0, 1]`.
+ * @param value Byte to decode.
+ * @return `value / 255`.
+ */
+inline constexpr float fromUnorm8(std::uint8_t value) noexcept {
+	return static_cast<float>(value) * (1.0f / 255.0f);
+}
+
+/**
+ * @brief Hermite smoothstep between two edges.
+ * @param edge0 Lower edge; equal to @p edge1 gives a hard step there instead of a NaN.
+ * @param edge1 Upper edge.
+ * @param value Value to ease.
+ * @return 0 below @p edge0, 1 above @p edge1, and a smooth ramp in between.
+ *
+ * This is the shared easing of the procedural recipes: `Euph::Util::Noise::smoothStep`
+ * forwards to it, so a material cannot drift from a shader or from another material.
+ * A degenerate range (both edges equal) is a step at that edge rather than a division by
+ * zero, because a NaN that reaches an albedo turns the whole quad black on some drivers.
+ */
+inline constexpr float smoothStep(float edge0, float edge1, float value) noexcept {
+	const float span = edge1 - edge0;
+	if (span == 0.0f) return value < edge0 ? 0.0f : 1.0f;
+	float t = (value - edge0) / span;
+	t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+	return t * t * (3.0f - 2.0f * t);
 }
 
 }

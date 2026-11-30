@@ -1,4 +1,5 @@
 #include "LteCursor.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -110,7 +111,7 @@ bool AlphaCoverage::isOpaque(std::uint16_t x, std::uint16_t y, float threshold) 
 	if (empty() || x >= width_ || y >= height_) {
 		return false;
 	}
-	const float value = float(alpha_[std::size_t(y) * width_ + x]) / 255.0f;
+	const float value = Elv::Util::fromUnorm8(alpha_[std::size_t(y) * width_ + x]);
 	return value >= threshold;
 }
 

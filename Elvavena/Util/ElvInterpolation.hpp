@@ -9,7 +9,10 @@
  * and backend implementations that include this module.
  */
 #include <Elvavena/Util/ElvFixedPoint.hpp>
+#include <algorithm>
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <span>
 #include <cassert>
 namespace Elv {
@@ -279,6 +282,204 @@ inline TData array_lerp(const std::span<const TData>& data, const std::span<cons
 	return Interpolation<TData,TWeight>::array_lerp(data,weight);
 }
 
+/**
+ * @brief The four corner weights of one bilinear blend.
+ * @tparam TWeight Weight type; must be a floating-point or fixed-point type.
+ *
+ * A caller that needs the weights themselves (to blend several fields with one fetch, or
+ * to hand them to a shader) can compute them once instead of re-deriving them per channel.
+ * The corner order matches `blerp` top-left, top-right, bottom-left, bottom-right.
+ */
+template <typename TWeight> requires InterpolationWeight<TWeight>
+struct BilinearWeights {
+	/// @brief Weight of the top-left corner.
+	TWeight topLeft {};
+	/// @brief Weight of the top-right corner.
+	TWeight topRight {};
+	/// @brief Weight of the bottom-left corner.
+	TWeight bottomLeft {};
+	/// @brief Weight of the bottom-right corner.
+	TWeight bottomRight {};
+
+	/**
+	 * @brief Derives the four weights from two axis weights.
+	 * @param wX Horizontal weight, usually in `[0, 1]`.
+	 * @param wY Vertical weight, usually in `[0, 1]`.
+	 * @return The weights, summing to one when the inputs are in range.
+	 */
+	static constexpr BilinearWeights fromWeights(const TWeight& wX, const TWeight& wY) {
+		const TWeight oneMinusWX = Interpolation<TWeight, TWeight>::getOneMinus(wX);
+		const TWeight oneMinusWY = Interpolation<TWeight, TWeight>::getOneMinus(wY);
+		return { oneMinusWX * oneMinusWY, wX * oneMinusWY, oneMinusWX * wY, wX * wY };
+	}
+};
+
+/**
+ * @brief The eight corner weights of one trilinear blend.
+ * @tparam TWeight Weight type; must be a floating-point or fixed-point type.
+ *
+ * The corner names read as `x y z`, so `c100` is the corner at `x1, y0, z0`: the first
+ * digit is the X side, the second the Y side, the third the Z side. Ordered that way the
+ * eight weights are a direct extension of `BilinearWeights`, which is what keeps the
+ * trilinear case auditable instead of a wall of `(1 - t)` products.
+ */
+template <typename TWeight> requires InterpolationWeight<TWeight>
+struct TrilinearWeights {
+	/// @brief Weight of the `(x0, y0, z0)` corner.
+	TWeight c000 {};
+	/// @brief Weight of the `(x1, y0, z0)` corner.
+	TWeight c100 {};
+	/// @brief Weight of the `(x0, y1, z0)` corner.
+	TWeight c010 {};
+	/// @brief Weight of the `(x1, y1, z0)` corner.
+	TWeight c110 {};
+	/// @brief Weight of the `(x0, y0, z1)` corner.
+	TWeight c001 {};
+	/// @brief Weight of the `(x1, y0, z1)` corner.
+	TWeight c101 {};
+	/// @brief Weight of the `(x0, y1, z1)` corner.
+	TWeight c011 {};
+	/// @brief Weight of the `(x1, y1, z1)` corner.
+	TWeight c111 {};
+
+	/**
+	 * @brief Derives the eight weights from three axis weights.
+	 * @param wX Horizontal weight, usually in `[0, 1]`.
+	 * @param wY Vertical weight, usually in `[0, 1]`.
+	 * @param wZ Depth weight, usually in `[0, 1]`.
+	 * @return The weights, summing to one when the inputs are in range.
+	 */
+	static constexpr TrilinearWeights fromWeights(const TWeight& wX, const TWeight& wY,
+												  const TWeight& wZ) {
+		const BilinearWeights<TWeight> nearPlane = BilinearWeights<TWeight>::fromWeights(wX, wY);
+		const TWeight oneMinusWZ = Interpolation<TWeight, TWeight>::getOneMinus(wZ);
+		return { nearPlane.topLeft * oneMinusWZ,    nearPlane.topRight * oneMinusWZ,
+				 nearPlane.bottomLeft * oneMinusWZ, nearPlane.bottomRight * oneMinusWZ,
+				 nearPlane.topLeft * wZ,            nearPlane.topRight * wZ,
+				 nearPlane.bottomLeft * wZ,         nearPlane.bottomRight * wZ };
+	}
+};
+
+/**
+ * @brief Trilinear interpolation between the eight corners of a cell.
+ *
+ * The trilinear case is bilinear twice: blend the four near-plane corners and the four
+ * far-plane corners horizontally and vertically, then blend those two results along Z.
+ * Writing it that way keeps it consistent with @ref blerp instead of growing a separate
+ * eight-term formula that can disagree with the 2D one at `wZ == 0`.
+ *
+ * @tparam TData The type of the data to be interpolated.
+ * @tparam TWeight The type of the interpolation weights.
+ * @param c000 Corner at `(x0, y0, z0)`.
+ * @param c100 Corner at `(x1, y0, z0)`.
+ * @param c010 Corner at `(x0, y1, z0)`.
+ * @param c110 Corner at `(x1, y1, z0)`.
+ * @param c001 Corner at `(x0, y0, z1)`.
+ * @param c101 Corner at `(x1, y0, z1)`.
+ * @param c011 Corner at `(x0, y1, z1)`.
+ * @param c111 Corner at `(x1, y1, z1)`.
+ * @param wX Horizontal weight.
+ * @param wY Vertical weight.
+ * @param wZ Depth weight.
+ * @return The interpolated result.
+ */
+template <typename TData, typename TWeight> requires Interpolable<TData, TWeight> && InterpolationWeight<TWeight>
+inline TData tlerp(const TData& c000, const TData& c100, const TData& c010, const TData& c110,
+				   const TData& c001, const TData& c101, const TData& c011, const TData& c111,
+				   const TWeight& wX, const TWeight& wY, const TWeight& wZ) {
+	const TData nearPlane = blerp(c000, c100, c010, c110, wX, wY);
+	const TData farPlane = blerp(c001, c101, c011, c111, wX, wY);
+	return lerp(nearPlane, farPlane, wZ);
 }
+
+/**
+ * @brief Bilinearly samples a flat, row-major 2D grid with clamped edges.
+ * @tparam TData Sample type of the grid.
+ * @tparam TWeight Coordinate type; must be floating point so the lattice cell can be found.
+ * @param grid Samples, `width * height` entries, row-major.
+ * @param width Grid width in samples.
+ * @param height Grid height in samples.
+ * @param x Sample position in samples; clamped into `[0, width - 1]`.
+ * @param y Sample position in samples; clamped into `[0, height - 1]`.
+ * @return The interpolated sample, or `TData{}` when the grid is empty or too small.
+ *
+ * This is the "sample my field at a fractional position" case that several callsites had
+ * written by hand (`Euphemy/Util/EuphNoise.cpp`, `Lotte/Procedural/LteGuiMaterials.cpp` and
+ * the bilinear kernel of `Euphemy/Media/Image/EuphImage.hpp`). Clamping the coordinate
+ * rather than the index is what keeps the right and bottom edges inside the grid instead
+ * of reading one row past it.
+ */
+template <typename TData, typename TWeight>
+	requires Interpolable<TData, TWeight> && std::floating_point<TWeight> &&
+			 std::default_initializable<TData>
+inline TData bilinearSample(const std::span<const TData>& grid, std::uint32_t width,
+							std::uint32_t height, const TWeight& x, const TWeight& y) {
+	if (width == 0 || height == 0 || grid.size() < std::size_t(width) * height) return TData {};
+	const TWeight maximumX = static_cast<TWeight>(width - 1);
+	const TWeight maximumY = static_cast<TWeight>(height - 1);
+	const TWeight clampedX = x < TWeight(0) ? TWeight(0) : (x > maximumX ? maximumX : x);
+	const TWeight clampedY = y < TWeight(0) ? TWeight(0) : (y > maximumY ? maximumY : y);
+	const auto x0 = static_cast<std::uint32_t>(clampedX);
+	const auto y0 = static_cast<std::uint32_t>(clampedY);
+	const std::uint32_t x1 = std::min(x0 + 1, width - 1);
+	const std::uint32_t y1 = std::min(y0 + 1, height - 1);
+	const std::size_t row0 = std::size_t(y0) * width;
+	const std::size_t row1 = std::size_t(y1) * width;
+	return blerp(grid[row0 + x0], grid[row0 + x1], grid[row1 + x0], grid[row1 + x1],
+				 clampedX - static_cast<TWeight>(x0), clampedY - static_cast<TWeight>(y0));
 }
+
+/**
+ * @brief Trilinearly samples a flat, row-major 3D grid with clamped edges.
+ * @tparam TData Sample type of the grid.
+ * @tparam TWeight Coordinate type; must be floating point so the lattice cell can be found.
+ * @param grid Samples, `width * height * depth` entries, `x` fastest and `z` slowest.
+ * @param width Grid width in samples.
+ * @param height Grid height in samples.
+ * @param depth Grid depth in samples.
+ * @param x Sample position in samples; clamped into `[0, width - 1]`.
+ * @param y Sample position in samples; clamped into `[0, height - 1]`.
+ * @param z Sample position in samples; clamped into `[0, depth - 1]`.
+ * @return The interpolated sample, or `TData{}` when the grid is empty or too small.
+ *
+ * The companion of `bilinearSample` for volume data: a light-probe grid, a 3D gradient
+ * texture or a colour cube all sample this way, and all of them need the same edge rule so
+ * a border cell cannot read past the volume.
+ */
+template <typename TData, typename TWeight>
+	requires Interpolable<TData, TWeight> && std::floating_point<TWeight> &&
+			 std::default_initializable<TData>
+inline TData trilinearSample(const std::span<const TData>& grid, std::uint32_t width,
+							 std::uint32_t height, std::uint32_t depth, const TWeight& x,
+							 const TWeight& y, const TWeight& z) {
+	if (width == 0 || height == 0 || depth == 0 ||
+		grid.size() < std::size_t(width) * height * depth) {
+		return TData {};
+	}
+	const TWeight maximumX = static_cast<TWeight>(width - 1);
+	const TWeight maximumY = static_cast<TWeight>(height - 1);
+	const TWeight maximumZ = static_cast<TWeight>(depth - 1);
+	const TWeight clampedX = x < TWeight(0) ? TWeight(0) : (x > maximumX ? maximumX : x);
+	const TWeight clampedY = y < TWeight(0) ? TWeight(0) : (y > maximumY ? maximumY : y);
+	const TWeight clampedZ = z < TWeight(0) ? TWeight(0) : (z > maximumZ ? maximumZ : z);
+	const auto x0 = static_cast<std::uint32_t>(clampedX);
+	const auto y0 = static_cast<std::uint32_t>(clampedY);
+	const auto z0 = static_cast<std::uint32_t>(clampedZ);
+	const std::uint32_t x1 = std::min(x0 + 1, width - 1);
+	const std::uint32_t y1 = std::min(y0 + 1, height - 1);
+	const std::uint32_t z1 = std::min(z0 + 1, depth - 1);
+	const std::size_t slice = std::size_t(width) * height;
+	const std::size_t row00 = std::size_t(z0) * slice + std::size_t(y0) * width;
+	const std::size_t row10 = std::size_t(z0) * slice + std::size_t(y1) * width;
+	const std::size_t row01 = std::size_t(z1) * slice + std::size_t(y0) * width;
+	const std::size_t row11 = std::size_t(z1) * slice + std::size_t(y1) * width;
+	return tlerp(grid[row00 + x0], grid[row00 + x1], grid[row10 + x0], grid[row10 + x1],
+				 grid[row01 + x0], grid[row01 + x1], grid[row11 + x0], grid[row11 + x1],
+				 clampedX - static_cast<TWeight>(x0), clampedY - static_cast<TWeight>(y0),
+				 clampedZ - static_cast<TWeight>(z0));
+}
+
+} // namespace Util
+} // namespace Elv
+
 #endif // ELVINTERPOLATION_HPP

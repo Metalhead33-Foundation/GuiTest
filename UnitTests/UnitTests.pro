@@ -76,7 +76,10 @@ SOURCES += ../KaldiGLCommon/GlDeviceConfig.cpp
 # into the test binary proves the "one Vulkan blob for every backend" pipeline end to
 # end without creating a GL context.
 SOURCES += ../KaldiGLCommon/GlSpirvShader.cpp
-LIBS += -lspirv-cross-core -lspirv-cross-glsl
+# `spirv-cross-hlsl` is the D3D column: the provenance tests emit HLSL SM 5.0 in
+# process instead of shelling out to the CLI. The dxc *parse* of that text stays the
+# documented manual step the note labels as the weakest check.
+LIBS += -lspirv-cross-core -lspirv-cross-glsl -lspirv-cross-hlsl
 
 !win32 {
     DEFINES += KALDID3D_FORMAT_TESTS
@@ -140,6 +143,269 @@ wgsl_comp.CONFIG += no_link target_predeps
 QMAKE_EXTRA_COMPILERS += wgsl_comp
 }
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Shader provenance probes
+#
+# `docs/graphics/SHADER_PROVENANCE.md` records which producer can emit what. These
+# rules keep the study executable: the same three probes, written in every language
+# the note measured, are compiled here by the producer the note names, and
+# `tests/ShaderProvenanceTests.cpp` checks the artefacts against the note's matrix.
+#
+# Every producer is optional, exactly like `naga` above: missing tool, no rule, and
+# the matching tests disappear with it. Overrides are `DXC`, `GLSLANG`, `SLANGC`,
+# `LLC` and `LLVMSPIRV`, so `qmake DXC=/opt/dxc/bin/dxc ...` works.
+#
+# Where the tools live is a host detail; **none of this is vendored and none of it
+# ships** (`SHADERS.md` rule 4). The probe sources are the checked-in evidence, the
+# `.spv` files are build output.
+# ─────────────────────────────────────────────────────────────────────────────
+PROVENANCE_DIR = $$SHADER_BUILD_DIR/provenance
+PROVENANCE_SOURCE_DIR = $$PWD/shaders/provenance
+DEFINES += KALDI_TEST_PROVENANCE_DIR=\"$$PROVENANCE_DIR/\"
+
+DXCPATH = dxc
+!isEmpty(DXC): DXCPATH = $$DXC
+GLSLANG_PATH = glslang
+!isEmpty(GLSLANG): GLSLANG_PATH = $$GLSLANG
+SLANGC_PATH = slangc
+!isEmpty(SLANGC): SLANGC_PATH = $$SLANGC
+LLC_PATH = llc
+!isEmpty(LLC): LLC_PATH = $$LLC
+LLVMSPIRV_PATH = llvm-spirv
+!isEmpty(LLVMSPIRV): LLVMSPIRV_PATH = $$LLVMSPIRV
+
+DXC_AVAILABLE = $$system(command -v $$DXCPATH 2>/dev/null)
+GLSLANG_AVAILABLE = $$system(command -v $$GLSLANG_PATH 2>/dev/null)
+SLANGC_AVAILABLE = $$system(command -v $$SLANGC_PATH 2>/dev/null)
+LLC_AVAILABLE = $$system(command -v $$LLC_PATH 2>/dev/null)
+LLVMSPIRV_AVAILABLE = $$system(command -v $$LLVMSPIRV_PATH 2>/dev/null)
+
+!isEmpty(DXC_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_DXC
+DEFINES += KALDI_TEST_PROVENANCE_DIR=\\\"$$PROVENANCE_DIR/\\\"
+
+prov_dxc_comp.name = dxc compute
+PROV_SOURCES_DXC_COMP = $$files($$PROVENANCE_SOURCE_DIR/*.comp.hlsl)
+prov_dxc_comp.input = PROV_SOURCES_DXC_COMP
+prov_dxc_comp.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.dxc.spv
+prov_dxc_comp.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$DXCPATH -spirv -T cs_6_0 -E main -fspv-target-env=vulkan1.0 ${QMAKE_FILE_IN} -Fo ${QMAKE_FILE_OUT}
+prov_dxc_comp.dependency_type = TYPE_C
+prov_dxc_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_dxc_comp
+
+prov_dxc_vert.name = dxc vertex
+PROV_SOURCES_DXC_VERT = $$files($$PROVENANCE_SOURCE_DIR/*.vert.hlsl)
+prov_dxc_vert.input = PROV_SOURCES_DXC_VERT
+prov_dxc_vert.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.dxc.spv
+prov_dxc_vert.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$DXCPATH -spirv -T vs_6_0 -E main -fspv-target-env=vulkan1.0 ${QMAKE_FILE_IN} -Fo ${QMAKE_FILE_OUT}
+prov_dxc_vert.dependency_type = TYPE_C
+prov_dxc_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_dxc_vert
+
+prov_dxc_frag.name = dxc fragment
+PROV_SOURCES_DXC_FRAG = $$files($$PROVENANCE_SOURCE_DIR/*.frag.hlsl)
+prov_dxc_frag.input = PROV_SOURCES_DXC_FRAG
+prov_dxc_frag.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.dxc.spv
+prov_dxc_frag.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$DXCPATH -spirv -T ps_6_0 -E main -fspv-target-env=vulkan1.0 ${QMAKE_FILE_IN} -Fo ${QMAKE_FILE_OUT}
+prov_dxc_frag.dependency_type = TYPE_C
+prov_dxc_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_dxc_frag
+}
+
+!isEmpty(GLSLANG_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_GLSLANG
+
+# GLSL through glslang: the reference front end, and the study's baseline row.
+prov_glslang_comp.name = glslang compute
+PROV_SOURCES_GLSLANG_COMP = $$files($$PROVENANCE_SOURCE_DIR/*.comp.glsl)
+prov_glslang_comp.input = PROV_SOURCES_GLSLANG_COMP
+prov_glslang_comp.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.glslang.spv
+prov_glslang_comp.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$GLSLANG_PATH -V --target-env vulkan1.0 -S comp ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_glslang_comp.dependency_type = TYPE_C
+prov_glslang_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_glslang_comp
+
+prov_glslang_vert.name = glslang vertex
+PROV_SOURCES_GLSLANG_VERT = $$files($$PROVENANCE_SOURCE_DIR/*.vert.glsl)
+prov_glslang_vert.input = PROV_SOURCES_GLSLANG_VERT
+prov_glslang_vert.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.glslang.spv
+prov_glslang_vert.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$GLSLANG_PATH -V --target-env vulkan1.0 -S vert ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_glslang_vert.dependency_type = TYPE_C
+prov_glslang_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_glslang_vert
+
+prov_glslang_frag.name = glslang fragment
+PROV_SOURCES_GLSLANG_FRAG = $$files($$PROVENANCE_SOURCE_DIR/*.frag.glsl)
+prov_glslang_frag.input = PROV_SOURCES_GLSLANG_FRAG
+prov_glslang_frag.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.glslang.spv
+prov_glslang_frag.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$GLSLANG_PATH -V --target-env vulkan1.0 -S frag ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_glslang_frag.dependency_type = TYPE_C
+prov_glslang_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_glslang_frag
+
+# HLSL through glslang: the deprecated front end the study keeps as a comparison.
+# `-e main` is not optional: without it glslang links a fragment module with no
+# entry point, exits 0, and every check below would be measuring an empty module.
+prov_ghlsl_comp.name = glslang HLSL compute
+PROV_SOURCES_GHLSL_COMP = $$files($$PROVENANCE_SOURCE_DIR/*.comp.hlsl)
+prov_ghlsl_comp.input = PROV_SOURCES_GHLSL_COMP
+prov_ghlsl_comp.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.glslanghlsl.spv
+prov_ghlsl_comp.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$GLSLANG_PATH -D -V --target-env vulkan1.0 -S comp -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_ghlsl_comp.dependency_type = TYPE_C
+prov_ghlsl_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_ghlsl_comp
+
+prov_ghlsl_vert.name = glslang HLSL vertex
+PROV_SOURCES_GHLSL_VERT = $$files($$PROVENANCE_SOURCE_DIR/*.vert.hlsl)
+prov_ghlsl_vert.input = PROV_SOURCES_GHLSL_VERT
+prov_ghlsl_vert.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.glslanghlsl.spv
+prov_ghlsl_vert.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$GLSLANG_PATH -D -V --target-env vulkan1.0 -S vert -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_ghlsl_vert.dependency_type = TYPE_C
+prov_ghlsl_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_ghlsl_vert
+
+prov_ghlsl_frag.name = glslang HLSL fragment
+PROV_SOURCES_GHLSL_FRAG = $$files($$PROVENANCE_SOURCE_DIR/*.frag.hlsl)
+prov_ghlsl_frag.input = PROV_SOURCES_GHLSL_FRAG
+prov_ghlsl_frag.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.glslanghlsl.spv
+prov_ghlsl_frag.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$GLSLANG_PATH -D -V --target-env vulkan1.0 -S frag -e main ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_ghlsl_frag.dependency_type = TYPE_C
+prov_ghlsl_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_ghlsl_frag
+}
+
+!isEmpty(NAGA_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_NAGA
+
+prov_naga_comp.name = naga compute probe
+PROV_SOURCES_NAGA_COMP = $$files($$PROVENANCE_SOURCE_DIR/*.comp.wgsl)
+prov_naga_comp.input = PROV_SOURCES_NAGA_COMP
+prov_naga_comp.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.naga.spv
+prov_naga_comp.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+prov_naga_comp.dependency_type = TYPE_C
+prov_naga_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_naga_comp
+
+prov_naga_vert.name = naga vertex probe
+PROV_SOURCES_NAGA_VERT = $$files($$PROVENANCE_SOURCE_DIR/*.vert.wgsl)
+prov_naga_vert.input = PROV_SOURCES_NAGA_VERT
+prov_naga_vert.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.naga.spv
+prov_naga_vert.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+prov_naga_vert.dependency_type = TYPE_C
+prov_naga_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_naga_vert
+
+prov_naga_frag.name = naga fragment probe
+PROV_SOURCES_NAGA_FRAG = $$files($$PROVENANCE_SOURCE_DIR/*.frag.wgsl)
+prov_naga_frag.input = PROV_SOURCES_NAGA_FRAG
+prov_naga_frag.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.naga.spv
+prov_naga_frag.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$NAGA_CLI --keep-coordinate-space --spirv-version 1.0 ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+prov_naga_frag.dependency_type = TYPE_C
+prov_naga_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_naga_frag
+}
+
+!isEmpty(SLANGC_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_SLANG
+
+# Slang is measured as a *candidate*, not adopted: `-profile spirv_1_0` is the flag
+# the study says is not enough, and the tests are expected to fail on it (see
+# `docs/graphics/SHADER_PROVENANCE.md` §5.3 and §9).
+prov_slang_comp.name = slangc compute
+PROV_SOURCES_SLANG_COMP = $$files($$PROVENANCE_SOURCE_DIR/*.comp.slang)
+prov_slang_comp.input = PROV_SOURCES_SLANG_COMP
+prov_slang_comp.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.slang.spv
+prov_slang_comp.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$SLANGC_PATH -target spirv -profile spirv_1_0 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_slang_comp.dependency_type = TYPE_C
+prov_slang_comp.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_slang_comp
+
+prov_slang_vert.name = slangc vertex
+PROV_SOURCES_SLANG_VERT = $$files($$PROVENANCE_SOURCE_DIR/*.vert.slang)
+prov_slang_vert.input = PROV_SOURCES_SLANG_VERT
+prov_slang_vert.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.slang.spv
+prov_slang_vert.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$SLANGC_PATH -target spirv -profile spirv_1_0 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_slang_vert.dependency_type = TYPE_C
+prov_slang_vert.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_slang_vert
+
+prov_slang_frag.name = slangc fragment
+PROV_SOURCES_SLANG_FRAG = $$files($$PROVENANCE_SOURCE_DIR/*.frag.slang)
+prov_slang_frag.input = PROV_SOURCES_SLANG_FRAG
+prov_slang_frag.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.slang.spv
+prov_slang_frag.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$SLANGC_PATH -target spirv -profile spirv_1_0 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_slang_frag.dependency_type = TYPE_C
+prov_slang_frag.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_slang_frag
+}
+
+!isEmpty(LLC_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_LLC
+
+prov_llc.name = llc compute
+PROV_SOURCES_LLC = $$files($$PROVENANCE_SOURCE_DIR/*.comp.ll)
+prov_llc.input = PROV_SOURCES_LLC
+prov_llc.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.llc.spv
+prov_llc.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$LLC_PATH -mtriple=spirv-unknown-vulkan1.0-compute -filetype=obj ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_llc.dependency_type = TYPE_C
+prov_llc.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_llc
+}
+
+!isEmpty(LLVMSPIRV_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_LLVM_SPIRV
+
+prov_llvmspirv.name = llvm-spirv compute
+PROV_SOURCES_LLVMSPIRV = $$files($$PROVENANCE_SOURCE_DIR/*.comp.ll)
+prov_llvmspirv.input = PROV_SOURCES_LLVMSPIRV
+prov_llvmspirv.output = $$PROVENANCE_DIR/${QMAKE_FILE_BASE}.llvmspirv.spv
+prov_llvmspirv.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && $$LLVMSPIRV_PATH ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+prov_llvmspirv.dependency_type = TYPE_C
+prov_llvmspirv.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_llvmspirv
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# rust-gpu: the Rust producer, **opt-in**
+#
+# `cargo gpu build` resolves crates from crates.io and builds `rustc_codegen_spirv` the
+# first time (minutes), so this rule is not part of a normal build: pass
+# `PROVENANCE_RUST=1` (or `RUST_GPU=1`) to qmake. It is worth the trouble because the
+# study's "not attempted" verdict for Rust was the one row nobody had measured
+# (`docs/graphics/SHADER_PROVENANCE.md` §5.6).
+#
+# Two host details the rule has to work around, both measured:
+#   * `cargo gpu generate` needs a TTY, so the probe is a checked-in crate, not a template;
+#   * `cargo-gpu` shells out to `cargo +<toolchain>`, which only the **rustup proxy**
+#     understands, so the recipe puts `~/.cargo/bin` first on PATH. On this host the
+#     distro's cargo shadowed it and the build died with "no such command: +nightly-...".
+# ─────────────────────────────────────────────────────────────────────────────
+CARGO_GPU_PATH = cargo-gpu
+!isEmpty(CARGO_GPU): CARGO_GPU_PATH = $$CARGO_GPU
+CARGO_GPU_AVAILABLE = $$system(command -v $$CARGO_GPU_PATH 2>/dev/null)
+RUST_PROVENANCE_ENABLED =
+!isEmpty(PROVENANCE_RUST): RUST_PROVENANCE_ENABLED = 1
+!isEmpty(RUST_GPU): RUST_PROVENANCE_ENABLED = 1
+
+!isEmpty(RUST_PROVENANCE_ENABLED) {
+!isEmpty(CARGO_GPU_AVAILABLE) {
+DEFINES += KALDI_TEST_HAS_PROVENANCE_RUST
+
+PROV_SOURCES_RUST = $$files($$PROVENANCE_SOURCE_DIR/rust/Cargo.toml)
+prov_rust.name = rust-gpu compute probe
+prov_rust.input = PROV_SOURCES_RUST
+prov_rust.output = $$PROVENANCE_DIR/probe.comp.rust.spv
+# `CARGO_TARGET_DIR` keeps cargo's 186 MB codegen tree out of the source directory: the rule
+# must not leave artefacts next to the crate, exactly like every other output of this project.
+prov_rust.commands = $$QMAKE_MKDIR $$PROVENANCE_DIR && PATH=$$(HOME)/.cargo/bin:$$(PATH) CARGO_TARGET_DIR=$$OUT_PWD/provenance-rust-target $$CARGO_GPU_PATH build --shader-crate $$PROVENANCE_SOURCE_DIR/rust --output-dir $$PROVENANCE_DIR --target spirv-unknown-vulkan1.1 --auto-install-rust-toolchain && mv $$PROVENANCE_DIR/probe_comp.spv ${QMAKE_FILE_OUT}
+prov_rust.dependency_type = TYPE_C
+prov_rust.CONFIG += no_link target_predeps
+QMAKE_EXTRA_COMPILERS += prov_rust
+} else {
+message("PROVENANCE_RUST was requested but cargo-gpu is not on PATH; the Rust probe is skipped")
+}
+}
+
 
 INCLUDEPATH += $$PWD/..
 INCLUDEPATH += $$PWD
@@ -151,15 +417,19 @@ DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 
 SOURCES += \
     tests/AssetRuntimeTests.cpp \
+    tests/AssimpMeshTests.cpp \
     tests/BackendConfigTests.cpp \
     tests/BitStreamTests.cpp \
     tests/CompressionTests.cpp \
     tests/ClipSpaceConventionsTests.cpp \
     tests/ConfigTests.cpp \
     tests/CssStyleTests.cpp \
+    tests/CullingTests.cpp \
     tests/CursorTests.cpp \
     tests/DocumentationTests.cpp \
+    tests/ElvavenaUtilTests.cpp \
     tests/FontRoundTripTests.cpp \
+    tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
     tests/GuiSliderTests.cpp \
     tests/GuiViewportTests.cpp \
@@ -172,7 +442,12 @@ SOURCES += \
     tests/KaldiDispatchTests.cpp \
     tests/KaldiGuiRendererTests.cpp \
     tests/KaldiHalTests.cpp \
+    tests/LightClusterTests.cpp \
     tests/LocalizationTests.cpp \
+    tests/MaterialLibraryTests.cpp \
+    tests/MeshDataTests.cpp \
+    tests/MeshFormatTests.cpp \
+    tests/MeshUploadTests.cpp \
     tests/NativeWindowTests.cpp \
     tests/NetClockRpcTests.cpp \
     tests/NetPredictionInterpolationTests.cpp \
@@ -182,19 +457,34 @@ SOURCES += \
     tests/NetSnapshotTests.cpp \
     tests/NetTransportTests.cpp \
     tests/NoiseTests.cpp \
+    tests/OcclusionTests.cpp \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
     tests/EmbeddedShaderTests.cpp \
     tests/ShaderAssetTests.cpp \
+    tests/ShaderProvenanceTests.cpp \
+    tests/SkinPaletteTests.cpp \
     tests/SpirvAsmModulesTests.cpp \
     tests/SpirvGraphTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
+    tests/SurfaceScriptTests.cpp \
     tests/TextRenderingTests.cpp \
     tests/ThemeDefinitionTests.cpp \
     tests/ThemedWidgetTests.cpp \
     tests/UdpTransportTests.cpp \
+    tests/VertexFormatTests.cpp \
     tests/WriteableTexture2DTests.cpp
+
+# The glTF importer is opt-in in Lotte (`qmake GLTF=1` there, see `Lotte/Lotte.pro`). Its
+# cases follow the same switch - pass `GLTF=1` here too - because without it `libLotte` has no
+# importer symbols and these cases would not link. With the switch, the read-only fixture in
+# `tests/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
+# graph and the version gate.
+!isEmpty(GLTF) {
+    SOURCES += tests/GltfIOTests.cpp
+}
+
 
 HEADERS += \
     support/DispatchProbe.hpp \
@@ -204,4 +494,21 @@ DISTFILES += \
     README.md \
     shaders/triangle.vert.wgsl \
     shaders/triangle.frag.wgsl \
-    shaders/compute.comp.wgsl
+    shaders/compute.comp.wgsl \
+    shaders/light_cluster.comp.wgsl \
+    shaders/provenance/probe.comp.hlsl \
+    shaders/provenance/probe.vert.hlsl \
+    shaders/provenance/probe.frag.hlsl \
+    shaders/provenance/probe.comp.glsl \
+    shaders/provenance/probe.vert.glsl \
+    shaders/provenance/probe.frag.glsl \
+    shaders/provenance/probe.comp.wgsl \
+    shaders/provenance/probe.vert.wgsl \
+    shaders/provenance/probe.frag.wgsl \
+    shaders/provenance/probe.comp.slang \
+    shaders/provenance/probe.vert.slang \
+    shaders/provenance/probe.frag.slang \
+    shaders/provenance/probe.comp.ll \
+    shaders/provenance/rust/Cargo.toml \
+    shaders/provenance/rust/rust-toolchain.toml \
+    shaders/provenance/rust/src/lib.rs

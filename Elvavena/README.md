@@ -11,7 +11,7 @@ higher layers reuse instead of reimplementing.
 
 **Status: implemented, with the networking foundation through M4 + the M5 reference
 pipeline, the minimal HTTP core, and the platform I/O seam.** The library is usable
-today. It is a shared library with nine compiled translation units; the rest of its
+today. It is a shared library with twelve compiled translation units; the rest of its
 surface is header-only.
 
 ## Build and consumption
@@ -26,7 +26,9 @@ surface is header-only.
 Compiled units: `Io/ElvDataSerializationSchema.cpp`, `Io/ElvIoDeviceProxy.cpp`,
 `Net/ElvHttp.cpp`, `Net/ElvNetReplicationSchema.cpp`, `Net/ElvNetSession.cpp`,
 `Util/ElvDynamicLib.cpp`, `Util/ElvEventLoop.cpp`, `Util/ElvPollingEventLoop.cpp`,
-`Util/ElvThreadPool.cpp`. Everything else is inline/template code in headers.
+`Util/ElvFrustum.cpp`, `Util/ElvRng.cpp`, `Util/ElvThreadPool.cpp`, `Util/ElvUuid.cpp`.
+Everything else is
+inline/template code in headers.
 
 ## Implemented
 
@@ -83,8 +85,10 @@ the two ring-buffer contracts.
 | Area | Headers |
 |---|---|
 | Allocators / memory | `ElvAlexandrescuResource.hpp` (alignment-correct PMR bridge over Alexandrescu allocators), `ElvAllocatorBasic.hpp` (allocator concept and smart-pointer adapters), `ElvBitmapAllocator.hpp`, `ElvFreelist.hpp` (`FixedFreeListAllocator`, `ContiguousFreeListAllocator`, `FreelistMemoryManager`), `ElvStackAllocator.hpp`, `ElvHeapArray.hpp`, `ElvChunkyArray.hpp`, `ElvIntrusiveArray.hpp`, `ElvIdPool.hpp` (thread-safe ID recycling) |
-| Containers | `ElvBinaryTree.hpp`, `ElvContainerBasic.hpp`, `ElvDoubleBufferedVector.hpp`, `ElvRingBuffer.hpp` (fixed-capacity optional-slot history buffer), `ElvContiguousRingBuffer.hpp` (streaming contiguous read/write spans; the extracted Haruka streamer buffer), `ElvStringhashMap.hpp`, `ElvThreadsafeContainer.hpp`, `ElvThreadsafeQueue.hpp`, `ElvObserv.hpp` (observer pattern) |
-| Algorithms / math | `ElvFixedPoint.hpp`, `ElvFixedPointMath.hpp`, `ElvInterpolation.hpp`, `ElvMathUtil.hpp`, `ElvNormDenorm.hpp`, `ElvDither.hpp`, `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp` (fuzzy logic), `ElvSpanHelpers.hpp`, `ElvIntegralIterator.hpp`, `ElvContinuousIterator.hpp`, `ElvEndianness.hpp`, `ElvChecksum.hpp` (CRC-32C and FNV-1a for stable wire checksums) |
+| Containers | `ElvBinaryTree.hpp`, `ElvContainerBasic.hpp`, `ElvDoubleBufferedVector.hpp`, `ElvFixedStack.hpp` (fixed-capacity frame stack whose `push` returns the frame and whose `pushScope` pops it), `ElvRingBuffer.hpp` (fixed-capacity optional-slot history buffer), `ElvContiguousRingBuffer.hpp` (streaming contiguous read/write spans; the extracted Haruka streamer buffer), `ElvStringhashMap.hpp`, `ElvThreadsafeContainer.hpp`, `ElvThreadsafeQueue.hpp`, `ElvObserv.hpp` (observer pattern) |
+| Geometry / culling | `ElvBounds.hpp` (`Aabb`, `Sphere`, `Plane`, the three-state `Visibility` answer, and the box/sphere overlap helpers), `ElvFrustum.hpp` (`Frustum` from a view-projection matrix for both clip-depth conventions, box/sphere classification, and `cullByFrustum` - a template over the candidate type that finds `classify` by ADL, so a project type needs no adapter) |
+| Algorithms / math | `ElvFixedPoint.hpp`, `ElvFixedPointMath.hpp`, `ElvInterpolation.hpp` (`lerp`/`blerp`/`tlerp`, the weight structs, and the clamped `bilinearSample`/`trilinearSample` grid samplers), `ElvMathUtil.hpp` (`div_ceil`, `clamp01`, `toUnorm8`/`fromUnorm8`, `smoothStep`), `ElvNormDenorm.hpp`, `ElvDither.hpp`, `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp` (fuzzy logic), `ElvSpanHelpers.hpp`, `ElvIntegralIterator.hpp`, `ElvContinuousIterator.hpp`, `ElvEndianness.hpp`, `ElvChecksum.hpp` (CRC-32C and FNV-1a for stable wire checksums) |
+| Identity / random | `ElvRng.hpp` (`Rng` — the salvaged `MhRNG` recurrence, modelling the standard engine vocabulary — plus the `UniformRandomEngine`/`SeededRandomEngine` concepts every seeded API is templated on), `ElvUuid.hpp` (128-bit identifiers, text parsing, time+random layouts, streaming and hashing), `ElvSnowflake.hpp` (64-bit time-ordered identifiers with the epoch as a template parameter and `constexpr` field decoders) |
 | Runtime / platform | `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor and function-pointer readiness handlers), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
 | RAII / scope cleanup | `ElvScopeGuard.hpp` (`ScopeGuard<Fn>`, `ScopeExitMode`, `makeScopeGuard`/`atScopeExit`, and the `ELV_SCOPE_EXIT` / `ELV_SCOPE_FAIL` / `ELV_SCOPE_SUCCESS` macros; failure/success modes use `std::uncaught_exceptions`), `ElvDeferStack.hpp` (`DeferStack`: fixed-capacity, non-allocating LIFO cleanup thunks in caller-owned storage; `defer`, LIFO `dismiss`, `runAll`) |
 | Third-party | `half.hpp` - vendored half-float implementation |
@@ -138,3 +142,9 @@ limits of the current implementation:
       must not throw, `dismiss()`/`activate()` are the only state changes, and
       `DeferStack` requires LIFO dismissal and never allocates (a full stack returns an
       invalid token instead).
+- [ ] `ElvRng.hpp`, `ElvUuid.hpp`, `ElvSnowflake.hpp`, `ElvFixedStack.hpp` and the
+      interpolation/grid-sampling additions are covered by `UnitTests '[elvavena]'`, not by
+      `Sandbox`. The contracts worth remembering: `Uuid::tryParse` is the non-throwing
+      entry point (`fromString` throws), a `Snowflake` needs distinct
+      `(datacenter, worker)` pairs per process, and a `FixedStack` frame reference must not
+      outlive its `pop`.

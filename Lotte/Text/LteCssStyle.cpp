@@ -1,4 +1,5 @@
 #include "LteCssStyle.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 
 #ifdef LTE_WITH_LIBCSS
 
@@ -212,10 +213,10 @@ TextAttributes composeAttributes(const css_computed_style* style, const TextAttr
 
 	css_color colour = 0;
 	if (css_computed_color(style, &colour) == CSS_COLOR_COLOR) {
-		result.colour = Colour(float((colour >> 16) & 0xFFu) / 255.0f,
-				       float((colour >> 8) & 0xFFu) / 255.0f,
-				       float(colour & 0xFFu) / 255.0f,
-				       float((colour >> 24) & 0xFFu) / 255.0f);
+		result.colour = Colour(Elv::Util::fromUnorm8(std::uint8_t((colour >> 16) & 0xFFu)),
+				       Elv::Util::fromUnorm8(std::uint8_t((colour >> 8) & 0xFFu)),
+				       Elv::Util::fromUnorm8(std::uint8_t(colour & 0xFFu)),
+				       Elv::Util::fromUnorm8(std::uint8_t((colour >> 24) & 0xFFu)));
 	}
 
 	const uint8_t weight = css_computed_font_weight(style);
@@ -271,8 +272,7 @@ struct SelectContext {
 css_color packColour(const Colour& colour) noexcept
 {
 	const auto byte = [](float value) {
-		const float clamped = std::clamp(value, 0.0f, 1.0f);
-		return std::uint32_t(clamped * 255.0f + 0.5f) & 0xFFu;
+		return std::uint32_t(Elv::Util::toUnorm8(value));
 	};
 	return (byte(colour.a) << 24) | (byte(colour.r) << 16) | (byte(colour.g) << 8) | byte(colour.b);
 }
@@ -831,8 +831,10 @@ float readBorderWidth(uint8_t status, css_fixed length, css_unit unit, float bas
 /// @brief Converts a packed libcss colour to the engine's colour type.
 Colour unpackColour(css_color colour) noexcept
 {
-	return Colour(float((colour >> 16) & 0xFFu) / 255.0f, float((colour >> 8) & 0xFFu) / 255.0f,
-				  float(colour & 0xFFu) / 255.0f, float((colour >> 24) & 0xFFu) / 255.0f);
+	return Colour(Elv::Util::fromUnorm8(std::uint8_t((colour >> 16) & 0xFFu)),
+				  Elv::Util::fromUnorm8(std::uint8_t((colour >> 8) & 0xFFu)),
+				  Elv::Util::fromUnorm8(std::uint8_t(colour & 0xFFu)),
+				  Elv::Util::fromUnorm8(std::uint8_t((colour >> 24) & 0xFFu)));
 }
 
 } // namespace

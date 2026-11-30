@@ -1,0 +1,628 @@
+# Rendering Roadmap {#doc_rendering_roadmap}
+
+*A feature list, a modern API, and the order in which Lotte grows into it*
+
+Status: roadmap note (revision 1 — 2026-11-30). **Documentation only.** It plans the feature
+families, the order they can be built in, and how each one is proved; it ships no code and no
+stub. Every technique below is written against the API that exists today, names the seam it
+waits for (§3), and says which of the five shader targets constrains it.
+Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
+
+The renderer is not built yet. That is a statement about **seams**, not about ambition: Lotte
+already has a material model that speaks glTF's metallic-roughness, a CPU mesh pipeline with
+a joint palette, a clustered light assignment with a WGSL consumer, a culling and occlusion
+gate over a real depth pyramid, a frame-graph scheduler that proves producer binding, and
+clip-space conventions that keep every backend check out of a projection. What is missing is
+a camera, a pass that owns a render target, and a surface function that runs on the GPU.
+Everything in this note hangs off those three, which is why §4 is a spine and not a list.
+
+## 1. Status words, and what "planned" costs
+
+| Word | Means |
+|---|---|
+| **Ready** | Every piece is in the tree; the work is composition plus one shader module. |
+| **Seam** | One named interface is missing (§3). Everything else exists and is tested. |
+| **Planned** | The shape is understood, but the dependencies are at least one tier away (§4). |
+| **Deferred** | Deliberately not planned, with the reason written down (§8). |
+
+Two rules keep this honest. First, a technique is only **Ready** when its CPU half can be
+tested without a GPU, because that is how everything in this tree is proved: the light
+clusters have a CPU reference that the WGSL shader is checked against, the culler and the
+occlusion gate are CPU code with tests, and the frame graph is a scheduler that runs. Second,
+this note never promises a *stub*: an interface with no implementation and no test is dead
+weight that no suite can see - `[docs]` checks the note tree's shape and `[kaldi]` checks the
+HAL's additive rules, and neither would notice a contract nobody implements. The tree's
+convention is that a header states a contract someone implements, so where a seam is named
+below, the point is that the first pull request for a feature is small - not that a
+placeholder should be committed.
+
+## 2. What a technique can already stand on
+
+This table is inventory, not intent. Each row is a measured fact about the tree today.
+
+| Existing piece | What a rendering feature gets from it |
+|---|---|
+| `Lotte/Material/LteMaterialModel.hpp` | One `MaterialDescription` with glTF's metallic-roughness inputs (`baseColourFactor`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `emissiveStrength`, `normalScale`, `occlusionStrength`), the alpha mode and cutoff, double-sidedness, `unlit`, a render queue, and a fully resolved `RenderState` (blend, depth, stencil, cull, polygon offset). A PBR shader's inputs are **already parsed**; nothing has to be re-derived from an asset. |
+| `Material/LteSurfaceScript.hpp` | A text dialect producing the same description, including a render queue and a bias, so a forward or deferred pipeline reads one queue model, not two. |
+| `GFX/LteMeshData.hpp`, `GFX/LteMeshUpload.hpp` | Vertices, indices, submeshes and `Kld::VertexDescriptor`s; upload records buffer creations and yields `MeshDrawRange`s. |
+| `GFX/LteSkinPalette.hpp` | A joint palette as an SSBO (and the `RGBA32F` texel form), so skinned geometry can be drawn once a shader reads it. |
+| `GFX/LteLightClusters.hpp` | Light-to-cell assignment: a CPU reference pass **and** a WGSL compute shader compiled offline, with capacity and drop accounting. A clustered forward or deferred renderer consumes the same grid. |
+| `GFX/LteOcclusion.hpp` | A conservative depth pyramid over the previous frame's depth with the polarity rule for reverse-Z. SSAO, SSR and a depth-aware upsampler want exactly this input. |
+| `GFX/LteFrameGraph.hpp` | Passes, reads/writes, producer binding, hazard reporting, cycle refusal. A post-processing chain is a graph; this is the scheduler that proves it. |
+| `GFX/LteClipSpaceConventions.hpp` | Projection builders for y-up `[0,1]` depth, adapted per backend, plus winding compensation and the top-left pixel rectangle. A camera is a small class on top, not new portability work. |
+| `Kaldi/KaldiOperation.hpp` | `OpBeginRenderPass`/`OpEndRenderPass` with colour and depth-stencil attachments, load/store ops, `FramebufferAttachmentRole`, blend/compare/stencil ops, cull and polygon modes, and `OpBufferBarrier`/`OpImageBarrier` with stage/access masks. The pass and barrier vocabulary a renderer needs **exists at the HAL**. |
+| `Kld::TextureFormat` (= `Euph::Media::Image::Format`) | `RGBA16F`/`RGBA32F` (HDR targets), `DEPTH_COMPONENT24/32F`, `DEPTH24_STENCIL8`, `STENCIL_INDEX8`. HDR and stencil techniques are expressible today, not blocked on a format. |
+| `KaldiGLCommon/GlContext.hpp`, `GlSpirvShader.hpp` | The ES target is a **3.2** context: `defaultContextConfig()` and the config defaults both say 3/2, `EglContext` passes the `MAJOR`/`MINOR` pair (only the pre-`KHR_create_context` fallback can say just "3.x"), and `defaultGlslOptions()` hands the ES dialect `#version 320 es`. So ESSL 3.20 is the floor for the ES backend, not 3.10: image atomics, the sample variables and the tessellation stages are core there rather than `#extension`-gated, which is what several families in §5 rely on. |
+| `ShaderGen` + `docs/graphics/SHADER_PROVENANCE.md` | An offline compiler step and a measured matrix of what each producer emits for Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0 and D3D12. Every "is this shader feature available?" question has a recorded answer. |
+| `Euphemy/Util/EuphNoise.hpp` | Structured noise patterns and fBm on the CPU - the reference an FFT ocean or a cloud texture is compared against. |
+| `Elvavena/Util/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. Ray casting is *not* among the bounds primitives - picking (§5.8) adds it. |
+
+## 3. The three missing seams
+
+Every family in §5 names one of these, or a seam a previous tier introduced.
+
+### 3.1 A camera
+
+`GFX/LteClipSpaceConventions` supplies the projection; no object holds a view matrix, a
+projection, a near/far pair, a viewport and the frustum built from them, and can answer
+"which of these bounds are visible". The culler already takes a span of volumes and finds
+`classify` by ADL, so a camera is the thing that *supplies the plane set* - it does not
+replace the culler. The cost is small, and it comes first because nothing else can be seen
+without it.
+
+### 3.2 A pass that owns a target
+
+`OpBeginRenderPass` exists; `LteKld` deliberately has no RAII for it, and the GUI renderer
+records into the swapchain through raw ops. A 3D renderer needs the next step: a
+`RenderTarget` (colour, optional depth-stencil, clear values, size policy) plus a scoped pass,
+so the frame graph has a resource description to bind, alias and barrier. This single seam
+unlocks tiers 0-2 **and** the frame graph's deferred features
+([`FRAME_GRAPH.md`](FRAME_GRAPH.md) §5): transient aliasing needs sizes and formats, and
+barrier emission needs the resources a pass declares - the HAL's `OpImageBarrier` is waiting
+for exactly that description. The same seam owns antialiasing: Kaldi already has a multisampled
+image creation op and `OpResolveImage2D`, but no Lotte pass records either, so "does the scene
+target resolve to a texture or straight to the swapchain?" is a `RenderTarget` decision rather
+than a shader one (§5.7).
+
+### 3.3 A surface function
+
+The material model is data. What does not exist is the one function that turns a
+`MaterialDescription` sample plus a surface point into outgoing radiance:
+
+```text
+shade(MaterialSample, SurfaceInputs, LightSet) -> vec3
+```
+
+Everything from Blinn-Phong to Cook-Torrance is a *variant of this one function*, and the
+forward and deferred paths must call the same one - otherwise deferred rendering becomes a
+second shading model with its own bugs, which is the duplication
+[`MATERIALS.md`](MATERIALS.md) refuses. The inputs are already fixed by the model, so §5.2
+can specify the mapping without a shader:
+
+| `MaterialDescription` field | Shading input | Where it goes |
+|---|---|---|
+| `baseColourFactor` × base-colour texture × vertex colour | albedo (linear) | diffuse term, and `F0` when metallic |
+| `metallicFactor`, `roughnessFactor` | metallic, perceptual roughness | F0 mix, GGX alpha (`alpha = roughness²`) |
+| `normalScale` × normal texture | tangent-space normal | TBN, geometric vs shading normal |
+| `occlusionStrength` × occlusion texture | AO term | multiplies indirect diffuse; composites with screen-space AO (§5.4) |
+| `emissiveFactor` × `emissiveStrength` | emission (HDR) | added after lighting, before tonemap |
+| `alphaMode` / `alphaCutoff` / `baseColourFactor.a` | coverage | discard, hashed alpha, or the transparency queue (§5.6) |
+| `SurfaceFlag::Unlit` | bypass | the surface function returns base colour |
+| `DoubleSided` | normal flip | one `gl_FrontFacing` branch, not a second pipeline |
+
+## 4. The spine
+
+The tiers are a **constraint graph**, not a schedule. Two features on the same tier are
+independent; a feature never depends on a *later* tier. If a technique appears to, it is
+either mis-tiered or it needs its own CPU-only proof (which is how the light clusters were
+built before any renderer existed).
+
+| Tier | What it contains | Waits for | Unblocks |
+|---|---|---|---|
+| **0 - Something visible** | Camera, `RenderTarget`, scoped pass, depth test, face culling, one opaque pass, one directional light, a Lambert (or unlit) surface | §3.1, §3.2, §3.3 | Every later tier, the Sandbox's first 3D frame, picking |
+| **1 - Correct surfaces** | Cook-Torrance GGX, normal mapping, an sRGB-correct pipeline (linear working space, gamma at the edges), directional shadow map, alpha test | Tier 0; the material model's PBR fields | Bloom's HDR reasoning, PBR IBL, SSAO's normal buffer |
+| **2 - HDR and the post chain** | `RGBA16F` target, tonemapping, bloom, film grain, dither/VDR quantisation, one AA (SMAA or TAA) | Tier 1 (a tonemap needs HDR radiance to be worth anything) | SSR and hashed alpha (both want a TAA-ish resolve), DOF, motion blur |
+| **3 - Transparency** | Sorted blending, hashed alpha testing, weighted blended OIT (+ layered variants) | Tiers 0-2 | Glass and water rendering, the deferred-vs-OIT decision (§5.6) |
+| **4 - Many lights and environment** | Clustered forward shading, area lights (LTC), diffuse irradiance + specular IBL, skybox and cubemaps, reflection probes | Tier 1; `LteLightClusters` already assigns lights | The deferred comparison, PBR parity tests |
+| **5 - Deferred and screen space** | G-buffer, clustered deferred, SSAO, stochastic SSR, visibility buffer | Tier 1 (a G-buffer stores what `shade()` produces), tier 2 for the resolve, tier 4 for the light grid | Bandwidth comparisons, decals, more lights |
+| **6 - Global illumination and the rest** | Radiance cascades (2D, then probes), DDGI-style probes, FFT ocean, particles, tessellation/LOD, GPU-driven draws | Tier 5 (screen-space signals to compare against) and a compute-heavy budget | "Does it look right?" instead of "does it run?" |
+
+The one ordering that surprises people: **transparency (tier 3) is above HDR (tier 2)**, not
+next to the material model. A blended surface is composited *after* tonemapping only if the
+pipeline is 8-bit LDR; an HDR forward renderer blends in the HDR target and tonemaps the
+result, and an OIT resolve is a post pass. Both answers require the target of tier 2 to exist
+before the question is even well-posed.
+
+## 5. The families
+
+Each subsection states what the technique is, what it reuses from §2, the seam it waits for,
+the constraint our five targets impose, and what is deliberately left out. The status word is
+from §1.
+
+### 5.1 Surface detail: bump, normal, parallax, shells, displacement
+
+- **Normal mapping** - *Ready (tier 1)*. Tangents are already in the vertex vocabulary
+  (`VertexChannel::Tangent`/`Bitangent`; glTF's `TANGENT` and Assimp's tangent/bitangent sets
+  both land there), and `normalScale` is already in the material model. The only work is in
+  the surface function (§3.3): build the TBN, sample, and use the *shading* normal for the
+  BRDF while the *geometric* normal keeps facing the camera. glTF makes `TANGENT` optional, so
+  the same code needs the derivative-based fallback (`dFdx`/`dFdy` of position and UV) - a
+  branch on a vertex-layout bit, not a second pipeline.
+- **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
+  same TBN with a different source; there is no reason to ship it separately, and the uniform
+  "bump" is a normal map that a tool generated.
+- **Parallax mapping and POM** - *Seam: one new material input*. Both need a height texture
+  and a scale, which `MaterialDescription` does not carry yet: `heightMap` + `heightScale` are
+  the honest addition (plus `parallaxBias` for the cheap version). Parallax is one extra
+  sample; POM is a bounded march (8-32 steps) in UV space with a binary refinement. Constraints:
+  a loop with a `#define`d bound compiles on all five targets; the step count is a quality
+  tier, not a feature flag. **A G-buffer cannot defer it** unless it stores the UV and the
+  height - which is the argument §5.6 makes about deferred in general: an effect that changes
+  *where the surface is* belongs in the forward surface function.
+- **Shell textures** - *Planned (tier 6, needs instancing)*. The classical use is fur and
+  foliage: draw `N` copies of the mesh, offset each along the normal, alpha-test against a
+  per-shell texture (a shell volume, not a flat map). Our vocabulary already has the pieces -
+  an instanced draw, an `alphaMode::AlphaTest` material, a height/volume texture - and the
+  instance index selects the shell. It is fill-rate bound, not feature bound, so it is a
+  *content* decision rather than an engine one; it is listed here so it is not mistaken for
+  a new pipeline.
+- **Displacement and tessellation** - *Planned, and **not** blocked by the platform.* All five
+  targets have the tessellation stages: GL 4.5 and D3D11 by core, Vulkan 1.0 through the
+  `tessellationShader` feature, and GLES through **3.2**, where `EXT_tessellation_shader`
+  became core - ESSL 3.20 accepts `layout(vertices = 3) out` with no `#extension` line, which
+  was verified against the same glslang the provenance study uses (ESSL 3.10 rejects it unless
+  the extension is requested). Kaldi already carries `ShaderStage::TessControl`/`TessEvaluation`
+  and the GL and Vulkan executors map them - but there is no `supportsTessellation` in
+  `Kld::Capabilities` yet, so a renderer cannot *ask* whether a context has the stages, and that
+  flag is part of the work. What is missing besides is **ours**: `MeshData` and the vertex
+  vocabulary have no patch topology or per-patch attributes, and whether displacement is the
+  right look for a level is an art decision. So it stays planned behind the surface work, and
+  the cheaper first step remains a compute pre-pass or baking subdivision into the `.lmesh`
+  pipeline.
+
+### 5.2 Lighting and the BRDF ladder
+
+The material model is **already** glTF metallic-roughness, so the ladder below is about the
+*shader* and its CPU reference, not about the data. Shipping Phong as a product feature would
+be a detour; implementing it in the reference is cheap and makes the GGX step testable.
+
+1. **Unlit + one directional Lambert** - tier 0. `SurfaceFlag::Unlit` already bypasses shading.
+2. **Blinn-Phong** - tier 1 CPU reference only. Directional, point and spot on top of it;
+   no normalization, so it is not the shipping model.
+3. **Cook-Torrance GGX** - tier 1 shader; the shipping model. `alpha = roughness²`, Smith
+   visibility, Schlick Fresnel, and the metallic/roughness convention already in the model.
+   The CPU reference implements the same equations in double precision where it matters, so
+   energy conservation, the `F0 = 0.04` dielectric default and the `metallic` mix can be
+   asserted without a GPU.
+4. **Point, spot and directional lights** - *Seam: a light set.* `LteLightClusters` assigns
+   *bounds* to cells; it stores no colour, intensity, range or type. A small `Light` record
+   (type, position/direction, colour, intensity, range, spot angles) plus the cluster index
+   is the piece that turns the grid into lighting. Nothing about it is backend-specific.
+5. **Area lights (LTC)** - tier 4. Linearly transformed cosines need a `64 x 64` table pair
+   (`LTC_M`/magnitude), which is a texture lookup and a form factor - available on every
+   target, including GLES 3.2. The table is *data*, generated offline like the shader modules.
+6. **Image-based lighting** - tier 4. Diffuse irradiance (SH L2 or a convolved cubemap) and the
+   specular split-sum (prefiltered mip chain + BRDF integration LUT). Both are **offline
+   products**: the convolution belongs in the asset pipeline (Euphemy), the LUT is a fixed
+   asset. At run time it is one cubemap fetch and a LUT fetch, so this is a content/plumbing
+   feature, not a shader research one.
+7. **BSDF beyond metallic-roughness** - deferred. Transmission, sheen, clearcoat, iridescence
+   and dispersion are Khronos glTF *extensions*; adding them changes the material model's
+   shape (layers, an extra lobe, a second roughness), so they wait until the base BRDF has a
+   reference and IBL parity. The note to keep in mind: `docs/graphics/MATERIALS.md` treats a
+   material as one description, so an extension must extend the description, not fork it.
+
+### 5.3 Shadows
+
+- **One directional shadow map** - *Ready at tier 1*. A depth-only pass into a
+  `DEPTH_COMPONENT24`/`32F` target, a light "camera" built with the same
+  `LteClipSpaceConventions` builders, slope-scaled depth bias plus normal offset, and a 3x3
+  PCF tap. The polarity rule is already written down for the occlusion pyramid
+  ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way, reverse-Z the other, and
+  a shadow test that silently inverts is the most common way to spend an afternoon.
+- **Cascaded shadow maps** - *Planned (tier 4)*. Three or four splits driven by the camera's
+  frustum, selected by view depth, with texel snapping so the cascade does not shimmer when
+  the camera moves. The Gribb-Hartmann frustum in `ElvFrustum` already extracts the corners a
+  split needs. A single atlas is the GLES-3.1-safe storage choice; `maxImageArrayLayers`
+  (2048) would also allow an array, and the font atlas precedent chose pages for a different
+  reason.
+- **Point and spot shadows** - *Planned (tier 4)*. Six faces (`TextureCubeFace` already
+  exists in the HAL) or a dual-paraboloid fallback; spots are one perspective map. The cost is
+  the light *volume* being large in the cluster grid, so this is where a clustered renderer
+  starts to want per-light budget decisions.
+- **Stencil shadow volumes** - *Deferred, kept for the era table (§6)*. `DEPTH24_STENCIL8`
+  exists and `glStencilOpSeparate`-style face ops are in the HAL, so shadow volumes are
+  implementable; they lose to shadow maps on fill rate once a scene has more than a couple of
+  casters, and they need watertight geometry. If they ever ship, it will be because a scene
+  wants a hard, alias-free silhouette, not because they are cheap.
+- **Percentage-closer soft shadows, variance shadow maps** - *Deferred quality tiers.* Both are
+  extra taps and extra targets over the same geometry; they are a resolution/bias discussion,
+  not a new pass, and they wait until tier 1's shadow map exists to be measured against.
+
+### 5.4 Ambient occlusion and reflections
+
+- **SSAO family** - *Planned (tier 5), seam: a normal source.* Every variant needs a depth
+  buffer plus normals: Crytek-style depth-only, horizon-based (HBAO), scaled-obscurance (SAO)
+  and ground-truth-based (GTAO). All are "sample the neighbourhood, estimate occlusion"
+  fragment passes with a noise texture and a blur, and all composite by multiplying **indirect
+  diffuse**, never direct light. A forward renderer can supply normals with a cheap normal
+  prepass, so SSAO does not require deferred shading - only a depth+normal pair.
+- **The depth pyramid is the multi-resolution one.** `LteOcclusion` builds a mip chain that
+  stores the *farthest* depth per level (conservative for occlusion testing). SAO's
+  multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
+  the pyramid built for culling gets reused rather than duplicated.
+- **Reflections** - *three options, in cost order.* (1) Planar reflections: a mirrored camera
+  pass into a target, masked by a stencil or a clip plane - the era-correct
+  stencil-and-mirror-camera trick, still the right answer for a floor. (2) Reflection probes:
+  a box-projected cubemap, which is content, not rendering. (3) **Stochastic SSR**: a ray
+  march against the opaque depth buffer with a hit test in screen space, dithered starts and
+  a temporal accumulation. SSR's constraints are the reason it is tier 5: it needs the depth
+  buffer *after* the opaque pass, a Hi-Z trace (the pyramid again) and TAA to hide the noise;
+  and it cannot reflect what is off screen, so it never replaces probes.
+
+### 5.5 Global illumination
+
+- **Radiance cascades** - *Planned (tier 6), the flagship experiment.* The idea is a hierarchy
+  of *cascades* over the screen or the world, each storing radiance for an interval of
+  directions and distances, merged bottom-up until the intervals widen enough to cover the
+  whole scene; the merge is what makes it cheaper than tracing every ray. It is compute-only
+  (no ray-tracing hardware, which we do not have), and it composes with what exists here: the
+  light cluster grid answers "which light touches which cell" with the same kind of
+  interval bookkeeping, `LteLightClusters` is the precedent for shipping a CPU reference
+  *beside* a WGSL compute pass, and the provenance matrix already says which producers can
+  emit the required compute features for all five targets.
+- **Constraints, honestly.** The pass is bandwidth-bound, and the ES side is *not* the obstacle:
+  ESSL 3.20 makes `imageAtomicAdd` core (3.10 needed `GL_OES_shader_image_atomic`, verified
+  with glslang), so the accumulation stage can target an image on every backend. What limits it
+  is memory and traffic - the working set scales with screen area times interval count - so the
+  first implementation should be the public 2D case (a flat canvas, visible noise and cascades)
+  before any 3D probe grid, and it should land after tier 5 has produced a frame-cost baseline;
+  otherwise "GI costs a frame" has no denominator.
+- **The alternatives, and why they are not first:** probe grids with octahedral depth (DDGI),
+  L2 spherical harmonics from a cubemap, and baked lightmaps. The last is the honest
+  competitor: a bake in the asset pipeline (Euphemy already owns that stage) beats any
+  real-time GI for static geometry, and radiance cascades earn their place only for dynamic
+  scenes. The material model already carries an occlusion input (`occlusionStrength` plus an
+  occlusion texture, §3.3); a bake is where that input historically comes from, and a
+  screen-space or cascaded GI is what replaces it when the bake is not an option.
+
+### 5.6 Transparency, and whether deferred kills it
+
+The material model already resolves `AlphaMode` into a `RenderState` (blend/depth-write) and
+carries an `AlphaTestState` with a reference value, plus a render queue with bias. So the
+*contract* is written; what is missing is the pass that consumes it and a decision on how
+transparent fragments find an order.
+
+- **Sorted blending** - *Ready at tier 3*. Queue by render queue, sort back-to-front per
+  object (per triangle if a mesh is genuinely intertwined), depth-write off, blend on. Correct
+  for the common cases, wrong for anything intersecting, and it re-sorts every frame.
+- **Alpha testing** - *Ready (state exists)*. `AlphaTestState` with a reference value is
+  already resolved from `alphaCutoff`; it writes depth, needs no order, and aliases badly on
+  thin detail because a binary accept/reject destroys sub-pixel coverage.
+- **Hashed alpha testing** - *Planned (tier 2, cheap)*. Replace the binary test with a hash
+  of the fragment's screen position (and optionally a per-object seed) compared against
+  alpha: coverage becomes stable, the aliasing becomes noise, and a temporal AA cleans it.
+  It is a handful of shader lines, and the reason it appears here at all is that it *requires*
+  the tier-2 resolve to look right.
+- **Weighted blended OIT** - *Planned (tier 3), the default answer.* Two extra targets: one
+  accumulating `colour * alpha * weight` (premultiplied, HDR), one accumulating `alpha *
+  weight`; a resolve divides and composites. Order-independent, one geometry pass, no
+  atomics, no per-pixel lists - which is why it is the only OIT technique that fits all five
+  targets as-is. Its weakness is depth perception: a purely weighted blend cannot show a
+  nearer object occluding a farther one unless the weight function encodes distance.
+- **Layered weighted blended OIT and stochastic layered blending** - *Deferred quality tiers.*
+  Both keep a small number of layers per pixel instead of one accumulated bucket (`k` render
+  targets, or a fixed-size per-pixel array), trading bandwidth for order fidelity;
+  stochastic coverage in layers removes the banding a hard layer count produces. They are the
+  honest upgrade path *after* the two-target version is measured, not an alternative to it.
+
+**Does deferred shading kill order-independent transparency?** For one technique, yes; for the
+others, no - the conflict is narrower than it looks, and it is about *where coverage is
+resolved*, not about deferred itself.
+
+| Technique | Forward | Deferred | GLES 3.2 | Why |
+|---|---|---|---|---|
+| Sorted blending | yes | yes, transparents stay forward | yes | Needs a per-frame order; a G-buffer has no order to give. |
+| Alpha test | yes | **only** with a forward transparent pass, or a visibility/coverage stage | yes | A single-layer G-buffer stores one fragment per pixel, so a discard has nothing to discard *from*: the classic deferred renderer simply cannot draw foliage. This is the real conflict, and why 2011-era engines went forward+ for vegetation. |
+| Hashed alpha | yes | yes, if the coverage hash is evaluated in the resolve/coverage stage | yes | The hash needs screen position, which exists in both paths; the noise needs TAA. |
+| Weighted blended OIT | yes | yes - it is a resolve over two extra targets | yes | It never asks for order; it asks for *sums*. Transparent geometry can be shaded forward into the two targets while opaque geometry stays deferred. |
+| Layered WBOIT | yes | yes | yes, at a bandwidth cost | `k` targets is a memory decision, not a pipeline decision. |
+| Depth peeling / per-pixel lists | yes | needs an A-buffer or a visibility buffer | yes, if packed to 32 bits | Depth peeling itself needs no atomics, only extra geometry passes. A linked-list A-buffer needs atomics that **do** exist in ES 3.2 (32-bit image atomics, ESSL 3.20), but no 64-bit atomics exist anywhere in ES, so index and count have to share one `uint` - which caps the list length per pixel. |
+| Stochastic transparency | yes | yes, with a multisample target and a resolve | yes | ES 3.2 has the sample variables in core (`gl_SampleID`, `gl_SamplePosition`, `gl_SampleMask`, per-sample execution), so it no longer needs `OES_sample_variables`; what it still needs is the multisample path of the `RenderTarget` seam (§3.2). |
+
+So the answer to "or does it?" is: **deferred costs us alpha-tested foliage, not OIT.** Three
+viable combinations exist, and the choice is a tier-5 measurement rather than a design
+commitment today: (a) all-forward with WBOIT, (b) deferred opaque plus forward transparent
+with WBOIT, (c) deferred opaque plus a visibility/coverage stage, which restores alpha test
+and makes hashed alpha natural because coverage is *computed* rather than stored. Option (c)
+is the modern one and the most expensive; option (b) is what this roadmap expects to ship
+first, because it reuses the forward surface function of §3.3 unchanged.
+
+### 5.7 Post-processing: HDR, tonemapping, bloom, DOF, motion blur, grain
+
+- **HDR pipeline** - *Tier 2, the hinge.* Every effect below assumes the scene target is
+  `RGBA16F` and that colour stays linear until the very end. `Kld::TextureFormat` already has
+  `RGBA16F`/`RGBA32F`, so this is a target-creation choice plus the discipline of doing every
+  composite in linear space. It is the single change that makes bloom, emissive materials,
+  LTC area lights and GI look like the reference images instead of a washed-out photograph.
+- **Tonemapping** - *Tier 2, one curve choice.* Reinhard, ACES, Hable's Uncharted 2 curve, or
+  Lottes' filmic operator; the difference is a few constants and a look. It must be a
+  *separate pass* after the HDR target, so the choice is data (a quality tier) and not a
+  rewrite. The CPU reference implements the same curve, which makes "this pixel should be
+  grey 0.5" testable.
+- **VDR and quantisation** - *Tier 2, the last metre.* HDR content stored in an 8-bit target
+  bands; the fixes are dithering against the output bit depth and, where the display supports
+  it, a 10-bit swapchain. Lottes' VDR talk treats the whole chain - HDR render, filmic curve,
+  dither, display encoding - as one pipeline, which is why the tonemap, the dither and the
+  output encoding are specified *together* here rather than as three unrelated passes.
+- **Bloom** - *Tier 2, cheap and enormous.* A downsampled bright-pass chain with a tent/dual
+  filter and a weighted upsample. The "physically based" refinement (a mip chain weighted by
+  exposure, energy-conserving rather than additive) is a tuning change, not a new structure;
+  the quality difference lives in the filter kernels and in the HDR target existing at all.
+- **Depth of field with bokeh** - *Planned (tier 2, after bloom).* A circle of confusion from
+  depth, a scatter-as-gather blur with a polygonal or golden-angle kernel for the bokeh shape,
+  and a tiled gather for wide apertures at playable cost. It needs a depth buffer at full
+  resolution *after* transparency, which is the constraint that puts it late: a transparent
+  surface should blur differently from opaque geometry behind it.
+- **Motion blur** - *Planned (tier 3).* Camera-only is a one-line start (reproject and filter
+  along the velocity); per-object blur needs a velocity buffer, i.e. depth plus the previous
+  view-projection, which means the camera keeps one frame of history.
+- **Film grain** - *Tier 2, trivial.* A per-pixel hash against a blue-noise or grain texture,
+  applied after the tonemap and scaled by luminance so shadows get more grain than highlights.
+  It is also the cheapest way to hide 8-bit banding and hashed-alpha noise, and `EuphNoise`
+  already generates the pattern on the CPU side for parity tests.
+- **Anti-aliasing** - *Tier 2, and a prerequisite for two other items.* Kaldi has both halves of
+  MSAA - a multisampled image creation op and `OpResolveImage2D` - but no Lotte pass records
+  either, so deciding whether the scene renders multisampled and resolves into the post chain
+  is part of the `RenderTarget` seam (§3.2), not a separate feature. Without MSAA the
+  practical pair is SMAA (spatial) and TAA (temporal: a jittered projection plus a history
+  buffer). TAA is what makes hashed alpha and SSR presentable, so it is not an optional
+  quality upgrade - it is the price of entry for the two techniques above.
+
+### 5.8 Geometry, scale and picking
+
+- **Instancing** - *Ready at the draw level (tier 4)*. The HAL already has
+  `OpDrawTrianglesInstanced` and `OpDrawIndexedTrianglesInstanced`, and
+  `Kld::VertexDescriptor` has **no per-instance step mode**: per-instance data therefore rides
+  in an SSBO or texture indexed by `instanceID`, which is the modern idiom anyway and the same
+  buffer a GPU-driven renderer wants. glTF's `EXT_mesh_gpu_instancing` and the importer's
+  `GltfNode::instanced` flag already say which nodes are candidates.
+- **Batching** - *Partly there.* The GUI renderer already batches by pipeline and flushes on
+  texture change; the 3D equivalent is per-material and per-mesh merges, which is a *content
+  pipeline* task (`.lmesh` stores one vertex/index pair per mesh with submeshes) more than a
+  renderer task. Merging draw calls by material is the first win and needs no new vocabulary.
+- **GPU-driven draws** - *Planned (tier 6).* Indirect draws exist in the HAL
+  (`OpDrawIndexedIndirect`) and the culler already produces per-object decisions on the CPU.
+  The GPU-driven version is a compute pass that writes the argument buffer, so it waits for
+  tier 5's buffers to exist and for the culler's output to be uploaded rather than consumed.
+- **LOD** - *Planned (tier 6).* Screen-space error from a mesh's bounds and the camera; the
+  `.lmesh` format and `MeshData` make LOD chains a producer-side concern (several meshes, one
+  node), and the culler's volume is the natural owner of the selection.
+- **Scene graph** - *Deferred on purpose.* [`FRAME_GRAPH.md`](FRAME_GRAPH.md) states the
+  distinction already: a frame graph is not a scene graph, and the culler takes a span of
+  volumes with an ADL `classify` rather than assuming a hierarchy. A scene graph is an
+  *application* layer (transforms, parent-child, dirty flags) - useful, well understood, and
+  not something the renderer should own before there is a renderer.
+- **3D picking** - *Ready once the camera exists.* A screen point becomes a world-space ray
+  through the inverse view-projection, then ray vs AABB/sphere. `ElvBounds` has the volumes
+  and the sphere/AABB overlap tests but **no ray primitive**; adding `Ray` plus
+  `intersects(ray, …)` is a small, testable Elvavena addition - and the occlusion code is the
+  precedent for keeping that kind of math out of the renderer.
+- **Large worlds** - *Planned (tier 6).* Camera-relative rendering (subtract the camera
+  translation on the CPU, add it back in the shader) and a floating origin for anything past a
+  few kilometres. The clip-space conventions already hold one depth convention across
+  backends, which is the part that usually breaks first.
+
+### 5.9 Sky, water and particles
+
+- **Skybox and cubemaps** - *Ready at tier 4.* `TextureCubeFace` is in the HAL, a cubemap
+  sample is one instruction, and the sky is the shader that also produces the IBL input: draw
+  a full-screen triangle (or a cube) with the inverse view-projection and sample an HDR
+  cubemap, then let the same cubemap feed the prefiltered chain. The environment is the
+  cheapest "the scene is lit" win after a single directional light.
+- **Atmosphere** - *Planned (tier 6).* Preetham/Hosek or Bruneton's precomputed scattering;
+  both are LUTs, so the offline pipeline can own the expensive part. It pairs with the skybox
+  pass and with a directional light, and it is the one place where "physically based" changes
+  the *look* of the whole scene rather than one surface.
+- **FFT fBm for water** - *Planned (tier 6).* Tessendorf's ocean: a spectrum (`h0(k)`) evolved
+  by a phase term per time step, an inverse FFT per component to get a height field and its
+  slopes, then a normal map and a displacement. The FFT is a compute shader - `LteLightClusters`
+  already proves compute plus an offline-compiled WGSL module works here - and the CPU
+  reference is the *forward* DFT on a small grid (8x8, 16x16), which is exactly the kind of
+  parity test this tree uses: the same spectrum, the same phase, the same numbers, two
+  implementations. `EuphNoise` fBm is the fallback for the same shader when compute is not
+  available, and it is also the reference the FFT version is compared against.
+- **Particles** - *Planned (tier 6).* GPU-simulated billboards or points with a compute update,
+  a sorted or unsorted draw (additive blending is inherently order-independent; alpha-blended
+  smoke is exactly what WBOIT's weight function exists for), and a soft-particle fade against
+  the depth buffer.
+- **Volumetric fog and light shafts** - *Planned (tier 6), after shadows.* A froxel volume (a
+  cluster grid again) with a scattering integral per cell, or a screen-space radial-blur
+  approximation. The clustered-light code is the direct ancestor: same grid, same cell range
+  structure, different payload.
+
+## 6. The era checklist
+
+The framing the project actually cares about: a late-1990s engine's feature list, executed with
+a modern API and modern shaders. Each row is a technique that shipped then, the technique that
+replaced it, and where it lives in this note.
+
+| Then (1996-2003) | Now | Where |
+|---|---|---|
+| Software transform and lighting, fixed-function pipeline | Vertex shaders driven by a vertex descriptor and a material | **Done** (`LteMeshData`, `Kld::VertexDescriptor`, `MaterialDescription`) |
+| Vertex-coloured lightmaps baked per level | Baked GI in the asset pipeline, then radiance cascades or probes for the dynamic part | §5.5 |
+| BSP tree with a precomputed PVS | Frustum culling plus a hierarchical occlusion gate | **Done** ([`CULLING.md`](CULLING.md)) |
+| Portals and mirrors | Occlusion queries and Hi-Z; planar reflections for a floor | §5.4 |
+| Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
+| Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 |
+| 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 |
+| Fixed-function fog | Froxel volumetrics and light shafts | §5.9 |
+| Multitexture (D3D7 era) | A material graph with a surface script dialect | **Done** ([`MATERIALS.md`](MATERIALS.md)) |
+| Sprite billboards and CPU particle updates | GPU particles with a compute update | §5.9 |
+| Alpha-tested foliage and fences | Hashed alpha testing with a temporal resolve | §5.6 |
+| Quake 2/3 model LOD | Screen-space-error LOD chains | §5.8 |
+| `.md3` vertex animation and `boneless` hacks | A joint palette in an SSBO | **Done** (`Gfx::SkinPalette`), shader pending |
+| Glide and software-raster clip-space quirks | One clip-space convention, adapted per backend | **Done** ([`LteClipSpaceConventions`](../../Lotte/GFX/LteClipSpaceConventions.hpp)) |
+| Per-frame `glBegin/glEnd` calls | Batched opcode streams with persistent buffers | **Done** (`GfxOp`, `GuiGeometryBatch`) |
+
+The interesting column is the last one: everything in the "Then" list either already exists in
+modern form or has a *named* replacement above. Nothing about the 1990s feature set is
+mysterious; what is expensive is the middle of the pipeline - a correct BRDF, a shadow
+cascade, and a tone curve - which is exactly what tiers 1-2 are.
+
+## 7. The first five pull requests
+
+The order is fixed by §4, and each step is small enough to be reviewed as one change. Each one
+lands *with its test*, or it does not land.
+
+1. **Camera + `RenderTarget` + scoped pass.** A `Camera` holding view/projection/near-far and
+   the frustum built from them (the culler already accepts the plane set); a `RenderTarget`
+   (colour, optional depth, clear values) and a pass that records
+   `BeginRenderPass`/`EndRenderPass` with the right load/store ops. Test: the recorded op
+   stream - attachment formats, load ops, one clear, and a projection that matches the
+   clip-space conventions on both depth conventions.
+2. **The `shade()` CPU reference with Lambert, plus the forward pass that calls its shader
+   twin.** One unlit quad on a `RGBA8U` target is the demo; the test is that the reference and
+   the shader agree on a fixed set of inputs (the light-cluster precedent: reference first,
+   shader compared against it).
+3. **GGX, normal mapping and a linear pipeline.** The BRDF in the shader, the same equations
+   in the reference, `normalScale` honoured, and gamma applied once at the output. Test: the
+   white-furnace check (a white diffuse material over a uniform environment must return the
+   environment's radiance) and a normal-map flip that must not change the shading of a
+   symmetric surface.
+4. **One directional shadow map.** Depth-only pass, bias and normal offset, a 3x3 PCF tap, and
+   the polarity rule stated once. Test: a plane under a box produces a shadow whose corners
+   land where the CPU reference says they do.
+5. **HDR target, tonemap, bloom, SMAA.** The scene target becomes `RGBA16F`; the chain is a
+   frame graph with four passes. Test: the tonemap curve against the CPU reference at fixed
+   inputs, and bloom energy (a bright square's total output must not grow when the mip count
+   changes, only spread).
+
+After those five, the tree has a *renderer* - a camera, a target, a surface function, a shadow,
+and an HDR post chain - and every family in §5 becomes an addition to a working pipeline
+rather than a new one. That is the whole point of the ordering.
+
+## 8. Refused or deferred, with the reason
+
+These are not "planned but far away"; they are decisions, and they follow from the five-target
+promise (Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0, D3D12) rather than from taste.
+
+| Not planned | Why | What replaces it |
+|---|---|---|
+| Hardware ray tracing (DXR/VK_KHR_ray_tracing) | Kaldi has no acceleration-structure or trace opcodes, and two of the five targets have no such hardware at all. A HAL capability of that size is a separate project. | Screen-space effects (SSR, SSAO) and radiance cascades; software tracing only in tooling. |
+| Mesh shaders | No GLES 3.2 or D3D11 SM 5.0 counterpart, and the geometry they replace is not our bottleneck. | Compute-based culling and `OpDrawIndexedIndirect`. |
+| Bindless / descriptor indexing | Kaldi's design is an explicit pipeline layout with a fixed binding model; bindless would change the HAL contract for every backend, not add a Lotte feature. | Explicit bindings, batched by pipeline (already the convention). |
+| Variable-rate shading, work graphs, sparse resources | Backend- or extension-specific; a feature that three backends cannot express is a portability trap. | Stable per-target quality tiers. |
+| Volumetric/voxel GI, 3D-texture fog | Needs a 3D-texture resource path that Kaldi does not expose yet. | Froxel volumetrics on the existing cluster grid (§5.9). |
+| Cloth, hair strands, fluids as *simulation* | That is a physics feature; the renderer's half (skinning, particles) is in §5. | Particles and skinning only. |
+| Stereo/multiview VR rendering | A swapchain and projection-matrix change per backend plus per-eye culling; valuable, but it is a platform project. | The camera abstraction (§3.1) is the prerequisite, and it is already planned. |
+
+Two entries that used to sit in this table were **withdrawn** when the ES target was corrected
+to 3.2: per-sample shading and hardware tessellation are available on all five targets, so they
+are not refused - tessellation is planned (§5.1) and stochastic transparency is a quality tier
+(§5.6). That is the distinction the two lists exist to keep: a *platform* gap is refused, a
+*sequencing* choice is deferred, and confusing the two is how a roadmap turns into folklore.
+
+## 9. How a family becomes tested
+
+Nothing in §5 lands without one of the three proofs this tree already recognises. The point of
+naming them here is that a roadmap without a test story is a wish list.
+
+1. **A CPU reference with a Catch2 test.** The house pattern: `LteLightClusters` has a CPU
+   pass the WGSL shader is compared against, the culler and the occlusion gate are CPU code
+   with assertions, and `LteFrameGraph` is a scheduler that runs headless. Every shader in §5
+   has a mathematical half - the BRDF, the tonemap curve, the cascade merge, the DFT - and that
+   half is testable without a device. This is also why §3.3 exists as a *function*: a function
+   has a reference, a pipeline does not.
+2. **An op-stream test.** Record the pass into a `Kld::GfxOp` batch and assert the sequence:
+   attachment formats, load/store ops, barrier order, draw ranges. `MeshUploadTests` already
+   does exactly this for uploads, and it is the only way to test a render pass on a machine
+   with no GPU - which is the CI we have.
+3. **A Sandbox pixel test.** The one place with a real swapchain. Today it renders a cursor
+   every frame and asserts nothing; the honest next step is a golden-image comparison behind an
+   opt-in flag (a GPU is required, so it cannot live in `UnitTests`).
+
+Two checks run over the *documentation* of each feature as well: `[docs]` enforces that this
+note stays in the tree's shape, and `[provenance]` re-derives which shader producers can emit
+what - so a technique that needs a feature no producer can emit fails a test instead of a
+review. When a family ships, its line here changes status and gains the name of the file that
+tests it; that is the contract of §1, and it is why the status words are worth writing down.
+
+## References
+
+Notes in this tree that this one depends on, and the code it names:
+
+- [`index.md`](index.md) — the graphics node this page belongs to.
+- [`MATERIALS.md`](MATERIALS.md) — the one material model, the `.lss` dialect, the mesh
+  pipeline and the deferred animation/skin/instancing plan this note builds on.
+- [`CLUSTERED_LIGHTS.md`](CLUSTERED_LIGHTS.md) — the light-to-cell assignment a clustered
+  forward or deferred renderer consumes (§5.2, §5.9).
+- [`CULLING.md`](CULLING.md) — the frustum and occlusion gate, and the depth-pyramid polarity
+  rule that shadows and SSAO also have to honour (§5.3, §5.4).
+- [`FRAME_GRAPH.md`](FRAME_GRAPH.md) — the scheduler a post chain runs on, and the list of
+  features (barriers, aliasing) that wait for the `RenderTarget` seam (§3.2).
+- [`SHADERS.md`](SHADERS.md), [`SHADER_PROVENANCE.md`](SHADER_PROVENANCE.md) — how a shader
+  module in §5 is authored, compiled offline and proved portable across the five targets.
+- `Lotte/GFX/LteClipSpaceConventions.hpp`, `Lotte/GFX/LteLightClusters.hpp`,
+  `Lotte/GFX/LteMeshData.hpp`, `Lotte/GFX/LteMeshUpload.hpp`,
+  `Lotte/GFX/LteSkinPalette.hpp`, `Lotte/Material/LteMaterialModel.hpp` — the inventory of §2.
+- `Kaldi/KaldiOperation.hpp` — the render-pass, barrier, draw and texture vocabulary the HAL
+  already has.
+
+Techniques, papers and talks. Several of these were read from privately held copies; only the
+canonical sources are listed here, and a talk that exists only as slides is cited by venue and
+year instead of a URL.
+
+- J. F. Blinn, *Simulation of Wrinkled Surfaces*, SIGGRAPH 1978 — bump mapping.
+- T. Kaneko et al., *Detailed Shape Representation with Parallax Mapping*, ICAT 2001.
+- N. Tatarchuk, *Dynamic Parallax Occlusion Mapping with Approximate Soft Shadows*,
+  SIGGRAPH 2006.
+- Y. Chen et al., *Shell Texture Functions*, ACM Transactions on Graphics (SIGGRAPH 2004) —
+  fur and foliage shells (§5.1).
+- C. Loop, S. Schaefer, *Approximating Catmull-Clark Subdivision Surfaces with Bicubic
+  Patches*, ACM Transactions on Graphics 27(3), 2008.
+- R. Cook, K. Torrance, *A Reflectance Model for Computer Graphics*, ACM Transactions on
+  Graphics 1(1), 1982; B. Walter et al., *Microfacet Models for Refraction through Rough
+  Surfaces*, EGSR 2007 (GGX).
+- B. Burley, *Physically Based Shading at Disney*, SIGGRAPH 2012 course; B. Karis,
+  *Real Shading in Unreal Engine 4*, SIGGRAPH 2013 course — the metallic-roughness convention
+  and the split-sum approximation.
+- E. Heitz et al., *Real-Time Polygonal-Light Shading with Linearly Transformed Cosines*,
+  SIGGRAPH 2016 — area lights (§5.2).
+- O. Olsson, M. Billeter, U. Assarsson, *Clustered Deferred and Forward Shading*, HPG 2012.
+- L. Bavoil, M. Sainz, R. Dimitrov, *Image-Space Horizon-Based Ambient Occlusion*, SIGGRAPH
+  2008 Talks; M. McGuire et al., *Scalable Ambient Obscurance*, HPG 2012 — the SSAO family
+  (§5.4).
+- T. Stachowiak, *Stochastic Screen-Space Reflections*, SIGGRAPH 2015 (Advances in Real-Time
+  Rendering course).
+- M. McGuire, L. Bavoil, *Weighted Blended Order-Independent Transparency*, Journal of
+  Computer Graphics Techniques 2(2), 2013 — the default OIT answer of §5.6, published at
+  <https://jcgt.org>.
+- M. McGuire, M. Mara, *Phenomenological Transparency*, IEEE Transactions on Visualization
+  and Computer Graphics, 2017 — the successor that models coloured transmission and
+  volumetric shadowing.
+- C. Wyman, M. McGuire, *Hashed Alpha Testing*, I3D 2017; C. Wyman, *Stochastic Layered Alpha
+  Blending*, SIGGRAPH 2016 Talks — the coverage tricks of §5.6.
+- A. Sannikov, *Radiance Cascades: A Novel Approach to Calculating Global Illumination*
+  (2024), with implementations and follow-ups collected at <https://radiance-cascades.com/> —
+  §5.5.
+- J. Tessendorf, *Simulating Ocean Water*, SIGGRAPH 2001 course notes — the FFT ocean (§5.9).
+- E. Reinhard et al., *Photographic Tone Reproduction for Digital Images*, ACM Transactions on
+  Graphics 21(3), 2002.
+- J. Hable, *Uncharted 2: HDR Lighting*, GDC 2010 — the filmic curve; T. Lottes, *Advanced
+  Techniques and Optimization of VDR Color Pipelines*, GDC 2008 — HDR render, filmic curve,
+  dither and display encoding as one chain (§5.7).
+- B. Karis, *High-Quality Temporal Supersampling*, SIGGRAPH 2014; J. Jimenez et al., *SMAA:
+  Enhanced Subpixel Morphological Antialiasing*, Computer Graphics Forum 2012 — the AA pair of
+  §5.7.
+- J. Jimenez, *Next Generation Post Processing in Call of Duty: Advanced Warfare*,
+  SIGGRAPH 2014 — bloom and the tone-mapping/eye-adaptation pipeline.
+- M. McGuire et al., *A Reconstruction Filter for Plausible Motion Blur*, I3D 2012;
+  M. Potmesil, I. Chakravarty, *A Lens and Aperture Camera Model for Synthetic Image
+  Generation*, SIGGRAPH 1981 — motion blur and depth of field.
+- U. Haar, S. Aaltonen, *GPU-Driven Rendering Pipelines*, SIGGRAPH 2015 — §5.8.
+- A. J. Preetham, P. Shirley, B. Smits, *A Practical Analytic Model for Daylight*,
+  SIGGRAPH 1999; E. Bruneton, F. Neyret, *Precomputed Atmospheric Scattering*, EGSR 2008.
+- The two tutorial collections the low-hanging fruit was scoped from:
+  <https://learnopengl.com/> (lighting, shadows, PBR and IBL, deferred shading, HDR and bloom,
+  OIT, instancing) and <https://ogldev.org/> (skybox, particles, picking, SSAO).

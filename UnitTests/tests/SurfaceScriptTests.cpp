@@ -1,0 +1,373 @@
+/**
+ * @file SurfaceScriptTests.cpp
+ * @brief Checks the Lotte surface script dialect: directives, stages, diagnostics and the
+ *        round trip through the writer.
+ *
+ * The dialect has three properties worth pinning, and one of them is not about parsing at
+ * all:
+ *
+ * - **It says what it was told.** Every directive lands on the enum or the field it names,
+ *   and Quake's spellings mean the same thing as the canonical ones.
+ * - **It recovers.** A bad line produces one diagnostic with the right line number and the
+ *   rest of the file still parses - a hand-written material file must not disappear because
+ *   of one typo.
+ * - **It round-trips.** `parse(write(parse(text)))` is `parse(text)`, which is what lets the
+ *   writer serve as a normaliser for a converted Quake file instead of being a debug dump.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/Material/LteSurfaceScript.hpp>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Material;
+
+/// @brief A surface exercising every surface-level directive the dialect defines.
+constexpr const char* kSample = R"lss(
+// an additive glow surface, written the way a Quake material would be
+textures/sfx/cloudshadow
+{
+    surfaceParm noMarks
+    surfaceParm castShadow
+    cull none
+    alphaTest greaterOrEqual 0.4
+    blend additive
+    depthWrite off
+    queue transparent 3
+    polygonOffset -1 -2
+    fog off
+    editorImage "textures/sfx/cloudshadow_ed.tga"
+    sampler trilinear clamp border
+    stage
+    {
+        texture "textures/sfx/cloudshadow.tga"
+        sampler nearest repeat
+        uvMod scroll 0.05 0.1
+        uvMod stretch 0.2 wave triangle 0.5 0.5 0 2
+        colourGen wave sine 0.6 0.4 0 1
+        alphaGen constant 0.5
+        depthWrite off
+        blend blend
+    }
+    stage
+    {
+        texture "textures/sfx/cloudshadow2.tga"
+    }
+}
+)lss";
+
+/// @brief A surface written entirely with Quake's spellings.
+constexpr const char* kLegacy = R"lss(
+textures/sfx/legacy
+{
+    surfaceparm nodraw
+    sort banner
+    blendfunc add
+    stage
+    {
+        map textures/sfx/legacy.tga
+        tcMod scroll 0 0.5
+        rgbGen identity
+        deformVertexes wave 2 sin 0 1 0 3
+    }
+}
+)lss";
+
+} // namespace
+
+TEST_CASE("A surface script parses every surface directive", "[material][script]")
+{
+	std::istringstream input(kSample);
+	std::vector<SurfaceScript> scripts;
+	std::vector<ScriptDiagnostic> diagnostics;
+	REQUIRE(parseSurfaceScripts(input, scripts, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(scripts.size() == 1);
+
+	const SurfaceScript& script = scripts.front();
+	REQUIRE(script.name == "textures/sfx/cloudshadow");
+	CHECK(hasSurfaceFlag(script.surfaceFlags, SurfaceFlag::NoMarks));
+	CHECK(hasSurfaceFlag(script.surfaceFlags, SurfaceFlag::CastShadow));
+	CHECK_FALSE(hasSurfaceFlag(script.surfaceFlags, SurfaceFlag::NoDraw));
+	CHECK(script.state.cull == Kld::CullMode::NoCulling);
+	CHECK(script.state.alphaTest.enabled);
+	CHECK(script.state.alphaTest.compare == Kld::CompareOp::GreaterOrEqual);
+	CHECK(script.state.alphaTest.reference == Catch::Approx(0.4f));
+	CHECK(script.state.blend.enabled);
+	CHECK(script.state.blend.srcColour == Kld::BlendFactor::One);
+	CHECK(script.state.blend.dstColour == Kld::BlendFactor::One);
+	CHECK_FALSE(script.state.depth.writeEnabled);
+	CHECK(script.state.queue == RenderQueue::Transparent);
+	CHECK(script.state.queueOffset == 3);
+	CHECK(script.state.polygonOffset);
+	CHECK(script.state.polygonOffsetFactor == Catch::Approx(-1.0f));
+	CHECK(script.state.polygonOffsetUnits == Catch::Approx(-2.0f));
+	CHECK_FALSE(script.state.fog);
+	CHECK(script.editorImage == "textures/sfx/cloudshadow_ed.tga");
+	REQUIRE(script.sampler.has_value());
+	CHECK(script.sampler->filtering == Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR);
+	CHECK(script.sampler->wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	CHECK(script.sampler->wrapT == Kld::SamplerWrapping::CLAMP_TO_BORDER);
+}
+
+TEST_CASE("A surface script parses stages in order", "[material][script]")
+{
+	std::istringstream input(kSample);
+	std::vector<SurfaceScript> scripts;
+	REQUIRE(parseSurfaceScripts(input, scripts));
+	REQUIRE(scripts.size() == 1);
+
+	const SurfaceScript& script = scripts.front();
+	REQUIRE(script.stages.size() == 2);
+	REQUIRE(script.texturePaths.size() == 2);
+	CHECK(script.texturePaths[0] == "textures/sfx/cloudshadow.tga");
+
+	const MaterialStage& first = script.stages[0];
+	CHECK(first.texture.texture == 0);
+	REQUIRE(first.texture.sampler.has_value());
+	CHECK(first.texture.sampler->filtering == Kld::SamplerFiltering::NEAREST);
+	CHECK(first.texture.sampler->wrapS == Kld::SamplerWrapping::REPEAT);
+	CHECK(first.texture.sampler->wrapT == Kld::SamplerWrapping::REPEAT);
+	REQUIRE(first.uvModifiers.size() == 2);
+	CHECK(first.uvModifiers[0].kind == UvModifierKind::Scroll);
+	CHECK(first.uvModifiers[0].scroll.x == Catch::Approx(0.05f));
+	CHECK(first.uvModifiers[0].scroll.y == Catch::Approx(0.1f));
+	CHECK(first.uvModifiers[1].kind == UvModifierKind::Stretch);
+	CHECK(first.uvModifiers[1].wave.kind == Euph::Util::Noise::Waveform::Triangle);
+	CHECK(first.uvModifiers[1].wave.frequency == Catch::Approx(2.0f));
+	CHECK(first.colour.source == ColourSource::Wave);
+	CHECK(first.colour.wave.base == Catch::Approx(0.6f));
+	CHECK(first.alpha.source == AlphaSource::Constant);
+	CHECK(first.alpha.constant == Catch::Approx(0.5f));
+	REQUIRE(first.depthWrite.has_value());
+	CHECK_FALSE(*first.depthWrite);
+	REQUIRE(first.blend.has_value());
+	CHECK(first.blend->enabled);
+
+	CHECK(script.stages[1].texture.texture == 1);
+	CHECK(script.texturePaths[1] == "textures/sfx/cloudshadow2.tga");
+}
+
+TEST_CASE("Quake spellings are aliases of the canonical keywords", "[material][script]")
+{
+	SECTION("aliases are accepted by default")
+	{
+		std::istringstream input(kLegacy);
+		std::vector<SurfaceScript> scripts;
+		std::vector<ScriptDiagnostic> diagnostics;
+		REQUIRE(parseSurfaceScripts(input, scripts, &diagnostics));
+		REQUIRE(scripts.size() == 1);
+		const SurfaceScript& script = scripts.front();
+		CHECK(hasSurfaceFlag(script.surfaceFlags, SurfaceFlag::NoDraw));
+		CHECK(script.state.queue == RenderQueue::Overlay);
+		CHECK(script.state.blend.enabled);
+		CHECK(script.state.blend.srcColour == Kld::BlendFactor::One);
+		REQUIRE(script.stages.size() == 1);
+		REQUIRE(script.stages.front().uvModifiers.size() == 1);
+		CHECK(script.stages.front().uvModifiers.front().kind == UvModifierKind::Scroll);
+		REQUIRE(script.stages.front().deforms.size() == 1);
+		CHECK(script.stages.front().deforms.front().kind == DeformKind::Wave);
+		CHECK(script.stages.front().deforms.front().spread == Catch::Approx(2.0f));
+	}
+
+	SECTION("aliases can be switched off")
+	{
+		ScriptParseOptions options;
+		options.allowLegacyKeywords = false;
+		std::istringstream input(kLegacy);
+		std::vector<SurfaceScript> scripts;
+		std::vector<ScriptDiagnostic> diagnostics;
+		CHECK_FALSE(parseSurfaceScripts(input, scripts, &diagnostics, options));
+		REQUIRE(scripts.size() == 1);
+		// `surfaceparm` is not an alias, it is a spelling: keyword matching folds case, so
+		// only the genuinely different words (`sort`, `map`, `tcMod`, `rgbGen`, ...) are
+		// rejected.
+		CHECK(scripts.front().surfaceFlags == surfaceFlag(SurfaceFlag::NoDraw));
+		REQUIRE_FALSE(diagnostics.empty());
+		bool mentionedSort = false;
+		for (const ScriptDiagnostic& diagnostic : diagnostics) {
+			if (diagnostic.message.find("sort") != std::string::npos)
+				mentionedSort = true;
+		}
+		CHECK(mentionedSort);
+		// The stage block itself is structural, not a keyword alias, so it still opened.
+		REQUIRE(scripts.front().stages.size() == 1);
+		CHECK(scripts.front().stages.front().texture.texture == NoIndex);
+	}
+}
+
+TEST_CASE("A malformed line is reported with its line number", "[material][script]")
+{
+	const std::string text = "textures/broken\n{\n    surfaceParm noSuchFlag\n    cull sideways\n"
+							"}\n";
+	std::istringstream input(text);
+	std::vector<SurfaceScript> scripts;
+	std::vector<ScriptDiagnostic> diagnostics;
+	CHECK_FALSE(parseSurfaceScripts(input, scripts, &diagnostics));
+	REQUIRE(scripts.size() == 1);
+	REQUIRE(diagnostics.size() == 2);
+	CHECK(diagnostics[0].line == 3);
+	CHECK(diagnostics[0].message.find("noSuchFlag") != std::string::npos);
+	CHECK(diagnostics[1].line == 4);
+	CHECK(diagnostics[1].message.find("sideways") != std::string::npos);
+}
+
+TEST_CASE("An unclosed block is reported once", "[material][script]")
+{
+	std::istringstream input("textures/half\n{\n    stage\n    {\n");
+	std::vector<SurfaceScript> scripts;
+	std::vector<ScriptDiagnostic> diagnostics;
+	CHECK_FALSE(parseSurfaceScripts(input, scripts, &diagnostics));
+	REQUIRE(scripts.size() == 1);
+	REQUIRE(scripts.front().stages.size() == 1);
+	CHECK_FALSE(diagnostics.empty());
+	CHECK(diagnostics.back().message.find("unclosed") != std::string::npos);
+}
+
+TEST_CASE("The writer round-trips the parser's output", "[material][script]")
+{
+	std::istringstream firstPass(kSample);
+	std::vector<SurfaceScript> parsed;
+	REQUIRE(parseSurfaceScripts(firstPass, parsed));
+	REQUIRE(parsed.size() == 1);
+
+	std::ostringstream written;
+	writeSurfaceScripts(written, parsed);
+
+	std::istringstream secondPass(written.str());
+	std::vector<SurfaceScript> reparsed;
+	std::vector<ScriptDiagnostic> diagnostics;
+	REQUIRE(parseSurfaceScripts(secondPass, reparsed, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(reparsed.size() == parsed.size());
+
+	const SurfaceScript& before = parsed.front();
+	const SurfaceScript& after = reparsed.front();
+	CHECK(after.name == before.name);
+	CHECK(after.surfaceFlags == before.surfaceFlags);
+	CHECK(after.editorImage == before.editorImage);
+	CHECK(after.sampler == before.sampler);
+	CHECK(after.state == before.state);
+	CHECK(after.texturePaths == before.texturePaths);
+	REQUIRE(after.stages.size() == before.stages.size());
+	for (std::size_t index = 0; index < before.stages.size(); ++index) {
+		CHECK(after.stages[index].texture.texture == before.stages[index].texture.texture);
+		CHECK(after.stages[index].texture.sampler == before.stages[index].texture.sampler);
+		CHECK(after.stages[index].uvModifiers.size() == before.stages[index].uvModifiers.size());
+		CHECK(after.stages[index].deforms.size() == before.stages[index].deforms.size());
+		CHECK(after.stages[index].colour.source == before.stages[index].colour.source);
+		CHECK(after.stages[index].alpha.source == before.stages[index].alpha.source);
+	}
+}
+
+TEST_CASE("A script becomes a material without a second material system", "[material][script]")
+{
+	const std::string text = "textures/glass\n{\n    surfaceParm trans\n    surfaceParm noLighting\n"
+							"    cull none\n    blend alpha\n    sampler linear repeat\n    stage\n    {\n"
+							"        texture \"textures/glass.tga\"\n    }\n}\n";
+	std::istringstream input(text);
+	std::vector<SurfaceScript> scripts;
+	REQUIRE(parseSurfaceScripts(input, scripts));
+	REQUIRE(scripts.size() == 1);
+
+	const MaterialDescription material = toMaterial(scripts.front(), 4);
+	CHECK(material.name == "textures/glass");
+	CHECK(material.script == 4);
+	CHECK(material.unlit);
+	REQUIRE(material.samplerOverride.has_value());
+	CHECK(material.samplerOverride->filtering == Kld::SamplerFiltering::LINEAR);
+	CHECK(material.samplerOverride->wrapS == Kld::SamplerWrapping::REPEAT);
+	CHECK(material.alphaMode == AlphaMode::Blend);
+	CHECK(material.doubleSided);
+	CHECK(material.metallicFactor == Catch::Approx(0.0f));
+	CHECK(material.roughnessFactor == Catch::Approx(1.0f));
+	REQUIRE(material.hasStages());
+	REQUIRE(material.stages.size() == 1);
+	CHECK(textureAt(material, TextureSlot::BaseColour).texture == 0);
+	CHECK(material.state.blend.enabled);
+}
+
+TEST_CASE("Texture paths resolve through a caller-supplied table", "[material][script]")
+{
+	std::istringstream input("textures/animated\n{\n    stage\n    {\n"
+							 "        textureAnimation \"a.tga\" \"b.tga\" 8\n    }\n}\n");
+	std::vector<SurfaceScript> scripts;
+	REQUIRE(parseSurfaceScripts(input, scripts));
+	REQUIRE(scripts.size() == 1);
+	REQUIRE(scripts.front().texturePaths.size() == 2);
+
+	const SurfaceScript resolved = resolveTexturePaths(
+		scripts.front(), [](std::string_view path) -> std::uint32_t {
+			if (path == "a.tga")
+				return 7;
+			if (path == "b.tga")
+				return 9;
+			return NoIndex;
+		});
+	REQUIRE(resolved.stages.size() == 1);
+	REQUIRE(resolved.stages.front().animationFrames.size() == 2);
+	CHECK(resolved.stages.front().animationFrames[0] == 7);
+	CHECK(resolved.stages.front().animationFrames[1] == 9);
+	CHECK(resolved.stages.front().animationFps == Catch::Approx(8.0f));
+}
+
+TEST_CASE("A sampler resolves per binding, then per material, then by default", "[material]")
+{
+	MaterialDescription material;
+	// 1. Nothing set anywhere: the model's default sampler applies.
+	CHECK(&samplerFor(material, TextureSlot::BaseColour) == &defaultSampler);
+
+	// 2. A material-wide override is the opt-in for a multi-texture surface.
+	SamplerDescription override;
+	override.filtering = Kld::SamplerFiltering::NEAREST;
+	override.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	material.samplerOverride = override;
+	CHECK(samplerFor(material, TextureSlot::Normal).filtering == Kld::SamplerFiltering::NEAREST);
+
+	// 3. A binding's own sampler wins over the override, which is glTF's model.
+	SamplerDescription own;
+	own.filtering = Kld::SamplerFiltering::LINEAR;
+	own.wrapS = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	material.textures[static_cast<std::size_t>(TextureSlot::Normal)].sampler = own;
+	CHECK(samplerFor(material, TextureSlot::Normal).filtering
+		  == Kld::SamplerFiltering::LINEAR);
+	CHECK(samplerFor(material, TextureSlot::Normal).wrapS
+		  == Kld::SamplerWrapping::MIRRORED_REPEAT);
+	// ... and the other slots still take the override.
+	CHECK(samplerFor(material, TextureSlot::BaseColour).filtering
+		  == Kld::SamplerFiltering::NEAREST);
+}
+
+TEST_CASE("Every enum name table round-trips", "[material][model]")
+{
+	using namespace Lotte::Material;
+	for (const SurfaceFlag flag : allSurfaceFlags()) {
+		SurfaceFlag parsed = SurfaceFlag::NoDraw;
+		REQUIRE(parseSurfaceFlag(surfaceFlagName(flag), parsed));
+		CHECK(parsed == flag);
+	}
+	for (const AlphaMode mode : { AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Blend }) {
+		AlphaMode parsed = AlphaMode::Opaque;
+		REQUIRE(parseAlphaMode(alphaModeName(mode), parsed));
+		CHECK(parsed == mode);
+	}
+	for (const BlendPreset preset : { BlendPreset::Opaque, BlendPreset::Alpha,
+									  BlendPreset::PremultipliedAlpha, BlendPreset::Additive,
+									  BlendPreset::Multiply, BlendPreset::Filter,
+									  BlendPreset::InverseDestinationAlpha }) {
+		BlendPreset parsed = BlendPreset::Opaque;
+		REQUIRE(parseBlendPreset(blendPresetName(preset), parsed));
+		CHECK(parsed == preset);
+	}
+	// `always` and `alwaysPass` are the same comparison; either spelling must parse.
+	Kld::CompareOp compare = Kld::CompareOp::Never;
+	REQUIRE(parseCompareOp("always", compare));
+	CHECK(compare == Kld::CompareOp::AlwaysPass);
+	REQUIRE(parseCompareOp("alwaysPass", compare));
+	CHECK(compare == Kld::CompareOp::AlwaysPass);
+}
+
+

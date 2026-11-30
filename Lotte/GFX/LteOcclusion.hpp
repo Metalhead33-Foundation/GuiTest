@@ -1,0 +1,335 @@
+#ifndef LTEOCCLUSION_HPP
+#define LTEOCCLUSION_HPP
+/**
+ * @file LteOcclusion.hpp
+ * @brief Occlusion culling behind one seam: a conservative depth pyramid and the query gate.
+ *
+ * Occlusion culling answers a harder question than frustum culling: not "is this on screen"
+ * but "is it already hidden". The engine has two ways to know, and they have nothing in
+ * common except the answer:
+ *
+ * | Source | How it knows | Cost | Latency |
+ * |---|---|---|---|
+ * | A depth prepass plus occlusion queries | the GPU rasterises the candidate's bounds and counts samples that pass | one query per candidate, one draw of a bounding proxy | one or more frames (results arrive late) |
+ * | A hierarchical depth buffer | a previous frame's depth, reduced to conservative mip levels, is tested against the candidate's projected bounds on the CPU | a few texel reads per candidate | one frame (last frame's depth) |
+ *
+ * `OcclusionGate` is that shared answer. A renderer culls against the gate and never asks
+ * where the "hidden" verdict came from, which is what lets the two implementations be
+ * swapped per frame - the hierarchy in the first frames of a level, the query pool once the
+ * depth is warm - without touching the culling loop.
+ *
+ * @section lte_occlusion_conservative Why the pyramid takes a maximum
+ *
+ * A mip level of the depth pyramid stores the **farthest** depth of its four children (the
+ * nearest, for reverse-Z). Averaging them - the usual mipmap reduction - would store a depth
+ * that no pixel actually had, and a candidate that came out "behind the average" could still
+ * be visible in part of the tile: a hole in the picture.
+ *
+ * With a maximum, a tile's stored depth is a real depth of the far geometry in it, so
+ * "candidate is behind the tile in *every* covered tile" is a proof of occlusion, and
+ * everything else is `Visible`. The hierarchy only ever errs towards drawing.
+ *
+ * @section lte_occlusion_contract The image contract
+ *
+ * A `HierarchicalDepthBuffer` is fed a window-space depth image: `[0, 1]`, one float per
+ * pixel, **row 0 at NDC `y = +1`**. A readback whose first row is the bottom of the screen
+ * must be flipped before it is fed in, or the pyramid is vertically mirrored and the culler
+ * starts hiding things that are visible. That is the one thing this class cannot detect for
+ * the caller.
+ *
+ * @note Nothing here touches a device. The pyramid is a CPU data structure with a CPU test,
+ *       which is why the culling logic is covered by `UnitTests '[lotte][occlusion]'` even
+ *       though no backend is wired to it yet.
+ * @warning `QueryOcclusionGate` is the *contract* for the query-pool path, not an
+ *          implementation: it reports `Unknown` (draw it) until a renderer records
+ *          `QueryPool::begin`/`end` around each candidate and feeds the results back.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Elvavena/Util/ElvBounds.hpp>
+#include <Elvavena/Util/ElvFrustum.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief Which end of a window-space depth image is the near plane. */
+enum class DepthPolarity : std::uint8_t {
+	ZeroIsNear, ///< Conventional depth: smaller is nearer, larger is farther.
+	ZeroIsFar   ///< Reverse-Z: larger is nearer, smaller is farther.
+};
+
+/** @brief What an occlusion source can say about one candidate. */
+enum class OcclusionVerdict : std::uint8_t {
+	Visible,  ///< Not proven hidden; draw it.
+	Occluded, ///< Proven hidden by geometry the source already knows about.
+	Unknown   ///< The source has no answer (empty, stale or not wired); draw it.
+};
+
+/**
+ * @brief A conservative depth pyramid: level 0 is the image, every level above it is a
+ *        farthest-depth reduction of its four children.
+ *
+ * The class owns its pixels. @ref build copies the image once and produces the whole chain, so
+ * a frame's test is read-only and can run on several threads.
+ */
+class MH_LOTTE_API HierarchicalDepthBuffer
+{
+public:
+	/// @brief Constructs an empty buffer; @ref isValid is false.
+	HierarchicalDepthBuffer() = default;
+
+	/**
+	 * @brief Allocates an empty pyramid for an image size.
+	 * @param width Image width in pixels; zero leaves the buffer empty.
+	 * @param height Image height in pixels; zero leaves the buffer empty.
+	 * @param polarity Which end of the depth range is the near plane.
+	 * @param clipDepth Depth range the projection that produced the image uses.
+	 */
+	HierarchicalDepthBuffer(std::uint32_t width, std::uint32_t height, DepthPolarity polarity,
+							Elv::Util::ClipDepthRange clipDepth = Elv::Util::ClipDepthRange::ZeroToOne);
+
+	/**
+	 * @brief Re-allocates the pyramid for a new size.
+	 * @param width Image width in pixels.
+	 * @param height Image height in pixels.
+	 * @param polarity Which end of the depth range is the near plane.
+	 * @param clipDepth Depth range the projection that produced the image uses.
+	 */
+	void reset(std::uint32_t width, std::uint32_t height, DepthPolarity polarity,
+			   Elv::Util::ClipDepthRange clipDepth = Elv::Util::ClipDepthRange::ZeroToOne);
+
+	/**
+	 * @brief Reports whether the pyramid has a level 0 of non-zero size.
+	 * @return True after a successful @ref reset.
+	 */
+	[[nodiscard]] bool isValid() const noexcept { return !levels_.empty(); }
+
+	/**
+	 * @brief Copies a depth image and builds the conservative mip chain.
+	 * @param depth Window-space depth, `width * height` floats, row 0 at NDC `y = +1`.
+	 * @return False when the image does not match the allocated size (the old chain is kept).
+	 */
+	[[nodiscard]] bool build(std::span<const float> depth);
+
+	/**
+	 * @brief Reports whether a depth image has been reduced into the chain.
+	 * @return False after @ref reset and before the first successful @ref build.
+	 *
+	 * An allocated-but-unbuilt chain is full of the reduction's neutral value, which would make
+	 * every candidate look "behind" it. The test therefore refuses to answer until a real image
+	 * has been reduced, and reports `Unknown` (draw it) instead.
+	 */
+	[[nodiscard]] bool isBuilt() const noexcept { return built_; }
+
+	/**
+	 * @brief Number of mip levels, including level 0.
+	 * @return Zero for an empty buffer.
+	 */
+	[[nodiscard]] std::uint32_t levelCount() const noexcept
+	{
+		return static_cast<std::uint32_t>(levels_.size());
+	}
+
+	/**
+	 * @brief Width of one level in texels.
+	 * @param level Mip level; out of range returns zero.
+	 * @return The width, or zero.
+	 */
+	[[nodiscard]] std::uint32_t width(std::uint32_t level = 0) const noexcept;
+
+	/**
+	 * @brief Height of one level in texels.
+	 * @param level Mip level; out of range returns zero.
+	 * @return The height, or zero.
+	 */
+	[[nodiscard]] std::uint32_t height(std::uint32_t level = 0) const noexcept;
+
+	/**
+	 * @brief The polarity the chain was built with.
+	 * @return The depth polarity.
+	 */
+	[[nodiscard]] DepthPolarity polarity() const noexcept { return polarity_; }
+
+	/**
+	 * @brief The clip-space depth range the image's projection uses.
+	 * @return The depth range.
+	 */
+	[[nodiscard]] Elv::Util::ClipDepthRange clipDepthRange() const noexcept { return clipDepth_; }
+
+	/**
+	 * @brief The conservative depth of one texel.
+	 * @param level Mip level; out of range returns zero.
+	 * @param x Texel column.
+	 * @param y Texel row.
+	 * @return The farthest depth of that level's texel, or zero when out of range.
+	 */
+	[[nodiscard]] float conservativeDepth(std::uint32_t level, std::uint32_t x,
+										  std::uint32_t y) const noexcept;
+
+	/**
+	 * @brief Tests a world-space box against the pyramid.
+	 * @param bounds Box in world space.
+	 * @param viewProjection The projection that produced the depth image.
+	 * @return `Occluded` only when the box is behind every tile it covers; `Visible` when any
+	 *         part of it may be in front (or the box is off-screen or crosses the eye plane);
+	 *         `Unknown` when the pyramid is empty.
+	 *
+	 * The box's eight corners are projected; the test is conservative on both axes, so a
+	 * bounding box that is larger than the object is never wrongly hidden.
+	 */
+	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds,
+										const glm::mat4& viewProjection) const noexcept;
+
+private:
+	/// @brief One mip level: size plus row-major depths.
+	struct Level {
+		std::uint32_t width = 0;   ///< Level width in texels.
+		std::uint32_t height = 0;  ///< Level height in texels.
+		std::vector<float> depths; ///< Row-major conservative depths.
+	};
+
+	std::vector<Level> levels_; ///< The mip chain.
+	bool built_ = false;        ///< True once a depth image has been reduced into the chain.
+	DepthPolarity polarity_ = DepthPolarity::ZeroIsNear; ///< Depth direction.
+	Elv::Util::ClipDepthRange clipDepth_ = Elv::Util::ClipDepthRange::ZeroToOne; ///< Clip range.
+};
+
+/**
+ * @brief The seam between "how do we know it is hidden" and "what do we draw".
+ *
+ * A renderer holds one of these, culls against it, and does not care whether the answer came
+ * from a depth pyramid or from a query pool. `Unknown` is not an error: it means "no answer
+ * yet", and the only safe response is to draw.
+ */
+class MH_LOTTE_API OcclusionGate
+{
+public:
+	/// @brief Virtual destructor for the polymorphic gate.
+	virtual ~OcclusionGate();
+
+	/// @brief Gates own a device-side resource; copying one would alias it.
+	OcclusionGate(const OcclusionGate&) = delete;
+	/// @brief Gates own a device-side resource; copying one would alias it.
+	OcclusionGate& operator=(const OcclusionGate&) = delete;
+
+	/**
+	 * @brief Reports whether the gate has an answer for this frame.
+	 * @return False for an empty pyramid, a stale query pool or an unwired source.
+	 */
+	[[nodiscard]] virtual bool isReady() const noexcept = 0;
+
+	/**
+	 * @brief Tests one candidate.
+	 * @param bounds World-space bounds of the candidate.
+	 * @return `Occluded` only when it is proven hidden; `Visible` and `Unknown` both mean
+	 *         "draw it".
+	 */
+	[[nodiscard]] virtual OcclusionVerdict test(const Elv::Util::Aabb& bounds) const = 0;
+
+protected:
+	/// @brief Constructs a gate; only derived classes may create one.
+	OcclusionGate() = default;
+};
+
+/**
+ * @brief The hierarchy as a gate: last frame's depth, tested on the CPU.
+ *
+ * This is the "more sophisticated than a depth prepass" source from the culling note: a
+ * conservative min/max chain over a depth image, sampled on the CPU, needs no query pool, no
+ * extra draw and no frame of latency beyond the one the image already has.
+ */
+class MH_LOTTE_API HierarchicalOcclusionGate final : public OcclusionGate
+{
+public:
+	/**
+	 * @brief Binds a pyramid and the matrix that produced it.
+	 * @param buffer Pyramid to test against; may be null, which reads as `Unknown`.
+	 * @param viewProjection The projection that filled @p buffer; may be null.
+	 * @warning Both pointers must outlive the gate; the gate copies neither.
+	 */
+	HierarchicalOcclusionGate(const HierarchicalDepthBuffer* buffer,
+							  const glm::mat4* viewProjection) noexcept;
+
+	/**
+	 * @brief Reports whether both the pyramid and the matrix are present.
+	 * @return True when @ref test can answer.
+	 */
+	[[nodiscard]] bool isReady() const noexcept override;
+
+	/**
+	 * @brief Tests one candidate against the pyramid.
+	 * @param bounds World-space bounds of the candidate.
+	 * @return The pyramid's verdict, or `Unknown` when the gate is not ready.
+	 */
+	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds) const override;
+
+private:
+	const HierarchicalDepthBuffer* buffer_ = nullptr; ///< Borrowed pyramid.
+	const glm::mat4* viewProjection_ = nullptr;       ///< Borrowed projection.
+};
+
+/**
+ * @brief The query-pool gate: the contract for Kaldi's occlusion queries.
+ *
+ * The intended sequence per candidate, once a renderer wires this up, is the classic one:
+ *
+ * 1. `QueryPool::reset` the frame's range at the start of the frame;
+ * 2. for each candidate, `QueryPool::begin(query)` and draw its bounding proxy (the
+ *    simplified asset, or just a box) into the depth buffer;
+ * 3. `QueryPool::end(query)`;
+ * 4. `QueryPool::readResults` an earlier frame's range, because a query's answer is only
+ *    available after the GPU finished that frame. The gate therefore lags by the number of
+ *    frames in flight, and a candidate with no resolved result yet reads as `Unknown`.
+ *
+ * Until that wiring exists this gate reports `Unknown` for everything - which costs the
+ * occlusion test and nothing else, because "unknown" means "draw".
+ *
+ * @warning Not wired to a backend. `Kaldi` exposes the whole vocabulary
+ *          (`CreateQueryPool`, `ResetQueryPool`, `BeginQuery`, `EndQuery`,
+ *          `ReadQueryResults`) and `Kld::HalCapabilities::supportsQueries` reports whether a
+ *          device can do it, but no renderer records or resolves those queries yet.
+ */
+class MH_LOTTE_API QueryOcclusionGate final : public OcclusionGate
+{
+public:
+	/// @brief Constructs an unwired gate.
+	QueryOcclusionGate() = default;
+
+	/**
+	 * @brief Reports whether results are available.
+	 * @return Always false until the gate is wired to a query pool.
+	 */
+	[[nodiscard]] bool isReady() const noexcept override { return false; }
+
+	/**
+	 * @brief Tests one candidate.
+	 * @param bounds World-space bounds of the candidate; unused while unwired.
+	 * @return Always `Unknown`.
+	 */
+	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds) const override;
+};
+
+/**
+ * @brief Culls a list of boxes: frustum first, then the occlusion gate.
+ * @param frustum Frustum to reject against.
+ * @param gate Optional occlusion gate; null means "frustum only".
+ * @param boxes Candidate boxes, in the caller's storage order.
+ * @param visible Destination for the surviving indices; its length caps the result.
+ * @return The number of indices written.
+ *
+ * The order matters and is the reason this helper exists: the frustum test is six
+ * comparisons and the occlusion test is a projection plus a few texel reads, so the cheaper
+ * rejection runs first. A gate that is not ready is skipped entirely rather than asked for
+ * `Unknown` per candidate.
+ */
+MH_LOTTE_API std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* gate,
+								   std::span<const Elv::Util::Aabb> boxes,
+								   std::span<std::uint32_t> visible) noexcept;
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTEOCCLUSION_HPP
