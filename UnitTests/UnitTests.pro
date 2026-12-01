@@ -420,6 +420,7 @@ SOURCES += \
     tests/AssimpMeshTests.cpp \
     tests/BackendConfigTests.cpp \
     tests/BitStreamTests.cpp \
+    tests/PingPongTests.cpp \
     tests/ColorGradingTests.cpp \
     tests/RenderTargetTests.cpp \
     tests/CameraTests.cpp \

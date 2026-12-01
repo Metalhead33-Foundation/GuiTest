@@ -359,7 +359,9 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 - **Bloom** - *Tier 2, cheap and enormous.* A downsampled bright-pass chain with a tent/dual
   filter and a weighted upsample. The "physically based" refinement (a mip chain weighted by
   exposure, energy-conserving rather than additive) is a tuning change, not a new structure;
-  the quality difference lives in the filter kernels and in the HDR target existing at all.
+  the quality difference lives in the filter kernels and in the HDR target existing at all. The
+  primitives it is assembled from - separable box/Gaussian, Kawase downsampling, and the ping-pong
+  buffer every multi-pass blur needs - are worked through in [`BLUR.md`](BLUR.md).
 - **Depth of field with bokeh** - *Planned (tier 2, after bloom).* A circle of confusion from
   depth, a scatter-as-gather blur with a polygonal or golden-angle kernel for the bokeh shape,
   and a tiled gather for wide apertures at playable cost. It needs a depth buffer at full

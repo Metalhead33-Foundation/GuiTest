@@ -2,7 +2,7 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 11 — 2026-11-30). Eleven notes cover the graphics stack: a hands-on
+Status: index (revision 12 — 2026-12-01). Twelve notes cover the graphics stack: a hands-on
 guide to the HAL, the shading-language policy (HLSL first, WGSL supported, both compiled
 offline by host tools), the offline-shader experiment that made compilation a build step,
 shader caching (the driver's linked program - the one cache that still runs), a measured
@@ -27,6 +27,7 @@ module pages; these notes hold the reasoning a header comment cannot carry.
 | \subpage doc_culling | Bounds in Elvavena, the frustum-plane extraction and its depth-convention split, the ADL extension point that keeps the culler agnostic about world representation, and the two occlusion sources behind one gate with the conservative depth-pyramid rule. |
 | \subpage doc_frame_graph | What a frame graph is (and why it is not a scene graph), the interface and the linear scheduler that proves producer binding, hazard reporting and cycle refusal, and the barrier/aliasing/async features that are deferred on purpose. |
 | \subpage doc_materials | **One** material model with two border dialects - glTF 2.0 (opt-in fastgltf) and the Quake-style `.lss` surface script - plus the mesh pipeline built on the same channel vocabulary: `MeshData`, the three producers (glTF accessors, `aiMesh`, `.lmesh`), the `.lmesh` binary and its device-level compression story, the divergence table from Quake 3 and Call of Duty, the glTF 1.0 up-conversion plan, and the deferred animation/skin/instancing/morph plan. |
+| \subpage doc_blur | **The blur family, and the two-buffer pattern every multi-pass effect needs.** The implemented ping-pong buffer (`GFX/LtePingPong`), box blur and why the separable form is the same convolution at 95.122 % fewer taps, why repeated boxes approximate a Gaussian (variances add), Gaussian separability and support, Kawase downsampling with bilinear midpoint taps (25 -> 9), and why bokeh is not separable and not a box - plus the order the engine will build them in |
 | \subpage doc_rendering_roadmap | **What the renderer still needs, in the order it can be built.** The three missing seams (camera, a pass that owns a target, a surface function), the six dependency tiers, then each family in turn - surface detail (normal/parallax/shells), the BRDF ladder and area lights, shadows, SSAO and reflections, radiance cascades, transparency and the honest answer to "does deferred kill OIT?", HDR/tonemap/bloom/DOF/motion blur/AA, instancing and GPU-driven draws, sky/water/particles - each with the API it stands on, the five-target constraint, and the test it ships with. Ends with the late-1990s feature checklist mapped to modern replacements, the first five pull requests, and what is refused. |
 
 The module pages these notes describe:
