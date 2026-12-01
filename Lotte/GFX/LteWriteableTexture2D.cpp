@@ -75,23 +75,45 @@ WriteableTexture2D WriteableTexture2D::create(ResourceFactory& factory, std::uin
 WriteableTexture2D WriteableTexture2D::fromDecodeTarget(
 	ResourceFactory& factory, const Euph::Media::Image::DecodeTarget& source)
 {
-	return fromRgba8(factory, toRgba8(source));
+	return fromRgba8(factory, Lotte::Gfx::toRgba8(source));
 }
 
 WriteableTexture2D WriteableTexture2D::fromRgba8(ResourceFactory& factory, Rgba8Image image)
 {
-	if (!image.isValid()) {
+	const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
+	const std::span<const Euph::Media::Image::PixelRGBA_U8> source = image.getPixels();
+	if (dimensions.width == 0 || dimensions.height == 0 || source.empty()) {
 		throw std::invalid_argument("WriteableTexture2D: the RGBA8 image is invalid");
 	}
-	const std::uint16_t width = image.width;
-	const std::uint16_t height = image.height;
+	if (dimensions.width > 0xFFFFu || dimensions.height > 0xFFFFu) {
+		throw std::invalid_argument("WriteableTexture2D: the image exceeds the 16-bit extent limit");
+	}
+	const std::uint16_t width = static_cast<std::uint16_t>(dimensions.width);
+	const std::uint16_t height = static_cast<std::uint16_t>(dimensions.height);
 	Texture texture = factory.createTexture2D(surfaceFormat, width, height, nullptr, {});
-	auto pixels = std::make_shared<std::vector<std::uint8_t> >(std::move(image.pixels));
+	// The proxy's mirror is the *upload payload*, so it stays a byte buffer even though the
+	// source is a typed image: `UpdateTexture2D` takes bytes, and `PixelRGBA_U8` is R,G,B,A in
+	// memory, which is exactly what `surfaceFormat` declares.
+	const auto* bytes = reinterpret_cast<const std::uint8_t*>(source.data());
+	auto pixels = std::make_shared<std::vector<std::uint8_t> >(
+		bytes, bytes + source.size() * sizeof(source.front()));
 	factory.retain(pixels);
 	WriteableTexture2D result(std::move(texture), std::move(pixels), width, height);
 	result.markAllDirty();
 	result.recordUpdate();
 	return result;
+}
+
+bool WriteableTexture2D::blitRgba8(const Rgba8Image& source, std::uint16_t x, std::uint16_t y)
+{
+	const Euph::Media::Image::ImageDimensions& dimensions = source.getDimensions();
+	if (dimensions.width == 0 || dimensions.height == 0 || dimensions.width > 0xFFFFu ||
+		dimensions.height > 0xFFFFu) {
+		return false;
+	}
+	return blitRgba8(reinterpret_cast<const std::uint8_t*>(source.getPixels().data()),
+					 static_cast<std::uint16_t>(dimensions.width),
+					 static_cast<std::uint16_t>(dimensions.height), x, y);
 }
 
 bool WriteableTexture2D::isValid() const noexcept

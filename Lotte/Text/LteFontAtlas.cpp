@@ -125,7 +125,8 @@ void FontAtlas::stampGlyph(char32_t codePoint, const StoredCharacter& glyph,
 								 std::to_string(static_cast<std::uint32_t>(codePoint)) + ": " +
 								 error.what());
 	}
-	if (image.width != tileSize_ || image.height != tileSize_) {
+	const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
+	if (dimensions.width != tileSize_ || dimensions.height != tileSize_) {
 		throw std::runtime_error("FontAtlas: decoded tile for U+" +
 								 std::to_string(static_cast<std::uint32_t>(codePoint)) +
 								 " is not " + std::to_string(tileSize_) + "x" +
@@ -134,8 +135,7 @@ void FontAtlas::stampGlyph(char32_t codePoint, const StoredCharacter& glyph,
 	if (target.page >= pages_.size()) {
 		throw std::runtime_error("FontAtlas: invalid target page");
 	}
-	if (!pages_[target.page].texture.blitRgba8(image.pixels.data(), image.width, image.height,
-											   target.x, target.y)) {
+	if (!pages_[target.page].texture.blitRgba8(image, target.x, target.y)) {
 		throw std::runtime_error("FontAtlas: failed to stamp a glyph tile");
 	}
 	pendingUploads_ = true;

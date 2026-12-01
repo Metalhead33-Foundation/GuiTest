@@ -42,6 +42,25 @@ Texture ResourceFactory::createTexture2D(Kld::TextureFormat format, std::uint16_
 			width, height, pixels);
 }
 
+Texture ResourceFactory::createTexture3D(Kld::TextureFormat format, std::uint16_t width,
+					 std::uint16_t height, std::uint16_t depth,
+					 const void* pixels, TextureCreateOptions options)
+{
+	requireTextureExtents(width, height);
+	if (depth == 0) {
+		throw std::invalid_argument("ResourceFactory: a 3D texture needs a non-zero depth");
+	}
+	if (options.mipLevels > 1 && !options.generateMipmaps) {
+		// `CreateTexture3D` carries only the flag; a level count it cannot express has to be
+		// refused instead of quietly becoming "no mips".
+		throw std::invalid_argument(
+			"ResourceFactory: a 3D texture cannot be given an explicit mip count");
+	}
+	return KldOopDetail::createTexture3D(*commands_, format,
+						 options.generateMipmaps || options.mipLevels > 1, width,
+						 height, depth, pixels);
+}
+
 Texture ResourceFactory::createTexture2D(const Euph::Media::Image::DecodeTarget& source,
 					 TextureCreateOptions options)
 {

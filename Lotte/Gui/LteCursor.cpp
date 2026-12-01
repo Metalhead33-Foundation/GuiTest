@@ -103,7 +103,10 @@ AlphaCoverage AlphaCoverage::fromDecodeTarget(
 	const Euph::Media::Image::DecodeTarget& source)
 {
 	const Gfx::Rgba8Image image = Gfx::toRgba8(source);
-	return fromRgba8(image.pixels.data(), image.width, image.height);
+	const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
+	return fromRgba8(reinterpret_cast<const std::uint8_t*>(image.getPixels().data()),
+					 static_cast<std::uint16_t>(dimensions.width),
+					 static_cast<std::uint16_t>(dimensions.height));
 }
 
 bool AlphaCoverage::isOpaque(std::uint16_t x, std::uint16_t y, float threshold) const noexcept

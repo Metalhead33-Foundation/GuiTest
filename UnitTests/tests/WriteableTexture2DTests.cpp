@@ -11,7 +11,9 @@
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
+#include <Euphemy/Media/Image/EuphClut.hpp>
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -194,3 +196,33 @@ TEST_CASE("A decoded BGRA image becomes RGBA on the CPU side", "[gui][texture]")
 }
 
 
+
+TEST_CASE("A 3D texture records one create command", "[texture][clut]")
+{
+Lotte::CommandBuffer commands;
+Lotte::Gfx::ResourceFactory factory(commands);
+const Euph::Media::Image::Clut lut = Euph::Media::Image::Clut::identity(4);
+REQUIRE(lut.valid());
+const std::span<const Euph::Media::Image::PixelRGBA_U8> voxels = lut.voxels();
+
+const Lotte::Texture texture =
+factory.createTexture3D(lut.format(), 4, 4, 4, voxels.data());
+REQUIRE(texture.id() != 0);
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+const auto created = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+return op.opcode == Kld::Opcode::CreateTexture3D;
+});
+REQUIRE(created != ops.end());
+CHECK(created->opt.opCreateTexture3D.width == 4);
+CHECK(created->opt.opCreateTexture3D.height == 4);
+CHECK(created->opt.opCreateTexture3D.depth == 4);
+CHECK(created->opt.opCreateTexture3D.format == Euph::Media::Image::Format::RGBA8U);
+// The payload is the CLUT's own storage: no copy, so the cube must outlive submission.
+	CHECK(created->opt.opCreateTexture3D.pixels == static_cast<const void*>(voxels.data()));
+
+	// The 3D create command carries only a generate-mipmaps flag, so an explicit level count
+	// it cannot describe is refused instead of silently dropped.
+	CHECK_THROWS(factory.createTexture3D(lut.format(), 4, 4, 4, nullptr,
+									 Lotte::Gfx::TextureCreateOptions { 2, false }));
+	CHECK_THROWS(factory.createTexture3D(lut.format(), 4, 4, 0, nullptr));
+}

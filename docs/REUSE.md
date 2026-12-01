@@ -109,7 +109,7 @@ the dithering path the pixel type already had, the raw-pointer atlas lost the ro
 the ladder hard-coded one interpolation order instead of using the one the image sampler uses
 for its bilinear case. All four were replaced.
 
-### 5.2 The Lotte GUI/procedural image path (open)
+### 5.2 The Lotte GUI/procedural image path (fixed)
 
 The same question was then asked of `Lotte/Procedural` and `Lotte/GFX`, and the answer is
 mixed - which is exactly why the audit is written down instead of assumed.
@@ -128,21 +128,25 @@ mixed - which is exactly why the audit is written down instead of assumed.
 | `Procedural::toDecodeTarget(Rgba8Image)` | `Euph::Media::Image::fromImageToDecodeTarget(Image2D<...>)` | a second image-to-decode-target bridge |
 | the canvas' private `toByte(value)` | `Elv::Util::toUnorm8`, and `PixelRGBA_U8::fromKernel`/`fromKernelDithered` | the final write silently skips the **dithered** quantisation the pixel type exists to provide |
 
-**The plan, in dependency order** (it is one change, not four):
+**What was done about it**, in dependency order - one change, not four:
 
-1. add `Euphemy/Media/Image/EuphImageConvert.hpp` with the RGBA8 converter (`isRgba8Convertible`,
-   `toRgba8(DecodeTarget) -> Image2D<PixelRGBA_U8>`), moving the logic out of Lotte;
-2. delete `Gfx::Rgba8Image` and make every site name `Image2D<PixelRGBA_U8>`: `LteCursor.cpp`,
-   `LteSurfaceCanvas.{hpp,cpp}`, `LteGuiAtlas.{hpp,cpp}`, `LteWriteableTexture2D.{hpp,cpp}`,
-   `LteFontAtlas.cpp`, `Sandbox/GuiScene.{hpp,cpp}`, `ProceduralAtlasTests`,
-   `ThemedWidgetTests`;
-3. replace `toDecodeTarget` with `fromImageToDecodeTarget` and `toByte` with
-   `fromKernel`/`fromKernelDithered`, and rewrite the atlas blit in kernel space
-   (`toKernel`/`fromKernel`) instead of per-channel byte arithmetic.
+1. `Euphemy/Media/Image/EuphImageConvert.{hpp,cpp}` now owns the conversion
+   (`isRgba8Convertible`, `toRgba8(DecodeTarget) -> Image2D<PixelRGBA_U8>`), and Lotte's header
+   is reduced to the alias plus a throwing wrapper.
+2. `Gfx::Rgba8Image` is **gone**: it is a `using` for `Image2D<PixelRGBA_U8>`, and every site
+   (`LteCursor`, `LteSurfaceCanvas`, `LteGuiAtlas`, `LteWriteableTexture2D`, `LteFontAtlas`,
+   `Sandbox/GuiScene`, `Sandbox/GameSystem`, `Sandbox/ThemeDemo`, `ProceduralAtlasTests`,
+   `ThemedWidgetTests`) now names that type.
+3. `Procedural::toDecodeTarget` delegates to `fromImageToDecodeTarget`; the canvas writes
+   through the typed pixel instead of byte arithmetic; the atlas blit composites in kernel
+   space (`toKernel`/`fromKernel`), which also means the 8-bit quantisation is the pixel
+   type's.
 
-Step 2 is 27 references across 13 files, which is why it has not been half-done: a type change
-that lands in some files and not others does not compile, so it is queued as one reviewable
-change rather than smuggled into a feature commit.
+**One latent bug had to be fixed first**, and it is the reason this was not a rename: the
+field list of `PixelRGBA` was copied from `PixelBGRA`, so a `PixelRGBA_U8` claimed
+`Format::RGBA8U` while storing B,G,R,A. A typed image therefore uploaded with red and blue
+swapped. The fields are R,G,B,A in memory now, which is what the format id promises and what
+`Image2D<PixelRGBA_U8>` needs to be the thing Lotte stores.
 
 ## 6. What this rule is not
 

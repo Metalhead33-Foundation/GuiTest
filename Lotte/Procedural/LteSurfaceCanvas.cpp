@@ -129,11 +129,11 @@ void SurfaceCanvas::blit(const SurfaceCanvas& source, glm::ivec2 destination)
 
 Gfx::Rgba8Image SurfaceCanvas::shade(const ShadeOptions& options) const
 {
-	Gfx::Rgba8Image image;
-	if (!isValid()) return image;
+	if (!isValid()) return Gfx::Rgba8Image();
 	const int width = static_cast<int>(widthValue);
 	const int height = static_cast<int>(heightValue);
 	const std::size_t count = texels.size();
+	Gfx::Rgba8Image image(static_cast<unsigned>(width), static_cast<unsigned>(height));
 
 	// The normal comes from the height field, so the height field is what gets blurred
 	// for the ambient-occlusion term: a pixel lower than its neighbourhood sits in a pit.
@@ -164,9 +164,6 @@ Gfx::Rgba8Image SurfaceCanvas::shade(const ShadeOptions& options) const
 
 	const glm::fvec3 light = glm::normalize(options.lightDirection);
 	const glm::fvec3 half = glm::normalize(light + glm::fvec3(0.0f, 0.0f, 1.0f));
-	image.width = static_cast<std::uint16_t>(widthValue);
-	image.height = static_cast<std::uint16_t>(heightValue);
-	image.pixels.assign(count * 4u, 0u);
 
 	const auto sampleHeight = [&](int x, int y) {
 		return heightField[std::size_t(std::clamp(y, 0, height - 1)) * width +
@@ -210,10 +207,11 @@ Gfx::Rgba8Image SurfaceCanvas::shade(const ShadeOptions& options) const
 			const float coverage = 1.0f - (1.0f - alpha) * (1.0f - emissive);
 			const float finalAlpha = coverage + (1.0f - coverage) * shadowAlpha;
 			if (finalAlpha < 1.0e-4f) continue;
-			image.pixels[index * 4u + 0u] = toByte(premultiplied.r / finalAlpha);
-			image.pixels[index * 4u + 1u] = toByte(premultiplied.g / finalAlpha);
-			image.pixels[index * 4u + 2u] = toByte(premultiplied.b / finalAlpha);
-			image.pixels[index * 4u + 3u] = toByte(finalAlpha);
+			Euph::Media::Image::PixelRGBA_U8& out = image.getPixels()[index];
+			out.r = toByte(premultiplied.r / finalAlpha);
+			out.g = toByte(premultiplied.g / finalAlpha);
+			out.b = toByte(premultiplied.b / finalAlpha);
+			out.a = toByte(finalAlpha);
 		}
 	}
 	return image;
@@ -221,14 +219,9 @@ Gfx::Rgba8Image SurfaceCanvas::shade(const ShadeOptions& options) const
 
 Euph::Media::Image::DecodeTarget toDecodeTarget(const Gfx::Rgba8Image& image)
 {
-	Euph::Media::Image::DecodeTarget target;
-	if (!image.isValid()) return target;
-	target.setFormat(Euph::Media::Image::Format::RGBA8U);
-	Euph::Media::Image::Frame& frame = target.addFrame(image.width, image.height);
-	frame.stride = static_cast<unsigned>(image.rowBytes());
-	frame.data.assign(reinterpret_cast<const std::byte*>(image.pixels.data()),
-	reinterpret_cast<const std::byte*>(image.pixels.data()) + image.pixels.size());
-	return target;
+	// The image is Euphemy's typed image, so the bridge is Euphemy's as well: this used to
+	// rebuild a Frame by hand and get the stride and the format from a Lotte struct.
+	return Euph::Media::Image::fromImageToDecodeTarget(image);
 }
 
 } // namespace Procedural

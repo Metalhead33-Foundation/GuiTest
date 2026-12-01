@@ -28,8 +28,9 @@ using namespace Lotte::Procedural;
 std::size_t coveredPixels(const Lotte::Gfx::Rgba8Image& image)
 {
 	std::size_t covered = 0;
-	for (std::size_t index = 3; index < image.pixels.size(); index += 4) {
-		if (image.pixels[index] > 8) ++covered;
+	const std::span<const Euph::Media::Image::PixelRGBA_U8> pixels = image.getPixels();
+	for (const Euph::Media::Image::PixelRGBA_U8& pixel : pixels) {
+		if (pixel.a > 8) ++covered;
 	}
 	return covered;
 }
@@ -48,11 +49,11 @@ std::size_t coveredPixels(const Lotte::Gfx::Rgba8Image& image)
 double directionalRoughness(const Lotte::Gfx::Rgba8Image& image, const GuiAtlasRect& rect,
 							int stepX, int stepY)
 {
-	const auto luminance = [&image](std::uint32_t x, std::uint32_t y) {
-		const std::size_t index = (std::size_t(y) * image.width + x) * 4u;
-		return (double(image.pixels[index]) + double(image.pixels[index + 1]) +
-				double(image.pixels[index + 2])) /
-			   3.0;
+	const auto pixels = image.getPixels();
+	const std::uint32_t width = image.getDimensions().width;
+	const auto luminance = [pixels, width](std::uint32_t x, std::uint32_t y) {
+		const Euph::Media::Image::PixelRGBA_U8& pixel = pixels[std::size_t(y) * width + x];
+		return (double(pixel.r) + double(pixel.g) + double(pixel.b)) / 3.0;
 	};
 	double total = 0.0;
 	std::size_t count = 0;
@@ -81,7 +82,8 @@ double partCoverage(const Lotte::Gfx::Rgba8Image& image, const GuiAtlasRect& rec
 	std::size_t covered = 0;
 	for (std::uint32_t y = rect.y; y < rect.y + rect.height; ++y) {
 		for (std::uint32_t x = rect.x; x < rect.x + rect.width; ++x) {
-			if (image.pixels[(std::size_t(y) * image.width + x) * 4u + 3u] > 8) ++covered;
+			if (image.getPixels()[std::size_t(y) * image.getDimensions().width + x].a > 8)
+				++covered;
 		}
 	}
 	return double(covered) / (double(rect.width) * double(rect.height));
@@ -99,11 +101,12 @@ glm::dvec3 meanColour(const Lotte::Gfx::Rgba8Image& image, const GuiAtlasRect& r
 	std::size_t count = 0;
 	for (std::uint32_t y = rect.y; y < rect.y + rect.height; ++y) {
 		for (std::uint32_t x = rect.x; x < rect.x + rect.width; ++x) {
-			const std::size_t index = (std::size_t(y) * image.width + x) * 4u;
-			if (image.pixels[index + 3u] <= 8) continue;
-			for (std::size_t channel = 0; channel < 3; ++channel) {
-				sum[channel] += double(image.pixels[index + channel]);
-			}
+			const Euph::Media::Image::PixelRGBA_U8& pixel =
+				image.getPixels()[std::size_t(y) * image.getDimensions().width + x];
+			if (pixel.a <= 8) continue;
+			sum[0] += double(pixel.r);
+			sum[1] += double(pixel.g);
+			sum[2] += double(pixel.b);
 			++count;
 		}
 	}
@@ -120,20 +123,21 @@ TEST_CASE("Procedural atlas: every part has a rectangle and the image is shaded"
 	settings.atlasWidth = 512;
 	const GuiAtlas atlas = buildGuiAtlas(settings);
 
-	REQUIRE(atlas.image.isValid());
+	REQUIRE(atlas.image.getDimensions().width > 0);
+	REQUIRE(atlas.image.getDimensions().height > 0);
 	REQUIRE(atlas.parts.size() == GuiAtlasPartCount);
 	for (std::size_t index = 0; index < GuiAtlasPartCount; ++index) {
 		REQUIRE(atlas.find(static_cast<GuiAtlasPart>(index)) != nullptr);
 		const GuiAtlasRect* rect = atlas.find(static_cast<GuiAtlasPart>(index));
 		REQUIRE(rect->width > 0);
 		REQUIRE(rect->height > 0);
-		REQUIRE(rect->x + rect->width <= atlas.image.width);
-		REQUIRE(rect->y + rect->height <= atlas.image.height);
+		REQUIRE(rect->x + rect->width <= atlas.image.getDimensions().width);
+		REQUIRE(rect->y + rect->height <= atlas.image.getDimensions().height);
 	}
 	// A shaded atlas is mostly transparent (the margins) but not empty.
 	const std::size_t covered = coveredPixels(atlas.image);
 	REQUIRE(covered > 0);
-	REQUIRE(covered < atlas.image.pixels.size() / 4);
+	REQUIRE(covered < atlas.image.getPixels().size());
 }
 
 TEST_CASE("Procedural atlas: the same settings reproduce the same bytes", "[procedural]")
@@ -149,13 +153,20 @@ TEST_CASE("Procedural atlas: the same settings reproduce the same bytes", "[proc
 	settings.parchmentHeight = 64;
 	const GuiAtlas first = buildGuiAtlas(settings);
 	const GuiAtlas second = buildGuiAtlas(settings);
-	REQUIRE(first.image.width == second.image.width);
-	REQUIRE(first.image.height == second.image.height);
-	REQUIRE(first.image.pixels == second.image.pixels);
+	REQUIRE(first.image.getDimensions().width == second.image.getDimensions().width);
+	REQUIRE(first.image.getDimensions().height == second.image.getDimensions().height);
+	REQUIRE(std::equal(first.image.getPixels().begin(), first.image.getPixels().end(),
+						 second.image.getPixels().begin(),
+						 [](const auto& a, const auto& b) {
+							 return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+						 }));
 
 	settings.seed = 78;
 	const GuiAtlas other = buildGuiAtlas(settings);
-	REQUIRE(other.image.pixels != first.image.pixels);
+	REQUIRE_FALSE(std::equal(other.image.getPixels().begin(), other.image.getPixels().end(),
+							 first.image.getPixels().begin(), [](const auto& a, const auto& b) {
+								 return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+							 }));
 }
 
 TEST_CASE("Procedural atlas: the manifest names round-trip", "[procedural]")
@@ -179,12 +190,12 @@ TEST_CASE("Procedural canvas: a painted layer shades to a covered image", "[proc
 	canvas.paint(roundedBox(glm::fvec2(4.0f, 4.0f), glm::fvec2(28.0f, 28.0f), 3.0f), material);
 
 	const Lotte::Gfx::Rgba8Image image = canvas.shade();
-	REQUIRE(image.isValid());
+	REQUIRE(image.getDimensions().width > 0);
 	// The centre is covered and opaque; the corner is not.
-	const std::size_t centre = (std::size_t(16) * 32 + 16) * 4;
+	const std::size_t centre = std::size_t(16) * 32 + 16;
 	const std::size_t corner = 0;
-	REQUIRE(image.pixels[centre + 3] > 200);
-	REQUIRE(image.pixels[corner + 3] < 16);
+	REQUIRE(image.getPixels()[centre].a > 200);
+	REQUIRE(image.getPixels()[corner].a < 16);
 
 	const Euph::Media::Image::DecodeTarget target = toDecodeTarget(image);
 	REQUIRE(target.getFormat() == Euph::Media::Image::Format::RGBA8U);
@@ -243,15 +254,16 @@ TEST_CASE("Procedural SDF: outline() paints a frame, not the whole canvas", "[pr
 	SurfaceCanvas canvas(160, 120);
 	canvas.paint(band, flatMaterial(glm::fvec3(0.8f, 0.6f, 0.4f)));
 	const Lotte::Gfx::Rgba8Image image = canvas.shade(ShadeOptions{});
-	REQUIRE(image.isValid());
+	REQUIRE(image.getDimensions().width > 0);
 	const std::size_t covered = coveredPixels(image);
 	REQUIRE(covered > 0);
 	// Before the SDF fix the whole canvas matched and every pixel was covered;
 	// a frame around a 120x80 box with a 7 px stroke is a third of it.
-	REQUIRE(covered < std::size_t(image.width) * image.height / 2);
+	REQUIRE(covered < std::size_t(image.getDimensions().width) *
+							 image.getDimensions().height / 2);
 	// The middle of the sheet stays empty; the frame itself is opaque.
-	REQUIRE(image.pixels[(std::size_t(60) * image.width + 80) * 4 + 3] == 0);
-	REQUIRE(image.pixels[(std::size_t(60) * image.width + 20) * 4 + 3] > 128);
+	REQUIRE(image.getPixels()[std::size_t(60) * image.getDimensions().width + 80].a == 0);
+	REQUIRE(image.getPixels()[std::size_t(60) * image.getDimensions().width + 20].a > 128);
 }
 
 TEST_CASE("Procedural atlas: the parchment face is not a diagonal grating", "[procedural]")
@@ -318,7 +330,7 @@ TEST_CASE("Procedural atlas: every element type the reference forges drew is gen
 	const auto centreGreen = [&atlas](const GuiAtlasRect& rect) {
 		const std::uint32_t x = rect.x + rect.width / 2;
 		const std::uint32_t y = rect.y + rect.height / 2;
-		return atlas.image.pixels[(std::size_t(y) * atlas.image.width + x) * 4u + 1u];
+		return atlas.image.getPixels()[std::size_t(y) * atlas.image.getDimensions().width + x].g;
 	};
 	REQUIRE(centreGreen(*empty) != centreGreen(*checked));
 }
@@ -334,8 +346,11 @@ TEST_CASE("Procedural atlas: the CSS bevel and tint reach the generated skin", "
 	themed.bevelWidth = 6.0f;
 	themed.faceTint = glm::fvec3(0.870f, 0.894f, 1.0f);
 	const GuiAtlas tinted = buildGuiAtlas(themed);
-	REQUIRE(tinted.image.isValid());
-	REQUIRE(tinted.image.pixels != baseline.image.pixels);
+	REQUIRE(tinted.image.getDimensions().width > 0);
+	REQUIRE_FALSE(std::equal(tinted.image.getPixels().begin(), tinted.image.getPixels().end(),
+							  baseline.image.getPixels().begin(), [](const auto& a, const auto& b) {
+								  return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+							  }));
 
 	const GuiAtlasRect* panel = baseline.find(GuiAtlasPart::Panel);
 	const GuiAtlasRect* tintedPanel = tinted.find(GuiAtlasPart::Panel);

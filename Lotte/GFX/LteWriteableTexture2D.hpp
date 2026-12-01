@@ -171,6 +171,19 @@ public:
 		       std::uint16_t x = 0, std::uint16_t y = 0);
 
 	/**
+	 * @brief Copies a typed RGBA8 image into the surface.
+	 * @param source Image to stamp; its dimensions give the copy size.
+	 * @param x Destination left edge.
+	 * @param y Destination top edge.
+	 * @return True when at least one pixel was written.
+	 *
+	 * The typed overload of the raw-pointer stamp: an atlas or a font glyph is an
+	 * `Image2D<PixelRGBA_U8>`, and passing it through a byte pointer here would make the
+	 * caller do arithmetic the type already knows.
+	 */
+	bool blitRgba8(const Rgba8Image& source, std::uint16_t x = 0, std::uint16_t y = 0);
+
+	/**
 	 * @brief Extends the dirty rectangle.
 	 * @param x Left edge in pixels.
 	 * @param y Top edge in pixels.
