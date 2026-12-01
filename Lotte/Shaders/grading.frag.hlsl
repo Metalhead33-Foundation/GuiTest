@@ -1,0 +1,95 @@
+// Tonemapping and colour grading for the composite pass.
+//
+// Input: the HDR scene target (`t0`), the optional 3D colour lookup table (`t1`, a Clut cube),
+// and the grade constants. Output: display-referred colour, ready for the output encoding.
+//
+// Order matters and is the one §5.7 of docs/graphics/RENDERING_ROADMAP.md specifies:
+// exposure -> tonemap -> LUT, because a grading table is built for display-referred values.
+
+[[vk::binding(0, 0)]] Texture2D<float4> sceneTexture : register(t0);
+[[vk::binding(1, 0)]] Texture3D<float4> gradLut : register(t1);
+[[vk::binding(0, 1)]] SamplerState gradeSampler : register(s0);
+
+cbuffer GradeConstants : register(b0) {
+    float exposure;
+    float lutStrength;
+    uint toneMap;
+    uint lutEnabled;
+    float flipV;          // 16
+    float gradePadding;   // 20: a float3 here would demand 16-byte alignment
+    float2 gradePadding2; // 24
+};                        // 32 bytes, matching GradeSettings' uniform block
+
+struct VsOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+float3 tonemapReinhard(float3 colour) {
+    return colour / (1.0 + colour);
+}
+
+// Narkowicz's ACES fit, the usual game shortcut for the full ACES RRT+ODT chain.
+float3 tonemapAces(float3 colour) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return saturate((colour * (a * colour + b)) / (colour * (c * colour + d) + e));
+}
+
+// Hable's Uncharted 2 curve, normalised so white stays white.
+float3 tonemapHable(float3 colour) {
+    const float A = 0.15;
+    const float B = 0.50;
+    const float C = 0.10;
+    const float D = 0.20;
+    const float E = 0.02;
+    const float F = 0.30;
+    float3 curve = ((colour * (A * colour + C * B) + D * E) / (colour * (A * colour + B) + D * F)) - E / F;
+    const float white = 11.2;
+    const float3 whiteCurve = ((white * (A * white + C * B) + D * E) / (white * (A * white + B) + D * F)) - E / F;
+    return curve / whiteCurve;
+}
+
+float4 main(VsOutput input) : SV_Target {
+    float2 uv = input.uv;
+    if (flipV > 0.0) {
+        // A y-down backend mirrors the picture; the triangle is symmetric, so the correction
+        // belongs on the texture coordinate.
+        uv.y = 1.0 - uv.y;
+    }
+
+    float3 colour = sceneTexture.Sample(gradeSampler, uv).rgb * exposure;
+
+    if (toneMap == 1) {
+        colour = tonemapReinhard(colour);
+    } else if (toneMap == 2) {
+        colour = tonemapAces(colour);
+    } else if (toneMap == 3) {
+        colour = tonemapHable(colour);
+    }
+
+    colour = saturate(colour);
+
+    if (lutEnabled != 0) {
+        // The cube edge comes from the texture, never from the caller: a size that disagrees
+        // with the bound table would shift the whole grade by half a texel.
+        uint width, height, depth;
+        gradLut.GetDimensions(width, height, depth);
+        const float lutSize = float(depth);
+        if (lutSize > 1.0) {
+            // A LUT's lattice point i is at c = i / (N - 1) (endpoints included), while the
+            // hardware puts texel i at u = (i + 0.5) / N. The half-texel inset maps the
+            // [0, 1] domain onto the texel-centre span, so the fetch lands on lattice
+            // position c * (N - 1) - the same interpolation Clut::sample performs on the CPU.
+            const float scale = (lutSize - 1.0) / lutSize;
+            const float3 coordinate = colour * scale + 0.5 / lutSize;
+            const float3 graded = gradLut.SampleLevel(gradeSampler, coordinate, 0).rgb;
+            colour = lerp(colour, graded, saturate(lutStrength));
+        }
+    }
+
+    return float4(colour, 1.0);
+}

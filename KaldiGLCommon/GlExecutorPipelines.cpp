@@ -474,6 +474,12 @@ Kld::HalStatus CommandExecutor::bindTexture(const Kld::OpBindTexture& op)
 	}
 	GlTextureObject* object = texture(op.texture);
 	if (object == nullptr) {
+		// A render target's colour output is an *image*, not a texture, and a post pass has to
+		// sample it. GL draws no line between the two - both are texture objects - so the lookup
+		// falls through to the image table instead of failing an otherwise valid binding.
+		object = image(op.texture);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("texture", op.texture);
 	}
 	const GLenum target = detail::textureTarget(op.type);

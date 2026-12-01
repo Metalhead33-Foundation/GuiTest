@@ -496,6 +496,11 @@ Kld::HalStatus CommandExecutor::bindTexture(const Kld::OpBindTexture& op)
 	}
 	VkTextureObject* object = texture(op.texture);
 	if (object == nullptr) {
+		// A render target's colour output is an image; sampling it in a post pass is the whole
+		// point of a render-to-texture. Unknown handles still fail below.
+		object = image(op.texture);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("texture", op.texture);
 	}
 	VkImageViewType expected = VK_IMAGE_VIEW_TYPE_2D;
@@ -766,8 +771,12 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 						info.imageView = dummyTexture_.view;
 						if (kind == 0 && slotIndex < 64
 						    && boundTextures_[slotIndex].valid) {
-							if (VkTextureObject* bound = texture(
-								boundTextures_[slotIndex].texture)) {
+							VkTextureObject* bound = texture(
+								boundTextures_[slotIndex].texture);
+							if (bound == nullptr) {
+								bound = image(boundTextures_[slotIndex].texture);
+							}
+							if (bound != nullptr) {
 								info.imageView = bound->view;
 							}
 						}

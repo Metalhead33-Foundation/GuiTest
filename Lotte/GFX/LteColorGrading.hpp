@@ -1,0 +1,154 @@
+#ifndef LTECOLORGRADING_HPP
+#define LTECOLORGRADING_HPP
+/**
+ * @file LteColorGrading.hpp
+ * @brief Tonemapping and the colour-lookup fetch: the composite pass that closes the HDR chain.
+ *
+ * `docs/graphics/RENDERING_ROADMAP.md` §5.7 puts exposure, the tonemap curve and the CLUT in one
+ * pass, in that order, because a grading table is built for display-referred values. §5.10 adds
+ * the LUT itself (`Euph::Media::Image::Clut` -> a 3D texture). This class is that pass: a
+ * fullscreen triangle, two texture bindings (the scene target and the optional LUT), one
+ * sampler, one small uniform block.
+ *
+ * @section lte_grading_cpu_reference The CPU half
+ *
+ * `GradeSettings::shade()` implements the same arithmetic the fragment shader does - exposure,
+ * the same three curves, the same `saturate`, the same LUT coordinate - so the look can be
+ * asserted without a GPU. That is the house pattern (`LteLightClusters`, `EuphClut`), and it is
+ * the only way to test a post effect in a suite that has no device.
+ *
+ * The LUT fetch in the shader insets by half a texel (`(n-1)/n * c + 0.5/n`), which is the
+ * coordinate that lands on texel centres; `Clut::sample` maps `c` to `c * (n - 1)` in index
+ * space, and those are the same interpolation, so the reference uses `Clut::sample` directly.
+ *
+ * @section lte_grading_scene_input What the scene binding is
+ *
+ * It is whatever handle the frame graph hands over: a sampled texture, or a **render target's
+ * colour image**. The backends bind an image where a texture is expected (Kaldi's `bindTexture`
+ * falls through to the image table when the texture table misses), which is what makes
+ * render-to-texture -> post-process work without a copy.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Euphemy/Media/Image/EuphClut.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief The tonemap operator applied before the LUT. */
+enum class ToneMap : std::uint32_t {
+	None = 0,     ///< Linear, clamped.
+	Reinhard = 1, ///< `c / (1 + c)`.
+	Aces = 2,     ///< Narkowicz's ACES fit.
+	Hable = 3     ///< Hable's Uncharted 2 curve, white-normalised.
+};
+
+/** @brief The grade constants, in the layout the shader's uniform block expects. */
+struct GradeSettings {
+	/** @brief Multiplier applied to the HDR colour before the curve. */
+	float exposure = 1.0f;
+	/** @brief Weight of the graded colour, `0` (bypass) to `1` (full). */
+	float lutStrength = 1.0f;
+	/** @brief Curve applied after exposure. */
+	ToneMap toneMap = ToneMap::None;
+	/** @brief Whether the LUT binding is sampled at all. */
+	bool lutEnabled = false;
+
+	/**
+	 * @brief The CPU reference of the fragment shader.
+	 * @param hdr Linear HDR colour from the scene target.
+	 * @param lut Optional table; ignored unless @ref lutEnabled is set.
+	 * @return Display-referred colour in `[0, 1]`.
+	 */
+	[[nodiscard]] MH_LOTTE_API glm::fvec3 shade(
+		const glm::fvec3& hdr,
+		const Euph::Media::Image::Clut* lut = nullptr) const;
+};
+
+/**
+ * @brief The composite pass: pipeline, sampler and the uniform block it records with.
+ *
+ * Move-only (the proxies own Kaldi handles). Create it once, then call @ref record each frame.
+ */
+class MH_LOTTE_API ColorGradingPass {
+public:
+	/** @brief Creates an empty, invalid pass. */
+	ColorGradingPass();
+	~ColorGradingPass();
+
+	ColorGradingPass(const ColorGradingPass&) = delete;
+	ColorGradingPass& operator=(const ColorGradingPass&) = delete;
+	ColorGradingPass(ColorGradingPass&&) noexcept;
+	ColorGradingPass& operator=(ColorGradingPass&&) noexcept;
+
+	/**
+	 * @brief Records the pipeline, the sampler and the embedded shader modules.
+	 * @param factory Factory that records the create/destroy commands.
+	 * @param conventions Clip-space conventions of the target; the vertex shader needs the y sign.
+	 * @return The pass.
+	 */
+	static ColorGradingPass create(ResourceFactory& factory,
+								   ClipSpaceConventions conventions = {});
+
+	/** @brief True when the pipeline and the sampler exist. */
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/** @brief The graphics pipeline handle the pass binds. */
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
+
+	/**
+	 * @brief Records one composite draw.
+	 * @param scene Scene target: a texture, or a render target's colour image.
+	 * @param settings Grade constants; identical settings reuse the existing buffer.
+	 * @param lut 3D texture holding the colour cube; `0` binds the pass's identity fallback.
+	 *
+	 * The cube edge is **not** a parameter: the shader reads it from the bound texture
+	 * (`GetDimensions`), so a size that disagrees with the table cannot shift the grade by half a
+	 * texel - the correction the coordinate formula needs (`Clut::sample` uses `c * (N - 1)`, the
+	 * hardware uses texel centres) comes from the texture itself.
+	 * @throws std::logic_error When the pass is invalid.
+	 *
+	 * The commands go to the dispatcher the pass was created with, and every resource the pass
+	 * owns - including the uniform buffer and the fallback cube - belongs to that factory too.
+	 * Handing a second factory in here produced resources whose owning proxies outlived their
+	 * dispatcher, which is a use-after-free the first test run found the hard way.
+	 */
+	void record(Kld::HandleId scene, const GradeSettings& settings, Kld::HandleId lut = 0);
+
+private:
+	struct Uniforms {
+		float exposure = 1.0f;
+		float lutStrength = 1.0f;
+		std::uint32_t toneMap = 0;
+		std::uint32_t lutEnabled = 0;
+		float flipV = 0.0f;
+		/// @brief Unused, keeps the block 16-byte aligned for the backends.
+		float padding[3] { 0.0f, 0.0f, 0.0f };
+	};
+	static_assert(sizeof(Uniforms) == 32, "the grade block must stay one 32-byte uniform block");
+
+	ResourceFactory* factory_ = nullptr;
+	Pipeline pipeline_;
+	Sampler sampler_;
+	/// @brief Identity 3D cube bound at slot 1 when no LUT is supplied (a declared binding
+	/// must always have a descriptor, even when the shader never samples it).
+	std::optional<Texture> fallbackLut_;
+	/// @brief Backing store of `fallbackLut_`: the upload payload points into it, so it must
+	/// outlive submission exactly like the texture does.
+	std::optional<Euph::Media::Image::Clut> fallbackClut_;
+	Buffer uniforms_;
+	std::shared_ptr<Uniforms> uniformData_;
+	GradeSettings lastSettings_ {};
+	bool hasUniforms_ = false;
+	ClipSpaceConventions conventions_;
+};
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTECOLORGRADING_HPP

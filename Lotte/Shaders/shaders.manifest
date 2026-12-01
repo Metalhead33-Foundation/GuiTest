@@ -25,3 +25,5 @@ gui.textured.vert   hlsl      vertex     main   gui_textured.vert.hlsl
 gui.textured.frag   hlsl      fragment   main   gui_textured.frag.hlsl
 text.vert           hlsl      vertex     main   text.vert.hlsl
 text.frag           hlsl      fragment   main   text.frag.hlsl
+grade.fullscreen    hlsl      vertex     main   fullscreen.vert.hlsl
+grade.composite     hlsl      fragment   main   grading.frag.hlsl

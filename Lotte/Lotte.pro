@@ -49,6 +49,7 @@ SOURCES += \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
     GFX/LteMeshFormat.cpp \
+    GFX/LteColorGrading.cpp \
     GFX/LteRenderTarget.cpp \
     GFX/LteCamera.cpp \
     GFX/LteMeshUpload.cpp \
@@ -96,6 +97,7 @@ HEADERS += \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
     GFX/LteMeshFormat.hpp \
+    GFX/LteColorGrading.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteCamera.hpp \
     GFX/LteMeshUpload.hpp \

@@ -455,10 +455,7 @@ already done, and because it is the project's first real consumer of a 3D textur
   writes it back out, and samples it trilinearly with `Elv::Util::TrilinearWeights` as the CPU
   reference. `Kaldi` has had the other half all along: `OpCreateTexture3D`,
   `TextureBindingType::Texture3D` and a `maxTexture3DSize` capability on every backend.
-- **What is missing is one pass.** The grading fetch belongs at the end of the tone-mapping
-  composite (tier 2), after exposure and before the output encoding, with the table bound as a
-  `sampler3D` and the atlas decoded once at load. That is a shader variant plus a binding, not
-  a new pipeline stage.
+- **The pass exists.** `Lotte::Gfx::ColorGradingPass` (`GFX/LteColorGrading`) is the composite: exposure -> tonemap -> CLUT, a fullscreen triangle from `SV_VertexID`, the scene at slot 0 and the table as a `sampler3D` at slot 1. `GradeSettings::shade` is its CPU reference, so the look is asserted without a GPU. The scene handle may be a **render target image**: Kaldi's `bindTexture` falls through to the image table when the texture table misses, which is what lets render-to-texture feed a post chain without a copy.
 - **Why the tile atlas and not a 3D image format.** Every LUT tool ships a PNG, because an
   image viewer can show it and the file is small. `Clut::fromAtlas` exists to make that a load
   step rather than a shader trick: the GPU still samples a cube, and nothing reconstructs a

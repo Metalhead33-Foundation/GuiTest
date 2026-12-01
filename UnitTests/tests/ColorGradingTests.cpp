@@ -1,0 +1,142 @@
+/**
+ * @file ColorGradingTests.cpp
+ * @brief The tonemap/CLUT composite: its CPU reference and the commands it records.
+ *
+ * The shader itself cannot be executed here (the suite has no device), so the look is asserted
+ * through `GradeSettings::shade` - the same arithmetic, term for term - and the pass is asserted
+ * through the recorded `GfxOp` batch, the way `MeshUploadTests` and `RenderTargetTests` do it.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteColorGrading.hpp>
+#include <Lotte/LteKld.hpp>
+#include <algorithm>
+#include <vector>
+
+using Lotte::Gfx::GradeSettings;
+using Lotte::Gfx::ToneMap;
+
+namespace {
+
+std::vector<Kld::GfxOp> writeOps(Lotte::CommandBuffer& dispatcher)
+{
+	std::vector<Kld::GfxOp> ops;
+	dispatcher.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+const Kld::GfxOp* findOp(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	const auto found = std::find_if(ops.begin(), ops.end(),
+									[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; });
+	return found == ops.end() ? nullptr : &*found;
+}
+
+} // namespace
+
+TEST_CASE("Exposure scales, and the identity grade changes nothing else", "[grading][gfx]")
+{
+	GradeSettings settings;
+	settings.exposure = 2.0f;
+	CHECK(settings.shade(glm::fvec3(0.25f, 0.1f, 0.0f)).x == Catch::Approx(0.5f));
+	CHECK(settings.shade(glm::fvec3(0.25f, 0.1f, 0.0f)).y == Catch::Approx(0.2f));
+	// The result is display-referred, so it cannot leave [0, 1].
+	CHECK(settings.shade(glm::fvec3(4.0f)).x == Catch::Approx(1.0f));
+
+	GradeSettings neutral;
+	CHECK(neutral.shade(glm::fvec3(0.3f, 0.6f, 0.9f)).x == Catch::Approx(0.3f));
+	CHECK(neutral.shade(glm::fvec3(0.3f, 0.6f, 0.9f)).z == Catch::Approx(0.9f));
+}
+
+TEST_CASE("Each tonemap curve compresses the highlights", "[grading][gfx]")
+{
+	for (const ToneMap curve : { ToneMap::Reinhard, ToneMap::Aces, ToneMap::Hable }) {
+		GradeSettings settings;
+		settings.toneMap = curve;
+		CAPTURE(static_cast<int>(curve));
+		const glm::fvec3 black = settings.shade(glm::fvec3(0.0f));
+		const glm::fvec3 mid = settings.shade(glm::fvec3(0.5f));
+		const glm::fvec3 bright = settings.shade(glm::fvec3(10.0f));
+		CHECK(black.x == Catch::Approx(0.0f).margin(1e-5f));
+		CHECK(mid.x > 0.0f);
+		// ACES lifts a 0.5 midtone slightly, so only monotonicity is asserted for every curve.
+		CHECK(bright.x > mid.x); // and stay monotonic
+		CHECK(bright.x <= 1.0f); // inside the display range
+	}
+	// Reinhard has a closed form, so one point can be pinned exactly.
+	GradeSettings reinhard;
+	reinhard.toneMap = ToneMap::Reinhard;
+	CHECK(reinhard.shade(glm::fvec3(1.0f)).x == Catch::Approx(0.5f));
+}
+
+TEST_CASE("The LUT fetch blends by strength and bypasses cleanly", "[grading][gfx]")
+{
+	// An identity cube: at full strength it reproduces the input at the lattice points.
+	const Euph::Media::Image::Clut table = Euph::Media::Image::Clut::identity(4);
+	REQUIRE(table.valid());
+
+	GradeSettings full;
+	full.lutEnabled = true;
+	full.lutStrength = 1.0f;
+	const glm::fvec3 graded = full.shade(glm::fvec3(0.0f, 0.0f, 0.0f), &table);
+	CHECK(graded.x == Catch::Approx(0.0f).margin(1e-5f));
+	const glm::fvec3 white = full.shade(glm::fvec3(1.0f, 1.0f, 1.0f), &table);
+	CHECK(white.z == Catch::Approx(1.0f).margin(1e-5f));
+
+	GradeSettings bypass;
+	bypass.lutEnabled = true;
+	bypass.lutStrength = 0.0f;
+	CHECK(bypass.shade(glm::fvec3(0.25f, 0.5f, 0.75f), &table).z == Catch::Approx(0.75f));
+
+	// Disabled means disabled, even with a table in hand.
+	GradeSettings disabled;
+	CHECK(disabled.shade(glm::fvec3(0.25f, 0.5f, 0.75f), &table).y == Catch::Approx(0.5f));
+}
+
+TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::ColorGradingPass pass = Lotte::Gfx::ColorGradingPass::create(factory);
+	REQUIRE(pass.isValid());
+
+	const std::vector<Kld::GfxOp> creation = writeOps(commands);
+	const Kld::GfxOp* pipeline = findOp(creation, Kld::Opcode::CreatePipeline);
+	REQUIRE(pipeline != nullptr);
+	const Kld::PipelineBindingLayout* layout = pipeline->opt.opCreatePipeline.bindingLayout;
+	REQUIRE(layout != nullptr);
+	REQUIRE(layout->sampledTextureCount == 2);
+	REQUIRE(layout->sampledTextures != nullptr);
+	CHECK(layout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
+	CHECK(layout->sampledTextures[1].type == Kld::TextureBindingType::Texture3D);
+	CHECK(layout->samplerCount == 1);
+	CHECK(layout->uniformBufferCount == 1);
+	CHECK(findOp(creation, Kld::Opcode::CreateSampler) != nullptr);
+
+	// One frame: the scene at slot 0, the LUT at slot 1, one sampler, the block, three vertices.
+	// Recording goes through the pass's own factory, so the commands land in `commands`.
+	GradeSettings settings;
+	settings.toneMap = ToneMap::Aces;
+	pass.record(Kld::HandleId(42), settings);
+	const std::vector<Kld::GfxOp> recorded = writeOps(commands);
+
+	const Kld::GfxOp* pipelineBind = findOp(recorded, Kld::Opcode::BindPipeline);
+	REQUIRE(pipelineBind != nullptr);
+	CHECK(pipelineBind->opt.opBindPipeline.id == pass.pipeline());
+	CHECK(findOp(recorded, Kld::Opcode::BindSampler) != nullptr);
+	CHECK(findOp(recorded, Kld::Opcode::BindUniformBuffer) != nullptr);
+	const Kld::GfxOp* draw = findOp(recorded, Kld::Opcode::DrawTriangles);
+	REQUIRE(draw != nullptr);
+	CHECK(draw->opt.opDrawTriangles.vertexCount == 3);
+	CHECK(draw->opt.opDrawTriangles.vertexOffset == 0);
+
+	// Slot 0 is the scene; slot 1 is always a 3D texture, even without a table.
+	const auto countTextures = [&recorded](Kld::TextureBindingType type) {
+		return std::count_if(recorded.begin(), recorded.end(), [type](const Kld::GfxOp& op) {
+			return op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.type == type;
+		});
+	};
+	CHECK(countTextures(Kld::TextureBindingType::Texture2D) == 1);
+	CHECK(countTextures(Kld::TextureBindingType::Texture3D) == 1);
+}
