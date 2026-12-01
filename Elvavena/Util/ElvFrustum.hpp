@@ -20,7 +20,11 @@
  * | Convention | `ClipDepthRange` | Near plane | Far plane |
  * |---|---|---|---|
  * | OpenGL, `z` in `[-1, 1]` | `MinusOneToOne` | `row3 + row2` | `row3 - row2` |
- * | Direct3D/Vulkan-style `[0, 1]` | `ZeroToOne` | `row3` | `row3 - row2` |
+ * | Direct3D/Vulkan-style `[0, 1]` | `ZeroToOne` | `row2` | `row3 - row2` |
+ *
+ * In the `[0, 1]` case clip `z = 0` *is* the near plane, so only the `z` row takes part;
+ * `row3` alone would be the `w = 0` plane through the eye, which keeps geometry the projection
+ * clips away.
  *
  * Lotte's canonical 3D space is right-handed, y-up, `[0, 1]` depth, so a Lotte camera passes
  * `ZeroToOne`. Passing the wrong one does not crash: it produces a frustum whose near plane

@@ -278,13 +278,14 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   first implementation should be the public 2D case (a flat canvas, visible noise and cascades)
   before any 3D probe grid, and it should land after tier 5 has produced a frame-cost baseline;
   otherwise "GI costs a frame" has no denominator.
-- **The alternatives, and why they are not first:** probe grids with octahedral depth (DDGI),
-  L2 spherical harmonics from a cubemap, and baked lightmaps. The last is the honest
-  competitor: a bake in the asset pipeline (Euphemy already owns that stage) beats any
-  real-time GI for static geometry, and radiance cascades earn their place only for dynamic
-  scenes. The material model already carries an occlusion input (`occlusionStrength` plus an
-  occlusion texture, §3.3); a bake is where that input historically comes from, and a
-  screen-space or cascaded GI is what replaces it when the bake is not an option.
+- **The alternatives, and why they are not first:** probe grids with octahedral depth (DDGI) and
+  L2 spherical harmonics from a cubemap. Baked lightmaps are **not** on the list: the project
+  targets open worlds, and a per-level bake that has to run before a level can ship is exactly
+  the workflow an open world cannot afford. That removes the usual "just bake the static part"
+  escape hatch, which is why radiance cascades (or probes) have to carry the ambient term
+  rather than complement a bake. The material model still carries an occlusion input
+  (`occlusionStrength` plus an occlusion texture, §3.3) - it is simply produced by a tool per
+  *asset*, not by a lighting bake per *level*.
 
 ### 5.6 Transparency, and whether deferred kills it
 
@@ -441,6 +442,35 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   approximation. The clustered-light code is the direct ancestor: same grid, same cell range
   structure, different payload.
 
+### 5.10 Colour grading (the CLUT, and why 3D textures are already fine)
+
+A colour lookup table is the cheapest "make the picture look like a film" tool there is: one
+3D texture fetch in the final composite, indexed by the tonemapped colour, returns the graded
+colour. It is listed here rather than under "post-processing" because its *data* path is
+already done, and because it is the project's first real consumer of a 3D texture.
+
+- **The data path exists.** `Euph::Media::Image::Clut` (Euphemy) holds a blue-major
+  `PixelRGBA_U8` cube, loads the common 2D **tile atlas** layout (one tile per blue slice,
+  tiles filled left to right and top to bottom, so a 64-cube is that familiar 512x512 image),
+  writes it back out, and samples it trilinearly with `Elv::Util::TrilinearWeights` as the CPU
+  reference. `Kaldi` has had the other half all along: `OpCreateTexture3D`,
+  `TextureBindingType::Texture3D` and a `maxTexture3DSize` capability on every backend.
+- **What is missing is one pass.** The grading fetch belongs at the end of the tone-mapping
+  composite (tier 2), after exposure and before the output encoding, with the table bound as a
+  `sampler3D` and the atlas decoded once at load. That is a shader variant plus a binding, not
+  a new pipeline stage.
+- **Why the tile atlas and not a 3D image format.** Every LUT tool ships a PNG, because an
+  image viewer can show it and the file is small. `Clut::fromAtlas` exists to make that a load
+  step rather than a shader trick: the GPU still samples a cube, and nothing reconstructs a
+  slice from two fetches.
+- **Colour space is the LUT's business, not the loader's.** `Clut::sample` interpolates the
+  stored values and does nothing else; a table built for log-encoded input must be fed
+  log-encoded values, and the pass that samples it is where that convention is documented.
+
+Two things this rules out, deliberately: grading a **deferred** G-buffer per material (the
+grade is a screen-space operation, not a surface property), and doing it *before* bloom (bloom
+operates on light, not on graded colour).
+
 ## 6. The era checklist
 
 The framing the project actually cares about: a late-1990s engine's feature list, executed with
@@ -450,7 +480,7 @@ replaced it, and where it lives in this note.
 | Then (1996-2003) | Now | Where |
 |---|---|---|
 | Software transform and lighting, fixed-function pipeline | Vertex shaders driven by a vertex descriptor and a material | **Done** (`LteMeshData`, `Kld::VertexDescriptor`, `MaterialDescription`) |
-| Vertex-coloured lightmaps baked per level | Baked GI in the asset pipeline, then radiance cascades or probes for the dynamic part | §5.5 |
+| Vertex-coloured lightmaps baked per level | **Not replaced by a bake**: open worlds cannot pay a per-level pre-bake, so the ambient term moves to radiance cascades or probes | §5.5 |
 | BSP tree with a precomputed PVS | Frustum culling plus a hierarchical occlusion gate | **Done** ([`CULLING.md`](CULLING.md)) |
 | Portals and mirrors | Occlusion queries and Hi-Z; planar reflections for a floor | §5.4 |
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
@@ -493,7 +523,8 @@ lands *with its test*, or it does not land.
 4. **One directional shadow map.** Depth-only pass, bias and normal offset, a 3x3 PCF tap, and
    the polarity rule stated once. Test: a plane under a box produces a shadow whose corners
    land where the CPU reference says they do.
-5. **HDR target, tonemap, bloom, SMAA.** The scene target becomes `RGBA16F`; the chain is a
+5. **HDR target, tonemap, bloom, SMAA - and the CLUT fetch of §5.10**, whose data path is
+   already implemented. The scene target becomes `RGBA16F`; the chain is a
    frame graph with four passes. Test: the tonemap curve against the CPU reference at fixed
    inputs, and bloom energy (a bright square's total output must not grow when the mip count
    changes, only spread).
@@ -505,16 +536,18 @@ rather than a new one. That is the whole point of the ordering.
 ## 8. Refused or deferred, with the reason
 
 These are not "planned but far away"; they are decisions, and they follow from the five-target
-promise (Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0, D3D12) rather than from taste.
+promise (Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0, D3D12) and from the engine's stated scope
+- rasterisation, compute and screen-space work, with no hardware ray tracing and no path
+tracing - rather than from taste.
 
 | Not planned | Why | What replaces it |
 |---|---|---|
-| Hardware ray tracing (DXR/VK_KHR_ray_tracing) | Kaldi has no acceleration-structure or trace opcodes, and two of the five targets have no such hardware at all. A HAL capability of that size is a separate project. | Screen-space effects (SSR, SSAO) and radiance cascades; software tracing only in tooling. |
+| Hardware ray tracing (DXR/VK_KHR_ray_tracing) | **Rejected outright**, and not for lack of hardware: no hardware ray tracing as an alternative to rasterisation, and no full path tracing at all. Ray-*adjacent* techniques are welcome when they are software or compute work with a bounded cost per pixel and are not a second renderer. | Screen-space effects (SSR, SSAO), radiance cascades (§5.5) and compute probes. Offline tracing only in tooling, and never as a per-level bake. |
 | Mesh shaders | No GLES 3.2 or D3D11 SM 5.0 counterpart, and the geometry they replace is not our bottleneck. | Compute-based culling and `OpDrawIndexedIndirect`. |
 | Bindless / descriptor indexing | Kaldi's design is an explicit pipeline layout with a fixed binding model; bindless would change the HAL contract for every backend, not add a Lotte feature. | Explicit bindings, batched by pipeline (already the convention). |
 | Variable-rate shading, work graphs, sparse resources | Backend- or extension-specific; a feature that three backends cannot express is a portability trap. | Stable per-target quality tiers. |
-| Volumetric/voxel GI, 3D-texture fog | Needs a 3D-texture resource path that Kaldi does not expose yet. | Froxel volumetrics on the existing cluster grid (§5.9). |
-| Cloth, hair strands, fluids as *simulation* | That is a physics feature; the renderer's half (skinning, particles) is in §5. | Particles and skinning only. |
+| Volumetric/voxel GI, 3D-texture fog | The resource path is not the problem: `OpCreateTexture3D`, `TextureBindingType::Texture3D` and a `maxTexture3DSize` capability exist on GL, GLES, Vulkan and both D3D backends, and the colour-grading LUT already uses them (§5.10). The feature is deferred, the plumbing is not. | Froxel volumetrics on the existing cluster grid (§5.9). |
+| Cloth, hair strands, fluids as *simulation* | A physics engine is not part of this project, and a `PhysicsWorld` interface with no implementation would be a stub with a longer name (§1 refuses stubs). What the renderer owes a simulation is a **seam, not an API**: dynamic vertex/index buffers and SSBOs (present), instancing (tier 4), and a frame-graph pass the application owns (present). | The application plugs in its own solver and writes buffers, exactly as the procedural material library is consumed by writing pixels. |
 | Stereo/multiview VR rendering | A swapchain and projection-matrix change per backend plus per-eye culling; valuable, but it is a platform project. | The camera abstraction (§3.1) is the prerequisite, and it is already planned. |
 
 Two entries that used to sit in this table were **withdrawn** when the ES target was corrected

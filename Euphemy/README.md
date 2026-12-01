@@ -84,6 +84,7 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphPixelFormat.hpp` | Typed pixel structs (`PixelRGBA`, `PixelRGB565`, `PixelARGB4444`, ...) and the `PixelConcept` |
 | `EuphImage.hpp` | `ImageDimensions`, `Image2D<Pixel>`, `PalettedImage2D<Pixel>`, `AnyImage2D` variant, conversion helpers to/from `DecodeTarget` |
 | `EuphImageDecodeTarget.hpp` | Decoder-facing `Palette`, `Frame`, `DecodeTarget` (mip/frame list, palette, animation flag, delay) |
+| `EuphClut.hpp` / `.cpp` | `Clut` - a 3D colour lookup table (colour grading) as a blue-major `PixelRGBA_U8` cube: the 2D tile-atlas → volume mapping (`fromAtlas`), the inverse (`toAtlas`), and a trilinear `sample()` that reuses `Elv::Util::TrilinearWeights` so the CPU reference matches the shader |
 | `EuphStandardColour.hpp` | `StandardColourEnum` and the name-to-colour map |
 | `EuphPNG.hpp` / `.cpp` | PNG decode **and** encode (libpng) |
 | `EuphJPEG.hpp` / `.cpp` | JPEG decode **and** encode (turbojpeg, buffer and device overloads) |

@@ -43,8 +43,11 @@ Frustum Frustum::fromViewProjection(const glm::mat4& viewProjection,
 	frustum.planes[Bottom] = planeFrom(row3 + row1);
 	frustum.planes[Top] = planeFrom(row3 - row1);
 	// The near plane is the only row combination the depth convention changes:
-	// `-1 <= z <= 1` needs `row3 + row2`, while `0 <= z <= 1` needs just `row3`.
-	frustum.planes[Near] = planeFrom(depthRange == ClipDepthRange::ZeroToOne ? row3 : row3 + row2);
+	// `-1 <= z <= 1` needs `row3 + row2`, while `0 <= z <= 1` needs `row2` alone, because
+	// clip `z = 0` *is* the near plane. `row3` is the `w = 0` plane through the eye, which
+	// rejects nothing in front of the camera - using it here leaves the near plane at the
+	// eye and silently keeps geometry the projection clips away.
+	frustum.planes[Near] = planeFrom(depthRange == ClipDepthRange::ZeroToOne ? row2 : row3 + row2);
 	frustum.planes[Far] = planeFrom(row3 - row2);
 	return frustum;
 }

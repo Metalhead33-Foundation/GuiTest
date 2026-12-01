@@ -56,6 +56,7 @@ SOURCES += \
  Media/Image/EuphGIF.cpp \
  Media/Image/EuphImage.cpp \
  Media/Image/EuphImageDecodeTarget.cpp \
+ Media/Image/EuphClut.cpp \
  Media/Image/EuphJPEG.cpp \
  Media/Image/EuphPNG.cpp \
  Media/Image/EuphStandardColour.cpp \
@@ -111,6 +112,7 @@ HEADERS += \
  Media/Image/EuphGIF.hpp \
  Media/Image/EuphImage.hpp \
  Media/Image/EuphImageDecodeTarget.hpp \
+ Media/Image/EuphClut.hpp \
  Media/Image/EuphImageType.hpp \
  Media/Image/EuphJPEG.hpp \
  Media/Image/EuphPNG.hpp \

@@ -420,6 +420,8 @@ SOURCES += \
     tests/AssimpMeshTests.cpp \
     tests/BackendConfigTests.cpp \
     tests/BitStreamTests.cpp \
+    tests/CameraTests.cpp \
+    tests/ClutTests.cpp \
     tests/CompressionTests.cpp \
     tests/ClipSpaceConventionsTests.cpp \
     tests/ConfigTests.cpp \

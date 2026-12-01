@@ -49,6 +49,7 @@ SOURCES += \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
     GFX/LteMeshFormat.cpp \
+    GFX/LteCamera.cpp \
     GFX/LteMeshUpload.cpp \
     GFX/LteSkinPalette.cpp \
     GFX/LteVertexFormat.cpp \
@@ -94,6 +95,7 @@ HEADERS += \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
     GFX/LteMeshFormat.hpp \
+    GFX/LteCamera.hpp \
     GFX/LteMeshUpload.hpp \
     GFX/LteSkinPalette.hpp \
     GFX/LteVertexFormat.hpp \
