@@ -430,13 +430,16 @@ public:
 	/**
 	 * @brief Checks if the buffer is in a valid state.
 	 *
-	 * Always returns true, as this buffer does not have an invalid state.
+	 * The storage is a `std::vector`, which owns its memory, so the only state that can be wrong
+	 * is the pair of bounds every read and write clamps against: the cursor must lie inside the
+	 * vector, and the vector must be internally consistent (a size no larger than its capacity can
+	 * only happen after a failed move, which is exactly when a caller should stop).
 	 *
-	 * @return True, indicating the buffer is valid.
+	 * @return True when the cursor is within `[0, size()]`.
 	 */
 	bool isValid() const override
 	{
-		return true;
+		return cursor >= 0 && static_cast<size_t>(cursor) <= storage.size();
 	}
 
 	/**
@@ -615,15 +618,19 @@ public:
 	}
 
 	/**
-	 * @brief Checks if the buffer device is in a valid state.
+	 * @brief Checks that the buffer's invariants still hold.
 	 *
-	 * This implementation always returns true, assuming the device is valid by default.
+	 * A memory buffer has no handle to lose, so the questions worth asking are the ones the other
+	 * members already assume the answers to: the chunk list exists, and the cursor is inside it.
+	 * A cursor past the end is not idle - `read` clamps with `size() - cursor`, which underflows
+	 * once the cursor has run past the data and turns a bad seek into an oversized memcpy.
 	 *
-	 * @return True, indicating the device is in a valid state.
+	 * @return True when at least one chunk exists and the cursor is within `[0, size()]`.
 	 */
 	bool isValid() const override
 	{
-		return true;
+		return storage.chunkCount() != 0 && cursor >= 0 &&
+			   static_cast<size_t>(cursor) <= storage.size();
 	}
 
 	/**
@@ -784,13 +791,18 @@ public:
 	}
 
 	/**
-	 * @brief Checks if the file device is in a valid state.
+	 * @brief Checks that the buffer's invariants still hold.
 	 *
-	 * @return True if the file device is valid,false otherwise.
+	 * The same two questions as the unique variant: does a chunk list exist, and is the cursor
+	 * inside it. `seek` here accepts negative offsets and does not clamp, so a cursor outside
+	 * `[0, size()]` is reachable through ordinary use, and every later `read` inherits the
+	 * underflow it causes.
+	 *
+	 * @return True when at least one chunk exists and the cursor is within `[0, size()]`.
 	 */
 	bool isValid() const override {
-		// TODO: Implement actual validation logic here
-		return true; // Placeholder for actual implementation
+		return storage.chunkCount() != 0 && cursor >= 0 &&
+			   static_cast<size_t>(cursor) <= storage.size();
 	}
 
 	/**

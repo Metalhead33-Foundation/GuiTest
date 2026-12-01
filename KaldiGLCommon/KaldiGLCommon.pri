@@ -41,6 +41,7 @@ KALDIGL_COMMON_HEADERS += \
     $$PWD/EglDisplay.hpp \
     $$PWD/EglContext.hpp \
     $$PWD/GlSpirvShader.hpp \
+    $$PWD/GlVendorFormats.hpp \
     $$PWD/GlUtil.hpp \
     $$PWD/GlCapabilities.hpp \
     $$PWD/GlCommandExecutor.hpp \

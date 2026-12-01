@@ -52,8 +52,10 @@ SOURCES += \
  Media/Audio/FFTConvolver/FFTConvolver.cpp \
  Media/Audio/FFTConvolver/TwoStageFFTConvolver.cpp \
  Media/Audio/FFTConvolver/Utilities.cpp \
+ Media/Image/EuphASTC.cpp \
  Media/Image/EuphDDS.cpp \
  Media/Image/EuphGIF.cpp \
+ Media/Image/EuphPKM.cpp \
  Media/Image/EuphImage.cpp \
  Media/Image/EuphImageDecodeTarget.cpp \
  Media/Image/EuphImageConvert.cpp \
@@ -68,6 +70,7 @@ SOURCES += \
  Net/EuphHttpConnection.cpp \
  Net/EuphHttpServer.cpp \
  Platform/EuphEpollPoller.cpp \
+ Platform/EuphSelectPoller.cpp \
  Platform/EuphEventLoopWakeup.cpp \
  Platform/EuphEventPollerFactory.cpp \
  Platform/EuphIocp.cpp \
@@ -110,8 +113,10 @@ HEADERS += \
  Media/Audio/FFTConvolver/FFTConvolver.h \
  Media/Audio/FFTConvolver/TwoStageFFTConvolver.h \
  Media/Audio/FFTConvolver/Utilities.h \
+ Media/Image/EuphASTC.hpp \
  Media/Image/EuphDDS.hpp \
  Media/Image/EuphGIF.hpp \
+ Media/Image/EuphPKM.hpp \
  Media/Image/EuphImage.hpp \
  Media/Image/EuphImageDecodeTarget.hpp \
  Media/Image/EuphImageConvert.hpp \
@@ -129,6 +134,7 @@ HEADERS += \
  Net/EuphHttpServer.hpp \
  Net/EuphUdpTransport.hpp \
  Platform/EuphEpollPoller.hpp \
+ Platform/EuphSelectPoller.hpp \
  Platform/EuphEventLoopWakeup.hpp \
  Platform/EuphEventPollerFactory.hpp \
  Platform/EuphIocp.hpp \

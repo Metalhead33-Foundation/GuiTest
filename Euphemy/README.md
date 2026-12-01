@@ -92,7 +92,10 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphTGA.hpp` / `.cpp` | TGA decode **and** encode, including extension information |
 | `EuphWEBP.hpp` / `.cpp` | WebP decode **and** encode (buffer and device overloads) |
 | `EuphGIF.hpp` / `.cpp` | GIF **decode only** |
-| `EuphDDS.hpp` / `.cpp` | DDS **decode only**, including block-compressed payloads |
+| `EuphDDS.hpp` / `.cpp` | DDS **decode only**: legacy and DX10 headers, BC1-BC7 including the sRGB variants, arrays, cubemaps, volumes; `inspect()` reports the layout before a byte of payload is read |
+| `EuphPKM.hpp` / `.cpp` | PKM reader for ETC1/ETC2/EAC: twelve-byte big-endian header, and the version 2 level table that carries a mip chain |
+| `EuphASTC.hpp` / `.cpp` | Stand-alone `.astc` reader: the header names its own block footprint (fourteen legal 2D shapes); sRGB is a decode parameter because the container does not record it |
+| `EuphImageType.hpp` | The format enum **and** the block table: BCn/ETC/EAC/ASTC ids, `blockCompressionLayout()`, `compressedLevelByteSize()`, `isBlockCompressed()`, `isSrgbFormat()` - one source of truth for the readers, the backends and the tests |
 
 ### `Media/Audio/` - audio codecs and DSP primitives
 
@@ -156,35 +159,42 @@ implemented by Lotte's `GpuAssetStreamer`. The header documents the whole design
 limitations) and every public and private member; the residency state machine and its legal
 transitions are documented on `ResidencyState` in `EuphAssetTypes.hpp`.
 
+## By design, not gaps
+
+These are settled decisions rather than missing work. They are listed because they read like gaps
+until someone knows why:
+
+- **GIF and DDS are decode-only.** There is no GIF or DDS encoder, and none is planned: a DDS
+  writer without a block compressor writes uncompressed surfaces, which is a PNG with extra steps,
+  and a GIF writer is a palette quantiser the tree does not need. Tools produce these files.
+- **The asset runtime has no GPU knowledge.** Upload and eviction scheduling belong to Lotte
+  (`Lotte/Asset/LteGpuAssetStreamer.hpp`); Euphemy stays on the CPU side of the boundary on purpose,
+  so that the streaming runtime can be tested without a device.
+- **The HTTP client/server are one-request-per-connection blocking helpers.** TLS, keep-alive,
+  chunked transfer, routing and automatic serialization are not there; the request handler is the
+  seam where an application supplies them, and production-facing services belong behind a reverse
+  proxy.
+- **`UdpTransport` is plaintext.** Authentication and encryption are a layer above the transport, not
+  part of it; the Elvavena session token is an identity hint, never a security mechanism.
+
 ## TODOs and known gaps
 
-- [ ] `BufferDevice::isValid()` in `Io/EuphBufferDevice.hpp` (around line 791) is a
-      placeholder that always returns `true`; real validation is still missing.
-- [ ] GIF and DDS are decode-only. There is no GIF or DDS encoder.
-- [ ] The asset runtime has no GPU knowledge by design; use Lotte's
-      `Lotte/Asset/LteGpuAssetStreamer.hpp` for upload/eviction scheduling.
-- [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the
-      tree. Wire them into a concrete consumer (asset streaming payloads or per-frame
-      scratch) before treating them as production code.
-- [ ] Codec coverage is uneven: `UnitTests` round-trips PNG, TGA, zstd, Snappy, the font
-      containers and the configuration format, but JPEG/WebP (lossy, buffer-based entry
-      points) and GIF/DDS (decode only) have no automated check.
-- [ ] The platform wrappers are only exercised on Linux: epoll, the polling loop and
-      the io_uring availability path have tests; WSAPoll, IOCP and kqueue need
-      Windows/BSD CI. A `select(2)` fallback is still missing.
-- [ ] `liburing` is optional at compile time, but a build without it still compiles
-      `EuphIoUring.cpp` as a stub. Runtime `io_uring_setup` failures (Docker seccomp,
-      Android, ChromeOS) are detected by `IoUring::isValid()`/`runtimeAvailable()` and
-      must be handled by falling back to epoll/kqueue/WSAPoll or a thread-pool I/O path.
-- [ ] io_uring supports accept/connect and registered fixed buffers; `sendmsg`/
-      `recvmsg` receive-buffer rings and buffer-update tags remain future work.
-- [ ] The HTTP client/server are deliberately one-request-per-connection blocking
-      helpers. No TLS, chunked transfer, keep-alive, routing, URL decoding or
-      automatic JSON serialization is provided; extend `HttpRequestHandler` and use
-      a reverse proxy/TLS terminator for production-facing services.
-- [ ] The UDP transport's automated coverage is a Linux localhost smoke test
-      (`UnitTests` tag `[net][socket]`). The WinSock branch, IPv6-specific paths and
-      platform socket-option behaviour are not exercised by CI yet.
-- [ ] `UdpTransport` is plaintext. Add authentication/encryption (DTLS or a
-      game-level handshake) above the transport before exposing it to untrusted
-      networks; the Elvavena session token is not a security mechanism.
+- [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
+      them into a concrete consumer (asset streaming payloads or per-frame scratch) before
+      treating them as production code.
+- [ ] The platform wrappers are only exercised on Linux: epoll, `select`, the polling loop and the
+      io_uring availability path have tests; WSAPoll, IOCP and kqueue need Windows/BSD CI.
+      (`select(2)` is no longer missing: `EuphSelectPoller` implements it, `PollerBackend::Select`
+      names it, and `Auto` falls back to it when the preferred backend cannot be created.)
+- [ ] Runtime `io_uring_setup` failures (Docker seccomp, Android, ChromeOS) are detected by
+      `IoUring::isValid()`/`runtimeAvailable()`, and `selectAsyncIoBackend()` answers once per
+      process which path is usable - `IoUring`, readiness `Poller`, or `None`. The readiness
+      fallback is in place (`Auto` reaches epoll/kqueue/WSAPoll/`select`). Still missing: a
+      **thread-pool I/O path**, which is what an application needs when it wants blocking
+      file I/O to behave like the ring did.
+- [ ] io_uring supports accept/connect and registered fixed buffers; `sendmsg`/`recvmsg`
+      receive-buffer rings and buffer-update tags remain future work.
+- [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
+      `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
+      behaviour are not exercised by CI yet.
+

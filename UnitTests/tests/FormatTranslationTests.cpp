@@ -165,4 +165,50 @@ TEST_CASE("D3DUtil maps Kaldi vertex formats onto DXGI formats", "[format][direc
 	CHECK(D3D::alignUp(256, D3D::textureAlignment) == 256);
 }
 
+TEST_CASE("VkUtil covers every block family the format table names", "[format][vulkan][block]")
+{
+	// S3TC via the BC aliases, then BPTC, then the mobile families.
+	CHECK(Vk::translateToVkFormat(Format::B_BC1) == VK_FORMAT_BC1_RGB_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC2) == VK_FORMAT_BC2_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC4U) == VK_FORMAT_BC4_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC4S) == VK_FORMAT_BC4_SNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC5U) == VK_FORMAT_BC5_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC5S) == VK_FORMAT_BC5_SNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC6H_U) == VK_FORMAT_BC6H_UFLOAT_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC6H_S) == VK_FORMAT_BC6H_SFLOAT_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC7U) == VK_FORMAT_BC7_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_BC7S) == VK_FORMAT_BC7_SRGB_BLOCK);
+
+	CHECK(Vk::translateToVkFormat(Format::B_ETC2_RGB8) == VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_ETC2_SRGB8A8) == VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_EAC_R11S) == VK_FORMAT_EAC_R11_SNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_EAC_RG11U) == VK_FORMAT_EAC_R11G11_UNORM_BLOCK);
+
+	CHECK(Vk::translateToVkFormat(Format::B_ASTC_4x4) == VK_FORMAT_ASTC_4x4_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_ASTC_12x12) == VK_FORMAT_ASTC_12x12_UNORM_BLOCK);
+	CHECK(Vk::translateToVkFormat(Format::B_ASTC_SRGB_8x8) == VK_FORMAT_ASTC_8x8_SRGB_BLOCK);
+
+	// Vulkan has no ETC1 block format; the format exists in the table, not in the API.
+	CHECK(Vk::translateToVkFormat(Format::B_ETC1_RGB8) == VK_FORMAT_UNDEFINED);
+
+	CHECK(Vk::isCompressedFormat(Format::B_BC7U));
+	CHECK(Vk::isCompressedFormat(Format::B_ASTC_6x6));
+	CHECK_FALSE(Vk::isCompressedFormat(Format::RGBA8U));
+}
+
+#if defined(KALDID3D_FORMAT_TESTS)
+TEST_CASE("DXGI takes BPTC but has no ETC or ASTC", "[format][direct3d][block]")
+{
+	CHECK(D3D::translateToDxgiFormat(Format::B_BC4U) == DXGI_FORMAT_BC4_UNORM);
+	CHECK(D3D::translateToDxgiFormat(Format::B_BC5S) == DXGI_FORMAT_BC5_SNORM);
+	CHECK(D3D::translateToDxgiFormat(Format::B_BC6H_U) == DXGI_FORMAT_BC6H_UF16);
+	CHECK(D3D::translateToDxgiFormat(Format::B_BC7S) == DXGI_FORMAT_BC7_UNORM_SRGB);
+
+	// Documented gaps: DXGI names no ETC, ETC1 or ASTC format at all, so a caller that has one
+	// must decode it on the CPU or transcode, exactly like the ARGB layouts above.
+	CHECK(D3D::translateToDxgiFormat(Format::B_ETC2_RGBA8) == DXGI_FORMAT_UNKNOWN);
+	CHECK(D3D::translateToDxgiFormat(Format::B_ASTC_4x4) == DXGI_FORMAT_UNKNOWN);
+}
+#endif
+
 #endif

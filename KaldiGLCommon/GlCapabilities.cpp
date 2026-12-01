@@ -68,19 +68,28 @@ bool extensionInString(std::string_view extension) noexcept
 }
 
 /**
- * @brief True when the driver exposes the block-compressed formats `GlUtil` uploads.
+ * @brief True when the context exposes at least one block-compression family GlUtil can upload.
  *
- * `GlUtil` only produces the S3TC/DXT1-DXT5 internal formats, so "texture
- * compression" in the Kaldi sense is exactly the presence of one of those
- * extension families. Desktop ETC2/BPTC/ASTC support alone does not qualify,
- * because Kaldi has no command vocabulary for those encodings yet.
+ * The probe answers "can this context take compressed uploads at all", not "can it take every
+ * format in Euphemy's block table": each family has its own extension history, and a caller that
+ * has a specific format in hand asks `translateToInternalFormat` whether it is non-zero. The
+ * families are listed in descending order of coverage:
+ *
+ * - BPTC (BC1-BC7) - desktop GL 4.2 core, `GL_ARB_texture_compression_bptc` before that;
+ * - ETC2/EAC - desktop GL 4.3 core, mandatory in OpenGL ES 3.0;
+ * - S3TC (BC1-BC3) - the oldest family, and the only one GLES needs an extension for;
+ * - ASTC - `GL_KHR_texture_compression_astc_ldr` on desktop, core in ES 3.2.
  */
-bool supportsS3tc() noexcept
+bool supportsBlockCompression() noexcept
 {
-	return hasGlExtension("GL_EXT_texture_compression_s3tc")
+	return hasGlExtension("GL_ARB_texture_compression_bptc")
+		|| hasGlExtension("GL_ARB_ES3_compatibility")
+		|| hasGlExtension("GL_EXT_texture_compression_s3tc")
 		|| hasGlExtension("GL_EXT_texture_compression_dxt1")
 		|| hasGlExtension("GL_ANGLE_texture_compression_dxt3")
-		|| hasGlExtension("GL_ANGLE_texture_compression_dxt5");
+		|| hasGlExtension("GL_ANGLE_texture_compression_dxt5")
+		|| hasGlExtension("GL_OES_compressed_ETC2_RGB8_texture")
+		|| hasGlExtension("GL_KHR_texture_compression_astc_ldr");
 }
 
 } // namespace
@@ -179,7 +188,7 @@ Kld::HalCapabilities probeCapabilities() noexcept
 
 	capabilities.supportsCompute = computeSupported;
 	capabilities.supportsStorageResources = computeSupported;
-	capabilities.supportsTextureCompression = supportsS3tc();
+	capabilities.supportsTextureCompression = supportsBlockCompression();
 	if (computeSupported) {
 		capabilities.maxStorageBufferBindings =
 			static_cast<std::uint32_t>(queryInteger(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS));

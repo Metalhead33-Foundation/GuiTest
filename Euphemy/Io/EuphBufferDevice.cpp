@@ -74,7 +74,10 @@ bool ReadOnlyBufferWrapper::flush()
 
 bool ReadOnlyBufferWrapper::isValid() const
 {
-	return true;
+	// A wrapper over nothing is not a working device: every read would dereference a null span.
+	// An empty view *is* usable (it yields EOF immediately), which is the difference between a
+	// buffer that was never set and one that was set to zero bytes.
+	return ptr != nullptr || buffSize == 0;
 }
 
 StaticBufferWrapper::StaticBufferWrapper(void* ptr, size_t buffSize)
@@ -142,7 +145,11 @@ bool StaticBufferWrapper::flush()
 
 bool StaticBufferWrapper::isValid() const
 {
-	return true;
+	// Same contract as the read-only wrapper, plus the bound the writes rely on: this class
+	// documents that it does not bounds-check, so a cursor outside the buffer is the one state
+	// that turns a legal-looking `write` into a memory corruption.
+	return (ptr != nullptr || buffSize == 0) && cursor >= 0 &&
+		   static_cast<size_t>(cursor) <= buffSize;
 }
 
 }

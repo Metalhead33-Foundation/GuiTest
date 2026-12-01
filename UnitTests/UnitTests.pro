@@ -421,6 +421,8 @@ SOURCES += \
     tests/BackendConfigTests.cpp \
     tests/BitStreamTests.cpp \
     tests/PingPongTests.cpp \
+    tests/BufferDeviceTests.cpp \
+    tests/CompressedTextureTests.cpp \
     tests/ColorGradingTests.cpp \
     tests/RenderTargetTests.cpp \
     tests/CameraTests.cpp \
@@ -441,6 +443,7 @@ SOURCES += \
     tests/GuiWidgetTests.cpp \
     tests/HarukaStreamerRingTests.cpp \
     tests/HttpTests.cpp \
+    tests/ImageLossyCodecTests.cpp \
     tests/ImageCodecTests.cpp \
     tests/KaldiCommandBufferTests.cpp \
     tests/KaldiDispatchSwitchTests.cpp \

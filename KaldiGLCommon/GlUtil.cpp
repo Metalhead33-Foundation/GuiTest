@@ -9,6 +9,7 @@
  * upload.
  */
 #include "GlUtil.hpp"
+#include "GlVendorFormats.hpp"
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -48,12 +49,9 @@ std::string unsupportedFormatMessage(Format format, const char* what)
 
 bool isCompressedFormat(Format format) noexcept
 {
-	switch (format) {
-		case Format::B_DXT1:
-		case Format::B_DXT3:
-		case Format::B_DXT5: return true;
-		default: return false;
-	}
+	// One definition of "block-compressed" for every backend: the Euphemy format table owns it, so
+	// a format added for one API cannot be forgotten here.
+	return Euph::Media::Image::isBlockCompressed(format);
 }
 
 GLenum translateToInternalFormat(Format format) noexcept
@@ -148,6 +146,53 @@ GLenum translateToInternalFormat(Format format) noexcept
 		case Format::B_DXT1: return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
 		case Format::B_DXT3: return GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
 		case Format::B_DXT5: return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+		case Format::B_BC4U: return KALDIGL_BC4U;
+		case Format::B_BC4S: return KALDIGL_BC4S;
+		case Format::B_BC5U: return KALDIGL_BC5U;
+		case Format::B_BC5S: return KALDIGL_BC5S;
+		case Format::B_BC6H_U: return KALDIGL_BC6H_U;
+		case Format::B_BC6H_S: return KALDIGL_BC6H_S;
+		case Format::B_BC7U: return KALDIGL_BC7U;
+		case Format::B_BC7S: return KALDIGL_BC7S;
+		case Format::B_ETC1_RGB8: return 0;
+		case Format::B_ETC2_RGB8: return GL_COMPRESSED_RGB8_ETC2;
+		case Format::B_ETC2_SRGB8: return GL_COMPRESSED_SRGB8_ETC2;
+		case Format::B_ETC2_RGB8A1: return GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2;
+		case Format::B_ETC2_SRGB8A1: return GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2;
+		case Format::B_ETC2_RGBA8: return GL_COMPRESSED_RGBA8_ETC2_EAC;
+		case Format::B_ETC2_SRGB8A8: return GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC;
+		case Format::B_EAC_R11U: return GL_COMPRESSED_R11_EAC;
+		case Format::B_EAC_R11S: return GL_COMPRESSED_SIGNED_R11_EAC;
+		case Format::B_EAC_RG11U: return GL_COMPRESSED_RG11_EAC;
+		case Format::B_EAC_RG11S: return GL_COMPRESSED_SIGNED_RG11_EAC;
+		case Format::B_ASTC_4x4: return KALDIGL_ASTC_4x4;
+		case Format::B_ASTC_5x4: return KALDIGL_ASTC_5x4;
+		case Format::B_ASTC_5x5: return KALDIGL_ASTC_5x5;
+		case Format::B_ASTC_6x5: return KALDIGL_ASTC_6x5;
+		case Format::B_ASTC_6x6: return KALDIGL_ASTC_6x6;
+		case Format::B_ASTC_8x5: return KALDIGL_ASTC_8x5;
+		case Format::B_ASTC_8x6: return KALDIGL_ASTC_8x6;
+		case Format::B_ASTC_8x8: return KALDIGL_ASTC_8x8;
+		case Format::B_ASTC_10x5: return KALDIGL_ASTC_10x5;
+		case Format::B_ASTC_10x6: return KALDIGL_ASTC_10x6;
+		case Format::B_ASTC_10x8: return KALDIGL_ASTC_10x8;
+		case Format::B_ASTC_10x10: return KALDIGL_ASTC_10x10;
+		case Format::B_ASTC_12x10: return KALDIGL_ASTC_12x10;
+		case Format::B_ASTC_12x12: return KALDIGL_ASTC_12x12;
+		case Format::B_ASTC_SRGB_4x4: return KALDIGL_ASTC_SRGB_4x4;
+		case Format::B_ASTC_SRGB_5x4: return KALDIGL_ASTC_SRGB_5x4;
+		case Format::B_ASTC_SRGB_5x5: return KALDIGL_ASTC_SRGB_5x5;
+		case Format::B_ASTC_SRGB_6x5: return KALDIGL_ASTC_SRGB_6x5;
+		case Format::B_ASTC_SRGB_6x6: return KALDIGL_ASTC_SRGB_6x6;
+		case Format::B_ASTC_SRGB_8x5: return KALDIGL_ASTC_SRGB_8x5;
+		case Format::B_ASTC_SRGB_8x6: return KALDIGL_ASTC_SRGB_8x6;
+		case Format::B_ASTC_SRGB_8x8: return KALDIGL_ASTC_SRGB_8x8;
+		case Format::B_ASTC_SRGB_10x5: return KALDIGL_ASTC_SRGB_10x5;
+		case Format::B_ASTC_SRGB_10x6: return KALDIGL_ASTC_SRGB_10x6;
+		case Format::B_ASTC_SRGB_10x8: return KALDIGL_ASTC_SRGB_10x8;
+		case Format::B_ASTC_SRGB_10x10: return KALDIGL_ASTC_SRGB_10x10;
+		case Format::B_ASTC_SRGB_12x10: return KALDIGL_ASTC_SRGB_12x10;
+		case Format::B_ASTC_SRGB_12x12: return KALDIGL_ASTC_SRGB_12x12;
 		default: return 0;
 	}
 }

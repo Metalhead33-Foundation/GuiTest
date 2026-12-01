@@ -49,12 +49,9 @@ std::uint32_t fullMipCount(std::uint32_t size) noexcept
 /** @brief Bytes of one block of a block-compressed format, or @c 0. */
 std::uint32_t blockByteSize(Kld::TextureFormat format) noexcept
 {
-	switch (format) {
-		case Kld::TextureFormat::B_DXT1: return 8;
-		case Kld::TextureFormat::B_DXT3:
-		case Kld::TextureFormat::B_DXT5: return 16;
-		default: return 0;
-	}
+	// The block geometry lives in Euphemy's format table, so the DDS/PKM/ASTC readers, the three
+	// backends and the tests cannot disagree about how big a block is.
+	return static_cast<std::uint32_t>(blockCompressionLayout(format).byteSize);
 }
 
 /** @brief Vulkan sample count for a Kaldi sample count. */

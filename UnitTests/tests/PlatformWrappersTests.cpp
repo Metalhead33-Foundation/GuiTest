@@ -223,3 +223,95 @@ TEST_CASE("IOCP is a safe unavailable stub outside Windows", "[platform][iocp]")
 #endif
 	CHECK(iocp.backendName() != nullptr);
 }
+
+TEST_CASE("The select poller is the fallback that always exists", "[platform][select]")
+{
+	auto poller = Euph::Platform::createEventPoller(Euph::Platform::PollerBackend::Select);
+#if defined(_WIN32)
+	// Winsock's select exists but WSAPoll is the better answer; the backend reports itself invalid.
+	CHECK(poller == nullptr);
+#else
+	REQUIRE(poller != nullptr);
+	CHECK(poller->isValid());
+	CHECK(std::string(poller->backendName()) == "select");
+#endif
+}
+
+#if !defined(_WIN32)
+TEST_CASE("The select poller reports readiness and honours a timeout", "[platform][select]")
+{
+	int pipeEnds[2] { -1, -1 };
+	REQUIRE(pipe(pipeEnds) == 0);
+	auto poller = Euph::Platform::createEventPoller(Euph::Platform::PollerBackend::Select);
+	REQUIRE(poller != nullptr);
+	REQUIRE(poller->add(pipeEnds[0], EventMask::Read, 0xABCDuLL));
+
+	std::array<PollEvent, 4> events {};
+
+	// Nothing written yet: a short timeout returns zero events rather than blocking.
+	const int idle = poller->wait(events, 20ms);
+	REQUIRE(idle == 0);
+
+	const char byte = 'x';
+	REQUIRE(write(pipeEnds[1], &byte, 1) == 1);
+	const int ready = poller->wait(events, 250ms);
+	REQUIRE(ready == 1);
+	CHECK(events[0].handle == pipeEnds[0]);
+	CHECK(events[0].token == 0xABCDuLL);
+	CHECK(Elv::Io::hasEvent(events[0].events, EventMask::Read));
+
+	// Removing the registration stops it being reported, even though the byte is still queued.
+	REQUIRE(poller->remove(pipeEnds[0]));
+	CHECK_FALSE(poller->remove(pipeEnds[0])); // second removal is a no-op, not a success
+	CHECK(poller->wait(events, 10ms) == 0);
+
+	char drained = 0;
+	REQUIRE(read(pipeEnds[0], &drained, 1) == 1);
+	CHECK(drained == 'x');
+	close(pipeEnds[0]);
+	close(pipeEnds[1]);
+}
+
+TEST_CASE("The select poller refuses what fd_set cannot represent", "[platform][select]")
+{
+	auto poller = Euph::Platform::createEventPoller(Euph::Platform::PollerBackend::Select);
+	REQUIRE(poller != nullptr);
+
+	int pipeEnds[2] { -1, -1 };
+	REQUIRE(pipe(pipeEnds) == 0);
+	REQUIRE(poller->add(pipeEnds[0], EventMask::Read, 1));
+	// A duplicate registration is a caller bug the poller reports rather than silently merges.
+	CHECK_FALSE(poller->add(pipeEnds[0], EventMask::Write, 2));
+	// fd_set is a fixed bitmap; a descriptor beyond it would otherwise be dropped in silence.
+	CHECK_FALSE(poller->add(100000, EventMask::Read, 3));
+	close(pipeEnds[0]);
+	close(pipeEnds[1]);
+}
+
+TEST_CASE("The factory falls back instead of returning nothing", "[platform][poller]")
+{
+	auto poller = Euph::Platform::createEventPoller(Euph::Platform::PollerBackend::Auto);
+	REQUIRE(poller != nullptr);
+	CHECK(poller->isValid());
+	// On Linux the preferred backend is epoll; this only fails when epoll is denied, in which
+	// case the fallback name is what shows up here.
+	const std::string name(poller->backendName());
+	CHECK((name == "epoll" || name == "select"));
+}
+#endif
+
+TEST_CASE("The async backend probe always answers with a usable path", "[platform][asyncio]")
+{
+	// io_uring when the kernel and the sandbox allow it, otherwise readiness I/O - and `None` only
+	// when the process can poll no descriptors at all, which no supported platform does.
+	const auto backend = Euph::Platform::selectAsyncIoBackend(8);
+	CHECK(backend != Euph::Platform::AsyncIoBackend::None);
+
+	// The probe has to agree with the two helpers it is made of.
+	auto ring = Euph::Platform::createIoUringIfAvailable(8);
+	if (ring) {
+		CHECK(backend == Euph::Platform::AsyncIoBackend::IoUring);
+	} else {
+		CHECK(backend == Euph::Platform::AsyncIoBackend::Poller);
+	}
+}
