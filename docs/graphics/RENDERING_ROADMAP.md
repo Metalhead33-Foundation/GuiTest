@@ -505,7 +505,8 @@ cascade, and a tone curve - which is exactly what tiers 1-2 are.
 The order is fixed by §4, and each step is small enough to be reviewed as one change. Each one
 lands *with its test*, or it does not land.
 
-1. **Camera + `RenderTarget` + scoped pass.** A `Camera` holding view/projection/near-far and
+1. **Camera + `RenderTarget` + scoped pass.** *(Implemented: `GFX/LteCamera`, `GFX/LteRenderTarget`.)*
+   A `Camera` holding view/projection/near-far and
    the frustum built from them (the culler already accepts the plane set); a `RenderTarget`
    (colour, optional depth, clear values) and a pass that records
    `BeginRenderPass`/`EndRenderPass` with the right load/store ops. Test: the recorded op

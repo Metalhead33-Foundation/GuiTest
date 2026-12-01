@@ -420,6 +420,7 @@ SOURCES += \
     tests/AssimpMeshTests.cpp \
     tests/BackendConfigTests.cpp \
     tests/BitStreamTests.cpp \
+    tests/RenderTargetTests.cpp \
     tests/CameraTests.cpp \
     tests/ClutTests.cpp \
     tests/CompressionTests.cpp \
@@ -458,6 +459,7 @@ SOURCES += \
     tests/NetSessionTests.cpp \
     tests/NetSnapshotTests.cpp \
     tests/NetTransportTests.cpp \
+    tests/NeuronProgramTests.cpp \
     tests/NoiseTests.cpp \
     tests/OcclusionTests.cpp \
     tests/PlatformWrappersTests.cpp \

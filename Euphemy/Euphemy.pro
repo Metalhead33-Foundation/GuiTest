@@ -74,6 +74,7 @@ SOURCES += \
  Platform/EuphIoUring.cpp \
  Platform/EuphKqueuePoller.cpp \
  Platform/EuphWSAPollPoller.cpp \
+ Util/EuphNeuronProgram.cpp \
  Util/EuphNoise.cpp
 
 HEADERS += \
@@ -134,6 +135,7 @@ HEADERS += \
  Platform/EuphIoUring.hpp \
  Platform/EuphKqueuePoller.hpp \
  Platform/EuphWSAPollPoller.hpp \
+ Util/EuphNeuronProgram.hpp \
  Util/EuphNoise.hpp
 
 DISTFILES += \

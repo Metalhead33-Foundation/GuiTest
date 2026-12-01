@@ -1,0 +1,183 @@
+#ifndef LTERENDERTARGET_HPP
+#define LTERENDERTARGET_HPP
+/**
+ * @file LteRenderTarget.hpp
+ * @brief A colour (and optional depth) image plus the framebuffer and the scoped pass over it.
+ *
+ * This is seam §3.2 of `docs/graphics/RENDERING_ROADMAP.md`: `OpBeginRenderPass` has always
+ * existed in the HAL, but nothing in Lotte owned the *resources* a pass renders into, so a 3D
+ * renderer had nowhere to begin. A `RenderTarget` is that ownership - the images, the
+ * framebuffer that binds them, and the pass that brackets the draws - and a `RenderPassScope`
+ * is the RAII bracket itself.
+ *
+ * @section lte_render_target_lifetime Lifetime: read this before using one
+ *
+ * Kaldi's command payloads hold **pointers**, not copies, and three are involved here. Two of
+ * them are pinned by `ResourceFactory::retain()` until the next submission - the
+ * `FramebufferAttachment` array and the per-pass `RenderPassColorAttachment`/descriptor pair -
+ * so a `RenderTarget` may be destroyed and a `RenderPassScope` may be dropped on the spot
+ * without leaving a dangling pointer in the batch. The third is the images themselves, which
+ * the factory's proxies destroy through recorded destroy commands.
+ *
+ * That is the whole reason `retain()` is in the picture: a descriptor that lived in the scope
+ * would be correct only for callers who keep the scope alive until submission, which is exactly
+ * the kind of rule that survives until the first refactor.
+ *
+ * @section lte_render_target_sampling Is the colour output sampleable?
+ *
+ * The image is created with `IMAGE_USAGE_COLOR_ATTACHMENT` and, when
+ * `sampleable` is set, `IMAGE_USAGE_SAMPLED`, so the backend is told
+ * both intents up front. Whether a *sampled* binding reaches an image handle is a pipeline
+ * question the backends answer differently; this class records the intent and does not pretend
+ * to be a texture.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Kaldi/KaldiOperation.hpp>
+#include <glm/glm.hpp>
+#include <array>
+#include <memory>
+#include <cstdint>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief Everything a render target needs to know at creation time. */
+struct RenderTargetDescription {
+	/** @brief Width in pixels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Height in pixels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Colour attachment format; `RGBA16F` is what an HDR chain starts with. */
+	Kld::TextureFormat colorFormat = Kld::TextureFormat::RGBA8U;
+	/** @brief Mip levels for the colour image; one unless the target is also a source. */
+	std::uint8_t mipLevels = 1;
+	/** @brief Declare the colour image sampleable (`IMAGE_USAGE_SAMPLED`). */
+	bool sampleable = true;
+	/** @brief Create a depth attachment. */
+	bool depth = true;
+	/** @brief Depth attachment format; ignored when @ref depth is false. */
+	Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	/** @brief Clear colour used by @ref RenderPassOptions defaults. */
+	glm::fvec4 clearColor { 0.0f, 0.0f, 0.0f, 1.0f };
+	/** @brief Depth clear value used by @ref RenderPassOptions defaults. */
+	float clearDepth = 1.0f;
+	/** @brief Stencil clear value used by @ref RenderPassOptions defaults. */
+	std::uint32_t clearStencil = 0;
+};
+
+/** @brief Per-pass choices; the defaults come from the description. */
+struct RenderPassOptions {
+	/** @brief Discard the previous colour contents and clear. */
+	bool clearColor = true;
+	/** @brief Discard the previous depth/stencil contents and clear. */
+	bool clearDepth = true;
+};
+
+class RenderTarget;
+
+/**
+ * @brief The open render pass: records `EndRenderPass` when it goes out of scope.
+ *
+ * Move-only. It owns the descriptor and the attachment array the recorded commands point at,
+ * so it must outlive submission (see the file comment).
+ */
+class MH_LOTTE_API RenderPassScope {
+public:
+	/** @brief Ends the pass if it is still open. */
+	~RenderPassScope();
+
+	RenderPassScope(const RenderPassScope&) = delete;
+	RenderPassScope& operator=(const RenderPassScope&) = delete;
+	RenderPassScope(RenderPassScope&& other) noexcept;
+	RenderPassScope& operator=(RenderPassScope&& other) noexcept;
+
+	/** @brief True when the pass was recorded and has not been ended yet. */
+	[[nodiscard]] bool isOpen() const noexcept { return open_; }
+	/** @brief Ends the pass early; the destructor then does nothing. */
+	void end();
+
+private:
+	friend class RenderTarget;
+	explicit RenderPassScope(CommandBuffer& commands);
+
+	CommandBuffer* commands_ = nullptr;
+	bool open_ = false;
+};
+
+/**
+ * @brief A colour (and optional depth) image, its framebuffer, and the pass over it.
+ *
+ * Move-only: the proxies own Kaldi handles and record their own destroy commands.
+ */
+class MH_LOTTE_API RenderTarget {
+public:
+	/** @brief Creates an empty, invalid target. */
+	RenderTarget();
+	~RenderTarget();
+
+	RenderTarget(const RenderTarget&) = delete;
+	RenderTarget& operator=(const RenderTarget&) = delete;
+	RenderTarget(RenderTarget&&) noexcept;
+	RenderTarget& operator=(RenderTarget&&) noexcept;
+
+	/**
+	 * @brief Creates the images and the framebuffer.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents, formats and clear values.
+	 * @return The target.
+	 * @throws std::invalid_argument When the description has zero extents.
+	 */
+	static RenderTarget create(ResourceFactory& factory,
+							   const RenderTargetDescription& description);
+
+	/** @brief True when the colour image and the framebuffer exist. */
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return framebuffer_.id() != 0 && color_.id() != 0;
+	}
+	/** @brief Width in pixels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Height in pixels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief The colour attachment image. */
+	[[nodiscard]] const Image& colorImage() const noexcept { return color_; }
+	/** @brief The depth attachment image, or an invalid one when depth is disabled. */
+	[[nodiscard]] const Image& depthImage() const noexcept { return depth_; }
+	/** @brief The framebuffer handle a pass names. */
+	[[nodiscard]] Kld::HandleId framebuffer() const noexcept { return framebuffer_.id(); }
+	/** @brief The description the target was created from. */
+	[[nodiscard]] const RenderTargetDescription& description() const noexcept
+	{
+		return description_;
+	}
+
+	/**
+	 * @brief Records `BeginRenderPass` and returns the bracket.
+	 * @param commands Dispatcher that receives the commands.
+	 * @param options Per-pass clear choices; the values come from the description.
+	 * @return A scope that records `EndRenderPass` when destroyed.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	[[nodiscard]] RenderPassScope beginPass(CommandBuffer& commands,
+											const RenderPassOptions& options = {}) const;
+
+private:
+	RenderTargetDescription description_;
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	Image color_;
+	Image depth_;
+	Framebuffer framebuffer_;
+	// Shared and retained by the factory: `CreateFramebuffer` keeps this pointer, so the array
+	// has to survive both the move of the target and the target's own destruction.
+	std::shared_ptr<std::array<Kld::FramebufferAttachment, 2> > attachments_;
+	ResourceFactory* factory_ = nullptr;
+	std::uint32_t attachmentCount_ = 0;
+};
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTERENDERTARGET_HPP
