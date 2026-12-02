@@ -108,6 +108,7 @@ struct IoUring::Impl {
 	unsigned flags = 0;  ///< Setup flags the queue was actually created with.
 	bool sqPoll = false; ///< A kernel thread drains the SQ.
 	unsigned files = 0;  ///< Slots in the registered fixed-file table.
+	int eventFd = -1;    ///< Descriptor the kernel signals on new completions, or -1.
 	io_uring_sqe* lastSqe = nullptr; ///< SQE most recently filled, for `linkLastQueued`.
 	std::deque<__kernel_timespec> timeouts; ///< Stable storage for timeout SQEs.
 
@@ -122,9 +123,11 @@ struct IoUring::Impl {
 		std::uint16_t bgid = 0;
 		unsigned entries = 0;
 		unsigned bufferSize = 0;
+		bool incremental = false;          ///< Kernel keeps a buffer across completions.
 		io_uring_buf_ring* ring = nullptr;
 		void* metadata = nullptr;		   ///< Aligned allocation backing `ring`.
 		std::unique_ptr<std::byte[]> data; ///< `entries * bufferSize` bytes of buffers.
+		std::vector<unsigned> used;        ///< Per-buffer fill cursor, for incremental rings.
 	};
 	std::optional<ProvidedRing> providedRing;
 };
@@ -182,6 +185,9 @@ IoUring::~IoUring() {
 		::operator delete(impl->providedRing->metadata, std::align_val_t(providedRingAlignment));
 		impl->providedRing.reset();
 	}
+	// The kernel holds a reference to the event descriptor until this call, so it has to happen
+	// before the queue goes away - the caller owns the descriptor and may close it any time after.
+	if (impl->eventFd >= 0) io_uring_unregister_eventfd(&impl->ring);
 	if (impl->initialized) io_uring_queue_exit(&impl->ring);
 }
 
@@ -398,6 +404,123 @@ bool IoUring::unregisterFiles() {
 
 unsigned IoUring::fileCount() const { return impl != nullptr ? impl->files : 0; }
 
+bool IoUring::submitOpenDirect(int dirFd, const char* path, int flags, unsigned mode,
+	unsigned fileIndex, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || path == nullptr) return false;
+	if (impl->files == 0 || (fileIndex != allocFileIndex && fileIndex >= impl->files)) {
+		impl->error = -EINVAL;
+		return false;
+	}
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_openat_direct(sqe, dirFd, path, flags, static_cast<mode_t>(mode), fileIndex);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) dirFd; (void) path; (void) flags; (void) mode; (void) fileIndex; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitReadFixedFile(unsigned fileIndex, std::span<std::byte> buffer,
+	std::uint64_t offset, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || impl->files == 0) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_read(sqe, static_cast<int>(fileIndex), buffer.data(), buffer.size(), offset);
+	sqe->flags |= IOSQE_FIXED_FILE;
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) fileIndex; (void) buffer; (void) offset; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitWriteFixedFile(unsigned fileIndex, std::span<const std::byte> buffer,
+	std::uint64_t offset, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || impl->files == 0) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_write(sqe, static_cast<int>(fileIndex), buffer.data(), buffer.size(), offset);
+	sqe->flags |= IOSQE_FIXED_FILE;
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) fileIndex; (void) buffer; (void) offset; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitStatx(int dirFd, const char* path, int flags, unsigned mask,
+	void* statxBuffer, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || path == nullptr || statxBuffer == nullptr) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_statx(sqe, dirFd, path, flags, mask,
+		static_cast<struct statx*>(statxBuffer));
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) dirFd; (void) path; (void) flags; (void) mask; (void) statxBuffer; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::registerEventFd(int fd, bool asyncOnly) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || fd < 0) return false;
+	const int result = asyncOnly ? io_uring_register_eventfd_async(&impl->ring, fd)
+								 : io_uring_register_eventfd(&impl->ring, fd);
+	if (result < 0) {
+		impl->error = result;
+		return false;
+	}
+	impl->eventFd = fd;
+	return true;
+#else
+	(void) fd; (void) asyncOnly;
+	return false;
+#endif
+}
+
+bool IoUring::unregisterEventFd() {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || impl->eventFd < 0) return false;
+	const int result = io_uring_unregister_eventfd(&impl->ring);
+	if (result < 0) {
+		impl->error = result;
+		return false;
+	}
+	impl->eventFd = -1;
+	return true;
+#else
+	return false;
+#endif
+}
+
+int IoUring::eventFd() const { return impl != nullptr ? impl->eventFd : -1; }
+
 bool IoUring::submitReadFixed(int fd, std::span<std::byte> buffer, std::uint64_t offset,
 	unsigned bufferIndex, std::uint64_t userData) {
 	if (!isValid() || buffer.size() > std::numeric_limits<unsigned>::max()) return false;
@@ -495,7 +618,7 @@ bool IoUring::submitSendFixedFile(unsigned fileIndex, std::span<const std::byte>
 }
 
 bool IoUring::registerProvidedBufferRing(unsigned entries, unsigned bufferSize,
-	std::uint16_t bgid) {
+	std::uint16_t bgid, bool incremental) {
 	if (!isValid() || entries == 0 || bufferSize == 0) return false;
 	// The kernel masks the id with `entries - 1`, so a non-power-of-two ring would alias buffers.
 	if ((entries & (entries - 1)) != 0) {
@@ -525,7 +648,8 @@ bool IoUring::registerProvidedBufferRing(unsigned entries, unsigned bufferSize,
 	registration.ring_addr = reinterpret_cast<std::uint64_t>(metadata);
 	registration.ring_entries = entries;
 	registration.bgid = bgid;
-	const int result = io_uring_register_buf_ring(&impl->ring, &registration, 0);
+	const int result = io_uring_register_buf_ring(&impl->ring, &registration,
+		incremental ? IOU_PBUF_RING_INC : 0);
 	if (result < 0) {
 		::operator delete(metadata, std::align_val_t(providedRingAlignment));
 		impl->error = result;
@@ -536,9 +660,11 @@ bool IoUring::registerProvidedBufferRing(unsigned entries, unsigned bufferSize,
 	provided.bgid = bgid;
 	provided.entries = entries;
 	provided.bufferSize = bufferSize;
+	provided.incremental = incremental;
 	provided.ring = ring;
 	provided.metadata = metadata;
 	provided.data = std::move(data);
+	provided.used.assign(entries, 0);
 	impl->providedRing = std::move(provided);
 	return true;
 }
@@ -571,12 +697,26 @@ std::span<std::byte> IoUring::providedBuffer(std::uint16_t bufferId) const {
 		provided.bufferSize);
 }
 
+bool IoUring::providedBufferIncremental() const {
+	return impl != nullptr && impl->providedRing.has_value()
+		&& impl->providedRing->incremental;
+}
+
+unsigned IoUring::providedBufferUsed(std::uint16_t bufferId) const {
+	if (impl == nullptr || !impl->providedRing.has_value()) return 0;
+	const Impl::ProvidedRing& provided = *impl->providedRing;
+	if (!provided.incremental || bufferId >= provided.entries) return 0;
+	return provided.used[bufferId];
+}
+
 bool IoUring::returnProvidedBuffer(std::uint16_t bufferId) {
 	if (impl == nullptr || !impl->providedRing.has_value()) return false;
 	Impl::ProvidedRing& provided = *impl->providedRing;
 	if (bufferId >= provided.entries) return false;
 	// Re-publishing is a ring operation, not a submission: the kernel reads the ring directly,
-	// so `advance` is what makes the buffer visible to it again.
+	// so `advance` is what makes the buffer visible to it again. The fill cursor belongs to the
+	// publication, so it restarts here.
+	provided.used[bufferId] = 0;
 	io_uring_buf_ring_add(provided.ring,
 		provided.data.get() + std::size_t(bufferId) * provided.bufferSize, provided.bufferSize,
 		bufferId, static_cast<int>(provided.entries - 1), 0);
@@ -795,6 +935,19 @@ bool IoUring::linkLastQueued(bool hard) {
 	return true;
 }
 
+bool IoUring::submitCancel(std::uint64_t targetUserData, std::uint64_t userData) {
+	if (!isValid()) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_cancel64(sqe, targetUserData, 0);
+	sqe->user_data = userData;
+	return true;
+}
+
 int IoUring::submit() {
 	if (!isValid()) return -ENOSYS;
 	const int submitted = io_uring_submit(&impl->ring);
@@ -836,6 +989,7 @@ int IoUring::wait(std::span<Elv::Io::AsyncCompletion> completions,
 	std::size_t written = 0;
 	while (cqe != nullptr && written < completions.size()) {
 		fillCompletion(cqe, completions[written]);
+		noteCompletion(completions[written]);
 		io_uring_cqe_seen(&impl->ring, cqe);
 		++written;
 		if (written >= completions.size()) break;
@@ -851,8 +1005,19 @@ bool IoUring::tryPop(Elv::Io::AsyncCompletion& completion) {
 	const int result = io_uring_peek_cqe(&impl->ring, &cqe);
 	if (result < 0 || cqe == nullptr) return false;
 	fillCompletion(cqe, completion);
+	noteCompletion(completion);
 	io_uring_cqe_seen(&impl->ring, cqe);
 	return true;
+}
+
+void IoUring::noteCompletion(const Elv::Io::AsyncCompletion& completion) {
+	if (impl == nullptr || !impl->providedRing.has_value()) return;
+	Impl::ProvidedRing& provided = *impl->providedRing;
+	// Only incremental rings report partial buffers, and only they need a cursor: the kernel
+	// keeps the buffer and fills it in pieces, without ever saying at which offset.
+	if (!provided.incremental || completion.result <= 0) return;
+	if (completion.bufferId >= provided.entries) return;
+	provided.used[completion.bufferId] += static_cast<unsigned>(completion.result);
 }
 
 bool IoUring::runtimeAvailable() {
@@ -888,17 +1053,32 @@ bool IoUring::submitRecvFixedFile(unsigned, std::span<std::byte>, unsigned,
 bool IoUring::submitSendFixedFile(unsigned, std::span<const std::byte>, unsigned,
 	std::uint64_t) { return false; }
 bool IoUring::linkLastQueued(bool) { return false; }
+bool IoUring::submitCancel(std::uint64_t, std::uint64_t) { return false; }
+bool IoUring::submitOpenDirect(int, const char*, int, unsigned, unsigned, std::uint64_t) {
+	return false;
+}
+bool IoUring::submitReadFixedFile(unsigned, std::span<std::byte>, std::uint64_t,
+	std::uint64_t) { return false; }
+bool IoUring::submitWriteFixedFile(unsigned, std::span<const std::byte>, std::uint64_t,
+	std::uint64_t) { return false; }
+bool IoUring::submitStatx(int, const char*, int, unsigned, void*, std::uint64_t) { return false; }
+bool IoUring::registerEventFd(int, bool) { return false; }
+bool IoUring::unregisterEventFd() { return false; }
+int IoUring::eventFd() const { return -1; }
+void IoUring::noteCompletion(const Elv::Io::AsyncCompletion&) {}
 bool IoUring::submitRecvBundles(int, std::uint16_t, unsigned, std::uint64_t) { return false; }
 bool IoUring::submitSendBundles(int, std::uint16_t, unsigned, std::uint64_t) { return false; }
 unsigned IoUring::bundledBufferCount(const Elv::Io::AsyncCompletion&) const { return 0; }
 bool IoUring::submitNop(std::uint64_t) { return false; }
 bool IoUring::submitRead(int, std::span<std::byte>, std::uint64_t, std::uint64_t) { return false; }
 bool IoUring::submitWrite(int, std::span<const std::byte>, std::uint64_t, std::uint64_t) { return false; }
-bool IoUring::registerProvidedBufferRing(unsigned, unsigned, std::uint16_t) { return false; }
+bool IoUring::registerProvidedBufferRing(unsigned, unsigned, std::uint16_t, bool) { return false; }
 bool IoUring::unregisterProvidedBufferRing() { return false; }
 unsigned IoUring::providedBufferCount() const { return 0; }
 unsigned IoUring::providedBufferSize() const { return 0; }
 std::span<std::byte> IoUring::providedBuffer(std::uint16_t) const { return {}; }
+bool IoUring::providedBufferIncremental() const { return false; }
+unsigned IoUring::providedBufferUsed(std::uint16_t) const { return 0; }
 bool IoUring::returnProvidedBuffer(std::uint16_t) { return false; }
 bool IoUring::submitRecvmsg(int, void*, unsigned, std::uint16_t, std::uint64_t) { return false; }
 bool IoUring::submitRecvBufferSelect(int, unsigned, unsigned, std::uint16_t, std::uint64_t) {

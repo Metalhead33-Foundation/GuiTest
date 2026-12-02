@@ -206,7 +206,7 @@ native poller (epoll, kqueue, WSAPoll), then `select(2)` via `EuphSelectPoller`,
 everywhere. An explicit `PollerBackend` request is answered literally; `Auto` is the one that
 promises a poller.
 
-Five of the ring's operations change how a completion stream has to be read, and it is worth
+Six of the ring's operations change how a completion stream has to be read, and it is worth
 saying once here rather than in each caller:
 
 - **Multishot accept and receive** report every event under the same user data and keep `more` set
@@ -232,8 +232,15 @@ saying once here rather than in each caller:
   `bundledBufferCount()` converts, which is exact because buffers are filled in order and only the
   last one may be partial.
 
-**Provided buffers** are only the caller's again when a completion does not set `bufferMore`;
-republishing early hands the same memory to two receives.
+- **Provided buffers** are only the caller's again when a completion does not set `bufferMore`;
+  republishing early hands the same memory to two receives. Registering the ring *incrementally*
+  (`IOU_PBUF_RING_INC`) changes the model: the kernel keeps a buffer and appends into it, each
+  completion naming the same buffer with `bufferMore` set, and the completion carries no offset -
+  `providedBufferUsed(id)` is the cursor that says where the new bytes start.
+
+A completion queue cannot be polled, so `registerEventFd` is what lets a ring share a loop with
+the sockets: the kernel increments the descriptor once per posted batch and the poller reports it
+like any other handle, after which the loop reaps until `wait({}, 0)` returns zero.
 
 ## TODOs and known gaps
 
@@ -247,14 +254,15 @@ republishing early hands the same memory to two receives.
       mechanism - it builds on Windows and FreeBSD and runs the platform suite on macOS and
       FreeBSD - but **it has never run**, because no maintainer has had a Windows or BSD host.
       Treat those backends as "compiles in principle" until a job goes green.
-- [ ] `io_uring` wraps what the tree asks of it: file read/write (plain, registered-buffer and
-      fixed-file), accept and connect (plain, multishot, and into a fixed-file table), poll,
-      timeout, `sendmsg`/`recvmsg`, multishot receive, provided-buffer rings with the buffer-select,
-      multishot, bundle and republish forms, zero-copy sends with their notification completions,
-      link chains, and `IORING_SETUP_SQPOLL` through `IoUringOptions`. What it does not wrap is the
-      incremental buffer-ring mode (`IOU_PBUF_RING_INC`), `io_uring_register_eventfd` (bridging the
-      ring into an epoll loop) and the `*_direct` open/stat family - none of which anything in the
-      tree asks for yet.
+- [ ] `io_uring` wraps the completion surface the tree asks for: file read/write (plain,
+      registered-buffer and fixed-file), open/close into a fixed-file table, accept and connect
+      (plain, multishot, into a slot), poll, timeout, `statx`, `sendmsg`/`recvmsg`, multishot and
+      bundle receive, provided-buffer rings (buffer-select, multishot, bundle, incremental and
+      republish forms), zero-copy sends with their notification completions, link chains,
+      cancellation, `IORING_SETUP_SQPOLL` and an event descriptor for sharing a readiness loop.
+      It is a wrapper, not a liburing binding: opcodes nothing here uses (`msg_ring`,
+      `futex_*`, `waitid`, `socket_direct`, `FILES_UPDATE`) are deliberately absent, and each gets
+      a helper when a consumer needs it rather than a speculative one now.
 - [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
       `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
       behaviour are not exercised by CI yet.

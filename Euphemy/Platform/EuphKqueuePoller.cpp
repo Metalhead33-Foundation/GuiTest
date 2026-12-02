@@ -179,7 +179,9 @@ int KqueuePoller::wait(std::span<Elv::Io::PollEvent> events,
 		static_cast<int>(rawEvents.size()), specificationPtr);
 	if (ready < 0) {
 		impl->error = errno;
-		return -1;
+		// EINTR is "nothing to report yet", not a failure - `SelectPoller` and `EpollPoller` answer
+		// the same way, so a loop behaves the same on every backend.
+		return errno == EINTR ? 0 : -1;
 	}
 	for (int index = 0; index < ready; ++index) {
 		const struct kevent& raw = rawEvents[static_cast<std::size_t>(index)];

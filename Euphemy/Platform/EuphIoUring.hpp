@@ -33,6 +33,25 @@
  * back, so a server that handles a request and forgets to return the buffer serves exactly
  * `entries` requests and then stalls with `-ENOBUFS`.
  *
+ * @section euph_iouring_incremental Incremental buffer consumption
+ *
+ * Registering the ring with `incremental = true` (`IOU_PBUF_RING_INC`) changes what one buffer is
+ * for. Normally the kernel fills a buffer and hands it over whole; incrementally it keeps the
+ * buffer and fills it in pieces, which suits a byte stream where the reads are smaller than the
+ * buffer:
+ *
+ * - a 64-byte buffer receiving three 10-byte writes produces three completions, all naming the
+ *   same buffer id, each with `more` and `bufferMore` set while the buffer still has room;
+ * - the offsets are not in the completion, because the kernel is treating the buffer as a stream -
+ *   the application is expected to keep the cursor. `providedBufferUsed(id)` is that cursor: the
+ *   bytes written into the buffer since it was last published, so the newest data is
+ *   `[used - result, used)`;
+ * - the buffer returns to the caller when a completion clears `bufferMore`, and only then may it
+ *   be republished, which also resets the cursor.
+ *
+ * `IORING_CQE_F_BUF_MORE` is set *only* by incremental rings, so seeing it is the definitive sign
+ * that a ring was registered in this mode.
+ *
  * @section euph_iouring_multishot Multishot requests, zero-copy sends and SQPOLL
  *
  * Three operations keep one request alive across several completions. `Elv::Io::AsyncCompletion`
@@ -73,10 +92,19 @@
  *   `submitRecvFixedFile`/`submitSendFixedFile` do that for the two common cases, and
  *   `submitCloseDirect` frees the slot (calling `close()` on an index closes whatever descriptor
  *   happens to carry that number, which is a bug that only shows up under load).
+ *   The other half of the family opens *into* a slot: `submitOpenDirect` is `openat` that parks
+ *   the file in the table (`allocFileIndex` lets the kernel choose where), after which
+ *   `submitReadFixedFile`/`submitWriteFixedFile` are the ordinary file read and write with
+ *   `IOSQE_FIXED_FILE` applied for the caller. `submitStatx` stays a plain call on purpose: on
+ *   6.18 a `statx` addressed at a slot answers `-EBADF`, so there is no direct form to wrap.
  * - **Link chains** (`linkLastQueued`). `IOSQE_IO_LINK` makes the next queued request depend on
  *   the last one: if the head fails, the dependent completion is `-ECANCELED` without being
  *   executed, which is how a request sequence becomes atomic without a user-space state machine.
  *   `IOSQE_IO_HARDLINK` runs the chain anyway and only reports the failures.
+ * - **Cancellation** (`submitCancel`). A request is cancelled by the user data it went out with:
+ *   the cancel completes 0 when it found something and `-ENOENT` when it did not, and the
+ *   cancelled request completes `-ECANCELED`. This is also how a multishot accept is stopped,
+ *   because closing the listener does not end it.
  * - **Bundles** (`submitRecvBundles`, `submitSendBundles`). With `IOSQE_BUFFER_SELECT` and
  *   `IORING_RECVSEND_BUNDLE` one request consumes as many provided buffers as it needs. The
  *   completion reports the **byte count** in `result` and the first buffer id in `bufferId`;
@@ -84,6 +112,22 @@
  *   number of ids to republish. A receive fills consecutive buffers and only the last may be
  *   partial, so that conversion is exact; a send transmits whole buffers, so it drains the ring
  *   and the caller publishes exactly the batch it wants sent.
+ *
+ * @section euph_iouring_loop Signalling a readiness loop
+ *
+ * A completion queue is not pollable by itself. `registerEventFd` attaches a counter descriptor
+ * that the kernel increments whenever completions are posted, which is how one ring joins the
+ * same `Elv::Io::EventPoller` as the sockets - the alternative is a thread per ring:
+ *
+ * 1. create an `eventfd` (or any writable counter), `registerEventFd` it;
+ * 2. add it to the poller with `Elv::Io::EventMask::Read`;
+ * 3. when it reports ready, drain the counter and then reap with `wait({}, 0)` until it returns
+ *    zero - the counter counts notifications, not completions;
+ * 4. `unregisterEventFd` before closing the descriptor, since the kernel holds a reference to it.
+ *
+ * `asyncOnly` (`io_uring_register_eventfd_async`) signals only for completions produced by
+ * asynchronous work, so a caller that submits inline does not wake itself up for work it already
+ * reaped. One event descriptor per ring.
  *
  * @note Runtime availability is separate from compile-time availability:
  *       Docker seccomp, Android and ChromeOS can disable `io_uring_setup` even
@@ -273,13 +317,16 @@ public:
 	 * @param entries Number of buffers in the ring; must be a power of two.
 	 * @param bufferSize Bytes per buffer.
 	 * @param bgid Buffer-group id used by `IOSQE_BUFFER_SELECT` submissions.
+	 * @param incremental Let the kernel keep a buffer and fill it in pieces
+	 *        (`IOU_PBUF_RING_INC`); see @ref euph_iouring_incremental.
 	 * @return True on success.
 	 *
 	 * The memory is owned by this object and stays valid until the ring is unregistered or the
 	 * queue is destroyed. One ring per queue is supported; a second call replaces nothing and
 	 * fails, because two groups on one class would make `providedBuffer` ambiguous.
 	 */
-	bool registerProvidedBufferRing(unsigned entries, unsigned bufferSize, std::uint16_t bgid);
+	bool registerProvidedBufferRing(unsigned entries, unsigned bufferSize, std::uint16_t bgid,
+		bool incremental = false);
 
 	/**
 	 * @brief Unregisters the provided buffer ring.
@@ -299,6 +346,21 @@ public:
 	 * @return A view over the buffer, empty when the id is out of range.
 	 */
 	[[nodiscard]] std::span<std::byte> providedBuffer(std::uint16_t bufferId) const;
+
+	/** @brief Returns whether the ring consumes its buffers incrementally. */
+	[[nodiscard]] bool providedBufferIncremental() const;
+
+	/**
+	 * @brief Returns how much of one buffer the kernel has filled since it was published.
+	 * @param bufferId Id reported in `AsyncCompletion::bufferId`.
+	 * @return Bytes written into the buffer, or 0 for an unknown id or a non-incremental ring.
+	 *
+	 * Only incremental rings report partial buffers, and the completion carries no offset, so this
+	 * is the cursor the caller needs: after a completion reporting `result` bytes, the new data is
+	 * `[providedBufferUsed(id) - result, providedBufferUsed(id))`. Republishing the buffer resets
+	 * it.
+	 */
+	[[nodiscard]] unsigned providedBufferUsed(std::uint16_t bufferId) const;
 
 	/**
 	 * @brief Publishes a consumed buffer back to the ring.
@@ -485,6 +547,79 @@ public:
 	[[nodiscard]] unsigned fileCount() const;
 
 	/**
+	 * @brief Opens a path into a fixed-file slot.
+	 * @param dirFd Directory the path is relative to; `AT_FDCWD` for the working directory.
+	 * @param path Path to open, kept alive until the completion.
+	 * @param flags `open` flags.
+	 * @param mode Creation mode, for `O_CREAT`.
+	 * @param fileIndex Slot to fill, or `allocFileIndex`.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * `result` is 0 when a slot was named and the allocated slot when `allocFileIndex` was passed,
+	 * exactly like the accept forms. The file is then read and written through
+	 * `submitReadFixedFile`/`submitWriteFixedFile` and released with `submitCloseDirect`.
+	 */
+	bool submitOpenDirect(int dirFd, const char* path, int flags, unsigned mode,
+		unsigned fileIndex, std::uint64_t userData);
+
+	/**
+	 * @brief Queues a read from a fixed-file slot.
+	 * @param fileIndex Slot, not a descriptor: `IOSQE_FIXED_FILE` is set for the caller.
+	 * @param buffer Destination buffer; must outlive the operation.
+	 * @param offset File offset.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 */
+	bool submitReadFixedFile(unsigned fileIndex, std::span<std::byte> buffer,
+		std::uint64_t offset, std::uint64_t userData);
+
+	/**
+	 * @brief Queues a write to a fixed-file slot.
+	 * @param fileIndex Slot, not a descriptor.
+	 * @param buffer Source buffer; must outlive the operation.
+	 * @param offset File offset.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 */
+	bool submitWriteFixedFile(unsigned fileIndex, std::span<const std::byte> buffer,
+		std::uint64_t offset, std::uint64_t userData);
+
+	/**
+	 * @brief Queues a `statx`.
+	 * @param dirFd Directory the path is relative to, or a descriptor with `AT_EMPTY_PATH`.
+	 * @param path Path; empty with `AT_EMPTY_PATH`.
+	 * @param flags `AT_*` flags.
+	 * @param mask `STATX_*` fields to fill.
+	 * @param statxBuffer `struct statx*`, filled by the kernel.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * There is no direct form of this operation: addressing `statx` at a fixed-file slot answers
+	 * `-EBADF` on 6.18, so this takes an ordinary descriptor and the wrapper does not pretend
+	 * otherwise.
+	 */
+	bool submitStatx(int dirFd, const char* path, int flags, unsigned mask, void* statxBuffer,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Attaches an event descriptor the kernel signals when completions are posted.
+	 * @param fd Writable counter, typically an `eventfd`.
+	 * @param asyncOnly Signal only for completions from asynchronous work.
+	 * @return True on success.
+	 *
+	 * See @ref euph_iouring_loop for the loop this enables. The descriptor stays the caller's: it
+	 * has to outlive the registration, and `unregisterEventFd` must happen before it is closed.
+	 */
+	bool registerEventFd(int fd, bool asyncOnly = false);
+
+	/** @brief Detaches the registered event descriptor. */
+	bool unregisterEventFd();
+
+	/** @brief Registered event descriptor, or -1. */
+	[[nodiscard]] int eventFd() const;
+
+	/**
 	 * @brief Queues a read from a registered buffer.
 	 * @param fd File descriptor.
 	 * @param buffer Registered buffer.
@@ -578,6 +713,18 @@ public:
 	bool linkLastQueued(bool hard = false);
 
 	/**
+	 * @brief Queues a cancellation of the request submitted with a given token.
+	 * @param targetUserData `userData` of the request to cancel.
+	 * @param userData Token returned in the cancel's own completion.
+	 * @return True when an SQE was available.
+	 *
+	 * The cancel completes 0 when it found the request and `-ENOENT` when it did not; the target
+	 * completes `-ECANCELED`. Cancelling is the documented way to stop a multishot accept, since
+	 * closing the listener leaves it armed.
+	 */
+	bool submitCancel(std::uint64_t targetUserData, std::uint64_t userData);
+
+	/**
 	 * @brief Submits all currently queued SQEs.
 	 * @return Number submitted, or a negative errno.
 	 */
@@ -606,6 +753,15 @@ public:
 	[[nodiscard]] static bool runtimeAvailable();
 
 private:
+	/**
+	 * @brief Updates per-buffer bookkeeping from a completion that is about to be handed over.
+	 * @param completion Completion just reaped.
+	 *
+	 * Incremental rings report no offset, so the fill cursor is maintained here, where every
+	 * completion passes, rather than asking the caller to keep it.
+	 */
+	void noteCompletion(const Elv::Io::AsyncCompletion& completion);
+
 	struct Impl;                ///< Hidden liburing state.
 	std::unique_ptr<Impl> impl; ///< Pimpl.
 };

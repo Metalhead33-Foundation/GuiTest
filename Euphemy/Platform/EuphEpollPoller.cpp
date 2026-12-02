@@ -123,7 +123,10 @@ int EpollPoller::wait(std::span<Elv::Io::PollEvent> events,
 		static_cast<int>(impl->rawEvents.size()), timeoutMs);
 	if (ready < 0) {
 		impl->error = errno;
-		return -1;
+		// A signal interrupted the wait: that is not an error, it is "nothing to report yet" -
+		// the same answer `SelectPoller` gives. A loop that also services signals would otherwise
+		// see readiness failures that are not failures.
+		return errno == EINTR ? 0 : -1;
 	}
 	for (int index = 0; index < ready; ++index) {
 		const epoll_event& raw = impl->rawEvents[static_cast<std::size_t>(index)];

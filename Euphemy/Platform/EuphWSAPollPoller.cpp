@@ -114,7 +114,8 @@ int WSAPollPoller::wait(std::span<Elv::Io::PollEvent> events,
 		static_cast<ULONG>(descriptors.size()), timeoutMs);
 	if (ready == SOCKET_ERROR) {
 		impl->error = WSAGetLastError();
-		return -1;
+		// WSAEINTR is "nothing to report yet", not a failure, matching the POSIX backends.
+		return impl->error == WSAEINTR ? 0 : -1;
 	}
 
 	int written = 0;

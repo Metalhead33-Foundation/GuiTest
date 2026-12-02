@@ -26,8 +26,11 @@
 
 #if defined(__linux__)
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #endif
@@ -996,5 +999,185 @@ TEST_CASE("io_uring sends a published batch as one bundle", "[platform][io_uring
 
 	close(sockets[0]);
 	close(sockets[1]);
+}
+
+TEST_CASE("io_uring fills one provided buffer incrementally", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	if (!ring.registerProvidedBufferRing(2, 64, 61, true)) {
+		close(sockets[0]);
+		close(sockets[1]);
+		SUCCEED("incremental provided buffer rings are not supported by this kernel");
+		return;
+	}
+	CHECK(ring.providedBufferIncremental());
+	REQUIRE(ring.submitRecvMultishot(sockets[0], 61, 0, 0x91u));
+
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	const char stream[] = "0123456789abcdefghijABCDEFGHIJ";
+	for (int round = 0; round < 3; ++round) {
+		REQUIRE(write(sockets[1], stream + round * 10, 10) == 10);
+		REQUIRE(ring.wait(completions, 4000ms) == 1);
+		CHECK(completions[0].result == 10);
+		// The kernel keeps the buffer and appends: three completions, one buffer.
+		CHECK(completions[0].bufferId == 0);
+		CHECK(completions[0].bufferMore);
+		// The completion carries no offset, so the fill cursor is the only way to the new bytes.
+		CHECK(ring.providedBufferUsed(0) == static_cast<unsigned>(10 * (round + 1)));
+	}
+	const std::span<std::byte> filled = ring.providedBuffer(0);
+	CHECK(std::memcmp(filled.data(), stream, 30) == 0);
+	CHECK(ring.providedBufferUsed(1) == 0);
+
+	// Republishing hands the buffer back and restarts its cursor.
+	REQUIRE(ring.returnProvidedBuffer(0));
+	CHECK(ring.providedBufferUsed(0) == 0);
+
+	close(sockets[0]);
+	close(sockets[1]);
+}
+
+TEST_CASE("io_uring signals a readiness poller through an eventfd", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	const int counter = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+	REQUIRE(counter >= 0);
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	REQUIRE(ring.registerEventFd(counter));
+	CHECK(ring.eventFd() == counter);
+
+	auto poller = Euph::Platform::createEventPoller(Euph::Platform::PollerBackend::Auto);
+	REQUIRE(poller != nullptr);
+	REQUIRE(poller->add(counter, EventMask::Read, 0x80u));
+
+	std::array<PollEvent, 4> events {};
+	CHECK(poller->isValid());
+	// Nothing has completed yet, so the wait times out instead of reporting readiness.
+	CHECK(poller->wait(events, 20ms) == 0);
+
+	// The kernel signals as it posts the completion, so the loop sees readiness even though the
+	// CQE has not been reaped yet - which is the whole point of the event descriptor.
+	REQUIRE(ring.submitNop(0x81u));
+	REQUIRE(ring.submit() == 1);
+	const int ready = poller->wait(events, 4000ms);
+	REQUIRE(ready == 1);
+	CHECK(events[0].handle == counter);
+	CHECK(Elv::Io::hasEvent(events[0].events, EventMask::Read));
+
+	std::uint64_t signals = 0;
+	REQUIRE(read(counter, &signals, sizeof(signals)) == static_cast<ssize_t>(sizeof(signals)));
+	CHECK(signals >= 1);
+
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0x81u);
+
+	CHECK(poller->remove(counter));
+	CHECK(ring.unregisterEventFd());
+	CHECK(ring.eventFd() == -1);
+	close(counter);
+}
+
+TEST_CASE("io_uring opens a file into a slot and reads it back", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	char path[] = "/tmp/euphemy_uring_open_XXXXXX";
+	const int seeded = mkstemp(path);
+	REQUIRE(seeded >= 0);
+	REQUIRE(write(seeded, "direct payload", 14) == 14);
+	close(seeded);
+
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	const int slots[2] = { -1, -1 };
+	if (!ring.registerFiles(slots)) {
+		unlink(path);
+		SUCCEED("fixed files are not supported by this kernel");
+		return;
+	}
+
+	REQUIRE(ring.submitOpenDirect(AT_FDCWD, path, O_RDONLY, 0,
+		Euph::Platform::IoUring::allocFileIndex, 0x71u));
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0x71u);
+	REQUIRE(completions[0].result >= 0);
+	REQUIRE(completions[0].result < 2);
+	const unsigned slot = static_cast<unsigned>(completions[0].result);
+
+	std::byte content[32] {};
+	REQUIRE(ring.submitReadFixedFile(slot, std::span(content), 0, 0x72u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	REQUIRE(completions[0].result == 14);
+	CHECK(std::memcmp(content, "direct payload", 14) == 0);
+
+	// statx has no direct form - addressed at a slot it answers -EBADF - so it takes the path.
+	struct statx stats {};
+	REQUIRE(ring.submitStatx(AT_FDCWD, path, 0, STATX_SIZE, &stats, 0x73u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0);
+	CHECK(stats.stx_size == 14);
+
+	REQUIRE(ring.submitCloseDirect(slot, 0x74u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0);
+
+	CHECK(ring.unregisterFiles());
+	unlink(path);
+}
+
+TEST_CASE("io_uring cancels a request by its token", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int pipeFds[2] { -1, -1 };
+	REQUIRE(pipe(pipeFds) == 0);
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	REQUIRE(ring.submitPollAdd(pipeFds[0], EventMask::Read, 0xCAFEu));
+	REQUIRE(ring.submitCancel(0xCAFEu, 0xC1u));
+
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	int targetResult = 0;
+	int cancelResult = 0;
+	for (int round = 0; round < 2; ++round) {
+		REQUIRE(ring.wait(completions, 4000ms) == 1);
+		// Order between the cancel and its target is not guaranteed.
+		if (completions[0].userData == 0xCAFEu) {
+			targetResult = completions[0].result;
+		} else {
+			cancelResult = completions[0].result;
+		}
+	}
+	CHECK(cancelResult == 0);
+	CHECK(targetResult == -ECANCELED);
+
+	// Cancelling something that is already gone is reported, not ignored.
+	REQUIRE(ring.submitCancel(0xCAFEu, 0xC2u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == -ENOENT);
+
+	close(pipeFds[0]);
+	close(pipeFds[1]);
 }
 #endif
