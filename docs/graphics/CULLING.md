@@ -2,13 +2,15 @@
 
 *Bounds, frustum rejection, and the two ways to prove something is already hidden*
 
-Status: revision 1 — 2026-11-28. Frustum culling is implemented in
+Status: revision 2 — 2026-12-02. Frustum culling is implemented in
 `Elvavena/Util/ElvBounds.hpp` and `Elvavena/Util/ElvFrustum.hpp` and covered by
 `UnitTests '[elvavena][frustum]'`. The hierarchical depth buffer and the gate seam are
 implemented in `Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][occlusion]'`.
 The query-based source is a documented stub: Kaldi exposes the whole query vocabulary, but
-no renderer records or resolves queries yet. A scene graph and a BSP/sector structure are
-**not** part of this tree.
+no renderer records or resolves queries yet. The depth image both sources test against comes
+from an ultra-low-poly occluder pass (§4), which is documented and not yet rendered - the plan
+is in [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.11. A scene graph and a BSP/sector
+structure are **not** part of this tree.
 
 ## 1. Start from the question
 
@@ -124,6 +126,24 @@ already hidden, and the tree has two ways to know:
 be swapped per frame - the hierarchy while the depth is still warming up, the query pool once
 the frame is stable - without touching the culling loop.
 
+### Where the depth comes from
+
+Neither source invents its image: both test against **an ultra-low-poly rendition of the level**.
+A separate occluder set - floors, walls, ceilings and large props, decimated to a few thousand
+triangles - is rendered depth-only (by the GPU, or by a small software rasteriser that produces
+the same image) into a small depth target, and that image is what the pyramid is built from and
+what the queries are issued against.
+
+The reason is what this whole section is about: an occlusion test must be cheaper than the draw it
+removes. A complex entity is never rendered to find out whether it is hidden; a decimated proxy of
+the *world* is, once, and every candidate is then tested against that single image.
+
+That is also why the method reads as a **primitive conservative depth prepass**: one depth-only
+pass over occluders rather than over the scene, a reduction that only errs towards drawing, and a
+per-candidate test. The roadmap states the plan and what is still missing
+([`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.11); the pyramid and the gate are the parts that
+exist here.
+
 `Unknown` is the important third answer. It means "no result yet": an empty pyramid, an
 unresolved query, a gate with no matrix bound. The only safe response is to draw, so `Unknown`
 and `Visible` have the same effect and only `Occluded` removes work.
@@ -178,8 +198,11 @@ order wrong is an easy, invisible waste.
 - **No async resolve, no multi-frame history.** A production renderer keeps the last two or
   three pyramids and the last few query results; the seam supports it (`isReady` is per frame)
   but the storage policy is not written yet.
-- **No portal/anti-portal or software raster occlusion.** Those are real techniques with a
-  real maintenance cost, and none of them is needed until there is a renderer to measure.
+- **No portal/anti-portal, and no software rasteriser of the *scene*.** A portal system and a
+  per-pixel software occlusion test of full geometry are real techniques with a real maintenance
+  cost, and neither is needed until there is a renderer to measure. A software rasteriser of the
+  *low-poly occluder set* (§4) is a different thing - a depth source of a few thousand triangles
+  feeding the pyramid - and is planned with the rest of the occlusion pass.
 
 ## References
 
