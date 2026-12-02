@@ -1,0 +1,224 @@
+#include <Lotte/Gui/LteDial.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace Lotte {
+namespace Gui {
+
+namespace {
+
+/** @brief One full turn. */
+constexpr float kTwoPi = 6.28318530718f;
+
+/// @brief Unit direction of a screen angle (`0` is right, the angle grows clockwise).
+glm::fvec2 directionOf(float angle) noexcept
+{
+	return glm::fvec2(static_cast<float>(std::cos(angle)),
+					  static_cast<float>(std::sin(angle)));
+}
+
+} // namespace
+
+Dial::Dial(DialStyle style_)
+	: style(style_)
+{
+	// A dial is usable unless the caller says otherwise, like every other control here.
+	setFlag(true, WidgetStateFlag::Enabled);
+}
+
+void Dial::setRange(float newMinimum, float newMaximum, float newStep)
+{
+	const float before = range.value();
+	range.setRange(newMinimum, newMaximum, newStep);
+	if (range.value() != before) {
+		valueChanged(range.value());
+	}
+}
+
+void Dial::setValue(float newValue)
+{
+	if (range.setValue(newValue)) {
+		valueChanged(range.value());
+	}
+}
+
+glm::fvec2 Dial::centre() const noexcept
+{
+	return glm::min(topLeft(), bottomRight()) + glm::abs(bottomRight() - topLeft()) * 0.5f;
+}
+
+float Dial::radius() const noexcept
+{
+	const glm::fvec2 extent = glm::abs(bottomRight() - topLeft());
+	return std::min(extent.x, extent.y) * 0.5f;
+}
+
+float Dial::angleForFraction(float fractionOfValue) const noexcept
+{
+	const float t = Elv::Util::clamp01(fractionOfValue);
+	return style.startAngle + t * (style.endAngle - style.startAngle);
+}
+
+float Dial::angleAt(const glm::fvec2& offset) const noexcept
+{
+	// `offset` is widget-local; the local centre is half the extent regardless of corner order.
+	const glm::fvec2 localCentre = glm::abs(bottomRight() - topLeft()) * 0.5f;
+	const glm::fvec2 delta = offset - localCentre;
+	float angle = static_cast<float>(std::atan2(delta.y, delta.x));
+	if (angle < 0.0f) {
+		angle += kTwoPi;
+	}
+	return angle;
+}
+
+float Dial::fractionAt(const glm::fvec2& offset) const noexcept
+{
+	float start = std::fmod(style.startAngle, kTwoPi);
+	if (start < 0.0f) {
+		start += kTwoPi;
+	}
+	const float span = style.endAngle - style.startAngle;
+	if (!(span > 0.0f)) {
+		return 0.0f;
+	}
+	const float end = start + span;
+	float angle = angleAt(offset);
+	if (angle < start) {
+		// Below the numeric start can mean two things: an angle inside the sweep after wrapping
+		// past 2pi (a dial whose arc spans 360 degrees of screen), or the gap between the maximum
+		// and the minimum. The wrapped angle decides, and a gap pointer snaps to the nearer end so
+		// dragging past an end cannot flip the value.
+		const float wrapped = angle + kTwoPi;
+		if (wrapped <= end) {
+			angle = wrapped;
+		} else {
+			angle = (wrapped - end) < (start - angle) ? end : start;
+		}
+	}
+	return Elv::Util::clamp01((angle - start) / span);
+}
+
+glm::fvec2 Dial::pointerTip() const noexcept
+{
+	return centre() + directionOf(angleForFraction(fraction())) * (radius() * style.pointerLength);
+}
+
+bool Dial::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+				   std::uint8_t clicks)
+{
+	(void)button;
+	(void)clicks;
+	if (!getFlag(WidgetStateFlag::Enabled)) {
+		return true;
+	}
+	if (state != 0) {
+		setFlag(true, WidgetStateFlag::Clicked);
+		setValue(valueAtFraction(fractionAt(offset)));
+		return true;
+	}
+	if (isDown()) {
+		setValue(valueAtFraction(fractionAt(offset)));
+	}
+	setFlag(false, WidgetStateFlag::Clicked);
+	return true;
+}
+
+void Dial::onPointerMove(const glm::fvec2& offset)
+{
+	if (isDown()) {
+		setValue(valueAtFraction(fractionAt(offset)));
+	}
+}
+
+glm::fvec4 Dial::faceColour() const noexcept
+{
+	if (!getFlag(WidgetStateFlag::Enabled)) {
+		return style.faceDisabled;
+	}
+	if (isDown()) {
+		return style.faceHover;
+	}
+	if (getFlag(WidgetStateFlag::InMouseFocus)) {
+		return style.faceHover;
+	}
+	return style.face;
+}
+
+void Dial::render(GuiRenderer& renderer)
+{
+	if (hidden()) {
+		return;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	const glm::fvec2 centrePoint = centre();
+	const float dialRadius = radius();
+
+	// The face: a themed knob skin, or a flat quad. A theme makes it round; the fallback is the
+	// cheapest shape that still reads as "a control is here".
+	if (themedTheme != nullptr) {
+		if (const auto skin = themedTheme->skin(ThemeElement::Dial, state())) {
+			ColouredTexturedQuad quad;
+			quad.topLeft = minimum;
+			quad.bottomRight = maximum;
+			quad.uv[0] = skin->uv[0];
+			quad.uv[1] = skin->uv[1];
+			quad.binding = skin->binding;
+			quad.colour = skin->tint;
+			renderer.render(quad);
+		}
+	} else {
+		ColouredQuad face;
+		face.topLeft = minimum;
+		face.bottomRight = maximum;
+		face.colour = faceColour();
+		renderer.render(face);
+	}
+
+	if (dialRadius <= 0.0f) {
+		return;
+	}
+
+	// Ticks: lines along the same arc the value travels on.
+	for (int index = 0; index < style.tickCount; ++index) {
+		const float t = style.tickCount <= 1
+			? 0.0f
+			: static_cast<float>(index) / static_cast<float>(style.tickCount - 1);
+		const glm::fvec2 direction = directionOf(angleForFraction(t));
+		ColouredLine tick;
+		tick.position[0] = centrePoint + direction * (dialRadius * style.tickRadius);
+		tick.position[1] = centrePoint
+			+ direction * (dialRadius * (style.tickRadius - style.tickLength));
+		tick.colour = style.ticks;
+		tick.thickness = style.tickThickness;
+		renderer.render(tick);
+	}
+
+	// The needle.
+	const glm::fvec2 needleDirection = directionOf(angleForFraction(fraction()));
+	ColouredLine needle;
+	needle.position[0] = centrePoint + needleDirection * (dialRadius * style.pointerInset);
+	needle.position[1] = centrePoint + needleDirection * (dialRadius * style.pointerLength);
+	needle.colour = style.pointer;
+	needle.thickness = style.pointerThickness;
+	renderer.render(needle);
+}
+
+void Dial::iterateOverChildren(const ChildIterator& iterator)
+{
+	(void)iterator;
+}
+
+void Dial::iterateOverChildren(const ConstChildIterator& iterator) const
+{
+	(void)iterator;
+}
+
+void Dial::timedUpdate(float deltaSeconds)
+{
+	(void)deltaSeconds;
+}
+
+} // namespace Gui
+} // namespace Lotte
