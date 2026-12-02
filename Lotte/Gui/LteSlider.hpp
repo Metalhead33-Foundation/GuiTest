@@ -38,6 +38,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteRangeValue.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
@@ -102,11 +103,13 @@ public:
 	 */
 	void setRange(float newMinimum, float newMaximum, float newStep = 0.0f);
 	/** @brief Value at fraction 0. */
-	float minimum() const noexcept { return rangeMinimum; }
+	float minimum() const noexcept { return range.minimum; }
 	/** @brief Value at fraction 1. */
-	float maximum() const noexcept { return rangeMaximum; }
+	float maximum() const noexcept { return range.maximum; }
 	/** @brief Snap granularity; `0` means continuous. */
-	float step() const noexcept { return rangeStep; }
+	float step() const noexcept { return range.step; }
+	/** @brief The shared clamp-and-snap model, for a caller that wants it without the widget. */
+	const RangeValue& rangeValue() const noexcept { return range; }
 	/**
 	 * @brief Sets the value, clamped and snapped to @ref step().
 	 * @param newValue Requested value.
@@ -115,11 +118,28 @@ public:
 	 */
 	void setValue(float newValue);
 	/** @brief The current value. */
-	float value() const noexcept { return storedValue; }
+	float value() const noexcept { return range.value(); }
 	/** @brief Position of the thumb in `[0, 1]`. */
-	float fraction() const noexcept;
+	float fraction() const noexcept { return range.fraction(); }
+	/**
+	 * @brief Size of the thumb in pixels for the current geometry.
+	 *
+	 * Public because a subclass that changes the *gesture* (a scroll bar's page click) has to
+	 * know how long the thumb is along the track to tell it from the groove.
+	 */
+	glm::fvec2 thumbSizePixels() const noexcept { return thumbSize(); }
 	/** @brief Value that corresponds to @p newFraction, snapped like @ref setValue(). */
-	float valueAtFraction(float newFraction) const;
+	float valueAtFraction(float newFraction) const { return range.valueAtFraction(newFraction); }
+	/**
+	 * @brief The fraction a pointer at @p offset selects, before snapping.
+	 * @param offset Pointer position relative to @ref topLeft().
+	 * @return Position in `[0, 1]`; `0` for a control with no travel.
+	 *
+	 * The inverse of the thumb-centre mapping @ref valueAtFraction uses. A subclass that has to
+	 * tell a press on the thumb from a press on the groove (a scroll bar's page click) needs the
+	 * unsnapped fraction, which is why this is public and separate from @ref dragTo.
+	 */
+	float fractionAt(const glm::fvec2& offset) const;
 	///@}
 
 	/// @name Orientation and styling
@@ -142,6 +162,23 @@ public:
 	void setTheme(const Theme* newTheme) noexcept { themedTheme = newTheme; }
 	/** @brief The theme this slider draws through, or null. */
 	const Theme* themedBy() const noexcept { return themedTheme; }
+	/**
+	 * @brief Chooses which theme elements the groove and the thumb come from.
+	 * @param track Element for the groove (default `SliderTrack`).
+	 * @param thumb Element for the thumb (default `SliderThumb`).
+	 *
+	 * A scroll bar is a slider whose parts are `ScrollTrack`/`ScrollThumb`: a two-line difference,
+	 * not a second painting path.
+	 */
+	void setThemeElements(ThemeElement track, ThemeElement thumb) noexcept
+	{
+		trackElement = track;
+		thumbElement = thumb;
+	}
+	/** @brief Element the groove is drawn from. */
+	ThemeElement trackThemeElement() const noexcept { return trackElement; }
+	/** @brief Element the thumb is drawn from. */
+	ThemeElement thumbThemeElement() const noexcept { return thumbElement; }
 	///@}
 
 	/// @name Pointer state
@@ -215,16 +252,14 @@ private:
 	/** @brief Colour the thumb is filled with in the current state. */
 	glm::fvec4 thumbTint() const noexcept;
 	/** @brief Clamps and snaps a candidate value into the range. */
-	float normalise(float candidate) const;
+	float normalise(float candidate) const { return range.normalise(candidate); }
 
-	/** @brief Value at fraction 0. */
-	float rangeMinimum = 0.0f;
-	/** @brief Value at fraction 1. */
-	float rangeMaximum = 1.0f;
-	/** @brief Snap granularity; `0` means continuous. */
-	float rangeStep = 0.0f;
-	/** @brief The stored, already normalised value. */
-	float storedValue = 0.0f;
+	/** @brief The shared range model. */
+	RangeValue range;
+	/** @brief Theme element the groove is drawn from. */
+	ThemeElement trackElement = ThemeElement::SliderTrack;
+	/** @brief Theme element the thumb is drawn from. */
+	ThemeElement thumbElement = ThemeElement::SliderThumb;
 	/** @brief Direction the control travels in. */
 	SliderOrientation sliderOrientation = SliderOrientation::Horizontal;
 	/** @brief Fallback colours and proportions. */

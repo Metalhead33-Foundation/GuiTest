@@ -73,6 +73,8 @@ SOURCES += \
     Gui/LteLabel.cpp \
     Gui/LteButton.cpp \
     Gui/LteCheckBox.cpp \
+    Gui/LteScrollBar.cpp \
+    Gui/LteScrollArea.cpp \
     Gui/LteProgressBar.cpp \
     Gui/LteGroupBox.cpp \
     Gui/LteTextInput.cpp \
@@ -138,6 +140,9 @@ HEADERS += \
     Gui/LteLabel.hpp \
     Gui/LteButton.hpp \
     Gui/LteCheckBox.hpp \
+    Gui/LteRangeValue.hpp \
+    Gui/LteScrollBar.hpp \
+    Gui/LteScrollArea.hpp \
     Gui/LteProgressBar.hpp \
     Gui/LteGroupBox.hpp \
     Gui/LteTextInput.hpp \

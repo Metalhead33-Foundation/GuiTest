@@ -23,55 +23,20 @@ Slider::Slider(SliderOrientation orientation) : sliderOrientation(orientation)
 
 void Slider::setRange(float newMinimum, float newMaximum, float newStep)
 {
-	if (newMaximum < newMinimum) {
-		std::swap(newMinimum, newMaximum);
-	}
-	rangeMinimum = newMinimum;
-	rangeMaximum = newMaximum;
-	rangeStep = newStep > 0.0f ? newStep : 0.0f;
+	const float before = range.value();
+	range.setRange(newMinimum, newMaximum, newStep);
 	// Re-normalising also re-emits when clamping moved the value, which is what a
 	// caller needs to keep its model in sync after a range change.
-	setValue(storedValue);
-}
-
-float Slider::normalise(float candidate) const
-{
-	if (rangeMaximum <= rangeMinimum) {
-		return rangeMinimum;
+	if (range.value() != before) {
+		valueChanged(range.value());
 	}
-	float result = std::clamp(candidate, rangeMinimum, rangeMaximum);
-	if (rangeStep > 0.0f) {
-		// Snapping is relative to the minimum, so a `[0.2, 1]` range with a 0.2 step
-		// lands on 0.2 / 0.4 / ... rather than on multiples of 0.2 from zero.
-		const float steps = std::round((result - rangeMinimum) / rangeStep);
-		result = rangeMinimum + steps * rangeStep;
-		result = std::clamp(result, rangeMinimum, rangeMaximum);
-	}
-	return result;
 }
 
 void Slider::setValue(float newValue)
 {
-	const float normalised = normalise(newValue);
-	if (normalised == storedValue) {
-		return;
+	if (range.setValue(newValue)) {
+		valueChanged(range.value());
 	}
-	storedValue = normalised;
-	valueChanged(storedValue);
-}
-
-float Slider::fraction() const noexcept
-{
-	if (rangeMaximum <= rangeMinimum) {
-		return 0.0f;
-	}
-	return clamp01((storedValue - rangeMinimum) / (rangeMaximum - rangeMinimum));
-}
-
-float Slider::valueAtFraction(float newFraction) const
-{
-	const float t = clamp01(newFraction);
-	return normalise(rangeMinimum + t * (rangeMaximum - rangeMinimum));
 }
 
 void Slider::setOrientation(SliderOrientation newOrientation) noexcept
@@ -129,26 +94,32 @@ void Slider::thumbRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const
 	bottomRight = glm::fvec2(x + thumb.x, y + thumb.y);
 }
 
-float Slider::valueFromOffset(const glm::fvec2& offset) const
+float Slider::fractionAt(const glm::fvec2& offset) const
 {
 	const glm::fvec2 extent = glm::max(size(), glm::fvec2(0.0f));
 	const glm::fvec2 thumb = thumbSize();
 	if (sliderOrientation == SliderOrientation::Horizontal) {
 		const float travel = std::max(extent.x - thumb.x, 0.0f);
 		if (travel <= 0.0f) {
-			return rangeMinimum;
+			return 0.0f;
 		}
-		// The pointer grabs the thumb's centre, so the first half thumb of travel is
-		// already fraction zero instead of clamping early.
+		// The pointer grabs the thumb's centre, so the first half thumb of travel is already
+		// fraction zero instead of clamping early.
 		const float centre = offset.x - thumb.x * 0.5f;
-		return valueAtFraction(centre / travel);
+		return clamp01(centre / travel);
 	}
 	const float travel = std::max(extent.y - thumb.y, 0.0f);
 	if (travel <= 0.0f) {
-		return rangeMinimum;
+		return 0.0f;
 	}
+	// Vertical sliders grow upwards, so the maximum sits at the top edge.
 	const float centre = offset.y - thumb.y * 0.5f;
-	return valueAtFraction(1.0f - centre / travel);
+	return clamp01(1.0f - centre / travel);
+}
+
+float Slider::valueFromOffset(const glm::fvec2& offset) const
+{
+	return valueAtFraction(fractionAt(offset));
 }
 
 void Slider::setHovered(bool hovered)
@@ -226,9 +197,9 @@ void Slider::render(GuiRenderer& renderer)
 	thumbRect(thumbTopLeft, thumbBottomRight);
 
 	const std::optional<ThemeSkin> trackSkin =
-		themedTheme != nullptr ? themedTheme->skin(ThemeElement::SliderTrack, state()) : std::nullopt;
+		themedTheme != nullptr ? themedTheme->skin(trackElement, state()) : std::nullopt;
 	const std::optional<ThemeSkin> thumbSkin =
-		themedTheme != nullptr ? themedTheme->skin(ThemeElement::SliderThumb, state()) : std::nullopt;
+		themedTheme != nullptr ? themedTheme->skin(thumbElement, state()) : std::nullopt;
 
 	if (trackSkin.has_value() && trackSkin->binding.texture != 0) {
 		ColouredTexturedQuad quad;

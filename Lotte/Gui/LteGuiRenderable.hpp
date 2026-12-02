@@ -90,6 +90,21 @@ public:
 
 	/** @brief Submits this node's own geometry; containers usually do nothing. */
 	virtual void render(GuiRenderer& renderer) = 0;
+
+	/**
+	 * @brief True when @ref render draws the whole subtree itself.
+	 *
+	 * A flattened render list cannot bracket anything: `updateRenderList` visits a parent and
+	 * then its children, so a container that has to *sandwich* its children between two calls
+	 * (a scroll area's `pushClip`/`popClip`) must paint them itself. Answering true here is how
+	 * it says so: the list then records the node and does **not** recurse, and the node is
+	 * responsible for its children's order and visibility. Hit testing goes through the node in
+	 * the same way, because a container's children are its business.
+	 *
+	 * The default is false - every existing container (`RootNode`, `GroupBox`, a spin box) leaves
+	 * its children to the list, which keeps z-sorting global.
+	 */
+	virtual bool rendersOwnChildren() const noexcept { return false; }
 	/** @brief Invokes @p iterator for every direct mutable child. */
 	virtual void iterateOverChildren(const ChildIterator& iterator) = 0;
 	/** @brief Invokes @p iterator for every direct const child. */
