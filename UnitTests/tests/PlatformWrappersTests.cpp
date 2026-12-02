@@ -14,14 +14,19 @@
 #include <Euphemy/Platform/EuphIoUring.hpp>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <future>
+#include <span>
 #include <string>
 #include <vector>
 
 #if defined(__linux__)
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -380,6 +385,52 @@ TEST_CASE("io_uring receives into a provided buffer ring", "[platform][io_uring]
 	close(sockets[1]);
 }
 
+TEST_CASE("io_uring drains a provided buffer ring that is never refilled", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	if (!ring.registerProvidedBufferRing(2, 64, 9)) {
+		close(sockets[0]);
+		close(sockets[1]);
+		SUCCEED("provided buffer rings are not supported by this kernel");
+		return;
+	}
+
+	// One buffer per completion, and the kernel does not put it back: a two-buffer ring serves
+	// exactly two receives, which is the stall the README warns about.
+	std::array<Elv::Io::AsyncCompletion, 2> completions {};
+	std::uint16_t firstBuffer = 0;
+	for (int round = 0; round < 2; ++round) {
+		REQUIRE(ring.submitRecvBufferSelect(sockets[0], 64, 0, 9, 0xF0u));
+		REQUIRE(write(sockets[1], "x", 1) == 1);
+		REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+		REQUIRE(completions[0].result == 1);
+		if (round == 0) firstBuffer = completions[0].bufferId;
+	}
+
+	REQUIRE(ring.submitRecvBufferSelect(sockets[0], 64, 0, 9, 0xF0u));
+	REQUIRE(write(sockets[1], "y", 1) == 1);
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].result == -ENOBUFS);
+
+	// Republishing one buffer is what unsticks it - and the byte is still there to be read.
+	REQUIRE(ring.returnProvidedBuffer(firstBuffer));
+	REQUIRE(ring.submitRecvBufferSelect(sockets[0], 64, 0, 9, 0xF0u));
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].result == 1);
+	CHECK(completions[0].bufferId == firstBuffer);
+
+	close(sockets[0]);
+	close(sockets[1]);
+}
+
 TEST_CASE("io_uring sends and receives through msghdr", "[platform][io_uring]")
 {
 	if (!Euph::Platform::IoUring::runtimeAvailable()) {
@@ -427,6 +478,521 @@ TEST_CASE("io_uring sends and receives through msghdr", "[platform][io_uring]")
 	REQUIRE(received->result == static_cast<int>(sizeof(outgoing) - 1));
 	const std::span<std::byte> data = ring.providedBuffer(received->bufferId);
 	CHECK(std::memcmp(data.data(), outgoing, sizeof(outgoing) - 1) == 0);
+
+	close(sockets[0]);
+	close(sockets[1]);
+}
+
+TEST_CASE("io_uring keeps one multishot accept producing connections", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	// A real listening socket: accept fills in the peer address for whichever connection it
+	// reports, and a socketpair cannot model that.
+	const int listener = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(listener >= 0);
+	sockaddr_in address {};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	REQUIRE(bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(listen(listener, 8) == 0);
+	socklen_t addressLength = sizeof(address);
+	REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &addressLength) == 0);
+
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	REQUIRE(ring.submitAcceptMultishot(listener, nullptr, nullptr, 0xB1u));
+
+	std::array<Elv::Io::AsyncCompletion, 4> completions {};
+	std::array<int, 2> clients { -1, -1 };
+	for (int index = 0; index < 2; ++index) {
+		clients[index] = socket(AF_INET, SOCK_STREAM, 0);
+		REQUIRE(clients[index] >= 0);
+		REQUIRE(connect(clients[index], reinterpret_cast<sockaddr*>(&address),
+					sizeof(address)) == 0);
+		const int ready = ring.wait(std::span(completions).subspan(index, 1), 4000ms);
+		REQUIRE(ready == 1);
+		CHECK(completions[index].userData == 0xB1u);
+		REQUIRE(completions[index].result >= 0);
+		// Still armed after each connection: one submission served both, which is the point.
+		CHECK(completions[index].more);
+		close(completions[index].result);
+	}
+
+	// Closing the listener produces no completion at all, so a test that waited for one would
+	// hang rather than assert: the request ends when the ring does.
+	close(listener);
+	for (const int client : clients) {
+		if (client >= 0) close(client);
+	}
+}
+
+TEST_CASE("io_uring serves a stream from one multishot receive", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	if (!ring.registerProvidedBufferRing(8, 64, 11)) {
+		close(sockets[0]);
+		close(sockets[1]);
+		SUCCEED("provided buffer rings are not supported by this kernel");
+		return;
+	}
+
+	// A multishot receive carries no buffer of its own, so arming it without a ring would fail
+	// every completion with -ENOBUFS; the wrapper refuses the arm instead.
+	CHECK_FALSE(ring.submitRecvMultishot(sockets[0], 12, 0, 0xC0u));
+	REQUIRE(ring.submitRecvMultishot(sockets[0], 11, 0, 0xC1u));
+
+	std::array<Elv::Io::AsyncCompletion, 4> completions {};
+	const char first[] = "one";
+	const char second[] = "two";
+	REQUIRE(write(sockets[1], first, 3) == 3);
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].userData == 0xC1u);
+	REQUIRE(completions[0].result == 3);
+	CHECK(completions[0].more);
+	REQUIRE(completions[0].bufferId < 8);
+	CHECK(std::memcmp(ring.providedBuffer(completions[0].bufferId).data(), first, 3) == 0);
+
+	// The same submission takes the second chunk, and the kernel picks the next buffer by itself.
+	REQUIRE(write(sockets[1], second, 3) == 3);
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].userData == 0xC1u);
+	REQUIRE(completions[1].result == 3);
+	CHECK(completions[1].more);
+	REQUIRE(completions[1].bufferId < 8);
+	CHECK(std::memcmp(ring.providedBuffer(completions[1].bufferId).data(), second, 3) == 0);
+
+	// Republishing is only safe once the kernel says it is done with the buffer.
+	for (const auto& completion : { completions[0], completions[1] }) {
+		if (!completion.bufferMore) CHECK(ring.returnProvidedBuffer(completion.bufferId));
+	}
+
+	// End of stream ends the request: a completion without `more` and without a buffer.
+	close(sockets[1]);
+	REQUIRE(ring.wait(std::span(completions).subspan(2, 1), 4000ms) == 1);
+	CHECK(completions[2].userData == 0xC1u);
+	CHECK(completions[2].result == 0);
+	CHECK_FALSE(completions[2].more);
+
+	close(sockets[0]);
+}
+
+TEST_CASE("io_uring posts a zero-copy notification after the send result", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	// A TCP loopback pair: AF_UNIX has no zero-copy path at all, which the next case covers.
+	const int listener = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(listener >= 0);
+	sockaddr_in address {};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	REQUIRE(bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(listen(listener, 4) == 0);
+	socklen_t addressLength = sizeof(address);
+	REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &addressLength) == 0);
+	const int client = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(client >= 0);
+	REQUIRE(connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	const int server = accept(listener, nullptr, nullptr);
+	REQUIRE(server >= 0);
+	close(listener);
+
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	const char payload[] = "zerocopy payload";
+	const auto bytes = std::as_bytes(std::span(payload, sizeof(payload) - 1));
+	REQUIRE(ring.submitSendZc(server, bytes, 0, Euph::Platform::IoUring::zcReportUsage, 0xD1u));
+
+	std::array<Elv::Io::AsyncCompletion, 4> completions {};
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	// The result completion: the transfer happened, and `more` announces the notification.
+	CHECK(completions[0].userData == 0xD1u);
+	CHECK(completions[0].result == static_cast<int>(sizeof(payload) - 1));
+	CHECK(completions[0].more);
+	CHECK_FALSE(completions[0].notification);
+
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	// The notification is not a transfer: it says the buffer is free again, and with
+	// `zcReportUsage` it says whether the kernel copied (loopback usually does) rather than
+	// whether the send worked.
+	CHECK(completions[1].userData == 0xD1u);
+	CHECK(completions[1].notification);
+	CHECK_FALSE(completions[1].more);
+	CHECK((completions[1].result == 0
+		|| completions[1].result == Euph::Platform::IoUring::zcCopied));
+
+	char received[sizeof(payload)] {};
+	REQUIRE(read(client, received, sizeof(received)) == static_cast<ssize_t>(sizeof(payload) - 1));
+	CHECK(std::memcmp(received, payload, sizeof(payload) - 1) == 0);
+
+	close(server);
+	close(client);
+}
+
+TEST_CASE("io_uring notifies even when a zero-copy send fails", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+
+	const char payload[] = "no zerocopy here";
+	const auto bytes = std::as_bytes(std::span(payload, sizeof(payload) - 1));
+	REQUIRE(ring.submitSendZc(sockets[0], bytes, 0, 0, 0xD2u));
+
+	std::array<Elv::Io::AsyncCompletion, 4> completions {};
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	// AF_UNIX has no MSG_ZEROCOPY path, so the result completion carries the error - the
+	// descriptor is fine, the feature is not.
+	CHECK(completions[0].userData == 0xD2u);
+	CHECK(completions[0].result < 0);
+	CHECK(completions[0].more);
+
+	// The notification arrives anyway. A caller that waited only for it would hang; a caller that
+	// counted one completion per submission would desynchronise on the very first send.
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].notification);
+	CHECK_FALSE(completions[1].more);
+
+	close(sockets[0]);
+	close(sockets[1]);
+}
+
+TEST_CASE("io_uring can run with a submission-queue polling thread", "[platform][io_uring]")
+{
+	Euph::Platform::IoUringOptions options;
+	options.entries = 8;
+	options.sqPoll = true;
+	options.sqThreadIdleMs = 50;
+
+	Euph::Platform::IoUring ring(options);
+	if (!ring.isValid()) {
+		// SQPOLL needed CAP_SYS_ADMIN before kernel 5.13 and containers can refuse it; that is
+		// the same shape as a blocked `io_uring_setup`, so the fallback path is unchanged.
+		SUCCEED("SQPOLL is not permitted here: " << ring.lastError());
+		return;
+	}
+	CHECK(ring.sqPollEnabled());
+	// The only flag requested was SQPOLL, so a non-zero word is that bit and nothing invented.
+	CHECK(ring.setupFlags() != 0);
+
+	// The kernel thread drains the SQ, so `submit()` may return zero; the completion still comes.
+	REQUIRE(ring.submitNop(0xE1u));
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0xE1u);
+	CHECK(completions[0].result == 0);
+}
+
+TEST_CASE("io_uring accepts straight into a fixed-file table", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	const int listener = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(listener >= 0);
+	sockaddr_in address {};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	REQUIRE(bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(listen(listener, 8) == 0);
+	socklen_t addressLength = sizeof(address);
+	REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &addressLength) == 0);
+
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	// There is nowhere to put a connection without a table, and arming the request anyway would
+	// hide that behind a failing completion.
+	CHECK_FALSE(ring.submitAcceptMultishotDirect(listener, nullptr, nullptr, 0xB0u));
+
+	const int slots[4] = { -1, -1, -1, -1 };
+	if (!ring.registerFiles(slots)) {
+		close(listener);
+		SUCCEED("fixed files are not supported by this kernel");
+		return;
+	}
+	CHECK(ring.fileCount() == 4);
+	// An index outside the table is a caller bug, not something to discover from a completion.
+	CHECK_FALSE(ring.submitAcceptDirect(listener, nullptr, nullptr, 9, 0xB1u));
+
+	// Single-shot accept into a slot of our choosing.
+	REQUIRE(ring.submitAcceptDirect(listener, nullptr, nullptr, 2, 0xB2u));
+	const int client = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(client >= 0);
+	REQUIRE(connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	std::array<Elv::Io::AsyncCompletion, 2> completions {};
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].userData == 0xB2u);
+	// The explicit form reports 0, not the index it was given: the caller chose the slot, and the
+	// check that the connection really landed there is the receive below.
+	REQUIRE(completions[0].result == 0);
+
+	// Receive and reply through the slot.
+	REQUIRE(write(client, "fixed slot", 10) == 10);
+	std::byte incoming[32] {};
+	REQUIRE(ring.submitRecvFixedFile(2, std::span(incoming), 0, 0xB3u));
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	REQUIRE(completions[1].result == 10);
+	CHECK(std::memcmp(incoming, "fixed slot", 10) == 0);
+
+	const char reply[] = "pong";
+	REQUIRE(ring.submitSendFixedFile(2, std::as_bytes(std::span(reply, 4)), 0, 0xB4u));
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].result == 4);
+	char echo[8] {};
+	REQUIRE(read(client, echo, 4) == 4);
+	CHECK(std::memcmp(echo, "pong", 4) == 0);
+
+	// Freeing the slot is an operation, not a `close`: the number is an index.
+	REQUIRE(ring.submitCloseDirect(2, 0xB5u));
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].result == 0);
+	CHECK_FALSE(ring.submitCloseDirect(9, 0xB6u));
+
+	// The same call with the sentinel lets the kernel pick a slot - and then it does report which.
+	REQUIRE(ring.submitAcceptDirect(listener, nullptr, nullptr,
+		Euph::Platform::IoUring::allocFileIndex, 0xB9u));
+	const int allocated = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(allocated >= 0);
+	REQUIRE(connect(allocated, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].userData == 0xB9u);
+	REQUIRE(completions[0].result >= 0);
+	CHECK(completions[0].result < 4);
+	REQUIRE(ring.submitCloseDirect(static_cast<unsigned>(completions[0].result), 0xBAu));
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].result == 0);
+	close(allocated);
+
+	// And the multishot form keeps handing out the free slots.
+	REQUIRE(ring.submitAcceptMultishotDirect(listener, nullptr, nullptr, 0xB7u));
+	std::array<int, 2> clients { -1, -1 };
+	for (int index = 0; index < 2; ++index) {
+		clients[index] = socket(AF_INET, SOCK_STREAM, 0);
+		REQUIRE(clients[index] >= 0);
+		REQUIRE(connect(clients[index], reinterpret_cast<sockaddr*>(&address),
+					sizeof(address)) == 0);
+		REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+		CHECK(completions[0].userData == 0xB7u);
+		REQUIRE(completions[0].result >= 0);
+		CHECK(completions[0].result < 4);
+		CHECK(completions[0].more);
+		REQUIRE(ring.submitCloseDirect(static_cast<unsigned>(completions[0].result), 0xB8u));
+		REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+		CHECK(completions[1].result == 0);
+	}
+
+	CHECK(ring.unregisterFiles());
+	CHECK(ring.fileCount() == 0);
+	for (const int descriptor : clients) {
+		if (descriptor >= 0) close(descriptor);
+	}
+	close(client);
+	close(listener);
+}
+
+TEST_CASE("io_uring ends a multishot accept when the file table is full", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	const int listener = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(listener >= 0);
+	sockaddr_in address {};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	REQUIRE(bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(listen(listener, 8) == 0);
+	socklen_t addressLength = sizeof(address);
+	REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &addressLength) == 0);
+
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	const int slot[1] = { -1 };
+	if (!ring.registerFiles(slot)) {
+		close(listener);
+		SUCCEED("fixed files are not supported by this kernel");
+		return;
+	}
+	REQUIRE(ring.submitAcceptMultishotDirect(listener, nullptr, nullptr, 0xA1u));
+
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	const int first = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(first >= 0);
+	REQUIRE(connect(first, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0); // the only slot, allocated and reported
+	CHECK(completions[0].more);
+
+	// The table has one slot and it is taken; the next connection ends the request with -ENFILE
+	// rather than being accepted into nowhere.
+	const int second = socket(AF_INET, SOCK_STREAM, 0);
+	REQUIRE(second >= 0);
+	REQUIRE(connect(second, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == -ENFILE);
+	CHECK_FALSE(completions[0].more);
+
+	close(second);
+	close(first);
+	CHECK(ring.unregisterFiles());
+	close(listener);
+}
+
+TEST_CASE("io_uring links a dependent request to the one before it", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	std::byte buffer[8] {};
+	std::array<Elv::Io::AsyncCompletion, 2> completions {};
+
+	// A head that fails: the dependent is never executed, it is completed as cancelled.
+	REQUIRE(ring.submitRead(-1, std::span(buffer), 0, 0x71u));
+	REQUIRE(ring.linkLastQueued());
+	REQUIRE(ring.submitNop(0x72u));
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].userData == 0x71u);
+	CHECK(completions[0].result == -EBADF);
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].userData == 0x72u);
+	CHECK(completions[1].result == -ECANCELED);
+
+	// A hard link runs the chain anyway and reports both failures.
+	REQUIRE(ring.submitRead(-1, std::span(buffer), 0, 0x73u));
+	REQUIRE(ring.linkLastQueued(true));
+	REQUIRE(ring.submitNop(0x74u));
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].result == -EBADF);
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].userData == 0x74u);
+	CHECK(completions[1].result == 0);
+
+	// The tracker does not outlive a submission: the SQE slots belong to the kernel again, so a
+	// link applied afterwards would land in a slot that may already be someone else's request.
+	REQUIRE(ring.submitNop(0x75u));
+	REQUIRE(ring.submit() == 1);
+	CHECK_FALSE(ring.linkLastQueued());
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].userData == 0x75u);
+}
+
+TEST_CASE("io_uring receives a bundle into consecutive provided buffers", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	if (!ring.registerProvidedBufferRing(8, 16, 41)) {
+		close(sockets[0]);
+		close(sockets[1]);
+		SUCCEED("provided buffer rings are not supported by this kernel");
+		return;
+	}
+
+	// A bundle is a buffer-select operation, so it needs the ring like every other form.
+	CHECK_FALSE(ring.submitRecvBundles(sockets[0], 42, 0, 0xE0u));
+
+	const char payload[] = "0123456789abcdefghijklmn"; // 24 bytes over 16-byte buffers
+	REQUIRE(strlen(payload) == 24);
+	REQUIRE(ring.submitRecvBundles(sockets[0], 41, 0, 0xE1u));
+	REQUIRE(write(sockets[1], payload, 24) == 24);
+
+	std::array<Elv::Io::AsyncCompletion, 2> completions {};
+	REQUIRE(ring.wait(std::span(completions).subspan(0, 1), 4000ms) == 1);
+	CHECK(completions[0].userData == 0xE1u);
+	// Measured on 6.18: `result` is the byte count, not the buffer count the kernel header
+	// comment describes, and `bufferId` is the first of the run.
+	REQUIRE(completions[0].result == 24);
+	CHECK(ring.bundledBufferCount(completions[0]) == 2);
+	const std::uint16_t first = completions[0].bufferId;
+	REQUIRE(first + 2 <= 8);
+	// The first buffer is full, the second holds the remainder - which is what makes rounding up
+	// the byte count the exact number of buffers.
+	CHECK(std::memcmp(ring.providedBuffer(first).data(), payload, 16) == 0);
+	CHECK(std::memcmp(ring.providedBuffer(first + 1).data(), payload + 16, 8) == 0);
+
+	// Both were consumed; nothing returns them automatically.
+	for (std::uint16_t id = first; id < first + 2; ++id) {
+		CHECK(ring.returnProvidedBuffer(id));
+	}
+	REQUIRE(ring.submitRecvBufferSelect(sockets[0], 16, 0, 41, 0xE2u));
+	REQUIRE(write(sockets[1], "tail", 4) == 4);
+	REQUIRE(ring.wait(std::span(completions).subspan(1, 1), 4000ms) == 1);
+	CHECK(completions[1].result == 4);
+
+	close(sockets[0]);
+	close(sockets[1]);
+}
+
+TEST_CASE("io_uring sends a published batch as one bundle", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(32);
+	REQUIRE(ring.isValid());
+	if (!ring.registerProvidedBufferRing(2, 8, 51)) {
+		close(sockets[0]);
+		close(sockets[1]);
+		SUCCEED("provided buffer rings are not supported by this kernel");
+		return;
+	}
+
+	// The batch is whatever is published: the kernel sends whole buffers at the published length,
+	// so an app publishes exactly what it means to send.
+	std::memcpy(ring.providedBuffer(0).data(), "AAA", 3);
+	std::memcpy(ring.providedBuffer(1).data(), "BB", 2);
+	REQUIRE(ring.submitSendBundles(sockets[0], 51, 0, 0xF1u));
+
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0xF1u);
+	// Two 8-byte buffers went out whole: the byte count covers the padding too.
+	CHECK(completions[0].result == 16);
+	CHECK(ring.bundledBufferCount(completions[0]) == 2);
+
+	char echo[32] {};
+	REQUIRE(read(sockets[1], echo, 16) == 16);
+	CHECK(std::memcmp(echo, "AAA", 3) == 0);
+	CHECK(std::memcmp(echo + 8, "BB", 2) == 0);
 
 	close(sockets[0]);
 	close(sockets[1]);

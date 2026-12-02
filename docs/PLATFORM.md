@@ -46,12 +46,21 @@ loopback UDP socket pair on Windows (WSAPoll cannot watch a Win32 event handle).
 ### Completion
 
 `IoUring` wraps liburing with RAII queue ownership and helpers for NOP, read,
-write, accept, connect, poll-add, timeout and registered fixed-buffer I/O.
+write, accept (single, multishot and into a fixed-file table), connect, poll-add,
+timeout, registered-buffer and fixed-file I/O, `sendmsg`/`recvmsg`, provided-buffer
+rings (buffer-select, multishot, bundle), zero-copy sends, `linkLastQueued` chains
+and a submission-queue polling thread (`IoUringOptions`).
 `wait()` submits pending SQEs and fills a span of `Elv::Io::AsyncCompletion`
 records. `Iocp` wraps `CreateIoCompletionPort`/`GetQueuedCompletionStatus` with
 the same result record shape (`IocpCompletion` carries the overlapped pointer and
 Win32 error). Windows accept/connect/send/receive are submitted as the caller's
 overlapped operations on an associated socket, then delivered through `Iocp::wait`.
+
+The completion record carries the five fields those operations need beyond a
+result: `bufferId` (which provided buffer was filled), `more` (the request is
+still armed), `notification` (a zero-copy release, not a transfer),
+`socketNotEmpty` (read again at once) and `bufferMore` (this buffer is still the
+kernel's).
 
 `liburing` is optional at compile time. `Euphemy.pro` links it only when
 `pkg-config --exists liburing` succeeds and defines `MH_HAS_IO_URING`; otherwise
@@ -87,13 +96,13 @@ and state-cursor logic.
 
 ## Not yet done
 
-- A `select(2)` fallback is not implemented; epoll, kqueue and WSAPoll cover the
-  current targets.
-- WSAPoll, IOCP and kqueue are compiled but not exercised by Linux CI. The
-  io_uring test skips cleanly when `io_uring_setup` is disabled.
-- io_uring completion helpers cover accept/connect and registered fixed buffers;
-  `sendmsg`/`recvmsg` receive-buffer rings and buffer-update tags are future
-  additions.
+- WSAPoll, IOCP and kqueue are compiled but not exercised by Linux CI, and
+  `.github/workflows/platform-ci.yml` has never run. The io_uring tests skip
+  cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
+  rings, and the SQPOLL case skips where the kernel does not permit it.
+- io_uring covers every operation the tree asks for; what it does not wrap is the
+  incremental buffer-ring mode (`IOU_PBUF_RING_INC`), `io_uring_register_eventfd`
+  (bridging the ring into an epoll loop) and the `*_direct` open/stat family.
 - The polling loop processes command batches before waiting, but it does not yet
   expose per-handle timers or a cancellation token for in-flight poll waits.
 

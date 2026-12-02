@@ -206,21 +206,55 @@ native poller (epoll, kqueue, WSAPoll), then `select(2)` via `EuphSelectPoller`,
 everywhere. An explicit `PollerBackend` request is answered literally; `Auto` is the one that
 promises a poller.
 
+Five of the ring's operations change how a completion stream has to be read, and it is worth
+saying once here rather than in each caller:
+
+- **Multishot accept and receive** report every event under the same user data and keep `more` set
+  while the request is armed, so one submission serves a whole stream. Closing the listener ends
+  nothing visible (no final completion arrives); a receive that hits end-of-stream reports a
+  zero-length completion without `more`, which is the signal to re-arm. Multishot saves
+  submissions, not recycling: every data completion still consumes one provided buffer, so a
+  long-lived receive republishes as it consumes or stalls with `-ENOBUFS`.
+- **Fixed-file accepts** put the connection in a table slot instead of the descriptor space. The
+  allocating form reports the slot it chose, the explicit form reports 0 because the caller named
+  it, and a full table ends the request with `-ENFILE`. From then on the slot is addressed with
+  `IOSQE_FIXED_FILE` (`submitRecvFixedFile`, `submitSendFixedFile`) and freed with
+  `submitCloseDirect` - `close()` on a slot number closes whatever descriptor happens to carry it.
+- **Link chains** make the next request conditional on the last: a failed head completes its
+  dependent as `-ECANCELED` without running it, while `linkLastQueued(true)` (hard link) runs the
+  chain anyway. That is what turns read-then-write into one atomic step.
+- **Zero-copy sends** produce *two* completions per submission: the send result, then a
+  notification that the kernel has released the buffer. The notification is posted even when the
+  send failed (`AF_UNIX`, for one, has no zero-copy path and answers `-EOPNOTSUPP`), so the result
+  completion decides success and a caller that counts one completion per submission desynchronises.
+- **Bundles** consume as many provided buffers as the data needs and report *bytes* in `result` -
+  not the buffer count the kernel header comment describes - with the first buffer id alongside.
+  `bundledBufferCount()` converts, which is exact because buffers are filled in order and only the
+  last one may be partial.
+
+**Provided buffers** are only the caller's again when a completion does not set `bufferMore`;
+republishing early hands the same memory to two receives.
+
 ## TODOs and known gaps
 
 - [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
       them into a concrete consumer (asset streaming payloads or per-frame scratch) before
       treating them as production code.
 - [ ] The platform wrappers are only *executed* on Linux: epoll, `select`, the polling loop,
-      io_uring (including provided-buffer rings) and the thread-pool fallback have tests;
-      WSAPoll, IOCP and kqueue have not been run anywhere. `.github/workflows/platform-ci.yml`
-      is the mechanism - it builds on Windows and FreeBSD and runs the platform suite on macOS
-      and FreeBSD - but **it has never run**, because no maintainer has had a Windows or BSD host.
+      io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
+      chains, bundles, zero-copy sends, SQPOLL) and the thread-pool fallback have tests; WSAPoll,
+      IOCP and kqueue have not been run anywhere. `.github/workflows/platform-ci.yml` is the
+      mechanism - it builds on Windows and FreeBSD and runs the platform suite on macOS and
+      FreeBSD - but **it has never run**, because no maintainer has had a Windows or BSD host.
       Treat those backends as "compiles in principle" until a job goes green.
-- [ ] `io_uring` now wraps what the tree asks of it: file read/write (plain and fixed),
-      accept/connect, poll, timeout, `sendmsg`/`recvmsg`, and provided-buffer rings with
-      buffer-select receives and buffer re-publication. Still unwrapped: multishot accept/recv,
-      `MSG_ZEROCOPY` completion (the notification CQEs), and `IORING_SETUP_SQPOLL`.
+- [ ] `io_uring` wraps what the tree asks of it: file read/write (plain, registered-buffer and
+      fixed-file), accept and connect (plain, multishot, and into a fixed-file table), poll,
+      timeout, `sendmsg`/`recvmsg`, multishot receive, provided-buffer rings with the buffer-select,
+      multishot, bundle and republish forms, zero-copy sends with their notification completions,
+      link chains, and `IORING_SETUP_SQPOLL` through `IoUringOptions`. What it does not wrap is the
+      incremental buffer-ring mode (`IOU_PBUF_RING_INC`), `io_uring_register_eventfd` (bridging the
+      ring into an epoll loop) and the `*_direct` open/stat family - none of which anything in the
+      tree asks for yet.
 - [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
       `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
       behaviour are not exercised by CI yet.
