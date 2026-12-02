@@ -52,6 +52,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Elvavena/Util/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -66,6 +67,8 @@ namespace Material {
  * exactly the environment's radiance instead of `pi` times it (§7 item 3's white-furnace check).
  * The shader writes the same number, and `[shading]` compares the two.
  */
+inline constexpr float kPi = 3.141592653589793f;
+/** @brief `1 / pi`, the factor a Lambertian BRDF carries. */
 inline constexpr float kPiInverse = 0.3183098861837907f;
 
 /**
@@ -93,6 +96,22 @@ struct SurfaceInputs {
 	glm::fvec3 geometricNormal { 0.0f, 1.0f, 0.0f };
 	/// @brief Linear albedo, `baseColourFactor` x texture x vertex colour.
 	glm::fvec3 albedo { 1.0f, 1.0f, 1.0f };
+	/// @brief Unit vector **from** the fragment **towards** the camera, world space.
+	///
+	/// Lambert ignores it; every specular term needs it. It is part of the inputs rather than an
+	/// argument because the shader gets it from the frame block, and because a caller that shades a
+	/// surface from a known eye point should not have to remember which argument order it takes.
+	glm::fvec3 viewDirection { 0.0f, 0.0f, 1.0f };
+	/// @brief Surface tangent in world space; projected onto the normal's plane by
+	///        @ref shadingNormal, so it does not have to be perpendicular or unit length.
+	glm::fvec3 tangent { 1.0f, 0.0f, 0.0f };
+	/// @brief Tangent-space normal sample, `+z` out of the surface, each component in `[-1, 1]`.
+	///
+	/// The default is the flat normal, and @ref shadingNormal maps it back to `geometricNormal`
+	/// exactly - so a surface without a normal map needs no branch.
+	glm::fvec3 normalSample { 0.0f, 0.0f, 1.0f };
+	/// @brief `MaterialDescription::normalScale`: how far the sample may tilt the normal.
+	float normalScale = 1.0f;
 	/// @brief When set, the surface function returns @ref albedo unchanged (glTF's unlit flag).
 	bool unlit = false;
 };
@@ -121,6 +140,19 @@ struct LightSet {
 };
 
 /**
+ * @brief The metallic-roughness pair of one fragment.
+ *
+ * The subset of `MaterialDescription` that the GGX path reads. `metallic` is glTF's metallic
+ * factor, `roughness` its perceptual (not squared) roughness.
+ */
+struct MaterialSample {
+	/// @brief 0 for a dielectric, 1 for a metal; values between are not physical but are allowed.
+	float metallic = 0.0f;
+	/// @brief Perceptual roughness in `[0, 1]`; `ggxAlpha` squares it.
+	float roughness = 0.5f;
+};
+
+/**
  * @brief The surface function's per-draw constants, in the layout the shader's `b1` block expects.
  *
  * The fragment shader declares these as `cbuffer Surface : register(b1) { float4 baseColour;
@@ -133,6 +165,11 @@ struct SurfaceConstants {
 	/// @brief Bit flags; `x` is 1 for an unlit surface. A uniform block has no `bool`, and one
 	///        `uint4` is the std140-friendly form of a flag word.
 	glm::uvec4 flags { 0u, 0u, 0u, 0u };
+	/// @brief Surface parameters: `x` metallic, `y` perceptual roughness, `z` normal scale, `w` unused.
+	///
+	/// Added with the GGX step: the metallic-roughness pair and `normalScale` are three floats that
+	/// every fragment needs, and a fourth alignment slot costs nothing next to a second block.
+	glm::fvec4 surfaceParameters { 0.0f, 0.5f, 1.0f, 0.0f };
 
 	/// @brief Bit of @ref flags that mirrors `MaterialDescription::unlit`.
 	static constexpr std::uint32_t UnlitFlag = 1u;
@@ -151,14 +188,123 @@ struct SurfaceConstants {
 		surface.worldPosition = worldPosition;
 		surface.geometricNormal = normal;
 		surface.albedo = glm::fvec3(baseColour) * vertexColour;
+		surface.normalScale = surfaceParameters.z;
 		surface.unlit = (flags.x & UnlitFlag) != 0u;
 		return surface;
 	}
+
+	/**
+	 * @brief The metallic-roughness pair the GGX path reads from @ref surfaceParameters.
+	 * @return `metallic` and perceptual `roughness`, as uploaded.
+	 */
+	[[nodiscard]] MaterialSample material() const noexcept
+	{
+		MaterialSample sample;
+		sample.metallic = surfaceParameters.x;
+		sample.roughness = surfaceParameters.y;
+		return sample;
+	}
 };
 
-/// @brief The block must stay one 32-byte uniform block, as the shader declares it.
-static_assert(sizeof(SurfaceConstants) == 32,
-			  "SurfaceConstants must stay one 32-byte std140 uniform block");
+/// @brief The block must stay one 48-byte uniform block, as the shader declares it.
+static_assert(sizeof(SurfaceConstants) == 48,
+			  "SurfaceConstants must stay one 48-byte std140 uniform block");
+
+/**
+ * @brief Ratio of the specular reflectance of a dielectric at normal incidence: glTF's 4%.
+ *
+ * `F0` for a non-metal, and the value `metallic` mixes towards `albedo`. It is 0.04 rather than
+ * the textbook 1.5 as well: everyone quotes the same number because it is what water and glass do,
+ * and a renderer that used 0.02 would look subtly wrong next to every reference image.
+ */
+inline constexpr float kDielectricF0 = 0.04f;
+
+/**
+ * @brief The roughness the GGX path refuses to go below.
+ *
+ * `alpha = roughness²` in the GGX denominator, so a zero roughness is a perfect mirror with an
+ * infinite peak - no sampler can hit it and a naive renderer produces fireflies. glTF 2.0 says an
+ * implementation "MAY clamp" the value; this is that clamp, shared by the reference and the shader.
+ */
+inline constexpr float kMinRoughness = 0.045f;
+
+
+/**
+ * @brief GGX's `alpha`, from perceptual roughness: `roughness²`, clamped.
+ * @param roughness Perceptual roughness; clamped to `[kMinRoughness, 1]`.
+ * @return The `alpha` every GGX term takes.
+ */
+[[nodiscard]] inline float ggxAlpha(float roughness) noexcept
+{
+	const float clamped = std::clamp(roughness, kMinRoughness, 1.0f);
+	return clamped * clamped;
+}
+
+/**
+ * @brief The GGX normal distribution function: how much of the microsurface faces `h`.
+ * @param nDotH `clamp(N·H, 0, 1)`.
+ * @param alpha Broadness, from @ref ggxAlpha.
+ * @return `alpha² / (pi * ((N·H)² (alpha² - 1) + 1)²)`, which integrates to 1 against `N·H`.
+ */
+[[nodiscard]] inline float distributionGgx(float nDotH, float alpha) noexcept
+{
+	const float a2 = alpha * alpha;
+	const float d = nDotH * nDotH * (a2 - 1.0f) + 1.0f;
+	return a2 / (kPi * d * d);
+}
+
+/**
+ * @brief The height-correlated Smith visibility for GGX: `G / (4 N·L N·V)`.
+ * @param nDotV `clamp(N·V, 0, 1)`.
+ * @param nDotL `clamp(N·L, 0, 1)`.
+ * @param alpha Broadness, from @ref ggxAlpha.
+ * @return The visibility term, already divided by the `4 N·L N·V` that the BRDF needs.
+ *
+ * Using the height-correlated form rather than two independent `G1`s keeps the term from
+ * darkening grazing angles, and folding the denominator in means the caller writes
+ * `D * V * F` - which is how the shader reads too.
+ */
+[[nodiscard]] inline float visibilitySmithGgx(float nDotV, float nDotL, float alpha) noexcept
+{
+	const float oneMinusA2 = 1.0f - alpha * alpha;
+	const float vSquare = nDotV * nDotV * oneMinusA2 + alpha * alpha;
+	const float lSquare = nDotL * nDotL * oneMinusA2 + alpha * alpha;
+	return 0.5f / (nDotL * std::sqrt(vSquare) + nDotV * std::sqrt(lSquare));
+}
+
+/**
+ * @brief Schlick's Fresnel approximation.
+ * @param vDotH `clamp(V·H, 0, 1)`.
+ * @param f0 Reflectance at normal incidence: @ref kDielectricF0 for a dielectric, albedo for a metal.
+ * @return `f0 + (1 - f0) (1 - V·H)⁵`, which goes to 1 at grazing incidence - every surface is a
+ *         mirror when you look at it edge-on.
+ */
+[[nodiscard]] inline float fresnelSchlick(float vDotH, float f0) noexcept
+{
+	const float f = std::pow(1.0f - vDotH, 5.0f);
+	return f0 + (1.0f - f0) * f;
+}
+
+/**
+ * @brief The shading normal: the geometric normal perturbed by a tangent-space sample.
+ * @param surface Fragment inputs; `tangent` is projected onto the plane `geometricNormal` defines.
+ * @return A unit normal. With the default `normalSample == (0, 0, 1)` it *is* the geometric normal.
+ *
+ * The sample is in the glTF convention: `+x` is the tangent, `+y` the bitangent, `+z` out of the
+ * surface, each component in `[-1, 1]` (an encoded texture channel is `2 * value - 1`). `normalScale`
+ * scales the xy part, which is exactly `MaterialDescription::normalScale`.
+ */
+[[nodiscard]] inline glm::fvec3 shadingNormal(const SurfaceInputs& surface) noexcept
+{
+	const glm::fvec3 n = glm::normalize(surface.geometricNormal);
+	const glm::fvec3 tangent =
+		glm::normalize(surface.tangent - n * glm::dot(n, surface.tangent));
+	const glm::fvec3 bitangent = glm::cross(n, tangent);
+	const glm::fvec3 sample = glm::fvec3(surface.normalSample.x * surface.normalScale,
+										 surface.normalSample.y * surface.normalScale,
+										 surface.normalSample.z);
+	return glm::normalize(tangent * sample.x + bitangent * sample.y + n * sample.z);
+}
 
 /**
  * @brief The surface function: Lambert, in linear space.
@@ -188,6 +334,115 @@ static_assert(sizeof(SurfaceConstants) == 32,
 	const float cosine =
 		std::pow(Elv::Util::clamp01(glm::dot(normal, toLight)), kLambertExponent);
 	return surface.albedo * (kPiInverse * cosine * lights.directional.colour + lights.ambient);
+}
+
+/**
+ * @brief The surface function: Cook-Torrance GGX, in linear space.
+ * @param surface The fragment's inputs; @ref SurfaceInputs::viewDirection is required here.
+ * @param lights The directional light and the ambient term.
+ * @param material The fragment's metallic-roughness pair.
+ * @return Linear outgoing radiance, ready for the tonemap and the output transform.
+ *
+ * The shipping model, and §5.2's rung 3:
+ *
+ * ```text
+ * F0      = mix(vec3(kDielectricF0), albedo, metallic)
+ * F       = FresnelSchlick(V·H, F0)
+ * specular = D(GGX) * V(Smith, height-correlated) * F
+ * diffuse  = (1 - F) * (1 - metallic) * albedo / pi
+ * radiance = (diffuse + specular) * (N·L) * lightColour + albedo * (1 - metallic) * ambient
+ * ```
+ *
+ * Two details are deliberate. `(1 - F)` on the diffuse is the energy split: light that the
+ * specular lobe reflects is not re-emitted as diffuse, which is what keeps a grazing dielectric
+ * from being brighter than the light that hits it. The ambient term is `albedo * ambient`, without
+ * a `1/pi`, because it stands in for the *integral* over a uniform environment: a white Lambertian
+ * surface under radiance `E` returns exactly `E`, which is §7 item 3's white-furnace check (a
+ * point light's `1/pi` would make a white room grey).
+ *
+ * @note Nothing here applies gamma. `linearToSrgb` is the output transform and it happens once, at
+ *       the end of the chain - see @ref linearToSrgb.
+ */
+[[nodiscard]] inline glm::fvec3 shadePbr(const SurfaceInputs& surface, const LightSet& lights,
+										 const MaterialSample& material) noexcept
+{
+	if (surface.unlit)
+		return surface.albedo;
+
+	const float metallic = Elv::Util::clamp01(material.metallic);
+	const glm::fvec3 albedo = glm::max(surface.albedo, glm::fvec3(0.0f));
+	const glm::fvec3 f0 =
+		glm::mix(glm::fvec3(kDielectricF0), albedo, metallic);
+
+	const glm::fvec3 n = shadingNormal(surface);
+	const glm::fvec3 l = glm::normalize(lights.directional.direction);
+	const glm::fvec3 v = glm::normalize(surface.viewDirection);
+	const glm::fvec3 h = glm::normalize(v + l);
+	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
+	const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
+	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
+	const float vDotH = Elv::Util::clamp01(glm::dot(v, h));
+	const float alpha = ggxAlpha(material.roughness);
+
+	// A back-facing light or eye contributes nothing; testing once here keeps the D and V terms
+	// from being handed a zero that the 1/x would turn into an infinity.
+	if (nDotL <= 0.0f || nDotV <= 0.0f) {
+		return albedo * (1.0f - metallic) * lights.ambient;
+	}
+
+	const float d = distributionGgx(nDotH, alpha);
+	const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
+	const glm::fvec3 f = glm::fvec3(fresnelSchlick(vDotH, f0.x), fresnelSchlick(vDotH, f0.y),
+									fresnelSchlick(vDotH, f0.z));
+	const glm::fvec3 specular = f * (d * vis);
+	const glm::fvec3 diffuse = (glm::fvec3(1.0f) - f) * (1.0f - metallic) * albedo * kPiInverse;
+
+	return (diffuse + specular) * (nDotL * lights.directional.colour)
+		   + albedo * (1.0f - metallic) * lights.ambient;
+}
+
+/**
+ * @brief Decodes one sRGB-encoded channel to linear.
+ * @param encoded Stored channel value in `[0, 1]`.
+ * @return Linear value.
+ *
+ * The piecewise curve, not a `pow(x, 2.2)`: the linear segment near black is what keeps dark
+ * gradients from banding, and glTF, PNG and every reference image use it.
+ */
+[[nodiscard]] inline float srgbToLinear(float encoded) noexcept
+{
+	return encoded <= 0.04045f ? encoded / 12.92f
+							   : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+}
+
+/**
+ * @brief Encodes one linear channel to sRGB.
+ * @param linear Linear value; clamped to `[0, 1]` first, so an HDR value needs the tonemap.
+ * @return Stored channel value.
+ */
+[[nodiscard]] inline float linearToSrgb(float linear) noexcept
+{
+	const float value = Elv::Util::clamp01(linear);
+	return value <= 0.0031308f ? value * 12.92f
+							   : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
+}
+
+/// @brief @ref srgbToLinear per channel; what a base-colour texture sample needs.
+[[nodiscard]] inline glm::fvec3 srgbToLinear(const glm::fvec3& encoded) noexcept
+{
+	return glm::fvec3(srgbToLinear(encoded.x), srgbToLinear(encoded.y), srgbToLinear(encoded.z));
+}
+
+/**
+ * @brief @ref linearToSrgb per channel: **the** output transform.
+ *
+ * Called once, by the composite pass, on the tonemapped image - and nowhere else. A shader that
+ * applied it early would make every blend, bloom and CLUT operate on encoded values, which is the
+ * trap `docs/graphics/RENDERING_ROADMAP.md` §5.7 names.
+ */
+[[nodiscard]] inline glm::fvec3 linearToSrgb(const glm::fvec3& linear) noexcept
+{
+	return glm::fvec3(linearToSrgb(linear.x), linearToSrgb(linear.y), linearToSrgb(linear.z));
 }
 
 } // namespace Material

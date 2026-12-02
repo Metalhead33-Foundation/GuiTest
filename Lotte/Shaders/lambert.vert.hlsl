@@ -6,15 +6,19 @@
 // per-object uniform that arrives with instancing (§5.8), not with the first frame.
 //
 // The frame block is `Gfx::FrameUniforms`, member for member: `mat4 viewProjection`, then the
-// light direction, the light colour and the ambient term. `column_major` is HLSL's default for a
-// cbuffer and is stated here because it is what makes the uploaded bytes exactly glm's `mat4`
-// (four columns of four floats) on every backend.
+// light direction, the light colour, the ambient term and the camera position. `column_major` is
+// HLSL's default for a cbuffer and is stated here because it is what makes the uploaded bytes
+// exactly glm's `mat4` (four columns of four floats) on every backend.
+//
+// The world position is passed through because GGX needs a view vector; the geometry is already in
+// world space, so `position` *is* the world position - there is no inverse to compute.
 
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     float4 lightDirection;
     float4 lightColour;
     float4 ambient;
+    float4 cameraPosition;
 };
 
 struct VsInput {
@@ -27,6 +31,7 @@ struct VsOutput {
     float4 position : SV_Position;
     [[vk::location(0)]] float3 normal : NORMAL;
     [[vk::location(1)]] float4 colour : COLOR0;
+    [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
 };
 
 VsOutput main(VsInput input) {
@@ -36,5 +41,7 @@ VsOutput main(VsInput input) {
     output.position = mul(viewProjection, float4(input.position, 1.0));
     output.normal = input.normal;
     output.colour = input.colour;
+    output.worldPosition = input.position;
     return output;
 }
+

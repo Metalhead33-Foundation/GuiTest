@@ -178,32 +178,38 @@ bool containsConstant(const std::string& source, double value)
 	return false;
 }
 
-/// @brief The last argument of the first `pow(...)` call in @p source, trimmed.
-std::string powExponent(const std::string& source)
+/// @brief The last argument of every `pow(...)` call in @p source, trimmed.
+///
+/// A vector rather than one string: the compiler is free to rewrite a repeated multiply into a
+/// `pow`, and which `pow` comes first after cross-compilation is not something a test should
+/// depend on. The caller asks whether its exponent is *among* them.
+std::vector<std::string> powExponents(const std::string& source)
 {
+	std::vector<std::string> exponents;
 	const std::string call = "pow(";
-	const std::size_t open = source.find(call);
-	if (open == std::string::npos)
-		return {};
-	int depth = 1;
-	std::size_t lastComma = std::string::npos;
-	std::size_t at = open + call.size();
-	for (; at < source.size() && depth > 0; ++at) {
-		if (source[at] == '(')
-			++depth;
-		else if (source[at] == ')')
-			--depth;
-		else if (source[at] == ',' && depth == 1)
-			lastComma = at;
+	std::size_t from = 0;
+	while ((from = source.find(call, from)) != std::string::npos) {
+		int depth = 1;
+		std::size_t lastComma = std::string::npos;
+		std::size_t at = from + call.size();
+		for (; at < source.size() && depth > 0; ++at) {
+			if (source[at] == '(')
+				++depth;
+			else if (source[at] == ')')
+				--depth;
+			else if (source[at] == ',' && depth == 1)
+				lastComma = at;
+		}
+		if (depth == 0 && lastComma != std::string::npos) {
+			std::string argument = source.substr(lastComma + 1, (at - 1) - (lastComma + 1));
+			const std::size_t first = argument.find_first_not_of(" \t\r\n");
+			const std::size_t last = argument.find_last_not_of(" \t\r\n");
+			if (first != std::string::npos)
+				exponents.push_back(argument.substr(first, last - first + 1));
+		}
+		from = at;
 	}
-	if (depth != 0 || lastComma == std::string::npos)
-		return {};
-	std::string argument = source.substr(lastComma + 1, (at - 1) - (lastComma + 1));
-	const std::size_t first = argument.find_first_not_of(" \t\r\n");
-	if (first == std::string::npos)
-		return {};
-	const std::size_t last = argument.find_last_not_of(" \t\r\n");
-	return argument.substr(first, last - first + 1);
+	return exponents;
 }
 
 } // namespace
@@ -294,11 +300,26 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	// 1/pi, the number that turns "albedo" into "albedo/pi".
 	CHECK(containsConstant(glsl, kPiInverse));
 	// The exponent on the clamped cosine: Lambert is 1, and raising it is a change to both sides.
-	const std::string exponent = powExponent(glsl);
-	REQUIRE_FALSE(exponent.empty());
-	CHECK(std::strtod(exponent.c_str(), nullptr) == Catch::Approx(kLambertExponent));
+	// The shader writes it as a constant, and the cross-compiler may also emit a `pow` of its own
+	// for the Fresnel term's five multiplies - so the check is that ours is among them.
+	const std::vector<std::string> exponents = powExponents(glsl);
+	REQUIRE_FALSE(exponents.empty());
+	bool foundExponent = false;
+	for (const std::string& candidate : exponents) {
+		if (std::strtod(candidate.c_str(), nullptr) == Catch::Approx(kLambertExponent)) {
+			foundExponent = true;
+		}
+	}
+	CHECK(foundExponent);
 	// The interpolated normal is normalized per fragment, which is what the reference assumes.
 	CHECK(glsl.find("normalize(") != std::string::npos);
+	// The GGX step's two constants: the dielectric F0 and the roughness floor. If either is edited
+	// in the shader alone, this fails - which is the point of parsing the shipping module.
+	CHECK(containsConstant(glsl, Lotte::Material::kDielectricF0));
+	CHECK(containsConstant(glsl, Lotte::Material::kMinRoughness));
+	// The GGX helpers are inlined by the compiler, so they cannot be looked up by name after
+	// cross-compilation; what survives is the arithmetic, which the frozen rows already pin.
+	CHECK(glsl.find("sqrt(") != std::string::npos);
 
 	// The vertex stage is where the camera's matrix is applied, so the block has to reach it.
 	const std::string vertex =
@@ -306,3 +327,208 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	CHECK(vertex.find("viewProjection") != std::string::npos);
 	CHECK(vertex.find("gl_Position") != std::string::npos);
 }
+
+TEST_CASE("GGX's alpha is the squared, clamped roughness", "[shading][ggx]")
+{
+	using Lotte::Material::ggxAlpha;
+	using Lotte::Material::kMinRoughness;
+	CHECK(ggxAlpha(0.5f) == Catch::Approx(0.25f));
+	CHECK(ggxAlpha(1.0f) == Catch::Approx(1.0f));
+	// Zero roughness would be a mirror with an infinite peak, so it is floored rather than squared.
+	CHECK(ggxAlpha(0.0f) == Catch::Approx(kMinRoughness * kMinRoughness));
+	CHECK(ggxAlpha(-1.0f) == Catch::Approx(kMinRoughness * kMinRoughness));
+	CHECK(ggxAlpha(4.0f) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("The GGX distribution integrates to one over the hemisphere", "[shading][ggx]")
+{
+	// The integral of D(N·H) * (N·H) over the hemisphere is 1 for any alpha - the property that
+	// makes the distribution a distribution and not just a bump. A midpoint rule on the two angles
+	// is enough at a mid roughness (alpha = 0.25): the peak is ~5, so 512 x 256 samples resolve it.
+	const float alpha = Lotte::Material::ggxAlpha(0.5f);
+	const int thetaSteps = 512;
+	const int phiSteps = 256;
+	double integral = 0.0;
+	const double pi = 3.141592653589793;
+	for (int i = 0; i < thetaSteps; ++i) {
+		const double theta = (pi * 0.5) * (static_cast<double>(i) + 0.5) / thetaSteps;
+		const double sinTheta = std::sin(theta);
+		const double nDotH = std::cos(theta);
+		for (int j = 0; j < phiSteps; ++j) {
+			// H in tangent space: N is +z, so N·H is cos(theta) and phi drops out of the integrand.
+			integral += Lotte::Material::distributionGgx(static_cast<float>(nDotH), alpha) * nDotH
+						* sinTheta;
+		}
+	}
+	CHECK(integral * (pi * 0.5 / thetaSteps) * (2.0 * pi / phiSteps)
+		  == Catch::Approx(1.0).margin(0.02));
+
+	// The peak is highest at N·H = 1 and falls away from it; a rougher surface spreads the same
+	// energy, so its peak is lower.
+	CHECK(Lotte::Material::distributionGgx(1.0f, alpha)
+		  > Lotte::Material::distributionGgx(0.5f, alpha));
+	CHECK(Lotte::Material::distributionGgx(1.0f, Lotte::Material::ggxAlpha(0.8f))
+		  < Lotte::Material::distributionGgx(1.0f, Lotte::Material::ggxAlpha(0.3f)));
+}
+
+TEST_CASE("The Smith visibility is symmetric and stays a fraction", "[shading][ggx]")
+{
+	using Lotte::Material::visibilitySmithGgx;
+	const float alpha = Lotte::Material::ggxAlpha(0.4f);
+	for (const float nv : { 1.0f, 0.7f, 0.3f, 0.05f }) {
+		for (const float nl : { 1.0f, 0.7f, 0.3f, 0.05f }) {
+			CAPTURE(nv, nl);
+			const float vis = visibilitySmithGgx(nv, nl, alpha);
+			CHECK(vis > 0.0f);
+			// It is G / (4 N·L N·V), and G <= 1 - so this is the upper bound on the term.
+			CHECK(vis * 4.0f * nv * nl <= 1.0f + 1e-5f);
+			CHECK(vis == Catch::Approx(visibilitySmithGgx(nl, nv, alpha)));
+		}
+	}
+}
+
+TEST_CASE("Schlick's Fresnel goes from F0 to one", "[shading][ggx]")
+{
+	using Lotte::Material::fresnelSchlick;
+	using Lotte::Material::kDielectricF0;
+	CHECK(fresnelSchlick(1.0f, kDielectricF0) == Catch::Approx(kDielectricF0));
+	CHECK(fresnelSchlick(0.0f, kDielectricF0) == Catch::Approx(1.0f));
+	// Every surface is a mirror at grazing incidence, which is what the curve expresses.
+	CHECK(fresnelSchlick(0.05f, kDielectricF0) > 0.5f);
+	CHECK(fresnelSchlick(0.4f, kDielectricF0) > fresnelSchlick(0.8f, kDielectricF0));
+}
+
+
+TEST_CASE("The shading normal is the geometric normal until a map tilts it", "[shading][ggx]")
+{
+	using Lotte::Material::shadingNormal;
+	SurfaceInputs surface;
+	surface.geometricNormal = glm::fvec3(0.0f, 0.0f, 2.0f); // unnormalized on purpose
+	// The flat sample reproduces the (normalized) geometric normal exactly.
+	const glm::fvec3 flat = shadingNormal(surface);
+	CHECK(flat.x == Catch::Approx(0.0f).margin(1e-6f));
+	CHECK(flat.y == Catch::Approx(0.0f).margin(1e-6f));
+	CHECK(flat.z == Catch::Approx(1.0f));
+
+	// A sample tilts it towards the tangent, still a unit vector.
+	surface.normalSample = glm::fvec3(1.0f, 0.0f, 1.0f);
+	const glm::fvec3 tilted = shadingNormal(surface);
+	CHECK(tilted.x > 0.5f);
+	CHECK(glm::length(tilted) == Catch::Approx(1.0f));
+
+	// normalScale 0 removes the tilt, which is what the glTF field means.
+	surface.normalScale = 0.0f;
+	CHECK(shadingNormal(surface).z == Catch::Approx(1.0f));
+	surface.normalScale = 1.0f;
+
+	// A tangent that is not perpendicular is projected, not trusted.
+	surface.tangent = glm::fvec3(1.0f, 1.0f, 0.0f);
+	CHECK(glm::length(shadingNormal(surface)) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("A white diffuse surface returns a uniform environment unchanged", "[shading][ggx]")
+{
+	// The white-furnace check §7 item 3 names. With no directional light the ambient term *is* the
+	// environment, and radiance in must equal radiance out - not 1/pi of it.
+	SurfaceInputs surface;
+	surface.geometricNormal = glm::fvec3(0.0f, 1.0f, 0.0f);
+	surface.albedo = glm::fvec3(1.0f);
+	LightSet lights;
+	lights.directional.colour = glm::fvec3(0.0f);
+	lights.ambient = glm::fvec3(0.75f, 0.5f, 0.25f);
+	Lotte::Material::MaterialSample material;
+	material.metallic = 0.0f;
+
+	const glm::fvec3 radiance = Lotte::Material::shadePbr(surface, lights, material);
+	CHECK(radiance.x == Catch::Approx(0.75f).epsilon(1e-6f));
+	CHECK(radiance.y == Catch::Approx(0.5f).epsilon(1e-6f));
+	CHECK(radiance.z == Catch::Approx(0.25f).epsilon(1e-6f));
+
+	// A mid-grey surface returns a mid-grey room: linear, so no gamma sneaks in here.
+	surface.albedo = glm::fvec3(0.5f);
+	CHECK(Lotte::Material::shadePbr(surface, lights, material).x
+		  == Catch::Approx(0.75f * 0.5f).epsilon(1e-6f));
+}
+
+TEST_CASE("A metal reflects its albedo and has no diffuse", "[shading][ggx]")
+{
+	using Lotte::Material::MaterialSample;
+	using Lotte::Material::shadePbr;
+	SurfaceInputs surface;
+	surface.geometricNormal = glm::fvec3(0.0f, 0.0f, 1.0f);
+	surface.viewDirection = glm::fvec3(0.0f, 0.0f, 1.0f);
+	surface.albedo = glm::fvec3(1.0f, 0.5f, 0.25f);
+	LightSet lights = whiteLight();
+
+	MaterialSample dielectric;
+	dielectric.metallic = 0.0f;
+	dielectric.roughness = 0.3f;
+	MaterialSample metal;
+	metal.metallic = 1.0f;
+	metal.roughness = 0.3f;
+
+	// At normal incidence the metal's specular is far brighter than the dielectric's 4%, and it
+	// keeps the albedo's tint instead of the dielectric's neutral one.
+	const glm::fvec3 dielectricRadiance = shadePbr(surface, lights, dielectric);
+	const glm::fvec3 metalRadiance = shadePbr(surface, lights, metal);
+	CHECK(metalRadiance.x > dielectricRadiance.x);
+	CHECK(metalRadiance.x > metalRadiance.z);
+
+	// A metal has no ambient diffuse term at all, which is what "no diffuse" means numerically.
+	LightSet ambientOnly;
+	ambientOnly.directional.colour = glm::fvec3(0.0f);
+	ambientOnly.ambient = glm::fvec3(1.0f);
+	CHECK(glm::length(shadePbr(surface, ambientOnly, metal)) == Catch::Approx(0.0f).margin(1e-6f));
+	// ...while the same surface as a dielectric returns the environment.
+	CHECK(shadePbr(surface, ambientOnly, dielectric).x > 0.5f);
+}
+
+TEST_CASE("A normal map's flip does not change a symmetric surface", "[shading][ggx]")
+{
+	// §7 item 3's second test: mirror the tangent-space normal's x and the radiance must not move on
+	// a surface that is symmetric about that axis. The light and the eye sit on the mirror plane, so
+	// the two tilts are each other's reflection and the same BRDF value comes out.
+	using Lotte::Material::MaterialSample;
+	using Lotte::Material::shadePbr;
+	SurfaceInputs surface;
+	surface.geometricNormal = glm::fvec3(0.0f, 0.0f, 1.0f);
+	surface.viewDirection = glm::fvec3(0.0f, 0.0f, 1.0f);
+	surface.albedo = glm::fvec3(0.5f);
+	LightSet lights = whiteLight();
+	MaterialSample material;
+	material.roughness = 0.6f;
+
+	const float tilt = 0.6f;
+	surface.normalSample = glm::fvec3(tilt, 0.0f, 1.0f);
+	const glm::fvec3 right = shadePbr(surface, lights, material);
+	surface.normalSample = glm::fvec3(-tilt, 0.0f, 1.0f);
+	const glm::fvec3 left = shadePbr(surface, lights, material);
+	CHECK(left.x == Catch::Approx(right.x).margin(1e-6f));
+	CHECK(left.y == Catch::Approx(right.y).margin(1e-6f));
+	CHECK(left.z == Catch::Approx(right.z).margin(1e-6f));
+
+	// A tilt that breaks the symmetry *does* move the answer, so the check above is not vacuous.
+	surface.normalSample = glm::fvec3(tilt, tilt, 1.0f);
+	const glm::fvec3 diagonal = shadePbr(surface, lights, material);
+	CHECK(std::abs(diagonal.x - right.x) > 1e-4f);
+}
+
+TEST_CASE("The output transform is sRGB, applied once", "[shading][srgb]")
+{
+	using Lotte::Material::linearToSrgb;
+	using Lotte::Material::srgbToLinear;
+	CHECK(linearToSrgb(0.0f) == Catch::Approx(0.0f));
+	CHECK(linearToSrgb(1.0f) == Catch::Approx(1.0f));
+	// The two anchor points every sRGB table quotes: mid grey encodes to ~0.735, and 0.5 encoded is
+	// ~0.214 linear. A pow(x, 1/2.2) misses both.
+	CHECK(linearToSrgb(0.5f) == Catch::Approx(0.7353569f).margin(1e-5f));
+	CHECK(srgbToLinear(0.5f) == Catch::Approx(0.2140411f).margin(1e-5f));
+	// Round trip, including the linear segment near black that the piecewise curve exists for.
+	for (const float linear : { 0.0f, 0.001f, 0.0031308f, 0.05f, 0.5f, 0.9f, 1.0f }) {
+		CAPTURE(linear);
+		CHECK(srgbToLinear(linearToSrgb(linear)) == Catch::Approx(linear).margin(1e-6f));
+	}
+	// An HDR value is clamped, not wrapped: the tonemap is what makes it fit.
+	CHECK(linearToSrgb(4.0f) == Catch::Approx(1.0f));
+}
+

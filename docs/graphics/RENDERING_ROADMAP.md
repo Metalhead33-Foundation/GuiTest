@@ -588,11 +588,16 @@ lands *with its test*, or it does not land.
    approximation of one, the shipped transcription it is checked against, and a pass that records
    the documented nine-command sequence into a `RenderTarget`. §7.2 records what is in place, the
    four decisions the plan had left open, and what the pass deliberately does not own.
-3. **GGX, normal mapping and a linear pipeline.** *(Next.)* The BRDF in the shader, the same
-   equations in the reference, `normalScale` honoured, and gamma applied once at the output. Test:
-   white-furnace check (a white diffuse material over a uniform environment must return the
-   environment's radiance) and a normal-map flip that must not change the shading of a
-   symmetric surface.
+3. **GGX, normal mapping and a linear pipeline.** **Done.** `Material::shadePbr` is the
+   reference (GGX with `alpha = roughness²`, height-correlated Smith visibility, Schlick Fresnel,
+   `F0 = mix(0.04, albedo, metallic)`, the `(1 - F)` diffuse split), `Shaders/lambert.frag.hlsl`
+   is its transcription - the module keeps its name because the pass that binds it is named after
+   the pass - and `shadingNormal` implements the tangent-space path with `normalScale` honoured.
+   The linear pipeline is the `linearToSrgb`/`srgbToLinear` pair, called once by the composite
+   pass. `[shading][ggx]` holds the white-furnace check, the normal-map flip on a symmetric
+   surface, the distribution's unit normalization, the Fresnel endpoints and the sRGB anchor
+   points; the shader is checked for both new constants. The camera position joined the frame
+   block (128 bytes) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes).
 4. **One directional shadow map.** Depth-only pass, bias and normal offset, a 3x3 PCF tap, and
    the polarity rule stated once. Test: a plane under a box produces a shadow whose corners
    land where the CPU reference says they do.

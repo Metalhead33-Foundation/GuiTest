@@ -69,10 +69,10 @@ namespace Lotte {
 namespace Gfx {
 
 /**
- * @brief The per-frame uniform block: `mat4 viewProjection`, then three `vec4`s.
+ * @brief The per-frame uniform block: `mat4 viewProjection`, then four `vec4`s.
  *
  * The layout is std140, which is what both the shader's `cbuffer FrameConstants : register(b0)`
- * and a WGSL `struct` of `mat4x4<f32>` plus three `vec4<f32>` produce: 64 + 16 + 16 + 16 bytes. The
+ * and a WGSL `struct` of `mat4x4<f32>` plus four `vec4<f32>` produce: 64 + 4 x 16 bytes. The
  * `w` components are padding - a `vec3` in a uniform block still occupies a `vec4`, so making the
  * padding explicit is what keeps the C++ side and the shader from drifting apart.
  */
@@ -85,11 +85,16 @@ struct FrameUniforms {
 	glm::fvec4 lightColour { 1.0f, 1.0f, 1.0f, 0.0f };
 	/// @brief Ambient radiance; `w` unused.
 	glm::fvec4 ambient { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief World-space camera position; `w` unused.
+	///
+	/// Added with the GGX step: the specular lobe needs a view vector, and the shader derives it as
+	/// `cameraPosition - worldPosition`. Everything before Cook-Torrance ignored it.
+	glm::fvec4 cameraPosition { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 112-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 112,
-			  "FrameUniforms must stay one 112-byte std140 uniform block");
+/// @brief The frame block must stay one 128-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 128,
+			  "FrameUniforms must stay one 128-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.

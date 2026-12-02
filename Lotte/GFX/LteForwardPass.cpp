@@ -14,14 +14,16 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 {
 	return left.viewProjection == right.viewProjection &&
 		   left.lightDirection == right.lightDirection &&
-		   left.lightColour == right.lightColour && left.ambient == right.ambient;
+		   left.lightColour == right.lightColour && left.ambient == right.ambient &&
+		   left.cameraPosition == right.cameraPosition;
 }
 
 /// @brief True when two surface blocks carry the same values.
 bool sameSurface(const Material::SurfaceConstants& left,
 				 const Material::SurfaceConstants& right) noexcept
 {
-	return left.baseColour == right.baseColour && left.flags == right.flags;
+	return left.baseColour == right.baseColour && left.flags == right.flags &&
+		   left.surfaceParameters == right.surfaceParameters;
 }
 
 } // namespace
@@ -67,6 +69,7 @@ FrameUniforms frameUniformsOf(const Camera& camera, const Material::LightSet& li
 	frame.lightDirection = glm::fvec4(lights.directional.direction, 0.0f);
 	frame.lightColour = glm::fvec4(lights.directional.colour, 0.0f);
 	frame.ambient = glm::fvec4(lights.ambient, 0.0f);
+	frame.cameraPosition = glm::fvec4(camera.position(), 0.0f);
 	return frame;
 }
 
