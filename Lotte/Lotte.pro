@@ -53,6 +53,7 @@ SOURCES += \
     GFX/LteColorGrading.cpp \
     GFX/LteRenderTarget.cpp \
     GFX/LteCamera.cpp \
+    GFX/LteForwardPass.cpp \
     GFX/LteMeshUpload.cpp \
     GFX/LteSkinPalette.cpp \
     GFX/LteVertexFormat.cpp \
@@ -102,6 +103,7 @@ HEADERS += \
     GFX/LteColorGrading.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteCamera.hpp \
+    GFX/LteForwardPass.hpp \
     GFX/LteMeshUpload.hpp \
     GFX/LteSkinPalette.hpp \
     GFX/LteVertexFormat.hpp \
@@ -126,6 +128,7 @@ HEADERS += \
     Gui/LteGuiViewport.hpp \
     Gui/LteThemeCss.hpp \
     Material/LteMaterialModel.hpp \
+    Material/LteShading.hpp \
     Material/LteSurfaceScript.hpp \
     Procedural/LteGuiAtlas.hpp \
     Procedural/LteGuiAtlasParts.hpp \

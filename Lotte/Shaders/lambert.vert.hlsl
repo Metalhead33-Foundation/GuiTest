@@ -1,0 +1,40 @@
+// The Lambert surface function's vertex stage (`docs/graphics/RENDERING_ROADMAP.md` §7.2).
+//
+// Inputs are the three channels the surface pass requires - position, normal, vertex colour - at
+// the locations `VertexLayoutBuilder` gives them (its canonical order is position, normal,
+// colour). No model matrix: the pass draws world-space geometry, and object-to-world is a
+// per-object uniform that arrives with instancing (§5.8), not with the first frame.
+//
+// The frame block is `Gfx::FrameUniforms`, member for member: `mat4 viewProjection`, then the
+// light direction, the light colour and the ambient term. `column_major` is HLSL's default for a
+// cbuffer and is stated here because it is what makes the uploaded bytes exactly glm's `mat4`
+// (four columns of four floats) on every backend.
+
+[[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
+    column_major float4x4 viewProjection;
+    float4 lightDirection;
+    float4 lightColour;
+    float4 ambient;
+};
+
+struct VsInput {
+    [[vk::location(0)]] float3 position : POSITION;
+    [[vk::location(1)]] float3 normal : NORMAL;
+    [[vk::location(2)]] float4 colour : COLOR0;
+};
+
+struct VsOutput {
+    float4 position : SV_Position;
+    [[vk::location(0)]] float3 normal : NORMAL;
+    [[vk::location(1)]] float4 colour : COLOR0;
+};
+
+VsOutput main(VsInput input) {
+    VsOutput output;
+    // The camera's projection is already adapted to the backend's clip space and depth range
+    // (`Gfx::Camera`), so clip space is `viewProjection * position` and nothing else.
+    output.position = mul(viewProjection, float4(input.position, 1.0));
+    output.normal = input.normal;
+    output.colour = input.colour;
+    return output;
+}

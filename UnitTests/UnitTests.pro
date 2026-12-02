@@ -436,6 +436,7 @@ SOURCES += \
     tests/DocumentationTests.cpp \
     tests/ElvavenaUtilTests.cpp \
     tests/FontRoundTripTests.cpp \
+    tests/ForwardPassTests.cpp \
     tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
     tests/GuiSliderTests.cpp \
@@ -470,6 +471,7 @@ SOURCES += \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
     tests/EmbeddedShaderTests.cpp \
+    tests/ShadingTests.cpp \
     tests/ShaderAssetTests.cpp \
     tests/ShaderProvenanceTests.cpp \
     tests/SkinPaletteTests.cpp \

@@ -2,18 +2,19 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 2 — 2026-12-02). **Documentation only.** It plans the feature
+Status: roadmap note (revision 3 — 2026-12-02). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
-waits for (§3), and says which of the five shader targets constrains it.
+waits for (§3), and says which of the five shader targets constrains it. Revision 3 records
+step 2 of §7 as landed - the surface function and the forward pass that draws it.
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
-The renderer is not built yet, but two of §3's three seams are now in the tree, and §7.1 records
-what they own: a camera that carries the clip-space conventions, the depth form and the frustum,
-and a render target with a scoped pass. What is still missing is the third - a surface function -
-and its first form (a `shade()` CPU reference with a forward pass that calls its shader twin) is
-step 2 of §7, with the handoff in §7.2. Everything else in this note hangs off those three, which
-is why §4 is a spine and not a list.
+The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
+that carries the clip-space conventions, the depth form and the frustum; a render target with a
+scoped pass; and a surface function - `Material::shade` - whose first rung (Lambert) the forward
+pass draws (`GFX/LteForwardPass.hpp`). That is a renderer that can show one lit quad, which is
+tier 0 of §4. Everything else in this note hangs off those three, which is why §4 is a spine and
+not a list.
 
 ## 1. Status words, and what "planned" costs
 
@@ -85,8 +86,9 @@ than a shader one (§5.7).
 
 ### 3.3 A surface function
 
-The material model is data. What does not exist is the one function that turns a
-`MaterialDescription` sample plus a surface point into outgoing radiance:
+*(Landed: `Material/LteShading`, `GFX/LteForwardPass`, §7.2.)* The material model is data. What
+did not exist is the one function that turns a `MaterialDescription` sample plus a surface point
+into outgoing radiance:
 
 ```text
 shade(MaterialSample, SurfaceInputs, LightSet) -> vec3
@@ -118,7 +120,7 @@ built before any renderer existed).
 
 | Tier | What it contains | Waits for | Unblocks |
 |---|---|---|---|
-| **0 - Something visible** | Camera, `RenderTarget`, scoped pass, depth test, face culling, one opaque pass, one directional light, a Lambert (or unlit) surface | §3.3 (the first two landed; §5.11's occluder depth follows the forward pass) | Every later tier, the Sandbox's first 3D frame, picking |
+| **0 - Something visible** | Camera, `RenderTarget`, scoped pass, depth test, face culling, one opaque pass, one directional light, a Lambert (or unlit) surface | §3.3 (landed: `Material/LteShading`, `GFX/LteForwardPass`); the depth and cull state come from the material and wait for a renderer that keys pipelines on it | Every later tier, the Sandbox's first 3D frame, picking |
 | **1 - Correct surfaces** | Cook-Torrance GGX, normal mapping, an sRGB-correct pipeline (linear working space, gamma at the edges), directional shadow map, alpha test | Tier 0; the material model's PBR fields | Bloom's HDR reasoning, PBR IBL, SSAO's normal buffer |
 | **2 - HDR and the post chain** | `RGBA16F` target, tonemapping, bloom, film grain, dither/VDR quantisation, one AA (SMAA or TAA) | Tier 1 (a tonemap needs HDR radiance to be worth anything) | SSR and hashed alpha (both want a TAA-ish resolve), DOF, motion blur |
 | **3 - Transparency** | Sorted blending, hashed alpha testing, weighted blended OIT (+ layered variants) | Tiers 0-2 | Glass and water rendering, the deferred-vs-OIT decision (§5.6) |
@@ -212,7 +214,9 @@ The material model is **already** glTF metallic-roughness, so the ladder below i
 *shader* and its CPU reference, not about the data. Shipping Phong as a product feature would
 be a detour; implementing it in the reference is cheap and makes the GGX step testable.
 
-1. **Unlit + one directional Lambert** - tier 0. `SurfaceFlag::Unlit` already bypasses shading.
+1. **Unlit + one directional Lambert** - *Done (tier 0)*. `Material/LteShading.hpp`
+   (`SurfaceInputs`, `LightSet`, `shade`) is the reference and `GFX/LteForwardPass.hpp` plus
+   `Shaders/lambert.frag.hlsl` draw it; `UnitTests '[shading]'` pins the arithmetic on both sides.
 2. **Blinn-Phong** - tier 1 CPU reference only. Directional, point and spot on top of it;
    no normalization, so it is not the shipping model.
 3. **Cook-Torrance GGX** - tier 1 shader; the shipping model. `alpha = roughness²`, Smith
@@ -579,12 +583,13 @@ lands *with its test*, or it does not land.
    the framebuffer extents - and the projection under both depth conventions, checked against
    `glm::perspectiveRH_NO`/`orthoRH_NO`.
 2. **The `shade()` CPU reference with Lambert, plus the forward pass that calls its shader
-   twin.** *(Next. §7.2 is the handoff: what is in place, what the first commits are, and how it
-   is proved.)* One unlit quad on a `RGBA8U` target is the demo; the test is that the reference
-   and the shader agree on a fixed set of inputs (the light-cluster precedent: reference first,
-   shader compared against it).
-3. **GGX, normal mapping and a linear pipeline.** The BRDF in the shader, the same equations
-   in the reference, `normalScale` honoured, and gamma applied once at the output. Test: the
+   twin.** **Done** (`Material/LteShading.hpp`, `GFX/LteForwardPass.hpp`, `Shaders/lambert.*.hlsl`,
+   `UnitTests '[shading]'` and `'[forwardpass]'`). A `shade()` that is the definition rather than an
+   approximation of one, the shipped transcription it is checked against, and a pass that records
+   the documented nine-command sequence into a `RenderTarget`. §7.2 records what is in place, the
+   four decisions the plan had left open, and what the pass deliberately does not own.
+3. **GGX, normal mapping and a linear pipeline.** *(Next.)* The BRDF in the shader, the same
+   equations in the reference, `normalScale` honoured, and gamma applied once at the output. Test:
    white-furnace check (a white diffuse material over a uniform environment must return the
    environment's radiance) and a normal-map flip that must not change the shading of a
    symmetric surface.
@@ -614,67 +619,72 @@ policy (the caller recreates the target), MSAA (Kaldi has the ops, no Lotte pass
 §3.2), and the translation from a `FrameGraph` plan to recorded passes (`FRAME_GRAPH.md` §5).
 A forward pass records into a target handed to it; that is enough for a first frame.
 
-### 7.2 Handoff: step 2, the surface function and the forward pass
+### 7.2 What step 2 left in place
 
-**The shape of the work**, as three commits that each land with their test:
+| Piece | Contract | Pinned by |
+|---|---|---|
+| `Material::shade`, `SurfaceInputs`, `LightSet`, `DirectionalLight` (`Material/LteShading.hpp`) | Lambert in linear space: `albedo * (1/pi * pow(clamp(N.L, 0, 1), 1) * lightColour + ambient)`, with `unlit` returning `albedo` unchanged. Header-only and device-free | `UnitTests '[shading]'` - eight frozen rows plus the properties |
+| `Material::SurfaceConstants` | The surface function's per-draw constants - the base-colour factor and the unlit flag - in the 32-byte std140 layout the shader's `b1` block declares, plus `inputs()`, which builds the reference's `SurfaceInputs` the way the shader builds its interpolants | a `static_assert`, `[shading]`, `[forwardpass]` |
+| `Shaders/lambert.vert.hlsl`, `Shaders/lambert.frag.hlsl` | The transcription of `shade`, compiled by `ShaderGen` into the library (`embeddedShader("lambert.frag")`). `column_major` is stated so the uploaded bytes are glm's `mat4` on every backend | `[shader][embedded]` (valid SPIR-V, cross-compiles) and `[shading]` (its constants agree with the header's) |
+| `Gfx::ForwardPass`, `FrameUniforms`, `frameUniformsOf` (`GFX/LteForwardPass.hpp`) | The pass: `BeginRenderPass` -> `SetViewport` -> `BindPipeline` -> `BindVertexBuffer` -> `BindIndexBuffer` -> `BindUniformBuffer(0)` -> `BindUniformBuffer(1)` -> `DrawIndexedTriangles` -> `EndRenderPass`, into the `RenderTarget` it is handed | `UnitTests '[forwardpass]'` |
 
-1. **`Lotte/Material/LteShading.hpp`** - `SurfaceInputs` (world position, geometric normal,
-   albedo, an `unlit` flag), `LightSet` (one directional light plus an ambient term; that is the
-   whole set step 2 needs), and `glm::vec3 shade(const SurfaceInputs&, const LightSet&)`. Lambert
-   in linear space: `albedo * (kPiInverse * max(dot(n, l), 0) * lightColour + ambient)`, with the
-   `unlit` flag returning `albedo` unchanged. Header-only and device-free, so the test needs no
-   backend.
-2. **`UnitTests/shaders/lambert.frag.wgsl`** (+ a vertex asset) and `UnitTests/tests/ShadingTests.cpp`
-   - the reference's frozen rows and the shader's structural parity (below).
-3. **`Lotte/GFX/LteForwardPass.hpp`** - a class that takes a `ResourceFactory`, a `Pipeline`, a
-   vertex/index range and the per-frame uniform buffer, and records, in this order:
-   `BeginRenderPass` -> `SetViewport` -> `BindPipeline` -> `BindVertexBuffer` ->
-   `BindIndexBuffer` -> `BindUniformBuffer` -> `DrawIndexedTriangles` -> `EndRenderPass`.
-   Camera and lights go up in one buffer (`mat4 viewProjection`, then the light and ambient
-   `vec4`s - the `std140` layout a WGSL uniform block expects).
+The sequence is nine commands, not eight, because the surface constants are their own block (decision
+2 below). Both uniform buffers are created **before** the pass opens - a buffer cannot be created
+inside a render pass - which is why a frame that changes its lights prepends two
+`CreateBufferObject` ops and the steady state does not.
 
-**What already exists to build on**, by exact name: `MaterialDescription` (albedo, `unlit`,
-`RenderState`), `Gfx::MeshData`/`MeshUpload` (vertices, submeshes, `MeshDrawRange`),
-`ResourceFactory::createBuffer`/`createPipeline`/`createImage2D`, `Kld`'s
-`OpBindUniformBuffer`/`OpBindPipeline`/`OpDrawIndexedTriangles`, `Camera`, `RenderTarget`, and
-the `naga` build rule that compiles every `.wgsl` under `UnitTests/shaders/`. The new asset also
-needs an entry in `ShaderAssetTests.cpp`'s asset list; the rule compiles it, the test is what
-loads it.
+**Four decisions the plan above left open, now made:**
 
-**How it is proved.** Two of §9's three proofs apply directly, and the third one is where the
-honesty goes:
+1. **One shader source, HLSL, in `Lotte/Shaders/`.** The first draft put a WGSL twin under
+   `UnitTests/shaders/`, because the test tree was the place a shader could be compiled without
+   `dxc`. But Lotte already compiles its own manifest at build time, and a WGSL twin would be a
+   second transcription of the one function [`REUSE.md`](../REUSE.md) §1 refuses. So the shader
+   ships once, and the parity test reads the module the renderer actually binds
+   (`embeddedShader("lambert.frag")` -> SPIR-V -> GLSL). Nothing is lost: a host without `dxc`
+   cannot build Lotte at all.
+2. **Two uniform blocks: one per frame, one per draw.** The plan had camera and lights in one
+   buffer and no home for the albedo. The split is the honest one - the camera changes per frame,
+   the material per draw - and it is also what lets a batching renderer (§5.8) rebind only slot 1
+   between draws that share a camera. `SurfaceConstants` is that second block.
+3. **The albedo is `baseColourFactor` x vertex colour.** §3.3 defines albedo as the product of the
+   factors, the textures and the vertex colour; with no textures in this step, the factor is
+   `SurfaceConstants::baseColour` and the vertex colour is `COLOR_0`, so the reference's `albedo`
+   and the fragment's `albedo` are the same quantity. A block that also carries metallic and
+   roughness arrives with step 3, when something reads it.
+4. **The Sandbox quad is not wired yet.** The pass and its shader exist and are tested; the demo
+   scene still draws only the GUI. Putting a 3D quad under it is §9's proof 3 - a pixel test behind
+   an opt-in flag, on the one machine with a swapchain - and it is its own change. Nothing in the
+   pass depends on it, and this note does not claim a picture it has not shown.
 
-- **The CPU reference, numerically.** Eight frozen rows (albedo, normal, light direction and
-  colour, ambient) with the expected radiance, plus the properties: a white albedo under a white
-  light at `N·L = 1` returns `1/pi` of the light, a back-facing normal returns ambient only,
-  `unlit` bypasses lighting, and doubling the light's colour doubles the result. These are the
-  numbers the shader must reproduce.
-- **The op stream.** Step 3's pass records its sequence into a `GfxOp` batch and the test asserts
-  the order above with the right load ops, the same way `[rendertarget]` and `[meshupload]` do.
-- **The shader, structurally - and this is the limit worth writing down.** Nothing in the gate can
-  *execute* a fragment shader (`CLUSTERED_LIGHTS.md` §6 records the same gap for the compute
-  shader), so "the reference and the shader agree" cannot be asserted on pixels here. It is
-  asserted two ways instead: the WGSL compiles and cross-compiles (`[shader][wgsl]`), and a test
-  **parses the numeric constants out of the cross-compiled GLSL and compares them with the ones
-  the reference exposes** (pi's inverse, the exponent on the cosine), so editing one side without
-  the other fails. The pixel-level agreement is §9's proof 3 - a Sandbox golden image behind an
-  opt-in flag - and until that exists, the claim is "a checked shared transcription", not "pixels
-  match". Say so in the commit message; the roadmap's promise is only as good as its caveats.
+**What step 2 deliberately does not own**, so step 3 does not expect it: depth, blend and rasterizer
+state (those are `MaterialDescription::RenderState`, and the renderer that keys pipelines on it is a
+later step - so the first frame is one opaque draw with the backend's default state), MSAA and the
+resize policy (§7.1), and the frame graph translation (§7.1). What the pass does own is the
+*ordering*, because ordering is the part a backend cannot fix for you.
 
-**Traps, so they are not rediscovered:**
+**Traps, and which of them is now a test:**
 
-- draw with `depthRange() == ZeroToOne`; `MinusOneToOne` is for OpenGL-convention CPU consumers
-  (`ClusterGrid`, `HierarchicalDepthBuffer`), not for a Vulkan pipeline;
-- the viewport rectangle is top-left pixels and goes through `ClipSpaceConventions::halRect`;
-- gamma is applied **once**, at the output; the reference works in linear radiance and the
-  `RGBA8U` target stores what the output transform produced;
-- clamp `N·L` before scaling, and normalize the interpolated normal per fragment;
+- draw with `depthRange() == ZeroToOne`; `MinusOneToOne` exists only for the CPU consumers that
+  document the OpenGL convention (`ClusterGrid`, `HierarchicalDepthBuffer`), never for a pipeline;
+- the viewport rectangle is top-left pixels and goes through `ClipSpaceConventions::halRect` -
+  `[forwardpass]` asserts the rectangle the pass records;
+- gamma is applied **once**, at the output; the reference works in linear radiance and an `RGBA8U`
+  target stores what the output transform produced - neither the reference nor the surface shader
+  contains a gamma;
+- clamp `N.L` before scaling, and normalize the interpolated normal per fragment - the reference
+  normalizes both vectors, and `[shading]` reads the `normalize(` out of the shader's GLSL;
 - a `Pipeline` and its shader binaries must outlive submission (the factory retains what it is
-  given, but the `ShaderBinaryDescriptor` array is the caller's).
+  given, but the `ShaderBinaryDescriptor` array is the caller's) - `ForwardPass` owns both and says
+  so in its header.
 
-**Definition of done:** `[shading]`, `[forwardpass]` and `[shader][wgsl]` green; doxygen with no
-warnings; `[docs]` green; the quad visible in the Sandbox with the colour the reference predicts;
-and this item annotated **Done** with the file names, the way item 1 is.
+**Where the honesty is.** The reference is numeric (`[shading]`: eight frozen rows plus the
+properties), the op stream is asserted command by command (`[forwardpass]`), and the shader is
+checked *structurally*: it validates as Vulkan 1.0 SPIR-V and cross-compiles (`[shader][embedded]`),
+and `[shading]` parses the cross-compiled GLSL and compares `1/pi` and the exponent on the cosine
+with the constants the header exposes, so editing one side without the other fails. Nothing in the
+gate can *execute* a fragment shader (`CLUSTERED_LIGHTS.md` §6 records the same gap for the compute
+one), so the claim stays **"a checked shared transcription"**, not "pixels match" - the pixel
+comparison is §9's proof 3 and waits for decision 4 above.
 
 ## 8. Refused or deferred, with the reason
 

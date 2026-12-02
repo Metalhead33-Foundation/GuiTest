@@ -13,8 +13,11 @@ scheduler, the FontPacker-compatible font/vector-image formats, the rich-text
 pipeline (MML parsing, text layout, glyph quads), the mesh/GUI geometry batches, a
 run-time-loaded Kaldi rendering context with a resource factory, a dirty-rectangle
 writable texture and a working GUI renderer with anchored (2D and 3D) cursors.
-The GUI base hierarchy (render tree, widget state machine, textured widget, root
-node) and an abstract theme contract now exist; concrete controls, layout and
+Its 3D side reaches **tier 0** of `docs/graphics/RENDERING_ROADMAP.md`: a camera, a
+render target with a scoped pass, and a Lambert surface function (`Material/LteShading`)
+that `GFX/LteForwardPass` draws, with its HLSL transcription checked against the
+reference. The GUI base hierarchy (render tree, widget state machine, textured widget,
+root node) and an abstract theme contract now exist; concrete controls, layout and
 input routing are still on the TODO list.
 
 ## Build and consumption
@@ -28,8 +31,8 @@ input routing are still on the TODO list.
 
 Compiled units: `Asset/LteGpuAssetStreamer.cpp`, `Conf/LteBackendConfig.cpp`,
 `GFX/LteKaldiContext.cpp`, `GFX/LtePipeline.cpp`, `GFX/LteResourceFactory.cpp`,
-`GFX/LteWriteableTexture2D.cpp`, `Gui/LteCursor.cpp`, `Gui/LteGuiRenderable.cpp`,
-`Gui/LteGuiRootNode.cpp`, `Gui/LteKaldiGuiRenderer.cpp`,
+`GFX/LteForwardPass.cpp`, `GFX/LteWriteableTexture2D.cpp`, `Gui/LteCursor.cpp`,
+`Gui/LteGuiRenderable.cpp`, `Gui/LteGuiRootNode.cpp`, `Gui/LteKaldiGuiRenderer.cpp`,
 `Gui/LteTexturedWidget.cpp`, `Gui/LteWidget.cpp`, `Gui/LteThemeDefinition.cpp`,
 `Procedural/LteGuiAtlas.cpp`, `Procedural/LteGuiMaterials.cpp`,
 `Procedural/LteSurfaceCanvas.cpp` and the ten `Text/*.cpp` files. `Procedural/LteSdf.hpp`
@@ -106,6 +109,8 @@ experiment (what it measured, deleted and kept) and
 | `GFX/LteColorGrading.hpp` / `.cpp` | `GradeSettings` (exposure, `ToneMap`, CLUT strength) with a **CPU reference** (`shade`) and `ColorGradingPass`: the composite that closes the HDR chain. A fullscreen triangle from `SV_VertexID`, the scene target at slot 0, the CLUT as a `sampler3D` at slot 1, one sampler, one 32-byte block, `DrawTriangles(0, 3)`. The scene handle may be a **render target image** - the backends fall through to the image table when a texture lookup misses, which is what makes render-to-texture work |
 | `GFX/LteRenderTarget.hpp` / `.cpp` | `RenderTarget` and `RenderPassScope` - seam §3.2: a colour image (any format, `IMAGE_USAGE_COLOR_ATTACHMENT` and optionally `IMAGE_USAGE_SAMPLED`), an optional depth image, the framebuffer that binds them, and a RAII pass with load/store/clear policy. The attachment array and the pass descriptor are heap objects the factory **retains until submission**, so dropping the scope cannot leave a dangling pointer in the batch |
 | `GFX/LteCamera.hpp` / `.cpp` | `Camera` and `Ray` - the first of the renderer seams (`docs/graphics/RENDERING_ROADMAP.md` §3.1): `lookAt`, perspective and orthographic projections built through `ClipSpaceConventions` (so the matrix is correct on every backend), `frustum()` for `Elv::Util::cullByFrustum`, and `rayThroughPixel()` for picking. A ray is deliberately backend-independent: only the projection is mirrored. `depthRange()` picks the clip `z` form - `ZeroToOne` (the default, and the only one to draw with) or `MinusOneToOne` for the CPU consumers that document the OpenGL convention (`ClusterGrid`, `HierarchicalDepthBuffer`); the switch is one row (`z' = 2z - w`), and the picture, the frustum and the rays are identical either way |
+| `Material/LteShading.hpp` | The surface function (`docs/graphics/RENDERING_ROADMAP.md` §3.3): `SurfaceInputs`, `DirectionalLight`, `LightSet`, `SurfaceConstants` and `shade()`, which is Lambert in linear space - `albedo * (1/pi * pow(clamp(N·L, 0, 1), 1) * lightColour + ambient)`, with `unlit` bypassing the light set. It is the **definition**, and `Shaders/lambert.frag.hlsl` is its transcription: `[shading]` pins both sides (frozen rows here, the cross-compiled GLSL constants there). Header-only and device-free |
+| `GFX/LteForwardPass.hpp` / `.cpp` | `FrameUniforms`/`frameUniformsOf` and `ForwardPass` - the first renderer (`docs/graphics/RENDERING_ROADMAP.md` §7): `BeginRenderPass` -> `SetViewport` -> `BindPipeline` -> the mesh bindings -> the frame block at slot 0 (112 bytes) -> the per-draw `SurfaceConstants` at slot 1 (32 bytes) -> `DrawIndexedTriangles` -> `EndRenderPass`, into a `RenderTarget`. A uniform block is rebuilt only when its contents change, and the mesh bindings and the draw come from `Gfx::recordBind`/`recordDraw` |
 | `Gui/LteKaldiGuiRenderer.hpp` / `.cpp` | The first concrete `GuiRenderer`: two pipelines built from embedded modules (coloured `ColouredGuiVertex`, textured `ColouredTexturedGuiVertex`), CPU pixel→clip-space transform via `ClipSpaceConventions` (so Vulkan's y-down clip space and OpenGL/Direct3D's y-up both render upright), `GuiGeometryBatch` per pipeline, texture-state runs and straight-alpha blending. `beginFrame()` resets the caches, `flush()` records uploads + draws |
 | `Gui/LteCursor.hpp` / `.cpp` | `AlphaCoverage` (alpha mask) + `CursorMetadata` (anchor, crawl mode, threshold, explicit hotspot, scale, visibility) + `Cursor`. Nine anchors (four corners, four edge midpoints, center) and five crawl modes (`NoCrawl`, `Diagonal`, `Vertical`, `Horizontal`, `Radial`); a 2D image visual (with atlas UVs) or a 3D model visual with a model-space origin and `modelPlacement()` |
 
@@ -331,17 +336,24 @@ However, this decision is to be revisited in the future - just like [the potenti
       owns one lazily created atlas per face. `loadFontFace()` / `addFaceFromFile()`
       are the standalone `.wodf` loaders and use an `Elv::Io::System` (or an existing
       `Elv::Io::Device`), never a host path directly.
-- [ ] **3D rendering features are planned, not present.** `GFX/LteMeshData`/`LteMeshUpload` and
-      `GFX/LteSkinPalette` cover geometry and joint palettes, and
-      `GFX/LteLightClusters` only answers "which lights touch which cell" - no shading, no
-      consumer inside Lotte yet. The families below are all **documentation-only** for now;
-      [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) carries the
-      reasoning, the dependency tier and the test story for each one, and the section in
-      parentheses is where to read it. None of them has a stub in the tree, deliberately.
-  - [ ] **Tier 0, the seams**: a `Camera` (view/projection/near-far plus the frustum from
-        `ElvFrustum`), a `RenderTarget` with colour and depth-stencil, and a scoped pass over
-        `OpBeginRenderPass`/`OpEndRenderPass` - the one change that also unblocks the frame
-        graph's barriers and aliasing (§3, §7).
+- [ ] **3D rendering is at tier 0.** `GFX/LteMeshData`/`LteMeshUpload` and
+      `GFX/LteSkinPalette` cover geometry and joint palettes, `GFX/LteLightClusters` only
+      answers "which lights touch which cell" (no shading, no consumer inside Lotte yet), and
+      the seams are in: `GFX/LteCamera` (§3.1), `GFX/LteRenderTarget` with its scoped pass
+      (§3.2), and the surface function (§3.3) - `Material/LteShading` with its Lambert
+      transcription in `Shaders/lambert.frag.hlsl`, drawn by `GFX/LteForwardPass`. What tier 0
+      still lacks is the fixed-function state (depth, cull and blend, which are the material's
+      `RenderState`), a scene loop and the Sandbox frame that would show it; everything above
+      tier 0 in [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) is
+      **documentation-only**, with the tier, the seam and the test story for each family. None of
+      it has a stub in the tree, deliberately.
+  - [x] **Tier 0, the seams**: `GFX/LteCamera` (view/projection/near-far plus the frustum from
+        `ElvFrustum`), `GFX/LteRenderTarget` (colour and depth-stencil images, the framebuffer
+        and `RenderPassScope` over `OpBeginRenderPass`/`OpEndRenderPass`), and the surface
+        function with its forward pass - which is what unblocks the frame graph's barriers and
+        aliasing (§3, §7).
+  - [ ] **Tier 1, correct surfaces**: Cook-Torrance GGX, normal mapping, the sRGB-correct
+        output transform, one directional shadow map and alpha test.
   - [ ] **Surface detail**: normal mapping (tangents are already in the vertex vocabulary),
         bump mapping (free once normals exist), parallax mapping and parallax occlusion mapping
         (needs a `heightMap`/`heightScale` material input), shell textures for fur and foliage,
