@@ -31,13 +31,24 @@ void HttpConnection::setTimeouts(Io::Socket& socket, std::chrono::milliseconds t
 }
 
 Elv::Net::HttpError HttpConnection::readRequest(Io::Socket& socket,
-	const Elv::Net::HttpLimits& limits, Elv::Net::HttpRequest& request, std::string& message) {
+	const Elv::Net::HttpLimits& limits, Elv::Net::HttpRequest& request, std::string& message,
+	std::string* carry) {
 	std::string buffer;
+	if (carry != nullptr && !carry->empty()) {
+		buffer = std::move(*carry);
+		carry->clear();
+	}
 	char chunk[4096];
 	for (;;) {
 		Elv::Net::HttpParseResult result;
 		Elv::Net::HttpParser::parseRequest(buffer, request, result, limits);
-		if (result.status == Elv::Net::HttpParseStatus::Ok) return Elv::Net::HttpError::None;
+		if (result.status == Elv::Net::HttpParseStatus::Ok) {
+			// Whatever followed the parsed request belongs to the next one on this connection.
+			if (carry != nullptr && result.consumed < buffer.size()) {
+				*carry = buffer.substr(result.consumed);
+			}
+			return Elv::Net::HttpError::None;
+		}
 		if (result.status == Elv::Net::HttpParseStatus::Error) {
 			setMessage(message, result.error);
 			return result.error;

@@ -22,6 +22,8 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #endif
 
@@ -307,11 +309,126 @@ TEST_CASE("The async backend probe always answers with a usable path", "[platfor
 	const auto backend = Euph::Platform::selectAsyncIoBackend(8);
 	CHECK(backend != Euph::Platform::AsyncIoBackend::None);
 
-	// The probe has to agree with the two helpers it is made of.
+	// The probe has to agree with the helper it is made of: a ring when one initialises, a
+	// worker pool otherwise.
 	auto ring = Euph::Platform::createIoUringIfAvailable(8);
-	if (ring) {
-		CHECK(backend == Euph::Platform::AsyncIoBackend::IoUring);
-	} else {
-		CHECK(backend == Euph::Platform::AsyncIoBackend::Poller);
-	}
+	CHECK(backend == (ring ? Euph::Platform::AsyncIoBackend::IoUring
+						   : Euph::Platform::AsyncIoBackend::ThreadPool));
+
+	// The pool is the fallback, so it has to exist independently of the ring.
+	auto pool = Euph::Platform::createIoThreadPool(2);
+	REQUIRE(pool != nullptr);
+	const int answer = pool->enqueueSync([] { return 42; });
+	CHECK(answer == 42);
 }
+
+#if defined(__linux__)
+TEST_CASE("io_uring receives into a provided buffer ring", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(64);
+	REQUIRE(ring.isValid());
+
+	// Provided-buffer rings need kernel 5.19; an older kernel refuses the registration, and the
+	// right answer there is to skip rather than to fail.
+	if (!ring.registerProvidedBufferRing(8, 256, 7)) {
+		close(sockets[0]);
+		close(sockets[1]);
+		SUCCEED("provided buffer rings are not supported by this kernel");
+		return;
+	}
+	CHECK(ring.providedBufferCount() == 8);
+	CHECK(ring.providedBufferSize() == 256);
+	// The ring size has to be a power of two, because the kernel masks the id with `entries - 1`.
+	CHECK_FALSE(ring.registerProvidedBufferRing(7, 256, 8));
+
+	REQUIRE(ring.submitRecvBufferSelect(sockets[0], 256, 0, 7, 0x91u));
+	const char payload[] = "hello ring";
+	REQUIRE(write(sockets[1], payload, sizeof(payload) - 1) == sizeof(payload) - 1);
+
+	std::array<Elv::Io::AsyncCompletion, 4> completions {};
+	const int ready = ring.wait(completions, 2000ms);
+	REQUIRE(ready == 1);
+	CHECK(completions[0].userData == 0x91u);
+	REQUIRE(completions[0].result == static_cast<int>(sizeof(payload) - 1));
+	REQUIRE(completions[0].bufferId < 8);
+
+	// The completion says *which* buffer was filled; that is the whole point of the ring.
+	const std::span<std::byte> received = ring.providedBuffer(completions[0].bufferId);
+	REQUIRE(received.size() == 256);
+	CHECK(std::memcmp(received.data(), payload, sizeof(payload) - 1) == 0);
+
+	// Returning it republishes the buffer; forgetting this drains the ring after `entries` reads.
+	const std::uint16_t reused = completions[0].bufferId;
+	REQUIRE(ring.returnProvidedBuffer(reused));
+	CHECK_FALSE(ring.returnProvidedBuffer(200)); // out of range
+
+	REQUIRE(ring.submitRecvBufferSelect(sockets[0], 256, 0, 7, 0x92u));
+	REQUIRE(write(sockets[1], "again", 5) == 5);
+	const int second = ring.wait(completions, 2000ms);
+	REQUIRE(second == 1);
+	CHECK(completions[0].result == 5);
+
+	CHECK(ring.unregisterProvidedBufferRing());
+	close(sockets[0]);
+	close(sockets[1]);
+}
+
+TEST_CASE("io_uring sends and receives through msghdr", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	int sockets[2] { -1, -1 };
+	REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	Euph::Platform::IoUring ring(64);
+	REQUIRE(ring.isValid());
+
+	// sendmsg: the iovec is the caller's, and it has to outlive the submission.
+	const char outgoing[] = "sendmsg payload";
+	iovec outgoingVector { const_cast<char*>(outgoing), sizeof(outgoing) - 1 };
+	msghdr sendHeader {};
+	sendHeader.msg_iov = &outgoingVector;
+	sendHeader.msg_iovlen = 1;
+	REQUIRE(ring.submitSendmsg(sockets[1], &sendHeader, 0, 0xA1u));
+
+	// recvmsg with buffer select: the kernel rewrites the iovec to the chosen provided buffer.
+	REQUIRE(ring.registerProvidedBufferRing(4, 128, 3));
+	char scratch[128] {};
+	iovec incomingVector { scratch, sizeof(scratch) };
+	msghdr receiveHeader {};
+	receiveHeader.msg_iov = &incomingVector;
+	receiveHeader.msg_iovlen = 1;
+	REQUIRE(ring.submitRecvmsg(sockets[0], &receiveHeader, 0, 3, 0xA2u));
+
+	std::array<Elv::Io::AsyncCompletion, 4> completions {};
+	int collected = 0;
+	for (int attempt = 0; attempt < 4 && collected < 2; ++attempt) {
+		const int ready = ring.wait(std::span(completions).subspan(collected), 2000ms);
+		if (ready < 0) break;
+		collected += ready;
+	}
+	REQUIRE(collected == 2);
+
+	// Order is not guaranteed; find the receive by token.
+	const Elv::Io::AsyncCompletion* received = nullptr;
+	for (int index = 0; index < collected; ++index) {
+		if (completions[index].userData == 0xA2u) received = &completions[index];
+	}
+	REQUIRE(received != nullptr);
+	REQUIRE(received->result == static_cast<int>(sizeof(outgoing) - 1));
+	const std::span<std::byte> data = ring.providedBuffer(received->bufferId);
+	CHECK(std::memcmp(data.data(), outgoing, sizeof(outgoing) - 1) == 0);
+
+	close(sockets[0]);
+	close(sockets[1]);
+}
+#endif

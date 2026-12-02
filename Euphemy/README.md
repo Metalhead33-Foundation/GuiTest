@@ -170,30 +170,57 @@ until someone knows why:
 - **The asset runtime has no GPU knowledge.** Upload and eviction scheduling belong to Lotte
   (`Lotte/Asset/LteGpuAssetStreamer.hpp`); Euphemy stays on the CPU side of the boundary on purpose,
   so that the streaming runtime can be tested without a device.
-- **The HTTP client/server are one-request-per-connection blocking helpers.** TLS, keep-alive,
-  chunked transfer, routing and automatic serialization are not there; the request handler is the
-  seam where an application supplies them, and production-facing services belong behind a reverse
-  proxy.
-- **`UdpTransport` is plaintext.** Authentication and encryption are a layer above the transport, not
-  part of it; the Elvavena session token is an identity hint, never a security mechanism.
+- **The HTTP client/server stay one-request-per-connection by default.** TLS, chunked transfer,
+  routing and automatic serialization are not there, and production-facing services belong behind
+  a reverse proxy. What *is* there are the seams an application needs to supply them:
+  `HttpServerHooks` (`onConnection` for a TLS upgrade, `decodeRequest` for URL decoding,
+  `authorise` for early rejection, `decorateResponse` for compression/CORS, `keepAlive` for
+  connection reuse) and `HttpClientOptions::transport`, which replaces the socket with any
+  request-in/response-out function - a TLS connection, a proxy, or a test shim.
+- **`UdpTransport` is plaintext by default.** Authentication and encryption are a layer above the
+  transport, not inside it, because DTLS and game-level handshakes have to agree with *their* peer
+  about keys and rekeying. `UdpSecurityPolicy` is that layer's seam: `handshake` runs once from
+  `beginSession()`, `seal` rewrites an outgoing datagram, and `open` returns `std::nullopt` for
+  anything that fails its tag or replay check, which the transport then drops silently. The
+  Elvavena session token remains an identity hint, never a security mechanism.
+
+## Asynchronous I/O: three answers to the same question
+
+"Where does my non-blocking work go?" has three answers in this tree, and the choice is made once
+per process rather than per call:
+
+| Mechanism | When | What it costs |
+|---|---|---|
+| `io_uring` (`Platform::IoUring`) | kernel ≥ 5.1, liburing linked, and `io_uring_setup` not refused by seccomp | nothing until the queue dies; then everything |
+| worker pool (`Platform::createIoThreadPool`) | otherwise | one thread per in-flight operation |
+| readiness poller (`Platform::createEventPoller`) | when the work is *readiness*, not completion | cannot watch regular files at all |
+
+`Platform::selectAsyncIoBackend()` answers the first two - `IoUring` or `ThreadPool` - once, so a
+Docker deployment whose seccomp profile blocks the ring is a decision rather than a surprise on
+the first request. `Elv::Io::Async<Executor>` accepts either: the helpers are generic over
+`Elv::Util::AsyncExecutor`, which `ThreadPool` implements and the ring wrapper does not need to,
+so swapping backends changes one template argument.
+
+`Platform::createEventPoller()` answers the third, with its own fallback chain: the platform's
+native poller (epoll, kqueue, WSAPoll), then `select(2)` via `EuphSelectPoller`, which exists
+everywhere. An explicit `PollerBackend` request is answered literally; `Auto` is the one that
+promises a poller.
 
 ## TODOs and known gaps
 
 - [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
       them into a concrete consumer (asset streaming payloads or per-frame scratch) before
       treating them as production code.
-- [ ] The platform wrappers are only exercised on Linux: epoll, `select`, the polling loop and the
-      io_uring availability path have tests; WSAPoll, IOCP and kqueue need Windows/BSD CI.
-      (`select(2)` is no longer missing: `EuphSelectPoller` implements it, `PollerBackend::Select`
-      names it, and `Auto` falls back to it when the preferred backend cannot be created.)
-- [ ] Runtime `io_uring_setup` failures (Docker seccomp, Android, ChromeOS) are detected by
-      `IoUring::isValid()`/`runtimeAvailable()`, and `selectAsyncIoBackend()` answers once per
-      process which path is usable - `IoUring`, readiness `Poller`, or `None`. The readiness
-      fallback is in place (`Auto` reaches epoll/kqueue/WSAPoll/`select`). Still missing: a
-      **thread-pool I/O path**, which is what an application needs when it wants blocking
-      file I/O to behave like the ring did.
-- [ ] io_uring supports accept/connect and registered fixed buffers; `sendmsg`/`recvmsg`
-      receive-buffer rings and buffer-update tags remain future work.
+- [ ] The platform wrappers are only *executed* on Linux: epoll, `select`, the polling loop,
+      io_uring (including provided-buffer rings) and the thread-pool fallback have tests;
+      WSAPoll, IOCP and kqueue have not been run anywhere. `.github/workflows/platform-ci.yml`
+      is the mechanism - it builds on Windows and FreeBSD and runs the platform suite on macOS
+      and FreeBSD - but **it has never run**, because no maintainer has had a Windows or BSD host.
+      Treat those backends as "compiles in principle" until a job goes green.
+- [ ] `io_uring` now wraps what the tree asks of it: file read/write (plain and fixed),
+      accept/connect, poll, timeout, `sendmsg`/`recvmsg`, and provided-buffer rings with
+      buffer-select receives and buffer re-publication. Still unwrapped: multishot accept/recv,
+      `MSG_ZEROCOPY` completion (the notification CQEs), and `IORING_SETUP_SQPOLL`.
 - [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
       `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
       behaviour are not exercised by CI yet.

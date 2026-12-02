@@ -7,6 +7,7 @@
 #include "EuphWSAPollPoller.hpp"
 #include <Elvavena/Util/ElvPollingEventLoop.hpp>
 #include <memory>
+#include <thread>
 
 namespace Euph {
 namespace Platform {
@@ -87,12 +88,27 @@ AsyncIoBackend selectAsyncIoBackend(unsigned entries) {
 	if (createIoUringIfAvailable(entries)) {
 		return AsyncIoBackend::IoUring;
 	}
-	// The ring is unusable here (no liburing, an old kernel, or seccomp); readiness I/O still is,
-	// because `Auto` falls back to `select` when the native poller cannot be created either.
-	if (createEventPoller(PollerBackend::Auto)) {
-		return AsyncIoBackend::Poller;
+	// The ring is unusable here (no liburing, an old kernel, or seccomp). Completion-style work
+	// still has somewhere to go: a worker pool running the same blocking calls.
+	return AsyncIoBackend::ThreadPool;
+}
+
+std::unique_ptr<Elv::Util::ThreadPool> createIoThreadPool(unsigned threads,
+	std::pmr::memory_resource* memoryResource) {
+	if (threads == 0) {
+		threads = std::thread::hardware_concurrency();
+		if (threads == 0) {
+			threads = 1;
+		}
 	}
-	return AsyncIoBackend::None;
+	try {
+		return std::make_unique<Elv::Util::ThreadPool>(threads, memoryResource);
+	} catch (...) {
+		// Thread creation is the one part of this that can fail for environmental reasons
+		// (a rlimit, a container cgroup), and a null pool is a better answer than a throw from a
+		// capability probe.
+		return nullptr;
+	}
 }
 
 std::unique_ptr<Elv::Util::PollingEventLoop> createPollingEventLoop(

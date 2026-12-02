@@ -16,6 +16,8 @@
 #include <Elvavena/Util/ElvAsyncExecutor.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <chrono>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +31,19 @@ struct HttpClientOptions {
 	Io::SocketType type = Io::SocketType::TCP;                 ///< TCP or UDP.
 	std::chrono::milliseconds timeout { 5000 };                 ///< I/O timeout.
 	Elv::Net::HttpLimits limits {};                             ///< Parser limits.
+
+	/**
+	 * @brief Optional transport override: serialized request in, raw response out.
+	 *
+	 * This is the seam for everything the one-socket-per-request client deliberately does not do:
+	 * TLS, a proxy, a Unix socket to a local sidecar, a recording shim in a test. Returning
+	 * `std::nullopt` reports a transport failure without inventing an `HttpResponse`; the server
+	 * cannot answer at all in that case, which is exactly what happened.
+	 *
+	 * The hook receives the bytes the client would have written, so a TLS layer only has to
+	 * wrap a socket and call the same serializer - the request/response model does not change.
+	 */
+	std::function<std::optional<std::string>(std::string_view request)> transport;
 };
 
 /** @brief Result of one request. */

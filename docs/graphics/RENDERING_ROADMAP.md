@@ -151,14 +151,41 @@ from §1.
 - **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
   same TBN with a different source; there is no reason to ship it separately, and the uniform
   "bump" is a normal map that a tool generated.
-- **Parallax mapping and POM** - *Seam: one new material input*. Both need a height texture
-  and a scale, which `MaterialDescription` does not carry yet: `heightMap` + `heightScale` are
-  the honest addition (plus `parallaxBias` for the cheap version). Parallax is one extra
-  sample; POM is a bounded march (8-32 steps) in UV space with a binary refinement. Constraints:
-  a loop with a `#define`d bound compiles on all five targets; the step count is a quality
-  tier, not a feature flag. **A G-buffer cannot defer it** unless it stores the UV and the
-  height - which is the argument §5.6 makes about deferred in general: an effect that changes
-  *where the surface is* belongs in the forward surface function.
+- **Parallax mapping and silhouette POM (SPOM)** - *Seam: one new material input.* Both
+  forms need the same two fields, which `MaterialDescription` does not carry yet: `heightMap` +
+  `heightScale`. Parallax is one extra sample; POM is a bounded march (8-32 steps) in UV space
+  with a binary refinement. **Plain POM is not the target, though.** It moves the shading and
+  leaves the silhouette where the triangles are, so relief that should overhang clings to its
+  base outline and reads as a decal the moment the view gets grazing. The intended technique -
+  SilPOM in the games that shipped it, SPOM in the shader references - adds four
+  things on top of the march:
+
+  - **Silhouette clipping.** A ray whose landing UV leaves the surface's allowed region clips the
+    fragment (through the alpha-test / alpha-to-coverage path, so MSAA or A2C decides how smooth
+    the carved edge is). An open plate then carves its outline along the height field instead of
+    ending in a straight edge.
+  - **Curved-surface horizon clipping.** The height field is bent with the geometry's curvature -
+    a constant, a per-axis pair that is exact for a cylinder, or a function of UV - and a ray that
+    marches past the horizon never intersects it and clips. The reference implementations are
+    explicit that this is a *per-material* switch, not a mode: flat faces want silhouette clipping
+    with curvature off, closed curved surfaces want curvature on with clipping off, and a nearly
+    edge-on view with curvature on is exactly where the artefacts live.
+  - **Self-shading.** A second, shorter march from the hit toward the light gives a penumbra
+    factor. That is the part a baked AO map cannot do: the relief moves with the view and still
+    occludes itself.
+  - **A depth answer.** The fragment has to report the marched hit's depth (pixel depth offset),
+    or the carved relief intersects its neighbours at the wrong place and the effect collapses as
+    soon as something stands next to it. In a shadow pass the same coverage march can be re-run
+    from the light's camera so that cast shadows follow the relief too.
+
+  A loop with a `#define`d bound compiles on all five targets; step count and the four switches
+  above are quality tiers and material options, not feature flags. **A G-buffer cannot defer it**
+  unless it stores the UV and the height - the argument §5.6 makes about deferred in general: an
+  effect that changes *where the surface is* belongs in the forward surface function. The exact
+  form of the same idea is *shell mapping*, which ray-casts a volume inside prisms extruded from
+  the triangles and gets correct parallax, self-occlusion and silhouettes - SPOM is its
+  single-layer approximation with one height map instead of a volume, and naming it matters
+  because it is the escape route when a silhouette artefact cannot be tuned away.
 - **Shell textures** - *Planned (tier 6, needs instancing)*. The classical use is fur and
   foliage: draw `N` copies of the mesh, offset each along the normal, alpha-test against a
   per-shell texture (a shell volume, not a flat map). Our vocabulary already has the pieces -
@@ -609,7 +636,22 @@ year instead of a URL.
 - J. F. Blinn, *Simulation of Wrinkled Surfaces*, SIGGRAPH 1978 — bump mapping.
 - T. Kaneko et al., *Detailed Shape Representation with Parallax Mapping*, ICAT 2001.
 - N. Tatarchuk, *Dynamic Parallax Occlusion Mapping with Approximate Soft Shadows*,
-  SIGGRAPH 2006.
+  SIGGRAPH 2006; M. McGuire, M. Mara, *Efficient GPU Screen-Space Ray Tracing*, JCGT 2014 - the
+  march and refinement that silhouette POM reuses (§5.1).
+- S. Jeschke, S. Mantler, M. Wimmer, *Interactive Smooth and Curved Shell Mapping*, Rendering
+  Techniques 2007 (Eurographics Symposium on Rendering), pp. 351-360 - correct parallax,
+  self-occlusion and silhouettes by ray-casting the volume inside prisms extruded from the
+  triangles; the exact form silhouette POM is the single-layer approximation of (§5.1).
+- Silhouette POM implementations, consulted for the technique rather than as specifications:
+  three.js `silhouette-pom` (WebGPU/TSL - bounds clipping, curved silhouette, horizon trimming,
+  self-shadowing, and the silhouette carved through the alpha-test path)
+  <https://github.com/SkyeShark/threejs-silhouette-pom>; a Godot SPOM shader (silhouette clipping
+  plus curved-surface horizon clipping, with the flat-versus-curved trade written down)
+  <https://godotshaders.com/shader/spom-with-horizon-detection-self-shading-silhouette-clipping-parallax-occlusion-mapping-self-shading-horizon-trimming-erosion/>;
+  CryEngine 5's parallax-mapping documentation
+  <https://www.cryengine.com/docs/static/engines/cryengine-5/categories/23756816/pages/29450143>;
+  and the *curved surface parallax occlusion mapping* note
+  <https://shaderbits.com/blog/curved-surface-parallax-occlusion-mapping>.
 - Y. Chen et al., *Shell Texture Functions*, ACM Transactions on Graphics (SIGGRAPH 2004) —
   fur and foliage shells (§5.1).
 - C. Loop, S. Schaefer, *Approximating Catmull-Clark Subdivision Surfaces with Bicubic

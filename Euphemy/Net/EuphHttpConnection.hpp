@@ -34,11 +34,15 @@ public:
 	 * @param limits Parser limits.
 	 * @param request Receives the request.
 	 * @param message Receives a diagnostic on failure.
+	 * @param carry Bytes already read past the previous request, on entry; the bytes read past
+	 *        *this* request, on return. Passing it is what makes keep-alive correct: the reader
+	 *        fills a fixed-size buffer, so the tail of a pipelined request would otherwise be
+	 *        discarded along with it.
 	 * @return Error code.
 	 */
 	static Elv::Net::HttpError readRequest(Io::Socket& socket,
 		const Elv::Net::HttpLimits& limits, Elv::Net::HttpRequest& request,
-		std::string& message);
+		std::string& message, std::string* carry = nullptr);
 
 	/**
 	 * @brief Reads one response from a TCP socket.

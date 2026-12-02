@@ -13,6 +13,26 @@
  * `isValid()` is false and operations report `-ENOSYS`; callers should fall back
  * to epoll/WSAPoll for readiness or `Elv::Io::Async<ThreadPool>` for file I/O.
  *
+ * @section euph_iouring_buffers Provided buffers and the socket fast path
+ *
+ * A fixed buffer is registered ahead of time and addressed by index; a *provided buffer ring* is
+ * the opposite trade: the kernel picks the buffer when the data arrives. That is what makes
+ * `recvmsg`/`sendmsg` cheap for a server - the application publishes a ring of buffers once,
+ * submits a receive with `IOSQE_BUFFER_SELECT`, and the completion says which buffer was filled.
+ *
+ * The flow is:
+ *
+ * 1. `registerProvidedBufferRing(entries, bufferSize, bgid)` publishes `entries` buffers of
+ *    `bufferSize` bytes under a buffer-group id;
+ * 2. `submitRecvBufferSelect(...)` (or `submitRecvmsg(..., bgid, ...)`) asks the kernel to pick
+ *    one;
+ * 3. the completion reports `bufferId`; `providedBuffer(id)` gives the bytes;
+ * 4. `returnProvidedBuffer(id)` republishes it, so the ring does not drain.
+ *
+ * Step 4 is the part that is easy to forget: a consumed buffer stays consumed until it is added
+ * back, so a server that handles a request and forgets to return the buffer serves exactly
+ * `entries` requests and then stalls with `-ENOBUFS`.
+ *
  * @note Runtime availability is separate from compile-time availability:
  *       Docker seccomp, Android and ChromeOS can disable `io_uring_setup` even
  *       when liburing is linked. Always check `isValid()` or call
@@ -111,6 +131,84 @@ public:
 	 */
 	bool submitConnect(int fd, const void* address, unsigned addressLength,
 		std::uint64_t userData);
+
+	/**
+	 * @brief Publishes a ring of buffers the kernel can pick from on receive.
+	 * @param entries Number of buffers in the ring; must be a power of two.
+	 * @param bufferSize Bytes per buffer.
+	 * @param bgid Buffer-group id used by `IOSQE_BUFFER_SELECT` submissions.
+	 * @return True on success.
+	 *
+	 * The memory is owned by this object and stays valid until the ring is unregistered or the
+	 * queue is destroyed. One ring per queue is supported; a second call replaces nothing and
+	 * fails, because two groups on one class would make `providedBuffer` ambiguous.
+	 */
+	bool registerProvidedBufferRing(unsigned entries, unsigned bufferSize, std::uint16_t bgid);
+
+	/**
+	 * @brief Unregisters the provided buffer ring.
+	 * @return True on success.
+	 */
+	bool unregisterProvidedBufferRing();
+
+	/** @brief Number of buffers in the registered ring, or 0. */
+	[[nodiscard]] unsigned providedBufferCount() const;
+
+	/** @brief Bytes per buffer in the registered ring, or 0. */
+	[[nodiscard]] unsigned providedBufferSize() const;
+
+	/**
+	 * @brief Returns the bytes of one buffer of the ring.
+	 * @param bufferId Id reported in `AsyncCompletion::bufferId`.
+	 * @return A view over the buffer, empty when the id is out of range.
+	 */
+	[[nodiscard]] std::span<std::byte> providedBuffer(std::uint16_t bufferId) const;
+
+	/**
+	 * @brief Publishes a consumed buffer back to the ring.
+	 * @param bufferId Id reported in `AsyncCompletion::bufferId`.
+	 * @return True when the id was in range and the buffer was added back.
+	 */
+	bool returnProvidedBuffer(std::uint16_t bufferId);
+
+	/**
+	 * @brief Queues a `recvmsg` that lets the kernel pick a provided buffer.
+	 * @param fd Socket.
+	 * @param messageHeader `struct msghdr*`, passed untyped to keep this header platform-free.
+	 * @param flags `recvmsg` flags; zero for defaults.
+	 * @param bgid Buffer-group id of the registered ring.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * The `msghdr` must outlive the operation, and its `msg_iov` is filled in by the kernel: the
+	 * buffer-select path rewrites the iovec to the chosen buffer.
+	 */
+	bool submitRecvmsg(int fd, void* messageHeader, unsigned flags, std::uint16_t bgid,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Queues a plain `recv` that lets the kernel pick a provided buffer.
+	 * @param fd Socket.
+	 * @param length Maximum bytes to receive (clamped by the buffer size).
+	 * @param flags `recv` flags; zero for defaults.
+	 * @param bgid Buffer-group id of the registered ring.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * The cheaper sibling of @ref submitRecvmsg - no scatter/gather array, no control messages.
+	 */
+	bool submitRecvBufferSelect(int fd, unsigned length, unsigned flags, std::uint16_t bgid,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Queues a `sendmsg`.
+	 * @param fd Socket.
+	 * @param messageHeader `const struct msghdr*`.
+	 * @param flags `sendmsg` flags; `MSG_ZEROCOPY` needs a ring created with that support.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 */
+	bool submitSendmsg(int fd, const void* messageHeader, unsigned flags, std::uint64_t userData);
 
 	/**
 	 * @brief Registers fixed buffers for zero-copy read/write operations.
