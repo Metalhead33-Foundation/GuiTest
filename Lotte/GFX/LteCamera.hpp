@@ -16,6 +16,19 @@
  * camera was built with. Callers therefore get a matrix that is correct for the current
  * backend from plain arguments, exactly as `LteClipSpaceConventions.hpp` promises.
  *
+ * **Depth has a convention too**, and it is a separate axis from the y mirror. The canonical
+ * storage is `[0, 1]`, and `depthRange()` reports which form `projectionMatrix()` returns:
+ *
+ * - `ClipDepthRange::ZeroToOne` (the default) is what every drawing path uses - it is Vulkan's
+ *   and Direct3D's clip space, and the GL backend rewrites `z` in the shader;
+ * - `ClipDepthRange::MinusOneToOne` is OpenGL's, and it exists here for the consumers that
+ *   *are* OpenGL-convention and predate the backend adaptation: `ClusterGrid::depthRange` and
+ *   `HierarchicalDepthBuffer`, both of which take the enum and both of which would otherwise
+ *   need a second matrix built by hand. Do not draw with it on Vulkan or D3D - use the default.
+ *
+ * The two forms differ only in clip `z`, so the switch is one row of the projection
+ * (`z' = 2z - w`) and the picture, the frustum and the rays are unaffected by it.
+ *
  * A **ray** is a property of the camera, not of the backend, so `Camera::rayThroughPixel`
  * unprojects in canonical space and returns the same world-space ray whether the picture is
  * drawn y-up or y-down. What differs per backend is only `projectionMatrix()` - and the fact
@@ -24,10 +37,10 @@
  * @section lte_camera_frustum The frustum
  *
  * `Camera::frustum` caches nothing: it extracts the six planes from `viewProjection()` on demand
- * with `Elv::Util::Frustum::fromViewProjection(..., ClipDepthRange::ZeroToOne)`, which is the
- * convention this camera builds. Handing it the OpenGL `[-1, 1]` range would put the near
- * plane at the wrong distance and read as "the level pops at the near plane"; the enum makes
- * that mistake impossible to make silently.
+ * with `Elv::Util::Frustum::fromViewProjection(..., depthRange())`. The canonical `[0, 1]` form is
+ * the default, and handing it the OpenGL `[-1, 1]` range would put the near plane at the wrong
+ * distance and read as "the level pops at the near plane"; the enum makes that mistake impossible
+ * to make silently, and `depthRange()` is the one place the camera's choice is read from.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
@@ -62,6 +75,12 @@ public:
 	 * @param conventions Convention object of the target device.
 	 */
 	explicit Camera(ClipSpaceConventions conventions) noexcept;
+	/**
+	 * @brief Builds the default camera for a backend and a clip depth range.
+	 * @param conventions Convention object of the target device.
+	 * @param depthRange Depth form the projection is returned in.
+	 */
+	Camera(ClipSpaceConventions conventions, Elv::Util::ClipDepthRange depthRange) noexcept;
 
 	/**
 	 * @brief Places the camera at @p eye looking towards @p target.
@@ -111,6 +130,18 @@ public:
 	/** @brief The canonical (y-up, `[0, 1]`) projection, before the backend adaptation. */
 	[[nodiscard]] const glm::mat4& canonicalProjection() const noexcept { return projection_; }
 
+	/**
+	 * @brief Sets the clip depth form the projection is returned in.
+	 * @param depthRange `ZeroToOne` to draw, `MinusOneToOne` for an OpenGL-convention consumer.
+	 *
+	 * Cheap and reversible: the canonical projection is stored once, and this only decides
+	 * whether one extra row (`z' = 2z - w`) is applied on the way out. The picture, the frustum
+	 * and `rayThroughPixel` are identical either way.
+	 */
+	void setDepthRange(Elv::Util::ClipDepthRange depthRange) noexcept { depthRange_ = depthRange; }
+	/** @brief The clip depth form `projectionMatrix()` currently returns. */
+	[[nodiscard]] Elv::Util::ClipDepthRange depthRange() const noexcept { return depthRange_; }
+
 	/** @brief Eye position in world space. */
 	[[nodiscard]] glm::vec3 position() const noexcept;
 	/** @brief Normalized view direction in world space. */
@@ -143,6 +174,7 @@ public:
 
 private:
 	ClipSpaceConventions space_;    ///< Backend conventions, applied in `projectionMatrix()`.
+	Elv::Util::ClipDepthRange depthRange_ = Elv::Util::ClipDepthRange::ZeroToOne; ///< Clip z form.
 	glm::mat4 view_ { 1.0f };       ///< World to view.
 	glm::mat4 projection_ { 1.0f }; ///< View to clip, canonical (`+y` up, `[0, 1]` depth).
 	bool orthographic_ = false;     ///< Which builder produced `projection_`.

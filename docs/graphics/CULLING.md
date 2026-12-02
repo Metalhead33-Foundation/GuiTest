@@ -68,7 +68,10 @@ until the camera's near-plane test caught it (see `UnitTests/tests/CameraTests.c
 is the same class of bug as the `[-1, 1]` confusion the enum exists to prevent.
 
 Lotte's canonical 3D space is right-handed, y-up, `[0, 1]` depth (`LteClipSpaceConventions`), so
-a Lotte camera passes `ZeroToOne`. Passing the wrong one does not crash: it produces a frustum
+a Lotte camera passes `ZeroToOne` - `Camera::depthRange()` is the default, and it is the only form
+to *draw* with. `MinusOneToOne` exists for a consumer that documents the OpenGL convention itself
+(`ClusterGrid::depthRange`, `HierarchicalDepthBuffer`), which is why the camera can be switched
+without rebuilding anything. Passing the wrong one does not crash: it produces a frustum
 whose near plane sits at the wrong distance, which reads as "half the level pops at the near
 plane". The enum itself lives in Elvavena so the frustum extraction and the light-cluster
 projection cannot disagree about what depth means.

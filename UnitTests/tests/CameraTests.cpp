@@ -3,6 +3,7 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Elvavena/Util/ElvBounds.hpp>
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 
 using Elv::Util::Aabb;
@@ -124,6 +125,91 @@ TEST_CASE("An orthographic camera has parallel rays", "[camera][gfx]")
 	// The origins differ by the view width, because the near plane is where the ray starts.
 	CHECK(right.origin.x - left.origin.x == Catch::Approx(16.0f).margin(1e-4f));
 	CHECK(left.origin.z == Catch::Approx(camera.position().z - camera.nearPlane()).margin(1e-4f));
+}
+
+TEST_CASE("The projection matches the clip depth convention", "[camera][gfx]")
+{
+	using Elv::Util::ClipDepthRange;
+	// The same camera, two depth forms. Everything but clip z must be identical, and clip z must
+	// put the near plane where the convention says it is (CULLING.md's table).
+	Camera zeroToOne(ClipSpaceConventions(), ClipDepthRange::ZeroToOne);
+	Camera minusOneToOne(ClipSpaceConventions(), ClipDepthRange::MinusOneToOne);
+	for (Camera* camera : { &zeroToOne, &minusOneToOne }) {
+		camera->setPerspective(glm::radians(60.0f), 1.6f, 0.5f, 250.0f);
+	}
+	CHECK(zeroToOne.depthRange() == ClipDepthRange::ZeroToOne);
+	CHECK(minusOneToOne.depthRange() == ClipDepthRange::MinusOneToOne);
+
+	// A point on the view axis at the near plane, and the same at the far plane.
+	const auto clipDepth = [](const Camera& camera, float distance) {
+		const glm::vec4 point(0.0f, 0.0f, -distance, 1.0f);
+		const glm::vec4 clip = camera.projectionMatrix() * point;
+		return clip.z / clip.w;
+	};
+	CHECK(clipDepth(zeroToOne, 0.5f) == Catch::Approx(0.0f).margin(1e-5f));
+	CHECK(clipDepth(minusOneToOne, 0.5f) == Catch::Approx(-1.0f).margin(1e-5f));
+	CHECK(clipDepth(zeroToOne, 250.0f) == Catch::Approx(1.0f).margin(1e-5f));
+	CHECK(clipDepth(minusOneToOne, 250.0f) == Catch::Approx(1.0f).margin(1e-5f));
+
+	// The picture is untouched: x and y of any point agree, and so does the visible frustum.
+	const glm::vec4 corner(1.0f, 0.75f, -3.0f, 1.0f);
+	const glm::vec4 a = zeroToOne.viewProjection() * corner;
+	const glm::vec4 b = minusOneToOne.viewProjection() * corner;
+	CHECK(a.x / a.w == Catch::Approx(b.x / b.w).margin(1e-5f));
+	CHECK(a.y / a.w == Catch::Approx(b.y / b.w).margin(1e-5f));
+
+	const auto frustumZero = zeroToOne.frustum();
+	const auto frustumMinus = minusOneToOne.frustum();
+	REQUIRE(frustumZero.isValid());
+	REQUIRE(frustumMinus.isValid());
+	for (const glm::vec3 centre : { glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 0.0f, -100.0f),
+									glm::vec3(0.0f, 0.0f, -300.0f), glm::vec3(9.0f, 0.0f, -5.0f),
+									glm::vec3(0.0f, 0.0f, -0.2f) }) {
+		CHECK(frustumZero.intersects(boxAt(centre)) == frustumMinus.intersects(boxAt(centre)));
+	}
+
+	// And a ray is geometry: unprojection uses the canonical matrix, so nothing moves.
+	const glm::fvec2 viewport(640.0f, 400.0f);
+	const Ray rayZero = zeroToOne.rayThroughPixel(glm::fvec2(100.0f, 50.0f), viewport);
+	const Ray rayMinus = minusOneToOne.rayThroughPixel(glm::fvec2(100.0f, 50.0f), viewport);
+	CHECK(rayZero.origin == rayMinus.origin);
+	CHECK(glm::length(rayZero.direction - rayMinus.direction) < 1e-6f);
+}
+
+TEST_CASE("The depth remap agrees with the OpenGL builder", "[camera][gfx]")
+{
+	using Elv::Util::ClipDepthRange;
+	// The camera remaps one stored `[0, 1]` projection instead of rebuilding it, so the result has
+	// to match `glm::perspectiveRH_NO` exactly - that is the check that the row is right.
+	Camera camera(ClipSpaceConventions(), ClipDepthRange::MinusOneToOne);
+	camera.setPerspective(glm::radians(70.0f), 1.25f, 0.25f, 90.0f);
+	const glm::mat4 expected = glm::perspectiveRH_NO(glm::radians(70.0f), 1.25f, 0.25f, 90.0f);
+	const glm::mat4 actual = camera.projectionMatrix();
+	for (int column = 0; column < 4; ++column)
+		for (int row = 0; row < 4; ++row)
+			CHECK(actual[column][row] == Catch::Approx(expected[column][row]).margin(1e-6f));
+
+	// The orthographic pair behaves the same way.
+	Camera ortho(ClipSpaceConventions(), ClipDepthRange::MinusOneToOne);
+	ortho.setOrthographic(-8.0f, 8.0f, -4.5f, 4.5f, 0.5f, 50.0f);
+	const glm::mat4 expectedOrtho = glm::orthoRH_NO(-8.0f, 8.0f, -4.5f, 4.5f, 0.5f, 50.0f);
+	const glm::mat4 actualOrtho = ortho.projectionMatrix();
+	for (int column = 0; column < 4; ++column)
+		for (int row = 0; row < 4; ++row)
+			CHECK(actualOrtho[column][row]
+				  == Catch::Approx(expectedOrtho[column][row]).margin(1e-6f));
+
+	// Switching the range on a live camera is reversible and changes only z.
+	Camera roundTrip;
+	roundTrip.setPerspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	const glm::mat4 before = roundTrip.projectionMatrix();
+	roundTrip.setDepthRange(ClipDepthRange::MinusOneToOne);
+	CHECK(roundTrip.depthRange() == ClipDepthRange::MinusOneToOne);
+	roundTrip.setDepthRange(ClipDepthRange::ZeroToOne);
+	const glm::mat4 after = roundTrip.projectionMatrix();
+	for (int column = 0; column < 4; ++column)
+		for (int row = 0; row < 4; ++row)
+			CHECK(after[column][row] == Catch::Approx(before[column][row]).margin(1e-6f));
 }
 
 TEST_CASE("A degenerate projection is clamped instead of becoming NaN", "[camera][gfx]")

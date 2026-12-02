@@ -29,6 +29,24 @@ float sanitizeFar(float nearPlane, float farPlane) noexcept
 	return farPlane;
 }
 
+/**
+ * @brief Rewrites a `[0, 1]`-depth projection into `[-1, 1]`.
+ * @param zeroToOne Projection built with `glm::perspectiveRH_ZO`/`glm::orthoRH_ZO`.
+ * @return The same matrix with `z' = 2z - w`, and nothing else changed.
+ *
+ * Both right-handed builders are affine in view `z`, so the two depth conventions differ by
+ * exactly this one row: the near plane moves from `z = 0` to `-1` and the far plane stays at
+ * `+1`. Doing it as a matrix rather than rebuilding means the camera stores one projection and
+ * `setDepthRange` cannot drift from `setPerspective`.
+ */
+glm::mat4 toMinusOneToOne(const glm::mat4& zeroToOne) noexcept
+{
+	glm::mat4 remap(1.0f);
+	remap[2][2] = 2.0f;
+	remap[3][2] = -1.0f;
+	return remap * zeroToOne;
+}
+
 } // namespace
 
 Camera::Camera() noexcept
@@ -38,6 +56,13 @@ Camera::Camera() noexcept
 
 Camera::Camera(ClipSpaceConventions conventions) noexcept
 	: space_(conventions)
+{
+	setPerspective(kDefaultFovY, kDefaultAspect, 0.1f, 1000.0f);
+}
+
+Camera::Camera(ClipSpaceConventions conventions, Elv::Util::ClipDepthRange depthRange) noexcept
+	: space_(conventions)
+	, depthRange_(depthRange)
 {
 	setPerspective(kDefaultFovY, kDefaultAspect, 0.1f, 1000.0f);
 }
@@ -84,7 +109,9 @@ void Camera::setOrthographic(float left, float right, float bottom, float top, f
 
 glm::mat4 Camera::projectionMatrix() const noexcept
 {
-	return space_.projection(projection_);
+	const glm::mat4 canonical = space_.projection(projection_);
+	return depthRange_ == Elv::Util::ClipDepthRange::ZeroToOne ? canonical
+		: toMinusOneToOne(canonical);
 }
 
 glm::mat4 Camera::viewProjection() const noexcept
@@ -110,8 +137,7 @@ glm::vec3 Camera::forward() const noexcept
 
 Elv::Util::Frustum Camera::frustum() const noexcept
 {
-	return Elv::Util::Frustum::fromViewProjection(viewProjection(),
-												  Elv::Util::ClipDepthRange::ZeroToOne);
+	return Elv::Util::Frustum::fromViewProjection(viewProjection(), depthRange_);
 }
 
 Ray Camera::rayThroughPixel(glm::fvec2 pixel, glm::fvec2 viewport) const noexcept
@@ -123,6 +149,8 @@ Ray Camera::rayThroughPixel(glm::fvec2 pixel, glm::fvec2 viewport) const noexcep
 	// 2D contract. The backend's y axis plays no part in the resulting ray.
 	const float ndcX = 2.0f * pixel.x / viewport.x - 1.0f;
 	const float ndcY = 1.0f - 2.0f * pixel.y / viewport.y;
+	// `projection_` is the canonical matrix, so `0` and `1` are the near and far planes even when
+	// `depthRange_` asks for `[-1, 1]` on the way out: the ray is geometry, not a depth value.
 	const glm::mat4 inverse = glm::inverse(projection_ * view_);
 	const auto unproject = [&inverse, ndcX, ndcY](float depth) {
 		const glm::vec4 point = inverse * glm::vec4(ndcX, ndcY, depth, 1.0f);
