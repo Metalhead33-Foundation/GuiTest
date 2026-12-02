@@ -17,7 +17,11 @@ bool decode(const std::span<const std::byte>& srcBuffer, DecodeTarget& destinati
 {
 	if(srcBuffer.empty()) return false;
 	WebPBitstreamFeatures features;
-	if(!WebPGetFeatures(reinterpret_cast<const uint8_t*>(srcBuffer.data()),srcBuffer.size(),&features)) return false;
+	// `WebPGetFeatures` answers with a `VP8StatusCode`, and 0 is VP8_STATUS_OK. Testing the
+	// return value as a boolean therefore tests *success*: the comparison has to be explicit,
+	// otherwise every valid file is rejected and every corrupt one is accepted.
+	if(WebPGetFeatures(reinterpret_cast<const uint8_t*>(srcBuffer.data()),srcBuffer.size(),&features)
+	   != VP8_STATUS_OK) return false;
 	destination.setFormat(features.has_alpha ? Format::RGBA8U : Format::RGB8U);
 	auto& frame = destination.addFrame(features.width,features.height);
 	switch (destination.getFormat()) {

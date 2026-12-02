@@ -84,13 +84,18 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphPixelFormat.hpp` | Typed pixel structs (`PixelRGBA`, `PixelRGB565`, `PixelARGB4444`, ...) and the `PixelConcept` |
 | `EuphImage.hpp` | `ImageDimensions`, `Image2D<Pixel>`, `PalettedImage2D<Pixel>`, `AnyImage2D` variant, conversion helpers to/from `DecodeTarget` |
 | `EuphImageDecodeTarget.hpp` | Decoder-facing `Palette`, `Frame`, `DecodeTarget` (mip/frame list, palette, animation flag, delay) |
+| `EuphImageConvert.hpp` / `.cpp` | `toRgba8(DecodeTarget) -> Image2D<PixelRGBA_U8>` and `isRgba8Convertible` - the one owner of the "decoded image becomes RGBA8" conversion (R8/RG/RGB/BGR/RGBA/BGRA in), which used to live in Lotte as a second image type |
+| `EuphClut.hpp` / `.cpp` | `Clut` - a 3D colour lookup table (colour grading) as a blue-major `PixelRGBA_U8` cube: the 2D tile-atlas → volume mapping (`fromAtlas`), the inverse (`toAtlas`), and a trilinear `sample()` that reuses `Elv::Util::TrilinearWeights` so the CPU reference matches the shader |
 | `EuphStandardColour.hpp` | `StandardColourEnum` and the name-to-colour map |
 | `EuphPNG.hpp` / `.cpp` | PNG decode **and** encode (libpng) |
 | `EuphJPEG.hpp` / `.cpp` | JPEG decode **and** encode (turbojpeg, buffer and device overloads) |
 | `EuphTGA.hpp` / `.cpp` | TGA decode **and** encode, including extension information |
 | `EuphWEBP.hpp` / `.cpp` | WebP decode **and** encode (buffer and device overloads) |
 | `EuphGIF.hpp` / `.cpp` | GIF **decode only** |
-| `EuphDDS.hpp` / `.cpp` | DDS **decode only**, including block-compressed payloads |
+| `EuphDDS.hpp` / `.cpp` | DDS **decode only**: legacy and DX10 headers, BC1-BC7 including the sRGB variants, arrays, cubemaps, volumes; `inspect()` reports the layout before a byte of payload is read |
+| `EuphPKM.hpp` / `.cpp` | PKM reader for ETC1/ETC2/EAC: twelve-byte big-endian header, and the version 2 level table that carries a mip chain |
+| `EuphASTC.hpp` / `.cpp` | Stand-alone `.astc` reader: the header names its own block footprint (fourteen legal 2D shapes); sRGB is a decode parameter because the container does not record it |
+| `EuphImageType.hpp` | The format enum **and** the block table: BCn/ETC/EAC/ASTC ids, `blockCompressionLayout()`, `compressedLevelByteSize()`, `isBlockCompressed()`, `isSrgbFormat()` - one source of truth for the readers, the backends and the tests |
 
 ### `Media/Audio/` - audio codecs and DSP primitives
 
@@ -139,6 +144,7 @@ through `Elv::Util::AlexandrescuResource`.
 | File | What it implements |
 |---|---|
 | `Util/EuphNoise.hpp` / `.cpp` | Deterministic 1D/2D noise: white, value, Perlin, bilinear Perlin, simplex, sum-of-sines, plus the normalize/remap helpers and an allocation-free hashed lattice for per-pixel texture work in both flavours: value noise (`latticeNoise2D`, `latticeFbm2D`) and gradient noise (`latticeGradient2D`, `latticeGradientFbm2D`), the latter rotating every octave so the lattices cannot stack their ridges into hatching. `smoothStep` is the one easing every recipe ramps through. Seeded entry points are templates over `Elv::Util::SeededRandomEngine` - the plain call stays `std::mt19937`, and `whiteNoise<Elv::Util::Rng>(out, seed)` asks for the Elvavena generator - random entry points take a callable, and the degenerate cases the legacy code divided by or read past are clamped and documented. The two Voronoi shapes live here too: explicit-point/sector ramps (`voronoi1D`, `voronoi2D`, `sectorVoronoi*`), and the wrapping tile grid whose one traversal fills `VoronoiSample` (`F1`, `F2`, nearest-point index) for `voronoiDistance`/`voronoiBorder`/`voronoiCellIndices` - the cell index is what turns the field into a tile map. A small pattern section covers the *structured* textures a brick, a calibration grid or a star field needs: `cellRandom2D` (one value per cell), `checker2D` and `gridMask2D` (with fill overloads), `waveform`/`sineWave`/`triangleWave`/`sawtoothWave`/`squareWave` and `wavePattern1D`. Phase is measured in turns, and a degenerate cell size, thickness or duty cycle returns a defined picture instead of dividing by it |
+| `Util/EuphNeuronProgram.hpp` / `.cpp` | The data-oriented rewrite of the `Neuronics` neuron types: one flat `std::span<Neuron>` state array plus a five-opcode instruction stream (`Assign`, `WeightedSum`, `Activate`, `Random`, `Clamp`), executed allocation-free with a caller-owned `Elv::Util::Rng`; `fromFuzzy`/`toFuzzy` keep the `NeuronValue`/fuzzy bridge |
 
 ### `Asset/` - CPU-side asset streaming runtime
 
@@ -153,35 +159,112 @@ implemented by Lotte's `GpuAssetStreamer`. The header documents the whole design
 limitations) and every public and private member; the residency state machine and its legal
 transitions are documented on `ResidencyState` in `EuphAssetTypes.hpp`.
 
+## By design, not gaps
+
+These are settled decisions rather than missing work. They are listed because they read like gaps
+until someone knows why:
+
+- **GIF and DDS are decode-only.** There is no GIF or DDS encoder, and none is planned: a DDS
+  writer without a block compressor writes uncompressed surfaces, which is a PNG with extra steps,
+  and a GIF writer is a palette quantiser the tree does not need. Tools produce these files.
+- **The asset runtime has no GPU knowledge.** Upload and eviction scheduling belong to Lotte
+  (`Lotte/Asset/LteGpuAssetStreamer.hpp`); Euphemy stays on the CPU side of the boundary on purpose,
+  so that the streaming runtime can be tested without a device.
+- **The HTTP client/server stay one-request-per-connection by default.** TLS, chunked transfer,
+  routing and automatic serialization are not there, and production-facing services belong behind
+  a reverse proxy. What *is* there are the seams an application needs to supply them:
+  `HttpServerHooks` (`onConnection` for a TLS upgrade, `decodeRequest` for URL decoding,
+  `authorise` for early rejection, `decorateResponse` for compression/CORS, `keepAlive` for
+  connection reuse) and `HttpClientOptions::transport`, which replaces the socket with any
+  request-in/response-out function - a TLS connection, a proxy, or a test shim.
+- **`UdpTransport` is plaintext by default.** Authentication and encryption are a layer above the
+  transport, not inside it, because DTLS and game-level handshakes have to agree with *their* peer
+  about keys and rekeying. `UdpSecurityPolicy` is that layer's seam: `handshake` runs once from
+  `beginSession()`, `seal` rewrites an outgoing datagram, and `open` returns `std::nullopt` for
+  anything that fails its tag or replay check, which the transport then drops silently. The
+  Elvavena session token remains an identity hint, never a security mechanism.
+
+## Asynchronous I/O: three answers to the same question
+
+"Where does my non-blocking work go?" has three answers in this tree, and the choice is made once
+per process rather than per call:
+
+| Mechanism | When | What it costs |
+|---|---|---|
+| `io_uring` (`Platform::IoUring`) | kernel ≥ 5.1, liburing linked, and `io_uring_setup` not refused by seccomp | nothing until the queue dies; then everything |
+| worker pool (`Platform::createIoThreadPool`) | otherwise | one thread per in-flight operation |
+| readiness poller (`Platform::createEventPoller`) | when the work is *readiness*, not completion | cannot watch regular files at all |
+
+`Platform::selectAsyncIoBackend()` answers the first two - `IoUring` or `ThreadPool` - once, so a
+Docker deployment whose seccomp profile blocks the ring is a decision rather than a surprise on
+the first request. `Elv::Io::Async<Executor>` accepts either: the helpers are generic over
+`Elv::Util::AsyncExecutor`, which `ThreadPool` implements and the ring wrapper does not need to,
+so swapping backends changes one template argument.
+
+`Platform::createEventPoller()` answers the third, with its own fallback chain: the platform's
+native poller (epoll, kqueue, WSAPoll), then `select(2)` via `EuphSelectPoller`, which exists
+everywhere. An explicit `PollerBackend` request is answered literally; `Auto` is the one that
+promises a poller.
+
+Six of the ring's operations change how a completion stream has to be read, and it is worth
+saying once here rather than in each caller:
+
+- **Multishot accept and receive** report every event under the same user data and keep `more` set
+  while the request is armed, so one submission serves a whole stream. Closing the listener ends
+  nothing visible (no final completion arrives); a receive that hits end-of-stream reports a
+  zero-length completion without `more`, which is the signal to re-arm. Multishot saves
+  submissions, not recycling: every data completion still consumes one provided buffer, so a
+  long-lived receive republishes as it consumes or stalls with `-ENOBUFS`.
+- **Fixed-file accepts** put the connection in a table slot instead of the descriptor space. The
+  allocating form reports the slot it chose, the explicit form reports 0 because the caller named
+  it, and a full table ends the request with `-ENFILE`. From then on the slot is addressed with
+  `IOSQE_FIXED_FILE` (`submitRecvFixedFile`, `submitSendFixedFile`) and freed with
+  `submitCloseDirect` - `close()` on a slot number closes whatever descriptor happens to carry it.
+- **Link chains** make the next request conditional on the last: a failed head completes its
+  dependent as `-ECANCELED` without running it, while `linkLastQueued(true)` (hard link) runs the
+  chain anyway. That is what turns read-then-write into one atomic step.
+- **Zero-copy sends** produce *two* completions per submission: the send result, then a
+  notification that the kernel has released the buffer. The notification is posted even when the
+  send failed (`AF_UNIX`, for one, has no zero-copy path and answers `-EOPNOTSUPP`), so the result
+  completion decides success and a caller that counts one completion per submission desynchronises.
+- **Bundles** consume as many provided buffers as the data needs and report *bytes* in `result` -
+  not the buffer count the kernel header comment describes - with the first buffer id alongside.
+  `bundledBufferCount()` converts, which is exact because buffers are filled in order and only the
+  last one may be partial.
+
+- **Provided buffers** are only the caller's again when a completion does not set `bufferMore`;
+  republishing early hands the same memory to two receives. Registering the ring *incrementally*
+  (`IOU_PBUF_RING_INC`) changes the model: the kernel keeps a buffer and appends into it, each
+  completion naming the same buffer with `bufferMore` set, and the completion carries no offset -
+  `providedBufferUsed(id)` is the cursor that says where the new bytes start.
+
+A completion queue cannot be polled, so `registerEventFd` is what lets a ring share a loop with
+the sockets: the kernel increments the descriptor once per posted batch and the poller reports it
+like any other handle, after which the loop reaps until `wait({}, 0)` returns zero.
+
+That is the whole surface a server needs, and it is all in the wrapper: read/write (plain,
+registered-buffer and fixed-file), open/socket/accept into the fixed-file table, `statx`,
+`files_update`, closing or installing those slots, poll, timeout, `sendmsg`/`recvmsg` in their
+zero-copy and bundle forms, provided-buffer rings including incremental consumption, link chains,
+cancellation, futex waits and wakes, `waitid` for children, `msg_ring` for handing work to another
+ring, `IORING_SETUP_SQPOLL`, and the event descriptor above. It is expressed in this tree's terms
+rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletion` instead of a CQE
+- so nothing here needs a raw `io_uring` header.
+
 ## TODOs and known gaps
 
-- [ ] `BufferDevice::isValid()` in `Io/EuphBufferDevice.hpp` (around line 791) is a
-      placeholder that always returns `true`; real validation is still missing.
-- [ ] GIF and DDS are decode-only. There is no GIF or DDS encoder.
-- [ ] The asset runtime has no GPU knowledge by design; use Lotte's
-      `Lotte/Asset/LteGpuAssetStreamer.hpp` for upload/eviction scheduling.
-- [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the
-      tree. Wire them into a concrete consumer (asset streaming payloads or per-frame
-      scratch) before treating them as production code.
-- [ ] Codec coverage is uneven: `UnitTests` round-trips PNG, TGA, zstd, Snappy, the font
-      containers and the configuration format, but JPEG/WebP (lossy, buffer-based entry
-      points) and GIF/DDS (decode only) have no automated check.
-- [ ] The platform wrappers are only exercised on Linux: epoll, the polling loop and
-      the io_uring availability path have tests; WSAPoll, IOCP and kqueue need
-      Windows/BSD CI. A `select(2)` fallback is still missing.
-- [ ] `liburing` is optional at compile time, but a build without it still compiles
-      `EuphIoUring.cpp` as a stub. Runtime `io_uring_setup` failures (Docker seccomp,
-      Android, ChromeOS) are detected by `IoUring::isValid()`/`runtimeAvailable()` and
-      must be handled by falling back to epoll/kqueue/WSAPoll or a thread-pool I/O path.
-- [ ] io_uring supports accept/connect and registered fixed buffers; `sendmsg`/
-      `recvmsg` receive-buffer rings and buffer-update tags remain future work.
-- [ ] The HTTP client/server are deliberately one-request-per-connection blocking
-      helpers. No TLS, chunked transfer, keep-alive, routing, URL decoding or
-      automatic JSON serialization is provided; extend `HttpRequestHandler` and use
-      a reverse proxy/TLS terminator for production-facing services.
-- [ ] The UDP transport's automated coverage is a Linux localhost smoke test
-      (`UnitTests` tag `[net][socket]`). The WinSock branch, IPv6-specific paths and
-      platform socket-option behaviour are not exercised by CI yet.
-- [ ] `UdpTransport` is plaintext. Add authentication/encryption (DTLS or a
-      game-level handshake) above the transport before exposing it to untrusted
-      networks; the Elvavena session token is not a security mechanism.
+- [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
+      them into a concrete consumer (asset streaming payloads or per-frame scratch) before
+      treating them as production code.
+- [ ] The platform wrappers are only *executed* on Linux: epoll, `select`, the polling loop,
+      io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
+      chains, bundles, zero-copy sends, SQPOLL, futex/`waitid`/`msg_ring`) and the thread-pool
+      fallback have tests; WSAPoll, IOCP and kqueue have not been run anywhere.
+      `.github/workflows/platform-ci.yml` is the mechanism - it builds on Windows and FreeBSD and
+      runs the platform suite on macOS and FreeBSD - but **it has never run**, because no maintainer
+      has had a Windows or BSD host. Treat those backends as "compiles in principle" until a job
+      goes green.
+- [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
+      `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
+      behaviour are not exercised by CI yet.
+

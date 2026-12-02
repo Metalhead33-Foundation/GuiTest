@@ -249,12 +249,15 @@ GuiScene::TexturePtr GuiScene::loadTexture(Elv::Io::System& io, const std::strin
 bool GuiScene::addAtlas(const std::string& alias, const Lotte::Gfx::Rgba8Image& image,
 						const Lotte::Procedural::GuiAtlas* manifest)
 {
-	if (alias.empty() || !image.isValid()) return false;
+	if (alias.empty() || image.getDimensions().width == 0 ||
+		image.getDimensions().height == 0)
+		return false;
 	AtlasEntry entry;
 	entry.texture = std::make_unique<Lotte::Gfx::WriteableTexture2D>(
 		Lotte::Gfx::WriteableTexture2D::fromRgba8(factory, image));
 	if (!entry.texture->isValid()) return false;
-	entry.pixelSize = glm::fvec2(static_cast<float>(image.width), static_cast<float>(image.height));
+	entry.pixelSize = glm::fvec2(static_cast<float>(image.getDimensions().width),
+								static_cast<float>(image.getDimensions().height));
 	if (manifest != nullptr) {
 		// The manifest is copied into a shared_ptr: the caller's builder result is usually
 		// a local, and a resolved binding keeps the part lookup alive by holding it.

@@ -59,12 +59,7 @@ constexpr VkFormat pickFormat(unsigned count, VkFormat one, VkFormat two, VkForm
 
 bool isCompressedFormat(Format format) noexcept
 {
-	switch (format) {
-		case Format::B_DXT1:
-		case Format::B_DXT3:
-		case Format::B_DXT5: return true;
-		default: return false;
-	}
+	return Euph::Media::Image::isBlockCompressed(format);
 }
 
 bool isDepthFormat(Format format) noexcept
@@ -194,6 +189,53 @@ VkFormat translateToVkFormat(Format format) noexcept
 		case Format::B_DXT1: return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
 		case Format::B_DXT3: return VK_FORMAT_BC2_UNORM_BLOCK;
 		case Format::B_DXT5: return VK_FORMAT_BC3_UNORM_BLOCK;
+		case Format::B_BC4U: return VK_FORMAT_BC4_UNORM_BLOCK;
+		case Format::B_BC4S: return VK_FORMAT_BC4_SNORM_BLOCK;
+		case Format::B_BC5U: return VK_FORMAT_BC5_UNORM_BLOCK;
+		case Format::B_BC5S: return VK_FORMAT_BC5_SNORM_BLOCK;
+		case Format::B_BC6H_U: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+		case Format::B_BC6H_S: return VK_FORMAT_BC6H_SFLOAT_BLOCK;
+		case Format::B_BC7U: return VK_FORMAT_BC7_UNORM_BLOCK;
+		case Format::B_BC7S: return VK_FORMAT_BC7_SRGB_BLOCK;
+		case Format::B_ETC1_RGB8: return VK_FORMAT_UNDEFINED;
+		case Format::B_ETC2_RGB8: return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
+		case Format::B_ETC2_SRGB8: return VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK;
+		case Format::B_ETC2_RGB8A1: return VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK;
+		case Format::B_ETC2_SRGB8A1: return VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK;
+		case Format::B_ETC2_RGBA8: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+		case Format::B_ETC2_SRGB8A8: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
+		case Format::B_EAC_R11U: return VK_FORMAT_EAC_R11_UNORM_BLOCK;
+		case Format::B_EAC_R11S: return VK_FORMAT_EAC_R11_SNORM_BLOCK;
+		case Format::B_EAC_RG11U: return VK_FORMAT_EAC_R11G11_UNORM_BLOCK;
+		case Format::B_EAC_RG11S: return VK_FORMAT_EAC_R11G11_SNORM_BLOCK;
+		case Format::B_ASTC_4x4: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+		case Format::B_ASTC_5x4: return VK_FORMAT_ASTC_5x4_UNORM_BLOCK;
+		case Format::B_ASTC_5x5: return VK_FORMAT_ASTC_5x5_UNORM_BLOCK;
+		case Format::B_ASTC_6x5: return VK_FORMAT_ASTC_6x5_UNORM_BLOCK;
+		case Format::B_ASTC_6x6: return VK_FORMAT_ASTC_6x6_UNORM_BLOCK;
+		case Format::B_ASTC_8x5: return VK_FORMAT_ASTC_8x5_UNORM_BLOCK;
+		case Format::B_ASTC_8x6: return VK_FORMAT_ASTC_8x6_UNORM_BLOCK;
+		case Format::B_ASTC_8x8: return VK_FORMAT_ASTC_8x8_UNORM_BLOCK;
+		case Format::B_ASTC_10x5: return VK_FORMAT_ASTC_10x5_UNORM_BLOCK;
+		case Format::B_ASTC_10x6: return VK_FORMAT_ASTC_10x6_UNORM_BLOCK;
+		case Format::B_ASTC_10x8: return VK_FORMAT_ASTC_10x8_UNORM_BLOCK;
+		case Format::B_ASTC_10x10: return VK_FORMAT_ASTC_10x10_UNORM_BLOCK;
+		case Format::B_ASTC_12x10: return VK_FORMAT_ASTC_12x10_UNORM_BLOCK;
+		case Format::B_ASTC_12x12: return VK_FORMAT_ASTC_12x12_UNORM_BLOCK;
+		case Format::B_ASTC_SRGB_4x4: return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_5x4: return VK_FORMAT_ASTC_5x4_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_5x5: return VK_FORMAT_ASTC_5x5_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_6x5: return VK_FORMAT_ASTC_6x5_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_6x6: return VK_FORMAT_ASTC_6x6_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_8x5: return VK_FORMAT_ASTC_8x5_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_8x6: return VK_FORMAT_ASTC_8x6_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_8x8: return VK_FORMAT_ASTC_8x8_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_10x5: return VK_FORMAT_ASTC_10x5_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_10x6: return VK_FORMAT_ASTC_10x6_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_10x8: return VK_FORMAT_ASTC_10x8_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_10x10: return VK_FORMAT_ASTC_10x10_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_12x10: return VK_FORMAT_ASTC_12x10_SRGB_BLOCK;
+		case Format::B_ASTC_SRGB_12x12: return VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
 		default: return VK_FORMAT_UNDEFINED;
 	}
 }

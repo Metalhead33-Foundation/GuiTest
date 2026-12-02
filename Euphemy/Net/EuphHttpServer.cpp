@@ -103,6 +103,12 @@ void HttpServer::report(Elv::Net::HttpError error, std::string message) {
 	onFailure.emit(Elv::Net::HttpFailure { error, std::move(message) });
 }
 
+bool HttpServerHooks::empty() const noexcept {
+	return !onConnection && !decodeRequest && !authorise && !decorateResponse && !keepAlive;
+}
+
+void HttpServer::setHooks(HttpServerHooks hooks) { hooks_ = std::move(hooks); }
+
 bool HttpServer::serveTcp() {
 	if (!socket_.has_value()) return false;
 	const intptr_t raw = socket_->acceptConnection();
@@ -112,42 +118,113 @@ bool HttpServer::serveTcp() {
 	}
 	Io::Socket connection(raw, Io::SocketState::CONNECTED);
 	HttpConnection::setTimeouts(connection, options_.requestTimeout);
-	Elv::Net::HttpRequest request;
-	std::string message;
-	const Elv::Net::HttpError readError = HttpConnection::readRequest(
-		connection, options_.limits, request, message);
-	if (readError != Elv::Net::HttpError::None) {
-		report(readError, message);
-		return sendError(connection, readError, std::move(message));
+
+	if (hooks_.onConnection) {
+		bool accepted = false;
+		try {
+			accepted = hooks_.onConnection(connection);
+		} catch (...) {
+			accepted = false;
+		}
+		if (!accepted) {
+			report(Elv::Net::HttpError::InvalidArgument, "connection declined by onConnection hook");
+			return true; // the server itself is fine; one connection was refused
+		}
 	}
 
-	Elv::Net::HttpResponse response;
-	bool handled = false;
-	try {
-		handled = handler_.handle(request, response);
-	} catch (const std::exception& exception) {
-		report(Elv::Net::HttpError::SocketError, exception.what());
-		return sendError(connection, Elv::Net::HttpError::SocketError, exception.what());
-	} catch (...) {
-		report(Elv::Net::HttpError::SocketError, "handler failure");
-		return sendError(connection, Elv::Net::HttpError::SocketError, "handler failure");
-	}
-	if (!handled) return sendError(connection, Elv::Net::HttpError::InvalidArgument,
-		"handler rejected request");
-	if (request.method == Elv::Net::HttpMethod::Head) {
-		if (Elv::Net::findHeader(response.headers, "Content-Length") == nullptr) {
-			Elv::Net::setHeader(response.headers, "Content-Length",
-				std::to_string(response.body.size()));
+	// Bytes read past the previous request on this connection. Keep-alive is sequential: a
+	// pipelined request is carried over instead of being lost with the read buffer.
+	std::string carry;
+	for (int exchange = 0;; ++exchange) {
+		Elv::Net::HttpRequest request;
+		std::string message;
+		const Elv::Net::HttpError readError = HttpConnection::readRequest(
+			connection, options_.limits, request, message, &carry);
+		if (readError != Elv::Net::HttpError::None) {
+			// A reused connection whose peer went away is a normal end, not a server failure.
+			if (exchange > 0 &&
+				(readError == Elv::Net::HttpError::Timeout || readError == Elv::Net::HttpError::ConnectionClosed)) {
+				return true;
+			}
+			report(readError, message);
+			return sendError(connection, readError, std::move(message));
 		}
-		response.body.clear();
+
+		if (hooks_.decodeRequest) {
+			try {
+				hooks_.decodeRequest(request);
+			} catch (...) {
+				// A decoder hook that throws has no opinion; the request is handled as parsed.
+			}
+		}
+
+		Elv::Net::HttpResponse response;
+		bool haveResponse = false;
+		if (hooks_.authorise) {
+			try {
+				std::optional<Elv::Net::HttpResponse> early = hooks_.authorise(request);
+				if (early.has_value()) {
+					response = std::move(*early);
+					haveResponse = true;
+				}
+			} catch (...) {
+				haveResponse = false;
+			}
+		}
+
+		if (!haveResponse) {
+			bool handled = false;
+			try {
+				handled = handler_.handle(request, response);
+			} catch (const std::exception& exception) {
+				report(Elv::Net::HttpError::SocketError, exception.what());
+				return sendError(connection, Elv::Net::HttpError::SocketError, exception.what());
+			} catch (...) {
+				report(Elv::Net::HttpError::SocketError, "handler failure");
+				return sendError(connection, Elv::Net::HttpError::SocketError, "handler failure");
+			}
+			if (!handled) {
+				return sendError(connection, Elv::Net::HttpError::InvalidArgument,
+					"handler rejected request");
+			}
+		}
+
+		if (hooks_.decorateResponse) {
+			try {
+				hooks_.decorateResponse(request, response);
+			} catch (...) {
+				// Same rule: a broken decorator must not cost the client its response.
+			}
+		}
+
+		bool keepAlive = false;
+		if (hooks_.keepAlive) {
+			try {
+				keepAlive = hooks_.keepAlive(request, response);
+			} catch (...) {
+				keepAlive = false;
+			}
+		}
+		// The framing header has to agree with what the server actually does, or the next client
+		// on this socket waits for a close that never comes.
+		Elv::Net::setHeader(response.headers, "Connection", keepAlive ? "keep-alive" : "close");
+
+		if (request.method == Elv::Net::HttpMethod::Head) {
+			if (Elv::Net::findHeader(response.headers, "Content-Length") == nullptr) {
+				Elv::Net::setHeader(response.headers, "Content-Length",
+					std::to_string(response.body.size()));
+			}
+			response.body.clear();
+		}
+
+		const std::string wire = Elv::Net::serializeResponse(response);
+		const Elv::Net::HttpError writeError = HttpConnection::write(connection, wire, message);
+		if (writeError != Elv::Net::HttpError::None) {
+			report(writeError, message);
+			return false;
+		}
+		if (!keepAlive) return true;
 	}
-	const std::string wire = Elv::Net::serializeResponse(response);
-	const Elv::Net::HttpError writeError = HttpConnection::write(connection, wire, message);
-	if (writeError != Elv::Net::HttpError::None) {
-		report(writeError, message);
-		return false;
-	}
-	return true;
 }
 
 bool HttpServer::serveUdp() {

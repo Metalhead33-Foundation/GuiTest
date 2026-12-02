@@ -302,14 +302,21 @@ typedef PixelBGR<float, Format::BGR32F> PixelBGR_F32;
 typedef PixelBGR<double, Format::BGR64F> PixelBGR_F64;
 
 /**
- * @brief Generic four-channel pixel representation (B,G,R,A memory order).
+ * @brief Generic four-channel pixel representation (R,G,B,A memory order).
+ *
+ * The field order **is** the memory order: `PixelRGBA<..., Format::RGBA8U>` is byte-ordered
+ * R,G,B,A on disk and in a buffer, which is what its `FMT_ID` promises and what a
+ * `glTexImage2D(..., GL_RGBA, ...)` or a PNG encoder expects. It used to be declared
+ * B,G,R,A (the field list was shared with `PixelBGRA`), which made every typed image claim
+ * one channel order and store another; `Lotte`'s GUI path is what surfaced it.
+ *
  * @tparam T Channel storage type.
  * @tparam formatId Format identifier exposed through `FMT_ID`.
  */
 template <typename T, Format formatId> struct PixelRGBA {
-	T b; ///< Blue channel value.
-	T g; ///< Green channel value.
 	T r; ///< Red channel value.
+	T g; ///< Green channel value.
+	T b; ///< Blue channel value.
 	T a; ///< Alpha channel value.
 	static const Format FMT_ID = formatId; /**< Pixel format identifier. */ ///< Runtime format identifier.
 	/**

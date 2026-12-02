@@ -108,6 +108,28 @@ public:
 	 */
 	Texture createTexture2D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
 				const void* pixels = nullptr, TextureCreateOptions options = {});
+
+	/**
+	 * @brief Creates a 3D texture and records the create command.
+	 * @param format Voxel format; `RGBA8U` for a colour lookup table.
+	 * @param width Width in voxels.
+	 * @param height Height in voxels.
+	 * @param depth Depth in voxels.
+	 * @param pixels Optional initial voxel data, `width * height * depth` texels, `x` fastest
+	 *        and `z` slowest (the layout 3D texture uploads expect).
+	 * @param options Mip behaviour; see the note below.
+	 * @return The texture proxy; its destroy command is recorded by the factory.
+	 *
+	 * The HAL's `CreateTexture3D` takes a *generate mipmaps* flag rather than an explicit level
+	 * count, so `options.mipLevels` above one is accepted only together with
+	 * `options.generateMipmaps`; asking for levels the command cannot describe is an error
+	 * rather than a silent downgrade.
+	 *
+	 * This is what a colour-grading LUT (a `Euph::Media::Image::Clut` cube) uploads through.
+	 */
+	Texture createTexture3D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
+				std::uint16_t depth, const void* pixels = nullptr,
+				TextureCreateOptions options = {});
 	/**
 	 * @brief Creates a 2D texture from the first frame of a decoded image.
 	 * @param source Decoded image; must stay alive until @ref submit().

@@ -31,6 +31,11 @@ and uses `EV_CLEAR`/`EV_ONESHOT`. `WSAPollPoller` supports sockets only; file an
 pipe HANDLEs need IOCP. `createEventPoller()` selects epoll on Linux, kqueue on
 Apple/BSD and WSAPoll on Windows, and returns `nullptr` when a backend is unavailable.
 
+A signal that interrupts the wait is reported as *zero events*, not as an error, on
+every backend (`EINTR` on POSIX, `WSAEINTR` on Windows). A loop that also services
+signals otherwise sees readiness failures that are not failures; the caller simply
+waits again.
+
 ### Event loop variants
 
 `Elv::Util::EventLoop` remains the pure command pump. `Elv::Util::PollingEventLoop`
@@ -46,12 +51,25 @@ loopback UDP socket pair on Windows (WSAPoll cannot watch a Win32 event handle).
 ### Completion
 
 `IoUring` wraps liburing with RAII queue ownership and helpers for NOP, read,
-write, accept, connect, poll-add, timeout and registered fixed-buffer I/O.
+write, accept (single, multishot and into a fixed-file table), connect, open,
+socket and close into that table, installing slots back out as descriptors,
+`statx`, `files_update`, poll-add, timeout, registered-buffer and fixed-file I/O,
+`sendmsg`/`recvmsg`, provided-buffer rings (buffer-select, multishot, bundle and
+incremental), zero-copy sends, `linkLastQueued` chains, `submitCancel`,
+`submitMsgRing`/`submitMsgRingFile` for handing work or descriptors to another
+ring, futex wait/wake/waitv, `waitid`, an event descriptor for sharing a readiness
+loop, and a submission-queue polling thread (`IoUringOptions`).
 `wait()` submits pending SQEs and fills a span of `Elv::Io::AsyncCompletion`
 records. `Iocp` wraps `CreateIoCompletionPort`/`GetQueuedCompletionStatus` with
 the same result record shape (`IocpCompletion` carries the overlapped pointer and
 Win32 error). Windows accept/connect/send/receive are submitted as the caller's
 overlapped operations on an associated socket, then delivered through `Iocp::wait`.
+
+The completion record carries the five fields those operations need beyond a
+result: `bufferId` (which provided buffer was filled), `more` (the request is
+still armed), `notification` (a zero-copy release, not a transfer),
+`socketNotEmpty` (read again at once) and `bufferMore` (this buffer is still the
+kernel's).
 
 `liburing` is optional at compile time. `Euphemy.pro` links it only when
 `pkg-config --exists liburing` succeeds and defines `MH_HAS_IO_URING`; otherwise
@@ -87,13 +105,13 @@ and state-cursor logic.
 
 ## Not yet done
 
-- A `select(2)` fallback is not implemented; epoll, kqueue and WSAPoll cover the
-  current targets.
-- WSAPoll, IOCP and kqueue are compiled but not exercised by Linux CI. The
-  io_uring test skips cleanly when `io_uring_setup` is disabled.
-- io_uring completion helpers cover accept/connect and registered fixed buffers;
-  `sendmsg`/`recvmsg` receive-buffer rings and buffer-update tags are future
-  additions.
+- WSAPoll, IOCP and kqueue are compiled but not exercised by Linux CI, and
+  `.github/workflows/platform-ci.yml` has never run. The io_uring tests skip
+  cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
+  rings, and the SQPOLL case skips where the kernel does not permit it.
+- io_uring is a wrapper, not a liburing binding: it covers the operations this tree
+  needs, in this tree's terms (`FutexDomain`, `AsyncCompletion`), and an opcode that
+  a future consumer wants is added there rather than exposed as raw liburing.
 - The polling loop processes command batches before waiting, but it does not yet
   expose per-handle timers or a cancellation token for in-flight poll waits.
 

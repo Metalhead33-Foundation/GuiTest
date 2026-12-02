@@ -1,0 +1,191 @@
+#include <Lotte/GFX/LteColorGrading.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace Lotte {
+namespace Gfx {
+
+namespace {
+
+/// @brief Saturation clamp, the CPU twin of the shader's `saturate`.
+glm::fvec3 saturate(const glm::fvec3& colour) noexcept
+{
+	return glm::clamp(colour, glm::fvec3(0.0f), glm::fvec3(1.0f));
+}
+
+/// @brief Reinhard's operator, matching the shader term for term.
+glm::fvec3 reinhard(const glm::fvec3& colour) noexcept
+{
+	return colour / (glm::fvec3(1.0f) + colour);
+}
+
+/// @brief Narkowicz's ACES fit, the same constants as `tonemapAces` in the fragment shader.
+glm::fvec3 aces(const glm::fvec3& colour) noexcept
+{
+	const float a = 2.51f;
+	const float b = 0.03f;
+	const float c = 2.43f;
+	const float d = 0.59f;
+	const float e = 0.14f;
+	return saturate((colour * (a * colour + b)) / (colour * (c * colour + d) + e));
+}
+
+/// @brief Hable's Uncharted 2 curve, white-normalised, the same constants as the shader.
+glm::fvec3 hable(const glm::fvec3& colour) noexcept
+{
+	const float A = 0.15f;
+	const float B = 0.50f;
+	const float C = 0.10f;
+	const float D = 0.20f;
+	const float E = 0.02f;
+	const float F = 0.30f;
+	const auto curve = [=](const glm::fvec3& x) {
+		return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - glm::fvec3(E / F);
+	};
+	const float white = 11.2f;
+	return curve(colour) / curve(glm::fvec3(white));
+}
+
+/// @brief Heap layout block: the pipeline op keeps pointers into it until submission.
+struct LayoutBlock {
+	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture3D, 1,
+										   Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+} // namespace
+
+glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
+								const Euph::Media::Image::Clut* lut) const
+{
+	glm::fvec3 colour = hdr * exposure;
+	switch (toneMap) {
+		case ToneMap::None:
+			break;
+		case ToneMap::Reinhard:
+			colour = reinhard(colour);
+			break;
+		case ToneMap::Aces:
+			colour = aces(colour);
+			break;
+		case ToneMap::Hable:
+			colour = hable(colour);
+			break;
+	}
+	colour = saturate(colour);
+	if (lutEnabled && lut != nullptr && lut->valid() && lut->size() > 1) {
+		const glm::fvec4 graded = lut->sample(colour);
+		colour = glm::mix(colour, glm::fvec3(graded), std::clamp(lutStrength, 0.0f, 1.0f));
+	}
+	return colour;
+}
+
+ColorGradingPass::ColorGradingPass() = default;
+ColorGradingPass::~ColorGradingPass() = default;
+ColorGradingPass::ColorGradingPass(ColorGradingPass&&) noexcept = default;
+ColorGradingPass& ColorGradingPass::operator=(ColorGradingPass&&) noexcept = default;
+
+ColorGradingPass ColorGradingPass::create(ResourceFactory& factory, ClipSpaceConventions conventions)
+{
+	ColorGradingPass pass;
+	pass.factory_ = &factory;
+	pass.conventions_ = conventions;
+
+	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
+	const EmbeddedShader& fragment = embeddedShader("grade.composite");
+	auto descriptors = std::make_shared<std::array<Kld::ShaderBinaryDescriptor, 2> >();
+	(*descriptors)[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
+	(*descriptors)[1] =
+		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	// The create op keeps these pointers, so both blocks are pinned until submission.
+	factory.retain(descriptors);
+
+	auto layouts = std::make_shared<LayoutBlock>();
+	layouts->binding.sampledTextures = layouts->sampled.data();
+	layouts->binding.sampledTextureCount = static_cast<std::uint32_t>(layouts->sampled.size());
+	layouts->binding.samplers = layouts->samplers.data();
+	layouts->binding.samplerCount = static_cast<std::uint32_t>(layouts->samplers.size());
+	layouts->binding.uniformBuffers = layouts->uniformBuffers.data();
+	layouts->binding.uniformBufferCount =
+		static_cast<std::uint32_t>(layouts->uniformBuffers.size());
+	factory.retain(layouts);
+
+	// No vertex input: the triangle comes from SV_VertexID.
+	pass.pipeline_ = factory.createPipeline("LotteColorGrade", descriptors->data(),
+									static_cast<std::uint32_t>(descriptors->size()),
+									nullptr, &layouts->binding);
+	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+									  Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	return pass;
+}
+
+void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings,
+							  Kld::HandleId lut)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("ColorGradingPass: the pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+	const bool changed = !hasUniforms_ || lastSettings_.exposure != settings.exposure ||
+						 lastSettings_.lutStrength != settings.lutStrength ||
+						 lastSettings_.toneMap != settings.toneMap ||
+						 lastSettings_.lutEnabled != settings.lutEnabled;
+	if (changed) {
+		uniformData_ = std::make_shared<Uniforms>();
+		uniformData_->exposure = settings.exposure;
+		uniformData_->lutStrength = settings.lutStrength;
+		uniformData_->toneMap = static_cast<std::uint32_t>(settings.toneMap);
+		uniformData_->lutEnabled = settings.lutEnabled ? 1u : 0u;
+		uniformData_->flipV = conventions_.yDown() ? 1.0f : 0.0f;
+		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
+		// that long.
+		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+									  Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
+									  uniformData_);
+		lastSettings_ = settings;
+		hasUniforms_ = true;
+	}
+
+	// A declared sampled texture needs a descriptor even when the LUT is off, so the fetch is
+	// steered by lutEnabled rather than by leaving slot 1 dangling: a 2x2x2 identity cube is
+	// bound instead.
+	if (lut == 0) {
+		if (!fallbackLut_) {
+			// The texture payload points at the cube's voxels, so the cube lives in the pass. A
+			// temporary here is a use-after-free waiting for the submission.
+			fallbackClut_ = Euph::Media::Image::Clut::identity(2);
+			fallbackLut_.emplace(factory_->createTexture3D(fallbackClut_->format(), 2, 2, 2,
+													 fallbackClut_->voxels().data()));
+		}
+		lut = fallbackLut_->id();
+	}
+
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 1, lut, Kld::TextureBindingType::Texture3D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+												   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
+}
+
+} // namespace Gfx
+} // namespace Lotte

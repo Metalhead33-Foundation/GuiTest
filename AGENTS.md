@@ -78,6 +78,7 @@ document that owns it; read the owning document before changing behaviour, not t
 | Topic | Document |
 |---|---|
 | JSON/YAML, enums, localization keys, noise, CSS in themes | [`docs/PROCEDURAL.md`](docs/PROCEDURAL.md) |
+| Adding a type that may already exist (containers, conversions, samplers, geometry helpers) | [`docs/REUSE.md`](docs/REUSE.md) |
 | GUI layout on a virtual canvas, the localization loader | [`Sandbox/README.md`](Sandbox/README.md) |
 | Anything about shaders: authoring, offline compilation, no vendored compiler, no run-time compiler | [`docs/graphics/SHADERS.md`](docs/graphics/SHADERS.md), [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md) |
 | Cache keying (`gl/`, `gles/` program binaries) | [`docs/graphics/SHADER_CACHE.md`](docs/graphics/SHADER_CACHE.md) |

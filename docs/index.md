@@ -2,8 +2,8 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 2 — 2026-11-28). This page is the root of the documentation
-tree: three notes live here, `graphics/`, `text/` and `networking/` hold the topical
+Status: index (revision 3 — 2026-12-01). This page is the root of the documentation
+tree: four notes live here, `graphics/`, `text/` and `networking/` hold the topical
 notes, and `modules/` holds one page per module. The policy behind all of it is
 [`DOCUMENTATION.md`](DOCUMENTATION.md).
 
@@ -34,6 +34,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | change the HTTP parser, client or server | \subpage doc_http | the deliberately minimal HTTP layer and its extension points |
 | add a poller, a completion wrapper or a streaming buffer | \subpage doc_platform | readiness vs completion, the wakeup seam, the two ring-buffer contracts |
 | add or edit a header, a note or a module README | \subpage doc_documentation | the comment policy, the note tree, the checks |
+| add a container, a conversion, a sampler or a geometry helper | \subpage doc_reuse | the reuse-before-invention rule, what to search for by shape, the four exceptions, and the header table that records the finding |
 | find out what a module implements | \subpage docs_modules_index | one page per module: status, implemented surface, TODOs |
 | ask where a salvaged concept came from | \subpage doc_salvage | the decision log for the older trees and what was deliberately dropped |
 | find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial, the offline shader pipeline and the retired cache |

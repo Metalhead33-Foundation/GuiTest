@@ -479,7 +479,7 @@ void GameSystem::startTheme()
 		}
 		const Lotte::Procedural::GuiAtlas built =
 			Lotte::Procedural::buildGuiAtlas(Sandbox::atlasSettingsFor(atlas));
-		if (!built.image.isValid()) {
+		if (built.image.getDimensions().width == 0 || built.image.getDimensions().height == 0) {
 			SDL_Log("Theme atlas '%s': the generator produced no image", atlas.alias.c_str());
 			continue;
 		}

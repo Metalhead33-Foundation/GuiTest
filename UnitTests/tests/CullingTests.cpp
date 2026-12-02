@@ -128,6 +128,11 @@ TEST_CASE("frustum: a box in front is inside, behind the camera is outside", "[e
 		// Across the near plane: kept, because part of it is visible.
 		const Visibility straddling = frustum.classify(cube(glm::vec3(0.0f, 0.0f, 4.9f), 0.3f));
 		REQUIRE(straddling != Visibility::Outside);
+		// Between the eye and the near plane: clipped away entirely. This is the case that
+		// catches a `[0, 1]`-depth extraction which takes `row3` (the plane through the eye)
+		// as the near plane - it reports this box as visible.
+		REQUIRE(frustum.classify(cube(glm::vec3(0.0f, 0.0f, 4.95f), 0.02f)) ==
+				Visibility::Outside);
 	}
 }
 

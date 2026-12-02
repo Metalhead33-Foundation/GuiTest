@@ -109,7 +109,7 @@ public:
 		m_chunkCount(size),
 		m_capacity(size * ChunkSize),
 		m_size(countAsInitialized ? (size * ChunkSize) : 0),
-		alloc(std::forward(args)...)
+		alloc(std::forward<Args>(args)...)
 	{
 		m_data = alloc.allocate(size);
 	}
@@ -377,7 +377,7 @@ private:
 			m_capacity(size * ChunkSize),
 			m_size(countAsInitialized ? (size * ChunkSize) : 0),
 			m_refCount(1),
-			alloc(std::forward(args)...)
+			alloc(std::forward<Args>(args)...)
 		{
 			m_data = alloc.allocate(m_chunkCount);
 		}
@@ -494,7 +494,7 @@ public:
 		\param args Additional arguments forwarded to the allocator constructor.
 	*/
 	template<typename... Args> SharedChunkyArray(size_t size, bool countAsInitialized = false, Args&&... args) {
-		Alloc tmpAlloc(std::forward(args)...);
+		Alloc tmpAlloc(std::forward<Args>(args)...);
 		const Alloc& tmpAllocRef = tmpAlloc;
 		ContainerAllocator cntr(tmpAllocRef);
 		m_container = ContainerAllocatorTraits::allocate(cntr, 1);
@@ -510,7 +510,7 @@ public:
 				ContainerAllocator cntr(std::move(m_container->alloc));
 				/// Delete the container if no longer shared.
 				ContainerAllocatorTraits::destroy(cntr,m_container);
-				ContainerAllocatorTraits::deallocate(cntr,m_container);
+				ContainerAllocatorTraits::deallocate(cntr, m_container, 1);
 			}
 		}
 	}

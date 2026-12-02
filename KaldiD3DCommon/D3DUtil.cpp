@@ -58,7 +58,8 @@ bool isCompressedFormat(Format format) noexcept
 	switch (format) {
 		case Format::B_DXT1:
 		case Format::B_DXT3:
-		case Format::B_DXT5: return true;
+		case Format::B_DXT5:
+			return Euph::Media::Image::isBlockCompressed(format);
 		default: return false;
 	}
 }
@@ -165,6 +166,53 @@ DXGI_FORMAT translateToDxgiFormat(Format format) noexcept
 		case Format::B_DXT1: return DXGI_FORMAT_BC1_UNORM;
 		case Format::B_DXT3: return DXGI_FORMAT_BC2_UNORM;
 		case Format::B_DXT5: return DXGI_FORMAT_BC3_UNORM;
+		case Format::B_BC4U: return DXGI_FORMAT_BC4_UNORM;
+		case Format::B_BC4S: return DXGI_FORMAT_BC4_SNORM;
+		case Format::B_BC5U: return DXGI_FORMAT_BC5_UNORM;
+		case Format::B_BC5S: return DXGI_FORMAT_BC5_SNORM;
+		case Format::B_BC6H_U: return DXGI_FORMAT_BC6H_UF16;
+		case Format::B_BC6H_S: return DXGI_FORMAT_BC6H_SF16;
+		case Format::B_BC7U: return DXGI_FORMAT_BC7_UNORM;
+		case Format::B_BC7S: return DXGI_FORMAT_BC7_UNORM_SRGB;
+		case Format::B_ETC1_RGB8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ETC2_RGB8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ETC2_SRGB8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ETC2_RGB8A1: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ETC2_SRGB8A1: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ETC2_RGBA8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ETC2_SRGB8A8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_EAC_R11U: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_EAC_R11S: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_EAC_RG11U: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_EAC_RG11S: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_4x4: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_5x4: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_5x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_6x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_6x6: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_8x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_8x6: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_8x8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_10x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_10x6: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_10x8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_10x10: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_12x10: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_12x12: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_4x4: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_5x4: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_5x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_6x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_6x6: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_8x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_8x6: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_8x8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_10x5: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_10x6: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_10x8: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_10x10: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_12x10: return DXGI_FORMAT_UNKNOWN;
+		case Format::B_ASTC_SRGB_12x12: return DXGI_FORMAT_UNKNOWN;
 		default: return DXGI_FORMAT_UNKNOWN;
 	}
 }

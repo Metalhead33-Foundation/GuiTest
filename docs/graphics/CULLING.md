@@ -59,10 +59,19 @@ the picture.
 | Convention | `ClipDepthRange` | Near plane | Far plane |
 |---|---|---|---|
 | OpenGL, `z` in `[-1, 1]` | `MinusOneToOne` | `row3 + row2` | `row3 - row2` |
-| Direct3D/Vulkan-style `[0, 1]` | `ZeroToOne` | `row3` | `row3 - row2` |
+| Direct3D/Vulkan-style `[0, 1]` | `ZeroToOne` | `row2` | `row3 - row2` |
+
+In the `[0, 1]` case clip `z = 0` is the near plane, so the `z` row alone carries it. `row3`
+is the `w = 0` plane **through the eye**: using it as the near plane leaves the frustum open
+behind the camera and keeps geometry the projection clips away. That mistake was in this tree
+until the camera's near-plane test caught it (see `UnitTests/tests/CameraTests.cpp`), and it
+is the same class of bug as the `[-1, 1]` confusion the enum exists to prevent.
 
 Lotte's canonical 3D space is right-handed, y-up, `[0, 1]` depth (`LteClipSpaceConventions`), so
-a Lotte camera passes `ZeroToOne`. Passing the wrong one does not crash: it produces a frustum
+a Lotte camera passes `ZeroToOne` - `Camera::depthRange()` is the default, and it is the only form
+to *draw* with. `MinusOneToOne` exists for a consumer that documents the OpenGL convention itself
+(`ClusterGrid::depthRange`, `HierarchicalDepthBuffer`), which is why the camera can be switched
+without rebuilding anything. Passing the wrong one does not crash: it produces a frustum
 whose near plane sits at the wrong distance, which reads as "half the level pops at the near
 plane". The enum itself lives in Elvavena so the frustum extraction and the light-cluster
 projection cannot disagree about what depth means.

@@ -590,27 +590,34 @@ GuiAtlasPart part = GuiAtlasPart::Panel;
 Gfx::Rgba8Image image;
 };
 
-/// @brief Alpha-composites a shaded element into the atlas.
+/// @brief Alpha-composites a shaded element into the atlas, in kernel space.
+///
+/// Both sides are typed images now, so the blend is two `toKernel` calls and one
+/// `fromKernel` instead of per-channel byte arithmetic: the compositing rule and the
+/// 8-bit quantisation are the pixel type's business, not this loop's.
 void blitImage(Gfx::Rgba8Image& atlas, const Gfx::Rgba8Image& source, std::uint32_t x, std::uint32_t y)
 {
-for (std::uint32_t sy = 0; sy < source.height; ++sy) {
+const Euph::Media::Image::ImageDimensions& sourceDimensions = source.getDimensions();
+const Euph::Media::Image::ImageDimensions& atlasDimensions = atlas.getDimensions();
+if (sourceDimensions.width == 0 || sourceDimensions.height == 0) return;
+std::span<const Euph::Media::Image::PixelRGBA_U8> from = source.getPixels();
+std::span<Euph::Media::Image::PixelRGBA_U8> into = atlas.getPixels();
+for (std::uint32_t sy = 0; sy < sourceDimensions.height; ++sy) {
 const std::uint32_t ty = y + sy;
-if (ty >= atlas.height) break;
-for (std::uint32_t sx = 0; sx < source.width; ++sx) {
+if (ty >= atlasDimensions.height) break;
+for (std::uint32_t sx = 0; sx < sourceDimensions.width; ++sx) {
 const std::uint32_t tx = x + sx;
-if (tx >= atlas.width) break;
-const std::size_t sourceIndex = (std::size_t(sy) * source.width + sx) * 4u;
-const std::size_t targetIndex = (std::size_t(ty) * atlas.width + tx) * 4u;
-			const float alpha = Elv::Util::fromUnorm8(source.pixels[sourceIndex + 3u]);
-			for (std::uint32_t channel = 0; channel < 3; ++channel) {
-				const float from = static_cast<float>(source.pixels[sourceIndex + channel]);
-				const float to = static_cast<float>(atlas.pixels[targetIndex + channel]);
-				atlas.pixels[targetIndex + channel] =
-					static_cast<std::uint8_t>(from * alpha + to * (1.0f - alpha) + 0.5f);
-			}
-			const float targetAlpha = Elv::Util::fromUnorm8(atlas.pixels[targetIndex + 3u]);
-			atlas.pixels[targetIndex + 3u] =
-				Elv::Util::toUnorm8(alpha + targetAlpha * (1.0f - alpha));
+if (tx >= atlasDimensions.width) break;
+glm::fvec4 sourceKernel;
+from[std::size_t(sy) * sourceDimensions.width + sx].toKernel(sourceKernel);
+glm::fvec4 targetKernel;
+into[std::size_t(ty) * atlasDimensions.width + tx].toKernel(targetKernel);
+const float alpha = sourceKernel.a;
+const glm::fvec4 mixed(sourceKernel.r * alpha + targetKernel.r * (1.0f - alpha),
+ sourceKernel.g * alpha + targetKernel.g * (1.0f - alpha),
+ sourceKernel.b * alpha + targetKernel.b * (1.0f - alpha),
+ alpha + targetKernel.a * (1.0f - alpha));
+into[std::size_t(ty) * atlasDimensions.width + tx].fromKernel(mixed);
 }
 }
 }
@@ -690,7 +697,7 @@ elements.push_back(std::move(element));
 	// height instead of requiring a hand-tuned sheet size.
 	std::stable_sort(elements.begin(), elements.end(),
 					 [](const PendingElement& left, const PendingElement& right) {
-						 return left.image.height > right.image.height;
+						 return left.image.getDimensions().height > right.image.getDimensions().height;
 					 });
 	std::vector<GuiAtlasRect> rectangles(elements.size());
 	std::uint32_t cursorX = 0;
@@ -698,7 +705,8 @@ elements.push_back(std::move(element));
 	std::uint32_t rowHeight = 0;
 	for (std::size_t index = 0; index < elements.size(); ++index) {
 		const Gfx::Rgba8Image& image = elements[index].image;
-		if (cursorX != 0 && cursorX + image.width > settings.atlasWidth) {
+		const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
+		if (cursorX != 0 && cursorX + dimensions.width > settings.atlasWidth) {
 			cursorX = 0;
 			cursorY += rowHeight + settings.gap;
 			rowHeight = 0;
@@ -707,17 +715,15 @@ elements.push_back(std::move(element));
 		rectangle.part = elements[index].part;
 		rectangle.x = cursorX;
 		rectangle.y = cursorY;
-		rectangle.width = image.width;
-		rectangle.height = image.height;
-		cursorX += image.width + settings.gap;
-		rowHeight = std::max(rowHeight, static_cast<std::uint32_t>(image.height));
+		rectangle.width = static_cast<std::uint16_t>(dimensions.width);
+		rectangle.height = static_cast<std::uint16_t>(dimensions.height);
+		cursorX += dimensions.width + settings.gap;
+		rowHeight = std::max(rowHeight, static_cast<std::uint32_t>(dimensions.height));
 	}
 	const std::uint32_t atlasHeight = cursorY + rowHeight;
 	if (atlasHeight == 0 || atlasHeight > 0xFFFFu) return atlas;
 
-	atlas.image.width = static_cast<std::uint16_t>(settings.atlasWidth);
-	atlas.image.height = static_cast<std::uint16_t>(atlasHeight);
-	atlas.image.pixels.assign(std::size_t(settings.atlasWidth) * atlasHeight * 4u, 0u);
+	atlas.image = Gfx::Rgba8Image(settings.atlasWidth, atlasHeight);
 	for (std::size_t index = 0; index < elements.size(); ++index) {
 		blitImage(atlas.image, elements[index].image, rectangles[index].x, rectangles[index].y);
 	}

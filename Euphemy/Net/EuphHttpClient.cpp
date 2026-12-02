@@ -28,6 +28,33 @@ HttpResult HttpClient::request(const Elv::Net::HttpRequest& request) {
 	}
 	const std::string wire = Elv::Net::serializeRequest(outgoing);
 	if (wire.empty()) return fail(Elv::Net::HttpError::InvalidMethod, "unsupported HTTP method");
+	const bool expectBody = outgoing.method != Elv::Net::HttpMethod::Head;
+
+	// The transport seam: the request is already serialized, so an override only has to deliver
+	// the bytes and hand back what the peer said. TLS, a proxy or a test shim all fit here.
+	if (options_.transport) {
+		std::optional<std::string> raw;
+		try {
+			raw = options_.transport(wire);
+		} catch (const std::exception& exception) {
+			return fail(Elv::Net::HttpError::SocketError, exception.what());
+		}
+		if (!raw.has_value()) {
+			return fail(Elv::Net::HttpError::SocketError, "transport override failed");
+		}
+		Elv::Net::HttpResponse response;
+		Elv::Net::HttpParseResult parsed;
+		Elv::Net::HttpParser::parseResponse(*raw, response, parsed, options_.limits, expectBody);
+		if (parsed.status != Elv::Net::HttpParseStatus::Ok) {
+			return fail(parsed.status == Elv::Net::HttpParseStatus::Incomplete
+				? Elv::Net::HttpError::BodyTooLarge : parsed.error,
+				"transport override returned an unparsable response");
+		}
+		HttpResult result;
+		result.ok = true;
+		result.response = std::move(response);
+		return result;
+	}
 
 	try {
 		Io::Socket socket(options_.family, options_.type, host_.c_str(), port_.c_str());
@@ -39,7 +66,6 @@ HttpResult HttpClient::request(const Elv::Net::HttpRequest& request) {
 		if (writeError != Elv::Net::HttpError::None) return fail(writeError, std::move(message));
 
 		Elv::Net::HttpResponse response;
-		const bool expectBody = outgoing.method != Elv::Net::HttpMethod::Head;
 		if (options_.type == Io::SocketType::UDP) {
 			std::array<std::byte, 65535> buffer {};
 			const std::size_t received = socket.read(buffer.data(), 1, buffer.size());

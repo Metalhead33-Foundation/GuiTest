@@ -51,6 +51,13 @@ std::string compileGlsl(std::span<const uint32_t> spirv, const GlslOptions& opti
 
 	// Desktop GL and GLSL ES both sample through a single combined sampler object,
 	// so every (image, sampler) pair Vulkan keeps apart has to be merged here.
+	//
+	// An image *query* (`textureSize`, which HLSL's `Texture3D.GetDimensions` becomes) is not a
+	// sample: SPIRV-Cross needs a dummy sampler for it, and the call has to come before the merge
+	// or it reports "texelFetch without sampler was found". Without this, a shader that reads a
+	// mip count or a texture size fails to translate on GL/GLES only, while Vulkan and D3D - which
+	// keep images and samplers apart - accept it.
+	glsl.build_dummy_sampler_for_combined_images();
 	glsl.build_combined_image_samplers();
 	for (const spirv_cross::CombinedImageSampler& remap : glsl.get_combined_image_samplers()) {
 		glsl.set_name(remap.combined_id, glsl.get_name(remap.image_id));

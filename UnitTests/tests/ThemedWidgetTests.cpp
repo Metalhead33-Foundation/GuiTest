@@ -43,12 +43,13 @@ struct QuadSpy final : Lotte::Gui::GuiRenderer {
 /// @brief A uniform RGBA8 image of the given size.
 Lotte::Gfx::Rgba8Image makeImage(std::uint16_t width, std::uint16_t height)
 {
-	Lotte::Gfx::Rgba8Image image;
-	image.width = width;
-	image.height = height;
-	image.pixels.assign(std::size_t(width) * height * 4u, 0x80u);
-	for (std::size_t index = 3; index < image.pixels.size(); index += 4) {
-		image.pixels[index] = 0xFFu;
+	Lotte::Gfx::Rgba8Image image(width, height);
+	std::span<Euph::Media::Image::PixelRGBA_U8> pixels = image.getPixels();
+	for (Euph::Media::Image::PixelRGBA_U8& pixel : pixels) {
+		pixel.r = 0x80u;
+		pixel.g = 0x80u;
+		pixel.b = 0x80u;
+		pixel.a = 0xFFu;
 	}
 	return image;
 }

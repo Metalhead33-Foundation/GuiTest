@@ -93,7 +93,7 @@ const std::string& outputDirectory)
 		}
 		auto built = std::make_unique<Lotte::Procedural::GuiAtlas>(
 		Lotte::Procedural::buildGuiAtlas(atlasSettingsFor(atlas)));
-		if (!built->image.isValid()) {
+		if (built->image.getDimensions().width == 0 || built->image.getDimensions().height == 0) {
 			std::printf("atlas '%s': the generator produced no image\n", atlas.alias.c_str());
 			continue;
 		}
@@ -103,7 +103,7 @@ const std::string& outputDirectory)
 			Euph::Media::Image::PNG::encode(
 			file, Lotte::Procedural::toDecodeTarget(built->image), 6.0f);
 			std::printf("atlas '%s': %ux%u, %zu part(s) -> %s\n", atlas.alias.c_str(),
-			unsigned(built->image.width), unsigned(built->image.height),
+			built->image.getDimensions().width, built->image.getDimensions().height,
 			built->parts.size(), outputPath.c_str());
 		} else {
 			std::printf("atlas '%s': could not open '%s' for writing\n", atlas.alias.c_str(),
@@ -125,8 +125,10 @@ const std::string& outputDirectory)
 		if (found == generated.end()) return std::nullopt;
 		Lotte::Gui::ThemeAtlasBinding binding;
 		binding.binding.texture = Kld::HandleId(1);
-		binding.pixelSize = glm::fvec2(static_cast<float>(found->second->image.width),
-									   static_cast<float>(found->second->image.height));
+		const Euph::Media::Image::ImageDimensions& atlasDimensions =
+			found->second->image.getDimensions();
+		binding.pixelSize = glm::fvec2(static_cast<float>(atlasDimensions.width),
+									   static_cast<float>(atlasDimensions.height));
 		// The generated manifest answers "where did this part land?", which is what a
 		// part-based skin in the theme document needs.
 		const Lotte::Procedural::GuiAtlas* manifest = found->second.get();

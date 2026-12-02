@@ -46,6 +46,72 @@ enum class Format : uint8_t {
 	B_DXT3 = 0x58,							///< DXT3 block compression.
 	B_DXT5 = 0x60,							///< DXT5 block compression.
 
+	/// S3TC and BCn are the same formats under two naming conventions. BC1/BC2/BC3 *are*
+	/// DXT1/DXT3/DXT5, so they alias the historical ids rather than duplicating them; BC4
+	/// onwards are new ids below. Code that speaks "BCn" never has to translate.
+	B_BC1 = B_DXT1,							///< Alias of DXT1 (RGB, or 1-bit alpha).
+	B_BC2 = B_DXT3,							///< Alias of DXT3 (explicit 4-bit alpha).
+	B_BC3 = B_DXT5,							///< Alias of DXT5 (interpolated alpha).
+
+	/// Start value for the block-compressed formats added after S3TC. It sits above
+	/// `SPECIAL_TYPE_START`, so every existing test for "is this a standard format" (bit 0x80)
+	/// keeps answering no.
+	BLOCK_TYPE_START = 0x0090,
+	// BT.709-era BPTC: BC4 (one channel), BC5 (two), BC6H (HDR, no alpha), BC7 (LDR RGBA).
+	B_BC4U = BLOCK_TYPE_START + 0x00,		///< BC4 UNORM, single red channel.
+	B_BC4S = BLOCK_TYPE_START + 0x01,		///< BC4 SNORM, single signed red channel.
+	B_BC5U = BLOCK_TYPE_START + 0x02,		///< BC5 UNORM, two channels (normal maps).
+	B_BC5S = BLOCK_TYPE_START + 0x03,		///< BC5 SNORM, two signed channels.
+	B_BC6H_U = BLOCK_TYPE_START + 0x04,		///< BC6H unsigned half-float, HDR RGB.
+	B_BC6H_S = BLOCK_TYPE_START + 0x05,		///< BC6H signed half-float, HDR RGB.
+	B_BC7U = BLOCK_TYPE_START + 0x06,		///< BC7 UNORM, LDR RGB(A).
+	B_BC7S = BLOCK_TYPE_START + 0x07,		///< BC7 sRGB, LDR RGB(A).
+	// Ericsson Texture Compression. ETC2 and EAC are mandatory in OpenGL ES 3.0 and desktop
+	// GL 4.3, which is why they are here before ASTC.
+	B_ETC1_RGB8 = BLOCK_TYPE_START + 0x08,	///< ETC1 RGB, no alpha (OpenGL ES 2.0 era).
+	B_ETC2_RGB8 = BLOCK_TYPE_START + 0x09,	///< ETC2 RGB, no alpha.
+	B_ETC2_SRGB8 = BLOCK_TYPE_START + 0x0A, ///< ETC2 RGB, sRGB.
+	B_ETC2_RGB8A1 = BLOCK_TYPE_START + 0x0B,///< ETC2 RGB with 1-bit punch-through alpha.
+	B_ETC2_SRGB8A1 = BLOCK_TYPE_START + 0x0C,///< ETC2 RGB with 1-bit alpha, sRGB.
+	B_ETC2_RGBA8 = BLOCK_TYPE_START + 0x0D, ///< ETC2 RGBA with 8-bit alpha.
+	B_ETC2_SRGB8A8 = BLOCK_TYPE_START + 0x0E,///< ETC2 RGBA, sRGB.
+	B_EAC_R11U = BLOCK_TYPE_START + 0x0F,	///< EAC single channel, unsigned.
+	B_EAC_R11S = BLOCK_TYPE_START + 0x10,	///< EAC single channel, signed.
+	B_EAC_RG11U = BLOCK_TYPE_START + 0x11,	///< EAC two channel, unsigned.
+	B_EAC_RG11S = BLOCK_TYPE_START + 0x12,	///< EAC two channel, signed.
+	// Adaptive Scalable Texture Compression, 2D LDR: the fourteen legal block footprints.
+	// Every ASTC block is 16 bytes no matter its footprint; the footprint *is* the format.
+	B_ASTC_4x4 = BLOCK_TYPE_START + 0x13,	///< ASTC 4x4 LDR (8 bpp).
+	B_ASTC_5x4 = BLOCK_TYPE_START + 0x14,	///< ASTC 5x4 LDR.
+	B_ASTC_5x5 = BLOCK_TYPE_START + 0x15,	///< ASTC 5x5 LDR.
+	B_ASTC_6x5 = BLOCK_TYPE_START + 0x16,	///< ASTC 6x5 LDR.
+	B_ASTC_6x6 = BLOCK_TYPE_START + 0x17,	///< ASTC 6x6 LDR.
+	B_ASTC_8x5 = BLOCK_TYPE_START + 0x18,	///< ASTC 8x5 LDR.
+	B_ASTC_8x6 = BLOCK_TYPE_START + 0x19,	///< ASTC 8x6 LDR.
+	B_ASTC_8x8 = BLOCK_TYPE_START + 0x1A,	///< ASTC 8x8 LDR (2 bpp).
+	B_ASTC_10x5 = BLOCK_TYPE_START + 0x1B,	///< ASTC 10x5 LDR.
+	B_ASTC_10x6 = BLOCK_TYPE_START + 0x1C,	///< ASTC 10x6 LDR.
+	B_ASTC_10x8 = BLOCK_TYPE_START + 0x1D,	///< ASTC 10x8 LDR.
+	B_ASTC_10x10 = BLOCK_TYPE_START + 0x1E, ///< ASTC 10x10 LDR.
+	B_ASTC_12x10 = BLOCK_TYPE_START + 0x1F, ///< ASTC 12x10 LDR.
+	B_ASTC_12x12 = BLOCK_TYPE_START + 0x20, ///< ASTC 12x12 LDR.
+	B_ASTC_SRGB_4x4 = BLOCK_TYPE_START + 0x21,	 ///< ASTC 4x4, sRGB.
+	B_ASTC_SRGB_5x4 = BLOCK_TYPE_START + 0x22,	 ///< ASTC 5x4, sRGB.
+	B_ASTC_SRGB_5x5 = BLOCK_TYPE_START + 0x23,	 ///< ASTC 5x5, sRGB.
+	B_ASTC_SRGB_6x5 = BLOCK_TYPE_START + 0x24,	 ///< ASTC 6x5, sRGB.
+	B_ASTC_SRGB_6x6 = BLOCK_TYPE_START + 0x25,	 ///< ASTC 6x6, sRGB.
+	B_ASTC_SRGB_8x5 = BLOCK_TYPE_START + 0x26,	 ///< ASTC 8x5, sRGB.
+	B_ASTC_SRGB_8x6 = BLOCK_TYPE_START + 0x27,	 ///< ASTC 8x6, sRGB.
+	B_ASTC_SRGB_8x8 = BLOCK_TYPE_START + 0x28,	 ///< ASTC 8x8, sRGB.
+	B_ASTC_SRGB_10x5 = BLOCK_TYPE_START + 0x29,	 ///< ASTC 10x5, sRGB.
+	B_ASTC_SRGB_10x6 = BLOCK_TYPE_START + 0x2A,	 ///< ASTC 10x6, sRGB.
+	B_ASTC_SRGB_10x8 = BLOCK_TYPE_START + 0x2B,	 ///< ASTC 10x8, sRGB.
+	B_ASTC_SRGB_10x10 = BLOCK_TYPE_START + 0x2C, ///< ASTC 10x10, sRGB.
+	B_ASTC_SRGB_12x10 = BLOCK_TYPE_START + 0x2D, ///< ASTC 12x10, sRGB.
+	B_ASTC_SRGB_12x12 = BLOCK_TYPE_START + 0x2E, ///< ASTC 12x12, sRGB.
+	/// Highest block-compressed id; the family check in `isBlockCompressed` stops here.
+	BLOCK_TYPE_END = B_ASTC_SRGB_12x12,
+
 	/// Standard types bases
 	// Greyscale
 	R8U = ST_GREYSCALE | SC_UINT8,			///< 8-bit unsigned greyscale.
@@ -131,6 +197,138 @@ enum class Format : uint8_t {
 	DEPTH32F_STENCIL8 = DEPTH24_STENCIL8 + 1, ///< 32-bit floating-point depth + 8-bit stencil.
 	STENCIL_INDEX8 = DEPTH32F_STENCIL8 + 1	///< 8-bit stencil index.
 };
+
+/**
+ * @brief Reports whether a format stores texels in fixed-size compressed blocks.
+ * @param format The pixel format.
+ * @return True for DXTn, BC4-BC7, ETC1/ETC2/EAC and ASTC.
+ *
+ * A block-compressed format has no meaningful "bytes per pixel": its unit of addressing is the
+ * block, which is where `blockCompressionLayout` comes in. Callers that only want the yes/no
+ * answer - a mip-chain walker deciding whether to round up to a block - use this.
+ */
+inline constexpr bool isBlockCompressed(Format format) noexcept {
+if (format == Format::B_DXT1 || format == Format::B_DXT3 || format == Format::B_DXT5) {
+return true;
+}
+const unsigned value = static_cast<unsigned>(format);
+return value >= static_cast<unsigned>(Format::BLOCK_TYPE_START) &&
+   value <= static_cast<unsigned>(Format::BLOCK_TYPE_END);
+}
+
+/**
+ * @struct BlockCompressionLayout
+ * @brief How one compressed block is shaped and how many bytes it occupies.
+ */
+struct BlockCompressionLayout {
+uint8_t blockWidth; ///< Block width in texels (4 for BCn and ETC/EAC, footprint for ASTC).
+uint8_t blockHeight; ///< Block height in texels.
+uint8_t byteSize; ///< Encoded block size in bytes (8 or 16).
+bool srgb; ///< True when the format carries sRGB-encoded colour.
+};
+
+/**
+ * @brief Returns the block geometry of a block-compressed format.
+ * @param format The pixel format.
+ * @return The block layout, or all-zeroes for a format that is not block-compressed.
+ *
+ * This is the single table the DDS/PKM/ASTC readers, the three graphics backends and the tests
+ * all consult. Duplicating it is how an 8-byte BC4 block ends up uploaded as a 16-byte BC5 one.
+ */
+inline constexpr BlockCompressionLayout blockCompressionLayout(Format format) noexcept {
+switch (format) {
+// S3TC. BC1 packs colour only; BC2/BC3 carry alpha, hence twice the block.
+case Format::B_BC1: return { 4, 4, 8, false };
+case Format::B_BC2: return { 4, 4, 16, false };
+case Format::B_BC3: return { 4, 4, 16, false };
+// BPTC. BC4/BC5 are 8/16 bytes; BC6H/BC7 always 16.
+case Format::B_BC4U:
+case Format::B_BC4S: return { 4, 4, 8, false };
+case Format::B_BC5U:
+case Format::B_BC5S: return { 4, 4, 16, false };
+case Format::B_BC6H_U:
+case Format::B_BC6H_S:
+case Format::B_BC7U: return { 4, 4, 16, false };
+case Format::B_BC7S: return { 4, 4, 16, true };
+// ETC1/ETC2 RGB packs into 8 bytes; the alpha variants add a second 8-byte sub-block.
+case Format::B_ETC1_RGB8:
+case Format::B_ETC2_RGB8:
+case Format::B_ETC2_RGB8A1:
+case Format::B_ETC2_SRGB8A1: return { 4, 4, 8, false };
+case Format::B_ETC2_SRGB8: return { 4, 4, 8, true };
+case Format::B_ETC2_RGBA8: return { 4, 4, 16, false };
+case Format::B_ETC2_SRGB8A8: return { 4, 4, 16, true };
+// EAC is ETC's single/dual channel corner: R11 one block, RG11 two.
+		case Format::B_EAC_R11U:
+		case Format::B_EAC_R11S: return { 4, 4, 8, false };
+		case Format::B_EAC_RG11U:
+		case Format::B_EAC_RG11S: return { 4, 4, 16, false };
+		// ASTC: 16 bytes regardless of footprint; only the texel coverage changes.
+		case Format::B_ASTC_4x4: return { 4, 4, 16, false };
+		case Format::B_ASTC_5x4: return { 5, 4, 16, false };
+		case Format::B_ASTC_5x5: return { 5, 5, 16, false };
+		case Format::B_ASTC_6x5: return { 6, 5, 16, false };
+		case Format::B_ASTC_6x6: return { 6, 6, 16, false };
+		case Format::B_ASTC_8x5: return { 8, 5, 16, false };
+		case Format::B_ASTC_8x6: return { 8, 6, 16, false };
+		case Format::B_ASTC_8x8: return { 8, 8, 16, false };
+		case Format::B_ASTC_10x5: return { 10, 5, 16, false };
+		case Format::B_ASTC_10x6: return { 10, 6, 16, false };
+		case Format::B_ASTC_10x8: return { 10, 8, 16, false };
+		case Format::B_ASTC_10x10: return { 10, 10, 16, false };
+		case Format::B_ASTC_12x10: return { 12, 10, 16, false };
+		case Format::B_ASTC_12x12: return { 12, 12, 16, false };
+		case Format::B_ASTC_SRGB_4x4: return { 4, 4, 16, true };
+		case Format::B_ASTC_SRGB_5x4: return { 5, 4, 16, true };
+		case Format::B_ASTC_SRGB_5x5: return { 5, 5, 16, true };
+		case Format::B_ASTC_SRGB_6x5: return { 6, 5, 16, true };
+		case Format::B_ASTC_SRGB_6x6: return { 6, 6, 16, true };
+		case Format::B_ASTC_SRGB_8x5: return { 8, 5, 16, true };
+		case Format::B_ASTC_SRGB_8x6: return { 8, 6, 16, true };
+		case Format::B_ASTC_SRGB_8x8: return { 8, 8, 16, true };
+		case Format::B_ASTC_SRGB_10x5: return { 10, 5, 16, true };
+		case Format::B_ASTC_SRGB_10x6: return { 10, 6, 16, true };
+		case Format::B_ASTC_SRGB_10x8: return { 10, 8, 16, true };
+		case Format::B_ASTC_SRGB_10x10: return { 10, 10, 16, true };
+		case Format::B_ASTC_SRGB_12x10: return { 12, 10, 16, true };
+		case Format::B_ASTC_SRGB_12x12: return { 12, 12, 16, true };
+		default: return { 0, 0, 0, false };
+	}
+}
+
+/**
+ * @brief Returns the byte size of one mip level of a block-compressed surface.
+ * @param format Block-compressed format.
+ * @param width Level width in texels.
+ * @param height Level height in texels.
+ * @return Encoded size in bytes, or 0 when @p format is not block-compressed.
+ *
+ * Partial blocks at the right and bottom edges are stored in full: a 1x1 ETC2 image still costs
+ * one 8-byte block. Forgetting that rounding is the classic off-by-one that shifts every
+ * subsequent mip in the chain by eight bytes.
+ */
+inline constexpr std::size_t compressedLevelByteSize(Format format, unsigned width, unsigned height) noexcept {
+	const BlockCompressionLayout layout = blockCompressionLayout(format);
+	if (layout.byteSize == 0) {
+		return 0;
+	}
+	const std::size_t blocksX = (static_cast<std::size_t>(width) + layout.blockWidth - 1) / layout.blockWidth;
+	const std::size_t blocksY = (static_cast<std::size_t>(height) + layout.blockHeight - 1) / layout.blockHeight;
+	return blocksX * blocksY * layout.byteSize;
+}
+
+/**
+ * @brief Reports whether a format's colour channels are sRGB-encoded.
+ * @param format The pixel format.
+ * @return True for the explicit sRGB block formats.
+ *
+ * The non-block standard formats deliberately have no sRGB variants: they are uploaded through
+ * `translateToInternalFormat`, and an sRGB *view* of them is a texture-view decision rather than
+ * a storage format. Block formats embed it because the encoder had to pick one at compress time.
+ */
+inline constexpr bool isSrgbFormat(Format format) noexcept {
+	return blockCompressionLayout(format).srgb;
+}
 
 /**
  * @brief Retrieve the size in bytes of a pixel for a given format.
