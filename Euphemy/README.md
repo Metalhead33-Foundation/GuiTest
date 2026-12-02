@@ -31,7 +31,7 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphPlatformDependentFileBase.hpp` | Shared platform file-base class used by the file devices |
 | `EuphBufferDevice.hpp` / `EuphConstBufferDevice.hpp` | Growable buffer-backed device and read-only const-buffer device |
 | `EuphMemoryDevice.hpp` / `EuphPmrMemoryDevice.hpp` | In-memory device backed by `std::vector` or a PMR resource |
-| `EuphMemoryMapped.hpp` | Memory mapping primitive (anonymous, file and temporary mappings) |
+| `EuphMemoryMapped.hpp` | File mapping primitive (`MemoryMapped` base class over a descriptor) |
 | `EuphNullDevice.hpp` | Sink/discard device |
 | `EuphRandomDevice.hpp` | Random-byte source device |
 | `EuphStdfileWrapper.hpp` | Adapts `FILE*` / standard streams to `Elv::Io::Device` |
@@ -127,11 +127,12 @@ The engine contains no user-visible string. A key follows `<area>_<subject>[_<de
 (`menu_new_game`, `settings_volume_music`), which is what makes a `grep` for a caption
 land on exactly one place.
 
-### `Memory/` - optional PMR arenas
+### `Memory/` - optional PMR arenas and anonymous virtual memory
 
 | Header | Contents |
 |---|---|
 | `EuphMemory.hpp` / `.cpp` | `AllocatorSubsystem` (`SCRATCH`, `AUDIO`, `VIDEO`, `SCRIPT`), `PoolSizes` defaults, and `MemoryManager`: explicit `initialize(PoolSizes)` / `initialize(Configuration&)`, `resource(AllocatorSubsystem)` returning a `std::pmr::memory_resource`, and a `std::pmr::get_default_resource()` fallback until initialized |
+| `EuphVirtualMemory.hpp` / `.cpp` | `AnonymousMappingKind` (`Data`, `Stack`) and the anonymous-memory primitive: `anonymousPageSize`, `reserveAnonymous`, `commitAnonymous` (zero-filled pages), `guardAnonymous`, `discardAnonymous` (return the pages, keep the address), `releaseAnonymous`, `mapAnonymous` |
 
 The arenas are opt-in. Nothing is allocated until `MemoryManager::initialize` is
 called, there is no global configuration symbol, and the default pool sizes total

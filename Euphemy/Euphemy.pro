@@ -66,6 +66,7 @@ SOURCES += \
  Media/Image/EuphTGA.cpp \
  Media/Image/EuphWEBP.cpp \
  Memory/EuphMemory.cpp \
+ Memory/EuphVirtualMemory.cpp \
  Net/EuphHttpClient.cpp \
  Net/EuphHttpConnection.cpp \
  Net/EuphHttpServer.cpp \
@@ -129,6 +130,7 @@ HEADERS += \
  Media/Image/EuphTGA.hpp \
  Media/Image/EuphWEBP.hpp \
  Memory/EuphMemory.hpp \
+ Memory/EuphVirtualMemory.hpp \
  Net/EuphHttpClient.hpp \
  Net/EuphHttpConnection.hpp \
  Net/EuphHttpServer.hpp \

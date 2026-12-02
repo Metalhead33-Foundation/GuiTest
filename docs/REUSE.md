@@ -235,6 +235,7 @@ so a reviewer can recognise it on sight.
 | [`EuphImageDecodeTarget.hpp`](../Euphemy/Media/Image/EuphImageDecodeTarget.hpp) | you are writing a decoder's output (palette, frames, stride) | a bespoke `struct { std::vector<uint8_t>; int width, height; }` |
 | [`EuphImage.hpp`](../Euphemy/Media/Image/EuphImage.hpp) | you need a 2D pixel container, its stride, or sampling | a `std::vector<uint8_t>` indexed with `* 4` |
 | [`EuphPixelFormat.hpp`](../Euphemy/Media/Image/EuphPixelFormat.hpp) | you store, convert or dither a pixel | per-channel byte arithmetic in the caller |
+| [`EuphVirtualMemory.hpp`](../Euphemy/Memory/EuphVirtualMemory.hpp) | you need anonymous address space: reserve, commit, guard, discard, release | a private `mmap`/`VirtualAlloc` wrapper, per caller, with its own macro names |
 
 Two of these are also the **owners** the rest of the tree points at: `ElvNormDenorm.hpp` for every
 `[0, 1]` conversion (and `toUnorm8`/`fromUnorm8` are forwarders, not a second encoder), and
@@ -400,6 +401,7 @@ failure this section exists to catch.
 | [`EuphConfigurationElement.hpp`](../Euphemy/Config/EuphConfigurationElement.hpp) | `ConfigurationElement`, `ConfigurationElementType`, `SizedString` | what is one typed configuration value? |
 | [`EuphLib.hpp`](../Euphemy/Config/EuphLib.hpp) | `MH_EUPH_API` | where is the module's export/visibility macro? |
 | [`EuphMemory.hpp`](../Euphemy/Memory/EuphMemory.hpp) | `MemoryManager`, `AllocatorSubsystem`, `PoolSizes` | where are the process-wide PMR arenas (optional, see the module README)? |
+| [`EuphVirtualMemory.hpp`](../Euphemy/Memory/EuphVirtualMemory.hpp) | `AnonymousMappingKind`, `anonymousPageSize`, `reserveAnonymous`, `commitAnonymous`, `guardAnonymous`, `discardAnonymous`, `releaseAnonymous`, `mapAnonymous` | how do I reserve address space, commit part of it, and guard a page? |
 | [`EuphLocalization.hpp`](../Euphemy/Localization/EuphLocalization.hpp) | `Localization` | how do I turn a key into translated text? |
 
 ### 7.9 Euphemy/Net, Platform and Util
