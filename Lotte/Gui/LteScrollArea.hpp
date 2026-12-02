@@ -122,6 +122,16 @@ public:
 	 * @return True when it was a child.
 	 */
 	bool removeChild(const Widget* widget);
+	/**
+	 * @brief Resizes a placed child, keeping its content origin.
+	 * @param widget Child to resize.
+	 * @param size New size in pixels.
+	 * @return True when it was a child.
+	 *
+	 * A list inside a scroll area usually wants the viewport's width rather than a width known when
+	 * it was added (the combo box's rows are exactly that case).
+	 */
+	bool setChildSize(const Widget* widget, const glm::fvec2& size);
 	/** @brief Removes every child. */
 	void clearChildren();
 	/** @brief The children in the order they were added. */

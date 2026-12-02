@@ -91,6 +91,21 @@ bool ScrollArea::removeChild(const Widget* widget)
 	layout();
 	return true;
 }
+bool ScrollArea::setChildSize(const Widget* widget, const glm::fvec2& size)
+{
+	const auto found = std::find_if(placements.begin(), placements.end(),
+									[widget](const ChildPlacement& child) {
+										return child.widget.get() == widget;
+									});
+	if (found == placements.end()) {
+		return false;
+	}
+	found->size = glm::max(size, glm::fvec2(0.0f));
+	layout();
+	return true;
+}
+
+
 
 void ScrollArea::clearChildren()
 {

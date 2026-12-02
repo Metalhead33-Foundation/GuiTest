@@ -441,6 +441,9 @@ SOURCES += \
     tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
     tests/GuiControlTests.cpp \
+        tests/GuiTabberTests.cpp \
+    tests/GuiDialogTests.cpp \
+    tests/GuiComboBoxTests.cpp \
     tests/GuiDialTests.cpp \
     tests/GuiInputControlTests.cpp \
     tests/GuiScrollTests.cpp \

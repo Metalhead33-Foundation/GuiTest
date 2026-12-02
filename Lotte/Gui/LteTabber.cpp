@@ -1,0 +1,307 @@
+/**
+ * @file LteTabber.cpp
+ * @brief `Tabber`: the strip, the exclusive headers and the page switch.
+ */
+#include <Lotte/Gui/LteTabber.hpp>
+#include <algorithm>
+#include <utility>
+
+namespace Lotte {
+namespace Gui {
+
+namespace {
+
+/** @brief The empty title `tabTitle` returns for an out-of-range index. */
+const std::string& noTitle() noexcept
+{
+	static const std::string empty;
+	return empty;
+}
+
+/** @brief The null page `tabPage` returns for an out-of-range index. */
+const std::shared_ptr<Widget>& noPage() noexcept
+{
+	static const std::shared_ptr<Widget> empty;
+	return empty;
+}
+
+} // namespace
+
+Tabber::Tabber()
+{
+	// A control that never opted in would start "disabled" (every bit clear means disabled).
+	setFlag(true, WidgetStateFlag::Enabled);
+	// The group is the only owner of the selection: a click on a header checks it, the group
+	// unchecks the others and reports the new member, and that report changes the page. There is
+	// deliberately no second "clicked header" path.
+	headerGroup.selectionChanged.connect([this](RadioGroup*, AbstractButton* button) {
+		if (!applying) {
+			setCurrentIndex(indexOfHeader(button));
+		}
+	});
+}
+
+int Tabber::addTab(std::string title, std::shared_ptr<Widget> page)
+{
+	Tab tab;
+	tab.title = title;
+	tab.page = std::move(page);
+	tab.header = std::make_unique<Button>();
+	tab.header->setCaptionText(tab.title);
+	tab.header->setCaptionAlign(LabelAlign::Centre);
+	if (headerPainter) {
+		tab.header->setCaptionPainter(headerPainter);
+	}
+	if (themedTheme) {
+		tab.header->setTheme(themedTheme, ThemeElement::Button);
+	}
+	tab.header->setCheckable(true);
+	headerGroup.add(*tab.header);
+	tabs.push_back(std::move(tab));
+
+	const int index = static_cast<int>(tabs.size()) - 1;
+	if (current < 0) {
+		// Only the first tab auto-selects: adding a second tab must not steal the page the caller
+		// already showed, and it must not fire a selection change nobody caused.
+		applyCurrent(index);
+	} else if (tabs.back().page) {
+		// Later tabs arrive hidden; `applyCurrent` is what would have done it.
+		tabs.back().page->setHidden(true);
+	}
+	layout();
+	return index;
+}
+
+bool Tabber::removeTab(int index)
+{
+	if (index < 0 || index >= static_cast<int>(tabs.size())) {
+		return false;
+	}
+	headerGroup.remove(*tabs[index].header);
+	tabs.erase(tabs.begin() + index);
+	const int before = current;
+	if (tabs.empty()) {
+		applyCurrent(-1);
+	} else if (current >= static_cast<int>(tabs.size())) {
+		applyCurrent(static_cast<int>(tabs.size()) - 1);
+	} else if (current == index) {
+		applyCurrent(std::min(index, static_cast<int>(tabs.size()) - 1));
+	} else if (current > index) {
+		current = current - 1;
+	}
+	if (current != before) {
+		currentChanged.emit(this, current);
+	}
+	layout();
+	return true;
+}
+
+void Tabber::clearTabs()
+{
+	if (current != -1) {
+		current = -1;
+		currentChanged.emit(this, current);
+	}
+	headerGroup.clear();
+	tabs.clear();
+	layout();
+}
+
+const std::string& Tabber::tabTitle(int index) const noexcept
+{
+	if (index < 0 || index >= static_cast<int>(tabs.size())) {
+		return noTitle();
+	}
+	return tabs[index].title;
+}
+
+void Tabber::setTabTitle(int index, std::string title)
+{
+	if (index < 0 || index >= static_cast<int>(tabs.size())) {
+		return;
+	}
+	tabs[index].title = std::move(title);
+	tabs[index].header->setCaptionText(tabs[index].title);
+}
+
+const std::shared_ptr<Widget>& Tabber::tabPage(int index) const noexcept
+{
+	if (index < 0 || index >= static_cast<int>(tabs.size())) {
+		return noPage();
+	}
+	return tabs[index].page;
+}
+
+void Tabber::setCurrentIndex(int index)
+{
+	if (index < -1 || index >= static_cast<int>(tabs.size())) {
+		index = -1;
+	}
+	if (index == current) {
+		return;
+	}
+	applyCurrent(index);
+	currentChanged.emit(this, current);
+}
+
+void Tabber::applyCurrent(int index)
+{
+	// The group is told first so `setCheckedIndex` cannot loop back through `selectionChanged`.
+	applying = true;
+	current = index;
+	headerGroup.setCheckedIndex(index);
+	for (std::size_t i = 0; i < tabs.size(); ++i) {
+		if (tabs[i].page) {
+			tabs[i].page->setHidden(static_cast<int>(i) != index);
+		}
+	}
+	applying = false;
+	layout();
+}
+
+void Tabber::setTabberStyle(const TabberStyle& value)
+{
+	style = value;
+	layout();
+}
+
+void Tabber::setHeaderPainter(TextPainter painter)
+{
+	headerPainter = std::move(painter);
+	for (Tab& tab : tabs) {
+		tab.header->setCaptionPainter(headerPainter);
+	}
+}
+
+void Tabber::setTheme(const Theme* theme)
+{
+	themedTheme = theme;
+	for (Tab& tab : tabs) {
+		tab.header->setTheme(theme, ThemeElement::Button);
+	}
+}
+
+Button* Tabber::header(int index) noexcept
+{
+	if (index < 0 || index >= static_cast<int>(tabs.size())) {
+		return nullptr;
+	}
+	return tabs[index].header.get();
+}
+
+int Tabber::indexOfHeader(const AbstractButton* target) const noexcept
+{
+	if (target == nullptr) {
+		return -1;
+	}
+	for (std::size_t i = 0; i < tabs.size(); ++i) {
+		if (tabs[i].header.get() == target) {
+			return static_cast<int>(i);
+		}
+	}
+	return -1;
+}
+
+void Tabber::layout()
+{
+	const glm::fvec2 origin = topLeft();
+	const glm::fvec2 extent = size();
+	const float stripBottom = std::min(origin.y + style.tabHeight, origin.y + extent.y);
+	const std::size_t count = tabs.size();
+	if (count > 0) {
+		const float gaps = style.tabGap * static_cast<float>(count - 1);
+		const float width = std::max(0.0f, extent.x - gaps) / static_cast<float>(count);
+		float x = origin.x;
+		for (std::size_t i = 0; i < count; ++i) {
+			tabs[i].header->setPosition(glm::fvec2(x, origin.y),
+										glm::fvec2(x + width, stripBottom));
+			x += width + style.tabGap;
+		}
+	}
+	for (Tab& tab : tabs) {
+		if (tab.page) {
+			tab.page->setPosition(glm::fvec2(origin.x, stripBottom),
+								  glm::fvec2(origin.x + extent.x, origin.y + extent.y));
+		}
+	}
+}
+
+bool Tabber::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+					 std::uint8_t clicks)
+{
+	if (!getFlag(WidgetStateFlag::Enabled)) {
+		return true;
+	}
+	const glm::fvec2 point = topLeft() + offset;
+	for (Tab& tab : tabs) {
+		if (tab.header->contains(point)) {
+			return tab.header->onClick(point - tab.header->topLeft(), button, state, clicks);
+		}
+	}
+	if (current >= 0 && current < static_cast<int>(tabs.size()) && tabs[current].page) {
+		Widget& page = *tabs[current].page;
+		if (page.contains(point)) {
+			return page.onClick(point - page.topLeft(), button, state, clicks);
+		}
+	}
+	return true;
+}
+
+void Tabber::onPointerMove(const glm::fvec2& offset)
+{
+	const glm::fvec2 point = topLeft() + offset;
+	for (Tab& tab : tabs) {
+		if (tab.header->contains(point)) {
+			tab.header->onPointerMove(point - tab.header->topLeft());
+		} else if (tab.header->getFlag(WidgetStateFlag::InMouseFocus)) {
+			// A far-away local point clears the hover bit the header would otherwise keep.
+			tab.header->onPointerMove(glm::fvec2(-1.0f, -1.0f));
+		}
+	}
+	if (current >= 0 && current < static_cast<int>(tabs.size()) && tabs[current].page) {
+		Widget& page = *tabs[current].page;
+		page.onPointerMove(point - page.topLeft());
+	}
+}
+
+void Tabber::render(GuiRenderer& renderer)
+{
+	if (hidden()) {
+		return;
+	}
+	layout();
+	const glm::fvec2 origin = topLeft();
+	const float stripBottom = origin.y + style.tabHeight;
+	ColouredQuad strip;
+	strip.topLeft = glm::fvec2(origin.x, origin.y);
+	strip.bottomRight = glm::fvec2(origin.x + size().x, stripBottom);
+	strip.colour = style.strip;
+	renderer.render(strip);
+}
+
+void Tabber::iterateOverChildren(const ChildIterator& iterator)
+{
+	for (Tab& tab : tabs) {
+		iterator(*tab.header);
+		if (tab.page) {
+			iterator(*tab.page);
+		}
+	}
+}
+
+void Tabber::iterateOverChildren(const ConstChildIterator& iterator) const
+{
+	for (const Tab& tab : tabs) {
+		iterator(*tab.header);
+		if (tab.page) {
+			iterator(*tab.page);
+		}
+	}
+}
+
+void Tabber::timedUpdate(float)
+{
+}
+
+} // namespace Gui
+} // namespace Lotte

@@ -226,6 +226,10 @@ context.endFrame();
 | `Gui/LteScrollBar.hpp` / `.cpp` | `ScrollBar` - a `Slider` with the scrollbar parts (`ScrollTrack`/`ScrollThumb` via `setThemeElements`) and the scrollbar gesture: a press on the groove **pages** towards the pointer, only a press on the thumb drags, and the release of a page press does not jump the thumb. `pageFraction`, `pageUp()`/`pageDown()` |
 | `Gui/LteScrollArea.hpp` / `.cpp` | `ScrollArea` - the first user of the renderer clip: a content extent, a clamped offset, children placed in content space (pixels), and a render that brackets them with `pushClip(viewportRect())`/`popClip()`; bands for a vertical and a horizontal `ScrollBar`, hidden when the content fits, taken out of the viewport so content is never under a bar. It answers `rendersOwnChildren() == true`: the flat render list cannot bracket a subtree, so the area paints its own children (and the hook stops the list from recursing). Hit testing and hover are forwarded to the bars and the topmost child |
 | `Gui/LteDial.hpp` / `.cpp` | `Dial` - a rotary range control on the same `RangeValue`: `setRange`/`setValue`/`fraction`, `fractionAt(offset)` maps a pointer angle to a value (screen angles: `0` right, clockwise positive, 7:30-4:30 sweep with a bottom gap that snaps to the nearer end), a press jumps and starts a drag, and the fallback draws a face quad plus tick and needle `ColouredLine`s. A `Dial` skin from the theme replaces the face only; the needle stays the widget's |
+| `Gui/LteTabber.hpp` / `.cpp` | `Tabber` - a tab strip that *is* a `RadioGroup`: each header is a `Button` in the group, and the group's `selectionChanged` is the only path that changes the page (no second selected-index state machine). The strip divides its width equally, pages fill the rectangle below it, the current page is the only visible one, and clicks/hover are forwarded to a header or to the current page. `[gui][tabber]` pins the exclusive check state, the page visibility, the index bookkeeping on removal and the forwarding |
+| `Gui/LteDialog.hpp` / `.cpp` | `Dialog` - a `GroupBox` frame (drawn, not owned in the tree), a message `Label` and a row of `Button`s each carrying an integer result; clicking one sets `lastResult`, emits `finished(this, result)` and closes unless `setClosesOnResult(false)`. `Accepted`/`Rejected` are the conventional results; `defaultResult()` marks a confirmation, but nothing activates it yet (no focus router). `[gui][dialog]` pins the centred row geometry, the result contract and the closed/disabled swallowing |
+| `Gui/LteComboBox.hpp` / `.cpp` | `ComboBox` - a header `Button` over a `ScrollArea` of one `Button` per item. The header band is the top `headerHeight` pixels and the popup fills the rest, so the list never escapes the rectangle the scene routes to; `open()` raises `zIndex` by `ComboBoxStyle::openZIndexBoost` and scrolls the selection into view, `close()` restores it. Rows are content-space children stretched with `ScrollArea::setChildSize()`. Keyboard selection and type-ahead are deferred with the focus router |
+
 | `Gui/LteKeyEvent.hpp` | The keyboard seam Lotte states instead of taking a windowing dependency: `KeyCode` (the editing subset: arrows, Home/End, Backspace/Delete, Enter/Tab/Escape, PageUp/PageDown), `KeyModifier` as a bitmask with `hasModifier()`, `KeyEvent` and `keyCodeName()` |
 | `Gui/LteLabel.hpp` / `.cpp` | `Label`, the display primitive every other control is partly made of: one class with three content kinds (`Colour`, `Texture` from a `GuiTextureBinding` + `TextureCoordDuo` atlas region, `Text`). Text is handed to the application-installed `TextPainter` as a `TextBlock` (text, attributes, rectangle, alignment, optional caret), because glyphs come from `Text::TextRenderer` and not from `GuiRenderer`. Display-only: a click is not consumed. Animated labels are a documented TODO |
 | `Gui/LteButton.hpp` / `.cpp` | `AbstractButton` - the interaction machine almost every control inherits: `Enabled`/`Clicked`/`InMouseFocus` bits, `isDown()`/`isHovered()`, click on release inside, `pressed`/`released`/`clicked` signals, `ButtonCheckState` with checkable/tri-state/auto-exclusive modes, `hoverHighlights()` (a button may keep its idle face while hovered), a composed `Label` caption, and virtual `paintFace()`/`paintContent()`/`onPress()`/`onClicked()`. `Button` adds the themed-or-flat face. No keyboard activation until the focus router exists |
@@ -318,16 +322,15 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       scroll areas and tabbers do not need new drawing code, only new containment):
   - [x] `Dial` - a pointer-angle control on `RangeValue`, with the bottom-gap snap and the
         fallback tick/needle lines; a theme `Dial` skin replaces the face.
-  - [ ] `ComboBox` - a `Button` whose caption shows the current item plus a popup list of
-        labels, raised while open through `setZIndex`; long lists are a `ScrollArea` now that the
-        clip exists.
-  - [ ] `Dialog` - a titled panel with a body label and one or more buttons, a `result` signal
-        and a default button that Enter activates. Composition only: `GroupBox` + `Label` +
-        `Button`.
+  - [x] `ComboBox` - a header `Button` plus a popup list built on `ScrollArea`, raised while open
+        through `setZIndex`; the list stays inside the combo's own rectangle so the scene's hit
+        test reaches it.
+  - [x] `Dialog` - a `GroupBox` frame + `Label` + a row of `Button`s, an integer `finished`
+        signal and the close-on-result rule. The default button still waits for the keyboard.
   - [x] `ScrollArea` + `ScrollBar` - a clipped viewport with two page-scrolling bars; needs (and
         now uses) `GuiRenderer::pushClip`/`popClip` and `Renderable::rendersOwnChildren()`. Wheel
         scrolling waits for the scene to forward `SDL_MOUSEWHEEL` and hit-test the area first.
-  - [ ] `Tabber` - a row of buttons with `RadioGroup`'s exclusivity and one visible page per tab.
+  - [x] `Tabber` - a row of `Button`s made exclusive by `RadioGroup`, with one visible page per tab.
   - [ ] Layouts (row, column, form, grid) and item views (table, tree) - deferred together with
         the item model they would need; `LteGroupBox` documents why children keep absolute
         rectangles until then.
