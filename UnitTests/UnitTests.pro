@@ -435,10 +435,13 @@ SOURCES += \
     tests/CursorTests.cpp \
     tests/DocumentationTests.cpp \
     tests/ElvavenaUtilTests.cpp \
+    tests/FixedPointStringTests.cpp \
     tests/FontRoundTripTests.cpp \
     tests/ForwardPassTests.cpp \
     tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
+    tests/GuiControlTests.cpp \
+    tests/GuiInputControlTests.cpp \
     tests/GuiSliderTests.cpp \
     tests/GuiViewportTests.cpp \
     tests/GuiWidgetTests.cpp \

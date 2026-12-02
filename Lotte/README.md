@@ -222,6 +222,14 @@ context.endFrame();
 | `Gui/LteTexturedWidget.hpp` / `.cpp` | Concrete display-only `TexturedWidget`: `GuiTextureBinding` plus an 8-entry `TextureCoordDuo` atlas table indexed by `Widget::stateIndex()`, rendered through `TexturedQuad`; click/animation/child hooks are no-ops for subclasses to override |
 | `Gui/LteGuiViewport.hpp` / `.cpp` | `GuiViewport` - the resolution-independent mapping: a virtual canvas (`ViewportSettings::canvas`, e.g. 800x600) fitted into the framebuffer by one uniform factor (`fit` keeps the whole canvas and letterboxes, `fill` covers the window and crops). It reports `scale` (real pixels per canvas unit), `visibleSize()` (the canvas the window shows, which grows when the window is not the canvas aspect) and `canvasOrigin()` (centred, negative when cropped), and converts points, lengths and `0..1` fractions in both directions. `uiScale` is a multiplier on the fitted factor; `minimumScale`/`maximumScale` are opt-in clamps, the seam a "big screens get more room" policy would plug into |
 | `Gui/LteSlider.hpp` / `.cpp` | `Slider` - the first continuous control: `minimum`/`maximum`/optional `step` with snapping and clamping, thumb-centre pointer mapping (press jumps and starts a drag, `onPointerMove()` continues it), horizontal or vertical travel, and a `valueChanged` signal that only fires on a real change. It draws through `ThemeElement::SliderTrack`/`SliderThumb` when the theme has them and falls back to `SliderStyle` quads otherwise |
+| `Gui/LteKeyEvent.hpp` | The keyboard seam Lotte states instead of taking a windowing dependency: `KeyCode` (the editing subset: arrows, Home/End, Backspace/Delete, Enter/Tab/Escape, PageUp/PageDown), `KeyModifier` as a bitmask with `hasModifier()`, `KeyEvent` and `keyCodeName()` |
+| `Gui/LteLabel.hpp` / `.cpp` | `Label`, the display primitive every other control is partly made of: one class with three content kinds (`Colour`, `Texture` from a `GuiTextureBinding` + `TextureCoordDuo` atlas region, `Text`). Text is handed to the application-installed `TextPainter` as a `TextBlock` (text, attributes, rectangle, alignment, optional caret), because glyphs come from `Text::TextRenderer` and not from `GuiRenderer`. Display-only: a click is not consumed. Animated labels are a documented TODO |
+| `Gui/LteButton.hpp` / `.cpp` | `AbstractButton` - the interaction machine almost every control inherits: `Enabled`/`Clicked`/`InMouseFocus` bits, `isDown()`/`isHovered()`, click on release inside, `pressed`/`released`/`clicked` signals, `ButtonCheckState` with checkable/tri-state/auto-exclusive modes, `hoverHighlights()` (a button may keep its idle face while hovered), a composed `Label` caption, and virtual `paintFace()`/`paintContent()`/`onPress()`/`onClicked()`. `Button` adds the themed-or-flat face. No keyboard activation until the focus router exists |
+| `Gui/LteCheckBox.hpp` / `.cpp` | `CheckBox` = `AbstractButton` + a glyph + the caption label, with `CheckBoxStyle` (box, mark, size, gap) and a theme skin path (`CheckBox`/`TickBox`). `RadioButton` = `CheckBox` with a dot glyph that cannot be clicked off. `RadioGroup` keeps one member checked through each member's `toggled` signal (`ScopedConnection`, so a dead button is never delivered to) and exposes `checkedIndex()`/`setCheckedIndex()`/`selectionChanged` |
+| `Gui/LteProgressBar.hpp` / `.cpp` | `ProgressBar`: a display-only track and fill over `[minimum, maximum]`, horizontal (left-to-right) or vertical (bottom-up, like a vertical slider), themed through `ProgressTrack`/`ProgressFill` or `ProgressBarStyle`. The percentage caption is composed, not built in - a number format belongs to the spin box |
+| `Gui/LteGroupBox.hpp` / `.cpp` | `GroupBox`, the container primitive: a titled frame (style or `Panel` skin) that owns children through `std::shared_ptr` in insertion order, with the `RootNode`'s add/remove/iterate API and the title as a composed `Label`. Children keep the rectangles they were given; layout is deliberately deferred |
+| `Gui/LteTextInput.hpp` / `.cpp` | `TextInput`, the one interactive control that is not a button: a UTF-8 `std::string` buffer, a byte caret that always sits on a code-point boundary, single-line and multi-line shapes (one flag), `keyPress(const KeyEvent&)` for the editing keys and `insertText()` for the backend's text events, `maxLength`, read-only mode, focus + caret blink (`timedUpdate`), `textChanged`/`returnPressed`/`editingFinished`/`focusChanged`, and a `TextPainter` block that carries the caret position. Selection, clipboard and the context menu are documented TODOs |
+| `Gui/LteSpinBox.hpp` / `.cpp` | `SpinBox`, the composite the family was built for: a `TextInput`, two `Button`s and a **type-erased** `SpinBoxValue` (`makeSpinBoxValue<T>()` for every fixed-width integer, `float`, `double` and `Elv::Util::fixed_point`; a new numeric domain is a new model, never a new widget class). Range, step snapping, radix 2-36 (`to_chars`/`from_chars`, exact decimal text for fixed point), buttons-only mode (`setEditable(false)`) and the button pair on any side. Parts are children of the node, so the render list draws them |
 | `Gui/LteGuiRootNode.hpp` / `.cpp` | Owning `RootNode`: shared-child vector, duplicate/null rejection, add/remove/clear APIs, insertion-order iteration and a no-op own render |
 | `Gui/LteTheme.hpp` | Abstract `Theme` contract: `ThemeElement`/`ThemeTextRole` enums, `ThemeSkin` with UV/tint/nine-slice source rectangle, `ThemeMetrics` and pure `skin()`/`textStyle()`/`metrics()` queries, plus an overridable `elementTextStyle()` that exposes an element's own `text` block (a widget that draws its own caption asks for it and falls back to the label role) |
 | `Gui/LteThemeCss.hpp` / `.cpp` | Turns a theme document's CSS declaration block into a text style, metrics and atlas hints through libcss: the explicit JSON values become a `* { ... }` rule, the document's block follows it, and the computed padding/border/colour come back as `ThemeMetrics` and `GuiAtlasSettings` (bevel + face tint). Resolved once in `DefinitionTheme`, so no widget ever parses CSS while drawing |
@@ -272,11 +280,61 @@ However, this decision is to be revisited in the future - just like [the potenti
 5. `commitUploads` publishes the Kaldi handle, or `failUploads` records the backend
    rejection. Eviction follows the same record/commit/fail cycle.
 
+
+### The 2D control family is a composition tree, not a class zoo
+
+The controls added for the GUI share one rule: a control that looks like two things is **two
+things**, not a new drawing path. That is what keeps the family small and what makes the next
+control cheap to add:
+
+```text
+Widget
+ +-- Label                     (colour | atlas region | text through TextPainter)
+ +-- AbstractButton            (press/release/click, hover, checkable, caption Label)
+ |    +-- Button               (+ themed or flat face)
+ |    +-- CheckBox             (+ glyph box, caption shifted past it)
+ |         +-- RadioButton     (+ dot glyph, cannot be clicked off)
+ +-- ProgressBar               (track + fill, display only)
+ +-- GroupBox                  (frame + title Label, owns children)
+ +-- TextInput                 (buffer + caret + KeyEvent seam)
+ +-- SpinBox                   (= TextInput + 2 x Button + SpinBoxValue)
+```
+
+Text is the one thing that is *not* a quad: every control that shows text owns a `Label`, and the
+application installs a single `TextPainter` over its `Text::TextRenderer`. That is why a check
+box, a combo box and a dialog will all agree on typography without knowing what a glyph is.
+
+
 ## TODOs and known gaps
 
 - [x] A concrete GUI renderer exists (`Gui/LteKaldiGuiRenderer`) for the 2D primitive
       vocabulary: coloured/textured/gradient quads, triangles and lines, batched per
       pipeline and flushed on texture change.
+- [ ] **The remaining 2D controls**, all compositions of the primitives above (the dialogs,
+      scroll areas and tabbers do not need new drawing code, only new containment):
+  - [ ] `Dial` - an `AbstractButton` drag model with an angle: a value in a range, the pointer's
+        angle around the centre as input, arc/pointer painting, `ThemeElement::Dial` skins.
+  - [ ] `ComboBox` - a `Button` whose caption shows the current item plus a popup list of
+        labels; needs the raised z-index the render list already supports, and the scroll area
+        below for long lists.
+  - [ ] `Dialog` - a titled panel with a body label and one or more buttons, a `result` signal
+        and a default button that Enter activates. Composition only: `GroupBox` + `Label` +
+        `Button`.
+  - [ ] `ScrollArea` + `ScrollBar` - a viewport that offsets and clips children. **Clipping is
+        the one missing primitive**: `GuiRenderer` has no scissor, and a batcher cannot honour
+        one without a flush on the boundary. `ScrollBar` itself is a `Slider` with
+        `ScrollTrack`/`ScrollThumb` skins.
+  - [ ] `Tabber` - a row of buttons with `RadioGroup`'s exclusivity and one visible page per tab.
+  - [ ] Layouts (row, column, form, grid) and item views (table, tree) - deferred together with
+        the item model they would need; `LteGroupBox` documents why children keep absolute
+        rectangles until then.
+  - [ ] A focus router, and with it keyboard activation (Space/Enter on a focused button) and
+        Tab traversal. The seam exists (`KeyEvent`), the traversal policy does not.
+  - [ ] Selection and clipboard in `TextInput` (Shift+arrows, Ctrl+A/C/X/V), a mouse caret
+        position (needs glyph metrics from the painter), hover cursors, and the right-click
+        Copy/Paste menu.
+  - [ ] Nine-slice skin expansion (`ThemeSkin::slice` is parsed and ignored today; every control
+        draws a skin as one quad), animated labels, and indeterminate progress bars.
 - [ ] **No renderer**: no camera, no render target, no 3D scene, no post-processing. A
       **material system exists** (`Material/LteMaterialModel`, the `.lss` surface scripts and
       the opt-in glTF importer, see [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md))

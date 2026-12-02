@@ -14,6 +14,11 @@
 #include <Elvavena/Io/ElvDataStream.hpp>
 #include <concepts>
 #include <type_traits>
+#include <cstddef>
+#include <istream>
+#include <ostream>
+#include <string>
+#include <string_view>
 #if __cplusplus <= 199711L
   #error This library needs at least a C++11 compliant compiler
 #endif
@@ -1208,18 +1213,187 @@ struct fixed_point {
 	}
 
 	/** @} */
+
+	/**
+	 * @name Exact decimal strings
+	 * @{
+	 */
+
+	/**
+	 * @brief Converts the stored bits to their exact base-10 expansion.
+	 * @tparam CharT Character type of the result (`char`, `wchar_t`, ...).
+	 * @return The exact decimal string, sign included; `"0"` for zero.
+	 *
+	 * A binary fraction always terminates in base 10 - every set bit of the fraction
+	 * contributes one terminating digit - so this is finite and *exact*, not the
+	 * shortest string that round-trips. That is the point: a value parsed with
+	 * @ref from_exact_string and printed here gives back its own bits, which is what a
+	 * spin box, a save file or a test needs. `to_double()` is the lossy spelling.
+	 *
+	 * `fraction_bits <= 61` is the supported range, because one decimal digit needs a
+	 * 64-bit limb plus four carry bits; a wider fraction would need a 128-bit
+	 * intermediate. Every alias in this header (`fixed16`/`fixed32`/`fixed64`) uses
+	 * `bits / 2`, so only a caller that deliberately chooses a wider fraction is
+	 * affected, and the `static_assert` says so at compile time.
+	 */
+	template <class CharT = char>
+	[[nodiscard]] std::basic_string<CharT> to_exact_string() const {
+		using U = std::make_unsigned_t<container_t>;
+		static_assert(static_cast<unsigned>(fraction_bits) <= 61u,
+			"to_exact_string needs a 128-bit intermediate above 61 fraction bits");
+
+		U raw = static_cast<U>(to_raw());
+		bool isNegative = false;
+		if constexpr (std::is_signed_v<container_t>) {
+			if (to_raw() < 0) {
+				// Unsigned negation: the signed one is undefined for the minimum value.
+				isNegative = true;
+				raw = static_cast<U>(~raw + U(1));
+			}
+		}
+
+		const unsigned fractionBits = static_cast<unsigned>(fraction_bits);
+		const U fractionMask = fractionBits >= static_cast<unsigned>(bits)
+			? static_cast<U>(~U(0))
+			: static_cast<U>((static_cast<U>(1) << fractionBits) - U(1));
+		U whole = static_cast<U>(raw >> fractionBits);
+		U fraction = static_cast<U>(raw & fractionMask);
+
+		std::basic_string<CharT> result;
+		if (isNegative && raw != 0)
+			result.push_back(CharT('-'));
+
+		// Whole part, most significant digit first: collect backwards, then append.
+		CharT digits[24];
+		std::size_t digitCount = 0;
+		do {
+			digits[digitCount++] = static_cast<CharT>('0' + static_cast<char>(whole % 10u));
+			whole = static_cast<U>(whole / 10u);
+		} while (whole != 0);
+		while (digitCount > 0)
+			result.push_back(digits[--digitCount]);
+
+		if (fraction != 0) {
+			result.push_back(CharT('.'));
+			// One exact decimal digit per iteration; a binary fraction is finite in base 10,
+			// so the loop cannot run out of fraction without finishing the expansion.
+			for (unsigned step = 0; step < fractionBits && fraction != 0; ++step) {
+				// fraction * 10 == (fraction << 3) + (fraction << 1), kept in two halves so
+				// the product cannot overflow the 64-bit limb.
+				const std::uint64_t low = static_cast<std::uint64_t>(fraction);
+				const std::uint64_t shifted3 = low << 3;
+				const std::uint64_t shifted1 = low << 1;
+				const std::uint64_t productLow = shifted3 + shifted1;
+				const std::uint64_t productHigh =
+					(low >> 61) + (low >> 63) + (productLow < shifted3 ? 1u : 0u);
+				const std::uint64_t digit = fractionBits == 0u
+					? 0u
+					: ((productHigh << (64u - fractionBits)) | (productLow >> fractionBits));
+				result.push_back(static_cast<CharT>('0' + static_cast<char>(digit)));
+				fraction = static_cast<U>(productLow & fractionMask);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * @brief Parses an exact base-10 decimal string into the nearest representable value.
+	 * @tparam CharT,Traits Character type and traits of the input.
+	 * @param text Digits, an optional leading `+`/`-` and an optional `.` fraction.
+	 * @return The parsed value; zero when @p text contains no digit at all.
+	 *
+	 * This is the inverse of @ref to_exact_string, so `from(to(1.375))` is bit-exact.
+	 * Parsing stops at the first character that is neither a digit nor the decimal
+	 * point (`"12px"` is `12`, `"1.5.5"` is `1.5`). At most 18 fractional digits are
+	 * consumed - beyond that the remainder does not fit the 64-bit numerator the
+	 * converter uses - and the value is then rounded to nearest (half away from zero)
+	 * into the binary fraction rather than silently truncated.
+	 */
+	template <class CharT, class Traits>
+	[[nodiscard]] static fixed_point from_exact_string(std::basic_string_view<CharT, Traits> text) {
+		using U = std::make_unsigned_t<container_t>;
+		const unsigned fractionBits = static_cast<unsigned>(fraction_bits);
+
+		std::size_t at = 0;
+		bool isNegative = false;
+		if (at < text.size() && (text[at] == CharT('-') || text[at] == CharT('+'))) {
+			isNegative = text[at] == CharT('-');
+			++at;
+		}
+
+		U whole = 0;
+		while (at < text.size() && text[at] >= CharT('0') && text[at] <= CharT('9')) {
+			whole = static_cast<U>(whole * 10u + static_cast<U>(text[at] - CharT('0')));
+			++at;
+		}
+
+		U fraction = 0;
+		if (at < text.size() && text[at] == CharT('.')) {
+			++at;
+			std::uint64_t numerator = 0;
+			std::uint64_t denominator = 1;
+			int digits = 0;
+			while (at < text.size() && text[at] >= CharT('0') && text[at] <= CharT('9')) {
+				if (digits < 18) {
+					numerator = numerator * 10u
+						+ static_cast<std::uint64_t>(text[at] - CharT('0'));
+					denominator *= 10u;
+					++digits;
+				}
+				++at;
+			}
+
+			// base-10 fraction -> binary fraction, one bit at a time
+			for (unsigned bit = 0; bit < fractionBits; ++bit) {
+				numerator *= 2u;
+				if (numerator >= denominator) {
+					fraction |= static_cast<U>(static_cast<U>(1) << (fractionBits - 1u - bit));
+					numerator -= denominator;
+				}
+			}
+			// Round to nearest: the next bit decides whether the remainder was a half or more.
+			numerator *= 2u;
+			if (numerator >= denominator) {
+				fraction = static_cast<U>(fraction + U(1));
+				const U overflow = static_cast<U>(static_cast<U>(1) << fractionBits);
+				if (fractionBits > 0u && fraction >= overflow) {
+					fraction = 0;
+					whole = static_cast<U>(whole + U(1));
+				}
+			}
+		}
+
+		U raw = static_cast<U>((whole << fractionBits) | fraction);
+		if (isNegative && raw != 0)
+			raw = static_cast<U>(~raw + U(1)); // two's-complement negation, unsigned
+		return from_raw(static_cast<container_t>(raw));
+	}
+
+	/**
+	 * @brief Parses an exact base-10 decimal string held in a `std::basic_string`.
+	 * @param text String to parse; the view overload documents the accepted grammar.
+	 */
+	template <class CharT, class Traits, class Allocator>
+	[[nodiscard]] static fixed_point from_exact_string(
+			const std::basic_string<CharT, Traits, Allocator>& text) {
+		return from_exact_string<CharT, Traits>(std::basic_string_view<CharT, Traits>(text));
+	}
+
+	/** @} */
 };
 
 template <typename container_t, container_t fraction_bits, class CharT, class Traits = std::char_traits<CharT>>
 std::basic_ostream<CharT,Traits>& operator<<(std::basic_ostream<CharT,Traits>& left, const fixed_point<container_t, fraction_bits>& right) {
-	return left << right.to_double();
+	// The exact expansion, not the shortest one: the stored value is a binary fraction,
+	// and a caller that writes and reads it back must get the same bits back.
+	return left << right.template to_exact_string<CharT>();
 }
 template <typename container_t, container_t fraction_bits, class CharT, class Traits = std::char_traits<CharT>>
-/** @brief Documents the operator helper. */
-std::basic_istream<CharT,Traits>& operator>>(std::basic_istream<CharT,Traits>& left, const fixed_point<container_t, fraction_bits>& right) {
-	double tmp;
-	left >> tmp;
-	right = fixed_point<container_t, fraction_bits>::from_double(tmp);
+/** @brief Reads one whitespace-delimited token and parses it exactly. */
+std::basic_istream<CharT,Traits>& operator>>(std::basic_istream<CharT,Traits>& left, fixed_point<container_t, fraction_bits>& right) {
+	std::basic_string<CharT, Traits> token;
+	left >> token;
+	right = fixed_point<container_t, fraction_bits>::template from_exact_string<CharT, Traits>(token);
 	return left;
 }
 template <typename container_t, container_t fraction_bits, Endian endianness>

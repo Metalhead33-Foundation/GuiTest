@@ -309,8 +309,10 @@ failure this section exists to catch.
 | [`ElvEndianness.hpp`](../Elvavena/Util/ElvEndianness.hpp) | `Endian`, `_endianness_swp` | is this host big-endian, and how do I swap? |
 | [`ElvEventLoop.hpp`](../Elvavena/Util/ElvEventLoop.hpp) | `EventLoop` | what is the base loop for timers and callbacks? |
 | [`ElvException.hpp`](../Elvavena/Util/ElvException.hpp) | `Exception` | what exception do the modules throw? |
-| [`ElvFixedPoint.hpp`](../Elvavena/Util/ElvFixedPoint.hpp) | `fixed_point`, `fixed16`, `fixed32`, `fixed64` | how do I do arithmetic with an explicit fraction bit count? |
+| [`ElvFixedPoint.hpp`](../Elvavena/Util/ElvFixedPoint.hpp) | `fixed_point`, `fixed16`, `fixed32`, `fixed64`; `to_exact_string` / `from_exact_string` for an exact decimal round trip | how do I do arithmetic with an explicit fraction bit count? |
+| [`ElvFixedPointStr.hpp`](../Elvavena/Util/ElvFixedPointStr.hpp) | `to_exact_string`, `from_exact_string` (free-function spellings over `std::basic_string`) | how do I print or parse a fixed-point value exactly instead of as a `double`? |
 | [`ElvFixedPointMath.hpp`](../Elvavena/Util/ElvFixedPointMath.hpp) | `fixed_point_math`, `fixed_norm`, `fmath16`, `fmath32`, `fmath64` | where are sqrt/trig for fixed-point values? |
+| [`r128.h`](../Elvavena/Util/r128.h) | `R128`, `r128*` | where is 128-bit (64.64) arithmetic, for a value a 64-bit integer cannot hold? |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/ElvFixedStack.hpp) | `FixedStack` | how do I get frame scratch with LIFO lifetime and no allocation? |
 | [`ElvFreelist.hpp`](../Elvavena/Util/ElvFreelist.hpp) | `FixedFreeListAllocator`, `StaticFreeListAllocator`, `DynamicFreeListAllocator`, `ContiguousFreeListAllocator`, `FreelistMemoryManager` | which free-list allocator fits this lifetime? |
 | [`ElvFrustum.hpp`](../Elvavena/Util/ElvFrustum.hpp) | `Frustum`, `ClipDepthRange`, `cullByFrustum` | how do I extract planes and cull a span of volumes generically? |

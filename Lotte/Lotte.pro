@@ -70,6 +70,13 @@ SOURCES += \
     Gui/LteSlider.cpp \
     Gui/LteGuiViewport.cpp \
     Gui/LteThemeCss.cpp \
+    Gui/LteLabel.cpp \
+    Gui/LteButton.cpp \
+    Gui/LteCheckBox.cpp \
+    Gui/LteProgressBar.cpp \
+    Gui/LteGroupBox.cpp \
+    Gui/LteTextInput.cpp \
+    Gui/LteSpinBox.cpp \
     Material/LteMaterialModel.cpp \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
@@ -127,6 +134,14 @@ HEADERS += \
     Gui/LteSlider.hpp \
     Gui/LteGuiViewport.hpp \
     Gui/LteThemeCss.hpp \
+    Gui/LteKeyEvent.hpp \
+    Gui/LteLabel.hpp \
+    Gui/LteButton.hpp \
+    Gui/LteCheckBox.hpp \
+    Gui/LteProgressBar.hpp \
+    Gui/LteGroupBox.hpp \
+    Gui/LteTextInput.hpp \
+    Gui/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \
     Material/LteShading.hpp \
     Material/LteSurfaceScript.hpp \

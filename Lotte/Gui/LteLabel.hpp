@@ -1,0 +1,216 @@
+#ifndef LTELABEL_HPP
+#define LTELABEL_HPP
+/**
+ * @file LteLabel.hpp
+ * @brief The display primitive: a colour, a texture region, or a line of text.
+ *
+ * A label is the first *leaf* control of the GUI layer and the thing every other control is
+ * partly made of: a button's caption, a check box's text, a dialog's message and a combo box's
+ * current item are all labels. Keeping it one class with three content kinds - instead of a
+ * `TextLabel` and an `ImageLabel` - is what lets a caller swap "the same label, now an icon"
+ * without changing the composed widget.
+ *
+ * @section lte_label_text How text reaches the screen
+ *
+ * Text is not drawn with `GuiRenderer`: the GUI renderer's vocabulary is quads and triangles,
+ * while glyphs come from `Text::TextRenderer` (SDF atlas pages, its own pipeline, its own upload
+ * timing). A widget therefore cannot paint text by itself, and pretending otherwise is how a
+ * second text renderer gets written. The seam is @ref Lotte::Gui::TextPainter the application owns a text
+ * renderer, installs a callback, and the label hands it the text, the attributes, the rectangle
+ * and the alignment.
+ *
+ * Until a painter is installed a text label paints nothing, which is the honest state for a
+ * headless test or a build with no font loaded. @ref Lotte::Gui::Label::textBlock still reports exactly what
+ * would have been handed over, so the composition is testable without a GPU.
+ *
+ * @section lte_label_image The texture case
+ *
+ * A texture label draws one `ColouredTexturedQuad` from @ref Lotte::Gui::GuiTextureBinding and an atlas
+ * rectangle, which is the "partial view inside a texture atlas" case (an icon, a frame, a logo).
+ * The whole texture is the default rectangle, so a plain image needs no UV plumbing.
+ * **Animated labels are deliberately not here** - an animated texture needs a frame table and a
+ * clock, and both belong to whatever owns the animation (a future sprite/state node), not to the
+ * primitive. `timedUpdate()` exists for that node to drive, and the TODO is recorded in the
+ * module README rather than half-implemented here.
+ *
+ * @section lte_label_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the quad vocabulary | `GuiRenderer::render(const ColouredQuad&)` / `(const ColouredTexturedQuad&)` | a second draw interface |
+ * | an atlas rectangle | `TextureCoordDuo` (`LteTexturedWidget.hpp`) | another two-UV pair |
+ * | the text styling | `Text::TextAttributes` | a label-only font struct |
+ * | the text output | @ref Lotte::Gui::TextPainter, installed by the application over `Text::TextRenderer` | a text renderer inside the GUI |
+ * | geometry and visibility | `Gui::Widget` | a second node base |
+ * | the atlas binding | `GuiTextureBinding` | a texture handle pair |
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteTexturedWidget.hpp>
+#include <Lotte/Gui/LteWidget.hpp>
+#include <Lotte/Text/LteTextAttributes.hpp>
+#include <glm/glm.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+
+namespace Lotte {
+namespace Gui {
+
+/** @brief Horizontal placement of a label's content inside its rectangle. */
+enum class LabelAlign : std::uint8_t {
+	Left,   /**< Start at the left edge. */
+	Centre, /**< Centre horizontally. */
+	Right   /**< End at the right edge. */
+};
+
+/** @brief What a @ref Lotte::Gui::Label draws. */
+enum class LabelContent : std::uint8_t {
+	None,    /**< Draw nothing; useful as a spacer or a placeholder. */
+	Colour,  /**< A solid fill of @ref Lotte::Gui::Label::colour. */
+	Texture, /**< One quad from an atlas region. */
+	Text     /**< A text run, handed to the @ref Lotte::Gui::TextPainter. */
+};
+
+/**
+ * @brief Everything a text painter needs to draw one label's line.
+ *
+ * The block is *what the label would have drawn*, not a layout: the painter decides the font
+ * metrics, the line breaking and the run order, because it owns the text renderer that knows
+ * them. `topLeft`/`bottomRight` are window pixels, the same space the GUI renderer draws in, and
+ * a painter is expected to centre the line vertically inside the box - that is what a caption in
+ * a control row wants.
+ *
+ * `caret` is the one field a *text label* never sets: an editable field names the byte offset the
+ * caret sits at (and whether it is in its visible blink phase), because only the painter knows
+ * where a byte offset lands in pixels. A painter that ignores it draws read-only text, which is
+ * exactly right for a label.
+ */
+struct TextBlock {
+	/** @brief Sentinel for "no caret" in @ref caret. */
+	static constexpr std::size_t NoCaret = ~std::size_t(0);
+	/** @brief The text, UTF-8. */
+	std::string text;
+	/** @brief Attributes the label asks for. */
+	Text::TextAttributes attributes;
+	/** @brief Top-left corner of the label in window pixels. */
+	glm::fvec2 topLeft { 0.0f };
+	/** @brief Bottom-right corner of the label in window pixels. */
+	glm::fvec2 bottomRight { 0.0f };
+	/** @brief Horizontal placement inside the box. */
+	LabelAlign align = LabelAlign::Left;
+	/** @brief Byte offset a caret should be drawn at, or @ref NoCaret. */
+	std::size_t caret = NoCaret;
+	/** @brief Whether that caret is currently visible (a blink phase, or focus lost). */
+	bool caretVisible = false;
+};
+
+/** @brief Callback that draws one @ref Lotte::Gui::TextBlock; see the file documentation. */
+using TextPainter = std::function<void(const TextBlock&, GuiRenderer&)>;
+
+/**
+ * @brief A display-only control: a colour, an atlas region, or a line of text.
+ *
+ * A label does not consume clicks (`onClick()` returns false), so a scene's hit test passes
+ * through it to whatever is under it. A *clickable* label is a @ref Lotte::Gui::Button with no
+ * face - the "text that reacts to the pointer" case @ref Lotte::Gui::AbstractButton documents.
+ */
+class MH_LOTTE_API Label : public Widget {
+public:
+	/** @brief Creates an empty label with no content. */
+	Label();
+	/** @brief Creates a text label. */
+	explicit Label(std::string text);
+
+	/// @name Content
+	///@{
+	/** @brief What the label draws. */
+	LabelContent content() const noexcept { return contentKind; }
+	/** @brief Switches the content kind; the other contents are kept, so switching back is free. */
+	void setContent(LabelContent kind) noexcept { contentKind = kind; }
+	///@}
+
+	/// @name Text
+	///@{
+	/** @brief The text; empty for a non-text label. */
+	const std::string& text() const noexcept { return labelText; }
+	/** @brief Replaces the text and switches to @ref Lotte::Gui::LabelContent::Text. */
+	void setText(std::string value);
+	/** @brief Styling the painter is asked to use. */
+	const Text::TextAttributes& attributes() const noexcept { return textAttributes; }
+	/** @brief Replaces the styling. */
+	void setAttributes(const Text::TextAttributes& value) noexcept { textAttributes = value; }
+	/** @brief Horizontal placement of the text inside the rectangle. */
+	LabelAlign align() const noexcept { return textAlign; }
+	/** @brief Replaces the horizontal placement. */
+	void setAlign(LabelAlign value) noexcept { textAlign = value; }
+	/** @brief The painter that draws text, or an empty function. */
+	const TextPainter& painter() const noexcept { return textPainter; }
+	/** @brief Installs the painter; an empty function leaves text labels invisible. */
+	void setPainter(TextPainter value) noexcept { textPainter = std::move(value); }
+	/** @brief The block handed to the painter on the last @ref render. */
+	const TextBlock& textBlock() const noexcept { return lastBlock; }
+	///@}
+
+	/// @name Colour and texture
+	///@{
+	/** @brief Fill/tint colour. */
+	const glm::fvec4& colour() const noexcept { return fillColour; }
+	/** @brief Replaces the fill/tint colour. */
+	void setColour(const glm::fvec4& value) noexcept { fillColour = value; }
+	/** @brief The texture and sampler a texture label draws with. */
+	const GuiTextureBinding& binding() const noexcept { return textureBinding; }
+	/** @brief Replaces the texture and sampler. */
+	void setBinding(GuiTextureBinding value) noexcept { textureBinding = value; }
+	/** @brief Atlas rectangle: top-left and bottom-right UV. */
+	const TextureCoordDuo& atlasRect() const noexcept { return atlasRegion; }
+	/** @brief Replaces the atlas rectangle and switches to @ref Lotte::Gui::LabelContent::Texture. */
+	void setAtlasRect(const TextureCoordDuo& region) noexcept;
+	/** @brief Uses the whole texture as the atlas rectangle. */
+	void clearAtlasRect() noexcept;
+	///@}
+
+	/// @name Widget
+	///@{
+	/** @brief Display-only: a click is not consumed. */
+	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+				 std::uint8_t clicks) override;
+	/** @brief Paints the content according to @ref content. */
+	void render(GuiRenderer& renderer) override;
+	/** @brief Leaves: no children. */
+	void iterateOverChildren(const ChildIterator& iterator) override;
+	/** @brief Leaves: no children. */
+	void iterateOverChildren(const ConstChildIterator& iterator) const override;
+	///@}
+
+protected:
+	/** @brief No animation yet; an animated label needs the frame table this primitive defers. */
+	void timedUpdate(float deltaSeconds) override;
+
+private:
+	/** @brief What is drawn. */
+	LabelContent contentKind = LabelContent::None;
+	/** @brief Text of a @ref Lotte::Gui::LabelContent::Text label. */
+	std::string labelText;
+	/** @brief Styling handed to the painter. */
+	Text::TextAttributes textAttributes;
+	/** @brief Horizontal placement inside the rectangle. */
+	LabelAlign textAlign = LabelAlign::Left;
+	/** @brief Application-installed text painter. */
+	TextPainter textPainter;
+	/** @brief The block produced by the last render. */
+	TextBlock lastBlock;
+	/** @brief Fill or tint colour. */
+	glm::fvec4 fillColour { 1.0f };
+	/** @brief Texture a @ref Lotte::Gui::LabelContent::Texture label samples. */
+	GuiTextureBinding textureBinding;
+	/** @brief Atlas rectangle of a @ref Lotte::Gui::LabelContent::Texture label. */
+	TextureCoordDuo atlasRegion {};
+};
+
+} // namespace Gui
+} // namespace Lotte
+
+#endif // LTELABEL_HPP
