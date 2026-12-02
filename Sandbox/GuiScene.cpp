@@ -483,9 +483,9 @@ void GuiScene::relayoutLabels()
 	if (!labelLayoutService) {
 		return;
 	}
-	for (const LabelPtr& label : labels) {
+	forEachLabel([&](const LabelPtr& label) {
 		if (!label || !label->dirty()) {
-			continue;
+			return;
 		}
 		Lotte::Text::TextLayout laidOut = labelLayoutService(*label);
 		// The service produces glyphs around the origin; placing them inside the
@@ -508,34 +508,34 @@ void GuiScene::relayoutLabels()
 			laidOut.translate(glm::fvec2(x, y) - bounds.min);
 		}
 		label->setLayout(std::move(laidOut));
-	}
+	});
 }
 
 bool GuiScene::prepareText(Lotte::Text::TextRenderer& renderer)
 {
 	relayoutLabels();
 	bool recorded = false;
-	for (const LabelPtr& label : labels) {
+	forEachLabel([&](const LabelPtr& label) {
 		if (!label || label->hidden() || label->layout().glyphs.empty()) {
-			continue;
+			return;
 		}
 		// `prepare()` records atlas create/update work; the caller submits it before
 		// beginFrame(), which is why this is separate from `renderText()`.
 		if (renderer.prepare(label->layout())) {
 			recorded = true;
 		}
-	}
+	});
 	return recorded;
 }
 
 void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 {
-	for (const LabelPtr& label : labels) {
+	forEachLabel([&](const LabelPtr& label) {
 		if (!label || label->hidden() || label->layout().glyphs.empty()) {
-			continue;
+			return;
 		}
 		renderer.render(label->layout());
-	}
+	});
 }
 
 void GuiScene::setMousePosition(glm::fvec2 position)
@@ -576,6 +576,109 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 			// clears its pressed state, and let it decide what that means.
 			widget->onClick(position - widget->topLeft(), button, 0u, clicks);
 		}
+	}
+}
+
+void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
+{
+	if (!widget) return;
+	if (std::find(buttons.begin(), buttons.end(), widget) != buttons.end()) return;
+	buttons.push_back(widget);
+	root.addChild(widget);
+}
+
+Lotte::Gui::TextPainter GuiScene::textPainter()
+{
+	// The painter only *collects*: text is laid out and uploaded by the text pass, which runs
+	// before the frame opens (see `drawTextBlock`).
+	return [this](const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer&) {
+		drawTextBlock(block);
+	};
+}
+
+void GuiScene::drawTextBlock(const Lotte::Gui::TextBlock& block)
+{
+	if (block.text.empty()) return;
+	PaintedText painted;
+	painted.text = block.text;
+	painted.attributes = block.attributes;
+	painted.topLeft = glm::min(block.topLeft, block.bottomRight);
+	painted.bottomRight = glm::max(block.topLeft, block.bottomRight);
+	switch (block.align) {
+		case Lotte::Gui::LabelAlign::Left: painted.align = LabelAlign::Left; break;
+		case Lotte::Gui::LabelAlign::Centre: painted.align = LabelAlign::Centre; break;
+		case Lotte::Gui::LabelAlign::Right: painted.align = LabelAlign::Right; break;
+	}
+	paintedText.push_back(std::move(painted));
+}
+
+void GuiScene::beginTextFrame()
+{
+	transientLabels.clear();
+	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
+	transientLabels.reserve(paintedText.size());
+	for (const PaintedText& painted : paintedText) {
+		auto label = std::make_shared<ScriptLabel>(painted.text, painted.attributes);
+		label->setBox(painted.topLeft, painted.bottomRight);
+		label->setAlign(painted.align);
+		label->setPixelScale(pixelScale);
+		transientLabels.push_back(std::move(label));
+	}
+	paintedText.clear();
+}
+
+void GuiScene::forEachLabel(const std::function<void(const LabelPtr&)>& visit) const
+{
+	for (const LabelPtr& label : labels) visit(label);
+	for (const LabelPtr& label : transientLabels) visit(label);
+}
+
+Lotte::Gui::TextInput* GuiScene::focusedTextInput() const
+{
+	Lotte::Gui::TextInput* found = nullptr;
+	// Depth-first over the renderable tree: a spin box owns its editor without registering it.
+	std::function<void(const Lotte::Gui::Renderable&)> visit =
+		[&](const Lotte::Gui::Renderable& node) {
+			if (found != nullptr) return;
+			if (const auto* input = dynamic_cast<const Lotte::Gui::TextInput*>(&node)) {
+				if (input->hasFocus()) {
+					found = const_cast<Lotte::Gui::TextInput*>(input);
+					return;
+				}
+			}
+			node.iterateOverChildren(
+				[&](const Lotte::Gui::Renderable& child) { visit(child); });
+		};
+	for (const auto& widget : buttons) {
+		if (widget && found == nullptr) visit(*widget);
+	}
+	return found;
+}
+
+bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
+{
+	Lotte::Gui::TextInput* input = focusedTextInput();
+	return input != nullptr && input->keyPress(event);
+}
+
+bool GuiScene::handleTextInput(std::string_view text)
+{
+	Lotte::Gui::TextInput* input = focusedTextInput();
+	if (input == nullptr || text.empty()) return false;
+	input->insertText(text);
+	return true;
+}
+
+void GuiScene::update(float deltaSeconds)
+{
+	std::function<void(Lotte::Gui::Renderable&)> visit = [&](Lotte::Gui::Renderable& node) {
+		if (auto* input = dynamic_cast<Lotte::Gui::TextInput*>(&node)) {
+			input->tick(deltaSeconds);
+		}
+		node.iterateOverChildren([&](Lotte::Gui::Renderable& child) { visit(child); });
+	};
+	for (const auto& widget : buttons) {
+		if (widget) visit(*widget);
 	}
 }
 

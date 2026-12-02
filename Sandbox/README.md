@@ -150,7 +150,7 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 |---|---|---|
 | `System` | `setRichText(mml, {x, y, spacing, wordSpacing, scale})`, `loadTexture(path)` / `new System.Texture(path)`, `textStyle(roleOrElement)`, `setConfig(section, key, number)`, `quit()`, `viewport` (the *real* window size; a layout should use `GUI.Layout` instead) | `Lotte::Text` MML + layout, `Lotte::Gfx::WriteableTexture2D`, `Lotte::Gui::Theme::textStyle()`/`elementTextStyle()`, `Euph::Conf::Configuration` |
 | `Localization` | one read-only property per loaded key (`L.menu_exit`), `get(key)` with the key as the fallback, `count` | `Euph::Loc::Localization` |
-| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback | `Sandbox::ScriptButton` in a `Sandbox::GuiScene` |
+| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
 | `Audio` | `new Audio.Module(path, {volume, repeating, playing})`, properties `playing`, `paused`, `status`, `volume`, `repeating`, `cursor`, `valid`, method `stop()`; `new Audio.Sound(path, {volume})` with `valid`, `volume`, `duration` and `play()` - a missing file yields `valid === false`, and `play()` is then a no-op | `Hrk::ModuleStreamer` inside the sandbox's `Hrk::Mixer`, and `Hrk::SoundPlayer` for one-shots |
 | `IO` | `new IO.File(path, "r"\|"w"\|"a"\|"rw"\|"ra")`, `readString()`, `read(n)`, `writeString(s)`, `seek(offset, "set"\|"cur"\|"end")`, `flush()`, `size`, `tell`, `eof`, `valid`; `IO.exists`, `IO.isFile`, `IO.isDirectory` | `Elv::Io::System` / `Elv::Io::Device` |
 | `random`, `CONFIG`, `console`, `print`, `require`, `dofile` | unchanged | `JsRandom`, `Euph::Conf::Configuration` |
@@ -158,6 +158,41 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 A table entry like `colours: {idle, hover, active, disabled}` is an MML colour string
 (`'#4a6580ff'`, `'#abc'`, or a web colour name) parsed by `Lotte::Text::parseMarkupColour`, so a
 script speaks the same colour language as the text it renders.
+
+### Text painting and the keyboard
+
+A Lotte control draws its own frame but cannot draw text: glyphs come from
+`Lotte::Text::TextRenderer`, whose atlases have to be created and uploaded *before* a render pass
+opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/LteLabel.hpp`): a control hands the
+application a `TextBlock` (text, attributes, rectangle, alignment, optional caret) instead of
+pretending to be a text renderer.
+
+The sandbox implements that seam in `GuiScene`:
+
+1. `GuiScene::textPainter()` returns the callback a control is given; it only *collects*
+   (`drawTextBlock`), because the frame is already open while widgets draw.
+2. `GuiScene::beginTextFrame()` (called from `GameSystem::render()` before `prepareText`) turns the
+   previous frame's blocks into transient `ScriptLabel`s, so the existing layout service, glyph
+   preparation and text pass draw them exactly like the script's own labels.
+
+The one-frame delay is the price of that ordering, and it is written down where it happens: a
+static caption does not care, a caret does. The alternative - creating glyph atlases inside a
+render pass - is invalid on Vulkan, so the delay is the correct trade.
+
+`GameSystem` routes the keyboard through the same seam the control documents
+(`Lotte/Gui/LteKeyEvent.hpp`): `SDL_KEYDOWN`/`SDL_KEYUP` become `KeyEvent`s (the editing subset -
+arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and `SDL_TEXTINPUT` becomes
+`TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
+key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
+stays the sandbox's (it switches cursors). `SDL_StartTextInput()` is enabled for the same reason.
+`GuiScene::focusedTextInput()` walks the renderable tree, so a text field *inside* a composite (a
+spin box's editor) is found without the composite knowing about the keyboard.
+
+`GUI.TextInput` is the first script-visible Lotte control and exercises all three pieces at once
+(widget, painter, events). The remaining controls - button, check box, progress bar, spin box,
+dial, tabber, combo box, scroll area - are the same three pieces with a different face and are
+the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`,
+and IME composition (`SDL_TextEditingEvent`) is still a stub.
 
 ### Threading and lifetime
 

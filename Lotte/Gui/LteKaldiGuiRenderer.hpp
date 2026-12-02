@@ -138,10 +138,31 @@ public:
 	 *          commands point into the CPU vertex caches, so appending more geometry
 	 *          afterwards could reallocate those caches and invalidate the pointer
 	 *          before the frame is submitted. Call @ref beginFrame() to start the
-	 *          next frame's cache.
+	 *          next frame's cache. The one sanctioned exception is the clip pair
+	 *          below, which flushes for you and then starts a fresh batch.
 	 */
 	void flush() override;
+
+	/** @brief Clipping is honoured: the renderer records a scissor per batch. */
+	bool supportsClipping() const noexcept override { return true; }
+	/**
+	 * @brief Flushes the current batch and restricts the next one to @p rect.
+	 * @param rect Rectangle in top-left pixels; clips nest by intersection.
+	 */
+	void pushClip(const Gfx::PixelRect& rect) override;
+	/** @brief Flushes the current batch and ends the innermost clip. */
+	void popClip() override;
 	///@}
+
+	/**
+	 * @brief The effective clip rectangle in top-left pixels.
+	 *
+	 * The whole viewport when no clip is pushed, otherwise the intersection of every pushed
+	 * rectangle. Exposed because it is what a scroll area's own hit test needs to agree with.
+	 */
+	[[nodiscard]] Gfx::PixelRect clipRect() const noexcept;
+	/** @brief Number of open @ref pushClip calls. */
+	[[nodiscard]] std::size_t clipDepth() const noexcept { return clipStack_.size(); }
 
 private:
 	/** @brief One texture-state run inside the textured batch. */
@@ -213,6 +234,8 @@ private:
 	std::uint16_t viewportHeight_ = 1;
 	/** @brief Backend conventions used by @ref toNdc() and the draw state. */
 	Gfx::ClipSpaceConventions conventions_;
+	/** @brief Open clip rectangles, in top-left pixels; intersected by @ref clipRect. */
+	std::vector<Gfx::PixelRect> clipStack_;
 };
 
 } // namespace Gui

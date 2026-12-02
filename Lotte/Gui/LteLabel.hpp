@@ -68,7 +68,7 @@ enum class LabelAlign : std::uint8_t {
 
 /** @brief What a @ref Lotte::Gui::Label draws. */
 enum class LabelContent : std::uint8_t {
-	None,    /**< Draw nothing; useful as a spacer or a placeholder. */
+	Empty,   /**< Draw nothing; useful as a spacer or a placeholder. */
 	Colour,  /**< A solid fill of @ref Lotte::Gui::Label::colour. */
 	Texture, /**< One quad from an atlas region. */
 	Text     /**< A text run, handed to the @ref Lotte::Gui::TextPainter. */
@@ -191,7 +191,7 @@ protected:
 
 private:
 	/** @brief What is drawn. */
-	LabelContent contentKind = LabelContent::None;
+	LabelContent contentKind = LabelContent::Empty;
 	/** @brief Text of a @ref Lotte::Gui::LabelContent::Text label. */
 	std::string labelText;
 	/** @brief Styling handed to the painter. */

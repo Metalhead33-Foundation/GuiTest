@@ -45,7 +45,7 @@ void Label::render(GuiRenderer& renderer)
 		return;
 	}
 	switch (contentKind) {
-	case LabelContent::None:
+	case LabelContent::Empty:
 		return;
 	case LabelContent::Colour: {
 		ColouredQuad quad;

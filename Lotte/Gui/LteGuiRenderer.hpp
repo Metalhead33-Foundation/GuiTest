@@ -44,6 +44,7 @@
  */
 
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -187,6 +188,34 @@ public:
 	virtual void render(const ColouredTexturedQuad& target) = 0;
 	/** @brief Submits a corner-tinted textured quad. */
 	virtual void render(const GradientTexturedQuad& target) = 0;
+
+	/// @name Clipping
+	///@{
+	/**
+	 * @brief True when @ref pushClip / @ref popClip actually restrict what is drawn.
+	 *
+	 * A batching renderer cannot honour a clip without closing the current batch, so this is
+	 * reported rather than assumed: a scroll area asks before it promises the user a viewport.
+	 * The base answers `false`, which is also what a recording renderer in a test wants.
+	 */
+	virtual bool supportsClipping() const noexcept { return false; }
+
+	/**
+	 * @brief Restricts subsequent submissions to @p rect until the matching @ref popClip.
+	 * @param rect Rectangle in **top-left pixels**, like every other GUI rectangle.
+	 *
+	 * The base ignores it. A renderer that does honour clipping must flush what it already
+	 * batched *before* the rectangle changes - which is why the clip is part of the draw state a
+	 * batch is recorded with, not a per-primitive attribute. Clips nest: the effective rectangle
+	 * is the intersection of every pushed one, so a scroll area inside a scroll area clips twice.
+	 *
+	 * Calls must be balanced; a renderer may reset its stack at frame start, and one that cannot
+	 * clip must still draw everything.
+	 */
+	virtual void pushClip(const Gfx::PixelRect& rect) { (void)rect; }
+	/** @brief Ends the innermost @ref pushClip; unmatched calls are ignored. */
+	virtual void popClip() {}
+	///@}
 
 	/// @name Bulk submission
 	///@{

@@ -32,7 +32,10 @@
 #include <Lotte/Gui/LteGuiRenderer.hpp>
 #include <Lotte/Gui/LteGuiRootNode.hpp>
 #include <Lotte/Gui/LteGuiViewport.hpp>
+#include <Lotte/Gui/LteKeyEvent.hpp>
+#include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteSlider.hpp>
+#include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Gui/LteTexturedWidget.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteThemeDefinition.hpp>
@@ -50,6 +53,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <map>
 #include <optional>
 #include <unordered_map>
@@ -452,6 +456,65 @@ public:
 	 */
 	void addSlider(SliderPtr slider);
 	/**
+	 * @brief Registers any control so it is drawn, hit-tested and updated.
+	 * @param widget Widget to add; null is ignored.
+	 *
+	 * The generic form of @ref addButton and @ref addSlider : a Lotte control (`Label`,
+	 * `Button`, `TextInput`, `SpinBox`, ...) is a `Renderable` like the sandbox's own
+	 * widgets, so the render list, the pointer routing and the keep-alive list need no
+	 * per-class entry.
+	 */
+	void addWidget(std::shared_ptr<Lotte::Gui::Widget> widget);
+
+	/// @name Text painted by Lotte controls
+	///@{
+	/**
+	 * @brief Queues a text block a control painted during this frame's render.
+	 * @param block The block the control handed its `TextPainter`.
+	 *
+	 * Text is laid out and uploaded by the text pass, which happens *before* the frame
+	 * opens (glyph atlases cannot be created inside a render pass). The blocks collected
+	 * here are therefore drawn by the next frame's text pass, which is invisible for a
+	 * static caption and costs one frame for a caret.
+	 */
+	void drawTextBlock(const Lotte::Gui::TextBlock& block);
+	/**
+	 * @brief The painter to install on a control's label or text field.
+	 * @return A callback that routes the block into @ref drawTextBlock.
+	 */
+	Lotte::Gui::TextPainter textPainter();
+	/**
+	 * @brief Rebuilds the transient labels from the blocks painted last frame.
+	 *
+	 * Called by the application before @ref prepareText, so the layout service and the
+	 * glyph preparation see them in the same pass as the script-owned labels.
+	 */
+	void beginTextFrame();
+	///@}
+
+	/// @name Keyboard
+	///@{
+	/** @brief The text field that currently owns the keyboard, or null. */
+	[[nodiscard]] Lotte::Gui::TextInput* focusedTextInput() const;
+	/**
+	 * @brief Routes a key to the focused text field.
+	 * @param event Backend-neutral key event.
+	 * @return True when a field consumed it; false when the application should handle it.
+	 */
+	bool handleKeyEvent(const Lotte::Gui::KeyEvent& event);
+	/**
+	 * @brief Routes typed text to the focused text field.
+	 * @param text UTF-8 text from the backend's text event.
+	 * @return True when a field consumed it.
+	 */
+	bool handleTextInput(std::string_view text);
+	/**
+	 * @brief Advances per-control animation: a text field's caret blink.
+	 * @param deltaSeconds Elapsed time since the previous call.
+	 */
+	void update(float deltaSeconds);
+	///@}
+	/**
 	 * @brief Registers a label so it is laid out and drawn.
 	 * @param label Label to add; null is ignored.
 	 */
@@ -592,6 +655,31 @@ private:
 	std::vector<LabelPlacement> labelPlacements;
 	/** @brief Last known pointer position in window pixels. */
 	glm::fvec2 mouse = glm::fvec2(0.0f);
+
+	/** @brief One text block a control painted during a frame. */
+	struct PaintedText {
+		/** @brief The text, UTF-8. */
+		std::string text;
+		/** @brief Styling the control asked for. */
+		Lotte::Text::TextAttributes attributes;
+		/** @brief Top-left corner in window pixels. */
+		glm::fvec2 topLeft = glm::fvec2(0.0f);
+		/** @brief Bottom-right corner in window pixels. */
+		glm::fvec2 bottomRight = glm::fvec2(0.0f);
+		/** @brief Horizontal placement inside the box. */
+		LabelAlign align = LabelAlign::Left;
+	};
+
+	/**
+	 * @brief Visits the script-owned labels and the transient ones built from painted blocks.
+	 * @param visit Callable taking each label.
+	 */
+	void forEachLabel(const std::function<void(const LabelPtr&)>& visit) const;
+
+	/** @brief Blocks painted during the frame that is currently being rendered. */
+	std::vector<PaintedText> paintedText;
+	/** @brief Labels built from the previous frame's blocks, drawn by this frame's text pass. */
+	std::vector<LabelPtr> transientLabels;
 };
 
 } // namespace Sandbox

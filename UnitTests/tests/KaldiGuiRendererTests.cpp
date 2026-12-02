@@ -181,3 +181,102 @@ TEST_CASE("GuiGeometryBatch converts its index ranges to byte offsets", "[gui][b
 	}
 	CHECK(sawDraw);
 }
+
+TEST_CASE("A pushed clip intersects and reaches the scissor in HAL coordinates", "[gui][clip]")
+{
+	Lotte::CommandBuffer dispatcher;
+	AxisRecordingDevice device(Kld::ClipSpaceYAxis::Down);
+	Lotte::Gfx::ResourceFactory factory(dispatcher, &device);
+	Lotte::Gui::KaldiGuiRenderer renderer(factory, Lotte::Gui::KaldiGuiRendererSettings{ 640, 480 });
+
+	// A recording renderer in a test does not clip, but this one does - and says so, because a
+	// scroll area asks before it promises a viewport.
+	CHECK(renderer.supportsClipping());
+	CHECK(renderer.clipDepth() == 0);
+	CHECK(renderer.clipRect().width == 640.0f);
+	CHECK(renderer.clipRect().height == 480.0f);
+
+	renderer.beginFrame();
+	renderer.pushClip(Lotte::Gfx::PixelRect { 100.0f, 50.0f, 200.0f, 100.0f });
+	CHECK(renderer.clipDepth() == 1);
+	CHECK(renderer.clipRect().x == 100.0f);
+	CHECK(renderer.clipRect().y == 50.0f);
+
+	// Clips nest by intersection: the second is wider in x but starts lower and narrower in y.
+	renderer.pushClip(Lotte::Gfx::PixelRect { 150.0f, 60.0f, 300.0f, 300.0f });
+	CHECK(renderer.clipDepth() == 2);
+	CHECK(renderer.clipRect().x == 150.0f);
+	CHECK(renderer.clipRect().y == 60.0f);
+	CHECK(renderer.clipRect().width == 150.0f);  // 150 .. 300
+	CHECK(renderer.clipRect().height == 90.0f); // 60 .. 150
+	renderer.popClip();
+	renderer.popClip();
+	renderer.popClip(); // unmatched: a no-op, not an underflow
+	CHECK(renderer.clipDepth() == 0);
+
+	// Render one quad inside a clip and read the state that was recorded for it. The HAL measures
+	// the scissor from the bottom edge, so y = 480 - (50 + 100) = 330.
+	renderer.pushClip(Lotte::Gfx::PixelRect { 100.0f, 50.0f, 200.0f, 100.0f });
+	Lotte::Gui::ColouredQuad quad;
+	quad.topLeft = glm::fvec2(120.0f, 70.0f);
+	quad.bottomRight = glm::fvec2(160.0f, 90.0f);
+	quad.colour = glm::fvec4(1.0f);
+	renderer.render(quad);
+	renderer.popClip();
+	renderer.flush();
+
+	bool sawClippedScissor = false;
+	for (const Kld::GfxOp& op : writeOps(dispatcher)) {
+		if (op.opcode != Kld::Opcode::SetScissor) {
+			continue;
+		}
+		const Kld::OpSetScissor& scissor = op.opt.opSetScissor;
+		if (scissor.width != 200u) {
+			continue;
+		}
+		sawClippedScissor = true;
+		CHECK(scissor.x == 100);
+		CHECK(scissor.y == 330);
+		CHECK(scissor.height == 100u);
+	}
+	CHECK(sawClippedScissor);
+}
+
+TEST_CASE("A clip only affects the geometry drawn inside it", "[gui][clip]")
+{
+	Lotte::CommandBuffer dispatcher;
+	AxisRecordingDevice device(Kld::ClipSpaceYAxis::Down);
+	Lotte::Gfx::ResourceFactory factory(dispatcher, &device);
+	Lotte::Gui::KaldiGuiRenderer renderer(factory, Lotte::Gui::KaldiGuiRendererSettings{ 640, 480 });
+
+	Lotte::Gui::ColouredQuad quad;
+	quad.topLeft = glm::fvec2(10.0f, 10.0f);
+	quad.bottomRight = glm::fvec2(20.0f, 20.0f);
+	quad.colour = glm::fvec4(1.0f);
+
+	renderer.beginFrame();
+	renderer.render(quad);   // outside the clip: full viewport scissor
+	renderer.pushClip(Lotte::Gfx::PixelRect { 0.0f, 0.0f, 64.0f, 32.0f });
+	renderer.render(quad);   // inside the clip
+	renderer.popClip();
+	renderer.render(quad);   // back to the full viewport
+	renderer.flush();
+
+	// The clip pair closes a batch on each side, so three scissors are recorded: the full
+	// viewport, the clip, and the full viewport again.
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> scissorSizes;
+	for (const Kld::GfxOp& op : writeOps(dispatcher)) {
+		if (op.opcode == Kld::Opcode::SetScissor) {
+			scissorSizes.emplace_back(op.opt.opSetScissor.width, op.opt.opSetScissor.height);
+		}
+	}
+	REQUIRE(scissorSizes.size() == 3);
+	CHECK(scissorSizes[0] == std::make_pair(640u, 480u));
+	CHECK(scissorSizes[1] == std::make_pair(64u, 32u));
+	CHECK(scissorSizes[2] == std::make_pair(640u, 480u));
+
+	// A frame is the reset point: an unpopped clip cannot leak into the next one.
+	renderer.beginFrame();
+	CHECK(renderer.clipDepth() == 0);
+	CHECK(renderer.clipRect().width == 640.0f);
+}

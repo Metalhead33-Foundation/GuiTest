@@ -24,12 +24,65 @@
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
+#include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
 #include "JS/Wrappers/Io/JsIO.hpp"
 #include "JS/Wrappers/Localization/JsLocalization.hpp"
 #include "JS/Wrappers/System/JsSystem.hpp"
 
 namespace {
+
+/**
+ * @brief Maps an SDL key symbol to the GUI's editing vocabulary.
+ * @param symbol SDL keycode.
+ * @return The matching key, or `std::nullopt` for a key the GUI does not name.
+ *
+ * Only the editing subset is translated; a printable character never arrives through a key
+ * code, because a key code cannot carry a composed character (that is what `SDL_TEXTINPUT`
+ * and @ref Lotte::Gui::TextInput::insertText are for).
+ */
+std::optional<Lotte::Gui::KeyCode> guiKeyCodeOf(SDL_Keycode symbol)
+{
+	switch (symbol) {
+	case SDLK_BACKSPACE: return Lotte::Gui::KeyCode::Backspace;
+	case SDLK_DELETE: return Lotte::Gui::KeyCode::Delete;
+	case SDLK_LEFT: return Lotte::Gui::KeyCode::Left;
+	case SDLK_RIGHT: return Lotte::Gui::KeyCode::Right;
+	case SDLK_UP: return Lotte::Gui::KeyCode::Up;
+	case SDLK_DOWN: return Lotte::Gui::KeyCode::Down;
+	case SDLK_HOME: return Lotte::Gui::KeyCode::Home;
+	case SDLK_END: return Lotte::Gui::KeyCode::End;
+	case SDLK_PAGEUP: return Lotte::Gui::KeyCode::PageUp;
+	case SDLK_PAGEDOWN: return Lotte::Gui::KeyCode::PageDown;
+	case SDLK_RETURN:
+	case SDLK_KP_ENTER: return Lotte::Gui::KeyCode::Enter;
+	case SDLK_TAB: return Lotte::Gui::KeyCode::Tab;
+	case SDLK_ESCAPE: return Lotte::Gui::KeyCode::Escape;
+	default: return std::nullopt;
+	}
+}
+
+/**
+ * @brief Translates SDL's modifier mask into the GUI's bitmask.
+ * @param modifiers `SDL_Keymod` value of the event.
+ */
+Lotte::Gui::KeyModifiers guiKeyModifiersOf(Uint16 modifiers)
+{
+	Lotte::Gui::KeyModifiers result = 0;
+	if ((modifiers & KMOD_SHIFT) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Shift);
+	}
+	if ((modifiers & KMOD_CTRL) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Control);
+	}
+	if ((modifiers & KMOD_ALT) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Alt);
+	}
+	if ((modifiers & KMOD_GUI) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Super);
+	}
+	return result;
+}
 
 /** @brief Expands a packed `0xAARRGGBB` colour into four linear RGBA components. */
 void expandColor(std::uint32_t packed, float (&out)[4])
@@ -248,6 +301,9 @@ void GameSystem::startGraphics()
 		// not overlap it. It comes back when the window loses focus (see
 		// handleWindowEvent) and when the system shuts down.
 		SDL_ShowCursor(SDL_DISABLE);
+		// Text events are what a focused `Lotte::Gui::TextInput` inserts: SDL only delivers
+		// `SDL_TEXTINPUT` while this is on (and it composes for dead keys and IMEs).
+		SDL_StartTextInput();
 	} catch (const std::exception& error) {
 		// Rendering is optional here: without a usable GPU the audio half still runs
 		// and `render()` becomes a no-op, which keeps the playground usable.
@@ -555,6 +611,9 @@ void GameSystem::startScript()
 		JS::RegisterGuiSliderClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLabelClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLayoutClass(&ctx, obj, *scriptHost);
+		// The first script-visible Lotte control: it exercises the widget renderer, the
+		// scene's TextPainter bridge and the SDL key/text routing at once.
+		JS::RegisterGuiTextInputClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -592,6 +651,11 @@ void GameSystem::updateLogic()
 		AudioLock lock(sdlDriver.get());
 		soundPlayer->update();
 	}
+	// The sandbox runs its logic at a fixed 60 Hz tick; a text field's caret blink is the only
+	// widget animation that consumes it today.
+	if (guiScene) {
+		guiScene->update(1.0f / 60.0f);
+	}
 }
 
 void GameSystem::render()
@@ -603,6 +667,11 @@ void GameSystem::render()
 	// has to happen before beginFrame(), so prepare() and submit() are separate.
 	if (textRenderer && fontReady) {
 		try {
+			// Text a control painted last frame becomes transient labels here, so the layout
+			// service and the glyph preparation see it in the same pass as the script's labels.
+			if (guiScene) {
+				guiScene->beginTextFrame();
+			}
 			bool recorded = textRenderer->prepare(sampleLayout);
 			if (guiScene) {
 				// Labels are prepared with the sample layout's pass: their glyphs have to
@@ -724,6 +793,21 @@ void GameSystem::handleTouchFingerEvent(const SDL_TouchFingerEvent& event)
 
 void GameSystem::handleKeyboardEvent(const SDL_KeyboardEvent& event)
 {
+	// The GUI sees the key first, and only when a text field has focus: everything else is the
+	// playground's. `KeyEvent` is Lotte's backend-neutral vocabulary (`LteKeyEvent.hpp`), so
+	// this mapping is the only place SDL key codes meet the GUI.
+	if (guiScene != nullptr) {
+		Lotte::Gui::KeyEvent key;
+		key.pressed = event.type == SDL_KEYDOWN;
+		key.repeat = event.repeat != 0;
+		key.modifiers = guiKeyModifiersOf(event.keysym.mod);
+		if (const std::optional<Lotte::Gui::KeyCode> code = guiKeyCodeOf(event.keysym.sym)) {
+			key.code = *code;
+			if (guiScene->handleKeyEvent(key)) {
+				return;
+			}
+		}
+	}
 	// Escape is the "abort" of a playground session; it goes through the same path as
 	// the Exit menu entry so the configuration still gets written.
 	if (event.keysym.sym == SDLK_ESCAPE) postQuitEvent();
@@ -800,6 +884,11 @@ void GameSystem::handleTextEditingEvent(const SDL_TextEditingEvent& event)
 
 void GameSystem::handleTextInputEvent(const SDL_TextInputEvent& event)
 {
+	// The backend's text event, not a key code: this is how a composed character, a dead key or
+	// an IME result reaches a focused field. `insertText` filters what the field accepts.
+	if (guiScene != nullptr && event.text != nullptr) {
+		guiScene->handleTextInput(event.text);
+	}
 }
 
 void GameSystem::handleUserEvent(const SDL_UserEvent& event)

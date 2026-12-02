@@ -2,6 +2,7 @@
 #include <Kaldi/KaldiOperation.hpp>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -130,6 +131,43 @@ void KaldiGuiRenderer::beginFrame()
 	lineDrawn_ = 0;
 	texturedRuns_.clear();
 	activeTexture_ = GuiTextureBinding{};
+	// A clip that was not popped (an exception in the middle of a scroll area) must not leak into
+	// the next frame; the frame is the natural reset point.
+	clipStack_.clear();
+}
+
+Gfx::PixelRect KaldiGuiRenderer::clipRect() const noexcept
+{
+	// Start from the whole viewport and intersect what was pushed; the clips nest, so a scroll
+	// area inside a scroll area produces the smaller of the two.
+	Gfx::PixelRect rect { 0.0f, 0.0f, static_cast<float>(viewportWidth_),
+						  static_cast<float>(viewportHeight_) };
+	for (const Gfx::PixelRect& clip : clipStack_) {
+		const float left = std::max(rect.x, clip.x);
+		const float top = std::max(rect.y, clip.y);
+		const float right = std::min(rect.right(), clip.right());
+		const float bottom = std::min(rect.bottom(), clip.bottom());
+		rect = Gfx::PixelRect { left, top, std::max(right - left, 0.0f),
+								std::max(bottom - top, 0.0f) };
+	}
+	return rect;
+}
+
+void KaldiGuiRenderer::pushClip(const Gfx::PixelRect& rect)
+{
+	// The scissor is part of the state a batch is recorded with, so the geometry already batched
+	// has to be closed under the *old* rectangle first.
+	flush();
+	clipStack_.push_back(rect);
+}
+
+void KaldiGuiRenderer::popClip()
+{
+	if (clipStack_.empty()) {
+		return;
+	}
+	flush();
+	clipStack_.pop_back();
 }
 
 glm::fvec2 KaldiGuiRenderer::toNdc(glm::fvec2 pixel) const noexcept
@@ -255,10 +293,14 @@ void KaldiGuiRenderer::recordDrawState()
 		float(viewportHeight_));
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width,
 				  viewport.height, 0.0f, 1.0f);
-	KldOopDetail::setScissor(commands, static_cast<std::uint32_t>(viewport.x),
-				 static_cast<std::uint32_t>(viewport.y),
-				 static_cast<std::uint32_t>(viewport.width),
-				 static_cast<std::uint32_t>(viewport.height));
+	// The scissor is the effective clip (`pushClip`/`popClip`), converted to the HAL's
+	// bottom-left rectangle exactly like the viewport. With no clip open it equals the viewport,
+	// which is what the renderer has always recorded.
+	const Gfx::PixelRect scissor = conventions_.halRect(clipRect(), float(viewportHeight_));
+	KldOopDetail::setScissor(commands, static_cast<std::int32_t>(std::lround(scissor.x)),
+				 static_cast<std::int32_t>(std::lround(scissor.y)),
+				 static_cast<std::uint32_t>(std::max(scissor.width, 0.0f)),
+				 static_cast<std::uint32_t>(std::max(scissor.height, 0.0f)));
 	KldOopDetail::setBlendState(commands, blend_);
 }
 

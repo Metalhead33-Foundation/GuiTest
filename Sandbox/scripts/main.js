@@ -260,6 +260,26 @@ addButton(screens.settings, 'menu_back',
     { x: COLUMN_X, y: rowY + 24, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
     { enabled: true, onClick: () => showScreen('menu') });
 
+// 6b. The first *Lotte* control the script can create: an editable text field.
+//     `GUI.TextInput` wraps `Lotte::Gui::TextInput`; the scene paints its buffer and caret
+//     through the label/text pass, and SDL's key and text events reach it while it has focus.
+//     Click it and type - that is the end-to-end proof of the widget + painter + event wiring.
+//     The rest of the control family (button, check box, progress bar, spin box, ...) is the
+//     same three pieces with a different face, which is why this one came first.
+try {
+    const field = new GUI.TextInput({
+        x: MARGIN,
+        y: rowY + BUTTON_HEIGHT + 40,
+        width: UI.width - 2 * MARGIN,
+        height: 40,
+        placeholder: t('settings_field_hint')
+    });
+    // The settings screen owns it, so `showScreen()` hides it with the rest of the screen.
+    screens.settings.widgets.push(field);
+} catch (error) {
+    print(`Text field unavailable: ${error}`);
+}
+
 // 7. Start on the menu; the settings screen exists but is hidden.
 showScreen('menu');
 print(`Menu ready: ${screens.menu.widgets.length + screens.settings.widgets.length} widget(s)`);
