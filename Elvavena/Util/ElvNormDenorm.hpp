@@ -7,9 +7,26 @@
  * This header is part of the public declaration surface for Elvavena/Util.
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
+ *
+ * @section elv_norm_denorm_reuse What this is, and what forwards to it
+ *
+ * This is **the** place a value becomes a normalized float and a normalized float becomes a
+ * value. Nothing else in the tree should derive the scale from `std::numeric_limits`, clamp a
+ * unit-range value before scaling it, or decide how to round a quantisation:
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | `[0, 1]` float to an 8-bit channel byte | `fdenormalize<std::uint8_t>(v, Rounding::Nearest)`, which `Elv::Util::toUnorm8` forwards to | a `* 255.0f + 0.5f` encoder |
+ * | an 8-bit channel byte to `[0, 1]` | `fnormalize(std::uint8_t)`, which `Elv::Util::fromUnorm8` forwards to | a `/ 255` decoder |
+ * | a pixel kernel to a byte/integer pixel | `_fnorm_fdenorm<T>::denormalize` (the `Truncate` default the dither path needs) | per-pixel-type arithmetic in `EuphPixelFormat.hpp` |
+ * | a cast between two quantised ranges | `normalizing_cast` | a second round-trip helper |
+ *
+ * The two rounding rules exist because the tree has two callers with opposite needs; see
+ * @ref Elv::Util::Rounding. A third encoder is what this note exists to prevent.
  */
 #include <limits>
 #include <cmath>
+#include <cstdint>
 #include <type_traits>
 #include <Elvavena/Util/ElvSpanHelpers.hpp>
 #include <Elvavena/Util/half.hpp>
@@ -20,6 +37,27 @@ namespace Util {
  * @defgroup Normalization Utilities for normalizing and denormalizing values between different data types.
  * @{
  */
+
+/**
+ * @enum Rounding
+ * @brief How a normalized value becomes a quantised one.
+ *
+ * There are two legitimate answers and the tree needs both, so the choice is a parameter
+ * instead of a second encoder living somewhere else:
+ *
+ * - `Truncate` is the pixel path. Ordered dithering (`Elv::Util::OrderedDither`) works by adding
+ *   a sub-step offset and then *truncating*, so the threshold lives in the fractional part of
+ *   `value * max`; rounding to nearest there would move every sample half a step and dissolve the
+ *   pattern. It is also the historical behaviour of `fdenormalize`, which is why it stays the
+ *   default.
+ * - `Nearest` is the right rule for a value that is *not* dithered - a CSS colour, a theme
+ *   channel, a coverage mask - where truncation biases a whole image down by half a step
+ *   (`0.5 * 255` is `127.5`, and `127` is visibly darker than `128`).
+ */
+enum class Rounding : std::uint8_t {
+	Truncate, ///< Drop the fractional part; what a dither threshold expects.
+	Nearest   ///< Round half away from zero; what an undithered quantiser expects.
+};
 
 /**
  * @brief Template struct for float normalization and denormalization.
@@ -63,10 +101,20 @@ template <typename T> struct _fnorm_fdenorm {
 	 * @brief Denormalize a float value back to type T.
 	 *
 	 * @param val Float value to be denormalized.
+	 * @param rounding Whether to truncate the fractional part or round to nearest.
 	 * @return T Denormalized value.
+	 *
+	 * The value is clamped into `[-1, 1]` first. An unclamped integral conversion is not just
+	 * imprecise, it is undefined behaviour the moment `val * maxF` leaves the type's range - and
+	 * a caller that computed `1.5` from an HDR-ish surface before writing a byte would wrap to a
+	 * value near zero rather than saturate to white.
 	 */
-	inline static T denormalize(const float& val) {
-		return (std::signbit(val))? T(val*minF) : T(val*maxF);
+	inline static T denormalize(const float& val, Rounding rounding = Rounding::Truncate) {
+		const float clamped = val < -1.0f ? -1.0f : (val > 1.0f ? 1.0f : val);
+		const float scaled = (std::signbit(clamped))? (clamped * minF) : (clamped * maxF);
+		return (rounding == Rounding::Nearest)
+			? static_cast<T>(std::lround(scaled))
+			: static_cast<T>(scaled);
 	}
 };
 
@@ -88,9 +136,12 @@ template <> struct _fnorm_fdenorm<half_float::half> {
 	 * @brief Denormalize float back to half_float::half (direct conversion).
 	 *
 	 * @param val Float value.
+	 * @param rounding Ignored: a floating-point target has no quantisation grid of its own.
 	 * @return half_float::half Converted value.
 	 */
-	inline static half_float::half denormalize(const float& val) {
+	inline static half_float::half denormalize(const float& val,
+											   Rounding rounding = Rounding::Truncate) {
+		(void) rounding;
 		return half_float::half(val);
 	}
 };
@@ -113,9 +164,13 @@ template <> struct _fnorm_fdenorm<float> {
 	 * @brief Denormalize float (identity function).
 	 *
 	 * @param val Float value.
+	 * @param rounding Ignored, and the value is **not** clamped: an HDR radiance above 1 is
+	 *                 data, not an error, and clamping here would break every float pixel type.
 	 * @return float Same value.
 	 */
-	inline constexpr static float denormalize(const float& val) {
+	inline constexpr static float denormalize(const float& val,
+											  Rounding rounding = Rounding::Truncate) {
+		(void) rounding;
 		return val;
 	}
 };
@@ -138,9 +193,12 @@ template <> struct _fnorm_fdenorm<double> {
 	 * @brief Denormalize float back to double.
 	 *
 	 * @param val Float value.
+	 * @param rounding Ignored: a floating-point target has no quantisation grid of its own.
 	 * @return double Denormalized value.
 	 */
-	inline constexpr static double denormalize(const float& val) {
+	inline constexpr static double denormalize(const float& val,
+											   Rounding rounding = Rounding::Truncate) {
+		(void) rounding;
 		return double(val);
 	}
 };
@@ -161,10 +219,11 @@ template <typename T> inline float fnormalize(const T& val) {
  *
  * @tparam T Target type of the denormalized value.
  * @param val Float value to denormalize.
+ * @param rounding Truncate (the default, what dithering expects) or round to nearest.
  * @return T Denormalized value.
  */
-template <typename T> inline T fdenormalize(const float& val) {
-	return _fnorm_fdenorm<T>::denormalize(val);
+template <typename T> inline T fdenormalize(const float& val, Rounding rounding = Rounding::Truncate) {
+	return _fnorm_fdenorm<T>::denormalize(val, rounding);
 }
 
 /**

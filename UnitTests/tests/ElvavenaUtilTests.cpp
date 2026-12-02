@@ -334,6 +334,51 @@ TEST_CASE("Elvavena math: the unit clamp, the byte quantizer and the easing", "[
 	REQUIRE(Elv::Util::div_ceil(11, 2) == 6);
 }
 
+TEST_CASE("Elvavena math: the quantiser and the channel encoder are one implementation",
+		  "[elvavena][math][normdenorm]")
+{
+	using Elv::Util::Rounding;
+	// `toUnorm8` is `fdenormalize<std::uint8_t>(..., Nearest)`; the two must never disagree.
+	for (const float value : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+		CHECK(Elv::Util::toUnorm8(value)
+			  == Elv::Util::fdenormalize<std::uint8_t>(value, Rounding::Nearest));
+	}
+	// And `fromUnorm8` is `fnormalize`, which is the same reciprocal as the encoder's scale.
+	for (const std::uint8_t byte : { std::uint8_t(0), std::uint8_t(1), std::uint8_t(127),
+									 std::uint8_t(200), std::uint8_t(255) }) {
+		CHECK(Elv::Util::fromUnorm8(byte) == Elv::Util::fnormalize(byte));
+	}
+
+	// The rounding policy is what separates the dithered pixel path from an undithered quantiser.
+	CHECK(Elv::Util::fdenormalize<std::uint8_t>(0.5f, Rounding::Truncate) == 127u);
+	CHECK(Elv::Util::fdenormalize<std::uint8_t>(0.5f, Rounding::Nearest) == 128u);
+	CHECK(Elv::Util::fdenormalize<std::uint8_t>(0.25f, Rounding::Truncate) == 63u);
+	CHECK(Elv::Util::fdenormalize<std::uint8_t>(0.25f, Rounding::Nearest) == 64u);
+
+	// An integral target saturates instead of wrapping: this used to be undefined behaviour at
+	// `1.5f * 255` and produced a byte near zero, i.e. white became black.
+	CHECK(Elv::Util::fdenormalize<std::uint8_t>(2.0f) == 255u);
+	CHECK(Elv::Util::fdenormalize<std::uint8_t>(-2.0f) == 0u);
+	CHECK(Elv::Util::fdenormalize<std::int8_t>(-1.0f) == -128);
+	CHECK(Elv::Util::fdenormalize<std::int8_t>(1.0f) == 127);
+	CHECK(Elv::Util::fdenormalize<std::uint16_t>(1.0f) == 65535u);
+
+	// A floating-point target is *not* clamped and *not* quantised: HDR radiance above one is
+	// data, and rounding it to a grid would destroy it.
+	CHECK(Elv::Util::fdenormalize<float>(2.5f) == 2.5f);
+	CHECK(Elv::Util::fdenormalize<float>(-3.0f, Rounding::Nearest) == -3.0f);
+	CHECK(Elv::Util::fdenormalize<double>(0.1f) == Catch::Approx(0.1).margin(1e-7));
+
+	// The normalizing cast is the round trip, and the identity of two equal types must not incur
+	// a quantisation it does not need.
+	std::uint8_t byte = 0;
+	Elv::Util::normalizing_cast(0.5f, byte);
+	CHECK(byte == 127u); // truncation: the documented default
+	float back = 0.0f;
+	Elv::Util::normalizing_cast(byte, back);
+	CHECK(back == Catch::Approx(127.0f / 255.0f));
+}
+
 
 
 namespace {

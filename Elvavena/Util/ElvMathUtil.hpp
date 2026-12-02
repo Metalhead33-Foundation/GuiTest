@@ -10,6 +10,7 @@
  */
 #include <cstdint>
 #include <type_traits>
+#include <Elvavena/Util/ElvNormDenorm.hpp>
 namespace Elv {
 namespace Util {
 
@@ -67,21 +68,32 @@ inline constexpr float clamp01(float value) noexcept {
  * @param value Value to quantize; clamped into `[0, 1]` first.
  * @return `round(clamp01(value) * 255)` as an unsigned byte.
  *
- * The rounding term is the reason this is a function: `static_cast<uint8_t>(value * 255)`
- * truncates, which turns 1.0 into 255 (fine) but 0.5 into 127 (half a step dark) and
- * accumulates a visible bias when a whole image is packed through it.
+ * A forwarder, not an encoder: `Elv::Util::fdenormalize<std::uint8_t>(..., Rounding::Nearest)`
+ * is the implementation, so the 255, the clamp and the rounding live in
+ * `ElvNormDenorm.hpp` where every other `[0, 1] ⇄ value` conversion lives.
+ *
+ * The rounding is the reason this spelling exists at all: `static_cast<uint8_t>(value * 255)`
+ * truncates, which turns 1.0 into 255 (fine) but 0.5 into 127 (half a step dark) and accumulates
+ * a visible bias when a whole image is packed through it. The *dithered* pixel path does want
+ * truncation - `OrderedDither` puts its threshold in the fractional part - which is exactly why
+ * the rounding is a policy on `fdenormalize` rather than a hard-coded `+ 0.5f` here.
  */
 inline std::uint8_t toUnorm8(float value) noexcept {
-	return static_cast<std::uint8_t>(clamp01(value) * 255.0f + 0.5f);
+	return fdenormalize<std::uint8_t>(clamp01(value), Rounding::Nearest);
 }
 
 /**
  * @brief Dequantizes an 8-bit unorm channel to `[0, 1]`.
  * @param value Byte to decode.
  * @return `value / 255`.
+ *
+ * This is `fnormalize(std::uint8_t)` spelled for a channel, and it is implemented with that
+ * function's own reciprocal (`_fnorm_fdenorm<std::uint8_t>::recMaxF`), so the `255` exists once
+ * in the tree. It stays `constexpr` because a channel constant built from a literal is common;
+ * `fnormalize` itself cannot be, since it is generic over a template that also handles `half`.
  */
 inline constexpr float fromUnorm8(std::uint8_t value) noexcept {
-	return static_cast<float>(value) * (1.0f / 255.0f);
+	return static_cast<float>(value) * _fnorm_fdenorm<std::uint8_t>::recMaxF;
 }
 
 /**
