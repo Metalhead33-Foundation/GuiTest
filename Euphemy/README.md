@@ -242,6 +242,15 @@ A completion queue cannot be polled, so `registerEventFd` is what lets a ring sh
 the sockets: the kernel increments the descriptor once per posted batch and the poller reports it
 like any other handle, after which the loop reaps until `wait({}, 0)` returns zero.
 
+That is the whole surface a server needs, and it is all in the wrapper: read/write (plain,
+registered-buffer and fixed-file), open/socket/accept into the fixed-file table, `statx`,
+`files_update`, closing or installing those slots, poll, timeout, `sendmsg`/`recvmsg` in their
+zero-copy and bundle forms, provided-buffer rings including incremental consumption, link chains,
+cancellation, futex waits and wakes, `waitid` for children, `msg_ring` for handing work to another
+ring, `IORING_SETUP_SQPOLL`, and the event descriptor above. It is expressed in this tree's terms
+rather than liburing's - a `FutexDomain` instead of futex2 bits, `AsyncCompletion` instead of a CQE
+- so nothing here needs a raw `io_uring` header.
+
 ## TODOs and known gaps
 
 - [ ] The `MemoryManager` arenas are optional and currently unused by the rest of the tree. Wire
@@ -249,20 +258,12 @@ like any other handle, after which the loop reaps until `wait({}, 0)` returns ze
       treating them as production code.
 - [ ] The platform wrappers are only *executed* on Linux: epoll, `select`, the polling loop,
       io_uring (provided-buffer rings, multishot accept and receive, fixed-file tables, link
-      chains, bundles, zero-copy sends, SQPOLL) and the thread-pool fallback have tests; WSAPoll,
-      IOCP and kqueue have not been run anywhere. `.github/workflows/platform-ci.yml` is the
-      mechanism - it builds on Windows and FreeBSD and runs the platform suite on macOS and
-      FreeBSD - but **it has never run**, because no maintainer has had a Windows or BSD host.
-      Treat those backends as "compiles in principle" until a job goes green.
-- [ ] `io_uring` wraps the completion surface the tree asks for: file read/write (plain,
-      registered-buffer and fixed-file), open/close into a fixed-file table, accept and connect
-      (plain, multishot, into a slot), poll, timeout, `statx`, `sendmsg`/`recvmsg`, multishot and
-      bundle receive, provided-buffer rings (buffer-select, multishot, bundle, incremental and
-      republish forms), zero-copy sends with their notification completions, link chains,
-      cancellation, `IORING_SETUP_SQPOLL` and an event descriptor for sharing a readiness loop.
-      It is a wrapper, not a liburing binding: opcodes nothing here uses (`msg_ring`,
-      `futex_*`, `waitid`, `socket_direct`, `FILES_UPDATE`) are deliberately absent, and each gets
-      a helper when a consumer needs it rather than a speculative one now.
+      chains, bundles, zero-copy sends, SQPOLL, futex/`waitid`/`msg_ring`) and the thread-pool
+      fallback have tests; WSAPoll, IOCP and kqueue have not been run anywhere.
+      `.github/workflows/platform-ci.yml` is the mechanism - it builds on Windows and FreeBSD and
+      runs the platform suite on macOS and FreeBSD - but **it has never run**, because no maintainer
+      has had a Windows or BSD host. Treat those backends as "compiles in principle" until a job
+      goes green.
 - [ ] The UDP transport's automated coverage is a Linux localhost smoke test (`UnitTests` tag
       `[net][socket]`). The WinSock branch, IPv6-specific paths and platform socket-option
       behaviour are not exercised by CI yet.

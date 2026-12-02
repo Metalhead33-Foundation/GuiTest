@@ -13,9 +13,11 @@
 #if defined(MH_HAS_IO_URING)
 #include <liburing.h>
 #include <liburing/io_uring_version.h>
+#include <linux/futex.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/wait.h>
 
 // These operations arrived in liburing 2.3 (`IORING_OP_SEND_ZC`, recv multishot, the CQE flags
 // that describe them). An older header still gets a working wrapper for everything else, and the
@@ -29,6 +31,13 @@
 // means an older header loses these two calls and keeps everything else.
 #if defined(IORING_RECVSEND_BUNDLE)
 #define EUPH_URING_BUNDLE 1
+#endif
+
+// Futex operations and fixed-descriptor installation need liburing 2.6; a 2.3-2.5 header still
+// builds the rest and answers false for these.
+#if IO_URING_VERSION_MAJOR > 2 \
+	|| (IO_URING_VERSION_MAJOR == 2 && IO_URING_VERSION_MINOR >= 6)
+#define EUPH_URING_EXTENDED 1
 #endif
 #endif
 
@@ -100,6 +109,22 @@ void fillCompletion(const io_uring_cqe* cqe, Elv::Io::AsyncCompletion& completio
 
 /** @brief Page alignment the kernel requires for the provided-buffer ring metadata. */
 constexpr std::size_t providedRingAlignment = 4096;
+
+/**
+ * @brief Futex2 size and domain bits, which io_uring stores in the descriptor field.
+ * @param domain Word width and hash domain.
+ * @return `FUTEX_32`, plus `FUTEX_PRIVATE_FLAG` for a word private to this process.
+ *
+ * `FUTEX_32` is the uapi's historical alias for `FUTEX2_SIZE_U32`; the kernel reverses the mapping
+ * in `futex2_to_flags`, where *absence* of the private bit means a shared word.
+ */
+unsigned toFutexFlags(Euph::Platform::FutexDomain domain) {
+	return FUTEX_32
+		| (domain == Euph::Platform::FutexDomain::Private32 ? FUTEX_PRIVATE_FLAG : 0u);
+}
+
+/** @brief All futex bits; a wider mask is rejected because it cannot fit a 32-bit word. */
+constexpr unsigned futexAllBits = 0xFFFFFFFFu;
 
 struct IoUring::Impl {
 	io_uring ring {};
@@ -200,6 +225,10 @@ unsigned IoUring::queueDepth() const {
 }
 
 unsigned IoUring::setupFlags() const { return impl != nullptr ? impl->flags : 0; }
+
+int IoUring::ringFd() const {
+	return impl != nullptr && impl->initialized ? impl->ring.ring_fd : -1;
+}
 
 bool IoUring::sqPollEnabled() const { return impl != nullptr && impl->sqPoll; }
 
@@ -617,6 +646,96 @@ bool IoUring::submitSendFixedFile(unsigned fileIndex, std::span<const std::byte>
 #endif
 }
 
+bool IoUring::submitSocketDirect(int domain, int type, int protocol, unsigned fileIndex,
+	unsigned flags, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid()) return false;
+	if (impl->files == 0 || (fileIndex != allocFileIndex && fileIndex >= impl->files)) {
+		impl->error = -EINVAL;
+		return false;
+	}
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_socket_direct(sqe, domain, type, protocol, fileIndex, flags);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) domain; (void) type; (void) protocol; (void) fileIndex; (void) flags; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitSocketDirectAlloc(int domain, int type, int protocol, unsigned flags,
+	std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid()) return false;
+	if (impl->files == 0) {
+		impl->error = -EINVAL;
+		return false;
+	}
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_socket_direct_alloc(sqe, domain, type, protocol, flags);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) domain; (void) type; (void) protocol; (void) flags; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitFilesUpdate(std::span<int> files, unsigned offset, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || files.empty() || impl->files == 0) return false;
+	if (files.size() > std::numeric_limits<unsigned>::max()) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_files_update(sqe, files.data(), static_cast<unsigned>(files.size()),
+		static_cast<int>(offset));
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) files; (void) offset; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitFixedFdInstall(unsigned fileIndex, bool closeOnExec,
+	std::uint64_t userData) {
+#if defined(EUPH_URING_EXTENDED)
+	if (!isValid()) return false;
+	if (impl->files == 0 || fileIndex >= impl->files) {
+		impl->error = -EINVAL;
+		return false;
+	}
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_fixed_fd_install(sqe, static_cast<int>(fileIndex),
+		closeOnExec ? 0 : IORING_FIXED_FD_NO_CLOEXEC);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) fileIndex; (void) closeOnExec; (void) userData;
+	return false;
+#endif
+}
+
 bool IoUring::registerProvidedBufferRing(unsigned entries, unsigned bufferSize,
 	std::uint16_t bgid, bool incremental) {
 	if (!isValid() || entries == 0 || bufferSize == 0) return false;
@@ -948,6 +1067,126 @@ bool IoUring::submitCancel(std::uint64_t targetUserData, std::uint64_t userData)
 	return true;
 }
 
+bool IoUring::submitMsgRing(int targetRing, unsigned payload, std::uint64_t data,
+	std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || targetRing < 0) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	// The target sees `payload` as its result and `data` as its user_data; `off` carries the latter.
+	io_uring_prep_msg_ring(sqe, targetRing, payload, data, 0);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) targetRing; (void) payload; (void) data; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitMsgRingFile(int targetRing, unsigned sourceFile, unsigned targetFile,
+	std::uint64_t data, std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || targetRing < 0) return false;
+	if (impl->files == 0 || sourceFile >= impl->files) {
+		impl->error = -EINVAL;
+		return false;
+	}
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_msg_ring_fd(sqe, targetRing, static_cast<int>(sourceFile),
+		static_cast<int>(targetFile), data, 0);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) targetRing; (void) sourceFile; (void) targetFile; (void) data; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitFutexWait(const std::uint32_t* word, std::uint32_t expected,
+	FutexDomain domain, std::uint64_t userData) {
+#if defined(EUPH_URING_EXTENDED)
+	if (!isValid() || word == nullptr) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_futex_wait(sqe, word, expected, futexAllBits, toFutexFlags(domain), 0);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) word; (void) expected; (void) domain; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitFutexWake(const std::uint32_t* word, unsigned waiters, FutexDomain domain,
+	std::uint64_t userData) {
+#if defined(EUPH_URING_EXTENDED)
+	if (!isValid() || word == nullptr) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_futex_wake(sqe, word, waiters, futexAllBits, toFutexFlags(domain), 0);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) word; (void) waiters; (void) domain; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitFutexWaitv(const void* waits, unsigned count, std::uint64_t userData) {
+#if defined(EUPH_URING_EXTENDED)
+	if (!isValid() || waits == nullptr || count == 0) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_futex_waitv(sqe, static_cast<const struct futex_waitv*>(waits), count, 0);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) waits; (void) count; (void) userData;
+	return false;
+#endif
+}
+
+bool IoUring::submitWaitid(int idType, int id, void* info, int options,
+	std::uint64_t userData) {
+#if defined(EUPH_URING_MULTISHOT_AND_ZC)
+	if (!isValid() || info == nullptr) return false;
+	io_uring_sqe* sqe = io_uring_get_sqe(&impl->ring);
+	if (sqe == nullptr) {
+		impl->error = -EBUSY;
+		return false;
+	}
+	impl->lastSqe = sqe;
+	io_uring_prep_waitid(sqe, static_cast<idtype_t>(idType), static_cast<id_t>(id),
+		static_cast<siginfo_t*>(info), options, 0);
+	sqe->user_data = userData;
+	return true;
+#else
+	(void) idType; (void) id; (void) info; (void) options; (void) userData;
+	return false;
+#endif
+}
+
 int IoUring::submit() {
 	if (!isValid()) return -ENOSYS;
 	const int submitted = io_uring_submit(&impl->ring);
@@ -1054,6 +1293,23 @@ bool IoUring::submitSendFixedFile(unsigned, std::span<const std::byte>, unsigned
 	std::uint64_t) { return false; }
 bool IoUring::linkLastQueued(bool) { return false; }
 bool IoUring::submitCancel(std::uint64_t, std::uint64_t) { return false; }
+bool IoUring::submitMsgRing(int, unsigned, std::uint64_t, std::uint64_t) { return false; }
+bool IoUring::submitMsgRingFile(int, unsigned, unsigned, std::uint64_t, std::uint64_t) {
+	return false;
+}
+bool IoUring::submitFutexWait(const std::uint32_t*, std::uint32_t, FutexDomain,
+	std::uint64_t) { return false; }
+bool IoUring::submitFutexWake(const std::uint32_t*, unsigned, FutexDomain,
+	std::uint64_t) { return false; }
+bool IoUring::submitFutexWaitv(const void*, unsigned, std::uint64_t) { return false; }
+bool IoUring::submitWaitid(int, int, void*, int, std::uint64_t) { return false; }
+bool IoUring::submitSocketDirect(int, int, int, unsigned, unsigned, std::uint64_t) {
+	return false;
+}
+bool IoUring::submitSocketDirectAlloc(int, int, int, unsigned, std::uint64_t) { return false; }
+bool IoUring::submitFilesUpdate(std::span<int>, unsigned, std::uint64_t) { return false; }
+bool IoUring::submitFixedFdInstall(unsigned, bool, std::uint64_t) { return false; }
+int IoUring::ringFd() const { return -1; }
 bool IoUring::submitOpenDirect(int, const char*, int, unsigned, unsigned, std::uint64_t) {
 	return false;
 }

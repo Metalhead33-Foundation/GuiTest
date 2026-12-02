@@ -129,6 +129,36 @@
  * asynchronous work, so a caller that submits inline does not wake itself up for work it already
  * reaped. One event descriptor per ring.
  *
+ * @section euph_iouring_control Waiting on the outside world
+ *
+ * The remaining operations are the ones that turn a ring into something a process can *wait* on
+ * rather than a list of file descriptors:
+ *
+ * - **`msg_ring`** posts a completion into another ring (or this one, from another thread). This
+ *   is how two rings hand work over without a pipe: the sender's own completion is 0, and the
+ *   target receives `user_data = data` and `result = payload`. `ringFd()` supplies the descriptor
+ *   another ring needs to address this one. `submitMsgRingFile` moves a *registered* descriptor
+ *   into a slot of the target ring, which is how a socket accepted by one ring becomes readable in
+ *   another.
+ * - **Futex** operations wait on a word without a thread: `submitFutexWait` parks in the kernel
+ *   until `submitFutexWake` publishes the word, `submitFutexWaitv` waits on a vector of words at
+ *   once. The wait completes 0 when woken, `-EAGAIN` when the word already differs from the
+ *   expected value, and the wake reports how many waiters it moved.
+ *   The liburing signature is a trap here: its fifth argument is *not* `FUTEX_WAIT`/`FUTEX_WAKE`
+ *   (the opcode is the io_uring op) but the futex2 word-size and hash-domain bits, and the mask
+ *   has to fit the word - passing the familiar constants or a 64-bit mask answers `-EINVAL`. The
+ *   wrapper takes a `FutexDomain` and always uses an all-bits mask, so neither is expressible.
+ * - **`waitid`** collects a child's exit `siginfo_t` as a completion, so reaping does not need its
+ *   own thread. `options` is the usual `WEXITED`/`WNOWAIT` set.
+ *
+ * @section euph_iouring_slots Filling slots from the kernel side
+ *
+ * `submitSocketDirect`/`submitSocketDirectAlloc` create a socket straight into the fixed-file
+ * table, and `submitFilesUpdate` rewrites slots in place (its `result` is the number updated). The
+ * inverse move is `submitFixedFdInstall`, which turns a slot into an ordinary descriptor - and
+ * after it runs the slot *remains occupied*, so both names refer to the same file and both have to
+ * be closed.
+ *
  * @note Runtime availability is separate from compile-time availability:
  *       Docker seccomp, Android and ChromeOS can disable `io_uring_setup` even
  *       when liburing is linked. Always check `isValid()` or call
@@ -162,6 +192,19 @@ struct IoUringOptions {
 	std::optional<unsigned> sqThreadCpu = {}; ///< Pin the SQPOLL thread; implies `sqPoll`.
 	unsigned sqThreadIdleMs = 0;              ///< Idle before that thread sleeps; 0 = default.
 	unsigned setupFlags = 0;                  ///< Further `IORING_SETUP_*` bits, passed verbatim.
+};
+
+/**
+ * @enum FutexDomain
+ * @brief Futex word width and hash domain for the io_uring futex operations.
+ *
+ * The kernel expects futex2 size/domain bits here, not the classic `FUTEX_WAIT`/`FUTEX_WAKE`
+ * opcodes - the opcode is the io_uring operation itself - so these are named after the *domain* a
+ * caller is waiting in, which is the choice that actually has to be made.
+ */
+enum class FutexDomain : unsigned {
+	Private32, ///< One process, 32-bit word; the ordinary case for waking a worker.
+	Shared32,  ///< 32-bit word in shared memory, visible across processes.
 };
 
 /**
@@ -202,6 +245,13 @@ public:
 
 	/** @brief Returns the `IORING_SETUP_*` flags the queue was created with. */
 	[[nodiscard]] unsigned setupFlags() const;
+
+	/**
+	 * @brief Returns the descriptor of this ring.
+	 *
+	 * Another ring addresses this one with it, which is what `submitMsgRing` needs.
+	 */
+	[[nodiscard]] int ringFd() const;
 
 	/**
 	 * @brief Returns whether the queue runs a submission-queue polling thread.
@@ -547,6 +597,58 @@ public:
 	[[nodiscard]] unsigned fileCount() const;
 
 	/**
+	 * @brief Rewrites entries of the fixed-file table in place.
+	 * @param files Descriptors to install; -1 empties a slot. Must outlive the operation.
+	 * @param offset First slot to rewrite.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * `result` is the number of slots updated. The array is non-const because liburing's prototype
+	 * is: the kernel interface is allowed to write back, so the wrapper does not cast that away.
+	 */
+	bool submitFilesUpdate(std::span<int> files, unsigned offset, std::uint64_t userData);
+
+	/**
+	 * @brief Creates a socket directly in a fixed-file slot.
+	 * @param domain `AF_INET`, `AF_UNIX`, ...
+	 * @param type `SOCK_STREAM`, `SOCK_DGRAM`, ...
+	 * @param protocol Protocol, usually 0.
+	 * @param fileIndex Slot to fill, or `allocFileIndex`.
+	 * @param flags `SOCK_CLOEXEC`/`SOCK_NONBLOCK`.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * `result` is 0 when a slot was named and the allocated slot otherwise, exactly like the accept
+	 * forms.
+	 */
+	bool submitSocketDirect(int domain, int type, int protocol, unsigned fileIndex,
+		unsigned flags, std::uint64_t userData);
+
+	/**
+	 * @brief Creates a socket in whichever fixed-file slot is free.
+	 * @param domain Address family.
+	 * @param type Socket type.
+	 * @param protocol Protocol, usually 0.
+	 * @param flags `SOCK_CLOEXEC`/`SOCK_NONBLOCK`.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 */
+	bool submitSocketDirectAlloc(int domain, int type, int protocol, unsigned flags,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Installs a fixed-file slot as an ordinary descriptor.
+	 * @param fileIndex Slot to install.
+	 * @param closeOnExec Mark the new descriptor `O_CLOEXEC`.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * `result` is the new descriptor. The slot stays occupied, so the slot and the descriptor refer
+	 * to the same file and both have to be released.
+	 */
+	bool submitFixedFdInstall(unsigned fileIndex, bool closeOnExec, std::uint64_t userData);
+
+	/**
 	 * @brief Opens a path into a fixed-file slot.
 	 * @param dirFd Directory the path is relative to; `AT_FDCWD` for the working directory.
 	 * @param path Path to open, kept alive until the completion.
@@ -723,6 +825,84 @@ public:
 	 * closing the listener leaves it armed.
 	 */
 	bool submitCancel(std::uint64_t targetUserData, std::uint64_t userData);
+
+	/**
+	 * @brief Posts a completion into another ring.
+	 * @param targetRing Descriptor of the ring to notify, or this ring's own `ringFd()`.
+	 * @param payload Value the target sees as its `result`.
+	 * @param data Value the target sees as its `user_data`.
+	 * @param userData Token returned in *this* ring's completion.
+	 * @return True when an SQE was available.
+	 *
+	 * Two completions appear: ours reports 0, and the target's reports `result = payload` with
+	 * `user_data = data`. A ring notifying itself is how another thread hands work to the thread
+	 * that owns the ring.
+	 */
+	bool submitMsgRing(int targetRing, unsigned payload, std::uint64_t data,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Moves a registered descriptor from this ring into a slot of another.
+	 * @param targetRing Descriptor of the receiving ring.
+	 * @param sourceFile Slot in *this* ring's table holding the descriptor.
+	 * @param targetFile Slot in the target's table, or `allocFileIndex`.
+	 * @param data Value the target sees as its `user_data`.
+	 * @param userData Token returned in this ring's completion.
+	 * @return True when an SQE was available.
+	 *
+	 * This is how a socket accepted by one ring becomes readable in another; the descriptor lands
+	 * in the target's table, so the target reads it with `submitRecvFixedFile`.
+	 */
+	bool submitMsgRingFile(int targetRing, unsigned sourceFile, unsigned targetFile,
+		std::uint64_t data, std::uint64_t userData);
+
+	/**
+	 * @brief Queues a wait on a futex word.
+	 * @param word Word to wait on; must stay mapped until the completion.
+	 * @param expected Value the word must still hold, or the wait completes `-EAGAIN` at once.
+	 * @param domain Word width and hash domain.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * Completes 0 when woken and `-EAGAIN` when the word already differs.
+	 */
+	bool submitFutexWait(const std::uint32_t* word, std::uint32_t expected, FutexDomain domain,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Queues a wake of futex waiters.
+	 * @param word Word the waiters are parked on.
+	 * @param waiters Maximum number of waiters to move; `UINT_MAX` wakes all of them.
+	 * @param domain Word width and hash domain.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * `result` is how many waiters were woken, which is 0 when nobody was waiting.
+	 */
+	bool submitFutexWake(const std::uint32_t* word, unsigned waiters, FutexDomain domain,
+		std::uint64_t userData);
+
+	/**
+	 * @brief Queues one wait across several futex words.
+	 * @param waits `struct futex_waitv` array, passed untyped to keep this header platform-free.
+	 * @param count Elements in `waits`; at most 128.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 *
+	 * The vector form reports the index of the word that woke it.
+	 */
+	bool submitFutexWaitv(const void* waits, unsigned count, std::uint64_t userData);
+
+	/**
+	 * @brief Queues a `waitid`, so reaping a child needs no thread of its own.
+	 * @param idType `P_PID`, `P_PIDFD`, `P_ALL`, ...
+	 * @param id Process id the type refers to.
+	 * @param info `siginfo_t*` filled with the exit information.
+	 * @param options `WEXITED`/`WNOWAIT`/... flags.
+	 * @param userData Token returned in the completion.
+	 * @return True when an SQE was available.
+	 */
+	bool submitWaitid(int idType, int id, void* info, int options, std::uint64_t userData);
 
 	/**
 	 * @brief Submits all currently queued SQEs.

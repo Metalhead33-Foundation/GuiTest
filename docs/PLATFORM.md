@@ -51,12 +51,14 @@ loopback UDP socket pair on Windows (WSAPoll cannot watch a Win32 event handle).
 ### Completion
 
 `IoUring` wraps liburing with RAII queue ownership and helpers for NOP, read,
-write, accept (single, multishot and into a fixed-file table), connect, open and
-close into that table, poll-add, timeout, `statx`, registered-buffer and fixed-file
-I/O, `sendmsg`/`recvmsg`, provided-buffer rings (buffer-select, multishot, bundle
-and incremental), zero-copy sends, `linkLastQueued` chains, `submitCancel`, an
-event descriptor for sharing a readiness loop, and a submission-queue polling
-thread (`IoUringOptions`).
+write, accept (single, multishot and into a fixed-file table), connect, open,
+socket and close into that table, installing slots back out as descriptors,
+`statx`, `files_update`, poll-add, timeout, registered-buffer and fixed-file I/O,
+`sendmsg`/`recvmsg`, provided-buffer rings (buffer-select, multishot, bundle and
+incremental), zero-copy sends, `linkLastQueued` chains, `submitCancel`,
+`submitMsgRing`/`submitMsgRingFile` for handing work or descriptors to another
+ring, futex wait/wake/waitv, `waitid`, an event descriptor for sharing a readiness
+loop, and a submission-queue polling thread (`IoUringOptions`).
 `wait()` submits pending SQEs and fills a span of `Elv::Io::AsyncCompletion`
 records. `Iocp` wraps `CreateIoCompletionPort`/`GetQueuedCompletionStatus` with
 the same result record shape (`IocpCompletion` carries the overlapped pointer and
@@ -107,9 +109,9 @@ and state-cursor logic.
   `.github/workflows/platform-ci.yml` has never run. The io_uring tests skip
   cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
   rings, and the SQPOLL case skips where the kernel does not permit it.
-- io_uring is a wrapper, not a liburing binding: the operations the tree needs are
-  covered, and opcodes nothing here uses (`msg_ring`, `futex_*`, `waitid`,
-  `socket_direct`, `FILES_UPDATE`) are added when a consumer needs them.
+- io_uring is a wrapper, not a liburing binding: it covers the operations this tree
+  needs, in this tree's terms (`FutexDomain`, `AsyncCompletion`), and an opcode that
+  a future consumer wants is added there rather than exposed as raw liburing.
 - The polling loop processes command batches before waiting, but it does not yet
   expose per-handle timers or a cancellation token for in-flight poll waits.
 

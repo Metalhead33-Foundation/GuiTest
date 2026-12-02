@@ -32,6 +32,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -1179,5 +1180,169 @@ TEST_CASE("io_uring cancels a request by its token", "[platform][io_uring]")
 
 	close(pipeFds[0]);
 	close(pipeFds[1]);
+}
+
+TEST_CASE("io_uring posts a completion into another ring", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	Euph::Platform::IoUring sender(8);
+	Euph::Platform::IoUring receiver(8);
+	REQUIRE(sender.isValid());
+	REQUIRE(receiver.isValid());
+	REQUIRE(sender.ringFd() >= 0);
+	REQUIRE(receiver.ringFd() >= 0);
+	CHECK(sender.ringFd() != receiver.ringFd());
+
+	REQUIRE(sender.submitMsgRing(receiver.ringFd(), 42u, 0xDEADBEEFu, 0x11u));
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	REQUIRE(sender.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0x11u);
+	CHECK(completions[0].result == 0);
+
+	REQUIRE(receiver.wait(completions, 4000ms) == 1);
+	// The target sees the payload as its result and the data as its user data - that is the whole
+	// message, and it is why two rings need no pipe between them.
+	CHECK(completions[0].userData == 0xDEADBEEFu);
+	CHECK(completions[0].result == 42);
+}
+
+TEST_CASE("io_uring waits on a futex without a thread", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+
+	// The value moved, so the wait must not park: it reports the mismatch at once.
+	std::uint32_t word = 5;
+	REQUIRE(ring.submitFutexWait(&word, 7, Euph::Platform::FutexDomain::Private32, 0x31u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0x31u);
+	CHECK(completions[0].result == -EAGAIN);
+
+	// A wake with nobody parked is not an error; it reports how many it moved.
+	REQUIRE(ring.submitFutexWake(&word, 1, Euph::Platform::FutexDomain::Private32, 0x32u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0);
+
+	// A real pair, queued in order: the wait parks, the wake releases it.
+	word = 0;
+	REQUIRE(ring.submitFutexWait(&word, 0, Euph::Platform::FutexDomain::Private32, 0x33u));
+	REQUIRE(ring.submitFutexWake(&word, 1, Euph::Platform::FutexDomain::Private32, 0x34u));
+	int waitResult = 0;
+	int wakeResult = 0;
+	for (int round = 0; round < 2; ++round) {
+		REQUIRE(ring.wait(completions, 4000ms) == 1);
+		if (completions[0].userData == 0x33u) {
+			waitResult = completions[0].result;
+		} else {
+			wakeResult = completions[0].result;
+		}
+	}
+	CHECK(waitResult == 0);
+	CHECK(wakeResult == 1);
+}
+
+TEST_CASE("io_uring reaps a child with waitid", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	// The child exits immediately, so the completion is the exit status rather than a thread.
+	const pid_t child = fork();
+	REQUIRE(child >= 0);
+	if (child == 0) _exit(0);
+
+	Euph::Platform::IoUring ring(8);
+	REQUIRE(ring.isValid());
+	siginfo_t info {};
+	REQUIRE(ring.submitWaitid(P_PID, static_cast<int>(child), &info, WEXITED, 0x51u));
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].userData == 0x51u);
+	CHECK(completions[0].result == 0);
+	CHECK(info.si_pid == child);
+	CHECK(info.si_status == 0);
+}
+
+TEST_CASE("io_uring fills fixed-file slots from the kernel side", "[platform][io_uring]")
+{
+	if (!Euph::Platform::IoUring::runtimeAvailable()) {
+		SUCCEED("io_uring is unavailable in this environment; the factory falls back");
+		return;
+	}
+
+	Euph::Platform::IoUring ring(16);
+	REQUIRE(ring.isValid());
+	const int slots[4] = { -1, -1, -1, -1 };
+	if (!ring.registerFiles(slots)) {
+		SUCCEED("fixed files are not supported by this kernel");
+		return;
+	}
+	std::array<Elv::Io::AsyncCompletion, 1> completions {};
+
+	// A socket created straight into slot 0; naming the slot reports 0.
+	REQUIRE(ring.submitSocketDirect(AF_INET, SOCK_STREAM, 0, 0, 0, 0x61u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0);
+
+	// Installing it as a descriptor does not empty the slot: both names refer to the socket.
+	REQUIRE(ring.submitFixedFdInstall(0, true, 0x62u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	const int installed = completions[0].result;
+	REQUIRE(installed >= 0);
+	int type = 0;
+	socklen_t typeLength = sizeof(type);
+	REQUIRE(getsockopt(installed, SOL_SOCKET, SO_TYPE, &type, &typeLength) == 0);
+	CHECK(type == SOCK_STREAM);
+	close(installed);
+	REQUIRE(ring.submitCloseDirect(0, 0x63u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0);
+
+	// The allocating form reports the slot it took.
+	REQUIRE(ring.submitSocketDirectAlloc(AF_INET, SOCK_DGRAM, 0, 0, 0x64u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	REQUIRE(completions[0].result >= 0);
+	REQUIRE(completions[0].result < 4);
+	const unsigned allocated = static_cast<unsigned>(completions[0].result);
+	REQUIRE(ring.submitCloseDirect(allocated, 0x65u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 0);
+
+	// files_update rewrites a slot in place, and the result is how many slots it updated.
+	char path[] = "/tmp/euphemy_uring_update_XXXXXX";
+	const int seeded = mkstemp(path);
+	REQUIRE(seeded >= 0);
+	REQUIRE(write(seeded, "updated slot", 12) == 12);
+	close(seeded);
+	const int opened = open(path, O_RDONLY);
+	REQUIRE(opened >= 0);
+	int fds[1] = { opened };
+	REQUIRE(ring.submitFilesUpdate(std::span(fds), 3, 0x66u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	CHECK(completions[0].result == 1);
+
+	std::byte content[32] {};
+	REQUIRE(ring.submitReadFixedFile(3, std::span(content), 0, 0x67u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	REQUIRE(completions[0].result == 12);
+	CHECK(std::memcmp(content, "updated slot", 12) == 0);
+
+	REQUIRE(ring.submitCloseDirect(3, 0x68u));
+	REQUIRE(ring.wait(completions, 4000ms) == 1);
+	close(opened);
+	CHECK(ring.unregisterFiles());
+	unlink(path);
 }
 #endif
