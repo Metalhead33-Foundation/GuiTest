@@ -43,7 +43,8 @@ const std::string& ListBox::itemText(int index) const noexcept
 
 int ListBox::visibleCount() const noexcept
 {
-	const float height = std::max(size().y, 0.0f);
+	const glm::fvec4 border = frameBorders();
+	const float height = std::max(size().y - border.y - border.w, 0.0f);
 	const float pitch = std::max(style.itemHeight, 1.0f);
 	return int(std::floor(height / pitch));
 }
@@ -66,6 +67,17 @@ void ListBox::clampView()
 	current = rows == 0 ? -1 : std::clamp(current, -1, rows - 1);
 	top = std::clamp(top, 0, maximumTopIndex());
 	hover = rows == 0 ? -1 : std::clamp(hover, -1, rows - 1);
+}
+
+glm::fvec4 ListBox::frameBorders() const noexcept
+{
+	return frameBordersAt(glm::max(size(), glm::fvec2(0.0f)));
+}
+
+glm::fvec4 ListBox::frameBordersAt(const glm::fvec2& destination) const noexcept
+{
+	(void)destination;
+	return glm::fvec4(std::max(style.frameWidth, 0.0f));
 }
 
 void ListBox::setCurrentIndex(int index, bool scrollIntoView)
@@ -106,10 +118,11 @@ void ListBox::rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) c
 {
 	const glm::fvec2 minimum = glm::min(this->topLeft(), this->bottomRight());
 	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
+	const glm::fvec4 border = frameBorders();
 	const float pitch = std::max(style.itemHeight, 1.0f);
-	const float y = minimum.y + float(index - top) * pitch;
-	topLeft = glm::fvec2(minimum.x, y);
-	bottomRight = glm::fvec2(maximum.x, y + pitch);
+	const float y = minimum.y + border.y + float(index - top) * pitch;
+	topLeft = glm::fvec2(minimum.x + border.x, y);
+	bottomRight = glm::fvec2(maximum.x - border.z, y + pitch);
 }
 
 bool ListBox::rowVisible(int index) const noexcept
@@ -122,8 +135,9 @@ int ListBox::indexAt(const glm::fvec2& offset) const noexcept
 	if (!contains(topLeft() + offset) || rowTexts.empty()) {
 		return -1;
 	}
+	const glm::fvec4 border = frameBorders();
 	const float pitch = std::max(style.itemHeight, 1.0f);
-	const int row = top + int(std::floor(offset.y / pitch));
+	const int row = top + int(std::floor((offset.y - border.y) / pitch));
 	return row >= 0 && row < int(rowTexts.size()) ? row : -1;
 }
 
@@ -237,14 +251,6 @@ void ListBox::render(GuiRenderer& renderer)
 	// in their pressed (selected) and hovered states, because that is what those two skins already
 	// are - and an idle row is deliberately transparent, so a list is text on a plate and not a
 	// column of raised buttons.
-	const auto bodySkin = [this] {
-		return themedTheme != nullptr ? themedTheme->skin(ThemeElement::Panel, state())
-									  : std::nullopt;
-	};
-	const auto rowSkin = [this](WidgetState rowState_) {
-		return themedTheme != nullptr ? themedTheme->skin(ThemeElement::Button, rowState_)
-									  : std::nullopt;
-	};
 	const auto quad = [&renderer](const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
 								  const glm::fvec4& colour) {
 		ColouredQuad filled;
@@ -265,13 +271,16 @@ void ListBox::render(GuiRenderer& renderer)
 		renderer.render(filled);
 	};
 
-	// The body: one skin for the whole list, which is what a theme wants to paint (a slab, a
-	// parchment sheet, a recessed well). Rows are drawn over it only when they need a fill.
-	if (const std::optional<ThemeSkin> body = bodySkin();
-		body.has_value() && body->binding.texture != 0u) {
-		textured(minimum, maximum, *body);
-	} else {
-		quad(minimum, maximum, style.background);
+	// The body: an opaque inset panel with an explicit border. The theme keeps the colours; the
+	// geometry is the widget's, because a skin stretched across the whole list scales its border with
+	// the destination and a grid-shaped part would show its holes.
+	quad(minimum, maximum, style.background);
+	if (style.frameWidth > 0.0f) {
+		const float width = style.frameWidth;
+		quad(minimum, glm::fvec2(maximum.x, minimum.y + width), style.frame);
+		quad(glm::fvec2(minimum.x, maximum.y - width), maximum, style.frame);
+		quad(minimum, glm::fvec2(minimum.x + width, maximum.y), style.frame);
+		quad(glm::fvec2(maximum.x - width, minimum.y), maximum, style.frame);
 	}
 
 	// The theme's text for the element beats the fallback attributes; without this every row would
@@ -304,12 +313,13 @@ void ListBox::render(GuiRenderer& renderer)
 		const bool selected = index == current;
 		const bool hovered = index == hover;
 		if (selected || hovered) {
-			if (const std::optional<ThemeSkin> painted = rowSkin(rowState(selected, hovered));
-				painted.has_value() && painted->binding.texture != 0u) {
-				textured(rowTopLeft, rowBottomRight, *painted);
-			} else {
-				quad(rowTopLeft, rowBottomRight, selected ? style.selection : style.hover);
-			}
+			// Inset from the row's own edges so the bar reads as a highlight *inside* the frame,
+			// never as a block that touches - let alone crosses - the border art.
+			const glm::fvec2 barTopLeft(rowTopLeft.x + style.highlightInset,
+										 rowTopLeft.y + 1.0f);
+			const glm::fvec2 barBottomRight(rowBottomRight.x - style.highlightInset,
+										   rowBottomRight.y - 1.0f);
+			quad(barTopLeft, barBottomRight, selected ? style.selection : style.hover);
 		}
 		if (!textPainter || rowTexts[static_cast<std::size_t>(index)].empty()) {
 			continue;
@@ -337,7 +347,7 @@ void ListBox::render(GuiRenderer& renderer)
 	const float total = contentHeight();
 	const float viewport = maximum.y - minimum.y;
 	if (style.scrollIndicator > 0.0f && total > viewport && maximumTopIndex() > 0) {
-		const float trackLeft = maximum.x - style.scrollIndicator;
+		const float trackLeft = maximum.x - frameBorders().z - style.scrollIndicator;
 		quad(glm::fvec2(trackLeft, minimum.y), maximum,
 			 style.frame * glm::fvec4(1.0f, 1.0f, 1.0f, 0.35f));
 		const float thumbHeight = std::max(12.0f, viewport * viewport / total);

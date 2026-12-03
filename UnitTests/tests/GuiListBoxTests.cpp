@@ -48,10 +48,11 @@ TEST_CASE("A list box derives its viewport from the rectangle and the row pitch"
 	CHECK(list.maximumTopIndex() == 7);
 
 	// Ten rows, three visible: the first row a click can land on is the top one, and the row under
-	// the pointer follows the scroll.
+	// the pointer follows the scroll. The 2 px frame is part of the geometry: the first row starts
+	// after it.
 	list.setTopIndex(4);
 	CHECK(list.indexAt(glm::fvec2(10.0f, 10.0f)) == 4);
-	CHECK(list.indexAt(glm::fvec2(10.0f, 27.0f)) == 5);
+	CHECK(list.indexAt(glm::fvec2(10.0f, 29.0f)) == 5);
 	list.setTopIndex(99);
 	CHECK(list.topIndex() == 7);
 	list.setTopIndex(-5);

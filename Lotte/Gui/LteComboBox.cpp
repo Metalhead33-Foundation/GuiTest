@@ -68,8 +68,13 @@ Gfx::PixelRect ComboBox::popupRect() const
 
 	const int rows = std::max(1, std::min(style.maxVisibleItems, int(listWidget->itemCount())));
 	const float rowHeight = std::max(1.0f, style.itemHeight);
-	float height = float(rows) * rowHeight;
 	const float width = style.dropDownWidth > 0.0f ? style.dropDownWidth : extent.x;
+	// The list is drawn *inside* a frame, and the frame is painted inside the rectangle: the popup
+	// has to be tall enough for the rows plus the border above and below them, or the last row ends
+	// up on the border art. The border is proportional to the size, so it is estimated at the row
+	// content's height and the result is used as the destination.
+	const glm::fvec4 border = listWidget->frameBordersAt(glm::fvec2(width, float(rows) * rowHeight));
+	float height = float(rows) * rowHeight + border.y + border.w;
 
 	Gfx::PixelRect rect;
 	rect.x = minimum.x;

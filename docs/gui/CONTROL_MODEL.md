@@ -102,6 +102,18 @@ structural step, and it is what a keyboard-only user needs before any of this is
 - **A frame is painted inside the rectangle**, so a caption needs an explicit inset
   (`contentPadding`, `textPadding`). Insetting by *querying the skin* from the caption's layout
   dropped every skin in the application to its flat fallback once; the inset is data now.
+- **A border is geometry, not decoration.** `ThemeSkin::borderWidths(destination)` answers the
+  four bands a skin actually occupies at the size it is drawn, and `contentRect()` turns that
+  into "the area content may use". A widget that places a row, a caption or an icon without
+  subtracting them puts its content on top of the art - which is exactly what a drop-down list
+  did: four rows in a rectangle sized for the rows alone, the last one on the gold border, and a
+  highlight bar wider than the inner area. Rows, highlight bars and the scroll indicator are all
+  laid out inside the border now.
+- **Drawing a nine-slice skin as one quad is not nine-slicing.** The renderer stretches the
+  whole part, so a 10 px band on a 40 px source becomes a quarter of a tall list, and a part
+  whose art is a grid shows its holes - the page's text came through the pop-up through them.
+  Until the renderer emits nine quads, a list paints its own opaque panel and border from
+  `ListBoxStyle` and takes the theme's colours rather than its geometry.
 - **States are the vocabulary.** A selected row is a pressed button, a hovered row a focused one; a
   list, a tab strip and a combo therefore cost a theme nothing new.
 

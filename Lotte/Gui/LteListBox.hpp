@@ -56,12 +56,14 @@ namespace Gui {
 struct ListBoxStyle {
 	/** @brief Body fill when unfocused. */
 	glm::fvec4 background { 0.10f, 0.12f, 0.16f, 1.0f };
-	/** @brief Row fill of the selected row when the theme has no skin for it. */
-	glm::fvec4 selection { 0.28f, 0.33f, 0.46f, 1.0f };
-	/** @brief Row fill under the pointer. */
-	glm::fvec4 hover { 0.18f, 0.21f, 0.28f, 1.0f };
-	/** @brief Frame colour; an alpha of zero draws no frame. */
-	glm::fvec4 frame { 0.30f, 0.33f, 0.40f, 1.0f };
+	/** @brief Highlight bar of the selected row; kept translucent so the art shows. */
+	glm::fvec4 selection { 0.55f, 0.62f, 0.85f, 0.35f };
+	/** @brief Highlight bar of the row under the pointer. */
+	glm::fvec4 hover { 0.75f, 0.68f, 0.45f, 0.22f };
+	/** @brief Frame colour. */
+	glm::fvec4 frame { 0.55f, 0.50f, 0.32f, 1.0f };
+	/** @brief Frame width in pixels; the inner area starts after it. */
+	float frameWidth = 2.0f;
 	/** @brief Text colour of an unselected row. */
 	glm::fvec4 itemText { 0.86f, 0.88f, 0.94f, 1.0f };
 	/** @brief Text colour of the row under the pointer; it is underlined as well. */
@@ -70,6 +72,8 @@ struct ListBoxStyle {
 	float itemHeight = 26.0f;
 	/** @brief Horizontal padding between the frame and the text, in pixels. */
 	float textPadding = 8.0f;
+	/** @brief Inset of a row highlight from the row edges, so it never touches the frame. */
+	float highlightInset = 3.0f;
 	/** @brief Width of the scroll indicator, in pixels; zero hides it. */
 	float scrollIndicator = 4.0f;
 };
@@ -129,6 +133,16 @@ public:
 	int maximumTopIndex() const noexcept;
 	/** @brief The row under @p offset, or `-1` outside the rows. */
 	int indexAt(const glm::fvec2& offset) const noexcept;
+	/**
+	 * @brief The border widths the row art occupies at the current size, in pixels.
+	 *
+	 * A list is drawn inside a themed frame, and the frame is painted *inside* the rectangle - 
+	 * so every row, the highlight bar and the scroll indicator live in the area this leaves.
+	 * Returning zero when there is no theme keeps an unthemed list using its whole rectangle.
+	 */
+	glm::fvec4 frameBorders() const noexcept;
+	/** @brief The same borders for a destination size the list does not have yet. */
+	glm::fvec4 frameBordersAt(const glm::fvec2& destination) const noexcept;
 	///@}
 
 	/// @name Appearance

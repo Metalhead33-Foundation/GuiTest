@@ -7,6 +7,7 @@
  * row can fail to commit, and a press *outside* the list can also press the control it covers. The
  * tests pin those four, because none of them is arithmetic.
  */
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteComboBox.hpp>
 #include <Lotte/Gui/LtePopupHost.hpp>
@@ -76,12 +77,14 @@ TEST_CASE("A combo box opens below its header, or above when there is no room", 
 	ComboBox combo;
 	configure(combo, host);
 
-	// Below: the header ends at 50 and three rows of 26 start there.
+	// Below: the header ends at 50 and three rows of 26 start there, inside the list's own frame.
+	const glm::fvec4 border = combo.list().frameBorders();
+	const float expectedHeight = 3.0f * 26.0f + border.y + border.w;
 	const Lotte::Gfx::PixelRect below = combo.popupRect();
 	CHECK(below.x == 10.0f);
 	CHECK(below.y == 50.0f);
 	CHECK(below.width == 200.0f);
-	CHECK(below.height == 78.0f);
+	CHECK(below.height == Catch::Approx(expectedHeight));
 
 	combo.open();
 	REQUIRE(host.isOpen());
@@ -93,7 +96,7 @@ TEST_CASE("A combo box opens below its header, or above when there is no room", 
 	// A header near the bottom flips the list above itself instead of running off the window.
 	combo.setPosition(glm::fvec2(10.0f, 540.0f), glm::fvec2(210.0f, 570.0f));
 	const Lotte::Gfx::PixelRect above = combo.popupRect();
-	CHECK(above.y == 540.0f - 78.0f);
+	CHECK(above.y == Catch::Approx(540.0f - expectedHeight));
 	CHECK_FALSE(combo.isOpen());
 }
 

@@ -540,12 +540,40 @@ bool GuiScene::prepareText(Lotte::Text::TextRenderer& renderer)
 
 void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 {
-	forEachLabel([&](const LabelPtr& label) {
-		if (!label || label->hidden() || label->layout().glyphs.empty()) {
-			return;
+	// Text is a second pass, so a pop-up cannot occlude a caption by painting over it: the words are
+	// submitted after every quad. A script label that sits under the open pop-up is therefore
+	// skipped for that frame, which is the only place the ordering can be corrected.
+	glm::fvec2 popupMin(0.0f);
+	glm::fvec2 popupMax(-1.0f);
+	if (popupWidget && popupWidget->isOpen()) {
+		const Lotte::Gui::Widget* content = popupWidget->content();
+		popupMin = glm::min(content->topLeft(), content->bottomRight());
+		popupMax = glm::max(content->topLeft(), content->bottomRight());
+	}
+	const auto underPopup = [&](const glm::fvec2& boxTopLeft, const glm::fvec2& boxBottomRight) {
+		if (popupMax.x <= popupMin.x) {
+			return false;
+		}
+		const glm::fvec2 blockMin = glm::min(boxTopLeft, boxBottomRight);
+		const glm::fvec2 blockMax = glm::max(boxTopLeft, boxBottomRight);
+		return blockMax.x > popupMin.x && blockMin.x < popupMax.x && blockMax.y > popupMin.y &&
+			blockMin.y < popupMax.y;
+	};
+	for (const LabelPtr& label : labels) {
+		if (!label || label->hidden() || label->layout().glyphs.empty() ||
+			underPopup(label->topLeft(), label->bottomRight())) {
+			continue;
 		}
 		renderer.render(label->layout());
-	});
+	}
+	// The transient labels are the pop-up's own rows as well as the page's captions; the page's were
+	// already dropped when they were built (`beginTextFrame`), so this list is drawn as it is.
+	for (const LabelPtr& label : transientLabels) {
+		if (!label || label->hidden() || label->layout().glyphs.empty()) {
+			continue;
+		}
+		renderer.render(label->layout());
+	}
 }
 
 void GuiScene::setMousePosition(glm::fvec2 position)

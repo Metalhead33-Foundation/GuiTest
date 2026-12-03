@@ -118,6 +118,43 @@ struct ThemeSkin {
 	ThemeSlice slice {};
 	/** @brief Full source-region size in pixels; zero disables nine-slice math. */
 	glm::fvec2 sourceSize = glm::fvec2(0.0f);
+
+	/**
+	 * @brief The four border widths this skin occupies at a destination size, in pixels.
+	 * @param destination Size the skin is drawn at.
+	 * @return `(left, top, right, bottom)`; all zero when the skin has no nine-slice geometry.
+	 *
+	 * The bands are *source* pixels and the artist's art is stretched to the destination, so the
+	 * border a viewer sees is the band scaled by that ratio. This is the number a widget needs
+	 * before it can place anything inside a themed frame - a caption, a row, an icon - because the
+	 * frame is painted *inside* the rectangle, not around it.
+	 */
+	[[nodiscard]] glm::fvec4 borderWidths(const glm::fvec2& destination) const noexcept
+	{
+		if (sourceSize.x <= 0.0f || sourceSize.y <= 0.0f) {
+			return glm::fvec4(0.0f);
+		}
+		const glm::fvec2 scale = destination / sourceSize;
+		return glm::fvec4(slice.left * scale.x, slice.top * scale.y, slice.right * scale.x,
+						  slice.bottom * scale.y);
+	}
+
+	/**
+	 * @brief The area a widget may put content in when it is drawn as this skin.
+	 * @param topLeft Destination top-left corner in pixels.
+	 * @param bottomRight Destination bottom-right corner in pixels.
+	 * @param innerTopLeft Receives the content area's top-left corner.
+	 * @param innerBottomRight Receives the content area's bottom-right corner.
+	 */
+	void contentRect(const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
+					 glm::fvec2& innerTopLeft, glm::fvec2& innerBottomRight) const noexcept
+	{
+		const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
+		const glm::fvec2 maximum = glm::max(topLeft, bottomRight);
+		const glm::fvec4 border = borderWidths(maximum - minimum);
+		innerTopLeft = minimum + glm::fvec2(border.x, border.y);
+		innerBottomRight = glm::max(maximum - glm::fvec2(border.z, border.w), innerTopLeft);
+	}
 };
 
 /** @brief Layout and decoration hints associated with a theme element. */
