@@ -15,24 +15,24 @@
         { "state": "03-master-fader" },
         { "frame": "03-master-fader" },
 
-        { "click": [400, 255] },
+        { "click": [400, 268] },
         { "wait": 4 },
         { "state": "04-resolution-open" },
         { "frame": "04-resolution-open" },
 
-        { "click": [400, 300] },
+        { "click": [400, 310] },
         { "wait": 4 },
         { "state": "05-resolution-picked" },
         { "frame": "05-resolution-picked" },
 
-        { "click": [500, 405] },
+        { "click": [500, 335] },
         { "wait": 2 },
         { "key": "Ada Lovelace" },
         { "wait": 6 },
         { "state": "06-player-name" },
         { "frame": "06-player-name" },
 
-        { "click": [400, 370] },
+        { "click": [400, 304] },
         { "wait": 6 },
         { "state": "07-fullscreen" },
         { "frame": "07-fullscreen" },

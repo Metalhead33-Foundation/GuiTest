@@ -77,14 +77,15 @@ bool js_gui_combo_box_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		// The captions are drawn through the scene's painter, exactly like a label's; the theme
 		// dresses the header and the rows.
 		comboBox->setTextPainter(host->gui->textPainter());
+		// The drop-down is a separate surface: it hangs below the header, over whatever it covers.
+		comboBox->setPopupHost(&host->gui->popups());
 		if (host->theme != nullptr) {
 			comboBox->setTheme(host->theme);
 		}
 		const Lotte::Gui::ComboBoxStyle& style = comboBox->comboBoxStyle();
-		// The open list lives *inside* the control's rectangle, so an omitted height is the
-		// header plus one row per item - the smallest height that shows every choice.
-		const double defaultHeight = double(style.headerHeight) +
-			double(style.rowHeight) * double(comboBox->itemCount());
+		// The list is a popup now, so the control's own height is just its header: the drop-down is as
+		// long as its items need and hangs outside the rectangle instead of stretching it.
+		const double defaultHeight = double(style.headerHeight);
 		Sandbox::CanvasRect rect;
 		rect.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
 		rect.origin.y = static_cast<float>(numberProperty(cx, options, "y", 0.0));

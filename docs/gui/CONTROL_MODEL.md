@@ -1,0 +1,136 @@
+# The GUI control model {#doc_gui_control_model}
+
+*The tree, the pop-up surface, the list model and the input rules a widget is built under*
+
+Status: design note (revision 1 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
+Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
+
+The control family grew one widget at a time: a label, a button, a slider, a field, a check box,
+and then the containers - a scroll area, a tab strip, a dialog. That order hid a problem: every
+control so far *fits inside its own rectangle*, and the first control that does not is the one every
+form needs. This note is the model that came out of fixing that, and the shape the next controls
+(a list view, a menu, a tooltip, a tree) will be built on.
+
+## 1. Two levels, and what each owns
+
+| Level | Type | Owns | Never does |
+|---|---|---|---|
+| Structure | `Renderable`, `Widget`, `RootNode` | the tree, the geometry, the state bits, the z-index, the child iterators | draw anything it does not have to |
+| Behaviour | `Slider`, `ListBox`, `ComboBox`, `ScrollArea`, … | its own style, its own gesture, its own theme queries | know who is polling the backend |
+
+A widget is *data plus a handful of virtuals*: `render()`, `onClick()`, `onPointerMove()`,
+`onWheel()`, `keyPress()`, `iterateOverChildren()`, `timedUpdate()`. Everything the scene needs is
+one of those; anything that needs more (a drag, a hover, a focus) is a state bit plus an override.
+That is the whole contract, and it is why a control can be tested on a CPU with a recording
+renderer.
+
+## 2. Rendering is two passes, and the pop-up is what makes that visible
+
+The scene draws **geometry in one pass and text in another**: a widget submits quads and
+`TextBlock`s, the quads are flushed with the GUI frame, and the blocks become labels that the text
+renderer draws afterwards. That split is why a caption is never clipped by the shape it belongs to,
+and it is also why the first pop-up looked broken: the page's *text* was drawn over the popping
+list's *plate*.
+
+The rule that fixes it is small and lives in one place (`GuiScene::render`):
+
+- the pop-up host is the **last** node in the render list and has a large z-index, so its plate is
+  the last quad drawn;
+- the blocks it paints are the **tail** of the frame's block list, and the scene remembers where
+  that tail starts, so the pop-up's captions are built after the page's;
+- a page caption that intersects the open pop-up's rectangle is **dropped** for that frame.
+
+The result is a drop-down that covers both the shapes and the words it is over, without teaching the
+text renderer anything about z-order.
+
+## 3. The pop-up surface
+
+`PopupHost` is one widget with one content child, owned by the scene and drawn above everything. It
+exists because a drop-down breaks three assumptions at once: it is taller than its owner, it must
+paint over its siblings, and it must swallow the input that lands on it.
+
+| Guarantee | How |
+|---|---|
+| Paints on top | the host is the root's last child with `zIndex 1000`; `rendersOwnChildren()` makes it paint its own content |
+| Takes input first | `GuiScene::setMouseButton` offers every press to the host before any control |
+| A press outside dismisses | `PopupHost::onClick` closes itself and emits `dismissed`; the press stops there, so the control underneath is not also activated |
+| Escape closes | `PopupHost::keyPress` gives the content the first refusal and then handles Escape |
+| Placement is possible | `setBounds()` is the window; the opener asks it whether the content fits below its origin |
+
+The opener owns the content's rectangle. A combo box places its list below the header, flips it
+above when only that side has room, and clamps it when neither does - the "as long as it needs, but
+
+## 4. The list model, and why it is not a column of buttons
+
+A list owns exactly three numbers: `currentIndex`, `topIndex` and `itemHeight`. Everything else is
+derived - `visibleCount()`, `contentHeight()`, `maximumTopIndex()` - and `ensureVisible()` is the
+single place that reconciles the selection with the viewport. A list shorter than its box, an empty
+list and a list whose items shrank all fall out of the arithmetic instead of needing a special case.
+
+Two signals, not one, because they answer different questions:
+
+| Signal | Meaning | Who listens |
+|---|---|---|
+| `currentChanged(int)` | the selection moved, for any reason | the combo's header, a details pane |
+| `activated(int)` | the user committed a row (Enter, or a release on the selected row) | the combo closes, a dialog opens |
+
+The same rows are drawn three ways: the body is one `Panel` skin, an idle row is *transparent* text
+on it, a hovered row is drawn like a hovered `Button`, and the selected row like a pressed one. No
+new theme element was needed for that - the vocabulary already had the states, and a theme that
+styles its buttons gets a styled list.
+
+## 5. Input rules
+
+| Input | Rule | Why |
+|---|---|---|
+| hover | the scene walks every *visible* widget depth-first and tells it where the pointer is, hit or not | a container's child has to learn that the pointer left, or it stays highlighted forever |
+| press | root widgets, then the pop-up first when one is open | one owner per gesture, and the control that closed a drop-down must not also fire |
+| wheel | the deepest widget under the pointer that claims the notch | a list scrolls, a closed combo does not, the page under neither does |
+| keys | the open pop-up, then the focused field | keys are a focus question, and a drop-down is modal for them |
+
+Focus is deliberately *not* a tree-wide concept yet: `TextInput` owns a `focused` flag and the
+scene finds it by walking. The focus router - Tab order, activation keys, a focus ring - is the next
+structural step, and it is what a keyboard-only user needs before any of this is finished.
+
+## 6. Theming contract
+
+- **A theme answers by element and state.** `skin(element, state)` returns art or nothing; nothing
+  means "fall back to the control's own `…Style` struct", so an unthemed GUI is readable.
+- **Text comes from the theme too**, in this order: the element's own text block, the theme's
+  `label` role, the control's fallback attributes. Skipping the role is what once painted a text
+  field's buffer in the attribute default - black on a dark field.
+- **A frame is painted inside the rectangle**, so a caption needs an explicit inset
+  (`contentPadding`, `textPadding`). Insetting by *querying the skin* from the caption's layout
+  dropped every skin in the application to its flat fallback once; the inset is data now.
+- **States are the vocabulary.** A selected row is a pressed button, a hovered row a focused one; a
+  list, a tab strip and a combo therefore cost a theme nothing new.
+
+## 7. What is next, in order
+
+1. **Focus router**: a scene-level focus chain, Tab/Shift+Tab, a focus ring, Enter/Space activation.
+   Everything keyboard-only depends on it.
+2. **List view**: columns with a header row, virtual (owner-drawn) mode, multi-select and
+   drag-select. The list model here is its row engine.
+3. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so the
+   host needs a stack.
+4. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one of
+   them is "content bigger than the viewport" plus a scroll model.
+5. **A tooltip**: the pop-up surface with a timeout and no input routing.
+6. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
+
+Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
+layer. They are large, they are platform-shaped, and none of them is on the critical path to a
+usable in-game GUI.
+
+## References
+
+- `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteListBox.hpp`,
+  `LteComboBox.hpp` - the declarations this note describes.
+- `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
+- [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
+- [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row
+  list, and `PopupHost` instead of a second window concept.
+- [`../graphics/RENDERING_ROADMAP.md`](../graphics/RENDERING_ROADMAP.md) - where the renderer this
+  GUI sits on is going.
+
+no longer than N rows" rule a desktop drop-down follows, computed in `ComboBox::popupRect()`.

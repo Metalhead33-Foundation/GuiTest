@@ -222,6 +222,11 @@ GuiScene::GuiScene(Lotte::Gfx::ResourceFactory& factory) : factory(factory)
 	// pixel-based layout expects. `setViewport()` replaces it with a designed canvas.
 	canvasViewport = std::make_shared<Lotte::Gui::GuiViewport>(Lotte::Gui::ViewportSettings{},
 															glm::fvec2(1.0f));
+	// The popup surface is a sibling of every control and the last child of the root, so its high
+	// z-index wins the sort and a drop-down is painted over the page it was opened from. A control
+	// is handed it through `popups()`; the scene only has to keep it alive and keep it sized.
+	popupWidget = std::make_shared<Lotte::Gui::PopupHost>();
+	root.addChild(popupWidget);
 }
 
 GuiScene::TexturePtr GuiScene::loadTexture(Elv::Io::System& io, const std::string& path)
@@ -476,6 +481,11 @@ void GuiScene::applyViewport()
 			applyLabelRect(*entry.label, entry.rect);
 		}
 	}
+	// The popup surface's bounds are the window: a drop-down asks them to decide whether it opens
+	// downwards or upwards, so they have to follow every resolution change.
+	if (popupWidget && canvasViewport) {
+		popupWidget->setBounds(glm::fvec2(0.0f), canvasViewport->resolution());
+	}
 }
 
 void GuiScene::relayoutLabels()
@@ -567,6 +577,9 @@ void GuiScene::setMousePosition(glm::fvec2 position)
 	for (const auto& child : root.children()) {
 		if (child) visit(*child);
 	}
+	if (popupWidget->isOpen()) {
+		popupWidget->onPointerMove(position);
+	}
 }
 
 void GuiScene::setWheel(float notches, glm::fvec2 position)
@@ -593,6 +606,11 @@ void GuiScene::setWheel(float notches, glm::fvec2 position)
 	for (const auto& child : root.children()) {
 		if (child) visit(*child);
 	}
+	// An open popup owns the wheel over its own rectangle: the control it was opened from is behind
+	// it, and the page under it is not what the user is pointing at.
+	if (popupWidget->isOpen() && popupWidget->onWheel(notches, position)) {
+		return;
+	}
 	if (target != nullptr) {
 		target->onWheel(notches, position - target->topLeft());
 	}
@@ -604,6 +622,12 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 	// The hover state is a property of the pointer, not of the button: refreshing it here keeps a
 	// click from leaving a widget highlighted when the pointer arrived without a motion event.
 	setMousePosition(position);
+	// An open popup is the first thing the pointer can hit. `PopupHost::onClick` consumes a press
+	// inside its content and dismisses itself on one outside - and in both cases the event stops
+	// there, so the click that closed a drop-down cannot also press the control underneath.
+	if (popupWidget->isOpen() && popupWidget->onClick(position, button, down ? 1u : 0u, clicks)) {
+		return;
+	}
 	const std::uint8_t state = down ? 1u : 0u;
 	for (const auto& child : root.children()) {
 		auto* widget = dynamic_cast<Lotte::Gui::Widget*>(child.get());
@@ -670,7 +694,36 @@ void GuiScene::beginTextFrame()
 	}
 	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
 	transientLabels.reserve(paintedText.size());
-	for (const PaintedText& painted : paintedText) {
+
+	// Two details decide what a drop-down looks like:
+	//
+	// - the popup's own captions are the *tail* of the block list (the popup is drawn last), so they
+	//   are built after the page's and therefore painted over it;
+	// - a page caption that falls under the open list has to be dropped. Text is a second pass, so
+	//   without this a field label a drop-down covers would be painted through the list's plate.
+	glm::fvec2 popupMin(0.0f);
+	glm::fvec2 popupMax(-1.0f);
+	if (popupWidget && popupWidget->isOpen()) {
+		const Lotte::Gui::Widget* content = popupWidget->content();
+		popupMin = glm::min(content->topLeft(), content->bottomRight());
+		popupMax = glm::max(content->topLeft(), content->bottomRight());
+	}
+	const auto overlapsPopup = [&](const PaintedText& painted) {
+		if (popupMax.x <= popupMin.x) {
+			return false;
+		}
+		const glm::fvec2 blockMin = glm::min(painted.topLeft, painted.bottomRight);
+		const glm::fvec2 blockMax = glm::max(painted.topLeft, painted.bottomRight);
+		return blockMax.x > popupMin.x && blockMin.x < popupMax.x && blockMax.y > popupMin.y &&
+			blockMin.y < popupMax.y;
+	};
+
+	const std::size_t split = std::min(overlayTextStart, paintedText.size());
+	for (std::size_t index = 0; index < paintedText.size(); ++index) {
+		const PaintedText& painted = paintedText[index];
+		if (index < split && overlapsPopup(painted)) {
+			continue;
+		}
 		auto label = std::make_shared<ScriptLabel>(painted.text, painted.attributes);
 		label->setBox(painted.topLeft, painted.bottomRight);
 		label->setAlign(painted.align);
@@ -678,6 +731,7 @@ void GuiScene::beginTextFrame()
 		transientLabels.push_back(std::move(label));
 	}
 	paintedText.clear();
+	overlayTextStart = 0;
 }
 
 void GuiScene::forEachLabel(const std::function<void(const LabelPtr&)>& visit) const
@@ -710,6 +764,13 @@ Lotte::Gui::TextInput* GuiScene::focusedTextInput() const
 
 bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
 {
+	// An open popup is modal for the keyboard: while a drop-down is down, the arrows, Enter and
+	// Escape are the list's, and a key it does not want must not reach the field that was being
+	// edited before it opened.
+	if (popupWidget->isOpen()) {
+		popupWidget->keyPress(event);
+		return true;
+	}
 	Lotte::Gui::TextInput* input = focusedTextInput();
 	return input != nullptr && input->keyPress(event);
 }
@@ -742,7 +803,16 @@ void GuiScene::render(Lotte::Gui::GuiRenderer& renderer)
 	root.updateRenderList(list, 0, true, false);
 	for (const auto& [zIndex, node] : list) {
 		(void)zIndex;
-		if (node != nullptr) node->render(renderer);
+		if (node == nullptr) {
+			continue;
+		}
+		if (node == popupWidget.get()) {
+			// The popup is drawn last, and the text its content paints is the tail of this frame's
+			// block list. `beginTextFrame` uses that boundary to draw the popup's own captions after
+			// the page's, which is what keeps a drop-down above the words it covers.
+			overlayTextStart = paintedText.size();
+		}
+		node->render(renderer);
 	}
 }
 

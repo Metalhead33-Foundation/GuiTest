@@ -1,30 +1,14 @@
-/**
- * @file LteComboBox.cpp
- * @brief `ComboBox`: the header button, the scrollable row list and the z-index lift.
- */
-#include <Lotte/Gui/LteComboBox.hpp>
+#include "LteComboBox.hpp"
 #include <algorithm>
-#include <utility>
+#include <cmath>
 
 namespace Lotte {
 namespace Gui {
-
-namespace {
-
-/** @brief The empty text `itemText` returns for an out-of-range index. */
-const std::string& noText() noexcept
-{
-	static const std::string empty;
-	return empty;
-}
-
-} // namespace
 
 ComboBox::ComboBox(std::vector<std::string> items, int initialIndex)
 {
 	setFlag(true, WidgetStateFlag::Enabled);
 	headerWidget.setCaptionAlign(LabelAlign::Left);
-	applyCaptionPadding(headerWidget);
 	headerWidget.setCheckable(false);
 	headerWidget.clicked.connect([this](AbstractButton*) {
 		if (opened) {
@@ -33,100 +17,120 @@ ComboBox::ComboBox(std::vector<std::string> items, int initialIndex)
 			open();
 		}
 	});
-	// The list is hidden until opened, and its own z-index keeps it above the header when open.
-	popupWidget.setHidden(true);
-	popupWidget.setZIndex(1);
+	listWidget = std::make_shared<ListBox>();
+	// A row click commits: the list reports "the selection moved" for the arrows as well, so the
+	// commit has to be its `activated` signal, which a press-release on the same row emits.
+	listWidget->currentChanged.connect([this](int index) { applyCurrent(index); });
+	listWidget->activated.connect([this](int) { close(); });
+	setComboBoxStyle(style);
 	current = initialIndex;
 	setItems(std::move(items));
 }
 
-void ComboBox::setItems(std::vector<std::string> newItems)
+ComboBox::~ComboBox()
 {
-	itemTexts = std::move(newItems);
-	rebuildRows();
-	if (current >= static_cast<int>(itemTexts.size())) {
-		current = -1;
+	if (popupHost != nullptr && popupHost->content() == listWidget.get()) {
+		popupHost->close();
 	}
-	headerWidget.setCaptionText(currentText());
-	layout();
 }
 
-const std::string& ComboBox::itemText(int index) const noexcept
+void ComboBox::setItems(std::vector<std::string> items)
 {
-	if (index < 0 || index >= static_cast<int>(itemTexts.size())) {
-		return noText();
+	listWidget->setItems(std::move(items));
+	if (current >= int(listWidget->itemCount())) {
+		current = listWidget->itemCount() == 0 ? -1 : int(listWidget->itemCount()) - 1;
 	}
-	return itemTexts[static_cast<std::size_t>(index)];
-}
-
-void ComboBox::rebuildRows()
-{
-	popupWidget.clearChildren();
-	rows.clear();
-	const float height = std::max(1.0f, style.rowHeight);
-	for (std::size_t i = 0; i < itemTexts.size(); ++i) {
-		auto button = std::make_shared<Button>();
-		button->setCaptionAlign(LabelAlign::Left);
-		applyCaptionPadding(*button);
-		button->setCaptionText(itemTexts[i]);
-		if (textPainter) {
-			button->setCaptionPainter(textPainter);
-		}
-		if (themedTheme) {
-			button->setTheme(themedTheme, ThemeElement::Button);
-		}
-		const std::size_t index = i;
-		button->clicked.connect([this, index](AbstractButton*) {
-			setCurrentIndex(static_cast<int>(index));
-			close();
-		});
-		// Content pixels: the area subtracts its own offset, so a row sits at its list position.
-		popupWidget.addChild(button, glm::fvec2(0.0f, height * static_cast<float>(i)),
-							 glm::fvec2(0.0f, height));
-		rows.push_back(std::move(button));
+	applyCurrent(current);
+	if (opened) {
+		// The open list follows a changed collection: a combo box is often filled from a file and
+		// then opened, and a list that still shows the old rows would be a bug the caller cannot fix.
+		const Gfx::PixelRect rect = popupRect();
+		listWidget->setPosition(glm::fvec2(rect.x, rect.y),
+								 glm::fvec2(rect.x + rect.width, rect.y + rect.height));
 	}
-	popupWidget.setContentSize(glm::fvec2(0.0f, height * static_cast<float>(itemTexts.size())));
-}
-
-Button* ComboBox::row(int index) noexcept
-{
-	if (index < 0 || index >= static_cast<int>(rows.size())) {
-		return nullptr;
-	}
-	return rows[static_cast<std::size_t>(index)].get();
 }
 
 void ComboBox::setCurrentIndex(int index)
 {
-	if (index < -1 || index >= static_cast<int>(itemTexts.size())) {
-		index = -1;
-	}
 	applyCurrent(index);
+	listWidget->setCurrentIndex(current, false);
 }
 
 void ComboBox::applyCurrent(int index)
 {
-	if (index == current) {
+	const int clamped = index >= 0 && index < int(listWidget->itemCount()) ? index : -1;
+	headerWidget.setCaptionText(itemText(clamped));
+	if (clamped == current) {
 		return;
 	}
-	current = index;
-	headerWidget.setCaptionText(currentText());
-	currentChanged.emit(this, current);
+	current = clamped;
+	currentChanged(this, current);
+}
+Gfx::PixelRect ComboBox::popupRect() const
+{
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	const float headerHeight = std::min(std::max(style.headerHeight, 0.0f),
+										maximum.y - minimum.y);
+	const float headerBottom = minimum.y + headerHeight;
+	const glm::fvec2 extent = maximum - minimum;
+
+	const int rows = std::max(1, std::min(style.maxVisibleItems, int(listWidget->itemCount())));
+	const float rowHeight = std::max(1.0f, style.itemHeight);
+	float height = float(rows) * rowHeight;
+	const float width = style.dropDownWidth > 0.0f ? style.dropDownWidth : extent.x;
+
+	Gfx::PixelRect rect;
+	rect.x = minimum.x;
+	rect.y = headerBottom;
+	rect.width = width;
+	rect.height = height;
+
+	// Placement: below when it fits, above when only that side has room, clamped when neither does.
+	if (popupHost != nullptr) {
+		const glm::fvec2* bounds = popupHost->bounds();
+		const bool fitsBelow = headerBottom + height <= bounds[1].y;
+		const bool fitsAbove = minimum.y - height >= bounds[0].y;
+		if (!fitsBelow && fitsAbove) {
+			rect.y = minimum.y - height;
+		} else if (!fitsBelow) {
+			height = std::max(rowHeight, bounds[1].y - headerBottom);
+			rect.height = height;
+		}
+		if (bounds[1].x > 0.0f && rect.x + width > bounds[1].x) {
+			rect.x = std::max(bounds[0].x, bounds[1].x - width);
+		}
+	}
+	return rect;
 }
 
 void ComboBox::open()
 {
-	if (itemTexts.empty()) {
+	if (opened || listWidget->itemCount() == 0) {
 		return;
 	}
 	opened = true;
-	closedZIndex = zIndex();
-	setZIndex(closedZIndex + style.openZIndexBoost);
-	popupWidget.setHidden(false);
-	layout();
-	// Scroll the selection into view instead of always starting at the top.
-	const float height = std::max(1.0f, style.rowHeight);
-	popupWidget.setScrollOffset(glm::fvec2(0.0f, height * static_cast<float>(std::max(0, current))));
+	const Gfx::PixelRect rect = popupRect();
+	listWidget->setPosition(glm::fvec2(rect.x, rect.y),
+							 glm::fvec2(rect.x + rect.width, rect.y + rect.height));
+	listWidget->setCurrentIndex(current, false);
+	// Centre the selection in the visible rows, the way a drop-down that opens on a long list does.
+	const int visible = std::max(1, listWidget->visibleCount());
+	listWidget->setTopIndex(current < 0 ? 0 : current - visible / 2);
+	if (popupHost != nullptr) {
+		popupHost->open(listWidget);
+	}
+}
+
+void ComboBox::setPopupHost(PopupHost* host)
+{
+	popupHost = host;
+	dismissalLink.disconnect();
+	if (popupHost != nullptr) {
+		// A press outside the list, or Escape, closes the host; the combo has to notice, or the next
+		// press on its header would think the list is still down and close it a second time.
+		dismissalLink = Elv::Util::ScopedConnection<>(popupHost->dismissed.connect([this] { close(); }));
+	}
 }
 
 void ComboBox::close()
@@ -135,15 +139,28 @@ void ComboBox::close()
 		return;
 	}
 	opened = false;
-	setZIndex(closedZIndex);
-	popupWidget.setHidden(true);
+	if (popupHost != nullptr && popupHost->content() == listWidget.get()) {
+		popupHost->close();
+	}
+}
+
+void ComboBox::layout()
+{
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	const float headerHeight = std::min(std::max(style.headerHeight, 0.0f),
+										maximum.y - minimum.y);
+	headerWidget.setPosition(minimum, glm::fvec2(maximum.x, minimum.y + headerHeight));
 }
 
 void ComboBox::setComboBoxStyle(const ComboBoxStyle& value)
 {
 	style = value;
 	applyCaptionPadding(headerWidget);
-	rebuildRows();
+	ListBoxStyle rowStyle = listWidget->listBoxStyle();
+	rowStyle.itemHeight = std::max(1.0f, style.itemHeight);
+	rowStyle.textPadding = style.textPadding.x;
+	listWidget->setListBoxStyle(rowStyle);
 	layout();
 }
 
@@ -151,114 +168,100 @@ void ComboBox::setTextPainter(TextPainter painter)
 {
 	textPainter = std::move(painter);
 	headerWidget.setCaptionPainter(textPainter);
-	for (std::shared_ptr<Button>& button : rows) {
-		button->setCaptionPainter(textPainter);
-	}
+	listWidget->setTextPainter(textPainter);
 }
 
 void ComboBox::setTheme(const Theme* theme)
 {
 	themedTheme = theme;
 	headerWidget.setTheme(theme, ThemeElement::Button);
-	for (std::shared_ptr<Button>& button : rows) {
-		button->setTheme(theme, ThemeElement::Button);
-	}
-	popupWidget.setTheme(theme);
-}
-
-void ComboBox::layout()
-{
-	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
-	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
-	const float headerHeight = std::min(std::max(0.0f, style.headerHeight), maximum.y - minimum.y);
-	headerWidget.setPosition(minimum, glm::fvec2(maximum.x, minimum.y + headerHeight));
-	// The popup occupies the reserved rows below the header. Empty rows are transparent while the
-	// list is closed, so the reserved space costs layout, not appearance.
-	popupWidget.setPosition(glm::fvec2(minimum.x, minimum.y + headerHeight), maximum);
-	// Rows are content-space children, so their width is only known once the popup has a rect.
-	const float rowHeight = std::max(1.0f, style.rowHeight);
-	const float rowWidth = std::max(0.0f, maximum.x - minimum.x);
-	for (std::shared_ptr<Button>& button : rows) {
-		popupWidget.setChildSize(button.get(), glm::fvec2(rowWidth, rowHeight));
-	}
-}
-
-bool ComboBox::onClick(const glm::fvec2& offset, std::uint8_t buttonIndex, std::uint8_t state,
-					   std::uint8_t clicks)
-{
-	if (hidden() || !getFlag(WidgetStateFlag::Enabled)) {
-		return true;
-	}
-	const glm::fvec2 point = topLeft() + offset;
-	// The header first: a click on it must close the list even though the popup overlaps nothing.
-	if (headerWidget.contains(point)) {
-		return headerWidget.onClick(point - headerWidget.topLeft(), buttonIndex, state, clicks);
-	}
-	if (opened && popupWidget.contains(point)) {
-		return popupWidget.onClick(point - popupWidget.topLeft(), buttonIndex, state, clicks);
-	}
-	return true;
+	listWidget->setTheme(theme);
 }
 
 void ComboBox::applyCaptionPadding(Button& button) const
 {
 	// The face style and the caption's inset come from the same struct, so a themed combo and an
-// unthemed one agree on where the text sits relative to the frame.
-ButtonStyle face = button.buttonStyle();
-face.contentPadding = style.textPadding;
-button.setButtonStyle(face);
+	// unthemed one agree on where the text sits relative to the frame.
+	ButtonStyle face = button.buttonStyle();
+	face.contentPadding = style.textPadding;
+	button.setButtonStyle(face);
 }
 
-bool ComboBox::onWheel(float notches, const glm::fvec2& offset)
+bool ComboBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+					   std::uint8_t clicks)
 {
-	if (hidden() || !opened) {
-		// A closed combo does not swallow the wheel: the page under it may well scroll.
-		return false;
+	if (hidden() || !getFlag(WidgetStateFlag::Enabled)) {
+		return true;
 	}
+	// The header is a child positioned from this rectangle, and a widget can be moved without a
+	// repaint in between (a layout pass, a test). Laying it out here keeps the hit test honest.
+	layout();
 	const glm::fvec2 point = topLeft() + offset;
-	if (!popupWidget.contains(point)) {
-		return false;
+	if (headerWidget.contains(point)) {
+		return headerWidget.onClick(point - headerWidget.topLeft(), button, state, clicks);
 	}
-	return popupWidget.onWheel(notches, point - popupWidget.topLeft());
+	return true;
 }
 
 void ComboBox::onPointerMove(const glm::fvec2& offset)
 {
+	layout();
 	const glm::fvec2 point = topLeft() + offset;
-	if (headerWidget.contains(point)) {
-		headerWidget.onPointerMove(point - headerWidget.topLeft());
-	} else if (headerWidget.isHovered()) {
-		headerWidget.onPointerMove(glm::fvec2(-1.0f, -1.0f));
+	headerWidget.onPointerMove(point - headerWidget.topLeft());
+}
+
+bool ComboBox::keyPress(const KeyEvent& event)
+{
+	if (!event.pressed || hidden() || !getFlag(WidgetStateFlag::Enabled)) {
+		return false;
 	}
 	if (opened) {
-		popupWidget.onPointerMove(point - popupWidget.topLeft());
+		// While the list is open it owns the keys; the popup host offers it the event first and only
+		// falls back to Escape handling, which it does itself.
+		return false;
+	}
+	const int count = int(listWidget->itemCount());
+	if (count == 0) {
+		return false;
+	}
+	switch (event.code) {
+		case KeyCode::Up:
+			applyCurrent(current < 0 ? 0 : std::max(0, current - 1));
+			return true;
+		case KeyCode::Down:
+			applyCurrent(current < 0 ? 0 : std::min(count - 1, current + 1));
+			return true;
+		case KeyCode::Home:
+			applyCurrent(0);
+			return true;
+		case KeyCode::End:
+			applyCurrent(count - 1);
+			return true;
+		case KeyCode::Enter:
+			open();
+			return true;
+		default:
+			return false;
 	}
 }
 
 void ComboBox::render(GuiRenderer& renderer)
 {
 	(void)renderer;
-	// The header and the rows are children, so the render list draws them after this call. Laying
-	// out here rather than in a setter keeps a resized combo correct without a layout pass.
+	// The header is a child and draws itself; laying out here keeps a resized combo correct without
+	// a separate layout pass.
 	layout();
 }
 
 void ComboBox::iterateOverChildren(const ChildIterator& iterator)
 {
 	iterator(headerWidget);
-	iterator(popupWidget);
 }
 
 void ComboBox::iterateOverChildren(const ConstChildIterator& iterator) const
 {
 	iterator(headerWidget);
-	iterator(popupWidget);
-}
-
-void ComboBox::timedUpdate(float)
-{
 }
 
 } // namespace Gui
 } // namespace Lotte
-

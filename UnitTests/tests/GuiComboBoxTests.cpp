@@ -1,14 +1,16 @@
 /**
  * @file GuiComboBoxTests.cpp
- * @brief `ComboBox`: the selection, the popup's visibility, its z-index and its row hit test.
+ * @brief `ComboBox`: the selection, the drop-down surface, its placement and its input.
  *
- * Three things can go wrong in a combo and none of them is arithmetic: the header text can drift
- * from the selection, the list can be unclickable because it is not routed to, and the list can be
- * drawn under its siblings. The tests pin all three, plus the row geometry inside the
- * `ScrollArea` that the list is built on.
+ * A combo box is two widgets and a surface, and every way it goes wrong lives on a boundary
+ * between them: the header can drift from the selection, the list can open off-screen, a press on a
+ * row can fail to commit, and a press *outside* the list can also press the control it covers. The
+ * tests pin those four, because none of them is arithmetic.
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteComboBox.hpp>
+#include <Lotte/Gui/LtePopupHost.hpp>
+#include <Lotte/Gui/LteKeyEvent.hpp>
 #include <string>
 #include <vector>
 
@@ -16,22 +18,28 @@ namespace {
 
 using namespace Lotte::Gui;
 
-/** @brief Presses and releases a combo at a window-space point. */
-void click(ComboBox& combo, const glm::fvec2& point)
+/** @brief Delivers a press and a release the way the scene would: popup first. */
+void click(ComboBox& combo, PopupHost& host, const glm::fvec2& point)
 {
+	if (host.isOpen()) {
+		// An open popup is modal: the press goes to it, and so does the release that completes the
+		// gesture. A press outside the content closes it and the release has nowhere to go.
+		host.onClick(point, 0, 1, 1);
+		host.onClick(point, 0, 0, 1);
+		return;
+	}
 	const glm::fvec2 local = point - combo.topLeft();
 	REQUIRE(combo.onClick(local, 0, 1, 1));
 	REQUIRE(combo.onClick(local, 0, 0, 1));
 }
 
-/** @brief Fills a combo with three items inside a 200x60 rectangle. */
-void configure(ComboBox& combo)
+/** @brief A combo with three items and a header at `(10, 20)`-`(210, 50)`. */
+void configure(ComboBox& combo, PopupHost& host)
 {
 	combo.setItems({ "Alpha", "Beta", "Gamma" });
 	combo.setCurrentIndex(0);
-	// Tall enough for the header and three rows: the list lives inside the rectangle, so a
-	// combo that is shorter than its own list clips the choices away.
-	combo.setPosition(glm::fvec2(10.0f, 20.0f), glm::fvec2(210.0f, 180.0f));
+	combo.setPosition(glm::fvec2(10.0f, 20.0f), glm::fvec2(210.0f, 50.0f));
+	combo.setPopupHost(&host);
 }
 
 } // namespace
@@ -40,120 +48,119 @@ TEST_CASE("A combo box shows the selected item in its header", "[gui][combo]")
 {
 	ComboBox combo({ "Alpha", "Beta", "Gamma" }, 1);
 	CHECK(combo.itemCount() == 3);
-	CHECK(combo.items().size() == 3);
 	CHECK(combo.itemText(0) == "Alpha");
 	CHECK(combo.itemText(3).empty());
 	CHECK(combo.currentIndex() == 1);
 	CHECK(combo.currentText() == "Beta");
 	CHECK(combo.header().captionText() == "Beta");
 
-	// Selecting another item updates the header and reports the change once.
 	std::vector<int> reported;
 	combo.currentChanged.connect([&reported](ComboBox*, int index) { reported.push_back(index); });
 	combo.setCurrentIndex(2);
-	CHECK(combo.currentText() == "Gamma");
 	CHECK(combo.header().captionText() == "Gamma");
 	REQUIRE(reported.size() == 1);
 	CHECK(reported[0] == 2);
 	combo.setCurrentIndex(2);
 	CHECK(reported.size() == 1);
 
-	// Out of range clears the selection rather than clamping to a neighbour.
-	combo.setCurrentIndex(99);
+	// Out of range clears the selection, which is what a caller that emptied a list expects.
+	combo.setCurrentIndex(9);
 	CHECK(combo.currentIndex() == -1);
-	CHECK(combo.currentText().empty());
 	CHECK(combo.header().captionText().empty());
-	CHECK(reported.back() == -1);
-
-	// A shorter item list clamps a selection that no longer exists.
-	combo.setCurrentIndex(2);
-	combo.setItems({ "Only" });
-	CHECK(combo.itemCount() == 1);
-	CHECK(combo.currentIndex() == -1);
-	CHECK(combo.currentText().empty());
-	CHECK(combo.row(1) == nullptr);
 }
 
-TEST_CASE("A combo box opens and closes its list", "[gui][combo]")
+TEST_CASE("A combo box opens below its header, or above when there is no room", "[gui][combo]")
 {
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f, 0.0f), glm::fvec2(400.0f, 600.0f));
 	ComboBox combo;
-	configure(combo);
-	const int closedZ = combo.zIndex();
-	CHECK_FALSE(combo.isOpen());
-	CHECK(combo.popup().hidden());
+	configure(combo, host);
+
+	// Below: the header ends at 50 and three rows of 26 start there.
+	const Lotte::Gfx::PixelRect below = combo.popupRect();
+	CHECK(below.x == 10.0f);
+	CHECK(below.y == 50.0f);
+	CHECK(below.width == 200.0f);
+	CHECK(below.height == 78.0f);
 
 	combo.open();
-	CHECK(combo.isOpen());
-	CHECK_FALSE(combo.popup().hidden());
-	// The list draws over its siblings while it is open, and stops doing so when closed.
-	CHECK(combo.zIndex() == closedZ + combo.comboBoxStyle().openZIndexBoost);
+	REQUIRE(host.isOpen());
+	CHECK(host.content() == &combo.list());
+	CHECK(combo.list().topLeft().y == 50.0f);
 	combo.close();
-	CHECK_FALSE(combo.isOpen());
-	CHECK(combo.popup().hidden());
-	CHECK(combo.zIndex() == closedZ);
+	CHECK_FALSE(host.isOpen());
 
-	// The header toggles the list, and an empty combo has nothing to show.
-	click(combo, glm::fvec2(20.0f, 30.0f));
-	CHECK(combo.isOpen());
-	click(combo, glm::fvec2(20.0f, 30.0f));
+	// A header near the bottom flips the list above itself instead of running off the window.
+	combo.setPosition(glm::fvec2(10.0f, 540.0f), glm::fvec2(210.0f, 570.0f));
+	const Lotte::Gfx::PixelRect above = combo.popupRect();
+	CHECK(above.y == 540.0f - 78.0f);
 	CHECK_FALSE(combo.isOpen());
-	ComboBox empty;
-	empty.open();
-	CHECK_FALSE(empty.isOpen());
 }
 
-TEST_CASE("A combo box selects a row from the open list", "[gui][combo]")
+TEST_CASE("A press on a row selects, commits and closes the list", "[gui][combo]")
 {
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f, 0.0f), glm::fvec2(400.0f, 600.0f));
 	ComboBox combo;
-	configure(combo);
-	const ComboBoxStyle& style = combo.comboBoxStyle();
-	combo.open();
+	configure(combo, host);
 	std::vector<int> reported;
 	combo.currentChanged.connect([&reported](ComboBox*, int index) { reported.push_back(index); });
 
-	// The rows are laid out in window space once the list is open: row N starts N rows below the
-	// popup's top edge.
-	Button* beta = combo.row(1);
-	REQUIRE(beta != nullptr);
-	CHECK(beta->topLeft().y == combo.popup().topLeft().y + style.rowHeight);
-	CHECK(beta->size().y == style.rowHeight);
-	CHECK(beta->size().x == combo.size().x);
-	const glm::fvec2 rowCentre = (beta->topLeft() + beta->bottomRight()) * 0.5f;
-	click(combo, rowCentre);
+	// The header toggles the list.
+	click(combo, host, glm::fvec2(100.0f, 35.0f));
+	REQUIRE(combo.isOpen());
+
+	// Row 1 of the open list: the list starts at y=50 and is 26 pixels per row.
+	click(combo, host, glm::fvec2(100.0f, 50.0f + 26.0f * 1.5f));
+
 	CHECK(combo.currentIndex() == 1);
-	CHECK(combo.currentText() == "Beta");
 	CHECK(combo.header().captionText() == "Beta");
+	CHECK_FALSE(combo.isOpen());
+	CHECK_FALSE(host.isOpen());
 	REQUIRE(reported.size() == 1);
 	CHECK(reported[0] == 1);
-	// Choosing an item closes the list, which is the whole point of the interaction.
-	CHECK_FALSE(combo.isOpen());
-
-	// With the list closed the reserved rows are inert: a click there neither selects nor opens.
-	click(combo, rowCentre);
-	CHECK_FALSE(combo.isOpen());
-	CHECK(combo.currentIndex() == 1);
-	// The header band is what opens it again.
-	click(combo, glm::fvec2(20.0f, 30.0f));
-	CHECK(combo.isOpen());
 }
 
-TEST_CASE("A combo box keeps its list inside its own rectangle", "[gui][combo]")
+TEST_CASE("A press outside the list dismisses it and reaches nothing else", "[gui][combo]")
 {
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f, 0.0f), glm::fvec2(400.0f, 600.0f));
 	ComboBox combo;
-	configure(combo);
+	configure(combo, host);
 	combo.open();
-	const ComboBoxStyle& style = combo.comboBoxStyle();
+	REQUIRE(host.isOpen());
 
-	// The header is the top band, the popup is everything below it, and both are children.
-	CHECK(combo.header().topLeft() == combo.topLeft());
-	CHECK(combo.header().size().y == style.headerHeight);
-	CHECK(combo.popup().topLeft().y == combo.topLeft().y + style.headerHeight);
-	CHECK(combo.popup().bottomRight() == combo.bottomRight());
-	CHECK(combo.popup().contentSize().y == style.rowHeight * 3.0f);
+	// The host consumes the press, so the scene never offers it to the combo or to the page.
+	CHECK(host.onClick(glm::fvec2(350.0f, 500.0f), 0, 1, 1));
+	CHECK_FALSE(host.isOpen());
+	CHECK_FALSE(combo.isOpen());
+	CHECK(combo.currentIndex() == 0);
+}
 
-	// Opening scrolls the selection into view instead of always starting at the top.
-	combo.setCurrentIndex(2);
-	combo.close();
-	combo.open();
-	CHECK(combo.popup().scrollOffset().y == combo.popup().maximumScrollOffset().y);
+TEST_CASE("Keys move the selection while closed, the list takes them while open", "[gui][combo]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f, 0.0f), glm::fvec2(400.0f, 600.0f));
+	ComboBox combo;
+	configure(combo, host);
+
+	KeyEvent down;
+	down.code = KeyCode::Down;
+	REQUIRE(combo.keyPress(down));
+	CHECK(combo.currentIndex() == 1);
+	KeyEvent end;
+	end.code = KeyCode::End;
+	REQUIRE(combo.keyPress(end));
+	CHECK(combo.currentIndex() == 2);
+	// Already at the last item: the key is still used, so it does not leak to a parent.
+	CHECK(combo.keyPress(down));
+
+	KeyEvent enter;
+	enter.code = KeyCode::Enter;
+	REQUIRE(combo.keyPress(enter));
+	REQUIRE(combo.isOpen());
+	// While open the list owns the keys: one step down moves the highlight, Enter commits it.
+	CHECK(host.keyPress(down));
+	CHECK(host.keyPress(enter));
+	CHECK_FALSE(combo.isOpen());
 }

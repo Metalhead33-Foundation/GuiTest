@@ -1,0 +1,209 @@
+#ifndef LTELISTBOX_HPP
+#define LTELISTBOX_HPP
+/**
+ * @file LteListBox.hpp
+ * @brief A scrollable, keyboard-driven list of text items with one current row.
+ *
+ * A list is the second control every form needs and the first one that is *about* its contents: a
+ * scrolling viewport, a row index that survives scrolling, a selection that moves with the arrows,
+ * and a click that has to know which row it landed on. None of that is a button with more text on
+ * it, which is why this is a control of its own and not a column of `Button`s.
+ *
+ * @section lte_listbox_model The model
+ *
+ * The list owns three numbers and never more than three:
+ *
+ * - `currentIndex` - the selected row, `-1` when nothing is selected;
+ * - `topIndex` - the first *fully visible* row, which is what scrolling actually changes;
+ * - `itemHeight` - the row pitch, from @ref Lotte::Gui::ListBoxStyle.
+ *
+ * Everything else is derived: `visibleCount()` is how many rows fit, `contentHeight()` is
+ * `itemCount * itemHeight`, and `scrollIntoView()` is the one place that adjusts `topIndex` so a
+ * selection stays visible. A list with no items, or one shorter than its viewport, needs no special
+ * case anywhere - the derived numbers are simply zero or equal.
+ *
+ * @section lte_listbox_input Input
+ *
+ * Pressing a row selects it (that is the same gesture every desktop list has), dragging keeps
+ * selecting the row under the pointer, the wheel scrolls three rows per notch, and the arrows,
+ * Home/End and PageUp/PageDown move the selection with the view following it. `activated` is a
+ * separate signal from `currentChanged`: a combo box wants "the arrow moved" and "the user
+ * committed" to be different events, and so does a dialog that opens on double-click.
+ *
+ * @section lte_listbox_theme Theme
+ *
+ * The frame and the rows are drawn from `ThemeElement::TableView`, asked for in three states: idle
+ * for the body, `InMouseFocus` for a hovered row and `Clicked` for the selected one. A theme can
+ * therefore style a list without a new element existing for it, and the fallback in
+ * @ref Lotte::Gui::ListBoxStyle keeps an unthemed list readable.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteLabel.hpp>
+#include <Lotte/Gui/LteKeyEvent.hpp>
+#include <Lotte/Gui/LteTheme.hpp>
+#include <Lotte/Gui/LteWidget.hpp>
+#include <Elvavena/Util/ElvSignal.hpp>
+#include <glm/glm.hpp>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace Lotte {
+namespace Gui {
+
+/** @brief The look a list falls back to when no theme covers it. */
+struct ListBoxStyle {
+	/** @brief Body fill when unfocused. */
+	glm::fvec4 background { 0.10f, 0.12f, 0.16f, 1.0f };
+	/** @brief Row fill of the selected row when the theme has no skin for it. */
+	glm::fvec4 selection { 0.28f, 0.33f, 0.46f, 1.0f };
+	/** @brief Row fill under the pointer. */
+	glm::fvec4 hover { 0.18f, 0.21f, 0.28f, 1.0f };
+	/** @brief Frame colour; an alpha of zero draws no frame. */
+	glm::fvec4 frame { 0.30f, 0.33f, 0.40f, 1.0f };
+	/** @brief Text colour of an unselected row. */
+	glm::fvec4 itemText { 0.86f, 0.88f, 0.94f, 1.0f };
+	/** @brief Row pitch in pixels. */
+	float itemHeight = 26.0f;
+	/** @brief Horizontal padding between the frame and the text, in pixels. */
+	float textPadding = 8.0f;
+	/** @brief Width of the scroll indicator, in pixels; zero hides it. */
+	float scrollIndicator = 4.0f;
+};
+
+/**
+ * @brief A vertical list of text rows with one current row.
+ *
+ * Input arrives through @ref onClick() for a press and for the drag in between, through
+ * @ref onWheel() for the wheel and through @ref keyPress() for the keyboard. A combo box puts one
+ * of these inside a @ref Lotte::Gui::PopupHost; a form uses one directly.
+ */
+class MH_LOTTE_API ListBox : public Widget
+{
+public:
+	/** @brief Creates an empty list. */
+	ListBox();
+
+	/// @name Items
+	///@{
+	/**
+	 * @brief Replaces the rows.
+	 * @param items Row texts, in display order.
+	 *
+	 * The selection is clamped to the new list rather than cleared, and the top row is re-clamped so
+	 * a shorter list cannot leave the viewport past its end.
+	 */
+	void setItems(std::vector<std::string> items);
+	/** @brief The row texts. */
+	const std::vector<std::string>& items() const noexcept { return rowTexts; }
+	/** @brief Number of rows. */
+	std::size_t itemCount() const noexcept { return rowTexts.size(); }
+	/** @brief One row's text, or an empty string for an index that does not exist. */
+	const std::string& itemText(int index) const noexcept;
+	///@}
+
+	/// @name Selection and scrolling
+	///@{
+	/** @brief The current row, or `-1`. */
+	int currentIndex() const noexcept { return current; }
+	/**
+	 * @brief Selects @p index.
+	 * @param index Row to select; out of range clears the selection.
+	 * @param scrollIntoView True to move the viewport so the row is fully visible.
+	 *
+	 * Emits @ref currentChanged only when the index really changes.
+	 */
+	void setCurrentIndex(int index, bool scrollIntoView = true);
+	/** @brief The first fully visible row. */
+	int topIndex() const noexcept { return top; }
+	/** @brief Scrolls so @p index is the first visible row, clamped. */
+	void setTopIndex(int index);
+	/** @brief How many whole rows fit in the current rectangle. */
+	int visibleCount() const noexcept;
+	/** @brief Total height of all rows, in pixels. */
+	float contentHeight() const noexcept;
+	/** @brief The largest legal @ref topIndex(). */
+	int maximumTopIndex() const noexcept;
+	/** @brief The row under @p offset, or `-1` outside the rows. */
+	int indexAt(const glm::fvec2& offset) const noexcept;
+	///@}
+
+	/// @name Appearance
+	///@{
+	/** @brief The fallback look. */
+	const ListBoxStyle& listBoxStyle() const noexcept { return style; }
+	/** @brief Replaces the fallback look and re-clamps the viewport. */
+	void setListBoxStyle(const ListBoxStyle& value);
+	/** @brief The attributes rows are drawn with; a theme element style overrides them. */
+	const Lotte::Text::TextAttributes& textAttributes() const noexcept { return rowAttributes; }
+	/** @brief Replaces the row attributes. */
+	void setTextAttributes(const Lotte::Text::TextAttributes& value) noexcept { rowAttributes = value; }
+	/** @brief Installs the painter the rows are drawn through. */
+	void setTextPainter(TextPainter painter) { textPainter = std::move(painter); }
+	/** @brief Draws the frame and the rows through a theme. */
+	void setTheme(const Theme* theme) noexcept { themedTheme = theme; }
+	/** @brief The theme the list draws through, or null. */
+	const Theme* themedBy() const noexcept { return themedTheme; }
+	///@}
+
+	/// @name Widget
+	///@{
+	/** @brief Selects the row under the press, and follows the drag. */
+	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+				 std::uint8_t clicks) override;
+	/** @brief Tracks the row under the pointer. */
+	void onPointerMove(const glm::fvec2& offset) override;
+	/** @brief Scrolls three rows per notch. */
+	bool onWheel(float notches, const glm::fvec2& offset) override;
+	/** @brief Arrows, Home/End, PageUp/PageDown and Enter. */
+	bool keyPress(const KeyEvent& event) override;
+	/** @brief Draws the frame, the rows and the scroll indicator. */
+	void render(GuiRenderer& renderer) override;
+	/** @brief Leaves: no children. */
+	void iterateOverChildren(const ChildIterator& iterator) override;
+	/** @brief Leaves: no children. */
+	void iterateOverChildren(const ConstChildIterator& iterator) const override;
+	///@}
+
+	/** @brief Emitted with the new row whenever the selection moves. */
+	Elv::Util::Signal<int> currentChanged;
+	/** @brief Emitted when the user commits a row (Enter, or a press-release on it). */
+	Elv::Util::Signal<int> activated;
+
+protected:
+	/** @brief No animation; a list repaints on input only. */
+	void timedUpdate(float deltaSeconds) override { (void)deltaSeconds; }
+
+private:
+	/** @brief Clamps the selection and the top row into the item list. */
+	void clampView();
+	/** @brief Scrolls so @p index is fully visible. */
+	void ensureVisible(int index);
+	/** @brief Rectangle of one row in window pixels. */
+	void rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) const;
+	/** @brief True when @p index is inside the viewport. */
+	bool rowVisible(int index) const noexcept;
+
+	/** @brief Row texts, in display order. */
+	std::vector<std::string> rowTexts;
+	/** @brief The selected row, or `-1`. */
+	int current = -1;
+	/** @brief The first fully visible row. */
+	int top = 0;
+	/** @brief The row under the pointer, or `-1`. */
+	int hover = -1;
+	/** @brief The painter the rows are drawn through. */
+	TextPainter textPainter;
+	/** @brief Theme the list draws through, or null. */
+	const Theme* themedTheme = nullptr;
+	/** @brief Fallback look. */
+	ListBoxStyle style;
+	/** @brief Row text attributes when the theme has none for the element. */
+	Lotte::Text::TextAttributes rowAttributes;
+};
+
+} // namespace Gui
+} // namespace Lotte
+
+#endif // LTELISTBOX_HPP

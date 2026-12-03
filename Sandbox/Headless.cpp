@@ -30,11 +30,25 @@ pid_t displayPid = -1;
 /// @brief The display name it was started on, for the log line and for teardown.
 std::string displayName;
 
-/// @brief True once the X server's control socket exists.
+/// @brief True when a server actually answers on `:number`.
+///
+/// The socket file is not enough: a killed server leaves one behind, and a stale socket makes every
+/// later run believe the display is taken and refuse to start. Opening the display is the only test
+/// that distinguishes "in use" from "left over".
 bool displayReady(const std::string& number)
 {
-	const std::string socket = "/tmp/.X11-unix/X" + number;
-	return access(socket.c_str(), F_OK) == 0;
+#if SANDBOX_HEADLESS_X11
+	const std::string name = ":" + number;
+	Display* display = XOpenDisplay(name.c_str());
+	if (display == nullptr) {
+		return false;
+	}
+	XCloseDisplay(display);
+	return true;
+#else
+	(void)number;
+	return false;
+#endif
 }
 
 #if SANDBOX_HEADLESS_X11
@@ -99,7 +113,7 @@ bool ensureHeadlessDisplay(HeadlessOptions& options)
 	}
 	// A free display number, starting from 99 and walking up: the same range `Xvfb` defaults to,
 	// and low enough to stay out of the way of a desktop session.
-	for (int number = 99; number < 120 && displayPid < 0; ++number) {
+	for (int number = 99; number < 160 && displayPid < 0; ++number) {
 		const std::string numberText = std::to_string(number);
 		if (displayReady(numberText)) {
 			continue;
@@ -119,10 +133,11 @@ bool ensureHeadlessDisplay(HeadlessOptions& options)
 			usleep(50 * 1000);
 		}
 		if (!displayReady(numberText)) {
-			SDL_Log("Headless: Xvfb on %s did not start", name.c_str());
+			// A stale lock or socket from a killed server makes this number unusable; the next one may
+			// be free, so a failure here is "try again", not "give up".
 			kill(pid, SIGKILL);
 			waitpid(pid, nullptr, 0);
-			return false;
+			continue;
 		}
 		displayPid = pid;
 		displayName = name;

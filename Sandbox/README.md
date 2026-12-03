@@ -93,9 +93,16 @@ The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended t
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
 `scripts/main.js` is the program the sandbox runs: the menu (New Game, Load Game, Settings,
-Credits, Exit), its localization keys, the settings screen with its three volume sliders, the
-click sound and every handler are declared there. The engine half only provides services, and
-`GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
+Credits, Exit), its localization keys, the settings screen with its three volume sliders, its
+resolution drop-down, its fullscreen check box and its player-name field, the click sound and every
+handler are declared there. The engine half only provides services, and `GameSystem` contains
+neither a caption nor a demo song path, a volume or an MML string.
+
+The drop-down is the sandbox's proof that a control can escape its rectangle: the combo box is a
+30-pixel header, and opening it hands a `ListBox` to the scene's pop-up surface
+(`GuiScene::popups()`), which draws it over the page and takes the presses that land on it. Nothing
+below the combo is reserved for the list any more - the settings screen is as tall as its controls,
+which is the difference between a drop-down and a hole in the layout.
 
 Two rules keep the script honest:
 

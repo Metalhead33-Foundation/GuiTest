@@ -79,6 +79,8 @@ SOURCES += \
     Gui/LteTabber.cpp \
     Gui/LteDialog.cpp \
     Gui/LteComboBox.cpp \
+    Gui/LteListBox.cpp \
+    Gui/LtePopupHost.cpp \
     Gui/LteProgressBar.cpp \
     Gui/LteGroupBox.cpp \
     Gui/LteTextInput.cpp \
@@ -150,6 +152,8 @@ HEADERS += \
     Gui/LteTabber.hpp \
     Gui/LteDialog.hpp \
     Gui/LteComboBox.hpp \
+    Gui/LteListBox.hpp \
+    Gui/LtePopupHost.hpp \
     Gui/LteDial.hpp \
     Gui/LteProgressBar.hpp \
     Gui/LteGroupBox.hpp \

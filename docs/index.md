@@ -38,6 +38,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | find out what a module implements | \subpage docs_modules_index | one page per module: status, implemented surface, TODOs |
 | ask where a salvaged concept came from | \subpage doc_salvage | the decision log for the older trees and what was deliberately dropped |
 | find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial, the offline shader pipeline and the retired cache |
+| build a control, or ask why a drop-down escapes its rectangle | \subpage doc_gui_control_model | the control tree, the pop-up surface, the list model, input routing and the theming contract |
 | find a text note | \subpage docs_text_index | the combined MML specification and CSS integration study |
 | find a networking or platform note | \subpage docs_networking_index | netcode, HTTP and the platform I/O wrappers |
 

@@ -32,6 +32,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderable.hpp>
+#include <Lotte/Gui/LteKeyEvent.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -176,6 +177,22 @@ public:
 	{
 		(void)notches;
 		(void)offset;
+		return false;
+	}
+
+	/**
+	 * @brief Delivers a key press to the widget.
+	 * @param event Which key, with its modifiers and press state.
+	 * @return True when the widget used the key.
+	 *
+	 * Keys go to the widget that has *focus*, and focus is a scene question - a list that is open
+	 * over a form takes the arrows and Escape, a text field takes them while the caret is in it.
+	 * The widget only answers "did I use it", which is what lets a container forward a key it does
+	 * not want and lets the scene fall through to its next candidate.
+	 */
+	virtual bool keyPress(const KeyEvent& event)
+	{
+		(void)event;
 		return false;
 	}
 

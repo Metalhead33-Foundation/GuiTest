@@ -34,6 +34,7 @@
 #include <Lotte/Gui/LteGuiViewport.hpp>
 #include <Lotte/Gui/LteKeyEvent.hpp>
 #include <Lotte/Gui/LteLabel.hpp>
+#include <Lotte/Gui/LtePopupHost.hpp>
 #include <Lotte/Gui/LteSlider.hpp>
 #include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Gui/LteTexturedWidget.hpp>
@@ -415,6 +416,13 @@ public:
 	void setViewport(std::shared_ptr<Lotte::Gui::GuiViewport> viewport);
 	/** @brief The viewport in force; never null. */
 	const std::shared_ptr<Lotte::Gui::GuiViewport>& viewport() const noexcept { return canvasViewport; }
+	/**
+	 * @brief The surface drop-downs and menus draw on.
+	 *
+	 * There is exactly one, it lives in this scene's tree above every other widget, and a control
+	 * that needs a popup asks for it instead of growing a window of its own.
+	 */
+	Lotte::Gui::PopupHost& popups() noexcept { return *popupWidget; }
 	/** @brief The render tree's root, for a caller that wants to walk it (`--headless`). */
 	const Lotte::Gui::RootNode& rootNode() const noexcept { return root; }
 	/** @brief One painted caption, as the text pass drew it. */
@@ -645,6 +653,8 @@ private:
 	Lotte::Gfx::ResourceFactory& factory;
 	/** @brief On-screen widgets; the render list and hit testing walk these. */
 	Lotte::Gui::RootNode root;
+	/** @brief The surface content that has to escape its owner draws on (see `popups()`). */
+	std::shared_ptr<Lotte::Gui::PopupHost> popupWidget;
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
 	/** @brief Every label this scene owns. */
@@ -701,6 +711,8 @@ private:
 	 */
 	void forEachLabel(const std::function<void(const LabelPtr&)>& visit) const;
 
+	/** @brief Index of the first block the popup painted, in the current frame's list. */
+	std::size_t overlayTextStart = 0;
 	/** @brief Blocks painted during the frame that is currently being rendered. */
 	std::vector<PaintedText> paintedText;
 	/** @brief What the last completed frame painted, kept for the headless state dump. */

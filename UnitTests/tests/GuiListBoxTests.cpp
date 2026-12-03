@@ -1,0 +1,149 @@
+/**
+ * @file GuiListBoxTests.cpp
+ * @brief `ListBox`: the row model, the viewport, the click hit test and the keyboard.
+ *
+ * A list has no drawing worth pinning beyond "the rows it shows are the rows it should"; what has
+ * to be pinned is the arithmetic nobody can check by eye - which row a click lands on after a
+ * scroll, how far a notch moves the viewport, and whether the selection can be moved out of it.
+ */
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <Lotte/Gui/LteListBox.hpp>
+#include <Lotte/Gui/LteKeyEvent.hpp>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gui;
+
+/** @brief Ten rows in a 200x100 box: three whole rows of 26 fit, the fourth does not. */
+void configure(ListBox& list)
+{
+	std::vector<std::string> rows;
+	for (int index = 0; index < 10; ++index) {
+		rows.push_back("Row " + std::to_string(index));
+	}
+	list.setItems(std::move(rows));
+	list.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 100.0f));
+}
+
+/** @brief Builds a key event for @p code. */
+KeyEvent key(KeyCode code)
+{
+	KeyEvent event;
+	event.code = code;
+	return event;
+}
+
+} // namespace
+
+TEST_CASE("A list box derives its viewport from the rectangle and the row pitch", "[gui][list]")
+{
+	ListBox list;
+	configure(list);
+	CHECK(list.itemCount() == 10);
+	CHECK(list.visibleCount() == 3);
+	CHECK(list.contentHeight() == Catch::Approx(260.0f));
+	CHECK(list.maximumTopIndex() == 7);
+
+	// Ten rows, three visible: the first row a click can land on is the top one, and the row under
+	// the pointer follows the scroll.
+	list.setTopIndex(4);
+	CHECK(list.indexAt(glm::fvec2(10.0f, 10.0f)) == 4);
+	CHECK(list.indexAt(glm::fvec2(10.0f, 27.0f)) == 5);
+	list.setTopIndex(99);
+	CHECK(list.topIndex() == 7);
+	list.setTopIndex(-5);
+	CHECK(list.topIndex() == 0);
+}
+
+TEST_CASE("A list box selects on press and drags the selection", "[gui][list]")
+{
+	ListBox list;
+	configure(list);
+	std::vector<int> reported;
+	list.currentChanged.connect([&reported](int index) { reported.push_back(index); });
+
+	// Press on row 1, release on row 1: one change, no activation until the release.
+	CHECK(list.onClick(glm::fvec2(10.0f, 30.0f), 0, 1, 1));
+	CHECK(list.currentIndex() == 1);
+	list.onPointerMove(glm::fvec2(10.0f, 60.0f));
+	CHECK(list.currentIndex() == 2);
+	CHECK(list.onClick(glm::fvec2(10.0f, 60.0f), 0, 0, 1));
+	REQUIRE(reported.size() == 2);
+	CHECK(reported[0] == 1);
+	CHECK(reported[1] == 2);
+}
+
+TEST_CASE("A list box scrolls three rows per notch and keeps the selection in view", "[gui][list]")
+{
+	ListBox list;
+	configure(list);
+	list.setCurrentIndex(0);
+	CHECK(list.topIndex() == 0);
+
+	CHECK(list.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(list.topIndex() == 3);
+	CHECK(list.currentIndex() == 0);
+	// The wheel is the viewport's, not the selection's: stepping back returns the view without
+	// moving the current row.
+	CHECK(list.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(list.topIndex() == 0);
+
+	// Moving the selection past the viewport scrolls it, and no further.
+	list.setCurrentIndex(9);
+	CHECK(list.topIndex() == 7);
+	CHECK(list.currentIndex() == 9);
+	// A wheel outside the rectangle belongs to whatever is under it.
+	CHECK_FALSE(list.onWheel(1.0f, glm::fvec2(400.0f, 400.0f)));
+}
+
+TEST_CASE("A list box moves its selection with the keyboard", "[gui][list]")
+{
+	ListBox list;
+	configure(list);
+	std::vector<int> activated;
+	list.activated.connect([&activated](int index) { activated.push_back(index); });
+
+	CHECK(list.keyPress(key(KeyCode::Down)));
+	CHECK(list.currentIndex() == 0);
+	CHECK(list.keyPress(key(KeyCode::Down)));
+	CHECK(list.currentIndex() == 1);
+	CHECK(list.keyPress(key(KeyCode::End)));
+	CHECK(list.currentIndex() == 9);
+	CHECK(list.topIndex() == 7);
+	CHECK(list.keyPress(key(KeyCode::Home)));
+	CHECK(list.currentIndex() == 0);
+	CHECK(list.topIndex() == 0);
+	CHECK(list.keyPress(key(KeyCode::PageDown)));
+	CHECK(list.currentIndex() == 2);
+
+	// Enter commits the current row; Escape is left for whoever opened the list.
+	CHECK(list.keyPress(key(KeyCode::Enter)));
+	REQUIRE(activated.size() == 1);
+	CHECK(activated[0] == 2);
+	CHECK_FALSE(list.keyPress(key(KeyCode::Escape)));
+
+	// A release is not a press, and a disabled list ignores both.
+	KeyEvent release = key(KeyCode::Down);
+	release.pressed = false;
+	CHECK_FALSE(list.keyPress(release));
+	list.setFlag<WidgetStateFlag::Enabled>(false);
+	CHECK_FALSE(list.keyPress(key(KeyCode::Down)));
+}
+
+TEST_CASE("A list box clamps its selection when the items shrink", "[gui][list]")
+{
+	ListBox list;
+	configure(list);
+	list.setCurrentIndex(9);
+	list.setItems({ "Only" });
+	CHECK(list.itemCount() == 1);
+	CHECK(list.currentIndex() == 0);
+	CHECK(list.topIndex() == 0);
+	CHECK(list.maximumTopIndex() == 0);
+	list.setItems({});
+	CHECK(list.currentIndex() == -1);
+	CHECK(list.itemCount() == 0);
+}

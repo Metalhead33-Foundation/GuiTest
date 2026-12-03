@@ -211,7 +211,7 @@ const SLIDER_WIDTH = READOUT_X - SLIDER_X - MARGIN;
 // The settings rows are tighter than the menu's button pitch: a fader row is ROW_HEIGHT tall on
 // a SETTINGS_ROW_PITCH pitch, which leaves the lower half of the canvas for the display settings.
 const ROW_HEIGHT = 40;
-const SETTINGS_ROW_PITCH = 52;
+const SETTINGS_ROW_PITCH = 56;
 
 const settingsRows = [
     { label: 'settings_volume_master', field: 'master', look: 'wedge' },
@@ -219,7 +219,7 @@ const settingsRows = [
     { label: 'settings_volume_effects', field: 'effects', look: 'plain' }
 ];
 
-let rowY = 148;
+let rowY = 152;
 for (const row of settingsRows) {
     addLabel(screens.settings, {
         key: row.label,
@@ -283,9 +283,9 @@ addLabel(screens.settings, {
     role: 'label',
     align: 'right',
     x: MARGIN,
-    y: rowY + 4,
+    y: rowY + 3,
     width: Math.max(SLIDER_X - MARGIN - MARGIN, 120),
-    height: 32
+    height: 30
 });
 try {
     const combo = new GUI.ComboBox({
@@ -312,7 +312,9 @@ try {
 } catch (error) {
     print(`Resolution picker unavailable: ${error}`);
 }
-const COMBO_TALL = 30 + 26 * RESOLUTIONS.length;   // header + one row per choice
+// The drop-down is a popup, so this is only the header band. The list sizes itself from the item
+// count and hangs outside the control, which is why nothing below it has to be reserved.
+const COMBO_TALL = 30;
 
 // 6c. A check box is a `Button` with a glyph, so the caption, the hover state and the
 //     press/release rule all come from the button the script already knows.
@@ -320,7 +322,7 @@ let fullscreen = Boolean(CONFIG.Video?.bFullscreen ?? false);
 try {
     const toggle = new GUI.CheckBox({
         x: SLIDER_X,
-        y: rowY + COMBO_TALL + 8,
+        y: rowY + COMBO_TALL + 14,
         width: SLIDER_WIDTH,
         height: 32,
         text: t('settings_fullscreen'),

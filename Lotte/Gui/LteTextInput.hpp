@@ -164,7 +164,7 @@ public:
 	 * Returns false when the field is unfocused or read-only, for a release, and for keys the
 	 * field deliberately does not own (`Tab`, which moves focus in the application).
 	 */
-	bool keyPress(const KeyEvent& event);
+	bool keyPress(const KeyEvent& event) override;
 	/**
 	 * @brief Inserts text at the caret.
 	 * @param text UTF-8 text, as the backend's text event delivered it.

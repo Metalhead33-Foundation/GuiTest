@@ -2,40 +2,48 @@
 #define LTECOMBOBOX_HPP
 /**
  * @file LteComboBox.hpp
- * @brief A header button that drops a scrollable list of choices.
+ * @brief A header button with a list that drops *over* the page instead of inside the rectangle.
  *
- * The combo is three existing things stacked: a `Button` showing the current text, a `ScrollArea`
- * holding one `Button` per item, and a caption painter shared between them. There is no list
- * widget and no row drawing code - a row is a button whose `clicked` slot knows its index, the
- * same trick `Dialog` uses for its result row.
+ * @section lte_combo_why Why the list is not a child that draws in place
  *
- * @section lte_combobox_geometry Geometry
+ * The first version of this control reserved its list inside its own rectangle: the popup filled
+ * the space below the header, so the list could never be longer than the control and every screen
+ * using it had to leave a hole where the list would eventually appear. That is not what a drop-down
+ * is. A drop-down is a *second surface*: it hangs below (or above) the header, it is as long as its
+ * items need, it paints over whatever it covers and it takes the input that lands on it.
  *
- * The header occupies the top `headerHeight` pixels of the combo's rectangle and the popup fills
- * the rest. Nothing is drawn while the popup is closed, so the reserved rows are transparent - but
- * they *are* reserved: a popup that escaped the parent's rectangle would need the scene's hit test
- * to consider child rectangles, and it only considers root widgets. Reserving the space keeps the
- * list inside the area the scene routes to the combo.
+ * So the control is two widgets: a @ref Lotte::Gui::Button header, which is a child, and a
+ * @ref Lotte::Gui::ListBox that is handed to a @ref Lotte::Gui::PopupHost while the list is open.
+ * The header is the only child the combo owns; the list belongs to the host, which is what lets it
+ * escape the rectangle without any of the *layout* rules changing. A combo without a host still
+ * computes @ref Lotte::Gui::ComboBox::popupRect "popupRect()" and still tracks its selection, so a unit
+ * test can drive it headless.
  *
- * @section lte_combobox_zindex Drawing order
+ * @section lte_combo_placement Placement
  *
- * `open()` adds `ComboBoxStyle::openZIndexBoost` to the combo's z-index, so the list draws over
- * its siblings; `close()` removes it. Raising the combo raises its children, which
- * `Renderable::updateRenderList` accumulates.
+ * The list is `min(itemCount, maxVisibleItems)` rows tall, which is the "as long as it needs, but
+ * not longer than N" rule every desktop drop-down uses. It opens downwards when it fits inside the
+ * host's bounds, upwards when only the space above is large enough, and stays put (clamped) when
+ * neither is. Its width is the header's, unless
+ * @ref Lotte::Gui::ComboBoxStyle::dropDownWidth asks for a wider list - a column of file names is
+ * routinely wider than the field that selects it.
  *
- * @section lte_combobox_todos Deferred
+ * @section lte_combo_input Input
  *
- * Keyboard selection (it needs the focus router), a type-ahead filter, and an "editable" header
- * with a `TextInput`. The first is the same TODO `Dialog` carries.
+ * A press on the header toggles the list; a press inside the list selects and commits; a press
+ * anywhere else dismisses it without activating what it landed on (the host guarantees that). The
+ * wheel scrolls the open list. The keys are split by state: while open the list has them (arrows
+ * move the selection, Enter commits, Escape closes), and while closed Up/Down change the selection
+ * in place and Enter opens the list, which is what a keyboard user expects from a combo.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteButton.hpp>
-#include <Lotte/Gui/LteGuiRenderer.hpp>
-#include <Lotte/Gui/LteScrollArea.hpp>
+#include <Lotte/Gui/LteListBox.hpp>
+#include <Lotte/Gui/LtePopupHost.hpp>
+#include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -47,8 +55,12 @@ namespace Gui {
 struct ComboBoxStyle {
 	/** @brief Height of the header band, in pixels. */
 	float headerHeight = 30.0f;
-	/** @brief Height of one row, in pixels. */
-	float rowHeight = 26.0f;
+	/** @brief Height of one list row, in pixels. */
+	float itemHeight = 26.0f;
+	/** @brief Rows the open list shows before it starts scrolling. */
+	int maxVisibleItems = 8;
+	/** @brief List width in pixels; zero means "as wide as the header". */
+	float dropDownWidth = 0.0f;
 	/**
 	 * @brief Space between a caption and its frame, in pixels.
 	 *
@@ -58,12 +70,10 @@ struct ComboBoxStyle {
 	 * application to its flat fallback, so the inset has to be data rather than a lookup.
 	 */
 	glm::fvec2 textPadding { 10.0f, 3.0f };
-	/** @brief Z-index added while the list is open. */
-	std::int32_t openZIndexBoost = 100;
 };
-
 /** @brief A header button with a drop-down list of choices. */
-class MH_LOTTE_API ComboBox : public Widget {
+class MH_LOTTE_API ComboBox : public Widget
+{
 public:
 	/**
 	 * @brief Creates a combo box.
@@ -71,23 +81,19 @@ public:
 	 * @param initialIndex Initially selected item, or `-1` for none.
 	 */
 	explicit ComboBox(std::vector<std::string> items = {}, int initialIndex = -1);
+	/** @brief Closes the list if this combo still owns the popup. */
+	~ComboBox() override;
 
 	/// @name Items
 	///@{
-	/**
-	 * @brief Replaces the whole item list.
-	 * @param items New item texts, in list order.
-	 *
-	 * The selection is clamped to the new list; it is not kept by text, because two items may share
-	 * a caption. A selected index that still exists stays selected.
-	 */
+	/** @brief Replaces the whole item list; a selection that still exists stays selected. */
 	void setItems(std::vector<std::string> items);
 	/** @brief The item texts. */
-	const std::vector<std::string>& items() const noexcept { return itemTexts; }
+	const std::vector<std::string>& items() const noexcept { return listWidget->items(); }
 	/** @brief Number of items. */
-	std::size_t itemCount() const noexcept { return itemTexts.size(); }
+	std::size_t itemCount() const noexcept { return listWidget->itemCount(); }
 	/** @brief One item's text, or an empty string. */
-	const std::string& itemText(int index) const noexcept;
+	const std::string& itemText(int index) const noexcept { return listWidget->itemText(index); }
 	///@}
 
 	/// @name Selection
@@ -100,18 +106,32 @@ public:
 	const std::string& currentText() const noexcept { return itemText(current); }
 	///@}
 
-	/// @name The popup
+	/// @name The drop-down
 	///@{
-	/** @brief Shows the list, raises the z-index and scrolls to the selection. */
+	/**
+	 * @brief Installs the surface the list is shown on.
+	 * @param host Host to open onto; null keeps the list closed (headless use).
+	 *
+	 * The scene owns one host and hands it to every control that needs a popup, which is why this
+	 * is a setter rather than a constructor argument: a widget tree can be built before the scene
+	 * exists.
+	 */
+	void setPopupHost(PopupHost* host);
+	/** @brief Shows the list, sized and placed from @ref popupRect(). */
 	void open();
-	/** @brief Hides the list and restores the z-index. */
+	/** @brief Hides the list and restores the header. */
 	void close();
 	/** @brief True while the list is shown. */
 	bool isOpen() const noexcept { return opened; }
-	/** @brief The list viewport, for its offset and its bars. */
-	ScrollArea& popup() noexcept { return popupWidget; }
-	/** @brief One row button, or null. */
-	Button* row(int index) noexcept;
+	/**
+	 * @brief The rectangle the open list occupies, in window pixels.
+	 *
+	 * Computed from the header, the item count, the style and the host's bounds - so it is also the
+	 * answer for "does this fit below the header", which is the question placement is built on.
+	 */
+	Gfx::PixelRect popupRect() const;
+	/** @brief The list the popup shows. */
+	ListBox& list() noexcept { return *listWidget; }
 	///@}
 
 	/// @name Appearance
@@ -122,7 +142,7 @@ public:
 	void setComboBoxStyle(const ComboBoxStyle& value);
 	/** @brief Installs the painter the header and the rows use. */
 	void setTextPainter(TextPainter painter);
-	/** @brief Draws the header and the rows through a theme. */
+	/** @brief Draws the header and the list through a theme. */
 	void setTheme(const Theme* theme);
 	/** @brief The header button. */
 	Button& header() noexcept { return headerWidget; }
@@ -130,18 +150,18 @@ public:
 
 	/// @name Widget
 	///@{
-	/** @brief Routes a click to the header or to the open list. */
+	/** @brief A press on the header toggles the list. */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
-	/** @brief Forwards motion to the header or the open list. */
+	/** @brief Keeps the header's hover state honest. */
 	void onPointerMove(const glm::fvec2& offset) override;
-	/** @brief Scrolls the open list; a closed combo leaves the wheel alone. */
-	bool onWheel(float notches, const glm::fvec2& offset) override;
-	/** @brief Lays the header and the list out; the children draw themselves. */
+	/** @brief Up/Down change the selection while closed; Enter opens. */
+	bool keyPress(const KeyEvent& event) override;
+	/** @brief Lays the header out; the list is drawn by the popup host. */
 	void render(GuiRenderer& renderer) override;
-	/** @brief Yields the header and the list. */
+	/** @brief Yields the header. */
 	void iterateOverChildren(const ChildIterator& iterator) override;
-	/** @brief Yields the header and the list. */
+	/** @brief Yields the header. */
 	void iterateOverChildren(const ConstChildIterator& iterator) const override;
 	///@}
 
@@ -149,39 +169,35 @@ public:
 	Elv::Util::Signal<ComboBox*, int> currentChanged;
 
 protected:
-	/** @brief No animation. */
-	void timedUpdate(float deltaSeconds) override;
+	/** @brief No animation; the header and the list repaint on input only. */
+	void timedUpdate(float deltaSeconds) override { (void)deltaSeconds; }
 
 private:
-	/** @brief Positions the header and the list from the combo's own rectangle. */
+	/** @brief Positions the header from the combo's own rectangle. */
 	void layout();
-	/** @brief Rebuilds the row buttons from @ref itemTexts. */
-	void rebuildRows();
-	/** @brief Updates the header caption and emits when @p index differs from the current one. */
-	void applyCurrent(int index);
 	/** @brief Gives @p button the caption inset the combo style asks for. */
 	void applyCaptionPadding(Button& button) const;
+	/** @brief Updates the header caption and emits when @p index differs from the current one. */
+	void applyCurrent(int index);
 
-	/** @brief Item texts, index-aligned with @ref rows. */
-	std::vector<std::string> itemTexts;
-	/** @brief Row buttons, one per item. */
-	std::vector<std::shared_ptr<Button>> rows;
 	/** @brief The header button. */
 	Button headerWidget;
-	/** @brief The list viewport. */
-	ScrollArea popupWidget;
-	/** @brief Selected index, or `-1`. */
-	int current = -1;
+	/** @brief The drop-down list; owned here, shown by the host. */
+	std::shared_ptr<ListBox> listWidget;
+	/** @brief The host the list is shown on, or null. */
+	PopupHost* popupHost = nullptr;
 	/** @brief Whether the list is shown. */
 	bool opened = false;
-	/** @brief Z-index while closed, so `close()` can restore it. */
-	std::int32_t closedZIndex = 0;
+	/** @brief Selected index, or `-1`. */
+	int current = -1;
 	/** @brief Fallback look. */
 	ComboBoxStyle style;
-	/** @brief The caption painter, applied to the header and every row. */
+	/** @brief The caption painter, applied to the header and the rows. */
 	TextPainter textPainter;
 	/** @brief Theme applied to the header and the rows, or null. */
 	const Theme* themedTheme = nullptr;
+	/** @brief Disconnects the host's dismissal from this combo. */
+	Elv::Util::ScopedConnection<> dismissalLink;
 };
 
 } // namespace Gui
