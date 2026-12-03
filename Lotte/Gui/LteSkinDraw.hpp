@@ -49,6 +49,26 @@ namespace Gui {
 MH_LOTTE_API glm::fvec4 clampedBorders(const ThemeSkin& skin, const glm::fvec2& destination) noexcept;
 
 /**
+ * @brief The border @p skin may occupy when the middle has to be at least @p centralMinimum big.
+ * @param skin Skin to measure.
+ * @param destination Size the skin will be drawn at.
+ * @param centralMinimum Smallest central slice the content needs, in pixels (a line of text, a row).
+ * @return `(left, top, right, bottom)`, never larger than @ref clampedBorders returns.
+ *
+ * @ref clampedBorders guards the frame: the bands must fit the destination. This guards the
+ * *content*, and it is the other half of the same contract. A 14-pixel-band frame drawn on a
+ * 35-pixel-tall field leaves a 7-pixel strip in the middle, and a centred 22-pixel line of text in that
+ * strip hangs over both bands - "the text is on the border" is what a nine-slice looks like when the
+ * middle is smaller than what it is asked to hold. The bands yield here, proportionally and on the
+ * axis that is short, so the content keeps its space and the art keeps its shape as far as it can.
+ *
+ * When the destination cannot hold @p centralMinimum on an axis at all the bands collapse to zero:
+ * the content wins, because clipping the text is worse than a frame without a rim.
+ */
+MH_LOTTE_API glm::fvec4 fittedBorders(const ThemeSkin& skin, const glm::fvec2& destination,
+									  const glm::fvec2& centralMinimum) noexcept;
+
+/**
  * @brief Draws @p skin into a rectangle, nine-sliced when it has bands.
  * @param renderer Target renderer.
  * @param skin Skin to draw; a zero texture is skipped.
@@ -63,6 +83,24 @@ MH_LOTTE_API glm::fvec4 clampedBorders(const ThemeSkin& skin, const glm::fvec2& 
 MH_LOTTE_API void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
 						   const glm::fvec2& bottomRight,
 						   const glm::fvec4& tint = glm::fvec4(1.0f));
+
+/**
+ * @brief Draws @p skin with border bands the caller has already fitted.
+ * @param renderer Target renderer.
+ * @param skin Skin to draw; a zero texture is skipped.
+ * @param topLeft Destination top-left corner in pixels.
+ * @param bottomRight Destination bottom-right corner in pixels.
+ * @param tint Multiplied into the skin's own tint.
+ * @param borders Destination bands, as @ref fittedBorders would return them.
+ *
+ * The widget that has to fit a caption inside the frame computes the bands *before* drawing, because
+ * it needs them for the text box as well. This overload is how it draws with exactly the numbers it
+ * laid the text out with, so the two cannot drift: the UVs still come from the authored slice, only
+ * the destination rectangles shrink.
+ */
+MH_LOTTE_API void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
+						   const glm::fvec2& bottomRight, const glm::fvec4& tint,
+						   const glm::fvec4& borders);
 
 } // namespace Gui
 } // namespace Lotte

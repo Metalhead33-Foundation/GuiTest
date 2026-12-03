@@ -40,19 +40,41 @@ glm::fvec4 clampedBorders(const ThemeSkin& skin, const glm::fvec2& destination) 
 	return border;
 }
 
-void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
-			  const glm::fvec2& bottomRight, const glm::fvec4& tint)
+glm::fvec4 fittedBorders(const ThemeSkin& skin, const glm::fvec2& destination,
+						 const glm::fvec2& centralMinimum) noexcept
 {
-	if (skin.binding.texture == 0u) {
-		return;
-	}
-	const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
-	const glm::fvec2 maximum = glm::max(topLeft, bottomRight);
-	const glm::fvec2 destination = maximum - minimum;
-	if (destination.x <= 0.0f || destination.y <= 0.0f) {
-		return;
-	}
+	glm::fvec4 border = clampedBorders(skin, destination);
+	// Per axis: what the bands may take once the content has been given its room. A band pair that
+	// still does not fit shrinks proportionally, so a frame keeps its proportions as far as it can.
+	const auto fitAxis = [](float& before, float& after, float extent, float central) {
+		if (extent <= 0.0f) {
+			before = 0.0f;
+			after = 0.0f;
+			return;
+		}
+		const float total = before + after;
+		if (total <= 0.0f) {
+			return;
+		}
+		const float available = std::max(extent - std::clamp(central, 0.0f, extent), 0.0f);
+		if (total <= available) {
+			return;
+		}
+		const float scale = available / total;
+		before *= scale;
+		after *= scale;
+	};
+	fitAxis(border.x, border.z, destination.x, centralMinimum.x);
+	fitAxis(border.y, border.w, destination.y, centralMinimum.y);
+	return border;
+}
 
+namespace {
+
+/// @brief The nine quads, with the bands already decided by the caller.
+void drawSliced(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& minimum,
+				const glm::fvec2& maximum, const glm::fvec4& border, const glm::fvec4& tint)
+{
 	const auto quad = [&renderer, &skin, &tint](const SliceQuad& slice) {
 		if (slice.bottomRight.x <= slice.topLeft.x || slice.bottomRight.y <= slice.topLeft.y) {
 			return;
@@ -67,7 +89,6 @@ void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& to
 		renderer.render(drawn);
 	};
 
-	const glm::fvec4 border = clampedBorders(skin, destination);
 	const bool sliced = border.x + border.y + border.z + border.w > 0.0f;
 	if (!sliced) {
 		quad({ minimum, maximum, skin.uv[0], skin.uv[1] });
@@ -75,7 +96,8 @@ void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& to
 	}
 
 	// Source fractions of the bands. The slice is in source pixels, so it is the *source* size that
-	// turns it into UV space - independent of how far the destination stretches the middle.
+	// turns it into UV space - independent of how far the destination stretches the middle, and
+	// independent of how far the destination bands were fitted down for the content.
 	const glm::fvec2 source = glm::max(skin.sourceSize, glm::fvec2(1.0f));
 	const float uLeft = std::min(skin.slice.left / source.x, 1.0f);
 	const float vTop = std::min(skin.slice.top / source.y, 1.0f);
@@ -113,6 +135,44 @@ void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& to
 	// Middle: stretched both ways.
 	quad({ glm::fvec2(xLeft, yTop), glm::fvec2(xRight, yBottom), glm::fvec2(uMid0, vMid0),
 		   glm::fvec2(uMid1, vMid1) });
+}
+
+} // namespace
+
+void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
+			  const glm::fvec2& bottomRight, const glm::fvec4& tint)
+{
+	if (skin.binding.texture == 0u) {
+		return;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
+	const glm::fvec2 maximum = glm::max(topLeft, bottomRight);
+	const glm::fvec2 destination = maximum - minimum;
+	if (destination.x <= 0.0f || destination.y <= 0.0f) {
+		return;
+	}
+	drawSliced(renderer, skin, minimum, maximum, clampedBorders(skin, destination), tint);
+}
+
+void drawSkin(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& topLeft,
+			  const glm::fvec2& bottomRight, const glm::fvec4& tint, const glm::fvec4& borders)
+{
+	if (skin.binding.texture == 0u) {
+		return;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
+	const glm::fvec2 maximum = glm::max(topLeft, bottomRight);
+	const glm::fvec2 destination = maximum - minimum;
+	if (destination.x <= 0.0f || destination.y <= 0.0f) {
+		return;
+	}
+	// The caller's bands are trusted, but never beyond the destination: a widget that hands in
+	// nonsense still must not draw an inverted quad.
+	const float halfX = destination.x * 0.5f;
+	const float halfY = destination.y * 0.5f;
+	const glm::fvec4 border(std::clamp(borders.x, 0.0f, halfX), std::clamp(borders.y, 0.0f, halfY),
+							std::clamp(borders.z, 0.0f, halfX), std::clamp(borders.w, 0.0f, halfY));
+	drawSliced(renderer, skin, minimum, maximum, border, tint);
 }
 
 } // namespace Gui

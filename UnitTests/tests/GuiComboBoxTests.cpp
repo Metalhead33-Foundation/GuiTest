@@ -166,4 +166,98 @@ TEST_CASE("Keys move the selection while closed, the list takes them while open"
 	CHECK(host.keyPress(down));
 	CHECK(host.keyPress(enter));
 	CHECK_FALSE(combo.isOpen());
+
+}
+
+namespace {
+
+using namespace Lotte::Gui;
+
+/** @brief Theme that dresses the header in a 14-pixel-band frame and nothing else. */
+class HeaderTheme : public Theme {
+public:
+	std::string_view name() const override { return "HeaderTheme"; }
+	std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+	{
+		(void)state;
+		if (element != ThemeElement::ComboBox) {
+			return std::nullopt;
+		}
+		ThemeSkin skin;
+		skin.binding.texture = 12u;
+		skin.sourceSize = glm::fvec2(128.0f, 64.0f);
+		skin.slice.left = 14.0f;
+		skin.slice.top = 14.0f;
+		skin.slice.right = 14.0f;
+		skin.slice.bottom = 14.0f;
+		return skin;
+	}
+	Lotte::Text::TextAttributes textStyle(ThemeTextRole role, WidgetState state) const override
+	{
+		(void)role;
+		(void)state;
+		Lotte::Text::TextAttributes attributes;
+		attributes.size = 22.0f;
+		return attributes;
+	}
+	ThemeMetrics metrics(ThemeElement element) const override
+	{
+		(void)element;
+		return ThemeMetrics{};
+	}
+};
+
+/** @brief Renderer that records the textured quads. */
+class RecordingRenderer : public GuiRenderer {
+public:
+	std::vector<ColouredTexturedQuad> texturedQuads;
+	void render(const ColouredQuad&) override {}
+	void render(const GradientQuad&) override {}
+	void render(const ColouredTriangle&) override {}
+	void render(const GradientTriangle&) override {}
+	void render(const ColouredLine&) override {}
+	void render(const GradientLine&) override {}
+	void render(const TexturedQuad&) override {}
+	void render(const ColouredTexturedQuad& target) override { texturedQuads.push_back(target); }
+	void render(const GradientTexturedQuad&) override {}
+	void flush() override {}
+};
+
+} // namespace
+
+TEST_CASE("A themed combo keeps its caption inside the header frame", "[gui][combo]")
+{
+	// A 24-pixel header wearing 14-pixel bands leaves nothing for a 22-pixel caption, and a centred
+	// layout put it straight on the border. The bands now yield to the line, and the caption is
+	// placed with the same numbers the frame was drawn with.
+	HeaderTheme theme;
+	ComboBox combo;
+	combo.setTheme(&theme);
+	combo.setItems({ "640 x 480", "800 x 600" });
+	combo.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(179.2f, 24.0f));
+
+	std::vector<TextBlock> blocks;
+	combo.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); });
+
+	RecordingRenderer renderer;
+	combo.render(renderer);
+
+	REQUIRE(blocks.size() == 1);
+	const TextBlock& block = blocks.front();
+	const glm::fvec2 blockMin = glm::min(block.topLeft, block.bottomRight);
+	const glm::fvec2 blockMax = glm::max(block.topLeft, block.bottomRight);
+
+	// The header's quads: the last one is the central slice the caption has to live in. A 24-pixel
+	// header cannot hold a 22-pixel line *and* two 14-pixel bands, so the bands collapse and only the
+	// three columns (left, middle, right) are drawn.
+	REQUIRE(renderer.texturedQuads.size() >= 3);
+	const ColouredTexturedQuad& middle = renderer.texturedQuads.back();
+	CHECK(blockMin.x >= middle.topLeft.x - 0.01f);
+	CHECK(blockMin.y >= middle.topLeft.y - 0.01f);
+	CHECK(blockMax.x <= middle.bottomRight.x + 0.01f);
+	CHECK(blockMax.y <= middle.bottomRight.y + 0.01f);
+	// One line tall, and the bands gave way to make that true.
+	CHECK(blockMax.y - blockMin.y >= 22.0f);
+	CHECK(middle.bottomRight.y - middle.topLeft.y >= 22.0f);
+	CHECK(middle.topLeft.y < 14.0f);
 }

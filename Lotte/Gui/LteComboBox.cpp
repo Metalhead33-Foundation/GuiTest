@@ -285,16 +285,40 @@ void ComboBox::render(GuiRenderer& renderer)
 	// the control's job is to look like a value that can be changed, not like a push button.
 	const glm::fvec4 highlight = headerPressed ? glm::fvec4(1.12f, 1.12f, 1.16f, 1.0f)
 		: (headerHover ? glm::fvec4(1.06f, 1.06f, 1.08f, 1.0f) : glm::fvec4(1.0f));
+	// The caption is resolved first, because the field's frame has to leave room for it: a block is
+	// laid out centred in its box, so a box shorter than one line spills the glyphs over the bands.
+	// The bands are fitted to the line here and used for the drawing *and* the text box.
+	Text::TextAttributes attributes;
+	attributes.colour = style.itemText;
+	if (themedTheme != nullptr) {
+		if (const std::optional<Text::TextAttributes> styled =
+				themedTheme->elementTextStyle(ThemeElement::ComboBox, state())) {
+			attributes = *styled;
+		} else if (const std::optional<Text::TextAttributes> role =
+					themedTheme->textStyle(ThemeTextRole::Label, state())) {
+			attributes = *role;
+			attributes.colour = style.itemText;
+		}
+	}
+	const float padding = std::max(style.textPadding.y, 1.0f);
+	const float line = std::max(attributes.size, 1.0f);
+	const glm::fvec2 extent = maximum - minimum;
+	// The padding yields before the line does: a header too short for both keeps its caption legible
+	// and loses the breathing room, because text on the border is the worse of the two.
+	const float verticalPadding = std::min(padding, std::max((extent.y - line) * 0.5f, 0.0f));
+
 	const auto frame = themedTheme != nullptr
 		? themedTheme->skin(ThemeElement::ComboBox, state()) : std::nullopt;
+	glm::fvec4 bands(0.0f);
 	if (frame.has_value() && frame->binding.texture != 0u) {
-		// Nine quads: the field's rim keeps its authored width however wide the control is.
-		drawSkin(renderer, *frame, minimum, maximum, highlight);
+		bands = fittedBorders(*frame, extent, glm::fvec2(line, line + 2.0f * verticalPadding));
+		// Nine quads with the fitted bands: the field's rim keeps its authored width however wide
+		// the control is, and yields to the caption when the field is too short for both.
+		drawSkin(renderer, *frame, minimum, maximum, highlight, bands);
 	} else {
 		flat(minimum, maximum, style.background * highlight);
 	}
 
-	const float padding = std::max(style.textPadding.y, 1.0f);
 	// The triangle is half the field's height: big enough to read at a glance, small enough to sit
 	// inside the frame's inner border.
 	// The atlas part carries a transparent margin, so the marker is drawn into a box larger than
@@ -318,29 +342,15 @@ void ComboBox::render(GuiRenderer& renderer)
 	if (!textPainter) {
 		return;
 	}
-	Text::TextAttributes attributes;
-	attributes.colour = style.itemText;
-	if (themedTheme != nullptr) {
-		if (const std::optional<Text::TextAttributes> styled =
-				themedTheme->elementTextStyle(ThemeElement::ComboBox, state())) {
-			attributes = *styled;
-		} else if (const std::optional<Text::TextAttributes> role =
-					themedTheme->textStyle(ThemeTextRole::Label, state())) {
-			attributes = *role;
-			attributes.colour = style.itemText;
-		}
-	}
 	TextBlock block;
 	block.text = currentText();
 	block.attributes = attributes;
 	// The caption lives *inside* the frame: the inset is the frame's own border plus the style's
 	// padding, and the right side stops at the triangle so the text can never run under it.
-	const glm::fvec4 border = frame.has_value() ? clampedBorders(*frame, maximum - minimum)
-											 : glm::fvec4(0.0f);
-	block.topLeft = glm::fvec2(minimum.x + border.x + style.textPadding.x,
-							   minimum.y + border.y + padding);
+	block.topLeft = glm::fvec2(minimum.x + bands.x + style.textPadding.x,
+							   minimum.y + bands.y + verticalPadding);
 	block.bottomRight = glm::fvec2(std::max(arrowMinimum.x - style.textPadding.x, block.topLeft.x),
-							 maximum.y - padding);
+								   maximum.y - verticalPadding);
 	block.align = LabelAlign::Left;
 	textPainter(block, renderer);
 }

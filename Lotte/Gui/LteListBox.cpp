@@ -12,15 +12,6 @@ namespace {
 /** @brief Rows the wheel moves per notch, the number every desktop list uses. */
 constexpr int WheelRows = 3;
 
-/** @brief The state a row is drawn in: selected reads as pressed, hovered as focused. */
-WidgetState rowState(bool selected, bool hovered) noexcept
-{
-	WidgetState state = 0;
-	if (selected) state |= static_cast<WidgetState>(WidgetStateFlag::Clicked);
-	if (hovered) state |= static_cast<WidgetState>(WidgetStateFlag::InMouseFocus);
-	return state;
-}
-
 } // namespace
 
 ListBox::ListBox()
@@ -153,6 +144,7 @@ bool ListBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_
 					  std::uint8_t clicks)
 {
 	(void)button;
+	(void)clicks;
 	if (!getFlag(WidgetStateFlag::Enabled)) {
 		return true;
 	}
@@ -269,17 +261,6 @@ void ListBox::render(GuiRenderer& renderer)
 		filled.topLeft = topLeft;
 		filled.bottomRight = bottomRight;
 		filled.colour = colour;
-		renderer.render(filled);
-	};
-	const auto textured = [&renderer](const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
-									  const ThemeSkin& painted) {
-		ColouredTexturedQuad filled;
-		filled.topLeft = topLeft;
-		filled.bottomRight = bottomRight;
-		filled.uv[0] = painted.uv[0];
-		filled.uv[1] = painted.uv[1];
-		filled.binding = painted.binding;
-		filled.colour = painted.tint;
 		renderer.render(filled);
 	};
 

@@ -205,6 +205,7 @@ TEST_CASE("A text field reports its buffer and caret to the painter", "[gui][tex
 	CHECK(field.onClick(glm::fvec2(4.0f, 4.0f), 0, 1, 1));
 	CHECK(field.hasFocus());
 	CHECK(field.caret() == 4);
+
 }
 
 TEST_CASE("A spin box steps, clamps and snaps with the default integer model", "[gui][spinbox]")
@@ -333,3 +334,116 @@ TEST_CASE("A spin box lays its parts out and yields them as children", "[gui][sp
 		CHECK(inside(box.downButton()));
 	}
 }
+
+namespace {
+
+/** @brief Theme that answers with a framed field: 128x64 part, 14 pixels of band on every side. */
+class FrameTheme : public Theme {
+public:
+	std::string_view name() const override { return "FrameTheme"; }
+	std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+	{
+		(void)state;
+		if (element != ThemeElement::TextBox) {
+			return std::nullopt;
+		}
+		ThemeSkin skin;
+		skin.binding.texture = 41u;
+		skin.sourceSize = glm::fvec2(128.0f, 64.0f);
+		skin.slice.left = 14.0f;
+		skin.slice.top = 14.0f;
+		skin.slice.right = 14.0f;
+		skin.slice.bottom = 14.0f;
+		return skin;
+	}
+	Lotte::Text::TextAttributes textStyle(ThemeTextRole role, WidgetState state) const override
+	{
+		(void)role;
+		(void)state;
+		Lotte::Text::TextAttributes attributes;
+		attributes.size = 22.0f;
+		return attributes;
+	}
+	ThemeMetrics metrics(ThemeElement element) const override
+	{
+		(void)element;
+		return ThemeMetrics{};
+	}
+};
+
+/** @brief Renderer that records the textured quads, so the nine-slice can be inspected. */
+class QuadRenderer : public GuiRenderer {
+public:
+	std::vector<ColouredTexturedQuad> texturedQuads;
+	void render(const ColouredQuad&) override {}
+	void render(const GradientQuad&) override {}
+	void render(const ColouredTriangle&) override {}
+	void render(const GradientTriangle&) override {}
+	void render(const ColouredLine&) override {}
+	void render(const GradientLine&) override {}
+	void render(const TexturedQuad&) override {}
+	void render(const ColouredTexturedQuad& target) override { texturedQuads.push_back(target); }
+	void render(const GradientTexturedQuad&) override {}
+	void flush() override {}
+};
+
+TEST_CASE("A themed field keeps its caption inside the frame it draws", "[gui][textinput]")
+{
+	// The bug this pins: a 35-pixel field wearing a 14-pixel-band frame has a 7-pixel middle, and a
+	// painter centres a 22-pixel line in it - so the glyphs hung over both bands and the text looked
+	// like it was *on* the border. The bands yield to the line now, and the block the painter gets is
+	// the frame's own central slice.
+	FrameTheme theme;
+	TextInput field;
+	field.setTheme(&theme);
+	field.setAttributes(theme.textStyle(ThemeTextRole::Label, 0));
+	field.setPlaceholder("Type a name");
+	place(field, 100.0f, 100.0f, 375.2f, 135.2f);
+
+	QuadRenderer renderer;
+	field.render(renderer);
+	const TextBlock& block = field.paintedBlock();
+	const glm::fvec2 blockMin = glm::min(block.topLeft, block.bottomRight);
+	const glm::fvec2 blockMax = glm::max(block.topLeft, block.bottomRight);
+
+	// The middle quad is the frame's central slice, and the caption lies inside it - the invariant a
+	// nine-slice promises: everything but the art lives in the middle.
+	REQUIRE(renderer.texturedQuads.size() == 9);
+	const ColouredTexturedQuad& middle = renderer.texturedQuads.back();
+	CHECK(blockMin.x >= middle.topLeft.x - 0.01f);
+	CHECK(blockMin.y >= middle.topLeft.y - 0.01f);
+	CHECK(blockMax.x <= middle.bottomRight.x + 0.01f);
+	CHECK(blockMax.y <= middle.bottomRight.y + 0.01f);
+
+	// And the middle is one line tall, so a centred layout has nothing to spill out of.
+	CHECK(blockMax.y - blockMin.y >= 22.0f);
+	CHECK(blockMax.x > blockMin.x);
+	// The bands did yield: 14 would leave 7 pixels, the fitted bands leave a line plus the padding.
+	CHECK(middle.topLeft.y - 100.0f < 14.0f);
+	CHECK(middle.topLeft.y - 100.0f > 0.0f);
+}
+
+TEST_CASE("A field tall enough keeps its authored bands", "[gui][textinput]")
+{
+	// The rule only fires when it has to: a field with room for the frame *and* the line is drawn
+	// exactly as the theme sliced it.
+	FrameTheme theme;
+	TextInput field;
+	field.setTheme(&theme);
+	field.setAttributes(theme.textStyle(ThemeTextRole::Label, 0));
+	field.setPlaceholder("Type a name");
+	place(field, 0.0f, 0.0f, 200.0f, 60.0f);
+
+	QuadRenderer renderer;
+	field.render(renderer);
+
+	REQUIRE(renderer.texturedQuads.size() == 9);
+	const ColouredTexturedQuad& middle = renderer.texturedQuads.back();
+	CHECK(middle.topLeft == glm::fvec2(14.0f, 14.0f));
+	CHECK(middle.bottomRight == glm::fvec2(186.0f, 46.0f));
+
+	const TextBlock& block = field.paintedBlock();
+	CHECK(glm::min(block.topLeft, block.bottomRight).y >= 14.0f - 0.01f);
+}
+
+} // namespace

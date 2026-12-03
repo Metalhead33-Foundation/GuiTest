@@ -120,6 +120,14 @@ structural step, and it is what a keyboard-only user needs before any of this is
   scaled down proportionally rather than inverted. That is what lets a widget say "the first row
   starts 10 px below the top" and be right at every size - and it is why `frameBorders()` and the
   nine quads cannot disagree: they call the same function.
+- **A frame may only be drawn where its middle can hold what goes in it.** `fittedBorders()` is the
+  second half of the contract: a widget that knows it must show a line of text fits the bands to
+  that line first, then draws the frame and places the text with those same numbers. Without it a
+  35-pixel field wearing a 14-pixel-band frame has a 7-pixel middle, the painter centres a 22-pixel
+  line in it, and the glyphs hang over both bands - "the text is on the border" is exactly what a
+  nine-slice looks like when the middle is smaller than its content. The padding yields before the
+  line does, and when even the line does not fit the bands collapse: the content wins, because
+  clipping text is worse than a frame without a rim.
 - **States are the vocabulary.** A selected row is a pressed button, a hovered row a focused one; a
   list, a tab strip and a combo therefore cost a theme nothing new.
 

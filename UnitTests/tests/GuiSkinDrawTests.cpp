@@ -204,4 +204,60 @@ TEST_CASE("The tint multiplies into the skin's own colour", "[gui][skin]")
 			 glm::fvec4(2.0f, 1.0f, 0.0f, 1.0f));
 	REQUIRE(renderer.texturedQuads.size() == 9);
 	CHECK(renderer.texturedQuads.front().colour == glm::fvec4(1.0f, 0.5f, 0.0f, 0.5f));
+
+}
+
+TEST_CASE("Bands yield to the content when the middle would be too small", "[gui][skin]")
+{
+	// The other half of the contract, and the one a text field needs: a frame is allowed to be
+	// drawn only where its central slice can hold what goes in it. 35 px of field, 14 px bands: the
+	// middle would be 7 px, and a centred 22 px line would hang over both bands.
+	const ThemeSkin skin = framedSkin();
+	const glm::fvec4 bands = fittedBorders(skin, glm::fvec2(200.0f, 35.0f), glm::fvec2(22.0f));
+	CHECK(bands.y == Catch::Approx(6.5f));
+	CHECK(bands.w == Catch::Approx(6.5f));
+	CHECK(35.0f - bands.y - bands.w == Catch::Approx(22.0f));
+	// The axis with room keeps its authored bands: only the short one gives way.
+	CHECK(bands.x == Catch::Approx(16.0f));
+	CHECK(bands.z == Catch::Approx(16.0f));
+}
+
+TEST_CASE("A frame with room for its content is drawn exactly as authored", "[gui][skin]")
+{
+	const ThemeSkin skin = framedSkin();
+	CHECK(fittedBorders(skin, glm::fvec2(200.0f, 120.0f), glm::fvec2(22.0f)) ==
+		  clampedBorders(skin, glm::fvec2(200.0f, 120.0f)));
+	// When the content wants the whole axis the bands collapse on that axis and only there: the
+	// sides keep their authored 16 because the width still has room for them.
+	const glm::fvec4 collapsed = fittedBorders(skin, glm::fvec2(100.0f, 20.0f), glm::fvec2(40.0f, 20.0f));
+	CHECK(collapsed.x == Catch::Approx(16.0f));
+	CHECK(collapsed.z == Catch::Approx(16.0f));
+	CHECK(collapsed.y == Catch::Approx(0.0f));
+	CHECK(collapsed.w == Catch::Approx(0.0f));
+	// And a demand larger than the destination at all leaves no bands anywhere: clipping the text is
+	// worse than a frame without a rim.
+	CHECK(fittedBorders(skin, glm::fvec2(40.0f, 20.0f), glm::fvec2(60.0f, 20.0f)) == glm::fvec4(0.0f));
+}
+
+TEST_CASE("Explicitly fitted bands are what gets drawn", "[gui][skin]")
+{
+	// A widget that has already measured its content needs the drawing to use *its* numbers, or the
+	// text box and the frame drift apart at the first size where the bands yield.
+	RecordingRenderer renderer;
+	const ThemeSkin skin = framedSkin();
+	const glm::fvec4 bands(16.0f, 6.5f, 16.0f, 6.5f);
+	drawSkin(renderer, skin, glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 35.0f), glm::fvec4(1.0f),
+			 bands);
+
+	REQUIRE(renderer.texturedQuads.size() == 9);
+	const ColouredTexturedQuad& middle = renderer.texturedQuads.back();
+	CHECK(middle.topLeft == glm::fvec2(16.0f, 6.5f));
+	CHECK(middle.bottomRight == glm::fvec2(184.0f, 28.5f));
+	// The UVs still come from the authored slice: only the destination rectangles shrank, so the
+	// corner art is scaled down rather than sampled from somewhere else.
+	const ColouredTexturedQuad& corner = renderer.texturedQuads.front();
+	CHECK(corner.uv[1].x == Catch::Approx(16.0f / 64.0f));
+	CHECK(corner.uv[1].y == Catch::Approx(16.0f / 84.0f));
+	// And the nine pieces still tile the rectangle exactly once.
+	CHECK(coveredArea(renderer) == Catch::Approx(200.0f * 35.0f));
 }

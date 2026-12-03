@@ -327,26 +327,11 @@ void TextInput::render(GuiRenderer& renderer)
 	const auto skin = themedTheme != nullptr
 		? themedTheme->skin(ThemeElement::TextBox, state())
 		: std::nullopt;
-	if (skin.has_value() && skin->binding.texture != 0u) {
-		// Nine quads: the frame's rim keeps its authored width at any field size.
-		drawSkin(renderer, *skin, minimum, maximum);
-	} else {
-		ColouredQuad quad;
-		quad.topLeft = minimum;
-		quad.bottomRight = maximum;
-		quad.colour = !getFlag(WidgetStateFlag::Enabled) ? style.backgroundDisabled
-								   : (focused ? style.backgroundFocused : style.background);
-		renderer.render(quad);
-	}
 
-	glm::fvec2 inset = glm::max(style.padding, glm::fvec2(0.0f));
-	glm::fvec2 border(0.0f);
-	if (skin.has_value()) {
-		// The frame is painted *inside* the rectangle as nine quads, so the text starts after the
-		// border those quads occupy - the same number the drawing used.
-		const glm::fvec4 edges = clampedBorders(*skin, glm::max(maximum - minimum, glm::fvec2(1.0f)));
-		border = glm::fvec2(std::max(edges.x, edges.z), std::max(edges.y, edges.w));
-	}
+	// The caption comes first, because the frame has to leave room for it: the painter lays a block
+	// out *centred* in its box, so a box shorter than one line spills the glyphs over the frame's
+	// bands - which is what "the text is on the border" looks like. The bands are fitted to the line
+	// and then the same numbers place the frame and the text; the two cannot drift.
 	painted.text = buffer.empty() ? placeholderText : buffer;
 	painted.attributes = textAttributes;
 	if (themedTheme != nullptr) {
@@ -361,8 +346,31 @@ void TextInput::render(GuiRenderer& renderer)
 	if (buffer.empty()) {
 		painted.attributes.colour = style.placeholder;
 	}
-	painted.topLeft = minimum + glm::max(inset, border);
-	painted.bottomRight = glm::max(maximum - glm::max(inset, border), painted.topLeft);
+
+	const glm::fvec2 extent = maximum - minimum;
+	const glm::fvec2 inset = glm::max(style.padding, glm::fvec2(0.0f));
+	const float line = std::max(painted.attributes.size, 1.0f);
+	// The padding yields before the line does: a field too short for both keeps the text legible and
+	// loses the breathing room, because text on the border is the worse of the two.
+	const float verticalPadding = std::min(inset.y, std::max((extent.y - line) * 0.5f, 0.0f));
+	glm::fvec4 bands(0.0f);
+	if (skin.has_value() && skin->binding.texture != 0u) {
+		bands = fittedBorders(*skin, extent, glm::fvec2(line, line + 2.0f * verticalPadding));
+		// Nine quads with the fitted bands: the rim keeps its authored width whenever the field can
+		// hold one line, and yields to the line when it cannot.
+		drawSkin(renderer, *skin, minimum, maximum, glm::fvec4(1.0f), bands);
+	} else {
+		ColouredQuad quad;
+		quad.topLeft = minimum;
+		quad.bottomRight = maximum;
+		quad.colour = !getFlag(WidgetStateFlag::Enabled) ? style.backgroundDisabled
+						: (focused ? style.backgroundFocused : style.background);
+		renderer.render(quad);
+	}
+
+	const glm::fvec2 contentInset(std::max(inset.x, bands.x), std::max(verticalPadding, bands.y));
+	painted.topLeft = minimum + contentInset;
+	painted.bottomRight = glm::max(maximum - contentInset, painted.topLeft);
 	painted.align = LabelAlign::Left;
 	painted.caret = buffer.empty() ? TextBlock::NoCaret : caretOffset;
 	painted.caretVisible = caretVisible();
