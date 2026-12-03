@@ -82,6 +82,7 @@ SOURCES += \
     Gui/LteDialog.cpp \
     Gui/LteComboBox.cpp \
     Gui/LteListBox.cpp \
+    Gui/LteListView.cpp \
     Gui/LteSkinDraw.cpp \
     Gui/LtePopupHost.cpp \
     Gui/LteProgressBar.cpp \
@@ -158,6 +159,7 @@ HEADERS += \
     Gui/LteComboBox.hpp \
     Gui/LteFocusRouter.hpp \
     Gui/LteListBox.hpp \
+    Gui/LteListView.hpp \
     Gui/LteSkinDraw.hpp \
     Gui/LtePopupHost.hpp \
     Gui/LteDial.hpp \

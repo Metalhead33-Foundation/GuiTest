@@ -11,6 +11,10 @@
  * The interpolation checks live here too, because `bilerp`/`tlerp`/`bilinearSample` are the
  * primitives several modules now share and a drift between them is exactly what this file
  * exists to catch.
+ *
+ * `ElvSignal` is here for the same reason: every widget in the GUI hands its state changes to it,
+ * which makes it the one header in the tree that has to be right about emission order, mutation
+ * during emission and the lifetime of a cancelled subscription.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +22,7 @@
 #include <Elvavena/Util/ElvInterpolation.hpp>
 #include <Elvavena/Util/ElvMathUtil.hpp>
 #include <Elvavena/Util/ElvRng.hpp>
+#include <Elvavena/Util/ElvSignal.hpp>
 #include <Elvavena/Util/ElvSnowflake.hpp>
 #include <Elvavena/Util/ElvUuid.hpp>
 #include <array>
@@ -379,8 +384,6 @@ TEST_CASE("Elvavena math: the quantiser and the channel encoder are one implemen
 	CHECK(back == Catch::Approx(127.0f / 255.0f));
 }
 
-
-
 namespace {
 
 using namespace Elv::Util::literals;
@@ -413,4 +416,143 @@ REQUIRE(Elv::Util::Uuid::fromString("6F9619FF-8B86-D011-B42D-00C04FC964FF") == P
 
 constexpr Elv::Util::Uuid Nil = "00000000-0000-0000-0000-000000000000"_guid;
 REQUIRE(Nil.isNil());
+}
+
+TEST_CASE("Elvavena signals: slots run in order with their arguments", "[elvavena][signal]")
+{
+	Elv::Util::Signal<int, std::string> signal;
+	std::vector<std::string> log;
+	signal.connect([&log](int value, const std::string& text) {
+		log.push_back("first " + std::to_string(value) + text);
+	});
+	const Elv::Util::Connection<int, std::string> second =
+		signal.connect([&log](int value, const std::string& text) {
+			log.push_back("second " + std::to_string(value) + text);
+		});
+	CHECK(signal.getConnectionCount() == 2);
+	CHECK_FALSE(signal.empty());
+	signal.emit(7, "!");
+	REQUIRE(log.size() == 2);
+	CHECK(log[0] == "first 7!");
+	CHECK(log[1] == "second 7!");
+	// An empty callable is not a subscription.
+	CHECK_FALSE(signal.connect(Elv::Util::Signal<int, std::string>::Callback{}).isValid());
+	CHECK(signal.getConnectionCount() == 2);
+	CHECK(second.isConnected());
+}
+TEST_CASE("Elvavena signals: a cancelled slot stops firing, and cancellation is idempotent",
+		  "[elvavena][signal]")
+{
+	Elv::Util::Signal<> signal;
+	int hits = 0;
+	Elv::Util::Connection<> handle = signal.connect([&hits] { ++hits; });
+	signal.emit();
+	CHECK(hits == 1);
+	handle.disconnect();
+	handle.disconnect();
+	CHECK_FALSE(handle.isConnected());
+	// The record still exists - a connection only holds a weak reference, so it cannot erase it -
+	// but it is inert, and `prune()` is how the owner reclaims it.
+	CHECK(handle.isValid());
+	CHECK(signal.slotCount() == 1);
+	CHECK(signal.getConnectionCount() == 0);
+	signal.emit();
+	CHECK(hits == 1);
+	signal.prune();
+	CHECK(signal.slotCount() == 0);
+	CHECK_FALSE(handle.isValid());
+}
+TEST_CASE("Elvavena signals: a reconnecting listener does not grow the slot list",
+		  "[elvavena][signal]")
+{
+	// The contract the GUI relies on: a widget may rewire a listener (a combo box handed a new host,
+	// a page rebuilt in place) and the cost of an emission must not grow with the rewires.
+	Elv::Util::Signal<int> signal;
+	for (int round = 0; round < 50; ++round) {
+		Elv::Util::Connection<int> handle = signal.connect([](int) {});
+		handle.disconnect();
+	}
+	int hits = 0;
+	signal.connect([&hits](int) { ++hits; });
+	CHECK(signal.getConnectionCount() == 1);
+	CHECK(signal.slotCount() == 1);
+	signal.emit(1);
+	CHECK(hits == 1);
+}
+TEST_CASE("Elvavena signals: mutating the subscription list during emission is safe",
+		  "[elvavena][signal]")
+{
+	Elv::Util::Signal<> signal;
+	int first = 0;
+	int second = 0;
+	int late = 0;
+	Elv::Util::Connection<> secondHandle;
+	// The first slot does both legal-but-awkward things: it cancels a slot that has not run yet, and
+	// it subscribes a new one. The emitter walks a snapshot and re-checks `connected`, so the
+	// cancelled one goes quiet and the new one waits for the next emission - which is what a widget
+	// that rewires itself from inside its own handler depends on.
+	signal.connect([&] {
+		++first;
+		secondHandle.disconnect();
+		signal.connect([&late] { ++late; });
+	});
+	secondHandle = signal.connect([&second] { ++second; });
+	signal.emit();
+	CHECK(first == 1);
+	CHECK(second == 0);
+	CHECK(late == 0);
+	signal.emit();
+	CHECK(first == 2);
+	CHECK(second == 0);
+	// The slot subscribed during the first emission fires from the second one on.
+	CHECK(late == 1);
+}
+TEST_CASE("Elvavena signals: a scoped connection is the listener's lifetime", "[elvavena][signal]")
+{
+	Elv::Util::Signal<> signal;
+	int hits = 0;
+	{
+		Elv::Util::ScopedConnection<> scoped(signal.connect([&hits] { ++hits; }));
+		CHECK(scoped.getConnection().isConnected());
+		signal.emit();
+		CHECK(hits == 1);
+	}
+	// Out of scope: cancelled, and the signal no longer has a live subscriber.
+	signal.emit();
+	CHECK(hits == 1);
+	CHECK(signal.empty());
+	// Moving one transfers the ownership: the moved-from handle must not still be holding on.
+	Elv::Util::ScopedConnection<> one(signal.connect([&hits] { ++hits; }));
+	Elv::Util::ScopedConnection<> two;
+	two = std::move(one);
+	signal.emit();
+	CHECK(hits == 2);
+	CHECK_FALSE(one.getConnection().isConnected());
+	CHECK(two.getConnection().isConnected());
+}
+TEST_CASE("Elvavena signals: a member function connects like a lambda", "[elvavena][signal]")
+{
+	struct Receiver {
+		int value = 0;
+		int calls = 0;
+		void onValue(int received)
+		{
+			value = received;
+			++calls;
+		}
+	};
+	Elv::Util::Signal<int> signal;
+	Receiver receiver;
+	const Elv::Util::Connection<int> handle = signal.connect(&receiver, &Receiver::onValue);
+	signal.emit(42);
+	CHECK(receiver.value == 42);
+	CHECK(receiver.calls == 1);
+	// A null receiver has nothing to call and gets an inert handle instead of a crash.
+	CHECK_FALSE(signal.connect(static_cast<Receiver*>(nullptr), &Receiver::onValue).isValid());
+	signal.disconnectAll();
+	CHECK(signal.empty());
+	CHECK(signal.slotCount() == 0);
+	signal.emit(7);
+	CHECK(receiver.calls == 1);
+	CHECK_FALSE(handle.isValid());
 }

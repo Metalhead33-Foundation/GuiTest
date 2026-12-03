@@ -168,10 +168,17 @@ public:
 	 * @brief Subscribes a callable.
 	 * @param callback Function to invoke on emission; an empty callable is ignored.
 	 * @return A connection handle for the new subscription.
+	 *
+	 * Cancelled records are dropped here rather than only in @ref prune(). A `Connection` holds a
+	 * *weak* reference, so it cannot erase its own record; without this, a widget that rewires a
+	 * listener - a combo box given a new host, a page rebuilt in place - would grow the slot list
+	 * with every cycle and every @ref emit() would snapshot all of it. Compacting on the way in
+	 * keeps that bounded without making the hot path do the work.
 	 */
 	Connection<Args...> connect(Callback callback)
 	{
 		if (!callback) return Connection<Args...>();
+		prune();
 		auto record = std::make_shared<Slot>();
 		record->callback = std::move(callback);
 		slots.push_back(record);
@@ -198,6 +205,14 @@ public:
 		for (const auto& record : slots) record->connected = false;
 		slots.clear();
 	}
+
+	/**
+	 * @brief Number of slot records held, cancelled ones included.
+	 *
+	 * Diagnostic, for the growth contract: a cancelled record stays until the next @ref connect() or
+	 * @ref prune(), and this is what makes that observable.
+	 */
+	std::size_t slotCount() const { return slots.size(); }
 
 	/** @brief Returns the number of live subscriptions. */
 	std::size_t getConnectionCount() const

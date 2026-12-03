@@ -96,6 +96,32 @@ on it, a hovered row is drawn like a hovered `Button`, and the selected row like
 new theme element was needed for that - the vocabulary already had the states, and a theme that
 styles its buttons gets a styled list.
 
+### 4.1 A list view is the same list
+
+A view differs in exactly two places - a header strip above the rows, and one text block per cell
+instead of one per row - so it is a `ListBox` with three overrides rather than a second row engine:
+
+| Hook | Default | A list view does |
+|---|---|---|
+| `contentTopInset()` | zero | the header's height, so `visibleCount()`, `rowRect()`, `indexAt()` and the scroll indicator all start below it |
+| `paintRowBackground()` | the highlight bar | inherited unchanged |
+| `paintRowContent()` | the row's text | one block per column, right-aligned if the column says so |
+| `paintAboveRows()` | nothing | the header's fill, captions and separators |
+
+The strip is *content*, so it starts where the rows' inner rectangle starts - after the frame's band
+and the padding - and a header drawn over the art would be the same bug as a row drawn over it. The
+one number that makes this work is `contentTopInset()`: because the list already computes every row
+from that rectangle, a subclass that reports a strip gets the arithmetic for free and cannot
+re-derive it wrongly.
+
+Columns are a width plus whatever is left: a column with `width == 0` takes the remainder, which is
+how "the last column fills the window" is said without a layout pass. A press in the header belongs
+to the columns (`columnClicked`), not to the rows, and the release is swallowed with it - a view that
+let the base class see half a press would select the row under the header.
+
+A row's text for the base class is its **first cell**, so `itemText()`, the selection signals and
+everything inherited keep meaning something: the view is still a list that happens to draw columns.
+
 ## 5. Input rules
 
 | Input | Rule | Why |
@@ -232,8 +258,9 @@ toolkit since Windows 3 has drawn it this way.
 
 ## 10. What is next, in order
 
-1. **List view**: columns with a header row, virtual (owner-drawn) mode and per-column measurement.
-   The list model here is its row engine, and the selection policies are already there to inherit.
+1. **Virtual mode**: a list view that asks for its rows instead of holding them, and per-column
+   measurement for text wider than its column. The row engine and the selection policies are there;
+   the item model they would read from stays deferred (see below).
 2. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
    second highlight span. The editor has a caret and no selection, which is the one gap a user
    notices immediately.
@@ -243,6 +270,8 @@ toolkit since Windows 3 has drawn it this way.
    them is "content bigger than the viewport" plus a scroll model.
 5. **A tooltip**: the pop-up surface with a timeout and no input routing.
 6. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
+
+Done since this note was first written: the focus chain (§9) and the list view (§4.1).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

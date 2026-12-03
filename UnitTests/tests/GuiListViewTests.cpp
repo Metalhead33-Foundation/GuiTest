@@ -1,0 +1,216 @@
+/**
+ * @file GuiListViewTests.cpp
+ * @brief `ListView`: columns, the header strip and the geometry a second row engine would get wrong.
+ *
+ * The view is a list with two overrides, so the tests are about the *seam*: the header is a strip the
+ * list's arithmetic has to know about (`visibleCount`, `rowRect`, `indexAt`), a column is a width
+ * plus whatever is left, and a row's text is its first cell. The selection itself is inherited and is
+ * covered by `GuiListSelectionTests.cpp` - there is no second policy here to test.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteListView.hpp>
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gui;
+
+/// @brief Renderer that records what the widget drew.
+class Recorder : public GuiRenderer {
+public:
+	std::vector<ColouredQuad> quads;
+	void render(const ColouredQuad& target) override { quads.push_back(target); }
+	void render(const GradientQuad&) override {}
+	void render(const ColouredTriangle&) override {}
+	void render(const GradientTriangle&) override {}
+	void render(const ColouredLine&) override {}
+	void render(const GradientLine&) override {}
+	void render(const TexturedQuad&) override {}
+	void render(const ColouredTexturedQuad&) override {}
+	void render(const GradientTexturedQuad&) override {}
+	void flush() override {}
+};
+
+/// @brief A view of three columns - one of them filling - and three rows, inside a 200x200 box.
+void setup(ListView& view)
+{
+	ListViewColumn name;
+	name.caption = "Name";
+	name.width = 80.0f;
+	ListViewColumn count;
+	count.caption = "Count";
+	count.width = 40.0f;
+	count.align = LabelAlign::Right;
+	ListViewColumn note;
+	note.caption = "Note";
+	note.width = 0.0f;   // fills whatever is left
+	view.setColumns({ name, count, note });
+	view.setRows({ { "Alpha", "1", "first" }, { "Beta", "2", "second" }, { "Gamma", "3", "third" } });
+	view.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 200.0f));
+}
+
+} // namespace
+
+TEST_CASE("A list view lays its columns out from the rows' own left edge", "[gui][listview]")
+{
+	ListView view;
+	setup(view);
+	REQUIRE(view.columnCount() == 3);
+
+	// The rows start after the frame's band and the content padding, so the first column does too.
+	const glm::fvec4 border = view.frameBorders();
+	const glm::fvec2 padding = view.listBoxStyle().contentPadding;
+	const float start = border.x + padding.x;
+	const float end = 200.0f - border.z - padding.x;
+
+	float left = 0.0f;
+	float right = 0.0f;
+	view.columnRect(0, left, right);
+	CHECK(left == Catch::Approx(start));
+	CHECK(right == Catch::Approx(start + 80.0f));
+
+	view.columnRect(1, left, right);
+	CHECK(left == Catch::Approx(start + 80.0f));
+	CHECK(right == Catch::Approx(start + 120.0f));
+
+	// The column that asked for no width takes the rest, and stops at the rows' right edge.
+	view.columnRect(2, left, right);
+	CHECK(left == Catch::Approx(start + 120.0f));
+	CHECK(right == Catch::Approx(end));
+
+	// A width change moves what follows it.
+	view.setColumnWidth(1, 60.0f);
+	view.columnRect(2, left, right);
+	CHECK(left == Catch::Approx(start + 140.0f));
+	CHECK(right == Catch::Approx(end));
+	// Zero hands the remainder back to that column.
+	view.setColumnWidth(1, 0.0f);
+	view.columnRect(1, left, right);
+	CHECK(right == Catch::Approx(end));
+	CHECK(view.columnAt(left + 1.0f) == 1);
+}
+
+TEST_CASE("The header is a strip the list's own arithmetic knows about", "[gui][listview]")
+{
+	ListView view;
+	setup(view);
+	const float header = view.listViewStyle().headerHeight;
+	REQUIRE(header > 0.0f);
+
+	// One row less than the same box without a header would have shown.
+	ListBox plain;
+	plain.setItems({ "a", "b", "c" });
+	plain.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 200.0f));
+	CHECK(view.visibleCount() < plain.visibleCount());
+
+	// A press in the header is not a press on a row, and the first row starts below it.
+	CHECK(view.indexAt(glm::fvec2(10.0f, header * 0.5f)) == -1);
+	glm::fvec2 topLeft;
+	glm::fvec2 bottomRight;
+	view.rowRect(0, topLeft, bottomRight);
+	CHECK(topLeft.y == Catch::Approx(header + view.frameBorders().y
+									 + view.listBoxStyle().contentPadding.y));
+	CHECK(view.indexAt(glm::fvec2(10.0f, topLeft.y + 2.0f)) == 0);
+
+	// No columns means no header: a view that was never given one lays its rows out like a list.
+	ListView bare;
+	bare.setRows({ { "only" } });
+	bare.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 200.0f));
+	bare.rowRect(0, topLeft, bottomRight);
+	CHECK(topLeft.y == Catch::Approx(bare.frameBorders().y + bare.listBoxStyle().contentPadding.y));
+}
+
+TEST_CASE("A press on the header names the column and selects no row", "[gui][listview]")
+{
+	ListView view;
+	setup(view);
+	std::vector<int> clicked;
+	view.columnClicked.connect([&clicked](int column) { clicked.push_back(column); });
+
+	const float header = view.listViewStyle().headerHeight;
+	float left = 0.0f;
+	float right = 0.0f;
+	view.columnRect(1, left, right);
+	view.onClick(glm::fvec2((left + right) * 0.5f, header * 0.5f), 0, 1, 1);
+	view.onClick(glm::fvec2((left + right) * 0.5f, header * 0.5f), 0, 0, 1);
+	REQUIRE(clicked.size() == 1);
+	CHECK(clicked[0] == 1);
+	// The press stopped at the header: no row was picked, and nothing was committed.
+	CHECK(view.currentIndex() == -1);
+	CHECK(view.selectedIndices().empty());
+
+	// A press on a row is the list's, exactly as before.
+	glm::fvec2 topLeft;
+	glm::fvec2 bottomRight;
+	view.rowRect(1, topLeft, bottomRight);
+	const glm::fvec2 point(20.0f, (topLeft.y + bottomRight.y) * 0.5f);
+	view.onClick(point, 0, 1, 1);
+	view.onClick(point, 0, 0, 1);
+	CHECK(view.currentIndex() == 1);
+	CHECK(view.selectedIndices() == std::vector<int>{ 1 });
+	CHECK(clicked.size() == 1);
+}
+
+TEST_CASE("A row's text is its first cell, and a cell can be rewritten", "[gui][listview]")
+{
+	ListView view;
+	setup(view);
+	CHECK(view.rowCount() == 3);
+	CHECK(view.itemCount() == 3);
+	// The base class's notion of a row is the first cell, so everything inherited keeps meaning
+	// something for a view.
+	CHECK(view.itemText(0) == "Alpha");
+	CHECK(view.cellText(0, 2) == "first");
+	CHECK(view.cellText(9, 0).empty());
+	CHECK(view.cellText(0, 9).empty());
+
+	view.setCellText(0, 1, "42");
+	CHECK(view.cellText(0, 1) == "42");
+	CHECK(view.itemText(0) == "Alpha");
+	// Rewriting the first cell is what changes the row's text.
+	view.setCellText(0, 0, "Aleph");
+	CHECK(view.itemText(0) == "Aleph");
+
+	// A column past the end of a row is appended rather than dropped.
+	view.setCellText(1, 7, "extra");
+	CHECK(view.cellText(1, 7) == "extra");
+	// A row that does not exist is ignored, not resized.
+	view.setCellText(99, 0, "nowhere");
+	CHECK(view.rowCount() == 3);
+}
+
+TEST_CASE("A list view draws its header and one block per non-empty cell", "[gui][listview]")
+{
+	ListView view;
+	setup(view);
+	std::vector<TextBlock> blocks;
+	view.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); });
+
+	Recorder renderer;
+	view.render(renderer);
+
+	// The header fill sits at the top of the frame's inner rectangle. It is not the first quad - the
+	// body is - so the test looks for it rather than assuming a drawing order.
+	const glm::fvec4 headerColour = view.listViewStyle().headerBackground;
+	const float headerTop = view.frameBorders().y + view.listBoxStyle().contentPadding.y;
+	const auto header = std::find_if(renderer.quads.begin(), renderer.quads.end(),
+		[&](const ColouredQuad& quad) {
+			return quad.topLeft.y == Catch::Approx(headerTop)   // Catch2's matcher, not a comparison
+				&& quad.colour.r == Catch::Approx(headerColour.r);
+		});
+	REQUIRE(header != renderer.quads.end());
+
+	// Three header captions, then three cells per row.
+	REQUIRE(blocks.size() == 3u + std::size_t(view.rowCount()) * 3u);
+	CHECK(blocks[0].text == "Name");
+	CHECK(blocks[1].text == "Count");
+	// The right-aligned column says so, so the painter can place it.
+	CHECK(blocks[1].align == LabelAlign::Right);
+	CHECK(blocks[3].text == "Alpha");
+	CHECK(blocks[4].text == "1");
+	CHECK(blocks[5].text == "first");
+}

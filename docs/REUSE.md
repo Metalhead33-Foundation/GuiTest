@@ -329,7 +329,7 @@ failure this section exists to catch.
 | [`ElvRingBuffer.hpp`](../Elvavena/Util/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |
 | [`ElvRng.hpp`](../Elvavena/Util/ElvRng.hpp) | `Rng`, engine concepts | which random generator does the tree use instead of `std::mt19937`? |
 | [`ElvScopeGuard.hpp`](../Elvavena/Util/ElvScopeGuard.hpp) | `ScopeGuard`, `AtScopeExit`, `ScopeExitMode` | how do I run something when a scope exits, without a try/catch? |
-| [`ElvSignal.hpp`](../Elvavena/Util/ElvSignal.hpp) | `Signal`, `Connection`, `ScopedConnection` | how do I get signal/slot without Qt? |
+| [`ElvSignal.hpp`](../Elvavena/Util/ElvSignal.hpp) | `Signal`, `Connection`, `ScopedConnection` | how do I get signal/slot without Qt? (`[elvavena][signal]` pins the order, mutation during emission, the scoped lifetime and the reconnect-growth contract) |
 | [`ElvSnowflake.hpp`](../Elvavena/Util/ElvSnowflake.hpp) | `Snowflake`, `SnowflakeNoLock` | how do I make a time-ordered 64-bit id? |
 | [`ElvSpanHelpers.hpp`](../Elvavena/Util/ElvSpanHelpers.hpp) | `span_wrappers`, `transform_wrappers`, `transform`, `over_2d_span`, `over_2d_span_mut`, `over_2d_spans` | how do I iterate a 2D span or transform a range in place? |
 | [`ElvStackAllocator.hpp`](../Elvavena/Util/ElvStackAllocator.hpp) | `StaticStackAllocator`, `DynamicStackAllocator` | where is the bump/stack allocator? |

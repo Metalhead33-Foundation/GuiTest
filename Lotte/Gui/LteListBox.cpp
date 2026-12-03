@@ -37,7 +37,8 @@ int ListBox::visibleCount() const noexcept
 {
 	const glm::fvec4 border = frameBorders();
 	const float padding = std::max(style.contentPadding.y, 0.0f) * 2.0f;
-	const float height = std::max(size().y - border.y - border.w - padding, 0.0f);
+	const float height =
+		std::max(size().y - border.y - border.w - padding - contentTopInset(), 0.0f);
 	const float pitch = std::max(style.itemHeight, 1.0f);
 	return int(std::floor(height / pitch));
 }
@@ -289,7 +290,8 @@ void ListBox::rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) c
 	const glm::fvec4 border = frameBorders();
 	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
 	const float pitch = std::max(style.itemHeight, 1.0f);
-	const float y = minimum.y + border.y + padding.y + float(index - top) * pitch;
+	const float y = minimum.y + border.y + padding.y + contentTopInset()
+		+ float(index - top) * pitch;
 	topLeft = glm::fvec2(minimum.x + border.x + padding.x, y);
 	bottomRight = glm::fvec2(maximum.x - border.z - padding.x, y + pitch);
 }
@@ -308,7 +310,7 @@ int ListBox::indexAt(const glm::fvec2& offset) const noexcept
 	const float padding = std::max(style.contentPadding.y, 0.0f);
 	const float pitch = std::max(style.itemHeight, 1.0f);
 	// A point on the padding is no row: the gap exists so the first row does not start on the rim.
-	const float local = offset.y - border.y - padding;
+	const float local = offset.y - border.y - padding - contentTopInset();
 	if (local < 0.0f) {
 		return -1;
 	}
@@ -504,6 +506,17 @@ void ListBox::render(GuiRenderer& renderer)
 		}
 	}
 
+	// What sits above the rows is the subclass's business (a list view's header), and it is drawn
+	// before them so a row can never paint over it. It starts where the *content* starts - after the
+	// frame's band and the padding - so a header is inside the frame like a row, not on its art.
+	const glm::fvec4 edges = frameBorders();
+	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
+	const glm::fvec2 contentTopLeft(minimum.x + edges.x + padding.x, minimum.y + edges.y + padding.y);
+	paintAboveRows(renderer, contentTopLeft,
+				   glm::fvec2(maximum.x - edges.z - padding.x,
+							  contentTopLeft.y + contentTopInset()),
+				   attributes);
+
 	const int last = std::min(int(rowTexts.size()), top + visibleCount() + 1);
 	for (int index = top; index < last; ++index) {
 		glm::fvec2 rowTopLeft;
@@ -514,33 +527,10 @@ void ListBox::render(GuiRenderer& renderer)
 		}
 		const bool selected = isSelected(index);
 		const bool hovered = index == hover;
-		if (selected || hovered) {
-			// Inset from the row's own edges so the bar reads as a highlight *inside* the frame,
-			// never as a block that touches - let alone crosses - the border art.
-			const glm::fvec2 barTopLeft(rowTopLeft.x + style.highlightInset,
-										 rowTopLeft.y + 1.0f);
-			const glm::fvec2 barBottomRight(rowBottomRight.x - style.highlightInset,
-										   rowBottomRight.y - 1.0f);
-			quad(barTopLeft, barBottomRight, selected ? style.selection : style.hover);
-		}
-		if (!textPainter || rowTexts[static_cast<std::size_t>(index)].empty()) {
-			continue;
-		}
-		TextBlock block;
-		block.text = rowTexts[static_cast<std::size_t>(index)];
-		block.attributes = attributes;
-		if (hovered) {
-			// The pointer's row is the target of the next click, so it says so: brighter, and underlined
-			// the way a link is - one attribute the text renderer already draws.
-			block.attributes.colour = style.itemTextHover;
-			block.attributes.underline = true;
-		}
-		block.topLeft = glm::fvec2(rowTopLeft.x + style.textPadding,
-								   std::max(rowTopLeft.y, minimum.y));
-		block.bottomRight = glm::fvec2(rowBottomRight.x - style.textPadding,
-									   std::min(rowBottomRight.y, maximum.y));
-		block.align = LabelAlign::Left;
-		textPainter(block, renderer);
+		// Two hooks, not one: the background and the content are answered by different owners - a
+		// list view inherits the highlight bar and replaces the cells.
+		paintRowBackground(renderer, index, rowTopLeft, rowBottomRight, selected, hovered);
+		paintRowContent(renderer, index, rowTopLeft, rowBottomRight, selected, hovered, attributes);
 	}
 
 	// The scroll indicator: a track and a thumb, drawn only when the content is taller than the
@@ -548,9 +538,7 @@ void ListBox::render(GuiRenderer& renderer)
 	// second widget to lay out. It lives in the content rect like the rows do, so it never sits on
 	// the frame's art either.
 	const float total = contentHeight();
-	const glm::fvec4 edges = frameBorders();
-	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
-	const float innerTop = minimum.y + edges.y + padding.y;
+	const float innerTop = minimum.y + edges.y + padding.y + contentTopInset();
 	const float innerBottom = maximum.y - edges.w - padding.y;
 	const float viewport = std::max(innerBottom - innerTop, 0.0f);
 	if (style.scrollIndicator > 0.0f && total > viewport && maximumTopIndex() > 0) {
@@ -563,6 +551,58 @@ void ListBox::render(GuiRenderer& renderer)
 		quad(glm::fvec2(trackLeft, thumbTop),
 			 glm::fvec2(maximum.x - edges.z - padding.x, thumbTop + thumbHeight), style.frame);
 	}
+}
+
+void ListBox::paintRowBackground(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
+								const glm::fvec2& bottomRight, bool selected, bool hovered)
+{
+	(void)index;
+	if (!selected && !hovered) {
+		return;
+	}
+	// Inset from the row's own edges so the bar reads as a highlight *inside* the frame, never as a
+	// block that touches - let alone crosses - the border art.
+	ColouredQuad bar;
+	bar.topLeft = glm::fvec2(topLeft.x + style.highlightInset, topLeft.y + 1.0f);
+	bar.bottomRight = glm::fvec2(bottomRight.x - style.highlightInset, bottomRight.y - 1.0f);
+	bar.colour = selected ? style.selection : style.hover;
+	renderer.render(bar);
+}
+
+void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
+							 const glm::fvec2& bottomRight, bool selected, bool hovered,
+							 const Lotte::Text::TextAttributes& attributes)
+{
+	(void)selected;
+	if (!textPainter || index < 0 || index >= int(rowTexts.size())
+		|| rowTexts[std::size_t(index)].empty()) {
+		return;
+	}
+	const glm::fvec2 minimum = glm::min(this->topLeft(), this->bottomRight());
+	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
+	TextBlock block;
+	block.text = rowTexts[std::size_t(index)];
+	block.attributes = attributes;
+	if (hovered) {
+		// The pointer's row is the target of the next click, so it says so: brighter, and underlined
+		// the way a link is - one attribute the text renderer already draws.
+		block.attributes.colour = style.itemTextHover;
+		block.attributes.underline = true;
+	}
+	block.topLeft = glm::fvec2(topLeft.x + style.textPadding, std::max(topLeft.y, minimum.y));
+	block.bottomRight = glm::fvec2(bottomRight.x - style.textPadding,
+								  std::min(bottomRight.y, maximum.y));
+	block.align = LabelAlign::Left;
+	textPainter(block, renderer);
+}
+
+void ListBox::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
+							const glm::fvec2& bottomRight, const Lotte::Text::TextAttributes& attributes)
+{
+	(void)renderer;
+	(void)topLeft;
+	(void)bottomRight;
+	(void)attributes;
 }
 
 void ListBox::iterateOverChildren(const ChildIterator& iterator)

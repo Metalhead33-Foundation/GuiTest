@@ -1,0 +1,166 @@
+#ifndef LTELISTVIEW_HPP
+#define LTELISTVIEW_HPP
+/**
+ * @file LteListView.hpp
+ * @brief A list whose rows are columns: a header strip, per-column widths and one cell per column.
+ *
+ * @section lte_listview_why Why this is a `ListBox`
+ *
+ * Every hard part of a list is already the list's: the selection set and its modes, the viewport
+ * arithmetic, the scroll indicator, the frame's nine-slice, the keyboard, the drag-select. A list
+ * view differs in exactly two places - it draws a header above the rows and it draws each row as
+ * several texts instead of one - so it inherits the widget and overrides those two hooks. The
+ * alternative, a second row engine that copies the first, is what `docs/REUSE.md` exists to stop.
+ *
+ * @section lte_listview_geometry Geometry
+ *
+ * Columns are laid out left to right from the rows' inner rectangle: a column with a `width` keeps
+ * it, and a column with zero width takes whatever is left - which is how "the last column fills the
+ * window" is expressed without a layout pass. The header strip is reported to the list through
+ * `contentTopInset()`, so `visibleCount()`, `rowRect()`, `indexAt()` and the scroll indicator all
+ * start below it; there is no second copy of the row arithmetic.
+ *
+ * @section lte_listview_text Text
+ *
+ * Each cell is one `TextBlock`, so the painter that draws a list's rows draws a column's cells with
+ * no new interface. A cell's text is drawn inside its column minus the padding, which is what keeps
+ * long text from starting the next column's glyphs where this one's should be.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/LteListBox.hpp>
+#include <Elvavena/Util/ElvSignal.hpp>
+#include <string>
+#include <vector>
+
+namespace Lotte {
+namespace Gui {
+
+/** @brief One column of a list view. */
+struct ListViewColumn {
+	/** @brief Caption drawn in the header strip. */
+	std::string caption;
+	/** @brief Width in pixels; zero means "take what is left", which is usually the last column. */
+	float width = 120.0f;
+	/** @brief Horizontal placement of the header caption and of the cells. */
+	LabelAlign align = LabelAlign::Left;
+};
+
+/** @brief The parts of a list view that a plain list does not have. */
+struct ListViewStyle {
+	/** @brief Height of the header strip, in pixels; zero hides the header entirely. */
+	float headerHeight = 24.0f;
+	/** @brief Fill of the header strip. */
+	glm::fvec4 headerBackground { 0.20f, 0.22f, 0.30f, 1.0f };
+	/** @brief Caption colour of the header. */
+	glm::fvec4 headerText { 0.94f, 0.90f, 0.78f, 1.0f };
+	/** @brief Line under the header and between the columns. */
+	glm::fvec4 separator { 0.45f, 0.47f, 0.58f, 0.45f };
+	/** @brief Space between a column's edges and its text, in pixels. */
+	float columnPadding = 6.0f;
+	/** @brief Whether the header underline and the column separators are drawn. */
+	bool separators = true;
+};
+
+/**
+ * @brief A multi-column list with a header row.
+ *
+ * Selection, scrolling and input are the list's; the two overrides draw the header and the cells.
+ * A row's text for the base class is its first cell, so `itemText()`, `currentChanged()` and every
+ * inherited behaviour keep meaning something.
+ */
+class MH_LOTTE_API ListView : public ListBox {
+public:
+	/** @brief Creates a view with no columns and no rows. */
+	ListView();
+
+	/// @name Columns
+	///@{
+	/** @brief Replaces the column list and re-lays the rows out. */
+	void setColumns(std::vector<ListViewColumn> columns);
+	/** @brief The columns, left to right. */
+	const std::vector<ListViewColumn>& columns() const noexcept { return columnList; }
+	/** @brief How many columns the view has. */
+	int columnCount() const noexcept { return int(columnList.size()); }
+	/** @brief Replaces one column's width; zero makes it the filling column. */
+	void setColumnWidth(int index, float width);
+	/**
+	 * @brief Horizontal extent of one column, in widget-local pixels.
+	 * @param index Column index; out of range gives an empty span at the right edge.
+	 * @param left Receives the left edge.
+	 * @param right Receives the right edge.
+	 */
+	void columnRect(int index, float& left, float& right) const;
+	/**
+	 * @brief The column under a widget-local x.
+	 * @param x Position relative to the widget's left edge, in pixels.
+	 * @return Column index, or `-1` when the point is past the last column.
+	 */
+	int columnAt(float x) const;
+	///@}
+
+	/// @name Rows and cells
+	///@{
+	/**
+	 * @brief Replaces every row.
+	 * @param rows One vector of cells per row; a short row is padded with empty cells.
+	 *
+	 * The first cell becomes the row's text for the base class, so a list view can be handed to
+	 * anything that expects a list.
+	 */
+	void setRows(std::vector<std::vector<std::string>> rows);
+	/** @brief Number of rows. */
+	int rowCount() const noexcept;
+	/**
+	 * @brief Writes one cell.
+	 * @param row Row index; ignored when it does not exist.
+	 * @param column Column index; a column past the list is appended to that row.
+	 * @param text New cell text.
+	 */
+	void setCellText(int row, int column, std::string text);
+	/** @brief One cell's text, or an empty string for an index that does not exist. */
+	const std::string& cellText(int row, int column) const;
+	///@}
+
+	/// @name Appearance
+	///@{
+	/** @brief The header and separator look. */
+	const ListViewStyle& listViewStyle() const noexcept { return viewStyle; }
+	/** @brief Replaces the header and separator look. */
+	void setListViewStyle(const ListViewStyle& value);
+	///@}
+
+	/** @brief A view answers the pointer for its header as well as for its rows. */
+	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+				 std::uint8_t clicks) override;
+
+	/** @brief Emitted with the column index when the header strip is pressed. */
+	Elv::Util::Signal<int> columnClicked;
+
+protected:
+	/** @brief The header strip, when there is a header to draw. */
+	float contentTopInset() const noexcept override;
+	/** @brief Draws the header strip: its fill, its captions and its separators. */
+	void paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
+						const glm::fvec2& bottomRight,
+						const Lotte::Text::TextAttributes& attributes) override;
+	/** @brief Draws one row's cells, one text block per column. */
+	void paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
+						 const glm::fvec2& bottomRight, bool selected, bool hovered,
+						 const Lotte::Text::TextAttributes& attributes) override;
+
+private:
+	/** @brief Rebuilds the base class's row texts from the first cell of every row. */
+	void syncRowTexts();
+
+	/** @brief Columns, left to right. */
+	std::vector<ListViewColumn> columnList;
+	/** @brief One vector of cell texts per row. */
+	std::vector<std::vector<std::string>> cellRows;
+	/** @brief Header and separator look. */
+	ListViewStyle viewStyle;
+};
+
+} // namespace Gui
+} // namespace Lotte
+
+#endif // LTELISTVIEW_HPP

@@ -445,6 +445,7 @@ SOURCES += \
     tests/GuiDialogTests.cpp \
     tests/GuiFocusTests.cpp \
     tests/GuiListSelectionTests.cpp \
+    tests/GuiListViewTests.cpp \
     tests/GuiComboBoxTests.cpp \
     tests/GuiListBoxTests.cpp \
     tests/GuiSkinDrawTests.cpp \

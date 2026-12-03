@@ -1,0 +1,256 @@
+#include "LteListView.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace Lotte {
+namespace Gui {
+
+namespace {
+
+/// @brief Emits one filled quad.
+void fill(GuiRenderer& renderer, const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
+		  const glm::fvec4& colour)
+{
+	if (bottomRight.x <= topLeft.x || bottomRight.y <= topLeft.y) {
+		return;
+	}
+	ColouredQuad quad;
+	quad.topLeft = topLeft;
+	quad.bottomRight = bottomRight;
+	quad.colour = colour;
+	renderer.render(quad);
+}
+
+} // namespace
+
+ListView::ListView()
+{
+	setFlag<WidgetStateFlag::Enabled>(true);
+}
+
+float ListView::contentTopInset() const noexcept
+{
+	// No columns means no header: a view that has not been given one should lay its rows out like
+	// the list it is, not reserve a strip for a caption nobody asked for.
+	if (columnList.empty() || viewStyle.headerHeight <= 0.0f) {
+		return 0.0f;
+	}
+	return viewStyle.headerHeight;
+}
+
+void ListView::setColumns(std::vector<ListViewColumn> columns)
+{
+	columnList = std::move(columns);
+}
+
+void ListView::setColumnWidth(int index, float width)
+{
+	if (index < 0 || index >= columnCount()) {
+		return;
+	}
+	columnList[std::size_t(index)].width = std::max(width, 0.0f);
+}
+
+void ListView::columnRect(int index, float& left, float& right) const
+{
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	const glm::fvec4 edges = frameBorders();
+	const glm::fvec2 padding = glm::max(listBoxStyle().contentPadding, glm::fvec2(0.0f));
+	const float start = minimum.x + edges.x + padding.x;
+	const float end = maximum.x - edges.z - padding.x;
+	if (index < 0 || index >= columnCount()) {
+		left = end;
+		right = end;
+		return;
+	}
+	// Widths are measured from the rows' own left edge, and the first column that asked for nothing
+	// takes the rest: that is the whole layout algorithm, and it needs no measuring pass because a
+	// column is a fixed width by definition.
+	float x = start;
+	float fixed = 0.0f;
+	for (int column = 0; column < columnCount(); ++column) {
+		if (columnList[std::size_t(column)].width > 0.0f) {
+			fixed += columnList[std::size_t(column)].width;
+		}
+	}
+	const float remaining = std::max(end - start - fixed, 0.0f);
+	for (int column = 0; column < index; ++column) {
+		const float width = columnList[std::size_t(column)].width > 0.0f
+			? columnList[std::size_t(column)].width : remaining;
+		x += width;
+	}
+	const float own = columnList[std::size_t(index)].width > 0.0f
+		? columnList[std::size_t(index)].width : remaining;
+	left = x;
+	right = std::min(x + own, end);
+}
+
+int ListView::columnAt(float x) const
+{
+	for (int column = 0; column < columnCount(); ++column) {
+		float left = 0.0f;
+		float right = 0.0f;
+		columnRect(column, left, right);
+		if (x >= left && x < right) {
+			return column;
+		}
+	}
+	return -1;
+}
+
+int ListView::rowCount() const noexcept
+{
+	return int(cellRows.size());
+}
+
+void ListView::setRows(std::vector<std::vector<std::string>> rows)
+{
+	cellRows = std::move(rows);
+	syncRowTexts();
+}
+
+void ListView::syncRowTexts()
+{
+	// The base class keeps one string per row; the view's is its first cell. Keeping them in step is
+	// what lets everything inherited - the selection signal, `itemText()`, a future export - work on
+	// a view without a second notion of "the row's text".
+	std::vector<std::string> texts;
+	texts.reserve(cellRows.size());
+	for (const std::vector<std::string>& cells : cellRows) {
+		texts.push_back(cells.empty() ? std::string() : cells.front());
+	}
+	setItems(std::move(texts));
+}
+
+void ListView::setCellText(int row, int column, std::string text)
+{
+	if (row < 0 || row >= rowCount() || column < 0) {
+		return;
+	}
+	std::vector<std::string>& cells = cellRows[std::size_t(row)];
+	if (column >= int(cells.size())) {
+		cells.resize(std::size_t(column) + 1u);
+	}
+	cells[std::size_t(column)] = std::move(text);
+	if (column == 0) {
+		syncRowTexts();
+	}
+}
+
+const std::string& ListView::cellText(int row, int column) const
+{
+	static const std::string empty;
+	if (row < 0 || row >= rowCount() || column < 0) {
+		return empty;
+	}
+	const std::vector<std::string>& cells = cellRows[std::size_t(row)];
+	return column < int(cells.size()) ? cells[std::size_t(column)] : empty;
+}
+
+void ListView::setListViewStyle(const ListViewStyle& value)
+{
+	viewStyle = value;
+}
+
+bool ListView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+					   std::uint8_t clicks)
+{
+	// The header belongs to the columns, not to the rows: a press there sorts or drags a column in a
+	// fuller implementation, and here it announces itself and selects nothing. The release is
+	// swallowed too, or the base class would try to complete a press it never saw.
+	const float inset = contentTopInset();
+	if (inset > 0.0f && offset.y < inset) {
+		if (state != 0) {
+			const int column = columnAt(offset.x);
+			if (column >= 0) {
+				columnClicked(column);
+			}
+		}
+		return true;
+	}
+	return ListBox::onClick(offset, button, state, clicks);
+}
+
+void ListView::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
+							  const glm::fvec2& bottomRight,
+							  const Lotte::Text::TextAttributes& attributes)
+{
+	const float inset = contentTopInset();
+	if (inset <= 0.0f) {
+		return;
+	}
+	const glm::fvec2 headerMin = topLeft;
+	const glm::fvec2 headerMax(topLeft.x + (bottomRight.x - topLeft.x), topLeft.y + inset);
+	fill(renderer, headerMin, headerMax, viewStyle.headerBackground);
+
+	for (int column = 0; column < columnCount(); ++column) {
+		float left = 0.0f;
+		float right = 0.0f;
+		columnRect(column, left, right);
+		const std::string& caption = columnList[std::size_t(column)].caption;
+		if (rowPainter() && !caption.empty()) {
+			TextBlock block;
+			block.text = caption;
+			block.attributes = attributes;
+			block.attributes.colour = viewStyle.headerText;
+			block.topLeft = glm::fvec2(left + viewStyle.columnPadding, headerMin.y);
+			block.bottomRight = glm::fvec2(right - viewStyle.columnPadding, headerMax.y);
+			block.align = columnList[std::size_t(column)].align;
+			rowPainter()(block, renderer);
+		}
+		if (viewStyle.separators && column > 0) {
+			fill(renderer, glm::fvec2(left, headerMin.y), glm::fvec2(left + 1.0f, headerMax.y),
+				 viewStyle.separator);
+		}
+	}
+	if (viewStyle.separators) {
+		fill(renderer, glm::fvec2(headerMin.x, headerMax.y - 1.0f),
+			 glm::fvec2(headerMax.x, headerMax.y), viewStyle.separator);
+	}
+}
+
+void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
+							   const glm::fvec2& bottomRight, bool selected, bool hovered,
+							   const Lotte::Text::TextAttributes& attributes)
+{
+	(void)selected;
+	const TextPainter& painter = rowPainter();
+	if (!painter || index < 0 || index >= rowCount() || columnList.empty()) {
+		return;
+	}
+	if (viewStyle.separators) {
+		for (int column = 1; column < columnCount(); ++column) {
+			float left = 0.0f;
+			float right = 0.0f;
+			columnRect(column, left, right);
+			fill(renderer, glm::fvec2(left, topLeft.y), glm::fvec2(left + 1.0f, bottomRight.y),
+				 viewStyle.separator);
+		}
+	}
+	for (int column = 0; column < columnCount(); ++column) {
+		const std::string& text = cellText(index, column);
+		if (text.empty()) {
+			continue;
+		}
+		float left = 0.0f;
+		float right = 0.0f;
+		columnRect(column, left, right);
+		TextBlock block;
+		block.text = text;
+		block.attributes = attributes;
+		if (hovered) {
+			// The row under the pointer says so, exactly as in a plain list: the whole row is the target
+			// of the next click, not one column of it.
+			block.attributes.colour = listBoxStyle().itemTextHover;
+			block.attributes.underline = true;
+		}
+		block.topLeft = glm::fvec2(left + viewStyle.columnPadding, topLeft.y);
+		block.bottomRight = glm::fvec2(right - viewStyle.columnPadding, bottomRight.y);
+		block.align = columnList[std::size_t(column)].align;
+		painter(block, renderer);
+	}
+}
+
+} // namespace Gui
+} // namespace Lotte

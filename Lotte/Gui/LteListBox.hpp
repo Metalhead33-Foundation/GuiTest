@@ -260,6 +260,62 @@ protected:
 	/** @brief No animation; a list repaints on input only. */
 	void timedUpdate(float deltaSeconds) override { (void)deltaSeconds; }
 
+	/// @name Drawing hooks
+	///@{
+	/** @brief The painter the rows are drawn through, for a subclass that draws its own content. */
+	const TextPainter& rowPainter() const noexcept { return textPainter; }
+	/**
+	 * @brief Height of a strip above the rows that a subclass draws, in pixels.
+	 *
+	 * The list geometry - `visibleCount()`, `rowRect()`, `indexAt()` and the scroll indicator - all
+	 * start below this strip, so a subclass that adds a header (a list view) gets the arithmetic for
+	 * free instead of re-deriving it. The default has no strip.
+	 */
+	virtual float contentTopInset() const noexcept { return 0.0f; }
+	/**
+	 * @brief Draws one row's background.
+	 * @param renderer Target renderer.
+	 * @param index Row index in the item list.
+	 * @param topLeft Row's top-left corner, in window pixels.
+	 * @param bottomRight Row's bottom-right corner.
+	 * @param selected Whether this row is part of the selection.
+	 * @param hovered Whether the pointer is over this row.
+	 *
+	 * The default is the highlight bar: translucent over the selected row and over the hovered one,
+	 * inset from the row's edges so it never touches the frame's art.
+	 */
+	virtual void paintRowBackground(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
+									const glm::fvec2& bottomRight, bool selected, bool hovered);
+	/**
+	 * @brief Draws one row's content.
+	 * @param renderer Target renderer.
+	 * @param index Row index in the item list.
+	 * @param topLeft Row's top-left corner, in window pixels.
+	 * @param bottomRight Row's bottom-right corner.
+	 * @param selected Whether this row is part of the selection.
+	 * @param hovered Whether the pointer is over this row.
+	 * @param attributes Text attributes the list resolved for the whole list (theme or fallback).
+	 *
+	 * The default is the row's single text, drawn with the same padding `rowRect()` leaves. A list
+	 * view replaces this with one block per column, which is the whole difference between the two
+	 * widgets.
+	 */
+	virtual void paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
+								 const glm::fvec2& bottomRight, bool selected, bool hovered,
+								 const Lotte::Text::TextAttributes& attributes);
+	/**
+	 * @brief Draws the strip above the rows; the default draws nothing.
+	 * @param renderer Target renderer.
+	 * @param topLeft Strip's top-left corner: the frame's inner corner plus the content padding.
+	 * @param bottomRight Strip's bottom-right corner.
+	 * @param attributes Text attributes the list resolved, so a header uses the same font and colour
+	 *        source the rows do instead of re-deriving them.
+	 */
+	virtual void paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
+								const glm::fvec2& bottomRight,
+								const Lotte::Text::TextAttributes& attributes);
+	///@}
+
 private:
 	/** @brief Clamps the selection and the top row into the item list. */
 	void clampView();
