@@ -452,6 +452,7 @@ SOURCES += \
     tests/GuiSkinDrawTests.cpp \
     tests/GuiDialTests.cpp \
     tests/GuiInputControlTests.cpp \
+    tests/GuiTextSelectionTests.cpp \
     tests/GuiScrollTests.cpp \
     tests/GuiSliderTests.cpp \
     tests/GuiViewportTests.cpp \

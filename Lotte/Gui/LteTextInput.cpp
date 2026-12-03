@@ -1,6 +1,7 @@
 #include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace Lotte {
@@ -41,40 +42,87 @@ TextInput::TextInput(bool multiline_)
 
 void TextInput::setText(std::string value)
 {
+	const TextRange before = selection();
+	// Place the caret before the signal, not after it: a handler that inspects the field during
+	// `textChanged` must see the state the new buffer implies.
+	caretOffset = value.size();
+	selectionAnchor = caretOffset;
 	assign(std::move(value));
-	caretOffset = buffer.size();
+	notifySelection(before);
 }
 
 void TextInput::clear()
 {
-	assign(std::string());
+	const TextRange before = selection();
 	caretOffset = 0;
+	selectionAnchor = 0;
+	assign(std::string());
+	notifySelection(before);
+}
+
+void TextInput::truncateToLimit(std::string& text) const
+{
+	if (maximumLength == 0 || text.size() <= maximumLength) {
+		return;
+	}
+	std::size_t limit = maximumLength;
+	// Never cut a code point in half: back up to the last boundary.
+	while (limit > 0 && limit < text.size()
+		   && isContinuation(static_cast<unsigned char>(text[limit]))) {
+		--limit;
+	}
+	text.resize(limit);
 }
 
 void TextInput::setMaxLength(std::size_t value)
 {
 	maximumLength = value;
 	if (value > 0 && buffer.size() > value) {
-		std::string truncated = buffer.substr(0, value);
-		// Never cut a code point in half: back up to the last boundary.
-		while (!truncated.empty()
-			   && isContinuation(static_cast<unsigned char>(buffer[truncated.size()]))) {
-			truncated.pop_back();
-		}
+		const TextRange before = selection();
+		std::string truncated = buffer;
+		truncateToLimit(truncated);
 		assign(std::move(truncated));
+		notifySelection(before);
 	}
 }
 
 void TextInput::setCaret(std::size_t offset)
 {
-	caretOffset = std::min(offset, buffer.size());
-	// Snap forward out of the middle of a code point.
-	while (caretOffset < buffer.size()
-		   && isContinuation(static_cast<unsigned char>(buffer[caretOffset]))) {
-		++caretOffset;
+	setCaretInternal(offset, false);
+}
+
+std::size_t TextInput::snapForward(std::size_t offset) const
+{
+	offset = std::min(offset, buffer.size());
+	while (offset < buffer.size()
+		   && isContinuation(static_cast<unsigned char>(buffer[offset]))) {
+		++offset;
+	}
+	return offset;
+}
+
+void TextInput::setCaretInternal(std::size_t offset, bool extend)
+{
+	const TextRange before = selection();
+	caretOffset = snapForward(offset);
+	if (!extend) {
+		selectionAnchor = caretOffset;
 	}
 	caretShown = true;
 	blinkPhase = 0.0f;
+	notifySelection(before);
+}
+
+void TextInput::notifySelection(const TextRange& before)
+{
+	// Emit last, and only when the range really moved: a host may rebuild the form in the handler,
+	// so nothing here touches a member afterwards. Two empty ranges are the same answer - a
+	// selection signal is about selected bytes, not about where the caret sits when none are.
+	const TextRange after = selection();
+	const bool unchanged = (before.empty() && after.empty()) || before == after;
+	if (!unchanged) {
+		selectionChanged(this);
+	}
 }
 
 void TextInput::setFocus(bool value)
@@ -88,6 +136,8 @@ void TextInput::onFocusChanged(bool value)
 	// Every focus change restarts the blink, so the caret is visible the moment the field is entered.
 	caretShown = true;
 	blinkPhase = 0.0f;
+	// A drag cannot outlive the focus: the release that would have ended it may never arrive.
+	setFlag<WidgetStateFlag::Clicked>(false);
 	focusChanged(this, value);
 	if (!value) {
 		editingFinished(this);
@@ -97,12 +147,48 @@ void TextInput::onFocusChanged(bool value)
 void TextInput::assign(std::string value)
 {
 	caretOffset = std::min(caretOffset, value.size());
+	selectionAnchor = std::min(selectionAnchor, value.size());
 	const bool changed = value != buffer;
 	buffer = std::move(value);
 	caretOffset = std::min(caretOffset, buffer.size());
+	selectionAnchor = std::min(selectionAnchor, buffer.size());
 	if (changed) {
 		textChanged(this, buffer);
 	}
+}
+
+std::string TextInput::selectedText() const
+{
+	const TextRange range = selection();
+	return range.empty() ? std::string() : buffer.substr(range.begin, range.length());
+}
+
+void TextInput::setSelection(std::size_t start, std::size_t length)
+{
+	const TextRange before = selection();
+	const std::size_t clampedStart = std::min(start, buffer.size());
+	const std::size_t clampedEnd =
+		clampedStart + std::min(length, buffer.size() - clampedStart);
+	selectionAnchor = snapForward(clampedStart);
+	// The requested end snaps forward too: a half-character is not a shorter range, it is a
+	// different one, so the whole code point enters the selection.
+	caretOffset = std::max(selectionAnchor, snapForward(clampedEnd));
+	caretShown = true;
+	blinkPhase = 0.0f;
+	notifySelection(before);
+}
+
+void TextInput::selectAll()
+{
+	setSelection(0, buffer.size());
+}
+
+void TextInput::clearSelection()
+{
+	if (!hasSelection()) {
+		return;
+	}
+	setCaretInternal(selection().begin, false);
 }
 
 std::size_t TextInput::nextCodePoint(const std::string& text, std::size_t index)
@@ -146,26 +232,37 @@ std::size_t TextInput::lineEnd(const std::string& text, std::size_t index)
 	return newline == std::string::npos ? text.size() : newline;
 }
 
-void TextInput::stepCaret(int direction)
+void TextInput::stepCaret(int direction, bool extend)
 {
+	const TextRange before = selection();
 	caretOffset = direction < 0 ? previousCodePoint(buffer, caretOffset)
 								: nextCodePoint(buffer, caretOffset);
+	if (!extend) {
+		selectionAnchor = caretOffset;
+	}
 	caretShown = true;
 	blinkPhase = 0.0f;
+	notifySelection(before);
 }
 
-void TextInput::moveCaretToLineEdge(bool toEnd)
+void TextInput::moveCaretToLineEdge(bool toEnd, bool extend)
 {
+	const TextRange before = selection();
 	caretOffset = toEnd ? lineEnd(buffer, caretOffset) : lineStart(buffer, caretOffset);
+	if (!extend) {
+		selectionAnchor = caretOffset;
+	}
 	caretShown = true;
 	blinkPhase = 0.0f;
+	notifySelection(before);
 }
 
-void TextInput::moveCaretVertical(int delta)
+void TextInput::moveCaretVertical(int delta, bool extend)
 {
 	if (!multiline || delta == 0) {
 		return;
 	}
+	const TextRange before = selection();
 	const std::size_t start = lineStart(buffer, caretOffset);
 	const std::size_t column = caretOffset - start;
 	std::size_t targetStart = start;
@@ -182,40 +279,35 @@ void TextInput::moveCaretVertical(int delta)
 		targetStart = currentEnd + 1;
 	}
 	caretOffset = std::min(targetStart + column, lineEnd(buffer, targetStart));
+	if (!extend) {
+		selectionAnchor = caretOffset;
+	}
 	caretShown = true;
 	blinkPhase = 0.0f;
+	notifySelection(before);
 }
 
-void TextInput::deleteBeforeCaret()
+bool TextInput::deleteSelection()
 {
-	if (readOnly || caretOffset == 0) {
-		return;
+	const TextRange range = selection();
+	if (range.empty()) {
+		return false;
 	}
-	const std::size_t begin = previousCodePoint(buffer, caretOffset);
+	const TextRange before = range;
 	std::string edited = buffer;
-	edited.erase(begin, caretOffset - begin);
-	caretOffset = begin;
+	edited.erase(range.begin, range.length());
+	selectionAnchor = range.begin;
+	caretOffset = range.begin;
 	assign(std::move(edited));
 	caretShown = true;
 	blinkPhase = 0.0f;
+	notifySelection(before);
+	return true;
 }
 
-void TextInput::deleteAfterCaret()
+void TextInput::replaceSelection(std::string_view text)
 {
-	if (readOnly || caretOffset >= buffer.size()) {
-		return;
-	}
-	const std::size_t end = nextCodePoint(buffer, caretOffset);
-	std::string edited = buffer;
-	edited.erase(caretOffset, end - caretOffset);
-	assign(std::move(edited));
-	caretShown = true;
-	blinkPhase = 0.0f;
-}
-
-void TextInput::insertText(std::string_view text)
-{
-	if (readOnly || text.empty()) {
+	if (readOnly) {
 		return;
 	}
 	std::string filtered;
@@ -228,21 +320,111 @@ void TextInput::insertText(std::string_view text)
 	if (filtered.empty()) {
 		return;
 	}
+	const TextRange before = selection();
+	const TextRange range = before;
 	std::string edited = buffer;
-	edited.insert(caretOffset, filtered);
-	if (maximumLength > 0 && edited.size() > maximumLength) {
-		std::size_t limit = maximumLength;
-		while (limit < edited.size()
-			   && isContinuation(static_cast<unsigned char>(edited[limit]))) {
-			--limit;
-		}
-		edited.resize(limit);
+	edited.replace(range.begin, range.length(), filtered);
+	truncateToLimit(edited);
+	const std::size_t caretTarget =
+		std::min(range.begin + filtered.size(), edited.size());
+	// An edit leaves a caret, not a selection: the range it consumed is gone, and the bytes it
+	// inserted are not selected (typing over a selection then typing again keeps both characters).
+	selectionAnchor = caretTarget;
+	caretOffset = caretTarget;
+	caretShown = true;
+	blinkPhase = 0.0f;
+	assign(std::move(edited));
+	notifySelection(before);
+}
+
+void TextInput::deleteBeforeCaret()
+{
+	if (readOnly) {
+		return;
 	}
-	const std::size_t caretTarget = caretOffset + filtered.size();
-	caretOffset = std::min(caretTarget, edited.size());
+	// The selection comes first: a range can leave the caret at offset 0 (Shift+Home) and
+	// Backspace still has to delete it, even though there is no character *before* the caret.
+	if (deleteSelection()) {
+		return;
+	}
+	if (caretOffset == 0) {
+		return;
+	}
+	const std::size_t begin = previousCodePoint(buffer, caretOffset);
+	const TextRange before = selection();
+	std::string edited = buffer;
+	edited.erase(begin, caretOffset - begin);
+	selectionAnchor = begin;
+	caretOffset = begin;
 	assign(std::move(edited));
 	caretShown = true;
 	blinkPhase = 0.0f;
+	notifySelection(before);
+}
+
+void TextInput::deleteAfterCaret()
+{
+	if (readOnly) {
+		return;
+	}
+	// Symmetric with Backspace: a selection can leave the caret at the buffer's end (select all),
+	// and Delete must still consume the range.
+	if (deleteSelection()) {
+		return;
+	}
+	if (caretOffset >= buffer.size()) {
+		return;
+	}
+	const std::size_t end = nextCodePoint(buffer, caretOffset);
+	const TextRange before = selection();
+	std::string edited = buffer;
+	edited.erase(caretOffset, end - caretOffset);
+	selectionAnchor = caretOffset;
+	assign(std::move(edited));
+	caretShown = true;
+	blinkPhase = 0.0f;
+	notifySelection(before);
+}
+
+void TextInput::insertText(std::string_view text)
+{
+	if (readOnly || text.empty()) {
+		return;
+	}
+	replaceSelection(text);
+}
+
+void TextInput::copySelection() const
+{
+	if (clipboardWrite && hasSelection()) {
+		clipboardWrite(selectedText());
+	}
+}
+
+void TextInput::cutSelection()
+{
+	// A cut is a clipboard operation first: the bytes go to the host, and only an editable field
+	// also removes them. A read-only field therefore degrades to Copy instead of refusing, and a
+	// field with no writer refuses the whole gesture - deleting without keeping would be a
+	// destructive Delete wearing a Copy's name.
+	if (!clipboardWrite || !hasSelection()) {
+		return;
+	}
+	clipboardWrite(selectedText());
+	if (!readOnly) {
+		deleteSelection();
+	}
+}
+
+void TextInput::pasteFromClipboard()
+{
+	if (readOnly || !clipboardRead) {
+		return;
+	}
+	const std::string text = clipboardRead();
+	if (!text.empty()) {
+		replaceSelection(text);
+	}
 }
 
 bool TextInput::keyPress(const KeyEvent& event)
@@ -250,30 +432,65 @@ bool TextInput::keyPress(const KeyEvent& event)
 	if (!event.pressed || !hasFocus() || !getFlag(WidgetStateFlag::Enabled)) {
 		return false;
 	}
+	const bool shift = hasModifier(event.modifiers, KeyModifier::Shift);
+	if (hasModifier(event.modifiers, KeyModifier::Control) && event.character != 0) {
+		// The chords a text field owns. The printable key arrives in the event because a Control
+		// chord produces no text; anything else falls through to the application.
+		switch (event.character) {
+		case U'a':
+		case U'A':
+			selectAll();
+			return true;
+		case U'c':
+		case U'C':
+			copySelection();
+			return true;
+		case U'x':
+		case U'X':
+			cutSelection();
+			return true;
+		case U'v':
+		case U'V':
+			pasteFromClipboard();
+			return true;
+		default:
+			break;
+		}
+	}
 	switch (event.code) {
 	case KeyCode::Left:
-		stepCaret(-1);
+		// A plain arrow collapses the range before it moves: Left goes to its start, Right to
+		// its end, which is the direction that would otherwise step *inside* the selection.
+		if (!shift && hasSelection()) {
+			setCaretInternal(selection().begin, false);
+		} else {
+			stepCaret(-1, shift);
+		}
 		return true;
 	case KeyCode::Right:
-		stepCaret(1);
+		if (!shift && hasSelection()) {
+			setCaretInternal(selection().end, false);
+		} else {
+			stepCaret(1, shift);
+		}
 		return true;
 	case KeyCode::Home:
-		moveCaretToLineEdge(false);
+		moveCaretToLineEdge(false, shift);
 		return true;
 	case KeyCode::End:
-		moveCaretToLineEdge(true);
+		moveCaretToLineEdge(true, shift);
 		return true;
 	case KeyCode::Up:
 		if (!multiline) {
 			return false;
 		}
-		moveCaretVertical(-1);
+		moveCaretVertical(-1, shift);
 		return true;
 	case KeyCode::Down:
 		if (!multiline) {
 			return false;
 		}
-		moveCaretVertical(1);
+		moveCaretVertical(1, shift);
 		return true;
 	case KeyCode::Backspace:
 		deleteBeforeCaret();
@@ -303,20 +520,96 @@ bool TextInput::keyPress(const KeyEvent& event)
 	return false;
 }
 
+std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
+{
+	if (buffer.empty() || !measurer) {
+		return buffer.size();
+	}
+	// The measurement uses the attributes the last paint used, because that is the line the user
+	// clicked on; before the first paint the field's own attributes are the best available answer.
+	const bool paintedOnce = painted.bottomRight.x > painted.topLeft.x;
+	const Text::TextAttributes& attributes = paintedOnce ? painted.attributes : textAttributes;
+	glm::fvec2 boxMin = paintedOnce ? glm::min(painted.topLeft, painted.bottomRight)
+									: topLeft() + glm::max(style.padding, glm::fvec2(0.0f));
+	glm::fvec2 boxMax = paintedOnce ? glm::max(painted.topLeft, painted.bottomRight)
+									: bottomRight() - glm::max(style.padding, glm::fvec2(0.0f));
+	if (boxMax.x < boxMin.x) {
+		boxMax.x = boxMin.x;
+	}
+	if (boxMax.y < boxMin.y) {
+		boxMax.y = boxMin.y;
+	}
+
+	std::size_t lineCount = 1;
+	for (const char character : buffer) {
+		if (character == '\n') {
+			++lineCount;
+		}
+	}
+	const glm::fvec2 measured = measurer(buffer, attributes);
+	const float lineHeight = measured.y > 0.0f ? measured.y / float(lineCount) : 0.0f;
+	if (lineHeight <= 0.0f) {
+		return buffer.size();
+	}
+	// The painter centres the block vertically in its box (see `TextBlock`), so the first line
+	// starts where the centring puts it - not at the box's top edge.
+	const float textTop = boxMin.y + std::max((boxMax.y - boxMin.y - measured.y) * 0.5f, 0.0f);
+	int line = int(std::floor((offset.y - textTop) / lineHeight));
+	line = std::max(0, std::min(line, int(lineCount) - 1));
+	std::size_t begin = 0;
+	for (int index = 0; index < line; ++index) {
+		begin = lineEnd(buffer, begin) + 1;
+	}
+	const std::size_t end = std::min(lineEnd(buffer, begin), buffer.size());
+	const float x = offset.x - boxMin.x;
+
+	// Nearest code-point boundary, measured from the line's start: clicking the left half of a
+	// character puts the caret before it, the right half after it.
+	std::size_t best = begin;
+	float bestDistance = std::abs(x);
+	for (std::size_t index = begin; index < end; index = nextCodePoint(buffer, index)) {
+		const std::size_t next = nextCodePoint(buffer, index);
+		const float width = measurer(buffer.substr(begin, next - begin), attributes).x;
+		const float distance = std::abs(x - width);
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			best = next;
+		}
+	}
+	return best;
+}
+
 bool TextInput::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 						std::uint8_t clicks)
 {
-	(void)offset;
 	(void)button;
 	(void)clicks;
-	if (state != 0) {
-		setFocus(true);
-		// A real editor maps the click to a caret position; that needs glyph metrics, which the
-		// painter owns. Until then the caret goes to the end, which is what a form field does
-		// when it is tabbed into.
-		setCaret(buffer.size());
+	if (state == 0) {
+		// The release belongs to the press that set the bit, even when it happened elsewhere.
+		setFlag<WidgetStateFlag::Clicked>(false);
+		return true;
 	}
+	if (!getFlag(WidgetStateFlag::Enabled)) {
+		return true;
+	}
+	// The press bit keeps the scene delivering motion while the button is held, which is what
+	// turns a press and a drag into one range instead of two commands.
+	setFlag<WidgetStateFlag::Clicked>(true);
+	setFocus(true);
+	const bool extend = hasModifier(pointerModifiers(), KeyModifier::Shift);
+	setCaretInternal(indexAtPoint(offset), extend);
 	return true;
+}
+
+void TextInput::onPointerMove(const glm::fvec2& offset)
+{
+	if (!getFlag(WidgetStateFlag::Clicked) || !hasFocus() || !measurer
+		|| !getFlag(WidgetStateFlag::Enabled)) {
+		return;
+	}
+	// Dragging moves the caret with the anchor fixed, so the range grows and shrinks under the
+	// pointer; `setCaretInternal` clamps to the buffer as usual.
+	setCaretInternal(indexAtPoint(offset), true);
 }
 
 void TextInput::render(GuiRenderer& renderer)
@@ -377,6 +670,10 @@ void TextInput::render(GuiRenderer& renderer)
 	painted.align = LabelAlign::Left;
 	painted.caret = buffer.empty() ? TextBlock::NoCaret : caretOffset;
 	painted.caretVisible = caretVisible();
+	// The plate is only a report: the painter knows where the bytes land, so it draws the range and
+	// the field only says which bytes and what colour. An empty range is the caret case.
+	painted.selection = hasSelection() ? selection() : TextRange {};
+	painted.selectionColour = hasFocus() ? style.selection : style.selectionInactive;
 	if (painter) {
 		painter(painted, renderer);
 	}

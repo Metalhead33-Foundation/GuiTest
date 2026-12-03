@@ -5,6 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace JS {
 
@@ -87,6 +88,12 @@ bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		// The scene's painter routes the buffer and the caret through the label/text pass; the
 		// theme (when one is loaded) decides the frame.
 		input->setPainter(host->gui->textPainter());
+		// One string stands in for the platform clipboard. The host outlives the widgets (see
+		// `GameSystem::stopScript`), so capturing it here cannot dangle.
+		input->setClipboard([host]() { return host->clipboardText; },
+							[host](std::string_view text) {
+								host->clipboardText = std::string(text);
+							});
 		if (host->theme != nullptr) {
 			input->setTheme(host->theme);
 		}

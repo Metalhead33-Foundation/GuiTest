@@ -2,7 +2,7 @@
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 
-Status: design note (revision 1 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
+Status: design note (revision 2 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
 Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
 
 The control family grew one widget at a time: a label, a button, a slider, a field, a check box,
@@ -315,20 +315,47 @@ skinned border; the dots say "the keyboard is here" against any background, whic
 toolkit since Windows 3 has drawn it this way.
 
 
-## 10. What is next, in order
+## 10. Text selection is a range, not two carets
 
-1. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
-   second highlight span. The editor has a caret and no selection, which is the one gap a user
-   notices immediately.
-2. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so the
-   host needs a stack.
-3. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one of
-   them is "content bigger than the viewport" plus a scroll model.
-4. **A tooltip**: the pop-up surface with a timeout and no input routing.
-5. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
+The field's selection is **an anchor and a caret**, not a second independent pair of numbers.
+A plain move carries the anchor with the caret; a Shift+move or a drag leaves it behind, and
+`selectionStart()`/`selectionLength()` are derived from the pair. That one decision is why a
+range can *shrink* when the caret moves back over it, why a caret is the degenerate case rather
+than a special case, and why no mode has to remember to clear a length when it moves.
+
+The painter half is the seam that made it possible without giving the widget a font. A
+`TextBlock` now carries a `TextRange` (half-open UTF-8 byte offsets) and the colour of the plate,
+exactly as it already carried a caret offset and its blink phase. The host draws the plate because
+it is the only side that knows where a byte lands in pixels; a label leaves the range empty and
+needs no special case. The same `TextMeasurer` that lets a view ellipsize a cell maps a pointer
+press to the nearest code-point boundary, so "click here, put the caret there" and "fit this text
+into that column" are one host service rather than two guesses.
+
+Three rules keep the gestures from disagreeing:
+
+| Rule | What it prevents |
+|---|---|
+| Every edit goes through one *replace the range* path | a selection that survives the keystroke that should have consumed it |
+| A plain arrow collapses before it moves (Left to the start, Right to the end) | two ways to be "inside" a selection at once |
+| `selectionChanged` reports selected bytes, not caret positions | a host rebuilding its Cut menu on every keystroke that moves an empty caret |
+
+The clipboard is a host callback like the painter and the measurer: the field never opens a
+platform clipboard, so a test (and the sandbox) supplies one string. Ctrl+A/C/X/V are the only
+keys whose identity cannot come from the text event, which is why `KeyEvent` gained a printable
+`character` for chords - a letter typed without a modifier still travels as text.
+
+## 11. What is next, in order
+
+1. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so
+   the host needs a stack (and the overflow idea from a tool strip is worth remembering).
+2. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one
+   of them is "content bigger than the viewport" plus a scroll model.
+3. **A tooltip**: the pop-up surface with a timeout and no input routing.
+4. **Icon and image lists**: an image per row, which is a texture region plus the same row model,
+   and variable row heights for a list that measures its own rows.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3) and `AutoSize` (§4.4).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4) and text selection (§10).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

@@ -71,6 +71,15 @@ struct ScriptHost {
 	glm::uvec2 viewport = glm::uvec2(0);
 	/** @brief Replaces the rendered rich text; see @ref RichTextRequest. */
 	std::function<void(const RichTextRequest&)> setRichText;
+	/**
+	 * @brief The sandbox's clipboard: one string, owned by the host.
+	 *
+	 * A real host would hand the operating system's clipboard to every text field; the playground
+	 * keeps one string so copy/cut/paste work end to end (and a headless run can exercise the
+	 * chord path) without a platform dependency. The host outlives every widget, which is what
+	 * lets a field capture it instead of the scene.
+	 */
+	std::string clipboardText;
 
 	/**
 	 * @brief The localization table the script reads its captions from, or null.

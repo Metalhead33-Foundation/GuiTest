@@ -33,6 +33,19 @@
  * primitive. `timedUpdate()` exists for that node to drive, and the TODO is recorded in the
  * module README rather than half-implemented here.
  *
+ * @section lte_label_selection A caret is a position, a selection is a range
+ *
+ * The block reports text in the only coordinate a widget and a painter can both name without
+ * owning a font: **UTF-8 byte offsets into the string the block carries**. A caret is one offset;
+ * a selection is a half-open @ref Lotte::Gui::TextRange. Both travel in the same block, so a host
+ * draws a caret, a selected span, or both from one report, and neither the widget nor the painter
+ * has to know the other's glyph metrics.
+ *
+ * The painter owns the plate. It knows where byte offsets land in pixels, so it draws the
+ * selection behind the glyphs; the widget only decides *which* bytes are selected and what colour
+ * the plate should be. That split is why a themed field and a flat field select their text the same
+ * way, and why a test can check the report without a font (@ref Lotte::Gui::TextBlock::selection).
+ *
  * @section lte_label_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
@@ -43,6 +56,7 @@
  * | the text output | @ref Lotte::Gui::TextPainter, installed by the application over `Text::TextRenderer` | a text renderer inside the GUI |
  * | geometry and visibility | `Gui::Widget` | a second node base |
  * | the atlas binding | `GuiTextureBinding` | a texture handle pair |
+ * | a text span | @ref Lotte::Gui::TextRange - its own type, because no range in Elvavena or Euphemy speaks UTF-8 buffer offsets | a pair of unnamed `size_t`s at every call site |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
@@ -75,6 +89,43 @@ enum class LabelContent : std::uint8_t {
 };
 
 /**
+ * @brief A half-open range of UTF-8 byte offsets inside one text buffer.
+ *
+ * The unit is bytes in the same `std::string` a @ref Lotte::Gui::TextBlock carries, because that
+ * is the coordinate both halves of the seam can name: the widget addresses its buffer in bytes,
+ * and the painter turns a byte into a glyph position with its own metrics. An empty range is a
+ * position, which is why a caret and a selection can be described by the same type.
+ *
+ * Both ends are expected to sit on UTF-8 code-point boundaries; @ref between normalizes the
+ * order but cannot repair a half-character, so the widget is the one that keeps that promise.
+ */
+struct TextRange {
+	/** @brief First byte of the range. */
+	std::size_t begin = 0;
+	/** @brief One past the last byte of the range. */
+	std::size_t end = 0;
+
+	/**
+	 * @brief Builds a range from two positions in either order.
+	 * @param first One end.
+	 * @param second The other end.
+	 * @return The range with its smaller end in @ref begin.
+	 */
+	static TextRange between(std::size_t first, std::size_t second) noexcept
+	{
+		return first <= second ? TextRange { first, second } : TextRange { second, first };
+	}
+	/** @brief True when the range covers no bytes. */
+	bool empty() const noexcept { return begin >= end; }
+	/** @brief Number of bytes covered; zero for an empty range. */
+	std::size_t length() const noexcept { return end > begin ? end - begin : 0u; }
+	/** @brief True when @p offset lies inside the range (the end is exclusive). */
+	bool contains(std::size_t offset) const noexcept { return offset >= begin && offset < end; }
+	/** @brief Compares both ends. */
+	bool operator==(const TextRange&) const = default;
+};
+
+/**
  * @brief Everything a text painter needs to draw one label's line.
  *
  * The block is *what the label would have drawn*, not a layout: the painter decides the font
@@ -86,7 +137,9 @@ enum class LabelContent : std::uint8_t {
  * `caret` is the one field a *text label* never sets: an editable field names the byte offset the
  * caret sits at (and whether it is in its visible blink phase), because only the painter knows
  * where a byte offset lands in pixels. A painter that ignores it draws read-only text, which is
- * exactly right for a label.
+ * exactly right for a label. @ref selection is its ranged counterpart: the painter draws
+ * @ref selectionColour behind the selected bytes and then the glyphs, and an empty range draws
+ * nothing, so a label needs no special case.
  */
 struct TextBlock {
 	/** @brief Sentinel for "no caret" in @ref caret. */
@@ -105,6 +158,10 @@ struct TextBlock {
 	std::size_t caret = NoCaret;
 	/** @brief Whether that caret is currently visible (a blink phase, or focus lost). */
 	bool caretVisible = false;
+	/** @brief Bytes the host should paint as selected; empty when nothing is selected. */
+	TextRange selection {};
+	/** @brief Plate colour drawn behind @ref selection. */
+	glm::fvec4 selectionColour { 0.25f, 0.42f, 0.72f, 0.55f };
 };
 
 /** @brief Callback that draws one @ref Lotte::Gui::TextBlock; see the file documentation. */

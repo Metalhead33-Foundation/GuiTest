@@ -25,11 +25,37 @@
  * and the editing keys step by whole code points. That keeps the buffer a plain `std::string` (the
  * type the text pipeline's input boundary already uses) without a second string type.
  *
+ * @section lte_textinput_selection A selection is an anchor and a caret
+ *
+ * The selection is not a second pair of independent numbers. It is **the distance between an
+ * anchor and the caret**: a plain move carries the anchor with the caret (so the range is empty),
+ * and a Shift+move leaves the anchor where it was. `selectionStart()`/`selectionLength()` are
+ * derived from that pair, so a range can shrink when the caret moves back over it - which is what
+ * dragging over a selection does - and a caret is just the degenerate case.
+ *
+ * Three rules make it behave like an editor rather than like two carets:
+ *
+ * - **an edit replaces the selection.** Typing, Backspace, Delete, Cut and Paste all go through
+ *   `replaceSelection()`, so a selection cannot survive an edit that should have consumed it;
+ * - **plain movement collapses it.** Left collapses to the start and Right to the end (the two
+ *   directions that would otherwise move *inside* the range), Home/End and the arrows move and
+ *   drop it, and Escape leaves the field as before;
+ * - **the pointer is a drag, not a second command.** A press maps to the nearest code-point
+ *   boundary, Shift+press extends from the existing anchor, and motion while the field holds the
+ *   press scrubs the range. The mapping needs glyph metrics, so it asks the host's
+ *   @ref Lotte::Gui::TextMeasurer; without one the press keeps the historical
+ *   "caret to the end" behaviour instead of guessing a width.
+ *
+ * Shift+arrows, Home/End and Up/Down extend the same way, and Control+A/C/X/V select all, copy,
+ * cut and paste. The clipboard itself is a *host* service, like the painter and the measurer: the
+ * field calls the two callbacks @ref Lotte::Gui::TextInput::setClipboard installs and never opens a
+ * platform clipboard.
+ *
  * @section lte_textinput_deferred Deferred, on purpose
  *
- * - **Selection and clipboard** (drag-select, Shift+arrows, Ctrl+A/C/X/V) - a selection needs a
- *   second caret and a painter that can draw highlight spans.
  * - **The pointer cursor** changing over the field, and the right-click Copy/Paste menu.
+ * - **Word and paragraph selection** on a double click, and Control+arrow movement - both need a
+ *   text break iterator, which is a text-layer question rather than a field one.
  * - **Blinking**: `timedUpdate()` toggles `caretVisible()`, but nothing schedules it yet; the
  *   painter draws what the block says, so a host that never calls `timedUpdate()` gets a solid
  *   caret instead of a blinking one.
@@ -40,7 +66,9 @@
  * |---|---|---|
  * | geometry, hover/press bits | `Gui::Widget` | a second node base |
  * | the keyboard vocabulary | `KeyCode`, `KeyModifiers`, `KeyEvent` (`LteKeyEvent.hpp`) | SDL key codes inside Lotte |
+ * | a caret/selection span | `TextRange` (`LteLabel.hpp`) | a private begin/length pair with its own clamping |
  * | the text output | `TextPainter` / `TextBlock` (`LteLabel.hpp`) | a text renderer here |
+ * | glyph metrics for a click | `TextMeasurer` (`LteLabel.hpp`), the host's measure seam | a hard-coded character width |
  * | the text storage | `std::string` (UTF-8), the text pipeline's input boundary | a UTF-32 buffer |
  * | the frame skin | `Theme::skin(ThemeElement::TextBox)` | a private frame layout |
  */
@@ -54,6 +82,7 @@
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -70,6 +99,15 @@ struct TextInputStyle {
 	glm::fvec4 backgroundDisabled { 0.12f, 0.12f, 0.13f, 0.60f };
 	/** @brief Placeholder text colour. */
 	glm::fvec4 placeholder { 0.55f, 0.57f, 0.62f, 1.0f };
+	/** @brief Selected-text plate while the field has the keyboard. */
+	glm::fvec4 selection { 0.22f, 0.39f, 0.66f, 0.70f };
+	/**
+	 * @brief Selected-text plate while the field does not have the keyboard.
+	 *
+	 * A selection survives a focus change - it is still what the user marked - but it stops
+	 * looking like the active one, the way every desktop editor dims it.
+	 */
+	glm::fvec4 selectionInactive { 0.46f, 0.48f, 0.53f, 0.38f };
 	/** @brief Inner padding in pixels. */
 	glm::fvec2 padding { 6.0f, 3.0f };
 };
@@ -128,6 +166,80 @@ public:
 	const TextBlock& paintedBlock() const noexcept { return painted; }
 	///@}
 
+	/// @name Selection
+	///@{
+	/**
+	 * @brief The selected range, in bytes.
+	 *
+	 * Derived from the anchor and the caret, so it is empty when they coincide. The ends are
+	 * always UTF-8 code-point boundaries.
+	 */
+	TextRange selection() const noexcept { return TextRange::between(selectionAnchor, caretOffset); }
+	/** @brief First selected byte, or the caret when nothing is selected. */
+	std::size_t selectionStart() const noexcept { return selection().begin; }
+	/** @brief Number of selected bytes; zero when nothing is selected. */
+	std::size_t selectionLength() const noexcept { return selection().length(); }
+	/** @brief The selected bytes, or an empty string. */
+	std::string selectedText() const;
+	/** @brief True when more than a caret is selected. */
+	bool hasSelection() const noexcept { return selectionAnchor != caretOffset; }
+	/**
+	 * @brief Selects a range and puts the caret at its end.
+	 * @param start First byte; clamped to the buffer and snapped to a code-point boundary.
+	 * @param length Number of bytes; clamped so the range stays inside the buffer.
+	 *
+	 * A length of zero is a caret position, not an error - it is how a caller says
+	 * "put the caret here and select nothing".
+	 */
+	void setSelection(std::size_t start, std::size_t length);
+	/** @brief Selects the whole buffer; the caret goes to its end. */
+	void selectAll();
+	/**
+	 * @brief Drops the selection, keeping its start as the caret.
+	 *
+	 * Setting the length to zero in an editor leaves the caret where the selection began, so a
+	 * collapsed range and a cleared selection are the same position rather than two.
+	 */
+	void clearSelection();
+	///@}
+
+	/// @name Measuring and clipboard
+	///@{
+	/**
+	 * @brief Installs the measurer a pointer press uses to find a caret position.
+	 *
+	 * The field does not own a font, and a click cannot be turned into a byte offset without one.
+	 * The measurer is the same host callback a label uses (see @ref Lotte::Gui::TextMeasurer), and
+	 * it must measure the attributes the painter draws with. Without one, a press keeps the old
+	 * behaviour: the caret goes to the end of the buffer rather than to an invented position.
+	 */
+	void setTextMeasurer(TextMeasurer value) noexcept { measurer = std::move(value); }
+	/** @brief The measurer, empty when the field cannot map a pointer to a caret. */
+	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
+	/** @brief Copies the selection into the host through its writer, if one is installed. */
+	void copySelection() const;
+	/** @brief Copies and then removes the selection; a read-only field copies only. */
+	void cutSelection();
+	/** @brief Replaces the selection (or the caret) with the host's clipboard text. */
+	void pasteFromClipboard();
+	/**
+	 * @brief Installs the host's clipboard service.
+	 * @param read Returns the clipboard's current text; may be empty.
+	 * @param write Stores text on the clipboard.
+	 *
+	 * The field deliberately has no platform clipboard: Lotte has no windowing dependency, and a
+	 * clipboard is a service the application owns exactly like its text renderer. Passing empty
+	 * callables turns the chords off while leaving them consumed, so Control+C cannot fall through
+	 * to the page.
+	 */
+	void setClipboard(std::function<std::string()> read,
+					  std::function<void(std::string_view)> write)
+	{
+		clipboardRead = std::move(read);
+		clipboardWrite = std::move(write);
+	}
+	///@}
+
 	/// @name Appearance
 	///@{
 	/** @brief The painter that draws the buffer; shared with the label vocabulary. */
@@ -159,12 +271,15 @@ public:
 	 * @param event Key event, in the vocabulary of `LteKeyEvent.hpp`.
 	 * @return True when the field consumed the event.
 	 *
-	 * Returns false when the field is unfocused or read-only, for a release, and for keys the
-	 * field deliberately does not own (`Tab`, which moves focus in the application).
+	 * Returns false when the field is unfocused, for a release, and for keys the field
+	 * deliberately does not own (`Tab`, which moves focus in the application). Shift extends the
+	 * selection, and Control is read for the `A`/`C`/`X`/`V` chords through
+	 * @ref Lotte::Gui::KeyEvent::character. A read-only field still navigates and copies; it just
+	 * cannot replace the buffer.
 	 */
 	bool keyPress(const KeyEvent& event) override;
 	/**
-	 * @brief Inserts text at the caret.
+	 * @brief Inserts text at the caret, replacing the selection.
 	 * @param text UTF-8 text, as the backend's text event delivered it.
 	 *
 	 * A multi-line field accepts `\n`; a single-line one silently drops it and inserts the rest,
@@ -180,12 +295,23 @@ public:
 	 *
 	 * The base turns the state bit into a theme state; this adds the caret, which is the field's own
 	 * answer to the same question, and the `editingFinished` notification a host wants when the
-	 * keyboard leaves a buffer that has been edited.
+	 * keyboard leaves a buffer that has been edited. A selection is kept: it is still what the user
+	 * marked, only its plate changes colour.
 	 */
 	void onFocusChanged(bool value) override;
-	/** @brief A click focuses the field and puts the caret at the end of the buffer. */
+	/**
+	 * @brief Focuses the field and places (or extends) the selection at the press.
+	 *
+	 * With a measurer installed, the press lands on the nearest code-point boundary; Shift keeps
+	 * the existing anchor, so a Shift+press extends the range. Without one the caret goes to the
+	 * end of the buffer - the historical behaviour, and the honest one for a field that cannot
+	 * know where a pixel is in its text. The press sets @ref Lotte::Gui::WidgetStateFlag::Clicked
+	 * so the scene keeps delivering motion while the button is held, even outside the rectangle.
+	 */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
+	/** @brief While the field holds the press, moves the selection's caret end to the pointer. */
+	void onPointerMove(const glm::fvec2& offset) override;
 	/** @brief Draws the frame and hands the buffer (or the placeholder) to the painter. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief An editor answers the keys it owns, so it is a Tab stop. */
@@ -206,20 +332,42 @@ public:
 	Elv::Util::Signal<TextInput*> editingFinished;
 	/** @brief Emitted with the new focus flag. */
 	Elv::Util::Signal<TextInput*, bool> focusChanged;
+	/**
+	 * @brief Emitted when the selected range changes, including when it collapses.
+	 *
+	 * A host that shows "N selected", enables a Cut command, or opens a context menu needs the
+	 * range, and so does a test that wants to pin which gesture moved it. The signal carries the
+	 * widget and nothing else because @ref selection is the answer.
+	 */
+	Elv::Util::Signal<TextInput*> selectionChanged;
 
 protected:
 	/** @brief Advances the caret blink; a host calls it once per frame while the field is focused. */
 	void timedUpdate(float deltaSeconds) override;
 
 private:
-	/** @brief Replaces the buffer, clamps the caret and emits @ref textChanged. */
+	/** @brief Replaces the buffer, clamps the caret and the anchor, and emits @ref textChanged. */
 	void assign(std::string value);
+	/** @brief Replaces the selection with @p text, or inserts it at the caret. */
+	void replaceSelection(std::string_view text);
+	/** @brief Deletes the selected bytes; false when there was no selection. */
+	bool deleteSelection();
+	/** @brief Moves the caret; @p extend keeps @ref selectionAnchor where it is. */
+	void setCaretInternal(std::size_t offset, bool extend);
+	/** @brief Snaps forward out of the middle of a UTF-8 sequence. */
+	std::size_t snapForward(std::size_t offset) const;
+	/** @brief Truncates @p text to @ref maximumLength without cutting a code point. */
+	void truncateToLimit(std::string& text) const;
+	/** @brief Byte offset nearest to a widget-local pointer position. */
+	std::size_t indexAtPoint(const glm::fvec2& offset) const;
+	/** @brief Reports a selection change since @p before, if it changed. */
+	void notifySelection(const TextRange& before);
 	/** @brief Steps the caret by one code point; @p direction is `-1` or `+1`. */
-	void stepCaret(int direction);
+	void stepCaret(int direction, bool extend);
 	/** @brief Moves the caret to the start or end of the current line. */
-	void moveCaretToLineEdge(bool toEnd);
+	void moveCaretToLineEdge(bool toEnd, bool extend);
 	/** @brief Moves the caret one line up or down, keeping the column where it can. */
-	void moveCaretVertical(int delta);
+	void moveCaretVertical(int delta, bool extend);
 	/** @brief Index just past the UTF-8 code point that starts at @p index. */
 	static std::size_t nextCodePoint(const std::string& text, std::size_t index);
 	/** @brief Index of the start of the code point ending at @p index. */
@@ -235,15 +383,22 @@ private:
 
 	/** @brief The buffer. */
 	std::string buffer;
-	/** @brief Caret byte offset. */
+	/** @brief Caret byte offset; the moving end of the selection. */
 	std::size_t caretOffset = 0;
+	/**
+	 * @brief The fixed end of the selection.
+	 *
+	 * Equal to @ref caretOffset when nothing is selected: a plain move carries the anchor with the
+	 * caret, and a Shift+move or a drag leaves it behind. This is the whole selection state - the
+	 * range is derived from the pair - which is what lets a range shrink as well as grow.
+	 */
+	std::size_t selectionAnchor = 0;
 	/** @brief Whether Enter inserts a newline. */
 	bool multiline = false;
 	/** @brief Whether the buffer can be edited. */
 	bool readOnly = false;
 	/** @brief Maximum byte length; `0` is unlimited. */
 	std::size_t maximumLength = 0;
-	/** @brief Whether the field owns the keyboard. */
 	/** @brief Caret blink phase. */
 	bool caretShown = true;
 	/** @brief Seconds left in the current blink phase. */
@@ -254,6 +409,12 @@ private:
 	Text::TextAttributes textAttributes;
 	/** @brief The painter that draws the buffer. */
 	TextPainter painter;
+	/** @brief Host measurer a pointer press needs to find a caret; may be empty. */
+	TextMeasurer measurer;
+	/** @brief Host clipboard reader; may be empty. */
+	std::function<std::string()> clipboardRead;
+	/** @brief Host clipboard writer; may be empty. */
+	std::function<void(std::string_view)> clipboardWrite;
 	/** @brief Fallback look. */
 	TextInputStyle style;
 	/** @brief Theme the frame draws through, or null. */

@@ -441,6 +441,8 @@ public:
 		glm::fvec2 topLeft = glm::fvec2(0.0f);
 		/** @brief Bottom-right corner in window pixels. */
 		glm::fvec2 bottomRight = glm::fvec2(0.0f);
+		/** @brief Bytes the control asked to be painted as selected; empty when none. */
+		Lotte::Gui::TextRange selection {};
 	};
 	/**
 	 * @brief The text blocks the *last* frame painted.
@@ -516,8 +518,25 @@ public:
 	/**
 	 * @brief The painter to install on a control's label or text field.
 	 * @return A callback that routes the block into @ref drawTextBlock.
+	 *
+	 * The callback also draws the block's selection plate before the glyphs: the host is the only
+	 * thing that knows where a byte offset lands, so the plate belongs to the painter and not to
+	 * the control.
 	 */
 	Lotte::Gui::TextPainter textPainter();
+	/**
+	 * @brief Installs the host's text measurer for the controls that need one.
+	 * @param value Callable that measures a line in window pixels; empty disables both uses.
+	 *
+	 * Two things ask it: a text field maps a pointer press to a caret through it, and this scene
+	 * turns a selection's byte range into a highlight plate with it. Both use the same attributes
+	 * the painter draws with, so one callback serves both and neither invents a character width.
+	 * Already-created fields are updated, and every later one is handed the measurer when it is
+	 * added.
+	 */
+	void setTextMeasurer(Lotte::Gui::TextMeasurer value);
+	/** @brief The measurer in force, empty when the scene cannot measure text. */
+	const Lotte::Gui::TextMeasurer& textMeasurer() const noexcept { return measurer; }
 	/**
 	 * @brief Rebuilds the transient labels from the blocks painted last frame.
 	 *
@@ -716,7 +735,25 @@ private:
 		glm::fvec2 bottomRight = glm::fvec2(0.0f);
 		/** @brief Horizontal placement inside the box. */
 		LabelAlign align = LabelAlign::Left;
+		/** @brief Bytes the control asked to be painted as selected. */
+		Lotte::Gui::TextRange selection {};
+		/** @brief Plate colour of @ref selection. */
+		glm::fvec4 selectionColour = glm::fvec4(0.0f);
 	};
+
+	/**
+	 * @brief Draws the plate of a block's selected range with the measurer.
+	 * @param block Block a control just handed the painter.
+	 * @param renderer Renderer the control is drawing through; the frame is open.
+	 *
+	 * The plate is submitted immediately, before the block's text is queued, so it sits above the
+	 * control's own frame and below its glyphs - the same order a text renderer would produce if
+	 * it painted the selection itself.
+	 */
+	void paintSelection(const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer& renderer);
+
+	/** @brief Measures text for caret hit testing and for a selection plate; may be empty. */
+	Lotte::Gui::TextMeasurer measurer;
 
 	/**
 	 * @brief Visits the script-owned labels and the transient ones built from painted blocks.

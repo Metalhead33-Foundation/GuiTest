@@ -238,7 +238,12 @@ Lotte::Gui::KeyEvent keyEventFromName(std::string_view name)
 		event.modifiers = static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Control);
 		key = key.substr(5);
 	}
-	static const std::array<std::pair<std::string_view, Lotte::Gui::KeyCode>, 11> Names = {{
+	// A chord names its printable key by letter (`ctrl+a`): that is the one case a key code cannot
+	// express, because the control chord never reaches the text input path.
+	if (key.size() == 1 && key[0] >= 'a' && key[0] <= 'z') {
+		event.character = char32_t(key[0]);
+	}
+	static const std::array<std::pair<std::string_view, Lotte::Gui::KeyCode>, 12> Names = {{
 		{ "tab", Lotte::Gui::KeyCode::Tab },
 		{ "enter", Lotte::Gui::KeyCode::Enter },
 		{ "space", Lotte::Gui::KeyCode::Space },
@@ -249,7 +254,8 @@ Lotte::Gui::KeyEvent keyEventFromName(std::string_view name)
 		{ "down", Lotte::Gui::KeyCode::Down },
 		{ "home", Lotte::Gui::KeyCode::Home },
 		{ "end", Lotte::Gui::KeyCode::End },
-		{ "backspace", Lotte::Gui::KeyCode::Backspace }
+		{ "backspace", Lotte::Gui::KeyCode::Backspace },
+		{ "delete", Lotte::Gui::KeyCode::Delete }
 	}};
 	for (const auto& [text, code] : Names) {
 		if (key == text) {

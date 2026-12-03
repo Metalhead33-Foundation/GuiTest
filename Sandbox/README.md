@@ -171,16 +171,21 @@ script speaks the same colour language as the text it renders.
 A Lotte control draws its own frame but cannot draw text: glyphs come from
 `Lotte::Text::TextRenderer`, whose atlases have to be created and uploaded *before* a render pass
 opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/LteLabel.hpp`): a control hands the
-application a `TextBlock` (text, attributes, rectangle, alignment, optional caret) instead of
-pretending to be a text renderer.
+application a `TextBlock` (text, attributes, rectangle, alignment, optional caret, optional
+selection range and its plate colour) instead of pretending to be a text renderer.
 
 The sandbox implements that seam in `GuiScene`:
 
-1. `GuiScene::textPainter()` returns the callback a control is given; it only *collects*
-   (`drawTextBlock`), because the frame is already open while widgets draw.
+1. `GuiScene::textPainter()` returns the callback a control is given; it *collects* the block
+   (`drawTextBlock`) and draws the selection plate immediately, because a plate is an ordinary
+   `GuiRenderer` quad and the frame is still open. The host is the only side that knows where a
+   byte offset lands, so the plate belongs to the painter rather than to the control.
 2. `GuiScene::beginTextFrame()` (called from `GameSystem::render()` before `prepareText`) turns the
    previous frame's blocks into transient `ScriptLabel`s, so the existing layout service, glyph
    preparation and text pass draw them exactly like the script's own labels.
+3. `GuiScene::setTextMeasurer()` installs the host's measure callback (`GameSystem` builds it from
+   the same font repository the label layout uses). A text field uses it for click-to-caret; the
+   scene uses it to turn a selection's byte range into a plate. One callback, two consumers.
 
 The one-frame delay is the price of that ordering, and it is written down where it happens: a
 static caption does not care, a caret does. The alternative - creating glyph atlases inside a
@@ -246,9 +251,15 @@ mutex for every access and could not be reasoned about.
 ```sh
 cd build/Desktop-Debug/Sandbox
 rm -f overwrite/config.ini                 # start from the default 640x480 window
-LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox \
-    --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka:../KaldiGL:../Kaldi \
+    ../Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
 ```
+
+**The backend is `dlopen`ed by soname.** If `KaldiVK` (or the GL/GLES backend) is missing from
+`LD_LIBRARY_PATH`, the run still starts - audio plays, the script runs - but there is no renderer,
+so the window stays a blank clear colour and every click is ignored. The log says
+`Graphics disabled: KaldiContext: could not load the backend library ...`; that line, not the blank
+window, is the diagnosis.
 
 The menu is a runtime artefact, and this is how it can be checked without a person clicking it.
 A headless run also switches the focus ring on (`setFocusRingEnabled(true)`): a capture is a debugging
@@ -272,17 +283,20 @@ the same `GuiScene` the window uses. Each `state` step writes the widget tree as
 ```
 
 `key` types *text*; `press` sends a *key code* - `tab`, `shift+tab`, `enter`, `space`, `escape`,
-`left`, `right`, `up`, `down`, `home`, `end`, `backspace` - which is the only way to script what the
-focus chain does, since Tab and Space cannot be expressed as typed characters.
-`headless/focus.json` is the example: it opens Settings, walks the chain, activates a combo box with
-Space and then leaves it with Shift+Tab.
+`left`, `right`, `up`, `down`, `home`, `end`, `backspace`, `delete` - which is the only way to
+script what the focus chain does, since Tab and Space cannot be expressed as typed characters.
+A chord names its printable key: `ctrl+a`, `ctrl+c`, `ctrl+x`, `ctrl+v` are the text field's
+select-all / copy / cut / paste, and `shift+left` (and the other arrows, Home and End) extend the
+selection. `headless/focus.json` is the example: it opens Settings, walks the chain, activates a
+combo box with Space and then leaves it with Shift+Tab.
 
 The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
-(`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` for text
-fields, `index`/`open` for combo boxes), plus every caption the text pass drew and its box. The
-step coordinates are **window pixels** at the window's current size, so the example file assumes
-the default 640x480 - delete `overwrite/config.ini` (or set `uWidth`/`uHeight`) when a previous
-run picked another mode.
+(`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` plus
+`selectionStart`/`selectionLength` for text fields, `index`/`open` for combo boxes), plus every
+caption the text pass drew, its box and - when the control reported one - the `selection` byte range
+the painter was asked to plate. The step coordinates are **window pixels** at the window's current
+size, so the example file assumes the default 640x480 - delete `overwrite/config.ini` (or set
+`uWidth`/`uHeight`) when a previous run picked another mode.
 
 Three rules that keep a steps file predictable, all learned the hard way: coordinates are window
 pixels, so a step that *changes the window size* (the fullscreen toggle) invalidates every later
@@ -438,7 +452,7 @@ hard-codes a vertically mirrored UI on the other backend.
 ```ini
 ; build/Desktop-Debug/config.ini
 [Graphics]
-sBackendLibrary=libKaldiVK.so
+sBackendLibrary=libKaldiGL.so
 sClearColor=0xFF20A030
 sCursor=cursors/wodmouse.png
 sFont=vinque.wodf
@@ -457,8 +471,14 @@ opened directly by the font loader.
   directory is copied into the build tree by `Sandbox.pro` (`CONFIG += file_copies`), so launching
   from `build/Desktop-Debug/Sandbox` finds it.
 
-Leave `config.ini` out and the defaults apply (`libKaldiVK.so`, `0xFF102030`,
-`cursors/wodmouse.png`, 640x480, 48 kHz).
+Leave `config.ini` out and the defaults apply (`libKaldiGL.so`, `0xFF102030`,
+`cursors/wodmouse.png`, 640x480, 48 kHz). The default is GL because it is the backend that runs on
+Mesa's software rasteriser with no driver-specific setup; a Vulkan run is one `sBackendLibrary`
+line away when a machine's driver is the one being tested. For a forced software run:
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 ./Sandbox/Sandbox
+```
 
 ## What `main()` currently runs
 

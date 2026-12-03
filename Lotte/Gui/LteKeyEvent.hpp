@@ -23,6 +23,14 @@
  *
  * `Shift|Control` is a real combination (select-word, select-to-line-end), so the modifiers are
  * bits with helpers, not enumerators that would need a combinatorial explosion.
+ *
+ * @section lte_key_event_character The printable key behind a chord
+ *
+ * `Control+C` produces no text event, so a field that owns the clipboard cannot learn the letter
+ * from `insertText()`. @ref Lotte::Gui::KeyEvent::character carries the printable key a backend
+ * saw (lowercase for letters) for exactly that case: a widget reads it together with a Control or
+ * Alt bit. Typing without a chord still travels as text, because a key code cannot express a
+ * composed character - the field is the shortcut's path, not text input's second path.
  */
 #include <Lotte/LotteLib.hpp>
 #include <cstdint>
@@ -82,6 +90,14 @@ inline constexpr bool hasModifier(KeyModifiers modifiers, KeyModifier modifier) 
 struct KeyEvent {
 	/** @brief Which key. */
 	KeyCode code = KeyCode::Unknown;
+	/**
+	 * @brief The printable key behind a chord, as a lowercase ASCII code point; `0` when none.
+	 *
+	 * A backend fills this from the key symbol for a press (SDL's `keysym.sym`, Win32's virtual
+	 * key) so `Control+C` can be recognised without a text event. It is not a second text path:
+	 * an unmodified keystroke still arrives through the application's text event.
+	 */
+	char32_t character = 0;
 	/** @brief Modifiers held while the key was pressed. */
 	KeyModifiers modifiers = 0;
 	/** @brief True for a press, false for a release; editors act on presses only. */

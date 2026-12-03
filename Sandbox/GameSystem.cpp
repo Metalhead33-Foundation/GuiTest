@@ -78,6 +78,26 @@ std::optional<Lotte::Gui::KeyCode> guiKeyCodeOf(SDL_Keycode symbol)
 }
 
 /**
+ * @brief The printable key a chord used, as a code point; `0` for keys a chord does not need.
+ *
+ * A text field owns Control+A/C/X/V, and a Control chord produces no `SDL_TEXTINPUT`, so the
+ * letter has to come from the key event. SDL's symbols for letters and digits are their ASCII
+ * values, and SDL reports a letter unshifted, so `Control+Shift+C` is the same chord as
+ * `Control+C`.
+ */
+char32_t guiCharacterOf(SDL_Keycode symbol)
+{
+	// SDL reports a letter as its unshifted symbol, so `Control+Shift+C` still arrives as `SDLK_c`.
+	if (symbol >= SDLK_a && symbol <= SDLK_z) {
+		return char32_t(symbol);
+	}
+	if (symbol >= SDLK_0 && symbol <= SDLK_9) {
+		return char32_t(symbol);
+	}
+	return 0;
+}
+
+/**
  * @brief Translates SDL's modifier mask into the GUI's bitmask.
  * @param modifiers `SDL_Keymod` value of the event.
  */
@@ -241,6 +261,29 @@ void GameSystem::installLabelLayout()
 			},
 			options);
 	});
+	// The same font metrics, exposed as the GUI's measure seam. A text field needs it to turn a
+	// pointer press into a caret, and `GuiScene::textPainter` needs it to draw a selection plate:
+	// both must measure with the scale the painter will draw with, which is the viewport's.
+	guiScene->setTextMeasurer([this](const std::string& text,
+									 const Lotte::Text::TextAttributes& attributes) {
+		if (!fontRepository || !guiScene || text.empty()) {
+			return glm::fvec2(0.0f);
+		}
+		Lotte::Text::TextRunList runs;
+		Lotte::Text::TextRun run;
+		run.text = Lotte::Text::decodeUtf8(text);
+		run.attributes = attributes;
+		runs.push_back(std::move(run));
+		Lotte::Text::TextLayoutOptions options;
+		options.scale = guiScene->viewport()->scale();
+		const Lotte::Text::TextLayout layout = Lotte::Text::layoutRuns(runs,
+			[this](const std::string& family, Lotte::Text::FontWeight weight) {
+				return fontRepository->faceFor(family, weight);
+			},
+			options);
+		const Lotte::Text::TextBounds bounds = layout.bounds();
+		return glm::fvec2(bounds.width(), bounds.height());
+	});
 }
 
 void GameSystem::loadLocalization()
@@ -281,7 +324,10 @@ void GameSystem::startGraphics()
 {
 	Lotte::Gfx::KaldiContextSettings settings;
 	settings.backendLibrary =
-		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiVK.so"));
+		// The default is the GL backend rather than Vulkan: it is the one that runs on Mesa's
+		// software rasteriser without a driver-specific setup, which is what a playground (and a
+		// headless capture) wants first. A config.ini can still name any backend soname.
+		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
 	// The configuration parses numbers in base 10, so the packed colour travels as a
 	// string: "0xAARRGGBB" or "AARRGGBB", whichever reads better in the ini file.
 	const std::string clearColorText { config.getString("Graphics", "sClearColor", "0xFF102030") };
@@ -355,6 +401,11 @@ void GameSystem::startGraphics()
 		guiRenderer.reset();
 		kaldi.reset();
 		SDL_Log("Graphics disabled: %s", error.what());
+		// A missing backend is the one failure that produces a blank window while the audio half
+		// keeps working, so the line names the two things that actually fix it rather than leaving
+		// a user staring at a clear colour.
+		SDL_Log("Graphics disabled: the window will stay blank; check [Graphics] sBackendLibrary "
+				"and that its soname is on LD_LIBRARY_PATH (the backend is dlopen'ed by name)");
 	}
 }
 
@@ -763,7 +814,7 @@ void GameSystem::advanceHeadless()
 				// A key *code*, for the things typed text cannot say: Tab moves the focus chain, Enter and
 				// Space activate, and Escape closes. Same path a real keyboard event takes.
 				const Lotte::Gui::KeyEvent event = Sandbox::keyEventFromName(step.text);
-				if (guiScene && event.code != Lotte::Gui::KeyCode::Unknown) {
+				if (guiScene && (event.code != Lotte::Gui::KeyCode::Unknown || event.character != 0)) {
 					guiScene->handleKeyEvent(event);
 				}
 				return;
@@ -842,6 +893,8 @@ std::string GameSystem::describeGuiState() const
 					if (const auto* input = dynamic_cast<const Lotte::Gui::TextInput*>(&node)) {
 						entry["text"] = input->text();
 						entry["focused"] = input->hasFocus();
+						entry["selectionStart"] = input->selectionStart();
+						entry["selectionLength"] = input->selectionLength();
 					}
 					if (const auto* combo = dynamic_cast<const Lotte::Gui::ComboBox*>(&node)) {
 						entry["index"] = combo->currentIndex();
@@ -863,10 +916,17 @@ std::string GameSystem::describeGuiState() const
 	nlohmann::json captions = nlohmann::json::array();
 	if (guiScene != nullptr) {
 		for (const Sandbox::GuiScene::PaintedTextInfo& text : guiScene->lastTexts()) {
-			captions.push_back({ { "text", text.text },
-								 { "rect", { text.topLeft.x, text.topLeft.y,
-											 text.bottomRight.x - text.topLeft.x,
-											 text.bottomRight.y - text.topLeft.y } } });
+			nlohmann::json caption;
+			caption["text"] = text.text;
+			caption["rect"] = { text.topLeft.x, text.topLeft.y,
+								text.bottomRight.x - text.topLeft.x,
+								text.bottomRight.y - text.topLeft.y };
+			// The painter report is the half a screenshot cannot explain: a plate is a quad, but
+			// *which bytes* it covers is what a test can assert.
+			if (!text.selection.empty()) {
+				caption["selection"] = { text.selection.begin, text.selection.length() };
+			}
+			captions.push_back(std::move(caption));
 		}
 	}
 	document["captions"] = std::move(captions);
@@ -1068,11 +1128,20 @@ void GameSystem::handleKeyboardEvent(const SDL_KeyboardEvent& event)
 		key.pressed = event.type == SDL_KEYDOWN;
 		key.repeat = event.repeat != 0;
 		key.modifiers = guiKeyModifiersOf(event.keysym.mod);
-		if (const std::optional<Lotte::Gui::KeyCode> code = guiKeyCodeOf(event.keysym.sym)) {
+		key.character = guiCharacterOf(event.keysym.sym);
+		const std::optional<Lotte::Gui::KeyCode> code = guiKeyCodeOf(event.keysym.sym);
+		if (code.has_value()) {
 			key.code = *code;
-			if (guiScene->handleKeyEvent(key)) {
-				return;
-			}
+		}
+		// A named key is always offered; a printable one only when a chord is held, because a plain
+		// letter belongs to the text event and offering it here would be a second text path.
+		const Lotte::Gui::KeyModifiers chordModifiers =
+			static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Control)
+			| static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Alt)
+			| static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Super);
+		const bool chord = key.character != 0 && (key.modifiers & chordModifiers) != 0;
+		if ((code.has_value() || chord) && guiScene->handleKeyEvent(key)) {
+			return;
 		}
 	}
 	// Escape is the "abort" of a playground session; it goes through the same path as

@@ -682,19 +682,110 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 	}
 }
 
+namespace {
+
+/** @brief Hands the scene's measurer to every text field in one subtree. */
+void applyTextMeasurer(Lotte::Gui::Renderable& node, const Lotte::Gui::TextMeasurer& measurer)
+{
+	if (auto* input = dynamic_cast<Lotte::Gui::TextInput*>(&node)) {
+		input->setTextMeasurer(measurer);
+	}
+	node.iterateOverChildren(
+		[&measurer](Lotte::Gui::Renderable& child) { applyTextMeasurer(child, measurer); });
+}
+
+} // namespace
+
 void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 {
 	if (!widget) return;
 	if (std::find(buttons.begin(), buttons.end(), widget) != buttons.end()) return;
+	// A text field needs the host's measurer to turn a press into a caret; the scene is the one
+	// place that knows what the host installed, so it hands it over as the field enters the page.
+	// The walk is recursive because a composite (a spin box) owns its editor instead of adding it.
+	applyTextMeasurer(*widget, measurer);
 	buttons.push_back(widget);
 	root.addChild(widget);
 }
 
+void GuiScene::setTextMeasurer(Lotte::Gui::TextMeasurer value)
+{
+	measurer = std::move(value);
+	// Existing fields follow the scene, like they follow the theme: a measurer installed after a
+	// script created its field still makes the field's caret clickable.
+	for (const auto& widget : buttons) {
+		if (widget) {
+			applyTextMeasurer(*widget, measurer);
+		}
+	}
+}
+
+void GuiScene::paintSelection(const Lotte::Gui::TextBlock& block,
+							  Lotte::Gui::GuiRenderer& renderer)
+{
+	if (!measurer || block.selection.empty() || block.text.empty()) {
+		return;
+	}
+	const std::size_t begin = std::min(block.selection.begin, block.text.size());
+	const std::size_t end = std::min(block.selection.end, block.text.size());
+	if (begin >= end) {
+		return;
+	}
+	const glm::fvec2 boxMin = glm::min(block.topLeft, block.bottomRight);
+	const glm::fvec2 boxMax = glm::max(block.topLeft, block.bottomRight);
+	const glm::fvec2 whole = measurer(block.text, block.attributes);
+	if (whole.y <= 0.0f) {
+		return;
+	}
+	std::size_t lineCount = 1;
+	for (const char character : block.text) {
+		if (character == '\n') {
+			++lineCount;
+		}
+	}
+	const float lineHeight = whole.y / float(lineCount);
+	const float textTop = boxMin.y + std::max((boxMax.y - boxMin.y - whole.y) * 0.5f, 0.0f);
+	const float textLeft = block.align == Lotte::Gui::LabelAlign::Right
+		? boxMax.x - whole.x
+		: (block.align == Lotte::Gui::LabelAlign::Centre
+			   ? boxMin.x + (boxMax.x - boxMin.x - whole.x) * 0.5f
+			   : boxMin.x);
+
+	// One plate per line, measured from that line's start: a selection that crosses a newline is
+	// several rectangles, and measuring a prefix of the whole text would fold the lines together.
+	std::size_t lineStart = 0;
+	for (std::size_t line = 0; line < lineCount; ++line) {
+		const std::size_t lineBreak = block.text.find('\n', lineStart);
+		const std::size_t lineEnd =
+			lineBreak == std::string::npos ? block.text.size() : lineBreak;
+		const std::size_t from = std::max(begin, lineStart);
+		const std::size_t to = std::min(end, lineEnd);
+		if (from < to) {
+			const glm::fvec2 prefix =
+				measurer(block.text.substr(lineStart, from - lineStart), block.attributes);
+			const glm::fvec2 selected =
+				measurer(block.text.substr(lineStart, to - lineStart), block.attributes);
+			Lotte::Gui::ColouredQuad plate;
+			plate.topLeft = glm::fvec2(textLeft + prefix.x, textTop + float(line) * lineHeight);
+			plate.bottomRight =
+				glm::fvec2(textLeft + selected.x, plate.topLeft.y + lineHeight);
+			plate.colour = block.selectionColour;
+			renderer.render(plate);
+		}
+		if (lineBreak == std::string::npos) {
+			break;
+		}
+		lineStart = lineBreak + 1;
+	}
+}
+
 Lotte::Gui::TextPainter GuiScene::textPainter()
 {
-	// The painter only *collects*: text is laid out and uploaded by the text pass, which runs
-	// before the frame opens (see `drawTextBlock`).
-	return [this](const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer&) {
+	// The painter *collects* the block and draws the one thing that has to be immediate: the
+	// selection plate. Text is laid out and uploaded by the text pass, which runs before the frame
+	// opens (see `drawTextBlock`), but a plate is an ordinary quad and belongs to this pass.
+	return [this](const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer& renderer) {
+		paintSelection(block, renderer);
 		drawTextBlock(block);
 	};
 }
@@ -707,6 +798,8 @@ void GuiScene::drawTextBlock(const Lotte::Gui::TextBlock& block)
 	painted.attributes = block.attributes;
 	painted.topLeft = glm::min(block.topLeft, block.bottomRight);
 	painted.bottomRight = glm::max(block.topLeft, block.bottomRight);
+	painted.selection = block.selection;
+	painted.selectionColour = block.selectionColour;
 	switch (block.align) {
 		case Lotte::Gui::LabelAlign::Left: painted.align = LabelAlign::Left; break;
 		case Lotte::Gui::LabelAlign::Centre: painted.align = LabelAlign::Centre; break;
@@ -727,6 +820,7 @@ void GuiScene::beginTextFrame()
 		info.text = painted.text;
 		info.topLeft = glm::min(painted.topLeft, painted.bottomRight);
 		info.bottomRight = glm::max(painted.topLeft, painted.bottomRight);
+		info.selection = painted.selection;
 		paintedLastFrame.push_back(std::move(info));
 	}
 	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
