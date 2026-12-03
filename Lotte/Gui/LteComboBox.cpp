@@ -24,6 +24,7 @@ ComboBox::ComboBox(std::vector<std::string> items, int initialIndex)
 {
 	setFlag(true, WidgetStateFlag::Enabled);
 	headerWidget.setCaptionAlign(LabelAlign::Left);
+	applyCaptionPadding(headerWidget);
 	headerWidget.setCheckable(false);
 	headerWidget.clicked.connect([this](AbstractButton*) {
 		if (opened) {
@@ -66,6 +67,7 @@ void ComboBox::rebuildRows()
 	for (std::size_t i = 0; i < itemTexts.size(); ++i) {
 		auto button = std::make_shared<Button>();
 		button->setCaptionAlign(LabelAlign::Left);
+		applyCaptionPadding(*button);
 		button->setCaptionText(itemTexts[i]);
 		if (textPainter) {
 			button->setCaptionPainter(textPainter);
@@ -140,6 +142,7 @@ void ComboBox::close()
 void ComboBox::setComboBoxStyle(const ComboBoxStyle& value)
 {
 	style = value;
+	applyCaptionPadding(headerWidget);
 	rebuildRows();
 	layout();
 }
@@ -195,6 +198,28 @@ bool ComboBox::onClick(const glm::fvec2& offset, std::uint8_t buttonIndex, std::
 		return popupWidget.onClick(point - popupWidget.topLeft(), buttonIndex, state, clicks);
 	}
 	return true;
+}
+
+void ComboBox::applyCaptionPadding(Button& button) const
+{
+	// The face style and the caption's inset come from the same struct, so a themed combo and an
+// unthemed one agree on where the text sits relative to the frame.
+ButtonStyle face = button.buttonStyle();
+face.contentPadding = style.textPadding;
+button.setButtonStyle(face);
+}
+
+bool ComboBox::onWheel(float notches, const glm::fvec2& offset)
+{
+	if (hidden() || !opened) {
+		// A closed combo does not swallow the wheel: the page under it may well scroll.
+		return false;
+	}
+	const glm::fvec2 point = topLeft() + offset;
+	if (!popupWidget.contains(point)) {
+		return false;
+	}
+	return popupWidget.onWheel(notches, point - popupWidget.topLeft());
 }
 
 void ComboBox::onPointerMove(const glm::fvec2& offset)

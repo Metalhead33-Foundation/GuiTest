@@ -208,9 +208,10 @@ const READOUT_WIDTH = UI.w(0.09);                // 72
 const READOUT_X = UI.width - MARGIN - READOUT_WIDTH;
 const SLIDER_WIDTH = READOUT_X - SLIDER_X - MARGIN;
 
-// The settings rows are tighter than the menu's button pitch: a fader row is 34 high on a
-// 50-unit pitch, which leaves the lower half of the canvas for the display settings.
-const SETTINGS_ROW_PITCH = 44;
+// The settings rows are tighter than the menu's button pitch: a fader row is ROW_HEIGHT tall on
+// a SETTINGS_ROW_PITCH pitch, which leaves the lower half of the canvas for the display settings.
+const ROW_HEIGHT = 40;
+const SETTINGS_ROW_PITCH = 52;
 
 const settingsRows = [
     { label: 'settings_volume_master', field: 'master', look: 'wedge' },
@@ -227,16 +228,17 @@ for (const row of settingsRows) {
         x: MARGIN,
         y: rowY,
         width: Math.max(SLIDER_X - MARGIN - MARGIN, 120),
-        height: 40
+        height: ROW_HEIGHT
     });
-    // One control, three recipes: the master fader is the wedge (its gold wedge *is* the
-    // level, so it has no thumb), music keeps the default gold groove, effects the plain one.
-    // `look` chooses theme elements, not a different widget.
+    // One control, three recipes: the master fader is the wedge, music keeps the default gold
+    // groove, effects the plain one. `look` chooses theme elements, not a different widget - and
+    // the gem, the pointer mapping and the hover state are the same on all three, because a
+    // smaller handle on one row reads as a different control rather than as a different skin.
     const slider = new GUI.Slider({
         x: SLIDER_X,
         y: rowY,
         width: SLIDER_WIDTH,
-        height: 34,
+        height: ROW_HEIGHT,
         min: 0,
         max: 1,
         step: 0.01,
@@ -250,7 +252,7 @@ for (const row of settingsRows) {
         x: READOUT_X,
         y: rowY,
         width: READOUT_WIDTH,
-        height: 40
+        height: ROW_HEIGHT
     });
     slider.onChange = function (value) {
         volumes[row.field] = value;
@@ -310,15 +312,15 @@ try {
 } catch (error) {
     print(`Resolution picker unavailable: ${error}`);
 }
-const COMBO_TALL = 24 + 22 * RESOLUTIONS.length;   // header + one row per choice
+const COMBO_TALL = 30 + 26 * RESOLUTIONS.length;   // header + one row per choice
 
 // 6c. A check box is a `Button` with a glyph, so the caption, the hover state and the
 //     press/release rule all come from the button the script already knows.
-let fullscreen = CONFIG.Video?.bFullscreen ?? false;
+let fullscreen = Boolean(CONFIG.Video?.bFullscreen ?? false);
 try {
     const toggle = new GUI.CheckBox({
         x: SLIDER_X,
-        y: rowY + COMBO_TALL + 34,
+        y: rowY + COMBO_TALL + 8,
         width: SLIDER_WIDTH,
         height: 32,
         text: t('settings_fullscreen'),
@@ -342,7 +344,7 @@ try {
 // 6d. The player's name. `GUI.TextInput` is the editable field the scene paints through the
 //     label/text pass and feeds from SDL's key and text events; the theme frames it with
 //     `frame_text`. `onChange` writes the name into the configuration the application saves.
-const NAME_Y = rowY + COMBO_TALL + 72;
+const NAME_Y = rowY + COMBO_TALL + 56;
 addLabel(screens.settings, {
     key: 'settings_player_name',
     role: 'label',
@@ -357,7 +359,7 @@ try {
         x: SLIDER_X,
         y: NAME_Y - 6,
         width: UI.width - SLIDER_X - MARGIN,
-        height: 40,
+        height: 44,
         placeholder: t('settings_field_hint'),
         text: CONFIG.Game?.sPlayerName ?? ''
     });
@@ -374,17 +376,10 @@ try {
     print(`Text field unavailable: ${error}`);
 }
 
-// A caption for the one setting that cannot take effect immediately, and the way back.
-addLabel(screens.settings, {
-    key: 'settings_restart',
-    role: 'placeholder',
-    x: MARGIN,
-    y: rowY + COMBO_TALL + 6,
-    width: UI.width - 2 * MARGIN,
-    height: 20
-});
+// The way back. The restart note the resolution needs is already in the hint at the top of the
+// screen, so the row it used to occupy is space between the controls instead.
 addButton(screens.settings, 'menu_back',
-    { x: COLUMN_X, y: NAME_Y + 42, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
+    { x: COLUMN_X, y: NAME_Y + 46, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
     { enabled: true, onClick: () => showScreen('menu') });
 
 // 7. Start on the menu; the settings screen exists but is hidden.

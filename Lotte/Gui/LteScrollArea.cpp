@@ -221,6 +221,26 @@ bool ScrollArea::onClick(const glm::fvec2& offset, std::uint8_t button, std::uin
 	return forwardClick(point, button, state, clicks);
 }
 
+bool ScrollArea::onWheel(float notches, const glm::fvec2& offset)
+{
+	if (hidden() || notches == 0.0f) {
+		return false;
+	}
+	const glm::fvec2 point = topLeft() + offset;
+	if (!contains(point)) {
+		return false;
+	}
+	// A notch is a tenth of the viewport: the same rule a text editor uses, and it needs no
+	// per-widget configuration. "Away from the user" moves further down the content, which is a
+	// larger offset.
+	const glm::fvec2 step(std::max(maxOffset.x, 0.0f) > 0.0f ? size().x * 0.1f : 0.0f,
+						  std::max(maxOffset.y, 0.0f) > 0.0f ? size().y * 0.1f : 0.0f);
+	if (step.x > 0.0f || step.y > 0.0f) {
+		scrollBy(notches * step);
+	}
+	return true;
+}
+
 void ScrollArea::onPointerMove(const glm::fvec2& offset)
 {
 	if (hidden()) {

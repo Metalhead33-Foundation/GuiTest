@@ -89,14 +89,11 @@ bool js_gui_slider_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		} else if (look == "wedge") {
 			slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackWedge,
 				Lotte::Gui::ThemeElement::SliderThumb);
-			// The wedge recipe's groove sits at 58..86% of the slab height, so the gem's centre
-			// belongs at 72% - the reference image has its gem there too. The gold wedge is the
-			// level; the gem is the handle that drags it. The slab is short, so the gem is a
-			// smaller fraction of it than on the round-cornered tracks.
+			// The wedge art puts its groove at 58..86% of the slab, so the gem's centre belongs at
+			// 72% - the reference image has its gem there too. Size, pointer mapping and hover are
+			// the same as every other slider: a fader whose handle is smaller than its neighbour's
+			// reads as a different control, not as a different skin.
 			slider->setThumbBand(0.72f);
-			Lotte::Gui::SliderStyle wedgeStyle = slider->sliderStyle();
-			wedgeStyle.thumbExtent = 0.42f;
-			slider->setSliderStyle(wedgeStyle);
 		} else if (look != "gold") {
 			throw std::runtime_error("GUI.Slider: unknown look '" + look + "'");
 		}

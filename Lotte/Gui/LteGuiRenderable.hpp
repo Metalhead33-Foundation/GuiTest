@@ -105,6 +105,15 @@ public:
 	 * its children to the list, which keeps z-sorting global.
 	 */
 	virtual bool rendersOwnChildren() const noexcept { return false; }
+	/**
+	 * @brief True when this node and its subtree take part in rendering.
+	 *
+	 * A container that is hidden has to take its children with it: a combo box is a header and a
+	 * list of rows, and hiding the combo while the screen changes used to leave the rows on the
+	 * *previous* screen, because the list only knew about each node's own `render()`. The list now
+	 * asks this once per node and skips the whole subtree.
+	 */
+	virtual bool visible() const noexcept { return true; }
 	/** @brief Invokes @p iterator for every direct mutable child. */
 	virtual void iterateOverChildren(const ChildIterator& iterator) = 0;
 	/** @brief Invokes @p iterator for every direct const child. */

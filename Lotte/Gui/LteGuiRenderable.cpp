@@ -17,6 +17,10 @@ void Renderable::sortRenderList(RenderList& renderList, bool descending)
 void Renderable::updateRenderList(RenderList& renderList, std::int32_t parentsZIndex,
 								  bool isRoot, bool descending)
 {
+	if (!visible()) {
+		if (isRoot) sortRenderList(renderList, descending);
+		return;
+	}
 	const std::int32_t indexToPush = parentsZIndex + zIndex_;
 	renderList.emplace_back(indexToPush, this);
 	if (!rendersOwnChildren()) {
@@ -31,6 +35,10 @@ void Renderable::updateRenderList(RenderList& renderList, std::int32_t& minIndex
 								  std::int32_t& maxIndex, std::int32_t parentsZIndex,
 								  bool isRoot, bool descending)
 {
+	if (!visible()) {
+		if (isRoot) sortRenderList(renderList, descending);
+		return;
+	}
 	const std::int32_t indexToPush = parentsZIndex + zIndex_;
 	minIndex = std::min(minIndex, indexToPush);
 	maxIndex = std::max(maxIndex, indexToPush);

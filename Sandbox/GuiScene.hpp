@@ -583,6 +583,12 @@ public:
 	 */
 	void setMousePosition(glm::fvec2 position);
 	/**
+	 * @brief Delivers a wheel notch to the widget under the pointer.
+	 * @param notches Positive when the wheel turns away from the user.
+	 * @param position Pointer position in window pixels.
+	 */
+	void setWheel(float notches, glm::fvec2 position);
+	/**
 	 * @brief Delivers a mouse-button transition to the button under the pointer.
 	 * @param position Pointer position in window pixels.
 	 * @param button Backend mouse-button index.

@@ -541,25 +541,69 @@ void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 void GuiScene::setMousePosition(glm::fvec2 position)
 {
 	mouse = position;
-	// Input routing is widget-generic: a button only uses the hover bit, a slider
-	// additionally follows the pointer through `onPointerMove()`.
+	// Input routing is widget-generic and depth-first: a container's children are widgets too, and
+	// a combo box header that is never told the pointer left keeps its hover highlight forever.
+	// Every *visible* widget is told, hit or not - each one clears its own state when the local
+	// offset falls outside, which is what makes a stale hover disappear without a special case.
+	// A node that owns its children (`rendersOwnChildren()`, i.e. a scroll area) is asked once and
+	// forwards to its own subtree in content space.
+	std::function<void(Lotte::Gui::Renderable&)> visit = [&](Lotte::Gui::Renderable& node) {
+		if (!node.visible()) {
+			return;
+		}
+		auto* widget = dynamic_cast<Lotte::Gui::Widget*>(&node);
+		if (widget != nullptr) {
+			const bool inside = widget->contains(position);
+			widget->setFlag<Lotte::Gui::WidgetStateFlag::InMouseFocus>(inside);
+			if (inside || widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
+				widget->onPointerMove(position - widget->topLeft());
+			}
+			if (widget->rendersOwnChildren()) {
+				return;
+			}
+		}
+		node.iterateOverChildren([&](Lotte::Gui::Renderable& child) { visit(child); });
+	};
 	for (const auto& child : root.children()) {
-		auto* widget = dynamic_cast<Lotte::Gui::Widget*>(child.get());
-		if (widget == nullptr || widget->hidden()) {
-			continue;
+		if (child) visit(*child);
+	}
+}
+
+void GuiScene::setWheel(float notches, glm::fvec2 position)
+{
+	mouse = position;
+	// The wheel goes to the deepest widget under the pointer that claims it, which is what lets a
+	// combo box's open list scroll without the scene knowing what a combo box is.
+	Lotte::Gui::Widget* target = nullptr;
+	std::function<void(Lotte::Gui::Renderable&)> visit = [&](Lotte::Gui::Renderable& node) {
+		if (!node.visible()) {
+			return;
 		}
-		widget->setFlag<Lotte::Gui::WidgetStateFlag::InMouseFocus>(widget->contains(position));
-		if (widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
-			// A drag that has left the rectangle still belongs to that widget.
-			widget->onPointerMove(position - widget->topLeft());
+		auto* widget = dynamic_cast<Lotte::Gui::Widget*>(&node);
+		if (widget != nullptr) {
+			if (widget->contains(position)) {
+				target = widget;
+			}
+			if (widget->rendersOwnChildren()) {
+				return;
+			}
 		}
+		node.iterateOverChildren([&](Lotte::Gui::Renderable& child) { visit(child); });
+	};
+	for (const auto& child : root.children()) {
+		if (child) visit(*child);
+	}
+	if (target != nullptr) {
+		target->onWheel(notches, position - target->topLeft());
 	}
 }
 
 void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool down,
 							  std::uint8_t clicks)
 {
-	mouse = position;
+	// The hover state is a property of the pointer, not of the button: refreshing it here keeps a
+	// click from leaving a widget highlighted when the pointer arrived without a motion event.
+	setMousePosition(position);
 	const std::uint8_t state = down ? 1u : 0u;
 	for (const auto& child : root.children()) {
 		auto* widget = dynamic_cast<Lotte::Gui::Widget*>(child.get());
@@ -567,8 +611,6 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 			continue;
 		}
 		const bool inside = widget->contains(position);
-
-		widget->setFlag<Lotte::Gui::WidgetStateFlag::InMouseFocus>(inside);
 		if (inside) {
 			widget->onClick(position - widget->topLeft(), button, state, clicks);
 		} else if (widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {

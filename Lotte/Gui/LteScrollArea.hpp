@@ -178,6 +178,16 @@ public:
 				 std::uint8_t clicks) override;
 	/** @brief Forwards motion to the bars and the children. */
 	void onPointerMove(const glm::fvec2& offset) override;
+	/**
+	 * @brief Scrolls the content by whole notches.
+	 * @param notches Positive when the wheel turns away from the user.
+	 * @param offset Pointer position relative to @ref topLeft().
+	 * @return True; a notch over the area is always consumed, even at a limit.
+	 *
+	 * One notch is a tenth of the viewport, which is the same rule a text editor uses and needs
+	 * no per-widget configuration.
+	 */
+	bool onWheel(float notches, const glm::fvec2& offset) override;
 	/** @brief Draws the background, the clipped children and the bars. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Yields the children and both bars, so key focus and updates can reach them. */

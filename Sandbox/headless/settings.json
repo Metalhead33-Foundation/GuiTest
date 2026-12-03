@@ -1,5 +1,5 @@
 {
-    "//": "Drives the settings screen at the default 640x480 window: open it, drag the master fader, open the resolution list, pick one, tick Fullscreen, type a name. Run: ./Sandbox --headless --steps ../Sandbox/headless/settings.json --out headless-out",
+    "//": "Drives the settings screen at the default 640x480 window: open it, drag the master fader, open the resolution list and pick one, type a name, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out",
     "steps": [
         { "wait": 30 },
         { "state": "01-menu" },
@@ -15,7 +15,7 @@
         { "state": "03-master-fader" },
         { "frame": "03-master-fader" },
 
-        { "click": [400, 240] },
+        { "click": [400, 255] },
         { "wait": 4 },
         { "state": "04-resolution-open" },
         { "frame": "04-resolution-open" },
@@ -25,16 +25,17 @@
         { "state": "05-resolution-picked" },
         { "frame": "05-resolution-picked" },
 
-        { "click": [340, 462] },
-        { "wait": 4 },
-        { "state": "06-fullscreen" },
-
-        { "click": [500, 396] },
+        { "click": [500, 405] },
         { "wait": 2 },
         { "key": "Ada Lovelace" },
         { "wait": 6 },
-        { "state": "07-player-name" },
-        { "frame": "07-player-name" },
+        { "state": "06-player-name" },
+        { "frame": "06-player-name" },
+
+        { "click": [400, 370] },
+        { "wait": 6 },
+        { "state": "07-fullscreen" },
+        { "frame": "07-fullscreen" },
         { "wait": 4 }
     ]
 }

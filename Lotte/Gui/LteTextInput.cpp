@@ -357,11 +357,20 @@ void TextInput::render(GuiRenderer& renderer)
 	}
 	painted.text = buffer.empty() ? placeholderText : buffer;
 	painted.attributes = textAttributes;
+	if (themedTheme != nullptr) {
+		// The theme's own text for the field: the attribute default is black, which on a dark
+		// field is *invisible* - the buffer was being drawn all along, in the colour of the
+		// background, which is why typing looked like it did nothing.
+		if (const std::optional<Lotte::Text::TextAttributes> styled =
+				themedTheme->elementTextStyle(ThemeElement::TextBox, state())) {
+			painted.attributes = *styled;
+		}
+	}
 	if (buffer.empty()) {
 		painted.attributes.colour = style.placeholder;
 	}
-	painted.topLeft = minimum + inset + border;
-	painted.bottomRight = glm::max(maximum - (inset + border), painted.topLeft);
+	painted.topLeft = minimum + glm::max(inset, border);
+	painted.bottomRight = glm::max(maximum - glm::max(inset, border), painted.topLeft);
 	painted.align = LabelAlign::Left;
 	painted.caret = buffer.empty() ? TextBlock::NoCaret : caretOffset;
 	painted.caretVisible = caretVisible();

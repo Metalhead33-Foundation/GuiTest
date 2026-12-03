@@ -218,3 +218,49 @@ TEST_CASE("A scroll area forwards input to the child under the pointer", "[gui][
 	CHECK_FALSE(area.onClick(glm::fvec2(10.0f, 10.0f), 0, 1, 1));
 	CHECK(clicks == 1);
 }
+
+TEST_CASE("A wheel notch scrolls a tenth of the viewport", "[gui][scroll]")
+{
+	ScrollArea area;
+	place(area, 0.0f, 0.0f, 200.0f, 200.0f);
+	area.setContentSize(glm::fvec2(200.0f, 600.0f));
+	area.layout();
+
+	// One notch is a tenth of the viewport, and "away from the user" means further down.
+	CHECK(area.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(area.scrollOffset().y == Catch::Approx(20.0f));
+	CHECK(area.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(area.scrollOffset().y == Catch::Approx(0.0f));
+
+	// A wheel outside the area belongs to whatever is under it.
+	CHECK_FALSE(area.onWheel(1.0f, glm::fvec2(400.0f, 400.0f)));
+	// And the top of the content cannot scroll up further, but the notch is still consumed.
+	CHECK(area.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(area.scrollOffset().y == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A hidden container takes its subtree out of the render list", "[gui][scroll]")
+{
+	ScrollArea area;
+	place(area, 0.0f, 0.0f, 200.0f, 200.0f);
+	area.setContentSize(glm::fvec2(200.0f, 600.0f));
+	auto child = std::make_shared<Button>();
+	area.addChild(child, glm::fvec2(0.0f, 0.0f), glm::fvec2(100.0f, 40.0f));
+
+	RenderList list;
+	area.updateRenderList(list, 0, true, false);
+	REQUIRE(list.size() == 1);
+
+	// A combo box used to leave its header and rows on the screen after its screen was hidden,
+	// because only the node's own render() honoured `hidden`.
+area.setHidden(true);
+list.clear();
+area.updateRenderList(list, 0, true, false);
+CHECK(list.empty());
+CHECK_FALSE(area.visible());
+
+area.setHidden(false);
+list.clear();
+area.updateRenderList(list, 0, true, false);
+CHECK(list.size() == 1);
+}

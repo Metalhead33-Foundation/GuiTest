@@ -29,7 +29,9 @@ void configure(ComboBox& combo)
 {
 	combo.setItems({ "Alpha", "Beta", "Gamma" });
 	combo.setCurrentIndex(0);
-	combo.setPosition(glm::fvec2(10.0f, 20.0f), glm::fvec2(210.0f, 80.0f));
+	// Tall enough for the header and three rows: the list lives inside the rectangle, so a
+	// combo that is shorter than its own list clips the choices away.
+	combo.setPosition(glm::fvec2(10.0f, 20.0f), glm::fvec2(210.0f, 180.0f));
 }
 
 } // namespace

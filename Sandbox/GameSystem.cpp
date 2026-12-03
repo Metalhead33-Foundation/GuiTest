@@ -757,13 +757,15 @@ void GameSystem::advanceHeadless()
 				return;
 			case Sandbox::HeadlessStep::Kind::State:
 				writeGuiState(step.text);
-				continue;
+				// One step per tick, always: a `state` followed by a `click` in the same tick would dump
+				// the scene the click already changed, and a `frame` would photograph it.
+				return;
 			case Sandbox::HeadlessStep::Kind::Frame:
 				// Two frames: the one that is about to be drawn, and the present that follows it,
 				// so the X server has the pixels by the time they are read back.
 				pendingCapture = step.text;
 				pendingCaptureDelay = 2;
-				continue;
+				return;
 		}
 	}
 	// Out of steps: the run is over. `_Exit` rather than `postQuitEvent()` because the teardown of
@@ -799,6 +801,11 @@ std::string GameSystem::describeGuiState() const
 						entry["type"] = "textinput";
 					} else if (dynamic_cast<const Lotte::Gui::CheckBox*>(&node) != nullptr) {
 						entry["type"] = "checkbox";
+					} else if (const auto* label = dynamic_cast<const Sandbox::ScriptLabel*>(&node)) {
+						// A script caption is a widget, not a text block: without this case the dump
+						// would describe the settings screen with no words on it at all.
+						entry["type"] = "label";
+						entry["text"] = label->text();
 					} else {
 						entry["type"] = "widget";
 					}
@@ -1086,6 +1093,12 @@ void GameSystem::handleMouseButtonEvent(const SDL_MouseButtonEvent& event)
 
 void GameSystem::handleMouseWheelEvent(const SDL_MouseWheelEvent& event)
 {
+	cursorPosition = glm::fvec2(float(event.mouseX), float(event.mouseY));
+	if (!guiScene || event.y == 0) {
+		return;
+	}
+	// One SDL notch is one unit; a high-resolution wheel reports fractions and they pass through.
+	guiScene->setWheel(float(event.y), cursorPosition);
 }
 
 void GameSystem::handleMultiGestureEvent(const SDL_MultiGestureEvent& event)

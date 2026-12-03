@@ -37,6 +37,14 @@ bool displayReady(const std::string& number)
 	return access(socket.c_str(), F_OK) == 0;
 }
 
+#if SANDBOX_HEADLESS_X11
+/// @brief Swallows X protocol errors while a capture is taken; see @ref captureWindowPng.
+int ignoreXErrors(Display*, XErrorEvent*)
+{
+	return 0;
+}
+#endif
+
 /// @brief Reads a string member, or the fallback when it is absent or not a string.
 std::string stringOf(const nlohmann::json& object, const char* key, const std::string& fallback)
 {
@@ -222,8 +230,14 @@ bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& 
 		error = "the window has no size";
 		return false;
 	}
+	// A capture can race a window that is being resized or remapped (toggling fullscreen does
+	// exactly that), and Xlib's *default* error handler aborts the process on BadMatch. A local
+	// handler turns "the window is mid-resize" into a failed capture instead of a dead harness.
+	XErrorHandler previousHandler = XSetErrorHandler(ignoreXErrors);
 	XImage* image = XGetImage(display, handle, 0, 0, unsigned(windowWidth),
 							  unsigned(windowHeight), AllPlanes, ZPixmap);
+	XSync(display, False);
+	XSetErrorHandler(previousHandler);
 	if (image == nullptr) {
 		error = "XGetImage failed";
 		return false;

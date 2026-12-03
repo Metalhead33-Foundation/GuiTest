@@ -136,6 +136,8 @@ public:
 	bool hidden() const noexcept { return hidden_; }
 	/** @brief Enables or disables drawing. */
 	void setHidden(bool newHidden) noexcept { hidden_ = newHidden; }
+	/** @brief A hidden widget takes its whole subtree out of the render list. */
+	bool visible() const noexcept override { return !hidden_; }
 
 	/**
 	 * @brief Delivers a click in widget-local coordinates.
@@ -159,6 +161,23 @@ public:
 	 * that leaves the rectangle keeps updating.
 	 */
 	virtual void onPointerMove(const glm::fvec2& offset);
+
+	/**
+	 * @brief Delivers a wheel notch to the widget.
+	 * @param notches Positive when the wheel turns away from the user.
+	 * @param offset Pointer position relative to @ref topLeft().
+	 * @return True when the widget used the notch.
+	 *
+	 * The scene forwards the wheel to the widget under the pointer, because only that widget
+	 * knows what a notch means for it - a scroll area moves its content, a spin box would step its
+	 * value - and a container passes it on to the child it considers current.
+	 */
+	virtual bool onWheel(float notches, const glm::fvec2& offset)
+	{
+		(void)notches;
+		(void)offset;
+		return false;
+	}
 
 	/** @brief Emitted only when the state bitmask actually changes. */
 	StateSignal stateChanged;

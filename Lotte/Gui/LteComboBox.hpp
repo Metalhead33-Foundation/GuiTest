@@ -46,9 +46,18 @@ namespace Gui {
 /** @brief The look a combo box falls back to. */
 struct ComboBoxStyle {
 	/** @brief Height of the header band, in pixels. */
-	float headerHeight = 24.0f;
+	float headerHeight = 30.0f;
 	/** @brief Height of one row, in pixels. */
-	float rowHeight = 22.0f;
+	float rowHeight = 26.0f;
+	/**
+	 * @brief Space between a caption and its frame, in pixels.
+	 *
+	 * The theme paints its frame *inside* the widget rectangle, so a caption that starts at the
+	 * rectangle's edge starts under the frame. These numbers are the widget's own answer to that:
+	 * querying the skin from the caption's layout is what used to drop every themed skin in the
+	 * application to its flat fallback, so the inset has to be data rather than a lookup.
+	 */
+	glm::fvec2 textPadding { 10.0f, 3.0f };
 	/** @brief Z-index added while the list is open. */
 	std::int32_t openZIndexBoost = 100;
 };
@@ -126,6 +135,8 @@ public:
 				 std::uint8_t clicks) override;
 	/** @brief Forwards motion to the header or the open list. */
 	void onPointerMove(const glm::fvec2& offset) override;
+	/** @brief Scrolls the open list; a closed combo leaves the wheel alone. */
+	bool onWheel(float notches, const glm::fvec2& offset) override;
 	/** @brief Lays the header and the list out; the children draw themselves. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Yields the header and the list. */
@@ -148,6 +159,8 @@ private:
 	void rebuildRows();
 	/** @brief Updates the header caption and emits when @p index differs from the current one. */
 	void applyCurrent(int index);
+	/** @brief Gives @p button the caption inset the combo style asks for. */
+	void applyCaptionPadding(Button& button) const;
 
 	/** @brief Item texts, index-aligned with @ref rows. */
 	std::vector<std::string> itemTexts;
