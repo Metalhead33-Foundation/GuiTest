@@ -60,6 +60,187 @@ void ListBox::clampView()
 	current = rows == 0 ? -1 : std::clamp(current, -1, rows - 1);
 	top = std::clamp(top, 0, maximumTopIndex());
 	hover = rows == 0 ? -1 : std::clamp(hover, -1, rows - 1);
+	// The selection follows the item list: a row that no longer exists cannot stay selected, and a
+	// list that grew has room for it again.
+	selectedRows.resize(rowTexts.size(), false);
+	anchor = rows == 0 ? -1 : std::clamp(anchor, -1, rows - 1);
+	if (mode == SelectionMode::NoSelection) {
+		std::fill(selectedRows.begin(), selectedRows.end(), false);
+	}
+}
+
+void ListBox::selectRow(int index, bool extend, bool toggle, bool scrollIntoView)
+{
+	const int rows = int(rowTexts.size());
+	const int row = index >= 0 && index < rows ? index : -1;
+	if (scrollIntoView && row >= 0) {
+		ensureVisible(row);
+	}
+	const std::vector<bool> before = selectedRows;
+	// What a press or a step means is the *mode's* answer, and this is the one place that answers
+	// it: everything above (clicks, drags, keys) funnels here so the policies cannot disagree.
+	switch (mode) {
+		case SelectionMode::NoSelection:
+			break;
+		case SelectionMode::One:
+			std::fill(selectedRows.begin(), selectedRows.end(), false);
+			if (row >= 0) {
+				selectedRows[std::size_t(row)] = true;
+			}
+			anchor = row;
+			break;
+		case SelectionMode::MultiSimple:
+			if (row < 0) {
+				break;
+			}
+			if (toggle) {
+				selectedRows[std::size_t(row)] = !selectedRows[std::size_t(row)];
+			} else {
+				selectedRows[std::size_t(row)] = true;
+			}
+			anchor = row;
+			break;
+		case SelectionMode::MultiExtended:
+			if (row < 0) {
+				std::fill(selectedRows.begin(), selectedRows.end(), false);
+				anchor = -1;
+				break;
+			}
+			if (extend && anchor >= 0) {
+				// A range always starts from the anchor, not from the current row: dragging a shift
+				// selection back over its own anchor has to shrink it, not wander.
+				std::fill(selectedRows.begin(), selectedRows.end(), false);
+				const int first = std::min(anchor, row);
+				const int last = std::max(anchor, row);
+				for (int index = first; index <= last; ++index) {
+					selectedRows[std::size_t(index)] = true;
+				}
+			} else if (toggle) {
+				selectedRows[std::size_t(row)] = !selectedRows[std::size_t(row)];
+				anchor = row;
+			} else {
+				std::fill(selectedRows.begin(), selectedRows.end(), false);
+				selectedRows[std::size_t(row)] = true;
+				anchor = row;
+			}
+			break;
+	}
+	const bool moved = row != current;
+	current = row;
+	if (selectedRows != before) {
+		selectionChanged();
+	}
+	if (moved) {
+		currentChanged(current);
+	}
+}
+
+void ListBox::setCurrentIndex(int index, bool scrollIntoView)
+{
+	selectRow(index, false, false, scrollIntoView);
+}
+
+void ListBox::setSelectionMode(SelectionMode value)
+{
+	if (mode == value) {
+		return;
+	}
+	mode = value;
+	const std::vector<bool> before = selectedRows;
+	switch (mode) {
+		case SelectionMode::NoSelection:
+			std::fill(selectedRows.begin(), selectedRows.end(), false);
+			break;
+		case SelectionMode::One:
+			// Keep the current row, drop everything else: the mode the user switched to has to be
+			// the mode the list is in, or the next press would leave rows selected that cannot be.
+			std::fill(selectedRows.begin(), selectedRows.end(), false);
+			if (current >= 0 && current < int(selectedRows.size())) {
+				selectedRows[std::size_t(current)] = true;
+			}
+			anchor = current;
+			break;
+		case SelectionMode::MultiSimple:
+		case SelectionMode::MultiExtended:
+			anchor = current;
+			break;
+	}
+	if (selectedRows != before) {
+		selectionChanged();
+	}
+}
+
+bool ListBox::isSelected(int index) const noexcept
+{
+	return index >= 0 && index < int(selectedRows.size()) && selectedRows[std::size_t(index)];
+}
+
+void ListBox::setSelected(int index, bool selected)
+{
+	if (index < 0 || index >= int(selectedRows.size()) || mode == SelectionMode::NoSelection) {
+		return;
+	}
+	if (mode == SelectionMode::One) {
+		// A single-selection list cannot hold two rows, so "select" here means "select this one".
+		if (!selected) {
+			if (isSelected(index)) {
+				clearSelection();
+			}
+			return;
+		}
+		selectRow(index, false, false, false);
+		return;
+	}
+	if (selectedRows[std::size_t(index)] == selected) {
+		return;
+	}
+	selectedRows[std::size_t(index)] = selected;
+	selectionChanged();
+}
+
+void ListBox::clearSelection()
+{
+	if (std::none_of(selectedRows.begin(), selectedRows.end(), [](bool value) { return value; })) {
+		return;
+	}
+	std::fill(selectedRows.begin(), selectedRows.end(), false);
+	selectionChanged();
+}
+
+void ListBox::selectAll()
+{
+	if (mode == SelectionMode::NoSelection || selectedRows.empty()) {
+		return;
+	}
+	if (mode == SelectionMode::One) {
+		if (current >= 0) {
+			selectRow(current, false, false, false);
+		}
+		return;
+	}
+	const bool changed = std::any_of(selectedRows.begin(), selectedRows.end(),
+									 [](bool value) { return !value; });
+	std::fill(selectedRows.begin(), selectedRows.end(), true);
+	if (changed) {
+		selectionChanged();
+	}
+}
+
+std::vector<int> ListBox::selectedIndices() const
+{
+	std::vector<int> indices;
+	indices.reserve(selectedRows.size());
+	for (std::size_t index = 0; index < selectedRows.size(); ++index) {
+		if (selectedRows[index]) {
+			indices.push_back(int(index));
+		}
+	}
+	return indices;
+}
+
+int ListBox::selectedCount() const noexcept
+{
+	return int(std::count(selectedRows.begin(), selectedRows.end(), true));
 }
 
 glm::fvec4 ListBox::frameBorders() const noexcept
@@ -78,19 +259,6 @@ glm::fvec4 ListBox::frameBordersAt(const glm::fvec2& destination) const noexcept
 		}
 	}
 	return glm::fvec4(std::max(style.frameWidth, 0.0f));
-}
-
-void ListBox::setCurrentIndex(int index, bool scrollIntoView)
-{
-	const int clamped = index >= 0 && index < int(rowTexts.size()) ? index : -1;
-	if (scrollIntoView && clamped >= 0) {
-		ensureVisible(clamped);
-	}
-	if (clamped == current) {
-		return;
-	}
-	current = clamped;
-	currentChanged(current);
 }
 
 void ListBox::setTopIndex(int index)
@@ -161,8 +329,16 @@ bool ListBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_
 		// Press selects and starts the drag; the row under the pointer stays the target even if the
 		// pointer leaves the rectangle, which is what a drag-select does.
 		setFlag<WidgetStateFlag::Clicked>(true);
-		if (row >= 0) {
-			setCurrentIndex(row);
+		const bool shift = hasModifier(pointerModifiers(), KeyModifier::Shift);
+		const bool control = hasModifier(pointerModifiers(), KeyModifier::Control);
+		// Shift means a range in `MultiExtended`; Control means a toggle there, and a plain press in
+		// `MultiSimple` toggles because that is the whole of that mode.
+		if (mode == SelectionMode::MultiSimple) {
+			selectRow(row, false, true, true);
+		} else if (mode == SelectionMode::MultiExtended) {
+			selectRow(row, shift, control, true);
+		} else {
+			selectRow(row, false, false, true);
 		}
 		return true;
 	}
@@ -182,7 +358,12 @@ void ListBox::onPointerMove(const glm::fvec2& offset)
 	if (!getFlag(WidgetStateFlag::Clicked) || row < 0) {
 		return;
 	}
-	setCurrentIndex(row);
+	if (mode == SelectionMode::MultiExtended) {
+		// A drag is a Shift range that keeps growing: the anchor stays where the press put it.
+		selectRow(row, true, false, true);
+		return;
+	}
+	selectRow(row, false, false, true);
 }
 
 bool ListBox::onWheel(float notches, const glm::fvec2& offset)
@@ -201,6 +382,19 @@ bool ListBox::keyPress(const KeyEvent& event)
 	}
 	const int rows = int(rowTexts.size());
 	const int page = std::max(visibleCount() - 1, 1);
+	if (event.code == KeyCode::Space) {
+		// Space is the keyboard's toggle, and only a multi-select list has anything to toggle:
+		// a single-selection list is not a toggle button, so the key stays unclaimed.
+		if (mode != SelectionMode::MultiSimple && mode != SelectionMode::MultiExtended) {
+			return false;
+		}
+		if (current < 0) {
+			return false;
+		}
+		selectRow(current, false, true, false);
+		return true;
+	}
+	const bool shift = hasModifier(event.modifiers, KeyModifier::Shift);
 	if (current < 0) {
 		// With nothing selected the first key has to *select*, not step from an implicit zero: Down
 		// takes the first row and Up the last, which is the convention a keyboard user has.
@@ -239,7 +433,9 @@ bool ListBox::keyPress(const KeyEvent& event)
 			// lets the form move focus on the second, which it can only do if this returns false.
 			return false;
 	}
-	setCurrentIndex(candidate);
+	// Shift turns a step into a range in `MultiExtended` and is ignored everywhere else: the mode,
+	// not the key, decides what extending means.
+	selectRow(candidate, shift, false, true);
 	return true;
 }
 
@@ -316,7 +512,7 @@ void ListBox::render(GuiRenderer& renderer)
 		if (rowBottomRight.y <= minimum.y || rowTopLeft.y >= maximum.y) {
 			continue;
 		}
-		const bool selected = index == current;
+		const bool selected = isSelected(index);
 		const bool hovered = index == hover;
 		if (selected || hovered) {
 			// Inset from the row's own edges so the bar reads as a highlight *inside* the frame,

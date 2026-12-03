@@ -610,9 +610,10 @@ public:
 	 * @param button Backend mouse-button index.
 	 * @param down True for a press, false for a release.
 	 * @param clicks Click count of the event.
+	 * @param modifiers Key modifiers held at the time; Shift and Control mean something to a list.
 	 */
-	void setMouseButton(glm::fvec2 position, std::uint8_t button, bool down,
-						std::uint8_t clicks);
+	void setMouseButton(glm::fvec2 position, std::uint8_t button, bool down, std::uint8_t clicks,
+						Lotte::Gui::KeyModifiers modifiers = 0);
 
 	/**
 	 * @brief Draws every on-screen widget in accumulated z-index order.

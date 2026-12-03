@@ -52,6 +52,26 @@
 namespace Lotte {
 namespace Gui {
 
+/**
+ * @brief How many rows a list lets the user select, and what a modifier does to that.
+ *
+ * A *selection mode*, not a menu of callbacks: every mode is the same row model with a different
+ * answer to "what does this press mean", so a list view, a combo box's drop-down and a file picker
+ * can share one implementation and the caller picks a policy instead of writing one.
+ */
+enum class SelectionMode : std::uint8_t {
+	/**
+	 * @brief Nothing is ever selected; the current row only marks the keyboard position.
+	 *
+	 * Deliberately not called `None`: X11's `Xlib.h` defines that as a macro, and a header that a
+	 * windowed application links against should not depend on which order the includes came in.
+	 */
+	NoSelection,
+	One,          /**< One row at a time, which is what a combo box's drop-down needs. */
+	MultiSimple,  /**< Any number of rows: a press toggles the row under it. */
+	MultiExtended /**< Shift extends a range from the anchor, Control toggles, a plain press picks one. */
+};
+
 /** @brief The look a list falls back to when no theme covers it. */
 struct ListBoxStyle {
 	/** @brief Body fill when unfocused. */
@@ -120,16 +140,40 @@ public:
 
 	/// @name Selection and scrolling
 	///@{
-	/** @brief The current row, or `-1`. */
+	/** @brief The current row, or `-1`: the one the keyboard works from. */
 	int currentIndex() const noexcept { return current; }
 	/**
 	 * @brief Selects @p index.
 	 * @param index Row to select; out of range clears the selection.
 	 * @param scrollIntoView True to move the viewport so the row is fully visible.
 	 *
-	 * Emits @ref currentChanged only when the index really changes.
+	 * A plain selection - the row and nothing else - whatever the mode, which is what a caller
+	 * setting a value wants. `MultiExtended` extends this when the user says so, not when the
+	 * program does. Emits @ref currentChanged only when the index really changes.
 	 */
 	void setCurrentIndex(int index, bool scrollIntoView = true);
+	/** @brief How many rows may be selected, and what a modifier means. */
+	SelectionMode selectionMode() const noexcept { return mode; }
+	/**
+	 * @brief Replaces the selection mode.
+	 *
+	 * The selection is clamped to the new policy - switching a multi-select list to @ref
+	 * SelectionMode::One keeps the current row and drops the rest - because a mode that left rows
+	 * selected would be a mode the user cannot undo.
+	 */
+	void setSelectionMode(SelectionMode value);
+	/** @brief True when @p index is part of the selection. */
+	bool isSelected(int index) const noexcept;
+	/** @brief Selects or deselects one row without moving the current one. */
+	void setSelected(int index, bool selected);
+	/** @brief Deselects every row. The current row stays where it is. */
+	void clearSelection();
+	/** @brief Selects every row; a no-op in @ref SelectionMode::NoSelection. */
+	void selectAll();
+	/** @brief The selected rows, ascending. */
+	std::vector<int> selectedIndices() const;
+	/** @brief How many rows are selected. */
+	int selectedCount() const noexcept;
 	/** @brief The first fully visible row. */
 	int topIndex() const noexcept { return top; }
 	/** @brief Scrolls so @p index is the first visible row, clamped. */
@@ -209,6 +253,8 @@ public:
 	Elv::Util::Signal<int> currentChanged;
 	/** @brief Emitted when the user commits a row (Enter, or a press-release on it). */
 	Elv::Util::Signal<int> activated;
+	/** @brief Emitted whenever the *set* of selected rows changes, however it changed. */
+	Elv::Util::Signal<> selectionChanged;
 
 protected:
 	/** @brief No animation; a list repaints on input only. */
@@ -222,9 +268,24 @@ private:
 	/** @brief True when @p index is inside the viewport. */
 	bool rowVisible(int index) const noexcept;
 
+	/**
+	 * @brief The one place a press or a step becomes a selection change.
+	 * @param index Row being picked or stepped to; out of range clears in every mode that can.
+	 * @param extend Range from the anchor (Shift), `MultiExtended` only.
+	 * @param toggle Flip one row (Control, or a plain press in `MultiSimple`).
+	 * @param scrollIntoView True to move the viewport so the row is fully visible.
+	 */
+	void selectRow(int index, bool extend, bool toggle, bool scrollIntoView);
+
 	/** @brief Row texts, in display order. */
 	std::vector<std::string> rowTexts;
-	/** @brief The selected row, or `-1`. */
+	/** @brief One flag per row: the selection is a set, and the row count is its size. */
+	std::vector<bool> selectedRows;
+	/** @brief How many rows may be selected; see @ref selectionMode. */
+	SelectionMode mode = SelectionMode::One;
+	/** @brief The row a Shift range grows from, or `-1`. */
+	int anchor = -1;
+	/** @brief The current row, or `-1`. */
 	int current = -1;
 	/** @brief The first fully visible row. */
 	int top = 0;

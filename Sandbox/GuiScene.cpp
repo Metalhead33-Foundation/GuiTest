@@ -645,7 +645,7 @@ void GuiScene::setWheel(float notches, glm::fvec2 position)
 }
 
 void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool down,
-							  std::uint8_t clicks)
+							  std::uint8_t clicks, Lotte::Gui::KeyModifiers modifiers)
 {
 	// The hover state is a property of the pointer, not of the button: refreshing it here keeps a
 	// click from leaving a widget highlighted when the pointer arrived without a motion event.
@@ -664,6 +664,9 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 		}
 		const bool inside = widget->contains(position);
 		if (inside) {
+			// A press with Shift or Control means something else to a list, and the widget asks; the
+			// scene only has to say what was held.
+			widget->setPointerModifiers(modifiers);
 			// Focus moves on the press, not on the release: a drag that starts in a field belongs to
 			// the field even if it ends somewhere else.
 			if (down && widget->selectable()) {

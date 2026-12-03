@@ -214,6 +214,18 @@ public:
 	///@}
 
 	/**
+	 * @brief Modifiers the scene saw held when it delivered the last pointer event.
+	 *
+	 * A press means different things with Shift and Control held - a range, a toggle - and the
+	 * pointer path has no room for them in `onClick()`'s arguments without changing every widget's
+	 * signature. The scene sets this before it delivers, the way the reference reads its modifier
+	 * key state, and a widget that does not care never looks.
+	 */
+	KeyModifiers pointerModifiers() const noexcept { return pointerModifiers_; }
+	/** @brief Sets @ref pointerModifiers; the scene's business, not a widget's. */
+	void setPointerModifiers(KeyModifiers modifiers) noexcept { pointerModifiers_ = modifiers; }
+
+	/**
 	 * @brief Delivers a click in widget-local coordinates.
 	 * @param offset Click position relative to @ref topLeft().
 	 * @param button Backend mouse-button index.
@@ -307,6 +319,8 @@ private:
 	bool tabStop_ = true;
 	/** @brief Order key among siblings; see @ref tabIndex. */
 	int tabIndex_ = 0;
+	/** @brief Modifiers held when the last pointer event was delivered; see @ref pointerModifiers. */
+	KeyModifiers pointerModifiers_ = 0;
 	/** @brief Top-left corner in pixels. */
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */

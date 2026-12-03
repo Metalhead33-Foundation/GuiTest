@@ -67,11 +67,28 @@ derived - `visibleCount()`, `contentHeight()`, `maximumTopIndex()` - and `ensure
 single place that reconciles the selection with the viewport. A list shorter than its box, an empty
 list and a list whose items shrank all fall out of the arithmetic instead of needing a special case.
 
-Two signals, not one, because they answer different questions:
+The selection itself is a **set**, with one bit per row, and `SelectionMode` is the policy over it:
+`NoSelection` (the current row is only the keyboard position), `One` (a drop-down), `MultiSimple` (a
+press toggles) and `MultiExtended` (Shift ranges from an anchor, Control toggles, a plain press picks
+one). Everything that can change the selection - a press, a drag, an arrow - funnels into one
+`selectRow(index, extend, toggle, scrollIntoView)`, so the modes cannot disagree about what a press
+means, and the anchor is a *row*, not an offset, which is what lets a range shrink when the pointer
+drags back over it.
+
+The mode is a mode and not a subclass: a list view, a file picker and a drop-down are the same row
+engine with a different answer to "what does this press mean", and the day the list view arrives it
+inherits the answer rather than re-implementing it.
+
+A press needs the modifiers, and `onClick()` has no room for them, so the scene sets
+`Widget::pointerModifiers()` before it delivers - the reference reads its own modifier state the same
+way. One flag on the base widget beats a fifth argument on fifteen signatures.
+
+Three signals, not one, because they answer different questions:
 
 | Signal | Meaning | Who listens |
 |---|---|---|
-| `currentChanged(int)` | the selection moved, for any reason | the combo's header, a details pane |
+| `currentChanged(int)` | the current row moved, for any reason | the combo's header, a details pane |
+| `selectionChanged()` | the *set* changed, including when the current row did not | a details pane, a "N selected" label |
 | `activated(int)` | the user committed a row (Enter, or a release on the selected row) | the combo closes, a dialog opens |
 
 The same rows are drawn three ways: the body is one `Panel` skin, an idle row is *transparent* text
@@ -215,9 +232,8 @@ toolkit since Windows 3 has drawn it this way.
 
 ## 10. What is next, in order
 
-1. **List view**: columns with a header row, virtual (owner-drawn) mode, multi-select and
-   drag-select. The list model here is its row engine, and multi-select is the first thing the focus
-   chain makes worth having.
+1. **List view**: columns with a header row, virtual (owner-drawn) mode and per-column measurement.
+   The list model here is its row engine, and the selection policies are already there to inherit.
 2. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
    second highlight span. The editor has a caret and no selection, which is the one gap a user
    notices immediately.

@@ -1124,7 +1124,8 @@ void GameSystem::handleMouseButtonEvent(const SDL_MouseButtonEvent& event)
 		return;
 	}
 	const bool down = event.type == SDL_MOUSEBUTTONDOWN;
-	guiScene->setMouseButton(cursorPosition, event.button, down, event.clicks);
+	guiScene->setMouseButton(cursorPosition, event.button, down, event.clicks,
+							  guiKeyModifiersOf(SDL_GetModState()));
 }
 
 void GameSystem::handleMouseWheelEvent(const SDL_MouseWheelEvent& event)
