@@ -36,6 +36,21 @@ KeyEvent key(KeyCode code)
 	return event;
 }
 
+/**
+ * @brief A point in the middle of the @p visibleRow-th row of @p list, scrolled to the top.
+ *
+ * The point is derived from the list's own geometry - the frame, the content padding and the pitch
+ * - so a change to any of the three cannot silently turn a click test into a test of a different
+ * row. Hard-coding "y = 30 is row 1" is how a padding change breaks six unrelated cases.
+ */
+glm::fvec2 rowPoint(const ListBox& list, int visibleRow)
+{
+	const ListBoxStyle& style = list.listBoxStyle();
+	const glm::fvec4 border = list.frameBorders();
+	const float top = border.y + std::max(style.contentPadding.y, 0.0f);
+	return glm::fvec2(10.0f, top + (float(visibleRow) + 0.5f) * std::max(style.itemHeight, 1.0f));
+}
+
 } // namespace
 
 TEST_CASE("A list box derives its viewport from the rectangle and the row pitch", "[gui][list]")
@@ -48,11 +63,14 @@ TEST_CASE("A list box derives its viewport from the rectangle and the row pitch"
 	CHECK(list.maximumTopIndex() == 7);
 
 	// Ten rows, three visible: the first row a click can land on is the top one, and the row under
-	// the pointer follows the scroll. The 2 px frame is part of the geometry: the first row starts
-	// after it.
+	// the pointer follows the scroll. The frame and the content padding are part of the geometry, so
+	// the row after the first is one pitch below it, not one row height from the top edge.
 	list.setTopIndex(4);
-	CHECK(list.indexAt(glm::fvec2(10.0f, 10.0f)) == 4);
-	CHECK(list.indexAt(glm::fvec2(10.0f, 29.0f)) == 5);
+	CHECK(list.indexAt(rowPoint(list, 0)) == 4);
+	CHECK(list.indexAt(rowPoint(list, 1)) == 5);
+	CHECK(list.indexAt(rowPoint(list, 2)) == 6);
+	// A point in the padding above the first row is no row at all.
+	CHECK(list.indexAt(glm::fvec2(10.0f, list.frameBorders().y + 1.0f)) == -1);
 	list.setTopIndex(99);
 	CHECK(list.topIndex() == 7);
 	list.setTopIndex(-5);
@@ -66,12 +84,13 @@ TEST_CASE("A list box selects on press and drags the selection", "[gui][list]")
 	std::vector<int> reported;
 	list.currentChanged.connect([&reported](int index) { reported.push_back(index); });
 
-	// Press on row 1, release on row 1: one change, no activation until the release.
-	CHECK(list.onClick(glm::fvec2(10.0f, 30.0f), 0, 1, 1));
+	// Press on row 1, drag to row 2, release there: two selection changes, no activation until the
+	// release lands on the row the press started... on a different row, so it activates that one.
+	CHECK(list.onClick(rowPoint(list, 1), 0, 1, 1));
 	CHECK(list.currentIndex() == 1);
-	list.onPointerMove(glm::fvec2(10.0f, 60.0f));
+	list.onPointerMove(rowPoint(list, 2));
 	CHECK(list.currentIndex() == 2);
-	CHECK(list.onClick(glm::fvec2(10.0f, 60.0f), 0, 0, 1));
+	CHECK(list.onClick(rowPoint(list, 2), 0, 0, 1));
 	REQUIRE(reported.size() == 2);
 	CHECK(reported[0] == 1);
 	CHECK(reported[1] == 2);
@@ -205,14 +224,16 @@ TEST_CASE("A themed list wears its body nine-sliced and keeps its rows off the b
 	ListBox list;
 	configure(list);
 	list.setTheme(&theme);
-	// A 200x100 body: the first row starts below the 10 px top band, and the band is the authored
-	// 10 px even though the skin's source is 48 px tall - that is the whole point of slicing.
+	// A 200x100 body: the first row starts below the 10 px top band *and* below the content padding,
+	// and the band is the authored 10 px even though the skin's source is 48 px tall - that is the
+	// whole point of slicing.
 	CHECK(list.frameBorders() == glm::fvec4(10.0f));
-	CHECK(list.indexAt(glm::fvec2(10.0f, 12.0f)) == 0);
-	// Row 1 begins one 26-pixel pitch below the inner top edge, and a point on the border itself is
-	// no row at all.
-	CHECK(list.indexAt(glm::fvec2(10.0f, 40.0f)) == 1);
+	CHECK(list.indexAt(rowPoint(list, 0)) == 0);
+	CHECK(list.indexAt(rowPoint(list, 1)) == 1);
+	// A point on the border, and a point in the padding just inside it, are no row at all: the gap
+	// is the reason the first row does not sit on the art.
 	CHECK(list.indexAt(glm::fvec2(10.0f, 8.0f)) == -1);
+	CHECK(list.indexAt(glm::fvec2(10.0f, 12.0f)) == -1);
 
 	RecordingRenderer renderer;
 	list.render(renderer);
@@ -221,4 +242,14 @@ TEST_CASE("A themed list wears its body nine-sliced and keeps its rows off the b
 	const ColouredTexturedQuad& corner = renderer.texturedQuads.front();
 	CHECK(corner.topLeft == glm::fvec2(0.0f, 0.0f));
 	CHECK(corner.bottomRight == glm::fvec2(10.0f, 10.0f));
+
+	// And the rows live strictly inside the frame plus its padding, which is what the highlight bar
+	// is drawn in: the first row's top is the border and the padding below it, never the border
+	// itself.
+	glm::fvec2 topLeft;
+	glm::fvec2 bottomRight;
+	list.rowRect(0, topLeft, bottomRight);
+	CHECK(topLeft.y == Catch::Approx(10.0f + list.listBoxStyle().contentPadding.y));
+	CHECK(topLeft.x == Catch::Approx(10.0f + list.listBoxStyle().contentPadding.x));
+	CHECK(bottomRight.x == Catch::Approx(200.0f - 10.0f - list.listBoxStyle().contentPadding.x));
 }

@@ -478,12 +478,12 @@
 				{
 					"atlas": "PROC",
 					"slice": [
-						10,
-						10,
-						10,
-						10
+						14,
+						14,
+						14,
+						14
 					],
-					"part": "bar"
+					"part": "frame_text"
 				}
 			]
 		},

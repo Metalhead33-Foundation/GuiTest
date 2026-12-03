@@ -77,9 +77,12 @@ TEST_CASE("A combo box opens below its header, or above when there is no room", 
 	ComboBox combo;
 	configure(combo, host);
 
-	// Below: the header ends at 50 and three rows of 26 start there, inside the list's own frame.
+	// Below: the header ends at 50 and three rows of 26 start there, inside the list's own frame and
+	// its content padding - the padding is part of the popup's height because it is part of the
+	// geometry the rows are laid out in.
 	const glm::fvec4 border = combo.list().frameBorders();
-	const float expectedHeight = 3.0f * 26.0f + border.y + border.w;
+	const float contentPadding = combo.list().listBoxStyle().contentPadding.y * 2.0f;
+	const float expectedHeight = 3.0f * 26.0f + border.y + border.w + contentPadding;
 	const Lotte::Gfx::PixelRect below = combo.popupRect();
 	CHECK(below.x == 10.0f);
 	CHECK(below.y == 50.0f);

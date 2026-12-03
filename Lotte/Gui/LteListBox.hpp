@@ -70,6 +70,15 @@ struct ListBoxStyle {
 	glm::fvec4 itemTextHover { 1.00f, 0.92f, 0.62f, 1.0f };
 	/** @brief Row pitch in pixels. */
 	float itemHeight = 26.0f;
+	/**
+	 * @brief Breathing room between the frame's inner edge and the rows, in pixels.
+	 *
+	 * A nine-sliced frame's band is *art*: rows drawn against it look like they are on the frame,
+	 * and a highlight that touches it looks like it crosses it. The padding is the gap that keeps
+	 * the first and the last row off the rim, and it is part of the geometry - `visibleCount()`,
+	 * `rowRect()` and the popup's height all agree on it.
+	 */
+	glm::fvec2 contentPadding { 3.0f, 4.0f };
 	/** @brief Horizontal padding between the frame and the text, in pixels. */
 	float textPadding = 8.0f;
 	/** @brief Inset of a row highlight from the row edges, so it never touches the frame. */
@@ -182,6 +191,18 @@ public:
 	void iterateOverChildren(const ConstChildIterator& iterator) const override;
 	///@}
 
+	/**
+	 * @brief Rectangle of one row, in widget-local pixels.
+	 * @param index Row index in the item list (not in the viewport).
+	 * @param topLeft Receives the top-left corner.
+	 * @param bottomRight Receives the bottom-right corner.
+	 *
+	 * The rectangle is already inside the frame's band *and* the content padding, which is why the
+	 * highlight bar is drawn in it: a row that reached the frame's art would be a row on the border.
+	 * A host that owner-draws its rows (a list view with columns, an image list) lays them out here.
+	 */
+	void rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) const;
+
 	/** @brief Emitted with the new row whenever the selection moves. */
 	Elv::Util::Signal<int> currentChanged;
 	/** @brief Emitted when the user commits a row (Enter, or a press-release on it). */
@@ -196,8 +217,6 @@ private:
 	void clampView();
 	/** @brief Scrolls so @p index is fully visible. */
 	void ensureVisible(int index);
-	/** @brief Rectangle of one row in window pixels. */
-	void rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) const;
 	/** @brief True when @p index is inside the viewport. */
 	bool rowVisible(int index) const noexcept;
 

@@ -120,6 +120,11 @@ structural step, and it is what a keyboard-only user needs before any of this is
   scaled down proportionally rather than inverted. That is what lets a widget say "the first row
   starts 10 px below the top" and be right at every size - and it is why `frameBorders()` and the
   nine quads cannot disagree: they call the same function.
+- **Content is inset by two numbers, not one.** The frame's band is art, so content starts after the
+  band *and* after the list's `contentPadding`: rows, the highlight bar and the scroll indicator all
+  live in that inner rect. Without the padding the first row and its highlight sit on the rim, which
+  reads as "the highlight crosses the border" even though it is technically inside the rectangle -
+  the art is the border, not the rectangle's edge.
 - **A frame may only be drawn where its middle can hold what goes in it.** `fittedBorders()` is the
   second half of the contract: a widget that knows it must show a line of text fits the bands to
   that line first, then draws the frame and places the text with those same numbers. Without it a
