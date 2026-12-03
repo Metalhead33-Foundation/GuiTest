@@ -615,6 +615,17 @@ void GuiScene::drawTextBlock(const Lotte::Gui::TextBlock& block)
 void GuiScene::beginTextFrame()
 {
 	transientLabels.clear();
+	// The dump half of this frame: what was painted, kept before the queue is cleared, so
+	// `--headless` can describe the screen without reading the GPU.
+	paintedLastFrame.clear();
+	paintedLastFrame.reserve(paintedText.size());
+	for (const PaintedText& painted : paintedText) {
+		PaintedTextInfo info;
+		info.text = painted.text;
+		info.topLeft = glm::min(painted.topLeft, painted.bottomRight);
+		info.bottomRight = glm::max(painted.topLeft, painted.bottomRight);
+		paintedLastFrame.push_back(std::move(info));
+	}
 	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
 	transientLabels.reserve(paintedText.size());
 	for (const PaintedText& painted : paintedText) {

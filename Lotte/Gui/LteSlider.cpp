@@ -46,6 +46,11 @@ void Slider::setOrientation(SliderOrientation newOrientation) noexcept
 
 glm::fvec2 Slider::thumbSize() const noexcept
 {
+	if (!drawThumb) {
+		// Nothing to grab: the pointer maps across the whole track, and a zero thumb is exactly
+		// what "the travel is the extent" means to `fractionAt()` and `thumbRect()`.
+		return glm::fvec2(0.0f);
+	}
 	const glm::fvec2 extent = glm::max(size(), glm::fvec2(0.0f));
 	const float shortSide = std::min(extent.x, extent.y);
 	const float thumb = shortSide * std::max(style.thumbExtent, 0.0f);
@@ -78,10 +83,14 @@ void Slider::thumbRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const
 	const glm::fvec2 extent = glm::max(size(), glm::fvec2(0.0f));
 	const glm::fvec2 thumb = thumbSize();
 	const float t = fraction();
+	const float band = glm::clamp(thumbCentre, 0.0f, 1.0f);
 	if (sliderOrientation == SliderOrientation::Horizontal) {
 		const float travel = std::max(extent.x - thumb.x, 0.0f);
 		const float x = origin.x + travel * t;
-		const float y = origin.y + (extent.y - thumb.y) * 0.5f;
+		// The short axis is a *placement*, not a centre: a fader whose groove sits low keeps its
+		// thumb on the groove. Clamped so a band near either edge cannot push the thumb outside.
+		const float y = origin.y + glm::clamp(extent.y * band - thumb.y * 0.5f, 0.0f,
+											  std::max(extent.y - thumb.y, 0.0f));
 		topLeft = glm::fvec2(x, y);
 		bottomRight = glm::fvec2(x + thumb.x, y + thumb.y);
 		return;
@@ -89,7 +98,8 @@ void Slider::thumbRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const
 	const float travel = std::max(extent.y - thumb.y, 0.0f);
 	// Vertical sliders grow upwards, so the maximum sits at the top edge.
 	const float y = origin.y + travel * (1.0f - t);
-	const float x = origin.x + (extent.x - thumb.x) * 0.5f;
+	const float x = origin.x + glm::clamp(extent.x * band - thumb.x * 0.5f, 0.0f,
+										  std::max(extent.x - thumb.x, 0.0f));
 	topLeft = glm::fvec2(x, y);
 	bottomRight = glm::fvec2(x + thumb.x, y + thumb.y);
 }
@@ -200,6 +210,8 @@ void Slider::render(GuiRenderer& renderer)
 		themedTheme != nullptr ? themedTheme->skin(trackElement, state()) : std::nullopt;
 	const std::optional<ThemeSkin> thumbSkin =
 		themedTheme != nullptr ? themedTheme->skin(thumbElement, state()) : std::nullopt;
+	const std::optional<ThemeSkin> fillSkin =
+		themedTheme != nullptr ? themedTheme->skin(fillElement, state()) : std::nullopt;
 
 	if (trackSkin.has_value() && trackSkin->binding.texture != 0) {
 		ColouredTexturedQuad quad;
@@ -222,6 +234,41 @@ void Slider::render(GuiRenderer& renderer)
 		renderer.render(quad);
 	}
 
+	// The fill sits between the groove and the thumb: it covers the groove's minimum end and the
+	// thumb has to stay legible on top of it. The *UV window* is what shrinks, not the rectangle
+	// scaling the art - a wedge revealed by copying would be a squashed wedge, not a rising level.
+	if (fillSkin.has_value() && fillSkin->binding.texture != 0) {
+		const float amount = glm::clamp(fraction(), 0.0f, 1.0f);
+		const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+		const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+		ColouredTexturedQuad fillQuad;
+		fillQuad.topLeft = minimum;
+		fillQuad.bottomRight = maximum;
+		fillQuad.uv[0] = fillSkin->uv[0];
+		fillQuad.uv[1] = fillSkin->uv[1];
+		if (sliderOrientation == SliderOrientation::Horizontal) {
+			fillQuad.bottomRight.x = minimum.x + (maximum.x - minimum.x) * amount;
+			fillQuad.uv[1].x = fillSkin->uv[0].x + (fillSkin->uv[1].x - fillSkin->uv[0].x) * amount;
+		} else {
+			// Bottom-up, like a level meter: the minimum end is the pixel-space bottom edge.
+			fillQuad.topLeft.y = maximum.y - (maximum.y - minimum.y) * amount;
+			fillQuad.uv[0].y = fillSkin->uv[1].y - (fillSkin->uv[1].y - fillSkin->uv[0].y) * amount;
+		}
+		const bool degenerate = fillQuad.bottomRight.x <= fillQuad.topLeft.x ||
+			fillQuad.bottomRight.y <= fillQuad.topLeft.y;
+		if (!degenerate) {
+			fillQuad.binding = fillSkin->binding;
+			fillQuad.colour = fillSkin->tint;
+			if (!enabled) {
+				fillQuad.colour *= glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
+			}
+			renderer.render(fillQuad);
+		}
+	}
+
+	if (!drawThumb) {
+		return;
+	}
 	if (thumbSkin.has_value() && thumbSkin->binding.texture != 0) {
 		ColouredTexturedQuad quad;
 		quad.topLeft = thumbTopLeft;

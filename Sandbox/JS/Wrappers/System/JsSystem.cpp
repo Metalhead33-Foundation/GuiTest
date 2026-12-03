@@ -222,7 +222,12 @@ bool js_system_quit(JSContext* cx, unsigned argc, JS::Value* vp)
 	}, cx, argc, vp);
 }
 
-/// @brief `System.setConfig(section, key, value)`: writes one number into the ini model.
+/// @brief `System.setConfig(section, key, value)`: writes one value into the ini model.
+///
+/// The type comes from the value: a number becomes a float (that is how the volume keys are
+/// declared, and `setFloat` replaces in place instead of adding a second entry with another type),
+/// a string becomes a string (the player's name). Booleans are the caller's business - `0` and `1`
+/// are what `getBool` reads back.
 bool js_system_set_config(JSContext* cx, unsigned argc, JS::Value* vp)
 {
 	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
@@ -231,18 +236,43 @@ bool js_system_set_config(JSContext* cx, unsigned argc, JS::Value* vp)
 		if (host == nullptr || host->config == nullptr) {
 			throw std::runtime_error("System.setConfig: the configuration is not writable");
 		}
-		if (argc < 3 || !args.get(0).isString() || !args.get(1).isString() ||
-			!args.get(2).isNumber()) {
+		if (argc < 3 || !args.get(0).isString() || !args.get(1).isString()) {
 			throw std::runtime_error(
-				"System.setConfig: expected (section, key, number)");
+				"System.setConfig: expected (section, key, number or string)");
 		}
 		const std::string section = JsToNativeString(cx, args.get(0).toString());
 		const std::string key = JsToNativeString(cx, args.get(1).toString());
-		const double value = args.get(2).toNumber();
-		// Numeric values are written as floats: that is how the volume keys are
-		// declared, and `ConfigurationSection::setFloat` replaces the value in place
-		// instead of adding a second entry with a different type.
-		host->config->getSections()[section].setFloat(key, float(value));
+		auto& target = host->config->getSections()[section];
+		if (args.get(2).isString()) {
+			target.setString(key, JsToNativeString(cx, args.get(2).toString()));
+		} else if (args.get(2).isNumber()) {
+			target.setFloat(key, float(args.get(2).toNumber()));
+		} else {
+			throw std::runtime_error("System.setConfig: the value must be a number or a string");
+		}
+		args.rval().setUndefined();
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `System.setFullscreen(enabled)`: switches the window and stores the choice.
+bool js_system_set_fullscreen(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		Sandbox::ScriptHost* host = gHost;
+		if (host == nullptr) {
+			throw std::runtime_error("System.setFullscreen: the host is not available");
+		}
+		const bool fullscreen = argc >= 1 && args.get(0).toBoolean();
+		if (host->setFullscreen) {
+			host->setFullscreen(fullscreen);
+		}
+		// Stored either way: the choice has to survive the restart even when the window could not
+		// follow it right now.
+		if (host->config != nullptr) {
+			host->config->getSections()["Video"].setBool("bFullscreen", fullscreen ? 1u : 0u);
+		}
 		args.rval().setUndefined();
 		return true;
 	}, cx, argc, vp);
@@ -304,6 +334,8 @@ void RegisterSystemClasses(JSContext* cx, const JS::HandleObject& global, Sandbo
 	JS_DefineFunction(cx, global, "textStyle", js_system_text_style, 1, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "quit", js_system_quit, 0, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "setConfig", js_system_set_config, 3, JSPROP_ENUMERATE);
+	JS_DefineFunction(cx, global, "setFullscreen", js_system_set_fullscreen, 1,
+		JSPROP_ENUMERATE);
 
 	JS::RootedObject viewport(cx, JS_NewPlainObject(cx));
 	JS_DefineProperty(cx, viewport, "width", double(host.viewport.x),

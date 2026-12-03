@@ -12,6 +12,8 @@ LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
 LIBS += -lSDL2
+# `--headless` reads the window back with XGetImage, which is how a captured frame is made.
+unix:!macx: LIBS += -lX11
 
 # mozjs / SpiderMonkey is a temporary dependency!
 # pkg-config --libs --cflags mozjs-153
@@ -39,6 +41,7 @@ SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
+    Headless.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
@@ -48,6 +51,8 @@ SOURCES += main.cpp sandbox.cpp \
     JS/JsUtil.cpp \
     JS/Wrappers/Audio/JsAudioPlayer.cpp \
     JS/Wrappers/Audio/JsSound.cpp \
+    JS/Wrappers/GUI/JsGuiCheckBox.cpp \
+    JS/Wrappers/GUI/JsGuiComboBox.cpp \
     JS/Wrappers/GUI/JsGuiLabel.cpp \
     JS/Wrappers/GUI/JsGuiTextInput.cpp \
     JS/Wrappers/GUI/JsGuiLayout.cpp \
@@ -61,6 +66,7 @@ HEADERS += sandbox.hpp \
     AppSystem.hpp \
     GameSystem.hpp \
     GuiScene.hpp \
+    Headless.hpp \
     HarukaContext.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \
@@ -71,6 +77,8 @@ HEADERS += sandbox.hpp \
     JS/JsUtil.hpp \
     JS/Wrappers/Audio/JsAudioPlayer.hpp \
     JS/Wrappers/Audio/JsSound.hpp \
+    JS/Wrappers/GUI/JsGuiCheckBox.hpp \
+    JS/Wrappers/GUI/JsGuiComboBox.hpp \
     JS/Wrappers/GUI/JsGuiLabel.hpp \
     JS/Wrappers/GUI/JsGuiTextInput.hpp \
     JS/Wrappers/GUI/JsGuiLayout.hpp \
@@ -127,3 +135,17 @@ DISTFILES += \
     README.md \
     scripts/main.js \
     shaders/offline_smoke.hlsl
+
+
+# --- relink when a shared library changes ------------------------------------------------
+#
+# `LIBS += -lLotte` tells the linker where to look; it does not make `libLotte.so` a prerequisite
+# of the binary. A rebuilt library therefore left this executable untouched, and the result was not
+# a failed build but a silently mixed one: an old binary ran against a new library whose widget
+# layouts had changed, and the volume sliders stopped responding because their calls landed on
+# members that had moved. These prerequisites are the missing edge.
+unix: PRE_TARGETDEPS += \
+    $$OUT_PWD/../Elvavena/libElvavena.so \
+    $$OUT_PWD/../Euphemy/libEuphemy.so \
+    $$OUT_PWD/../Lotte/libLotte.so \
+    $$OUT_PWD/../Haruka/libHaruka.so

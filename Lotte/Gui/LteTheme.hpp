@@ -56,8 +56,11 @@ enum class ThemeElement : std::uint8_t {
 	TextBox,                /**< Editable text field frame. */
 	SpinBox,                /**< Numeric spin box. */
 	ComboBox,               /**< Drop-down combo box. */
-	SliderTrack,            /**< Slider groove. */
+	SliderTrack,            /**< Slider groove (the gold-ring recipe). */
 	SliderThumb,            /**< Slider handle. */
+	SliderTrackPlain,       /**< The same groove without the gold ring. */
+	SliderTrackWedge,       /**< Volume-fader slab: stone body with a low groove. */
+	SliderFill,             /**< Filled portion of a slider, revealed from the minimum end. */
 	Dial,                   /**< Rotary dial. */
 	ProgressTrack,          /**< Progress-bar groove. */
 	ProgressFill,           /**< Progress-bar filled portion. */

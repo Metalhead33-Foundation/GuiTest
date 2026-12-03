@@ -530,4 +530,17 @@ DISTFILES += \
     shaders/provenance/probe.comp.ll \
     shaders/provenance/rust/Cargo.toml \
     shaders/provenance/rust/rust-toolchain.toml \
+
+# --- relink when a shared library changes ------------------------------------------------
+#
+# The same missing edge as `Sandbox.pro` documents in full: `LIBS` says where to look, not that the
+# file is newer than the binary, so a rebuilt `libLotte.so` used to leave the test executable
+# running the previous ABI. Here that would be worse than a stale menu - the suite would be
+# asserting yesterday's widget against today's library.
+unix: PRE_TARGETDEPS += \
+    $$OUT_PWD/../Elvavena/libElvavena.so \
+    $$OUT_PWD/../Euphemy/libEuphemy.so \
+    $$OUT_PWD/../Lotte/libLotte.so \
+    $$OUT_PWD/../Haruka/libHaruka.so
+
     shaders/provenance/rust/src/lib.rs

@@ -88,6 +88,14 @@ too:
 | Inventory grid | `slot_group` | `ui_forge.cpp` (`panel_*slot*`, `grid_8x2`); `gemini.md` `drawSlotGroup`; `grok.md` |
 | Window edge | `border_strip` | `ui_forge.cpp` (`border_strip`) |
 | Gem icon tile | `gem_tile` | `ui_forge.cpp` (`tile_star`, `tile_gem`) |
+| Slider, plain groove | `slider_track_plain` | `ui_forge.cpp` (`elSlider(..., gold=false)`) - the gold recipe minus one call |
+| Volume fader body | `slider_wedge_track` | `ui_forge.cpp` (`elWedge`) - body and groove only |
+| Volume fader level | `slider_wedge_fill` | `ui_forge.cpp` (`elWedge`) - the gold wedge alone, on transparency |
+
+The three slider recipes are one recipe with one difference each, and the *animation* is what
+separates them from the reference sheet: `elSlider` and `elWedge` bake the thumb (and, for the
+wedge, the level) into a still image, while the atlas ships the layers - body, fill, gem - because
+a control has to move them. The gem is shared: `slider_thumb` is the thumb of all three.
 
 Deliberate non-additions: the reference sheets draw ten grey button faces and five pill
 shades, which are *instances* of one recipe - the atlas ships the four button states and

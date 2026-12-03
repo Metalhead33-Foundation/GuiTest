@@ -214,3 +214,88 @@ TEST_CASE("Slider vertical orientation puts the maximum at the top", "[gui][slid
 	slider.render(renderer);
 	REQUIRE(renderer.quads[1].bottomRight.y == Catch::Approx(240.0f));
 }
+TEST_CASE("Slider reveals a themed fill by cropping its UV window", "[gui][slider]")
+{
+	// A theme that answers all three parts, which is what the wedge recipe does: a track, a gold
+	// fill and no thumb. The fill's UV window is the thing under test - its *rectangle* is the
+	// widget's box, so a wedge is revealed rather than squashed.
+	class FillTheme : public SliderTheme {
+	public:
+		std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+		{
+			(void)state;
+			if (element != ThemeElement::SliderFill) {
+				return SliderTheme::skin(element, state);
+			}
+			ThemeSkin skin;
+			skin.binding.texture = 13u;
+			skin.uv[0] = glm::fvec2(0.0f, 0.0f);
+			skin.uv[1] = glm::fvec2(1.0f, 1.0f);
+			return skin;
+		}
+	};
+
+	Slider slider;
+	configureSlider(slider);
+	FillTheme theme;
+	slider.setTheme(&theme);
+	slider.setValue(0.25f);
+
+	RecordingRenderer renderer;
+	slider.render(renderer);
+	REQUIRE(renderer.texturedQuads.size() == 3u);
+	// Groove, fill, thumb - the fill goes over the groove and under the thumb.
+	REQUIRE(renderer.texturedQuads[1].binding.texture == 13u);
+	const ColouredTexturedQuad& fill = renderer.texturedQuads[1];
+	// The rectangle spans the widget's height but only the filled part of its width...
+	REQUIRE(fill.topLeft.x == Catch::Approx(0.0f));
+	REQUIRE(fill.bottomRight.x == Catch::Approx(60.0f));
+	REQUIRE(fill.bottomRight.y - fill.topLeft.y == Catch::Approx(32.0f));
+	// ...while the UV window stops a quarter of the way into the art.
+	REQUIRE(fill.uv[0].x == Catch::Approx(0.0f));
+	REQUIRE(fill.uv[1].x == Catch::Approx(0.25f));
+	REQUIRE(fill.uv[1].y == Catch::Approx(1.0f));
+
+	// An empty value draws no fill at all instead of a zero-width quad.
+	slider.setValue(0.0f);
+	renderer.texturedQuads.clear();
+	slider.render(renderer);
+	REQUIRE(renderer.texturedQuads.size() == 2u);
+}
+
+TEST_CASE("A slider without a thumb maps the pointer across the whole track", "[gui][slider]")
+{
+	// The wedge recipe's gesture: nothing to grab, so the pointer's position is the value. The
+	// thumb-based mapping would make the first and last half-thumb unreachable.
+	Slider slider;
+	configureSlider(slider);
+	slider.setThumbVisible(false);
+	REQUIRE_FALSE(slider.thumbVisible());
+
+	slider.onClick(glm::fvec2(60.0f, 16.0f), 1u, 1u, 1u);
+	REQUIRE(slider.value() == Catch::Approx(0.25f));
+	slider.onPointerMove(glm::fvec2(180.0f, 16.0f));
+	REQUIRE(slider.value() == Catch::Approx(0.75f));
+
+	// Hiding the thumb also removes it from the rendering: groove and fill only.
+	class FillTheme : public SliderTheme {
+	public:
+		std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+		{
+			(void)state;
+			if (element != ThemeElement::SliderFill) {
+				return SliderTheme::skin(element, state);
+			}
+			ThemeSkin skin;
+			skin.binding.texture = 13u;
+			return skin;
+		}
+	};
+	FillTheme theme;
+	slider.setTheme(&theme);
+	RecordingRenderer renderer;
+	slider.render(renderer);
+	REQUIRE(renderer.texturedQuads.size() == 2u);
+	REQUIRE(renderer.texturedQuads[1].binding.texture == 13u);
+}
+

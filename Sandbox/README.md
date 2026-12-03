@@ -234,6 +234,43 @@ and the audio callback reads that map independently of the script.
 own finalizer deletes. The legacy `shared_ptr<void>` id table is gone: it hid the type, required a
 mutex for every access and could not be reasoned about.
 
+## Scripted runs (`--headless`)
+
+```sh
+cd build/Desktop-Debug/Sandbox
+rm -f overwrite/config.ini                 # start from the default 640x480 window
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox \
+    --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
+```
+
+The menu is a runtime artefact, and this is how it can be checked without a person clicking it.
+`--headless` starts an `Xvfb` server when `DISPLAY` is unset (the renderer has no offscreen path,
+so "headless" means *unseen*, not *windowless*), then replays `--steps` one step per frame against
+the same `GuiScene` the window uses. Each `state` step writes the widget tree as JSON and each
+`frame` step captures the window as a PNG, both under `--out`:
+
+```json
+{ "steps": [
+    { "move": [320, 262] },
+    { "click": [320, 262] },
+    { "key": "Ada" },
+    { "state": "settings" },
+    { "frame": "settings" },
+    { "wait": 4 } ] }
+```
+
+The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
+(`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` for text
+fields, `index`/`open` for combo boxes), plus every caption the text pass drew and its box. The
+step coordinates are **window pixels** at the window's current size, so the example file assumes
+the default 640x480 - delete `overwrite/config.ini` (or set `uWidth`/`uHeight`) when a previous
+run picked another mode.
+
+Two honest limitations are documented where they live: `key` reaches a text field only after the
+step that focuses it, and the process leaves with `_Exit` once the list is exhausted because this
+tree's teardown still trips a glibc arena check now and then - after the artefacts are written.
+
+
 ## The theme demo (`--theme`)
 
 ```sh

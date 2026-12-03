@@ -344,14 +344,24 @@ void TextInput::render(GuiRenderer& renderer)
 		renderer.render(quad);
 	}
 
-	const glm::fvec2 inset = glm::max(style.padding, glm::fvec2(0.0f));
+	glm::fvec2 inset = glm::max(style.padding, glm::fvec2(0.0f));
+	glm::fvec2 border(0.0f);
+	if (skin && skin->sourceSize.x > 0.0f && skin->sourceSize.y > 0.0f) {
+		// A frame skin's border is painted *inside* the widget rectangle, so the text has to start
+		// after it. The bands are source pixels, and the skin is stretched to the widget, so they
+		// scale with it - the same proportion the art is drawn at.
+		const glm::fvec2 extent = glm::max(maximum - minimum, glm::fvec2(1.0f));
+		const glm::fvec2 scale = extent / skin->sourceSize;
+		border = glm::fvec2(std::max(skin->slice.left, skin->slice.right) * scale.x,
+							std::max(skin->slice.top, skin->slice.bottom) * scale.y);
+	}
 	painted.text = buffer.empty() ? placeholderText : buffer;
 	painted.attributes = textAttributes;
 	if (buffer.empty()) {
 		painted.attributes.colour = style.placeholder;
 	}
-	painted.topLeft = minimum + inset;
-	painted.bottomRight = glm::max(maximum - inset, painted.topLeft);
+	painted.topLeft = minimum + inset + border;
+	painted.bottomRight = glm::max(maximum - (inset + border), painted.topLeft);
 	painted.align = LabelAlign::Left;
 	painted.caret = buffer.empty() ? TextBlock::NoCaret : caretOffset;
 	painted.caretVisible = caretVisible();

@@ -180,8 +180,9 @@ for (const entry of entries) {
     nextY += ROW_PITCH;
 }
 
-// 6. The settings screen. Only volumes for now; the resolution picker waits for a
-//    combo box, which is a widget this tree does not have yet.
+// 6. The settings screen: three volume faders, the display mode and the player's name.
+//    "Only volumes" it said, and for a while that was true - a resolution picker and a name
+//    field needed a combo box and a check box. Both exist now, so the screen grew.
 addLabel(screens.settings, {
     key: 'settings_title',
     role: 'heading',
@@ -207,16 +208,17 @@ const READOUT_WIDTH = UI.w(0.09);                // 72
 const READOUT_X = UI.width - MARGIN - READOUT_WIDTH;
 const SLIDER_WIDTH = READOUT_X - SLIDER_X - MARGIN;
 
-// The settings rows are tighter than the menu's button pitch: a slider row is 40 high.
-const SETTINGS_ROW_PITCH = 56;
+// The settings rows are tighter than the menu's button pitch: a fader row is 34 high on a
+// 50-unit pitch, which leaves the lower half of the canvas for the display settings.
+const SETTINGS_ROW_PITCH = 44;
 
 const settingsRows = [
-    { label: 'settings_volume_master', field: 'master' },
-    { label: 'settings_volume_music', field: 'music' },
-    { label: 'settings_volume_effects', field: 'effects' }
+    { label: 'settings_volume_master', field: 'master', look: 'wedge' },
+    { label: 'settings_volume_music', field: 'music', look: 'gold' },
+    { label: 'settings_volume_effects', field: 'effects', look: 'plain' }
 ];
 
-let rowY = 176;
+let rowY = 148;
 for (const row of settingsRows) {
     addLabel(screens.settings, {
         key: row.label,
@@ -227,15 +229,19 @@ for (const row of settingsRows) {
         width: Math.max(SLIDER_X - MARGIN - MARGIN, 120),
         height: 40
     });
+    // One control, three recipes: the master fader is the wedge (its gold wedge *is* the
+    // level, so it has no thumb), music keeps the default gold groove, effects the plain one.
+    // `look` chooses theme elements, not a different widget.
     const slider = new GUI.Slider({
         x: SLIDER_X,
-        y: rowY + 4,
+        y: rowY,
         width: SLIDER_WIDTH,
-        height: 32,
+        height: 34,
         min: 0,
         max: 1,
         step: 0.01,
-        value: volumes[row.field]
+        value: volumes[row.field],
+        look: row.look
     });
     const readout = addLabel(screens.settings, {
         text: `${Math.round(volumes[row.field] * 100)}%`,
@@ -256,29 +262,130 @@ for (const row of settingsRows) {
     rowY += SETTINGS_ROW_PITCH;
 }
 
-addButton(screens.settings, 'menu_back',
-    { x: COLUMN_X, y: rowY + 24, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
-    { enabled: true, onClick: () => showScreen('menu') });
+// 6b. The display mode. `GUI.ComboBox` needs no `height`: the wrapper asks the widget for its
+//     header and row heights and takes the smallest height that shows every choice, because the
+//     open list lives *inside* the control's rectangle rather than in a popup window.
+const RESOLUTIONS = [
+    { label: '640 x 480', width: 640, height: 480 },
+    { label: '800 x 600', width: 800, height: 600 },
+    { label: '1280 x 720', width: 1280, height: 720 },
+    { label: '1920 x 1080', width: 1920, height: 1080 }
+];
+const videoWidth = CONFIG.Video?.uWidth ?? 640;
+const videoHeight = CONFIG.Video?.uHeight ?? 480;
+const videoIndex = RESOLUTIONS.findIndex(
+    entry => entry.width === videoWidth && entry.height === videoHeight);
 
-// 6b. The first *Lotte* control the script can create: an editable text field.
-//     `GUI.TextInput` wraps `Lotte::Gui::TextInput`; the scene paints its buffer and caret
-//     through the label/text pass, and SDL's key and text events reach it while it has focus.
-//     Click it and type - that is the end-to-end proof of the widget + painter + event wiring.
-//     The rest of the control family (button, check box, progress bar, spin box, ...) is the
-//     same three pieces with a different face, which is why this one came first.
+addLabel(screens.settings, {
+    key: 'settings_resolution',
+    role: 'label',
+    align: 'right',
+    x: MARGIN,
+    y: rowY + 4,
+    width: Math.max(SLIDER_X - MARGIN - MARGIN, 120),
+    height: 32
+});
+try {
+    const combo = new GUI.ComboBox({
+        x: SLIDER_X,
+        y: rowY,
+        width: SLIDER_WIDTH,
+        items: RESOLUTIONS.map(entry => entry.label),
+        selected: videoIndex
+    });
+    // A window cannot be resized into a new *mode* while it is open, so the choice is stored and
+    // the hint below says when it takes effect. That is honest, and it is what the reference
+    // engine does too - `uWidth`/`uHeight` are read once, when the window is created.
+    combo.onChange = function (index) {
+        const choice = RESOLUTIONS[index];
+        if (choice === undefined) return;
+        try {
+            System.setConfig('Video', 'uWidth', choice.width);
+            System.setConfig('Video', 'uHeight', choice.height);
+        } catch (error) {
+            print(`Could not store the resolution: ${error}`);
+        }
+    };
+    screens.settings.widgets.push(combo);
+} catch (error) {
+    print(`Resolution picker unavailable: ${error}`);
+}
+const COMBO_TALL = 24 + 22 * RESOLUTIONS.length;   // header + one row per choice
+
+// 6c. A check box is a `Button` with a glyph, so the caption, the hover state and the
+//     press/release rule all come from the button the script already knows.
+let fullscreen = CONFIG.Video?.bFullscreen ?? false;
+try {
+    const toggle = new GUI.CheckBox({
+        x: SLIDER_X,
+        y: rowY + COMBO_TALL + 34,
+        width: SLIDER_WIDTH,
+        height: 32,
+        text: t('settings_fullscreen'),
+        checked: fullscreen
+    });
+    // Unlike the resolution this applies immediately: the window can go fullscreen without being
+    // recreated, and the scene refits its canvas to whatever size SDL reports afterwards.
+    toggle.onChange = function (checked) {
+        fullscreen = checked;
+        try {
+            System.setFullscreen(checked);
+        } catch (error) {
+            print(`Fullscreen unavailable: ${error}`);
+        }
+    };
+    screens.settings.widgets.push(toggle);
+} catch (error) {
+    print(`Fullscreen toggle unavailable: ${error}`);
+}
+
+// 6d. The player's name. `GUI.TextInput` is the editable field the scene paints through the
+//     label/text pass and feeds from SDL's key and text events; the theme frames it with
+//     `frame_text`. `onChange` writes the name into the configuration the application saves.
+const NAME_Y = rowY + COMBO_TALL + 72;
+addLabel(screens.settings, {
+    key: 'settings_player_name',
+    role: 'label',
+    align: 'right',
+    x: MARGIN,
+    y: NAME_Y,
+    width: Math.max(SLIDER_X - MARGIN - MARGIN, 120),
+    height: 24
+});
 try {
     const field = new GUI.TextInput({
-        x: MARGIN,
-        y: rowY + BUTTON_HEIGHT + 40,
-        width: UI.width - 2 * MARGIN,
+        x: SLIDER_X,
+        y: NAME_Y - 6,
+        width: UI.width - SLIDER_X - MARGIN,
         height: 40,
-        placeholder: t('settings_field_hint')
+        placeholder: t('settings_field_hint'),
+        text: CONFIG.Game?.sPlayerName ?? ''
     });
+    field.onChange = function (value) {
+        try {
+            System.setConfig('Game', 'sPlayerName', value);
+        } catch (error) {
+            print(`Could not store the player name: ${error}`);
+        }
+    };
     // The settings screen owns it, so `showScreen()` hides it with the rest of the screen.
     screens.settings.widgets.push(field);
 } catch (error) {
     print(`Text field unavailable: ${error}`);
 }
+
+// A caption for the one setting that cannot take effect immediately, and the way back.
+addLabel(screens.settings, {
+    key: 'settings_restart',
+    role: 'placeholder',
+    x: MARGIN,
+    y: rowY + COMBO_TALL + 6,
+    width: UI.width - 2 * MARGIN,
+    height: 20
+});
+addButton(screens.settings, 'menu_back',
+    { x: COLUMN_X, y: NAME_Y + 42, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
+    { enabled: true, onClick: () => showScreen('menu') });
 
 // 7. Start on the menu; the settings screen exists but is hidden.
 showScreen('menu');

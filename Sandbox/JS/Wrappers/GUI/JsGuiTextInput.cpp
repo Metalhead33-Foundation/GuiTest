@@ -94,6 +94,10 @@ bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &TextInputClass.protoClass, *TextInputClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Lotte::Gui::TextInput>(input));
+		// One handler for "the buffer changed", with the widget argument projected away: the
+		// script owns exactly one field per handler.
+		connectProjectedSignalToJS(cx, object, "onChange", input->textChanged,
+			[](Lotte::Gui::TextInput*, const std::string& text) { return text; });
 		host->gui->addWidget(input);
 		args.rval().setObject(*object);
 		return true;

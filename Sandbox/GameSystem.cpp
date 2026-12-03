@@ -1,4 +1,17 @@
 #include "GameSystem.hpp"
+#include "Headless.hpp"
+#include <Elvavena/Io/ElvStreamBuffer.hpp>
+#include <Lotte/Gui/LteCheckBox.hpp>
+#include <Lotte/Gui/LteComboBox.hpp>
+#include <Lotte/Gui/LteScrollBar.hpp>
+#include <Lotte/Gui/LteSlider.hpp>
+#include <Lotte/Gui/LteTextInput.hpp>
+#include <nlohmann/json.hpp>
+#include <functional>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <ostream>
 #include <Euphemy/Localization/EuphLocalization.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
@@ -21,6 +34,8 @@
 #include "JS/JsCore.hpp"
 #include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
 #include "JS/Wrappers/Audio/JsSound.hpp"
+#include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
+#include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
@@ -145,14 +160,35 @@ const char* clipSpaceAxisName(Kld::ClipSpaceYAxis axis) noexcept
 } // namespace
 
 
-GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys)
+GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys,
+							   Sandbox::HeadlessOptions headlessOptions)
 	: AppSystem(std::string(config.getString("Game", "sTitle", "GameDemo")),
 				0,
 				0,
 				config.getUInteger("Video","uWidth", 640),
 				config.getUInteger("Video","uHeight", 480),
-				config.getBool("Video","bFullscreen", false) ? SDL_WINDOW_FULLSCREEN : 0), iosys(iosys), config(config)
+				config.getBool("Video","bFullscreen", false) ? SDL_WINDOW_FULLSCREEN : 0), iosys(iosys), config(config),
+	  headless(std::move(headlessOptions))
 {
+	if (headless.enabled) {
+		// The outputs directory is the caller's to look at afterwards; creating it here means a
+		// first run does not have to be preceded by a `mkdir`. A host path, like the steps file:
+		// this is test output, not a game asset.
+		std::error_code directoryError;
+		std::filesystem::create_directories(headless.outDir, directoryError);
+		if (!headless.stepsPath.empty()) {
+			std::string error;
+			headlessSteps = Sandbox::readHeadlessSteps(headless.stepsPath, error);
+			if (headlessSteps.empty()) {
+				SDL_Log("Headless: no steps (%s)", error.c_str());
+			} else {
+				SDL_Log("Headless: %zu step(s) from %s", headlessSteps.size(),
+						headless.stepsPath.c_str());
+			}
+		}
+		// A run with no steps still has to end: an empty list makes the first tick quit, which is
+		// exactly "load the script, prove it booted, exit".
+	}
 	auto samplerate = config.getUInteger("Audio","uSamplerate",48000);
 	auto channels = config.getUInteger("Audio","uChannels",2);
 	auto bufferSize = config.getUInteger("Audio","uBufferSize",4096);
@@ -540,6 +576,8 @@ void GameSystem::startTheme()
 			continue;
 		}
 		if (guiScene->addAtlas(atlas.alias, built.image, &built)) ++uploaded;
+		SDL_Log("Theme atlas '%s': %ux%u", atlas.alias.c_str(),
+				built.image.getDimensions().width, built.image.getDimensions().height);
 	}
 	// The scene owns the atlases and answers the alias/part questions; the theme is a
 	// thin layer over the parsed document that resolves those answers into skins.
@@ -560,6 +598,15 @@ void GameSystem::startScript()
 	scriptHost->soundPlayer = soundPlayer.get();
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [] { postQuitEvent(); };
+	// The window is the application's, not the script's: the host gets the one operation a
+	// settings screen needs and nothing else. SDL delivers a size-changed event afterwards, which
+	// `handleWindowEvent()` turns into a new GUI resolution - the canvas viewport then re-fits.
+	scriptHost->setFullscreen = [this](bool fullscreen) {
+		if (window) {
+			SDL_SetWindowFullscreen(window.get(),
+				fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
+		}
+	};
 	scriptHost->setRichText = [this](const Sandbox::RichTextRequest& request) {
 		setRichText(request);
 	};
@@ -614,6 +661,8 @@ void GameSystem::startScript()
 		// The first script-visible Lotte control: it exercises the widget renderer, the
 		// scene's TextPainter bridge and the SDL key/text routing at once.
 		JS::RegisterGuiTextInputClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiCheckBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -655,6 +704,166 @@ void GameSystem::updateLogic()
 	// widget animation that consumes it today.
 	if (guiScene) {
 		guiScene->update(1.0f / 60.0f);
+	}
+	// One scripted step per tick: the scheduler is the frame clock, so a step can never overtake
+	// the frame that is supposed to show its effect.
+	if (headless.enabled) {
+		advanceHeadless();
+	}
+}
+
+void GameSystem::advanceHeadless()
+{
+	if (headlessWait > 0) {
+		--headlessWait;
+		return;
+	}
+	while (headlessCursor < headlessSteps.size()) {
+		const Sandbox::HeadlessStep& step = headlessSteps[headlessCursor++];
+		switch (step.kind) {
+			case Sandbox::HeadlessStep::Kind::Move: {
+				SDL_MouseMotionEvent motion{};
+				motion.type = SDL_MOUSEMOTION;
+				motion.x = int(step.point.x);
+				motion.y = int(step.point.y);
+				handleMouseMotionEvent(motion);
+				return;
+			}
+			case Sandbox::HeadlessStep::Kind::Click: {
+				SDL_MouseButtonEvent press{};
+				press.type = SDL_MOUSEBUTTONDOWN;
+				press.button = SDL_BUTTON_LEFT;
+				press.clicks = 1;
+				press.x = int(step.point.x);
+				press.y = int(step.point.y);
+				handleMouseButtonEvent(press);
+				press.type = SDL_MOUSEBUTTONUP;
+				handleMouseButtonEvent(press);
+				return;
+			}
+			case Sandbox::HeadlessStep::Kind::Key:
+				if (guiScene && !step.text.empty()) {
+					guiScene->handleTextInput(step.text);
+				}
+				return;
+			case Sandbox::HeadlessStep::Kind::Wait:
+				headlessWait = step.frames;
+				return;
+			case Sandbox::HeadlessStep::Kind::State:
+				writeGuiState(step.text);
+				continue;
+			case Sandbox::HeadlessStep::Kind::Frame:
+				// Two frames: the one that is about to be drawn, and the present that follows it,
+				// so the X server has the pixels by the time they are read back.
+				pendingCapture = step.text;
+				pendingCaptureDelay = 2;
+				continue;
+		}
+	}
+	// Out of steps: the run is over. `_Exit` rather than `postQuitEvent()` because the teardown of
+	// this application still trips a glibc arena check on some runs (`corrupted double-linked
+	// list`) *after* every artefact has been written - and a harness that reports failure after
+	// doing its job is worse than one that leaves the last destructor to the operating system.
+	SDL_Log("Headless: %zu step(s) done", headlessSteps.size());
+	std::cout.flush();
+	std::_Exit(0);
+}
+
+std::string GameSystem::describeGuiState() const
+{
+	nlohmann::json document;
+	document["viewport"] = { width, height };
+	document["cursor"] = { cursorPosition.x, cursorPosition.y };
+
+	nlohmann::json widgets = nlohmann::json::array();
+	if (guiScene != nullptr) {
+		std::function<void(const Lotte::Gui::Renderable&)> visit =
+			[&](const Lotte::Gui::Renderable& node) {
+				if (const auto* widget = dynamic_cast<const Lotte::Gui::Widget*>(&node)) {
+					const glm::fvec2 topLeft = widget->topLeft();
+					const glm::fvec2 bottomRight = widget->bottomRight();
+					nlohmann::json entry;
+					if (dynamic_cast<const Lotte::Gui::ComboBox*>(&node) != nullptr) {
+						entry["type"] = "combo";
+					} else if (dynamic_cast<const Lotte::Gui::ScrollBar*>(&node) != nullptr) {
+						entry["type"] = "scrollbar";
+					} else if (dynamic_cast<const Lotte::Gui::Slider*>(&node) != nullptr) {
+						entry["type"] = "slider";
+					} else if (dynamic_cast<const Lotte::Gui::TextInput*>(&node) != nullptr) {
+						entry["type"] = "textinput";
+					} else if (dynamic_cast<const Lotte::Gui::CheckBox*>(&node) != nullptr) {
+						entry["type"] = "checkbox";
+					} else {
+						entry["type"] = "widget";
+					}
+					entry["rect"] = { topLeft.x, topLeft.y, bottomRight.x - topLeft.x,
+									  bottomRight.y - topLeft.y };
+					entry["enabled"] =
+						widget->getFlag(Lotte::Gui::WidgetStateFlag::Enabled);
+					entry["hidden"] = widget->hidden();
+					if (const auto* slider = dynamic_cast<const Lotte::Gui::Slider*>(&node)) {
+						entry["value"] = slider->value();
+						entry["minimum"] = slider->minimum();
+						entry["maximum"] = slider->maximum();
+					}
+					if (const auto* checkBox = dynamic_cast<const Lotte::Gui::CheckBox*>(&node)) {
+						entry["checked"] = checkBox->isChecked();
+						entry["text"] = checkBox->captionText();
+					}
+					if (const auto* input = dynamic_cast<const Lotte::Gui::TextInput*>(&node)) {
+						entry["text"] = input->text();
+						entry["focused"] = input->hasFocus();
+					}
+					if (const auto* combo = dynamic_cast<const Lotte::Gui::ComboBox*>(&node)) {
+						entry["index"] = combo->currentIndex();
+						entry["text"] = combo->currentText();
+						entry["open"] = combo->isOpen();
+					}
+					widgets.push_back(std::move(entry));
+				}
+				node.iterateOverChildren([&](const Lotte::Gui::Renderable& child) {
+					visit(child);
+				});
+			};
+		guiScene->rootNode().iterateOverChildren([&](const Lotte::Gui::Renderable& child) {
+			visit(child);
+		});
+	}
+	document["widgets"] = std::move(widgets);
+
+	nlohmann::json captions = nlohmann::json::array();
+	if (guiScene != nullptr) {
+		for (const Sandbox::GuiScene::PaintedTextInfo& text : guiScene->lastTexts()) {
+			captions.push_back({ { "text", text.text },
+								 { "rect", { text.topLeft.x, text.topLeft.y,
+											 text.bottomRight.x - text.topLeft.x,
+											 text.bottomRight.y - text.topLeft.y } } });
+		}
+	}
+	document["captions"] = std::move(captions);
+	return document.dump(2);
+}
+
+void GameSystem::writeGuiState(const std::string& name) const
+{
+	const std::string path = headless.outDir + "/" + name + ".json";
+	std::ofstream stream(path, std::ios::binary);
+	if (!stream.is_open()) {
+		SDL_Log("Headless: cannot write '%s'", path.c_str());
+		return;
+	}
+	stream << describeGuiState() << std::endl;
+	SDL_Log("Headless: wrote %s", path.c_str());
+}
+
+void GameSystem::captureFrame(const std::string& name)
+{
+	const std::string path = headless.outDir + "/" + name + ".png";
+	std::string error;
+	if (Sandbox::captureWindowPng(window.get(), path, error)) {
+		SDL_Log("Headless: wrote %s", path.c_str());
+	} else {
+		SDL_Log("Headless: no frame '%s': %s", path.c_str(), error.c_str());
 	}
 }
 
@@ -760,6 +969,12 @@ void GameSystem::render()
 		frameFailureLogged = true;
 		SDL_Log("Kaldi frame failed (%d): %s", static_cast<int>(status.code),
 			status.message != nullptr ? status.message : "(no message)");
+	}
+	// A capture step waits two frames: the one it was scheduled in and the present that follows,
+	// so the window holds the pixels by the time they are read back.
+	if (pendingCaptureDelay > 0 && --pendingCaptureDelay == 0 && !pendingCapture.empty()) {
+		captureFrame(pendingCapture);
+		pendingCapture.clear();
 	}
 }
 
@@ -900,6 +1115,14 @@ void GameSystem::handleWindowEvent(const SDL_WindowEvent& event)
 	// The engine cursor only replaces the system pointer while the window is
 	// focused; losing focus must give the pointer back so the desktop stays usable.
 	switch (event.event) {
+		case SDL_WINDOWEVENT_SIZE_CHANGED:
+			// The canvas viewport fits itself to the window, so the new size is all it needs. The
+			// script's `viewport` stays put: a layout written against the designed canvas must not
+			// move when the player toggles fullscreen.
+			if (guiScene) {
+				guiScene->setResolution(glm::fvec2(float(event.data1), float(event.data2)));
+			}
+			break;
 		case SDL_WINDOWEVENT_FOCUS_GAINED:
 			if (kaldi && guiRenderer) {
 				SDL_ShowCursor(SDL_DISABLE);

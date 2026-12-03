@@ -85,6 +85,10 @@ struct GuiAtlasSettings {
 	std::uint32_t thumbWidth = 20;
 	/** @brief Slider thumb height in pixels. */
 	std::uint32_t thumbHeight = 26;
+	/** @brief Volume-fader slab width in pixels. */
+	std::uint32_t wedgeWidth = 168;
+	/** @brief Volume-fader slab height in pixels. */
+	std::uint32_t wedgeHeight = 55;
 	/** @brief Parchment sheet size in pixels. */
 	std::uint32_t parchmentWidth = 192;
 	/** @brief Parchment sheet height in pixels. */

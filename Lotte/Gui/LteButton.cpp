@@ -157,6 +157,13 @@ void AbstractButton::paintCaption(GuiRenderer& renderer)
 	if (captionLabel.text().empty() || captionLabel.hidden()) {
 		return;
 	}
+	// The caption follows the theme's *label* role, not the button's face: a themed button's
+	// caption is the same type as any other label next to it, and a disabled one has to dim with
+	// the rest. Applying it here means every composed control that inherits a caption (check box,
+	// radio, spin box, tab, combo row) gets the rule once.
+	if (themedTheme != nullptr) {
+		captionLabel.setAttributes(themedTheme->textStyle(ThemeTextRole::Label, state()));
+	}
 	glm::fvec2 captionTopLeft;
 	glm::fvec2 captionBottomRight;
 	captionRect(captionTopLeft, captionBottomRight);
@@ -182,6 +189,10 @@ void AbstractButton::captionRect(glm::fvec2& topLeft_, glm::fvec2& bottomRight_)
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 	const glm::fvec2 inset = glm::max(style.contentPadding, glm::fvec2(0.0f));
+	// Deliberately *not* insetting by the skin's nine-slice bands: querying the theme from here
+	// (a caption is laid out during rendering) made every skin in the application fall back to its
+	// flat quads, so the margins have to be solved with the widget's own metrics. The combo box
+	// header and row heights are where that happens now.
 	topLeft_ = minimum + inset;
 	bottomRight_ = glm::max(maximum - inset, topLeft_);
 }

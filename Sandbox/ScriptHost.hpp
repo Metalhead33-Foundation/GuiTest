@@ -103,6 +103,16 @@ struct ScriptHost {
 	std::function<void()> requestQuit;
 
 	/**
+	 * @brief Asks the application to switch between fullscreen and windowed mode.
+	 *
+	 * Set by the application, because only it owns the window and the render target that has to
+	 * follow it; an empty function turns `System.setFullscreen()` into a no-op that still stores
+	 * the configuration, which is the right degradation for a headless run.
+	 */
+	std::function<void(bool)> setFullscreen;
+
+
+	/**
 	 * @brief Creates the facade.
 	 * @param io Filesystem the script reads assets from.
 	 * @param mixer Mixer the audio wrappers feed.

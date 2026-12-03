@@ -768,6 +768,30 @@ void connectSignalToJS(JSContext* cx, JS::HandleObject jsObject, std::string pro
 	});
 }
 
+/// Connect a C++ signal to a JS callback property, projecting its arguments first.
+///
+/// A widget signal usually carries the widget as its first argument (`toggled(this, checked)`),
+/// because one C++ slot often serves many widgets. A script's `onChange` is bound to a single
+/// object, so that argument is noise; `projector` is that difference, stated once per wrapper
+/// instead of every handler being written as `(widget, value) => ...`.
+template <typename Projector, typename... SignalArgs>
+void connectProjectedSignalToJS(JSContext* cx, JS::HandleObject jsObject, std::string propertyName,
+								Elv::Util::Signal<SignalArgs...>& signal, Projector projector) {
+	auto rootedObj = std::make_shared<JS::PersistentRootedObject>(cx, jsObject);
+
+	signal.connect([cx, rootedObj, prop = std::move(propertyName), projector](SignalArgs... args) {
+		try {
+			if (!rootedObj || !(*rootedObj)) {
+				return;
+			}
+			invokeJSCallback(cx, *rootedObj, prop.c_str(),
+							 projector(std::forward<SignalArgs>(args)...));
+		} catch (const std::exception& e) {
+			JS_ReportErrorASCII(cx, "Exception in signal handler: %s", e.what());
+		}
+	});
+}
+
 }
 
 #endif // JSUTIL_MH33_HPP

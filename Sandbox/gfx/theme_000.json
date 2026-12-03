@@ -157,6 +157,37 @@
 				}
 			]
 		},
+		"slider_track_plain": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"slice": [
+						16,
+						12,
+						16,
+						12
+					],
+					"part": "slider_track_plain"
+				}
+			]
+		},
+		"slider_wedge_track": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "slider_wedge_track"
+				}
+			]
+		},
+		"slider_fill": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "slider_wedge_fill"
+				}
+			]
+		},
+
 		"text_box": {
 			"skins": [
 				{

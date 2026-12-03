@@ -28,8 +28,11 @@ enum class GuiAtlasPart : std::uint8_t {
 	TitlePlate,       /**< Stepped title bar with a recessed caption field. */
 	CheckboxEmpty,    /**< Unchecked box. */
 	CheckboxChecked,  /**< Checked box with a gold tick and glow. */
-	SliderTrack,      /**< Horizontal slider groove. */
+	SliderTrack,      /**< Horizontal slider groove, the gold-ring recipe. */
 	SliderThumb,      /**< Gem thumb for the slider. */
+	SliderTrackPlain, /**< The same groove without the gold ring. */
+	SliderWedgeTrack, /**< Volume-fader slab with a low recessed groove. */
+	SliderWedgeFill,  /**< Gold wedge, revealed from the left as a level rises. */
 	Parchment,        /**< Torn parchment sheet. */
 	Bar,              /**< Inset text/log bar. */
 	RadioEmpty,       /**< Unselected radio glyph. */

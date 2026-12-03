@@ -1,5 +1,6 @@
 #include "sandbox.hpp"
 #include "GameSystem.hpp"
+#include "Headless.hpp"
 #include "ThemeDemo.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -13,8 +14,18 @@
 
 int main(int argc, char *argv[])
 {
+	// The headless options are removed from `argv` before anything else looks at it: SDL
+	// parses the vector itself and an unknown flag there is fatal.
+	Sandbox::HeadlessOptions headless = Sandbox::parseHeadlessArguments(argc, argv);
 	PhysFS::System::init(argv[0]);
 	JS::Core::inintializeJs();
+	// Before SDL initializes video, not after: the video subsystem picks its driver and its
+	// display the first time it is asked for a window, so a virtual server has to exist by then.
+	if (headless.enabled && !Sandbox::ensureHeadlessDisplay(headless)) {
+		std::cerr << "Headless: no display available" << std::endl;
+		JS::Core::shutdownJs();
+		return 1;
+	}
 	SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
 	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS,"1");
 	PhysFS::System physfsSystem;
@@ -93,11 +104,15 @@ int main(int argc, char *argv[])
 	testNetLoopback();
 	testFontParser();*/
 	{
-		GameSystem gamesys(config, physfsSystem);
+		GameSystem gamesys(config, physfsSystem, headless);
 		gamesys.run();
 	}
 	// The game's module streamer owns a PhysFS device. It must be destroyed while
 	// PhysicsFS is still initialized, otherwise PHYSFS_close() runs on freed state.
+	// A headless run writes the configuration back like an interactive one does. Skipping it made
+	// the process abort during teardown instead (`corrupted double-linked list`), which is a
+	// separate, latent problem in this tree's exit path - and the run is repeatable anyway because
+	// `overwrite/config.ini` is the sandbox's own copy.
 	{
 		auto inifile = physfsSystem.open("config.ini", Elv::Io::Mode::WRITE);
 
@@ -112,12 +127,13 @@ int main(int argc, char *argv[])
 			std::cerr << "Failed to open INI config for writing!" << std::endl;
 		}
 	}
+	Sandbox::releaseHeadlessDisplay();
 	JS::Core::shutdownJs();
 	PhysFS::System::deinit();
 	std::cout << "Goodbye!" << std::endl;
 	std::cout.flush();
 	std::cerr.flush();
-	// Everything this program owns has been released by now: `GameSystem` left its scope
+// Everything this program owns has been released by now: `GameSystem` left its scope
 	// above (the sound player, the script context, the renderer and the resource factory
 	// are its members in the order that matters), and the two explicit shutdowns are done,
 	// so `main` returns normally and static destructors run.

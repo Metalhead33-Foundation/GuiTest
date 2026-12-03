@@ -415,6 +415,25 @@ public:
 	void setViewport(std::shared_ptr<Lotte::Gui::GuiViewport> viewport);
 	/** @brief The viewport in force; never null. */
 	const std::shared_ptr<Lotte::Gui::GuiViewport>& viewport() const noexcept { return canvasViewport; }
+	/** @brief The render tree's root, for a caller that wants to walk it (`--headless`). */
+	const Lotte::Gui::RootNode& rootNode() const noexcept { return root; }
+	/** @brief One painted caption, as the text pass drew it. */
+	struct PaintedTextInfo {
+		/** @brief The text, UTF-8. */
+		std::string text;
+		/** @brief Top-left corner in window pixels. */
+		glm::fvec2 topLeft = glm::fvec2(0.0f);
+		/** @brief Bottom-right corner in window pixels. */
+		glm::fvec2 bottomRight = glm::fvec2(0.0f);
+	};
+	/**
+	 * @brief The text blocks the *last* frame painted.
+	 *
+	 * Widget captions are not widgets in this scene - they are text blocks handed to the painter -
+	 * so a state dump that only walked the tree would say nothing about what is written on the
+	 * screen. This is that missing half.
+	 */
+	const std::vector<PaintedTextInfo>& lastTexts() const noexcept { return paintedLastFrame; }
 	/**
 	 * @brief Adopts a new framebuffer size and re-applies every rectangle.
 	 * @param pixels Real window size, as the renderer reports it.
@@ -678,6 +697,8 @@ private:
 
 	/** @brief Blocks painted during the frame that is currently being rendered. */
 	std::vector<PaintedText> paintedText;
+	/** @brief What the last completed frame painted, kept for the headless state dump. */
+	std::vector<PaintedTextInfo> paintedLastFrame;
 	/** @brief Labels built from the previous frame's blocks, drawn by this frame's text pass. */
 	std::vector<LabelPtr> transientLabels;
 };

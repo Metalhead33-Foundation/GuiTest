@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 
 namespace Lotte {
 namespace Procedural {
@@ -13,11 +14,12 @@ namespace {
 constexpr std::array<const char*, GuiAtlasPartCount> PartNames = {
 	"panel",          "button_idle",  "button_hover",     "button_pressed",
 	"button_disabled", "slot",        "title_plate",      "checkbox_empty",
-	"checkbox_checked", "slider_track", "slider_thumb",    "parchment",
-	"bar",            "radio_empty",  "radio_checked",    "arrow_up",
-	"arrow_down",     "tri_down",     "scroll_track",     "scroll_thumb",
-	"tab_active",     "tab_inactive", "frame_text",       "slot_group",
-	"border_strip",   "gem_tile"
+	"checkbox_checked", "slider_track", "slider_thumb",   "slider_track_plain",
+	"slider_wedge_track", "slider_wedge_fill", "parchment", "bar",
+	"radio_empty",    "radio_checked", "arrow_up",        "arrow_down",
+	"tri_down",       "scroll_track", "scroll_thumb",     "tab_active",
+	"tab_inactive",   "frame_text",   "slot_group",       "border_strip",
+	"gem_tile"
 };
 
 /// @brief Pointer to a rectangle's top-left corner.
@@ -237,7 +239,12 @@ canvas.glow(tick, glm::fvec3(1.0f, 0.878f, 0.502f), 1.5f, 0.45f);
 return canvas;
 }
 
-SurfaceCanvas paintSliderTrack(const GuiAtlasSettings& settings, std::uint32_t seed)
+/// @brief Shared body of both round-cornered grooves: stone slab, sunken groove, optional gold ring.
+///
+/// `paintSliderTrack` and `paintSliderTrackPlain` differ in exactly one call - the gold ring the
+/// reference's `elSlider(gold)` adds - so the slab and the groove live here once. A ring that
+/// drifted from the groove would be two recipes pretending to be one.
+SurfaceCanvas sliderTrackBody(const GuiAtlasSettings& settings, std::uint32_t seed, bool goldRing)
 {
 const float margin = static_cast<float>(settings.margin);
 const float width = static_cast<float>(settings.sliderWidth);
@@ -255,8 +262,20 @@ const SdfFunction groove = roundedBox(corner(margin + 16.0f, grooveTop),
 corner(margin + width - 16.0f, grooveBottom),
 (grooveBottom - grooveTop) * 0.5f);
 paintSunken(canvas, groove, tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), &cracks, 2.2f, 0.7f);
+if (goldRing) {
 paintGold(canvas, outline(groove, 2.4f, 0.0f), seed + 2u);
+}
 return canvas;
+}
+
+SurfaceCanvas paintSliderTrack(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+return sliderTrackBody(settings, seed, true);
+}
+
+SurfaceCanvas paintSliderTrackPlain(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+return sliderTrackBody(settings, seed, false);
 }
 
 SurfaceCanvas paintSliderThumb(const GuiAtlasSettings& settings, std::uint32_t seed)
@@ -271,6 +290,57 @@ static_cast<float>(settings.thumbWidth) * 0.45f,
 static_cast<float>(settings.thumbHeight) * 0.46f, seed);
 return canvas;
 }
+
+/// @brief The volume fader's body: a square-cornered slab with the groove near its bottom edge.
+///
+/// The reference's `elWedge` bakes the gold wedge *and* the gem into the image, because it produces
+/// one static sheet. A control cannot use a baked value, so the recipe is split: the slab and its
+/// groove are here, the wedge is @ref paintWedgeFill, and the gem is the shared
+/// @ref paintSliderThumb. The three line up because they are painted at the same size.
+SurfaceCanvas paintWedgeTrack(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(settings.wedgeWidth);
+const float height = static_cast<float>(settings.wedgeHeight);
+SurfaceCanvas canvas(settings.wedgeWidth + settings.margin * 2,
+settings.wedgeHeight + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 18, seed);
+paintRaised(canvas,
+roughen(roundedBox(corner(margin, margin), corner(margin + width, margin + height), 3.0f),
+0.6f, 0.15f, seed),
+tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint), &cracks, 3.0f, 0.8f);
+const SdfFunction groove = roundedBox(corner(margin + 8.0f, margin + height * 0.58f),
+corner(margin + width - 8.0f, margin + height * 0.86f), 2.0f);
+paintSunken(canvas, groove,
+tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), &cracks, 2.0f, 0.7f);
+paintGold(canvas, outline(groove, 2.2f, 0.0f), seed + 2u);
+return canvas;
+}
+
+/// @brief The gold wedge alone, on a transparent background, spanning its host's full width.
+///
+/// Drawn *over* a @ref paintWedgeTrack and revealed by cropping: the widget hands the renderer a
+/// UV window that starts at the minimum end and stops at the current value, so the wedge fills up
+/// instead of sliding. Transparent pixels elsewhere are what let one image be both the level and
+/// the decoration.
+SurfaceCanvas paintWedgeFill(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(settings.wedgeWidth);
+const float height = static_cast<float>(settings.wedgeHeight);
+SurfaceCanvas canvas(settings.wedgeWidth + settings.margin * 2,
+settings.wedgeHeight + settings.margin * 2);
+// The reference's quadrilateral, rising from the lower-left edge to the upper-right one.
+const std::array<glm::fvec2, 4> wedge = {
+corner(margin + 12.0f, margin + height * 0.55f),
+corner(margin + width - 12.0f, margin + height * 0.12f),
+corner(margin + width - 12.0f, margin + height * 0.36f),
+corner(margin + 12.0f, margin + height * 0.58f)
+};
+paintGold(canvas, polygon(std::span<const glm::fvec2>(wedge)), seed);
+return canvas;
+}
+
 
 SurfaceCanvas paintParchment(const GuiAtlasSettings& settings, std::uint32_t seed)
 {
@@ -677,6 +747,9 @@ elements.push_back(std::move(element));
 	add(GuiAtlasPart::CheckboxChecked, paintCheckbox(settings, seed + 8u, true));
 	add(GuiAtlasPart::SliderTrack, paintSliderTrack(settings, seed + 9u));
 	add(GuiAtlasPart::SliderThumb, paintSliderThumb(settings, seed + 10u));
+	add(GuiAtlasPart::SliderTrackPlain, paintSliderTrackPlain(settings, seed + 9u));
+	add(GuiAtlasPart::SliderWedgeTrack, paintWedgeTrack(settings, seed + 26u));
+	add(GuiAtlasPart::SliderWedgeFill, paintWedgeFill(settings, seed + 27u));
 	add(GuiAtlasPart::Parchment, paintParchment(settings, seed + 11u));
 	add(GuiAtlasPart::Bar, paintBar(settings, seed + 12u));
 	add(GuiAtlasPart::RadioEmpty, paintRadio(settings, seed + 13u, false));

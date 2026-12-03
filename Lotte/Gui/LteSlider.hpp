@@ -35,6 +35,15 @@
  * thumb as `SliderThumb`'s, both tinted by the skin. Without one - or when the theme
  * answers `std::nullopt` for either part - the widget paints its own quads from
  * @ref Lotte::Gui::SliderStyle, so an unthemed GUI still gets a usable control.
+ *
+ * @section lte_slider_fill The filled portion
+ *
+ * A theme may also answer `SliderFill`: the same art as the groove, revealed from the minimum end
+ * by cropping the *UV window* to the current fraction instead of clipping the rectangle. That is
+ * what makes a wedge-shaped level possible - the visible part of the shape is the part of the
+ * image that is shown, not the part that fits in a shrinking box. The fill is drawn only when the
+ * theme has one, so an unthemed slider is unchanged, and a fill skin must **not** be nine-sliced
+ * (the middle band would be revealed by copying, not by cropping, and a wedge is not a band).
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
@@ -163,22 +172,50 @@ public:
 	/** @brief The theme this slider draws through, or null. */
 	const Theme* themedBy() const noexcept { return themedTheme; }
 	/**
-	 * @brief Chooses which theme elements the groove and the thumb come from.
+	 * @brief Chooses which theme elements the groove, the thumb and the fill come from.
 	 * @param track Element for the groove (default `SliderTrack`).
 	 * @param thumb Element for the thumb (default `SliderThumb`).
+	 * @param fill Element for the filled portion (default `SliderFill`).
 	 *
 	 * A scroll bar is a slider whose parts are `ScrollTrack`/`ScrollThumb`: a two-line difference,
-	 * not a second painting path.
+	 * not a second painting path. The `plain`, `gold` and `wedge` recipes the atlas generates are
+	 * the same story - one widget, three element triples.
 	 */
-	void setThemeElements(ThemeElement track, ThemeElement thumb) noexcept
+	void setThemeElements(ThemeElement track, ThemeElement thumb,
+						  ThemeElement fill = ThemeElement::SliderFill) noexcept
 	{
 		trackElement = track;
 		thumbElement = thumb;
+		fillElement = fill;
 	}
 	/** @brief Element the groove is drawn from. */
 	ThemeElement trackThemeElement() const noexcept { return trackElement; }
 	/** @brief Element the thumb is drawn from. */
 	ThemeElement thumbThemeElement() const noexcept { return thumbElement; }
+	/** @brief Element the filled portion is drawn from. */
+	ThemeElement fillThemeElement() const noexcept { return fillElement; }
+	/**
+	 * @brief Shows or hides the thumb.
+	 * @param visible False for a fader whose fill *is* the indicator (the wedge recipe).
+	 *
+	 * Hiding the thumb also changes the pointer mapping: with nothing to grab, the pointer's
+	 * position across the whole track is the value, instead of its offset from the thumb's centre.
+	 * That is the only disagreement between the two gestures, and it is deliberate.
+	 */
+	void setThumbVisible(bool visible) noexcept { drawThumb = visible; }
+	/** @brief Whether the thumb is drawn. */
+	bool thumbVisible() const noexcept { return drawThumb; }
+	/**
+	 * @brief Places the thumb along the *short* axis, as a fraction of the widget.
+	 * @param centreFraction Position of the thumb's centre; `0.5` is the middle (the default).
+	 *
+	 * A fader whose groove is not centred - the volume wedge puts it at 58..86% of the height -
+	 * needs its thumb in the groove, not in the middle of the slab. That is one number, so it is a
+	 * placement rather than a second thumb-drawing path.
+	 */
+	void setThumbBand(float centreFraction) noexcept { thumbCentre = centreFraction; }
+	/** @brief Where the thumb sits along the short axis, as a fraction. */
+	float thumbBand() const noexcept { return thumbCentre; }
 	///@}
 
 	/// @name Pointer state
@@ -260,6 +297,12 @@ private:
 	ThemeElement trackElement = ThemeElement::SliderTrack;
 	/** @brief Theme element the thumb is drawn from. */
 	ThemeElement thumbElement = ThemeElement::SliderThumb;
+	/** @brief Theme element the filled portion is drawn from. */
+	ThemeElement fillElement = ThemeElement::SliderFill;
+	/** @brief Whether the thumb is drawn. */
+	bool drawThumb = true;
+	/** @brief Thumb centre along the short axis, as a fraction of the widget. */
+	float thumbCentre = 0.5f;
 	/** @brief Direction the control travels in. */
 	SliderOrientation sliderOrientation = SliderOrientation::Horizontal;
 	/** @brief Fallback colours and proportions. */

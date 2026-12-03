@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "Headless.hpp"
 
 namespace JS {
 class Core;
@@ -166,8 +167,31 @@ private:
 	void installLabelLayout();
 	/** @brief Releases the widgets, then the context, then the host. */
 	void stopScript();
+
+	/** @brief Applies one scripted step per frame; a no-op unless `--headless` is on. */
+	void advanceHeadless();
+	/** @brief Serialises every widget and every painted caption as JSON. */
+	std::string describeGuiState() const;
+	/** @brief Writes @ref describeGuiState() to `<out>/<name>.json`. */
+	void writeGuiState(const std::string& name) const;
+	/** @brief Captures the window to `<out>/<name>.png` when the backend allows it. */
+	void captureFrame(const std::string& name);
+
+	/** @brief What `--headless` asked for; `enabled` is false in a normal run. */
+	Sandbox::HeadlessOptions headless;
+	/** @brief The scripted steps, in order. */
+	std::vector<Sandbox::HeadlessStep> headlessSteps;
+	/** @brief Index of the next step to apply. */
+	std::size_t headlessCursor = 0;
+	/** @brief Frames still to skip before the next step is applied. */
+	int headlessWait = 0;
+	/** @brief Name of the frame to capture, or empty. */
+	std::string pendingCapture;
+	/** @brief Frames to render before @ref pendingCapture is taken; the swapchain needs one. */
+	int pendingCaptureDelay = 0;
 public:
-	GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys);
+	GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys,
+			   Sandbox::HeadlessOptions headless = {});
 	/** @brief Releases the script before the window and the audio device go away. */
 	~GameSystem() override;
 
