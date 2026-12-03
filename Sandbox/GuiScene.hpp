@@ -36,6 +36,7 @@
 #include <Lotte/Gui/LteKeyEvent.hpp>
 #include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LtePopupHost.hpp>
+#include <Lotte/Gui/LteToolTip.hpp>
 #include <Lotte/Gui/LteSlider.hpp>
 #include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Gui/LteTexturedWidget.hpp>
@@ -683,6 +684,8 @@ private:
 	Lotte::Gui::RootNode root;
 	/** @brief The surface content that has to escape its owner draws on (see `popups()`). */
 	std::shared_ptr<Lotte::Gui::PopupHost> popupWidget;
+	/** @brief The one tooltip, above the pop-up host and never modal. */
+	std::shared_ptr<Lotte::Gui::ToolTip> toolTipWidget;
 	/** @brief Who has the keyboard and in what order Tab visits them. */
 	Lotte::Gui::FocusRouter focusRouter;
 	/** @brief Rebuilds the router's roots from the registered widgets. */

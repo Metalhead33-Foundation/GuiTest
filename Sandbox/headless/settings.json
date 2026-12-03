@@ -1,9 +1,14 @@
 {
-    "//": "Drives the settings screen at the default 640x480 window: open it, open the Game menu, switch to View, open the Resolution submenu and pick one, drag the master fader, open the resolution list and pick one, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiGL/Kaldi)",
+    "//": "Drives the settings screen at the default 640x480 window: open it, open the Game menu, switch to View, open the Resolution submenu and pick one, drag the splitter divider, drag the master fader, open the resolution list and pick one, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiGL/Kaldi)",
     "steps": [
         { "wait": 30 },
         { "state": "01-menu" },
         { "frame": "01-menu" },
+
+        { "move": [320, 262] },
+        { "wait": 40 },
+        { "state": "01b-settings-tooltip" },
+        { "frame": "01b-settings-tooltip" },
 
         { "click": [320, 262] },
         { "wait": 4 },
@@ -29,6 +34,16 @@
         { "wait": 6 },
         { "state": "02d-resolution-picked" },
         { "frame": "02d-resolution-picked" },
+
+        { "move": [320, 458] },
+        { "wait": 3 },
+        { "state": "02e-splitter-before" },
+        { "frame": "02e-splitter-before" },
+
+        { "drag": [320, 458, 420, 458] },
+        { "wait": 4 },
+        { "state": "02f-splitter-after" },
+        { "frame": "02f-splitter-after" },
 
         { "click": [430, 132] },
         { "wait": 4 },

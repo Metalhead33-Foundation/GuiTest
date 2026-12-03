@@ -1,6 +1,7 @@
 #include "GuiScene.hpp"
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/LteSplitter.hpp>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -228,6 +229,12 @@ GuiScene::GuiScene(Lotte::Gfx::ResourceFactory& factory) : factory(factory)
 	// is handed it through `popups()`; the scene only has to keep it alive and keep it sized.
 	popupWidget = std::make_shared<Lotte::Gui::PopupHost>();
 	root.addChild(popupWidget);
+	// The tooltip is the top layer: above the pop-up host, so a hint over an open menu is still
+	// readable, but click-through, so the menu keeps the press that dismisses it.
+	toolTipWidget = std::make_shared<Lotte::Gui::ToolTip>();
+	toolTipWidget->setZIndex(2000);
+	toolTipWidget->setTextPainter(textPainter());
+	root.addChild(toolTipWidget);
 }
 
 GuiScene::TexturePtr GuiScene::loadTexture(Elv::Io::System& io, const std::string& path)
@@ -313,7 +320,12 @@ void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
 			slider->setTheme(theme);
 		} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(widget.get())) {
 			bar->setTheme(theme);
+		} else if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(widget.get())) {
+			splitter->setTheme(theme);
 		}
+	}
+	if (toolTipWidget) {
+		toolTipWidget->setTheme(theme);
 	}
 }
 
@@ -489,6 +501,9 @@ void GuiScene::applyViewport()
 	if (popupWidget && canvasViewport) {
 		popupWidget->setBounds(glm::fvec2(0.0f), canvasViewport->resolution());
 	}
+	if (toolTipWidget && canvasViewport) {
+		toolTipWidget->setBounds(glm::fvec2(0.0f), canvasViewport->resolution());
+	}
 }
 
 void GuiScene::relayoutLabels()
@@ -576,6 +591,7 @@ void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 void GuiScene::setMousePosition(glm::fvec2 position)
 {
 	mouse = position;
+	Lotte::Gui::Widget* tooltipTarget = nullptr;
 	// Input routing is widget-generic and depth-first: a container's children are widgets too, and
 	// a combo box header that is never told the pointer left keeps its hover highlight forever.
 	// Every *visible* widget is told, hit or not - each one clears its own state when the local
@@ -588,8 +604,15 @@ void GuiScene::setMousePosition(glm::fvec2 position)
 		}
 		auto* widget = dynamic_cast<Lotte::Gui::Widget*>(&node);
 		if (widget != nullptr) {
+			if (toolTipWidget && widget == toolTipWidget.get()) {
+				return;
+			}
 			const bool inside = widget->contains(position);
 			widget->setFlag<Lotte::Gui::WidgetStateFlag::InMouseFocus>(inside);
+			if (inside && !widget->toolTip().empty()) {
+				// The deepest hinted widget wins; a child without a hint does not clear its parent's.
+				tooltipTarget = widget;
+			}
 			if (inside || widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
 				widget->onPointerMove(position - widget->topLeft());
 			}
@@ -605,11 +628,19 @@ void GuiScene::setMousePosition(glm::fvec2 position)
 	if (popupWidget->isOpen()) {
 		popupWidget->onPointerMove(position);
 	}
+	if (toolTipWidget) {
+		// A popup is a modal surface; a hint about the page underneath it is not useful while the
+		// pointer is on the popup, so only a page hover can arm the tooltip.
+		toolTipWidget->hover(popupWidget->isOpen() ? nullptr : tooltipTarget);
+	}
 }
 
 void GuiScene::setWheel(float notches, glm::fvec2 position)
 {
 	mouse = position;
+	if (toolTipWidget) {
+		toolTipWidget->hide();
+	}
 	// The wheel goes to the deepest widget under the pointer that claims it, which is what lets a
 	// combo box's open list scroll without the scene knowing what a combo box is.
 	Lotte::Gui::Widget* target = nullptr;
@@ -647,6 +678,11 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 	// The hover state is a property of the pointer, not of the button: refreshing it here keeps a
 	// click from leaving a widget highlighted when the pointer arrived without a motion event.
 	setMousePosition(position);
+	// A press dismisses a hint before it reaches anything: a tooltip that survived the click would
+	// cover the very control the click was aimed at.
+	if (toolTipWidget) {
+		toolTipWidget->hide();
+	}
 	// An open popup is the first thing the pointer can hit. `PopupHost::onClick` consumes a press
 	// inside its content and dismisses itself on one outside - and in both cases the event stops
 	// there, so the click that closed a drop-down cannot also press the control underneath.
@@ -688,6 +724,10 @@ void applyTextMeasurer(Lotte::Gui::Renderable& node, const Lotte::Gui::TextMeasu
 		input->setTextMeasurer(measurer);
 	} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(&node)) {
 		bar->setTextMeasurer(measurer);
+	} else if (auto* label = dynamic_cast<Lotte::Gui::Label*>(&node)) {
+		// A splitter pane is a label in the sandbox wrapper; the scene owns the measurer, so it hands
+		// it to every label it walks past as well as to the fields that need one for a caret.
+		label->setTextMeasurer(measurer);
 	}
 	node.iterateOverChildren(
 		[&measurer](Lotte::Gui::Renderable& child) { applyTextMeasurer(child, measurer); });
@@ -711,6 +751,11 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 		bar->setTextPainter(textPainter());
 		bar->setTheme(activeTheme);
 	}
+	if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(widget.get())) {
+		// The divider is the splitter's only painted part; its panes were styled when they were
+		// created, exactly like any other child the script owns.
+		splitter->setTheme(activeTheme);
+	}
 	buttons.push_back(widget);
 	root.addChild(widget);
 }
@@ -724,6 +769,10 @@ void GuiScene::setTextMeasurer(Lotte::Gui::TextMeasurer value)
 		if (widget) {
 			applyTextMeasurer(*widget, measurer);
 		}
+	}
+	if (toolTipWidget) {
+		toolTipWidget->setTextMeasurer(measurer);
+		toolTipWidget->setTextPainter(textPainter());
 	}
 }
 
@@ -897,6 +946,9 @@ Lotte::Gui::TextInput* GuiScene::focusedTextInput() const
 
 bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
 {
+	if (toolTipWidget) {
+		toolTipWidget->hide();
+	}
 	// An open popup is modal for the keyboard: while a drop-down is down, the arrows, Enter and
 	// Escape are the list's, and a key it does not want must not reach the field that was being
 	// edited before it opened.
@@ -915,18 +967,25 @@ glm::fvec4 GuiScene::popupOverlay() const
 {
 	glm::fvec2 minimum(0.0f);
 	glm::fvec2 maximum(-1.0f);
+	bool first = true;
+	const auto include = [&](const Lotte::Gui::Widget& level) {
+		const glm::fvec2 levelMin = glm::min(level.topLeft(), level.bottomRight());
+		const glm::fvec2 levelMax = glm::max(level.topLeft(), level.bottomRight());
+		minimum = first ? levelMin : glm::min(minimum, levelMin);
+		maximum = first ? levelMax : glm::max(maximum, levelMax);
+		first = false;
+	};
 	if (popupWidget && popupWidget->isOpen()) {
-		bool first = true;
 		for (const std::shared_ptr<Lotte::Gui::Widget>& level : popupWidget->contents()) {
-			if (!level) {
-				continue;
+			if (level) {
+				include(*level);
 			}
-			const glm::fvec2 levelMin = glm::min(level->topLeft(), level->bottomRight());
-			const glm::fvec2 levelMax = glm::max(level->topLeft(), level->bottomRight());
-			minimum = first ? levelMin : glm::min(minimum, levelMin);
-			maximum = first ? levelMax : glm::max(maximum, levelMax);
-			first = false;
 		}
+	}
+	// A tooltip is drawn above the pop-up host, so page captions under it have to be dropped from
+	// the text pass as well; its own caption is the last block and is never dropped.
+	if (toolTipWidget && toolTipWidget->isShown()) {
+		include(*toolTipWidget);
 	}
 	return glm::fvec4(minimum.x, minimum.y, maximum.x, maximum.y);
 }
@@ -945,12 +1004,18 @@ bool GuiScene::handleTextInput(std::string_view text)
 {
 	Lotte::Gui::TextInput* input = focusedTextInput();
 	if (input == nullptr || text.empty()) return false;
+	if (toolTipWidget) {
+		toolTipWidget->hide();
+	}
 	input->insertText(text);
 	return true;
 }
 
 void GuiScene::update(float deltaSeconds)
 {
+	if (toolTipWidget) {
+		toolTipWidget->tick(deltaSeconds);
+	}
 	std::function<void(Lotte::Gui::Renderable&)> visit = [&](Lotte::Gui::Renderable& node) {
 		if (auto* input = dynamic_cast<Lotte::Gui::TextInput*>(&node)) {
 			input->tick(deltaSeconds);

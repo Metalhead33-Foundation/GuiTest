@@ -447,6 +447,9 @@ SOURCES += \
     tests/GuiListSelectionTests.cpp \
     tests/GuiListViewTests.cpp \
     tests/GuiMenuTests.cpp \
+    tests/GuiSplitterTests.cpp \
+    tests/GuiToolTipTests.cpp \
+    tests/GuiListRowTests.cpp \
     tests/GuiAutoSizeTests.cpp \
     tests/GuiComboBoxTests.cpp \
     tests/GuiListBoxTests.cpp \

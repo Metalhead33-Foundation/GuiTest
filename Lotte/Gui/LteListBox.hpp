@@ -15,12 +15,13 @@
  *
  * - `currentIndex` - the selected row, `-1` when nothing is selected;
  * - `topIndex` - the first *fully visible* row, which is what scrolling actually changes;
- * - `itemHeight` - the row pitch, from @ref Lotte::Gui::ListBoxStyle.
+ * - `itemHeight` - the default row pitch, from @ref Lotte::Gui::ListBoxStyle.
  *
- * Everything else is derived: `visibleCount()` is how many rows fit, `contentHeight()` is
- * `itemCount * itemHeight`, and `scrollIntoView()` is the one place that adjusts `topIndex` so a
- * selection stays visible. A list with no items, or one shorter than its viewport, needs no special
- * case anywhere - the derived numbers are simply zero or equal.
+ * A row-height provider replaces the default pitch per row (an image list, a wrapped caption); the
+ * derived numbers then become sums rather than `count * pitch`, and a row is still identified by its
+ * index, so selection, keyboard and hit-testing keep their contracts. A list with no items, or one
+ * shorter than its viewport, needs no special case anywhere - the derived numbers are simply zero or
+ * equal.
  *
  * @section lte_listbox_input Input
  *
@@ -46,6 +47,7 @@
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -101,10 +103,36 @@ struct ListBoxStyle {
 	glm::fvec2 contentPadding { 3.0f, 4.0f };
 	/** @brief Horizontal padding between the frame and the text, in pixels. */
 	float textPadding = 8.0f;
+	/** @brief Gap between a row's icon and its text, in pixels. */
+	float rowIconGap = 6.0f;
 	/** @brief Inset of a row highlight from the row edges, so it never touches the frame. */
 	float highlightInset = 3.0f;
 	/** @brief Width of the scroll indicator, in pixels; zero hides it. */
 	float scrollIndicator = 4.0f;
+};
+
+/**
+ * @brief One row's optional image: an atlas region drawn at the row's left.
+ *
+ * The list does not own textures - the host binds one per quad - so an icon is the same pair of
+ * values a label's atlas content already uses: a binding plus a UV rectangle. A zero binding or a
+ * zero-size rectangle means "no icon", which is why a list that never sets one costs a struct that
+ * is all zeros.
+ */
+struct ListRowIcon {
+	/** @brief Texture and sampler to draw through. */
+	GuiTextureBinding binding;
+	/** @brief Atlas region, in normalized UVs. */
+	TextureCoordDuo coordinates;
+	/** @brief Drawn size in pixels; the UV rectangle's aspect is not forced. */
+	glm::fvec2 size { 0.0f };
+
+	/** @brief True when the icon has a texture, a non-empty UV rectangle and a visible size. */
+	bool visible() const noexcept
+	{
+		return binding.texture != 0u && coordinates.second.x > coordinates.first.x
+			&& coordinates.second.y > coordinates.first.y && size.x > 0.0f && size.y > 0.0f;
+	}
 };
 
 /**
@@ -117,6 +145,9 @@ struct ListBoxStyle {
 class MH_LOTTE_API ListBox : public Widget
 {
 public:
+	/** @brief Height of one row, in pixels; a provider is asked for every row the list needs. */
+	using RowHeightProvider = std::function<float(int)>;
+
 	/** @brief Creates an empty list. */
 	ListBox();
 
@@ -136,6 +167,28 @@ public:
 	std::size_t itemCount() const { return std::size_t(std::max(rowCount(), 0)); }
 	/** @brief One row's text, or an empty string for an index that does not exist. */
 	const std::string& itemText(int index) const noexcept;
+	/**
+	 * @brief Replaces the per-row height function; an empty function restores the fixed pitch.
+	 *
+	 * The provider is asked in row order whenever the list needs a geometry sum, so it may compute
+	 * from the row's content or return a constant. It is clamped to at least one pixel; a provider
+	 * that returns zero for a hidden row would collapse the list's arithmetic.
+	 */
+	void setRowHeightProvider(RowHeightProvider provider);
+	/** @brief The per-row height function, empty when the fixed pitch is used. */
+	const RowHeightProvider& rowHeightProvider() const noexcept { return heightProvider; }
+	/** @brief The height of @p index in pixels: the provider's answer, or the style pitch. */
+	float rowHeight(int index) const;
+	///@}
+
+	/// @name Row icons
+	///@{
+	/** @brief Replaces every row icon; extra entries are ignored and missing ones mean "no icon". */
+	void setRowIcons(std::vector<ListRowIcon> icons);
+	/** @brief Sets one row's icon; out-of-range is ignored. */
+	void setRowIcon(int index, const ListRowIcon& icon);
+	/** @brief One row's icon; an all-zero icon for an index that does not exist. */
+	const ListRowIcon& rowIcon(int index) const noexcept;
 	///@}
 
 	/// @name Selection and scrolling
@@ -179,13 +232,13 @@ public:
 	/** @brief Scrolls so @p index is the first visible row, clamped. */
 	void setTopIndex(int index);
 	/** @brief How many whole rows fit in the current rectangle. */
-	int visibleCount() const noexcept;
+	int visibleCount() const;
 	/** @brief Total height of all rows, in pixels. */
-	float contentHeight() const noexcept;
+	float contentHeight() const;
 	/** @brief The largest legal @ref topIndex(). */
-	int maximumTopIndex() const noexcept;
+	int maximumTopIndex() const;
 	/** @brief The row under @p offset, or `-1` outside the rows. */
-	int indexAt(const glm::fvec2& offset) const noexcept;
+	int indexAt(const glm::fvec2& offset) const;
 	/**
 	 * @brief The border widths the row art occupies at the current size, in pixels.
 	 *
@@ -338,7 +391,11 @@ private:
 	/** @brief Scrolls so @p index is fully visible. */
 	void ensureVisible(int index);
 	/** @brief True when @p index is inside the viewport. */
-	bool rowVisible(int index) const noexcept;
+	bool rowVisible(int index) const;
+	/** @brief The sum of every row's height before @p index, in pixels. */
+	float rowOffset(int index) const;
+	/** @brief The height the rows may occupy, in pixels. */
+	float viewportHeight() const noexcept;
 
 	/**
 	 * @brief The one place a press or a step becomes a selection change.
@@ -353,6 +410,10 @@ private:
 	std::vector<std::string> rowTexts;
 	/** @brief One flag per row: the selection is a set, and the row count is its size. */
 	std::vector<bool> selectedRows;
+	/** @brief Optional per-row heights; empty means the style's fixed pitch. */
+	RowHeightProvider heightProvider;
+	/** @brief Optional per-row images; short or empty means "no icon". */
+	std::vector<ListRowIcon> rowIcons;
 	/** @brief How many rows may be selected; see @ref selectionMode. */
 	SelectionMode mode = SelectionMode::One;
 	/** @brief The row a Shift range grows from, or `-1`. */

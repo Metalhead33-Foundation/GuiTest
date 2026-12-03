@@ -212,6 +212,10 @@ bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		button->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(
 			boolProperty(cx, options, "enabled", true));
 		button->setHidden(boolProperty(cx, options, "hidden", false));
+		JS::RootedValue tooltipValue(cx);
+		if (JS_GetProperty(cx, options, "tooltip", &tooltipValue) && tooltipValue.isString()) {
+			button->setToolTip(JsToNativeString(cx, tooltipValue.toString()));
+		}
 
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &ButtonClass.protoClass, *ButtonClass.prototype));

@@ -37,7 +37,9 @@
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
+#include "JS/Wrappers/GUI/JsGuiSplitter.hpp"
 #include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/LteSplitter.hpp>
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
@@ -724,6 +726,7 @@ void GameSystem::startScript()
 		JS::RegisterGuiCheckBoxClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiSplitterClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -808,6 +811,32 @@ void GameSystem::advanceHeadless()
 				handleMouseButtonEvent(press);
 				return;
 			}
+			case Sandbox::HeadlessStep::Kind::Drag: {
+				// A drag is a press, motion and a release. The motions are real events because a
+				// divider or a slider updates on motion, not on the press: one jump to the end would
+				// exercise the final state but never the gesture in between.
+				SDL_MouseButtonEvent event{};
+				event.type = SDL_MOUSEBUTTONDOWN;
+				event.button = SDL_BUTTON_LEFT;
+				event.clicks = 1;
+				event.x = int(step.point.x);
+				event.y = int(step.point.y);
+				handleMouseButtonEvent(event);
+				constexpr int Segments = 8;
+				for (int segment = 1; segment <= Segments; ++segment) {
+					SDL_MouseMotionEvent motion{};
+					motion.type = SDL_MOUSEMOTION;
+					const float t = float(segment) / float(Segments);
+					motion.x = int(step.point.x + (step.endPoint.x - step.point.x) * t);
+					motion.y = int(step.point.y + (step.endPoint.y - step.point.y) * t);
+					handleMouseMotionEvent(motion);
+				}
+				event.type = SDL_MOUSEBUTTONUP;
+				event.x = int(step.endPoint.x);
+				event.y = int(step.endPoint.y);
+				handleMouseButtonEvent(event);
+				return;
+			}
 			case Sandbox::HeadlessStep::Kind::Key:
 				if (guiScene && !step.text.empty()) {
 					guiScene->handleTextInput(step.text);
@@ -867,6 +896,10 @@ std::string GameSystem::describeGuiState() const
 						entry["type"] = "menubar";
 					} else if (dynamic_cast<const Lotte::Gui::Menu*>(&node) != nullptr) {
 						entry["type"] = "menu";
+					} else if (dynamic_cast<const Lotte::Gui::Splitter*>(&node) != nullptr) {
+						entry["type"] = "splitter";
+					} else if (dynamic_cast<const Lotte::Gui::ToolTip*>(&node) != nullptr) {
+						entry["type"] = "tooltip";
 					} else if (dynamic_cast<const Lotte::Gui::ScrollBar*>(&node) != nullptr) {
 						entry["type"] = "scrollbar";
 					} else if (dynamic_cast<const Lotte::Gui::Slider*>(&node) != nullptr) {
@@ -919,6 +952,16 @@ std::string GameSystem::describeGuiState() const
 					}
 					if (const auto* menu = dynamic_cast<const Lotte::Gui::Menu*>(&node)) {
 						entry["itemCount"] = int(menu->itemCount());
+					}
+					if (const auto* split = dynamic_cast<const Lotte::Gui::Splitter*>(&node)) {
+						entry["position"] = split->splitPosition();
+						entry["ratio"] = split->splitRatio();
+						entry["orientation"] = split->orientation()
+							== Lotte::Gui::SplitOrientation::Horizontal ? "horizontal" : "vertical";
+					}
+					if (const auto* tip = dynamic_cast<const Lotte::Gui::ToolTip*>(&node)) {
+						entry["text"] = tip->text();
+						entry["shown"] = tip->isShown();
 					}
 					widgets.push_back(std::move(entry));
 				}

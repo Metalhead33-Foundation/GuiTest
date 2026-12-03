@@ -77,6 +77,8 @@ SOURCES += \
     Gui/LteCheckBox.cpp \
     Gui/LteScrollBar.cpp \
     Gui/LteScrollArea.cpp \
+    Gui/LteSplitter.cpp \
+    Gui/LteToolTip.cpp \
     Gui/LteDial.cpp \
     Gui/LteTabber.cpp \
     Gui/LteDialog.cpp \
@@ -155,6 +157,8 @@ HEADERS += \
     Gui/LteRangeValue.hpp \
     Gui/LteScrollBar.hpp \
     Gui/LteScrollArea.hpp \
+    Gui/LteSplitter.hpp \
+    Gui/LteToolTip.hpp \
     Gui/LteTabber.hpp \
     Gui/LteDialog.hpp \
     Gui/LteComboBox.hpp \

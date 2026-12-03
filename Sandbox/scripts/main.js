@@ -99,7 +99,8 @@ const screens = {
 function addButton(screen, captionKey, rect, options = {}) {
     const enabled = options.enabled ?? true;
     const button = new GUI.Button({
-        x: rect.x, y: rect.y, width: rect.width, height: rect.height, enabled
+        x: rect.x, y: rect.y, width: rect.width, height: rect.height, enabled,
+        tooltip: options.tooltip
     });
     // A disabled entry cannot be clicked, so its caption has to look the part. The
     // theme already carries a muted style for that job, which is why the *role*
@@ -167,7 +168,8 @@ addLabel(screens.menu, {
 const entries = [
     { key: 'menu_new_game', enabled: false },
     { key: 'menu_load_game', enabled: false },
-    { key: 'menu_settings', enabled: true, onClick: () => showScreen('settings') },
+    { key: 'menu_settings', enabled: true, tooltip: t('menu_settings_tooltip'),
+        onClick: () => showScreen('settings') },
     { key: 'menu_credits', enabled: false },
     { key: 'menu_exit', enabled: true, onClick: () => System.quit() }
 ];
@@ -176,7 +178,7 @@ let nextY = 160;
 for (const entry of entries) {
     addButton(screens.menu, entry.key,
         { x: COLUMN_X, y: nextY, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
-        { enabled: entry.enabled, onClick: entry.onClick });
+        { enabled: entry.enabled, tooltip: entry.tooltip, onClick: entry.onClick });
     nextY += ROW_PITCH;
 }
 
@@ -475,6 +477,28 @@ addLabel(screens.settings, {
 addButton(screens.settings, 'menu_back',
     { x: COLUMN_X, y: NAME_Y + 78, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
     { enabled: true, onClick: () => showScreen('menu') });
+
+// 6f. The splitter demo: two labelled panes and a draggable divider, filling the bottom strip the
+//     rest of the settings layout leaves free. `tabStop: false` keeps the focus chain the focus
+//     capture pins unchanged; a production splitter would normally be a Tab stop, and the arrows
+//     move the divider by eight pixels (Shift: four steps). Dragging is the real gesture: a press
+//     on the divider, motion, release - which is what the headless `drag` step exists for.
+try {
+    const splitter = new GUI.Splitter({
+        x: MARGIN, y: 554, width: UI.width - 2 * MARGIN, height: 36,
+        orientation: 'vertical',
+        ratio: 0.5,
+        minSize: 120,
+        minExtra: 120,
+        thickness: 6,
+        tabStop: false,
+        first: { text: t('demo_left_pane'), align: 'centre' },
+        second: { text: t('demo_right_pane'), align: 'centre' }
+    });
+    screens.settings.widgets.push(splitter);
+} catch (error) {
+    print(`Splitter unavailable: ${error}`);
+}
 
 // 7. Start on the menu; the settings screen exists but is hidden.
 showScreen('menu');

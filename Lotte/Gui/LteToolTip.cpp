@@ -1,0 +1,246 @@
+#include "LteToolTip.hpp"
+#include "LteSkinDraw.hpp"
+#include <algorithm>
+#include <optional>
+
+namespace Lotte {
+namespace Gui {
+
+namespace {
+
+/** @brief The caption style: the tooltip element's own, then the tooltip role, then the fallback. */
+Text::TextAttributes captionAttributes(const Theme* theme, const ToolTipStyle& style)
+{
+	Text::TextAttributes attributes;
+	attributes.colour = style.text;
+	if (theme != nullptr) {
+		const WidgetState state = static_cast<WidgetState>(WidgetStateFlag::Enabled);
+		if (const std::optional<Text::TextAttributes> element =
+				theme->elementTextStyle(ThemeElement::ToolTip, state)) {
+			return *element;
+		}
+		if (const std::optional<Text::TextAttributes> role =
+				theme->textStyle(ThemeTextRole::ToolTip, state)) {
+			return *role;
+		}
+	}
+	return attributes;
+}
+
+} // namespace
+
+ToolTip::ToolTip()
+{
+	setFlag<WidgetStateFlag::Enabled>(true);
+}
+
+void ToolTip::setBounds(const glm::fvec2& topLeft, const glm::fvec2& bottomRight)
+{
+	boundPair[0] = glm::min(topLeft, bottomRight);
+	boundPair[1] = glm::max(topLeft, bottomRight);
+}
+
+void ToolTip::hover(Widget* widget)
+{
+	if (widget == suppressedTarget) {
+		// The hint for this widget already auto-popped; it stays away until the pointer leaves.
+		return;
+	}
+	suppressedTarget = nullptr;
+	if (widget == hoverTarget) {
+		return;
+	}
+	if (phase != Phase::Idle) {
+		hideInternal();
+	}
+	hoverTarget = widget;
+	waitElapsed = 0.0f;
+	if (widget == nullptr || widget->toolTip().empty()) {
+		hoverTarget = nullptr;
+		phase = Phase::Idle;
+		return;
+	}
+	// Coming back to the same widget quickly earns the short reshow delay; a new widget waits the
+	// full initial delay.
+	waitLimit = (widget == lastTarget && cooling <= style.reshowDelay) ? style.reshowDelay
+																	  : style.initialDelay;
+	phase = Phase::Waiting;
+}
+
+void ToolTip::tick(float deltaSeconds)
+{
+	if (deltaSeconds < 0.0f) {
+		return;
+	}
+	switch (phase) {
+	case Phase::Waiting:
+		waitElapsed += deltaSeconds;
+		if (waitElapsed >= waitLimit) {
+			show();
+		}
+		return;
+	case Phase::Shown:
+		shownElapsed += deltaSeconds;
+		if (shownElapsed >= style.autoPopDelay) {
+			// Stay away from this widget until the pointer has left it: a hint that pops back while
+			// the user is still there is covering the thing they are trying to read.
+			suppressedTarget = hoverTarget;
+			hideInternal();
+		}
+		return;
+	case Phase::Idle:
+		cooling += deltaSeconds;
+		return;
+	}
+}
+
+void ToolTip::hide()
+{
+	hideInternal();
+	suppressedTarget = nullptr;
+	lastTarget = nullptr;
+}
+
+void ToolTip::hideInternal()
+{
+	// Only a hint that actually *showed* counts as the "last" one for the reshow delay. Moving
+	// from a shown hint through a second widget that never reached its delay and back must still
+	// remember the first, or the quick return would pay the full initial delay again.
+	if (hoverTarget != nullptr && phase == Phase::Shown) {
+		lastTarget = hoverTarget;
+	}
+	hoverTarget = nullptr;
+	phase = Phase::Idle;
+	shownText.clear();
+	waitElapsed = 0.0f;
+	shownElapsed = 0.0f;
+	cooling = 0.0f;
+}
+
+void ToolTip::show()
+{
+	if (hoverTarget == nullptr) {
+		hideInternal();
+		return;
+	}
+	const std::string text = hoverTarget->toolTip();
+	if (text.empty()) {
+		hideInternal();
+		return;
+	}
+	const Text::TextAttributes attributes = captionAttributes(themedTheme, style);
+	glm::fvec2 measured(0.0f);
+	if (measurer) {
+		measured = measurer(text, attributes);
+	}
+	glm::fvec4 bands(std::max(style.frameWidth, 0.0f));
+	if (themedTheme != nullptr) {
+		if (const std::optional<ThemeSkin> skin = themedTheme->skin(ThemeElement::ToolTip,
+																   state())) {
+			if (skin->binding.texture != 0u) {
+				bands = clampedBorders(*skin, glm::fvec2(1.0e6f));
+			}
+		}
+	}
+	const glm::fvec2 padding(std::max(style.padding.x, 0.0f), std::max(style.padding.y, 0.0f));
+	const float width = std::max(style.minimumWidth,
+		measured.x + 2.0f * padding.x + bands.x + bands.z);
+	const float height = std::max(style.minimumHeight,
+		measured.y + 2.0f * padding.y + bands.y + bands.w);
+
+	// Above the widget by default, below it when there is no room above, and clamped in both axes.
+	const glm::fvec2 targetMinimum = glm::min(hoverTarget->topLeft(), hoverTarget->bottomRight());
+	const glm::fvec2 targetMaximum = glm::max(hoverTarget->topLeft(), hoverTarget->bottomRight());
+	float x = targetMinimum.x + (targetMaximum.x - targetMinimum.x - width) * 0.5f;
+	float y = targetMinimum.y - height - style.offset;
+	if (y < boundPair[0].y) {
+		y = targetMaximum.y + style.offset;
+	}
+	x = std::clamp(x, boundPair[0].x, std::max(boundPair[0].x, boundPair[1].x - width));
+	y = std::clamp(y, boundPair[0].y, std::max(boundPair[0].y, boundPair[1].y - height));
+	setPosition(glm::fvec2(x, y), glm::fvec2(x + width, y + height));
+
+	shownText = text;
+	phase = Phase::Shown;
+	shownElapsed = 0.0f;
+}
+
+bool ToolTip::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+					  std::uint8_t clicks)
+{
+	(void)offset;
+	(void)button;
+	(void)state;
+	(void)clicks;
+	hide();
+	// False is the contract: a tooltip is never allowed to eat the click that dismisses it.
+	return false;
+}
+
+void ToolTip::render(GuiRenderer& renderer)
+{
+	if (!visible()) {
+		return;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	if (maximum.x <= minimum.x || maximum.y <= minimum.y) {
+		return;
+	}
+	const auto flat = [&renderer](const glm::fvec2& near, const glm::fvec2& far,
+								  const glm::fvec4& colour) {
+		ColouredQuad quad;
+		quad.topLeft = near;
+		quad.bottomRight = far;
+		quad.colour = colour;
+		renderer.render(quad);
+	};
+	glm::fvec4 bands(std::max(style.frameWidth, 0.0f));
+	bool skinDrawn = false;
+	if (themedTheme != nullptr) {
+		if (const std::optional<ThemeSkin> skin = themedTheme->skin(ThemeElement::ToolTip, state())) {
+			if (skin->binding.texture != 0u) {
+				bands = clampedBorders(*skin, size());
+				drawSkin(renderer, *skin, minimum, maximum, glm::fvec4(1.0f), bands);
+				skinDrawn = true;
+			}
+		}
+	}
+	if (!skinDrawn) {
+		flat(minimum, maximum, style.background);
+		if (bands.x > 0.0f) {
+			flat(minimum, glm::fvec2(minimum.x + bands.x, maximum.y), style.frame);
+			flat(glm::fvec2(maximum.x - bands.z, minimum.y), maximum, style.frame);
+			flat(glm::fvec2(minimum.x + bands.x, minimum.y),
+				 glm::fvec2(maximum.x - bands.z, minimum.y + bands.y), style.frame);
+			flat(glm::fvec2(minimum.x + bands.x, maximum.y - bands.w),
+				 glm::fvec2(maximum.x - bands.z, maximum.y), style.frame);
+		}
+	}
+	if (!textPainter) {
+		return;
+	}
+	TextBlock block;
+	block.text = shownText;
+	block.attributes = captionAttributes(themedTheme, style);
+	const glm::fvec2 padding(std::max(style.padding.x, 0.0f), std::max(style.padding.y, 0.0f));
+	block.topLeft = glm::fvec2(minimum.x + bands.x + padding.x, minimum.y + bands.y + padding.y);
+	block.bottomRight = glm::fvec2(maximum.x - bands.z - padding.x,
+								   maximum.y - bands.w - padding.y);
+	block.align = LabelAlign::Left;
+	textPainter(block, renderer);
+}
+
+void ToolTip::iterateOverChildren(const ChildIterator& iterator)
+{
+	(void)iterator;
+}
+
+void ToolTip::iterateOverChildren(const ConstChildIterator& iterator) const
+{
+	(void)iterator;
+}
+
+} // namespace Gui
+} // namespace Lotte
+

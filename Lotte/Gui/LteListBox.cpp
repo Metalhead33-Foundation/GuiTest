@@ -31,6 +31,33 @@ const std::string& ListBox::itemText(int index) const noexcept
 	return index >= 0 && index < rowCount() ? rowText(index) : empty;
 }
 
+void ListBox::setRowHeightProvider(RowHeightProvider provider)
+{
+	heightProvider = std::move(provider);
+	clampView();
+}
+
+void ListBox::setRowIcons(std::vector<ListRowIcon> icons)
+{
+	rowIcons = std::move(icons);
+	rowIcons.resize(std::size_t(std::max(rowCount(), 0)));
+}
+
+void ListBox::setRowIcon(int index, const ListRowIcon& icon)
+{
+	if (index < 0 || index >= rowCount()) {
+		return;
+	}
+	rowIcons.resize(std::size_t(std::max(rowCount(), 0)));
+	rowIcons[std::size_t(index)] = icon;
+}
+
+const ListRowIcon& ListBox::rowIcon(int index) const noexcept
+{
+	static const ListRowIcon empty;
+	return index >= 0 && index < int(rowIcons.size()) ? rowIcons[std::size_t(index)] : empty;
+}
+
 int ListBox::rowCount() const
 {
 	return int(rowTexts.size());
@@ -42,24 +69,80 @@ const std::string& ListBox::rowText(int index) const
 	return index >= 0 && index < int(rowTexts.size()) ? rowTexts[std::size_t(index)] : empty;
 }
 
-int ListBox::visibleCount() const noexcept
+int ListBox::visibleCount() const
+{
+	const float height = viewportHeight();
+	if (height <= 0.0f) {
+		return 0;
+	}
+	if (!heightProvider) {
+		// Capacity, not "rows that exist": an empty list still has room for N rows, and the page
+		// arithmetic, the combo box's popup height and the maximum top index all rely on that.
+		return int(std::floor(height / std::max(style.itemHeight, 1.0f)));
+	}
+	const int rows = rowCount();
+	if (rows == 0) {
+		return int(std::floor(height / std::max(style.itemHeight, 1.0f)));
+	}
+	float remaining = height;
+	int count = 0;
+	for (int index = top; ; ++index) {
+		// Beyond the last row the list keeps using the last row's height, so a short list still
+		// reports the room it has for hypothetical rows (the same answer the fixed pitch gives).
+		const float row = rowHeight(std::min(index, rows - 1));
+		if (row > remaining + 0.5f) {
+			break;
+		}
+		remaining -= row;
+		++count;
+	}
+	return count;
+}
+
+float ListBox::viewportHeight() const noexcept
 {
 	const glm::fvec4 border = frameBorders();
 	const float padding = std::max(style.contentPadding.y, 0.0f) * 2.0f;
-	const float height =
-		std::max(size().y - border.y - border.w - padding - contentTopInset(), 0.0f);
-	const float pitch = std::max(style.itemHeight, 1.0f);
-	return int(std::floor(height / pitch));
+	return std::max(size().y - border.y - border.w - padding - contentTopInset(), 0.0f);
 }
 
-float ListBox::contentHeight() const noexcept
+float ListBox::rowHeight(int index) const
 {
-	return float(rowCount()) * std::max(style.itemHeight, 1.0f);
+	const float height = heightProvider ? heightProvider(index) : style.itemHeight;
+	return std::max(height, 1.0f);
 }
 
-int ListBox::maximumTopIndex() const noexcept
+float ListBox::rowOffset(int index) const
+{
+	float offset = 0.0f;
+	const int last = std::min(index, rowCount());
+	for (int row = 0; row < last; ++row) {
+		offset += rowHeight(row);
+	}
+	return offset;
+}
+
+float ListBox::contentHeight() const
+{
+	float height = 0.0f;
+	for (int index = 0; index < rowCount(); ++index) {
+		height += rowHeight(index);
+	}
+	return height;
+}
+
+int ListBox::maximumTopIndex() const
 {
 	const int rows = rowCount();
+	if (heightProvider) {
+		// Variable rows have no single "rows per viewport": the last row can always be the top one
+		// and still be seen, so the list may scroll that far - unless everything fits, in which case
+		// there is nothing to scroll and a stale top would leave blank space above the rows.
+		if (contentHeight() <= viewportHeight()) {
+			return 0;
+		}
+		return std::max(0, rows - 1);
+	}
 	const int visible = std::max(visibleCount(), 1);
 	return std::max(0, rows - visible);
 }
@@ -73,6 +156,7 @@ void ListBox::clampView()
 	// The selection follows the item list: a row that no longer exists cannot stay selected, and a
 	// list that grew has room for it again.
 	selectedRows.resize(std::size_t(std::max(rowCount(), 0)), false);
+	rowIcons.resize(std::size_t(std::max(rowCount(), 0)));
 	anchor = rows == 0 ? -1 : std::clamp(anchor, -1, rows - 1);
 	if (mode == SelectionMode::NoSelection) {
 		std::fill(selectedRows.begin(), selectedRows.end(), false);
@@ -278,11 +362,18 @@ void ListBox::setTopIndex(int index)
 
 void ListBox::ensureVisible(int index)
 {
-	const int visible = std::max(visibleCount(), 1);
 	if (index < top) {
 		setTopIndex(index);
-	} else if (index >= top + visible) {
-		setTopIndex(index - visible + 1);
+		return;
+	}
+	const float viewport = viewportHeight();
+	int candidate = top;
+	while (candidate < index
+		&& (rowOffset(index) + rowHeight(index) - rowOffset(candidate)) > viewport) {
+		++candidate;
+	}
+	if (candidate != top) {
+		setTopIndex(candidate);
 	}
 }
 
@@ -298,33 +389,40 @@ void ListBox::rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) c
 	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
 	const glm::fvec4 border = frameBorders();
 	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
-	const float pitch = std::max(style.itemHeight, 1.0f);
 	const float y = minimum.y + border.y + padding.y + contentTopInset()
-		+ float(index - top) * pitch;
+		+ (rowOffset(index) - rowOffset(top));
 	topLeft = glm::fvec2(minimum.x + border.x + padding.x, y);
-	bottomRight = glm::fvec2(maximum.x - border.z - padding.x, y + pitch);
+	bottomRight = glm::fvec2(maximum.x - border.z - padding.x, y + rowHeight(index));
 }
 
-bool ListBox::rowVisible(int index) const noexcept
+bool ListBox::rowVisible(int index) const
 {
-	return index >= top && index < top + visibleCount();
+	const float viewport = viewportHeight();
+	const float start = rowOffset(index) - rowOffset(top);
+	return index >= top && start >= -0.5f && start + rowHeight(index) <= viewport + 0.5f;
 }
 
-int ListBox::indexAt(const glm::fvec2& offset) const noexcept
+int ListBox::indexAt(const glm::fvec2& offset) const
 {
 	if (!contains(topLeft() + offset) || rowCount() == 0) {
 		return -1;
 	}
 	const glm::fvec4 border = frameBorders();
 	const float padding = std::max(style.contentPadding.y, 0.0f);
-	const float pitch = std::max(style.itemHeight, 1.0f);
 	// A point on the padding is no row: the gap exists so the first row does not start on the rim.
 	const float local = offset.y - border.y - padding - contentTopInset();
 	if (local < 0.0f) {
 		return -1;
 	}
-	const int row = top + int(std::floor(local / pitch));
-	return row >= 0 && row < rowCount() ? row : -1;
+	float cursor = 0.0f;
+	for (int index = top; index < rowCount(); ++index) {
+		const float height = rowHeight(index);
+		if (local < cursor + height) {
+			return index;
+		}
+		cursor += height;
+	}
+	return -1;
 }
 
 bool ListBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
@@ -526,12 +624,14 @@ void ListBox::render(GuiRenderer& renderer)
 							  contentTopLeft.y + contentTopInset()),
 				   attributes);
 
-	const int last = std::min(rowCount(), top + visibleCount() + 1);
-	for (int index = top; index < last; ++index) {
+	for (int index = top; index < rowCount(); ++index) {
 		glm::fvec2 rowTopLeft;
 		glm::fvec2 rowBottomRight;
 		rowRect(index, rowTopLeft, rowBottomRight);
-		if (rowBottomRight.y <= minimum.y || rowTopLeft.y >= maximum.y) {
+		if (rowTopLeft.y >= maximum.y) {
+			break;
+		}
+		if (rowBottomRight.y <= minimum.y) {
 			continue;
 		}
 		const bool selected = isSelected(index);
@@ -556,7 +656,8 @@ void ListBox::render(GuiRenderer& renderer)
 			 style.frame * glm::fvec4(1.0f, 1.0f, 1.0f, 0.35f));
 		const float thumbHeight = std::max(12.0f, viewport * viewport / total);
 		const float travel = viewport - thumbHeight;
-		const float thumbTop = innerTop + travel * (float(top) / float(maximumTopIndex()));
+		const float fraction = total > 0.0f ? std::clamp(rowOffset(top) / total, 0.0f, 1.0f) : 0.0f;
+		const float thumbTop = innerTop + travel * fraction;
 		quad(glm::fvec2(trackLeft, thumbTop),
 			 glm::fvec2(maximum.x - edges.z - padding.x, thumbTop + thumbHeight), style.frame);
 	}
@@ -583,7 +684,28 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 							 const Lotte::Text::TextAttributes& attributes)
 {
 	(void)selected;
-	if (!textPainter || index < 0 || index >= rowCount() || rowText(index).empty()) {
+	if (index < 0 || index >= rowCount()) {
+		return;
+	}
+	// The icon is content, not decoration: it is drawn before the caption and the caption starts
+	// after it. A row without an icon costs one all-zero struct and no quad.
+	float textLeft = topLeft.x + style.textPadding;
+	const ListRowIcon& icon = rowIcon(index);
+	if (icon.visible()) {
+		const float height = std::min(icon.size.y, std::max(bottomRight.y - topLeft.y, 1.0f));
+		const float width = icon.size.x * (height / icon.size.y);
+		const float iconTop = topLeft.y + (bottomRight.y - topLeft.y - height) * 0.5f;
+		ColouredTexturedQuad quad;
+		quad.topLeft = glm::fvec2(textLeft, iconTop);
+		quad.bottomRight = glm::fvec2(textLeft + width, iconTop + height);
+		quad.uv[0] = icon.coordinates.first;
+		quad.uv[1] = icon.coordinates.second;
+		quad.binding = icon.binding;
+		quad.colour = glm::fvec4(1.0f);
+		renderer.render(quad);
+		textLeft += width + std::max(style.rowIconGap, 0.0f);
+	}
+	if (!textPainter || rowText(index).empty()) {
 		return;
 	}
 	const glm::fvec2 minimum = glm::min(this->topLeft(), this->bottomRight());
@@ -597,7 +719,7 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 		block.attributes.colour = style.itemTextHover;
 		block.attributes.underline = true;
 	}
-	block.topLeft = glm::fvec2(topLeft.x + style.textPadding, std::max(topLeft.y, minimum.y));
+	block.topLeft = glm::fvec2(textLeft, std::max(topLeft.y, minimum.y));
 	block.bottomRight = glm::fvec2(bottomRight.x - style.textPadding,
 								  std::min(bottomRight.y, maximum.y));
 	block.align = LabelAlign::Left;

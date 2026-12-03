@@ -37,6 +37,7 @@
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace Lotte {
 namespace Gui {
@@ -184,6 +185,18 @@ public:
 	/** @brief True while this widget has the keyboard focus. */
 	virtual bool hasFocus() const noexcept { return getFlag(WidgetStateFlag::Focused); }
 	/**
+	 * @brief Sets the short hint a tooltip shows while the pointer rests on this widget.
+	 * @param text Hint text; an empty string removes it.
+	 *
+	 * The text lives on the widget because that is where the author of the control knows what it
+	 * means; the timer and the pop-up geometry are the scene's (or a host's) job. A widget that
+	 * never sets one costs a string that is empty, and a container that does not forward hover does
+	 * not grow a special case.
+	 */
+	void setToolTip(std::string text) { toolTipText = std::move(text); }
+	/** @brief The hint a tooltip shows for this widget, or an empty string. */
+	const std::string& toolTip() const noexcept { return toolTipText; }
+	/**
 	 * @brief Gives or takes the keyboard focus.
 	 * @param value New focus.
 	 *
@@ -321,6 +334,8 @@ private:
 	int tabIndex_ = 0;
 	/** @brief Modifiers held when the last pointer event was delivered; see @ref pointerModifiers. */
 	KeyModifiers pointerModifiers_ = 0;
+	/** @brief Hint a tooltip shows for this widget; see @ref setToolTip. */
+	std::string toolTipText;
 	/** @brief Top-left corner in pixels. */
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */

@@ -204,6 +204,15 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
 		} else if (entry.contains("click")) {
 			step.kind = HeadlessStep::Kind::Click;
 			step.point = pointOf(entry, "click");
+		} else if (entry.contains("drag")) {
+			step.kind = HeadlessStep::Kind::Drag;
+			const auto& drag = entry.at("drag");
+			if (!drag.is_array() || drag.size() < 4 || !drag[0].is_number()
+				|| !drag[1].is_number() || !drag[2].is_number() || !drag[3].is_number()) {
+				continue;
+			}
+			step.point = glm::fvec2(float(drag[0].get<double>()), float(drag[1].get<double>()));
+			step.endPoint = glm::fvec2(float(drag[2].get<double>()), float(drag[3].get<double>()));
 		} else if (entry.contains("key")) {
 			step.kind = HeadlessStep::Kind::Key;
 			step.text = stringOf(entry, "key", std::string());

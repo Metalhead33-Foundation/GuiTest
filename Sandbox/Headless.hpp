@@ -90,10 +90,18 @@ Lotte::Gui::KeyEvent keyEventFromName(std::string_view name);
 
 /** @brief One scripted interaction. */
 struct HeadlessStep {
-	/** @brief What the step does; the JSON keys map one to one. */
+	/**
+	 * @brief What the step does; the JSON keys map one to one.
+	 *
+	 * `Drag` is the pointer gesture the step vocabulary was missing: a press at `point`, a handful
+	 * of interpolated motions, and a release at `endPoint`. A click cannot exercise a divider, a
+	 * slider thumb or a scroll bar thumb, because every one of them needs motion *between* the press
+	 * and the release; a real window never delivers that in one event either.
+	 */
 	enum class Kind {
 		Move,  /**< Move the pointer to @ref point. */
 		Click, /**< Press and release the primary button at @ref point. */
+		Drag,  /**< Press at @ref point, move to @ref endPoint, release there. */
 		Key,   /**< Type @ref text into the focused field. */
 		Press, /**< Press the key named in `text`: `tab`, `shift+tab`, `enter`, `space`. */
 		Wait,  /**< Render @ref frames frames and do nothing else. */
@@ -103,8 +111,10 @@ struct HeadlessStep {
 
 	/** @brief What to do. */
 	Kind kind = Kind::Wait;
-	/** @brief Window-pixel position for @ref Kind::Move and @ref Kind::Click. */
+	/** @brief Window-pixel position for @ref Kind::Move, @ref Kind::Click and a drag's start. */
 	glm::fvec2 point = glm::fvec2(0.0f);
+	/** @brief Window-pixel release position for @ref Kind::Drag. */
+	glm::fvec2 endPoint = glm::fvec2(0.0f);
 	/** @brief Text to type, or the output name of a state/frame step. */
 	std::string text;
 	/** @brief Frames to skip for @ref Kind::Wait. */

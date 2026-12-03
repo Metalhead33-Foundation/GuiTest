@@ -102,6 +102,15 @@ on it, a hovered row is drawn like a hovered `Button`, and the selected row like
 new theme element was needed for that - the vocabulary already had the states, and a theme that
 styles its buttons gets a styled list.
 
+A row is not necessarily one pitch high, nor only text. `setRowHeightProvider()` replaces the fixed
+`itemHeight` with a function of the row index; the row index remains the identity, while
+`visibleCount()` becomes a fit calculation, `contentHeight()` a sum, and `rowRect()`, `indexAt()` and
+`ensureVisible()` use prefix offsets. `maximumTopIndex()` lets the last row become the top one, which
+is what a provider with no uniform pitch implies. `ListRowIcon` adds an atlas region to a row: the
+single-column content draws it at the row's left and starts the caption after it, and the icon vector
+is kept aligned with the item list. A list view's cells are still its own business, so per-cell
+images remain a later list-view feature.
+
 ### 4.1 A list view is the same list
 
 A view differs in exactly two places - a header strip above the rows, and one text block per cell
@@ -349,7 +358,31 @@ Rows keep the theme vocabulary: `MenuItem` is asked for `InMouseFocus` on the cu
 `Menu` element, the strip the `MenuBar` one. No new state bit was needed, and an unthemed menu falls
 back to `MenuStyle`/`MenuBarStyle`.
 
-## 11. Text selection is a range, not two carets
+## 11. A splitter divides; a tooltip is a clock
+
+A **splitter** is the first container whose children are placed by it rather than by the caller.
+It owns one pixel position with two constraints (`minSize`, `minExtra`), gives the divider a band of
+its own, and positions two arbitrary widgets on either side. A press on the divider starts a drag
+with the grab offset preserved; a press anywhere else is forwarded to the pane under it. The arrows
+move the divider when the splitter has focus, Home/End go to the limits, and `setSplitRatio()` is the
+proportional request while the stored value stays in pixels - a resize clamps a pane the user chose
+rather than silently re-proportioning it. The divider is a `Panel` in the existing theme vocabulary
+(hover `InMouseFocus`, drag `Clicked`, keyboard `Focused`), so no splitter-specific element exists.
+**Docking** remains later: it is a question about a parent-owned layout, and the tree still has no
+parent pointer or ordered child list to re-flow.
+
+A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
+lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
+pop-up host, and feeds it the hovered widget and the frame delta. The clock has three states -
+waiting `initialDelay`, shown for `autoPopDelay`, idle - plus two policies that keep hints from
+being noise: after an auto-pop the same widget stays suppressed until the pointer leaves it, and a
+quick return to the last *shown* widget waits only `reshowDelay`. Placement is above the widget,
+flipped below at the top edge and clamped to the window. Click-through is the contract that keeps it
+out of the input model: `onClick()` hides and returns **false**, and the scene hides it on every
+press, key and wheel, so the press still reaches the control underneath. Word wrapping and a title
+line remain later; a hint is one line here.
+
+## 12. Text selection is a range, not two carets
 
 The field's selection is **an anchor and a caret**, not a second independent pair of numbers.
 A plain move carries the anchor with the caret; a Shift+move or a drag leaves it behind, and
@@ -378,17 +411,18 @@ platform clipboard, so a test (and the sandbox) supplies one string. Ctrl+A/C/X/
 keys whose identity cannot come from the text event, which is why `KeyEvent` gained a printable
 `character` for chords - a letter typed without a modifier still travels as text.
 
-## 12. What is next, in order
+## 13. What is next, in order
 
-1. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one
-   of them is "content bigger than the viewport" plus a scroll model.
-2. **A tooltip**: the pop-up surface with a timeout and no input routing (the host already has
-   the stack; what it lacks is a clock and a click-through mode).
-3. **Icon and image lists**: an image per row, which is a texture region plus the same row model,
-   and variable row heights for a list that measures its own rows.
+1. **Docking and a general layout engine**: a parent pointer, an ordered child list and the rule
+   that places children; the splitter divides a rectangle, it does not re-flow a tree.
+2. **Nested containers with pages**: a tree view, and a tab control that owns pages instead of a
+   strip - both need a child list the scene can walk and hide as a unit.
+3. **Editor refinements**: undo, word/paragraph selection and Control+arrow movement (all need the
+   text break iterator), plus tooltip word wrapping and menu mnemonics/overflow.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), text selection (§11) and menus (§10).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus (§10), the splitter and the tooltip
+(§11), text selection (§12), variable list row heights and row icons (§4).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -404,7 +438,8 @@ usable in-game GUI.
 
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
-  `LteControlPaint.hpp`, `LteKeyEvent.hpp` - the declarations this note describes.
+  `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp` - the declarations
+  this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row
