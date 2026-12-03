@@ -1,0 +1,464 @@
+/**
+ * @file GuiMenuTests.cpp
+ * @brief Menus, submenus and the pop-up stack they live on.
+ *
+ * A menu breaks the single-popup assumption, so the first tests are about the host: two levels,
+ * Escape closing one at a time, and an outside press that dismisses the whole stack while telling
+ * the bar where it landed. Then the menu's own arithmetic (rows, separators, submenu markers),
+ * its keyboard and pointer behaviour, and finally the bar that opens it.
+ */
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/Gui/LteLabel.hpp>
+#include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/LtePopupHost.hpp>
+#include <Lotte/Text/LteUtf.hpp>
+#include <glm/glm.hpp>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gui;
+
+/** @brief Renderer that accepts every primitive and records none. */
+class SilentRenderer : public GuiRenderer {
+public:
+	void render(const ColouredQuad&) override {}
+	void render(const GradientQuad&) override {}
+	void render(const ColouredTriangle&) override {}
+	void render(const GradientTriangle&) override {}
+	void render(const ColouredLine&) override {}
+	void render(const GradientLine&) override {}
+	void render(const TexturedQuad&) override {}
+	void render(const ColouredTexturedQuad&) override {}
+	void render(const GradientTexturedQuad&) override {}
+	void flush() override {}
+};
+
+/** @brief Paints text by remembering the block. */
+struct RecordingPainter {
+	std::vector<TextBlock> blocks;
+	TextPainter painter()
+	{
+		return [this](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); };
+	}
+};
+
+/** @brief Every code point is eight pixels wide and one line is sixteen tall. */
+glm::fvec2 eightBySixteen(const std::string& text, const Lotte::Text::TextAttributes&)
+{
+	return glm::fvec2(float(Lotte::Text::decodeUtf8(text).size()) * 8.0f, 16.0f);
+}
+
+/** @brief Places a widget on a fixed rectangle. */
+void place(Widget& widget, float left, float top, float right, float bottom)
+{
+	widget.setPosition(glm::fvec2(left, top), glm::fvec2(right, bottom));
+}
+
+/** @brief A key press with no modifiers. */
+KeyEvent key(KeyCode code)
+{
+	KeyEvent event;
+	event.code = code;
+	return event;
+}
+
+} // namespace
+
+TEST_CASE("A pop-up host keeps a stack, and Escape peels one level at a time",
+		  "[gui][menu][popup]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(400.0f, 300.0f));
+	auto base = std::make_shared<Label>();
+	place(*base, 10.0f, 10.0f, 110.0f, 50.0f);
+	auto child = std::make_shared<Label>();
+	place(*child, 110.0f, 18.0f, 210.0f, 58.0f);
+
+	std::vector<Widget*> closed;
+	int dismissals = 0;
+	glm::fvec2 dismissPoint(-1.0f);
+	host.levelClosed.connect([&closed](Widget* widget) { closed.push_back(widget); });
+	host.dismissed.connect([&dismissals] { ++dismissals; });
+	host.dismissedAt.connect([&dismissPoint](glm::fvec2 point) { dismissPoint = point; });
+
+	host.open(base);
+	host.push(child);
+	CHECK(host.depth() == 2);
+	CHECK(host.content() == child.get());
+	CHECK(host.widgetAt(glm::fvec2(20.0f, 20.0f)) == base.get());
+	// The submenu overlaps its parent's edge; the topmost level owns the press.
+	CHECK(host.widgetAt(glm::fvec2(115.0f, 30.0f)) == child.get());
+
+	// A release outside does not dismiss: the press is the decision, and the release belongs to the
+	// level the press reached even when the pointer has left it.
+	(void)host.onClick(glm::fvec2(120.0f, 30.0f), 0, 1, 1);
+	(void)host.onClick(glm::fvec2(300.0f, 200.0f), 0, 0, 1);
+	CHECK(host.depth() == 2);
+	CHECK(dismissals == 0);
+
+	// Escape closes the child and leaves the parent; the last Escape dismisses the stack.
+	CHECK(host.keyPress(key(KeyCode::Escape)));
+	CHECK(host.depth() == 1);
+	CHECK(host.content() == base.get());
+	CHECK(dismissals == 0);
+	REQUIRE(closed.size() == 1);
+	CHECK(closed[0] == child.get());
+	CHECK(host.keyPress(key(KeyCode::Escape)));
+	CHECK_FALSE(host.isOpen());
+	CHECK(dismissals == 1);
+	REQUIRE(closed.size() == 2);
+	CHECK(closed[1] == base.get());
+
+	// Tab leaves every level at once and hands the key back.
+	closed.clear();
+	dismissals = 0;
+	host.open(base);
+	host.push(child);
+	CHECK_FALSE(host.keyPress(key(KeyCode::Tab)));
+	CHECK_FALSE(host.isOpen());
+	CHECK(dismissals == 1);
+	CHECK(closed.size() == 2);
+
+	// A press outside *every* level reports where it landed and then dismisses the stack.
+	closed.clear();
+	dismissals = 0;
+	host.open(base);
+	host.push(child);
+	CHECK(host.onClick(glm::fvec2(300.0f, 200.0f), 0, 1, 1));
+	CHECK_FALSE(host.isOpen());
+	CHECK(dismissals == 1);
+	CHECK(dismissPoint == glm::fvec2(300.0f, 200.0f));
+	CHECK(closed.size() == 2);
+
+	// Replacing the stack reports the removed levels but is not a dismissal: the caller took the
+	// surface over.
+	closed.clear();
+	dismissals = 0;
+	host.open(base);
+	host.push(child);
+	host.open(child);
+	CHECK(host.depth() == 1);
+	CHECK(closed.size() == 2);
+	CHECK(dismissals == 0);
+	CHECK(host.closeContent(base.get()) == false);
+	CHECK(host.closeContent(child.get()) == true);
+	CHECK_FALSE(host.isOpen());
+}
+
+TEST_CASE("A menu sizes itself from its items and lays its rows out inside the frame",
+		  "[gui][menu]")
+{
+	Menu menu;
+	menu.setTextMeasurer(eightBySixteen);
+	auto submenu = std::make_shared<Menu>();
+	submenu->addItem("Nested");
+	menu.addSubmenu("Alpha", submenu);
+	menu.addSeparator();
+	menu.addItem("Beta");
+	menu.addItem("Disabled");
+	menu.setItemEnabled(3, false);
+
+	// 3 rows of 26 + a 9-pixel separator + two 1-pixel bands + 4 pixels of padding above and below.
+	CHECK(menu.preferredSize() == glm::fvec2(160.0f, 97.0f));
+	place(menu, 100.0f, 100.0f, 260.0f, 197.0f);
+
+	const Lotte::Gfx::PixelRect first = menu.itemRect(0);
+	CHECK(first.x == 105.0f);
+	CHECK(first.y == 105.0f);
+	CHECK(first.width == 150.0f);
+	CHECK(first.height == 26.0f);
+	const Lotte::Gfx::PixelRect separator = menu.itemRect(1);
+	CHECK(separator.y == 131.0f);
+	CHECK(separator.height == 9.0f);
+	const Lotte::Gfx::PixelRect third = menu.itemRect(2);
+	CHECK(third.y == 140.0f);
+	CHECK(third.height == 26.0f);
+	const Lotte::Gfx::PixelRect fourth = menu.itemRect(3);
+	CHECK(fourth.y == 166.0f);
+
+	// A pointer maps to the row it is in, separator included; the current row starts at the first
+	// selectable one and skips the separator and the disabled row.
+	CHECK(menu.itemAt(glm::fvec2(10.0f, 10.0f)) == 0);
+	CHECK(menu.itemAt(glm::fvec2(10.0f, 35.0f)) == 1);
+	CHECK(menu.itemAt(glm::fvec2(10.0f, 70.0f)) == 3);
+	CHECK(menu.itemAt(glm::fvec2(10.0f, 200.0f)) == -1);
+	CHECK(menu.currentIndex() == 0);
+	CHECK(menu.firstSelectableIndex() == 0);
+
+	menu.keyPress(key(KeyCode::Down));
+	CHECK(menu.currentIndex() == 2);
+	// The next step skips the disabled row and wraps to the first selectable one; there is no row 4.
+	menu.keyPress(key(KeyCode::Down));
+	CHECK(menu.currentIndex() == 0);
+	CHECK(menu.keyPress(key(KeyCode::End)));
+	CHECK(menu.currentIndex() == 2);
+	CHECK(menu.keyPress(key(KeyCode::Home)));
+	CHECK(menu.currentIndex() == 0);
+}
+
+
+TEST_CASE("Right opens a submenu, Left and Escape peel it off, Enter commits",
+		  "[gui][menu][popup]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(800.0f, 600.0f));
+	auto submenu = std::make_shared<Menu>();
+	submenu->addItem("A");
+	submenu->addItem("B");
+	auto root = std::make_shared<Menu>();
+	root->setTextMeasurer(eightBySixteen);
+	root->addItem("One");
+	root->addSubmenu("Sub", submenu);
+	root->addItem("Three");
+	place(*root, 100.0f, 100.0f, 300.0f, 184.0f);
+	root->setPopupHost(&host);
+
+	int committed = -1;
+	submenu->triggered.connect([&committed](Menu*, int index) { committed = index; });
+
+	host.open(root);
+	REQUIRE(host.depth() == 1);
+	root->setCurrentIndex(1);
+	CHECK(root->keyPress(key(KeyCode::Right)));
+	CHECK(host.depth() == 2);
+	CHECK(host.content() == submenu.get());
+	CHECK(submenu->isOpen());
+	CHECK(submenu->currentIndex() == 0);
+	// The child sits beside its parent, and its first row lines up with the row that opened it.
+	CHECK(submenu->topLeft().x >= root->bottomRight().x - 1.0f);
+	CHECK(submenu->topLeft().y <= root->itemRect(1).y);
+
+	// Escape closes the child only; the parent is still there and can reopen it.
+	CHECK(host.keyPress(key(KeyCode::Escape)));
+	CHECK(host.depth() == 1);
+	CHECK(host.content() == root.get());
+	CHECK(root->isOpen());
+	CHECK_FALSE(submenu->isOpen());
+
+	CHECK(root->keyPress(key(KeyCode::Right)));
+	REQUIRE(host.depth() == 2);
+	// Left on the child backs out to the parent.
+	CHECK(host.keyPress(key(KeyCode::Left)));
+	CHECK(host.depth() == 1);
+	// Left on the base menu has nowhere to go.
+	CHECK_FALSE(root->keyPress(key(KeyCode::Left)));
+
+	// Enter on a submenu row opens it; Enter on a leaf closes the whole stack and commits the row.
+	root->setCurrentIndex(1);
+	REQUIRE(root->keyPress(key(KeyCode::Enter)));
+	REQUIRE(host.depth() == 2);
+	CHECK(host.keyPress(key(KeyCode::Enter)));
+	CHECK(host.depth() == 0);
+	CHECK(committed == 0);
+
+	// A numeric row commits through the same signal when no popup surface is involved at all.
+	Menu plain;
+	plain.addItem("Only");
+	int plainCommitted = -1;
+	plain.triggered.connect([&plainCommitted](Menu*, int index) { plainCommitted = index; });
+	CHECK(plain.keyPress(key(KeyCode::Enter)));
+	CHECK(plainCommitted == 0);
+}
+
+TEST_CASE("A submenu flips to the parent's left when the surface has no room on the right",
+		  "[gui][menu][popup]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(800.0f, 600.0f));
+	auto submenu = std::make_shared<Menu>();
+	submenu->addItem("Nested");
+	auto root = std::make_shared<Menu>();
+	root->setTextMeasurer(eightBySixteen);
+	root->addSubmenu("Open", submenu);
+	// A parent whose right edge is close to the window's right edge.
+	place(*root, 560.0f, 200.0f, 780.0f, 240.0f);
+	root->setPopupHost(&host);
+	host.open(root);
+	root->setCurrentIndex(0);
+	REQUIRE(root->keyPress(key(KeyCode::Right)));
+	REQUIRE(host.depth() == 2);
+	CHECK(submenu->topLeft().x < root->topLeft().x);
+	CHECK(submenu->bottomRight().x <= 800.0f);
+	// Vertically it stays on the surface.
+	CHECK(submenu->topLeft().y >= 0.0f);
+	CHECK(submenu->bottomRight().y <= 600.0f);
+}
+
+
+TEST_CASE("The pointer highlights, opens a submenu on hover and commits on release",
+		  "[gui][menu][popup]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(800.0f, 600.0f));
+	auto submenu = std::make_shared<Menu>();
+	submenu->addItem("A");
+	auto root = std::make_shared<Menu>();
+	root->setTextMeasurer(eightBySixteen);
+	root->addItem("One");
+	root->addSubmenu("Sub", submenu);
+	root->addItem("Three");
+	place(*root, 100.0f, 100.0f, 300.0f, 188.0f);
+	root->setPopupHost(&host);
+	std::vector<int> commits;
+	root->triggered.connect([&commits](Menu*, int index) { commits.push_back(index); });
+	host.open(root);
+
+	// Row 0 is at y=105..131, row 1 at 131..157 and row 2 at 157..183 in window pixels.
+	host.onPointerMove(glm::fvec2(110.0f, 110.0f));
+	CHECK(root->currentIndex() == 0);
+	host.onPointerMove(glm::fvec2(110.0f, 140.0f));
+	CHECK(root->currentIndex() == 1);
+	CHECK(host.depth() == 2);
+
+	// The frame/padding strip between the row and the child keeps the child open: that is the path a
+	// pointer takes to reach it, not a move onto another row.
+	host.onPointerMove(glm::fvec2(260.0f, 140.0f));
+	CHECK(host.depth() == 2);
+
+	// Moving back to a row without a submenu closes the child; the parent stays.
+	host.onPointerMove(glm::fvec2(110.0f, 110.0f));
+	CHECK(host.depth() == 1);
+	CHECK(root->currentIndex() == 0);
+
+	// A press on the parent reaches it even with a child open. Pressing the submenu row toggles the
+	// child rather than leaving the press to the stack's top.
+	host.onPointerMove(glm::fvec2(110.0f, 140.0f));
+	REQUIRE(host.depth() == 2);
+	CHECK(host.onClick(glm::fvec2(110.0f, 140.0f), 0, 1, 1));
+	CHECK(host.depth() == 1);
+	CHECK(host.onClick(glm::fvec2(110.0f, 140.0f), 0, 0, 1));
+
+	// A press and release on a leaf commits it and dismisses the whole stack.
+	CHECK(host.onClick(glm::fvec2(110.0f, 170.0f), 0, 1, 1));
+	CHECK(host.onClick(glm::fvec2(110.0f, 170.0f), 0, 0, 1));
+	REQUIRE(commits.size() == 1);
+	CHECK(commits[0] == 2);
+	CHECK(host.depth() == 0);
+
+	// A release outside the row that was pressed does not commit.
+	host.open(root);
+	root->setCurrentIndex(0);
+	CHECK(host.onClick(glm::fvec2(110.0f, 110.0f), 0, 1, 1));
+	CHECK(host.onClick(glm::fvec2(110.0f, 170.0f), 0, 0, 1));
+	CHECK(commits.size() == 1);
+	CHECK(host.depth() == 1);
+}
+
+
+TEST_CASE("A menu paints a row per caption, dims a disabled one and marks a submenu",
+		  "[gui][menu]")
+{
+	class CountingRenderer : public SilentRenderer {
+	public:
+		int quads = 0;
+		int triangles = 0;
+		void render(const ColouredQuad&) override { ++quads; }
+		void render(const ColouredTriangle&) override { ++triangles; }
+	};
+	CountingRenderer renderer;
+	RecordingPainter painter;
+	Menu menu;
+	menu.setTextMeasurer(eightBySixteen);
+	menu.setTextPainter(painter.painter());
+	menu.addItem("One");
+	menu.addSeparator();
+	menu.addSubmenu("Sub", std::make_shared<Menu>());
+	menu.addItem("Off");
+	menu.setItemEnabled(3, false);
+	place(menu, 100.0f, 100.0f, 260.0f, 200.0f);
+	menu.render(renderer);
+
+	// One caption per non-separator row; the separator itself has none.
+	REQUIRE(painter.blocks.size() == 3);
+	CHECK(painter.blocks[0].text == "One");
+	CHECK(painter.blocks[1].text == "Sub");
+	CHECK(painter.blocks[2].text == "Off");
+	CHECK(painter.blocks[2].attributes.colour == menu.menuStyle().itemTextDisabled);
+	// Background + four border bands + separator + current-row highlight at least.
+	CHECK(renderer.quads >= 7);
+	CHECK(renderer.triangles == 1);
+}
+
+TEST_CASE("A menu bar opens below its title, switches on a press elsewhere and closes on a repeat",
+		  "[gui][menu][bar]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(400.0f, 300.0f));
+	auto first = std::make_shared<Menu>();
+	first->addItem("First item");
+	auto second = std::make_shared<Menu>();
+	second->addItem("Second item");
+
+	MenuBar bar;
+	bar.setMenuBarStyle([&] {
+		MenuBarStyle style;
+		style.titleWidth = 100.0f;
+		style.barHeight = 30.0f;
+		return style;
+	}());
+	bar.setTextMeasurer(eightBySixteen);
+	bar.addMenu("File", first);
+	bar.addMenu("View", second);
+	place(bar, 0.0f, 0.0f, 400.0f, 30.0f);
+	bar.setPopupHost(&host);
+
+	CHECK(bar.menuCount() == 2);
+	CHECK(bar.menuAt(0) == first.get());
+	const Lotte::Gfx::PixelRect firstTitle = bar.titleRect(0);
+	CHECK(firstTitle.x == 0.0f);
+	CHECK(firstTitle.y == 0.0f);
+	CHECK(firstTitle.width == 100.0f);
+	CHECK(firstTitle.height == 30.0f);
+	CHECK(bar.titleRect(1).x == 100.0f);
+	CHECK(bar.titleAt(glm::fvec2(10.0f, 10.0f)) == 0);
+	CHECK(bar.titleAt(glm::fvec2(150.0f, 10.0f)) == 1);
+	CHECK(bar.titleAt(glm::fvec2(350.0f, 10.0f)) == -1);
+
+	// A title press with nothing open opens its menu below the bar.
+	CHECK(bar.onClick(glm::fvec2(10.0f, 10.0f), 0, 1, 1));
+	CHECK(host.depth() == 1);
+	CHECK(host.content() == first.get());
+	CHECK(bar.openIndex() == 0);
+	CHECK(first->topLeft() == glm::fvec2(0.0f, 30.0f));
+	// The click's release lands outside the just-opened menu; it must not close it.
+	CHECK(host.onClick(glm::fvec2(10.0f, 10.0f), 0, 0, 1));
+	CHECK(host.depth() == 1);
+	CHECK(bar.openIndex() == 0);
+
+	// A press on another title is consumed by the open popup, but the host reports where it landed;
+	// the bar switches instead of merely closing.
+	CHECK(host.onClick(glm::fvec2(150.0f, 10.0f), 0, 1, 1));
+	CHECK(host.depth() == 1);
+	CHECK(host.content() == second.get());
+	CHECK(bar.openIndex() == 1);
+	CHECK(second->topLeft().x == 100.0f);
+
+	// The same title again is a toggle: the stack closes and stays closed.
+	CHECK(host.onClick(glm::fvec2(150.0f, 10.0f), 0, 1, 1));
+	CHECK_FALSE(host.isOpen());
+	CHECK(bar.openIndex() == -1);
+
+	// Moving along the bar with a menu down switches menus without a press.
+	bar.openMenu(0);
+	bar.onPointerMove(glm::fvec2(150.0f, 10.0f));
+	CHECK(host.content() == second.get());
+	CHECK(bar.openIndex() == 1);
+
+	// Rendering the bar captions does not render the menus: the host owns those quads.
+	RecordingPainter painter;
+	bar.setTextPainter(painter.painter());
+	SilentRenderer renderer;
+	bar.render(renderer);
+	CHECK(painter.blocks.size() == 2);
+	CHECK(painter.blocks[0].text == "File");
+	CHECK(painter.blocks[1].text == "View");
+
+	// Destroying the bar takes its own pop-up with it, never anybody else's.
+	bar.closeMenu();
+	CHECK_FALSE(host.isOpen());
+}
+

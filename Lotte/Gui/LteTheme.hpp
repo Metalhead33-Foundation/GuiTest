@@ -75,6 +75,9 @@ enum class ThemeElement : std::uint8_t {
 	TableHeader,            /**< Table column header. */
 	WindowTitleBar,         /**< Window title bar. */
 	ToolTip,                /**< Tooltip background/frame. */
+	MenuBar,                /**< The horizontal strip a menu bar is drawn as. */
+	Menu,                   /**< A pop-up menu's body/frame. */
+	MenuItem,               /**< One row of a menu (also a title on a menu bar). */
 	Count                   /**< Number of elements; not a valid part. */
 };
 

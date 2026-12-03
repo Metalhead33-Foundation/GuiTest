@@ -53,6 +53,7 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/Audio/JsSound.cpp \
     JS/Wrappers/GUI/JsGuiCheckBox.cpp \
     JS/Wrappers/GUI/JsGuiComboBox.cpp \
+    JS/Wrappers/GUI/JsGuiMenuBar.cpp \
     JS/Wrappers/GUI/JsGuiLabel.cpp \
     JS/Wrappers/GUI/JsGuiTextInput.cpp \
     JS/Wrappers/GUI/JsGuiLayout.cpp \
@@ -79,6 +80,7 @@ HEADERS += sandbox.hpp \
     JS/Wrappers/Audio/JsSound.hpp \
     JS/Wrappers/GUI/JsGuiCheckBox.hpp \
     JS/Wrappers/GUI/JsGuiComboBox.hpp \
+    JS/Wrappers/GUI/JsGuiMenuBar.hpp \
     JS/Wrappers/GUI/JsGuiLabel.hpp \
     JS/Wrappers/GUI/JsGuiTextInput.hpp \
     JS/Wrappers/GUI/JsGuiLayout.hpp \

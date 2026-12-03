@@ -687,6 +687,14 @@ private:
 	Lotte::Gui::FocusRouter focusRouter;
 	/** @brief Rebuilds the router's roots from the registered widgets. */
 	void syncFocusRoots();
+	/**
+	 * @brief The union of every open popup level, as `(min.x, min.y, max.x, max.y)`.
+	 *
+	 * A stack means a drop-down can have a submenu beside it; text under *any* level has to be
+	 * dropped for the frame, so the scene asks for the whole occupied area rather than the top
+	 * level's rectangle. Degenerate (`max <= min`) when nothing is open.
+	 */
+	glm::fvec4 popupOverlay() const;
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
 	/** @brief Every label this scene owns. */

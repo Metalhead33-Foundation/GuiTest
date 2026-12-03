@@ -1,5 +1,5 @@
 {
-    "//": "Drives the settings screen at the default 640x480 window: open it, drag the master fader, open the resolution list and pick one, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiVK/Kaldi)",
+    "//": "Drives the settings screen at the default 640x480 window: open it, open the Game menu, switch to View, open the Resolution submenu and pick one, drag the master fader, open the resolution list and pick one, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiGL/Kaldi)",
     "steps": [
         { "wait": 30 },
         { "state": "01-menu" },
@@ -9,6 +9,26 @@
         { "wait": 4 },
         { "state": "02-settings" },
         { "frame": "02-settings" },
+
+        { "click": [60, 12] },
+        { "wait": 4 },
+        { "state": "02a-game-menu" },
+        { "frame": "02a-game-menu" },
+
+        { "move": [180, 12] },
+        { "wait": 4 },
+        { "state": "02b-view-menu" },
+        { "frame": "02b-view-menu" },
+
+        { "move": [180, 77] },
+        { "wait": 6 },
+        { "state": "02c-resolution-submenu" },
+        { "frame": "02c-resolution-submenu" },
+
+        { "click": [350, 129] },
+        { "wait": 6 },
+        { "state": "02d-resolution-picked" },
+        { "frame": "02d-resolution-picked" },
 
         { "click": [430, 132] },
         { "wait": 4 },

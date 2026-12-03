@@ -1,5 +1,6 @@
 #include "GuiScene.hpp"
 #include <Euphemy/Media/Image/EuphPNG.hpp>
+#include <Lotte/Gui/LteMenu.hpp>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -310,6 +311,8 @@ void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
 			button->setThemeElement(theme, Lotte::Gui::ThemeElement::Button);
 		} else if (auto* slider = dynamic_cast<Lotte::Gui::Slider*>(widget.get())) {
 			slider->setTheme(theme);
+		} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(widget.get())) {
+			bar->setTheme(theme);
 		}
 	}
 }
@@ -541,23 +544,17 @@ bool GuiScene::prepareText(Lotte::Text::TextRenderer& renderer)
 void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 {
 	// Text is a second pass, so a pop-up cannot occlude a caption by painting over it: the words are
-	// submitted after every quad. A script label that sits under the open pop-up is therefore
+	// submitted after every quad. A script label that sits under any open pop-up level is therefore
 	// skipped for that frame, which is the only place the ordering can be corrected.
-	glm::fvec2 popupMin(0.0f);
-	glm::fvec2 popupMax(-1.0f);
-	if (popupWidget && popupWidget->isOpen()) {
-		const Lotte::Gui::Widget* content = popupWidget->content();
-		popupMin = glm::min(content->topLeft(), content->bottomRight());
-		popupMax = glm::max(content->topLeft(), content->bottomRight());
-	}
+	const glm::fvec4 overlay = popupOverlay();
 	const auto underPopup = [&](const glm::fvec2& boxTopLeft, const glm::fvec2& boxBottomRight) {
-		if (popupMax.x <= popupMin.x) {
+		if (overlay.z <= overlay.x || overlay.w <= overlay.y) {
 			return false;
 		}
 		const glm::fvec2 blockMin = glm::min(boxTopLeft, boxBottomRight);
 		const glm::fvec2 blockMax = glm::max(boxTopLeft, boxBottomRight);
-		return blockMax.x > popupMin.x && blockMin.x < popupMax.x && blockMax.y > popupMin.y &&
-			blockMin.y < popupMax.y;
+		return blockMax.x > overlay.x && blockMin.x < overlay.z && blockMax.y > overlay.y &&
+			blockMin.y < overlay.w;
 	};
 	for (const LabelPtr& label : labels) {
 		if (!label || label->hidden() || label->layout().glyphs.empty() ||
@@ -689,6 +686,8 @@ void applyTextMeasurer(Lotte::Gui::Renderable& node, const Lotte::Gui::TextMeasu
 {
 	if (auto* input = dynamic_cast<Lotte::Gui::TextInput*>(&node)) {
 		input->setTextMeasurer(measurer);
+	} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(&node)) {
+		bar->setTextMeasurer(measurer);
 	}
 	node.iterateOverChildren(
 		[&measurer](Lotte::Gui::Renderable& child) { applyTextMeasurer(child, measurer); });
@@ -704,6 +703,14 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	// place that knows what the host installed, so it hands it over as the field enters the page.
 	// The walk is recursive because a composite (a spin box) owns its editor instead of adding it.
 	applyTextMeasurer(*widget, measurer);
+	// A menu bar needs the same host services every control gets from the scene: the pop-up surface
+	// its menus open on, the caption collector, the measurer and the theme. It forwards them to the
+	// menus it owns, so a menu created by a script needs no scene-specific setup.
+	if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(widget.get())) {
+		bar->setPopupHost(popupWidget.get());
+		bar->setTextPainter(textPainter());
+		bar->setTheme(activeTheme);
+	}
 	buttons.push_back(widget);
 	root.addChild(widget);
 }
@@ -830,23 +837,18 @@ void GuiScene::beginTextFrame()
 	//
 	// - the popup's own captions are the *tail* of the block list (the popup is drawn last), so they
 	//   are built after the page's and therefore painted over it;
-	// - a page caption that falls under the open list has to be dropped. Text is a second pass, so
-	//   without this a field label a drop-down covers would be painted through the list's plate.
-	glm::fvec2 popupMin(0.0f);
-	glm::fvec2 popupMax(-1.0f);
-	if (popupWidget && popupWidget->isOpen()) {
-		const Lotte::Gui::Widget* content = popupWidget->content();
-		popupMin = glm::min(content->topLeft(), content->bottomRight());
-		popupMax = glm::max(content->topLeft(), content->bottomRight());
-	}
+	// - a page caption that falls under any open popup level has to be dropped. Text is a second
+	//   pass, so without this a field label a drop-down (or its submenu) covers would be painted
+	//   through the plates.
+	const glm::fvec4 overlay = popupOverlay();
 	const auto overlapsPopup = [&](const PaintedText& painted) {
-		if (popupMax.x <= popupMin.x) {
+		if (overlay.z <= overlay.x || overlay.w <= overlay.y) {
 			return false;
 		}
 		const glm::fvec2 blockMin = glm::min(painted.topLeft, painted.bottomRight);
 		const glm::fvec2 blockMax = glm::max(painted.topLeft, painted.bottomRight);
-		return blockMax.x > popupMin.x && blockMin.x < popupMax.x && blockMax.y > popupMin.y &&
-			blockMin.y < popupMax.y;
+		return blockMax.x > overlay.x && blockMin.x < overlay.z && blockMax.y > overlay.y &&
+			blockMin.y < overlay.w;
 	};
 
 	const std::size_t split = std::min(overlayTextStart, paintedText.size());
@@ -907,6 +909,26 @@ bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
 	// does not take falls through to the activation keys.
 	syncFocusRoots();
 	return focusRouter.keyPress(event);
+}
+
+glm::fvec4 GuiScene::popupOverlay() const
+{
+	glm::fvec2 minimum(0.0f);
+	glm::fvec2 maximum(-1.0f);
+	if (popupWidget && popupWidget->isOpen()) {
+		bool first = true;
+		for (const std::shared_ptr<Lotte::Gui::Widget>& level : popupWidget->contents()) {
+			if (!level) {
+				continue;
+			}
+			const glm::fvec2 levelMin = glm::min(level->topLeft(), level->bottomRight());
+			const glm::fvec2 levelMax = glm::max(level->topLeft(), level->bottomRight());
+			minimum = first ? levelMin : glm::min(minimum, levelMin);
+			maximum = first ? levelMax : glm::max(maximum, levelMax);
+			first = false;
+		}
+	}
+	return glm::fvec4(minimum.x, minimum.y, maximum.x, maximum.y);
 }
 
 void GuiScene::syncFocusRoots()

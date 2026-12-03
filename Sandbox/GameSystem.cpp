@@ -36,6 +36,8 @@
 #include "JS/Wrappers/Audio/JsSound.hpp"
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
+#include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
+#include <Lotte/Gui/LteMenu.hpp>
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
@@ -721,6 +723,7 @@ void GameSystem::startScript()
 		JS::RegisterGuiTextInputClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiCheckBoxClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -860,6 +863,10 @@ std::string GameSystem::describeGuiState() const
 					nlohmann::json entry;
 					if (dynamic_cast<const Lotte::Gui::ComboBox*>(&node) != nullptr) {
 						entry["type"] = "combo";
+					} else if (dynamic_cast<const Lotte::Gui::MenuBar*>(&node) != nullptr) {
+						entry["type"] = "menubar";
+					} else if (dynamic_cast<const Lotte::Gui::Menu*>(&node) != nullptr) {
+						entry["type"] = "menu";
 					} else if (dynamic_cast<const Lotte::Gui::ScrollBar*>(&node) != nullptr) {
 						entry["type"] = "scrollbar";
 					} else if (dynamic_cast<const Lotte::Gui::Slider*>(&node) != nullptr) {
@@ -900,6 +907,18 @@ std::string GameSystem::describeGuiState() const
 						entry["index"] = combo->currentIndex();
 						entry["text"] = combo->currentText();
 						entry["open"] = combo->isOpen();
+					}
+					if (const auto* bar = dynamic_cast<const Lotte::Gui::MenuBar*>(&node)) {
+						entry["openIndex"] = bar->openIndex();
+						entry["menuCount"] = int(bar->menuCount());
+						nlohmann::json titles = nlohmann::json::array();
+						for (const Lotte::Gui::MenuBar::Entry& menu : bar->menus()) {
+							titles.push_back(menu.title);
+						}
+						entry["titles"] = std::move(titles);
+					}
+					if (const auto* menu = dynamic_cast<const Lotte::Gui::Menu*>(&node)) {
+						entry["itemCount"] = int(menu->itemCount());
 					}
 					widgets.push_back(std::move(entry));
 				}

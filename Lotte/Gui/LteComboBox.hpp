@@ -231,6 +231,8 @@ private:
 	const Theme* themedTheme = nullptr;
 	/** @brief Disconnects the host's dismissal from this combo. */
 	Elv::Util::ScopedConnection<> dismissalLink;
+	/** @brief Disconnects the host's per-level close notification from this combo. */
+	Elv::Util::ScopedConnection<Widget*> levelLink;
 };
 
 } // namespace Gui

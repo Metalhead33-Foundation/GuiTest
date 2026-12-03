@@ -18,7 +18,7 @@ constexpr std::array<const char*, ThemeElementCount> ElementNames = {
 	"slider_track_plain", "slider_wedge_track", "slider_fill",
 	"dial", "progress_track", "progress_fill", "scroll_track", "scroll_thumb", "scroll_area",
 	"tab_bar", "tab_page", "tab_widget", "table_view", "table_header", "window_title_bar",
-	"tool_tip"
+	"tool_tip", "menu_bar", "menu", "menu_item"
 };
 
 /// @brief Names in the same order as the @ref ThemeTextRole enumerators.

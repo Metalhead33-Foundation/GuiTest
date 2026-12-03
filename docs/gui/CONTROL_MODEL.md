@@ -2,7 +2,7 @@
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 
-Status: design note (revision 2 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
+Status: design note (revision 3 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
 Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
 
 The control family grew one widget at a time: a label, a button, a slider, a field, a check box,
@@ -45,16 +45,22 @@ text renderer anything about z-order.
 
 ## 3. The pop-up surface
 
-`PopupHost` is one widget with one content child, owned by the scene and drawn above everything. It
-exists because a drop-down breaks three assumptions at once: it is taller than its owner, it must
-paint over its siblings, and it must swallow the input that lands on it.
+`PopupHost` is one widget with a **stack of content levels**, owned by the scene and drawn above
+everything. It exists because a drop-down breaks three assumptions at once: it is taller than its
+owner, it must paint over its siblings, and it must swallow the input that lands on it. A menu adds
+a fourth - a submenu opens *from* a pop-up - and the stack answers it without a second surface.
 
 | Guarantee | How |
 |---|---|
-| Paints on top | the host is the root's last child with `zIndex 1000`; `rendersOwnChildren()` makes it paint its own content |
+| Paints on top | the host is the root's last child with `zIndex 1000`; `rendersOwnChildren()` makes it paint the whole stack, bottom to top |
 | Takes input first | `GuiScene::setMouseButton` offers every press to the host before any control |
-| A press outside dismisses | `PopupHost::onClick` closes itself and emits `dismissed`; the press stops there, so the control underneath is not also activated |
-| Escape closes | `PopupHost::keyPress` gives the content the first refusal and then handles Escape |
+| The topmost level owns a press | `widgetAt()` searches the stack from the top; a press on a parent level while its child is open still reaches the parent |
+| A press outside dismisses | `PopupHost::onClick` closes the whole stack and emits `dismissed`; the press stops there, so the control underneath is not also activated |
+| A release never dismisses | the press is the decision, and a menu opened by that press must survive the release that ends the same click |
+| Escape closes one level | `PopupHost::keyPress` gives the (top) content the first refusal and then peels the top level; the parent stays |
+| Tab leaves everything | the whole stack closes and the key is handed back to the focus chain |
+| A bar can switch menus | the outside press that dismissed the stack reports its point through `dismissedAt`, so the bar can open the title it landed on |
+| An owner can reset | `levelClosed(Widget*)` names every level that leaves, top first |
 | Placement is possible | `setBounds()` is the window; the opener asks it whether the content fits below its origin |
 
 The opener owns the content's rectangle. A combo box places its list below the header, flips it
@@ -315,7 +321,35 @@ skinned border; the dots say "the keyboard is here" against any background, whic
 toolkit since Windows 3 has drawn it this way.
 
 
-## 10. Text selection is a range, not two carets
+## 10. A menu is a stack of panels
+
+A menu is not a list with a differently coloured highlight. A list owns a selection *set* and a
+policy over it; a menu owns rows that may be separators, disabled entries or submenus, it commits a
+row and disappears, and the row it is on is a keyboard cursor rather than a selection. Reusing the
+list's engine would mean teaching it two more policies and then hiding them; a `Menu` with one
+vector of `MenuItem`s is smaller than that, and its only state is `current`, `pressedRow` and the
+submenu it opened.
+
+The stack is what makes submenus possible. The bar opens its menu as the **base level**; a row with
+a submenu pushes the child on top. Both are painted, both receive motion, and a press finds the
+topmost level under the pointer - so a press on the parent while the child is open reaches the
+parent, Escape closes the child first, and Left backs out of a child before it leaves the base.
+The host reports the *point* of the press that dismissed a menu (`dismissedAt`), and that one
+number is why a bar can switch menus: the press on "View" that closed "Game" was consumed by the
+pop-up surface before the bar saw it, so the bar reopens the title the point names. Hovering along
+the bar switches too; clicking the title that is already open closes it.
+
+A release never dismisses - only a press does. Without that rule the click that opened a menu by
+pressing its title would dismiss it again on the release, because the release lands outside the
+just-opened rectangle. The host also remembers the level the press reached, so a drag that leaves a
+list still ends with the list's release.
+
+Rows keep the theme vocabulary: `MenuItem` is asked for `InMouseFocus` on the current row and
+`Clicked` on the row whose submenu is open, exactly like a list row and a button; the body is the
+`Menu` element, the strip the `MenuBar` one. No new state bit was needed, and an unthemed menu falls
+back to `MenuStyle`/`MenuBarStyle`.
+
+## 11. Text selection is a range, not two carets
 
 The field's selection is **an anchor and a caret**, not a second independent pair of numbers.
 A plain move carries the anchor with the caret; a Shift+move or a drag leaves it behind, and
@@ -344,18 +378,17 @@ platform clipboard, so a test (and the sandbox) supplies one string. Ctrl+A/C/X/
 keys whose identity cannot come from the text event, which is why `KeyEvent` gained a printable
 `character` for chords - a letter typed without a modifier still travels as text.
 
-## 11. What is next, in order
+## 12. What is next, in order
 
-1. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so
-   the host needs a stack (and the overflow idea from a tool strip is worth remembering).
-2. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one
+1. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one
    of them is "content bigger than the viewport" plus a scroll model.
-3. **A tooltip**: the pop-up surface with a timeout and no input routing.
-4. **Icon and image lists**: an image per row, which is a texture region plus the same row model,
+2. **A tooltip**: the pop-up surface with a timeout and no input routing (the host already has
+   the stack; what it lacks is a clock and a click-through mode).
+3. **Icon and image lists**: an image per row, which is a texture region plus the same row model,
    and variable row heights for a list that measures its own rows.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4) and text selection (§10).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), text selection (§11) and menus (§10).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -369,9 +402,9 @@ usable in-game GUI.
 
 ## References
 
-- `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteListBox.hpp`,
-  `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`, `LteControlPaint.hpp` - the
-  declarations this note describes.
+- `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
+  `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
+  `LteControlPaint.hpp`, `LteKeyEvent.hpp` - the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

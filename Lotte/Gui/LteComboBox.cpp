@@ -6,6 +6,24 @@
 namespace Lotte {
 namespace Gui {
 
+namespace {
+
+/** @brief True when @p widget is one of @p host's open levels. */
+bool hostContains(const PopupHost* host, const Widget* widget)
+{
+	if (host == nullptr || widget == nullptr) {
+		return false;
+	}
+	for (const std::shared_ptr<Widget>& level : host->contents()) {
+		if (level.get() == widget) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
 ComboBox::ComboBox(std::vector<std::string> items, int initialIndex)
 {
 	setFlag(true, WidgetStateFlag::Enabled);
@@ -22,8 +40,8 @@ ComboBox::ComboBox(std::vector<std::string> items, int initialIndex)
 
 ComboBox::~ComboBox()
 {
-	if (popupHost != nullptr && popupHost->content() == listWidget.get()) {
-		popupHost->close();
+	if (popupHost != nullptr) {
+		popupHost->closeContent(listWidget.get());
 	}
 }
 
@@ -137,10 +155,21 @@ void ComboBox::setPopupHost(PopupHost* host)
 {
 	popupHost = host;
 	dismissalLink.disconnect();
+	levelLink.disconnect();
 	if (popupHost != nullptr) {
 		// A press outside the list, or Escape, closes the host; the combo has to notice, or the next
 		// press on its header would think the list is still down and close it a second time.
 		dismissalLink = Elv::Util::ScopedConnection<>(popupHost->dismissed.connect([this] { close(); }));
+		// The host can also remove one level (a submenu above the list, or a scene that rebuilt the
+		// surface); the list's owner has to learn that its own level left, not only that the stack
+		// emptied.
+		levelLink = Elv::Util::ScopedConnection<Widget*>(
+			popupHost->levelClosed.connect([this](Widget* closed) {
+				if (closed == listWidget.get()) {
+					opened = false;
+					setFlag<WidgetStateFlag::Expanded>(false);
+				}
+			}));
 	}
 }
 
@@ -151,14 +180,16 @@ void ComboBox::close()
 	}
 	opened = false;
 	setFlag<WidgetStateFlag::Expanded>(false);
-	if (popupHost != nullptr && popupHost->content() == listWidget.get()) {
-		popupHost->close();
+	if (popupHost != nullptr) {
+		// Only this combo's level (and anything above it): a menu opened on top of the list must not
+		// be closed by a combo that is merely tidying up after itself.
+		popupHost->closeContent(listWidget.get());
 	}
 }
 
 bool ComboBox::isOpen() const noexcept
 {
-	return opened && popupHost != nullptr && popupHost->content() == listWidget.get();
+	return opened && hostContains(popupHost, listWidget.get());
 }
 
 Gfx::PixelRect ComboBox::headerRect() const

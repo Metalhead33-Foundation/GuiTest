@@ -94,15 +94,22 @@ The included SpiderMonkey code is for demonstration purposes, plus for ease of i
 
 `scripts/main.js` is the program the sandbox runs: the menu (New Game, Load Game, Settings,
 Credits, Exit), its localization keys, the settings screen with its three volume sliders, its
-resolution drop-down, its fullscreen check box and its player-name field, the click sound and every
-handler are declared there. The engine half only provides services, and `GameSystem` contains
-neither a caption nor a demo song path, a volume or an MML string.
+resolution drop-down, its fullscreen check box and its player-name field, a persistent Game/View/Help
+menu bar with submenus, the click sound and every handler are declared there. The engine half only
+provides services, and `GameSystem` contains neither a caption nor a demo song path, a volume or an
+MML string.
 
 The drop-down is the sandbox's proof that a control can escape its rectangle: the combo box is a
 30-pixel header, and opening it hands a `ListBox` to the scene's pop-up surface
 (`GuiScene::popups()`), which draws it over the page and takes the presses that land on it. Nothing
 below the combo is reserved for the list any more - the settings screen is as tall as its controls,
 which is the difference between a drop-down and a hole in the layout.
+
+The menu bar goes one step further and proves the surface is a *stack*: its **View > Resolution**
+submenu is a second level beside the first, both drawn, both interactive, and Escape peels one
+level at a time. The bar owns no drawing of its menus; it hands them to the same host and reads the
+press point the host reports when an outside click dismisses them, which is how moving (or clicking)
+onto another title switches menus instead of merely closing one.
 
 Two rules keep the script honest:
 
@@ -157,7 +164,7 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 |---|---|---|
 | `System` | `setRichText(mml, {x, y, spacing, wordSpacing, scale})`, `loadTexture(path)` / `new System.Texture(path)`, `textStyle(roleOrElement)`, `setConfig(section, key, number)`, `quit()`, `viewport` (the *real* window size; a layout should use `GUI.Layout` instead) | `Lotte::Text` MML + layout, `Lotte::Gfx::WriteableTexture2D`, `Lotte::Gui::Theme::textStyle()`/`elementTextStyle()`, `Euph::Conf::Configuration` |
 | `Localization` | one read-only property per loaded key (`L.menu_exit`), `get(key)` with the key as the fallback, `count` | `Euph::Loc::Localization` |
-| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
+| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control; `new GUI.MenuBar({x, y, width, height, titleWidth?, hidden?, menus: [{title, items: [{text, command?, enabled?, separator?, items?}]}]})` with `open`, `index`, `menuCount`, `hidden`, `openMenu(i)`, `closeMenu()`, `remove()` and the assignable `onCommand(command)` - an item with `items` is a submenu, and the wrapper forwards a menu's `(Menu*, index)` commit to the command string each row was authored with | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
 | `Audio` | `new Audio.Module(path, {volume, repeating, playing})`, properties `playing`, `paused`, `status`, `volume`, `repeating`, `cursor`, `valid`, method `stop()`; `new Audio.Sound(path, {volume})` with `valid`, `volume`, `duration` and `play()` - a missing file yields `valid === false`, and `play()` is then a no-op | `Hrk::ModuleStreamer` inside the sandbox's `Hrk::Mixer`, and `Hrk::SoundPlayer` for one-shots |
 | `IO` | `new IO.File(path, "r"\|"w"\|"a"\|"rw"\|"ra")`, `readString()`, `read(n)`, `writeString(s)`, `seek(offset, "set"\|"cur"\|"end")`, `flush()`, `size`, `tell`, `eof`, `valid`; `IO.exists`, `IO.isFile`, `IO.isDirectory` | `Elv::Io::System` / `Elv::Io::Device` |
 | `random`, `CONFIG`, `console`, `print`, `require`, `dofile` | unchanged | `JsRandom`, `Euph::Conf::Configuration` |
@@ -288,15 +295,18 @@ script what the focus chain does, since Tab and Space cannot be expressed as typ
 A chord names its printable key: `ctrl+a`, `ctrl+c`, `ctrl+x`, `ctrl+v` are the text field's
 select-all / copy / cut / paste, and `shift+left` (and the other arrows, Home and End) extend the
 selection. `headless/focus.json` is the example: it opens Settings, walks the chain, activates a
-combo box with Space and then leaves it with Shift+Tab.
+combo box with Space and then leaves it with Shift+Tab. `headless/settings.json` also opens the
+Game menu, switches to View, opens its Resolution submenu and picks 1280 x 720 - the menu bar is
+global chrome, so the capture shows the stack over the settings screen.
 
 The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
 (`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` plus
-`selectionStart`/`selectionLength` for text fields, `index`/`open` for combo boxes), plus every
-caption the text pass drew, its box and - when the control reported one - the `selection` byte range
-the painter was asked to plate. The step coordinates are **window pixels** at the window's current
-size, so the example file assumes the default 640x480 - delete `overwrite/config.ini` (or set
-`uWidth`/`uHeight`) when a previous run picked another mode.
+`selectionStart`/`selectionLength` for text fields, `index`/`open` for combo boxes,
+`openIndex`/`titles` for a menu bar, `itemCount` for an open menu), plus every caption the text pass
+drew, its box and - when the control reported one - the `selection` byte range the painter was asked
+to plate. The step coordinates are **window pixels** at the window's current size, so the example
+file assumes the default 640x480 - delete `overwrite/config.ini` (or set `uWidth`/`uHeight`) when a
+previous run picked another mode.
 
 Three rules that keep a steps file predictable, all learned the hard way: coordinates are window
 pixels, so a step that *changes the window size* (the fullscreen toggle) invalidates every later

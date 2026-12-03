@@ -321,8 +321,9 @@ const COMBO_TALL = 40;
 // 6c. A check box is a `Button` with a glyph, so the caption, the hover state and the
 //     press/release rule all come from the button the script already knows.
 let fullscreen = Boolean(CONFIG.Video?.bFullscreen ?? false);
+let fullscreenToggle = null;
 try {
-    const toggle = new GUI.CheckBox({
+    fullscreenToggle = new GUI.CheckBox({
         x: SLIDER_X,
         y: rowY + COMBO_TALL + 14,
         width: SLIDER_WIDTH,
@@ -332,7 +333,7 @@ try {
     });
     // Unlike the resolution this applies immediately: the window can go fullscreen without being
     // recreated, and the scene refits its canvas to whatever size SDL reports afterwards.
-    toggle.onChange = function (checked) {
+    fullscreenToggle.onChange = function (checked) {
         fullscreen = checked;
         try {
             System.setFullscreen(checked);
@@ -340,7 +341,7 @@ try {
             print(`Fullscreen unavailable: ${error}`);
         }
     };
-    screens.settings.widgets.push(toggle);
+    screens.settings.widgets.push(fullscreenToggle);
 } catch (error) {
     print(`Fullscreen toggle unavailable: ${error}`);
 }
@@ -378,6 +379,87 @@ try {
     screens.settings.widgets.push(field);
 } catch (error) {
     print(`Text field unavailable: ${error}`);
+}
+
+// 6e. A menu bar is global chrome: it is not part of either screen, so switching screens leaves it
+//     in place. Its menus are *data* - the wrapper turns each `items` array into a `Menu`, and an
+//     item with an `items` array is a submenu that opens on the pop-up host's stack. `onCommand`
+//     receives the identifier each row was authored with, never a row index.
+try {
+    const menuBar = new GUI.MenuBar({
+        x: 0, y: 0, width: UI.width, height: 30,
+        // Menu geometry is in window pixels; a fixed title width keeps the headless steps stable
+        // whatever the localized title length happens to be.
+        titleWidth: 120,
+        menus: [
+            {
+                title: t('menu_game'),
+                items: [
+                    { text: t('menu_settings'), command: 'settings' },
+                    { text: t('menu_main_menu'), command: 'menu' },
+                    { separator: true },
+                    { text: t('menu_exit'), command: 'quit' }
+                ]
+            },
+            {
+                title: t('menu_view'),
+                items: [
+                    { text: t('menu_toggle_fullscreen'), command: 'fullscreen' },
+                    { separator: true },
+                    {
+                        text: t('menu_resolution_list'),
+                        items: RESOLUTIONS.map(entry => ({
+                            text: entry.label,
+                            command: `resolution:${entry.width}x${entry.height}`
+                        }))
+                    }
+                ]
+            },
+            {
+                title: t('menu_help'),
+                items: [
+                    {
+                        text: t('menu_about'),
+                        items: [
+                            { text: t('credits_engine'), command: 'about:engine' },
+                            { text: t('credits_fonts'), command: 'about:fonts' },
+                            { text: t('credits_sounds'), command: 'about:sounds' }
+                        ]
+                    }
+                ]
+            }
+        ]
+    });
+    menuBar.onCommand = function (command) {
+        playClick();
+        if (command === 'settings') {
+            showScreen('settings');
+        } else if (command === 'menu') {
+            showScreen('menu');
+        } else if (command === 'quit') {
+            System.quit();
+        } else if (command === 'fullscreen') {
+            fullscreen = !fullscreen;
+            if (fullscreenToggle !== null) fullscreenToggle.checked = fullscreen;
+            try {
+                System.setFullscreen(fullscreen);
+            } catch (error) {
+                print(`Fullscreen unavailable: ${error}`);
+            }
+        } else if (command.startsWith('resolution:')) {
+            const [width, height] = command.slice('resolution:'.length).split('x').map(Number);
+            try {
+                System.setConfig('Video', 'uWidth', width);
+                System.setConfig('Video', 'uHeight', height);
+            } catch (error) {
+                print(`Could not store the resolution: ${error}`);
+            }
+        } else {
+            print(`Menu: ${command}`);
+        }
+    };
+} catch (error) {
+    print(`Menu bar unavailable: ${error}`);
 }
 
 // The one setting that cannot take effect before the window is recreated says so, right under the
