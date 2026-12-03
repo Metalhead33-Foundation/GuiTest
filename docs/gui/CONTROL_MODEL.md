@@ -86,11 +86,11 @@ styles its buttons gets a styled list.
 | hover | the scene walks every *visible* widget depth-first and tells it where the pointer is, hit or not | a container's child has to learn that the pointer left, or it stays highlighted forever |
 | press | root widgets, then the pop-up first when one is open | one owner per gesture, and the control that closed a drop-down must not also fire |
 | wheel | the deepest widget under the pointer that claims the notch | a list scrolls, a closed combo does not, the page under neither does |
-| keys | the open pop-up, then the focused field | keys are a focus question, and a drop-down is modal for them |
+| keys | the open pop-up, then the focus chain | keys are a focus question, and a drop-down is modal for them |
+| focus | on the press, before the widget sees it | a drag that starts in a field belongs to the field |
 
-Focus is deliberately *not* a tree-wide concept yet: `TextInput` owns a `focused` flag and the
-scene finds it by walking. The focus router - Tab order, activation keys, a focus ring - is the next
-structural step, and it is what a keyboard-only user needs before any of this is finished.
+Focus itself is section 9: the chain lives in one object, not in a flag each widget has to remember
+to keep honest.
 
 ## 6. Theming contract
 
@@ -179,18 +179,60 @@ placed by the rule rather than by a layout pass - a real engine, whose children 
 anchored, is worth writing when a widget has more than one child to place, which is what the list
 view brings.
 
-## 9. What is next, in order
+## 9. Focus
 
-1. **Focus router**: a scene-level focus chain, Tab/Shift+Tab, a focus ring, Enter/Space activation.
-   Everything keyboard-only depends on it.
-2. **List view**: columns with a header row, virtual (owner-drawn) mode, multi-select and
-   drag-select. The list model here is its row engine.
+Focus is a property of the *form*, not of a control: two controls must never both believe they are
+focused, and the order they are visited in belongs to the whole tree. So it is one object,
+`FocusRouter`, with one job - hold the current widget, walk the chain, answer the keys that move or
+use it. A widget only answers two questions about itself (`selectable()` for the class, the `tabStop`
+flag for the instance) and one about the keys (`activate()`).
+
+The chain is **rebuilt from the roots on demand**, depth-first, children after their parent and in
+(tab index, yielded order) within one container:
+
+- a widget is in the chain when its class is `selectable()`, it is enabled and visible - as is every
+  container above it - and its `tabStop` flag is still set;
+- the tie-break on the index is what makes "just add it" the common case: an explicit index wins and
+  everything else keeps the order the scene added it in;
+- nothing is registered or removed, so a page that is rebuilt cannot leave the router holding a
+  dangling widget; `setRoots()` drops the current focus when its widget is no longer in the chain.
+
+Tab is a **dialog key** and the router takes it before the focused widget sees anything, because a
+widget that swallowed Tab would trap the keyboard. Everything else is offered to the widget first
+and only then to `activate()` - which is why a text field can type a space while a button activates
+on one. A pop-up takes its keys first, and gives Tab back: it closes itself and lets the chain move,
+so a drop-down cannot become a keyboard trap either.
+
+The visual is the router's, not the widget's: `drawFocusRing()` draws a one-pixel dotted rectangle
+inside the focused widget's box, because the ring has to survive a widget whose art it knows nothing
+about. A widget opts out with `wantsFocusRing()` - a field with a caret does, since two markers for
+one focus is one too many - and a theme can style the `Focused` state bit as it likes.
+
+The dotted ring is not decoration. A solid one reads as part of the frame and disappears into a
+skinned border; the dots say "the keyboard is here" against any background, which is why every
+toolkit since Windows 3 has drawn it this way.
+
+
+## 10. What is next, in order
+
+1. **List view**: columns with a header row, virtual (owner-drawn) mode, multi-select and
+   drag-select. The list model here is its row engine, and multi-select is the first thing the focus
+   chain makes worth having.
+2. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
+   second highlight span. The editor has a caret and no selection, which is the one gap a user
+   notices immediately.
 3. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so the
    host needs a stack.
 4. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one of
    them is "content bigger than the viewport" plus a scroll model.
 5. **A tooltip**: the pop-up surface with a timeout and no input routing.
 6. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
+
+Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
+column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
+Qt does it - but a string list covers every widget we have, and an abstract class the caller must
+subclass is a cost paid by everyone for a feature only the list view needs. The combo box grows the
+option when the list view does, not before.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
@@ -199,7 +241,8 @@ usable in-game GUI.
 ## References
 
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteListBox.hpp`,
-  `LteComboBox.hpp`, `LteSkinDraw.hpp` - the declarations this note describes.
+  `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`, `LteControlPaint.hpp` - the
+  declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

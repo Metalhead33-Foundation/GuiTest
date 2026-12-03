@@ -56,5 +56,18 @@ void Widget::changeState(WidgetState newState)
 	stateChanged(this, oldState, newState);
 }
 
+void Widget::setFocused(bool value)
+{
+	if (hasFocus() == value) {
+		return;
+	}
+	onFocusChanged(value);
+}
+
+void Widget::onFocusChanged(bool focused)
+{
+	setFlag(focused, WidgetStateFlag::Focused);
+}
+
 } // namespace Gui
 } // namespace Lotte

@@ -124,6 +124,15 @@ void ComboBox::open()
 	setFlag<WidgetStateFlag::Expanded>(isOpen());
 }
 
+bool ComboBox::activate()
+{
+	if (isOpen()) {
+		return true;
+	}
+	open();
+	return isOpen();
+}
+
 void ComboBox::setPopupHost(PopupHost* host)
 {
 	popupHost = host;

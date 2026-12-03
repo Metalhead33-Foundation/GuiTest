@@ -1,0 +1,30 @@
+{
+    "//": "Drives the focus chain: open Settings, then walk it with Tab and activate with Space. The first Tab lands on the first widget of the chain, the second frame is four stops in, and the last frame shows what Space did. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/focus.json --out /tmp/headless-focus",
+    "steps": [
+        { "wait": 30 },
+        { "click": [320, 262] },
+        { "wait": 4 },
+        { "press": "tab" },
+        { "wait": 2 },
+        { "state": "01-focus-first" },
+        { "frame": "01-focus-first" },
+
+        { "press": "tab" },
+        { "press": "tab" },
+        { "press": "tab" },
+        { "wait": 2 },
+        { "state": "02-focus-fourth" },
+        { "frame": "02-focus-fourth" },
+
+        { "press": "space" },
+        { "wait": 4 },
+        { "state": "03-activated" },
+        { "frame": "03-activated" },
+
+        { "press": "shift+tab" },
+        { "wait": 2 },
+        { "state": "04-backwards" },
+        { "frame": "04-backwards" },
+        { "wait": 2 }
+    ]
+}

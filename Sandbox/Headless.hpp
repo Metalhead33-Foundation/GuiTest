@@ -34,6 +34,7 @@
  * skips that many frames. A step is applied once per frame, and the run ends when the list is
  * exhausted - so a script cannot race the renderer.
  */
+#include <Lotte/Gui/LteKeyEvent.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <string>
@@ -77,6 +78,16 @@ bool ensureHeadlessDisplay(HeadlessOptions& options);
 /** @brief Stops the virtual X server started by @ref ensureHeadlessDisplay, if any. */
 void releaseHeadlessDisplay();
 
+/**
+ * @brief Maps a `press` step's name to a key event.
+ * @param name `tab`, `shift+tab`, `enter`, `space`, `escape`, `left`, `right`, `up`, `down`.
+ * @return The event; an unknown name gives @ref Lotte::Gui::KeyCode::Unknown.
+ *
+ * A scripted key *code* is a different thing from scripted *text* (`key: "Ada"`): the focus chain
+ * moves on Tab and activates on Enter and Space, and none of those can be expressed as typed text.
+ */
+Lotte::Gui::KeyEvent keyEventFromName(std::string_view name);
+
 /** @brief One scripted interaction. */
 struct HeadlessStep {
 	/** @brief What the step does; the JSON keys map one to one. */
@@ -84,6 +95,7 @@ struct HeadlessStep {
 		Move,  /**< Move the pointer to @ref point. */
 		Click, /**< Press and release the primary button at @ref point. */
 		Key,   /**< Type @ref text into the focused field. */
+		Press, /**< Press the key named in `text`: `tab`, `shift+tab`, `enter`, `space`. */
 		Wait,  /**< Render @ref frames frames and do nothing else. */
 		State, /**< Write the widget tree to `<out>/<name>.json`. */
 		Frame  /**< Capture the window to `<out>/<name>.png`. */

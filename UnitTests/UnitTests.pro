@@ -443,6 +443,7 @@ SOURCES += \
     tests/GuiControlTests.cpp \
         tests/GuiTabberTests.cpp \
     tests/GuiDialogTests.cpp \
+    tests/GuiFocusTests.cpp \
     tests/GuiComboBoxTests.cpp \
     tests/GuiListBoxTests.cpp \
     tests/GuiSkinDrawTests.cpp \

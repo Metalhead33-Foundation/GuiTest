@@ -111,12 +111,10 @@ public:
 	std::size_t caret() const noexcept { return caretOffset; }
 	/** @brief Moves the caret, snapping forward to the next code-point boundary. */
 	void setCaret(std::size_t offset);
-	/** @brief True while the field owns the keyboard. */
-	bool hasFocus() const noexcept { return focused; }
-	/** @brief Gives or takes the keyboard and resets the blink phase. */
+	/** @brief Gives or takes the keyboard and resets the blink phase; the router's entry point. */
 	void setFocus(bool value);
 	/** @brief Whether the caret is in its visible blink phase. */
-	bool caretVisible() const noexcept { return focused && caretShown; }
+	bool caretVisible() const noexcept { return hasFocus() && caretShown; }
 	/**
 	 * @brief Advances the blink phase from outside.
 	 * @param deltaSeconds Elapsed time since the previous call.
@@ -177,11 +175,23 @@ public:
 
 	/// @name Widget
 	///@{
+	/**
+	 * @brief Restarts the blink and reports the change through @ref focusChanged.
+	 *
+	 * The base turns the state bit into a theme state; this adds the caret, which is the field's own
+	 * answer to the same question, and the `editingFinished` notification a host wants when the
+	 * keyboard leaves a buffer that has been edited.
+	 */
+	void onFocusChanged(bool value) override;
 	/** @brief A click focuses the field and puts the caret at the end of the buffer. */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
 	/** @brief Draws the frame and hands the buffer (or the placeholder) to the painter. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief An editor answers the keys it owns, so it is a Tab stop. */
+	bool selectable() const noexcept override { return true; }
+	/** @brief The caret is the visible sign of focus; a ring around it would be a second one. */
+	bool wantsFocusRing() const noexcept override { return false; }
 	/** @brief Leaves: no children. */
 	void iterateOverChildren(const ChildIterator& iterator) override;
 	/** @brief Leaves: no children. */
@@ -234,7 +244,6 @@ private:
 	/** @brief Maximum byte length; `0` is unlimited. */
 	std::size_t maximumLength = 0;
 	/** @brief Whether the field owns the keyboard. */
-	bool focused = false;
 	/** @brief Caret blink phase. */
 	bool caretShown = true;
 	/** @brief Seconds left in the current blink phase. */

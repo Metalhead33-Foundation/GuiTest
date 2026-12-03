@@ -1,4 +1,5 @@
 #include "Headless.hpp"
+#include <array>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Euphemy/Io/EuphStdfileWrapper.hpp>
@@ -206,6 +207,9 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
 		} else if (entry.contains("key")) {
 			step.kind = HeadlessStep::Kind::Key;
 			step.text = stringOf(entry, "key", std::string());
+		} else if (entry.contains("press")) {
+			step.kind = HeadlessStep::Kind::Press;
+			step.text = stringOf(entry, "press", std::string());
 		} else if (entry.contains("wait")) {
 			step.kind = HeadlessStep::Kind::Wait;
 			step.frames = std::max(1, entry.value("wait", 1));
@@ -221,6 +225,39 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
 		steps.push_back(std::move(step));
 	}
 	return steps;
+}
+
+Lotte::Gui::KeyEvent keyEventFromName(std::string_view name)
+{
+	Lotte::Gui::KeyEvent event;
+	std::string key(name);
+	if (key.rfind("shift+", 0) == 0) {
+		event.modifiers = static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Shift);
+		key = key.substr(6);
+	} else if (key.rfind("ctrl+", 0) == 0) {
+		event.modifiers = static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Control);
+		key = key.substr(5);
+	}
+	static const std::array<std::pair<std::string_view, Lotte::Gui::KeyCode>, 11> Names = {{
+		{ "tab", Lotte::Gui::KeyCode::Tab },
+		{ "enter", Lotte::Gui::KeyCode::Enter },
+		{ "space", Lotte::Gui::KeyCode::Space },
+		{ "escape", Lotte::Gui::KeyCode::Escape },
+		{ "left", Lotte::Gui::KeyCode::Left },
+		{ "right", Lotte::Gui::KeyCode::Right },
+		{ "up", Lotte::Gui::KeyCode::Up },
+		{ "down", Lotte::Gui::KeyCode::Down },
+		{ "home", Lotte::Gui::KeyCode::Home },
+		{ "end", Lotte::Gui::KeyCode::End },
+		{ "backspace", Lotte::Gui::KeyCode::Backspace }
+	}};
+	for (const auto& [text, code] : Names) {
+		if (key == text) {
+			event.code = code;
+			break;
+		}
+	}
+	return event;
 }
 
 bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& error)

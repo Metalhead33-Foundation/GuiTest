@@ -756,6 +756,15 @@ void GameSystem::advanceHeadless()
 					guiScene->handleTextInput(step.text);
 				}
 				return;
+			case Sandbox::HeadlessStep::Kind::Press: {
+				// A key *code*, for the things typed text cannot say: Tab moves the focus chain, Enter and
+				// Space activate, and Escape closes. Same path a real keyboard event takes.
+				const Lotte::Gui::KeyEvent event = Sandbox::keyEventFromName(step.text);
+				if (guiScene && event.code != Lotte::Gui::KeyCode::Unknown) {
+					guiScene->handleKeyEvent(event);
+				}
+				return;
+			}
 			case Sandbox::HeadlessStep::Kind::Wait:
 				headlessWait = step.frames;
 				return;

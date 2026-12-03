@@ -46,7 +46,15 @@ enum class KeyCode : std::uint16_t {
 	PageDown,   /**< Scroll one page down. */
 	Enter,      /**< Commit a line (single-line) or insert a newline (multi-line). */
 	Tab,        /**< Move to the next control; an editor passes it on. */
-	Escape      /**< Cancel editing. */
+	Escape,     /**< Cancel editing. */
+	/**
+	 * @brief The space bar.
+	 *
+	 * The one printable key with a *dialog* meaning: it activates the focused control, which is why it
+	 * needs a code when every other printable character arrives as text. A backend maps it to both -
+	 * the code here and the text `" "` - and an editor takes the text while a button takes the code.
+	 */
+	Space
 };
 
 /** @brief One keyboard modifier bit. */
@@ -103,6 +111,7 @@ inline constexpr std::string_view keyCodeName(KeyCode code) noexcept
 	case KeyCode::Enter: return "enter";
 	case KeyCode::Tab: return "tab";
 	case KeyCode::Escape: return "escape";
+	case KeyCode::Space: return "space";
 	case KeyCode::Unknown: break;
 	}
 	return "unknown";

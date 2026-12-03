@@ -30,6 +30,7 @@
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Lotte/Gui/LteGuiRenderable.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteFocusRouter.hpp>
 #include <Lotte/Gui/LteGuiRootNode.hpp>
 #include <Lotte/Gui/LteGuiViewport.hpp>
 #include <Lotte/Gui/LteKeyEvent.hpp>
@@ -423,6 +424,13 @@ public:
 	 * that needs a popup asks for it instead of growing a window of its own.
 	 */
 	Lotte::Gui::PopupHost& popups() noexcept { return *popupWidget; }
+	/**
+	 * @brief The scene's focus chain.
+	 *
+	 * One router per scene, because focus is a property of the form: Tab order, the focused widget and
+	 * the focus ring all live here rather than in each control.
+	 */
+	Lotte::Gui::FocusRouter& focus() noexcept { return focusRouter; }
 	/** @brief The render tree's root, for a caller that wants to walk it (`--headless`). */
 	const Lotte::Gui::RootNode& rootNode() const noexcept { return root; }
 	/** @brief One painted caption, as the text pass drew it. */
@@ -655,6 +663,10 @@ private:
 	Lotte::Gui::RootNode root;
 	/** @brief The surface content that has to escape its owner draws on (see `popups()`). */
 	std::shared_ptr<Lotte::Gui::PopupHost> popupWidget;
+	/** @brief Who has the keyboard and in what order Tab visits them. */
+	Lotte::Gui::FocusRouter focusRouter;
+	/** @brief Rebuilds the router's roots from the registered widgets. */
+	void syncFocusRoots();
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
 	/** @brief Every label this scene owns. */

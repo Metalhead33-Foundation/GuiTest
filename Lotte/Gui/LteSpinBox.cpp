@@ -180,6 +180,10 @@ SpinBox::SpinBox(SpinBoxValuePtr model_)
 	}
 	stepUpButton.setCaptionText("+");
 	stepDownButton.setCaptionText("-");
+	// The frame is not a stop and neither are its buttons: the editor inside it is, which is the one
+	// place a user can type. Three stops on one control would be three presses of Tab for one value.
+	stepUpButton.setTabStop(false);
+	stepDownButton.setTabStop(false);
 	stepUpButton.clicked.connect([this](AbstractButton*) { stepUp(); });
 	stepDownButton.clicked.connect([this](AbstractButton*) { stepDown(); });
 	editorField.textChanged.connect([this](TextInput*, const std::string&) {

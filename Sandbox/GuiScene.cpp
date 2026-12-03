@@ -664,6 +664,12 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 		}
 		const bool inside = widget->contains(position);
 		if (inside) {
+			// Focus moves on the press, not on the release: a drag that starts in a field belongs to
+			// the field even if it ends somewhere else.
+			if (down && widget->selectable()) {
+				syncFocusRoots();
+				focusRouter.setFocus(widget);
+			}
 			widget->onClick(position - widget->topLeft(), button, state, clicks);
 		} else if (widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
 			// The release happened outside the widget: deliver it so the widget
@@ -795,12 +801,25 @@ bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
 	// An open popup is modal for the keyboard: while a drop-down is down, the arrows, Enter and
 	// Escape are the list's, and a key it does not want must not reach the field that was being
 	// edited before it opened.
-	if (popupWidget->isOpen()) {
-		popupWidget->keyPress(event);
+	if (popupWidget->isOpen() && popupWidget->keyPress(event)) {
 		return true;
 	}
-	Lotte::Gui::TextInput* input = focusedTextInput();
-	return input != nullptr && input->keyPress(event);
+	// A popup that declined the key closed itself and stepped out of the way; the key carries on to
+	// the focus chain, which is what makes Tab leave a drop-down instead of being swallowed by it.
+	// Everything else is the focus chain's: Tab and Shift+Tab move it, and a key the focused widget
+	// does not take falls through to the activation keys.
+	syncFocusRoots();
+	return focusRouter.keyPress(event);
+}
+
+void GuiScene::syncFocusRoots()
+{
+	Lotte::Gui::FocusRouter::Roots roots;
+	roots.reserve(buttons.size());
+	for (const auto& widget : buttons) {
+		if (widget) roots.push_back(widget.get());
+	}
+	focusRouter.setRoots(std::move(roots));
 }
 
 bool GuiScene::handleTextInput(std::string_view text)
@@ -828,6 +847,8 @@ void GuiScene::render(Lotte::Gui::GuiRenderer& renderer)
 {
 	Lotte::Gui::RenderList list;
 	// The root itself is part of the list; its `render()` is a no-op by design.
+	bool ringDrawn = false;
+	syncFocusRoots();
 	root.updateRenderList(list, 0, true, false);
 	for (const auto& [zIndex, node] : list) {
 		(void)zIndex;
@@ -838,9 +859,15 @@ void GuiScene::render(Lotte::Gui::GuiRenderer& renderer)
 			// The popup is drawn last, and the text its content paints is the tail of this frame's
 			// block list. `beginTextFrame` uses that boundary to draw the popup's own captions after
 			// the page's, which is what keeps a drop-down above the words it covers.
+			// The focus ring belongs to the page, so it goes down before the popup does.
+			focusRouter.renderFocusRing(renderer);
+			ringDrawn = true;
 			overlayTextStart = paintedText.size();
 		}
 		node->render(renderer);
+	}
+	if (!ringDrawn) {
+		focusRouter.renderFocusRing(renderer);
 	}
 }
 

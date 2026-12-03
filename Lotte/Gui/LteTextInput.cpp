@@ -79,14 +79,17 @@ void TextInput::setCaret(std::size_t offset)
 
 void TextInput::setFocus(bool value)
 {
-	if (value == focused) {
-		return;
-	}
-	focused = value;
+	setFocused(value);
+}
+
+void TextInput::onFocusChanged(bool value)
+{
+	Widget::onFocusChanged(value);
+	// Every focus change restarts the blink, so the caret is visible the moment the field is entered.
 	caretShown = true;
 	blinkPhase = 0.0f;
-	focusChanged(this, focused);
-	if (!focused) {
+	focusChanged(this, value);
+	if (!value) {
 		editingFinished(this);
 	}
 }
@@ -244,7 +247,7 @@ void TextInput::insertText(std::string_view text)
 
 bool TextInput::keyPress(const KeyEvent& event)
 {
-	if (!event.pressed || !focused || !getFlag(WidgetStateFlag::Enabled)) {
+	if (!event.pressed || !hasFocus() || !getFlag(WidgetStateFlag::Enabled)) {
 		return false;
 	}
 	switch (event.code) {
@@ -364,7 +367,7 @@ void TextInput::render(GuiRenderer& renderer)
 		quad.topLeft = minimum;
 		quad.bottomRight = maximum;
 		quad.colour = !getFlag(WidgetStateFlag::Enabled) ? style.backgroundDisabled
-						: (focused ? style.backgroundFocused : style.background);
+						: (hasFocus() ? style.backgroundFocused : style.background);
 		renderer.render(quad);
 	}
 
@@ -391,7 +394,7 @@ void TextInput::iterateOverChildren(const ConstChildIterator& iterator) const
 
 void TextInput::timedUpdate(float deltaSeconds)
 {
-	if (!focused) {
+	if (!hasFocus()) {
 		return;
 	}
 	blinkPhase += std::max(deltaSeconds, 0.0f);

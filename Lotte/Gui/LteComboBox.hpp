@@ -182,6 +182,12 @@ public:
 				 std::uint8_t clicks) override;
 	/** @brief Keeps the header's hover state honest. */
 	void onPointerMove(const glm::fvec2& offset) override;
+	/** @brief A drop-down is a Tab stop; its list is the pop-up's business. */
+	bool selectable() const noexcept override { return true; }
+	/** @brief Enter opens the list, like a click on the header. */
+	bool activate() override;
+	/** @brief The marker is the visible sign of focus, so the header needs no ring. */
+	bool wantsFocusRing() const noexcept override { return true; }
 	/** @brief Up/Down change the selection while closed; Enter opens. */
 	bool keyPress(const KeyEvent& event) override;
 	/** @brief Lays the header out; the list is drawn by the popup host. */

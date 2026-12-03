@@ -22,7 +22,7 @@
  * The state is a bitmask, not an enum: `Enabled | Clicked | InMouseFocus` is a
  * valid combination and is what `TexturedWidget` uses to index its per-state
  * texture coordinates. `WidgetStateCount` is the number of possible
- * combinations (16), the replacement for the legacy `FULL_STATE` enumerator.
+ * combinations (32), the replacement for the legacy `FULL_STATE` enumerator.
  *
  * Input is intentionally backend-neutral. The `onClick()` signature keeps the
  * legacy `(offset, button, state, clicks)` shape, but Lotte does not include SDL;
@@ -54,14 +54,22 @@ enum class WidgetStateFlag : std::uint32_t {
 	 * exactly what a state bit exists to avoid. Nothing else sets it yet; a tree row, an accordion and
 	 * a menu would all mean the same thing by it.
 	 */
-	Expanded = 1u << 3
+	Expanded = 1u << 3,
+	/**
+	 * @brief The widget has the keyboard focus.
+	 *
+	 * Set by @ref Lotte::Gui::FocusRouter and by nothing else, so "who is focused" has one owner. A
+	 * theme may style it like any other state; the focus *ring* is drawn by the router, because it is
+	 * the one visual that has to survive a widget that does not know it can be focused.
+	 */
+	Focused = 1u << 4
 };
 
 /** @brief Bitmask of @ref WidgetStateFlag values. */
 using WidgetState = std::uint32_t;
 
 /** @brief Bits that are meaningful inside a @ref WidgetState. */
-inline constexpr WidgetState WidgetStateMask = 0xfu;
+inline constexpr WidgetState WidgetStateMask = 0x1fu;
 /** @brief Number of possible state combinations, including the empty state. */
 inline constexpr std::size_t WidgetStateCount = std::size_t(WidgetStateMask) + 1u;
 
@@ -149,6 +157,62 @@ public:
 	/** @brief A hidden widget takes its whole subtree out of the render list. */
 	bool visible() const noexcept override { return !hidden_; }
 
+	///@name Focus and tab order
+	///@{
+	/**
+	 * @brief Whether the focus chain may stop here at all.
+	 *
+	 * The class-level answer, and the only thing a focus router needs to know about a type: a label
+	 * and a progress bar say no, a button and a field say yes. Being *able* to take focus is not the
+	 * same as being *in* the chain - see @ref tabStop - and the base says no so that a new widget has
+	 * to opt in, the way a new control does when it is not given the selectable style.
+	 */
+	virtual bool selectable() const noexcept { return false; }
+	/** @brief Whether Tab stops here. A non-stop widget stays selectable, it is just stepped over. */
+	bool tabStop() const noexcept { return tabStop_; }
+	/** @brief Sets whether Tab stops here. */
+	void setTabStop(bool value) noexcept { tabStop_ = value; }
+	/**
+	 * @brief Order key among the children of one container.
+	 *
+	 * Ties fall back to the order the container yielded the children in, so two widgets may share an
+	 * index and still have a defined order - which is what makes "just add it" the common case.
+	 */
+	int tabIndex() const noexcept { return tabIndex_; }
+	/** @brief Sets the order key; see @ref tabIndex. */
+	void setTabIndex(int value) noexcept { tabIndex_ = value; }
+	/** @brief True while this widget has the keyboard focus. */
+	virtual bool hasFocus() const noexcept { return getFlag(WidgetStateFlag::Focused); }
+	/**
+	 * @brief Gives or takes the keyboard focus.
+	 * @param value New focus.
+	 *
+	 * The router is the only thing that should call this: two widgets must never both believe they
+	 * are focused, and only a single owner of the chain can promise that. The widget is told through
+	 * @ref onFocusChanged, which is the only place its own state can react.
+	 */
+	void setFocused(bool value);
+	/**
+	 * @brief Whether a focus ring should be drawn around this widget.
+	 *
+	 * A field that shows a caret does not need one; a button that shows nothing else does. The router
+	 * asks, so a widget opts out with one line instead of growing a drawing path.
+	 */
+	virtual bool wantsFocusRing() const noexcept { return true; }
+	/**
+	 * @brief Does what a completed click would do, without a pointer.
+	 * @return True when the widget did something with it.
+	 *
+	 * The keyboard's half of a press - Space on a button, Enter on a combo box - and the default does
+	 * nothing, so a widget that does not answer it costs the router nothing. A widget that answers
+	 * true promises it behaved exactly as a click: a button toggles before it emits, a combo opens.
+	 */
+	virtual bool activate()
+	{
+		return false;
+	}
+	///@}
+
 	/**
 	 * @brief Delivers a click in widget-local coordinates.
 	 * @param offset Click position relative to @ref topLeft().
@@ -218,6 +282,15 @@ protected:
 	void changeState(WidgetState newState);
 
 	/**
+	 * @brief Notification that the focus moved on or off this widget.
+	 * @param focused New focus.
+	 *
+	 * The base sets the @ref Lotte::Gui::WidgetStateFlag::Focused bit, which is all a theme needs. A
+	 * widget with state of its own - an editor with a caret to restart - overrides and calls this.
+	 */
+	virtual void onFocusChanged(bool focused);
+
+	/**
 	 * @brief Per-frame animation hook for a concrete widget.
 	 * @param deltaSeconds Elapsed time since the previous update, in seconds.
 	 *
@@ -230,6 +303,10 @@ private:
 	WidgetState state_ = 0;
 	/** @brief When true, renderers skip the widget. */
 	bool hidden_ = false;
+	/** @brief Whether Tab stops here; see @ref tabStop. */
+	bool tabStop_ = true;
+	/** @brief Order key among siblings; see @ref tabIndex. */
+	int tabIndex_ = 0;
 	/** @brief Top-left corner in pixels. */
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */

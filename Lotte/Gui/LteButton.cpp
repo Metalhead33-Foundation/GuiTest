@@ -127,6 +127,18 @@ bool AbstractButton::onClick(const glm::fvec2& offset, std::uint8_t button, std:
 	return true;
 }
 
+bool AbstractButton::activate()
+{
+	if (!isEnabled()) {
+		return false;
+	}
+	// Same order as the release path: a checkable button toggles first, so a slot on either signal
+	// sees the same state.
+	onClicked();
+	clicked(this);
+	return true;
+}
+
 void AbstractButton::onPointerMove(const glm::fvec2& offset)
 {
 	// The offset is widget-local, the rectangle is in window pixels.

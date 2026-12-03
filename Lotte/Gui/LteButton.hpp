@@ -216,6 +216,14 @@ public:
 				 std::uint8_t clicks) override;
 	/** @brief Updates the hover bit from the pointer position. */
 	void onPointerMove(const glm::fvec2& offset) override;
+	/** @brief A button is the canonical Tab stop. */
+	bool selectable() const noexcept override { return true; }
+	/**
+	 * @brief Space and Enter do what a click does.
+	 *
+	 * The same order as the release path: a checkable button toggles first, then emits `clicked`.
+	 */
+	bool activate() override;
 	/** @brief Paints the face, the content and the caption. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Leaves: the caption is a part, not a child node. */

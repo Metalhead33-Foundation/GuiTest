@@ -185,6 +185,8 @@ public:
 	bool keyPress(const KeyEvent& event) override;
 	/** @brief Draws the frame, the rows and the scroll indicator. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief The list takes the keys for its rows, so it takes focus. */
+	bool selectable() const noexcept override { return true; }
 	/** @brief Leaves: no children. */
 	void iterateOverChildren(const ChildIterator& iterator) override;
 	/** @brief Leaves: no children. */

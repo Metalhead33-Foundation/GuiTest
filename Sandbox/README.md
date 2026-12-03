@@ -261,10 +261,17 @@ the same `GuiScene` the window uses. Each `state` step writes the widget tree as
     { "move": [320, 262] },
     { "click": [320, 262] },
     { "key": "Ada" },
+    { "press": "tab" },
     { "state": "settings" },
     { "frame": "settings" },
     { "wait": 4 } ] }
 ```
+
+`key` types *text*; `press` sends a *key code* - `tab`, `shift+tab`, `enter`, `space`, `escape`,
+`left`, `right`, `up`, `down`, `home`, `end`, `backspace` - which is the only way to script what the
+focus chain does, since Tab and Space cannot be expressed as typed characters.
+`headless/focus.json` is the example: it opens Settings, walks the chain, activates a combo box with
+Space and then leaves it with Shift+Tab.
 
 The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
 (`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` for text
@@ -276,8 +283,8 @@ run picked another mode.
 Three rules that keep a steps file predictable, all learned the hard way: coordinates are window
 pixels, so a step that *changes the window size* (the fullscreen toggle) invalidates every later
 step and belongs at the end; a `frame` needs the schedule to stall for two presents, which it does,
-so a screenshot shows the state of *its* step and not the next one; `key` needs a preceding
-click to focus a field; and a capture taken while the window is switching modes may be refused
+so a screenshot shows the state of *its* step and not the next one; `key` needs a field to have the
+focus, which a `click` or a `press: "tab"` gives it; and a capture taken while the window is switching modes may be refused
 with `XGetImage failed` while the server settles. The process leaves with `_Exit` once the list is exhausted, because this
 tree's teardown still trips a glibc arena check now and then - after every artefact has been
 written.

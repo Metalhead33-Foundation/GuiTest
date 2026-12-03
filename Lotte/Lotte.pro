@@ -60,7 +60,9 @@ SOURCES += \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
     GFX/LteWriteableTexture2D.cpp \
+    Gui/LteControlPaint.cpp \
     Gui/LteCursor.cpp \
+    Gui/LteFocusRouter.cpp \
     Gui/LteGuiRenderable.cpp \
     Gui/LteGuiRootNode.cpp \
     Gui/LteTexturedWidget.cpp \
@@ -129,6 +131,7 @@ HEADERS += \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
     GFX/LteWriteableTexture2D.hpp \
+    Gui/LteControlPaint.hpp \
     Gui/LteCursor.hpp \
     Gui/LteGuiRenderable.hpp \
     Gui/LteGuiRootNode.hpp \
@@ -153,6 +156,7 @@ HEADERS += \
     Gui/LteTabber.hpp \
     Gui/LteDialog.hpp \
     Gui/LteComboBox.hpp \
+    Gui/LteFocusRouter.hpp \
     Gui/LteListBox.hpp \
     Gui/LteSkinDraw.hpp \
     Gui/LtePopupHost.hpp \

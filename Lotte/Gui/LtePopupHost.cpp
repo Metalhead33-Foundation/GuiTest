@@ -90,6 +90,13 @@ bool PopupHost::keyPress(const KeyEvent& event)
 		dismissed();
 		return true;
 	}
+	if (event.pressed && event.code == KeyCode::Tab) {
+		// Tab means "leave here", and a popup that kept it would trap the keyboard. It gets out of the
+		// way and hands the key back: false is not "I did nothing", it is "carry on without me".
+		close();
+		dismissed();
+		return false;
+	}
 	return false;
 }
 

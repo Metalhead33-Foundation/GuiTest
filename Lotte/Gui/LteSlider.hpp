@@ -256,6 +256,8 @@ public:
 	void onPointerMove(const glm::fvec2& offset) override;
 	/** @brief Draws the groove and the thumb. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief A fader answers the arrows, so it is a Tab stop. */
+	bool selectable() const noexcept override { return true; }
 	/** @brief Leaves: no children. */
 	void iterateOverChildren(const ChildIterator& iterator) override;
 	/** @brief Leaves: no children. */
