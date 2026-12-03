@@ -266,9 +266,12 @@ step coordinates are **window pixels** at the window's current size, so the exam
 the default 640x480 - delete `overwrite/config.ini` (or set `uWidth`/`uHeight`) when a previous
 run picked another mode.
 
-Two honest limitations are documented where they live: `key` reaches a text field only after the
-step that focuses it, and the process leaves with `_Exit` once the list is exhausted because this
-tree's teardown still trips a glibc arena check now and then - after the artefacts are written.
+Three honest limitations, all visible in the output: a `frame` photographs the window a present or
+two after its step (the swapchain holds the previous image, so the harness stalls the schedule
+until the capture lands, which moves the *next* interaction into the following frame); `key`
+reaches a text field only after the step that focuses it; and the process leaves with `_Exit` once
+the list is exhausted, because this tree's teardown still trips a glibc arena check now and then -
+after every artefact has been written.
 
 
 ## The theme demo (`--theme`)

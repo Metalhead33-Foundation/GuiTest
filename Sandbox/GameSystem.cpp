@@ -718,6 +718,12 @@ void GameSystem::advanceHeadless()
 		--headlessWait;
 		return;
 	}
+	// A capture needs two more presents before the window holds the pixels a `frame` step asked
+	// for. Consuming the next step meanwhile would photograph the *following* interaction, which
+	// is exactly the kind of off-by-one a screenshot cannot explain away.
+	if (pendingCaptureDelay > 0) {
+		return;
+	}
 	while (headlessCursor < headlessSteps.size()) {
 		const Sandbox::HeadlessStep& step = headlessSteps[headlessCursor++];
 		switch (step.kind) {
