@@ -172,6 +172,9 @@ GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys
 	  headless(std::move(headlessOptions))
 {
 	if (headless.enabled) {
+		// A scripted run is a debugging run: the focus ring is drawn so a capture shows where the
+		// keyboard is. A normal run leaves it off - a game does not have a wireframe around its buttons.
+		Lotte::Gui::setFocusRingEnabled(true);
 		// The outputs directory is the caller's to look at afterwards; creating it here means a
 		// first run does not have to be preceded by a `mkdir`. A host path, like the steps file:
 		// this is test output, not a game asset.

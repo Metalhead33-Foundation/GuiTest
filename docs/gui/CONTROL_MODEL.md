@@ -122,6 +122,20 @@ let the base class see half a press would select the row under the header.
 A row's text for the base class is its **first cell**, so `itemText()`, the selection signals and
 everything inherited keep meaning something: the view is still a list that happens to draw columns.
 
+### 4.2 Virtual rows
+
+A view can hold no rows at all: `setVirtualRows(count, provider)` makes `rowCount()` the source's
+number and replaces the storage with a callback, and the list asks for a row only when it is about to
+draw it. That is the whole of virtual mode - a hundred thousand rows cost a screenful of calls, not a
+hundred thousand strings - and it needed one seam in the *list*, not a second widget: `rowCount()` and
+`rowText()` are the only places the base class ever talks about rows, so a subclass that answers them
+is a list as far as everything else is concerned (the selection set, the keyboard, the scroll bar).
+
+The answers are cached for the row being painted, so a row with eight cells costs one call and not
+eight, and `setVirtualRows()` re-clamps: a source that shrank cannot leave a selected row that is not
+there. Writing a cell is the source's business while the mode is on - a silent write into a scratch
+buffer would be a change that survives until the next paint - and `setRows()` leaves the mode again.
+
 ## 5. Input rules
 
 | Input | Rule | Why |
@@ -251,6 +265,13 @@ inside the focused widget's box, because the ring has to survive a widget whose 
 about. A widget opts out with `wantsFocusRing()` - a field with a caret does, since two markers for
 one focus is one too many - and a theme can style the `Focused` state bit as it likes.
 
+The ring is **off by default** and switched on per run (`setFocusRingEnabled`), because it is a
+debugging aid rather than an art direction: it is drawn over whatever a widget painted, in a colour
+the theme knows nothing about, and a skinned UI wrapped in dotted frames reads as an inspector, not as
+a game. A headless capture turns it on, because a screenshot of the focus chain is exactly what it is
+for; a normal run leaves it off. Two gates, not one - the run-wide switch and the widget's own
+`wantsFocusRing()` - so neither a build nor a control has to argue with the other.
+
 The dotted ring is not decoration. A solid one reads as part of the frame and disappears into a
 skinned border; the dots say "the keyboard is here" against any background, which is why every
 toolkit since Windows 3 has drawn it this way.
@@ -258,9 +279,9 @@ toolkit since Windows 3 has drawn it this way.
 
 ## 10. What is next, in order
 
-1. **Virtual mode**: a list view that asks for its rows instead of holding them, and per-column
-   measurement for text wider than its column. The row engine and the selection policies are there;
-   the item model they would read from stays deferred (see below).
+1. **Per-column measurement**: a column that ellipsizes or wraps, which needs a text measure that
+   does not paint. Virtual rows are done (§4.2), and the item model a caller might hang off them
+   stays deferred (see below).
 2. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
    second highlight span. The editor has a caret and no selection, which is the one gap a user
    notices immediately.
@@ -271,7 +292,8 @@ toolkit since Windows 3 has drawn it this way.
 5. **A tooltip**: the pop-up surface with a timeout and no input routing.
 6. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
 
-Done since this note was first written: the focus chain (§9) and the list view (§4.1).
+Done since this note was first written: the focus chain (§9), the list view (§4.1) and virtual
+rows (§4.2).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

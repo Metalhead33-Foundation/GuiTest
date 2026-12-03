@@ -340,21 +340,37 @@ public:
 
 } // namespace
 
-TEST_CASE("The router draws the ring only for a widget that wants one", "[gui][focus]")
+TEST_CASE("The focus ring is off unless a run asks for it", "[gui][focus]")
 {
-	Probe ringed;
-	place(ringed, 10.0f, 10.0f, 60.0f, 40.0f);
-	FocusRouter router;
-	router.setRoots({ &ringed });
+// The ring is a debugging aid drawn over any art, so a default render must not have it: a game
+// whose buttons are wrapped in a dotted frame looks like an inspector, not a game.
+CHECK_FALSE(focusRingEnabled());
 
-	QuadCounter renderer;
-	router.renderFocusRing(renderer);
-	CHECK(renderer.quads.empty());
+class Scope
+{
+public:
+explicit Scope(bool enabled) { setFocusRingEnabled(enabled); }
+~Scope() { setFocusRingEnabled(false); }
+};
 
-	REQUIRE(router.focusNext(true));
-	router.renderFocusRing(renderer);
-	CHECK_FALSE(renderer.quads.empty());
+Probe ringed;
+place(ringed, 10.0f, 10.0f, 60.0f, 40.0f);
+FocusRouter router;
+router.setRoots({ &ringed });
+REQUIRE(router.focusNext(true));
 
+// Focused, and nothing is drawn while the switch is off.
+QuadCounter off;
+router.renderFocusRing(off);
+CHECK(off.quads.empty());
+
+Scope enabled(true);
+CHECK(focusRingEnabled());
+QuadCounter on;
+router.renderFocusRing(on);
+CHECK_FALSE(on.quads.empty());
+
+// The widget's own answer still gates it: a field with a caret shows focus already.
 	NoRing quiet;
 	place(quiet, 0.0f, 0.0f, 60.0f, 40.0f);
 	FocusRouter second;

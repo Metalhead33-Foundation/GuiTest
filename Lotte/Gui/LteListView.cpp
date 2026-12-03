@@ -99,13 +99,49 @@ int ListView::columnAt(float x) const
 	return -1;
 }
 
-int ListView::rowCount() const noexcept
+int ListView::rowCount() const
 {
-	return int(cellRows.size());
+	return virtualMode ? virtualRowCount : int(cellRows.size());
+}
+
+void ListView::setVirtualRows(int count, RowProvider provider)
+{
+	virtualRowCount = std::max(count, 0);
+	rowProvider = std::move(provider);
+	virtualMode = rowProvider != nullptr;
+	drawnCellsRow = -1;
+	drawnCells.clear();
+	// The selection is a set sized to the rows, so a new count has to re-clamp it: a source that
+	// shrank cannot leave a selected row that no longer exists.
+	clampView();
+}
+
+const std::vector<std::string>& ListView::cellsOf(int index) const
+{
+	static const std::vector<std::string> none;
+	if (!virtualMode) {
+		return index >= 0 && index < int(cellRows.size()) ? cellRows[std::size_t(index)] : none;
+	}
+	// One provider call per row per paint: the view asks for a row, then draws its cells.
+	if (drawnCellsRow != index) {
+		drawnCells = rowProvider ? rowProvider(index) : std::vector<std::string>();
+		drawnCellsRow = index;
+	}
+	return drawnCells;
+}
+
+const std::string& ListView::rowText(int index) const
+{
+	static const std::string empty;
+	const std::vector<std::string>& cells = cellsOf(index);
+	return cells.empty() ? empty : cells.front();
 }
 
 void ListView::setRows(std::vector<std::vector<std::string>> rows)
 {
+	virtualMode = false;
+	rowProvider = nullptr;
+	virtualRowCount = 0;
 	cellRows = std::move(rows);
 	syncRowTexts();
 }
@@ -125,7 +161,9 @@ void ListView::syncRowTexts()
 
 void ListView::setCellText(int row, int column, std::string text)
 {
-	if (row < 0 || row >= rowCount() || column < 0) {
+	// A virtual row is not the view's to write: the provider owns it, and a silent write into a
+	// scratch buffer would be a change that survives until the next paint.
+	if (virtualMode || row < 0 || row >= rowCount() || column < 0) {
 		return;
 	}
 	std::vector<std::string>& cells = cellRows[std::size_t(row)];
@@ -144,7 +182,7 @@ const std::string& ListView::cellText(int row, int column) const
 	if (row < 0 || row >= rowCount() || column < 0) {
 		return empty;
 	}
-	const std::vector<std::string>& cells = cellRows[std::size_t(row)];
+	const std::vector<std::string>& cells = cellsOf(row);
 	return column < int(cells.size()) ? cells[std::size_t(column)] : empty;
 }
 

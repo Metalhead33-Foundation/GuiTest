@@ -47,6 +47,22 @@ namespace Lotte {
 namespace Gui {
 
 /**
+ * @brief Turns the focus ring on or off for the whole process.
+ * @param enabled New state.
+ *
+ * A focus ring is a *debugging* aid, not part of a game's art direction: it is drawn on top of
+ * whatever a widget painted, in a colour the theme knows nothing about, and a skinned UI that shows
+ * one everywhere looks like a tool rather than a game. It is therefore **off by default**, and a
+ * build that wants it - a headless capture, a widget inspector, a test - says so once.
+ *
+ * Global rather than per-router because the answer is a property of the run, not of a scene: two
+ * scenes in one process cannot reasonably disagree about whether the keyboard indicator is wanted.
+ */
+MH_LOTTE_API void setFocusRingEnabled(bool enabled) noexcept;
+/** @brief Whether @ref drawFocusRing is drawn for the focused widget; off unless asked. */
+MH_LOTTE_API bool focusRingEnabled() noexcept;
+
+/**
  * @brief The focus chain of one scene: one focused widget, Tab order, and the activation keys.
  *
  * The router does not own the widgets. It holds the roots it was given, so the scene that owns them
@@ -106,7 +122,13 @@ public:
 
 	///@name Focus ring
 	///@{
-	/** @brief Draws the ring around the focused widget, if it wants one. */
+	/**
+	 * @brief Draws the ring around the focused widget, if it wants one and the ring is enabled.
+	 *
+	 * Both gates matter: @ref setFocusRingEnabled is the run-wide switch, and
+	 * @ref Lotte::Gui::Widget::wantsFocusRing lets a widget opt out (a field with a caret shows its
+	 * focus in a way a ring would only duplicate).
+	 */
 	void renderFocusRing(GuiRenderer& renderer) const;
 	/** @brief Ring colour; the fallback look, like every widget's style struct. */
 	glm::fvec4 ringColour { 0.98f, 0.94f, 0.78f, 0.92f };

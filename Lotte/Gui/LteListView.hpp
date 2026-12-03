@@ -29,6 +29,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteListBox.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -108,8 +109,8 @@ public:
 	 * anything that expects a list.
 	 */
 	void setRows(std::vector<std::vector<std::string>> rows);
-	/** @brief Number of rows. */
-	int rowCount() const noexcept;
+	/** @brief Number of rows: the stored ones, or the virtual source's count. */
+	int rowCount() const override;
 	/**
 	 * @brief Writes one cell.
 	 * @param row Row index; ignored when it does not exist.
@@ -119,6 +120,30 @@ public:
 	void setCellText(int row, int column, std::string text);
 	/** @brief One cell's text, or an empty string for an index that does not exist. */
 	const std::string& cellText(int row, int column) const;
+	/**
+	 * @brief Answers "the cells of row N" for a virtual view.
+	 *
+	 * The return is by value because the source owns the row; a view that kept a reference would be
+	 * a view that can only draw data it has already copied, which is the thing virtual mode exists to
+	 * avoid.
+	 */
+	using RowProvider = std::function<std::vector<std::string>(int index)>;
+	/**
+	 * @brief Makes the view virtual: it holds no rows, it asks for them.
+	 * @param count Number of rows the source has.
+	 * @param provider Called with a row index; returns that row's cells.
+ *
+ * A virtual view is how a list shows a hundred thousand rows: the widget keeps the selection,
+ * the viewport and nothing else, and `rowCount()` is the source's number rather than a vector's
+ * size. Only the rows being drawn are asked for - twice at most per row per frame, because the
+ * answer is cached while one row is painted.
+ *
+ * @ref setRows leaves virtual mode again; @ref setCellText does nothing while it is on, because
+ * writing a row the view does not own is the source's business.
+	 */
+	void setVirtualRows(int count, RowProvider provider);
+	/** @brief True when the rows come from a provider instead of from @ref setRows. */
+	bool isVirtual() const noexcept { return virtualMode; }
 	///@}
 
 	/// @name Appearance
@@ -137,6 +162,8 @@ public:
 	Elv::Util::Signal<int> columnClicked;
 
 protected:
+	/** @brief One row's text: the first cell, fetched from the source in virtual mode. */
+	const std::string& rowText(int index) const override;
 	/** @brief The header strip, when there is a header to draw. */
 	float contentTopInset() const noexcept override;
 	/** @brief Draws the header strip: its fill, its captions and its separators. */
@@ -151,6 +178,8 @@ protected:
 private:
 	/** @brief Rebuilds the base class's row texts from the first cell of every row. */
 	void syncRowTexts();
+	/** @brief The cells of one row, from storage or from the provider (cached for the current row). */
+	const std::vector<std::string>& cellsOf(int index) const;
 
 	/** @brief Columns, left to right. */
 	std::vector<ListViewColumn> columnList;
@@ -158,6 +187,16 @@ private:
 	std::vector<std::vector<std::string>> cellRows;
 	/** @brief Header and separator look. */
 	ListViewStyle viewStyle;
+	/** @brief Row source for virtual mode; empty when the rows are stored. */
+	RowProvider rowProvider;
+	/** @brief Rows the provider has, when it is in use. */
+	int virtualRowCount = 0;
+	/** @brief Whether the rows come from @ref rowProvider. */
+	bool virtualMode = false;
+	/** @brief Scratch cells of the row being drawn. */
+	mutable std::vector<std::string> drawnCells;
+	/** @brief Which row @ref drawnCells holds, or `-1`. */
+	mutable int drawnCellsRow = -1;
 };
 
 } // namespace Gui

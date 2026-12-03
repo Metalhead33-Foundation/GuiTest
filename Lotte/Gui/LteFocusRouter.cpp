@@ -167,9 +167,27 @@ bool FocusRouter::keyPress(const KeyEvent& event)
 	return false;
 }
 
+namespace {
+
+/// @brief Process-wide switch for the focus ring; off unless a run asks for it.
+bool focusRingOn = false;
+
+} // namespace
+
+void setFocusRingEnabled(bool enabled) noexcept
+{
+	focusRingOn = enabled;
+}
+
+bool focusRingEnabled() noexcept
+{
+	return focusRingOn;
+}
+
 void FocusRouter::renderFocusRing(GuiRenderer& renderer) const
 {
-	if (current == nullptr || !current->visible() || !current->wantsFocusRing()) {
+	if (!focusRingOn || current == nullptr || !current->visible()
+		|| !current->wantsFocusRing()) {
 		return;
 	}
 	drawFocusRing(renderer, current->topLeft(), current->bottomRight(), ringColour, ringInset,

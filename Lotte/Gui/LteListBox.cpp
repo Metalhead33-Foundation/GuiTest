@@ -28,9 +28,18 @@ void ListBox::setItems(std::vector<std::string> items)
 const std::string& ListBox::itemText(int index) const noexcept
 {
 	static const std::string empty;
-	return index >= 0 && index < static_cast<int>(rowTexts.size())
-		? rowTexts[static_cast<std::size_t>(index)]
-		: empty;
+	return index >= 0 && index < rowCount() ? rowText(index) : empty;
+}
+
+int ListBox::rowCount() const
+{
+	return int(rowTexts.size());
+}
+
+const std::string& ListBox::rowText(int index) const
+{
+	static const std::string empty;
+	return index >= 0 && index < int(rowTexts.size()) ? rowTexts[std::size_t(index)] : empty;
 }
 
 int ListBox::visibleCount() const noexcept
@@ -45,25 +54,25 @@ int ListBox::visibleCount() const noexcept
 
 float ListBox::contentHeight() const noexcept
 {
-	return float(rowTexts.size()) * std::max(style.itemHeight, 1.0f);
+	return float(rowCount()) * std::max(style.itemHeight, 1.0f);
 }
 
 int ListBox::maximumTopIndex() const noexcept
 {
-	const int rows = int(rowTexts.size());
+	const int rows = rowCount();
 	const int visible = std::max(visibleCount(), 1);
 	return std::max(0, rows - visible);
 }
 
 void ListBox::clampView()
 {
-	const int rows = int(rowTexts.size());
+	const int rows = rowCount();
 	current = rows == 0 ? -1 : std::clamp(current, -1, rows - 1);
 	top = std::clamp(top, 0, maximumTopIndex());
 	hover = rows == 0 ? -1 : std::clamp(hover, -1, rows - 1);
 	// The selection follows the item list: a row that no longer exists cannot stay selected, and a
 	// list that grew has room for it again.
-	selectedRows.resize(rowTexts.size(), false);
+	selectedRows.resize(std::size_t(std::max(rowCount(), 0)), false);
 	anchor = rows == 0 ? -1 : std::clamp(anchor, -1, rows - 1);
 	if (mode == SelectionMode::NoSelection) {
 		std::fill(selectedRows.begin(), selectedRows.end(), false);
@@ -72,7 +81,7 @@ void ListBox::clampView()
 
 void ListBox::selectRow(int index, bool extend, bool toggle, bool scrollIntoView)
 {
-	const int rows = int(rowTexts.size());
+	const int rows = rowCount();
 	const int row = index >= 0 && index < rows ? index : -1;
 	if (scrollIntoView && row >= 0) {
 		ensureVisible(row);
@@ -303,7 +312,7 @@ bool ListBox::rowVisible(int index) const noexcept
 
 int ListBox::indexAt(const glm::fvec2& offset) const noexcept
 {
-	if (!contains(topLeft() + offset) || rowTexts.empty()) {
+	if (!contains(topLeft() + offset) || rowCount() == 0) {
 		return -1;
 	}
 	const glm::fvec4 border = frameBorders();
@@ -315,7 +324,7 @@ int ListBox::indexAt(const glm::fvec2& offset) const noexcept
 		return -1;
 	}
 	const int row = top + int(std::floor(local / pitch));
-	return row >= 0 && row < int(rowTexts.size()) ? row : -1;
+	return row >= 0 && row < rowCount() ? row : -1;
 }
 
 bool ListBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
@@ -379,10 +388,10 @@ bool ListBox::onWheel(float notches, const glm::fvec2& offset)
 
 bool ListBox::keyPress(const KeyEvent& event)
 {
-	if (!event.pressed || !getFlag(WidgetStateFlag::Enabled) || rowTexts.empty()) {
+	if (!event.pressed || !getFlag(WidgetStateFlag::Enabled) || rowCount() == 0) {
 		return false;
 	}
-	const int rows = int(rowTexts.size());
+	const int rows = rowCount();
 	const int page = std::max(visibleCount() - 1, 1);
 	if (event.code == KeyCode::Space) {
 		// Space is the keyboard's toggle, and only a multi-select list has anything to toggle:
@@ -517,7 +526,7 @@ void ListBox::render(GuiRenderer& renderer)
 							  contentTopLeft.y + contentTopInset()),
 				   attributes);
 
-	const int last = std::min(int(rowTexts.size()), top + visibleCount() + 1);
+	const int last = std::min(rowCount(), top + visibleCount() + 1);
 	for (int index = top; index < last; ++index) {
 		glm::fvec2 rowTopLeft;
 		glm::fvec2 rowBottomRight;
@@ -574,14 +583,13 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 							 const Lotte::Text::TextAttributes& attributes)
 {
 	(void)selected;
-	if (!textPainter || index < 0 || index >= int(rowTexts.size())
-		|| rowTexts[std::size_t(index)].empty()) {
+	if (!textPainter || index < 0 || index >= rowCount() || rowText(index).empty()) {
 		return;
 	}
 	const glm::fvec2 minimum = glm::min(this->topLeft(), this->bottomRight());
 	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
 	TextBlock block;
-	block.text = rowTexts[std::size_t(index)];
+	block.text = rowText(index);
 	block.attributes = attributes;
 	if (hovered) {
 		// The pointer's row is the target of the next click, so it says so: brighter, and underlined

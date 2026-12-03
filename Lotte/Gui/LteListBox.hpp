@@ -130,10 +130,10 @@ public:
 	 * a shorter list cannot leave the viewport past its end.
 	 */
 	void setItems(std::vector<std::string> items);
-	/** @brief The row texts. */
+	/** @brief The stored row texts; empty for a virtual list, which holds none. */
 	const std::vector<std::string>& items() const noexcept { return rowTexts; }
-	/** @brief Number of rows. */
-	std::size_t itemCount() const noexcept { return rowTexts.size(); }
+	/** @brief Number of rows, stored or virtual. */
+	std::size_t itemCount() const { return std::size_t(std::max(rowCount(), 0)); }
 	/** @brief One row's text, or an empty string for an index that does not exist. */
 	const std::string& itemText(int index) const noexcept;
 	///@}
@@ -316,9 +316,25 @@ protected:
 								const Lotte::Text::TextAttributes& attributes);
 	///@}
 
-private:
-	/** @brief Clamps the selection and the top row into the item list. */
+protected:
+	/// @name Row source
+	///@{
+	/**
+	 * @brief Number of rows.
+	 *
+	 * The default is the item vector's size. A *virtual* list overrides this and
+	 * @ref rowText(): its rows live wherever the caller keeps them, and the list only ever asks for
+	 * the ones it is about to draw. Nothing else in the widget assumes the rows are here.
+	 */
+	virtual int rowCount() const;
+	/** @brief One row's text; valid until the next call on a virtual list. */
+	virtual const std::string& rowText(int index) const;
+	/** @brief Clamps the selection and the top row into the item list; a virtual list calls it after
+	 *         its row count changed. */
 	void clampView();
+	///@}
+
+private:
 	/** @brief Scrolls so @p index is fully visible. */
 	void ensureVisible(int index);
 	/** @brief True when @p index is inside the viewport. */

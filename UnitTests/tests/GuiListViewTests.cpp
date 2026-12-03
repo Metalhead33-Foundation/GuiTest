@@ -214,3 +214,87 @@ TEST_CASE("A list view draws its header and one block per non-empty cell", "[gui
 	CHECK(blocks[4].text == "1");
 	CHECK(blocks[5].text == "first");
 }
+TEST_CASE("A virtual view asks for the rows it draws and holds none", "[gui][listview]")
+{
+	// A hundred thousand rows the view never stores: the whole point of virtual mode is that the
+	// cost of a scroll is the cost of a screenful, not the cost of the data.
+	constexpr int Rows = 100000;
+	int asked = 0;
+	std::vector<int> askedRows;
+
+	ListView view;
+	ListViewColumn name;
+	name.caption = "Row";
+	name.width = 0.0f;
+	view.setColumns({ name });
+	view.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 200.0f));
+	view.setVirtualRows(Rows, [&](int index) {
+		++asked;
+		askedRows.push_back(index);
+		return std::vector<std::string>{ "row " + std::to_string(index) };
+	});
+	// The rows are the source's, and the view's own vector stays empty.
+	CHECK(view.isVirtual());
+	CHECK(view.rowCount() == Rows);
+	CHECK(view.itemCount() == std::size_t(Rows));
+	CHECK(view.items().empty());
+
+	// The first paint asks for the rows it can show, and for nothing else.
+	std::vector<TextBlock> blocks;
+	view.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); });
+	Recorder renderer;
+	view.render(renderer);
+	const int visible = view.visibleCount();
+	CHECK(asked > 0);
+	CHECK(asked <= visible + 1);
+	CHECK(asked < Rows);
+	// One header caption plus one cell per row the view asked for. The loop draws one row past the
+	// last whole one - the partial row at the bottom - which is exactly what was asked for.
+	CHECK(blocks.size() == 1u + std::size_t(asked));
+
+	// Jumping to the end asks for the last rows, not for everything on the way there.
+	asked = 0;
+	askedRows.clear();
+	view.setCurrentIndex(Rows - 1);
+	CHECK(view.currentIndex() == Rows - 1);
+	blocks.clear();
+	view.render(renderer);
+	CHECK(asked <= visible + 1);
+	REQUIRE_FALSE(askedRows.empty());
+	CHECK(askedRows.back() == Rows - 1);
+}
+
+TEST_CASE("A virtual view re-clamps its selection when the source shrinks", "[gui][listview]")
+{
+	ListView view;
+	ListViewColumn name;
+	name.caption = "Row";
+	name.width = 0.0f;
+	view.setColumns({ name });
+	view.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 200.0f));
+	view.setSelectionMode(SelectionMode::MultiSimple);
+	view.setVirtualRows(1000, [](int index) { return std::vector<std::string>{ std::to_string(index) }; });
+
+	view.setCurrentIndex(500);
+	CHECK(view.currentIndex() == 500);
+	CHECK(view.selectedIndices() == std::vector<int>{ 500 });
+
+	// The source shrank under the view: the keyboard row clamps to the last one that still exists, and
+	// the selection it had is gone with the row it pointed at - a set cannot hold a row that is not
+	// there, and pretending row 9 is selected because row 500 used to be would be a lie.
+	view.setVirtualRows(10, [](int index) { return std::vector<std::string>{ std::to_string(index) }; });
+	CHECK(view.rowCount() == 10);
+	CHECK(view.currentIndex() == 9);
+	CHECK(view.selectedIndices().empty());
+
+	// Writing a row the view does not own is the source's business.
+	view.setCellText(0, 0, "ignored");
+	CHECK(view.cellText(0, 0) == "0");
+
+	// Stored rows leave virtual mode again.
+	view.setRows({ { "Alpha" }, { "Beta" } });
+	CHECK_FALSE(view.isVirtual());
+	CHECK(view.rowCount() == 2);
+	CHECK(view.itemText(1) == "Beta");
+}
+

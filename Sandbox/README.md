@@ -251,6 +251,10 @@ LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox \
 ```
 
 The menu is a runtime artefact, and this is how it can be checked without a person clicking it.
+A headless run also switches the focus ring on (`setFocusRingEnabled(true)`): a capture is a debugging
+artefact, and where the keyboard is happens to be the first thing a capture is asked about. A normal
+run leaves it off.
+
 `--headless` starts an `Xvfb` server when `DISPLAY` is unset (the renderer has no offscreen path,
 so "headless" means *unseen*, not *windowless*), then replays `--steps` one step per frame against
 the same `GuiScene` the window uses. Each `state` step writes the widget tree as JSON and each
