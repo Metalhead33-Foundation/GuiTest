@@ -136,6 +136,29 @@ eight, and `setVirtualRows()` re-clamps: a source that shrank cannot leave a sel
 there. Writing a cell is the source's business while the mode is on - a silent write into a scratch
 buffer would be a change that survives until the next paint - and `setRows()` leaves the mode again.
 
+### 4.3 Measuring text
+
+A cell that runs past its column starts the next column's glyphs in the wrong place, which is the one
+thing a viewer reads as *broken* rather than tight. Shortening it needs a width, and a width needs a
+font the widget does not own - so the host measures, exactly as it paints:
+
+```cpp
+using TextMeasurer = std::function<glm::fvec2(const std::string&, const Text::TextAttributes&)>;
+```
+
+The view ellipsizes with it (as many whole code points as fit, plus one `…`), measuring the same
+attributes it will draw with. Three rules keep it honest:
+
+- **no measurer, no shortening** - guessing a width is worse than overflowing, and a caller that never
+  installed one gets the text it handed over;
+- **code points, not bytes** - half a character is not a shorter string, it is a different one, so the
+  cut is a binary search over `decodeUtf8`'s elements and the answer is re-encoded;
+- **the cut is visible** - an ellipsis, not a clip, because a word that silently loses its end reads
+  as a different word.
+
+The same callback is what `AutoSize` and a label that sizes itself will need, which is why it lives
+next to @ref Lotte::Gui::TextPainter rather than inside the view.
+
 ## 5. Input rules
 
 | Input | Rule | Why |
@@ -279,9 +302,8 @@ toolkit since Windows 3 has drawn it this way.
 
 ## 10. What is next, in order
 
-1. **Per-column measurement**: a column that ellipsizes or wraps, which needs a text measure that
-   does not paint. Virtual rows are done (§4.2), and the item model a caller might hang off them
-   stays deferred (see below).
+1. **`AutoSize`**: measure-then-size, now that the measure exists (§4.3) - a label or a button that
+   asks the host for its text's size instead of being given a rectangle.
 2. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
    second highlight span. The editor has a caret and no selection, which is the one gap a user
    notices immediately.
@@ -292,8 +314,8 @@ toolkit since Windows 3 has drawn it this way.
 5. **A tooltip**: the pop-up surface with a timeout and no input routing.
 6. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
 
-Done since this note was first written: the focus chain (§9), the list view (§4.1) and virtual
-rows (§4.2).
+Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
+(§4.2) and column measurement (§4.3).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

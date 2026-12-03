@@ -60,6 +60,14 @@ struct ListViewStyle {
 	float columnPadding = 6.0f;
 	/** @brief Whether the header underline and the column separators are drawn. */
 	bool separators = true;
+	/**
+	 * @brief Whether text too wide for its column is shortened instead of overflowing.
+	 *
+	 * A cell that runs past its column starts the next column's glyphs in the wrong place, which is the
+	 * one thing a viewer reads as broken rather than tight. Shortening needs a @ref Lotte::Gui::TextMeasurer;
+	 * without one the view draws the text as it is, because guessing a width is worse than overflowing.
+	 */
+	bool ellipsize = true;
 };
 
 /**
@@ -152,6 +160,15 @@ public:
 	const ListViewStyle& listViewStyle() const noexcept { return viewStyle; }
 	/** @brief Replaces the header and separator look. */
 	void setListViewStyle(const ListViewStyle& value);
+	/**
+	 * @brief Installs the measurer cells are shortened with.
+	 *
+	 * The view does not own a font any more than the list owns a painter: it asks the host to measure,
+	 * so a cell is shortened against exactly the face and size it will be drawn with.
+	 */
+	void setTextMeasurer(TextMeasurer value) noexcept { measurer = std::move(value); }
+	/** @brief The measurer, empty when the view draws text as it is. */
+	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
 	///@}
 
 	/** @brief A view answers the pointer for its header as well as for its rows. */
@@ -180,6 +197,9 @@ private:
 	void syncRowTexts();
 	/** @brief The cells of one row, from storage or from the provider (cached for the current row). */
 	const std::vector<std::string>& cellsOf(int index) const;
+	/** @brief Shortens @p text to fit @p width, marking the cut with an ellipsis. */
+	std::string fitText(const std::string& text, const Lotte::Text::TextAttributes& attributes,
+						float width) const;
 
 	/** @brief Columns, left to right. */
 	std::vector<ListViewColumn> columnList;
@@ -197,6 +217,8 @@ private:
 	mutable std::vector<std::string> drawnCells;
 	/** @brief Which row @ref drawnCells holds, or `-1`. */
 	mutable int drawnCellsRow = -1;
+	/** @brief Host-provided text measurement; empty when none was installed. */
+	TextMeasurer measurer;
 };
 
 } // namespace Gui

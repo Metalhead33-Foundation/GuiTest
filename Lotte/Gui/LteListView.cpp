@@ -1,4 +1,5 @@
 #include "LteListView.hpp"
+#include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -210,6 +211,34 @@ bool ListView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 	return ListBox::onClick(offset, button, state, clicks);
 }
 
+std::string ListView::fitText(const std::string& text, const Lotte::Text::TextAttributes& attributes,
+							 float width) const
+{
+	if (!measurer || !viewStyle.ellipsize || text.empty() || width <= 0.0f) {
+		return text;
+	}
+	if (measurer(text, attributes).x <= width) {
+		return text;
+	}
+	// Binary search over *code points*, not bytes: half a character is not a shorter string, it is a
+	// different one. The marker is a single ellipsis, so the prefix plus one glyph is what has to fit.
+	static const std::string ellipsis = "\xE2\x80\xA6";   // U+2026
+	const std::u32string codePoints = Lotte::Text::decodeUtf8(text);
+	std::size_t low = 0;
+	std::size_t high = codePoints.size();
+	while (low < high) {
+		const std::size_t middle = (low + high + 1) / 2;
+		const std::string candidate =
+			Lotte::Text::encodeUtf8(std::u32string_view(codePoints).substr(0, middle)) + ellipsis;
+		if (measurer(candidate, attributes).x <= width) {
+			low = middle;
+		} else {
+			high = middle - 1;
+		}
+	}
+	return Lotte::Text::encodeUtf8(std::u32string_view(codePoints).substr(0, low)) + ellipsis;
+}
+
 void ListView::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
 							  const glm::fvec2& bottomRight,
 							  const Lotte::Text::TextAttributes& attributes)
@@ -229,7 +258,7 @@ void ListView::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
 		const std::string& caption = columnList[std::size_t(column)].caption;
 		if (rowPainter() && !caption.empty()) {
 			TextBlock block;
-			block.text = caption;
+			block.text = fitText(caption, attributes, right - left - 2.0f * viewStyle.columnPadding);
 			block.attributes = attributes;
 			block.attributes.colour = viewStyle.headerText;
 			block.topLeft = glm::fvec2(left + viewStyle.columnPadding, headerMin.y);
@@ -267,15 +296,15 @@ void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 		}
 	}
 	for (int column = 0; column < columnCount(); ++column) {
-		const std::string& text = cellText(index, column);
-		if (text.empty()) {
+		const std::string& cell = cellText(index, column);
+		if (cell.empty()) {
 			continue;
 		}
 		float left = 0.0f;
 		float right = 0.0f;
 		columnRect(column, left, right);
 		TextBlock block;
-		block.text = text;
+		block.text = fitText(cell, attributes, right - left - 2.0f * viewStyle.columnPadding);
 		block.attributes = attributes;
 		if (hovered) {
 			// The row under the pointer says so, exactly as in a plain list: the whole row is the target

@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
 #include <Lotte/Gui/LteListView.hpp>
+#include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -297,4 +298,57 @@ TEST_CASE("A virtual view re-clamps its selection when the source shrinks", "[gu
 	CHECK(view.rowCount() == 2);
 	CHECK(view.itemText(1) == "Beta");
 }
+namespace {
 
+/**
+ * @brief A measurer that makes the arithmetic obvious: every code point is 7 pixels wide.
+ *
+ * A real host measures with its font; a test wants a number it can predict, so the ellipsis rule is
+ * checked against 7-pixel characters rather than against whatever face is installed.
+ */
+glm::fvec2 sevenPixelText(const std::string& text, const Lotte::Text::TextAttributes&)
+{
+	return glm::fvec2(float(Lotte::Text::decodeUtf8(text).size()) * 7.0f, 20.0f);
+}
+
+} // namespace
+
+TEST_CASE("A cell too wide for its column is shortened, and only with a measurer", "[gui][listview]")
+{
+	ListView view;
+	ListViewColumn only;
+	only.caption = "A very long header";
+	// 40 px minus 6 px of padding on each side leaves 28 px, which is exactly four 7-pixel characters.
+	only.width = 40.0f;
+	view.setColumns({ only });
+	view.setRows({ { "abcdefgh" }, { "abc" } });
+	view.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 200.0f));
+
+	std::vector<TextBlock> blocks;
+	view.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); });
+	Recorder renderer;
+
+	// Without a measurer the view draws what it was given: guessing a width is worse than overflow.
+	view.render(renderer);
+	REQUIRE(blocks.size() == 3u);
+	CHECK(blocks[0].text == "A very long header");
+	CHECK(blocks[1].text == "abcdefgh");
+
+	view.setTextMeasurer(sevenPixelText);
+	blocks.clear();
+	view.render(renderer);
+	REQUIRE(blocks.size() == 3u);
+	// The caption and the long cell are shortened the same way - as many whole characters as fit, plus
+	// one ellipsis - and the cell that already fits is untouched.
+	CHECK(blocks[0].text == "A v\xE2\x80\xA6");
+	CHECK(blocks[1].text == "abc\xE2\x80\xA6");
+	CHECK(blocks[2].text == "abc");
+
+	// A view that was told not to shorten leaves the text alone even with a measurer installed.
+	ListViewStyle style = view.listViewStyle();
+	style.ellipsize = false;
+	view.setListViewStyle(style);
+	blocks.clear();
+	view.render(renderer);
+	CHECK(blocks[1].text == "abcdefgh");
+}

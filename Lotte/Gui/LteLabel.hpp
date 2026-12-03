@@ -111,6 +111,20 @@ struct TextBlock {
 using TextPainter = std::function<void(const TextBlock&, GuiRenderer&)>;
 
 /**
+ * @brief Callback that measures a line of text without painting it.
+ * @param text UTF-8 source text.
+ * @param attributes Styling the text would be laid out with.
+ * @return Width and height the text occupies, in the same pixels the painter draws in.
+ *
+ * Layout is the *host's* business, for the same reason painting is: the widget does not own a font,
+ * and it must measure with exactly the face and size the painter will draw with or the box it
+ * reserves is a guess. A widget that needs to fit text into a box - a column that must ellipsize, a
+ * label that would like to size itself - asks the host through this, and a host that has no fonts
+ * (a test) simply does not install one.
+ */
+using TextMeasurer = std::function<glm::fvec2(const std::string&, const Text::TextAttributes&)>;
+
+/**
  * @brief A display-only control: a colour, an atlas region, or a line of text.
  *
  * A label does not consume clicks (`onClick()` returns false), so a scene's hit test passes
