@@ -118,6 +118,10 @@ void ComboBox::open()
 	if (popupHost != nullptr) {
 		popupHost->open(listWidget);
 	}
+	// The header's marker points up while the list is down, and a theme can only know that from the
+	// state: "expanded" is the bit every skin lookup already matches against. Set from the host, so a
+	// combo that was never given one is not "expanded" with nothing to expand.
+	setFlag<WidgetStateFlag::Expanded>(isOpen());
 }
 
 void ComboBox::setPopupHost(PopupHost* host)
@@ -137,9 +141,15 @@ void ComboBox::close()
 		return;
 	}
 	opened = false;
+	setFlag<WidgetStateFlag::Expanded>(false);
 	if (popupHost != nullptr && popupHost->content() == listWidget.get()) {
 		popupHost->close();
 	}
+}
+
+bool ComboBox::isOpen() const noexcept
+{
+	return opened && popupHost != nullptr && popupHost->content() == listWidget.get();
 }
 
 Gfx::PixelRect ComboBox::headerRect() const
@@ -261,6 +271,10 @@ void ComboBox::render(GuiRenderer& renderer)
 	}
 	const glm::fvec2 minimum(head.x, head.y);
 	const glm::fvec2 maximum(head.x + head.width, head.y + head.height);
+	// The host decides whether the list is on screen, and a theme decides which way the marker points
+	// from the state - so the bit is refreshed from the host on every paint. A scene that closed the
+	// popup itself (a screen switch) then costs nothing: the header is already right.
+	setFlag<WidgetStateFlag::Expanded>(isOpen());
 	const auto flat = [&renderer](const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
 							  const glm::fvec4& colour) {
 		ColouredQuad filled;
@@ -320,22 +334,37 @@ void ComboBox::render(GuiRenderer& renderer)
 		flat(minimum, maximum, style.background * highlight);
 	}
 
-	// The triangle is half the field's height: big enough to read at a glance, small enough to sit
-	// inside the frame's inner border.
-	// The atlas part carries a transparent margin, so the marker is drawn into a box larger than
-	// the triangle a viewer perceives; 0.8 of the field puts a readable triangle in a 30-unit band.
-	const float arrow = std::max((maximum.y - minimum.y) * 0.8f, 8.0f);
-	const glm::fvec2 arrowMinimum(maximum.x - padding - arrow,
-								 minimum.y + ((maximum.y - minimum.y) - arrow) * 0.5f);
+	// The marker fills the strip inside the frame - between the top and bottom bands, the same area
+	// the caption sits in - and its width follows from the tile's aspect ratio, so it is never a
+	// squashed button. Both numbers are data: the strip comes from the bands the frame was drawn
+	// with, the shape from the part's own size. A theme can therefore give the header a different
+	// marker without this code knowing anything about it.
 	const auto arrowSkin = themedTheme != nullptr
 		? themedTheme->skin(ThemeElement::ComboBoxArrow, state()) : std::nullopt;
-	if (arrow > 1.0f && arrowSkin.has_value() && arrowSkin->binding.texture != 0u) {
-		textured(arrowMinimum, arrowMinimum + glm::fvec2(arrow), *arrowSkin, highlight);
-	} else if (arrow > 1.0f) {
+	const float aspect = (arrowSkin.has_value() && arrowSkin->sourceSize.x > 0.0f
+						  && arrowSkin->sourceSize.y > 0.0f)
+		? arrowSkin->sourceSize.x / arrowSkin->sourceSize.y : 1.0f;
+	const float arrowHeight = std::max(extent.y - bands.y - bands.w, 0.0f);
+	const glm::fvec2 arrowSize(arrowHeight * aspect, arrowHeight);
+	// The right inset is the same padding the caption gets on its left, so the marker sits in the
+	// frame the way the text does instead of hugging the rim.
+	const glm::fvec2 arrowMinimum(maximum.x - bands.z - std::max(style.textPadding.x, 0.0f)
+									  - arrowSize.x,
+								 minimum.y + bands.y);
+	if (arrowSize.y > 1.0f && arrowSkin.has_value() && arrowSkin->binding.texture != 0u) {
+		textured(arrowMinimum, arrowMinimum + arrowSize, *arrowSkin, highlight);
+	} else if (arrowSize.y > 1.0f) {
+		// No theme: a flat triangle, pointing the way the list went.
 		ColouredTriangle triangle;
-		triangle.position[0] = arrowMinimum;
-		triangle.position[1] = arrowMinimum + glm::fvec2(arrow, 0.0f);
-		triangle.position[2] = arrowMinimum + glm::fvec2(arrow * 0.5f, arrow * 0.7f);
+		if (opened) {
+			triangle.position[0] = arrowMinimum + glm::fvec2(0.0f, arrowSize.y);
+			triangle.position[1] = arrowMinimum + arrowSize;
+			triangle.position[2] = arrowMinimum + glm::fvec2(arrowSize.x * 0.5f, 0.0f);
+		} else {
+			triangle.position[0] = arrowMinimum;
+			triangle.position[1] = arrowMinimum + glm::fvec2(arrowSize.x, 0.0f);
+			triangle.position[2] = arrowMinimum + glm::fvec2(arrowSize.x * 0.5f, arrowSize.y);
+		}
 		triangle.colour = style.arrow * highlight;
 		renderer.render(triangle);
 	}

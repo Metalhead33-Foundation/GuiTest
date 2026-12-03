@@ -193,6 +193,13 @@
 				{
 					"atlas": "PROC",
 					"part": "tri_down"
+				},
+				{
+					"states": [
+						"expanded"
+					],
+					"atlas": "PROC",
+					"part": "tri_up"
 				}
 			]
 		},
@@ -380,13 +387,6 @@
 						10
 					],
 					"part": "bar"
-				},
-				{
-					"states": [
-						"clicked"
-					],
-					"atlas": "PROC",
-					"part": "tri_down"
 				}
 			],
 			"metrics": {

@@ -53,8 +53,16 @@ namespace Gui {
 
 /** @brief The look a combo box falls back to. */
 struct ComboBoxStyle {
-	/** @brief Height of the header band, in pixels. */
-	float headerHeight = 30.0f;
+	/**
+	 * @brief Height of the header band, in pixels.
+	 *
+	 * The header *is* the widget's rectangle - the drop-down lives on a popup surface, so a control
+	 * has nothing else to be - and this is chiefly the height a wrapper asks for when it creates
+	 * one. It is tall enough for a themed frame to nine-slice around a caption: a field shorter than
+	 * its own border plus a line of text cannot show the border at all, because the bands yield to
+	 * the text.
+	 */
+	float headerHeight = 40.0f;
 	/** @brief Height of one list row, in pixels. */
 	float itemHeight = 26.0f;
 	/** @brief Rows the open list shows before it starts scrolling. */
@@ -127,8 +135,14 @@ public:
 	void open();
 	/** @brief Hides the list and restores the header. */
 	void close();
-	/** @brief True while the list is shown. */
-	bool isOpen() const noexcept { return opened; }
+	/**
+	 * @brief True while the list is on screen.
+	 *
+	 * Not "while this control believes it is open": the host is the thing that actually shows the
+	 * list, and a scene may take it away for its own reasons (a screen switch, a window teardown).
+	 * Asking the host keeps the header's marker honest instead of pointing up at nothing.
+	 */
+	bool isOpen() const noexcept;
 	/**
 	 * @brief The rectangle the open list occupies, in window pixels.
 	 *

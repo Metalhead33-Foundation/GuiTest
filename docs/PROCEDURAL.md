@@ -81,7 +81,7 @@ too:
 | Type | Parts | Where the reference draws it |
 |---|---|---|
 | Radio glyph and its selected state | `radio_empty`, `radio_checked` | `ui_forge.cpp` (`radio_small_on`, `radio_tiny_on`) |
-| Scroll/spin arrows + dropdown triangle | `arrow_up`, `arrow_down`, `tri_down` | `ui_forge.cpp`; all three notes ("arrows from polygon paths") |
+| Scroll/spin arrows + dropdown marker | `arrow_up`, `arrow_down`, `tri_down`, `tri_up` | `ui_forge.cpp`; all three notes ("arrows from polygon paths") |
 | Vertical scroll bar | `scroll_track`, `scroll_thumb` | `ui_forge.cpp` (`scroll_panel`, `pill_*`); `grok.md` scrollbars |
 | Tabs | `tab_active`, `tab_inactive` | `ui_forge.cpp` (`arrow_tab`) |
 | Wide text/portrait frame | `frame_text` | `ui_forge.cpp` (`frame_text`); `gemini.md` inset frame |

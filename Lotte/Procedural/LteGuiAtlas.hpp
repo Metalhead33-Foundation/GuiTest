@@ -103,8 +103,8 @@ struct GuiAtlasSettings {
 	std::uint32_t arrowWidth = 28;
 	/** @brief Arrow button height in pixels. */
 	std::uint32_t arrowHeight = 32;
-	/** @brief Side of the square that holds the dropdown triangle. */
-	std::uint32_t triangleSize = 20;
+	/** @brief Side of the square dropdown marker tile in pixels; the art fills it, margin and all. */
+	std::uint32_t triangleSize = 24;
 	/** @brief Scroll track width in pixels. */
 	std::uint32_t scrollTrackWidth = 24;
 	/** @brief Scroll track height in pixels. */

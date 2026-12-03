@@ -143,6 +143,46 @@ TEST_CASE("A press outside the list dismisses it and reaches nothing else", "[gu
 	CHECK(combo.currentIndex() == 0);
 }
 
+TEST_CASE("The header's marker follows the list, however the list goes away", "[gui][combo]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f, 0.0f), glm::fvec2(400.0f, 600.0f));
+	ComboBox combo;
+	configure(combo, host);
+	// A theme picks the marker from the state - down while closed, up while the list is down - so the
+	// widget's job is to keep one bit honest through every way the list can close.
+	CHECK_FALSE(combo.isOpen());
+	CHECK_FALSE(combo.getFlag<WidgetStateFlag::Expanded>());
+
+	combo.open();
+	CHECK(combo.isOpen());
+	CHECK(combo.getFlag<WidgetStateFlag::Expanded>());
+	combo.close();
+	CHECK_FALSE(combo.isOpen());
+	CHECK_FALSE(combo.getFlag<WidgetStateFlag::Expanded>());
+
+	// Committing a row is the normal path.
+	combo.open();
+	REQUIRE(host.isOpen());
+	click(combo, host, glm::fvec2(20.0f, 60.0f));
+	CHECK_FALSE(combo.isOpen());
+	CHECK_FALSE(combo.getFlag<WidgetStateFlag::Expanded>());
+
+	// A press outside, which is a dismissal rather than a selection.
+	combo.open();
+	REQUIRE(host.isOpen());
+	CHECK(host.onClick(glm::fvec2(350.0f, 500.0f), 0, 1, 1));
+	CHECK_FALSE(combo.isOpen());
+	CHECK_FALSE(combo.getFlag<WidgetStateFlag::Expanded>());
+
+	// And a host the *scene* closed, which knows nothing about this control: the combo must not go on
+	// claiming it is open, or the marker points up over a list that is not there.
+	combo.open();
+	REQUIRE(host.isOpen());
+	host.close();
+	CHECK_FALSE(combo.isOpen());
+}
+
 TEST_CASE("Keys move the selection while closed, the list takes them while open", "[gui][combo]")
 {
 	PopupHost host;

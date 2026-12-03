@@ -298,30 +298,49 @@ TEST_CASE("TexturedWidget selects atlas coordinates from its state", "[gui][widg
 	CHECK(renderer.texturedQuads[0].bottomRight == glm::fvec2(30.0f, 40.0f));
 	CHECK(renderer.texturedQuads[0].binding.texture == binding.texture);
 	CHECK(renderer.texturedQuads[0].binding.sampler == binding.sampler);
-	CHECK(renderer.texturedQuads[0].uv[0].y == Catch::Approx(1.0f / 8.0f));
-	CHECK(renderer.texturedQuads[0].uv[1].y == Catch::Approx(2.0f / 8.0f));
+	// The slice is the state index's row of the table, whatever the table's length is: the numbers
+	// here are derived from `WidgetStateCount` rather than written down, because a new flag widens
+	// the table and every literal would then be wrong at once.
+	const double step = 1.0 / double(WidgetStateCount);
+	CHECK(renderer.texturedQuads[0].uv[0].y ==
+		  Catch::Approx(double(widget.stateIndex()) * step));
+	CHECK(renderer.texturedQuads[0].uv[1].y ==
+		  Catch::Approx(double(widget.stateIndex() + 1) * step));
 
 	widget.setFlag(true, WidgetStateFlag::Clicked);
 	widget.render(renderer);
 	REQUIRE(renderer.texturedQuads.size() == 2);
-	CHECK(renderer.texturedQuads[1].uv[0].y == Catch::Approx(3.0f / 8.0f));
-	CHECK(renderer.texturedQuads[1].uv[1].y == Catch::Approx(4.0f / 8.0f));
+	CHECK(renderer.texturedQuads[1].uv[0].y ==
+		  Catch::Approx(double(widget.stateIndex()) * step));
+	CHECK(renderer.texturedQuads[1].uv[1].y ==
+		  Catch::Approx(double(widget.stateIndex() + 1) * step));
 
 	widget.setFlag(true, WidgetStateFlag::InMouseFocus);
 	widget.render(renderer);
 	REQUIRE(renderer.texturedQuads.size() == 3);
-	CHECK(renderer.texturedQuads[2].uv[0].y == Catch::Approx(7.0f / 8.0f));
-	CHECK(renderer.texturedQuads[2].uv[1].y == Catch::Approx(1.0f));
+	CHECK(renderer.texturedQuads[2].uv[0].y ==
+		  Catch::Approx(double(widget.stateIndex()) * step));
+
+	// A fourth bit means a fourth slice, not the same one: `Expanded` is a state like any other, and
+	// the table exists so a widget with more of them can be drawn without changing the widget.
+	const std::size_t focusedIndex = widget.stateIndex();
+	widget.setFlag(true, WidgetStateFlag::Expanded);
+	CHECK(widget.stateIndex() != focusedIndex);
+	widget.render(renderer);
+	REQUIRE(renderer.texturedQuads.size() == 4);
+	CHECK(renderer.texturedQuads[3].uv[0].y == Catch::Approx(double(widget.stateIndex()) * step));
+	widget.setFlag(false, WidgetStateFlag::Expanded);
+	CHECK(widget.stateIndex() == focusedIndex);
 
 	widget.setHidden(true);
 	widget.render(renderer);
-	CHECK(renderer.texturedQuads.size() == 3);
+	CHECK(renderer.texturedQuads.size() == 4);
 	widget.setHidden(false);
 
 	binding.texture = 0;
 	widget.setBinding(binding);
 	widget.render(renderer);
-	CHECK(renderer.texturedQuads.size() == 3);
+	CHECK(renderer.texturedQuads.size() == 4);
 
 	binding.texture = 43;
 	widget.setBinding(binding);
@@ -332,7 +351,7 @@ TEST_CASE("TexturedWidget selects atlas coordinates from its state", "[gui][widg
 	widget.setAtlasCoordinates({ TextureCoordDuo{ glm::fvec2(0.5f, 0.6f),
 												 glm::fvec2(0.7f, 0.8f) } });
 	CHECK(widget.atlasCoordinate(0).first == glm::fvec2(0.5f, 0.6f));
-	CHECK(widget.atlasCoordinate(1).first.y == Catch::Approx(1.0f / 8.0f));
+	CHECK(widget.atlasCoordinate(1).first.y == Catch::Approx(step));
 	CHECK_THROWS_AS(widget.atlasCoordinate(WidgetStateCount), std::out_of_range);
 
 	CHECK_FALSE(widget.onClick(glm::fvec2(0.0f), 1, 1, 1));

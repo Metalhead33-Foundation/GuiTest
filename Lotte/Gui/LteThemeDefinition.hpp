@@ -32,10 +32,10 @@
  *
  * The `Theme` contract asks for a skin per `(element, WidgetState)` pair. A
  * definition stores an ordered list of `(stateMask, skin)` pairs instead of one skin
- * per combination (there are eight), and resolves by picking the **most specific mask
+ * per combination (there are sixteen), and resolves by picking the **most specific mask
  * that is fully contained in the requested state**. A mask of 0 is therefore the
  * fallback that always matches, which is how a theme that ignores hover costs one
- * entry instead of eight.
+ * entry instead of sixteen.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>

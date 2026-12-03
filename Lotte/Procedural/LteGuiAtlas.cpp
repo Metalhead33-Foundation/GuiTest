@@ -17,8 +17,8 @@ constexpr std::array<const char*, GuiAtlasPartCount> PartNames = {
 	"checkbox_checked", "slider_track", "slider_thumb",   "slider_track_plain",
 	"slider_wedge_track", "slider_wedge_fill", "parchment", "bar",
 	"radio_empty",    "radio_checked", "arrow_up",        "arrow_down",
-	"tri_down",       "scroll_track", "scroll_thumb",     "tab_active",
-	"tab_inactive",   "frame_text",   "slot_group",       "border_strip",
+	"tri_down",       "tri_up",       "scroll_track", "scroll_thumb",   "tab_active",
+	"tab_inactive",   "frame_text",   "slot_group",   "border_strip",
 	"gem_tile"
 };
 
@@ -460,25 +460,27 @@ paintGoldGlyph(canvas, polygon(std::span<const glm::fvec2>(points)), seed + 1u);
 return canvas;
 }
 
-/// @brief Dropdown triangle: the small inset button a combo box shows on its right.
-SurfaceCanvas paintTriangle(const GuiAtlasSettings& settings, std::uint32_t seed)
+/// @brief Dropdown marker: the small button a combo box shows on its right, pointing @p up or down.
+///
+/// The tile is *all* button: no transparent margin. A marker is sized from the strip it has to fill,
+/// and a margin spends a third of that strip on nothing - which is exactly what a viewer reports as
+/// "the arrow is too small". `triangleSize` is therefore the whole tile, and the widget can keep the
+/// aspect ratio from `ThemeSkin::sourceSize` and get the art it measured at the size it asked for.
+SurfaceCanvas paintTriangle(const GuiAtlasSettings& settings, std::uint32_t seed, bool up)
 {
-const float margin = static_cast<float>(settings.margin);
 const float size = static_cast<float>(settings.triangleSize);
-SurfaceCanvas canvas(settings.triangleSize + settings.margin * 2,
- settings.triangleSize + settings.margin * 2);
+SurfaceCanvas canvas(settings.triangleSize, settings.triangleSize);
 const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 10, seed);
-paintRaised(canvas, roundedBox(corner(margin, margin), corner(margin + size, margin + size), 2.0f),
-tinted(stoneStyle(StonePalette::Steel, seed), settings.faceTint), &cracks, 2.2f, 0.8f);
-paintSunken(canvas, roundedBox(corner(margin + 2.4f, margin + 2.4f),
-  corner(margin + size - 2.4f, margin + size - 2.4f), 1.4f),
-tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), &cracks, 1.6f, 0.6f);
-const float centreX = margin + size * 0.5f;
-const float top = margin + size * 0.38f;
-const float bottom = margin + size * 0.62f;
-const float halfWidth = size * 0.22f;
-const std::array<glm::fvec2, 3> points = { corner(centreX, bottom), corner(centreX + halfWidth, top),
-  corner(centreX - halfWidth, top) };
+paintRaised(canvas, roundedBox(corner(0.8f, 0.8f), corner(size - 0.8f, size - 0.8f), 3.0f),
+tinted(stoneStyle(StonePalette::Steel, seed), settings.faceTint), &cracks, 1.8f, 0.85f);
+// The glyph is the point of the tile, so it gets the room: a sunken field of its own would leave a
+// two-pixel stone ring around an even smaller triangle, which is the bug this marker just had.
+const float centreX = size * 0.5f;
+const float tip = size * (up ? 0.20f : 0.80f);
+const float base = size * (up ? 0.74f : 0.26f);
+const float halfWidth = size * 0.30f;
+const std::array<glm::fvec2, 3> points = { corner(centreX, tip), corner(centreX + halfWidth, base),
+  corner(centreX - halfWidth, base) };
 paintGoldGlyph(canvas, polygon(std::span<const glm::fvec2>(points)), seed + 2u);
 return canvas;
 }
@@ -756,7 +758,8 @@ elements.push_back(std::move(element));
 	add(GuiAtlasPart::RadioChecked, paintRadio(settings, seed + 14u, true));
 	add(GuiAtlasPart::ArrowUp, paintArrow(settings, seed + 15u, true));
 	add(GuiAtlasPart::ArrowDown, paintArrow(settings, seed + 16u, false));
-	add(GuiAtlasPart::TriDown, paintTriangle(settings, seed + 17u));
+	add(GuiAtlasPart::TriDown, paintTriangle(settings, seed + 17u, false));
+	add(GuiAtlasPart::TriUp, paintTriangle(settings, seed + 28u, true));
 	add(GuiAtlasPart::ScrollTrack, paintScrollTrack(settings, seed + 18u));
 	add(GuiAtlasPart::ScrollThumb, paintScrollThumb(settings, seed + 19u));
 	add(GuiAtlasPart::TabActive, paintTab(settings, seed + 20u, true));

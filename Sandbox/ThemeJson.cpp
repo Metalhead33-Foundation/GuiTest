@@ -71,6 +71,10 @@ bool stateBitsFromName(std::string_view name, Lotte::Gui::WidgetState& bits)
 		bits = static_cast<Lotte::Gui::WidgetState>(Lotte::Gui::WidgetStateFlag::InMouseFocus);
 		return true;
 	}
+	if (name == "expanded" || name == "open") {
+		bits = static_cast<Lotte::Gui::WidgetState>(Lotte::Gui::WidgetStateFlag::Expanded);
+		return true;
+	}
 	return false;
 }
 

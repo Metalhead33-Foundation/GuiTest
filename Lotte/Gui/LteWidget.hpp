@@ -22,7 +22,7 @@
  * The state is a bitmask, not an enum: `Enabled | Clicked | InMouseFocus` is a
  * valid combination and is what `TexturedWidget` uses to index its per-state
  * texture coordinates. `WidgetStateCount` is the number of possible
- * combinations (8), the replacement for the legacy `FULL_STATE` enumerator.
+ * combinations (16), the replacement for the legacy `FULL_STATE` enumerator.
  *
  * Input is intentionally backend-neutral. The `onClick()` signature keeps the
  * legacy `(offset, button, state, clicks)` shape, but Lotte does not include SDL;
@@ -45,14 +45,23 @@ namespace Gui {
 enum class WidgetStateFlag : std::uint32_t {
 	Enabled = 1u << 0,      /**< The widget accepts input and is drawn normally. */
 	Clicked = 1u << 1,      /**< The primary button is held / the widget is toggled. */
-	InMouseFocus = 1u << 2  /**< The pointer is over the widget. */
+	InMouseFocus = 1u << 2, /**< The pointer is over the widget. */
+	/**
+	 * @brief The widget has unfolded something of its own.
+	 *
+	 * A combo box sets it while its list is down, which is the only way a theme can learn that the
+	 * header should point its marker up: the alternative - asking a widget-specific "is it open" - is
+	 * exactly what a state bit exists to avoid. Nothing else sets it yet; a tree row, an accordion and
+	 * a menu would all mean the same thing by it.
+	 */
+	Expanded = 1u << 3
 };
 
 /** @brief Bitmask of @ref WidgetStateFlag values. */
 using WidgetState = std::uint32_t;
 
 /** @brief Bits that are meaningful inside a @ref WidgetState. */
-inline constexpr WidgetState WidgetStateMask = 0x7u;
+inline constexpr WidgetState WidgetStateMask = 0xfu;
 /** @brief Number of possible state combinations, including the empty state. */
 inline constexpr std::size_t WidgetStateCount = std::size_t(WidgetStateMask) + 1u;
 

@@ -167,7 +167,22 @@ usable in-game GUI.
 no longer than N rows" rule a desktop drop-down follows, computed in `ComboBox::popupRect()`.
 
 The opener also owns its own *look*, and a combo box is where that matters: a drop-down is a
-**field**, not a button. The header draws a frame (`ComboBox`) and a triangle
-(`ComboBoxArrow`) and insets the caption inside both; hover and press only light the frame.
+**field**, not a button. The header draws a frame (`ComboBox`) and a marker (`ComboBoxArrow`) and
+insets the caption inside both; hover and press only light the frame.
+
+The marker is the one place a widget and a theme have to agree on a number, so the rule is written
+down: it fills the strip *inside* the frame (between the top and bottom bands, exactly the area the
+caption sits in) and takes its width from the tile's aspect ratio - `sourceSize`, not a constant.
+That is why the atlas draws the marker **full-bleed**, with no transparent margin: a tile that is
+mostly margin is drawn at the size the widget asked for and *shows* a third of it, which reads as
+"the arrow is too small" no matter what the widget does.
+
+Which way it points is a *state*, not a widget flag: `WidgetStateFlag::Expanded`, set while the list
+is on screen and cleared the moment it is not - so the theme picks `tri_down` or `tri_up` through the
+same `(element, state)` lookup as every other skin, and a theme can flip the marker without the
+widget knowing it exists. The bit is derived from the pop-up host rather than from the control's own
+opinion: a scene that closes the host itself (a screen switch) leaves the header pointing down,
+which is the truth.
+
 Its list gives the row under the pointer a different colour and an underline, because the
 pointer's row is the target of the next click and has to look like one.

@@ -39,7 +39,8 @@ enum class GuiAtlasPart : std::uint8_t {
 	RadioChecked,     /**< Selected radio glyph with a lit gem core. */
 	ArrowUp,          /**< Scroll/spin button pointing up. */
 	ArrowDown,        /**< Scroll/spin button pointing down. */
-	TriDown,          /**< Dropdown triangle of a combo box. */
+	TriDown,          /**< Dropdown triangle of a combo box, pointing down. */
+	TriUp,            /**< Dropdown triangle of a combo box, pointing up. */
 	ScrollTrack,      /**< Vertical scroll-bar groove. */
 	ScrollThumb,      /**< Vertical scroll-bar handle. */
 	TabActive,        /**< Selected tab face. */

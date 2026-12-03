@@ -313,8 +313,10 @@ try {
     print(`Resolution picker unavailable: ${error}`);
 }
 // The drop-down is a popup, so this is only the header band. The list sizes itself from the item
-// count and hangs outside the control, which is why nothing below it has to be reserved.
-const COMBO_TALL = 30;
+// count and hangs outside the control, which is why nothing below it has to be reserved. 40 is the
+// default `ComboBoxStyle::headerHeight`, and it is a *field* height: a themed frame needs room for
+// its border on both sides of the caption, or the border has nowhere to go.
+const COMBO_TALL = 40;
 
 // 6c. A check box is a `Button` with a glyph, so the caption, the hover state and the
 //     press/release rule all come from the button the script already knows.
