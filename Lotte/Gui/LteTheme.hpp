@@ -55,7 +55,8 @@ enum class ThemeElement : std::uint8_t {
 	RadioButton,            /**< Radio-button glyph and frame. */
 	TextBox,                /**< Editable text field frame. */
 	SpinBox,                /**< Numeric spin box. */
-	ComboBox,               /**< Drop-down combo box. */
+	ComboBox,               /**< Drop-down combo box frame. */
+	ComboBoxArrow,          /**< The drop-down triangle of a combo box. */
 	SliderTrack,            /**< Slider groove (the gold-ring recipe). */
 	SliderThumb,            /**< Slider handle. */
 	SliderTrackPlain,       /**< The same groove without the gold ring. */

@@ -69,7 +69,13 @@ struct ComboBoxStyle {
 	 * querying the skin from the caption's layout is what used to drop every themed skin in the
 	 * application to its flat fallback, so the inset has to be data rather than a lookup.
 	 */
-	glm::fvec2 textPadding { 10.0f, 3.0f };
+	glm::fvec2 textPadding { 18.0f, 3.0f };
+	/** @brief Field fill when the theme has no combo frame. */
+	glm::fvec4 background { 0.10f, 0.11f, 0.14f, 1.0f };
+	/** @brief The drop-down triangle when the theme has no arrow skin. */
+	glm::fvec4 arrow { 0.86f, 0.88f, 0.94f, 1.0f };
+	/** @brief Caption colour, and the row colour the list inherits. */
+	glm::fvec4 itemText { 0.88f, 0.90f, 0.96f, 1.0f };
 };
 /** @brief A header button with a drop-down list of choices. */
 class MH_LOTTE_API ComboBox : public Widget
@@ -144,8 +150,8 @@ public:
 	void setTextPainter(TextPainter painter);
 	/** @brief Draws the header and the list through a theme. */
 	void setTheme(const Theme* theme);
-	/** @brief The header button. */
-	Button& header() noexcept { return headerWidget; }
+	/** @brief The caption the header shows: the selected item's text, or empty. */
+	const std::string& captionText() const noexcept { return currentText(); }
 	///@}
 
 	/// @name Widget
@@ -173,15 +179,15 @@ protected:
 	void timedUpdate(float deltaSeconds) override { (void)deltaSeconds; }
 
 private:
-	/** @brief Positions the header from the combo's own rectangle. */
-	void layout();
-	/** @brief Gives @p button the caption inset the combo style asks for. */
-	void applyCaptionPadding(Button& button) const;
+	/** @brief The header band in window pixels. */
+	Gfx::PixelRect headerRect() const;
 	/** @brief Updates the header caption and emits when @p index differs from the current one. */
 	void applyCurrent(int index);
 
-	/** @brief The header button. */
-	Button headerWidget;
+	/** @brief True while the pointer is over the header. */
+	bool headerHover = false;
+	/** @brief True while a press that started on the header is still down. */
+	bool headerPressed = false;
 	/** @brief The drop-down list; owned here, shown by the host. */
 	std::shared_ptr<ListBox> listWidget;
 	/** @brief The host the list is shown on, or null. */

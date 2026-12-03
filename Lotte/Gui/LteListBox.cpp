@@ -317,6 +317,12 @@ void ListBox::render(GuiRenderer& renderer)
 		TextBlock block;
 		block.text = rowTexts[static_cast<std::size_t>(index)];
 		block.attributes = attributes;
+		if (hovered) {
+			// The pointer's row is the target of the next click, so it says so: brighter, and underlined
+			// the way a link is - one attribute the text renderer already draws.
+			block.attributes.colour = style.itemTextHover;
+			block.attributes.underline = true;
+		}
 		block.topLeft = glm::fvec2(rowTopLeft.x + style.textPadding,
 								   std::max(rowTopLeft.y, minimum.y));
 		block.bottomRight = glm::fvec2(rowBottomRight.x - style.textPadding,

@@ -135,6 +135,14 @@ private:
 	std::size_t activeCursor = 0;
 	/** @brief Last known mouse position in window pixels. */
 	glm::fvec2 cursorPosition = glm::fvec2(0.0f);
+	/**
+	 * @brief The framebuffer size the GUI and the text pass render into.
+	 *
+	 * Not the construction size: a resize or a fullscreen switch changes it, and every renderer
+	 * that draws in pixels has to be told - the GUI viewport, the text viewport and the swapchain
+	 * all read from here instead of from the window the application was born with.
+	 */
+	glm::uvec2 windowPixels = glm::uvec2(0u);
 	/** @brief Linear RGBA the window is cleared to every frame (`[Graphics]`). */
 	float clearColor[4] = { 0.05f, 0.06f, 0.09f, 1.0f };
 	/** @brief True once a frame has failed, so the log is not spammed per frame. */
@@ -187,6 +195,8 @@ private:
 	int headlessWait = 0;
 	/** @brief Name of the frame to capture, or empty. */
 	std::string pendingCapture;
+	/** @brief Size the swapchain should be rebuilt at before the next frame, or zero. */
+	glm::uvec2 swapchainResize = glm::uvec2(0u);
 	/** @brief Frames to render before @ref pendingCapture is taken; the swapchain needs one. */
 	int pendingCaptureDelay = 0;
 public:

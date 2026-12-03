@@ -8,15 +8,7 @@ namespace Gui {
 ComboBox::ComboBox(std::vector<std::string> items, int initialIndex)
 {
 	setFlag(true, WidgetStateFlag::Enabled);
-	headerWidget.setCaptionAlign(LabelAlign::Left);
-	headerWidget.setCheckable(false);
-	headerWidget.clicked.connect([this](AbstractButton*) {
-		if (opened) {
-			close();
-		} else {
-			open();
-		}
-	});
+
 	listWidget = std::make_shared<ListBox>();
 	// A row click commits: the list reports "the selection moved" for the arrows as well, so the
 	// commit has to be its `activated` signal, which a press-release on the same row emits.
@@ -59,7 +51,6 @@ void ComboBox::setCurrentIndex(int index)
 void ComboBox::applyCurrent(int index)
 {
 	const int clamped = index >= 0 && index < int(listWidget->itemCount()) ? index : -1;
-	headerWidget.setCaptionText(itemText(clamped));
 	if (clamped == current) {
 		return;
 	}
@@ -144,70 +135,77 @@ void ComboBox::close()
 	}
 }
 
-void ComboBox::layout()
+Gfx::PixelRect ComboBox::headerRect() const
 {
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
-	const float headerHeight = std::min(std::max(style.headerHeight, 0.0f),
-										maximum.y - minimum.y);
-	headerWidget.setPosition(minimum, glm::fvec2(maximum.x, minimum.y + headerHeight));
+	const float height = std::min(std::max(style.headerHeight, 0.0f), maximum.y - minimum.y);
+	Gfx::PixelRect rect;
+	rect.x = minimum.x;
+	rect.y = minimum.y;
+	rect.width = std::max(0.0f, maximum.x - minimum.x);
+	rect.height = std::max(0.0f, height);
+	return rect;
 }
 
 void ComboBox::setComboBoxStyle(const ComboBoxStyle& value)
 {
 	style = value;
-	applyCaptionPadding(headerWidget);
 	ListBoxStyle rowStyle = listWidget->listBoxStyle();
 	rowStyle.itemHeight = std::max(1.0f, style.itemHeight);
 	rowStyle.textPadding = style.textPadding.x;
+	rowStyle.itemText = style.itemText;
 	listWidget->setListBoxStyle(rowStyle);
-	layout();
 }
 
 void ComboBox::setTextPainter(TextPainter painter)
 {
 	textPainter = std::move(painter);
-	headerWidget.setCaptionPainter(textPainter);
 	listWidget->setTextPainter(textPainter);
 }
 
 void ComboBox::setTheme(const Theme* theme)
 {
 	themedTheme = theme;
-	headerWidget.setTheme(theme, ThemeElement::Button);
 	listWidget->setTheme(theme);
-}
-
-void ComboBox::applyCaptionPadding(Button& button) const
-{
-	// The face style and the caption's inset come from the same struct, so a themed combo and an
-	// unthemed one agree on where the text sits relative to the frame.
-	ButtonStyle face = button.buttonStyle();
-	face.contentPadding = style.textPadding;
-	button.setButtonStyle(face);
 }
 
 bool ComboBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 					   std::uint8_t clicks)
 {
+	(void)button;
+	(void)clicks;
 	if (hidden() || !getFlag(WidgetStateFlag::Enabled)) {
 		return true;
 	}
-	// The header is a child positioned from this rectangle, and a widget can be moved without a
-	// repaint in between (a layout pass, a test). Laying it out here keeps the hit test honest.
-	layout();
+	const Gfx::PixelRect head = headerRect();
 	const glm::fvec2 point = topLeft() + offset;
-	if (headerWidget.contains(point)) {
-		return headerWidget.onClick(point - headerWidget.topLeft(), button, state, clicks);
+	const bool inside = point.x >= head.x && point.x <= head.x + head.width &&
+		point.y >= head.y && point.y <= head.y + head.height;
+	if (state != 0) {
+		headerPressed = inside;
+		setFlag<WidgetStateFlag::Clicked>(inside);
+		return true;
+	}
+	const bool completed = headerPressed && inside;
+	headerPressed = false;
+	setFlag<WidgetStateFlag::Clicked>(false);
+	if (completed) {
+		if (opened) {
+			close();
+		} else {
+			open();
+		}
 	}
 	return true;
 }
 
 void ComboBox::onPointerMove(const glm::fvec2& offset)
 {
-	layout();
+	const Gfx::PixelRect head = headerRect();
 	const glm::fvec2 point = topLeft() + offset;
-	headerWidget.onPointerMove(point - headerWidget.topLeft());
+	headerHover = point.x >= head.x && point.x <= head.x + head.width &&
+		point.y >= head.y && point.y <= head.y + head.height;
 }
 
 bool ComboBox::keyPress(const KeyEvent& event)
@@ -247,20 +245,104 @@ bool ComboBox::keyPress(const KeyEvent& event)
 
 void ComboBox::render(GuiRenderer& renderer)
 {
-	(void)renderer;
-	// The header is a child and draws itself; laying out here keeps a resized combo correct without
-	// a separate layout pass.
-	layout();
+	if (hidden()) {
+		return;
+	}
+	const Gfx::PixelRect head = headerRect();
+	if (head.width <= 0.0f || head.height <= 0.0f) {
+		return;
+	}
+	const glm::fvec2 minimum(head.x, head.y);
+	const glm::fvec2 maximum(head.x + head.width, head.y + head.height);
+	const auto flat = [&renderer](const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
+							  const glm::fvec4& colour) {
+		ColouredQuad filled;
+		filled.topLeft = topLeft;
+		filled.bottomRight = bottomRight;
+		filled.colour = colour;
+		renderer.render(filled);
+	};
+	const auto textured = [&renderer](const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
+							  const ThemeSkin& skin, const glm::fvec4& tint) {
+		ColouredTexturedQuad filled;
+		filled.topLeft = topLeft;
+		filled.bottomRight = bottomRight;
+		filled.uv[0] = skin.uv[0];
+		filled.uv[1] = skin.uv[1];
+		filled.binding = skin.binding;
+		filled.colour = skin.tint * tint;
+		renderer.render(filled);
+	};
+
+	// The header is a *field*, not a button: a frame from the theme's combo element and a drop-down
+	// triangle from its own. Hover and press light the frame a little; nothing else changes, because
+	// the control's job is to look like a value that can be changed, not like a push button.
+	const glm::fvec4 highlight = headerPressed ? glm::fvec4(1.12f, 1.12f, 1.16f, 1.0f)
+		: (headerHover ? glm::fvec4(1.06f, 1.06f, 1.08f, 1.0f) : glm::fvec4(1.0f));
+	const auto frame = themedTheme != nullptr
+		? themedTheme->skin(ThemeElement::ComboBox, state()) : std::nullopt;
+	if (frame.has_value() && frame->binding.texture != 0u) {
+		textured(minimum, maximum, *frame, highlight);
+	} else {
+		flat(minimum, maximum, style.background * highlight);
+	}
+
+	const float padding = std::max(style.textPadding.y, 1.0f);
+	// The triangle is half the field's height: big enough to read at a glance, small enough to sit
+	// inside the frame's inner border.
+	// The atlas part carries a transparent margin, so the marker is drawn into a box larger than
+	// the triangle a viewer perceives; 0.8 of the field puts a readable triangle in a 30-unit band.
+	const float arrow = std::max((maximum.y - minimum.y) * 0.8f, 8.0f);
+	const glm::fvec2 arrowMinimum(maximum.x - padding - arrow,
+								 minimum.y + ((maximum.y - minimum.y) - arrow) * 0.5f);
+	const auto arrowSkin = themedTheme != nullptr
+		? themedTheme->skin(ThemeElement::ComboBoxArrow, state()) : std::nullopt;
+	if (arrow > 1.0f && arrowSkin.has_value() && arrowSkin->binding.texture != 0u) {
+		textured(arrowMinimum, arrowMinimum + glm::fvec2(arrow), *arrowSkin, highlight);
+	} else if (arrow > 1.0f) {
+		ColouredTriangle triangle;
+		triangle.position[0] = arrowMinimum;
+		triangle.position[1] = arrowMinimum + glm::fvec2(arrow, 0.0f);
+		triangle.position[2] = arrowMinimum + glm::fvec2(arrow * 0.5f, arrow * 0.7f);
+		triangle.colour = style.arrow * highlight;
+		renderer.render(triangle);
+	}
+
+	if (!textPainter) {
+		return;
+	}
+	Text::TextAttributes attributes;
+	attributes.colour = style.itemText;
+	if (themedTheme != nullptr) {
+		if (const std::optional<Text::TextAttributes> styled =
+				themedTheme->elementTextStyle(ThemeElement::ComboBox, state())) {
+			attributes = *styled;
+		} else if (const std::optional<Text::TextAttributes> role =
+					themedTheme->textStyle(ThemeTextRole::Label, state())) {
+			attributes = *role;
+			attributes.colour = style.itemText;
+		}
+	}
+	TextBlock block;
+	block.text = currentText();
+	block.attributes = attributes;
+	// The caption lives *inside* the frame: the inset is the style's padding, and the right side
+	// stops at the triangle so the text can never run under it.
+	block.topLeft = glm::fvec2(minimum.x + style.textPadding.x, minimum.y + padding);
+	block.bottomRight = glm::fvec2(std::max(arrowMinimum.x - style.textPadding.x, block.topLeft.x),
+							 maximum.y - padding);
+	block.align = LabelAlign::Left;
+	textPainter(block, renderer);
 }
 
 void ComboBox::iterateOverChildren(const ChildIterator& iterator)
 {
-	iterator(headerWidget);
+	(void)iterator;
 }
 
 void ComboBox::iterateOverChildren(const ConstChildIterator& iterator) const
 {
-	iterator(headerWidget);
+	(void)iterator;
 }
 
 } // namespace Gui

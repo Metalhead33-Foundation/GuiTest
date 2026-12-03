@@ -188,6 +188,14 @@
 			]
 		},
 
+		"combo_box_arrow": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "tri_down"
+				}
+			]
+		},
 		"text_box": {
 			"skins": [
 				{

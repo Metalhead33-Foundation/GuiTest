@@ -168,6 +168,7 @@ GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys
 				config.getUInteger("Video","uWidth", 640),
 				config.getUInteger("Video","uHeight", 480),
 				config.getBool("Video","bFullscreen", false) ? SDL_WINDOW_FULLSCREEN : 0), iosys(iosys), config(config),
+	  windowPixels(std::uint32_t(width), std::uint32_t(height)),
 	  headless(std::move(headlessOptions))
 {
 	if (headless.enabled) {
@@ -601,11 +602,14 @@ void GameSystem::startScript()
 	// The window is the application's, not the script's: the host gets the one operation a
 	// settings screen needs and nothing else. SDL delivers a size-changed event afterwards, which
 	// `handleWindowEvent()` turns into a new GUI resolution - the canvas viewport then re-fits.
-	scriptHost->setFullscreen = [this](bool fullscreen) {
-		if (window) {
-			SDL_SetWindowFullscreen(window.get(),
-				fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
-		}
+	scriptHost->setFullscreen = [](bool fullscreen) {
+		// Stored, not applied: a live mode switch changes the window's swapchain, and the backend's
+		// rebuilt one still renders into the old extent - the picture is a quarter of the UI in the
+		// corner. The setting is read when the window is created, which is what the settings screen
+		// tells the player. The swapchain-recovery code below stays: a real resize from the window
+		// manager reports `SwapchainLost` and has to be answered the same way.
+		SDL_Log("Fullscreen %s: applies the next time the game starts",
+				fullscreen ? "on" : "off");
 	};
 	scriptHost->setRichText = [this](const Sandbox::RichTextRequest& request) {
 		setRichText(request);
@@ -922,6 +926,15 @@ void GameSystem::render()
 			sampleLayout.clear();
 		}
 	}
+	// A resize or a mode switch asked for a new swapchain; build it before this frame records into
+	// the old one.
+	if (swapchainResize.x > 0u && swapchainResize.y > 0u) {
+		const Kld::HalStatus rebuilt = kaldi->resizeSwapchain(
+			std::uint16_t(swapchainResize.x), std::uint16_t(swapchainResize.y));
+		SDL_Log("Swapchain rebuilt for %ux%u: %s", swapchainResize.x, swapchainResize.y,
+				rebuilt.ok() ? "ok" : (rebuilt.message != nullptr ? rebuilt.message : "failed"));
+		swapchainResize = glm::uvec2(0u);
+	}
 	const Kld::HalStatus beginStatus = kaldi->beginFrame();
 	if (!beginStatus.ok()) {
 		if (!frameFailureLogged) {
@@ -945,7 +958,7 @@ void GameSystem::render()
 	guiRenderer->flush();
 	if (textRenderer && fontReady) {
 		try {
-			textRenderer->setViewportSize(std::uint16_t(width), std::uint16_t(height));
+			textRenderer->setViewportSize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
 			textRenderer->beginFrame();
 			// The scene's labels are ordinary text blocks from the text pipeline's point
 			// of view: they were laid out and prepared before the frame opened, so this
@@ -977,11 +990,25 @@ void GameSystem::render()
 	}
 	guiRenderer->flush();
 	const Kld::HalStatus status = kaldi->endFrame();
-	if (!status.ok() && !frameFailureLogged) {
-		// `status.message` is backend storage: log it now instead of keeping it.
-		frameFailureLogged = true;
-		SDL_Log("Kaldi frame failed (%d): %s", static_cast<int>(status.code),
-			status.message != nullptr ? status.message : "(no message)");
+	if (!status.ok()) {
+		if (status.code == Kld::HalStatusCode::SwapchainLost) {
+			// The window changed size or mode and the backend destroyed the images it can no longer
+			// present. Rebuild for the window's current size; the next frame draws into a fresh
+			// swapchain instead of failing forever on a dead one.
+			int windowWidth = 0;
+			int windowHeight = 0;
+			SDL_GetWindowSize(window.get(), &windowWidth, &windowHeight);
+			const Kld::HalStatus rebuilt = kaldi->resizeSwapchain(std::uint16_t(std::max(windowWidth, 1)),
+																  std::uint16_t(std::max(windowHeight, 1)));
+			SDL_Log("Swapchain rebuilt for %dx%d: %s", windowWidth, windowHeight,
+					rebuilt.ok() ? "ok" : (rebuilt.message != nullptr ? rebuilt.message : "failed"));
+			frameFailureLogged = false;
+		} else if (!frameFailureLogged) {
+			// `status.message` is backend storage: log it now instead of keeping it.
+			frameFailureLogged = true;
+			SDL_Log("Kaldi frame failed (%d): %s", static_cast<int>(status.code),
+				status.message != nullptr ? status.message : "(no message)");
+		}
 	}
 	// A capture step waits two frames: the one it was scheduled in and the present that follows,
 	// so the window holds the pixels by the time they are read back.
@@ -1138,8 +1165,21 @@ void GameSystem::handleWindowEvent(const SDL_WindowEvent& event)
 			// The canvas viewport fits itself to the window, so the new size is all it needs. The
 			// script's `viewport` stays put: a layout written against the designed canvas must not
 			// move when the player toggles fullscreen.
-			if (guiScene) {
-				guiScene->setResolution(glm::fvec2(float(event.data1), float(event.data2)));
+			if (event.data1 > 0 && event.data2 > 0) {
+				windowPixels = glm::uvec2(std::uint32_t(event.data1), std::uint32_t(event.data2));
+				if (guiScene) {
+					guiScene->setResolution(glm::fvec2(float(event.data1), float(event.data2)));
+				}
+				// Three renderers keep their own copy of the size, and each one clips or scales by it: the
+				// GUI pass, the text pass and the swapchain. A fullscreen switch that updated only one of
+				// them drew a 640x480 layout into a 1280x800 window.
+				if (guiRenderer) {
+					guiRenderer->setViewportSize(std::uint16_t(event.data1),
+										std::uint16_t(event.data2));
+				}
+				// Deferred: the rebuild is submitted at the next frame boundary, not from inside the
+				// event handler - a swapchain cannot be replaced between recorded commands.
+				swapchainResize = glm::uvec2(std::uint32_t(event.data1), std::uint32_t(event.data2));
 			}
 			break;
 		case SDL_WINDOWEVENT_FOCUS_GAINED:

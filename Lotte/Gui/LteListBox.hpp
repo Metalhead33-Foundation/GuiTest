@@ -64,6 +64,8 @@ struct ListBoxStyle {
 	glm::fvec4 frame { 0.30f, 0.33f, 0.40f, 1.0f };
 	/** @brief Text colour of an unselected row. */
 	glm::fvec4 itemText { 0.86f, 0.88f, 0.94f, 1.0f };
+	/** @brief Text colour of the row under the pointer; it is underlined as well. */
+	glm::fvec4 itemTextHover { 1.00f, 0.92f, 0.62f, 1.0f };
 	/** @brief Row pitch in pixels. */
 	float itemHeight = 26.0f;
 	/** @brief Horizontal padding between the frame and the text, in pixels. */

@@ -378,10 +378,18 @@ try {
     print(`Text field unavailable: ${error}`);
 }
 
-// The way back. The restart note the resolution needs is already in the hint at the top of the
-// screen, so the row it used to occupy is space between the controls instead.
+// The one setting that cannot take effect before the window is recreated says so, right under the
+// controls it applies to.
+addLabel(screens.settings, {
+    key: 'settings_restart',
+    role: 'placeholder',
+    x: MARGIN,
+    y: NAME_Y + 50,
+    width: UI.width - 2 * MARGIN,
+    height: 20
+});
 addButton(screens.settings, 'menu_back',
-    { x: COLUMN_X, y: NAME_Y + 46, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
+    { x: COLUMN_X, y: NAME_Y + 78, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
     { enabled: true, onClick: () => showScreen('menu') });
 
 // 7. Start on the menu; the settings screen exists but is hidden.

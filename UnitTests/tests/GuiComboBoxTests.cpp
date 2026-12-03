@@ -52,12 +52,12 @@ TEST_CASE("A combo box shows the selected item in its header", "[gui][combo]")
 	CHECK(combo.itemText(3).empty());
 	CHECK(combo.currentIndex() == 1);
 	CHECK(combo.currentText() == "Beta");
-	CHECK(combo.header().captionText() == "Beta");
+	CHECK(combo.captionText() == "Beta");
 
 	std::vector<int> reported;
 	combo.currentChanged.connect([&reported](ComboBox*, int index) { reported.push_back(index); });
 	combo.setCurrentIndex(2);
-	CHECK(combo.header().captionText() == "Gamma");
+	CHECK(combo.captionText() == "Gamma");
 	REQUIRE(reported.size() == 1);
 	CHECK(reported[0] == 2);
 	combo.setCurrentIndex(2);
@@ -66,7 +66,7 @@ TEST_CASE("A combo box shows the selected item in its header", "[gui][combo]")
 	// Out of range clears the selection, which is what a caller that emptied a list expects.
 	combo.setCurrentIndex(9);
 	CHECK(combo.currentIndex() == -1);
-	CHECK(combo.header().captionText().empty());
+	CHECK(combo.captionText().empty());
 }
 
 TEST_CASE("A combo box opens below its header, or above when there is no room", "[gui][combo]")
@@ -114,7 +114,7 @@ TEST_CASE("A press on a row selects, commits and closes the list", "[gui][combo]
 	click(combo, host, glm::fvec2(100.0f, 50.0f + 26.0f * 1.5f));
 
 	CHECK(combo.currentIndex() == 1);
-	CHECK(combo.header().captionText() == "Beta");
+	CHECK(combo.captionText() == "Beta");
 	CHECK_FALSE(combo.isOpen());
 	CHECK_FALSE(host.isOpen());
 	REQUIRE(reported.size() == 1);

@@ -134,3 +134,9 @@ usable in-game GUI.
   GUI sits on is going.
 
 no longer than N rows" rule a desktop drop-down follows, computed in `ComboBox::popupRect()`.
+
+The opener also owns its own *look*, and a combo box is where that matters: a drop-down is a
+**field**, not a button. The header draws a frame (`ComboBox`) and a triangle
+(`ComboBoxArrow`) and insets the caption inside both; hover and press only light the frame.
+Its list gives the row under the pointer a different colour and an underline, because the
+pointer's row is the target of the next click and has to look like one.
