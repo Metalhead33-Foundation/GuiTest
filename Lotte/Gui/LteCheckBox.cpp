@@ -37,15 +37,11 @@ void CheckBox::glyphRect(glm::fvec2& boxTopLeft, glm::fvec2& boxBottomRight) con
 	boxBottomRight = boxTopLeft + size;
 }
 
-void CheckBox::captionRect(glm::fvec2& topLeft_, glm::fvec2& bottomRight_) const noexcept
+glm::fvec2 CheckBox::captionInset() const noexcept
 {
-	AbstractButton::captionRect(topLeft_, bottomRight_);
-	// Shift the text past the glyph; the gap is part of the glyph style so the two cannot drift.
-	const float shift = glyphSize().x + std::max(glyph.glyphGap, 0.0f);
-	topLeft_.x += shift;
-	if (bottomRight_.x < topLeft_.x) {
-		bottomRight_.x = topLeft_.x;
-	}
+	// Past the glyph and its gap; the gap is part of the glyph style so the two cannot drift.
+	const glm::fvec2 base = AbstractButton::captionInset();
+	return glm::fvec2(base.x + glyphSize().x + std::max(glyph.glyphGap, 0.0f), base.y);
 }
 
 void CheckBox::paintContent(GuiRenderer& renderer)

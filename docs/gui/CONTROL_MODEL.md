@@ -156,8 +156,23 @@ attributes it will draw with. Three rules keep it honest:
 - **the cut is visible** - an ellipsis, not a clip, because a word that silently loses its end reads
   as a different word.
 
-The same callback is what `AutoSize` and a label that sizes itself will need, which is why it lives
-next to @ref Lotte::Gui::TextPainter rather than inside the view.
+The same callback is what `AutoSize` needs, which is why it lives next to
+@ref Lotte::Gui::TextPainter rather than inside the view.
+
+### 4.4 AutoSize
+
+`Label` and `AbstractButton` can wear their content instead of being handed a rectangle:
+`setAutoSize(true)` asks the measurer for the text's size, adds the insets the control already uses,
+and resizes keeping the top-left corner. A later text change re-sizes, because a control that is only
+*sometimes* auto-sized is worse than one that never is.
+
+Without a measurer `preferredSize()` returns the current size and `setAutoSize(true)` changes
+nothing: a size that cannot be computed is not a size to guess. That asymmetry is deliberate - the
+control is useful either way, and the failure mode of guessing is a caption hanging out of its box.
+
+A check box is the case that makes the design visible: its glyph is part of the *caption's inset*
+rather than a special case of the caption rectangle, so the same rule that shifts the text past the
+glyph also grows a self-sizing box by it. One number, asked twice.
 
 ## 5. Input rules
 
@@ -302,20 +317,18 @@ toolkit since Windows 3 has drawn it this way.
 
 ## 10. What is next, in order
 
-1. **`AutoSize`**: measure-then-size, now that the measure exists (§4.3) - a label or a button that
-   asks the host for its text's size instead of being given a rectangle.
-2. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
+1. **A text selection model**: `SelectionStart`/`SelectionLength`, Shift+arrow, and the painter's
    second highlight span. The editor has a caret and no selection, which is the one gap a user
    notices immediately.
-3. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so the
+2. **Menu**: the first pop-up that is not a list - submenus are pop-ups opened from pop-ups, so the
    host needs a stack.
-4. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one of
+3. **Scrollable containers in general**: the scroll area, a splitter, a docking panel; every one of
    them is "content bigger than the viewport" plus a scroll model.
-5. **A tooltip**: the pop-up surface with a timeout and no input routing.
-6. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
+4. **A tooltip**: the pop-up surface with a timeout and no input routing.
+5. **Icon and image lists**: an image per row, which is a texture region plus the same row model.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2) and column measurement (§4.3).
+(§4.2), column measurement (§4.3) and `AutoSize` (§4.4).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

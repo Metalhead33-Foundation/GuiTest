@@ -97,7 +97,13 @@ public:
 
 protected:
 	/** @brief The caption starts after the glyph and its gap. */
-	void captionRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const noexcept override;
+	/**
+	 * @brief The caption starts past the glyph, so the glyph is part of the inset.
+	 *
+	 * Expressing it here rather than shifting the rectangle afterwards is what lets a self-sizing box
+	 * account for its own glyph: one number, asked by both the layout and the size.
+	 */
+	glm::fvec2 captionInset() const noexcept override;
 	/** @brief Draws the box and its mark; a subclass changes the mark, not the layout. */
 	virtual void paintGlyph(GuiRenderer& renderer);
 

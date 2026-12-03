@@ -166,6 +166,29 @@ public:
 	void setPainter(TextPainter value) noexcept { textPainter = std::move(value); }
 	/** @brief The block handed to the painter on the last @ref render. */
 	const TextBlock& textBlock() const noexcept { return lastBlock; }
+	/**
+	 * @brief Installs the measurer auto sizing needs.
+	 *
+	 * The same callback the painter's host owns, for the same reason: only the host knows the face and
+	 * the size the text will be drawn with, so only the host can answer how wide it is.
+	 */
+	void setTextMeasurer(TextMeasurer value) noexcept { measurer = std::move(value); }
+	/** @brief The measurer, empty when the label cannot size itself. */
+	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
+	/** @brief Whether the label resizes itself to its content. */
+	bool autoSize() const noexcept { return sizesToContent; }
+	/**
+	 * @brief Turns auto sizing on or off.
+	 * @param value True to size the label from its content now and on every later text change.
+	 *
+	 * Without a measurer the label keeps whatever box it was given: a size it cannot compute is not a
+	 * size it should guess.
+	 */
+	void setAutoSize(bool value);
+	/** @brief The size this label wants for its content, or its current size when it cannot measure. */
+	glm::fvec2 preferredSize() const;
+	/** @brief Resizes the label to @ref preferredSize, keeping its top-left corner. */
+	void adjustSize();
 	///@}
 
 	/// @name Colour and texture
@@ -218,6 +241,10 @@ private:
 	TextBlock lastBlock;
 	/** @brief Fill or tint colour. */
 	glm::fvec4 fillColour { 1.0f };
+	/** @brief Measurement the host provides; empty when the label cannot size itself. */
+	TextMeasurer measurer;
+	/** @brief Whether the box follows the content. */
+	bool sizesToContent = false;
 	/** @brief Texture a @ref Lotte::Gui::LabelContent::Texture label samples. */
 	GuiTextureBinding textureBinding;
 	/** @brief Atlas rectangle of a @ref Lotte::Gui::LabelContent::Texture label. */

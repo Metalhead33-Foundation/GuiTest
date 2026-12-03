@@ -15,6 +15,34 @@ void Label::setText(std::string value)
 {
 	labelText = std::move(value);
 	contentKind = LabelContent::Text;
+	if (sizesToContent) {
+		adjustSize();
+	}
+}
+
+void Label::setAutoSize(bool value)
+{
+	sizesToContent = value;
+	if (value) {
+		adjustSize();
+	}
+}
+
+glm::fvec2 Label::preferredSize() const
+{
+	// A label has no padding of its own: its text *is* its content, and the box a caller gives it is
+	// the slack around that. Without a measurer the honest answer is the size it already has.
+	if (!measurer || contentKind != LabelContent::Text || labelText.empty()) {
+		return size();
+	}
+	return glm::max(measurer(labelText, textAttributes), glm::fvec2(0.0f));
+}
+
+void Label::adjustSize()
+{
+	const glm::fvec2 corner = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 wanted = preferredSize();
+	setPosition(corner, corner + wanted);
 }
 
 void Label::setAtlasRect(const TextureCoordDuo& region) noexcept

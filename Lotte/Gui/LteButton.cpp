@@ -87,6 +87,9 @@ void AbstractButton::toggle()
 void AbstractButton::setCaptionText(std::string value)
 {
 	captionLabel.setText(std::move(value));
+	if (sizesToContent) {
+		adjustSize();
+	}
 }
 
 void AbstractButton::setTheme(const Theme* theme, ThemeElement element) noexcept
@@ -197,11 +200,44 @@ void AbstractButton::onClicked()
 	}
 }
 
+glm::fvec2 AbstractButton::captionInset() const noexcept
+{
+	return glm::max(style.contentPadding, glm::fvec2(0.0f));
+}
+
+void AbstractButton::setAutoSize(bool value)
+{
+	sizesToContent = value;
+	if (value) {
+		adjustSize();
+	}
+}
+
+glm::fvec2 AbstractButton::preferredSize() const
+{
+	// Measured, then grown by the same inset the caption is placed with: a button sized from its
+	// caption should be as tight around it as a hand-placed one.
+	const TextMeasurer& measurer = captionLabel.textMeasurer();
+	const std::string& text = captionLabel.text();
+	if (!measurer || text.empty()) {
+		return size();
+	}
+	const glm::fvec2 inset = captionInset();
+	const glm::fvec2 measured = glm::max(measurer(text, captionLabel.attributes()), glm::fvec2(0.0f));
+	return glm::fvec2(measured.x + 2.0f * inset.x, measured.y + 2.0f * inset.y);
+}
+
+void AbstractButton::adjustSize()
+{
+	const glm::fvec2 corner = glm::min(topLeft(), bottomRight());
+	setPosition(corner, corner + preferredSize());
+}
+
 void AbstractButton::captionRect(glm::fvec2& topLeft_, glm::fvec2& bottomRight_) const noexcept
 {
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
-	const glm::fvec2 inset = glm::max(style.contentPadding, glm::fvec2(0.0f));
+	const glm::fvec2 inset = captionInset();
 	// Deliberately *not* insetting by the skin's nine-slice bands: querying the theme from here
 	// (a caption is laid out during rendering) made every skin in the application fall back to its
 	// flat quads, so the margins have to be solved with the widget's own metrics. The combo box

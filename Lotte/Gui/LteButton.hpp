@@ -193,6 +193,26 @@ public:
 	const std::string& captionText() const noexcept { return captionLabel.text(); }
 	/** @brief The painter a caption uses; shared with the label it forwards to. */
 	void setCaptionPainter(TextPainter painter) { captionLabel.setPainter(std::move(painter)); }
+	/// @name Sizing to the caption
+	///@{
+	/** @brief Installs the measurer auto sizing needs; the host owns it, like the painter. */
+	void setCaptionMeasurer(TextMeasurer value) noexcept { captionLabel.setTextMeasurer(std::move(value)); }
+	/** @brief The measurer, empty when the button cannot size itself. */
+	const TextMeasurer& captionMeasurer() const noexcept { return captionLabel.textMeasurer(); }
+	/** @brief Whether the button resizes itself to its caption. */
+	bool autoSize() const noexcept { return sizesToContent; }
+	/**
+	 * @brief Turns auto sizing on or off.
+	 *
+	 * A plain measure-then-size: the caption plus the same insets `captionRect()` uses, so a button that
+	 * sizes itself is exactly as tight around its text as one that was placed by hand.
+	 */
+	void setAutoSize(bool value);
+	/** @brief The size this button wants, or its current size when it cannot measure. */
+	glm::fvec2 preferredSize() const;
+	/** @brief Resizes the button to @ref preferredSize, keeping its top-left corner. */
+	void adjustSize();
+	///@}
 	/** @brief Horizontal placement of the caption. */
 	LabelAlign captionAlign() const noexcept { return captionAlignment; }
 	/** @brief Replaces the caption placement. */
@@ -256,6 +276,14 @@ protected:
 	virtual void onPress();
 	/** @brief Hook for a subclass's click logic; the base toggles checkable buttons. */
 	virtual void onClicked();
+	/**
+	 * @brief The inset between the face and the caption, in pixels.
+	 *
+	 * One number, asked twice: `captionRect()` insets the text by it, and `preferredSize()` grows the box
+	 * by it on both sides. A control with a leading glyph adds the glyph to this instead of overriding
+	 * the rectangle, so the two answers cannot drift.
+	 */
+	virtual glm::fvec2 captionInset() const noexcept;
 	/** @brief The caption's rectangle; a glyph-bearing control shifts it to the right. */
 	virtual void captionRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const noexcept;
 	/** @brief Fill colour the face would use in the current state (used by subclasses too). */
@@ -270,6 +298,8 @@ private:
 	ButtonStyle style;
 	/** @brief Composed caption. */
 	Label captionLabel;
+	/** @brief Whether the box follows the caption. */
+	bool sizesToContent = false;
 	/** @brief Caption placement inside the button. */
 	LabelAlign captionAlignment = LabelAlign::Centre;
 	/** @brief Theme the button draws through, or null. */
