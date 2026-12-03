@@ -232,11 +232,30 @@ bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& 
 	}
 	// A capture can race a window that is being resized or remapped (toggling fullscreen does
 	// exactly that), and Xlib's *default* error handler aborts the process on BadMatch. A local
-	// handler turns "the window is mid-resize" into a failed capture instead of a dead harness.
+	// handler turns "the window is mid-resize" into a failed attempt instead of a dead harness.
 	XErrorHandler previousHandler = XSetErrorHandler(ignoreXErrors);
-	XImage* image = XGetImage(display, handle, 0, 0, unsigned(windowWidth),
-							  unsigned(windowHeight), AllPlanes, ZPixmap);
-	XSync(display, False);
+	XImage* image = nullptr;
+	for (int attempt = 0; attempt < 5 && image == nullptr; ++attempt) {
+		if (attempt > 0) {
+			// The mode switch completes over a few frames; retrying is what turns a transient
+			// BadMatch into the screenshot the step asked for.
+			usleep(40 * 1000);
+			SDL_GetWindowSize(window, &windowWidth, &windowHeight);
+		}
+		image = XGetImage(display, handle, 0, 0, unsigned(windowWidth),
+						  unsigned(windowHeight), AllPlanes, ZPixmap);
+		XSync(display, False);
+	}
+	if (image == nullptr) {
+		// Last resort: the window may be unviewable while the mode settles, but its pixels are
+		// still on the root. The window's own position is the only thing needed to crop them.
+		int windowX = 0;
+		int windowY = 0;
+		SDL_GetWindowPosition(window, &windowX, &windowY);
+		image = XGetImage(display, DefaultRootWindow(display), windowX, windowY,
+						  unsigned(windowWidth), unsigned(windowHeight), AllPlanes, ZPixmap);
+		XSync(display, False);
+	}
 	XSetErrorHandler(previousHandler);
 	if (image == nullptr) {
 		error = "XGetImage failed";

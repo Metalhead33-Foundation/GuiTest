@@ -269,8 +269,9 @@ run picked another mode.
 Three rules that keep a steps file predictable, all learned the hard way: coordinates are window
 pixels, so a step that *changes the window size* (the fullscreen toggle) invalidates every later
 step and belongs at the end; a `frame` needs the schedule to stall for two presents, which it does,
-so a screenshot shows the state of *its* step and not the next one; and `key` needs a preceding
-click to focus a field. The process leaves with `_Exit` once the list is exhausted, because this
+so a screenshot shows the state of *its* step and not the next one; `key` needs a preceding
+click to focus a field; and a capture taken while the window is switching modes may be refused
+with `XGetImage failed` while the server settles. The process leaves with `_Exit` once the list is exhausted, because this
 tree's teardown still trips a glibc arena check now and then - after every artefact has been
 written.
 
