@@ -136,7 +136,50 @@ structural step, and it is what a keyboard-only user needs before any of this is
 - **States are the vocabulary.** A selected row is a pressed button, a hovered row a focused one; a
   list, a tab strip and a combo therefore cost a theme nothing new.
 
-## 7. What is next, in order
+## 7. The opener owns its look
+
+A combo box is a list box that shows one of its rows, plus the "no more than N rows" rule a
+desktop drop-down follows, computed in `ComboBox::popupRect()`. The opener also owns the *look*:
+a drop-down is a **field**, not a button. The header draws a frame (`ComboBox`) and a marker
+(`ComboBoxArrow`) and insets the caption inside both; hover and press only light the frame.
+
+The marker is the one place a widget and a theme have to agree on a number, so the rule is written
+down: it fills the strip *inside* the frame (between the top and bottom bands, exactly the area the
+caption sits in) and takes its width from the tile's aspect ratio - `sourceSize`, not a constant.
+That is why the atlas draws the marker **full-bleed**, with no transparent margin: a tile that is
+mostly margin is drawn at the size the widget asked for and *shows* a third of it, which reads as
+"the arrow is too small" no matter what the widget does.
+
+Which way it points is a *state*, not a widget flag: `WidgetStateFlag::Expanded`, set while the list
+is on screen and cleared the moment it is not - so the theme picks `tri_down` or `tri_up` through the
+same `(element, state)` lookup as every other skin, and a theme can flip the marker without the
+widget knowing it exists. The bit is derived from the pop-up host rather than from the control's own
+opinion: a scene that closes the host itself (a screen switch) leaves the header pointing down,
+which is the truth.
+
+Its list gives the row under the pointer a different colour and an underline, because the
+pointer's row is the target of the next click and has to look like one.
+
+## 8. Anchoring
+
+An element is placed by the **distance it keeps from the edge it belongs to**, never by an offset
+from the opposite edge or from its neighbour. The marker is `bands.z + air` from the field's right
+edge and the caption is `bands.x + air` from the left one, both from the same `air`
+(`ComboBoxStyle::captionPadding`), which is why one can be moved without the other following it.
+
+That is the useful half of `AnchorStyles` and `DefaultLayout` in the reference port
+(`winforms/src/System.Windows.Forms/System/Windows/Forms/Layout/AnchorStyles.cs`): a control
+anchored to an edge keeps *that* edge's distance when its container changes size, so the number
+belongs to the edge rather than to the container. The marker is a `Right`-anchored child under
+that model and the caption a `Left` one; both are centred across the strip they share.
+
+What the reference model has that this does not is a place to put it: `Anchor` is a property of a
+child control, and a widget here is one `render()` with no child list. The marker is therefore
+placed by the rule rather than by a layout pass - a real engine, whose children ask to be
+anchored, is worth writing when a widget has more than one child to place, which is what the list
+view brings.
+
+## 9. What is next, in order
 
 1. **Focus router**: a scene-level focus chain, Tab/Shift+Tab, a focus ring, Enter/Space activation.
    Everything keyboard-only depends on it.
@@ -163,26 +206,3 @@ usable in-game GUI.
   list, and `PopupHost` instead of a second window concept.
 - [`../graphics/RENDERING_ROADMAP.md`](../graphics/RENDERING_ROADMAP.md) - where the renderer this
   GUI sits on is going.
-
-no longer than N rows" rule a desktop drop-down follows, computed in `ComboBox::popupRect()`.
-
-The opener also owns its own *look*, and a combo box is where that matters: a drop-down is a
-**field**, not a button. The header draws a frame (`ComboBox`) and a marker (`ComboBoxArrow`) and
-insets the caption inside both; hover and press only light the frame.
-
-The marker is the one place a widget and a theme have to agree on a number, so the rule is written
-down: it fills the strip *inside* the frame (between the top and bottom bands, exactly the area the
-caption sits in) and takes its width from the tile's aspect ratio - `sourceSize`, not a constant.
-That is why the atlas draws the marker **full-bleed**, with no transparent margin: a tile that is
-mostly margin is drawn at the size the widget asked for and *shows* a third of it, which reads as
-"the arrow is too small" no matter what the widget does.
-
-Which way it points is a *state*, not a widget flag: `WidgetStateFlag::Expanded`, set while the list
-is on screen and cleared the moment it is not - so the theme picks `tri_down` or `tri_up` through the
-same `(element, state)` lookup as every other skin, and a theme can flip the marker without the
-widget knowing it exists. The bit is derived from the pop-up host rather than from the control's own
-opinion: a scene that closes the host itself (a screen switch) leaves the header pointing down,
-which is the truth.
-
-Its list gives the row under the pointer a different colour and an underline, because the
-pointer's row is the target of the next click and has to look like one.

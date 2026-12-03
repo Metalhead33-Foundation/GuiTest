@@ -334,6 +334,13 @@ void ComboBox::render(GuiRenderer& renderer)
 		flat(minimum, maximum, style.background * highlight);
 	}
 
+	// The caption and the marker share one strip: inside the frame's bands and inside the style's
+	// vertical padding. Both are placed from it, so neither can sit on the art - which is what the
+	// frame's rounded inner corners do to a marker drawn to the whole rectangle.
+	const float contentTop = minimum.y + bands.y + verticalPadding;
+	const float contentBottom = maximum.y - bands.w - verticalPadding;
+	const float contentLeft = minimum.x + bands.x + std::max(style.captionPadding, 0.0f);
+
 	// The marker fills the strip inside the frame - between the top and bottom bands, the same area
 	// the caption sits in - and its width follows from the tile's aspect ratio, so it is never a
 	// squashed button. Both numbers are data: the strip comes from the bands the frame was drawn
@@ -344,13 +351,13 @@ void ComboBox::render(GuiRenderer& renderer)
 	const float aspect = (arrowSkin.has_value() && arrowSkin->sourceSize.x > 0.0f
 						  && arrowSkin->sourceSize.y > 0.0f)
 		? arrowSkin->sourceSize.x / arrowSkin->sourceSize.y : 1.0f;
-	const float arrowHeight = std::max(extent.y - bands.y - bands.w, 0.0f);
+	const float arrowHeight = std::max(contentBottom - contentTop, 0.0f);
 	const glm::fvec2 arrowSize(arrowHeight * aspect, arrowHeight);
-	// The right inset is the same padding the caption gets on its left, so the marker sits in the
-	// frame the way the text does instead of hugging the rim.
-	const glm::fvec2 arrowMinimum(maximum.x - bands.z - std::max(style.textPadding.x, 0.0f)
-									  - arrowSize.x,
-								 minimum.y + bands.y);
+	// Against the frame's inner edge - `bands.z` in, because the band *is* the rim - with the same
+	// air the caption gets, and never the caption's own horizontal inset, which is a much larger
+	// number and used to leave the marker floating in the middle of the field.
+	const glm::fvec2 arrowMinimum(
+		maximum.x - bands.z - std::max(style.captionPadding, 0.0f) - arrowSize.x, contentTop);
 	if (arrowSize.y > 1.0f && arrowSkin.has_value() && arrowSkin->binding.texture != 0u) {
 		textured(arrowMinimum, arrowMinimum + arrowSize, *arrowSkin, highlight);
 	} else if (arrowSize.y > 1.0f) {
@@ -375,12 +382,11 @@ void ComboBox::render(GuiRenderer& renderer)
 	TextBlock block;
 	block.text = currentText();
 	block.attributes = attributes;
-	// The caption lives *inside* the frame: the inset is the frame's own border plus the style's
-	// padding, and the right side stops at the triangle so the text can never run under it.
-	block.topLeft = glm::fvec2(minimum.x + bands.x + style.textPadding.x,
-							   minimum.y + bands.y + verticalPadding);
-	block.bottomRight = glm::fvec2(std::max(arrowMinimum.x - style.textPadding.x, block.topLeft.x),
-								   maximum.y - verticalPadding);
+	// The caption lives inside the frame: past the band plus the style's air, and stopping before the
+	// marker so the two can never overlap.
+	block.topLeft = glm::fvec2(contentLeft, contentTop);
+	block.bottomRight = glm::fvec2(std::max(arrowMinimum.x - style.captionPadding, contentLeft),
+								   contentBottom);
 	block.align = LabelAlign::Left;
 	textPainter(block, renderer);
 }

@@ -70,14 +70,21 @@ struct ComboBoxStyle {
 	/** @brief List width in pixels; zero means "as wide as the header". */
 	float dropDownWidth = 0.0f;
 	/**
-	 * @brief Space between a caption and its frame, in pixels.
+	 * @brief Inset of a row's text from its frame, and the header's vertical padding, in pixels.
 	 *
-	 * The theme paints its frame *inside* the widget rectangle, so a caption that starts at the
-	 * rectangle's edge starts under the frame. These numbers are the widget's own answer to that:
-	 * querying the skin from the caption's layout is what used to drop every themed skin in the
-	 * application to its flat fallback, so the inset has to be data rather than a lookup.
+	 * The list inherits the horizontal number as its row text inset. The vertical one is the air
+	 * above and below the caption, which the marker shares: a header whose text touches the band is
+	 * the same bug as a row whose text does.
 	 */
 	glm::fvec2 textPadding { 18.0f, 3.0f };
+	/**
+	 * @brief Air between the header's inner edge and the caption or the drop-down marker, in pixels.
+	 *
+	 * A frame's inner corners are rounded, so a marker drawn flush into them shows the corner's
+	 * curve cutting through it. This is the margin that keeps both the text and the button clear of
+	 * the art without pushing either of them into the middle of the field.
+	 */
+	float captionPadding = 3.0f;
 	/** @brief Field fill when the theme has no combo frame. */
 	glm::fvec4 background { 0.10f, 0.11f, 0.14f, 1.0f };
 	/** @brief The drop-down triangle when the theme has no arrow skin. */

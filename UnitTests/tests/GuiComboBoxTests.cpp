@@ -12,6 +12,9 @@
 #include <Lotte/Gui/LteComboBox.hpp>
 #include <Lotte/Gui/LtePopupHost.hpp>
 #include <Lotte/Gui/LteKeyEvent.hpp>
+#include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -250,6 +253,24 @@ public:
 	}
 };
 
+/** @brief `HeaderTheme` plus a marker part, so the marker's own quad can be measured. */
+class MarkerTheme : public HeaderTheme {
+public:
+	std::string_view name() const override { return "MarkerTheme"; }
+	std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+	{
+		if (element != ThemeElement::ComboBoxArrow) {
+			return HeaderTheme::skin(element, state);
+		}
+		ThemeSkin arrow;
+		arrow.binding.texture = MarkerTexture;
+		arrow.sourceSize = glm::fvec2(32.0f, 32.0f);
+		return arrow;
+	}
+	/** @brief Texture the marker is bound to, so the test can pick its quad out of the frame's. */
+	static constexpr std::uint32_t MarkerTexture = 13u;
+};
+
 /** @brief Renderer that records the textured quads. */
 class RecordingRenderer : public GuiRenderer {
 public:
@@ -303,4 +324,50 @@ TEST_CASE("A themed combo keeps its caption inside the header frame", "[gui][com
 	CHECK(blockMax.y - blockMin.y >= 22.0f);
 	CHECK(middle.bottomRight.y - middle.topLeft.y >= 22.0f);
 	CHECK(middle.topLeft.y < 14.0f);
+}
+
+TEST_CASE("The drop-down marker sits in the caption's strip, against the right band", "[gui][combo]")
+{
+	// Two separate mistakes put the marker where it had no business being. It was sized from the
+	// whole rectangle instead of the strip the caption lives in, so it drew over the frame's rounded
+	// corners; and it was placed with the caption's *text* inset, which is a much larger number, so
+	// it floated in the middle of the field with a gap to the border it belongs to.
+	MarkerTheme theme;
+	ComboBox combo;
+	combo.setTheme(&theme);
+	combo.setItems({ "640 x 480" });
+	combo.setPosition(glm::fvec2(0.0f, 0.0f), glm::fvec2(179.2f, 32.0f));
+
+	std::vector<TextBlock> blocks;
+	combo.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); });
+
+	RecordingRenderer renderer;
+	combo.render(renderer);
+
+	REQUIRE(blocks.size() == 1);
+	const TextBlock& block = blocks.front();
+	const auto found = std::find_if(renderer.texturedQuads.begin(), renderer.texturedQuads.end(),
+		[](const ColouredTexturedQuad& quad) {
+			return quad.binding.texture == MarkerTheme::MarkerTexture;
+		});
+	REQUIRE(found != renderer.texturedQuads.end());
+	const ColouredTexturedQuad& marker = *found;
+
+	// One strip, measured once: the marker's top and bottom are the caption's top and bottom.
+	CHECK(marker.topLeft.y == Catch::Approx(block.topLeft.y));
+	CHECK(marker.bottomRight.y == Catch::Approx(block.bottomRight.y));
+	// The marker's right edge is the band plus the style's air - and the caption stops exactly that
+	// air to the *left* of the marker, so the two are placed from one number.
+	CHECK(marker.bottomRight.x == Catch::Approx(179.2f - 14.0f - combo.comboBoxStyle().captionPadding));
+	CHECK(marker.topLeft.x ==
+		  Catch::Approx(block.bottomRight.x + combo.comboBoxStyle().captionPadding));
+	// Square, because the tile is 32x32: the width is the height times the source's aspect ratio.
+	CHECK(marker.bottomRight.x - marker.topLeft.x ==
+		  Catch::Approx(marker.bottomRight.y - marker.topLeft.y));
+
+	// Strictly inside the header, and anchored to its right end rather than floating in the middle.
+	CHECK(marker.topLeft.y > 0.0f);
+	CHECK(marker.bottomRight.y < 32.0f);
+	CHECK(marker.bottomRight.x <= 179.2f);
+	CHECK(marker.bottomRight.x > 179.2f * 0.75f);
 }
