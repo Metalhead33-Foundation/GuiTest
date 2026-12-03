@@ -1,4 +1,5 @@
 #include "LteListBox.hpp"
+#include "LteSkinDraw.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -76,7 +77,14 @@ glm::fvec4 ListBox::frameBorders() const noexcept
 
 glm::fvec4 ListBox::frameBordersAt(const glm::fvec2& destination) const noexcept
 {
-	(void)destination;
+	if (themedTheme != nullptr) {
+		const std::optional<ThemeSkin> body = themedTheme->skin(ThemeElement::TableView, state());
+		if (body.has_value() && body->binding.texture != 0u) {
+			// The same clamped bands `drawSkin` uses, so the rows start where the frame's inner edge
+			// is - not where a proportional guess says it should be.
+			return clampedBorders(*body, destination);
+		}
+	}
 	return glm::fvec4(std::max(style.frameWidth, 0.0f));
 }
 
@@ -251,6 +259,10 @@ void ListBox::render(GuiRenderer& renderer)
 	// in their pressed (selected) and hovered states, because that is what those two skins already
 	// are - and an idle row is deliberately transparent, so a list is text on a plate and not a
 	// column of raised buttons.
+	const auto bodySkin = [this] {
+		return themedTheme != nullptr ? themedTheme->skin(ThemeElement::TableView, state())
+									  : std::nullopt;
+	};
 	const auto quad = [&renderer](const glm::fvec2& topLeft, const glm::fvec2& bottomRight,
 								  const glm::fvec4& colour) {
 		ColouredQuad filled;
@@ -271,16 +283,21 @@ void ListBox::render(GuiRenderer& renderer)
 		renderer.render(filled);
 	};
 
-	// The body: an opaque inset panel with an explicit border. The theme keeps the colours; the
-	// geometry is the widget's, because a skin stretched across the whole list scales its border with
-	// the destination and a grid-shaped part would show its holes.
-	quad(minimum, maximum, style.background);
-	if (style.frameWidth > 0.0f) {
-		const float width = style.frameWidth;
-		quad(minimum, glm::fvec2(maximum.x, minimum.y + width), style.frame);
-		quad(glm::fvec2(minimum.x, maximum.y - width), maximum, style.frame);
-		quad(minimum, glm::fvec2(minimum.x + width, maximum.y), style.frame);
-		quad(glm::fvec2(maximum.x - width, minimum.y), maximum, style.frame);
+	// The body: the theme's slab when it has one, drawn nine-sliced so the frame keeps its authored
+	// border; a flat panel otherwise. Rows are placed inside `frameBorders()`, which is the same
+	// geometry the nine quads use - the two cannot disagree.
+	if (const std::optional<ThemeSkin> body = bodySkin();
+		body.has_value() && body->binding.texture != 0u) {
+		drawSkin(renderer, *body, minimum, maximum);
+	} else {
+		quad(minimum, maximum, style.background);
+		if (style.frameWidth > 0.0f) {
+			const float width = style.frameWidth;
+			quad(minimum, glm::fvec2(maximum.x, minimum.y + width), style.frame);
+			quad(glm::fvec2(minimum.x, maximum.y - width), maximum, style.frame);
+			quad(minimum, glm::fvec2(minimum.x + width, maximum.y), style.frame);
+			quad(glm::fvec2(maximum.x - width, minimum.y), maximum, style.frame);
+		}
 	}
 
 	// The theme's text for the element beats the fallback attributes; without this every row would

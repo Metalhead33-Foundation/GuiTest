@@ -1,4 +1,5 @@
 #include <Lotte/Gui/LteButton.hpp>
+#include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -260,17 +261,10 @@ void Button::paintFace(GuiRenderer& renderer)
 		return;
 	}
 	if (themedBy() != nullptr) {
-		if (const auto skin = themedBy()->skin(themeElement(), state())) {
-			// One quad per skin: the nine-slice margins (`ThemeSkin::slice`) are not expanded yet
-			// - a TODO shared with every themed control, and recorded in Lotte/README.md.
-			ColouredTexturedQuad quad;
-			quad.topLeft = glm::min(topLeft(), bottomRight());
-			quad.bottomRight = glm::max(topLeft(), bottomRight());
-			quad.uv[0] = skin->uv[0];
-			quad.uv[1] = skin->uv[1];
-			quad.binding = skin->binding;
-			quad.colour = skin->tint;
-			renderer.render(quad);
+		if (const auto skin = themedBy()->skin(themeElement(), state());
+			skin.has_value() && skin->binding.texture != 0u) {
+			// Nine quads, so the bevel keeps its authored width however wide the button is.
+			drawSkin(renderer, *skin, topLeft(), bottomRight());
 			return;
 		}
 	}

@@ -109,11 +109,17 @@ structural step, and it is what a keyboard-only user needs before any of this is
   did: four rows in a rectangle sized for the rows alone, the last one on the gold border, and a
   highlight bar wider than the inner area. Rows, highlight bars and the scroll indicator are all
   laid out inside the border now.
-- **Drawing a nine-slice skin as one quad is not nine-slicing.** The renderer stretches the
-  whole part, so a 10 px band on a 40 px source becomes a quarter of a tall list, and a part
-  whose art is a grid shows its holes - the page's text came through the pop-up through them.
-  Until the renderer emits nine quads, a list paints its own opaque panel and border from
-  `ListBoxStyle` and takes the theme's colours rather than its geometry.
+- **A nine-slice is nine quads, and there is exactly one place that draws them.** `drawSkin()` in
+  `LteSkinDraw` splits a skin into the four corners (authored size, authored UVs), the four edges
+  (stretched along one axis) and the middle (stretched along both); a skin with no `slice` - a gem,
+  an icon - still draws as one quad, so a caller never has to ask which kind it holds. Drawing the
+  same part as a single stretched quad is what made a 10 px rim a quarter of a tall list and let the
+  page's text through the holes of a grid-shaped plate.
+- **The bands are authored pixels and do not follow the destination.** `borderWidths()` answers the
+  slice itself, clamped only when the destination could not hold both bands; those bands are then
+  scaled down proportionally rather than inverted. That is what lets a widget say "the first row
+  starts 10 px below the top" and be right at every size - and it is why `frameBorders()` and the
+  nine quads cannot disagree: they call the same function.
 - **States are the vocabulary.** A selected row is a pressed button, a hovered row a focused one; a
   list, a tab strip and a combo therefore cost a theme nothing new.
 
@@ -137,7 +143,7 @@ usable in-game GUI.
 ## References
 
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteListBox.hpp`,
-  `LteComboBox.hpp` - the declarations this note describes.
+  `LteComboBox.hpp`, `LteSkinDraw.hpp` - the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

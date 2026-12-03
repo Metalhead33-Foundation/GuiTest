@@ -148,3 +148,77 @@ TEST_CASE("A list box clamps its selection when the items shrink", "[gui][list]"
 	CHECK(list.currentIndex() == -1);
 	CHECK(list.itemCount() == 0);
 }
+
+
+TEST_CASE("A themed list wears its body nine-sliced and keeps its rows off the border", "[gui][list]")
+{
+	// The regression that made a drop-down look transposed: the body used to be drawn as one
+	// stretched quad, so a 10 px rim became a fifth of a tall list and the rows ended up on top of it.
+	// The body is nine quads now, and the rows start where those quads say the inner edge is.
+	class BodyTheme : public Theme {
+	public:
+		std::string_view name() const override { return "BodyTheme"; }
+		std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+		{
+			(void)state;
+			if (element != ThemeElement::TableView) {
+				return std::nullopt;
+			}
+			ThemeSkin skin;
+			skin.binding.texture = 11u;
+			skin.sourceSize = glm::fvec2(64.0f, 48.0f);
+			skin.slice.left = 10.0f;
+			skin.slice.top = 10.0f;
+			skin.slice.right = 10.0f;
+			skin.slice.bottom = 10.0f;
+			return skin;
+		}
+		Lotte::Text::TextAttributes textStyle(ThemeTextRole role, WidgetState state) const override
+		{
+			(void)role;
+			(void)state;
+			return Lotte::Text::TextAttributes{};
+		}
+		ThemeMetrics metrics(ThemeElement element) const override
+		{
+			(void)element;
+			return ThemeMetrics{};
+		}
+	};
+
+	class RecordingRenderer : public GuiRenderer {
+	public:
+		std::vector<ColouredTexturedQuad> texturedQuads;
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle&) override {}
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad& target) override { texturedQuads.push_back(target); }
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	BodyTheme theme;
+	ListBox list;
+	configure(list);
+	list.setTheme(&theme);
+	// A 200x100 body: the first row starts below the 10 px top band, and the band is the authored
+	// 10 px even though the skin's source is 48 px tall - that is the whole point of slicing.
+	CHECK(list.frameBorders() == glm::fvec4(10.0f));
+	CHECK(list.indexAt(glm::fvec2(10.0f, 12.0f)) == 0);
+	// Row 1 begins one 26-pixel pitch below the inner top edge, and a point on the border itself is
+	// no row at all.
+	CHECK(list.indexAt(glm::fvec2(10.0f, 40.0f)) == 1);
+	CHECK(list.indexAt(glm::fvec2(10.0f, 8.0f)) == -1);
+
+	RecordingRenderer renderer;
+	list.render(renderer);
+	CHECK(renderer.texturedQuads.size() >= 9);
+	// The body's nine quads come first: the corners keep the authored 10 px, the middle stretches.
+	const ColouredTexturedQuad& corner = renderer.texturedQuads.front();
+	CHECK(corner.topLeft == glm::fvec2(0.0f, 0.0f));
+	CHECK(corner.bottomRight == glm::fvec2(10.0f, 10.0f));
+}

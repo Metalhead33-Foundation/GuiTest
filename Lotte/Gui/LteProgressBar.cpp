@@ -1,4 +1,5 @@
 #include <Lotte/Gui/LteProgressBar.hpp>
+#include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
 
 namespace Lotte {
@@ -78,8 +79,10 @@ void ProgressBar::render(GuiRenderer& renderer)
 		? themedTheme->skin(ThemeElement::ProgressFill, state())
 		: std::nullopt;
 
-	if (track) {
-		draw(minimum, maximum, *track);
+	if (track.has_value() && track->binding.texture != 0u) {
+		// The track is a frame in miniature: nine quads keep its ends twice the size of its middle,
+		// which a bar drawn as one quad never does.
+		drawSkin(renderer, *track, minimum, maximum);
 	} else {
 		flat(minimum, maximum, style.track);
 	}

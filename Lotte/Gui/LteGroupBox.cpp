@@ -1,4 +1,5 @@
 #include <Lotte/Gui/LteGroupBox.hpp>
+#include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -81,15 +82,10 @@ void GroupBox::render(GuiRenderer& renderer)
 	const auto skin = themedTheme != nullptr
 		? themedTheme->skin(ThemeElement::Panel, state())
 		: std::nullopt;
-	if (skin) {
-		ColouredTexturedQuad quad;
-		quad.topLeft = minimum;
-		quad.bottomRight = maximum;
-		quad.uv[0] = skin->uv[0];
-		quad.uv[1] = skin->uv[1];
-		quad.binding = skin->binding;
-		quad.colour = skin->tint;
-		renderer.render(quad);
+	if (skin.has_value() && skin->binding.texture != 0u) {
+		// Nine quads, so a frame's corners keep their authored size however wide the box is - which is
+		// what a title plate drawn as one stretched quad never manages.
+		drawSkin(renderer, *skin, minimum, maximum);
 	} else {
 		if (style.filled) {
 			flat(minimum, maximum, style.background);

@@ -1,4 +1,5 @@
 #include "LteComboBox.hpp"
+#include "LteSkinDraw.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -287,7 +288,8 @@ void ComboBox::render(GuiRenderer& renderer)
 	const auto frame = themedTheme != nullptr
 		? themedTheme->skin(ThemeElement::ComboBox, state()) : std::nullopt;
 	if (frame.has_value() && frame->binding.texture != 0u) {
-		textured(minimum, maximum, *frame, highlight);
+		// Nine quads: the field's rim keeps its authored width however wide the control is.
+		drawSkin(renderer, *frame, minimum, maximum, highlight);
 	} else {
 		flat(minimum, maximum, style.background * highlight);
 	}
@@ -331,9 +333,12 @@ void ComboBox::render(GuiRenderer& renderer)
 	TextBlock block;
 	block.text = currentText();
 	block.attributes = attributes;
-	// The caption lives *inside* the frame: the inset is the style's padding, and the right side
-	// stops at the triangle so the text can never run under it.
-	block.topLeft = glm::fvec2(minimum.x + style.textPadding.x, minimum.y + padding);
+	// The caption lives *inside* the frame: the inset is the frame's own border plus the style's
+	// padding, and the right side stops at the triangle so the text can never run under it.
+	const glm::fvec4 border = frame.has_value() ? clampedBorders(*frame, maximum - minimum)
+											 : glm::fvec4(0.0f);
+	block.topLeft = glm::fvec2(minimum.x + border.x + style.textPadding.x,
+							   minimum.y + border.y + padding);
 	block.bottomRight = glm::fvec2(std::max(arrowMinimum.x - style.textPadding.x, block.topLeft.x),
 							 maximum.y - padding);
 	block.align = LabelAlign::Left;

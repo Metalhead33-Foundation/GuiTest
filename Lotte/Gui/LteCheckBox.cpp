@@ -1,4 +1,5 @@
 #include <Lotte/Gui/LteCheckBox.hpp>
+#include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -64,15 +65,11 @@ void CheckBox::paintGlyph(GuiRenderer& renderer)
 	if (themedBy() != nullptr) {
 		const ThemeElement element =
 			isChecked() ? ThemeElement::TickBox : ThemeElement::CheckBox;
-		if (const auto skin = themedBy()->skin(element, state())) {
-			ColouredTexturedQuad quad;
-			quad.topLeft = boxTopLeft;
-			quad.bottomRight = boxBottomRight;
-			quad.uv[0] = skin->uv[0];
-			quad.uv[1] = skin->uv[1];
-			quad.binding = skin->binding;
-			quad.colour = skin->tint;
-			renderer.render(quad);
+		if (const auto skin = themedBy()->skin(element, state());
+			skin.has_value() && skin->binding.texture != 0u) {
+			// Nine quads when the part is a framed box: its border keeps its authored width at any
+			// box size, and a part without bands still draws as the single quad it always was.
+			drawSkin(renderer, *skin, boxTopLeft, boxBottomRight);
 			return;
 		}
 	}

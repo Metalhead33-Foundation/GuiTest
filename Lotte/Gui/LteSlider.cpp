@@ -1,4 +1,5 @@
 #include "LteSlider.hpp"
+#include "LteSkinDraw.hpp"
 #include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
@@ -214,17 +215,11 @@ void Slider::render(GuiRenderer& renderer)
 		themedTheme != nullptr ? themedTheme->skin(fillElement, state()) : std::nullopt;
 
 	if (trackSkin.has_value() && trackSkin->binding.texture != 0) {
-		ColouredTexturedQuad quad;
-		quad.topLeft = grooveTopLeft;
-		quad.bottomRight = grooveBottomRight;
-		quad.uv[0] = trackSkin->uv[0];
-		quad.uv[1] = trackSkin->uv[1];
-		quad.binding = trackSkin->binding;
-		quad.colour = trackSkin->tint;
-		if (!enabled) {
-			quad.colour *= glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
-		}
-		renderer.render(quad);
+		// The groove is a frame in miniature: nine quads keep its rounded end caps the size they
+		// were authored at, so a long fader does not smear them into the middle.
+		const glm::fvec4 tint = enabled ? glm::fvec4(1.0f)
+										: glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
+		drawSkin(renderer, *trackSkin, grooveTopLeft, grooveBottomRight, tint);
 	} else {
 		ColouredQuad quad;
 		quad.topLeft = grooveTopLeft;

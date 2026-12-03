@@ -1,4 +1,5 @@
 #include <Lotte/Gui/LteTextInput.hpp>
+#include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -326,15 +327,9 @@ void TextInput::render(GuiRenderer& renderer)
 	const auto skin = themedTheme != nullptr
 		? themedTheme->skin(ThemeElement::TextBox, state())
 		: std::nullopt;
-	if (skin) {
-		ColouredTexturedQuad quad;
-		quad.topLeft = minimum;
-		quad.bottomRight = maximum;
-		quad.uv[0] = skin->uv[0];
-		quad.uv[1] = skin->uv[1];
-		quad.binding = skin->binding;
-		quad.colour = skin->tint;
-		renderer.render(quad);
+	if (skin.has_value() && skin->binding.texture != 0u) {
+		// Nine quads: the frame's rim keeps its authored width at any field size.
+		drawSkin(renderer, *skin, minimum, maximum);
 	} else {
 		ColouredQuad quad;
 		quad.topLeft = minimum;
@@ -346,14 +341,11 @@ void TextInput::render(GuiRenderer& renderer)
 
 	glm::fvec2 inset = glm::max(style.padding, glm::fvec2(0.0f));
 	glm::fvec2 border(0.0f);
-	if (skin && skin->sourceSize.x > 0.0f && skin->sourceSize.y > 0.0f) {
-		// A frame skin's border is painted *inside* the widget rectangle, so the text has to start
-		// after it. The bands are source pixels, and the skin is stretched to the widget, so they
-		// scale with it - the same proportion the art is drawn at.
-		const glm::fvec2 extent = glm::max(maximum - minimum, glm::fvec2(1.0f));
-		const glm::fvec2 scale = extent / skin->sourceSize;
-		border = glm::fvec2(std::max(skin->slice.left, skin->slice.right) * scale.x,
-							std::max(skin->slice.top, skin->slice.bottom) * scale.y);
+	if (skin.has_value()) {
+		// The frame is painted *inside* the rectangle as nine quads, so the text starts after the
+		// border those quads occupy - the same number the drawing used.
+		const glm::fvec4 edges = clampedBorders(*skin, glm::max(maximum - minimum, glm::fvec2(1.0f)));
+		border = glm::fvec2(std::max(edges.x, edges.z), std::max(edges.y, edges.w));
 	}
 	painted.text = buffer.empty() ? placeholderText : buffer;
 	painted.attributes = textAttributes;

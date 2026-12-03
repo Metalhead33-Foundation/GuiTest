@@ -121,22 +121,22 @@ struct ThemeSkin {
 
 	/**
 	 * @brief The four border widths this skin occupies at a destination size, in pixels.
-	 * @param destination Size the skin is drawn at.
+	 * @param destination Size the skin is drawn at; used only to clamp the bands.
 	 * @return `(left, top, right, bottom)`; all zero when the skin has no nine-slice geometry.
 	 *
-	 * The bands are *source* pixels and the artist's art is stretched to the destination, so the
-	 * border a viewer sees is the band scaled by that ratio. This is the number a widget needs
-	 * before it can place anything inside a themed frame - a caption, a row, an icon - because the
-	 * frame is painted *inside* the rectangle, not around it.
+	 * The bands are the *authored* slice, in pixels: a nine-slice draws its corners 1:1, which is
+	 * the whole reason it exists. Stretching the bands with the destination - the behaviour a single
+	 * stretched quad implies - would turn a 10-pixel rim into a quarter of a tall list. Clamping
+	 * only matters for a destination smaller than the two bands together.
 	 */
 	[[nodiscard]] glm::fvec4 borderWidths(const glm::fvec2& destination) const noexcept
 	{
 		if (sourceSize.x <= 0.0f || sourceSize.y <= 0.0f) {
 			return glm::fvec4(0.0f);
 		}
-		const glm::fvec2 scale = destination / sourceSize;
-		return glm::fvec4(slice.left * scale.x, slice.top * scale.y, slice.right * scale.x,
-						  slice.bottom * scale.y);
+		const glm::fvec4 bands(slice.left, slice.top, slice.right, slice.bottom);
+		return glm::fvec4(glm::min(bands.x, destination.x), glm::min(bands.y, destination.y),
+						  glm::min(bands.z, destination.x), glm::min(bands.w, destination.y));
 	}
 
 	/**
