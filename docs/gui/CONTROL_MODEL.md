@@ -603,11 +603,10 @@ scrolling, the right-click menu and the pointer cursor (§12), variable list row
 `ItemModel`/`StringItemModel`, `MultiColumn` and lazy tree children (§4), per-cell list-view images and
 tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
-Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
-column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
-Qt does it - but a string list covers every widget we have, and an abstract class the caller must
-subclass is a cost paid by everyone for a feature only the list view needs. The combo box grows the
-option when the list view does, not before.
+Deferred on purpose, and worth writing down so it stays deferred: **a binding stack**. `ItemModel`
+gives the list a lazy row source, but there is no `CurrencyManager`, no change-notification graph and
+no two-way binding; a host that mutates its store calls `refreshModel()`. That is enough for a script
+object or a database page without making every widget depend on an observable model.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a

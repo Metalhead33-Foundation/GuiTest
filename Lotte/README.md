@@ -348,9 +348,10 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         now uses) `GuiRenderer::pushClip`/`popClip` and `Renderable::rendersOwnChildren()`. Wheel
         scrolling waits for the scene to forward `SDL_MOUSEWHEEL` and hit-test the area first.
   - [x] `Tabber` - a row of `Button`s made exclusive by `RadioGroup`, with one visible page per tab.
-  - [ ] Layouts (row, column, form, grid) and item views (table, tree) - deferred together with
-        the item model they would need; `LteGroupBox` documents why children keep absolute
-        rectangles until then.
+  - [x] Item views (table, tree) and the shared `ItemModel`/`StringItemModel` row source;
+        `MultiColumn` and lazy tree children are in place.
+  - [ ] Grid/form-specific layouts and the remaining composite `AutoSize` contract; `LteGroupBox`
+        documents why children keep absolute rectangles until a caller opts in.
   - [x] A focus router, and with it keyboard activation (Space/Enter on a focused button) and
         Tab traversal.
   - [x] Selection and clipboard in `TextInput` (Shift+arrows, Ctrl+A/C/X/V), a mouse caret
