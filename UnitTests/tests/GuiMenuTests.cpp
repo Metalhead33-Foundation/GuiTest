@@ -606,3 +606,77 @@ TEST_CASE("Titles that do not fit move into the bar's overflow menu", "[gui][men
 	CHECK_FALSE(bar.hasOverflow());
 	CHECK(bar.overflowRect().width == 0.0f);
 }
+
+TEST_CASE("Menu rows can carry a check, a radio mark or an icon", "[gui][menu][glyph]")
+{
+	auto markMenu = std::make_shared<Menu>();
+	markMenu->setItems({ MenuItem::makeCheck("&Bold", true),
+		MenuItem::makeRadio("&Left", true), MenuItem("&Plain") });
+	markMenu->setTextMeasurer(eightBySixteen);
+	place(*markMenu, 0.0f, 30.0f, 220.0f, 140.0f);
+
+	RecordingPainter painter;
+	markMenu->setTextPainter(painter.painter());
+	SilentRenderer renderer;
+	markMenu->render(renderer);
+	REQUIRE(painter.blocks.size() == 5);
+	CHECK(painter.blocks[0].text == "x");
+	CHECK(painter.blocks[1].text == "Bold");
+	CHECK(painter.blocks[2].text == "o");
+	CHECK(painter.blocks[3].text == "Left");
+	CHECK(painter.blocks[4].text == "Plain");
+	// The glyph is in the leading column and every caption starts after it.
+	CHECK(painter.blocks[0].topLeft.x < painter.blocks[1].topLeft.x);
+	CHECK(painter.blocks[4].topLeft.x == painter.blocks[1].topLeft.x);
+
+	// An unchecked checkable row reserves the column but paints no glyph.
+	auto unchecked = std::make_shared<Menu>();
+	unchecked->setItems({ MenuItem::makeCheck("&Bold", false), MenuItem("&Plain") });
+	unchecked->setTextMeasurer(eightBySixteen);
+	place(*unchecked, 0.0f, 30.0f, 220.0f, 100.0f);
+	painter.blocks.clear();
+	unchecked->setTextPainter(painter.painter());
+	unchecked->render(renderer);
+	REQUIRE(painter.blocks.size() == 2);
+	CHECK(painter.blocks[0].text == "Bold");
+	CHECK(painter.blocks[1].text == "Plain");
+	CHECK(painter.blocks[0].topLeft.x > 0.0f);
+
+	// setItemChecked changes the mark without rebuilding the rows.
+	unchecked->setItemChecked(0, true);
+	painter.blocks.clear();
+	unchecked->render(renderer);
+	REQUIRE(painter.blocks.size() == 3);
+	CHECK(painter.blocks[0].text == "x");
+
+	// A visible ListRowIcon takes the leading slot and draws a textured quad.
+	auto iconMenu = std::make_shared<Menu>();
+	iconMenu->setItems({ MenuItem("&Open"), MenuItem("&Save") });
+	ListRowIcon icon;
+	icon.binding.texture = 7u;
+	icon.coordinates.first = glm::fvec2(0.1f, 0.1f);
+	icon.coordinates.second = glm::fvec2(0.2f, 0.2f);
+	icon.size = glm::fvec2(10.0f, 10.0f);
+	iconMenu->setItemIcon(1, icon);
+	iconMenu->setTextMeasurer(eightBySixteen);
+	place(*iconMenu, 0.0f, 30.0f, 220.0f, 100.0f);
+	class IconRecorder : public GuiRenderer {
+	public:
+		std::vector<ColouredTexturedQuad> textured;
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle&) override {}
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad& quad) override { textured.push_back(quad); }
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+	IconRecorder icons;
+	iconMenu->render(icons);
+	REQUIRE(icons.textured.size() == 1);
+	CHECK(icons.textured[0].binding.texture == 7u);
+	CHECK(icons.textured[0].topLeft.x >= 0.0f);
+}

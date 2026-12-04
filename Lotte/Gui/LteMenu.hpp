@@ -48,11 +48,17 @@
  * first offered to that menu's rows, then to a sibling title; F10 opens the first menu and closes
  * the open one. The parser is in the row renderer, so a menu item and a title use one rule.
  *
+ * @section lte_menu_glyphs Check, radio and icon rows
+ *
+ * `MenuItem::makeCheck()` and `makeRadio()` set a boolean the row renderer paints in a leading
+ * column (`MenuStyle::checkMark`/`radioMark`); `MenuItem::icon` puts a `ListRowIcon` in the same
+ * column, and the icon wins when both are present. A menu reserves the column only when one of its
+ * rows uses it, so an ordinary command menu keeps the old insets.
+ *
  * @section lte_menu_deferred Deferred
  *
- * - Check and radio items, and an icon column: a row glyph is the same atlas-part problem a check
- *   box already solved, but nothing needs it yet.
  * - Left/Right movement between bar titles (F10/Alt entry and the in-menu arrows are here).
+ * - Merge actions: two bars sharing commands, which is an application policy rather than a row.
  *
  * @section lte_menu_reuse What this is built from
  *
@@ -70,6 +76,7 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
 #include <Lotte/Gui/LteLabel.hpp>
+#include <Lotte/Gui/LteListBox.hpp>
 #include <Lotte/Gui/LtePopupHost.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
@@ -99,8 +106,36 @@ struct MenuItem {
 	bool enabled = true;
 	/** @brief Whether the row is a separator line. */
 	bool separator = false;
+	/** @brief Whether a check/radio row is marked. */
+	bool checked = false;
+	/** @brief Whether the row participates in the leading check/radio column. */
+	bool checkable = false;
+	/** @brief True for a radio mark (`o`), false for a check (`x`). */
+	bool radio = false;
+	/** @brief Optional leading image; an icon wins over a check/radio mark. */
+	ListRowIcon icon;
 	/** @brief The menu this row opens, or null for a leaf. */
 	std::shared_ptr<Menu> submenu;
+
+	/** @brief A row with a check mark. */
+	static MenuItem makeCheck(std::string caption, bool checked)
+	{
+		MenuItem item;
+		item.text = std::move(caption);
+		item.checked = checked;
+		item.checkable = true;
+		return item;
+	}
+	/** @brief A row with a radio mark. */
+	static MenuItem makeRadio(std::string caption, bool checked)
+	{
+		MenuItem item;
+		item.text = std::move(caption);
+		item.checked = checked;
+		item.checkable = true;
+		item.radio = true;
+		return item;
+	}
 
 	/** @brief A separator row. */
 	static MenuItem makeSeparator()
@@ -151,6 +186,14 @@ struct MenuStyle {
 	glm::fvec2 contentPadding { 4.0f, 4.0f };
 	/** @brief Inset of a caption from the row's left edge, in pixels. */
 	float textPadding = 12.0f;
+	/** @brief Leading check/radio/icon column width, in pixels. */
+	float leadingWidth = 18.0f;
+	/** @brief Gap between the leading column and the caption, in pixels. */
+	float leadingGap = 6.0f;
+	/** @brief Glyph painted for a checked check row. */
+	std::string checkMark = "x";
+	/** @brief Glyph painted for a checked radio row. */
+	std::string radioMark = "o";
 	/** @brief Strip reserved on the right of a row that has a submenu, in pixels. */
 	float submenuWidth = 18.0f;
 	/** @brief Size of the submenu triangle, in pixels. */
@@ -194,6 +237,10 @@ public:
 	void setItemText(int index, std::string text);
 	/** @brief Enables or disables one row. */
 	void setItemEnabled(int index, bool enabled);
+	/** @brief Marks or unmarks a check/radio row. */
+	void setItemChecked(int index, bool checked);
+	/** @brief Sets a row's leading image; an empty icon removes it. */
+	void setItemIcon(int index, const ListRowIcon& icon);
 	///@}
 
 	/// @name Current row
@@ -279,6 +326,8 @@ private:
 	glm::fvec4 frameBands() const;
 	/** @brief The text attributes one row is drawn with. */
 	Text::TextAttributes rowAttributes(int index) const;
+	/** @brief True when any row has an icon or a check/radio mark. */
+	bool hasLeadingContent() const noexcept;
 	/** @brief The state bits a row's skin lookup uses. */
 	WidgetState rowState(int index) const noexcept;
 	/** @brief Moves the current row by @p direction, skipping separators and disabled rows. */

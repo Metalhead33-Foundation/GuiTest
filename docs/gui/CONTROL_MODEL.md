@@ -392,6 +392,13 @@ titles (`overflowMenu()`); choosing a row opens that title's menu. The chevron i
 same press path as a title, and widening the bar makes the hidden titles visible again without a
 mode change.
 
+A menu row can also carry a **leading mark**: `MenuItem::makeCheck()`/`makeRadio()` set a checkable
+row, `setItemChecked()` flips it, and `MenuItem::icon` (a `ListRowIcon`, the same type the tree and
+the list use) draws an image in that column. The column exists only when some row needs it, so an
+ordinary command menu keeps its insets; a visible icon wins over a check/radio glyph. The mark is
+painted through the same `TextPainter` as the caption (`MenuStyle::checkMark`/`radioMark`), which
+keeps the row's disabled and hover colours consistent.
+
 ## 11. A splitter divides; a tooltip is a clock
 
 A **splitter** is the first container whose children are placed by it rather than by the caller.
@@ -477,14 +484,12 @@ Unicode break table replaces it.
 1. **A general layout engine**: a parent pointer and an ordered child list in the tree, so `Dock`
    and `Anchor` can become properties of any widget; `DockPanel` is the container-level answer.
 2. **Editor scrolling and word breaks**: horizontal scrolling and a Unicode break table.
-3. **Menu item glyphs**: check/radio marks and an icon column, which need an atlas part and no new
-   row model.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics and overflow (§10), the
-splitter, docking and the tooltip, including its title line and `ShowAlways` (§11), text selection,
-undo and word editing (§12), variable list row heights and row icons (§4), per-cell list-view images
-and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
+(§10), the splitter, docking and the tooltip, including its title line and `ShowAlways` (§11), text
+selection, undo and word editing (§12), variable list row heights and row icons (§4), per-cell
+list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

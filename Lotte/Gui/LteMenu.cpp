@@ -199,6 +199,27 @@ void Menu::setItemEnabled(int index, bool enabled)
 	}
 }
 
+void Menu::setItemChecked(int index, bool checked)
+{
+	if (index < 0 || index >= int(itemList.size())) {
+		return;
+	}
+	MenuItem& target = itemList[std::size_t(index)];
+	if (target.separator) {
+		return;
+	}
+	target.checked = checked;
+	target.checkable = true;
+}
+
+void Menu::setItemIcon(int index, const ListRowIcon& icon)
+{
+	if (index < 0 || index >= int(itemList.size())) {
+		return;
+	}
+	itemList[std::size_t(index)].icon = icon;
+}
+
 void Menu::setCurrentIndex(int index)
 {
 	if (index < 0 || index >= int(itemList.size())) {
@@ -270,6 +291,16 @@ bool Menu::isOpen() const noexcept
 	return hostHas(host, this);
 }
 
+bool Menu::hasLeadingContent() const noexcept
+{
+	for (const MenuItem& entry : itemList) {
+		if (!entry.separator && (entry.checkable || entry.icon.visible())) {
+			return true;
+		}
+	}
+	return false;
+}
+
 glm::fvec2 Menu::preferredSize() const
 {
 	// The bands are estimated without a destination: the authored slice is what a normal-size menu
@@ -302,8 +333,10 @@ glm::fvec2 Menu::preferredSize() const
 	}
 	const float rows = float(itemList.size() - separators) * std::max(style.rowHeight, 1.0f);
 	const float separatorHeight = float(separators) * std::max(style.separatorHeight, 0.0f);
+	const float leading = hasLeadingContent()
+		? std::max(style.leadingWidth, 0.0f) + std::max(style.leadingGap, 0.0f) : 0.0f;
 	const float width = std::max(style.minimumWidth,
-		textWidth + 2.0f * std::max(style.textPadding, 0.0f)
+		textWidth + leading + 2.0f * std::max(style.textPadding, 0.0f)
 			+ (hasSubmenu ? std::max(style.submenuWidth, 0.0f) : 0.0f)
 			+ bands.x + bands.z + 2.0f * std::max(style.contentPadding.x, 0.0f));
 	const float height = rows + separatorHeight + bands.y + bands.w
@@ -714,6 +747,7 @@ void Menu::render(GuiRenderer& renderer)
 		}
 	}
 
+	const bool leadingColumn = hasLeadingContent();
 	for (int index = 0; index < int(itemList.size()); ++index) {
 		const MenuItem& entry = itemList[std::size_t(index)];
 		const Gfx::PixelRect rect = itemRect(index);
@@ -748,11 +782,44 @@ void Menu::render(GuiRenderer& renderer)
 
 		const bool hasSubmenu = entry.submenu != nullptr;
 		const ParsedCaption caption = parseCaption(entry.text);
+		const Text::TextAttributes attributes = rowAttributes(index);
+		float textLeft = rect.x + std::max(style.textPadding, 0.0f);
+		if (leadingColumn) {
+			const float leadingWidth = std::max(style.leadingWidth, 0.0f);
+			const float leadingLeft = textLeft;
+			if (entry.icon.visible()) {
+				const float height = std::min(entry.icon.size.y, std::max(rect.height, 1.0f));
+				const float width = std::min(entry.icon.size.x * (height / entry.icon.size.y),
+											 leadingWidth);
+				const float iconTop = rect.y + (rect.height - height) * 0.5f;
+				ColouredTexturedQuad quad;
+				quad.topLeft = glm::fvec2(leadingLeft, iconTop);
+				quad.bottomRight = glm::fvec2(leadingLeft + width, iconTop + height);
+				quad.uv[0] = entry.icon.coordinates.first;
+				quad.uv[1] = entry.icon.coordinates.second;
+				quad.binding = entry.icon.binding;
+				quad.colour = glm::fvec4(1.0f);
+				renderer.render(quad);
+			} else if (entry.checkable && entry.checked && textPainter) {
+				const std::string& mark = entry.radio ? style.radioMark : style.checkMark;
+				if (!mark.empty()) {
+					TextBlock glyph;
+					glyph.text = mark;
+					glyph.attributes = attributes;
+					glyph.topLeft = glm::fvec2(leadingLeft, rect.y);
+					glyph.bottomRight = glm::fvec2(leadingLeft + leadingWidth,
+												  rect.y + rect.height);
+					glyph.align = LabelAlign::Centre;
+					textPainter(glyph, renderer);
+				}
+			}
+			textLeft += leadingWidth + std::max(style.leadingGap, 0.0f);
+		}
 		if (textPainter) {
 			TextBlock block;
 			block.text = caption.display;
-			block.attributes = rowAttributes(index);
-			block.topLeft = glm::fvec2(rect.x + std::max(style.textPadding, 0.0f), rect.y);
+			block.attributes = attributes;
+			block.topLeft = glm::fvec2(textLeft, rect.y);
 			block.bottomRight = glm::fvec2(
 				rect.x + rect.width - (hasSubmenu ? std::max(style.submenuWidth, 0.0f) : 0.0f),
 				rect.y + rect.height);
