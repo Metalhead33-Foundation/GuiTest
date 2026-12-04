@@ -82,6 +82,7 @@ SOURCES += \
     Gui/LteTreeView.cpp \
     Gui/LteDockPanel.cpp \
     Gui/LteAnchorPanel.cpp \
+    Gui/LteLayoutPanel.cpp \
     Gui/LteDial.cpp \
     Gui/LteTabber.cpp \
     Gui/LteDialog.cpp \
@@ -165,6 +166,7 @@ HEADERS += \
     Gui/LteTreeView.hpp \
     Gui/LteDockPanel.hpp \
     Gui/LteAnchorPanel.hpp \
+    Gui/LteLayoutPanel.hpp \
     Gui/LteTabber.hpp \
     Gui/LteDialog.hpp \
     Gui/LteComboBox.hpp \

@@ -17,7 +17,7 @@
  * the full remaining width and a height, `Left` and `Right` the full remaining height and a width.
  * A thickness of zero means "the child's current size along that axis", so a toolbar can arrive
  * already sized. `Fill` children are laid out **after** every edge child, whatever their insertion
- * order, and all get what is left - a Fill is the page, not a peer of the strips. `None` children
+ * order, and all get what is left - a Fill is the page, not a peer of the strips. `NoDock` children
  * are left at their own rectangles; the panel does not position them.
  *
  * @section lte_dock_input Input
@@ -54,6 +54,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteLayout.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
 #include <glm/glm.hpp>
@@ -63,16 +64,6 @@
 
 namespace Lotte {
 namespace Gui {
-
-/** @brief The edge a child is docked to. */
-enum class DockStyle : std::uint8_t {
-	None,   /**< Absolute: the panel does not position it. */
-	Top,    /**< Full remaining width, from the top. */
-	Bottom, /**< Full remaining width, from the bottom. */
-	Left,   /**< Full remaining height, from the left. */
-	Right,  /**< Full remaining height, from the right. */
-	Fill    /**< Whatever is left after every edge child. */
-};
 
 /** @brief The look a dock panel falls back to. */
 struct DockPanelStyle {

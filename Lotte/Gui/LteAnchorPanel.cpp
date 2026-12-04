@@ -17,6 +17,9 @@ int AnchorPanel::addChild(std::shared_ptr<Widget> widget, AnchorStyles anchors)
 	Child child;
 	child.widget = std::move(widget);
 	child.anchors = anchors;
+	if (child.widget) {
+		child.widget->setParent(this);
+	}
 	captureMargins(child);
 	childList.push_back(std::move(child));
 	layout();
@@ -30,6 +33,9 @@ bool AnchorPanel::removeChild(const Widget* widget)
 	if (found == childList.end()) {
 		return false;
 	}
+	if (found->widget && found->widget->parent() == this) {
+		found->widget->setParent(nullptr);
+	}
 	if (pressedChild == widget) {
 		pressedChild = nullptr;
 	}
@@ -40,6 +46,11 @@ bool AnchorPanel::removeChild(const Widget* widget)
 
 void AnchorPanel::clear()
 {
+	for (Child& child : childList) {
+		if (child.widget && child.widget->parent() == this) {
+			child.widget->setParent(nullptr);
+		}
+	}
 	childList.clear();
 	pressedChild = nullptr;
 }

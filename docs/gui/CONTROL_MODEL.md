@@ -412,14 +412,15 @@ rather than silently re-proportioning it. The divider is a `Panel` in the existi
 (hover `InMouseFocus`, drag `Clicked`, keyboard `Focused`), so no splitter-specific element exists.
 
 **Docking** is the same trade for N children: `DockPanel` owns an ordered list and gives each child
-an edge (`DockStyle::Top/Bottom/Left/Right/Fill/None`) and a thickness. Edges consume the remaining
+an edge (`DockStyle::Top/Bottom/Left/Right/Fill/NoDock`) and a thickness. Edges consume the remaining
 rectangle in insertion order; `Fill` is the page and is laid out after every strip, whatever its
-insertion order; `None` is left alone. A zero thickness uses the child's current axis size, hidden
+insertion order; `NoDock` is left alone. A zero thickness uses the child's current axis size, hidden
 children are skipped, padding insets the whole rectangle, and a strip larger than the panel clamps
 instead of inverting. The panel forwards a press to the topmost child under it and the release to
-the same child even outside, which is the splitter's press path with a different layout. A `Dock`
-property on *any* widget still needs a parent pointer and an ordered child list in the tree; the
-container is how the layout arrives without that engine.
+the same child even outside, which is the splitter's press path with a different layout. `Widget` now carries
+`parent()`, `dock()`, `dockSize()` and `anchors()`; `LayoutPanel` reads those properties instead of a
+per-child table, so a widget can state how it wants to be placed. The tree still has no universal
+layout pass: a container applies the properties it understands.
 
 **Anchoring** is the same container trade for free rectangles: `AnchorPanel` has an ordered child
 list too, but each child names edges instead of consuming them. It captures the child's four margins
@@ -428,6 +429,14 @@ the width, `Left | Right` keeps both margins and stretches, and no anchor leaves
 `setChildAnchors()` recaptures from where the child actually is, so "move it, then anchor it" is the
 authoring order. A per-widget `Anchor` property is still the parent-pointer engine; the container is
 the behaviour without the tree rewrite.
+
+**`LayoutPanel` is that general form.** It owns the ordered list, but the rule comes from the child:
+`Widget::dock()` / `dockSize()` first, then `Widget::anchors()`, then manual. Edge children consume
+the remaining rectangle, `Fill` goes last, and anchor/manual children use the full panel rectangle;
+a dock wins over an anchor because one widget cannot both consume an edge and keep a margin from it.
+Anchor margins are captured when the child is added and recaptured only when its mask changes, so a
+resize preserves them. The panel also sets `Widget::parent()` on add and clears it on remove - the
+parent/ordered-child piece the deferred layout work was waiting for.
 
 A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
 lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
@@ -497,19 +506,18 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **A general layout engine**: a parent pointer and an ordered child list in the tree, so `Dock`
-   and `Anchor` can become properties of any widget; `DockPanel`/`AnchorPanel` are the container
-   answers.
+1. **A universal layout pass**: `LayoutPanel`, `Widget::parent()` and the per-widget properties
+   cover the common case; a scene-wide pass over arbitrary containers is the remaining tree work.
 2. **A Unicode word-break table** and the editor's pointer cursor/right-click menu: the ASCII
    approximation and horizontal scrolling are in place.
 3. **Menu details**: merge actions and a balloon tooltip.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
-(§10), the splitter, docking, anchoring and the tooltip, including its title line and `ShowAlways`
-(§11), text selection, undo, word editing and horizontal scrolling (§12), variable list row heights and row icons
-(§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
-(§4.5).
+(§10), the splitter, docking, anchoring, `LayoutPanel` and the parent pointer, and the tooltip,
+including its title line and `ShowAlways` (§11), text selection, undo, word editing and horizontal
+scrolling (§12), variable list row heights and row icons (§4), per-cell list-view images and tooltip
+wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -526,7 +534,8 @@ usable in-game GUI.
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
   `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
-  `LteDockPanel.hpp`, `LteAnchorPanel.hpp` - the declarations this note describes.
+  `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp` - the declarations
+  this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

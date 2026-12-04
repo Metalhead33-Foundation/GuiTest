@@ -15,6 +15,9 @@ DockPanel::DockPanel()
 
 int DockPanel::addChild(std::shared_ptr<Widget> widget, DockStyle dock, float size)
 {
+	if (widget) {
+		widget->setParent(this);
+	}
 	childList.push_back(Child { std::move(widget), dock, size });
 	layout();
 	return int(childList.size()) - 1;
@@ -27,6 +30,9 @@ bool DockPanel::removeChild(const Widget* widget)
 	if (found == childList.end()) {
 		return false;
 	}
+	if (found->widget && found->widget->parent() == this) {
+		found->widget->setParent(nullptr);
+	}
 	if (pressedChild == widget) {
 		pressedChild = nullptr;
 	}
@@ -37,6 +43,11 @@ bool DockPanel::removeChild(const Widget* widget)
 
 void DockPanel::clear()
 {
+	for (Child& child : childList) {
+		if (child.widget && child.widget->parent() == this) {
+			child.widget->setParent(nullptr);
+		}
+	}
 	childList.clear();
 	pressedChild = nullptr;
 }
@@ -131,7 +142,7 @@ void DockPanel::layout()
 			break;
 		}
 		case DockStyle::Fill:
-		case DockStyle::None:
+		case DockStyle::NoDock:
 			break;
 		}
 	}

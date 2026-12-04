@@ -33,6 +33,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderable.hpp>
 #include <Lotte/Gui/LteKeyEvent.hpp>
+#include <Lotte/Gui/LteLayout.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -125,6 +126,33 @@ public:
 	const glm::fvec2& bottomRight() const noexcept { return bottomRight_; }
 	/** @brief `bottomRight - topLeft`, not forced positive. */
 	glm::fvec2 size() const noexcept { return bottomRight_ - topLeft_; }
+
+	/**
+	 * @brief The container that added this widget, or null.
+	 *
+	 * A widget has at most one parent. A container sets it when the widget is added and clears it
+	 * when the widget leaves; it is what lets a layout read its children without a scene-wide
+	 * search, and what makes "whose edge am I anchored to" answerable from the child.
+	 */
+	Widget* parent() const noexcept { return parent_; }
+	/** @brief Sets the owner; containers call this on add/remove. */
+	void setParent(Widget* parent) noexcept { parent_ = parent; }
+
+	/// @name Layout properties
+	///@{
+	/** @brief The edge a generic `LayoutPanel` should dock this widget to. */
+	DockStyle dock() const noexcept { return dockStyle; }
+	/** @brief Sets the edge; @ref Lotte::Gui::LayoutPanel reads it on its next layout. */
+	void setDock(DockStyle value) noexcept { dockStyle = value; }
+	/** @brief Thickness of a docked strip; zero uses the widget's current axis size. */
+	float dockSize() const noexcept { return dockThickness; }
+	/** @brief Sets the dock thickness; negative values clamp to zero. */
+	void setDockSize(float value) noexcept { dockThickness = value > 0.0f ? value : 0.0f; }
+	/** @brief The edges a generic `LayoutPanel` should preserve. */
+	AnchorStyles anchors() const noexcept { return anchorStyles; }
+	/** @brief Sets the anchor mask; a dock takes precedence when both are set. */
+	void setAnchors(AnchorStyles value) noexcept { anchorStyles = value; }
+	///@}
 
 	/**
 	 * @brief Replaces the top-left corner and emits @ref positionChanged.
@@ -351,6 +379,14 @@ private:
 	int tabIndex_ = 0;
 	/** @brief Modifiers held when the last pointer event was delivered; see @ref pointerModifiers. */
 	KeyModifiers pointerModifiers_ = 0;
+	/** @brief The container that owns this widget, or null. */
+	Widget* parent_ = nullptr;
+	/** @brief The dock edge a generic layout panel reads. */
+	DockStyle dockStyle = DockStyle::NoDock;
+	/** @brief Dock thickness in pixels; zero means the current axis size. */
+	float dockThickness = 0.0f;
+	/** @brief The anchor mask a generic layout panel reads. */
+	AnchorStyles anchorStyles = 0;
 	/** @brief Hint a tooltip shows for this widget; see @ref setToolTip. */
 	std::string toolTipText;
 	/** @brief The title line of the hint. */

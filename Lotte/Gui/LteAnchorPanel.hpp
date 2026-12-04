@@ -48,6 +48,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/Gui/LteLayout.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
 #include <glm/glm.hpp>
@@ -58,35 +59,6 @@
 
 namespace Lotte {
 namespace Gui {
-
-/** @brief One edge a child may stay tied to. */
-enum class Anchor : std::uint8_t {
-	Left = 1u << 0,  /**< Preserve the left margin. */
-	Top = 1u << 1,   /**< Preserve the top margin. */
-	Right = 1u << 2, /**< Preserve the right margin. */
-	Bottom = 1u << 3 /**< Preserve the bottom margin. */
-};
-
-/** @brief Bitmask of @ref Anchor values. */
-using AnchorStyles = std::uint8_t;
-
-/** @brief Combines two anchors into a mask. */
-constexpr AnchorStyles operator|(Anchor left, Anchor right) noexcept
-{
-	return static_cast<AnchorStyles>(left) | static_cast<AnchorStyles>(right);
-}
-
-/** @brief Adds one anchor to a mask. */
-constexpr AnchorStyles operator|(AnchorStyles left, Anchor right) noexcept
-{
-	return left | static_cast<AnchorStyles>(right);
-}
-
-/** @brief Tests one anchor bit. */
-inline constexpr bool hasAnchor(AnchorStyles styles, Anchor anchor) noexcept
-{
-	return (styles & static_cast<AnchorStyles>(anchor)) != 0;
-}
 
 /** @brief The look an anchor panel falls back to. */
 struct AnchorPanelStyle {

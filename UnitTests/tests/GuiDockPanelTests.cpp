@@ -116,7 +116,7 @@ TEST_CASE("A dock panel skips hidden children, leaves None alone and clamps a hu
 	manual->setPosition(glm::fvec2(200.0f, 200.0f), glm::fvec2(260.0f, 240.0f));
 	hidden->setHidden(true);
 	panel.addChild(hidden, DockStyle::Top, 40.0f);
-	panel.addChild(manual, DockStyle::None);
+	panel.addChild(manual, DockStyle::NoDock);
 	panel.addChild(page, DockStyle::Fill);
 	CHECK(page->topLeft() == glm::fvec2(10.0f, 10.0f));
 	CHECK(page->bottomRight() == glm::fvec2(390.0f, 290.0f));
