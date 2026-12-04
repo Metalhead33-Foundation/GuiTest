@@ -305,17 +305,9 @@ void Slider::render(GuiRenderer& renderer)
 		return;
 	}
 	if (thumbSkin.has_value() && thumbSkin->binding.texture != 0) {
-		ColouredTexturedQuad quad;
-		quad.topLeft = thumbTopLeft;
-		quad.bottomRight = thumbBottomRight;
-		quad.uv[0] = thumbSkin->uv[0];
-		quad.uv[1] = thumbSkin->uv[1];
-		quad.binding = thumbSkin->binding;
-		quad.colour = thumbSkin->tint;
-		if (!enabled) {
-			quad.colour *= glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
-		}
-		renderer.render(quad);
+		const glm::fvec4 tint = enabled ? glm::fvec4(1.0f)
+									   : glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
+		drawSkin(renderer, *thumbSkin, thumbTopLeft, thumbBottomRight, tint);
 	} else {
 		ColouredQuad quad;
 		quad.topLeft = thumbTopLeft;

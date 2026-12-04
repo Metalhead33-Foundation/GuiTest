@@ -10,8 +10,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/Controls/LteButton.hpp>
 #include <Lotte/Gui/Controls/LteCheckBox.hpp>
+#include <Lotte/Gui/Controls/LteGroupBox.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Text/LteUtf.hpp>
+#include <memory>
 #include <string>
 
 namespace {
@@ -90,6 +92,26 @@ TEST_CASE("A button sizes itself to its caption plus its insets", "[gui][autosiz
 	plain.setCaptionText("Save");
 	place(plain, 0.0f, 0.0f, 200.0f, 24.0f);
 	plain.setCaptionMeasurer(sevenByTen);
+
 	CHECK(box.preferredSize().x > plain.preferredSize().x);
 	CHECK(box.preferredSize().y == Catch::Approx(plain.preferredSize().y));
+}
+
+TEST_CASE("An arbitrary composite asks each child what it wants", "[gui][autosize][composite]")
+{
+	// GroupBox has no content-specific preferred size of its own; the base union is what makes an
+	// arbitrary composite grow. The child label is *not* adjusted first, so this only passes when
+	// the parent asks the child's preferred size instead of reading its old bottom-right corner.
+	GroupBox group("Settings");
+	place(group, 0.0f, 0.0f, 80.0f, 40.0f);
+	auto title = std::make_shared<Label>("Hello");
+	title->setTextMeasurer(sevenByTen);
+	place(*title, 10.0f, 8.0f, 12.0f, 10.0f);
+	group.addChild(title);
+
+	CHECK(group.preferredSize().x >= 45.0f);
+	CHECK(group.preferredSize().y >= 18.0f);
+	group.setAutoSize(true);
+	CHECK(group.size() == group.preferredSize());
+	CHECK(group.size().x >= 45.0f);
 }

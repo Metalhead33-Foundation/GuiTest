@@ -216,6 +216,13 @@ Without a measurer `preferredSize()` returns the current size and `setAutoSize(t
 nothing: a size that cannot be computed is not a size to guess. That asymmetry is deliberate - the
 control is useful either way, and the failure mode of guessing is a caption hanging out of its box.
 
+**An arbitrary composite inherits the same rule.** The base `Widget::preferredSize()` asks each child
+for its own preferred size at that child's position, rather than reading only its old bottom-right
+corner. A custom composite holding a measured caption therefore grows even when the caption has not
+been adjusted first; a child that cannot answer returns its current size, so absolute-positioned
+containers keep the old union behaviour. `LayoutPanel` still overrides this with its dock arithmetic,
+and a custom composite with a layout contract can override it in the same way.
+
 A check box is the case that makes the design visible: its glyph is part of the *caption's inset*
 rather than a special case of the caption rectangle, so the same rule that shifts the text past the
 glyph also grows a self-sizing box by it. One number, asked twice.
@@ -237,6 +244,13 @@ A **lazy node** says it may have children through `TreeNode::childLoader` before
 `hasChildren()` therefore answers "children or a pending loader", and the first expansion runs the
 loader once and replaces the child vector; a loader that returns none leaves a leaf and the expansion
 is refused. Collapsing and reopening never calls it again, and selection identity is still the node.
+
+**A hierarchical model is a lazy source, not a second tree engine.** `StringTreeModel` stores
+`StringTreeNode` values and turns them into `ItemIndex`es; `TreeModelAdapter` makes one `TreeNode` per
+model row with a `childLoader` that asks the model for that row's children on first expansion. A
+source reset or structural change rebuilds the adapter roots, while the tree's own flattening,
+selection, expander and drag code remain the `TreeNode` code above. `TreeView::setModel()` installs
+the adapter; `setRoots()`, `addRoot()` and `clear()` detach it again.
 
 **Checks, type-ahead and dragging are tree policies over the same rows.** A check box is a reserved
 gutter before the expander; toggling one runs a tri-state propagation through descendants and up the
@@ -300,7 +314,20 @@ to change. New code should derive from `AbstractListModel` or `AbstractTableMode
 default columns from `columnCount()`/`headerData()` when the caller did not supply columns.
 `ComboBox::setModel(model, column)` uses the same `ListBox`, with the model column deciding both the
 drop-down text and the committed caption; `setItems()` remains the string path. `ListBox` itself
-uses the model's display column, decoration, size hint and refresh signals.
+uses the model's display column, decoration, size hint and refresh signals. `TreeView::setModel()`
+uses `TreeModelAdapter` over a hierarchical model (`StringTreeModel` is the small concrete one) and
+keeps `TreeNode` as the view identity.
+
+**Selection is a shareable set.** `SelectionModel` owns only selected row numbers and one `changed`
+signal; `ListBox::setSelectionModel()` installs it on any number of list-shaped views while each view
+keeps its own current row and viewport. A list publishes its local selection into the model, and a
+remote change is copied back with a guard that prevents the two directions from echoing.
+
+**Animated textures are a label frame table.** `Label::setAnimation()` installs atlas regions and a
+per-frame duration; `playAnimation()`/`timedUpdate()` (or `advance()`) move the clock, `frameChanged`
+reports the sampled frame and `animationFinished` fires once for a non-looping table. The label still
+draws the same one textured quad, so no sprite node or second renderer is needed for a simple image
+sequence.
 
 **Two-way binding is explicit.** `BindingValue<T>` is an observable scalar; `TwoWayBinding<T>`
 connects it to a widget getter/setter with a re-entrancy guard. `ListBox::bindCurrentIndex()`,
@@ -667,13 +694,14 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **Composite `AutoSize` beyond `LayoutPanel`**: Label/Button measure, and `LayoutPanel` sums docked
-   edges; every custom composite still has to state its own `preferredSize()`.
-2. **Hierarchical model/TreeView integration**: the model stack is flat today; a future tree model
-   can use the same `ItemIndex` internal id and `parent()` without changing `TreeNode` or the view's
-   row engine.
-3. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
+1. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
    existing `AbstractListModel`/`AbstractTableModel` instead of adding another row type.
+2. **A `TreeView` model adapter that preserves node identity across a source reset**: the current
+   adapter rebuilds `TreeNode` pointers conservatively when a model resets; a future version can map
+   old ids to new nodes and keep the expanded set.
+3. **Selection scopes beyond row numbers**: the shared `SelectionModel` deliberately stores row
+   indices; a model that needs stable selection across a sort can add an index/id mapper rather than
+   changing the list engine.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` for label/button/composites (§4.4), menus, mnemonics,
@@ -687,12 +715,13 @@ reorder/column blocks, tree checks/type-ahead/drag/persistent selection, `Checke
 `ComboBox`, tab alignment/multiline/close, slider ticks, progress marquee and `BoundsSpecified` (§4),
 per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
 (§4.5), the item-model/index/role stack, model-backed `ListBox`/`ListView`/`ComboBox`, the
-sort/filter proxy and two-way bindings (§4.6).
+sort/filter proxy and two-way bindings (§4.6), the hierarchical `StringTreeModel`/`TreeModelAdapter`,
+the shared `SelectionModel`, animated label frame tables, and the shared nine-slicer used by every
+framed control (`Dial`, `RadioButton`, progress fill and slider thumb included).
 
-Deferred on purpose, and worth writing down so it stays deferred: **hierarchical TreeView model
-adapters** and **selection-model abstraction**. The tree's own `TreeNode` identity and the list's
-selection set remain the owners; a shared selection model would be a second policy over the same
-state, not a replacement.
+Deferred on purpose, and worth writing down so it stays deferred: **selection scopes across sorted
+models** and **animated sprite state graphs**. The label owns a flat frame table; branching animation
+still belongs to a scene node that owns the state machine.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
@@ -705,10 +734,11 @@ usable in-game GUI.
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp` - the
   declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
-  `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteListView.hpp`, `LteCheckedListBox.hpp`,
-  `LteCheckState.hpp`, `LteSlider.hpp`, `LteProgressBar.hpp`, `LteTabber.hpp`,
-  `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`.
-- `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteBinding.hpp`.
+  `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
+  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteSlider.hpp`,
+  `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`.
+- `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
+  `LteBinding.hpp`.
 - `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

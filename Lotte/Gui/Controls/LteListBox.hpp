@@ -42,6 +42,7 @@
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Lotte/Gui/Models/LteBinding.hpp>
+#include <Lotte/Gui/Models/LteSelectionModel.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
@@ -225,6 +226,16 @@ public:
 	std::vector<int> selectedIndices() const;
 	/** @brief How many rows are selected. */
 	int selectedCount() const noexcept;
+	/**
+	 * @brief Shares this list's selection set with other views.
+	 *
+	 * The list keeps its own row policy and current row; only the selected row *set* is shared. The
+	 * first writer is this list: installing an empty model publishes the list's current selection.
+	 * A model that already has rows wins, and a null model detaches.
+	 */
+	void setSelectionModel(std::shared_ptr<SelectionModel> value);
+	/** @brief The shared selection model, or null. */
+	const std::shared_ptr<SelectionModel>& selectionModel() const noexcept { return sharedSelection; }
 	/**
 	 * @brief Binds @ref currentIndex to an observable integer, in both directions.
 	 *
@@ -426,6 +437,10 @@ private:
 	 * @param scrollIntoView True to move the viewport so the row is fully visible.
 	 */
 	void selectRow(int index, bool extend, bool toggle, bool scrollIntoView);
+	/** @brief Copies the shared selection model into @ref selectedRows. */
+	void applySharedSelection();
+	/** @brief Publishes @ref selectedRows into the shared selection model. */
+	void publishSharedSelection();
 
 	/** @brief Row texts, in display order. */
 	std::vector<std::string> rowTexts;
@@ -453,6 +468,14 @@ private:
 	std::shared_ptr<TwoWayBinding<int>> currentBinding;
 	/** @brief One flag per row: the selection is a set, and the row count is its size. */
 	std::vector<bool> selectedRows;
+	/** @brief Optional selection set shared with other views. */
+	std::shared_ptr<SelectionModel> sharedSelection;
+	/** @brief Keeps @ref selectedRows in step with @ref sharedSelection. */
+	Elv::Util::ScopedConnection<> sharedSelectionLink;
+	/** @brief Publishes local selection changes into @ref sharedSelection. */
+	Elv::Util::ScopedConnection<> selectionPushLink;
+	/** @brief True while a shared selection is being copied into the list. */
+	bool applyingSharedSelection = false;
 	/** @brief Optional per-row heights; empty means the style's fixed pitch. */
 	RowHeightProvider heightProvider;
 	/** @brief Optional per-row images; short or empty means "no icon". */

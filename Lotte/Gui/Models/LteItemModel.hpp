@@ -52,6 +52,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -449,6 +450,79 @@ public:
 private:
 	/** @brief Stored rows. */
 	std::vector<std::vector<std::string>> tableRows;
+};
+
+/** @brief A string node used by @ref Lotte::Gui::StringTreeModel. */
+struct MH_LOTTE_API StringTreeNode {
+	/** @brief Caption shown on the row. */
+	std::string text;
+	/** @brief Optional icon shown before the caption. */
+	ListRowIcon icon;
+	/** @brief Child nodes, in display order. */
+	std::vector<std::shared_ptr<StringTreeNode>> children;
+
+	/** @brief Creates a node with a caption. */
+	static std::shared_ptr<StringTreeNode> make(std::string caption)
+	{
+		auto node = std::make_shared<StringTreeNode>();
+		node->text = std::move(caption);
+		return node;
+	}
+};
+
+/**
+ * @brief A small hierarchical model backed by @ref Lotte::Gui::StringTreeNode values.
+ *
+ * The model is the bridge between the flat `AbstractItemModel` vocabulary and a tree view: an
+ * @ref Lotte::Gui::ItemIndex carries the node id, `parent()` walks back to the node's parent, and
+ * `rowCount()` answers a node's children. It is deliberately an ordinary model - no TreeNode is
+ * stored here, so the view's adapter is what turns indexes into its own nodes.
+ */
+class MH_LOTTE_API StringTreeModel : public AbstractItemModel {
+public:
+	/** @brief Creates an empty tree. */
+	StringTreeModel() = default;
+	/** @brief Creates a tree from roots. */
+	explicit StringTreeModel(std::vector<std::shared_ptr<StringTreeNode>> roots);
+	/** @brief Replaces the roots and emits @ref AbstractItemModel::modelReset. */
+	void setRoots(std::vector<std::shared_ptr<StringTreeNode>> roots);
+	/** @brief The root nodes. */
+	const std::vector<std::shared_ptr<StringTreeNode>>& roots() const noexcept { return rootNodes; }
+
+	/** @brief An index into the root list or a node's children. */
+	ItemIndex index(int row, int column, const ItemIndex& parent = {}) const override;
+	/** @brief The parent index of @p child, or invalid at a root. */
+	ItemIndex parent(const ItemIndex& child) const override;
+	/** @brief Number of roots, or of a node's children. */
+	int rowCount(const ItemIndex& parent = {}) const override;
+	/** @brief One column. */
+	int columnCount(const ItemIndex& parent = {}) const override;
+	/** @brief Caption or icon of @p index. */
+	ItemData data(const ItemIndex& index, ItemRole role = ItemRole::Display) const override;
+
+private:
+	/** @brief One node's identity and its place in the tree. */
+	struct Record {
+		std::shared_ptr<StringTreeNode> node;
+		std::shared_ptr<StringTreeNode> parent;
+		int row = 0;
+		std::uint64_t id = 0;
+	};
+	/** @brief Reassigns ids and parent/row records after the roots changed. */
+	void rebuildIndex();
+	/** @brief The record named by @p index, or null. */
+	const Record* recordFor(const ItemIndex& index) const;
+	/** @brief The index of a record; its row comes from the record. */
+	ItemIndex indexFor(std::uint64_t id) const;
+
+	/** @brief Root nodes. */
+	std::vector<std::shared_ptr<StringTreeNode>> rootNodes;
+	/** @brief Id to node record. */
+	std::unordered_map<std::uint64_t, Record> records;
+	/** @brief Node pointer to id. */
+	std::unordered_map<const StringTreeNode*, std::uint64_t> nodeIds;
+	/** @brief Next id to hand out. */
+	std::uint64_t nextId = 1;
 };
 
 } // namespace Gui

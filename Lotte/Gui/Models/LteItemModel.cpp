@@ -1,5 +1,6 @@
 #include "Lotte/Gui/Models/LteItemModel.hpp"
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -175,6 +176,125 @@ ItemData StringTableModel::data(const ItemIndex& index, ItemRole role) const
 	}
 	const std::vector<std::string>& row = tableRows[std::size_t(index.row())];
 	return index.column() < int(row.size()) ? row[std::size_t(index.column())] : ItemData();
+}
+
+StringTreeModel::StringTreeModel(std::vector<std::shared_ptr<StringTreeNode>> roots)
+{
+	setRoots(std::move(roots));
+}
+
+void StringTreeModel::setRoots(std::vector<std::shared_ptr<StringTreeNode>> roots)
+{
+	rootNodes = std::move(roots);
+	rebuildIndex();
+	modelReset.emit();
+}
+
+void StringTreeModel::rebuildIndex()
+{
+	records.clear();
+	nodeIds.clear();
+	nextId = 1;
+	const std::function<void(const std::shared_ptr<StringTreeNode>&,
+							 const std::shared_ptr<StringTreeNode>&, int)> visit =
+		[this, &visit](const std::shared_ptr<StringTreeNode>& node,
+					   const std::shared_ptr<StringTreeNode>& parent, int row) {
+			if (!node) {
+				return;
+			}
+			const std::uint64_t id = nextId++;
+			nodeIds[node.get()] = id;
+			records.emplace(id, Record { node, parent, row, id });
+			for (int child = 0; child < int(node->children.size()); ++child) {
+				visit(node->children[std::size_t(child)], node, child);
+			}
+		};
+	for (int row = 0; row < int(rootNodes.size()); ++row) {
+		visit(rootNodes[std::size_t(row)], nullptr, row);
+	}
+}
+
+const StringTreeModel::Record* StringTreeModel::recordFor(const ItemIndex& index) const
+{
+	if (!index.isValid() || index.model() != this) {
+		return nullptr;
+	}
+	const auto found = records.find(index.internalId());
+	return found == records.end() ? nullptr : &found->second;
+}
+
+ItemIndex StringTreeModel::indexFor(std::uint64_t id) const
+{
+	const auto found = records.find(id);
+	if (found == records.end()) {
+		return {};
+	}
+	return createIndex(found->second.row, 0, id);
+}
+
+ItemIndex StringTreeModel::index(int row, int column, const ItemIndex& parent) const
+{
+	if (column != 0 || row < 0) {
+		return {};
+	}
+	const std::vector<std::shared_ptr<StringTreeNode>>* siblings = nullptr;
+	if (parent.isValid()) {
+		const Record* record = recordFor(parent);
+		if (record == nullptr) {
+			return {};
+		}
+		siblings = &record->node->children;
+	} else {
+		siblings = &rootNodes;
+	}
+	if (row >= int(siblings->size()) || !(*siblings)[std::size_t(row)]) {
+		return {};
+	}
+	const auto found = nodeIds.find((*siblings)[std::size_t(row)].get());
+	return found == nodeIds.end() ? ItemIndex() : createIndex(row, column, found->second);
+}
+
+ItemIndex StringTreeModel::parent(const ItemIndex& child) const
+{
+	const Record* record = recordFor(child);
+	if (record == nullptr || !record->parent) {
+		return {};
+	}
+	const auto found = nodeIds.find(record->parent.get());
+	return found == nodeIds.end() ? ItemIndex() : indexFor(found->second);
+}
+
+int StringTreeModel::rowCount(const ItemIndex& parent) const
+{
+	if (!parent.isValid()) {
+		return int(rootNodes.size());
+	}
+	const Record* record = recordFor(parent);
+	return record == nullptr ? 0 : int(record->node->children.size());
+}
+
+int StringTreeModel::columnCount(const ItemIndex& parent) const
+{
+	(void)parent;
+	return 1;
+}
+
+ItemData StringTreeModel::data(const ItemIndex& index, ItemRole role) const
+{
+	const Record* record = recordFor(index);
+	if (record == nullptr) {
+		return {};
+	}
+	switch (role) {
+		case ItemRole::Display:
+		case ItemRole::Edit:
+		case ItemRole::ToolTip:
+			return record->node->text;
+		case ItemRole::Decoration:
+			return record->node->icon;
+		default:
+			return {};
+	}
 }
 
 } // namespace Gui

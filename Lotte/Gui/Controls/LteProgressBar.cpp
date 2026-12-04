@@ -61,17 +61,6 @@ void ProgressBar::render(GuiRenderer& renderer)
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 	const float amount = std::clamp(fraction(), 0.0f, 1.0f);
 
-	const auto draw = [&renderer](const glm::fvec2& quadTopLeft, const glm::fvec2& quadBottomRight,
-								  const ThemeSkin& skin) {
-		ColouredTexturedQuad quad;
-		quad.topLeft = quadTopLeft;
-		quad.bottomRight = quadBottomRight;
-		quad.uv[0] = skin.uv[0];
-		quad.uv[1] = skin.uv[1];
-		quad.binding = skin.binding;
-		quad.colour = skin.tint;
-		renderer.render(quad);
-	};
 	const auto flat = [&renderer](const glm::fvec2& quadTopLeft,
 								  const glm::fvec2& quadBottomRight, const glm::fvec4& colour) {
 		ColouredQuad quad;
@@ -119,7 +108,9 @@ void ProgressBar::render(GuiRenderer& renderer)
 		return;
 	}
 	if (fill) {
-		draw(fillTopLeft, fillBottomRight, *fill);
+		// A fill skin may carry caps or a bevel; the shared slicer keeps those authored when the
+		// destination grows, and a plain fill still draws exactly one quad.
+		drawSkin(renderer, *fill, fillTopLeft, fillBottomRight);
 	} else {
 		flat(fillTopLeft, fillBottomRight, style.fill);
 	}

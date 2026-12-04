@@ -462,6 +462,8 @@ SOURCES += \
     tests/gui/GuiComboBoxTests.cpp \
     tests/gui/GuiListBoxTests.cpp \
     tests/gui/GuiItemModelTests.cpp \
+    tests/gui/GuiLabelAnimationTests.cpp \
+    tests/gui/GuiSlicedControlTests.cpp \
     tests/gui/GuiSkinDrawTests.cpp \
     tests/gui/GuiDialTests.cpp \
     tests/gui/GuiInputControlTests.cpp \

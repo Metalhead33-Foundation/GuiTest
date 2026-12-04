@@ -28,10 +28,12 @@
  * A texture label draws one `ColouredTexturedQuad` from @ref Lotte::Gui::GuiTextureBinding and an atlas
  * rectangle, which is the "partial view inside a texture atlas" case (an icon, a frame, a logo).
  * The whole texture is the default rectangle, so a plain image needs no UV plumbing.
- * **Animated labels are deliberately not here** - an animated texture needs a frame table and a
- * clock, and both belong to whatever owns the animation (a future sprite/state node), not to the
- * primitive. `timedUpdate()` exists for that node to drive, and the TODO is recorded in the
- * module README rather than half-implemented here.
+ *
+ * A texture label can also carry a frame table: `setAnimation()` installs atlas rectangles and a
+ * per-frame duration, and `timedUpdate()` / `advance()` move the clock. The render path is the same
+ * one quad; only the sampled UV rectangle changes. The label owns no animation graph and no sprite
+ * state - a scene that needs branching frames drives this table or composes the label into a node
+ * that does.
  *
  * @section lte_label_selection A caret is a position, a selection is a range
  *
@@ -63,12 +65,14 @@
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
+#include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -266,6 +270,52 @@ public:
 	void clearAtlasRect() noexcept;
 	///@}
 
+	/// @name Texture animation
+	///@{
+	/**
+	 * @brief Installs a frame table for a texture label.
+	 * @param frames Atlas regions, in display order.
+	 * @param secondsPerFrame Time each frame stays on screen; clamped to a positive value.
+	 * @param loop True to wrap after the last frame; false to stop there.
+	 *
+	 * Installing frames switches the label to @ref Lotte::Gui::LabelContent::Texture and points it at
+	 * frame zero. It does not start playback: a caller that wants the animation to run from the
+	 * first paint calls @ref playAnimation(). The label owns the clock; it never samples a texture or
+	 * a font, so an animated image is exactly the same quad as a static one.
+	 */
+	void setAnimation(std::vector<TextureCoordDuo> frames, float secondsPerFrame, bool loop = true);
+	/** @brief Removes the frame table and returns to the current single atlas rectangle. */
+	void clearAnimation();
+	/** @brief True when a frame table is installed. */
+	bool hasAnimation() const noexcept { return !animationFrames.empty(); }
+	/** @brief Starts or resumes playback; a finished non-looping animation restarts at zero. */
+	void playAnimation();
+	/** @brief Pauses playback at the current frame. */
+	void pauseAnimation() noexcept { animationClockRunning = false; }
+	/** @brief Stops playback and rewinds to frame zero. */
+	void stopAnimation() noexcept;
+	/** @brief True while the frame clock is advancing. */
+	bool animationPlaying() const noexcept { return animationClockRunning; }
+	/** @brief Whether the animation wraps after the last frame. */
+	bool animationLoops() const noexcept { return animationLoop; }
+	/** @brief Replaces the looping flag. */
+	void setAnimationLooping(bool value) noexcept { animationLoop = value; }
+	/** @brief Seconds each frame stays on screen. */
+	float animationFrameSeconds() const noexcept { return animationFrameDuration; }
+	/** @brief Replaces the frame duration; non-positive values clamp to a millisecond. */
+	void setAnimationFrameSeconds(float value) noexcept;
+	/** @brief The frame currently sampled, or `-1` when no animation is installed. */
+	int animationFrame() const noexcept;
+	/** @brief Selects a frame and rewinds its clock; out-of-range is ignored. */
+	void setAnimationFrame(int frame) noexcept;
+	/** @brief Advances the frame clock; the same clock @ref Lotte::Gui::Widget::timedUpdate drives. */
+	void advance(float deltaSeconds) { timedUpdate(deltaSeconds); }
+	/** @brief Emitted with the new frame when the clock moves it. */
+	Elv::Util::Signal<int> frameChanged;
+	/** @brief Emitted once when a non-looping animation reaches its last frame. */
+	Elv::Util::Signal<> animationFinished;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Display-only: a click is not consumed. */
@@ -306,6 +356,18 @@ private:
 	GuiTextureBinding textureBinding;
 	/** @brief Atlas rectangle of a @ref Lotte::Gui::LabelContent::Texture label. */
 	TextureCoordDuo atlasRegion {};
+	/** @brief Animated texture frames, empty for a static texture. */
+	std::vector<TextureCoordDuo> animationFrames;
+	/** @brief Seconds each animated frame stays on screen. */
+	float animationFrameDuration = 0.1f;
+	/** @brief Time spent in the current frame. */
+	float animationClock = 0.0f;
+	/** @brief Index of the current animated frame. */
+	int animationFrameIndex = 0;
+	/** @brief True while the frame clock advances. */
+	bool animationClockRunning = false;
+	/** @brief True when playback wraps after the last frame. */
+	bool animationLoop = true;
 };
 
 } // namespace Gui

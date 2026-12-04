@@ -18,6 +18,8 @@ constexpr int WheelRows = 3;
 ListBox::ListBox()
 {
 	setFlag<WidgetStateFlag::Enabled>(true);
+	selectionPushLink = Elv::Util::ScopedConnection<>(
+		selectionChanged.connect([this] { publishSharedSelection(); }));
 }
 
 void ListBox::setItems(std::vector<std::string> items)
@@ -309,6 +311,7 @@ void ListBox::clampView()
 		std::fill(selectedRows.begin(), selectedRows.end(), false);
 	}
 	clampColumn();
+	publishSharedSelection();
 }
 
 void ListBox::selectRow(int index, bool extend, bool toggle, bool scrollIntoView)
@@ -483,6 +486,49 @@ std::vector<int> ListBox::selectedIndices() const
 int ListBox::selectedCount() const noexcept
 {
 	return int(std::count(selectedRows.begin(), selectedRows.end(), true));
+}
+
+void ListBox::setSelectionModel(std::shared_ptr<SelectionModel> value)
+{
+	sharedSelectionLink.disconnect();
+	sharedSelection = std::move(value);
+	if (!sharedSelection) {
+		return;
+	}
+	if (sharedSelection->empty()) {
+		sharedSelection->setRows(selectedIndices());
+	} else {
+		applySharedSelection();
+	}
+	sharedSelectionLink = Elv::Util::ScopedConnection<>(
+		sharedSelection->changed.connect([this] { applySharedSelection(); }));
+}
+
+void ListBox::applySharedSelection()
+{
+	if (!sharedSelection || applyingSharedSelection) {
+		return;
+	}
+	applyingSharedSelection = true;
+	const std::vector<bool> before = selectedRows;
+	selectedRows.assign(std::size_t(std::max(rowCount(), 0)), false);
+	for (int row : sharedSelection->indices()) {
+		if (row >= 0 && row < int(selectedRows.size())) {
+			selectedRows[std::size_t(row)] = true;
+		}
+	}
+	const bool changedNow = selectedRows != before;
+	applyingSharedSelection = false;
+	if (changedNow) {
+		selectionChanged.emit();
+	}
+}
+
+void ListBox::publishSharedSelection()
+{
+	if (sharedSelection && !applyingSharedSelection) {
+		sharedSelection->setRows(selectedIndices());
+	}
 }
 
 void ListBox::bindCurrentIndex(std::shared_ptr<BindingValue<int>> value)

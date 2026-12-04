@@ -1,4 +1,5 @@
 #include "Lotte/Gui/Controls/LteTreeView.hpp"
+#include <Lotte/Gui/Controls/LteTreeModelAdapter.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <utility>
@@ -37,12 +38,41 @@ TreeView::TreeView()
 
 void TreeView::setRoots(std::vector<std::shared_ptr<TreeNode>> roots)
 {
+	modelRootsLink.disconnect();
+	modelAdapter.reset();
+	modelSource.reset();
 	rootNodes = std::move(roots);
+	rebuildVisible();
+}
+
+void TreeView::setModel(std::shared_ptr<AbstractItemModel> value)
+{
+	modelRootsLink.disconnect();
+	modelAdapter.reset();
+	modelSource = std::move(value);
+	if (!modelSource) {
+		rootNodes.clear();
+		rebuildVisible();
+		return;
+	}
+	modelAdapter = std::make_shared<TreeModelAdapter>(modelSource);
+	modelRootsLink = Elv::Util::ScopedConnection<>(
+		modelAdapter->rootsChanged.connect([this] { applyModelRoots(); }));
+	applyModelRoots();
+}
+
+void TreeView::applyModelRoots()
+{
+	rootNodes = modelAdapter ? modelAdapter->roots()
+							 : std::vector<std::shared_ptr<TreeNode>>();
 	rebuildVisible();
 }
 
 int TreeView::addRoot(std::shared_ptr<TreeNode> node)
 {
+	modelRootsLink.disconnect();
+	modelAdapter.reset();
+	modelSource.reset();
 	rootNodes.push_back(std::move(node));
 	rebuildVisible();
 	return int(rootNodes.size()) - 1;
@@ -50,6 +80,9 @@ int TreeView::addRoot(std::shared_ptr<TreeNode> node)
 
 void TreeView::clear()
 {
+	modelRootsLink.disconnect();
+	modelAdapter.reset();
+	modelSource.reset();
 	rootNodes.clear();
 	visibleRows.clear();
 	parents.clear();

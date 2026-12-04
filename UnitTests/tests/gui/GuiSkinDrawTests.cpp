@@ -261,3 +261,17 @@ TEST_CASE("Explicitly fitted bands are what gets drawn", "[gui][skin]")
 	// And the nine pieces still tile the rectangle exactly once.
 	CHECK(coveredArea(renderer) == Catch::Approx(200.0f * 35.0f));
 }
+
+TEST_CASE("The content rectangle clamps its bands to the destination", "[gui][skin][content]")
+{
+	ThemeSkin skin = framedSkin();
+	skin.slice = ThemeSlice { 30.0f, 30.0f, 30.0f, 30.0f };
+	glm::fvec2 innerTopLeft;
+	glm::fvec2 innerBottomRight;
+	skin.contentRect(glm::fvec2(0.0f), glm::fvec2(20.0f, 20.0f), innerTopLeft,
+					 innerBottomRight);
+	// Two 30 px bands cannot fit a 20 px box: they scale to 10 each, leaving an empty middle
+	// rather than a rectangle whose top-left is past its bottom-right.
+	CHECK(innerTopLeft == glm::fvec2(10.0f, 10.0f));
+	CHECK(innerBottomRight == glm::fvec2(10.0f, 10.0f));
+}

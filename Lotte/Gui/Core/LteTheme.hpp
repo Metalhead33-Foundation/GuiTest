@@ -154,7 +154,22 @@ struct ThemeSkin {
 	{
 		const glm::fvec2 minimum = glm::min(topLeft, bottomRight);
 		const glm::fvec2 maximum = glm::max(topLeft, bottomRight);
-		const glm::fvec4 border = borderWidths(maximum - minimum);
+		const glm::fvec2 extent = maximum - minimum;
+		glm::fvec4 border = borderWidths(extent);
+		// The same guarantee `clampedBorders()` gives the draw path: bands never exceed the axis
+		// they share, so a content rectangle cannot start past its own far edge.
+		const float horizontal = border.x + border.z;
+		if (horizontal > extent.x && horizontal > 0.0f) {
+			const float shrink = extent.x / horizontal;
+			border.x *= shrink;
+			border.z *= shrink;
+		}
+		const float vertical = border.y + border.w;
+		if (vertical > extent.y && vertical > 0.0f) {
+			const float shrink = extent.y / vertical;
+			border.y *= shrink;
+			border.w *= shrink;
+		}
 		innerTopLeft = minimum + glm::fvec2(border.x, border.y);
 		innerBottomRight = glm::max(maximum - glm::fvec2(border.z, border.w), innerTopLeft);
 	}

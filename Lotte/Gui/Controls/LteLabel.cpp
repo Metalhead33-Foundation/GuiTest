@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Controls/LteLabel.hpp>
+#include <algorithm>
 #include <utility>
 
 namespace Lotte {
@@ -47,13 +48,81 @@ void Label::adjustSize()
 
 void Label::setAtlasRect(const TextureCoordDuo& region) noexcept
 {
+	clearAnimation();
 	atlasRegion = region;
 	contentKind = LabelContent::Texture;
 }
 
 void Label::clearAtlasRect() noexcept
 {
+	clearAnimation();
 	atlasRegion = TextureCoordDuo { glm::fvec2(0.0f), glm::fvec2(1.0f) };
+}
+
+void Label::setAnimation(std::vector<TextureCoordDuo> frames, float secondsPerFrame, bool loop)
+{
+	animationFrames = std::move(frames);
+	animationFrameDuration = std::max(secondsPerFrame, 0.001f);
+	animationLoop = loop;
+	animationFrameIndex = 0;
+	animationClock = 0.0f;
+	animationClockRunning = false;
+	contentKind = LabelContent::Texture;
+}
+
+void Label::clearAnimation()
+{
+	const bool hadFrame = animationFrameIndex != 0;
+	animationFrames.clear();
+	animationFrameIndex = 0;
+	animationClock = 0.0f;
+	animationClockRunning = false;
+	if (hadFrame) {
+		frameChanged.emit(0);
+	}
+}
+
+void Label::playAnimation()
+{
+	if (animationFrames.empty()) {
+		return;
+	}
+	if (!animationLoop && animationFrameIndex >= int(animationFrames.size()) - 1) {
+		animationFrameIndex = 0;
+		animationClock = 0.0f;
+		frameChanged.emit(animationFrameIndex);
+	}
+	animationClockRunning = true;
+}
+
+void Label::stopAnimation() noexcept
+{
+	const bool hadFrame = animationFrameIndex != 0;
+	animationClockRunning = false;
+	animationFrameIndex = 0;
+	animationClock = 0.0f;
+	if (hadFrame) {
+		frameChanged.emit(0);
+	}
+}
+
+void Label::setAnimationFrameSeconds(float value) noexcept
+{
+	animationFrameDuration = std::max(value, 0.001f);
+}
+
+int Label::animationFrame() const noexcept
+{
+	return animationFrames.empty() ? -1 : animationFrameIndex;
+}
+
+void Label::setAnimationFrame(int frame) noexcept
+{
+	if (animationFrames.empty() || frame < 0 || frame >= int(animationFrames.size())) {
+		return;
+	}
+	animationFrameIndex = frame;
+	animationClock = 0.0f;
 }
 
 bool Label::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
@@ -84,11 +153,13 @@ void Label::render(GuiRenderer& renderer)
 		return;
 	}
 	case LabelContent::Texture: {
+		const TextureCoordDuo& region = animationFrames.empty()
+			? atlasRegion : animationFrames[std::size_t(animationFrameIndex)];
 		ColouredTexturedQuad quad;
 		quad.topLeft = topLeft();
 		quad.bottomRight = bottomRight();
-		quad.uv[0] = atlasRegion.first;
-		quad.uv[1] = atlasRegion.second;
+		quad.uv[0] = region.first;
+		quad.uv[1] = region.second;
 		quad.binding = textureBinding;
 		quad.colour = fillColour;
 		renderer.render(quad);
@@ -123,9 +194,25 @@ void Label::iterateOverChildren(const ConstChildIterator& iterator) const
 
 void Label::timedUpdate(float deltaSeconds)
 {
-	(void)deltaSeconds;
-	// TODO(animated labels): an animated texture needs a frame table and a clock; both belong to
-	// the node that owns the animation, not to this primitive (see Lotte/README.md).
+	if (!animationClockRunning || animationFrames.empty() || deltaSeconds <= 0.0f) {
+		return;
+	}
+	animationClock += deltaSeconds;
+	while (animationClock >= animationFrameDuration) {
+		animationClock -= animationFrameDuration;
+		if (animationFrameIndex + 1 < int(animationFrames.size())) {
+			++animationFrameIndex;
+			frameChanged.emit(animationFrameIndex);
+		} else if (animationLoop) {
+			animationFrameIndex = 0;
+			frameChanged.emit(animationFrameIndex);
+		} else {
+			animationClock = 0.0f;
+			animationClockRunning = false;
+			animationFinished.emit();
+			return;
+		}
+	}
 }
 
 } // namespace Gui

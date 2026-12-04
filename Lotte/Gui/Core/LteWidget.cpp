@@ -99,7 +99,12 @@ glm::fvec2 Widget::preferredSize() const
 	glm::fvec2 extent = size();
 	iterateOverChildren([&origin, &extent](const Renderable& child) {
 		if (const auto* widget = dynamic_cast<const Widget*>(&child)) {
-			const glm::fvec2 far = widget->bottomRight() - origin;
+			// Ask the child what *it* wants, not only where it currently ends: a composite holding a
+			// caption with a measurer should grow when the text grows, even if the child has not been
+			// adjusted yet. A child with no content answer returns its current size, so a plain
+			// absolute-positioned composite keeps the union behaviour it had.
+			const glm::fvec2 wanted = widget->preferredSize();
+			const glm::fvec2 far = (widget->topLeft() - origin) + wanted;
 			extent = glm::max(extent, far);
 		}
 	});

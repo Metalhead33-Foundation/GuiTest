@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Controls/LteDial.hpp>
+#include <Lotte/Gui/Core/LteSkinDraw.hpp>
 #include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
@@ -159,14 +160,9 @@ void Dial::render(GuiRenderer& renderer)
 	// cheapest shape that still reads as "a control is here".
 	if (themedTheme != nullptr) {
 		if (const auto skin = themedTheme->skin(ThemeElement::Dial, state())) {
-			ColouredTexturedQuad quad;
-			quad.topLeft = minimum;
-			quad.bottomRight = maximum;
-			quad.uv[0] = skin->uv[0];
-			quad.uv[1] = skin->uv[1];
-			quad.binding = skin->binding;
-			quad.colour = skin->tint;
-			renderer.render(quad);
+			// A dial face can be a framed piece of art too; the shared path keeps any authored bands
+			// at their source size and falls back to one quad when the skin has no slice.
+			drawSkin(renderer, *skin, minimum, maximum);
 		}
 	} else {
 		ColouredQuad face;

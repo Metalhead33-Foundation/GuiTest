@@ -68,6 +68,9 @@
 namespace Lotte {
 namespace Gui {
 
+class AbstractItemModel;
+class TreeModelAdapter;
+
 /**
  * @brief One node of a @ref Lotte::Gui::TreeView.
  *
@@ -177,6 +180,16 @@ public:
 	const std::vector<std::shared_ptr<TreeNode>>& roots() const noexcept { return rootNodes; }
 	/** @brief Appends a root and returns its index in @ref roots. */
 	int addRoot(std::shared_ptr<TreeNode> node);
+	/**
+	 * @brief Replaces the tree with a lazy view of a hierarchical item model.
+	 *
+	 * The adapter makes a `TreeNode` per model row and loads a node's children on first expansion;
+	 * the tree's own flattening, selection, expander and drag code are unchanged. Installing a model
+	 * disconnects any manual roots, and calling @ref setRoots() or @ref clear() detaches it again.
+	 */
+	void setModel(std::shared_ptr<AbstractItemModel> value) override;
+	/** @brief The installed model, or null when the tree owns its roots. */
+	const std::shared_ptr<AbstractItemModel>& model() const noexcept { return modelSource; }
 	/** @brief Removes every root and every visible row. */
 	void clear();
 	/** @brief Number of visible rows (leaves and expanded nodes). */
@@ -305,6 +318,8 @@ private:
 	};
 	/** @brief Rebuilds @ref visibleRows and the parent map, then keeps the current node. */
 	void rebuildVisible();
+	/** @brief Copies the adapter roots into @ref rootNodes without detaching the model. */
+	void applyModelRoots();
 	/** @brief The parent of @p node, or null for a root or an unknown node. */
 	TreeNode* parentOf(const TreeNode* node) const noexcept;
 	/** @brief Walks @p node and its children, recording parents and visible rows. */
@@ -324,6 +339,12 @@ private:
 
 	/** @brief Root nodes, in display order. */
 	std::vector<std::shared_ptr<TreeNode>> rootNodes;
+	/** @brief The model when the roots are adapter-generated, or null. */
+	std::shared_ptr<AbstractItemModel> modelSource;
+	/** @brief Lazy bridge to @ref modelSource, or null. */
+	std::shared_ptr<TreeModelAdapter> modelAdapter;
+	/** @brief Keeps the roots in step with the adapter. */
+	Elv::Util::ScopedConnection<> modelRootsLink;
 	/** @brief Flattened visible rows. */
 	std::vector<VisibleRow> visibleRows;
 	/** @brief Parent of every node in the forest, for the Left key. */
