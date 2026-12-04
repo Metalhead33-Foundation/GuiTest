@@ -421,3 +421,40 @@ TEST_CASE("A host dictionary segmenter overrides the range table", "[gui][textin
 	CHECK(field.selectedText() == "ef");
 	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 0, 2));
 }
+
+TEST_CASE("A right click opens the field's clipboard menu", "[gui][textinput][context]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(400.0f, 300.0f));
+	TextInput field;
+	field.setPopupHost(&host);
+	field.setPosition(glm::fvec2(20.0f, 20.0f), glm::fvec2(120.0f, 50.0f));
+	field.setText("abcd");
+	field.setSelection(0, 2);
+	std::string clipboard;
+	field.setClipboard([&clipboard] { return clipboard; },
+		[&clipboard](std::string_view text) { clipboard = std::string(text); });
+
+	CHECK(field.onClick(glm::fvec2(10.0f, 10.0f), 1, 1, 1));
+	REQUIRE(host.isOpen());
+	auto* menu = dynamic_cast<Menu*>(host.content());
+	REQUIRE(menu != nullptr);
+	REQUIRE(menu->itemCount() == 3);
+	CHECK(menu->item(0)->text == "&Cut");
+	CHECK(menu->item(1)->text == "&Copy");
+	CHECK(menu->item(2)->text == "&Paste");
+	CHECK(menu->item(0)->enabled);
+	CHECK(menu->item(1)->enabled);
+	CHECK(menu->item(2)->enabled);
+
+	// The secondary press focused the field but left the caret alone.
+	CHECK(field.caret() == 2);
+	menu->setCurrentIndex(1);
+	CHECK(menu->keyPress(key(KeyCode::Enter)));
+	CHECK(clipboard == "ab");
+	CHECK(field.text() == "abcd");
+
+	// Without a host the request is refused, not silently crashed.
+	TextInput detached;
+	CHECK_FALSE(detached.showContextMenu(glm::fvec2(0.0f)));
+}

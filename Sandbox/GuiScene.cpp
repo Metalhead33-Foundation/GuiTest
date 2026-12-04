@@ -718,7 +718,7 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 			widget->setPointerModifiers(modifiers);
 			// Focus moves on the press, not on the release: a drag that starts in a field belongs to
 			// the field even if it ends somewhere else.
-			if (down && widget->selectable()) {
+			if (down && button == 0 && widget->selectable()) {
 				syncFocusRoots();
 				focusRouter.setFocus(widget);
 			}
@@ -749,6 +749,16 @@ void applyTextMeasurer(Lotte::Gui::Renderable& node, const Lotte::Gui::TextMeasu
 		[&measurer](Lotte::Gui::Renderable& child) { applyTextMeasurer(child, measurer); });
 }
 
+/** @brief Gives every text field the pop-up surface its right-click menu opens on. */
+void applyPopupHost(Lotte::Gui::Renderable& node, Lotte::Gui::PopupHost* host)
+{
+	if (auto* input = dynamic_cast<Lotte::Gui::TextInput*>(&node)) {
+		input->setPopupHost(host);
+	}
+	node.iterateOverChildren(
+		[host](Lotte::Gui::Renderable& child) { applyPopupHost(child, host); });
+}
+
 } // namespace
 
 void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
@@ -759,6 +769,7 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	// place that knows what the host installed, so it hands it over as the field enters the page.
 	// The walk is recursive because a composite (a spin box) owns its editor instead of adding it.
 	applyTextMeasurer(*widget, measurer);
+	applyPopupHost(*widget, popupWidget.get());
 	// A menu bar needs the same host services every control gets from the scene: the pop-up surface
 	// its menus open on, the caption collector, the measurer and the theme. It forwards them to the
 	// menus it owns, so a menu created by a script needs no scene-specific setup.

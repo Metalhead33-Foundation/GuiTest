@@ -11,16 +11,19 @@
  *
  * - children are stored in a **vector**, in insertion order. The z-index sort is
  *   stable, so equal-z siblings still paint in the order they were added; the old
- *   `unordered_set` made that order implementation-defined.
- * - `addChild()` ignores null and duplicate pointers, and `removeChild()` accepts
- *   either a `shared_ptr` or a raw pointer.
+ *   `unordered_set` made that order implementation-defined. `bringToFront()` and
+ *   friends reorder that vector, which is how an explicit z-order is expressed
+ *   without rewriting a sibling's z-index.
+ * - `addChild()` ignores null and duplicate pointers, sets the child's
+ *   `parentNode()` and `removeChild()` accepts either a `shared_ptr` or a raw
+ *   pointer and clears it again.
  * - `render()` is still a no-op: the root only establishes the tree. The caller
  *   creates the flat `RenderList` with `updateRenderList()` and invokes
  *   `render()` on each entry. A future GUI loop can wrap that in one call.
  *
- * The root does not store parent pointers, so there is no ownership cycle and a
- * child can be moved between roots by removing it from one and adding it to the
- * other.
+ * The root is not a `Widget`: it has no geometry and no input, but it is a
+ * `Renderable` owner, so `parentNode()` answers "the root" while `Widget::parent()`
+ * still answers "the owning widget" for layout.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderable.hpp>
@@ -59,6 +62,19 @@ public:
 	bool removeChild(const ChildPtr& child) { return removeChild(child.get()); }
 	/** @brief Removes every child. */
 	void clearChildren();
+
+	/** @brief The index of @p child in paint order, or `-1`. */
+	int indexOf(const Renderable* child) const;
+	/** @brief Moves the child at @p from to @p to; both indices must be in range. */
+	bool moveChild(int from, int to);
+	/** @brief Moves @p child after every sibling (painted last among equal-z siblings). */
+	bool bringToFront(const Renderable* child);
+	/** @brief Moves @p child before every sibling (painted first among equal-z siblings). */
+	bool sendToBack(const Renderable* child);
+	/** @brief Moves @p child one step towards the front. */
+	bool raiseChild(const Renderable* child);
+	/** @brief Moves @p child one step towards the back. */
+	bool lowerChild(const Renderable* child);
 
 	/** @brief Children in insertion order. */
 	const std::vector<ChildPtr>& children() const noexcept { return children_; }

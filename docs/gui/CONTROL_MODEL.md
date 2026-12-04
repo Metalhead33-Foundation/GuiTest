@@ -457,6 +457,12 @@ without deriving from `LayoutPanel`; `DockPanel`, `AnchorPanel`, `LayoutPanel`, 
 `ScrollArea` and `Tabber` override the hook. Placement is guarded, so running the pass every frame is
 a rectangle comparison rather than a stream of change signals.
 
+**The root is the last owner outside the widget tree.** `RootNode::addChild()` sets the child's
+`parentNode()` (a `Renderable*`, because the root has no geometry or input) and removal clears it.
+Equal-z siblings paint in `children()` order, so `bringToFront()`, `sendToBack()`, `raiseChild()`,
+`lowerChild()` and `moveChild()` are the explicit z-order; no sibling z-index has to be rewritten for
+a reorder. The root still does not lay out its children: it has no rectangle to lay them out against.
+
 A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
 lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
 pop-up host, and feeds it the hovered widget and the frame delta. The clock has three states -
@@ -525,6 +531,12 @@ is the concrete longest-match implementation over a host word list: forward/back
 the longest word, falls back to one code point when nothing matches, and exposes `callback()`. The
 library ships no language dictionaries, and emoji clusters are explicitly out of scope.
 
+**The right-click menu is the field's own `Menu` on the scene's pop-up host.** `TextInput` exposes
+`setPopupHost()`; a secondary press (button 1 after the scene normalizes the backend's number) focuses
+the field without moving the caret and opens Cut/Copy/Paste. The items enable from the selection,
+read-only and clipboard state, and the menu commits through the same clipboard methods the chords use.
+Without a host the request is refused; the field keeps no window of its own.
+
 **Horizontal scrolling is a view offset, not a second buffer.** The field keeps one number in pixels,
 shifts the block it hands the painter, and clips to the content rectangle; `ensureCaretVisible()` runs
 before every paint so typing and caret movement can never leave the caret outside the view. The
@@ -534,20 +546,21 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **Root-level layout and z-order**: `layoutTree` covers widget containers; `RootNode` children still
-   have no parent and use insertion order rather than an explicit z-order.
-2. **Dictionaries and editor affordances**: the `WordSegmenter` seam exists; shipping Thai/Lao/Khmer/
-   Japanese dictionaries and adding the pointer cursor/right-click menu remain.
+1. **Root-level layout**: root children now have `parentNode()` and an explicit sibling order, but
+   `RootNode` has no rectangle to lay them out against; a root layout pass remains.
+2. **The editor's pointer cursor**: the right-click Cut/Copy/Paste menu is in place; an I-beam
+   cursor asset/policy is not.
 3. **Command routing for merged menus**: the coordinator exists; mapping merged rows to application
    commands is deliberately outside the widget.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs, merges
 and the merge coordinator (§10), the splitter, docking, anchoring, `LayoutPanel`, the parent pointer,
-`layoutTree` and the tooltip, including its title line, icon, balloon and `ShowAlways` (§11), text
-selection, undo, word editing (with the Unicode range table and `WordSegmenter` seam) and horizontal
-scrolling (§12), variable list row heights and row icons (§4), per-cell list-view images and tooltip
-wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+`layoutTree`, root parentage/z-order and the tooltip, including its title line, icon, balloon and
+`ShowAlways` (§11), text selection, undo, word editing (with the Unicode range table and
+`WordSegmenter`/`DictionarySegmenter`), horizontal scrolling and the right-click menu (§12), variable
+list row heights and row icons (§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the
+tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

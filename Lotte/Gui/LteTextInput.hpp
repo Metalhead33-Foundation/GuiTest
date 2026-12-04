@@ -87,12 +87,15 @@
 #include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
+#include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/LtePopupHost.hpp>
 #include <Lotte/Text/LteWordBreak.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,6 +134,18 @@ public:
 	 * @param multiline True for a multi-line editor (Enter inserts a newline).
 	 */
 	explicit TextInput(bool multiline = false);
+	/** @brief Closes the editor's context menu if the shared host still holds it. */
+	~TextInput() override;
+
+	/// @name Context menu
+	///@{
+	/** @brief Installs the pop-up surface the right-click menu opens on; null disables it. */
+	void setPopupHost(PopupHost* host) noexcept { contextHost = host; }
+	/** @brief The pop-up surface in force, or null. */
+	PopupHost* popupHost() const noexcept { return contextHost; }
+	/** @brief Opens the Cut/Copy/Paste menu at a widget-local point; false without a host. */
+	bool showContextMenu(const glm::fvec2& offset);
+	///@}
 
 	/// @name Text
 	///@{
@@ -494,6 +509,12 @@ private:
 	std::function<std::string()> clipboardRead;
 	/** @brief Host clipboard writer; may be empty. */
 	std::function<void(std::string_view)> clipboardWrite;
+	/** @brief The pop-up surface the right-click menu opens on, or null. */
+	PopupHost* contextHost = nullptr;
+	/** @brief The Cut/Copy/Paste menu; created lazily and reused. */
+	std::shared_ptr<Menu> contextMenu;
+	/** @brief Routes the menu's commit to the field's clipboard operations. */
+	Elv::Util::ScopedConnection<Menu*, int> contextLink;
 	/** @brief Fallback look. */
 	TextInputStyle style;
 	/** @brief Theme the frame draws through, or null. */

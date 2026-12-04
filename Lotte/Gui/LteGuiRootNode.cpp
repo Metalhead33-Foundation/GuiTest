@@ -11,7 +11,10 @@ void RootNode::addChild(ChildPtr child)
 {
 	if (!child) return;
 	const auto existing = std::find(children_.begin(), children_.end(), child);
-	if (existing == children_.end()) children_.push_back(std::move(child));
+	if (existing == children_.end()) {
+		child->setParentNode(this);
+		children_.push_back(std::move(child));
+	}
 }
 
 bool RootNode::removeChild(const Renderable* child)
@@ -21,14 +24,69 @@ bool RootNode::removeChild(const Renderable* child)
 										   return candidate.get() == child;
 									   });
 	if (existing == children_.end()) return false;
+	if (*existing) {
+		(*existing)->setParentNode(nullptr);
+	}
 	children_.erase(existing);
 	return true;
 }
 
 void RootNode::clearChildren()
 {
+	for (const ChildPtr& child : children_) {
+		if (child) {
+			child->setParentNode(nullptr);
+		}
+	}
 	children_.clear();
 }
+
+int RootNode::indexOf(const Renderable* child) const
+{
+	for (std::size_t index = 0; index < children_.size(); ++index) {
+		if (children_[index].get() == child) {
+			return int(index);
+		}
+	}
+	return -1;
+}
+
+bool RootNode::moveChild(int from, int to)
+{
+	if (from < 0 || from >= int(children_.size()) || to < 0 || to >= int(children_.size())
+		|| from == to) {
+		return false;
+	}
+	ChildPtr child = std::move(children_[std::size_t(from)]);
+	children_.erase(children_.begin() + from);
+	children_.insert(children_.begin() + to, std::move(child));
+	return true;
+}
+
+bool RootNode::bringToFront(const Renderable* child)
+{
+	const int index = indexOf(child);
+	return index >= 0 && moveChild(index, int(children_.size()) - 1);
+}
+
+bool RootNode::sendToBack(const Renderable* child)
+{
+	const int index = indexOf(child);
+	return index >= 0 && moveChild(index, 0);
+}
+
+bool RootNode::raiseChild(const Renderable* child)
+{
+	const int index = indexOf(child);
+	return index >= 0 && index + 1 < int(children_.size()) && moveChild(index, index + 1);
+}
+
+bool RootNode::lowerChild(const Renderable* child)
+{
+	const int index = indexOf(child);
+	return index >= 0 && index > 0 && moveChild(index, index - 1);
+}
+
 
 void RootNode::render(GuiRenderer& renderer)
 {

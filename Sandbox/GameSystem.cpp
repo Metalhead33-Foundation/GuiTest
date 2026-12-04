@@ -1253,13 +1253,16 @@ void GameSystem::handleMouseMotionEvent(const SDL_MouseMotionEvent& event)
 void GameSystem::handleMouseButtonEvent(const SDL_MouseButtonEvent& event)
 {
 	cursorPosition = glm::fvec2(float(event.x), float(event.y));
-	// Only the primary button activates a widget; the scene stays backend-neutral
-	// and receives the raw index for the widget that wants to know.
-	if (!guiScene || event.button != SDL_BUTTON_LEFT) {
+	// Only the primary button activates a widget; the scene stays backend-neutral and receives the
+	// raw index for the widget that wants to know. Normalise SDL's button number to 0/1 so a field
+	// can say "secondary" without including SDL.
+	if (!guiScene) {
 		return;
 	}
+	const std::uint8_t button = event.button == SDL_BUTTON_LEFT ? 0u
+		: event.button == SDL_BUTTON_RIGHT ? 1u : event.button;
 	const bool down = event.type == SDL_MOUSEBUTTONDOWN;
-	guiScene->setMouseButton(cursorPosition, event.button, down, event.clicks,
+	guiScene->setMouseButton(cursorPosition, button, down, event.clicks,
 							  guiKeyModifiersOf(SDL_GetModState()));
 }
 

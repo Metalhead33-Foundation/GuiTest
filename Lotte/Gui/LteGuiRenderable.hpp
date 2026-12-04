@@ -124,6 +124,11 @@ public:
 	/** @brief Replaces the local z-index; the next update pass sees the change. */
 	void setZIndex(std::int32_t newZIndex) noexcept { zIndex_ = newZIndex; }
 
+	/** @brief The owning node (a container or the root), or null. */
+	Renderable* parentNode() const noexcept { return parentNode_; }
+	/** @brief Sets the owner; root/containers call this when children are added or removed. */
+	void setParentNode(Renderable* parent) noexcept { parentNode_ = parent; }
+
 protected:
 	/**
 	 * @brief Sorts a flat render list by accumulated z-index.
@@ -136,6 +141,8 @@ protected:
 private:
 	/** @brief Local z-index; relative to the accumulated parent index. */
 	std::int32_t zIndex_ = 0;
+	/** @brief Owning node, or null; set by RootNode and container add/remove paths. */
+	Renderable* parentNode_ = nullptr;
 };
 
 } // namespace Gui

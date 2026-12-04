@@ -45,6 +45,61 @@ TextInput::TextInput(bool multiline_)
 	setTheme(nullptr);
 }
 
+TextInput::~TextInput()
+{
+	contextLink.disconnect();
+	if (contextHost != nullptr && contextMenu) {
+		contextHost->closeContent(contextMenu.get());
+	}
+}
+
+bool TextInput::showContextMenu(const glm::fvec2& offset)
+{
+	if (contextHost == nullptr) {
+		return false;
+	}
+	if (!contextMenu) {
+		contextMenu = std::make_shared<Menu>();
+		contextLink = Elv::Util::ScopedConnection<Menu*, int>(
+			contextMenu->triggered.connect([this](Menu*, int index) {
+				if (index == 0) {
+					cutSelection();
+				} else if (index == 1) {
+					copySelection();
+				} else if (index == 2) {
+					pasteFromClipboard();
+				}
+			}));
+	}
+	MenuItem cut;
+	cut.text = "&Cut";
+	cut.enabled = hasSelection() && !readOnly;
+	MenuItem copy;
+	copy.text = "&Copy";
+	copy.enabled = hasSelection();
+	MenuItem paste;
+	paste.text = "&Paste";
+	paste.enabled = !readOnly && static_cast<bool>(clipboardRead);
+	contextMenu->setItems({ cut, copy, paste });
+	contextMenu->setTextPainter(painter);
+	contextMenu->setTextMeasurer(measurer);
+	contextMenu->setTheme(themedTheme);
+	contextMenu->setPopupHost(contextHost);
+
+	const glm::fvec2 extent = contextMenu->preferredSize();
+	const glm::fvec2 point = topLeft() + offset;
+	float x = point.x;
+	float y = point.y;
+	if (const glm::fvec2* bounds = contextHost->bounds()) {
+		x = std::clamp(x, bounds[0].x, std::max(bounds[0].x, bounds[1].x - extent.x));
+		y = std::clamp(y, bounds[0].y, std::max(bounds[0].y, bounds[1].y - extent.y));
+	}
+	contextMenu->setPosition(glm::fvec2(x, y), glm::fvec2(x + extent.x, y + extent.y));
+	contextMenu->setCurrentIndex(contextMenu->firstSelectableIndex());
+	contextHost->open(contextMenu);
+	return true;
+}
+
 void TextInput::setText(std::string value)
 {
 	// A programmatic set is a new baseline, not an edit the user made: an undo that went back
@@ -894,7 +949,6 @@ std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
 bool TextInput::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 						std::uint8_t clicks)
 {
-	(void)button;
 	(void)clicks;
 	if (state == 0) {
 		// The release belongs to the press that set the bit, even when it happened elsewhere.
@@ -902,6 +956,12 @@ bool TextInput::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint
 		return true;
 	}
 	if (!getFlag(WidgetStateFlag::Enabled)) {
+		return true;
+	}
+	if (button == 1) {
+		// Secondary press: focus without moving the caret and offer the clipboard menu.
+		setFocus(true);
+		showContextMenu(offset);
 		return true;
 	}
 	// The press bit keeps the scene delivering motion while the button is held, which is what

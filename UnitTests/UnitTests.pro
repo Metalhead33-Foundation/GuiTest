@@ -454,6 +454,7 @@ SOURCES += \
     tests/GuiDockPanelTests.cpp \
     tests/GuiAnchorPanelTests.cpp \
     tests/GuiLayoutPanelTests.cpp \
+    tests/GuiRootNodeTests.cpp \
     tests/GuiTextEditorTests.cpp \
     tests/GuiAutoSizeTests.cpp \
     tests/GuiComboBoxTests.cpp \
