@@ -332,3 +332,75 @@ TEST_CASE("A tooltip title is a second line, and ShowAlways ignores the auto-pop
 	REQUIRE(painter.blocks.size() == 1);
 	CHECK(painter.blocks[0].text == "Only");
 }
+
+TEST_CASE("A tooltip can show an icon and a balloon tail", "[gui][tooltip][balloon]")
+{
+	class ShapeRecorder : public GuiRenderer {
+	public:
+		std::vector<ColouredQuad> quads;
+		std::vector<ColouredTriangle> triangles;
+		void render(const ColouredQuad& quad) override { quads.push_back(quad); }
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle& triangle) override { triangles.push_back(triangle); }
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad&) override {}
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	ToolTip tip;
+	ToolTipStyle style;
+	style.initialDelay = 0.5f;
+	style.autoPopDelay = 2.0f;
+	style.reshowDelay = 0.1f;
+	style.offset = 8.0f;
+	style.padding = glm::fvec2(8.0f, 4.0f);
+	style.frameWidth = 1.0f;
+	style.minimumWidth = 48.0f;
+	style.minimumHeight = 22.0f;
+	style.balloon = true;
+	style.tailHeight = 6.0f;
+	style.tailWidth = 14.0f;
+	tip.setToolTipStyle(style);
+	tip.setTextMeasurer(eightBySixteen);
+	tip.setBounds(glm::fvec2(0.0f), glm::fvec2(800.0f, 600.0f));
+
+	Label target;
+	place(target, 100.0f, 100.0f, 200.0f, 130.0f);
+	target.setToolTip("body");
+	target.setToolTipTitle("Title");
+	target.setToolTipIcon(ToolTipIcon::Info);
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	CHECK(tip.icon() == ToolTipIcon::Info);
+	CHECK(tip.isBalloon());
+	CHECK(tip.size().y == 50.0f); // 44-pixel body + 6-pixel tail
+
+	RecordingPainter painter;
+	tip.setTextPainter(painter.painter());
+	ShapeRecorder shapes;
+	tip.render(shapes);
+	REQUIRE(painter.blocks.size() == 3);
+	CHECK(painter.blocks[0].text == "i");
+	CHECK(painter.blocks[1].text == "Title");
+	CHECK(painter.blocks[2].text == "body");
+	CHECK(painter.blocks[0].topLeft.x < painter.blocks[1].topLeft.x);
+	REQUIRE(shapes.triangles.size() == 1);
+	// The body sits above the target, so the tail points down towards it.
+	CHECK(shapes.triangles[0].position[2].y > shapes.triangles[0].position[0].y);
+
+	// No room above: the balloon flips below and the tail points up.
+	tip.hide();
+	place(target, 100.0f, 10.0f, 200.0f, 40.0f);
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	shapes.triangles.clear();
+	tip.render(shapes);
+	REQUIRE(shapes.triangles.size() == 1);
+	CHECK(shapes.triangles[0].position[2].y < shapes.triangles[0].position[0].y);
+}

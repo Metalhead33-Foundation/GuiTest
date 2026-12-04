@@ -107,6 +107,7 @@ function addButton(screen, captionKey, rect, options = {}) {
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, enabled,
         tooltip: options.tooltip,
         tooltipTitle: options.tooltipTitle,
+        tooltipIcon: options.tooltipIcon,
         showTooltipAlways: options.showTooltipAlways
     });
     // A disabled entry cannot be clicked, so its caption has to look the part. The
@@ -176,7 +177,7 @@ const entries = [
     { key: 'menu_new_game', enabled: false },
     { key: 'menu_load_game', enabled: false },
     { key: 'menu_settings', enabled: true, tooltip: t('menu_settings_tooltip'),
-        tooltipTitle: t('menu_settings_title'), showTooltipAlways: true,
+        tooltipTitle: t('menu_settings_title'), tooltipIcon: 'info', showTooltipAlways: true,
         onClick: () => showScreen('settings') },
     { key: 'menu_credits', enabled: false },
     { key: 'menu_exit', enabled: true, onClick: () => System.quit() }
@@ -187,7 +188,8 @@ for (const entry of entries) {
     addButton(screens.menu, entry.key,
         { x: COLUMN_X, y: nextY, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
         { enabled: entry.enabled, tooltip: entry.tooltip, tooltipTitle: entry.tooltipTitle,
-            showTooltipAlways: entry.showTooltipAlways, onClick: entry.onClick });
+            tooltipIcon: entry.tooltipIcon, showTooltipAlways: entry.showTooltipAlways,
+            onClick: entry.onClick });
     nextY += ROW_PITCH;
 }
 

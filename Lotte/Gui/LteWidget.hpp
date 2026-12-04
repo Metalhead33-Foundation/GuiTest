@@ -75,6 +75,14 @@ inline constexpr WidgetState WidgetStateMask = 0x1fu;
 /** @brief Number of possible state combinations, including the empty state. */
 inline constexpr std::size_t WidgetStateCount = std::size_t(WidgetStateMask) + 1u;
 
+/** @brief The small mark a tooltip can show beside its title. */
+enum class ToolTipIcon : std::uint8_t {
+	NoIcon,  /**< No icon column. */
+	Info,    /**< A blue "i". */
+	Warning, /**< A yellow "!". */
+	Error    /**< A red "!". */
+};
+
 /**
  * @brief Abstract base of every interactive GUI element.
  *
@@ -241,6 +249,10 @@ public:
 	void setShowToolTipAlways(bool value) noexcept { toolTipAlways = value; }
 	/** @brief True when the hint ignores @ref ToolTipStyle::autoPopDelay. */
 	bool showToolTipAlways() const noexcept { return toolTipAlways; }
+	/** @brief The small mark drawn beside the hint's title. */
+	ToolTipIcon toolTipIcon() const noexcept { return toolTipIconValue; }
+	/** @brief Sets the hint's mark; @ref ToolTipIcon::NoIcon removes the column. */
+	void setToolTipIcon(ToolTipIcon value) noexcept { toolTipIconValue = value; }
 	/**
 	 * @brief Gives or takes the keyboard focus.
 	 * @param value New focus.
@@ -393,6 +405,8 @@ private:
 	std::string toolTipTitleText;
 	/** @brief Whether the hint ignores the auto-pop timer. */
 	bool toolTipAlways = false;
+	/** @brief The small mark beside the hint's title. */
+	ToolTipIcon toolTipIconValue = ToolTipIcon::NoIcon;
 	/** @brief Top-left corner in pixels. */
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */

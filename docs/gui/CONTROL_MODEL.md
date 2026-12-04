@@ -449,10 +449,11 @@ out of the input model: `onClick()` hides and returns **false**, and the scene h
 press, key and wheel, so the press still reaches the control underneath. The body is capped by
 `ToolTipStyle::maximumWidth`: the caption wraps at spaces, and a word wider than the body is broken
 on code points, so a hint cannot spill out of its frame. A title line (`Widget::toolTipTitle()`) is
-drawn bold above the caption, and a title-only hint is valid. `Widget::setShowToolTipAlways(true)`
-maps the reference's `ShowAlways` to the policy this scene can express: the shown hint ignores
-`autoPopDelay` until the pointer leaves, because a single active scene has no inactive-window state
-to bypass.
+drawn bold above the caption, and a title-only hint is valid. `Widget::setToolTipIcon()` adds an
+info/warning/error square, and `ToolTipStyle::balloon` adds a triangular tail that points at the
+target and flips with the body. `Widget::setShowToolTipAlways(true)` maps the reference's `ShowAlways`
+to the policy this scene can express: the shown hint ignores `autoPopDelay` until the pointer leaves,
+because a single active scene has no inactive-window state to bypass.
 
 ## 12. Text selection is a range, not two carets
 
@@ -510,14 +511,15 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
    cover the common case; a scene-wide pass over arbitrary containers is the remaining tree work.
 2. **Dictionary segmentation** for Thai/Japanese, and the editor's pointer cursor/right-click menu;
    the Unicode range table and horizontal scrolling are in place.
-3. **Menu details**: merge actions and a balloon tooltip.
+3. **Menu details**: merge actions only.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
 (§10), the splitter, docking, anchoring, `LayoutPanel` and the parent pointer, and the tooltip,
-including its title line and `ShowAlways` (§11), text selection, undo, word editing (with the Unicode
-range table) and horizontal scrolling (§12), variable list row heights and row icons (§4), per-cell
-list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+including its title line, icon, balloon and `ShowAlways` (§11), text selection, undo, word editing
+(with the Unicode range table) and horizontal scrolling (§12), variable list row heights and row
+icons (§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's
+keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

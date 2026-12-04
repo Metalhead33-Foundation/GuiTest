@@ -226,6 +226,16 @@ bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 			&& showAlwaysValue.isBoolean()) {
 			button->setShowToolTipAlways(showAlwaysValue.toBoolean());
 		}
+		JS::RootedValue tooltipIconValue(cx);
+		if (JS_GetProperty(cx, options, "tooltipIcon", &tooltipIconValue)
+			&& tooltipIconValue.isString()) {
+			const std::string icon = JsToNativeString(cx, tooltipIconValue.toString());
+			button->setToolTipIcon(
+				icon == "info" ? Lotte::Gui::ToolTipIcon::Info
+				: icon == "warning" ? Lotte::Gui::ToolTipIcon::Warning
+				: icon == "error" ? Lotte::Gui::ToolTipIcon::Error
+				: Lotte::Gui::ToolTipIcon::NoIcon);
+		}
 
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &ButtonClass.protoClass, *ButtonClass.prototype));

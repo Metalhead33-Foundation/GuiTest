@@ -197,6 +197,11 @@ void ToolTip::hideInternal()
 	shownTitleHeight = 0.0f;
 	shownTitleGap = 0.0f;
 	shownAlways = false;
+	shownIcon = ToolTipIcon::NoIcon;
+	shownBalloon = false;
+	shownBodyAbove = true;
+	shownTailX = 0.0f;
+	shownBodyHeight = 0.0f;
 	waitElapsed = 0.0f;
 	shownElapsed = 0.0f;
 	cooling = 0.0f;
@@ -226,8 +231,12 @@ void ToolTip::show()
 		}
 	}
 	const glm::fvec2 padding(std::max(style.padding.x, 0.0f), std::max(style.padding.y, 0.0f));
+	const ToolTipIcon icon = hoverTarget->toolTipIcon();
+	const bool iconVisible = icon != ToolTipIcon::NoIcon;
+	const float iconColumn = iconVisible
+		? std::max(style.iconSize, 0.0f) + std::max(style.iconGap, 0.0f) : 0.0f;
 	const float contentMaximum = style.maximumWidth > 0.0f
-		? std::max(style.maximumWidth - 2.0f * padding.x - bands.x - bands.z, 1.0f)
+		? std::max(style.maximumWidth - 2.0f * padding.x - bands.x - bands.z - iconColumn, 1.0f)
 		: 0.0f;
 	const std::string wrappedTitle = wrapText(title, measurer, titleStyle, contentMaximum);
 	const std::string wrappedText = wrapText(text, measurer, attributes, contentMaximum);
@@ -250,18 +259,26 @@ void ToolTip::show()
 	const float titleGap = (!wrappedTitle.empty() && !wrappedText.empty())
 		? std::max(style.titleGap, 0.0f) : 0.0f;
 	const float width = std::max(style.minimumWidth,
-		std::max(measuredTitle.x, measuredText.x) + 2.0f * padding.x + bands.x + bands.z);
-	const float height = std::max(style.minimumHeight,
-		titleHeight + titleGap + textHeight + 2.0f * padding.y + bands.y + bands.w);
+		iconColumn + std::max(measuredTitle.x, measuredText.x) + 2.0f * padding.x + bands.x
+			+ bands.z);
+	const float contentHeight = std::max(titleHeight + titleGap + textHeight,
+		iconVisible ? std::max(style.iconSize, 0.0f) : 0.0f);
+	const float bodyHeight = std::max(style.minimumHeight,
+		contentHeight + 2.0f * padding.y + bands.y + bands.w);
+	const float tail = style.balloon ? std::max(style.tailHeight, 0.0f) : 0.0f;
+	const float height = bodyHeight + tail;
 
 	// Above the widget by default, below it when there is no room above, and clamped in both axes.
 	const glm::fvec2 targetMinimum = glm::min(hoverTarget->topLeft(), hoverTarget->bottomRight());
 	const glm::fvec2 targetMaximum = glm::max(hoverTarget->topLeft(), hoverTarget->bottomRight());
 	float x = targetMinimum.x + (targetMaximum.x - targetMinimum.x - width) * 0.5f;
-	float y = targetMinimum.y - height - style.offset;
-	if (y < boundPair[0].y) {
-		y = targetMaximum.y + style.offset;
+	float above = targetMinimum.y - height - style.offset;
+	bool bodyAbove = true;
+	if (above < boundPair[0].y) {
+		bodyAbove = false;
+		above = targetMaximum.y + style.offset;
 	}
+	float y = above;
 	x = std::clamp(x, boundPair[0].x, std::max(boundPair[0].x, boundPair[1].x - width));
 	y = std::clamp(y, boundPair[0].y, std::max(boundPair[0].y, boundPair[1].y - height));
 	setPosition(glm::fvec2(x, y), glm::fvec2(x + width, y + height));
@@ -271,6 +288,15 @@ void ToolTip::show()
 	shownTitleHeight = titleHeight;
 	shownTitleGap = titleGap;
 	shownAlways = hoverTarget->showToolTipAlways();
+	shownIcon = icon;
+	shownBalloon = style.balloon && tail > 0.0f;
+	shownBodyAbove = bodyAbove;
+	shownBodyHeight = bodyHeight;
+	const float targetCentre = (targetMinimum.x + targetMaximum.x) * 0.5f;
+	const float halfTail = std::max(style.tailWidth, 0.0f) * 0.5f;
+	shownTailX = width <= style.tailWidth
+		? x + width * 0.5f
+		: std::clamp(targetCentre, x + halfTail, x + width - halfTail);
 	phase = Phase::Shown;
 	shownElapsed = 0.0f;
 }
@@ -297,6 +323,17 @@ void ToolTip::render(GuiRenderer& renderer)
 	if (maximum.x <= minimum.x || maximum.y <= minimum.y) {
 		return;
 	}
+	glm::fvec2 bodyMin = minimum;
+	glm::fvec2 bodyMax = maximum;
+	const float tail = shownBalloon ? std::max(style.tailHeight, 0.0f) : 0.0f;
+	if (shownBalloon && shownBodyAbove) {
+		bodyMax.y -= tail;
+	} else if (shownBalloon) {
+		bodyMin.y += tail;
+	}
+	if (bodyMax.y <= bodyMin.y) {
+		return;
+	}
 	const auto flat = [&renderer](const glm::fvec2& near, const glm::fvec2& far,
 								  const glm::fvec4& colour) {
 		ColouredQuad quad;
@@ -310,37 +347,76 @@ void ToolTip::render(GuiRenderer& renderer)
 	if (themedTheme != nullptr) {
 		if (const std::optional<ThemeSkin> skin = themedTheme->skin(ThemeElement::ToolTip, state())) {
 			if (skin->binding.texture != 0u) {
-				bands = clampedBorders(*skin, size());
-				drawSkin(renderer, *skin, minimum, maximum, glm::fvec4(1.0f), bands);
+				bands = clampedBorders(*skin, bodyMax - bodyMin);
+				drawSkin(renderer, *skin, bodyMin, bodyMax, glm::fvec4(1.0f), bands);
 				skinDrawn = true;
 			}
 		}
 	}
 	if (!skinDrawn) {
-		flat(minimum, maximum, style.background);
+		flat(bodyMin, bodyMax, style.background);
 		if (bands.x > 0.0f) {
-			flat(minimum, glm::fvec2(minimum.x + bands.x, maximum.y), style.frame);
-			flat(glm::fvec2(maximum.x - bands.z, minimum.y), maximum, style.frame);
-			flat(glm::fvec2(minimum.x + bands.x, minimum.y),
-				 glm::fvec2(maximum.x - bands.z, minimum.y + bands.y), style.frame);
-			flat(glm::fvec2(minimum.x + bands.x, maximum.y - bands.w),
-				 glm::fvec2(maximum.x - bands.z, maximum.y), style.frame);
+			flat(bodyMin, glm::fvec2(bodyMin.x + bands.x, bodyMax.y), style.frame);
+			flat(glm::fvec2(bodyMax.x - bands.z, bodyMin.y), bodyMax, style.frame);
+			flat(glm::fvec2(bodyMin.x + bands.x, bodyMin.y),
+				 glm::fvec2(bodyMax.x - bands.z, bodyMin.y + bands.y), style.frame);
+			flat(glm::fvec2(bodyMin.x + bands.x, bodyMax.y - bands.w),
+				 glm::fvec2(bodyMax.x - bands.z, bodyMax.y), style.frame);
 		}
+	}
+	if (shownBalloon && tail > 0.0f) {
+		const float halfTail = std::max(style.tailWidth, 0.0f) * 0.5f;
+		ColouredTriangle pointer;
+		if (shownBodyAbove) {
+			pointer.position[0] = glm::fvec2(shownTailX - halfTail, bodyMax.y);
+			pointer.position[1] = glm::fvec2(shownTailX + halfTail, bodyMax.y);
+			pointer.position[2] = glm::fvec2(shownTailX, maximum.y);
+		} else {
+			pointer.position[0] = glm::fvec2(shownTailX - halfTail, bodyMin.y);
+			pointer.position[1] = glm::fvec2(shownTailX + halfTail, bodyMin.y);
+			pointer.position[2] = glm::fvec2(shownTailX, minimum.y);
+		}
+		pointer.colour = style.background;
+		renderer.render(pointer);
 	}
 	if (!textPainter) {
 		return;
 	}
 	const glm::fvec2 padding(std::max(style.padding.x, 0.0f), std::max(style.padding.y, 0.0f));
-	const glm::fvec2 contentTopLeft(minimum.x + bands.x + padding.x,
-									 minimum.y + bands.y + padding.y);
-	const glm::fvec2 contentBottomRight(maximum.x - bands.z - padding.x,
-										 maximum.y - bands.w - padding.y);
+	const glm::fvec2 contentTopLeft(bodyMin.x + bands.x + padding.x,
+									 bodyMin.y + bands.y + padding.y);
+	const glm::fvec2 contentBottomRight(bodyMax.x - bands.z - padding.x,
+										 bodyMax.y - bands.w - padding.y);
+	float textLeft = contentTopLeft.x;
+	if (shownIcon != ToolTipIcon::NoIcon) {
+		const float iconSize = std::max(style.iconSize, 0.0f);
+		if (iconSize > 0.0f) {
+			const float iconTop = contentTopLeft.y
+				+ std::max((contentBottomRight.y - contentTopLeft.y - iconSize) * 0.5f, 0.0f);
+			ColouredQuad square;
+			square.topLeft = glm::fvec2(contentTopLeft.x, iconTop);
+			square.bottomRight = glm::fvec2(contentTopLeft.x + iconSize, iconTop + iconSize);
+			square.colour = shownIcon == ToolTipIcon::Info ? style.infoColour
+				: shownIcon == ToolTipIcon::Warning ? style.warningColour : style.errorColour;
+			renderer.render(square);
+			TextBlock glyph;
+			glyph.text = shownIcon == ToolTipIcon::Info ? "i" : "!";
+			glyph.attributes = captionAttributes(themedTheme, style);
+			glyph.attributes.colour = style.iconText;
+			glyph.attributes.size = std::max(iconSize * 0.8f, 1.0f);
+			glyph.topLeft = square.topLeft;
+			glyph.bottomRight = square.bottomRight;
+			glyph.align = LabelAlign::Centre;
+			textPainter(glyph, renderer);
+			textLeft += iconSize + std::max(style.iconGap, 0.0f);
+		}
+	}
 	float textTop = contentTopLeft.y;
 	if (!shownTitle.empty()) {
 		TextBlock titleBlock;
 		titleBlock.text = shownTitle;
 		titleBlock.attributes = titleAttributes(themedTheme, style);
-		titleBlock.topLeft = glm::fvec2(contentTopLeft.x, textTop);
+		titleBlock.topLeft = glm::fvec2(textLeft, textTop);
 		titleBlock.bottomRight = glm::fvec2(contentBottomRight.x,
 											 textTop + shownTitleHeight);
 		titleBlock.align = LabelAlign::Left;
@@ -351,7 +427,7 @@ void ToolTip::render(GuiRenderer& renderer)
 		TextBlock block;
 		block.text = shownText;
 		block.attributes = captionAttributes(themedTheme, style);
-		block.topLeft = glm::fvec2(contentTopLeft.x, textTop);
+		block.topLeft = glm::fvec2(textLeft, textTop);
 		block.bottomRight = contentBottomRight;
 		block.align = LabelAlign::Left;
 		textPainter(block, renderer);

@@ -35,10 +35,10 @@
  *
  * @section lte_tooltip_deferred Deferred
  *
- * - A balloon shape and an icon: skin and a second atlas part, not geometry. The title line and
- *   `ShowAlways` are here; "always" means "ignore the auto-pop timer", because a scene is not a
- *   window manager with an inactive state to bypass.
- * - Per-widget delays beyond the uniform initial/reshow/auto-pop trio.
+ * - Per-widget delays beyond the uniform initial/reshow/auto-pop trio, and a fully themed balloon
+ *   skin beyond the flat tail. The title line, icon column, balloon tail and `ShowAlways` are here;
+ *   "always" means "ignore the auto-pop timer", because a scene is not a window manager with an
+ *   inactive state to bypass.
  *
  * @section lte_tooltip_reuse What this is built from
  *
@@ -75,6 +75,24 @@ struct ToolTipStyle {
 	glm::fvec4 titleText { 1.00f, 0.96f, 0.80f, 1.0f };
 	/** @brief Air between the title line and the caption, in pixels. */
 	float titleGap = 2.0f;
+	/** @brief True draws a triangular tail towards the hinted widget. */
+	bool balloon = false;
+	/** @brief Height of the balloon tail, in pixels. */
+	float tailHeight = 6.0f;
+	/** @brief Base width of the balloon tail, in pixels. */
+	float tailWidth = 14.0f;
+	/** @brief Square size of the icon column, in pixels. */
+	float iconSize = 16.0f;
+	/** @brief Gap between the icon and the text, in pixels. */
+	float iconGap = 6.0f;
+	/** @brief Icon column background for @ref Lotte::Gui::ToolTipIcon::Info. */
+	glm::fvec4 infoColour { 0.20f, 0.48f, 0.86f, 1.0f };
+	/** @brief Icon column background for @ref Lotte::Gui::ToolTipIcon::Warning. */
+	glm::fvec4 warningColour { 0.86f, 0.62f, 0.12f, 1.0f };
+	/** @brief Icon column background for @ref Lotte::Gui::ToolTipIcon::Error. */
+	glm::fvec4 errorColour { 0.80f, 0.20f, 0.20f, 1.0f };
+	/** @brief Colour of the "i"/"!" glyph drawn on the icon square. */
+	glm::fvec4 iconText { 1.0f, 1.0f, 1.0f, 1.0f };
 	/** @brief Air between the frame and the caption, in pixels. */
 	glm::fvec2 padding { 8.0f, 4.0f };
 	/** @brief Gap between the hinted widget and the tooltip, in pixels. */
@@ -119,6 +137,10 @@ public:
 	const std::string& title() const noexcept { return shownTitle; }
 	/** @brief True when the shown hint ignores the auto-pop timer. */
 	bool isShowAlways() const noexcept { return shownAlways; }
+	/** @brief The icon shown beside the title, or `NoIcon`. */
+	ToolTipIcon icon() const noexcept { return shownIcon; }
+	/** @brief True when the shown hint has a balloon tail. */
+	bool isBalloon() const noexcept { return shownBalloon; }
 	/** @brief True while the body is on screen. */
 	bool isShown() const noexcept { return visible(); }
 	/** @brief The hinted widget, or null. */
@@ -210,6 +232,16 @@ private:
 	float shownTitleGap = 0.0f;
 	/** @brief Whether the shown hint ignores the auto-pop timer. */
 	bool shownAlways = false;
+	/** @brief The mark shown beside the title. */
+	ToolTipIcon shownIcon = ToolTipIcon::NoIcon;
+	/** @brief Whether the shown hint draws a tail. */
+	bool shownBalloon = false;
+	/** @brief True when the body sits above the widget and the tail points down. */
+	bool shownBodyAbove = true;
+	/** @brief Base centre of the tail, in window pixels. */
+	float shownTailX = 0.0f;
+	/** @brief Height of the body without the tail. */
+	float shownBodyHeight = 0.0f;
 	/** @brief The widget the pointer is on, or null. */
 	Widget* hoverTarget = nullptr;
 	/** @brief The last widget that had a hint, for the reshow delay. */
