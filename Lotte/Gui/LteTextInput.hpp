@@ -62,8 +62,9 @@
  * @section lte_textinput_deferred Deferred, on purpose
  *
  * - **The pointer cursor** changing over the field, and the right-click Copy/Paste menu.
- * - **A Unicode word-break table**: word movement/selection uses ASCII alphanumerics plus `_` and
- *   treats every non-ASCII code point as a letter, which is an approximation rather than a table.
+ * - **A dictionary for scripts without spaces** (Thai, Lao, Khmer, Japanese): the range table gives
+ *   letters/numbers/marks and treats a Han ideograph as one word, but it does not segment a run by
+ *   language. Emoji ZWJ sequences are likewise code-point based, not grapheme clusters.
  * - **Blinking**: `timedUpdate()` toggles `caretVisible()`, but nothing schedules it yet; the
  *   painter draws what the block says, so a host that never calls `timedUpdate()` gets a solid
  *   caret instead of a blinking one.

@@ -492,10 +492,10 @@ baseline, and the redo branch is dropped by the next edit.
 
 **Word editing** is the same anchor/caret model with a different step size: Ctrl+Left/Right use a
 word boundary, Ctrl+Shift extends by words, Ctrl+Home/End are the buffer edges, Ctrl+Backspace and
-Ctrl+Delete remove a word, and a double click selects the run under the pointer. The boundary is
-ASCII alphanumeric plus `_`, with every non-ASCII code point treated as a letter - an approximation
-that is exact for the Latin/Cyrillic/Greek case and never splits a composed character, until a
-Unicode break table replaces it.
+Ctrl+Delete remove a word, and a double click selects the run under the pointer. The boundary comes
+from the generated Unicode letter/number/connector/mark table in `LteWordBreak.hpp`: apostrophes stay
+inside a run, Han ideographs step one code point at a time, and a kana/Hangul run stays together.
+Scripts that need dictionary segmentation (Thai, Lao, Khmer, Japanese) still fall back to a run.
 
 **Horizontal scrolling is a view offset, not a second buffer.** The field keeps one number in pixels,
 shifts the block it hands the painter, and clips to the content rectangle; `ensureCaretVisible()` runs
@@ -508,16 +508,16 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 1. **A universal layout pass**: `LayoutPanel`, `Widget::parent()` and the per-widget properties
    cover the common case; a scene-wide pass over arbitrary containers is the remaining tree work.
-2. **A Unicode word-break table** and the editor's pointer cursor/right-click menu: the ASCII
-   approximation and horizontal scrolling are in place.
+2. **Dictionary segmentation** for Thai/Japanese, and the editor's pointer cursor/right-click menu;
+   the Unicode range table and horizontal scrolling are in place.
 3. **Menu details**: merge actions and a balloon tooltip.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
 (§10), the splitter, docking, anchoring, `LayoutPanel` and the parent pointer, and the tooltip,
-including its title line and `ShowAlways` (§11), text selection, undo, word editing and horizontal
-scrolling (§12), variable list row heights and row icons (§4), per-cell list-view images and tooltip
-wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+including its title line and `ShowAlways` (§11), text selection, undo, word editing (with the Unicode
+range table) and horizontal scrolling (§12), variable list row heights and row icons (§4), per-cell
+list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -534,8 +534,8 @@ usable in-game GUI.
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
   `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
-  `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp` - the declarations
-  this note describes.
+  `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteWordBreak.hpp` -
+  the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

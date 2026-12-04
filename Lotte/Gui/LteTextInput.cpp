@@ -1,8 +1,8 @@
 #include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Gui/LteSkinDraw.hpp>
 #include <Lotte/Text/LteUtf.hpp>
+#include <Lotte/Text/LteWordBreak.hpp>
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <utility>
 
@@ -513,16 +513,7 @@ void TextInput::insertText(std::string_view text)
 
 bool TextInput::isWordCodePoint(char32_t codepoint) noexcept
 {
-	if (codepoint == U'_') {
-		return true;
-	}
-	if (codepoint < 0x80u) {
-		return std::isalnum(int(codepoint)) != 0;
-	}
-	// Without a Unicode word-break table, every non-ASCII code point is a word character. That is
-	// the useful approximation for the scripts this field is likely to hold, and it never splits a
-	// composed character because the caller steps by code point.
-	return true;
+	return Lotte::Text::isWordCodePoint(codepoint);
 }
 
 char32_t TextInput::codePointAt(const std::string& text, std::size_t index)
@@ -538,6 +529,11 @@ char32_t TextInput::codePointAt(const std::string& text, std::size_t index)
 std::size_t TextInput::nextWordBoundary(const std::string& text, std::size_t index)
 {
 	std::size_t position = std::min(index, text.size());
+	if (position < text.size()
+		&& Lotte::Text::isIdeographic(codePointAt(text, position))) {
+		// Without a dictionary, one Han ideograph is one word; a kana/Hangul run stays a run.
+		return nextCodePoint(text, position);
+	}
 	// Skip the run the caret is in, then the next one; the result is the start of the following
 	// word, which is where Control+Right stops.
 	while (position < text.size() && !isWordCodePoint(codePointAt(text, position))) {
@@ -552,6 +548,12 @@ std::size_t TextInput::nextWordBoundary(const std::string& text, std::size_t ind
 std::size_t TextInput::previousWordBoundary(const std::string& text, std::size_t index)
 {
 	std::size_t position = std::min(index, text.size());
+	if (position > 0) {
+		const std::size_t previous = previousCodePoint(text, position);
+		if (Lotte::Text::isIdeographic(codePointAt(text, previous))) {
+			return previous;
+		}
+	}
 	while (position > 0) {
 		const std::size_t previous = previousCodePoint(text, position);
 		if (isWordCodePoint(codePointAt(text, previous))) {
@@ -579,6 +581,11 @@ void TextInput::wordRangeAt(std::size_t index, std::size_t& begin, std::size_t& 
 	std::size_t position = std::min(index, buffer.size());
 	if (position >= buffer.size()) {
 		position = previousCodePoint(buffer, buffer.size());
+	}
+	if (Lotte::Text::isIdeographic(codePointAt(buffer, position))) {
+		begin = position;
+		end = nextCodePoint(buffer, position);
+		return;
 	}
 	const bool word = isWordCodePoint(codePointAt(buffer, position));
 	begin = position;

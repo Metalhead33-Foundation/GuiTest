@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Text/LteUtf.hpp>
+#include <Lotte/Text/LteWordBreak.hpp>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -303,4 +304,55 @@ TEST_CASE("A long field scrolls horizontally and keeps the caret visible",
 	CHECK(field.onClick(glm::fvec2(6.0f, 10.0f), 0, 1, 1));
 	CHECK(field.caret() == 5);
 	CHECK(field.onClick(glm::fvec2(6.0f, 10.0f), 0, 0, 1));
+}
+
+TEST_CASE("Word movement understands Unicode letters and CJK ideographs",
+		  "[gui][textinput][wordbreak]")
+{
+	CHECK(Lotte::Text::isWordCodePoint(U'п'));
+	CHECK(Lotte::Text::isWordCodePoint(U'9'));
+	CHECK(Lotte::Text::isWordCodePoint(U'\''));
+	CHECK_FALSE(Lotte::Text::isWordCodePoint(U'—'));
+	CHECK(Lotte::Text::isIdeographic(U'\u4E00'));
+	CHECK_FALSE(Lotte::Text::isIdeographic(U'\u3042'));
+
+	TextInput field;
+	field.setFocus(true);
+	const KeyModifiers control = static_cast<KeyModifiers>(KeyModifier::Control);
+
+	// Cyrillic letters are one word each; the byte offsets are two per letter.
+	field.setText("привет мир");
+	CHECK(field.caret() == 19);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 13);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 0);
+
+	// A Han ideograph is a word by itself, while the kana run beside it is not split.
+	field.setText("一 二");
+	CHECK(field.caret() == 7);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 4);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 0);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 3);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 7);
+
+	// The apostrophe is part of the run it sits in.
+	field.setText("don't stop");
+	field.setCaret(0);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 5);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 10);
+
+	// A double click selects exactly one ideograph.
+	field.setText("一 二");
+	field.setTextMeasurer(tenByTwenty);
+	place(field, 0.0f, 0.0f, 100.0f, 30.0f);
+	CHECK(field.onClick(glm::fvec2(46.0f, 10.0f), 0, 1, 2));
+	CHECK(field.selectedText() == "二");
+	CHECK(field.onClick(glm::fvec2(46.0f, 10.0f), 0, 0, 2));
 }

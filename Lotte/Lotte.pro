@@ -111,7 +111,8 @@ SOURCES += \
     Text/LteMml.cpp \
     Text/LteRichText.cpp \
     Text/LteTextLayout.cpp \
-    Text/LteTextRenderer.cpp
+    Text/LteTextRenderer.cpp \
+    Text/LteWordBreak.cpp
 
 HEADERS += \
     Asset/LteAssimpIO.hpp \
@@ -205,6 +206,7 @@ HEADERS += \
     Text/LteTextLayout.hpp \
     Text/LteTextRenderer.hpp \
     Text/LteUtf.hpp \
+    Text/LteWordBreak.hpp \
     VectorGraphic/LteStoredVectorImage.hpp \
     LotteLib.hpp
 
