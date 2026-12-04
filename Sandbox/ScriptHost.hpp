@@ -20,7 +20,7 @@
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <Lotte/Gui/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteTheme.hpp>
 #include <glm/glm.hpp>
 #include <functional>
 #include <string>

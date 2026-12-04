@@ -1,8 +1,8 @@
 #include "GuiScene.hpp"
 #include <Euphemy/Media/Image/EuphPNG.hpp>
-#include <Lotte/Gui/LteMenu.hpp>
-#include <Lotte/Gui/LteLayoutPass.hpp>
-#include <Lotte/Gui/LteSplitter.hpp>
+#include <Lotte/Gui/Controls/LteMenu.hpp>
+#include <Lotte/Gui/Core/LteLayoutPass.hpp>
+#include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>

@@ -440,35 +440,36 @@ SOURCES += \
     tests/ForwardPassTests.cpp \
     tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
-    tests/GuiControlTests.cpp \
-        tests/GuiTabberTests.cpp \
-    tests/GuiDialogTests.cpp \
-    tests/GuiFocusTests.cpp \
-    tests/GuiListSelectionTests.cpp \
-    tests/GuiListViewTests.cpp \
-    tests/GuiMenuTests.cpp \
-    tests/GuiSplitterTests.cpp \
-    tests/GuiToolTipTests.cpp \
-    tests/GuiListRowTests.cpp \
-    tests/GuiTreeViewTests.cpp \
-    tests/GuiDockPanelTests.cpp \
-    tests/GuiAnchorPanelTests.cpp \
-    tests/GuiLayoutPanelTests.cpp \
-    tests/GuiRootNodeTests.cpp \
-    tests/GuiCheckedListBoxTests.cpp \
-    tests/GuiBindingTests.cpp \
-    tests/GuiTextEditorTests.cpp \
-    tests/GuiAutoSizeTests.cpp \
-    tests/GuiComboBoxTests.cpp \
-    tests/GuiListBoxTests.cpp \
-    tests/GuiSkinDrawTests.cpp \
-    tests/GuiDialTests.cpp \
-    tests/GuiInputControlTests.cpp \
-    tests/GuiTextSelectionTests.cpp \
-    tests/GuiScrollTests.cpp \
-    tests/GuiSliderTests.cpp \
-    tests/GuiViewportTests.cpp \
-    tests/GuiWidgetTests.cpp \
+    tests/gui/GuiControlTests.cpp \
+    tests/gui/GuiTabberTests.cpp \
+    tests/gui/GuiDialogTests.cpp \
+    tests/gui/GuiFocusTests.cpp \
+    tests/gui/GuiListSelectionTests.cpp \
+    tests/gui/GuiListViewTests.cpp \
+    tests/gui/GuiMenuTests.cpp \
+    tests/gui/GuiSplitterTests.cpp \
+    tests/gui/GuiToolTipTests.cpp \
+    tests/gui/GuiListRowTests.cpp \
+    tests/gui/GuiTreeViewTests.cpp \
+    tests/gui/GuiDockPanelTests.cpp \
+    tests/gui/GuiAnchorPanelTests.cpp \
+    tests/gui/GuiLayoutPanelTests.cpp \
+    tests/gui/GuiRootNodeTests.cpp \
+    tests/gui/GuiCheckedListBoxTests.cpp \
+    tests/gui/GuiBindingTests.cpp \
+    tests/gui/GuiTextEditorTests.cpp \
+    tests/gui/GuiAutoSizeTests.cpp \
+    tests/gui/GuiComboBoxTests.cpp \
+    tests/gui/GuiListBoxTests.cpp \
+    tests/gui/GuiItemModelTests.cpp \
+    tests/gui/GuiSkinDrawTests.cpp \
+    tests/gui/GuiDialTests.cpp \
+    tests/gui/GuiInputControlTests.cpp \
+    tests/gui/GuiTextSelectionTests.cpp \
+    tests/gui/GuiScrollTests.cpp \
+    tests/gui/GuiSliderTests.cpp \
+    tests/gui/GuiViewportTests.cpp \
+    tests/gui/GuiWidgetTests.cpp \
     tests/HarukaStreamerRingTests.cpp \
     tests/HttpTests.cpp \
     tests/ImageLossyCodecTests.cpp \

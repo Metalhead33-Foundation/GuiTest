@@ -1,7 +1,7 @@
 #include "JsGuiComboBox.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteComboBox.hpp>
+#include <Lotte/Gui/Controls/LteComboBox.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <string>

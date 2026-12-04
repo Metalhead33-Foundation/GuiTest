@@ -1,8 +1,8 @@
 #include "JsGuiSplitter.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteLabel.hpp>
-#include <Lotte/Gui/LteSplitter.hpp>
+#include <Lotte/Gui/Controls/LteLabel.hpp>
+#include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include <cstring>
 #include <memory>
 #include <optional>

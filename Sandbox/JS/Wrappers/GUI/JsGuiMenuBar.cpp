@@ -1,7 +1,7 @@
 #include "JsGuiMenuBar.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <cstring>
 #include <memory>
 #include <stdexcept>

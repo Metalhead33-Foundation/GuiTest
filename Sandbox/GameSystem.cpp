@@ -1,11 +1,11 @@
 #include "GameSystem.hpp"
 #include "Headless.hpp"
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
-#include <Lotte/Gui/LteCheckBox.hpp>
-#include <Lotte/Gui/LteComboBox.hpp>
-#include <Lotte/Gui/LteScrollBar.hpp>
-#include <Lotte/Gui/LteSlider.hpp>
-#include <Lotte/Gui/LteTextInput.hpp>
+#include <Lotte/Gui/Controls/LteCheckBox.hpp>
+#include <Lotte/Gui/Controls/LteComboBox.hpp>
+#include <Lotte/Gui/Controls/LteScrollBar.hpp>
+#include <Lotte/Gui/Controls/LteSlider.hpp>
+#include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <nlohmann/json.hpp>
 #include <functional>
 #include <filesystem>
@@ -16,7 +16,7 @@
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Lotte/Text/LteMml.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Text/LteUtf.hpp>
@@ -38,8 +38,8 @@
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
 #include "JS/Wrappers/GUI/JsGuiSplitter.hpp"
-#include <Lotte/Gui/LteMenu.hpp>
-#include <Lotte/Gui/LteSplitter.hpp>
+#include <Lotte/Gui/Controls/LteMenu.hpp>
+#include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"

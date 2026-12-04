@@ -73,12 +73,13 @@ derived - `visibleCount()`, `contentHeight()`, `maximumTopIndex()` - and `ensure
 single place that reconciles the selection with the viewport. A list shorter than its box, an empty
 list and a list whose items shrank all fall out of the arithmetic instead of needing a special case.
 
-**The rows need not live in the list.** `ItemModel` answers `count()`, `text()`, `icon()`, `height()`
-and `cells()`, and `ListBox::setModel()` installs one shared const model; `StringItemModel` is only
-the vector-backed default. The list still asks lazily, so a database page or a script object can be
-the source, `refreshModel()` is the host's signal after a mutation, and `setItems()` returns to owned
-strings. `ListView` reads its columns from `ItemModel::cells()`, which is why one model can feed a
-plain list and a detail view.
+**The rows need not live in the list.** A model answers row/column counts and role data, and
+`ListBox::setModel()` installs one shared `AbstractItemModel`; `StringItemModel` is the
+vector-backed compatibility source that still speaks the old `count()`/`text()`/`cells()` dialect.
+The list asks lazily, so a database page or a script object can be the source; a model's
+`modelReset`/`rowsInserted`/`rowsRemoved`/`dataChanged` signals re-clamp the view, and
+`refreshModel()` remains the host's explicit escape hatch after a silent mutation. `ListView` reads
+its cells from the same indexes, which is why one model can feed a plain list and a detail view.
 
 **MultiColumn is a flow, not a second list.** `setMultiColumn(true)` keeps the same current row and
 selection, but `rowRect()` and `indexAt()` map that row to `(column, row-in-column)` using
@@ -93,10 +94,11 @@ permutation from display position to logical column: `columnRect()`, `columnAt()
 walk it, so reordering never rewrites cell storage. `ListViewColumnBlock` is the second header band:
 a spanning caption above a run of columns, with its own height added to `contentTopInset()`.
 
-**`ItemModel` here is a row-source seam, not the deferred model stack.** It answers
-`count`/`text`/`icon`/`height`/`cells` and is enough for a document page or a script array;
-`QAbstractItemModel`-shaped indexes, roles, proxies and change notifications remain deferred (the
-plan is below).
+**`ItemModel` is now the compatibility face of the model stack.** It derives from
+`AbstractItemModel` and maps its old `count`/`text`/`icon`/`height`/`cells` methods onto indexes and
+roles, so an existing source keeps compiling while new code derives from `AbstractListModel` or
+`AbstractTableModel` directly. The stack is described in §4.6; the old seam is not a second model
+hierarchy.
 
 The selection itself is a **set**, with one bit per row, and `SelectionMode` is the policy over it:
 `NoSelection` (the current row is only the keyboard position), `One` (a drop-down), `MultiSimple` (a
@@ -261,29 +263,52 @@ children, Label/Button measure their content and `LayoutPanel` sums docked edges
 calls `adjustSize()`. `BoundsSpecified` narrows a geometry assignment to X/Y/Width/Height, which is
 what a resize gesture or a hosted layout transaction needs instead of replacing all four edges.
 
-### 4.6 Deferred: the Qt-shaped item-model stack
+### 4.6 The item-model stack
 
-The `ItemModel` above is deliberately only a **row source**: flat count/text/icon/height/cells with an
-explicit `refreshModel()`. The full model stack is deferred, and the intended shape is:
+The model layer is now the one a view asks for roles and indexes; it is **inspired by** the Qt
+item-model shape, not a wrapper around it. It has no `QObject`, no `QVariant`, no metatype system
+and no Qt dependency.
 
-- `AbstractItemModel`: stable `ItemIndex` (model + row + column + internal id), `parent()`,
-  `rowCount()`, `columnCount()`, `data(index, role)` and `flags()`.
-- `AbstractListModel` and `AbstractTableModel` as narrow defaults over that interface.
-- `AbstractProxyModel` with sort/filter mapping and `mapToSource()`/`mapFromSource()`.
-- Change notifications as signals (`modelReset`, `rowsInserted`, `rowsRemoved`, `dataChanged`) instead
-  of the current `refreshModel()` re-clamp. A view subscribes with `Elv::Util::ScopedConnection`.
+- `AbstractItemModel` owns the vocabulary: a stable `ItemIndex` (model + row + column + internal
+  id), `parent()`, `sibling()`, `rowCount()`, `columnCount()`, `data(index, role)`, `setData()`,
+  `flags()` and `headerData()`.
+- `ItemRole` is a closed integer enum (`Display`, `Decoration`, `Edit`, `ToolTip`, `CheckState`,
+  `TextAlignment`, `Background`, `Foreground`, `SizeHint`, then `User` for a host's own roles).
+  `ItemData` is a small variant over text, integers, real numbers, booleans, check states, the
+  existing `ListRowIcon`, and `glm::fvec4`; it is deliberately not a general property bag.
+- `AbstractListModel` and `AbstractTableModel` supply the flat index arithmetic and the column
+  count. `StringItemModel` and `StringTableModel` are the small vector-backed defaults.
+- `AbstractProxyModel` owns a source, connects to its signals with `Elv::Util::ScopedConnection`,
+  and leaves `mapToSource()`/`mapFromSource()` to the subclass. The flat default maps rows and
+  columns by identity; a hierarchical proxy overrides `index()`, `parent()`, `rowCount()` and the
+  mapping together.
+- `SortFilterProxyModel` filters by a role in one column (case-insensitive byte substring) and
+  sorts by a role in another (numeric roles numerically, everything else by text), both directions.
+  A source reset/insert/remove/data change rebuilds the mapping and emits `modelReset`; that is
+  deliberately conservative because a filter can move an unrelated row.
 
-The flat row source remains the fast path for script arrays and simple pages. A full `ItemModel` is
-not retrofitted into `ListBox` until a second view needs shared selection/role semantics.
+Changes are signals: `modelReset`, `rowsInserted`, `rowsRemoved`, `rowsMoved`, `dataChanged` and
+`layoutChanged`. They are emitted after the backing store changed; a view re-clamps and repaints
+instead of defending against a half-mutated model. `ListBox::setModel()` subscribes once and
+`ListBox::refreshModel()` stays available for a source that mutates silently.
 
-**ComboBox and that model.** A later `ComboBox::setModel(shared_ptr<AbstractItemModel>, int column)`
-would read the current item from a model column, clamp a stale current index on `modelReset`, and keep
-the existing string path as `setItems()`. The inline `Simple` mode already proves the two-surface
-split; it is not a model feature and does not depend on the deferred stack.
+**The old `ItemModel` is a subclass.** It keeps `count()`/`text()`/`icon()`/`height()`/`cells()` and
+maps them onto `rowCount()` and roles, so a host written against the row-source seam does not need
+to change. New code should derive from `AbstractListModel` or `AbstractTableModel`.
 
-**Binding.** `BindingList` + `CurrencyManager` is the one-way change stack: the list owns rows, the
-manager owns a cursor, and both are explicit. A property-level two-way binding (a widget property
-writing back into a model, with guards against feedback) is later; a view never silently writes.
+**Views use it.** `ListView` reads `data(index(row, column), Display)` for its cells and can build
+default columns from `columnCount()`/`headerData()` when the caller did not supply columns.
+`ComboBox::setModel(model, column)` uses the same `ListBox`, with the model column deciding both the
+drop-down text and the committed caption; `setItems()` remains the string path. `ListBox` itself
+uses the model's display column, decoration, size hint and refresh signals.
+
+**Two-way binding is explicit.** `BindingValue<T>` is an observable scalar; `TwoWayBinding<T>`
+connects it to a widget getter/setter with a re-entrancy guard. `ListBox::bindCurrentIndex()`,
+`ComboBox::bindCurrentIndex()` and `TextInput::bindText()` are the convenience bindings; the
+generic class accepts an exact `Signal<T>` through `attach()`, and a widget whose signal carries
+extra arguments (TextInput's pointer) calls `push()` from its own lambda. `BindingList` and
+`CurrencyManager` remain the one-way change stack; they are not replaced by this.
+
 
 ## 5. Input rules
 
@@ -642,14 +667,13 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **The Qt-shaped item-model stack**: `QAbstractItemModel`-equivalent indexes, list/table defaults,
-   proxy mapping and reset/insert/remove/data-changed signals (§4.6). The current `ItemModel` is a
-   flat row source and stays the fast path.
-2. **ComboBox model binding and two-way binding**: a model column for `ComboBox`, and a property
-   binding with feedback guards. `BindingList`/`CurrencyManager` deliberately stop at one-way
-   notification.
-3. **Composite `AutoSize` beyond `LayoutPanel`**: Label/Button measure, and `LayoutPanel` sums docked
+1. **Composite `AutoSize` beyond `LayoutPanel`**: Label/Button measure, and `LayoutPanel` sums docked
    edges; every custom composite still has to state its own `preferredSize()`.
+2. **Hierarchical model/TreeView integration**: the model stack is flat today; a future tree model
+   can use the same `ItemIndex` internal id and `parent()` without changing `TreeNode` or the view's
+   row engine.
+3. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
+   existing `AbstractListModel`/`AbstractTableModel` instead of adding another row type.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` for label/button/composites (§4.4), menus, mnemonics,
@@ -662,12 +686,13 @@ icons, `ItemModel`/`StringItemModel`, `MultiColumn`, lazy tree children, list-vi
 reorder/column blocks, tree checks/type-ahead/drag/persistent selection, `CheckedListBox`, simple
 `ComboBox`, tab alignment/multiline/close, slider ticks, progress marquee and `BoundsSpecified` (§4),
 per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
-(§4.5).
+(§4.5), the item-model/index/role stack, model-backed `ListBox`/`ListView`/`ComboBox`, the
+sort/filter proxy and two-way bindings (§4.6).
 
-Deferred on purpose, and worth writing down so it stays deferred: **the full model/proxy stack and
-two-way binding**. `BindingList`/`CurrencyManager` is the one-way change stack; a host that mutates
-its model calls `refreshModel()`, and a view never silently writes. The intended Qt-style shape is in
-§4.6.
+Deferred on purpose, and worth writing down so it stays deferred: **hierarchical TreeView model
+adapters** and **selection-model abstraction**. The tree's own `TreeNode` identity and the list's
+selection set remain the owners; a shared selection model would be a second policy over the same
+state, not a replacement.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
@@ -675,15 +700,16 @@ usable in-game GUI.
 
 ## References
 
-- `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
-  `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
-  `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
-  `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
-  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteBinding.hpp`, `LteSlider.hpp`,
-  `LteProgressBar.hpp`, `LteTabber.hpp`,
-  `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`, `LteWordBreak.hpp` - the declarations
-  this note describes.
-- `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
+- `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
+  `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
+  `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp` - the
+  declarations this note describes.
+- `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
+  `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteListView.hpp`, `LteCheckedListBox.hpp`,
+  `LteCheckState.hpp`, `LteSlider.hpp`, `LteProgressBar.hpp`, `LteTabber.hpp`,
+  `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`.
+- `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteBinding.hpp`.
+- `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row
   list, and `PopupHost` instead of a second window concept.

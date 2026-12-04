@@ -1,7 +1,7 @@
 #include "JsGuiTextInput.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteTextInput.hpp>
+#include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <string>

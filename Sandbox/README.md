@@ -183,7 +183,7 @@ script speaks the same colour language as the text it renders.
 
 A Lotte control draws its own frame but cannot draw text: glyphs come from
 `Lotte::Text::TextRenderer`, whose atlases have to be created and uploaded *before* a render pass
-opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/LteLabel.hpp`): a control hands the
+opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/Controls/LteLabel.hpp`): a control hands the
 application a `TextBlock` (text, attributes, rectangle, alignment, optional caret, optional
 selection range and its plate colour) instead of pretending to be a text renderer.
 
@@ -205,7 +205,7 @@ static caption does not care, a caret does. The alternative - creating glyph atl
 render pass - is invalid on Vulkan, so the delay is the correct trade.
 
 `GameSystem` routes the keyboard through the same seam the control documents
-(`Lotte/Gui/LteKeyEvent.hpp`): `SDL_KEYDOWN`/`SDL_KEYUP` become `KeyEvent`s (the editing subset -
+(`Lotte/Gui/Core/LteKeyEvent.hpp`): `SDL_KEYDOWN`/`SDL_KEYUP` become `KeyEvent`s (the editing subset -
 arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and `SDL_TEXTINPUT` becomes
 `TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
 key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
@@ -367,7 +367,7 @@ itself (never as an empty widget, so the gap is visible), and a new caption is a
 
 **JSON is only linked here.** `nlohmann_json` is a dependency of the Sandbox and the
 tests, never of a library: `Sandbox/ThemeJson.cpp` is the one loader, it parses into
-the plain structs of `Lotte/Gui/LteThemeDefinition.hpp`, and every fixed vocabulary
+the plain structs of `Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vocabulary
 (element, text role, atlas source, recipe, atlas part) is resolved through Lotte's own
 name tables instead of a string map. The rules are recorded in
 [`../docs/PROCEDURAL.md`](../docs/PROCEDURAL.md).

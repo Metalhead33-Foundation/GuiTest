@@ -1,7 +1,7 @@
 #include "JsGuiCheckBox.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteCheckBox.hpp>
+#include <Lotte/Gui/Controls/LteCheckBox.hpp>
 #include <cstring>
 #include <stdexcept>
 #include <string>

@@ -9,8 +9,8 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <ThemeJson.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
-#include <Lotte/Gui/LteThemeCss.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeCss.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cmath>

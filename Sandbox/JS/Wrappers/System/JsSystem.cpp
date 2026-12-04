@@ -1,7 +1,7 @@
 #include "JsSystem.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <js/Array.h>
 #include <js/Object.h>
 #include <cstdio>

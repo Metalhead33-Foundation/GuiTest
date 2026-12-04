@@ -1,0 +1,142 @@
+/**
+ * @file GuiDialTests.cpp
+ * @brief `Dial`: the angle-to-value mapping, the drag and the fallback drawing.
+ *
+ * The angle arithmetic is the only new thing a dial brings, so the tests pin it at known points
+ * of a 100x100 dial: straight up (half), 7:30 (minimum), 4:30 (maximum) and both sides of the
+ * bottom gap. The rendering test counts the face and the tick/needle lines, which is what a
+ * recording renderer can see without a GPU.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/Gui/Controls/LteDial.hpp>
+#include <cmath>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gui;
+
+/** @brief Renderer that records the dial's quads and lines. */
+class DialRenderer : public GuiRenderer {
+public:
+	std::vector<ColouredQuad> quads;
+	std::vector<ColouredLine> lines;
+
+	void render(const ColouredQuad& target) override { quads.push_back(target); }
+	void render(const GradientQuad&) override {}
+	void render(const ColouredTriangle&) override {}
+	void render(const GradientTriangle&) override {}
+	void render(const ColouredLine& target) override { lines.push_back(target); }
+	void render(const GradientLine&) override {}
+	void render(const TexturedQuad&) override {}
+	void render(const ColouredTexturedQuad&) override {}
+	void render(const GradientTexturedQuad&) override {}
+	void flush() override {}
+};
+
+/** @brief Places a widget on a fixed rectangle. */
+template <typename WidgetT>
+void place(WidgetT& widget, float left, float top, float right, float bottom)
+{
+	widget.setPosition(glm::fvec2(left, top), glm::fvec2(right, bottom));
+}
+
+/** @brief A point at @p degrees on a 100x100 dial whose top-left is the origin. */
+glm::fvec2 atAngle(float degrees, float radius = 50.0f)
+{
+	const float radians = degrees * 3.14159265358979f / 180.0f;
+	return glm::fvec2(50.0f + radius * std::cos(radians), 50.0f + radius * std::sin(radians));
+}
+
+} // namespace
+
+TEST_CASE("A dial maps screen angles to its range", "[gui][dial]")
+{
+	Dial dial;
+	place(dial, 0.0f, 0.0f, 100.0f, 100.0f);
+	dial.setRange(0.0f, 100.0f);
+	CHECK(dial.value() == Catch::Approx(0.0f));
+	CHECK(dial.fraction() == Catch::Approx(0.0f));
+	CHECK(dial.centre() == glm::fvec2(50.0f, 50.0f));
+	CHECK(dial.radius() == Catch::Approx(50.0f));
+
+	// 7:30 is the minimum, 12:00 is half, 4:30 is the maximum (y grows downwards).
+	CHECK(dial.fractionAt(atAngle(135.0f)) == Catch::Approx(0.0f));
+	CHECK(dial.fractionAt(atAngle(270.0f)) == Catch::Approx(0.5f));
+	CHECK(dial.fractionAt(atAngle(360.0f)) == Catch::Approx(0.8333333f));
+	CHECK(dial.fractionAt(atAngle(45.0f)) == Catch::Approx(1.0f));
+
+	// The bottom gap snaps to the nearer end: 60 degrees is past the maximum, 110 is before the
+	// minimum, and neither flips the value across the circle.
+	CHECK(dial.fractionAt(atAngle(60.0f)) == Catch::Approx(1.0f));
+	CHECK(dial.fractionAt(atAngle(110.0f)) == Catch::Approx(0.0f));
+
+	// setValue snaps and clamps exactly like a slider.
+	dial.setRange(0.0f, 100.0f, 10.0f);
+	dial.setValue(37.0f);
+	CHECK(dial.value() == Catch::Approx(40.0f));
+	dial.setValue(1e6f);
+	CHECK(dial.value() == Catch::Approx(100.0f));
+	dial.setValue(-5.0f);
+	CHECK(dial.value() == Catch::Approx(0.0f));
+	CHECK(dial.fraction() == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A dial jumps and drags on the pointer angle", "[gui][dial]")
+{
+	Dial dial;
+	place(dial, 0.0f, 0.0f, 100.0f, 100.0f);
+	dial.setRange(0.0f, 100.0f);
+	int changes = 0;
+	dial.valueChanged.connect([&changes](float) { ++changes; });
+
+	// A press at 12:00 is the half-way value and starts a drag.
+	CHECK(dial.onClick(atAngle(270.0f), 0, 1, 1));
+	CHECK(dial.value() == Catch::Approx(50.0f));
+	CHECK(changes == 1);
+
+	// Dragging follows the pointer while held.
+	dial.onPointerMove(atAngle(135.0f));
+	CHECK(dial.value() == Catch::Approx(0.0f));
+	dial.onPointerMove(atAngle(45.0f));
+	CHECK(dial.value() == Catch::Approx(100.0f));
+	dial.onClick(atAngle(45.0f), 0, 0, 1);
+	CHECK_FALSE(dial.isDown());
+
+	// A release without a press does nothing, and a disabled dial ignores presses.
+	dial.onPointerMove(atAngle(270.0f));
+	CHECK(dial.value() == Catch::Approx(100.0f));
+	dial.setFlag(false, WidgetStateFlag::Enabled);
+	CHECK(dial.onClick(atAngle(270.0f), 0, 1, 1));
+	CHECK(dial.value() == Catch::Approx(100.0f));
+}
+
+TEST_CASE("A dial draws its face, its ticks and its needle", "[gui][dial]")
+{
+	DialRenderer renderer;
+	Dial dial;
+	place(dial, 0.0f, 0.0f, 120.0f, 120.0f);
+	dial.setRange(0.0f, 100.0f);
+	dial.setValue(50.0f);
+	dial.render(renderer);
+
+	// One face quad, one line per tick and one needle.
+	CHECK(renderer.quads.size() == 1);
+	const std::size_t ticks = static_cast<std::size_t>(dial.dialStyle().tickCount);
+	REQUIRE(renderer.lines.size() == ticks + 1);
+	CHECK(renderer.lines.back().colour == dial.dialStyle().pointer);
+	// The needle points straight up at half, in screen space that is a negative y offset.
+	CHECK(renderer.lines.back().position[1].x == Catch::Approx(dial.centre().x).margin(0.5f));
+	CHECK(renderer.lines.back().position[1].y < dial.centre().y);
+
+	// The tip agrees with the recorded needle.
+	CHECK(dial.pointerTip().y < dial.centre().y);
+
+	// A disabled dial paints the disabled face.
+	dial.setFlag(false, WidgetStateFlag::Enabled);
+	renderer.quads.clear();
+	dial.render(renderer);
+	REQUIRE(renderer.quads.size() == 1);
+	CHECK(renderer.quads[0].colour == dial.dialStyle().faceDisabled);
+}

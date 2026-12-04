@@ -37,7 +37,7 @@
  * (`parseThemeElement`, `parseThemeTextRole`, `parseThemeAtlasRecipe`), so the
  * vocabulary lives next to the enums instead of in the loader.
  */
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <string>
 #include <string_view>
 #include <vector>

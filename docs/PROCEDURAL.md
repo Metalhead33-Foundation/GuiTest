@@ -7,7 +7,7 @@ strings" rule, what was salvaged from the old trees and what was deliberately dr
 structured-pattern primitives and the natural-material library that compose them.
 The API reference lives in the headers ([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp),
 `Lotte/Procedural/*`,
-[`LteThemeDefinition.hpp`](../Lotte/Gui/LteThemeDefinition.hpp)); the module pages list
+[`LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp)); the module pages list
 what exists and what is still a TODO.
 
 ## 1. The two hard rules
@@ -253,7 +253,7 @@ them, and clearing it puts them back on their own colours.
 
 A theme document is JSON, but JSON has no vocabulary for typography: a font stack, a
 size in `pt` or `em`, a colour, a padding and a border width are exactly what CSS already
-names, resolves and cascade-resolves. So the theme borrows them (`Lotte/Gui/LteThemeCss`):
+names, resolves and cascade-resolves. So the theme borrows them (`Lotte/Gui/Core/LteThemeCss`):
 
 | CSS | Becomes |
 |---|---|
@@ -301,7 +301,7 @@ resolution: those are layout decisions that run once per theme.
   the painter and the lighting pass.
 - [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
-- [`Lotte/Gui/LteThemeDefinition.hpp`](../Lotte/Gui/LteThemeDefinition.hpp) - the theme
+- [`Lotte/Gui/Core/LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp) - the theme
   data form and `DefinitionTheme`.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) - the comment and note-tree policy this note
   follows.

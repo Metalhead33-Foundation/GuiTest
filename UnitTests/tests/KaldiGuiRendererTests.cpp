@@ -13,7 +13,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <Lotte/Gui/LteKaldiGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteKaldiGuiRenderer.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <optional>
 #include <span>

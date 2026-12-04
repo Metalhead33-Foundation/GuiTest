@@ -49,9 +49,9 @@
 #include <Lotte/Text/LteMarkupColour.hpp>
 #include <Lotte/Text/LteTextLayout.hpp>
 #include <Lotte/Text/LteFontAtlas.hpp>
-#include <Lotte/Gui/LteGuiVertex.hpp>
-#include <Lotte/Gui/LteGuiRenderer.hpp>
-#include <Lotte/Gui/LteGuiRenderCache.hpp>
+#include <Lotte/Gui/Core/LteGuiVertex.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderCache.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Haruka/Core/HrkPlayable.hpp>
 #include <Haruka/FX/HrkEffectSlot.hpp>

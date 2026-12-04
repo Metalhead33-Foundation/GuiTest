@@ -34,7 +34,7 @@
  * skips that many frames. A step is applied once per frame, and the run ends when the list is
  * exhausted - so a script cannot race the renderer.
  */
-#include <Lotte/Gui/LteKeyEvent.hpp>
+#include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <string>

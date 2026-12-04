@@ -10,8 +10,8 @@
 #include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
-#include <Lotte/Gui/LteCursor.hpp>
-#include <Lotte/Gui/LteKaldiGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteCursor.hpp>
+#include <Lotte/Gui/Core/LteKaldiGuiRenderer.hpp>
 #include <Lotte/Text/LteFontRepository.hpp>
 #include <Lotte/Text/LteTextLayout.hpp>
 #include <Lotte/Text/LteTextRenderer.hpp>
