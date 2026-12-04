@@ -420,6 +420,14 @@ the same child even outside, which is the splitter's press path with a different
 property on *any* widget still needs a parent pointer and an ordered child list in the tree; the
 container is how the layout arrives without that engine.
 
+**Anchoring** is the same container trade for free rectangles: `AnchorPanel` has an ordered child
+list too, but each child names edges instead of consuming them. It captures the child's four margins
+when the child is added, then preserves them on every resize: one `Left` keeps the left margin and
+the width, `Left | Right` keeps both margins and stretches, and no anchor leaves the axis alone.
+`setChildAnchors()` recaptures from where the child actually is, so "move it, then anchor it" is the
+authoring order. A per-widget `Anchor` property is still the parent-pointer engine; the container is
+the behaviour without the tree rewrite.
+
 A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
 lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
 pop-up host, and feeds it the hovered widget and the frame delta. The clock has three states -
@@ -489,15 +497,16 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 ## 13. What is next, in order
 
 1. **A general layout engine**: a parent pointer and an ordered child list in the tree, so `Dock`
-   and `Anchor` can become properties of any widget; `DockPanel` is the container-level answer.
+   and `Anchor` can become properties of any widget; `DockPanel`/`AnchorPanel` are the container
+   answers.
 2. **A Unicode word-break table** and the editor's pointer cursor/right-click menu: the ASCII
    approximation and horizontal scrolling are in place.
 3. **Menu details**: Left/Right between bar titles, merge actions and a balloon tooltip.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
-(§10), the splitter, docking and the tooltip, including its title line and `ShowAlways` (§11), text
-selection, undo, word editing and horizontal scrolling (§12), variable list row heights and row icons
+(§10), the splitter, docking, anchoring and the tooltip, including its title line and `ShowAlways`
+(§11), text selection, undo, word editing and horizontal scrolling (§12), variable list row heights and row icons
 (§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
 (§4.5).
 
@@ -516,7 +525,7 @@ usable in-game GUI.
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
   `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
-  `LteDockPanel.hpp` - the declarations this note describes.
+  `LteDockPanel.hpp`, `LteAnchorPanel.hpp` - the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row
