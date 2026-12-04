@@ -479,17 +479,27 @@ ASCII alphanumeric plus `_`, with every non-ASCII code point treated as a letter
 that is exact for the Latin/Cyrillic/Greek case and never splits a composed character, until a
 Unicode break table replaces it.
 
+**Horizontal scrolling is a view offset, not a second buffer.** The field keeps one number in pixels,
+shifts the block it hands the painter, and clips to the content rectangle; `ensureCaretVisible()` runs
+before every paint so typing and caret movement can never leave the caret outside the view. The
+logical block and `paintedBlock()` stay unshifted, which is why `indexAtPoint()` can add the same
+offset back and a click lands on the character under the pointer rather than the one at the old
+origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
+
 ## 13. What is next, in order
 
 1. **A general layout engine**: a parent pointer and an ordered child list in the tree, so `Dock`
    and `Anchor` can become properties of any widget; `DockPanel` is the container-level answer.
-2. **Editor scrolling and word breaks**: horizontal scrolling and a Unicode break table.
+2. **A Unicode word-break table** and the editor's pointer cursor/right-click menu: the ASCII
+   approximation and horizontal scrolling are in place.
+3. **Menu details**: Left/Right between bar titles, merge actions and a balloon tooltip.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
 (§10), the splitter, docking and the tooltip, including its title line and `ShowAlways` (§11), text
-selection, undo and word editing (§12), variable list row heights and row icons (§4), per-cell
-list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+selection, undo, word editing and horizontal scrolling (§12), variable list row heights and row icons
+(§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
+(§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

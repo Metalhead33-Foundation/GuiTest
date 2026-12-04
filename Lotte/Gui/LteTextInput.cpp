@@ -103,6 +103,48 @@ void TextInput::setCaret(std::size_t offset)
 	setCaretInternal(offset, false);
 }
 
+void TextInput::setHorizontalScroll(float offset)
+{
+	const float maximum = maximumHorizontalScroll();
+	scrollOffset = std::clamp(offset, 0.0f, maximum);
+}
+
+float TextInput::maximumHorizontalScroll() const
+{
+	if (!measurer || buffer.empty()) {
+		return 0.0f;
+	}
+	const float contentWidth = std::max(size().x - 2.0f * std::max(style.padding.x, 0.0f),
+										0.0f);
+	float widest = 0.0f;
+	std::size_t begin = 0;
+	while (begin <= buffer.size()) {
+		const std::size_t end = lineEnd(buffer, begin);
+		widest = std::max(widest, measurer(buffer.substr(begin, end - begin), textAttributes).x);
+		if (end >= buffer.size()) {
+			break;
+		}
+		begin = end + 1;
+	}
+	return std::max(widest - contentWidth, 0.0f);
+}
+
+void TextInput::ensureCaretVisible(float contentWidth)
+{
+	if (!measurer || buffer.empty()) {
+		scrollOffset = 0.0f;
+		return;
+	}
+	const std::size_t begin = lineStart(buffer, caretOffset);
+	const float caretX = measurer(buffer.substr(begin, caretOffset - begin), textAttributes).x;
+	if (caretX < scrollOffset) {
+		scrollOffset = caretX;
+	} else if (contentWidth > 0.0f && caretX > scrollOffset + contentWidth) {
+		scrollOffset = caretX - contentWidth;
+	}
+	scrollOffset = std::clamp(scrollOffset, 0.0f, maximumHorizontalScroll());
+}
+
 std::size_t TextInput::snapForward(std::size_t offset) const
 {
 	offset = std::min(offset, buffer.size());
@@ -807,7 +849,7 @@ std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
 		begin = lineEnd(buffer, begin) + 1;
 	}
 	const std::size_t end = std::min(lineEnd(buffer, begin), buffer.size());
-	const float x = offset.x - boxMin.x;
+	const float x = offset.x - boxMin.x + scrollOffset;
 
 	// Nearest code-point boundary, measured from the line's start: clicking the left half of a
 	// character puts the caret before it, the right half after it.
@@ -930,8 +972,20 @@ void TextInput::render(GuiRenderer& renderer)
 	// the field only says which bytes and what colour. An empty range is the caret case.
 	painted.selection = hasSelection() ? selection() : TextRange {};
 	painted.selectionColour = hasFocus() ? style.selection : style.selectionInactive;
+	ensureCaretVisible(painted.bottomRight.x - painted.topLeft.x);
 	if (painter) {
-		painter(painted, renderer);
+		// The painted block keeps the logical (unscrolled) box so hit-testing can add the same
+		// offset; the copy handed to the painter is shifted, and the content rectangle clips both
+		// the glyphs and the selection plate at the frame's edge.
+		TextBlock view = painted;
+		view.topLeft.x -= scrollOffset;
+		view.bottomRight.x -= scrollOffset;
+		const Gfx::PixelRect clip { painted.topLeft.x, painted.topLeft.y,
+			std::max(painted.bottomRight.x - painted.topLeft.x, 0.0f),
+			std::max(painted.bottomRight.y - painted.topLeft.y, 0.0f) };
+		renderer.pushClip(clip);
+		painter(view, renderer);
+		renderer.popClip();
 	}
 }
 

@@ -233,3 +233,74 @@ TEST_CASE("A double click selects the word under the pointer", "[gui][textinput]
 	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 0, 2));
 }
 
+TEST_CASE("A long field scrolls horizontally and keeps the caret visible",
+		  "[gui][textinput][scroll]")
+{
+	class ClipRenderer : public GuiRenderer {
+	public:
+		int pushes = 0;
+		int pops = 0;
+		Lotte::Gfx::PixelRect clip;
+		bool supportsClipping() const noexcept override { return true; }
+		void pushClip(const Lotte::Gfx::PixelRect& rect) override { ++pushes; clip = rect; }
+		void popClip() override { ++pops; }
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle&) override {}
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad&) override {}
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	TextInput field;
+	field.setText("abcdefghijklmnopqrst");
+	field.setTextMeasurer(tenByTwenty);
+	place(field, 0.0f, 0.0f, 100.0f, 30.0f);
+	field.setFocus(true);
+	std::vector<TextBlock> painted;
+	field.setPainter([&painted](const TextBlock& block, GuiRenderer&) {
+		painted.push_back(block);
+	});
+	ClipRenderer renderer;
+
+	// The caret starts at the end, so the first paint reveals it: 20 characters are 200 px and the
+	// content box is 100 - 2 * 6 = 88.
+	REQUIRE(painted.empty());
+	field.render(renderer);
+	REQUIRE(painted.size() == 1);
+	CHECK(field.horizontalScroll() == 112.0f);
+	CHECK(painted[0].topLeft.x == 6.0f - 112.0f);
+	CHECK(field.paintedBlock().topLeft.x == 6.0f);
+	CHECK(renderer.pushes == 1);
+	CHECK(renderer.pops == 1);
+	CHECK(renderer.clip.x == 6.0f);
+	CHECK(renderer.clip.width == 88.0f);
+
+	// Moving the caret to the start scrolls back; moving it to the right edge only scrolls as far
+	// as the caret, not to the end of the buffer.
+	field.setCaret(0);
+	painted.clear();
+	field.render(renderer);
+	REQUIRE(painted.size() == 1);
+	CHECK(field.horizontalScroll() == 0.0f);
+	field.setCaret(9);
+	painted.clear();
+	field.render(renderer);
+	CHECK(field.horizontalScroll() == 2.0f); // 90 px caret - 88 px viewport
+
+	// A host-driven offset clamps to the widest line, and a click maps through the same offset.
+	field.setCaret(5);
+	field.setHorizontalScroll(1000.0f);
+	CHECK(field.horizontalScroll() == 112.0f);
+	field.setHorizontalScroll(50.0f);
+	painted.clear();
+	field.render(renderer);
+	CHECK(field.horizontalScroll() == 50.0f);
+	CHECK(field.onClick(glm::fvec2(6.0f, 10.0f), 0, 1, 1));
+	CHECK(field.caret() == 5);
+	CHECK(field.onClick(glm::fvec2(6.0f, 10.0f), 0, 0, 1));
+}

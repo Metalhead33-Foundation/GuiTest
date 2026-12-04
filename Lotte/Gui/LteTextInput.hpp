@@ -51,11 +51,19 @@
  * field calls the two callbacks @ref Lotte::Gui::TextInput::setClipboard installs and never opens a
  * platform clipboard.
  *
+ * @section lte_textinput_scroll Horizontal scroll
+ *
+ * A buffer wider than the field is shifted by `horizontalScroll()` pixels at paint time and clipped
+ * to the content rectangle. `ensureCaretVisible()` runs before every paint: it scrolls left to the
+ * caret when typing or moving would leave it outside, clamps to the widest line, and keeps the
+ * logical `paintedBlock()` box (and therefore pointer hit-testing) in unshifted coordinates.
+ * `setHorizontalScroll()` lets a host drive the same offset from a scrollbar.
+ *
  * @section lte_textinput_deferred Deferred, on purpose
  *
  * - **The pointer cursor** changing over the field, and the right-click Copy/Paste menu.
- * - **Word and paragraph selection** on a double click, and Control+arrow movement - both need a
- *   text break iterator, which is a text-layer question rather than a field one.
+ * - **A Unicode word-break table**: word movement/selection uses ASCII alphanumerics plus `_` and
+ *   treats every non-ASCII code point as a letter, which is an approximation rather than a table.
  * - **Blinking**: `timedUpdate()` toggles `caretVisible()`, but nothing schedules it yet; the
  *   painter draws what the block says, so a host that never calls `timedUpdate()` gets a solid
  *   caret instead of a blinking one.
@@ -165,6 +173,10 @@ public:
 	void tick(float deltaSeconds) { timedUpdate(deltaSeconds); }
 	/** @brief The block handed to the painter on the last @ref render, for tests and hosts. */
 	const TextBlock& paintedBlock() const noexcept { return painted; }
+	/** @brief Horizontal scroll offset, in pixels, kept in sync with the caret at paint time. */
+	float horizontalScroll() const noexcept { return scrollOffset; }
+	/** @brief Sets the horizontal offset, clamped to the widest line; useful for a host scrollbar. */
+	void setHorizontalScroll(float offset);
 	///@}
 
 	/// @name Selection
@@ -376,6 +388,10 @@ private:
 	void truncateToLimit(std::string& text) const;
 	/** @brief Byte offset nearest to a widget-local pointer position. */
 	std::size_t indexAtPoint(const glm::fvec2& offset) const;
+	/** @brief Scrolls so the caret is inside @p contentWidth, clamped to the widest line. */
+	void ensureCaretVisible(float contentWidth);
+	/** @brief The largest horizontal offset the current text needs, in pixels. */
+	float maximumHorizontalScroll() const;
 	/** @brief Reports a selection change since @p before, if it changed. */
 	void notifySelection(const TextRange& before);
 	/** @brief Steps the caret by one code point; @p direction is `-1` or `+1`. */
@@ -429,6 +445,8 @@ private:
 	std::vector<Snapshot> redoHistory;
 	/** @brief Caret byte offset; the moving end of the selection. */
 	std::size_t caretOffset = 0;
+	/** @brief Horizontal scroll offset in pixels; zero means the line starts at the box's left. */
+	float scrollOffset = 0.0f;
 	/**
 	 * @brief The fixed end of the selection.
 	 *
