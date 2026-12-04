@@ -432,3 +432,74 @@ TEST_CASE("A widget can override the tooltip clock", "[gui][tooltip][delay]")
 	tip.tick(0.5f);
 	CHECK(tip.isShown());
 }
+
+TEST_CASE("A themed balloon draws its tail from the tooltip skin", "[gui][tooltip][balloon][theme]")
+{
+	class TailTheme : public Theme {
+	public:
+		std::string_view name() const override { return "tail"; }
+		std::optional<ThemeSkin> skin(ThemeElement element, WidgetState) const override
+		{
+			if (element != ThemeElement::ToolTip) {
+				return std::nullopt;
+			}
+			ThemeSkin value;
+			value.binding.texture = 1u;
+			value.uv[0] = glm::fvec2(0.0f);
+			value.uv[1] = glm::fvec2(1.0f);
+			value.tint = glm::fvec4(0.8f, 0.9f, 1.0f, 1.0f);
+			value.sourceSize = glm::fvec2(32.0f);
+			return value;
+		}
+		Lotte::Text::TextAttributes textStyle(ThemeTextRole, WidgetState) const override
+		{
+			return {};
+		}
+		ThemeMetrics metrics(ThemeElement) const override { return {}; }
+	};
+	class TextureRecorder : public GuiRenderer {
+	public:
+		std::vector<ColouredTexturedQuad> textured;
+		std::vector<ColouredTriangle> triangles;
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle& triangle) override { triangles.push_back(triangle); }
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad& quad) override { textured.push_back(quad); }
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	TailTheme theme;
+	ToolTip tip;
+	ToolTipStyle style;
+	style.initialDelay = 0.5f;
+	style.balloon = true;
+	style.tailHeight = 6.0f;
+	style.tailWidth = 14.0f;
+	style.minimumWidth = 48.0f;
+	style.minimumHeight = 22.0f;
+	tip.setToolTipStyle(style);
+	tip.setTextMeasurer(eightBySixteen);
+	tip.setTheme(&theme);
+	tip.setBounds(glm::fvec2(0.0f), glm::fvec2(800.0f, 600.0f));
+	Label target;
+	place(target, 100.0f, 100.0f, 200.0f, 130.0f);
+	target.setToolTip("body");
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+
+	RecordingPainter painter;
+	tip.setTextPainter(painter.painter());
+	TextureRecorder shapes;
+	tip.render(shapes);
+	CHECK(shapes.triangles.empty());
+	// The body's skin plus the one-per-row textured tail.
+	CHECK(shapes.textured.size() >= 7u);
+	CHECK(shapes.textured.back().binding.texture == 1u);
+	CHECK(shapes.textured.back().colour == glm::fvec4(0.8f, 0.9f, 1.0f, 1.0f));
+}

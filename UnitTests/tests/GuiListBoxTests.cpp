@@ -253,3 +253,73 @@ TEST_CASE("A themed list wears its body nine-sliced and keeps its rows off the b
 	CHECK(topLeft.x == Catch::Approx(10.0f + list.listBoxStyle().contentPadding.x));
 	CHECK(bottomRight.x == Catch::Approx(200.0f - 10.0f - list.listBoxStyle().contentPadding.x));
 }
+
+TEST_CASE("A list can read its rows from an item model", "[gui][listbox][model]")
+{
+	auto model = std::make_shared<StringItemModel>(std::vector<std::string> { "one", "two" });
+	ListBox list;
+	list.setModel(model);
+	CHECK(list.model() == model);
+	CHECK(list.itemCount() == 2);
+	CHECK(list.itemText(0) == "one");
+	CHECK(list.itemText(1) == "two");
+	CHECK(list.items().empty());
+	list.setCurrentIndex(1);
+	CHECK(list.currentIndex() == 1);
+
+	// The host changes the backing store, then asks the list to re-clamp.
+	model->setItems({ "one", "two", "three" });
+	list.refreshModel();
+	CHECK(list.itemCount() == 3);
+	CHECK(list.itemText(2) == "three");
+
+	// A model can answer heights; the fixed pitch is the fallback.
+	struct TallModel : ItemModel {
+		int count() const override { return 1; }
+		std::string text(int) const override { return "tall"; }
+		float height(int) const override { return 42.0f; }
+	};
+	list.setModel(std::make_shared<TallModel>());
+	CHECK(list.rowHeight(0) == 42.0f);
+
+	// Stored items are a row source too, and they clear the model.
+	list.setItems({ "back" });
+	CHECK_FALSE(list.model());
+	CHECK(list.itemText(0) == "back");
+}
+
+TEST_CASE("MultiColumn flows rows into columns and pages sideways", "[gui][listbox][multicol]")
+{
+	ListBoxStyle style;
+	style.frameWidth = 0.0f;
+	style.contentPadding = glm::fvec2(0.0f);
+	style.itemHeight = 20.0f;
+	style.columnWidth = 100.0f;
+	style.scrollIndicator = 0.0f;
+	ListBox list;
+	list.setListBoxStyle(style);
+	list.setPosition(glm::fvec2(0.0f), glm::fvec2(200.0f, 100.0f));
+	list.setMultiColumn(true);
+	list.setItems({ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11" });
+	CHECK(list.multiColumn());
+
+	glm::fvec2 topLeft;
+	glm::fvec2 bottomRight;
+	list.rowRect(0, topLeft, bottomRight);
+	CHECK(topLeft == glm::fvec2(0.0f));
+	CHECK(bottomRight == glm::fvec2(100.0f, 20.0f));
+	list.rowRect(5, topLeft, bottomRight);
+	CHECK(topLeft == glm::fvec2(100.0f, 0.0f));
+
+	CHECK(list.indexAt(glm::fvec2(150.0f, 10.0f)) == 5);
+	CHECK(list.indexAt(glm::fvec2(250.0f, 10.0f)) == -1);
+	CHECK(list.indexAt(glm::fvec2(50.0f, 110.0f)) == -1);
+
+	list.setFirstColumn(1);
+	CHECK(list.firstColumn() == 1);
+	list.rowRect(5, topLeft, bottomRight);
+	CHECK(topLeft.x == 0.0f);
+	CHECK(list.indexAt(glm::fvec2(50.0f, 10.0f)) == 5);
+	list.onWheel(1.0f, glm::fvec2(50.0f, 10.0f));
+	CHECK(list.firstColumn() == 1); // clamped: two columns fit
+}

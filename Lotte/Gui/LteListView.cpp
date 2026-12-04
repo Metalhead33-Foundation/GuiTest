@@ -102,11 +102,15 @@ int ListView::columnAt(float x) const
 
 int ListView::rowCount() const
 {
+	if (model()) {
+		return ListBox::rowCount();
+	}
 	return virtualMode ? virtualRowCount : int(cellRows.size());
 }
 
 void ListView::setVirtualRows(int count, RowProvider provider)
 {
+	ListBox::setModel(nullptr);
 	virtualRowCount = std::max(count, 0);
 	rowProvider = std::move(provider);
 	virtualMode = rowProvider != nullptr;
@@ -118,9 +122,27 @@ void ListView::setVirtualRows(int count, RowProvider provider)
 	clampView();
 }
 
+void ListView::setModel(std::shared_ptr<const ItemModel> value)
+{
+	virtualMode = false;
+	rowProvider = nullptr;
+	virtualRowCount = 0;
+	cellRows.clear();
+	drawnCellsRow = -1;
+	drawnCells.clear();
+	ListBox::setModel(std::move(value));
+}
+
 const std::vector<std::string>& ListView::cellsOf(int index) const
 {
 	static const std::vector<std::string> none;
+	if (model()) {
+		if (drawnCellsRow != index) {
+			drawnCells = model()->cells(index);
+			drawnCellsRow = index;
+		}
+		return drawnCells;
+	}
 	if (!virtualMode) {
 		return index >= 0 && index < int(cellRows.size()) ? cellRows[std::size_t(index)] : none;
 	}
@@ -166,7 +188,7 @@ void ListView::setCellText(int row, int column, std::string text)
 {
 	// A virtual row is not the view's to write: the provider owns it, and a silent write into a
 	// scratch buffer would be a change that survives until the next paint.
-	if (virtualMode || row < 0 || row >= rowCount() || column < 0) {
+	if (virtualMode || model() || row < 0 || row >= rowCount() || column < 0) {
 		return;
 	}
 	std::vector<std::string>& cells = cellRows[std::size_t(row)];

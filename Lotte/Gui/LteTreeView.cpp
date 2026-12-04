@@ -128,7 +128,18 @@ void TreeView::rebuildVisible()
 
 void TreeView::setExpanded(TreeNode* node, bool expanded)
 {
-	if (node == nullptr || !node->hasChildren() || node->expanded == expanded) {
+	if (node == nullptr || node->expanded == expanded) {
+		return;
+	}
+	if (expanded) {
+		// The first open is what asks a lazy node for its children; a provider that returns none
+		// leaves a leaf and the expansion is refused rather than showing an empty branch.
+		node->loadChildren();
+		if (!node->hasChildren()) {
+			node->expanded = false;
+			return;
+		}
+	} else if (!node->hasChildren()) {
 		return;
 	}
 	TreeNode* current = currentNode();

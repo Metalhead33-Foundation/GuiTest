@@ -396,3 +396,23 @@ TEST_CASE("A list view cell can carry an icon that shifts its text", "[gui][list
 	view.setRows({ { "New", "4", "row" } });
 	CHECK_FALSE(view.cellIcon(0, 0).visible());
 }
+
+TEST_CASE("A list view reads its cells from an item model", "[gui][listview][model]")
+{
+	struct CellModel : ItemModel {
+		int count() const override { return 1; }
+		std::string text(int) const override { return "Alpha"; }
+		std::vector<std::string> cells(int) const override { return { "Alpha", "7", "row" }; }
+	};
+	ListView view;
+	view.setColumns({ { "Name", 100.0f, LabelAlign::Left },
+					  { "Count", 60.0f, LabelAlign::Right } });
+	view.setModel(std::make_shared<CellModel>());
+	CHECK(view.itemCount() == 1);
+	CHECK(view.cellText(0, 0) == "Alpha");
+	CHECK(view.cellText(0, 1) == "7");
+	CHECK(view.itemText(0) == "Alpha");
+	// A model is read-only through the view; the host owns the cells.
+	view.setCellText(0, 0, "changed");
+	CHECK(view.cellText(0, 0) == "Alpha");
+}

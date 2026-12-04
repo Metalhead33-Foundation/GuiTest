@@ -48,6 +48,7 @@
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,8 @@ struct ListBoxStyle {
 	glm::fvec4 itemTextHover { 1.00f, 0.92f, 0.62f, 1.0f };
 	/** @brief Row pitch in pixels. */
 	float itemHeight = 26.0f;
+	/** @brief Width of one column in @ref Lotte::Gui::ListBox::setMultiColumn mode. */
+	float columnWidth = 140.0f;
 	/**
 	 * @brief Breathing room between the frame's inner edge and the rows, in pixels.
 	 *
@@ -136,6 +139,67 @@ struct ListRowIcon {
 };
 
 /**
+ * @brief Read-only row source a list-like control can display without owning the strings.
+ *
+ * The default list still stores its own `std::vector<std::string>`; this interface is for a host
+ * that already has a model (a document, a database page, a script object). The list asks only for
+ * the rows it is about to draw, exactly like the virtual-row provider, but the model also answers
+ * icons, per-row heights and the cells a `ListView` shows.
+ *
+ * A model is shared and const. Mutating the backing store is the host's business; after such a
+ * change it calls @ref ListBox::refreshModel() so the selection and the viewport re-clamp.
+ */
+class MH_LOTTE_API ItemModel
+{
+public:
+	virtual ~ItemModel() = default;
+
+	/** @brief Number of rows. */
+	virtual int count() const = 0;
+	/** @brief One row's text. */
+	virtual std::string text(int index) const = 0;
+	/** @brief One row's icon; the default is no icon. */
+	virtual ListRowIcon icon(int index) const
+	{
+		(void)index;
+		return {};
+	}
+	/** @brief A row height in pixels; zero or less means the list's fixed pitch. */
+	virtual float height(int index) const
+	{
+		(void)index;
+		return 0.0f;
+	}
+	/** @brief One row's cells for a list view; the default is the row's text as one cell. */
+	virtual std::vector<std::string> cells(int index) const { return { text(index) }; }
+};
+
+/** @brief The default `ItemModel`: a vector of strings owned by the model. */
+class MH_LOTTE_API StringItemModel : public ItemModel
+{
+public:
+	/** @brief Creates an empty model. */
+	StringItemModel() = default;
+	/** @brief Creates a model from explicit rows. */
+	explicit StringItemModel(std::vector<std::string> rows) : rowTexts(std::move(rows)) {}
+
+	/** @brief Replaces the rows. */
+	void setItems(std::vector<std::string> rows) { rowTexts = std::move(rows); }
+	/** @brief The stored rows. */
+	const std::vector<std::string>& items() const noexcept { return rowTexts; }
+
+	int count() const override { return int(rowTexts.size()); }
+	std::string text(int index) const override
+	{
+		return index >= 0 && index < int(rowTexts.size()) ? rowTexts[std::size_t(index)]
+														 : std::string();
+	}
+
+private:
+	std::vector<std::string> rowTexts;
+};
+
+/**
  * @brief A vertical list of text rows with one current row.
  *
  * Input arrives through @ref onClick() for a press and for the drag in between, through
@@ -161,8 +225,19 @@ public:
 	 * a shorter list cannot leave the viewport past its end.
 	 */
 	void setItems(std::vector<std::string> items);
-	/** @brief The stored row texts; empty for a virtual list, which holds none. */
+	/** @brief The stored row texts; empty when a model or a virtual source supplies the rows. */
 	const std::vector<std::string>& items() const noexcept { return rowTexts; }
+	/**
+	 * @brief Replaces the row source with a shared model; null returns to the stored strings.
+	 *
+	 * A model is not copied. Its `count()`, `text()`, `icon()` and `height()` answers are asked
+	 * lazily, and `setItems()` clears it, because a list has one row source at a time.
+	 */
+	virtual void setModel(std::shared_ptr<const ItemModel> value);
+	/** @brief The installed model, or null when the list owns its strings. */
+	const std::shared_ptr<const ItemModel>& model() const noexcept { return itemModel; }
+	/** @brief Re-clamps the selection and viewport after a model changed its contents. */
+	void refreshModel();
 	/** @brief Number of rows, stored or virtual. */
 	std::size_t itemCount() const { return std::size_t(std::max(rowCount(), 0)); }
 	/** @brief One row's text, or an empty string for an index that does not exist. */
@@ -231,6 +306,14 @@ public:
 	int topIndex() const noexcept { return top; }
 	/** @brief Scrolls so @p index is the first visible row, clamped. */
 	void setTopIndex(int index);
+	/** @brief True when rows flow top-to-bottom and then into the next column. */
+	bool multiColumn() const noexcept { return multiColumnMode; }
+	/** @brief Enables flowing columns; the viewport keeps its row pitch and uses style.columnWidth. */
+	void setMultiColumn(bool enabled);
+	/** @brief The first column shown, for horizontal paging. */
+	int firstColumn() const noexcept { return firstColumnIndex; }
+	/** @brief Scrolls so @p column is the first visible column, clamped. */
+	void setFirstColumn(int column);
 	/** @brief How many whole rows fit in the current rectangle. */
 	int visibleCount() const;
 	/** @brief Total height of all rows, in pixels. */
@@ -396,6 +479,14 @@ private:
 	float rowOffset(int index) const;
 	/** @brief The height the rows may occupy, in pixels. */
 	float viewportHeight() const noexcept;
+	/** @brief Rows that fit in one MultiColumn column. */
+	int multiRowsPerColumn() const;
+	/** @brief Total columns in MultiColumn mode. */
+	int multiColumnCount() const;
+	/** @brief Columns that fit across the viewport. */
+	int visibleColumnCount() const;
+	/** @brief Clamps @ref firstColumnIndex to the current rows and width. */
+	void clampColumn();
 
 	/**
 	 * @brief The one place a press or a step becomes a selection change.
@@ -408,6 +499,12 @@ private:
 
 	/** @brief Row texts, in display order. */
 	std::vector<std::string> rowTexts;
+	/** @brief Optional shared row source; when set, @ref rowTexts is ignored. */
+	std::shared_ptr<const ItemModel> itemModel;
+	/** @brief Scratch storage for @ref rowText when the model answers by value. */
+	mutable std::string modelRowText;
+	/** @brief Scratch icon for @ref rowIcon when the model answers by value. */
+	mutable ListRowIcon modelRowIcon;
 	/** @brief One flag per row: the selection is a set, and the row count is its size. */
 	std::vector<bool> selectedRows;
 	/** @brief Optional per-row heights; empty means the style's fixed pitch. */
@@ -422,6 +519,10 @@ private:
 	int current = -1;
 	/** @brief The first fully visible row. */
 	int top = 0;
+	/** @brief True when rows flow into columns instead of one vertical strip. */
+	bool multiColumnMode = false;
+	/** @brief First visible column in MultiColumn mode. */
+	int firstColumnIndex = 0;
 	/** @brief The row under the pointer, or `-1`. */
 	int hover = -1;
 	/** @brief The painter the rows are drawn through. */

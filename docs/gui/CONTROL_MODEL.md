@@ -73,6 +73,19 @@ derived - `visibleCount()`, `contentHeight()`, `maximumTopIndex()` - and `ensure
 single place that reconciles the selection with the viewport. A list shorter than its box, an empty
 list and a list whose items shrank all fall out of the arithmetic instead of needing a special case.
 
+**The rows need not live in the list.** `ItemModel` answers `count()`, `text()`, `icon()`, `height()`
+and `cells()`, and `ListBox::setModel()` installs one shared const model; `StringItemModel` is only
+the vector-backed default. The list still asks lazily, so a database page or a script object can be
+the source, `refreshModel()` is the host's signal after a mutation, and `setItems()` returns to owned
+strings. `ListView` reads its columns from `ItemModel::cells()`, which is why one model can feed a
+plain list and a detail view.
+
+**MultiColumn is a flow, not a second list.** `setMultiColumn(true)` keeps the same current row and
+selection, but `rowRect()` and `indexAt()` map that row to `(column, row-in-column)` using
+`ListBoxStyle::columnWidth` and the rows that fit vertically. `firstColumn()`/`setFirstColumn()` page
+sideways and the wheel becomes horizontal; the vertical scroll indicator is suppressed because there
+is nothing vertical to indicate.
+
 The selection itself is a **set**, with one bit per row, and `SelectionMode` is the policy over it:
 `NoSelection` (the current row is only the keyboard position), `One` (a drop-down), `MultiSimple` (a
 press toggles) and `MultiExtended` (Shift ranges from an anchor, Control toggles, a plain press picks
@@ -205,6 +218,11 @@ the triangle toggles without selecting and consumes its release, so the toggle i
 activation; a double click toggles the row. The expander is a flat triangle in `TreeViewStyle`, the
 icon is the same `ListRowIcon` a list row uses, and the caption starts after the reserved gutter
 (so a leaf lines up with its expandable siblings).
+
+A **lazy node** says it may have children through `TreeNode::childLoader` before any child exists.
+`hasChildren()` therefore answers "children or a pending loader", and the first expansion runs the
+loader once and replaces the child vector; a loader that returns none leaves a leaf and the expansion
+is refused. Collapsing and reopening never calls it again, and selection identity is still the node.
 
 The tab strip is the other half of "pages": `Tabber` already owns its pages and switches their
 visibility through the `RadioGroup` that owns the exclusive headers. The missing half was the
@@ -437,8 +455,9 @@ children are skipped, padding insets the whole rectangle, and a strip larger tha
 instead of inverting. The panel forwards a press to the topmost child under it and the release to
 the same child even outside, which is the splitter's press path with a different layout. `Widget` now carries
 `parent()`, `dock()`, `dockSize()` and `anchors()`; `LayoutPanel` reads those properties instead of a
-per-child table, so a widget can state how it wants to be placed. The tree still has no universal
-layout pass: a container applies the properties it understands.
+per-child table, so a widget can state how it wants to be placed. The universal `layoutTree()` pass
+now asks every `Widget` for its own layout, so a custom container participates without a per-type
+table in the scene.
 
 **Anchoring** is the same container trade for free rectangles: `AnchorPanel` has an ordered child
 list too, but each child names edges instead of consuming them. It captures the child's four margins
@@ -487,7 +506,10 @@ press, key and wheel, so the press still reaches the control underneath. The bod
 on code points, so a hint cannot spill out of its frame. A title line (`Widget::toolTipTitle()`) is
 drawn bold above the caption, and a title-only hint is valid. `Widget::setToolTipIcon()` adds an
 info/warning/error square, and `ToolTipStyle::balloon` adds a triangular tail that points at the
-target and flips with the body. `Widget::setShowToolTipAlways(true)` maps the reference's `ShowAlways`
+target and flips with the body. A themed body also themes the tail: it is rasterised as one-pixel
+textured rows sampled from the body skin, because the renderer has no textured-triangle primitive and
+a flat triangle beside a nine-sliced body never matches.
+`Widget::setShowToolTipAlways(true)` maps the reference's `ShowAlways`
 to the policy this scene can express: the shown hint ignores `autoPopDelay` until the pointer leaves,
 because a single active scene has no inactive-window state to bypass. A widget can override the three
 delays with `setToolTipDelays()`; negative values fall back to the shared style, and the shown hint
@@ -564,17 +586,22 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **A fully themed balloon skin**: the flat tail, icon, title, per-widget delays and `ShowAlways`
-   are in place; skinning the tail beyond the flat fill remains.
+1. **`ListView` groups, column reordering and a second column block**: the detail view, virtual
+   rows and per-cell images are in place; these are presentation extensions, not row-engine gaps.
+2. **Tree drag-and-drop, check boxes and selection that survives a collapse**: lazy loading is in
+   place; these are host policies over `nodeAt()`.
+3. **`AutoSize`/`PreferredSize` for controls beyond a label or a button**: the layout pass places
+   docked/anchored children; intrinsic sizing for every composite is a separate contract.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs, merges,
-the merge coordinator and command routing (§10), the splitter, docking, anchoring, `LayoutPanel`, the
-parent pointer, `layoutTree`, suspension, root parentage/z-order/root layout and the tooltip (title,
-icon, balloon, per-widget delays and `ShowAlways`) (§11), text selection, undo, word editing (with the Unicode range
-table and `WordSegmenter`/`DictionarySegmenter`), horizontal scrolling, the right-click menu and the
-pointer cursor (§12), variable list row heights and row icons (§4), per-cell list-view images and tooltip wrapping
-(§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` for label/button (§4.4), menus, mnemonics, overflow, row
+glyphs, merges, the merge coordinator and command routing (§10), the splitter, docking, anchoring,
+`LayoutPanel`, the parent pointer, `layoutTree`, suspension, root parentage/z-order/root layout and
+the tooltip (title, icon, textured balloon, per-widget delays and `ShowAlways`) (§11), text selection,
+undo, word editing (with the Unicode range table and `WordSegmenter`/`DictionarySegmenter`), horizontal
+scrolling, the right-click menu and the pointer cursor (§12), variable list row heights, row icons,
+`ItemModel`/`StringItemModel`, `MultiColumn` and lazy tree children (§4), per-cell list-view images and
+tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

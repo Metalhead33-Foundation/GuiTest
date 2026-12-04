@@ -260,3 +260,35 @@ TEST_CASE("A tree's Right and Left keys expand, enter, collapse and back out", "
 	CHECK(tree.currentNode() == model.rootB.get());
 }
 
+TEST_CASE("A lazy tree asks for children only on the first expansion", "[gui][tree][lazy]")
+{
+	TreeView tree;
+	auto root = TreeNode::make("root");
+	int calls = 0;
+	root->childLoader = [&calls] {
+		++calls;
+		return std::vector<std::shared_ptr<TreeNode>> { TreeNode::make("child") };
+	};
+	CHECK(root->hasChildren());
+	CHECK_FALSE(root->childrenLoaded);
+	tree.addRoot(root);
+	CHECK(tree.visibleNodeCount() == 1);
+
+	tree.setExpanded(root.get(), true);
+	CHECK(calls == 1);
+	CHECK(root->childrenLoaded);
+	CHECK(root->children.size() == 1);
+	CHECK(tree.visibleNodeCount() == 2);
+	CHECK(tree.nodeAt(1)->text == "child");
+
+	tree.setExpanded(root.get(), false);
+	tree.setExpanded(root.get(), true);
+	CHECK(calls == 1);
+
+	auto empty = TreeNode::make("empty");
+	empty->childLoader = [] { return std::vector<std::shared_ptr<TreeNode>> {}; };
+	tree.addRoot(empty);
+	tree.setExpanded(empty.get(), true);
+	CHECK_FALSE(tree.isExpanded(empty.get()));
+	CHECK_FALSE(empty->hasChildren());
+}

@@ -57,6 +57,7 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -73,6 +74,9 @@ namespace Gui {
  * and the node is the stable identity.
  */
 struct TreeNode {
+	/** @brief Supplies children the first time an expandable node is opened. */
+	using ChildLoader = std::function<std::vector<std::shared_ptr<TreeNode>>()>;
+
 	/** @brief Caption shown on the row, UTF-8. */
 	std::string text;
 	/** @brief Whether the children are currently unfolded. */
@@ -81,9 +85,31 @@ struct TreeNode {
 	ListRowIcon icon;
 	/** @brief Child nodes, in display order. */
 	std::vector<std::shared_ptr<TreeNode>> children;
+	/** @brief Called once when the node is first expanded, unless it already has children. */
+	ChildLoader childLoader;
+	/** @brief True once @ref childLoader has run (or the node never had one). */
+	bool childrenLoaded = false;
 
-	/** @brief True when the node has at least one child. */
-	bool hasChildren() const noexcept { return !children.empty(); }
+	/** @brief True when the node has children or still has a loader that could supply them. */
+	bool hasChildren() const noexcept
+	{
+		return !children.empty() || (childLoader && !childrenLoaded);
+	}
+
+	/**
+	 * @brief Runs @ref childLoader once, if it is still pending.
+	 * @return True when the loader ran and the node's children were replaced.
+	 */
+	bool loadChildren()
+	{
+		if (childrenLoaded || !childLoader) {
+			return false;
+		}
+		childrenLoaded = true;
+		children = childLoader ? childLoader() : std::vector<std::shared_ptr<TreeNode>>();
+		childLoader = nullptr;
+		return true;
+	}
 	/**
 	 * @brief Creates a node with a caption.
 	 * @param caption Visible row text.

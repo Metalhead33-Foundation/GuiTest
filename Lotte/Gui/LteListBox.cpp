@@ -21,7 +21,19 @@ ListBox::ListBox()
 
 void ListBox::setItems(std::vector<std::string> items)
 {
+	itemModel.reset();
 	rowTexts = std::move(items);
+	clampView();
+}
+
+void ListBox::setModel(std::shared_ptr<const ItemModel> value)
+{
+	itemModel = std::move(value);
+	clampView();
+}
+
+void ListBox::refreshModel()
+{
 	clampView();
 }
 
@@ -55,17 +67,34 @@ void ListBox::setRowIcon(int index, const ListRowIcon& icon)
 const ListRowIcon& ListBox::rowIcon(int index) const noexcept
 {
 	static const ListRowIcon empty;
-	return index >= 0 && index < int(rowIcons.size()) ? rowIcons[std::size_t(index)] : empty;
+	if (index < 0 || index >= rowCount()) {
+		return empty;
+	}
+	if (index < int(rowIcons.size()) && rowIcons[std::size_t(index)].visible()) {
+		return rowIcons[std::size_t(index)];
+	}
+	if (itemModel) {
+		modelRowIcon = itemModel->icon(index);
+		return modelRowIcon;
+	}
+	return empty;
 }
 
 int ListBox::rowCount() const
 {
-	return int(rowTexts.size());
+	return itemModel ? std::max(itemModel->count(), 0) : int(rowTexts.size());
 }
 
 const std::string& ListBox::rowText(int index) const
 {
 	static const std::string empty;
+	if (itemModel) {
+		if (index < 0 || index >= rowCount()) {
+			return empty;
+		}
+		modelRowText = itemModel->text(index);
+		return modelRowText;
+	}
 	return index >= 0 && index < int(rowTexts.size()) ? rowTexts[std::size_t(index)] : empty;
 }
 
@@ -106,14 +135,77 @@ float ListBox::viewportHeight() const noexcept
 	return std::max(size().y - border.y - border.w - padding - contentTopInset(), 0.0f);
 }
 
+int ListBox::multiRowsPerColumn() const
+{
+	const float height = viewportHeight();
+	return std::max(1, int(std::floor(height / std::max(style.itemHeight, 1.0f))));
+}
+
+int ListBox::multiColumnCount() const
+{
+	const int rows = rowCount();
+	if (rows == 0) {
+		return 0;
+	}
+	const int perColumn = std::max(multiRowsPerColumn(), 1);
+	return (rows + perColumn - 1) / perColumn;
+}
+
+int ListBox::visibleColumnCount() const
+{
+	const glm::fvec4 border = frameBorders();
+	const float padding = std::max(style.contentPadding.x, 0.0f) * 2.0f;
+	const float width = std::max(size().x - border.x - border.z - padding, 0.0f);
+	return std::max(1, int(std::floor(width / std::max(style.columnWidth, 1.0f))));
+}
+
+void ListBox::clampColumn()
+{
+	if (!multiColumnMode) {
+		firstColumnIndex = 0;
+		return;
+	}
+	const int maximum = std::max(0, multiColumnCount() - visibleColumnCount());
+	firstColumnIndex = std::clamp(firstColumnIndex, 0, maximum);
+}
+
+void ListBox::setMultiColumn(bool enabled)
+{
+	if (multiColumnMode == enabled) {
+		return;
+	}
+	multiColumnMode = enabled;
+	top = 0;
+	firstColumnIndex = 0;
+	clampView();
+}
+
+void ListBox::setFirstColumn(int column)
+{
+	firstColumnIndex = column;
+	clampColumn();
+}
+
 float ListBox::rowHeight(int index) const
 {
-	const float height = heightProvider ? heightProvider(index) : style.itemHeight;
-	return std::max(height, 1.0f);
+	if (heightProvider) {
+		return std::max(heightProvider(index), 1.0f);
+	}
+	if (itemModel) {
+		const float height = itemModel->height(index);
+		if (height > 0.0f) {
+			return height;
+		}
+	}
+	return std::max(style.itemHeight, 1.0f);
 }
 
 float ListBox::rowOffset(int index) const
 {
+	if (multiColumnMode) {
+		const int row = index % std::max(multiRowsPerColumn(), 1);
+		return float(std::max(row, 0)) * std::max(style.itemHeight, 1.0f);
+	}
 	const int rows = rowCount();
 	if (!heightProvider) {
 		// The fixed pitch is the common case and the virtual list's: a prefix sum is a product, not
@@ -131,6 +223,9 @@ float ListBox::rowOffset(int index) const
 float ListBox::contentHeight() const
 {
 	const int rows = rowCount();
+	if (multiColumnMode) {
+		return float(std::max(multiRowsPerColumn(), 1)) * std::max(style.itemHeight, 1.0f);
+	}
 	if (!heightProvider) {
 		return float(rows) * std::max(style.itemHeight, 1.0f);
 	}
@@ -144,6 +239,9 @@ float ListBox::contentHeight() const
 int ListBox::maximumTopIndex() const
 {
 	const int rows = rowCount();
+	if (multiColumnMode) {
+		return 0;
+	}
 	if (heightProvider) {
 		// Variable rows have no single "rows per viewport": the last row can always be the top one
 		// and still be seen, so the list may scroll that far - unless everything fits, in which case
@@ -171,6 +269,7 @@ void ListBox::clampView()
 	if (mode == SelectionMode::NoSelection) {
 		std::fill(selectedRows.begin(), selectedRows.end(), false);
 	}
+	clampColumn();
 }
 
 void ListBox::selectRow(int index, bool extend, bool toggle, bool scrollIntoView)
@@ -372,6 +471,17 @@ void ListBox::setTopIndex(int index)
 
 void ListBox::ensureVisible(int index)
 {
+	if (multiColumnMode) {
+		const int perColumn = std::max(multiRowsPerColumn(), 1);
+		const int column = std::max(index, 0) / perColumn;
+		const int visible = visibleColumnCount();
+		if (column < firstColumnIndex) {
+			setFirstColumn(column);
+		} else if (column >= firstColumnIndex + visible) {
+			setFirstColumn(column - visible + 1);
+		}
+		return;
+	}
 	if (!heightProvider) {
 		// Fixed pitch: the old O(1) arithmetic, and the only path a million-row virtual list takes.
 		const int visible = std::max(visibleCount(), 1);
@@ -413,6 +523,19 @@ void ListBox::rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) c
 	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
 	const glm::fvec4 border = frameBorders();
 	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
+	if (multiColumnMode) {
+		const int perColumn = std::max(multiRowsPerColumn(), 1);
+		const int column = std::max(index, 0) / perColumn;
+		const int row = std::max(index, 0) % perColumn;
+		const float x = minimum.x + border.x + padding.x
+			+ float(column - firstColumnIndex) * std::max(style.columnWidth, 1.0f);
+		const float y = minimum.y + border.y + padding.y + contentTopInset()
+			+ float(row) * std::max(style.itemHeight, 1.0f);
+		topLeft = glm::fvec2(x, y);
+		bottomRight = glm::fvec2(x + std::max(style.columnWidth, 1.0f),
+								 y + std::max(style.itemHeight, 1.0f));
+		return;
+	}
 	const float y = minimum.y + border.y + padding.y + contentTopInset()
 		+ (rowOffset(index) - rowOffset(top));
 	topLeft = glm::fvec2(minimum.x + border.x + padding.x, y);
@@ -421,6 +544,12 @@ void ListBox::rowRect(int index, glm::fvec2& topLeft, glm::fvec2& bottomRight) c
 
 bool ListBox::rowVisible(int index) const
 {
+	if (multiColumnMode) {
+		const int perColumn = std::max(multiRowsPerColumn(), 1);
+		const int column = std::max(index, 0) / perColumn;
+		return index >= 0 && index < rowCount() && column >= firstColumnIndex
+			&& column < firstColumnIndex + visibleColumnCount();
+	}
 	const float viewport = viewportHeight();
 	const float start = rowOffset(index) - rowOffset(top);
 	return index >= top && start >= -0.5f && start + rowHeight(index) <= viewport + 0.5f;
@@ -432,9 +561,26 @@ int ListBox::indexAt(const glm::fvec2& offset) const
 		return -1;
 	}
 	const glm::fvec4 border = frameBorders();
-	const float padding = std::max(style.contentPadding.y, 0.0f);
+	const float paddingY = std::max(style.contentPadding.y, 0.0f);
+	const float paddingX = std::max(style.contentPadding.x, 0.0f);
+	if (multiColumnMode) {
+		const float localX = offset.x - border.x - paddingX;
+		const float localY = offset.y - border.y - paddingY - contentTopInset();
+		if (localX < 0.0f || localY < 0.0f) {
+			return -1;
+		}
+		const int column = firstColumnIndex
+			+ int(std::floor(localX / std::max(style.columnWidth, 1.0f)));
+		const int row = int(std::floor(localY / std::max(style.itemHeight, 1.0f)));
+		if (column < 0 || column >= multiColumnCount() || row < 0
+			|| row >= multiRowsPerColumn()) {
+			return -1;
+		}
+		const int index = column * multiRowsPerColumn() + row;
+		return index < rowCount() ? index : -1;
+	}
 	// A point on the padding is no row: the gap exists so the first row does not start on the rim.
-	const float local = offset.y - border.y - padding - contentTopInset();
+	const float local = offset.y - border.y - paddingY - contentTopInset();
 	if (local < 0.0f) {
 		return -1;
 	}
@@ -503,6 +649,10 @@ bool ListBox::onWheel(float notches, const glm::fvec2& offset)
 {
 	if (hidden() || notches == 0.0f || !contains(topLeft() + offset)) {
 		return false;
+	}
+	if (multiColumnMode) {
+		setFirstColumn(firstColumnIndex + int(std::lround(notches * 3.0f)));
+		return true;
 	}
 	setTopIndex(top + int(std::lround(notches * float(WheelRows))));
 	return true;
@@ -652,6 +802,12 @@ void ListBox::render(GuiRenderer& renderer)
 		glm::fvec2 rowTopLeft;
 		glm::fvec2 rowBottomRight;
 		rowRect(index, rowTopLeft, rowBottomRight);
+		if (rowTopLeft.x >= maximum.x) {
+			break;
+		}
+		if (rowBottomRight.x <= minimum.x) {
+			continue;
+		}
 		if (rowTopLeft.y >= maximum.y) {
 			break;
 		}
@@ -674,7 +830,8 @@ void ListBox::render(GuiRenderer& renderer)
 	const float innerTop = minimum.y + edges.y + padding.y + contentTopInset();
 	const float innerBottom = maximum.y - edges.w - padding.y;
 	const float viewport = std::max(innerBottom - innerTop, 0.0f);
-	if (style.scrollIndicator > 0.0f && total > viewport && maximumTopIndex() > 0) {
+	if (style.scrollIndicator > 0.0f && !multiColumnMode && total > viewport
+		&& maximumTopIndex() > 0) {
 		const float trackLeft = maximum.x - edges.z - padding.x - style.scrollIndicator;
 		quad(glm::fvec2(trackLeft, innerTop), glm::fvec2(maximum.x - edges.z - padding.x, innerBottom),
 			 style.frame * glm::fvec4(1.0f, 1.0f, 1.0f, 0.35f));

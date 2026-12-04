@@ -119,6 +119,8 @@ public:
 	 * anything that expects a list.
 	 */
 	void setRows(std::vector<std::vector<std::string>> rows);
+	/** @brief Replaces the row source with a shared model; it clears the virtual block. */
+	void setModel(std::shared_ptr<const ItemModel> value) override;
 	/** @brief Number of rows: the stored ones, or the virtual source's count. */
 	int rowCount() const override;
 	/**
