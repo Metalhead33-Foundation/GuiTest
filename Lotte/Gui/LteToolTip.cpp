@@ -142,9 +142,12 @@ void ToolTip::hover(Widget* widget)
 		return;
 	}
 	// Coming back to the same widget quickly earns the short reshow delay; a new widget waits the
-	// full initial delay.
-	waitLimit = (widget == lastTarget && cooling <= style.reshowDelay) ? style.reshowDelay
-																	  : style.initialDelay;
+	// full initial delay. Both are per-widget when the widget says so.
+	const float reshow = widget->toolTipReshowDelay() >= 0.0f
+		? widget->toolTipReshowDelay() : style.reshowDelay;
+	const float initial = widget->toolTipInitialDelay() >= 0.0f
+		? widget->toolTipInitialDelay() : style.initialDelay;
+	waitLimit = (widget == lastTarget && cooling <= reshow) ? reshow : initial;
 	phase = Phase::Waiting;
 }
 
@@ -162,7 +165,7 @@ void ToolTip::tick(float deltaSeconds)
 		return;
 	case Phase::Shown:
 		shownElapsed += deltaSeconds;
-		if (!shownAlways && shownElapsed >= style.autoPopDelay) {
+		if (!shownAlways && shownElapsed >= shownAutoPopDelay) {
 			// Stay away from this widget until the pointer has left it: a hint that pops back while
 			// the user is still there is covering the thing they are trying to read.
 			suppressedTarget = hoverTarget;
@@ -202,6 +205,7 @@ void ToolTip::hideInternal()
 	shownBodyAbove = true;
 	shownTailX = 0.0f;
 	shownBodyHeight = 0.0f;
+	shownAutoPopDelay = 0.0f;
 	waitElapsed = 0.0f;
 	shownElapsed = 0.0f;
 	cooling = 0.0f;
@@ -289,6 +293,8 @@ void ToolTip::show()
 	shownTitleGap = titleGap;
 	shownAlways = hoverTarget->showToolTipAlways();
 	shownIcon = icon;
+	shownAutoPopDelay = hoverTarget->toolTipAutoPopDelay() >= 0.0f
+		? hoverTarget->toolTipAutoPopDelay() : style.autoPopDelay;
 	shownBalloon = style.balloon && tail > 0.0f;
 	shownBodyAbove = bodyAbove;
 	shownBodyHeight = bodyHeight;

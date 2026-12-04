@@ -124,6 +124,9 @@ Splitter::Geometry Splitter::geometry() const
 
 void Splitter::layout()
 {
+	if (layoutSuspended()) {
+		return;
+	}
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 	Geometry g = geometry();

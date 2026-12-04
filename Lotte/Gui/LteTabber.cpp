@@ -204,6 +204,9 @@ int Tabber::indexOfHeader(const AbstractButton* target) const noexcept
 
 void Tabber::layout()
 {
+	if (layoutSuspended()) {
+		return;
+	}
 	const glm::fvec2 origin = topLeft();
 	const glm::fvec2 extent = size();
 	const float stripBottom = std::min(origin.y + style.tabHeight, origin.y + extent.y);

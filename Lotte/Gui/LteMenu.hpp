@@ -136,6 +136,8 @@ struct MenuItem {
 	MenuMerge mergeAction = MenuMerge::Add;
 	/** @brief Matching key for merge; empty means @ref text. */
 	std::string mergeKey;
+	/** @brief Application command routed by @ref MenuCommandRouter; empty means none. */
+	std::string command;
 
 	/** @brief A row with a check mark. */
 	static MenuItem makeCheck(std::string caption, bool checked)

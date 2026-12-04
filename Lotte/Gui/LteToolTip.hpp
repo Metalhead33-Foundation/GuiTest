@@ -242,6 +242,8 @@ private:
 	float shownTailX = 0.0f;
 	/** @brief Height of the body without the tail. */
 	float shownBodyHeight = 0.0f;
+	/** @brief Auto-pop delay resolved for the shown hint. */
+	float shownAutoPopDelay = 0.0f;
 	/** @brief The widget the pointer is on, or null. */
 	Widget* hoverTarget = nullptr;
 	/** @brief The last widget that had a hint, for the reshow delay. */

@@ -145,6 +145,24 @@ public:
 	 */
 	virtual void layout();
 
+	/** @brief Suspends this widget's own layout calls; balanced by @ref resumeLayout. */
+	void suspendLayout() noexcept { ++layoutSuspensions; }
+	/**
+	 * @brief Ends one suspension and lays out when the count reaches zero.
+	 * @param layoutNow When true, a final resume triggers @ref layout.
+	 */
+	void resumeLayout(bool layoutNow = true)
+	{
+		if (layoutSuspensions > 0) {
+			--layoutSuspensions;
+		}
+		if (layoutSuspensions == 0 && layoutNow) {
+			layout();
+		}
+	}
+	/** @brief True while at least one @ref suspendLayout is outstanding. */
+	bool layoutSuspended() const noexcept { return layoutSuspensions > 0; }
+
 	/**
 	 * @brief The container that added this widget, or null.
 	 *
@@ -265,6 +283,24 @@ public:
 	ToolTipIcon toolTipIcon() const noexcept { return toolTipIconValue; }
 	/** @brief Sets the hint's mark; @ref ToolTipIcon::NoIcon removes the column. */
 	void setToolTipIcon(ToolTipIcon value) noexcept { toolTipIconValue = value; }
+	/**
+	 * @brief Per-widget overrides for the tooltip clock.
+	 * @param initial Seconds before the hint appears; negative keeps the shared style.
+	 * @param reshow Seconds before a returned hint reappears; negative keeps the style.
+	 * @param autoPop Seconds the hint stays; negative keeps the style.
+	 */
+	void setToolTipDelays(float initial, float reshow, float autoPop) noexcept
+	{
+		toolTipInitialDelayValue = initial >= 0.0f ? initial : -1.0f;
+		toolTipReshowDelayValue = reshow >= 0.0f ? reshow : -1.0f;
+		toolTipAutoPopDelayValue = autoPop >= 0.0f ? autoPop : -1.0f;
+	}
+	/** @brief Per-widget initial delay, or a negative value when the style applies. */
+	float toolTipInitialDelay() const noexcept { return toolTipInitialDelayValue; }
+	/** @brief Per-widget reshow delay, or a negative value when the style applies. */
+	float toolTipReshowDelay() const noexcept { return toolTipReshowDelayValue; }
+	/** @brief Per-widget auto-pop delay, or a negative value when the style applies. */
+	float toolTipAutoPopDelay() const noexcept { return toolTipAutoPopDelayValue; }
 	/**
 	 * @brief Gives or takes the keyboard focus.
 	 * @param value New focus.
@@ -411,6 +447,8 @@ private:
 	float dockThickness = 0.0f;
 	/** @brief The anchor mask a generic layout panel reads. */
 	AnchorStyles anchorStyles = 0;
+	/** @brief Outstanding suspendLayout calls. */
+	int layoutSuspensions = 0;
 	/** @brief The mask the margins below were captured for. */
 	AnchorStyles capturedAnchors = 0;
 	/** @brief Margins from the parent's four edges, captured for @ref capturedAnchors. */
@@ -426,6 +464,10 @@ private:
 	bool toolTipAlways = false;
 	/** @brief The small mark beside the hint's title. */
 	ToolTipIcon toolTipIconValue = ToolTipIcon::NoIcon;
+	/** @brief Per-widget tooltip clock overrides; negative means "use the style". */
+	float toolTipInitialDelayValue = -1.0f;
+	float toolTipReshowDelayValue = -1.0f;
+	float toolTipAutoPopDelayValue = -1.0f;
 	/** @brief Top-left corner in pixels. */
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */

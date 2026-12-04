@@ -75,7 +75,7 @@ void Widget::setPosition(const glm::fvec2& newTopLeft, const glm::fvec2& newBott
 
 void Widget::layout()
 {
-	if (hidden()) {
+	if (hidden() || layoutSuspended()) {
 		return;
 	}
 	std::vector<Widget*> children;

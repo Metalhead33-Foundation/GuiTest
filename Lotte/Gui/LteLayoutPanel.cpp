@@ -95,6 +95,9 @@ void LayoutPanel::place(const std::shared_ptr<Widget>& widget, const glm::fvec2&
 
 void LayoutPanel::layout()
 {
+	if (layoutSuspended()) {
+		return;
+	}
 	const glm::fvec2 panelMin = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 panelMax = glm::max(topLeft(), bottomRight());
 	float left = panelMin.x;

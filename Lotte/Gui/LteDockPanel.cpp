@@ -98,6 +98,9 @@ void DockPanel::place(const std::shared_ptr<Widget>& widget, const glm::fvec2& n
 
 void DockPanel::layout()
 {
+	if (layoutSuspended()) {
+		return;
+	}
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 	const glm::fvec2 padding = glm::max(style.padding, glm::fvec2(0.0f));

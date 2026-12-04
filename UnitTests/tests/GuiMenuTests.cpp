@@ -11,6 +11,7 @@
 #include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteMenu.hpp>
 #include <Lotte/Gui/LteMenuMergeCoordinator.hpp>
+#include <Lotte/Gui/LteMenuCommandRouter.hpp>
 #include <Lotte/Gui/LtePopupHost.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <glm/glm.hpp>
@@ -799,4 +800,47 @@ TEST_CASE("A merge coordinator rebuilds from the pristine base", "[gui][menu][me
 	CHECK(coordinator.sources().empty());
 	coordinator.rebuild();
 	CHECK(base.itemCount() == 4);
+}
+
+TEST_CASE("A command router follows merged rows by stable command", "[gui][menu][command]")
+{
+	Menu base;
+	MenuItem open;
+	open.text = "&Open";
+	open.command = "file.open";
+	base.setItems({ open });
+	Menu source;
+	MenuItem about;
+	about.text = "&About";
+	about.command = "help.about";
+	source.setItems({ about });
+	base.merge(source);
+
+	MenuCommandRouter router;
+	std::vector<std::string> routed;
+	router.bind("file.open", [&routed](Menu&, int) { routed.push_back("file.open"); });
+	router.bind("help.about", [&routed](Menu& menu, int index) {
+		CHECK(menu.item(index)->text == "&About");
+		routed.push_back("help.about");
+	});
+	CHECK(router.isBound("file.open"));
+	router.attach(base);
+	router.attach(base); // duplicate attach ignored
+
+	base.setCurrentIndex(0);
+	CHECK(base.keyPress(key(KeyCode::Enter)));
+	base.setCurrentIndex(1);
+	CHECK(base.keyPress(key(KeyCode::Enter)));
+	REQUIRE(routed.size() == 2);
+	CHECK(routed[0] == "file.open");
+	CHECK(routed[1] == "help.about");
+
+	router.detach(base);
+	base.setCurrentIndex(0);
+	CHECK(base.keyPress(key(KeyCode::Enter)));
+	CHECK(routed.size() == 2);
+
+	CHECK(router.unbind("file.open"));
+	CHECK_FALSE(router.isBound("file.open"));
+	CHECK_FALSE(router.unbind("file.open"));
 }

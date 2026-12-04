@@ -404,3 +404,31 @@ TEST_CASE("A tooltip can show an icon and a balloon tail", "[gui][tooltip][ballo
 	REQUIRE(shapes.triangles.size() == 1);
 	CHECK(shapes.triangles[0].position[2].y < shapes.triangles[0].position[0].y);
 }
+
+TEST_CASE("A widget can override the tooltip clock", "[gui][tooltip][delay]")
+{
+	ToolTip tip;
+	configure(tip);
+	Label target;
+	place(target, 100.0f, 100.0f, 200.0f, 130.0f);
+	target.setToolTip("body");
+	target.setToolTipDelays(0.1f, 0.05f, 0.3f);
+	CHECK(target.toolTipInitialDelay() == 0.1f);
+	CHECK(target.toolTipReshowDelay() == 0.05f);
+	CHECK(target.toolTipAutoPopDelay() == 0.3f);
+
+	tip.hover(&target);
+	tip.tick(0.1f);
+	REQUIRE(tip.isShown());
+	tip.tick(0.3f);
+	CHECK_FALSE(tip.isShown());
+
+	// A widget that says nothing keeps the shared style.
+	Label defaultTarget;
+	place(defaultTarget, 100.0f, 100.0f, 200.0f, 130.0f);
+	defaultTarget.setToolTip("body");
+	CHECK(defaultTarget.toolTipInitialDelay() < 0.0f);
+	tip.hover(&defaultTarget);
+	tip.tick(0.5f);
+	CHECK(tip.isShown());
+}

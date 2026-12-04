@@ -412,6 +412,12 @@ registers source menus in merge order, and restores the snapshot before every re
 stops an `Add` source from stacking on the previous result. `captureBase()` adopts a deliberate base
 edit; the coordinator never deletes a source, because a merged submenu may still be drawn elsewhere.
 
+**Command routing is by stable string, not row index.** `MenuItem::command` is the identity a merge
+preserves; `MenuCommandRouter::bind()` installs the handler, `attach()` subscribes to a menu's
+`triggered` signal and `dispatch()` looks the row's command up. That is why an `Add` source keeps
+working after its row index changes, and why the router owns no menus: it only holds lifetime-safe
+connections.
+
 ## 11. A splitter divides; a tooltip is a clock
 
 A **splitter** is the first container whose children are placed by it rather than by the caller.
@@ -463,6 +469,10 @@ Equal-z siblings paint in `children()` order, so `bringToFront()`, `sendToBack()
 `lowerChild()` and `moveChild()` are the explicit z-order; no sibling z-index has to be rewritten for
 a reorder. The root still does not lay out its children: it has no rectangle to lay them out against.
 
+**Batching is a count, not a flag.** `suspendLayout()` increments and `resumeLayout()` decrements; only
+the last resume re-runs the container's hook, so a composite that suspends per child does not re-flow
+between children. The flag is on `Widget`, so every override inherits the same rule.
+
 A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
 lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
 pop-up host, and feeds it the hovered widget and the frame delta. The clock has three states -
@@ -478,7 +488,9 @@ drawn bold above the caption, and a title-only hint is valid. `Widget::setToolTi
 info/warning/error square, and `ToolTipStyle::balloon` adds a triangular tail that points at the
 target and flips with the body. `Widget::setShowToolTipAlways(true)` maps the reference's `ShowAlways`
 to the policy this scene can express: the shown hint ignores `autoPopDelay` until the pointer leaves,
-because a single active scene has no inactive-window state to bypass.
+because a single active scene has no inactive-window state to bypass. A widget can override the three
+delays with `setToolTipDelays()`; negative values fall back to the shared style, and the shown hint
+copies its resolved auto-pop delay so a later change cannot move the deadline under it.
 
 ## 12. Text selection is a range, not two carets
 
@@ -550,17 +562,17 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
    `RootNode` has no rectangle to lay them out against; a root layout pass remains.
 2. **The editor's pointer cursor**: the right-click Cut/Copy/Paste menu is in place; an I-beam
    cursor asset/policy is not.
-3. **Command routing for merged menus**: the coordinator exists; mapping merged rows to application
-   commands is deliberately outside the widget.
+3. **A fully themed balloon skin**: the flat tail, icon, title, per-widget delays and `ShowAlways`
+   are in place; skinning the tail beyond the flat fill remains.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs, merges
-and the merge coordinator (§10), the splitter, docking, anchoring, `LayoutPanel`, the parent pointer,
-`layoutTree`, root parentage/z-order and the tooltip, including its title line, icon, balloon and
-`ShowAlways` (§11), text selection, undo, word editing (with the Unicode range table and
-`WordSegmenter`/`DictionarySegmenter`), horizontal scrolling and the right-click menu (§12), variable
-list row heights and row icons (§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the
-tree and the tab strip's keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs, merges,
+the merge coordinator and command routing (§10), the splitter, docking, anchoring, `LayoutPanel`, the
+parent pointer, `layoutTree`, suspension, root parentage/z-order and the tooltip (title, icon, balloon,
+per-widget delays and `ShowAlways`) (§11), text selection, undo, word editing (with the Unicode range
+table and `WordSegmenter`/`DictionarySegmenter`), horizontal scrolling and the right-click menu (§12),
+variable list row heights and row icons (§4), per-cell list-view images and tooltip wrapping
+(§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -578,7 +590,8 @@ usable in-game GUI.
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
   `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
   `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
-  `LteMenuMergeCoordinator.hpp`, `LteWordBreak.hpp` - the declarations this note describes.
+  `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`, `LteWordBreak.hpp` - the declarations
+  this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

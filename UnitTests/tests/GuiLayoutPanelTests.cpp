@@ -238,3 +238,24 @@ TEST_CASE("layoutTree gives arbitrary containers the per-widget layout propertie
 	CHECK(side->bottomRight() == glm::fvec2(40.0f, 350.0f));
 	CHECK(anchored->bottomRight() == glm::fvec2(150.0f, 120.0f));
 }
+
+TEST_CASE("Layout suspension batches work until the last resume", "[gui][layout][suspend]")
+{
+	LayoutPanel panel;
+	panel.setPosition(glm::fvec2(0.0f), glm::fvec2(300.0f, 200.0f));
+	auto child = std::make_shared<Label>();
+	child->setDock(DockStyle::Top);
+	child->setDockSize(20.0f);
+
+	panel.suspendLayout();
+	panel.suspendLayout();
+	panel.addChild(child);
+	CHECK(panel.layoutSuspended());
+	CHECK(child->bottomRight() == glm::fvec2(0.0f));
+	panel.resumeLayout();
+	CHECK(panel.layoutSuspended());
+	CHECK(child->bottomRight() == glm::fvec2(0.0f));
+	panel.resumeLayout();
+	CHECK_FALSE(panel.layoutSuspended());
+	CHECK(child->bottomRight() == glm::fvec2(300.0f, 20.0f));
+}

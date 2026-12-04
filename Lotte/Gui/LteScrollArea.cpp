@@ -133,6 +133,9 @@ void ScrollArea::setTheme(const Theme* theme) noexcept
 
 void ScrollArea::layout()
 {
+	if (layoutSuspended()) {
+		return;
+	}
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 	const glm::fvec2 viewport = glm::max(maximum - minimum, glm::fvec2(0.0f));

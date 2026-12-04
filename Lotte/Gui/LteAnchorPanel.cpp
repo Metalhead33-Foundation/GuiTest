@@ -104,6 +104,9 @@ void AnchorPanel::place(const std::shared_ptr<Widget>& widget, const glm::fvec2&
 
 void AnchorPanel::layout()
 {
+	if (layoutSuspended()) {
+		return;
+	}
 	const glm::fvec2 panelMin = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 panelMax = glm::max(topLeft(), bottomRight());
 	for (Child& child : childList) {
