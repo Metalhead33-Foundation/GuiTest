@@ -12,6 +12,9 @@ void RootNode::addChild(ChildPtr child)
 	if (!child) return;
 	const auto existing = std::find(children_.begin(), children_.end(), child);
 	if (existing == children_.end()) {
+		if (auto* widget = dynamic_cast<Widget*>(child.get())) {
+			widget->setParent(this);
+		}
 		child->setParentNode(this);
 		children_.push_back(std::move(child));
 	}
@@ -25,6 +28,9 @@ bool RootNode::removeChild(const Renderable* child)
 									   });
 	if (existing == children_.end()) return false;
 	if (*existing) {
+		if (auto* widget = dynamic_cast<Widget*>(existing->get())) {
+			widget->setParent(nullptr);
+		}
 		(*existing)->setParentNode(nullptr);
 	}
 	children_.erase(existing);
@@ -35,6 +41,9 @@ void RootNode::clearChildren()
 {
 	for (const ChildPtr& child : children_) {
 		if (child) {
+			if (auto* widget = dynamic_cast<Widget*>(child.get())) {
+				widget->setParent(nullptr);
+			}
 			child->setParentNode(nullptr);
 		}
 	}
@@ -91,6 +100,21 @@ bool RootNode::lowerChild(const Renderable* child)
 void RootNode::render(GuiRenderer& renderer)
 {
 	(void)renderer;
+}
+
+bool RootNode::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+					   std::uint8_t clicks)
+{
+	(void)offset;
+	(void)button;
+	(void)state;
+	(void)clicks;
+	return false;
+}
+
+void RootNode::timedUpdate(float deltaSeconds)
+{
+	(void)deltaSeconds;
 }
 
 void RootNode::iterateOverChildren(const ChildIterator& iterator)

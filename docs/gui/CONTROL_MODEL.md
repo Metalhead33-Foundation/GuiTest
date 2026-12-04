@@ -463,11 +463,12 @@ without deriving from `LayoutPanel`; `DockPanel`, `AnchorPanel`, `LayoutPanel`, 
 `ScrollArea` and `Tabber` override the hook. Placement is guarded, so running the pass every frame is
 a rectangle comparison rather than a stream of change signals.
 
-**The root is the last owner outside the widget tree.** `RootNode::addChild()` sets the child's
-`parentNode()` (a `Renderable*`, because the root has no geometry or input) and removal clears it.
-Equal-z siblings paint in `children()` order, so `bringToFront()`, `sendToBack()`, `raiseChild()`,
-`lowerChild()` and `moveChild()` are the explicit z-order; no sibling z-index has to be rewritten for
-a reorder. The root still does not lay out its children: it has no rectangle to lay them out against.
+**The root is a widget too.** `RootNode` derives from `Widget`: it has the window rectangle the scene
+sets, so `layoutTree(root)` applies a root child's dock/anchor properties exactly as a panel does.
+`addChild()` sets `parent()` and `parentNode()`; removal clears both. Equal-z siblings paint in
+`children()` order, so `bringToFront()`, `sendToBack()`, `raiseChild()`, `lowerChild()` and
+`moveChild()` are the explicit z-order; no sibling z-index has to be rewritten for a reorder. The root
+draws nothing and consumes no input.
 
 **Batching is a count, not a flag.** `suspendLayout()` increments and `resumeLayout()` decrements; only
 the last resume re-runs the container's hook, so a composite that suspends per child does not re-flow
@@ -558,18 +559,16 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **Root-level layout**: root children now have `parentNode()` and an explicit sibling order, but
-   `RootNode` has no rectangle to lay them out against; a root layout pass remains.
-2. **The editor's pointer cursor**: the right-click Cut/Copy/Paste menu is in place; an I-beam
+1. **The editor's pointer cursor**: the right-click Cut/Copy/Paste menu is in place; an I-beam
    cursor asset/policy is not.
-3. **A fully themed balloon skin**: the flat tail, icon, title, per-widget delays and `ShowAlways`
+2. **A fully themed balloon skin**: the flat tail, icon, title, per-widget delays and `ShowAlways`
    are in place; skinning the tail beyond the flat fill remains.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs, merges,
 the merge coordinator and command routing (§10), the splitter, docking, anchoring, `LayoutPanel`, the
-parent pointer, `layoutTree`, suspension, root parentage/z-order and the tooltip (title, icon, balloon,
-per-widget delays and `ShowAlways`) (§11), text selection, undo, word editing (with the Unicode range
+parent pointer, `layoutTree`, suspension, root parentage/z-order/root layout and the tooltip (title,
+icon, balloon, per-widget delays and `ShowAlways`) (§11), text selection, undo, word editing (with the Unicode range
 table and `WordSegmenter`/`DictionarySegmenter`), horizontal scrolling and the right-click menu (§12),
 variable list row heights and row icons (§4), per-cell list-view images and tooltip wrapping
 (§4.1/§11), the tree and the tab strip's keyboard (§4.5).

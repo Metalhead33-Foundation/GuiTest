@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteGuiRootNode.hpp>
 #include <Lotte/Gui/LteLabel.hpp>
+#include <Lotte/Gui/LteLayoutPass.hpp>
 #include <memory>
 #include <vector>
 
@@ -35,6 +36,22 @@ TEST_CASE("A root owns its children and records their parent", "[gui][root]")
 	root.clearChildren();
 	CHECK(second->parentNode() == nullptr);
 	CHECK(root.childCount() == 0);
+}
+
+TEST_CASE("The root lays out a docked child against its own rectangle", "[gui][root][layout]")
+{
+	RootNode root;
+	root.setPosition(glm::fvec2(0.0f), glm::fvec2(300.0f, 200.0f));
+	auto child = std::make_shared<Label>();
+	child->setDock(DockStyle::Top);
+	child->setDockSize(24.0f);
+	root.addChild(child);
+	CHECK(child->parent() == &root);
+	root.layout();
+	CHECK(child->bottomRight() == glm::fvec2(300.0f, 24.0f));
+
+	Lotte::Gui::layoutTree(root);
+	CHECK(child->bottomRight() == glm::fvec2(300.0f, 24.0f));
 }
 
 TEST_CASE("Root sibling order is explicit without rewriting z-index", "[gui][root]")

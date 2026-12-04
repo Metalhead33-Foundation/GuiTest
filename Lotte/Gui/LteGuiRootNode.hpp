@@ -17,16 +17,18 @@
  * - `addChild()` ignores null and duplicate pointers, sets the child's
  *   `parentNode()` and `removeChild()` accepts either a `shared_ptr` or a raw
  *   pointer and clears it again.
- * - `render()` is still a no-op: the root only establishes the tree. The caller
- *   creates the flat `RenderList` with `updateRenderList()` and invokes
- *   `render()` on each entry. A future GUI loop can wrap that in one call.
+ * The root is a `Widget`: it has a rectangle (`setPosition()`), so the generic `Widget::layout()`
+ * applies a root child's dock/anchor properties, and it takes part in `layoutTree()` like any other
+ * container. It draws nothing and consumes no input; its `parent()` is null. `parentNode()` still
+ * answers "the root" for a child that was added directly.
  *
- * The root is not a `Widget`: it has no geometry and no input, but it is a
- * `Renderable` owner, so `parentNode()` answers "the root" while `Widget::parent()`
- * still answers "the owning widget" for layout.
+ * `render()` is still a no-op: the root only establishes the tree. The caller creates the flat
+ * `RenderList` with `updateRenderList()` and invokes `render()` on each entry. A future GUI loop can
+ * wrap that in one call.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteGuiRenderable.hpp>
+#include <Lotte/Gui/LteWidget.hpp>
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -34,8 +36,8 @@
 namespace Lotte {
 namespace Gui {
 
-/** @brief Root node of a GUI tree; owns its children through `shared_ptr`. */
-class MH_LOTTE_API RootNode : public Renderable {
+/** @brief Root widget of a GUI tree; owns its children through `shared_ptr`. */
+class MH_LOTTE_API RootNode : public Widget {
 public:
 	/** @brief Shared ownership type used for children. */
 	using ChildPtr = std::shared_ptr<Renderable>;
@@ -85,6 +87,11 @@ public:
 	///@{
 	/** @brief The root has no geometry of its own. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief The root consumes no pointer input; the scene routes to its children. */
+	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
+				 std::uint8_t clicks) override;
+	/** @brief The root has no timed behaviour. */
+	void timedUpdate(float deltaSeconds) override;
 	/** @brief Invokes @p iterator for every direct child, in insertion order. */
 	void iterateOverChildren(const ChildIterator& iterator) override;
 	/** @brief Invokes @p iterator for every direct child, in insertion order. */

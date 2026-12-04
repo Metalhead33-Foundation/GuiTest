@@ -514,6 +514,9 @@ void GuiScene::applyViewport()
 	}
 	// The popup surface's bounds are the window: a drop-down asks them to decide whether it opens
 	// downwards or upwards, so they have to follow every resolution change.
+	if (canvasViewport) {
+		root.setPosition(glm::fvec2(0.0f), canvasViewport->resolution());
+	}
 	if (popupWidget && canvasViewport) {
 		popupWidget->setBounds(glm::fvec2(0.0f), canvasViewport->resolution());
 	}
