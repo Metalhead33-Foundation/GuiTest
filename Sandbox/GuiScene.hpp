@@ -641,6 +641,8 @@ public:
 	 */
 	void render(Lotte::Gui::GuiRenderer& renderer);
 	/** @brief Last known pointer position in window pixels. */
+	/** @brief The pointer shape of the widget under the pointer. */
+	Lotte::Gui::PointerCursor hoveredPointerCursor() const noexcept { return hoverCursor; }
 	const glm::fvec2& mousePosition() const noexcept { return mouse; }
 	/** @brief Number of widgets currently on screen. */
 	std::size_t visibleButtonCount() const noexcept { return root.childCount(); }
@@ -733,6 +735,8 @@ private:
 	std::vector<LabelPlacement> labelPlacements;
 	/** @brief Last known pointer position in window pixels. */
 	glm::fvec2 mouse = glm::fvec2(0.0f);
+	/** @brief Pointer shape of the deepest widget under the mouse. */
+	Lotte::Gui::PointerCursor hoverCursor = Lotte::Gui::PointerCursor::Arrow;
 
 	/** @brief One text block a control painted during a frame. */
 	struct PaintedText {

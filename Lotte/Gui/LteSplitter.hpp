@@ -146,6 +146,12 @@ public:
 	void setOrientation(SplitOrientation value);
 	/** @brief The divider direction. */
 	SplitOrientation orientation() const noexcept { return split; }
+	/** @brief A vertical divider resizes horizontally and vice versa. */
+	PointerCursor pointerCursor() const noexcept override
+	{
+		return split == SplitOrientation::Vertical ? PointerCursor::ResizeHorizontal
+												   : PointerCursor::ResizeVertical;
+	}
 	/** @brief Moves the divider to @p position pixels from the start edge, clamped. */
 	void setSplitPosition(float position);
 	/** @brief The clamped divider position in pixels from the start edge. */

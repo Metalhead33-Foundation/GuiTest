@@ -167,6 +167,8 @@ public:
 	bool isReadOnly() const noexcept { return readOnly; }
 	/** @brief Makes the field read-only; a click still focuses it, so its text can be inspected. */
 	void setReadOnly(bool value) noexcept { readOnly = value; }
+	/** @brief Text is edited with an I-beam, even when read-only (selection still works). */
+	PointerCursor pointerCursor() const noexcept override { return PointerCursor::Text; }
 	///@}
 
 	/// @name Caret and focus

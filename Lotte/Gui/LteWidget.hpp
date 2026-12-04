@@ -83,6 +83,16 @@ enum class ToolTipIcon : std::uint8_t {
 	Error    /**< A red "!". */
 };
 
+/** @brief The pointer shape a widget asks the host to show while it is under the mouse. */
+enum class PointerCursor : std::uint8_t {
+	Arrow,            /**< The normal arrow. */
+	Text,             /**< An I-beam over editable text. */
+	Hand,             /**< A link/action hand. */
+	ResizeHorizontal, /**< A horizontal splitter. */
+	ResizeVertical,   /**< A vertical splitter. */
+	NotAllowed        /**< The action is unavailable. */
+};
+
 /**
  * @brief Abstract base of every interactive GUI element.
  *
@@ -301,6 +311,8 @@ public:
 	float toolTipReshowDelay() const noexcept { return toolTipReshowDelayValue; }
 	/** @brief Per-widget auto-pop delay, or a negative value when the style applies. */
 	float toolTipAutoPopDelay() const noexcept { return toolTipAutoPopDelayValue; }
+	/** @brief The pointer shape the host should show over this widget. */
+	virtual PointerCursor pointerCursor() const noexcept { return PointerCursor::Arrow; }
 	/**
 	 * @brief Gives or takes the keyboard focus.
 	 * @param value New focus.

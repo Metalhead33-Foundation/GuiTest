@@ -431,6 +431,7 @@ TEST_CASE("A right click opens the field's clipboard menu", "[gui][textinput][co
 	field.setPosition(glm::fvec2(20.0f, 20.0f), glm::fvec2(120.0f, 50.0f));
 	field.setText("abcd");
 	field.setSelection(0, 2);
+	CHECK(field.pointerCursor() == PointerCursor::Text);
 	std::string clipboard;
 	field.setClipboard([&clipboard] { return clipboard; },
 		[&clipboard](std::string_view text) { clipboard = std::string(text); });

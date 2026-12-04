@@ -258,3 +258,11 @@ TEST_CASE("A splitter moves with the arrows and draws a grip", "[gui][splitter]"
 	CHECK(renderer.quads.empty());
 }
 
+TEST_CASE("A splitter asks for the resize cursor that matches its divider", "[gui][splitter][cursor]")
+{
+	Splitter vertical;
+	CHECK(vertical.orientation() == SplitOrientation::Vertical);
+	CHECK(vertical.pointerCursor() == PointerCursor::ResizeHorizontal);
+	vertical.setOrientation(SplitOrientation::Horizontal);
+	CHECK(vertical.pointerCursor() == PointerCursor::ResizeVertical);
+}

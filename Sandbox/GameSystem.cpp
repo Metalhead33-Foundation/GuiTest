@@ -1121,7 +1121,30 @@ void GameSystem::render()
 		}
 	}
 	if (!cursors.empty()) {
-		cursors[activeCursor].cursor.render(*guiRenderer, cursorPosition);
+		if (guiScene && guiScene->hoveredPointerCursor() == Lotte::Gui::PointerCursor::Text) {
+			// The software cursor is a texture; an I-beam is three lines, so draw it directly and
+			// skip the arrow. The outline keeps it visible over light and dark fields.
+			auto line = [this](glm::fvec2 from, glm::fvec2 to, float width, glm::fvec4 colour) {
+				Lotte::Gui::ColouredLine segment;
+				segment.position[0] = from;
+				segment.position[1] = to;
+				segment.thickness = width;
+				segment.colour = colour;
+				guiRenderer->render(segment);
+			};
+			const glm::fvec2 p = cursorPosition;
+			const glm::fvec4 outline(0.0f, 0.0f, 0.0f, 0.75f);
+			const glm::fvec4 fill(1.0f);
+			for (const auto& [from, to] : {
+					 std::pair { glm::fvec2(p.x, p.y - 8.0f), glm::fvec2(p.x, p.y + 8.0f) },
+					 std::pair { glm::fvec2(p.x - 3.0f, p.y - 8.0f), glm::fvec2(p.x + 3.0f, p.y - 8.0f) },
+					 std::pair { glm::fvec2(p.x - 3.0f, p.y + 8.0f), glm::fvec2(p.x + 3.0f, p.y + 8.0f) } }) {
+				line(from, to, 3.0f, outline);
+				line(from, to, 1.0f, fill);
+			}
+		} else {
+			cursors[activeCursor].cursor.render(*guiRenderer, cursorPosition);
+		}
 	}
 	guiRenderer->flush();
 	const Kld::HalStatus status = kaldi->endFrame();

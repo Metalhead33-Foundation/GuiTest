@@ -610,6 +610,7 @@ void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 void GuiScene::setMousePosition(glm::fvec2 position)
 {
 	mouse = position;
+	hoverCursor = Lotte::Gui::PointerCursor::Arrow;
 	Lotte::Gui::Widget* tooltipTarget = nullptr;
 	// Input routing is widget-generic and depth-first: a container's children are widgets too, and
 	// a combo box header that is never told the pointer left keeps its hover highlight forever.
@@ -628,6 +629,9 @@ void GuiScene::setMousePosition(glm::fvec2 position)
 			}
 			const bool inside = widget->contains(position);
 			widget->setFlag<Lotte::Gui::WidgetStateFlag::InMouseFocus>(inside);
+			if (inside) {
+				hoverCursor = widget->pointerCursor();
+			}
 			if (inside && !widget->toolTip().empty()) {
 				// The deepest hinted widget wins; a child without a hint does not clear its parent's.
 				tooltipTarget = widget;
@@ -646,6 +650,7 @@ void GuiScene::setMousePosition(glm::fvec2 position)
 	}
 	if (popupWidget->isOpen()) {
 		popupWidget->onPointerMove(position);
+		hoverCursor = Lotte::Gui::PointerCursor::Arrow;
 	}
 	if (toolTipWidget) {
 		// A popup is a modal surface; a hint about the page underneath it is not useful while the

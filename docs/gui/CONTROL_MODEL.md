@@ -544,6 +544,11 @@ is the concrete longest-match implementation over a host word list: forward/back
 the longest word, falls back to one code point when nothing matches, and exposes `callback()`. The
 library ships no language dictionaries, and emoji clusters are explicitly out of scope.
 
+**The pointer shape is a widget hint, not a windowing dependency.** `Widget::pointerCursor()` defaults
+to `Arrow`; `TextInput` reports `Text` and a `Splitter` reports the resize direction that matches its
+divider. The scene keeps the deepest hovered shape and the sandbox host draws the I-beam itself, so a
+textured cursor and a text field do not have to share one asset.
+
 **The right-click menu is the field's own `Menu` on the scene's pop-up host.** `TextInput` exposes
 `setPopupHost()`; a secondary press (button 1 after the scene normalizes the backend's number) focuses
 the field without moving the caret and opens Cut/Copy/Paste. The items enable from the selection,
@@ -559,9 +564,7 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **The editor's pointer cursor**: the right-click Cut/Copy/Paste menu is in place; an I-beam
-   cursor asset/policy is not.
-2. **A fully themed balloon skin**: the flat tail, icon, title, per-widget delays and `ShowAlways`
+1. **A fully themed balloon skin**: the flat tail, icon, title, per-widget delays and `ShowAlways`
    are in place; skinning the tail beyond the flat fill remains.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
@@ -569,8 +572,8 @@ Done since this note was first written: the focus chain (§9), the list view (§
 the merge coordinator and command routing (§10), the splitter, docking, anchoring, `LayoutPanel`, the
 parent pointer, `layoutTree`, suspension, root parentage/z-order/root layout and the tooltip (title,
 icon, balloon, per-widget delays and `ShowAlways`) (§11), text selection, undo, word editing (with the Unicode range
-table and `WordSegmenter`/`DictionarySegmenter`), horizontal scrolling and the right-click menu (§12),
-variable list row heights and row icons (§4), per-cell list-view images and tooltip wrapping
+table and `WordSegmenter`/`DictionarySegmenter`), horizontal scrolling, the right-click menu and the
+pointer cursor (§12), variable list row heights and row icons (§4), per-cell list-view images and tooltip wrapping
 (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
