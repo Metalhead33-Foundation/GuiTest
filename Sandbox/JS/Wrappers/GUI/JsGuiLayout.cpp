@@ -1,7 +1,7 @@
 #include "JsGuiLayout.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteGuiViewport.hpp>
+#include <Lotte/Gui/Core/LteGuiViewport.hpp>
 #include <js/Object.h>
 #include <cstring>
 #include <optional>

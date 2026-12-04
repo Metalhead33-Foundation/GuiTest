@@ -157,5 +157,22 @@ Kld::HalStatus KaldiContext::submit()
 	return resources_.submit();
 }
 
+Kld::HalStatus KaldiContext::resizeSwapchain(std::uint16_t width, std::uint16_t height)
+{
+	if (device_ == nullptr) {
+		return { Kld::HalStatusCode::InitializationFailed,
+			 "KaldiContext: the device was not created" };
+	}
+	if (width == 0 || height == 0) {
+		return { Kld::HalStatusCode::InvalidCommand,
+			 "KaldiContext: a swapchain cannot be zero-sized" };
+	}
+	// The same command the facade's `resizeSwapchain` records; pushed here because the dispatcher
+	// helpers are a class template and this context owns the concrete buffer, not a dispatcher.
+	const Kld::OpResizeSwapchain resize { Kld::DefaultSwapchain, width, height, nullptr, 0u };
+	commands_.push({ Kld::Opcode::ResizeSwapchain, { .opResizeSwapchain = resize } });
+	return resources_.submit();
+}
+
 } // namespace Gfx
 } // namespace Lotte

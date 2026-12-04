@@ -148,6 +148,19 @@ public:
 	/** @brief Swaps and submits whatever has been recorded so far. */
 	Kld::HalStatus submit();
 
+	/**
+	 * @brief Recreates the default swapchain at a new size.
+	 * @param width New framebuffer width in pixels.
+	 * @param height New framebuffer height in pixels.
+	 * @return `Succeeded`, or the device's status.
+	 *
+	 * A window that is resized or switched to fullscreen invalidates its swapchain: the backend
+	 * reports `SwapchainLost` from `endFrame()` and destroys the images it can no longer present.
+	 * This is the call that builds the replacement - without it every later frame fails, which is
+	 * what a fullscreen toggle used to look like from the application side.
+	 */
+	Kld::HalStatus resizeSwapchain(std::uint16_t width, std::uint16_t height);
+
 private:
 	/**
 	 * @brief The loaded backend library.

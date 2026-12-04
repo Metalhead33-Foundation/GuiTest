@@ -56,12 +56,28 @@ enum class FrameGraphResourceKind : std::uint8_t {
 	RenderTarget ///< A texture that a pass renders into (colour or depth).
 };
 
+/** @brief Which queue a pass belongs to; a plan may schedule the two independently. */
+enum class FrameGraphQueue : std::uint8_t {
+	Graphics, ///< Raster, transfer and presentation work.
+	Compute   ///< Async-compute work that can overlap graphics when hazards allow.
+};
+
+/** @brief One side of a barrier: what the previous use did to the resource. */
+enum class FrameGraphAccess : std::uint8_t {
+	Read,  ///< The resource was sampled or read.
+	Write  ///< The resource was written or rendered into.
+};
+
 /** @brief One declared resource: a name and a kind, nothing device-specific. */
 struct FrameGraphResourceDesc {
 	/// @brief Name used in the diagnostics and the generated plan.
 	std::string name;
 	/// @brief What the resource is.
 	FrameGraphResourceKind kind = FrameGraphResourceKind::Buffer;
+	/// @brief Size in bytes when known; zero opts out of the aliasing plan.
+	std::uint32_t bytes = 0;
+	/// @brief True when the resource is an output of the frame, so its producer is a cull root.
+	bool external = false;
 };
 
 /** @brief Why one pass must run after another. */
@@ -91,6 +107,30 @@ struct FrameGraphPassDesc {
 	std::vector<FrameGraphResourceId> reads;
 	/// @brief Resources the pass writes.
 	std::vector<FrameGraphResourceId> writes;
+	/// @brief Queue the pass prefers; a graphics pass may still wait on a compute producer.
+	FrameGraphQueue queue = FrameGraphQueue::Graphics;
+	/// @brief True when the pass has an effect outside the declared resources and must not be culled.
+	bool sideEffects = false;
+};
+
+/** @brief One barrier a backend must insert before @ref pass. */
+struct FrameGraphBarrier {
+	/// @brief Pass the barrier precedes.
+	std::uint32_t pass = 0;
+	/// @brief Resource being transitioned.
+	FrameGraphResourceId resource = 0;
+	/// @brief Use on the producer side of the dependency.
+	FrameGraphAccess before = FrameGraphAccess::Write;
+	/// @brief Use on the consumer side.
+	FrameGraphAccess after = FrameGraphAccess::Read;
+};
+
+/** @brief One transient resource's assigned memory slot. */
+struct FrameGraphAlias {
+	/// @brief Resource placed in the slot.
+	FrameGraphResourceId resource = 0;
+	/// @brief Slot index; resources with the same slot have disjoint live ranges.
+	std::uint32_t slot = 0;
 };
 
 /**
@@ -232,12 +272,43 @@ public:
 	 */
 	[[nodiscard]] std::span<const std::string> errors() const noexcept { return errors_; }
 
+	/** @brief Selects whether @ref compile drops passes that cannot reach an external output. */
+	void setCullDeadPasses(bool enabled) noexcept { cullDead_ = enabled; }
+	/** @brief True when dead-pass culling is enabled. */
+	[[nodiscard]] bool cullDeadPasses() const noexcept { return cullDead_; }
+
+	/**
+	 * @brief The barriers the last compile derived, one per hazard.
+	 * @return Barriers in hazard order; empty before a successful compile.
+	 */
+	[[nodiscard]] std::span<const FrameGraphBarrier> barriers() const noexcept { return barriers_; }
+
+	/** @brief Passes the last compile dropped as unreachable. */
+	[[nodiscard]] std::span<const std::uint32_t> culledPasses() const noexcept
+	{
+		return culledPasses_;
+	}
+
+	/** @brief The transient aliasing plan for resources with a known size. */
+	[[nodiscard]] std::span<const FrameGraphAlias> aliases() const noexcept { return aliases_; }
+
+	/**
+	 * @brief The compiled passes assigned to @p queue, in execution order.
+	 * @param queue Queue to filter.
+	 * @return Pass identifiers; empty before a successful compile.
+	 */
+	[[nodiscard]] std::vector<std::uint32_t> passesOn(FrameGraphQueue queue) const;
+
 private:
 	std::vector<FrameGraphResourceDesc> resources_; ///< Declared resources; handle = index + 1.
 	std::vector<FrameGraphPassDesc> passes_;        ///< Passes in insertion order.
 	std::vector<std::uint32_t> executionOrder_;     ///< Result of the last successful compile.
 	std::vector<FrameGraphHazard> hazards_;         ///< Result of the last successful compile.
+	std::vector<FrameGraphBarrier> barriers_;       ///< Barrier plan derived from the hazards.
+	std::vector<std::uint32_t> culledPasses_;       ///< Dead passes dropped by the last compile.
+	std::vector<FrameGraphAlias> aliases_;          ///< Transient lifetime aliasing plan.
 	std::vector<std::string> errors_;               ///< Reasons the last compile failed.
+	bool cullDead_ = false;
 };
 
 } // namespace Gfx

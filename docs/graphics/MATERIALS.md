@@ -5,7 +5,7 @@
 Status: design note (revision 1 - 2026-11-29). It owns the unified material description,
 the Lotte surface script dialect and its divergence from Quake, the glTF 2.0 import and
 the dependency decision that currently keeps it switched off, the glTF 1.0 up-conversion
-plan, and the deferred animation/skin plan. The API reference is the headers
+plan, and the animation/skin plan. The API reference is the headers
 ([`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp),
 [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
 [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp)); the module page
@@ -264,12 +264,12 @@ into this library to serve one legacy version is the reinvention the tree avoids
 dependency question is answered, 1.0 stays a named refusal plus this table - which is better
 than a half-converter that silently drops a technique.
 
-## 7. Animations and skins: deferred, with a plan
+## 7. Animations and skins: skinning landed, animation playback deferred
 
 The importer records that an asset *has* animations (`GltfAnimationSummary`: name, channel
-count, sampler count) and stops. The reason is scope, not doubt: keyframe and skeletal
-animation are geometry concerns and need the mesh builder, the joint palette and the frame
-graph's per-frame updates to exist first. The plan, so that the deferral stays a decision:
+count, sampler count) and stops. The reason is scope, not doubt: keyframe playback still needs a
+sampler/update layer, while the skinning draw now exists. The plan, so that the deferral stays a
+decision:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
   skinning is not a feature this engine will carry: it buys nothing a rigid palette does not,
@@ -311,13 +311,13 @@ graph's per-frame updates to exist first. The plan, so that the deferral stays a
   sampler table per animation (times plus values, strides included), uploaded once and read
   by the same shader that skins. An animated node's TRS then replaces the static TRS the
   importer stored - `GltfNode` already carries it.
-- **What exists, and what is left.** The mesh builder (§8.3) and the palette are in:
+- **What exists, and what is left.** The mesh builder (§8.3), the palette and the draw are in:
   `Gfx::SkinPalette` composes `jointWorld * inverseBind` per joint,
   `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
-  fallback needs). What is *not* there is the draw itself: a skinned vertex shader module, the
-  palette binding in a pipeline layout, and the frame-graph pass that calls `recordUpdate`
-  before the skinned draws. That is a pipeline decision (binding slot, descriptor set, shader
-  variant per skinning mode) and is deferred as such rather than guessed.
+  fallback needs), `Shaders/lambert_skinned.vert.hlsl` blends four influences from the SSBO, and
+  `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
+  calls `recordUpdate()` before every draw. The texture-fallback shader variant and keyframe
+  playback remain the next pieces; this is a pipeline variant decision, not a missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -374,12 +374,13 @@ What is deliberately absent: packed formats Kaldi cannot express yet (10-10-10-2
 and multi-stream descriptors (one buffer binding, as Kaldi models it). Each is a change to
 one small layer, not a redesign.
 
-### 8.2 Morph targets: deferred
+### 8.2 Morph targets: the seam landed, the shader path is deferred
 
 Morph (blend-shape) animation - a face whose nose, jaw and chin follow sliders - is a feature
-this engine intends to support and has **not** designed yet. glTF expresses it as
-`primitives[].targets[]` (an array of attribute deltas) plus `mesh.weights` and per-node
-`weights`; the importer currently ignores both, and the plan is:
+this engine intends to support. glTF expresses it as `primitives[].targets[]` (an array of
+attribute deltas) plus `mesh.weights` and per-node `weights`; the importer now records all three in
+`GltfMorphTarget`/`GltfMesh::weights`, and `Gfx::MorphTargetSet` owns the deltas, the clamped weights
+and the CPU weighted sum. The plan for the GPU half is unchanged:
 
 - **A target is a channel, not a struct.** A morph target is per-vertex *deltas* for the
   channels it touches, so it is the same channel vocabulary as §8.1 with an index: the
@@ -456,6 +457,8 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 | `AssimpMeshTests.cpp` | `aiMesh` channel extraction, quad fan-triangulation, and the five-influence case capped to four and renormalised |
 | `MeshUploadTests.cpp` | the two buffer creations (sizes, usages, and payloads that point at the mesh's own bytes), the view borrowing the mesh's layout, submesh→draw-range conversion, and the empty-mesh no-op |
 | `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
+| `MorphTargetTests.cpp` | delta-length validation, default/clamped weights, the weighted position/normal sums and an out-of-range vertex |
+| `ShadowMapTests.cpp` | the light orthographic projection, the 3x3 PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
 | `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
 
 The glTF cases compile only with `GLTF=1`, because their symbols live in an opt-in

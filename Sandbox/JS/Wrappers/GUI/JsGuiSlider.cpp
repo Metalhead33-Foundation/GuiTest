@@ -75,6 +75,28 @@ bool js_gui_slider_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		if (host->theme != nullptr) {
 			slider->setTheme(host->theme);
 		}
+		// Three recipes, one widget: `gold` (the default) has the ringed groove, `plain` the same
+		// groove without it, and `wedge` a volume fader whose gold wedge *is* the indicator - so
+		// it has no thumb and takes the pointer across the whole track.
+		std::string look = "gold";
+		JS::RootedValue lookValue(cx);
+		if (JS_GetProperty(cx, options, "look", &lookValue) && lookValue.isString()) {
+			look = JsToNativeString(cx, lookValue.toString());
+		}
+		if (look == "plain") {
+			slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackPlain,
+				Lotte::Gui::ThemeElement::SliderThumb);
+		} else if (look == "wedge") {
+			slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackWedge,
+				Lotte::Gui::ThemeElement::SliderThumb);
+			// The wedge art puts its groove at 58..86% of the slab, so the gem's centre belongs at
+			// 72% - the reference image has its gem there too. Size, pointer mapping and hover are
+			// the same as every other slider: a fader whose handle is smaller than its neighbour's
+			// reads as a different control, not as a different skin.
+			slider->setThumbBand(0.72f);
+		} else if (look != "gold") {
+			throw std::runtime_error("GUI.Slider: unknown look '" + look + "'");
+		}
 		slider->setRange(float(numberProperty(cx, options, "min", 0.0)),
 						 float(numberProperty(cx, options, "max", 1.0)),
 						 float(numberProperty(cx, options, "step", 0.0)));

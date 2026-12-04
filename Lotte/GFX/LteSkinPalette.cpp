@@ -64,6 +64,7 @@ void UploadedSkinPalette::recordCreate(CommandBuffer& commands)
 
 void UploadedSkinPalette::recordUpdate(CommandBuffer& commands)
 {
+	(void)commands; // the buffer proxy records into the dispatcher it already owns
 	if (!buffer || cpu.jointCount() == 0)
 		return;
 	buffer->update(0, sizeBytes(), cpu.bytes().data());

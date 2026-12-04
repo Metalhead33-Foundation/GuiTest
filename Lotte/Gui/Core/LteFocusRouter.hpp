@@ -1,0 +1,159 @@
+#ifndef LTEFOCUSROUTER_HPP
+#define LTEFOCUSROUTER_HPP
+/**
+ * @file LteFocusRouter.hpp
+ * @brief Who has the keyboard, and what Tab does about it.
+ *
+ * @section lte_focus_why Why this is not a widget
+ *
+ * Focus is a property of the *form*, not of a control: two controls must never both believe they are
+ * focused, and the order they are visited in is a property of the whole tree. Putting it in a widget
+ * would mean every container re-implementing the walk, and putting it in the scene would mean the
+ * rules (what is skippable, what happens at the end, which key activates) living in whatever
+ * happened to be rendering. So it is its own object with one job: hold the current widget, walk the
+ * chain, and answer the keys that move or use it.
+ *
+ * @section lte_focus_chain The chain
+ *
+ * The chain is rebuilt on demand from the roots, depth-first, children after their parent and in
+ * (tab index, yielded order) within one container - the tie-break is what lets a caller drop a
+ * widget into a page without renumbering the rest. A widget is in the chain when
+ *
+ * - @ref Lotte::Gui::Widget::selectable() says its *class* can take focus,
+ * - it is enabled and visible, and so is every container above it, and
+ * - @ref Lotte::Gui::Widget::tabStop() is still true - a widget can stay selectable and be stepped
+ *   over, which is how a control that only wants programmatic focus is expressed.
+ *
+ * The walk is a pure function of the roots, so it cannot drift out of sync with the widgets and
+ * needs no registration, no removal, and no dangling pointers when a scene rebuilds its page.
+ *
+ * @section lte_focus_keys The keys that are not the widget's
+ *
+ * @ref Lotte::Gui::FocusRouter::keyPress() takes Tab and Shift+Tab for itself before the focused
+ * widget sees anything, because Tab is a *dialog* key: a widget that swallowed it would trap the
+ * keyboard. Everything else is offered to the focused widget first, and only then to
+ * @ref Lotte::Gui::Widget::activate() for Enter and Space - which is why a text field can type a
+ * space while a button activates on one.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteKeyEvent.hpp>
+#include <Lotte/Gui/Core/LteWidget.hpp>
+#include <Elvavena/Util/ElvSignal.hpp>
+#include <glm/glm.hpp>
+#include <vector>
+
+namespace Lotte {
+namespace Gui {
+
+/**
+ * @brief Turns the focus ring on or off for the whole process.
+ * @param enabled New state.
+ *
+ * A focus ring is a *debugging* aid, not part of a game's art direction: it is drawn on top of
+ * whatever a widget painted, in a colour the theme knows nothing about, and a skinned UI that shows
+ * one everywhere looks like a tool rather than a game. It is therefore **off by default**, and a
+ * build that wants it - a headless capture, a widget inspector, a test - says so once.
+ *
+ * Global rather than per-router because the answer is a property of the run, not of a scene: two
+ * scenes in one process cannot reasonably disagree about whether the keyboard indicator is wanted.
+ */
+MH_LOTTE_API void setFocusRingEnabled(bool enabled) noexcept;
+/** @brief Whether @ref drawFocusRing is drawn for the focused widget; off unless asked. */
+MH_LOTTE_API bool focusRingEnabled() noexcept;
+
+/**
+ * @brief The focus chain of one scene: one focused widget, Tab order, and the activation keys.
+ *
+ * The router does not own the widgets. It holds the roots it was given, so the scene that owns them
+ * decides when the chain is rebuilt - once, or after every page change.
+ */
+class MH_LOTTE_API FocusRouter {
+public:
+	/** @brief The widgets the walk starts from, in the order the scene added them. */
+	using Roots = std::vector<Widget*>;
+
+	/** @brief Replaces the roots; the chain is rebuilt on the next query. */
+	void setRoots(Roots roots);
+	/** @brief The roots in force. */
+	const Roots& roots() const noexcept { return roots_; }
+
+	///@name The current widget
+	///@{
+	/** @brief The focused widget, or null. */
+	Widget* focused() const noexcept { return current; }
+	/** @brief True when @p widget is the focused one. */
+	bool hasFocus(const Widget* widget) const noexcept { return widget != nullptr && widget == current; }
+	/**
+	 * @brief Focuses @p widget.
+	 * @return True when it is focused afterwards.
+	 *
+	 * False when the widget cannot take focus (not selectable, disabled, hidden, or not part of the
+	 * chain at all), in which case the current focus is left alone: a caller that focuses a widget
+	 * that has since been hidden must not also lose the keyboard.
+	 */
+	bool setFocus(Widget* widget);
+	/** @brief Takes the focus away from everything on the chain. */
+	void clearFocus();
+	///@}
+
+	///@name Moving through the chain
+	///@{
+	/**
+	 * @brief Moves to the next (or previous) widget.
+	 * @param forward True for Tab, false for Shift+Tab.
+	 * @param wrap True to continue from the other end; false to stop at the last widget.
+	 * @return True when the focus moved.
+	 *
+	 * With nothing focused it lands on the first widget of the chain (or the last, backwards), which
+	 * is what a form does when it first takes the keyboard.
+	 */
+	bool focusNext(bool forward = true, bool wrap = true);
+	/** @brief The selectable widgets in tab order; rebuilt from the roots on every call. */
+	Roots chain() const;
+	///@}
+
+	/**
+	 * @brief Answers a key: Tab moves, everything else is the focused widget's, then activation.
+	 * @param event Key press.
+	 * @return True when the key was used.
+	 */
+	bool keyPress(const KeyEvent& event);
+
+	///@name Focus ring
+	///@{
+	/**
+	 * @brief Draws the ring around the focused widget, if it wants one and the ring is enabled.
+	 *
+	 * Both gates matter: @ref setFocusRingEnabled is the run-wide switch, and
+	 * @ref Lotte::Gui::Widget::wantsFocusRing lets a widget opt out (a field with a caret shows its
+	 * focus in a way a ring would only duplicate).
+	 */
+	void renderFocusRing(GuiRenderer& renderer) const;
+	/** @brief Ring colour; the fallback look, like every widget's style struct. */
+	glm::fvec4 ringColour { 0.98f, 0.94f, 0.78f, 0.92f };
+	/** @brief Distance from the widget's edge to the ring, in pixels. */
+	float ringInset = 3.0f;
+	/** @brief Length of one dash and of the gap after it, in pixels. */
+	float ringDash = 3.0f;
+	///@}
+
+	/** @brief Emitted with the previous and the new widget, either of which may be null. */
+	Elv::Util::Signal<Widget*, Widget*> focusChanged;
+
+private:
+	/** @brief Whether @p widget may hold the focus right now. */
+	static bool selectable(const Widget& widget);
+	/** @brief Depth-first collection of @p widget and its children, in tab order. */
+	static void collect(const Widget& widget, Roots& out);
+
+	/** @brief Place the walk starts from. */
+	Roots roots_;
+	/** @brief The focused widget, or null. */
+	Widget* current = nullptr;
+};
+
+} // namespace Gui
+} // namespace Lotte
+
+#endif // LTEFOCUSROUTER_HPP

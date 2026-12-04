@@ -215,9 +215,7 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [ ] Validate the swapchain contract against Direct3D 11 and Direct3D 12 backends (OpenGL, OpenGL ES and Vulkan are validated).
 - [ ] Validate render-pass/load-store metadata against tile-based and explicit APIs, then add subpasses or dependency metadata only if real backend work needs it.
 - [ ] Build a renderer-shaped parallel recording example to pressure-test merge ordering, shared allocation, and deferred destruction ergonomics.
-- [ ] Add RAII facade proxies for swapchains and render passes. `oop_detail` currently provides
-      `Buffer`, `Texture`, `Image`, `Sampler`, `Framebuffer`, `Pipeline`, `ComputePipeline`,
-      `Fence` and `QueryPool` proxies; swapchain/render-pass commands exist only as raw opcodes
+- [x] RAII facade proxies now cover explicit swapchains and render-pass brackets: `Swapchain` records its destroy, `RenderPass` records `EndRenderPass` on scope exit, and `createSwapchainRaw` is the opt-out. The raw opcode vocabulary remains available.
       and `oop_detail` static helpers.
 - [ ] Add tests for `KldCommandBuffer` (handle allocation, RAII destruction, merge order,
       deferred destruction). `Sandbox` currently has no direct Kaldi device coverage; its geometry-batch scenarios only record into a `CommandBuffer`.

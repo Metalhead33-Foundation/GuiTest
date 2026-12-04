@@ -54,7 +54,7 @@ div_ceil(T a, T b) {
  * @param value Value to clamp.
  * @return 0 below zero, 1 above one, and @p value in between.
  *
- * Three modules had written this same four-line helper (`Lotte/Gui/LteSlider.cpp`,
+ * Three modules had written this same four-line helper (`Lotte/Gui/Controls/LteSlider.cpp`,
  * `Lotte/Procedural/LteGuiMaterials.cpp`, `Lotte/Procedural/LteSurfaceCanvas.cpp`) before
  * it moved here; a colour, a coverage or a shading term is meaningless outside the unit
  * range, so the clamp belongs next to the quantisation helpers rather than in each caller.

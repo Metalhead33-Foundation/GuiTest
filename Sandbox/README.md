@@ -93,9 +93,29 @@ The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended t
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
 `scripts/main.js` is the program the sandbox runs: the menu (New Game, Load Game, Settings,
-Credits, Exit), its localization keys, the settings screen with its three volume sliders, the
-click sound and every handler are declared there. The engine half only provides services, and
-`GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
+Credits, Exit), its localization keys, the settings screen with its three volume sliders, its
+resolution drop-down, its fullscreen check box and its player-name field, a persistent Game/View/Help
+menu bar with submenus, a tooltip on the Settings button and a splitter at the bottom of the settings
+screen, the click sound and every handler are declared there. The engine half only provides services,
+and `GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
+
+The drop-down is the sandbox's proof that a control can escape its rectangle: the combo box is a
+30-pixel header, and opening it hands a `ListBox` to the scene's pop-up surface
+(`GuiScene::popups()`), which draws it over the page and takes the presses that land on it. Nothing
+below the combo is reserved for the list any more - the settings screen is as tall as its controls,
+which is the difference between a drop-down and a hole in the layout.
+
+The menu bar goes one step further and proves the surface is a *stack*: its **View > Resolution**
+submenu is a second level beside the first, both drawn, both interactive, and Escape peels one
+level at a time. The bar owns no drawing of its menus; it hands them to the same host and reads the
+press point the host reports when an outside click dismisses them, which is how moving (or clicking)
+onto another title switches menus instead of merely closing one.
+
+The captions carry their own keyboard route: `&Game` draws "Game" with an underlined `G`, Alt+G
+opens it from anywhere (the scene offers Alt and F10 to the first bar), and a bar whose titles do not
+fit reserves a chevron and lists the hidden titles in a normal menu. The Settings button's hint has a
+separate title line (`tooltipTitle`) and `showTooltipAlways`, so the demo exercises both halves of
+the tooltip title support.
 
 Two rules keep the script honest:
 
@@ -150,7 +170,7 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 |---|---|---|
 | `System` | `setRichText(mml, {x, y, spacing, wordSpacing, scale})`, `loadTexture(path)` / `new System.Texture(path)`, `textStyle(roleOrElement)`, `setConfig(section, key, number)`, `quit()`, `viewport` (the *real* window size; a layout should use `GUI.Layout` instead) | `Lotte::Text` MML + layout, `Lotte::Gfx::WriteableTexture2D`, `Lotte::Gui::Theme::textStyle()`/`elementTextStyle()`, `Euph::Conf::Configuration` |
 | `Localization` | one read-only property per loaded key (`L.menu_exit`), `get(key)` with the key as the fallback, `count` | `Euph::Loc::Localization` |
-| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback | `Sandbox::ScriptButton` in a `Sandbox::GuiScene` |
+| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?, tooltip?, tooltipTitle?, tooltipIcon?, showTooltipAlways?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control; `new GUI.MenuBar({x, y, width, height, titleWidth?, hidden?, menus: [{title, items: [{text, command?, enabled?, separator?, items?}]}]})` with `open`, `index`, `menuCount`, `hidden`, `openMenu(i)`, `closeMenu()`, `remove()` and the assignable `onCommand(command)` - an item with `items` is a submenu, and the wrapper forwards a menu's `(Menu*, index)` commit to the command string each row was authored with; `new GUI.Splitter({x, y, width, height, orientation?, ratio?, position?, minSize?, minExtra?, thickness?, tabStop?, first?, second?, hidden?})` with `ratio`, `position`, `hidden` and `remove()`, where each pane is authored as `{text | key, align?}` and becomes a `Label` (the native splitter accepts any widgets) | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
 | `Audio` | `new Audio.Module(path, {volume, repeating, playing})`, properties `playing`, `paused`, `status`, `volume`, `repeating`, `cursor`, `valid`, method `stop()`; `new Audio.Sound(path, {volume})` with `valid`, `volume`, `duration` and `play()` - a missing file yields `valid === false`, and `play()` is then a no-op | `Hrk::ModuleStreamer` inside the sandbox's `Hrk::Mixer`, and `Hrk::SoundPlayer` for one-shots |
 | `IO` | `new IO.File(path, "r"\|"w"\|"a"\|"rw"\|"ra")`, `readString()`, `read(n)`, `writeString(s)`, `seek(offset, "set"\|"cur"\|"end")`, `flush()`, `size`, `tell`, `eof`, `valid`; `IO.exists`, `IO.isFile`, `IO.isDirectory` | `Elv::Io::System` / `Elv::Io::Device` |
 | `random`, `CONFIG`, `console`, `print`, `require`, `dofile` | unchanged | `JsRandom`, `Euph::Conf::Configuration` |
@@ -158,6 +178,46 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 A table entry like `colours: {idle, hover, active, disabled}` is an MML colour string
 (`'#4a6580ff'`, `'#abc'`, or a web colour name) parsed by `Lotte::Text::parseMarkupColour`, so a
 script speaks the same colour language as the text it renders.
+
+### Text painting and the keyboard
+
+A Lotte control draws its own frame but cannot draw text: glyphs come from
+`Lotte::Text::TextRenderer`, whose atlases have to be created and uploaded *before* a render pass
+opens. The seam is `Lotte::Gui::TextPainter` (`Lotte/Gui/Controls/LteLabel.hpp`): a control hands the
+application a `TextBlock` (text, attributes, rectangle, alignment, optional caret, optional
+selection range and its plate colour) instead of pretending to be a text renderer.
+
+The sandbox implements that seam in `GuiScene`:
+
+1. `GuiScene::textPainter()` returns the callback a control is given; it *collects* the block
+   (`drawTextBlock`) and draws the selection plate immediately, because a plate is an ordinary
+   `GuiRenderer` quad and the frame is still open. The host is the only side that knows where a
+   byte offset lands, so the plate belongs to the painter rather than to the control.
+2. `GuiScene::beginTextFrame()` (called from `GameSystem::render()` before `prepareText`) turns the
+   previous frame's blocks into transient `ScriptLabel`s, so the existing layout service, glyph
+   preparation and text pass draw them exactly like the script's own labels.
+3. `GuiScene::setTextMeasurer()` installs the host's measure callback (`GameSystem` builds it from
+   the same font repository the label layout uses). A text field uses it for click-to-caret; the
+   scene uses it to turn a selection's byte range into a plate. One callback, two consumers.
+
+The one-frame delay is the price of that ordering, and it is written down where it happens: a
+static caption does not care, a caret does. The alternative - creating glyph atlases inside a
+render pass - is invalid on Vulkan, so the delay is the correct trade.
+
+`GameSystem` routes the keyboard through the same seam the control documents
+(`Lotte/Gui/Core/LteKeyEvent.hpp`): `SDL_KEYDOWN`/`SDL_KEYUP` become `KeyEvent`s (the editing subset -
+arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and `SDL_TEXTINPUT` becomes
+`TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
+key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
+stays the sandbox's (it switches cursors). `SDL_StartTextInput()` is enabled for the same reason.
+`GuiScene::focusedTextInput()` walks the renderable tree, so a text field *inside* a composite (a
+spin box's editor) is found without the composite knowing about the keyboard.
+
+`GUI.TextInput` is the first script-visible Lotte control and exercises all three pieces at once
+(widget, painter, events). The remaining controls - button, check box, progress bar, spin box,
+dial, tabber, combo box, scroll area - are the same three pieces with a different face and are
+the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`,
+and IME composition (`SDL_TextEditingEvent`) is still a stub.
 
 ### Threading and lifetime
 
@@ -199,6 +259,77 @@ and the audio callback reads that map independently of the script.
 own finalizer deletes. The legacy `shared_ptr<void>` id table is gone: it hid the type, required a
 mutex for every access and could not be reasoned about.
 
+## Scripted runs (`--headless`)
+
+```sh
+cd build/Desktop-Debug/Sandbox
+rm -f overwrite/config.ini                 # start from the default 640x480 window
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka:../KaldiGL:../Kaldi \
+    ../Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out
+```
+
+**The backend is `dlopen`ed by soname.** If `KaldiVK` (or the GL/GLES backend) is missing from
+`LD_LIBRARY_PATH`, the run still starts - audio plays, the script runs - but there is no renderer,
+so the window stays a blank clear colour and every click is ignored. The log says
+`Graphics disabled: KaldiContext: could not load the backend library ...`; that line, not the blank
+window, is the diagnosis.
+
+The menu is a runtime artefact, and this is how it can be checked without a person clicking it.
+A headless run also switches the focus ring on (`setFocusRingEnabled(true)`): a capture is a debugging
+artefact, and where the keyboard is happens to be the first thing a capture is asked about. A normal
+run leaves it off.
+
+`--headless` starts an `Xvfb` server when `DISPLAY` is unset (the renderer has no offscreen path,
+so "headless" means *unseen*, not *windowless*), then replays `--steps` one step per frame against
+the same `GuiScene` the window uses. Each `state` step writes the widget tree as JSON and each
+`frame` step captures the window as a PNG, both under `--out`:
+
+```json
+{ "steps": [
+    { "move": [320, 262] },
+    { "wait": 40 },
+    { "click": [320, 262] },
+    { "drag": [320, 458, 420, 458] },
+    { "key": "Ada" },
+    { "press": "tab" },
+    { "state": "settings" },
+    { "frame": "settings" },
+    { "wait": 4 } ] }
+```
+
+`key` types *text*; `press` sends a *key code* - `tab`, `shift+tab`, `enter`, `space`, `escape`,
+`left`, `right`, `up`, `down`, `home`, `end`, `backspace`, `delete` - which is the only way to
+script what the focus chain does, since Tab and Space cannot be expressed as typed characters.
+`drag` is `[fromX, fromY, toX, toY]`: a press, eight interpolated motions and a release, which is
+what a divider, a slider thumb or a scroll thumb needs.
+A chord names its printable key: `ctrl+a`, `ctrl+c`, `ctrl+x`, `ctrl+v` are the text field's
+select-all / copy / cut / paste, and `shift+left` (and the other arrows, Home and End) extend the
+selection. `headless/focus.json` is the example: it opens Settings, walks the chain, activates a
+combo box with Space and then leaves it with Shift+Tab. `headless/settings.json` also hovers the
+Settings button long enough for its tooltip, opens the Game menu, switches to View, opens its
+Resolution submenu and picks 1280 x 720, and drags the splitter divider - the captures show the
+hint, the pop-up stack and a live layout change.
+
+The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
+(`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` plus
+`selectionStart`/`selectionLength` for text fields, `index`/`open` for combo boxes,
+`openIndex`/`titles` for a menu bar, `itemCount` for an open menu, `position`/`ratio` for a splitter,
+`text`/`shown` for the tooltip), plus every caption the text pass
+drew, its box and - when the control reported one - the `selection` byte range the painter was asked
+to plate. The step coordinates are **window pixels** at the window's current size, so the example
+file assumes the default 640x480 - delete `overwrite/config.ini` (or set `uWidth`/`uHeight`) when a
+previous run picked another mode.
+
+Three rules that keep a steps file predictable, all learned the hard way: coordinates are window
+pixels, so a step that *changes the window size* (the fullscreen toggle) invalidates every later
+step and belongs at the end; a `frame` needs the schedule to stall for two presents, which it does,
+so a screenshot shows the state of *its* step and not the next one; `key` needs a field to have the
+focus, which a `click` or a `press: "tab"` gives it; and a capture taken while the window is switching modes may be refused
+with `XGetImage failed` while the server settles. The process leaves with `_Exit` once the list is exhausted, because this
+tree's teardown still trips a glibc arena check now and then - after every artefact has been
+written.
+
+
 ## The theme demo (`--theme`)
 
 ```sh
@@ -236,7 +367,7 @@ itself (never as an empty widget, so the gap is visible), and a new caption is a
 
 **JSON is only linked here.** `nlohmann_json` is a dependency of the Sandbox and the
 tests, never of a library: `Sandbox/ThemeJson.cpp` is the one loader, it parses into
-the plain structs of `Lotte/Gui/LteThemeDefinition.hpp`, and every fixed vocabulary
+the plain structs of `Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vocabulary
 (element, text role, atlas source, recipe, atlas part) is resolved through Lotte's own
 name tables instead of a string map. The rules are recorded in
 [`../docs/PROCEDURAL.md`](../docs/PROCEDURAL.md).
@@ -343,7 +474,7 @@ hard-codes a vertically mirrored UI on the other backend.
 ```ini
 ; build/Desktop-Debug/config.ini
 [Graphics]
-sBackendLibrary=libKaldiVK.so
+sBackendLibrary=libKaldiGL.so
 sClearColor=0xFF20A030
 sCursor=cursors/wodmouse.png
 sFont=vinque.wodf
@@ -362,8 +493,14 @@ opened directly by the font loader.
   directory is copied into the build tree by `Sandbox.pro` (`CONFIG += file_copies`), so launching
   from `build/Desktop-Debug/Sandbox` finds it.
 
-Leave `config.ini` out and the defaults apply (`libKaldiVK.so`, `0xFF102030`,
-`cursors/wodmouse.png`, 640x480, 48 kHz).
+Leave `config.ini` out and the defaults apply (`libKaldiGL.so`, `0xFF102030`,
+`cursors/wodmouse.png`, 640x480, 48 kHz). The default is GL because it is the backend that runs on
+Mesa's software rasteriser with no driver-specific setup; a Vulkan run is one `sBackendLibrary`
+line away when a machine's driver is the one being tested. For a forced software run:
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 ./Sandbox/Sandbox
+```
 
 ## What `main()` currently runs
 

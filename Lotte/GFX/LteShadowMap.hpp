@@ -1,0 +1,182 @@
+#ifndef LTESHADOWMAP_HPP
+#define LTESHADOWMAP_HPP
+/**
+ * @file LteShadowMap.hpp
+ * @brief One directional shadow map: its CPU projection/PCF reference and the depth-only pass.
+ *
+ * The map is a light-space orthographic camera plus a depth image. `DirectionalShadowMap` is the
+ * CPU half - world-to-shadow projection, the 3x3 tap and the bias - and `ShadowPass` records the
+ * depth-only draw that fills the same image. Keeping the two halves named apart is deliberate: a
+ * renderer can test the projection and tap without a device, the way `[shading]` tests `shade()`.
+ *
+ * @section lte_shadow_map_bias Bias, stated once
+ *
+ * A shadow lookup compares a receiver depth against a caster depth. The receiver is offset along
+ * its normal (`normalBias`) and the comparison gets a slope-scaled depth bias (`slopeBias`); both
+ * are in light-space depth units after the orthographic projection. The map uses the `[0, 1]`
+ * depth convention because that is what the depth attachment stores on every backend Kaldi
+ * exposes; a reverse-Z target would flip the comparison and is a separate policy.
+ *
+ * @section lte_shadow_map_scope What is not in this file
+ *
+ * Cascades, point/spot maps and filterable shadow formats are later tiers. The 3x3 filter here is
+ * the tier-1 PCF contract, not a promise that every material samples it yet: the forward shader
+ * binding is a separate, explicit step.
+ *
+ * @section lte_shadow_map_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the pass bracket and target depth image | `RenderTarget` / `RenderPassScope` | a second begin/end pair |
+ * | the mesh binding and indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` | another stride/byte-offset recorder |
+ * | pipelines and payload lifetime | `ResourceFactory` / `Pipeline` | a second resource cache |
+ * | light-space camera math | `glm` | a private matrix type |
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteMesh.hpp>
+#include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief The light camera and depth map's shape. */
+struct DirectionalShadowMapDescription {
+	/// @brief Depth image edge length in texels; must be non-zero for a stored map.
+	std::uint16_t resolution = 1024;
+	/// @brief Direction **towards** the light, world space; normalized by the map.
+	glm::fvec3 lightDirection { 0.0f, 1.0f, 0.0f };
+	/// @brief World-space centre of the light's orthographic box.
+	glm::fvec3 centre { 0.0f };
+	/// @brief Half-extent of the light's orthographic box.
+	float radius = 50.0f;
+	/// @brief Distance from the light to the centre.
+	float distance = 100.0f;
+	/// @brief Near plane of the light camera.
+	float nearPlane = 0.1f;
+	/// @brief Far plane of the light camera.
+	float farPlane = 200.0f;
+	/// @brief Constant normal offset in light-space depth units.
+	float normalBias = 0.0015f;
+	/// @brief Slope-scaled depth bias applied when the light is grazing.
+	float slopeBias = 0.003f;
+};
+
+/**
+ * @brief The CPU side of a directional shadow map.
+ *
+ * The depth buffer is row-major with row 0 at the top of the light image, matching the CPU
+ * occlusion buffer's convention. It is mutable through @ref setDepth so a software rasteriser or
+ * a test can fill it; a GPU renderer fills it with @ref ShadowPass instead.
+ */
+class MH_LOTTE_API DirectionalShadowMap {
+public:
+	/** @brief Creates an empty map; call @ref configure first. */
+	DirectionalShadowMap() = default;
+	/** @brief Creates a configured map. */
+	explicit DirectionalShadowMap(const DirectionalShadowMapDescription& description);
+
+	/** @brief Rebuilds the light camera and clears the depth buffer to 1. */
+	void configure(const DirectionalShadowMapDescription& description);
+	/** @brief The current description. */
+	[[nodiscard]] const DirectionalShadowMapDescription& description() const noexcept
+	{
+		return desc;
+	}
+	/** @brief The light's world-to-clip-space matrix. */
+	[[nodiscard]] const glm::mat4& lightViewProjection() const noexcept { return viewProjection; }
+	/** @brief Number of texels along one edge. */
+	[[nodiscard]] std::uint16_t resolution() const noexcept { return desc.resolution; }
+	/** @brief The row-major depth image, or empty before @ref configure. */
+	[[nodiscard]] std::span<const float> depths() const noexcept { return depth; }
+
+	/** @brief Clears every stored depth to 1. */
+	void clear();
+	/** @brief Stores one caster depth; out-of-range coordinates and values are ignored. */
+	void setDepth(std::uint32_t x, std::uint32_t y, float normalizedDepth);
+	/** @brief Nearest depth at a normalized coordinate; 1 outside the map. */
+	[[nodiscard]] float depthAt(float u, float v) const noexcept;
+
+	/**
+	 * @brief World position to normalized shadow coordinates.
+	 * @return `xy` in `[0, 1]`, `z` in `[0, 1]`; `w` is the clip-space w (zero behind the light).
+	 */
+	[[nodiscard]] glm::fvec4 shadowCoordinate(const glm::fvec3& world) const noexcept;
+
+	/**
+	 * @brief One receiver's visibility from a 3x3 PCF tap.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped cosine between the receiver normal and the light direction.
+	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.
+	 */
+	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL = 1.0f) const noexcept;
+
+private:
+	DirectionalShadowMapDescription desc;
+	glm::mat4 viewProjection { 1.0f };
+	std::vector<float> depth;
+};
+
+/**
+ * @brief Records the depth-only directional shadow pass into a `RenderTarget`.
+ *
+ * The target must have a depth attachment. The colour attachment is still required by Kaldi's
+ * render-target contract, so it is cleared and receives the shadow fragment's opaque black; only
+ * the depth image is the map. The pass binds one uniform block (`lightViewProjection`) and one mesh.
+ */
+class MH_LOTTE_API ShadowPass {
+public:
+	/** @brief Creates an empty, invalid pass. */
+	ShadowPass();
+	~ShadowPass();
+
+	ShadowPass(const ShadowPass&) = delete;
+	ShadowPass& operator=(const ShadowPass&) = delete;
+	ShadowPass(ShadowPass&&) noexcept;
+	ShadowPass& operator=(ShadowPass&&) noexcept;
+
+	/**
+	 * @brief Records the pipeline and its uniform block.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param pipeline Shader modules plus the caster's vertex layout.
+	 * @return The pass.
+	 */
+	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline);
+
+	/** @brief True when the pipeline exists. */
+	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+
+	/**
+	 * @brief Records one depth-only pass.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix from @ref DirectionalShadowMap.
+	 * @param mesh Static caster mesh.
+	 * @param range Submesh range to draw.
+	 * @param options Clear choices; the default clears depth to 1.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				const RenderPassOptions& options = {});
+
+private:
+	struct Layout;
+	ResourceFactory* factory_ = nullptr;
+	Pipeline pipeline_;
+	Lotte::Pipeline pipelineHandle_;
+	Buffer uniformBuffer_;
+	std::shared_ptr<glm::mat4> uniformData_;
+	glm::mat4 lastViewProjection_ { 1.0f };
+	bool hasUniform_ = false;
+};
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTESHADOWMAP_HPP

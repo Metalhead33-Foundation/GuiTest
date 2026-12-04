@@ -9,6 +9,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteColorGrading.hpp>
+#include <Lotte/Material/LteShading.hpp>
 #include <Lotte/LteKld.hpp>
 #include <algorithm>
 #include <vector>
@@ -38,6 +39,7 @@ const Kld::GfxOp* findOp(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
 TEST_CASE("Exposure scales, and the identity grade changes nothing else", "[grading][gfx]")
 {
 	GradeSettings settings;
+	settings.outputSrgb = false;
 	settings.exposure = 2.0f;
 	CHECK(settings.shade(glm::fvec3(0.25f, 0.1f, 0.0f)).x == Catch::Approx(0.5f));
 	CHECK(settings.shade(glm::fvec3(0.25f, 0.1f, 0.0f)).y == Catch::Approx(0.2f));
@@ -45,6 +47,7 @@ TEST_CASE("Exposure scales, and the identity grade changes nothing else", "[grad
 	CHECK(settings.shade(glm::fvec3(4.0f)).x == Catch::Approx(1.0f));
 
 	GradeSettings neutral;
+	neutral.outputSrgb = false;
 	CHECK(neutral.shade(glm::fvec3(0.3f, 0.6f, 0.9f)).x == Catch::Approx(0.3f));
 	CHECK(neutral.shade(glm::fvec3(0.3f, 0.6f, 0.9f)).z == Catch::Approx(0.9f));
 }
@@ -53,6 +56,7 @@ TEST_CASE("Each tonemap curve compresses the highlights", "[grading][gfx]")
 {
 	for (const ToneMap curve : { ToneMap::Reinhard, ToneMap::Aces, ToneMap::Hable }) {
 		GradeSettings settings;
+		settings.outputSrgb = false;
 		settings.toneMap = curve;
 		CAPTURE(static_cast<int>(curve));
 		const glm::fvec3 black = settings.shade(glm::fvec3(0.0f));
@@ -66,6 +70,7 @@ TEST_CASE("Each tonemap curve compresses the highlights", "[grading][gfx]")
 	}
 	// Reinhard has a closed form, so one point can be pinned exactly.
 	GradeSettings reinhard;
+	reinhard.outputSrgb = false;
 	reinhard.toneMap = ToneMap::Reinhard;
 	CHECK(reinhard.shade(glm::fvec3(1.0f)).x == Catch::Approx(0.5f));
 }
@@ -77,6 +82,7 @@ TEST_CASE("The LUT fetch blends by strength and bypasses cleanly", "[grading][gf
 	REQUIRE(table.valid());
 
 	GradeSettings full;
+	full.outputSrgb = false;
 	full.lutEnabled = true;
 	full.lutStrength = 1.0f;
 	const glm::fvec3 graded = full.shade(glm::fvec3(0.0f, 0.0f, 0.0f), &table);
@@ -85,12 +91,14 @@ TEST_CASE("The LUT fetch blends by strength and bypasses cleanly", "[grading][gf
 	CHECK(white.z == Catch::Approx(1.0f).margin(1e-5f));
 
 	GradeSettings bypass;
+	bypass.outputSrgb = false;
 	bypass.lutEnabled = true;
 	bypass.lutStrength = 0.0f;
 	CHECK(bypass.shade(glm::fvec3(0.25f, 0.5f, 0.75f), &table).z == Catch::Approx(0.75f));
 
 	// Disabled means disabled, even with a table in hand.
 	GradeSettings disabled;
+	disabled.outputSrgb = false;
 	CHECK(disabled.shade(glm::fvec3(0.25f, 0.5f, 0.75f), &table).y == Catch::Approx(0.5f));
 }
 
@@ -117,6 +125,7 @@ TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx
 	// One frame: the scene at slot 0, the LUT at slot 1, one sampler, the block, three vertices.
 	// Recording goes through the pass's own factory, so the commands land in `commands`.
 	GradeSettings settings;
+	settings.outputSrgb = false;
 	settings.toneMap = ToneMap::Aces;
 	pass.record(Kld::HandleId(42), settings);
 	const std::vector<Kld::GfxOp> recorded = writeOps(commands);
@@ -139,4 +148,17 @@ TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx
 	};
 	CHECK(countTextures(Kld::TextureBindingType::Texture2D) == 1);
 	CHECK(countTextures(Kld::TextureBindingType::Texture3D) == 1);
+}
+
+TEST_CASE("The composite applies the sRGB output transform by default", "[grading][gfx]")
+{
+	GradeSettings settings;
+	CHECK(settings.outputSrgb);
+	const glm::fvec3 linear(0.5f, 0.25f, 0.0f);
+	const glm::fvec3 expected = Lotte::Material::linearToSrgb(linear);
+	const glm::fvec3 actual = settings.shade(linear);
+	CHECK(actual.x == Catch::Approx(expected.x).margin(1e-5f));
+	CHECK(actual.y == Catch::Approx(expected.y).margin(1e-5f));
+	CHECK(actual.z == Catch::Approx(expected.z).margin(1e-5f));
+	CHECK(actual.x > linear.x); // the transfer curve lifts a midtone
 }

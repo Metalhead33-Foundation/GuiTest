@@ -69,6 +69,47 @@ double directionalRoughness(const Lotte::Gfx::Rgba8Image& image, const GuiAtlasR
 }
 
 /**
+ * @brief How much one pixel reads as gold.
+ * @param pixel Atlas pixel.
+ * @return `max(0, (r + g) / 2 - b)` in `[0, 255]`.
+ *
+ * The gold glyph is the only thing on a tile that is bright in red and green and dark in blue - the
+ * stone around it is blue-dominant - so this separates the marker from its button without caring
+ * what the palette is. Luminance would not: the stone bevel is lit from above, which makes the top
+ * of *any* tile the brighter half.
+ */
+double goldness(const Euph::Media::Image::PixelRGBA_U8& pixel)
+{
+if (pixel.a <= 8) return 0.0;
+return std::max((double(pixel.r) + double(pixel.g)) * 0.5 - double(pixel.b), 0.0);
+}
+
+/**
+ * @brief Distance from one horizontal edge of a part to the nearest row that carries gold.
+ * @param image Shaded atlas.
+ * @param rect Part to measure.
+ * @param top True to measure down from the top edge, false to measure up from the bottom one.
+ * @return Fraction of the part's height in `[0, 1]`; 1 when the part carries no gold at all.
+ *
+ * An arrow points at the edge it is closest to, and that is the one property a tile listed twice
+ * under two names cannot fake.
+ */
+double goldInset(const Lotte::Gfx::Rgba8Image& image, const GuiAtlasRect& rect, bool top)
+{
+	const auto pixels = image.getPixels();
+	const std::uint32_t width = image.getDimensions().width;
+	for (std::uint32_t step = 0; step < rect.height; ++step) {
+		const std::uint32_t y = top ? rect.y + step : rect.y + rect.height - 1u - step;
+		for (std::uint32_t x = rect.x; x < rect.x + rect.width; ++x) {
+			if (goldness(pixels[std::size_t(y) * width + x]) > 40.0) {
+				return rect.height > 0 ? double(step) / double(rect.height) : 1.0;
+			}
+		}
+	}
+	return 1.0;
+}
+
+/**
  * @brief Fraction of a part's rectangle that carries a visible alpha.
  * @param image Shaded atlas.
  * @param rect Part to measure.
@@ -180,6 +221,29 @@ TEST_CASE("Procedural atlas: the manifest names round-trip", "[procedural]")
 	GuiAtlasPart unused = GuiAtlasPart::Count;
 	REQUIRE_FALSE(parseGuiAtlasPart("not_a_part", unused));
 	REQUIRE_FALSE(parseGuiAtlasPart("", unused));
+}
+
+TEST_CASE("Procedural atlas: the dropdown marker fills its tile and points both ways", "[procedural]")
+{
+	GuiAtlasSettings settings;
+	settings.seed = 4242;
+	settings.atlasWidth = 512;
+	const GuiAtlas atlas = buildGuiAtlas(settings);
+	const GuiAtlasRect* down = atlas.find(GuiAtlasPart::TriDown);
+	const GuiAtlasRect* up = atlas.find(GuiAtlasPart::TriUp);
+	REQUIRE(down != nullptr);
+	REQUIRE(up != nullptr);
+
+	// The marker is sized from the strip it has to fill, so a tile that is mostly transparent margin
+	// is drawn as an arrow a third of the size the widget asked for - which is exactly the "the
+	// arrow is too small" report this part was changed for. The art therefore *is* the tile.
+	CHECK(partCoverage(atlas.image, *down) > 0.9);
+	CHECK(partCoverage(atlas.image, *up) > 0.9);
+
+	// Up and down are two drawings, not one tile listed twice: an arrow points at the edge it is
+	// closest to, which is what "up" means here.
+	CHECK(goldInset(atlas.image, *up, true) < goldInset(atlas.image, *up, false));
+	CHECK(goldInset(atlas.image, *down, false) < goldInset(atlas.image, *down, true));
 }
 
 TEST_CASE("Procedural canvas: a painted layer shades to a covered image", "[procedural]")

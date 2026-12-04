@@ -2,10 +2,11 @@
 
 *Passes, resources and dependencies - the interface, and the stub that proves the ordering*
 
-Status: revision 1 — 2026-11-28. `Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
-one implementation, `LinearFrameGraph`, covered by `UnitTests '[lotte][framegraph]'`. The graph
-schedules; it does not record, allocate or synchronise. Everything device-side is deferred and
-listed in §5.
+Status: revision 2 — 2026-12-04. `Lotte/GFX/LteFrameGraph.hpp` and `.cpp` hold the interface and
+one implementation, `LinearFrameGraph`, covered by `UnitTests '[lotte][framegraph]'`. The graph now
+schedules, derives a barrier plan, plans transient aliasing, assigns passes to the graphics/compute
+queues and optionally culls dead passes. Recording the plan into `Kld::GfxOp` remains the renderer's
+translation step (§5).
 
 ## 1. Start from the question
 
@@ -82,22 +83,25 @@ accident.
 
 ## 5. What a real frame graph adds
 
-None of the following is in this tree, and none of it belongs in a scheduler that has no
-backend:
+The CPU plan now includes the four pieces that do not need a device:
 
-- **Barriers.** The hazard list is the input; the emitter must know each backend's barrier
-  vocabulary. Kaldi has the command opcodes; the graph does not speak them yet.
-- **Transient allocation and aliasing.** Two resources with disjoint lifetimes can share one
-  device allocation. That needs sizes, formats and a lifetime analysis, so it waits for the
-  resource descriptions.
-- **Queue assignment and async compute.** Splitting the graph into a graphics and a compute
-  queue is a scheduling decision the hazard list enables but does not make.
-- **Dead-pass culling.** A pass whose outputs nobody reads can be dropped; with the current
-  model the last writer of an unread resource is simply executed.
-- **Recording.** Turning the plan into `Kld::GfxOp` streams is the renderer's job, and there is
-  no renderer yet.
-- **A GPU test.** The stub is CPU-only; when a backend exists, the plan can be compared against
-  the recorded command stream.
+- **Barriers.** Every hazard becomes a `FrameGraphBarrier` before its later pass: RAW is a
+  write-to-read transition, WAR is read-to-write and WAW is write-to-write. The graph names the
+  resource and the access pair; a backend maps those to its own barrier vocabulary.
+- **Transient allocation and aliasing.** A resource with a known `bytes` size gets a lifetime from
+  its first to its last use in the schedule. Resources of the same kind and size whose lifetimes do
+  not overlap share an alias slot; external and unsized resources are excluded.
+- **Queue assignment.** A pass declares `FrameGraphQueue::Graphics` or `Compute`; `passesOn()` reads
+  the compiled schedule for one queue. Cross-queue dependencies remain ordinary hazards.
+- **Dead-pass culling.** With `setCullDeadPasses(true)`, the graph keeps only passes that write an
+  `external` resource or declare `sideEffects`, plus the transitive producers of what they read.
+
+Still deferred, and deliberately so:
+
+- **Recording.** Turning the plan into `Kld::GfxOp` streams is the renderer's job. The plan has
+  passes, barriers and alias slots, but it has no command callback and no device.
+- **A GPU test.** The stub is CPU-only; when a renderer binds the plan, the recorded command stream
+  can be compared against the plan.
 
 ## References
 

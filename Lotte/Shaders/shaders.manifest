@@ -27,3 +27,8 @@ text.vert           hlsl      vertex     main   text.vert.hlsl
 text.frag           hlsl      fragment   main   text.frag.hlsl
 grade.fullscreen    hlsl      vertex     main   fullscreen.vert.hlsl
 grade.composite     hlsl      fragment   main   grading.frag.hlsl
+lambert.vert        hlsl      vertex     main   lambert.vert.hlsl
+lambert_skinned.vert hlsl     vertex     main   lambert_skinned.vert.hlsl
+lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
+shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
+shadow.frag         hlsl      fragment   main   shadow.frag.hlsl

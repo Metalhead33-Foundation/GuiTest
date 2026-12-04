@@ -131,7 +131,7 @@ std::string expectedModuleId(const std::string& folder)
 }
 
 /// @brief Every folder that holds notes, relative to `docs/`; the empty string is `docs/` itself.
-const std::vector<std::string> kNoteFolders{"", "graphics", "text", "networking"};
+const std::vector<std::string> kNoteFolders{"", "graphics", "gui", "text", "networking"};
 
 /// @brief Pages that live next to the code they document instead of under `docs/`.
 ///

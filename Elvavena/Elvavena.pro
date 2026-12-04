@@ -19,7 +19,8 @@ SOURCES += \
     Util/ElvPollingEventLoop.cpp \
     Util/ElvRng.cpp \
     Util/ElvThreadPool.cpp \
-    Util/ElvUuid.cpp
+    Util/ElvUuid.cpp \
+    Util/r128.c
 
 HEADERS += \
     Io/ElvAsyncCompletion.hpp \
@@ -75,6 +76,7 @@ HEADERS += \
     Util/ElvPollingEventLoop.hpp \
     Util/ElvException.hpp \
     Util/ElvFixedPoint.hpp \
+    Util/ElvFixedPointStr.hpp \
     Util/ElvFixedPointMath.hpp \
     Util/ElvBounds.hpp \
     Util/ElvFixedStack.hpp \

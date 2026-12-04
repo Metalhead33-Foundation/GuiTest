@@ -157,6 +157,52 @@
 				}
 			]
 		},
+		"slider_track_plain": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"slice": [
+						16,
+						12,
+						16,
+						12
+					],
+					"part": "slider_track_plain"
+				}
+			]
+		},
+		"slider_wedge_track": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "slider_wedge_track"
+				}
+			]
+		},
+		"slider_fill": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "slider_wedge_fill"
+				}
+			]
+		},
+
+		"combo_box_arrow": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "tri_down"
+				},
+				{
+					"states": [
+						"expanded"
+					],
+					"atlas": "PROC",
+					"part": "tri_up"
+				}
+			]
+		},
 		"text_box": {
 			"skins": [
 				{
@@ -335,19 +381,12 @@
 				{
 					"atlas": "PROC",
 					"slice": [
-						10,
-						10,
-						10,
-						10
+						13,
+						13,
+						13,
+						13
 					],
 					"part": "bar"
-				},
-				{
-					"states": [
-						"clicked"
-					],
-					"atlas": "PROC",
-					"part": "tri_down"
 				}
 			],
 			"metrics": {
@@ -439,12 +478,12 @@
 				{
 					"atlas": "PROC",
 					"slice": [
-						16,
-						16,
-						16,
-						16
+						14,
+						14,
+						14,
+						14
 					],
-					"part": "slot_group"
+					"part": "frame_text"
 				}
 			]
 		},

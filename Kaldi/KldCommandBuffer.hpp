@@ -299,6 +299,7 @@ OOP_DETAIL_HEADER struct oop_detail {
 	class ComputePipeline;
 	class Fence;
 	class QueryPool;
+	class Swapchain;
 
 	/** @brief Move-only RAII proxy for a buffer handle. */
 	class Buffer : public ResourceProxyBase<Buffer, Dispatcher> {
@@ -559,8 +560,80 @@ OOP_DETAIL_HEADER struct oop_detail {
 		inline void readResults(uint32_t firstQuery, uint32_t queryCount, QueryReadbackCallback callback, void* userData) const { owner->push({ Opcode::ReadQueryResults, { .opReadQueryResults = { resourceId, firstQuery, queryCount, callback, userData } } }); }
 	};
 
+	/**
+	 * @brief Move-only RAII proxy for an explicit swapchain handle.
+	 *
+	 * The destroy command is recorded on scope exit, exactly like the other resource proxies.
+	 * `DefaultSwapchain` is the backend-owned presentation target and is not wrapped; this proxy
+	 * is for handles returned by `CreateSwapchain`.
+	 */
+	class Swapchain : public ResourceProxyBase<Swapchain, Dispatcher> {
+		typedef ResourceProxyBase<Swapchain, Dispatcher> Base;
+		using Base::moveAssign;
+		using Base::owner;
+		using Base::resourceId;
+		friend Base;
+		inline void destroyResource() {
+			if (!owner || !resourceId) return;
+			owner->freeId(ResourceHandleKind::Swapchain, resourceId);
+			owner->push({ Opcode::DestroySwapchain, { .opDestroySwapchain = { resourceId } } });
+			resourceId = 0;
+		}
+	public:
+		inline Swapchain() = default;
+		inline Swapchain(HandleId id, Dispatcher* dispatcher) : Base(id, dispatcher) {}
+		Swapchain(const Swapchain&)            = delete;
+		Swapchain& operator=(const Swapchain&) = delete;
+		inline Swapchain(Swapchain&& other) noexcept = default;
+		inline Swapchain& operator=(Swapchain&& other) noexcept { return moveAssign(std::move(other)); }
+		inline ~Swapchain() { destroyResource(); }
+		inline void resize(uint16_t width, uint16_t height, const SwapchainImageBinding* imageBindings = nullptr, uint32_t imageBindingCount = 0) const { owner->push({ Opcode::ResizeSwapchain, { .opResizeSwapchain = { resourceId, width, height, imageBindings, imageBindingCount } } }); }
+		inline void acquire(SwapchainAcquireCallback callback, void* userData) const { owner->push({ Opcode::AcquireSwapchainImage, { .opAcquireSwapchainImage = { resourceId, callback, userData } } }); }
+		inline void present(uint32_t imageIndex = 0) const { owner->push({ Opcode::PresentSwapchain, { .opPresentSwapchain = { resourceId, imageIndex } } }); }
+	};
+
+	/**
+	 * @brief A scoped render pass: records `EndRenderPass` on destruction.
+	 *
+	 * A render pass owns no handle, so this is a bracket rather than a resource proxy. Move-only;
+	 * `end()` is idempotent and the destructor records nothing after it has run. The descriptor
+	 * and its attachment array remain externally owned, exactly like every command payload.
+	 */
+	class RenderPass {
+		Dispatcher* owner_ = nullptr;
+		bool open_ = false;
+	public:
+		inline RenderPass() = default;
+		inline RenderPass(Dispatcher& dispatcher, const RenderPassDescriptor* descriptor)
+			: owner_(&dispatcher), open_(descriptor != nullptr) {
+			if (open_) {
+				owner_->push({ Opcode::BeginRenderPass, { .opBeginRenderPass = { descriptor } } });
+			}
+		}
+		RenderPass(const RenderPass&)            = delete;
+		RenderPass& operator=(const RenderPass&) = delete;
+		inline RenderPass(RenderPass&& other) noexcept
+			: owner_(std::exchange(other.owner_, nullptr)), open_(std::exchange(other.open_, false)) {}
+		inline RenderPass& operator=(RenderPass&& other) noexcept {
+			if (this != &other) {
+				end();
+				owner_ = std::exchange(other.owner_, nullptr);
+				open_ = std::exchange(other.open_, false);
+			}
+			return *this;
+		}
+		inline ~RenderPass() { end(); }
+		/** @brief True while the matching `EndRenderPass` has not been recorded. */
+		inline bool isOpen() const { return open_; }
+		/** @brief Records `EndRenderPass` once. */
+		inline void end() {
+			if (!open_ || owner_ == nullptr) return;
+			owner_->push({ Opcode::EndRenderPass, { .opEndRenderPass = { 0 } } });
+			open_ = false;
+		}
+	};
+
 	// ─────────────────────────────────────────────────────────────────────────
-	// Recording surface
 	//
 	// Resource creation remains here because it allocates IDs. Commands that
 	// naturally operate on a resource ID live on the resource proxy classes.
@@ -648,11 +721,15 @@ OOP_DETAIL_HEADER struct oop_detail {
 		d.push({ Opcode::CreateQueryPool, { .opCreateQueryPool = { id, type, queryCount } } });
 		return QueryPool(id, &d);
 	}
-	/** @brief Creates a swapchain and returns its raw handle ID (not RAII-wrapped). */
-	static inline HandleId createSwapchain(Dispatcher& d, const SwapchainDescriptor* descriptor) {
+	/** @brief Creates a swapchain and returns its RAII proxy. */
+	static inline Swapchain createSwapchain(Dispatcher& d, const SwapchainDescriptor* descriptor) {
 		const HandleId id = d.acquireId(ResourceHandleKind::Swapchain);
 		d.push({ Opcode::CreateSwapchain, { .opCreateSwapchain = { id, descriptor } } });
-		return id;
+		return Swapchain(id, &d);
+	}
+	/** @brief Creates a swapchain and returns only its raw handle, for callers that own retirement. */
+	static inline HandleId createSwapchainRaw(Dispatcher& d, const SwapchainDescriptor* descriptor) {
+		return createSwapchain(d, descriptor).release();
 	}
 	///@}
 
@@ -676,6 +753,7 @@ OOP_DETAIL_HEADER struct oop_detail {
 	static inline void endFrame(Dispatcher& d, HandleId framebuffer = DefaultFramebuffer)      { d.push({ Opcode::EndFrame,        { .opEndFrame        = { framebuffer } } }); }
 	static inline void present(Dispatcher& d, HandleId framebuffer = DefaultFramebuffer)       { d.push({ Opcode::Present,         { .opPresent         = { framebuffer } } }); }
 	static inline void beginRenderPass(Dispatcher& d, const RenderPassDescriptor* descriptor)  { d.push({ Opcode::BeginRenderPass, { .opBeginRenderPass = { descriptor } } }); }
+	static inline RenderPass beginRenderPassScope(Dispatcher& d, const RenderPassDescriptor* descriptor) { return RenderPass(d, descriptor); }
 	static inline void endRenderPass(Dispatcher& d)                                            { d.push({ Opcode::EndRenderPass,   { .opEndRenderPass   = { 0 } } }); }
 	static inline void drawTriangles(Dispatcher& d, uint32_t vertexOffset, uint32_t vertexCount) { d.push({ Opcode::DrawTriangles, { .opDrawTriangles = { vertexOffset, vertexCount } } }); }
 	static inline void drawIndexedTriangles(Dispatcher& d, uint32_t indexOffset, uint32_t indexCount, uint32_t vertexOffset) { d.push({ Opcode::DrawIndexedTriangles, { .opDrawIndexedTriangles = { indexOffset, indexCount, vertexOffset } } }); }

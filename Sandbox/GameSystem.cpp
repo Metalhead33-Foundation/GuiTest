@@ -1,9 +1,22 @@
 #include "GameSystem.hpp"
+#include "Headless.hpp"
+#include <Elvavena/Io/ElvStreamBuffer.hpp>
+#include <Lotte/Gui/Controls/LteCheckBox.hpp>
+#include <Lotte/Gui/Controls/LteComboBox.hpp>
+#include <Lotte/Gui/Controls/LteScrollBar.hpp>
+#include <Lotte/Gui/Controls/LteSlider.hpp>
+#include <Lotte/Gui/Controls/LteTextInput.hpp>
+#include <nlohmann/json.hpp>
+#include <functional>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <ostream>
 #include <Euphemy/Localization/EuphLocalization.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Lotte/Text/LteMml.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Text/LteUtf.hpp>
@@ -21,15 +34,95 @@
 #include "JS/JsCore.hpp"
 #include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
 #include "JS/Wrappers/Audio/JsSound.hpp"
+#include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
+#include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
+#include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
+#include "JS/Wrappers/GUI/JsGuiSplitter.hpp"
+#include <Lotte/Gui/Controls/LteMenu.hpp>
+#include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
+#include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
 #include "JS/Wrappers/Io/JsIO.hpp"
 #include "JS/Wrappers/Localization/JsLocalization.hpp"
 #include "JS/Wrappers/System/JsSystem.hpp"
 
 namespace {
+
+/**
+ * @brief Maps an SDL key symbol to the GUI's editing vocabulary.
+ * @param symbol SDL keycode.
+ * @return The matching key, or `std::nullopt` for a key the GUI does not name.
+ *
+ * Only the editing subset is translated; a printable character never arrives through a key
+ * code, because a key code cannot carry a composed character (that is what `SDL_TEXTINPUT`
+ * and @ref Lotte::Gui::TextInput::insertText are for).
+ */
+std::optional<Lotte::Gui::KeyCode> guiKeyCodeOf(SDL_Keycode symbol)
+{
+	switch (symbol) {
+	case SDLK_BACKSPACE: return Lotte::Gui::KeyCode::Backspace;
+	case SDLK_DELETE: return Lotte::Gui::KeyCode::Delete;
+	case SDLK_LEFT: return Lotte::Gui::KeyCode::Left;
+	case SDLK_RIGHT: return Lotte::Gui::KeyCode::Right;
+	case SDLK_UP: return Lotte::Gui::KeyCode::Up;
+	case SDLK_DOWN: return Lotte::Gui::KeyCode::Down;
+	case SDLK_HOME: return Lotte::Gui::KeyCode::Home;
+	case SDLK_END: return Lotte::Gui::KeyCode::End;
+	case SDLK_PAGEUP: return Lotte::Gui::KeyCode::PageUp;
+	case SDLK_PAGEDOWN: return Lotte::Gui::KeyCode::PageDown;
+	case SDLK_RETURN:
+	case SDLK_KP_ENTER: return Lotte::Gui::KeyCode::Enter;
+	case SDLK_TAB: return Lotte::Gui::KeyCode::Tab;
+	case SDLK_ESCAPE: return Lotte::Gui::KeyCode::Escape;
+	case SDLK_F10: return Lotte::Gui::KeyCode::F10;
+	default: return std::nullopt;
+	}
+}
+
+/**
+ * @brief The printable key a chord used, as a code point; `0` for keys a chord does not need.
+ *
+ * A text field owns Control+A/C/X/V, and a Control chord produces no `SDL_TEXTINPUT`, so the
+ * letter has to come from the key event. SDL's symbols for letters and digits are their ASCII
+ * values, and SDL reports a letter unshifted, so `Control+Shift+C` is the same chord as
+ * `Control+C`.
+ */
+char32_t guiCharacterOf(SDL_Keycode symbol)
+{
+	// SDL reports a letter as its unshifted symbol, so `Control+Shift+C` still arrives as `SDLK_c`.
+	if (symbol >= SDLK_a && symbol <= SDLK_z) {
+		return char32_t(symbol);
+	}
+	if (symbol >= SDLK_0 && symbol <= SDLK_9) {
+		return char32_t(symbol);
+	}
+	return 0;
+}
+
+/**
+ * @brief Translates SDL's modifier mask into the GUI's bitmask.
+ * @param modifiers `SDL_Keymod` value of the event.
+ */
+Lotte::Gui::KeyModifiers guiKeyModifiersOf(Uint16 modifiers)
+{
+	Lotte::Gui::KeyModifiers result = 0;
+	if ((modifiers & KMOD_SHIFT) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Shift);
+	}
+	if ((modifiers & KMOD_CTRL) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Control);
+	}
+	if ((modifiers & KMOD_ALT) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Alt);
+	}
+	if ((modifiers & KMOD_GUI) != 0) {
+		result |= static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Super);
+	}
+	return result;
+}
 
 /** @brief Expands a packed `0xAARRGGBB` colour into four linear RGBA components. */
 void expandColor(std::uint32_t packed, float (&out)[4])
@@ -92,14 +185,39 @@ const char* clipSpaceAxisName(Kld::ClipSpaceYAxis axis) noexcept
 } // namespace
 
 
-GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys)
+GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys,
+							   Sandbox::HeadlessOptions headlessOptions)
 	: AppSystem(std::string(config.getString("Game", "sTitle", "GameDemo")),
 				0,
 				0,
 				config.getUInteger("Video","uWidth", 640),
 				config.getUInteger("Video","uHeight", 480),
-				config.getBool("Video","bFullscreen", false) ? SDL_WINDOW_FULLSCREEN : 0), iosys(iosys), config(config)
+				config.getBool("Video","bFullscreen", false) ? SDL_WINDOW_FULLSCREEN : 0), iosys(iosys), config(config),
+	  windowPixels(std::uint32_t(width), std::uint32_t(height)),
+	  headless(std::move(headlessOptions))
 {
+	if (headless.enabled) {
+		// A scripted run is a debugging run: the focus ring is drawn so a capture shows where the
+		// keyboard is. A normal run leaves it off - a game does not have a wireframe around its buttons.
+		Lotte::Gui::setFocusRingEnabled(true);
+		// The outputs directory is the caller's to look at afterwards; creating it here means a
+		// first run does not have to be preceded by a `mkdir`. A host path, like the steps file:
+		// this is test output, not a game asset.
+		std::error_code directoryError;
+		std::filesystem::create_directories(headless.outDir, directoryError);
+		if (!headless.stepsPath.empty()) {
+			std::string error;
+			headlessSteps = Sandbox::readHeadlessSteps(headless.stepsPath, error);
+			if (headlessSteps.empty()) {
+				SDL_Log("Headless: no steps (%s)", error.c_str());
+			} else {
+				SDL_Log("Headless: %zu step(s) from %s", headlessSteps.size(),
+						headless.stepsPath.c_str());
+			}
+		}
+		// A run with no steps still has to end: an empty list makes the first tick quit, which is
+		// exactly "load the script, prove it booted, exit".
+	}
 	auto samplerate = config.getUInteger("Audio","uSamplerate",48000);
 	auto channels = config.getUInteger("Audio","uChannels",2);
 	auto bufferSize = config.getUInteger("Audio","uBufferSize",4096);
@@ -148,6 +266,29 @@ void GameSystem::installLabelLayout()
 			},
 			options);
 	});
+	// The same font metrics, exposed as the GUI's measure seam. A text field needs it to turn a
+	// pointer press into a caret, and `GuiScene::textPainter` needs it to draw a selection plate:
+	// both must measure with the scale the painter will draw with, which is the viewport's.
+	guiScene->setTextMeasurer([this](const std::string& text,
+									 const Lotte::Text::TextAttributes& attributes) {
+		if (!fontRepository || !guiScene || text.empty()) {
+			return glm::fvec2(0.0f);
+		}
+		Lotte::Text::TextRunList runs;
+		Lotte::Text::TextRun run;
+		run.text = Lotte::Text::decodeUtf8(text);
+		run.attributes = attributes;
+		runs.push_back(std::move(run));
+		Lotte::Text::TextLayoutOptions options;
+		options.scale = guiScene->viewport()->scale();
+		const Lotte::Text::TextLayout layout = Lotte::Text::layoutRuns(runs,
+			[this](const std::string& family, Lotte::Text::FontWeight weight) {
+				return fontRepository->faceFor(family, weight);
+			},
+			options);
+		const Lotte::Text::TextBounds bounds = layout.bounds();
+		return glm::fvec2(bounds.width(), bounds.height());
+	});
 }
 
 void GameSystem::loadLocalization()
@@ -188,7 +329,10 @@ void GameSystem::startGraphics()
 {
 	Lotte::Gfx::KaldiContextSettings settings;
 	settings.backendLibrary =
-		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiVK.so"));
+		// The default is the GL backend rather than Vulkan: it is the one that runs on Mesa's
+		// software rasteriser without a driver-specific setup, which is what a playground (and a
+		// headless capture) wants first. A config.ini can still name any backend soname.
+		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
 	// The configuration parses numbers in base 10, so the packed colour travels as a
 	// string: "0xAARRGGBB" or "AARRGGBB", whichever reads better in the ini file.
 	const std::string clearColorText { config.getString("Graphics", "sClearColor", "0xFF102030") };
@@ -248,6 +392,9 @@ void GameSystem::startGraphics()
 		// not overlap it. It comes back when the window loses focus (see
 		// handleWindowEvent) and when the system shuts down.
 		SDL_ShowCursor(SDL_DISABLE);
+		// Text events are what a focused `Lotte::Gui::TextInput` inserts: SDL only delivers
+		// `SDL_TEXTINPUT` while this is on (and it composes for dead keys and IMEs).
+		SDL_StartTextInput();
 	} catch (const std::exception& error) {
 		// Rendering is optional here: without a usable GPU the audio half still runs
 		// and `render()` becomes a no-op, which keeps the playground usable.
@@ -259,6 +406,11 @@ void GameSystem::startGraphics()
 		guiRenderer.reset();
 		kaldi.reset();
 		SDL_Log("Graphics disabled: %s", error.what());
+		// A missing backend is the one failure that produces a blank window while the audio half
+		// keeps working, so the line names the two things that actually fix it rather than leaving
+		// a user staring at a clear colour.
+		SDL_Log("Graphics disabled: the window will stay blank; check [Graphics] sBackendLibrary "
+				"and that its soname is on LD_LIBRARY_PATH (the backend is dlopen'ed by name)");
 	}
 }
 
@@ -484,6 +636,8 @@ void GameSystem::startTheme()
 			continue;
 		}
 		if (guiScene->addAtlas(atlas.alias, built.image, &built)) ++uploaded;
+		SDL_Log("Theme atlas '%s': %ux%u", atlas.alias.c_str(),
+				built.image.getDimensions().width, built.image.getDimensions().height);
 	}
 	// The scene owns the atlases and answers the alias/part questions; the theme is a
 	// thin layer over the parsed document that resolves those answers into skins.
@@ -504,6 +658,18 @@ void GameSystem::startScript()
 	scriptHost->soundPlayer = soundPlayer.get();
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [] { postQuitEvent(); };
+	// The window is the application's, not the script's: the host gets the one operation a
+	// settings screen needs and nothing else. SDL delivers a size-changed event afterwards, which
+	// `handleWindowEvent()` turns into a new GUI resolution - the canvas viewport then re-fits.
+	scriptHost->setFullscreen = [](bool fullscreen) {
+		// Stored, not applied: a live mode switch changes the window's swapchain, and the backend's
+		// rebuilt one still renders into the old extent - the picture is a quarter of the UI in the
+		// corner. The setting is read when the window is created, which is what the settings screen
+		// tells the player. The swapchain-recovery code below stays: a real resize from the window
+		// manager reports `SwapchainLost` and has to be answered the same way.
+		SDL_Log("Fullscreen %s: applies the next time the game starts",
+				fullscreen ? "on" : "off");
+	};
 	scriptHost->setRichText = [this](const Sandbox::RichTextRequest& request) {
 		setRichText(request);
 	};
@@ -555,6 +721,13 @@ void GameSystem::startScript()
 		JS::RegisterGuiSliderClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLabelClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLayoutClass(&ctx, obj, *scriptHost);
+		// The first script-visible Lotte control: it exercises the widget renderer, the
+		// scene's TextPainter bridge and the SDL key/text routing at once.
+		JS::RegisterGuiTextInputClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiCheckBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiSplitterClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -592,6 +765,258 @@ void GameSystem::updateLogic()
 		AudioLock lock(sdlDriver.get());
 		soundPlayer->update();
 	}
+	// The sandbox runs its logic at a fixed 60 Hz tick; a text field's caret blink is the only
+	// widget animation that consumes it today.
+	if (guiScene) {
+		guiScene->update(1.0f / 60.0f);
+	}
+	// One scripted step per tick: the scheduler is the frame clock, so a step can never overtake
+	// the frame that is supposed to show its effect.
+	if (headless.enabled) {
+		advanceHeadless();
+	}
+}
+
+void GameSystem::advanceHeadless()
+{
+	if (headlessWait > 0) {
+		--headlessWait;
+		return;
+	}
+	// A capture needs two more presents before the window holds the pixels a `frame` step asked
+	// for. Consuming the next step meanwhile would photograph the *following* interaction, which
+	// is exactly the kind of off-by-one a screenshot cannot explain away.
+	if (pendingCaptureDelay > 0) {
+		return;
+	}
+	while (headlessCursor < headlessSteps.size()) {
+		const Sandbox::HeadlessStep& step = headlessSteps[headlessCursor++];
+		switch (step.kind) {
+			case Sandbox::HeadlessStep::Kind::Move: {
+				SDL_MouseMotionEvent motion{};
+				motion.type = SDL_MOUSEMOTION;
+				motion.x = int(step.point.x);
+				motion.y = int(step.point.y);
+				handleMouseMotionEvent(motion);
+				return;
+			}
+			case Sandbox::HeadlessStep::Kind::Click: {
+				SDL_MouseButtonEvent press{};
+				press.type = SDL_MOUSEBUTTONDOWN;
+				press.button = SDL_BUTTON_LEFT;
+				press.clicks = 1;
+				press.x = int(step.point.x);
+				press.y = int(step.point.y);
+				handleMouseButtonEvent(press);
+				press.type = SDL_MOUSEBUTTONUP;
+				handleMouseButtonEvent(press);
+				return;
+			}
+			case Sandbox::HeadlessStep::Kind::Drag: {
+				// A drag is a press, motion and a release. The motions are real events because a
+				// divider or a slider updates on motion, not on the press: one jump to the end would
+				// exercise the final state but never the gesture in between.
+				SDL_MouseButtonEvent event{};
+				event.type = SDL_MOUSEBUTTONDOWN;
+				event.button = SDL_BUTTON_LEFT;
+				event.clicks = 1;
+				event.x = int(step.point.x);
+				event.y = int(step.point.y);
+				handleMouseButtonEvent(event);
+				constexpr int Segments = 8;
+				for (int segment = 1; segment <= Segments; ++segment) {
+					SDL_MouseMotionEvent motion{};
+					motion.type = SDL_MOUSEMOTION;
+					const float t = float(segment) / float(Segments);
+					motion.x = int(step.point.x + (step.endPoint.x - step.point.x) * t);
+					motion.y = int(step.point.y + (step.endPoint.y - step.point.y) * t);
+					handleMouseMotionEvent(motion);
+				}
+				event.type = SDL_MOUSEBUTTONUP;
+				event.x = int(step.endPoint.x);
+				event.y = int(step.endPoint.y);
+				handleMouseButtonEvent(event);
+				return;
+			}
+			case Sandbox::HeadlessStep::Kind::Key:
+				if (guiScene && !step.text.empty()) {
+					guiScene->handleTextInput(step.text);
+				}
+				return;
+			case Sandbox::HeadlessStep::Kind::Press: {
+				// A key *code*, for the things typed text cannot say: Tab moves the focus chain, Enter and
+				// Space activate, and Escape closes. Same path a real keyboard event takes.
+				const Lotte::Gui::KeyEvent event = Sandbox::keyEventFromName(step.text);
+				if (guiScene && (event.code != Lotte::Gui::KeyCode::Unknown || event.character != 0)) {
+					guiScene->handleKeyEvent(event);
+				}
+				return;
+			}
+			case Sandbox::HeadlessStep::Kind::Wait:
+				headlessWait = step.frames;
+				return;
+			case Sandbox::HeadlessStep::Kind::State:
+				writeGuiState(step.text);
+				// One step per tick, always: a `state` followed by a `click` in the same tick would dump
+				// the scene the click already changed, and a `frame` would photograph it.
+				return;
+			case Sandbox::HeadlessStep::Kind::Frame:
+				// Two frames: the one that is about to be drawn, and the present that follows it,
+				// so the X server has the pixels by the time they are read back.
+				pendingCapture = step.text;
+				pendingCaptureDelay = 2;
+				return;
+		}
+	}
+	// Out of steps: the run is over. `_Exit` rather than `postQuitEvent()` because the teardown of
+	// this application still trips a glibc arena check on some runs (`corrupted double-linked
+	// list`) *after* every artefact has been written - and a harness that reports failure after
+	// doing its job is worse than one that leaves the last destructor to the operating system.
+	SDL_Log("Headless: %zu step(s) done", headlessSteps.size());
+	std::cout.flush();
+	std::_Exit(0);
+}
+
+std::string GameSystem::describeGuiState() const
+{
+	nlohmann::json document;
+	document["viewport"] = { width, height };
+	document["cursor"] = { cursorPosition.x, cursorPosition.y };
+
+	nlohmann::json widgets = nlohmann::json::array();
+	if (guiScene != nullptr) {
+		std::function<void(const Lotte::Gui::Renderable&)> visit =
+			[&](const Lotte::Gui::Renderable& node) {
+				if (const auto* widget = dynamic_cast<const Lotte::Gui::Widget*>(&node)) {
+					const glm::fvec2 topLeft = widget->topLeft();
+					const glm::fvec2 bottomRight = widget->bottomRight();
+					nlohmann::json entry;
+					if (dynamic_cast<const Lotte::Gui::ComboBox*>(&node) != nullptr) {
+						entry["type"] = "combo";
+					} else if (dynamic_cast<const Lotte::Gui::MenuBar*>(&node) != nullptr) {
+						entry["type"] = "menubar";
+					} else if (dynamic_cast<const Lotte::Gui::Menu*>(&node) != nullptr) {
+						entry["type"] = "menu";
+					} else if (dynamic_cast<const Lotte::Gui::Splitter*>(&node) != nullptr) {
+						entry["type"] = "splitter";
+					} else if (dynamic_cast<const Lotte::Gui::ToolTip*>(&node) != nullptr) {
+						entry["type"] = "tooltip";
+					} else if (dynamic_cast<const Lotte::Gui::ScrollBar*>(&node) != nullptr) {
+						entry["type"] = "scrollbar";
+					} else if (dynamic_cast<const Lotte::Gui::Slider*>(&node) != nullptr) {
+						entry["type"] = "slider";
+					} else if (dynamic_cast<const Lotte::Gui::TextInput*>(&node) != nullptr) {
+						entry["type"] = "textinput";
+					} else if (dynamic_cast<const Lotte::Gui::CheckBox*>(&node) != nullptr) {
+						entry["type"] = "checkbox";
+					} else if (const auto* label = dynamic_cast<const Sandbox::ScriptLabel*>(&node)) {
+						// A script caption is a widget, not a text block: without this case the dump
+						// would describe the settings screen with no words on it at all.
+						entry["type"] = "label";
+						entry["text"] = label->text();
+					} else {
+						entry["type"] = "widget";
+					}
+					entry["rect"] = { topLeft.x, topLeft.y, bottomRight.x - topLeft.x,
+									  bottomRight.y - topLeft.y };
+					entry["enabled"] =
+						widget->getFlag(Lotte::Gui::WidgetStateFlag::Enabled);
+					entry["hidden"] = widget->hidden();
+					if (const auto* slider = dynamic_cast<const Lotte::Gui::Slider*>(&node)) {
+						entry["value"] = slider->value();
+						entry["minimum"] = slider->minimum();
+						entry["maximum"] = slider->maximum();
+					}
+					if (const auto* checkBox = dynamic_cast<const Lotte::Gui::CheckBox*>(&node)) {
+						entry["checked"] = checkBox->isChecked();
+						entry["text"] = checkBox->captionText();
+					}
+					if (const auto* input = dynamic_cast<const Lotte::Gui::TextInput*>(&node)) {
+						entry["text"] = input->text();
+						entry["focused"] = input->hasFocus();
+						entry["selectionStart"] = input->selectionStart();
+						entry["selectionLength"] = input->selectionLength();
+					}
+					if (const auto* combo = dynamic_cast<const Lotte::Gui::ComboBox*>(&node)) {
+						entry["index"] = combo->currentIndex();
+						entry["text"] = combo->currentText();
+						entry["open"] = combo->isOpen();
+					}
+					if (const auto* bar = dynamic_cast<const Lotte::Gui::MenuBar*>(&node)) {
+						entry["openIndex"] = bar->openIndex();
+						entry["menuCount"] = int(bar->menuCount());
+						nlohmann::json titles = nlohmann::json::array();
+						for (const Lotte::Gui::MenuBar::Entry& menu : bar->menus()) {
+							titles.push_back(menu.title);
+						}
+						entry["titles"] = std::move(titles);
+					}
+					if (const auto* menu = dynamic_cast<const Lotte::Gui::Menu*>(&node)) {
+						entry["itemCount"] = int(menu->itemCount());
+					}
+					if (const auto* split = dynamic_cast<const Lotte::Gui::Splitter*>(&node)) {
+						entry["position"] = split->splitPosition();
+						entry["ratio"] = split->splitRatio();
+						entry["orientation"] = split->orientation()
+							== Lotte::Gui::SplitOrientation::Horizontal ? "horizontal" : "vertical";
+					}
+					if (const auto* tip = dynamic_cast<const Lotte::Gui::ToolTip*>(&node)) {
+						entry["text"] = tip->text();
+						entry["shown"] = tip->isShown();
+					}
+					widgets.push_back(std::move(entry));
+				}
+				node.iterateOverChildren([&](const Lotte::Gui::Renderable& child) {
+					visit(child);
+				});
+			};
+		guiScene->rootNode().iterateOverChildren([&](const Lotte::Gui::Renderable& child) {
+			visit(child);
+		});
+	}
+	document["widgets"] = std::move(widgets);
+
+	nlohmann::json captions = nlohmann::json::array();
+	if (guiScene != nullptr) {
+		for (const Sandbox::GuiScene::PaintedTextInfo& text : guiScene->lastTexts()) {
+			nlohmann::json caption;
+			caption["text"] = text.text;
+			caption["rect"] = { text.topLeft.x, text.topLeft.y,
+								text.bottomRight.x - text.topLeft.x,
+								text.bottomRight.y - text.topLeft.y };
+			// The painter report is the half a screenshot cannot explain: a plate is a quad, but
+			// *which bytes* it covers is what a test can assert.
+			if (!text.selection.empty()) {
+				caption["selection"] = { text.selection.begin, text.selection.length() };
+			}
+			captions.push_back(std::move(caption));
+		}
+	}
+	document["captions"] = std::move(captions);
+	return document.dump(2);
+}
+
+void GameSystem::writeGuiState(const std::string& name) const
+{
+	const std::string path = headless.outDir + "/" + name + ".json";
+	std::ofstream stream(path, std::ios::binary);
+	if (!stream.is_open()) {
+		SDL_Log("Headless: cannot write '%s'", path.c_str());
+		return;
+	}
+	stream << describeGuiState() << std::endl;
+	SDL_Log("Headless: wrote %s", path.c_str());
+}
+
+void GameSystem::captureFrame(const std::string& name)
+{
+	const std::string path = headless.outDir + "/" + name + ".png";
+	std::string error;
+	if (Sandbox::captureWindowPng(window.get(), path, error)) {
+		SDL_Log("Headless: wrote %s", path.c_str());
+	} else {
+		SDL_Log("Headless: no frame '%s': %s", path.c_str(), error.c_str());
+	}
 }
 
 void GameSystem::render()
@@ -603,6 +1028,11 @@ void GameSystem::render()
 	// has to happen before beginFrame(), so prepare() and submit() are separate.
 	if (textRenderer && fontReady) {
 		try {
+			// Text a control painted last frame becomes transient labels here, so the layout
+			// service and the glyph preparation see it in the same pass as the script's labels.
+			if (guiScene) {
+				guiScene->beginTextFrame();
+			}
 			bool recorded = textRenderer->prepare(sampleLayout);
 			if (guiScene) {
 				// Labels are prepared with the sample layout's pass: their glyphs have to
@@ -631,6 +1061,15 @@ void GameSystem::render()
 			sampleLayout.clear();
 		}
 	}
+	// A resize or a mode switch asked for a new swapchain; build it before this frame records into
+	// the old one.
+	if (swapchainResize.x > 0u && swapchainResize.y > 0u) {
+		const Kld::HalStatus rebuilt = kaldi->resizeSwapchain(
+			std::uint16_t(swapchainResize.x), std::uint16_t(swapchainResize.y));
+		SDL_Log("Swapchain rebuilt for %ux%u: %s", swapchainResize.x, swapchainResize.y,
+				rebuilt.ok() ? "ok" : (rebuilt.message != nullptr ? rebuilt.message : "failed"));
+		swapchainResize = glm::uvec2(0u);
+	}
 	const Kld::HalStatus beginStatus = kaldi->beginFrame();
 	if (!beginStatus.ok()) {
 		if (!frameFailureLogged) {
@@ -654,7 +1093,7 @@ void GameSystem::render()
 	guiRenderer->flush();
 	if (textRenderer && fontReady) {
 		try {
-			textRenderer->setViewportSize(std::uint16_t(width), std::uint16_t(height));
+			textRenderer->setViewportSize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
 			textRenderer->beginFrame();
 			// The scene's labels are ordinary text blocks from the text pipeline's point
 			// of view: they were laid out and prepared before the frame opened, so this
@@ -682,15 +1121,58 @@ void GameSystem::render()
 		}
 	}
 	if (!cursors.empty()) {
-		cursors[activeCursor].cursor.render(*guiRenderer, cursorPosition);
+		if (guiScene && guiScene->hoveredPointerCursor() == Lotte::Gui::PointerCursor::Text) {
+			// The software cursor is a texture; an I-beam is three lines, so draw it directly and
+			// skip the arrow. The outline keeps it visible over light and dark fields.
+			auto line = [this](glm::fvec2 from, glm::fvec2 to, float width, glm::fvec4 colour) {
+				Lotte::Gui::ColouredLine segment;
+				segment.position[0] = from;
+				segment.position[1] = to;
+				segment.thickness = width;
+				segment.colour = colour;
+				guiRenderer->render(segment);
+			};
+			const glm::fvec2 p = cursorPosition;
+			const glm::fvec4 outline(0.0f, 0.0f, 0.0f, 0.75f);
+			const glm::fvec4 fill(1.0f);
+			for (const auto& [from, to] : {
+					 std::pair { glm::fvec2(p.x, p.y - 8.0f), glm::fvec2(p.x, p.y + 8.0f) },
+					 std::pair { glm::fvec2(p.x - 3.0f, p.y - 8.0f), glm::fvec2(p.x + 3.0f, p.y - 8.0f) },
+					 std::pair { glm::fvec2(p.x - 3.0f, p.y + 8.0f), glm::fvec2(p.x + 3.0f, p.y + 8.0f) } }) {
+				line(from, to, 3.0f, outline);
+				line(from, to, 1.0f, fill);
+			}
+		} else {
+			cursors[activeCursor].cursor.render(*guiRenderer, cursorPosition);
+		}
 	}
 	guiRenderer->flush();
 	const Kld::HalStatus status = kaldi->endFrame();
-	if (!status.ok() && !frameFailureLogged) {
-		// `status.message` is backend storage: log it now instead of keeping it.
-		frameFailureLogged = true;
-		SDL_Log("Kaldi frame failed (%d): %s", static_cast<int>(status.code),
-			status.message != nullptr ? status.message : "(no message)");
+	if (!status.ok()) {
+		if (status.code == Kld::HalStatusCode::SwapchainLost) {
+			// The window changed size or mode and the backend destroyed the images it can no longer
+			// present. Rebuild for the window's current size; the next frame draws into a fresh
+			// swapchain instead of failing forever on a dead one.
+			int windowWidth = 0;
+			int windowHeight = 0;
+			SDL_GetWindowSize(window.get(), &windowWidth, &windowHeight);
+			const Kld::HalStatus rebuilt = kaldi->resizeSwapchain(std::uint16_t(std::max(windowWidth, 1)),
+																  std::uint16_t(std::max(windowHeight, 1)));
+			SDL_Log("Swapchain rebuilt for %dx%d: %s", windowWidth, windowHeight,
+					rebuilt.ok() ? "ok" : (rebuilt.message != nullptr ? rebuilt.message : "failed"));
+			frameFailureLogged = false;
+		} else if (!frameFailureLogged) {
+			// `status.message` is backend storage: log it now instead of keeping it.
+			frameFailureLogged = true;
+			SDL_Log("Kaldi frame failed (%d): %s", static_cast<int>(status.code),
+				status.message != nullptr ? status.message : "(no message)");
+		}
+	}
+	// A capture step waits two frames: the one it was scheduled in and the present that follows,
+	// so the window holds the pixels by the time they are read back.
+	if (pendingCaptureDelay > 0 && --pendingCaptureDelay == 0 && !pendingCapture.empty()) {
+		captureFrame(pendingCapture);
+		pendingCapture.clear();
 	}
 }
 
@@ -724,6 +1206,30 @@ void GameSystem::handleTouchFingerEvent(const SDL_TouchFingerEvent& event)
 
 void GameSystem::handleKeyboardEvent(const SDL_KeyboardEvent& event)
 {
+	// The GUI sees the key first, and only when a text field has focus: everything else is the
+	// playground's. `KeyEvent` is Lotte's backend-neutral vocabulary (`LteKeyEvent.hpp`), so
+	// this mapping is the only place SDL key codes meet the GUI.
+	if (guiScene != nullptr) {
+		Lotte::Gui::KeyEvent key;
+		key.pressed = event.type == SDL_KEYDOWN;
+		key.repeat = event.repeat != 0;
+		key.modifiers = guiKeyModifiersOf(event.keysym.mod);
+		key.character = guiCharacterOf(event.keysym.sym);
+		const std::optional<Lotte::Gui::KeyCode> code = guiKeyCodeOf(event.keysym.sym);
+		if (code.has_value()) {
+			key.code = *code;
+		}
+		// A named key is always offered; a printable one only when a chord is held, because a plain
+		// letter belongs to the text event and offering it here would be a second text path.
+		const Lotte::Gui::KeyModifiers chordModifiers =
+			static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Control)
+			| static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Alt)
+			| static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Super);
+		const bool chord = key.character != 0 && (key.modifiers & chordModifiers) != 0;
+		if ((code.has_value() || chord) && guiScene->handleKeyEvent(key)) {
+			return;
+		}
+	}
 	// Escape is the "abort" of a playground session; it goes through the same path as
 	// the Exit menu entry so the configuration still gets written.
 	if (event.keysym.sym == SDLK_ESCAPE) postQuitEvent();
@@ -770,17 +1276,27 @@ void GameSystem::handleMouseMotionEvent(const SDL_MouseMotionEvent& event)
 void GameSystem::handleMouseButtonEvent(const SDL_MouseButtonEvent& event)
 {
 	cursorPosition = glm::fvec2(float(event.x), float(event.y));
-	// Only the primary button activates a widget; the scene stays backend-neutral
-	// and receives the raw index for the widget that wants to know.
-	if (!guiScene || event.button != SDL_BUTTON_LEFT) {
+	// Only the primary button activates a widget; the scene stays backend-neutral and receives the
+	// raw index for the widget that wants to know. Normalise SDL's button number to 0/1 so a field
+	// can say "secondary" without including SDL.
+	if (!guiScene) {
 		return;
 	}
+	const std::uint8_t button = event.button == SDL_BUTTON_LEFT ? 0u
+		: event.button == SDL_BUTTON_RIGHT ? 1u : event.button;
 	const bool down = event.type == SDL_MOUSEBUTTONDOWN;
-	guiScene->setMouseButton(cursorPosition, event.button, down, event.clicks);
+	guiScene->setMouseButton(cursorPosition, button, down, event.clicks,
+							  guiKeyModifiersOf(SDL_GetModState()));
 }
 
 void GameSystem::handleMouseWheelEvent(const SDL_MouseWheelEvent& event)
 {
+	cursorPosition = glm::fvec2(float(event.mouseX), float(event.mouseY));
+	if (!guiScene || event.y == 0) {
+		return;
+	}
+	// One SDL notch is one unit; a high-resolution wheel reports fractions and they pass through.
+	guiScene->setWheel(float(event.y), cursorPosition);
 }
 
 void GameSystem::handleMultiGestureEvent(const SDL_MultiGestureEvent& event)
@@ -800,6 +1316,11 @@ void GameSystem::handleTextEditingEvent(const SDL_TextEditingEvent& event)
 
 void GameSystem::handleTextInputEvent(const SDL_TextInputEvent& event)
 {
+	// The backend's text event, not a key code: this is how a composed character, a dead key or
+	// an IME result reaches a focused field. `insertText` filters what the field accepts.
+	if (guiScene != nullptr && event.text != nullptr) {
+		guiScene->handleTextInput(event.text);
+	}
 }
 
 void GameSystem::handleUserEvent(const SDL_UserEvent& event)
@@ -811,6 +1332,27 @@ void GameSystem::handleWindowEvent(const SDL_WindowEvent& event)
 	// The engine cursor only replaces the system pointer while the window is
 	// focused; losing focus must give the pointer back so the desktop stays usable.
 	switch (event.event) {
+		case SDL_WINDOWEVENT_SIZE_CHANGED:
+			// The canvas viewport fits itself to the window, so the new size is all it needs. The
+			// script's `viewport` stays put: a layout written against the designed canvas must not
+			// move when the player toggles fullscreen.
+			if (event.data1 > 0 && event.data2 > 0) {
+				windowPixels = glm::uvec2(std::uint32_t(event.data1), std::uint32_t(event.data2));
+				if (guiScene) {
+					guiScene->setResolution(glm::fvec2(float(event.data1), float(event.data2)));
+				}
+				// Three renderers keep their own copy of the size, and each one clips or scales by it: the
+				// GUI pass, the text pass and the swapchain. A fullscreen switch that updated only one of
+				// them drew a 640x480 layout into a 1280x800 window.
+				if (guiRenderer) {
+					guiRenderer->setViewportSize(std::uint16_t(event.data1),
+										std::uint16_t(event.data2));
+				}
+				// Deferred: the rebuild is submitted at the next frame boundary, not from inside the
+				// event handler - a swapchain cannot be replaced between recorded commands.
+				swapchainResize = glm::uvec2(std::uint32_t(event.data1), std::uint32_t(event.data2));
+			}
+			break;
 		case SDL_WINDOWEVENT_FOCUS_GAINED:
 			if (kaldi && guiRenderer) {
 				SDL_ShowCursor(SDL_DISABLE);

@@ -309,8 +309,10 @@ failure this section exists to catch.
 | [`ElvEndianness.hpp`](../Elvavena/Util/ElvEndianness.hpp) | `Endian`, `_endianness_swp` | is this host big-endian, and how do I swap? |
 | [`ElvEventLoop.hpp`](../Elvavena/Util/ElvEventLoop.hpp) | `EventLoop` | what is the base loop for timers and callbacks? |
 | [`ElvException.hpp`](../Elvavena/Util/ElvException.hpp) | `Exception` | what exception do the modules throw? |
-| [`ElvFixedPoint.hpp`](../Elvavena/Util/ElvFixedPoint.hpp) | `fixed_point`, `fixed16`, `fixed32`, `fixed64` | how do I do arithmetic with an explicit fraction bit count? |
+| [`ElvFixedPoint.hpp`](../Elvavena/Util/ElvFixedPoint.hpp) | `fixed_point`, `fixed16`, `fixed32`, `fixed64`; `to_exact_string` / `from_exact_string` for an exact decimal round trip | how do I do arithmetic with an explicit fraction bit count? |
+| [`ElvFixedPointStr.hpp`](../Elvavena/Util/ElvFixedPointStr.hpp) | `to_exact_string`, `from_exact_string` (free-function spellings over `std::basic_string`) | how do I print or parse a fixed-point value exactly instead of as a `double`? |
 | [`ElvFixedPointMath.hpp`](../Elvavena/Util/ElvFixedPointMath.hpp) | `fixed_point_math`, `fixed_norm`, `fmath16`, `fmath32`, `fmath64` | where are sqrt/trig for fixed-point values? |
+| [`r128.h`](../Elvavena/Util/r128.h) | `R128`, `r128*` | where is 128-bit (64.64) arithmetic, for a value a 64-bit integer cannot hold? |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/ElvFixedStack.hpp) | `FixedStack` | how do I get frame scratch with LIFO lifetime and no allocation? |
 | [`ElvFreelist.hpp`](../Elvavena/Util/ElvFreelist.hpp) | `FixedFreeListAllocator`, `StaticFreeListAllocator`, `DynamicFreeListAllocator`, `ContiguousFreeListAllocator`, `FreelistMemoryManager` | which free-list allocator fits this lifetime? |
 | [`ElvFrustum.hpp`](../Elvavena/Util/ElvFrustum.hpp) | `Frustum`, `ClipDepthRange`, `cullByFrustum` | how do I extract planes and cull a span of volumes generically? |
@@ -327,7 +329,7 @@ failure this section exists to catch.
 | [`ElvRingBuffer.hpp`](../Elvavena/Util/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |
 | [`ElvRng.hpp`](../Elvavena/Util/ElvRng.hpp) | `Rng`, engine concepts | which random generator does the tree use instead of `std::mt19937`? |
 | [`ElvScopeGuard.hpp`](../Elvavena/Util/ElvScopeGuard.hpp) | `ScopeGuard`, `AtScopeExit`, `ScopeExitMode` | how do I run something when a scope exits, without a try/catch? |
-| [`ElvSignal.hpp`](../Elvavena/Util/ElvSignal.hpp) | `Signal`, `Connection`, `ScopedConnection` | how do I get signal/slot without Qt? |
+| [`ElvSignal.hpp`](../Elvavena/Util/ElvSignal.hpp) | `Signal`, `Connection`, `ScopedConnection` | how do I get signal/slot without Qt? (`[elvavena][signal]` pins the order, mutation during emission, the scoped lifetime and the reconnect-growth contract) |
 | [`ElvSnowflake.hpp`](../Elvavena/Util/ElvSnowflake.hpp) | `Snowflake`, `SnowflakeNoLock` | how do I make a time-ordered 64-bit id? |
 | [`ElvSpanHelpers.hpp`](../Elvavena/Util/ElvSpanHelpers.hpp) | `span_wrappers`, `transform_wrappers`, `transform`, `over_2d_span`, `over_2d_span_mut`, `over_2d_spans` | how do I iterate a 2D span or transform a range in place? |
 | [`ElvStackAllocator.hpp`](../Elvavena/Util/ElvStackAllocator.hpp) | `StaticStackAllocator`, `DynamicStackAllocator` | where is the bump/stack allocator? |

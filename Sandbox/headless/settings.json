@@ -1,0 +1,98 @@
+{
+    "//": "Drives the settings screen at the default 640x480 window: open it, open the Game menu, switch to View, open the Resolution submenu and pick one, drag the splitter divider, drag the master fader, open the resolution list and pick one, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiGL/Kaldi)",
+    "steps": [
+        { "wait": 30 },
+        { "state": "01-menu" },
+        { "frame": "01-menu" },
+
+        { "move": [320, 262] },
+        { "wait": 40 },
+        { "state": "01b-settings-tooltip" },
+        { "frame": "01b-settings-tooltip" },
+
+        { "click": [320, 262] },
+        { "wait": 4 },
+        { "state": "02-settings" },
+        { "frame": "02-settings" },
+
+        { "press": "alt+g" },
+        { "wait": 4 },
+        { "state": "02a-game-menu" },
+        { "frame": "02a-game-menu" },
+
+        { "move": [180, 12] },
+        { "wait": 4 },
+        { "state": "02b-view-menu" },
+        { "frame": "02b-view-menu" },
+
+        { "move": [180, 77] },
+        { "wait": 6 },
+        { "state": "02c-resolution-submenu" },
+        { "frame": "02c-resolution-submenu" },
+
+        { "click": [350, 129] },
+        { "wait": 6 },
+        { "state": "02d-resolution-picked" },
+        { "frame": "02d-resolution-picked" },
+
+        { "move": [320, 458] },
+        { "wait": 3 },
+        { "state": "02e-splitter-before" },
+        { "frame": "02e-splitter-before" },
+
+        { "drag": [320, 458, 420, 458] },
+        { "wait": 4 },
+        { "state": "02f-splitter-after" },
+        { "frame": "02f-splitter-after" },
+
+        { "click": [430, 132] },
+        { "wait": 4 },
+        { "state": "03-master-fader" },
+        { "frame": "03-master-fader" },
+
+        { "click": [400, 268] },
+        { "wait": 4 },
+        { "state": "04-resolution-open" },
+        { "frame": "04-resolution-open" },
+
+        { "click": [400, 310] },
+        { "wait": 4 },
+        { "state": "05-resolution-picked" },
+        { "frame": "05-resolution-picked" },
+
+        { "click": [500, 335] },
+        { "wait": 2 },
+        { "key": "Ada Lovelace" },
+        { "wait": 6 },
+        { "state": "06-player-name" },
+        { "frame": "06-player-name" },
+
+        { "press": "shift+left" }, { "press": "shift+left" },
+        { "press": "shift+left" }, { "press": "shift+left" },
+        { "press": "shift+left" }, { "press": "shift+left" },
+        { "press": "shift+left" }, { "press": "shift+left" },
+        { "wait": 4 },
+        { "state": "06b-name-selected" },
+        { "frame": "06b-name-selected" },
+
+        { "press": "ctrl+c" },
+        { "press": "end" },
+        { "press": "ctrl+v" },
+        { "wait": 4 },
+        { "state": "06c-name-pasted" },
+        { "frame": "06c-name-pasted" },
+
+        { "press": "ctrl+a" },
+        { "wait": 2 },
+        { "key": "Grace Hopper" },
+        { "wait": 4 },
+        { "state": "06d-name-replaced" },
+        { "frame": "06d-name-replaced" },
+
+        { "click": [400, 304] },
+        { "wait": 6 },
+        { "state": "07-fullscreen" },
+        { "frame": "07-fullscreen" },
+        { "wait": 4 }
+    ]
+}

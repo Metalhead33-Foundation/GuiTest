@@ -8,7 +8,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <Lotte/Gui/LteCursor.hpp>
+#include <Lotte/Gui/Core/LteCursor.hpp>
 #include <cstdint>
 #include <utility>
 #include <vector>

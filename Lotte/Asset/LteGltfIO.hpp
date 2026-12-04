@@ -207,6 +207,12 @@ enum class PrimitiveTopology : std::uint8_t {
 	TriangleFan    ///< Triangles sharing the first vertex.
 };
 
+/** @brief One morph target's attribute deltas, in the document's attribute vocabulary. */
+struct GltfMorphTarget {
+	/// @brief Delta streams (`POSITION`, `NORMAL`, `TANGENT`) and their accessors.
+	std::vector<VertexStream> attributes;
+};
+
 /** @brief One drawable part of a mesh. */
 struct GltfPrimitive {
 	/// @brief How the vertices form primitives.
@@ -217,6 +223,8 @@ struct GltfPrimitive {
 	std::uint32_t indices = Material::NoIndex;
 	/// @brief Vertex attribute streams, in document order.
 	std::vector<VertexStream> attributes;
+	/// @brief Morph targets, in document order; empty when the primitive has none.
+	std::vector<GltfMorphTarget> targets;
 };
 
 /** @brief One mesh: a list of primitives, each with its own material. */
@@ -225,6 +233,8 @@ struct GltfMesh {
 	std::string name;
 	/// @brief Primitive list.
 	std::vector<GltfPrimitive> primitives;
+	/// @brief Default morph weights, one per target; empty when the mesh declares none.
+	std::vector<float> weights;
 };
 
 /** @brief Camera projection kind. */

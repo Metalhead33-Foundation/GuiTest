@@ -32,13 +32,15 @@ constexpr std::uint32_t spirvMagic = 0x07230203u;
 /**
  * @brief Modules every build must contain.
  *
- * These are the six entry points of Lotte's two GUI pipelines and its text pipeline;
- * `KaldiGuiRenderer` and `TextRenderer` look them up by these exact names, so a
- * rename that misses one of them breaks the sandbox at start-up, not at build time.
+ * These are the six entry points of Lotte's two GUI pipelines and its text pipeline, plus the two
+ * of the Lambert surface pass (`Gfx::ForwardPass`) and its hard-skinned vertex variant. `KaldiGuiRenderer`, `TextRenderer` and
+ * `ForwardPass` look them up by these exact names, so a rename that misses one of them breaks the
+ * sandbox at start-up, not at build time.
  */
 constexpr std::string_view requiredModules[] = {
-	"gui.colour.vert", "gui.colour.frag", "gui.textured.vert", "gui.textured.frag",
-	"text.vert", "text.frag"
+	"gui.colour.vert", "gui.colour.frag",   "gui.textured.vert", "gui.textured.frag",
+	"text.vert",	   "text.frag",			"lambert.vert",		"lambert.frag",
+	"lambert_skinned.vert", "shadow.vert",	  "shadow.frag"
 };
 
 } // namespace

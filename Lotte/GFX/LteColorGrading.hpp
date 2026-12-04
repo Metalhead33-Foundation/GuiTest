@@ -59,6 +59,8 @@ struct GradeSettings {
 	ToneMap toneMap = ToneMap::None;
 	/** @brief Whether the LUT binding is sampled at all. */
 	bool lutEnabled = false;
+	/** @brief Apply the sRGB output transform after the LUT (the linear pipeline's last step). */
+	bool outputSrgb = true;
 
 	/**
 	 * @brief The CPU reference of the fragment shader.
@@ -127,8 +129,10 @@ private:
 		std::uint32_t toneMap = 0;
 		std::uint32_t lutEnabled = 0;
 		float flipV = 0.0f;
+		/// @brief 1 to apply the sRGB curve, 0 to leave linear values.
+		float srgbEncode = 1.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding[3] { 0.0f, 0.0f, 0.0f };
+		float padding[2] { 0.0f, 0.0f };
 	};
 	static_assert(sizeof(Uniforms) == 32, "the grade block must stay one 32-byte uniform block");
 

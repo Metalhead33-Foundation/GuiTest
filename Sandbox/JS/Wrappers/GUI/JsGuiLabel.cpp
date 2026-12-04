@@ -1,7 +1,7 @@
 #include "JsGuiLabel.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Text/LteMarkupColour.hpp>
 #include <js/Object.h>
 #include <cstring>

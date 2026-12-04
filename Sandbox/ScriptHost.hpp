@@ -20,7 +20,7 @@
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <Lotte/Gui/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteTheme.hpp>
 #include <glm/glm.hpp>
 #include <functional>
 #include <string>
@@ -71,6 +71,15 @@ struct ScriptHost {
 	glm::uvec2 viewport = glm::uvec2(0);
 	/** @brief Replaces the rendered rich text; see @ref RichTextRequest. */
 	std::function<void(const RichTextRequest&)> setRichText;
+	/**
+	 * @brief The sandbox's clipboard: one string, owned by the host.
+	 *
+	 * A real host would hand the operating system's clipboard to every text field; the playground
+	 * keeps one string so copy/cut/paste work end to end (and a headless run can exercise the
+	 * chord path) without a platform dependency. The host outlives every widget, which is what
+	 * lets a field capture it instead of the scene.
+	 */
+	std::string clipboardText;
 
 	/**
 	 * @brief The localization table the script reads its captions from, or null.
@@ -101,6 +110,16 @@ struct ScriptHost {
 	 * loop; an empty function turns `System.quit()` into a no-op.
 	 */
 	std::function<void()> requestQuit;
+
+	/**
+	 * @brief Asks the application to switch between fullscreen and windowed mode.
+	 *
+	 * Set by the application, because only it owns the window and the render target that has to
+	 * follow it; an empty function turns `System.setFullscreen()` into a no-op that still stores
+	 * the configuration, which is the right degradation for a headless run.
+	 */
+	std::function<void(bool)> setFullscreen;
+
 
 	/**
 	 * @brief Creates the facade.

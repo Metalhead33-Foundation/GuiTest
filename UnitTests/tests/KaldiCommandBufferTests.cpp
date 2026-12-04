@@ -187,3 +187,45 @@ TEST_CASE("submit hands the read buffer to the device", "[kaldi][facade]")
 	CHECK(device.submitted[1].opcode == Kld::Opcode::ReadImage2D);
 	CHECK(device.submitted[1].opt.opReadImage2D.image == target.id());
 }
+
+
+TEST_CASE("The swapchain proxy records its commands and its destroy", "[kaldi][facade]")
+{
+	Kld::CommandDispatcher<> dispatcher;
+	Kld::SwapchainDescriptor descriptor {};
+	{
+		Kld::OopFacade::Swapchain swapchain =
+			Kld::OopFacade::createSwapchain(dispatcher, &descriptor);
+		REQUIRE(swapchain.id() != 0);
+		swapchain.resize(320, 200);
+		swapchain.present(1);
+	}
+	dispatcher.getCommandBuffer().swapBuffers();
+	const std::vector<Kld::GfxOp> ops = readBufferOf(dispatcher);
+	REQUIRE(ops.size() == 4);
+	CHECK(ops[0].opcode == Kld::Opcode::CreateSwapchain);
+	CHECK(ops[1].opcode == Kld::Opcode::ResizeSwapchain);
+	CHECK(ops[1].opt.opResizeSwapchain.width == 320);
+	CHECK(ops[2].opcode == Kld::Opcode::PresentSwapchain);
+	CHECK(ops[2].opt.opPresentSwapchain.imageIndex == 1);
+	CHECK(ops[3].opcode == Kld::Opcode::DestroySwapchain);
+}
+
+TEST_CASE("The render-pass scope brackets exactly once", "[kaldi][facade]")
+{
+	Kld::CommandDispatcher<> dispatcher;
+	Kld::RenderPassDescriptor descriptor {};
+	{
+		Kld::OopFacade::RenderPass pass =
+			Kld::OopFacade::beginRenderPassScope(dispatcher, &descriptor);
+		CHECK(pass.isOpen());
+		pass.end();
+		CHECK_FALSE(pass.isOpen());
+		pass.end(); // idempotent
+	}
+	dispatcher.getCommandBuffer().swapBuffers();
+	const std::vector<Kld::GfxOp> ops = readBufferOf(dispatcher);
+	REQUIRE(ops.size() == 2);
+	CHECK(ops[0].opcode == Kld::Opcode::BeginRenderPass);
+	CHECK(ops[1].opcode == Kld::Opcode::EndRenderPass);
+}

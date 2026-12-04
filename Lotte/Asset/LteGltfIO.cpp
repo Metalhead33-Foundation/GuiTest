@@ -553,6 +553,16 @@ GltfPrimitive convertPrimitive(const fastgltf::Primitive& source)
 		stream.accessor = static_cast<std::uint32_t>(attribute.accessorIndex);
 		primitive.attributes.push_back(std::move(stream));
 	}
+	for (const auto& target : source.targets) {
+		GltfMorphTarget converted;
+		for (const fastgltf::Attribute& attribute : target) {
+			VertexStream stream;
+			classifyAttribute(attribute.name, stream);
+			stream.accessor = static_cast<std::uint32_t>(attribute.accessorIndex);
+			converted.attributes.push_back(std::move(stream));
+		}
+		primitive.targets.push_back(std::move(converted));
+	}
 	return primitive;
 }
 
@@ -755,6 +765,9 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 	for (const fastgltf::Mesh& mesh : source.meshes) {
 		GltfMesh converted;
 		converted.name = mesh.name;
+		converted.weights.reserve(mesh.weights.size());
+		for (const fastgltf::num weight : mesh.weights)
+			converted.weights.push_back(static_cast<float>(weight));
 		for (const fastgltf::Primitive& primitive : mesh.primitives)
 			converted.primitives.push_back(convertPrimitive(primitive));
 		asset.meshes.push_back(std::move(converted));

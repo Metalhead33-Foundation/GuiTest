@@ -53,7 +53,7 @@
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
-#include <Lotte/Gui/LteGuiRenderCache.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderCache.hpp>
 #include <Lotte/Text/LteFontAtlas.hpp>
 #include <Lotte/Text/LteFontRepository.hpp>
 #include <Lotte/Text/LteTextLayout.hpp>

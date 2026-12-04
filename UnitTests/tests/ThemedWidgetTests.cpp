@@ -10,7 +10,7 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <GuiScene.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlasParts.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>

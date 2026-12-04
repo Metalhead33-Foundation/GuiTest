@@ -10,14 +10,15 @@
 #include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
-#include <Lotte/Gui/LteCursor.hpp>
-#include <Lotte/Gui/LteKaldiGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteCursor.hpp>
+#include <Lotte/Gui/Core/LteKaldiGuiRenderer.hpp>
 #include <Lotte/Text/LteFontRepository.hpp>
 #include <Lotte/Text/LteTextLayout.hpp>
 #include <Lotte/Text/LteTextRenderer.hpp>
 #include <memory>
 #include <string>
 #include <vector>
+#include "Headless.hpp"
 
 namespace JS {
 class Core;
@@ -134,6 +135,14 @@ private:
 	std::size_t activeCursor = 0;
 	/** @brief Last known mouse position in window pixels. */
 	glm::fvec2 cursorPosition = glm::fvec2(0.0f);
+	/**
+	 * @brief The framebuffer size the GUI and the text pass render into.
+	 *
+	 * Not the construction size: a resize or a fullscreen switch changes it, and every renderer
+	 * that draws in pixels has to be told - the GUI viewport, the text viewport and the swapchain
+	 * all read from here instead of from the window the application was born with.
+	 */
+	glm::uvec2 windowPixels = glm::uvec2(0u);
 	/** @brief Linear RGBA the window is cleared to every frame (`[Graphics]`). */
 	float clearColor[4] = { 0.05f, 0.06f, 0.09f, 1.0f };
 	/** @brief True once a frame has failed, so the log is not spammed per frame. */
@@ -166,8 +175,33 @@ private:
 	void installLabelLayout();
 	/** @brief Releases the widgets, then the context, then the host. */
 	void stopScript();
+
+	/** @brief Applies one scripted step per frame; a no-op unless `--headless` is on. */
+	void advanceHeadless();
+	/** @brief Serialises every widget and every painted caption as JSON. */
+	std::string describeGuiState() const;
+	/** @brief Writes @ref describeGuiState() to `<out>/<name>.json`. */
+	void writeGuiState(const std::string& name) const;
+	/** @brief Captures the window to `<out>/<name>.png` when the backend allows it. */
+	void captureFrame(const std::string& name);
+
+	/** @brief What `--headless` asked for; `enabled` is false in a normal run. */
+	Sandbox::HeadlessOptions headless;
+	/** @brief The scripted steps, in order. */
+	std::vector<Sandbox::HeadlessStep> headlessSteps;
+	/** @brief Index of the next step to apply. */
+	std::size_t headlessCursor = 0;
+	/** @brief Frames still to skip before the next step is applied. */
+	int headlessWait = 0;
+	/** @brief Name of the frame to capture, or empty. */
+	std::string pendingCapture;
+	/** @brief Size the swapchain should be rebuilt at before the next frame, or zero. */
+	glm::uvec2 swapchainResize = glm::uvec2(0u);
+	/** @brief Frames to render before @ref pendingCapture is taken; the swapchain needs one. */
+	int pendingCaptureDelay = 0;
 public:
-	GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys);
+	GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys,
+			   Sandbox::HeadlessOptions headless = {});
 	/** @brief Releases the script before the window and the audio device go away. */
 	~GameSystem() override;
 

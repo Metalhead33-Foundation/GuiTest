@@ -52,7 +52,7 @@ was copied verbatim.
 | `Text/Font.cpp` `Font::renderText` / `renderTextBlocks` | `Lotte/Text/LteTextLayout.hpp` / `.cpp` | The layout algorithm (bearings, measured line height, italic shear, decorations) without atlas or draw calls; `y` grows downwards, coordinates are pixels, and the pen sits on the baseline. Glyphs are placed from the *metric* box (`metricWidth`/`metricHeight`/`horiBearing*`), because FontPacker stretches that box onto the square SDF and leaves the raw bitmap fields empty. Kerning is applied per pair (units confirmed against FontPacker: pixels at the face's reference size). |
 | `Text/Font.hpp` `TextRenderState`, `TextBlockUtf*` | `Lotte/Text/LteTextLayout.hpp`, `Lotte/Text/LteTextAttributes.hpp` | Cursor state split from per-run attributes; `reciprocalSize` and the per-block `Font*` dropped. |
 | `std::wstring_convert`/`codecvt` usage in `RichTextProcessor` | `Lotte/Text/LteUtf.hpp` | Replaced by [utfcpp](https://github.com/nemtrif/utfcpp) (header-only system dependency) plus a sanitizing wrapper: undecodable bytes become U+FFFD instead of throwing. |
-| `Renderer/Shared/GuiVertexTypes.hpp`, `GFX/Advanced/*GuiRenderer.hpp` (vertex structs) | `Lotte/Gui/LteGuiVertex.hpp` | Descriptive member names, function-local static Kaldi descriptors (header-only). |
+| `Renderer/Shared/GuiVertexTypes.hpp`, `GFX/Advanced/*GuiRenderer.hpp` (vertex structs) | `Lotte/Gui/Core/LteGuiVertex.hpp` | Descriptive member names, function-local static Kaldi descriptors (header-only). |
 | `GFX/Advanced/MhHardwareAcceleratedFont.*` (concept) | `Lotte/Text/LteFontAtlas.hpp` | Atlas packing and UV mapping documented; `GlyphAtlasMapping` plus `appendGlyphQuads()` are implemented. |
 
 ## Salvaged into `Lotte` (graphics)
@@ -60,8 +60,8 @@ was copied verbatim.
 | Old source | New location | Notes |
 |---|---|---|
 | `MhLib/Media/GFX/MhMesh.hpp` | `Lotte/GFX/LteMesh.hpp` | `MeshView` (handles + layout + counts + ranges) replaces the abstract mesh classes; `MeshBuilder` owns the buffers and records uploads. |
-| `GFX/Advanced/MhHardwareAcceleratedRenderCache.hpp` | `Lotte/Gui/LteGuiRenderCache.hpp` | Four cache variants collapsed into one `GuiGeometryBatch`; owned `Lotte::Buffer` proxies instead of raw handles; explicit `Range` instead of a single `primitiveCount`. |
-| `GUI/MhGuiRenderer.hpp`, `GFX/Advanced/MhHardwareAcceleratedGuiRenderer.*` | `Lotte/Gui/LteGuiRenderer.hpp` | Primitive vocabulary and batching policy kept; the implementation is deliberately absent and documented as a gap. `uintptr_t texturePtr` → `GuiTextureBinding`. |
+| `GFX/Advanced/MhHardwareAcceleratedRenderCache.hpp` | `Lotte/Gui/Core/LteGuiRenderCache.hpp` | Four cache variants collapsed into one `GuiGeometryBatch`; owned `Lotte::Buffer` proxies instead of raw handles; explicit `Range` instead of a single `primitiveCount`. |
+| `GUI/MhGuiRenderer.hpp`, `GFX/Advanced/MhHardwareAcceleratedGuiRenderer.*` | `Lotte/Gui/Core/LteGuiRenderer.hpp` | Primitive vocabulary and batching policy kept; the implementation is deliberately absent and documented as a gap. `uintptr_t texturePtr` → `GuiTextureBinding`. |
 | `MhLib/Media/GFX/MhPipeline.hpp` | *not salvaged* | Too low-level: Kaldi already has `Pipeline`, binding layouts and `OpBind*` opcodes. Recorded as a non-goal instead of adding a wrapper that would duplicate the HAL. |
 | `Renderer/Shared/GuiRenderer.hpp` (`GuiTest-legacy`) | *not salvaged* | Cruder than its `NewBeginning` equivalent, which is itself only partly reusable. |
 | `/home/metalhead33/MEGA/…/Buzhum/Unreal/light.cpp` | `Lotte/GFX/LteLightClusters.hpp` / `.cpp`, `UnitTests/shaders/light_cluster.comp.wgsl`, `docs/graphics/CLUSTERED_LIGHTS.md` | The clustered forward-light assignment: a per-light AABB projected into the cluster grid, a half-open per-axis range, and an append per covered cell. The CPU pass is the reference and is tested (`[lotte][clusters]`); the GPU pass is a WGSL compute shader compiled offline by the same `naga` asset pipeline the other test shaders use. Fixed: clip-space depth needed a convention, the inclusive end index lost a cell, capacity overflow overwrote a light (now counted), and a volume crossing the eye plane vanished (now the whole grid). |
@@ -88,7 +88,7 @@ in `Elvavena` and the callers include it instead of carrying a copy.
 | `lerp` | `Euphemy/Util/EuphNoise.cpp`, `Lotte/Procedural/LteGuiMaterials.cpp`, `Lotte/Procedural/LteSurfaceCanvas.cpp` | `Elv::Util::lerp` in `ElvInterpolation.hpp`; the call sites are `using` declarations, so there is no second formula |
 | Bilinear corner weights and field sampling | `EuphNoise`'s `bilinearAverage`, `GuiField::sample` in `LteGuiMaterials.cpp`, the bilinear kernel of `Euphemy/Media/Image/EuphImage.hpp` | `Elv::Util::blerp`, `BilinearWeights` and the clamped `bilinearSample` grid sampler |
 | Trilinear interpolation | Nowhere - and two volume-shaped call sites were about to grow one | `Elv::Util::tlerp`, `TrilinearWeights`, `trilinearSample` |
-| `clamp01` | `Lotte/Gui/LteSlider.cpp`, `LteGuiMaterials.cpp`, `LteSurfaceCanvas.cpp` | `Elv::Util::clamp01` in `ElvMathUtil.hpp` |
+| `clamp01` | `Lotte/Gui/Controls/LteSlider.cpp`, `LteGuiMaterials.cpp`, `LteSurfaceCanvas.cpp` | `Elv::Util::clamp01` in `ElvMathUtil.hpp` |
 | `value * 255 + 0.5` packing and `/ 255` unpacking | `LteThemeCss.cpp`, `LteGuiAtlas.cpp`, `LteCssStyle.cpp`, `LteMarkupColour.cpp`, `LteMarkupStack.cpp`, `LteRichText.cpp`, `LteCursor.cpp` | `Elv::Util::toUnorm8` / `fromUnorm8`, which also fixed the truncating variants |
 | Hermite smoothstep | `EuphNoise.cpp` | `Elv::Util::smoothStep`; `Euph::Util::Noise::smoothStep` forwards to it, so the materials keep their API |
 

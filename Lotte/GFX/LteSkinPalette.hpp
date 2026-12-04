@@ -172,6 +172,15 @@ class MH_LOTTE_API UploadedSkinPalette
 	[[nodiscard]] bool isValid() const noexcept { return buffer.has_value(); }
 
 	/**
+	 * @brief The palette storage buffer handle, or zero before @ref recordCreate.
+	 * @return The Kaldi handle the skinned draw binds.
+	 */
+	[[nodiscard]] Kld::HandleId bufferHandle() const noexcept
+	{
+		return buffer.has_value() ? buffer->id() : 0;
+	}
+
+	/**
 	 * @brief Byte size of the palette, which is also the buffer size.
 	 * @return `jointCount * sizeof(glm::mat4)`.
 	 */

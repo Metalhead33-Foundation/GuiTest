@@ -16,8 +16,8 @@ cbuffer GradeConstants : register(b0) {
     uint toneMap;
     uint lutEnabled;
     float flipV;          // 16
-    float gradePadding;   // 20: a float3 here would demand 16-byte alignment
-    float2 gradePadding2; // 24
+    float srgbEncode;     // 20: 1 applies the linear -> sRGB transfer curve
+    float2 gradePadding;  // 24
 };                        // 32 bytes, matching GradeSettings' uniform block
 
 struct VsOutput {
@@ -51,6 +51,13 @@ float3 tonemapHable(float3 colour) {
     const float white = 11.2;
     const float3 whiteCurve = ((white * (A * white + C * B) + D * E) / (white * (A * white + B) + D * F)) - E / F;
     return curve / whiteCurve;
+}
+
+float3 linearToSrgb(float3 linearValue) {
+    const float3 value = saturate(linearValue);
+    return float3(value.x <= 0.0031308 ? value.x * 12.92 : 1.055 * pow(value.x, 1.0 / 2.4) - 0.055,
+                  value.y <= 0.0031308 ? value.y * 12.92 : 1.055 * pow(value.y, 1.0 / 2.4) - 0.055,
+                  value.z <= 0.0031308 ? value.z * 12.92 : 1.055 * pow(value.z, 1.0 / 2.4) - 0.055);
 }
 
 float4 main(VsOutput input) : SV_Target {
@@ -91,5 +98,8 @@ float4 main(VsOutput input) : SV_Target {
         }
     }
 
+    if (srgbEncode > 0.5) {
+        colour = linearToSrgb(colour);
+    }
     return float4(colour, 1.0);
 }

@@ -28,15 +28,21 @@
  */
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
-#include <Lotte/Gui/LteGuiRenderable.hpp>
-#include <Lotte/Gui/LteGuiRenderer.hpp>
-#include <Lotte/Gui/LteGuiRootNode.hpp>
-#include <Lotte/Gui/LteGuiViewport.hpp>
-#include <Lotte/Gui/LteSlider.hpp>
-#include <Lotte/Gui/LteTexturedWidget.hpp>
-#include <Lotte/Gui/LteTheme.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
-#include <Lotte/Gui/LteWidget.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderable.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteFocusRouter.hpp>
+#include <Lotte/Gui/Core/LteGuiRootNode.hpp>
+#include <Lotte/Gui/Core/LteGuiViewport.hpp>
+#include <Lotte/Gui/Core/LteKeyEvent.hpp>
+#include <Lotte/Gui/Controls/LteLabel.hpp>
+#include <Lotte/Gui/Controls/LtePopupHost.hpp>
+#include <Lotte/Gui/Controls/LteToolTip.hpp>
+#include <Lotte/Gui/Controls/LteSlider.hpp>
+#include <Lotte/Gui/Controls/LteTextInput.hpp>
+#include <Lotte/Gui/Core/LteTexturedWidget.hpp>
+#include <Lotte/Gui/Core/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteGuiAtlasParts.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
@@ -50,6 +56,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <map>
 #include <optional>
 #include <unordered_map>
@@ -412,6 +419,41 @@ public:
 	/** @brief The viewport in force; never null. */
 	const std::shared_ptr<Lotte::Gui::GuiViewport>& viewport() const noexcept { return canvasViewport; }
 	/**
+	 * @brief The surface drop-downs and menus draw on.
+	 *
+	 * There is exactly one, it lives in this scene's tree above every other widget, and a control
+	 * that needs a popup asks for it instead of growing a window of its own.
+	 */
+	Lotte::Gui::PopupHost& popups() noexcept { return *popupWidget; }
+	/**
+	 * @brief The scene's focus chain.
+	 *
+	 * One router per scene, because focus is a property of the form: Tab order, the focused widget and
+	 * the focus ring all live here rather than in each control.
+	 */
+	Lotte::Gui::FocusRouter& focus() noexcept { return focusRouter; }
+	/** @brief The render tree's root, for a caller that wants to walk it (`--headless`). */
+	const Lotte::Gui::RootNode& rootNode() const noexcept { return root; }
+	/** @brief One painted caption, as the text pass drew it. */
+	struct PaintedTextInfo {
+		/** @brief The text, UTF-8. */
+		std::string text;
+		/** @brief Top-left corner in window pixels. */
+		glm::fvec2 topLeft = glm::fvec2(0.0f);
+		/** @brief Bottom-right corner in window pixels. */
+		glm::fvec2 bottomRight = glm::fvec2(0.0f);
+		/** @brief Bytes the control asked to be painted as selected; empty when none. */
+		Lotte::Gui::TextRange selection {};
+	};
+	/**
+	 * @brief The text blocks the *last* frame painted.
+	 *
+	 * Widget captions are not widgets in this scene - they are text blocks handed to the painter -
+	 * so a state dump that only walked the tree would say nothing about what is written on the
+	 * screen. This is that missing half.
+	 */
+	const std::vector<PaintedTextInfo>& lastTexts() const noexcept { return paintedLastFrame; }
+	/**
 	 * @brief Adopts a new framebuffer size and re-applies every rectangle.
 	 * @param pixels Real window size, as the renderer reports it.
 	 */
@@ -451,6 +493,82 @@ public:
 	 * @param slider Widget to add; null is ignored.
 	 */
 	void addSlider(SliderPtr slider);
+	/**
+	 * @brief Registers any control so it is drawn, hit-tested and updated.
+	 * @param widget Widget to add; null is ignored.
+	 *
+	 * The generic form of @ref addButton and @ref addSlider : a Lotte control (`Label`,
+	 * `Button`, `TextInput`, `SpinBox`, ...) is a `Renderable` like the sandbox's own
+	 * widgets, so the render list, the pointer routing and the keep-alive list need no
+	 * per-class entry.
+	 */
+	void addWidget(std::shared_ptr<Lotte::Gui::Widget> widget);
+
+	/// @name Text painted by Lotte controls
+	///@{
+	/**
+	 * @brief Queues a text block a control painted during this frame's render.
+	 * @param block The block the control handed its `TextPainter`.
+	 *
+	 * Text is laid out and uploaded by the text pass, which happens *before* the frame
+	 * opens (glyph atlases cannot be created inside a render pass). The blocks collected
+	 * here are therefore drawn by the next frame's text pass, which is invisible for a
+	 * static caption and costs one frame for a caret.
+	 */
+	void drawTextBlock(const Lotte::Gui::TextBlock& block);
+	/**
+	 * @brief The painter to install on a control's label or text field.
+	 * @return A callback that routes the block into @ref drawTextBlock.
+	 *
+	 * The callback also draws the block's selection plate before the glyphs: the host is the only
+	 * thing that knows where a byte offset lands, so the plate belongs to the painter and not to
+	 * the control.
+	 */
+	Lotte::Gui::TextPainter textPainter();
+	/**
+	 * @brief Installs the host's text measurer for the controls that need one.
+	 * @param value Callable that measures a line in window pixels; empty disables both uses.
+	 *
+	 * Two things ask it: a text field maps a pointer press to a caret through it, and this scene
+	 * turns a selection's byte range into a highlight plate with it. Both use the same attributes
+	 * the painter draws with, so one callback serves both and neither invents a character width.
+	 * Already-created fields are updated, and every later one is handed the measurer when it is
+	 * added.
+	 */
+	void setTextMeasurer(Lotte::Gui::TextMeasurer value);
+	/** @brief The measurer in force, empty when the scene cannot measure text. */
+	const Lotte::Gui::TextMeasurer& textMeasurer() const noexcept { return measurer; }
+	/**
+	 * @brief Rebuilds the transient labels from the blocks painted last frame.
+	 *
+	 * Called by the application before @ref prepareText, so the layout service and the
+	 * glyph preparation see them in the same pass as the script-owned labels.
+	 */
+	void beginTextFrame();
+	///@}
+
+	/// @name Keyboard
+	///@{
+	/** @brief The text field that currently owns the keyboard, or null. */
+	[[nodiscard]] Lotte::Gui::TextInput* focusedTextInput() const;
+	/**
+	 * @brief Routes a key to the focused text field.
+	 * @param event Backend-neutral key event.
+	 * @return True when a field consumed it; false when the application should handle it.
+	 */
+	bool handleKeyEvent(const Lotte::Gui::KeyEvent& event);
+	/**
+	 * @brief Routes typed text to the focused text field.
+	 * @param text UTF-8 text from the backend's text event.
+	 * @return True when a field consumed it.
+	 */
+	bool handleTextInput(std::string_view text);
+	/**
+	 * @brief Advances per-control animation: a text field's caret blink.
+	 * @param deltaSeconds Elapsed time since the previous call.
+	 */
+	void update(float deltaSeconds);
+	///@}
 	/**
 	 * @brief Registers a label so it is laid out and drawn.
 	 * @param label Label to add; null is ignored.
@@ -501,14 +619,21 @@ public:
 	 */
 	void setMousePosition(glm::fvec2 position);
 	/**
+	 * @brief Delivers a wheel notch to the widget under the pointer.
+	 * @param notches Positive when the wheel turns away from the user.
+	 * @param position Pointer position in window pixels.
+	 */
+	void setWheel(float notches, glm::fvec2 position);
+	/**
 	 * @brief Delivers a mouse-button transition to the button under the pointer.
 	 * @param position Pointer position in window pixels.
 	 * @param button Backend mouse-button index.
 	 * @param down True for a press, false for a release.
 	 * @param clicks Click count of the event.
+	 * @param modifiers Key modifiers held at the time; Shift and Control mean something to a list.
 	 */
-	void setMouseButton(glm::fvec2 position, std::uint8_t button, bool down,
-						std::uint8_t clicks);
+	void setMouseButton(glm::fvec2 position, std::uint8_t button, bool down, std::uint8_t clicks,
+						Lotte::Gui::KeyModifiers modifiers = 0);
 
 	/**
 	 * @brief Draws every on-screen widget in accumulated z-index order.
@@ -516,6 +641,8 @@ public:
 	 */
 	void render(Lotte::Gui::GuiRenderer& renderer);
 	/** @brief Last known pointer position in window pixels. */
+	/** @brief The pointer shape of the widget under the pointer. */
+	Lotte::Gui::PointerCursor hoveredPointerCursor() const noexcept { return hoverCursor; }
 	const glm::fvec2& mousePosition() const noexcept { return mouse; }
 	/** @brief Number of widgets currently on screen. */
 	std::size_t visibleButtonCount() const noexcept { return root.childCount(); }
@@ -557,6 +684,22 @@ private:
 	Lotte::Gfx::ResourceFactory& factory;
 	/** @brief On-screen widgets; the render list and hit testing walk these. */
 	Lotte::Gui::RootNode root;
+	/** @brief The surface content that has to escape its owner draws on (see `popups()`). */
+	std::shared_ptr<Lotte::Gui::PopupHost> popupWidget;
+	/** @brief The one tooltip, above the pop-up host and never modal. */
+	std::shared_ptr<Lotte::Gui::ToolTip> toolTipWidget;
+	/** @brief Who has the keyboard and in what order Tab visits them. */
+	Lotte::Gui::FocusRouter focusRouter;
+	/** @brief Rebuilds the router's roots from the registered widgets. */
+	void syncFocusRoots();
+	/**
+	 * @brief The union of every open popup level, as `(min.x, min.y, max.x, max.y)`.
+	 *
+	 * A stack means a drop-down can have a submenu beside it; text under *any* level has to be
+	 * dropped for the frame, so the scene asks for the whole occupied area rather than the top
+	 * level's rectangle. Degenerate (`max <= min`) when nothing is open.
+	 */
+	glm::fvec4 popupOverlay() const;
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
 	/** @brief Every label this scene owns. */
@@ -592,6 +735,55 @@ private:
 	std::vector<LabelPlacement> labelPlacements;
 	/** @brief Last known pointer position in window pixels. */
 	glm::fvec2 mouse = glm::fvec2(0.0f);
+	/** @brief Pointer shape of the deepest widget under the mouse. */
+	Lotte::Gui::PointerCursor hoverCursor = Lotte::Gui::PointerCursor::Arrow;
+
+	/** @brief One text block a control painted during a frame. */
+	struct PaintedText {
+		/** @brief The text, UTF-8. */
+		std::string text;
+		/** @brief Styling the control asked for. */
+		Lotte::Text::TextAttributes attributes;
+		/** @brief Top-left corner in window pixels. */
+		glm::fvec2 topLeft = glm::fvec2(0.0f);
+		/** @brief Bottom-right corner in window pixels. */
+		glm::fvec2 bottomRight = glm::fvec2(0.0f);
+		/** @brief Horizontal placement inside the box. */
+		LabelAlign align = LabelAlign::Left;
+		/** @brief Bytes the control asked to be painted as selected. */
+		Lotte::Gui::TextRange selection {};
+		/** @brief Plate colour of @ref selection. */
+		glm::fvec4 selectionColour = glm::fvec4(0.0f);
+	};
+
+	/**
+	 * @brief Draws the plate of a block's selected range with the measurer.
+	 * @param block Block a control just handed the painter.
+	 * @param renderer Renderer the control is drawing through; the frame is open.
+	 *
+	 * The plate is submitted immediately, before the block's text is queued, so it sits above the
+	 * control's own frame and below its glyphs - the same order a text renderer would produce if
+	 * it painted the selection itself.
+	 */
+	void paintSelection(const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer& renderer);
+
+	/** @brief Measures text for caret hit testing and for a selection plate; may be empty. */
+	Lotte::Gui::TextMeasurer measurer;
+
+	/**
+	 * @brief Visits the script-owned labels and the transient ones built from painted blocks.
+	 * @param visit Callable taking each label.
+	 */
+	void forEachLabel(const std::function<void(const LabelPtr&)>& visit) const;
+
+	/** @brief Index of the first block the popup painted, in the current frame's list. */
+	std::size_t overlayTextStart = 0;
+	/** @brief Blocks painted during the frame that is currently being rendered. */
+	std::vector<PaintedText> paintedText;
+	/** @brief What the last completed frame painted, kept for the headless state dump. */
+	std::vector<PaintedTextInfo> paintedLastFrame;
+	/** @brief Labels built from the previous frame's blocks, drawn by this frame's text pass. */
+	std::vector<LabelPtr> transientLabels;
 };
 
 } // namespace Sandbox

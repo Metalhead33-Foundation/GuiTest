@@ -11,7 +11,7 @@
  * It deliberately runs without a GPU so it can be used from a terminal or CI.
  */
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <Lotte/Gui/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <string>
 

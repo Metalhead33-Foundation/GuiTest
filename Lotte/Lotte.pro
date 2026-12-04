@@ -48,27 +48,67 @@ SOURCES += \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
+    GFX/LteMorphTarget.cpp \
+    GFX/LteShadowMap.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
     GFX/LteRenderTarget.cpp \
     GFX/LteCamera.cpp \
+    GFX/LteForwardPass.cpp \
     GFX/LteMeshUpload.cpp \
     GFX/LteSkinPalette.cpp \
     GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
     GFX/LteWriteableTexture2D.cpp \
-    Gui/LteCursor.cpp \
-    Gui/LteGuiRenderable.cpp \
-    Gui/LteGuiRootNode.cpp \
-    Gui/LteTexturedWidget.cpp \
-    Gui/LteWidget.cpp \
-    Gui/LteKaldiGuiRenderer.cpp \
-    Gui/LteThemeDefinition.cpp \
-    Gui/LteSlider.cpp \
-    Gui/LteGuiViewport.cpp \
-    Gui/LteThemeCss.cpp \
+    Gui/Core/LteControlPaint.cpp \
+    Gui/Core/LteCursor.cpp \
+    Gui/Core/LteFocusRouter.cpp \
+    Gui/Core/LteGuiRenderable.cpp \
+    Gui/Core/LteGuiRootNode.cpp \
+    Gui/Core/LteTexturedWidget.cpp \
+    Gui/Core/LteWidget.cpp \
+    Gui/Core/LteKaldiGuiRenderer.cpp \
+    Gui/Core/LteThemeDefinition.cpp \
+    Gui/Controls/LteSlider.cpp \
+    Gui/Core/LteGuiViewport.cpp \
+    Gui/Core/LteThemeCss.cpp \
+    Gui/Controls/LteLabel.cpp \
+    Gui/Controls/LteLabelAnimation.cpp \
+    Gui/Controls/LteButton.cpp \
+    Gui/Controls/LteCheckBox.cpp \
+    Gui/Controls/LteScrollBar.cpp \
+    Gui/Controls/LteScrollArea.cpp \
+    Gui/Controls/LteSplitter.cpp \
+    Gui/Controls/LteToolTip.cpp \
+    Gui/Controls/LteTreeView.cpp \
+    Gui/Controls/LteTreeModelAdapter.cpp \
+    Gui/Core/LteDockPanel.cpp \
+    Gui/Core/LteAnchorPanel.cpp \
+    Gui/Core/LteLayoutPanel.cpp \
+    Gui/Core/LteLayoutPass.cpp \
+    Gui/Controls/LteDial.cpp \
+    Gui/Controls/LteTabber.cpp \
+    Gui/Controls/LteDialog.cpp \
+    Gui/Controls/LteComboBox.cpp \
+    Gui/Controls/LteListBox.cpp \
+    Gui/Models/LteItemModel.cpp \
+    Gui/Models/LteProxyModel.cpp \
+    Gui/Controls/LteListView.cpp \
+    Gui/Controls/LteMenu.cpp \
+    Gui/Controls/LteMenuMergeCoordinator.cpp \
+    Gui/Controls/LteMenuCommandRouter.cpp \
+    Gui/Controls/LteCheckedListBox.cpp \
+    Gui/Models/LteBinding.cpp \
+    Gui/Models/LteSelectionModel.cpp \
+    Gui/Models/LteSelectionScope.cpp \
+    Gui/Core/LteSkinDraw.cpp \
+    Gui/Controls/LtePopupHost.cpp \
+    Gui/Controls/LteProgressBar.cpp \
+    Gui/Controls/LteGroupBox.cpp \
+    Gui/Controls/LteTextInput.cpp \
+    Gui/Controls/LteSpinBox.cpp \
     Material/LteMaterialModel.cpp \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
@@ -84,7 +124,8 @@ SOURCES += \
     Text/LteMml.cpp \
     Text/LteRichText.cpp \
     Text/LteTextLayout.cpp \
-    Text/LteTextRenderer.cpp
+    Text/LteTextRenderer.cpp \
+    Text/LteWordBreak.cpp
 
 HEADERS += \
     Asset/LteAssimpIO.hpp \
@@ -97,11 +138,14 @@ HEADERS += \
     GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
+    GFX/LteMorphTarget.hpp \
+    GFX/LteShadowMap.hpp \
     GFX/LteMeshFormat.hpp \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteCamera.hpp \
+    GFX/LteForwardPass.hpp \
     GFX/LteMeshUpload.hpp \
     GFX/LteSkinPalette.hpp \
     GFX/LteVertexFormat.hpp \
@@ -111,21 +155,62 @@ HEADERS += \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
     GFX/LteWriteableTexture2D.hpp \
-    Gui/LteCursor.hpp \
-    Gui/LteGuiRenderable.hpp \
-    Gui/LteGuiRootNode.hpp \
-    Gui/LteTexturedWidget.hpp \
-    Gui/LteTheme.hpp \
-    Gui/LteWidget.hpp \
-    Gui/LteGuiRenderCache.hpp \
-    Gui/LteGuiRenderer.hpp \
-    Gui/LteGuiVertex.hpp \
-    Gui/LteKaldiGuiRenderer.hpp \
-    Gui/LteThemeDefinition.hpp \
-    Gui/LteSlider.hpp \
-    Gui/LteGuiViewport.hpp \
-    Gui/LteThemeCss.hpp \
+    Gui/Core/LteControlPaint.hpp \
+    Gui/Core/LteCursor.hpp \
+    Gui/Core/LteGuiRenderable.hpp \
+    Gui/Core/LteGuiRootNode.hpp \
+    Gui/Core/LteTexturedWidget.hpp \
+    Gui/Core/LteTheme.hpp \
+    Gui/Core/LteWidget.hpp \
+    Gui/Core/LteGuiRenderCache.hpp \
+    Gui/Core/LteGuiRenderer.hpp \
+    Gui/Core/LteGuiVertex.hpp \
+    Gui/Core/LteKaldiGuiRenderer.hpp \
+    Gui/Core/LteThemeDefinition.hpp \
+    Gui/Controls/LteSlider.hpp \
+    Gui/Core/LteGuiViewport.hpp \
+    Gui/Core/LteThemeCss.hpp \
+    Gui/Core/LteKeyEvent.hpp \
+    Gui/Controls/LteLabel.hpp \
+    Gui/Controls/LteLabelAnimation.hpp \
+    Gui/Controls/LteButton.hpp \
+    Gui/Controls/LteCheckBox.hpp \
+    Gui/Core/LteRangeValue.hpp \
+    Gui/Controls/LteScrollBar.hpp \
+    Gui/Controls/LteScrollArea.hpp \
+    Gui/Controls/LteSplitter.hpp \
+    Gui/Controls/LteToolTip.hpp \
+    Gui/Controls/LteTreeView.hpp \
+    Gui/Controls/LteTreeModelAdapter.hpp \
+    Gui/Core/LteDockPanel.hpp \
+    Gui/Core/LteAnchorPanel.hpp \
+    Gui/Core/LteLayoutPanel.hpp \
+    Gui/Core/LteLayoutPass.hpp \
+    Gui/Controls/LteTabber.hpp \
+    Gui/Controls/LteDialog.hpp \
+    Gui/Controls/LteComboBox.hpp \
+    Gui/Core/LteFocusRouter.hpp \
+    Gui/Controls/LteListBox.hpp \
+    Gui/Controls/LteListView.hpp \
+    Gui/Controls/LteMenu.hpp \
+    Gui/Controls/LteMenuMergeCoordinator.hpp \
+    Gui/Controls/LteMenuCommandRouter.hpp \
+    Gui/Controls/LteCheckState.hpp \
+    Gui/Controls/LteCheckedListBox.hpp \
+    Gui/Models/LteBinding.hpp \
+    Gui/Models/LteItemModel.hpp \
+    Gui/Models/LteProxyModel.hpp \
+    Gui/Models/LteSelectionModel.hpp \
+    Gui/Models/LteSelectionScope.hpp \
+    Gui/Core/LteSkinDraw.hpp \
+    Gui/Controls/LtePopupHost.hpp \
+    Gui/Controls/LteDial.hpp \
+    Gui/Controls/LteProgressBar.hpp \
+    Gui/Controls/LteGroupBox.hpp \
+    Gui/Controls/LteTextInput.hpp \
+    Gui/Controls/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \
+    Material/LteShading.hpp \
     Material/LteSurfaceScript.hpp \
     Procedural/LteGuiAtlas.hpp \
     Procedural/LteGuiAtlasParts.hpp \
@@ -148,6 +233,7 @@ HEADERS += \
     Text/LteTextLayout.hpp \
     Text/LteTextRenderer.hpp \
     Text/LteUtf.hpp \
+    Text/LteWordBreak.hpp \
     VectorGraphic/LteStoredVectorImage.hpp \
     LotteLib.hpp
 

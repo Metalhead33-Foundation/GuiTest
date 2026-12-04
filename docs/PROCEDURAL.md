@@ -7,7 +7,7 @@ strings" rule, what was salvaged from the old trees and what was deliberately dr
 structured-pattern primitives and the natural-material library that compose them.
 The API reference lives in the headers ([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp),
 `Lotte/Procedural/*`,
-[`LteThemeDefinition.hpp`](../Lotte/Gui/LteThemeDefinition.hpp)); the module pages list
+[`LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp)); the module pages list
 what exists and what is still a TODO.
 
 ## 1. The two hard rules
@@ -81,13 +81,21 @@ too:
 | Type | Parts | Where the reference draws it |
 |---|---|---|
 | Radio glyph and its selected state | `radio_empty`, `radio_checked` | `ui_forge.cpp` (`radio_small_on`, `radio_tiny_on`) |
-| Scroll/spin arrows + dropdown triangle | `arrow_up`, `arrow_down`, `tri_down` | `ui_forge.cpp`; all three notes ("arrows from polygon paths") |
+| Scroll/spin arrows + dropdown marker | `arrow_up`, `arrow_down`, `tri_down`, `tri_up` | `ui_forge.cpp`; all three notes ("arrows from polygon paths") |
 | Vertical scroll bar | `scroll_track`, `scroll_thumb` | `ui_forge.cpp` (`scroll_panel`, `pill_*`); `grok.md` scrollbars |
 | Tabs | `tab_active`, `tab_inactive` | `ui_forge.cpp` (`arrow_tab`) |
 | Wide text/portrait frame | `frame_text` | `ui_forge.cpp` (`frame_text`); `gemini.md` inset frame |
 | Inventory grid | `slot_group` | `ui_forge.cpp` (`panel_*slot*`, `grid_8x2`); `gemini.md` `drawSlotGroup`; `grok.md` |
 | Window edge | `border_strip` | `ui_forge.cpp` (`border_strip`) |
 | Gem icon tile | `gem_tile` | `ui_forge.cpp` (`tile_star`, `tile_gem`) |
+| Slider, plain groove | `slider_track_plain` | `ui_forge.cpp` (`elSlider(..., gold=false)`) - the gold recipe minus one call |
+| Volume fader body | `slider_wedge_track` | `ui_forge.cpp` (`elWedge`) - body and groove only |
+| Volume fader level | `slider_wedge_fill` | `ui_forge.cpp` (`elWedge`) - the gold wedge alone, on transparency |
+
+The three slider recipes are one recipe with one difference each, and the *animation* is what
+separates them from the reference sheet: `elSlider` and `elWedge` bake the thumb (and, for the
+wedge, the level) into a still image, while the atlas ships the layers - body, fill, gem - because
+a control has to move them. The gem is shared: `slider_thumb` is the thumb of all three.
 
 Deliberate non-additions: the reference sheets draw ten grey button faces and five pill
 shades, which are *instances* of one recipe - the atlas ships the four button states and
@@ -245,7 +253,7 @@ them, and clearing it puts them back on their own colours.
 
 A theme document is JSON, but JSON has no vocabulary for typography: a font stack, a
 size in `pt` or `em`, a colour, a padding and a border width are exactly what CSS already
-names, resolves and cascade-resolves. So the theme borrows them (`Lotte/Gui/LteThemeCss`):
+names, resolves and cascade-resolves. So the theme borrows them (`Lotte/Gui/Core/LteThemeCss`):
 
 | CSS | Becomes |
 |---|---|
@@ -293,7 +301,7 @@ resolution: those are layout decisions that run once per theme.
   the painter and the lighting pass.
 - [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
-- [`Lotte/Gui/LteThemeDefinition.hpp`](../Lotte/Gui/LteThemeDefinition.hpp) - the theme
+- [`Lotte/Gui/Core/LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp) - the theme
   data form and `DefinitionTheme`.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) - the comment and note-tree policy this note
   follows.

@@ -425,6 +425,7 @@ SOURCES += \
     tests/CompressedTextureTests.cpp \
     tests/ColorGradingTests.cpp \
     tests/RenderTargetTests.cpp \
+    tests/ShadowMapTests.cpp \
     tests/CameraTests.cpp \
     tests/ClutTests.cpp \
     tests/CompressionTests.cpp \
@@ -435,12 +436,44 @@ SOURCES += \
     tests/CursorTests.cpp \
     tests/DocumentationTests.cpp \
     tests/ElvavenaUtilTests.cpp \
+    tests/FixedPointStringTests.cpp \
     tests/FontRoundTripTests.cpp \
+    tests/ForwardPassTests.cpp \
     tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
-    tests/GuiSliderTests.cpp \
-    tests/GuiViewportTests.cpp \
-    tests/GuiWidgetTests.cpp \
+    tests/gui/GuiGroupBoxTests.cpp \
+    tests/gui/GuiControlTests.cpp \
+    tests/gui/GuiTabberTests.cpp \
+    tests/gui/GuiDialogTests.cpp \
+    tests/gui/GuiFocusTests.cpp \
+    tests/gui/GuiListSelectionTests.cpp \
+    tests/gui/GuiListViewTests.cpp \
+    tests/gui/GuiMenuTests.cpp \
+    tests/gui/GuiSplitterTests.cpp \
+    tests/gui/GuiToolTipTests.cpp \
+    tests/gui/GuiListRowTests.cpp \
+    tests/gui/GuiTreeViewTests.cpp \
+    tests/gui/GuiDockPanelTests.cpp \
+    tests/gui/GuiAnchorPanelTests.cpp \
+    tests/gui/GuiLayoutPanelTests.cpp \
+    tests/gui/GuiRootNodeTests.cpp \
+    tests/gui/GuiCheckedListBoxTests.cpp \
+    tests/gui/GuiBindingTests.cpp \
+    tests/gui/GuiTextEditorTests.cpp \
+    tests/gui/GuiAutoSizeTests.cpp \
+    tests/gui/GuiComboBoxTests.cpp \
+    tests/gui/GuiListBoxTests.cpp \
+    tests/gui/GuiItemModelTests.cpp \
+    tests/gui/GuiLabelAnimationTests.cpp \
+    tests/gui/GuiSlicedControlTests.cpp \
+    tests/gui/GuiSkinDrawTests.cpp \
+    tests/gui/GuiDialTests.cpp \
+    tests/gui/GuiInputControlTests.cpp \
+    tests/gui/GuiTextSelectionTests.cpp \
+    tests/gui/GuiScrollTests.cpp \
+    tests/gui/GuiSliderTests.cpp \
+    tests/gui/GuiViewportTests.cpp \
+    tests/gui/GuiWidgetTests.cpp \
     tests/HarukaStreamerRingTests.cpp \
     tests/HttpTests.cpp \
     tests/ImageLossyCodecTests.cpp \
@@ -454,6 +487,7 @@ SOURCES += \
     tests/LocalizationTests.cpp \
     tests/MaterialLibraryTests.cpp \
     tests/MeshDataTests.cpp \
+    tests/MorphTargetTests.cpp \
     tests/MeshFormatTests.cpp \
     tests/MeshUploadTests.cpp \
     tests/NativeWindowTests.cpp \
@@ -470,6 +504,7 @@ SOURCES += \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
     tests/EmbeddedShaderTests.cpp \
+    tests/ShadingTests.cpp \
     tests/ShaderAssetTests.cpp \
     tests/ShaderProvenanceTests.cpp \
     tests/SkinPaletteTests.cpp \
@@ -520,4 +555,17 @@ DISTFILES += \
     shaders/provenance/probe.comp.ll \
     shaders/provenance/rust/Cargo.toml \
     shaders/provenance/rust/rust-toolchain.toml \
+
+# --- relink when a shared library changes ------------------------------------------------
+#
+# The same missing edge as `Sandbox.pro` documents in full: `LIBS` says where to look, not that the
+# file is newer than the binary, so a rebuilt `libLotte.so` used to leave the test executable
+# running the previous ABI. Here that would be worse than a stale menu - the suite would be
+# asserting yesterday's widget against today's library.
+unix: PRE_TARGETDEPS += \
+    $$OUT_PWD/../Elvavena/libElvavena.so \
+    $$OUT_PWD/../Euphemy/libEuphemy.so \
+    $$OUT_PWD/../Lotte/libLotte.so \
+    $$OUT_PWD/../Haruka/libHaruka.so
+
     shaders/provenance/rust/src/lib.rs

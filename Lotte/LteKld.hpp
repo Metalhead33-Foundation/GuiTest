@@ -18,6 +18,8 @@ typedef KldOopDetail::ComputePipeline ComputePipeline;
 typedef KldOopDetail::QueryPool QueryPool;
 typedef KldOopDetail::Sampler Sampler;
 typedef KldOopDetail::Texture Texture;
+typedef KldOopDetail::Swapchain Swapchain;
+typedef KldOopDetail::RenderPass RenderPass;
 
 }
 

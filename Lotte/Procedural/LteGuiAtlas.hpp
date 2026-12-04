@@ -85,6 +85,10 @@ struct GuiAtlasSettings {
 	std::uint32_t thumbWidth = 20;
 	/** @brief Slider thumb height in pixels. */
 	std::uint32_t thumbHeight = 26;
+	/** @brief Volume-fader slab width in pixels. */
+	std::uint32_t wedgeWidth = 168;
+	/** @brief Volume-fader slab height in pixels. */
+	std::uint32_t wedgeHeight = 55;
 	/** @brief Parchment sheet size in pixels. */
 	std::uint32_t parchmentWidth = 192;
 	/** @brief Parchment sheet height in pixels. */
@@ -99,8 +103,8 @@ struct GuiAtlasSettings {
 	std::uint32_t arrowWidth = 28;
 	/** @brief Arrow button height in pixels. */
 	std::uint32_t arrowHeight = 32;
-	/** @brief Side of the square that holds the dropdown triangle. */
-	std::uint32_t triangleSize = 20;
+	/** @brief Side of the square dropdown marker tile in pixels; the art fills it, margin and all. */
+	std::uint32_t triangleSize = 24;
 	/** @brief Scroll track width in pixels. */
 	std::uint32_t scrollTrackWidth = 24;
 	/** @brief Scroll track height in pixels. */
