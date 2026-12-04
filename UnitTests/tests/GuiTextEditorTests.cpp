@@ -1,0 +1,235 @@
+/**
+ * @file GuiTextEditorTests.cpp
+ * @brief The editor half of `TextInput`: undo/redo, word-wise keys and double-click selection.
+ *
+ * The selection model is covered by `GuiTextSelectionTests`; these cases exercise the operations
+ * that sit on top of it. The word rules are ASCII-word plus non-ASCII-letter, which is what the
+ * field can decide without a Unicode break table - and every expectation below is a byte offset a
+ * reader can count.
+ */
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/Gui/LteTextInput.hpp>
+#include <Lotte/Text/LteUtf.hpp>
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gui;
+
+/** @brief Every code point is 10 pixels wide and one line is 20 tall. */
+glm::fvec2 tenByTwenty(const std::string& text, const Lotte::Text::TextAttributes&)
+{
+	const std::size_t codePoints = Lotte::Text::decodeUtf8(text).size();
+	return glm::fvec2(float(codePoints) * 10.0f, 20.0f);
+}
+
+/** @brief Builds a key press. */
+KeyEvent key(KeyCode code, KeyModifiers modifiers = 0, char32_t character = 0)
+{
+	KeyEvent event;
+	event.code = code;
+	event.modifiers = modifiers;
+	event.character = character;
+	return event;
+}
+
+/** @brief The chord a backend reports for Control+<letter>. */
+KeyEvent controlKey(char32_t letter, bool shift = false)
+{
+	KeyModifiers modifiers = static_cast<KeyModifiers>(KeyModifier::Control);
+	if (shift) {
+		modifiers = static_cast<KeyModifiers>(modifiers
+			| static_cast<KeyModifiers>(KeyModifier::Shift));
+	}
+	return key(KeyCode::Unknown, modifiers, letter);
+}
+
+/** @brief Places a field on a fixed rectangle. */
+void place(TextInput& field, float left, float top, float right, float bottom)
+{
+	field.setPosition(glm::fvec2(left, top), glm::fvec2(right, bottom));
+}
+
+} // namespace
+
+TEST_CASE("An edit can be undone and redone, and the selection comes back with it",
+		  "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setFocus(true);
+	field.setText("");
+	CHECK_FALSE(field.canUndo());
+
+	field.insertText("abc");
+	REQUIRE(field.text() == "abc");
+	CHECK(field.canUndo());
+	CHECK(field.undoDepth() == 1);
+	CHECK(field.undo());
+	CHECK(field.text().empty());
+	CHECK(field.caret() == 0);
+	CHECK(field.canRedo());
+	CHECK(field.redo());
+	CHECK(field.text() == "abc");
+	CHECK(field.caret() == 3);
+
+	// A new edit after an undo drops the redo branch.
+	CHECK(field.undo());
+	field.insertText("d");
+	CHECK(field.text() == "d");
+	CHECK_FALSE(field.canRedo());
+
+	// Replacing a selection restores the selection, not just the bytes: undo puts the range back
+	// exactly where the user had it.
+	field.setText("abcdef");
+	field.setSelection(2, 3); // "cde"
+	field.insertText("X");
+	CHECK(field.text() == "abXf");
+	CHECK(field.undo());
+	CHECK(field.text() == "abcdef");
+	CHECK(field.selectionStart() == 2);
+	CHECK(field.selectionLength() == 3);
+	CHECK(field.selectedText() == "cde");
+
+	// setText is a new baseline, not an edit to undo through.
+	field.setText("new");
+	CHECK_FALSE(field.canUndo());
+	CHECK(field.undo() == false);
+
+	// A read-only field does not undo text either.
+	field.insertText("!");
+	CHECK(field.canUndo());
+	field.setReadOnly(true);
+	CHECK_FALSE(field.canUndo());
+	CHECK_FALSE(field.undo());
+}
+
+TEST_CASE("Deletes and clipboard edits are undoable", "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setFocus(true);
+	field.setText("abc");
+	CHECK(field.keyPress(key(KeyCode::Backspace)));
+	CHECK(field.text() == "ab");
+	CHECK(field.undo());
+	CHECK(field.text() == "abc");
+	CHECK(field.redo());
+	CHECK(field.text() == "ab");
+
+	std::string clipboard;
+	field.setClipboard([&clipboard] { return clipboard; },
+		[&clipboard](std::string_view text) { clipboard = std::string(text); });
+	field.setText("abcd");
+	field.setSelection(1, 2); // "bc"
+	field.cutSelection();
+	CHECK(field.text() == "ad");
+	CHECK(clipboard == "bc");
+	CHECK(field.undo());
+	CHECK(field.text() == "abcd");
+
+	clipboard = "Z";
+	field.setSelection(1, 2); // "bc"
+	field.pasteFromClipboard();
+	CHECK(field.text() == "aZd");
+	CHECK(field.undo());
+	CHECK(field.text() == "abcd");
+}
+
+TEST_CASE("Control+Z and Control+Y are the undo chords", "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setFocus(true);
+	field.setText("");
+	field.insertText("abc");
+	CHECK(field.keyPress(controlKey(U'z')));
+	CHECK(field.text().empty());
+	CHECK(field.keyPress(controlKey(U'y')));
+	CHECK(field.text() == "abc");
+	// Control+Shift+Z is the second redo spelling; after an undo it restores the edit.
+	CHECK(field.keyPress(controlKey(U'z')));
+	CHECK(field.text().empty());
+	CHECK(field.keyPress(controlKey(U'z', true)));
+	CHECK(field.text() == "abc");
+}
+
+TEST_CASE("Control movement steps by words and Control+Shift extends", "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setFocus(true);
+	field.setText("one two three");
+	CHECK(field.caret() == 13);
+	const KeyModifiers control = static_cast<KeyModifiers>(KeyModifier::Control);
+	const KeyModifiers shift = static_cast<KeyModifiers>(KeyModifier::Shift);
+
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 8);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 4);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 0);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 3);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 7);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 13);
+
+	// Control+Shift grows from the anchor by whole words.
+	field.setCaret(0);
+	CHECK(field.keyPress(key(KeyCode::Right,
+		static_cast<KeyModifiers>(control | shift))));
+	CHECK(field.selectedText() == "one");
+	CHECK(field.keyPress(key(KeyCode::Right,
+		static_cast<KeyModifiers>(control | shift))));
+	CHECK(field.selectedText() == "one two");
+	CHECK(field.keyPress(key(KeyCode::Left,
+		static_cast<KeyModifiers>(control | shift))));
+	CHECK(field.selectedText() == "one ");
+
+	// Control+Home/End are the buffer edges, not the line edges.
+	field.setCaret(5);
+	CHECK(field.keyPress(key(KeyCode::Home, control)));
+	CHECK(field.caret() == 0);
+	CHECK(field.keyPress(key(KeyCode::End, control)));
+	CHECK(field.caret() == 13);
+}
+
+TEST_CASE("Control+Backspace and Control+Delete remove a word and undo restores it",
+		  "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setFocus(true);
+	const KeyModifiers control = static_cast<KeyModifiers>(KeyModifier::Control);
+	field.setText("one two three");
+	CHECK(field.keyPress(key(KeyCode::Backspace, control)));
+	CHECK(field.text() == "one two ");
+	CHECK(field.undo());
+	CHECK(field.text() == "one two three");
+
+	field.setCaret(0);
+	CHECK(field.keyPress(key(KeyCode::Delete, control)));
+	CHECK(field.text() == " two three");
+	CHECK(field.undo());
+	CHECK(field.text() == "one two three");
+}
+
+TEST_CASE("A double click selects the word under the pointer", "[gui][textinput][editor]")
+{
+	TextInput field;
+	field.setText("one two");
+	field.setTextMeasurer(tenByTwenty);
+	place(field, 0.0f, 0.0f, 200.0f, 30.0f);
+	field.setFocus(true);
+
+	// The padding is (6, 3), so the text starts at x=6 and each character is 10 wide. x=45 is just
+	// before the boundary at 46, inside "two".
+	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 1, 2));
+	CHECK(field.selectedText() == "two");
+	CHECK(field.selectionStart() == 4);
+	CHECK(field.selectionLength() == 3);
+	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 0, 2));
+}
+

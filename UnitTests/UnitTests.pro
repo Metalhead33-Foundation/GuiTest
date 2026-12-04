@@ -451,6 +451,8 @@ SOURCES += \
     tests/GuiToolTipTests.cpp \
     tests/GuiListRowTests.cpp \
     tests/GuiTreeViewTests.cpp \
+    tests/GuiDockPanelTests.cpp \
+    tests/GuiTextEditorTests.cpp \
     tests/GuiAutoSizeTests.cpp \
     tests/GuiComboBoxTests.cpp \
     tests/GuiListBoxTests.cpp \

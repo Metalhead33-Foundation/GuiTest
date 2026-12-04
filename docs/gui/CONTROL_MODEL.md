@@ -389,8 +389,16 @@ move the divider when the splitter has focus, Home/End go to the limits, and `se
 proportional request while the stored value stays in pixels - a resize clamps a pane the user chose
 rather than silently re-proportioning it. The divider is a `Panel` in the existing theme vocabulary
 (hover `InMouseFocus`, drag `Clicked`, keyboard `Focused`), so no splitter-specific element exists.
-**Docking** remains later: it is a question about a parent-owned layout, and the tree still has no
-parent pointer or ordered child list to re-flow.
+
+**Docking** is the same trade for N children: `DockPanel` owns an ordered list and gives each child
+an edge (`DockStyle::Top/Bottom/Left/Right/Fill/None`) and a thickness. Edges consume the remaining
+rectangle in insertion order; `Fill` is the page and is laid out after every strip, whatever its
+insertion order; `None` is left alone. A zero thickness uses the child's current axis size, hidden
+children are skipped, padding insets the whole rectangle, and a strip larger than the panel clamps
+instead of inverting. The panel forwards a press to the topmost child under it and the release to
+the same child even outside, which is the splitter's press path with a different layout. A `Dock`
+property on *any* widget still needs a parent pointer and an ordered child list in the tree; the
+container is how the layout arrives without that engine.
 
 A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
 lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
@@ -433,18 +441,32 @@ platform clipboard, so a test (and the sandbox) supplies one string. Ctrl+A/C/X/
 keys whose identity cannot come from the text event, which is why `KeyEvent` gained a printable
 `character` for chords - a letter typed without a modifier still travels as text.
 
+**Undo is a snapshot, not an inverse operation.** Each edit pushes the buffer and *both* ends of the
+selection before it changes; `undo` restores the snapshot and `redo` swaps the current state back.
+That is why an undone replacement restores the range as well as the bytes, and why every edit path -
+typing, Backspace/Delete, a word delete, Cut and Paste - is undoable without a second bookkeeping
+rule per path. The history is one step per edit (100 deep), a programmatic `setText` starts a new
+baseline, and the redo branch is dropped by the next edit.
+
+**Word editing** is the same anchor/caret model with a different step size: Ctrl+Left/Right use a
+word boundary, Ctrl+Shift extends by words, Ctrl+Home/End are the buffer edges, Ctrl+Backspace and
+Ctrl+Delete remove a word, and a double click selects the run under the pointer. The boundary is
+ASCII alphanumeric plus `_`, with every non-ASCII code point treated as a letter - an approximation
+that is exact for the Latin/Cyrillic/Greek case and never splits a composed character, until a
+Unicode break table replaces it.
+
 ## 13. What is next, in order
 
-1. **Docking and a general layout engine**: a parent pointer, an ordered child list and the rule
-   that places children; the splitter divides a rectangle, it does not re-flow a tree.
-2. **Editor refinements**: undo, word/paragraph selection and Control+arrow movement (all need the
-   text break iterator).
-3. **Menu and hint polish**: mnemonics and title overflow, a tooltip title line and `ShowAlways`.
+1. **A general layout engine**: a parent pointer and an ordered child list in the tree, so `Dock`
+   and `Anchor` can become properties of any widget; `DockPanel` is the container-level answer.
+2. **Menu and hint polish**: mnemonics and title overflow, a tooltip title line and `ShowAlways`.
+3. **Editor scrolling and word breaks**: horizontal scrolling and a Unicode break table.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus (§10), the splitter and the tooltip
-(§11), text selection (§12), variable list row heights and row icons (§4), per-cell list-view images
-and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus (§10), the splitter, docking and the
+tooltip (§11), text selection, undo and word editing (§12), variable list row heights and row icons
+(§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's
+keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -460,8 +482,8 @@ usable in-game GUI.
 
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
-  `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp` -
-  the declarations this note describes.
+  `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
+  `LteDockPanel.hpp` - the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

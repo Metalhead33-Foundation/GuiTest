@@ -80,6 +80,7 @@ SOURCES += \
     Gui/LteSplitter.cpp \
     Gui/LteToolTip.cpp \
     Gui/LteTreeView.cpp \
+    Gui/LteDockPanel.cpp \
     Gui/LteDial.cpp \
     Gui/LteTabber.cpp \
     Gui/LteDialog.cpp \
@@ -161,6 +162,7 @@ HEADERS += \
     Gui/LteSplitter.hpp \
     Gui/LteToolTip.hpp \
     Gui/LteTreeView.hpp \
+    Gui/LteDockPanel.hpp \
     Gui/LteTabber.hpp \
     Gui/LteDialog.hpp \
     Gui/LteComboBox.hpp \

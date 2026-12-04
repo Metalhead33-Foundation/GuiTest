@@ -85,6 +85,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -202,6 +203,21 @@ public:
 	 */
 	void clearSelection();
 	///@}
+
+	/// @name Undo
+	///@{
+	/** @brief Restores the buffer and the selection before the last edit. */
+	bool undo();
+	/** @brief Re-applies the edit @ref undo took back. */
+	bool redo();
+	/** @brief True when there is an edit to undo and the field is editable. */
+	bool canUndo() const noexcept { return !readOnly && !undoHistory.empty(); }
+	/** @brief True when there is an undone edit to redo. */
+	bool canRedo() const noexcept { return !readOnly && !redoHistory.empty(); }
+	/** @brief Number of edits on the undo stack. */
+	std::size_t undoDepth() const noexcept { return undoHistory.size(); }
+	/** @brief Drops both histories; a programmatic text change starts a new baseline. */
+	void clearHistory() noexcept;
 
 	/// @name Measuring and clipboard
 	///@{
@@ -380,9 +396,37 @@ private:
 	void deleteBeforeCaret();
 	/** @brief Deletes the code point after the caret. */
 	void deleteAfterCaret();
+	/** @brief Deletes the word before the caret (Control+Backspace). */
+	void deleteWordBeforeCaret();
+	/** @brief Deletes the word after the caret (Control+Delete). */
+	void deleteWordAfterCaret();
+	/** @brief One undo step: the buffer and both ends of the selection. */
+	struct Snapshot {
+		std::string text;
+		std::size_t caret = 0;
+		std::size_t anchor = 0;
+	};
+	/** @brief Pushes the current state before an edit and clears the redo history. */
+	void pushHistory();
+	/** @brief Restores a snapshot, emitting the text and selection changes. */
+	void restore(const Snapshot& snapshot);
+	/** @brief True when @p codepoint counts as part of a word. */
+	static bool isWordCodePoint(char32_t codepoint) noexcept;
+	/** @brief The code point starting at @p index, or 0 at the end. */
+	static char32_t codePointAt(const std::string& text, std::size_t index);
+	/** @brief The start of the word (or non-word run) before @p index. */
+	static std::size_t previousWordBoundary(const std::string& text, std::size_t index);
+	/** @brief The end of the word (or non-word run) after @p index. */
+	static std::size_t nextWordBoundary(const std::string& text, std::size_t index);
+	/** @brief The run around @p index: the word for a double click. */
+	void wordRangeAt(std::size_t index, std::size_t& begin, std::size_t& end) const;
 
 	/** @brief The buffer. */
 	std::string buffer;
+	/** @brief The last edits, oldest first. */
+	std::vector<Snapshot> undoHistory;
+	/** @brief Edits undone but redoable, oldest first. */
+	std::vector<Snapshot> redoHistory;
 	/** @brief Caret byte offset; the moving end of the selection. */
 	std::size_t caretOffset = 0;
 	/**

@@ -1,6 +1,8 @@
 #include <Lotte/Gui/LteTextInput.hpp>
 #include <Lotte/Gui/LteSkinDraw.hpp>
+#include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <utility>
 
@@ -8,6 +10,9 @@ namespace Lotte {
 namespace Gui {
 
 namespace {
+
+/** @brief Edits kept on one undo stack; the oldest falls off beyond it. */
+constexpr std::size_t UndoLimit = 100;
 
 /// @brief True when @p byte is a UTF-8 continuation byte (`0b10xxxxxx`).
 bool isContinuation(unsigned char byte) noexcept
@@ -42,6 +47,9 @@ TextInput::TextInput(bool multiline_)
 
 void TextInput::setText(std::string value)
 {
+	// A programmatic set is a new baseline, not an edit the user made: an undo that went back
+	// through it would resurrect text the host replaced.
+	clearHistory();
 	const TextRange before = selection();
 	// Place the caret before the signal, not after it: a handler that inspects the field during
 	// `textChanged` must see the state the new buffer implies.
@@ -53,6 +61,7 @@ void TextInput::setText(std::string value)
 
 void TextInput::clear()
 {
+	clearHistory();
 	const TextRange before = selection();
 	caretOffset = 0;
 	selectionAnchor = 0;
@@ -77,6 +86,9 @@ void TextInput::truncateToLimit(std::string& text) const
 void TextInput::setMaxLength(std::size_t value)
 {
 	maximumLength = value;
+	// A limit change is a policy change: an old snapshot may hold text the new limit would reject,
+	// so the history starts again rather than restoring something that has to be truncated.
+	clearHistory();
 	if (value > 0 && buffer.size() > value) {
 		const TextRange before = selection();
 		std::string truncated = buffer;
@@ -155,6 +167,65 @@ void TextInput::assign(std::string value)
 	if (changed) {
 		textChanged(this, buffer);
 	}
+}
+
+void TextInput::clearHistory() noexcept
+{
+	undoHistory.clear();
+	redoHistory.clear();
+}
+
+void TextInput::pushHistory()
+{
+	undoHistory.push_back(Snapshot { buffer, caretOffset, selectionAnchor });
+	if (undoHistory.size() > UndoLimit) {
+		undoHistory.erase(undoHistory.begin());
+	}
+	redoHistory.clear();
+}
+
+void TextInput::restore(const Snapshot& snapshot)
+{
+	const TextRange before = selection();
+	const bool changed = buffer != snapshot.text;
+	buffer = snapshot.text;
+	caretOffset = std::min(snapshot.caret, buffer.size());
+	selectionAnchor = std::min(snapshot.anchor, buffer.size());
+	caretShown = true;
+	blinkPhase = 0.0f;
+	if (changed) {
+		textChanged(this, buffer);
+	}
+	notifySelection(before);
+}
+
+bool TextInput::undo()
+{
+	if (readOnly || undoHistory.empty()) {
+		return false;
+	}
+	Snapshot current { buffer, caretOffset, selectionAnchor };
+	const Snapshot previous = undoHistory.back();
+	undoHistory.pop_back();
+	redoHistory.push_back(std::move(current));
+	restore(previous);
+	return true;
+}
+
+bool TextInput::redo()
+{
+	if (readOnly || redoHistory.empty()) {
+		return false;
+	}
+	Snapshot current { buffer, caretOffset, selectionAnchor };
+	const Snapshot next = redoHistory.back();
+	redoHistory.pop_back();
+	undoHistory.push_back(std::move(current));
+	if (undoHistory.size() > UndoLimit) {
+		undoHistory.erase(undoHistory.begin());
+	}
+	restore(next);
+	return true;
 }
 
 std::string TextInput::selectedText() const
@@ -293,6 +364,7 @@ bool TextInput::deleteSelection()
 	if (range.empty()) {
 		return false;
 	}
+	pushHistory();
 	const TextRange before = range;
 	std::string edited = buffer;
 	edited.erase(range.begin, range.length());
@@ -320,6 +392,7 @@ void TextInput::replaceSelection(std::string_view text)
 	if (filtered.empty()) {
 		return;
 	}
+	pushHistory();
 	const TextRange before = selection();
 	const TextRange range = before;
 	std::string edited = buffer;
@@ -350,6 +423,7 @@ void TextInput::deleteBeforeCaret()
 	if (caretOffset == 0) {
 		return;
 	}
+	pushHistory();
 	const std::size_t begin = previousCodePoint(buffer, caretOffset);
 	const TextRange before = selection();
 	std::string edited = buffer;
@@ -375,6 +449,7 @@ void TextInput::deleteAfterCaret()
 	if (caretOffset >= buffer.size()) {
 		return;
 	}
+	pushHistory();
 	const std::size_t end = nextCodePoint(buffer, caretOffset);
 	const TextRange before = selection();
 	std::string edited = buffer;
@@ -392,6 +467,143 @@ void TextInput::insertText(std::string_view text)
 		return;
 	}
 	replaceSelection(text);
+}
+
+bool TextInput::isWordCodePoint(char32_t codepoint) noexcept
+{
+	if (codepoint == U'_') {
+		return true;
+	}
+	if (codepoint < 0x80u) {
+		return std::isalnum(int(codepoint)) != 0;
+	}
+	// Without a Unicode word-break table, every non-ASCII code point is a word character. That is
+	// the useful approximation for the scripts this field is likely to hold, and it never splits a
+	// composed character because the caller steps by code point.
+	return true;
+}
+
+char32_t TextInput::codePointAt(const std::string& text, std::size_t index)
+{
+	if (index >= text.size()) {
+		return 0;
+	}
+	const std::size_t next = std::min(nextCodePoint(text, index), text.size());
+	const std::u32string decoded = Lotte::Text::decodeUtf8(text.substr(index, next - index));
+	return decoded.empty() ? 0 : decoded.front();
+}
+
+std::size_t TextInput::nextWordBoundary(const std::string& text, std::size_t index)
+{
+	std::size_t position = std::min(index, text.size());
+	// Skip the run the caret is in, then the next one; the result is the start of the following
+	// word, which is where Control+Right stops.
+	while (position < text.size() && !isWordCodePoint(codePointAt(text, position))) {
+		position = nextCodePoint(text, position);
+	}
+	while (position < text.size() && isWordCodePoint(codePointAt(text, position))) {
+		position = nextCodePoint(text, position);
+	}
+	return position;
+}
+
+std::size_t TextInput::previousWordBoundary(const std::string& text, std::size_t index)
+{
+	std::size_t position = std::min(index, text.size());
+	while (position > 0) {
+		const std::size_t previous = previousCodePoint(text, position);
+		if (isWordCodePoint(codePointAt(text, previous))) {
+			break;
+		}
+		position = previous;
+	}
+	while (position > 0) {
+		const std::size_t previous = previousCodePoint(text, position);
+		if (!isWordCodePoint(codePointAt(text, previous))) {
+			break;
+		}
+		position = previous;
+	}
+	return position;
+}
+
+void TextInput::wordRangeAt(std::size_t index, std::size_t& begin, std::size_t& end) const
+{
+	begin = 0;
+	end = 0;
+	if (buffer.empty()) {
+		return;
+	}
+	std::size_t position = std::min(index, buffer.size());
+	if (position >= buffer.size()) {
+		position = previousCodePoint(buffer, buffer.size());
+	}
+	const bool word = isWordCodePoint(codePointAt(buffer, position));
+	begin = position;
+	while (begin > 0) {
+		const std::size_t previous = previousCodePoint(buffer, begin);
+		if (isWordCodePoint(codePointAt(buffer, previous)) != word) {
+			break;
+		}
+		begin = previous;
+	}
+	end = nextCodePoint(buffer, position);
+	while (end < buffer.size() && isWordCodePoint(codePointAt(buffer, end)) == word) {
+		end = nextCodePoint(buffer, end);
+	}
+}
+
+void TextInput::deleteWordBeforeCaret()
+{
+	if (readOnly) {
+		return;
+	}
+	if (deleteSelection()) {
+		return;
+	}
+	if (caretOffset == 0) {
+		return;
+	}
+	const std::size_t begin = previousWordBoundary(buffer, caretOffset);
+	if (begin >= caretOffset) {
+		return;
+	}
+	pushHistory();
+	const TextRange before = selection();
+	std::string edited = buffer;
+	edited.erase(begin, caretOffset - begin);
+	selectionAnchor = begin;
+	caretOffset = begin;
+	assign(std::move(edited));
+	caretShown = true;
+	blinkPhase = 0.0f;
+	notifySelection(before);
+}
+
+void TextInput::deleteWordAfterCaret()
+{
+	if (readOnly) {
+		return;
+	}
+	if (deleteSelection()) {
+		return;
+	}
+	if (caretOffset >= buffer.size()) {
+		return;
+	}
+	const std::size_t end = nextWordBoundary(buffer, caretOffset);
+	if (end <= caretOffset) {
+		return;
+	}
+	pushHistory();
+	const TextRange before = selection();
+	std::string edited = buffer;
+	edited.erase(caretOffset, end - caretOffset);
+	selectionAnchor = caretOffset;
+	assign(std::move(edited));
+	caretShown = true;
+	blinkPhase = 0.0f;
+	notifySelection(before);
 }
 
 void TextInput::copySelection() const
@@ -433,7 +645,8 @@ bool TextInput::keyPress(const KeyEvent& event)
 		return false;
 	}
 	const bool shift = hasModifier(event.modifiers, KeyModifier::Shift);
-	if (hasModifier(event.modifiers, KeyModifier::Control) && event.character != 0) {
+	const bool control = hasModifier(event.modifiers, KeyModifier::Control);
+	if (control && event.character != 0) {
 		// The chords a text field owns. The printable key arrives in the event because a Control
 		// chord produces no text; anything else falls through to the application.
 		switch (event.character) {
@@ -453,6 +666,19 @@ bool TextInput::keyPress(const KeyEvent& event)
 		case U'V':
 			pasteFromClipboard();
 			return true;
+		case U'z':
+		case U'Z':
+			// Control+Shift+Z is the second redo spelling every editor accepts.
+			if (shift) {
+				redo();
+			} else {
+				undo();
+			}
+			return true;
+		case U'y':
+		case U'Y':
+			redo();
+			return true;
 		default:
 			break;
 		}
@@ -463,6 +689,8 @@ bool TextInput::keyPress(const KeyEvent& event)
 		// its end, which is the direction that would otherwise step *inside* the selection.
 		if (!shift && hasSelection()) {
 			setCaretInternal(selection().begin, false);
+		} else if (control) {
+			setCaretInternal(previousWordBoundary(buffer, caretOffset), shift);
 		} else {
 			stepCaret(-1, shift);
 		}
@@ -470,15 +698,25 @@ bool TextInput::keyPress(const KeyEvent& event)
 	case KeyCode::Right:
 		if (!shift && hasSelection()) {
 			setCaretInternal(selection().end, false);
+		} else if (control) {
+			setCaretInternal(nextWordBoundary(buffer, caretOffset), shift);
 		} else {
 			stepCaret(1, shift);
 		}
 		return true;
 	case KeyCode::Home:
-		moveCaretToLineEdge(false, shift);
+		if (control) {
+			setCaretInternal(0, shift);
+		} else {
+			moveCaretToLineEdge(false, shift);
+		}
 		return true;
 	case KeyCode::End:
-		moveCaretToLineEdge(true, shift);
+		if (control) {
+			setCaretInternal(buffer.size(), shift);
+		} else {
+			moveCaretToLineEdge(true, shift);
+		}
 		return true;
 	case KeyCode::Up:
 		if (!multiline) {
@@ -493,10 +731,18 @@ bool TextInput::keyPress(const KeyEvent& event)
 		moveCaretVertical(1, shift);
 		return true;
 	case KeyCode::Backspace:
-		deleteBeforeCaret();
+		if (control) {
+			deleteWordBeforeCaret();
+		} else {
+			deleteBeforeCaret();
+		}
 		return true;
 	case KeyCode::Delete:
-		deleteAfterCaret();
+		if (control) {
+			deleteWordAfterCaret();
+		} else {
+			deleteAfterCaret();
+		}
 		return true;
 	case KeyCode::Enter:
 		if (multiline) {
@@ -596,6 +842,16 @@ bool TextInput::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint
 	// turns a press and a drag into one range instead of two commands.
 	setFlag<WidgetStateFlag::Clicked>(true);
 	setFocus(true);
+	if (clicks >= 2 && measurer) {
+		// A double click marks the run under the pointer: a word, or the whitespace between two.
+		std::size_t begin = 0;
+		std::size_t end = 0;
+		wordRangeAt(indexAtPoint(offset), begin, end);
+		if (begin < end) {
+			setSelection(begin, end - begin);
+			return true;
+		}
+	}
 	const bool extend = hasModifier(pointerModifiers(), KeyModifier::Shift);
 	setCaretInternal(indexAtPoint(offset), extend);
 	return true;
