@@ -687,3 +687,65 @@ TEST_CASE("Menu rows can carry a check, a radio mark or an icon", "[gui][menu][g
 	CHECK(icons.textured[0].binding.texture == 7u);
 	CHECK(icons.textured[0].topLeft.x >= 0.0f);
 }
+
+TEST_CASE("A menu merge follows each row's merge action and key", "[gui][menu][merge]")
+{
+	auto view = std::make_shared<Menu>();
+	view->addItem("&Zoom");
+	view->addItem("&Grid");
+	auto base = std::make_shared<Menu>();
+	base->setItems({ MenuItem("&File"), MenuItem("&Edit"),
+		MenuItem::makeSubmenu("&View", view) });
+
+	auto sourceView = std::make_shared<Menu>();
+	MenuItem grid;
+	grid.text = "&Grid Pro";
+	grid.mergeAction = MenuMerge::Replace;
+	grid.mergeKey = "&Grid";
+	MenuItem map;
+	map.text = "&Map";
+	sourceView->setItems({ grid, map });
+
+	MenuItem replaceEdit;
+	replaceEdit.text = "&Preferences";
+	replaceEdit.mergeAction = MenuMerge::Replace;
+	replaceEdit.mergeKey = "&Edit";
+	MenuItem removeFile;
+	removeFile.text = "&File";
+	removeFile.mergeAction = MenuMerge::Remove;
+	MenuItem mergeView;
+	mergeView.text = "&View";
+	mergeView.mergeAction = MenuMerge::MergeItems;
+	mergeView.submenu = sourceView;
+	auto source = std::make_shared<Menu>();
+	source->setItems({ replaceEdit, removeFile, MenuItem("&Help"), mergeView });
+
+	base->setCurrentIndex(1);
+	base->merge(*source);
+	REQUIRE(base->itemCount() == 3);
+	CHECK(base->item(0)->text == "&Preferences");
+	CHECK(base->item(1)->text == "&View");
+	CHECK(base->item(2)->text == "&Help");
+	CHECK(base->currentIndex() == 0);
+
+	// MergeItems recursed into the existing View submenu.
+	REQUIRE(base->item(1)->submenu != nullptr);
+	REQUIRE(base->item(1)->submenu->itemCount() == 3);
+	CHECK(base->item(1)->submenu->item(0)->text == "&Zoom");
+	CHECK(base->item(1)->submenu->item(1)->text == "&Grid Pro");
+	CHECK(base->item(1)->submenu->item(2)->text == "&Map");
+
+	// A Replace with no match appends, and a Remove with no match is a no-op.
+	auto missing = std::make_shared<Menu>();
+	MenuItem noMatch;
+	noMatch.text = "&Nothing";
+	noMatch.mergeAction = MenuMerge::Replace;
+	noMatch.mergeKey = "&Missing";
+	MenuItem removeAbsent;
+	removeAbsent.text = "&Absent";
+	removeAbsent.mergeAction = MenuMerge::Remove;
+	missing->setItems({ noMatch, removeAbsent });
+	base->merge(*missing);
+	CHECK(base->itemCount() == 4);
+	CHECK(base->item(3)->text == "&Nothing");
+}

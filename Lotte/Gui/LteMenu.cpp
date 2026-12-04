@@ -220,6 +220,64 @@ void Menu::setItemIcon(int index, const ListRowIcon& icon)
 	itemList[std::size_t(index)].icon = icon;
 }
 
+int Menu::mergeIndexFor(const std::string& key) const
+{
+	for (std::size_t index = 0; index < itemList.size(); ++index) {
+		const MenuItem& item = itemList[index];
+		if (item.separator) {
+			continue;
+		}
+		const std::string& itemKey = item.mergeKey.empty() ? item.text : item.mergeKey;
+		if (itemKey == key) {
+			return int(index);
+		}
+	}
+	return -1;
+}
+
+void Menu::merge(const Menu& source)
+{
+	bool changed = false;
+	for (const MenuItem& incoming : source.itemList) {
+		const std::string key = incoming.mergeKey.empty() ? incoming.text : incoming.mergeKey;
+		const int match = mergeIndexFor(key);
+		switch (incoming.mergeAction) {
+		case MenuMerge::Add:
+			itemList.push_back(incoming);
+			changed = true;
+			break;
+		case MenuMerge::Replace:
+			if (match >= 0) {
+				itemList[std::size_t(match)] = incoming;
+			} else {
+				itemList.push_back(incoming);
+			}
+			changed = true;
+			break;
+		case MenuMerge::Remove:
+			if (match >= 0) {
+				itemList.erase(itemList.begin() + match);
+				changed = true;
+			}
+			break;
+		case MenuMerge::MergeItems:
+			if (match >= 0 && itemList[std::size_t(match)].submenu && incoming.submenu) {
+				itemList[std::size_t(match)].submenu->merge(*incoming.submenu);
+				changed = true;
+			} else {
+				itemList.push_back(incoming);
+				changed = true;
+			}
+			break;
+		}
+	}
+	if (changed) {
+		forgetSubmenu();
+		pressedRow = -1;
+		current = firstSelectableIndex();
+	}
+}
+
 void Menu::setCurrentIndex(int index)
 {
 	if (index < 0 || index >= int(itemList.size())) {

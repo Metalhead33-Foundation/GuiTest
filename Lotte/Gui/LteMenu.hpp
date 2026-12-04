@@ -56,10 +56,17 @@
  * column, and the icon wins when both are present. A menu reserves the column only when one of its
  * rows uses it, so an ordinary command menu keeps the old insets.
  *
+ * @section lte_menu_merge Merging
+ *
+ * `Menu::merge()` applies each incoming row's @ref Lotte::Gui::MenuMerge : `Add` appends, `Replace`
+ * overwrites the row with the same @ref Lotte::Gui::MenuItem::mergeKey (or appends), `Remove` deletes
+ * the match, and `MergeItems` recurses into two matching submenus. An empty merge key means the raw
+ * caption. The current row is re-clamped after a merge, because a merge can remove the row it was on.
+ *
  * @section lte_menu_deferred Deferred
  *
- * - Left/Right movement between bar titles (F10/Alt entry and the in-menu arrows are here).
- * - Merge actions: two bars sharing commands, which is an application policy rather than a row.
+ * - A scene-wide menu merge coordinator (which bars/context menus merge into which) is application
+ *   policy; this menu exposes the row operation and leaves the ownership to the caller.
  *
  * @section lte_menu_reuse What this is built from
  *
@@ -100,6 +107,14 @@ class Menu;
  * submenu opens it instead of committing. A disabled row is painted dimmed and skipped by the
  * keyboard, which is the only difference between "cannot be chosen" and "is not there".
  */
+/** @brief How one row participates when a menu is merged into another. */
+enum class MenuMerge : std::uint8_t {
+	Add,        /**< Append the row. */
+	Replace,    /**< Replace the row with the same merge key, or append it. */
+	Remove,     /**< Remove the row with the same merge key. */
+	MergeItems  /**< Merge into the submenu with the same merge key. */
+};
+
 struct MenuItem {
 	/** @brief Caption, UTF-8; empty for a separator. */
 	std::string text;
@@ -117,6 +132,10 @@ struct MenuItem {
 	ListRowIcon icon;
 	/** @brief The menu this row opens, or null for a leaf. */
 	std::shared_ptr<Menu> submenu;
+	/** @brief Policy used when this row arrives through @ref Menu::merge. */
+	MenuMerge mergeAction = MenuMerge::Add;
+	/** @brief Matching key for merge; empty means @ref text. */
+	std::string mergeKey;
 
 	/** @brief A row with a check mark. */
 	static MenuItem makeCheck(std::string caption, bool checked)
@@ -242,6 +261,15 @@ public:
 	void setItemChecked(int index, bool checked);
 	/** @brief Sets a row's leading image; an empty icon removes it. */
 	void setItemIcon(int index, const ListRowIcon& icon);
+	/**
+	 * @brief Merges @p source into these rows using each source row's @ref MenuMerge.
+	 *
+	 * Matching is by @ref MenuItem::mergeKey, or by the raw caption when the key is empty. `Add`
+	 * appends, `Replace` overwrites the matched row (or appends), `Remove` deletes the match, and
+	 * `MergeItems` recursively merges two matching submenus. The current row is re-clamped and any
+	 * open submenu is forgotten, because a merge can remove the row that opened it.
+	 */
+	void merge(const Menu& source);
 	///@}
 
 	/// @name Current row
@@ -329,6 +357,8 @@ private:
 	Text::TextAttributes rowAttributes(int index) const;
 	/** @brief True when any row has an icon or a check/radio mark. */
 	bool hasLeadingContent() const noexcept;
+	/** @brief The row matching a merge key, or `-1`. */
+	int mergeIndexFor(const std::string& key) const;
 	/** @brief The state bits a row's skin lookup uses. */
 	WidgetState rowState(int index) const noexcept;
 	/** @brief Moves the current row by @p direction, skipping separators and disabled rows. */

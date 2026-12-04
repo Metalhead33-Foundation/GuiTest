@@ -400,6 +400,13 @@ ordinary command menu keeps its insets; a visible icon wins over a check/radio g
 painted through the same `TextPainter` as the caption (`MenuStyle::checkMark`/`radioMark`), which
 keeps the row's disabled and hover colours consistent.
 
+**Merging** is a row operation, not a second bar. `Menu::merge(source)` walks the source rows and
+applies each one's `MenuMerge`: `Add` appends, `Replace` overwrites the row with the same
+`mergeKey` (or appends when there is no match), `Remove` deletes the match, and `MergeItems` recurses
+into two matching submenus. An empty key means the raw caption, and the current row is re-clamped
+because a merge can remove the row it was on. Which bars or context menus merge into which is
+application policy; the menu provides the operation and leaves ownership to the caller.
+
 ## 11. A splitter divides; a tooltip is a clock
 
 A **splitter** is the first container whose children are placed by it rather than by the caller.
@@ -511,11 +518,12 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
    cover the common case; a scene-wide pass over arbitrary containers is the remaining tree work.
 2. **Dictionary segmentation** for Thai/Japanese, and the editor's pointer cursor/right-click menu;
    the Unicode range table and horizontal scrolling are in place.
-3. **Menu details**: merge actions only.
+3. **A scene-wide merge coordinator**: `Menu::merge()` provides the row operation; deciding which
+   bars and context menus merge, and how their commands are routed, remains application policy.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs
-(§10), the splitter, docking, anchoring, `LayoutPanel` and the parent pointer, and the tooltip,
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs and
+merges (§10), the splitter, docking, anchoring, `LayoutPanel` and the parent pointer, and the tooltip,
 including its title line, icon, balloon and `ShowAlways` (§11), text selection, undo, word editing
 (with the Unicode range table) and horizontal scrolling (§12), variable list row heights and row
 icons (§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's
