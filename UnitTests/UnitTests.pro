@@ -450,6 +450,7 @@ SOURCES += \
     tests/GuiSplitterTests.cpp \
     tests/GuiToolTipTests.cpp \
     tests/GuiListRowTests.cpp \
+    tests/GuiTreeViewTests.cpp \
     tests/GuiAutoSizeTests.cpp \
     tests/GuiComboBoxTests.cpp \
     tests/GuiListBoxTests.cpp \

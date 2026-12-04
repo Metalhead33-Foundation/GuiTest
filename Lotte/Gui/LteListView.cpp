@@ -112,6 +112,7 @@ void ListView::setVirtualRows(int count, RowProvider provider)
 	virtualMode = rowProvider != nullptr;
 	drawnCellsRow = -1;
 	drawnCells.clear();
+	cellIcons.clear();
 	// The selection is a set sized to the rows, so a new count has to re-clamp it: a source that
 	// shrank cannot leave a selected row that no longer exists.
 	clampView();
@@ -144,6 +145,7 @@ void ListView::setRows(std::vector<std::vector<std::string>> rows)
 	rowProvider = nullptr;
 	virtualRowCount = 0;
 	cellRows = std::move(rows);
+	cellIcons.clear();
 	syncRowTexts();
 }
 
@@ -185,6 +187,35 @@ const std::string& ListView::cellText(int row, int column) const
 	}
 	const std::vector<std::string>& cells = cellsOf(row);
 	return column < int(cells.size()) ? cells[std::size_t(column)] : empty;
+}
+
+std::uint64_t ListView::cellKey(int row, int column) noexcept
+{
+	return (std::uint64_t(std::uint32_t(row)) << 32u) | std::uint64_t(std::uint32_t(column));
+}
+
+void ListView::setCellIcon(int row, int column, const ListRowIcon& icon)
+{
+	if (row < 0 || row >= rowCount() || column < 0 || column >= columnCount()) {
+		return;
+	}
+	if (!icon.visible()) {
+		cellIcons.erase(cellKey(row, column));
+		return;
+	}
+	cellIcons[cellKey(row, column)] = icon;
+}
+
+void ListView::clearCellIcons()
+{
+	cellIcons.clear();
+}
+
+const ListRowIcon& ListView::cellIcon(int row, int column) const noexcept
+{
+	static const ListRowIcon empty;
+	const auto found = cellIcons.find(cellKey(row, column));
+	return found == cellIcons.end() ? empty : found->second;
 }
 
 void ListView::setListViewStyle(const ListViewStyle& value)
@@ -297,14 +328,33 @@ void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 	}
 	for (int column = 0; column < columnCount(); ++column) {
 		const std::string& cell = cellText(index, column);
-		if (cell.empty()) {
-			continue;
-		}
 		float left = 0.0f;
 		float right = 0.0f;
 		columnRect(column, left, right);
+		const float cellLeft = left + viewStyle.columnPadding;
+		float textLeft = cellLeft;
+		const ListRowIcon& icon = cellIcon(index, column);
+		if (icon.visible()) {
+			const float height = std::min(icon.size.y,
+				std::max(bottomRight.y - topLeft.y, 1.0f));
+			const float width = icon.size.x * (height / icon.size.y);
+			const float iconTop = topLeft.y + (bottomRight.y - topLeft.y - height) * 0.5f;
+			ColouredTexturedQuad quad;
+			quad.topLeft = glm::fvec2(cellLeft, iconTop);
+			quad.bottomRight = glm::fvec2(cellLeft + width, iconTop + height);
+			quad.uv[0] = icon.coordinates.first;
+			quad.uv[1] = icon.coordinates.second;
+			quad.binding = icon.binding;
+			quad.colour = glm::fvec4(1.0f);
+			renderer.render(quad);
+			textLeft += width + std::max(listBoxStyle().rowIconGap, 0.0f);
+		}
+		if (cell.empty()) {
+			continue;
+		}
+		const float textWidth = std::max(right - textLeft - viewStyle.columnPadding, 0.0f);
 		TextBlock block;
-		block.text = fitText(cell, attributes, right - left - 2.0f * viewStyle.columnPadding);
+		block.text = fitText(cell, attributes, textWidth);
 		block.attributes = attributes;
 		if (hovered) {
 			// The row under the pointer says so, exactly as in a plain list: the whole row is the target
@@ -312,7 +362,7 @@ void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 			block.attributes.colour = listBoxStyle().itemTextHover;
 			block.attributes.underline = true;
 		}
-		block.topLeft = glm::fvec2(left + viewStyle.columnPadding, topLeft.y);
+		block.topLeft = glm::fvec2(textLeft, topLeft.y);
 		block.bottomRight = glm::fvec2(right - viewStyle.columnPadding, bottomRight.y);
 		block.align = columnList[std::size_t(column)].align;
 		painter(block, renderer);

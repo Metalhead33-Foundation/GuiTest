@@ -35,9 +35,8 @@
  *
  * @section lte_tooltip_deferred Deferred
  *
- * - Word wrapping and a title line (`ToolTipTitle`): a hint is one line here, and a long one is
- *   clipped by the window rather than measured into a paragraph.
- * - Per-widget delays; the style has one clock for the whole scene.
+ * - Word wrapping is bounded by `maximumWidth` and breaks at spaces, then inside an over-wide
+ *   word; a title line (`ToolTipTitle`) and per-widget delays remain later.
  * - A hover-only `ShowAlways` flag and a balloon shape; both are skin and policy, not geometry.
  *
  * @section lte_tooltip_reuse What this is built from
@@ -79,6 +78,13 @@ struct ToolTipStyle {
 	float minimumWidth = 48.0f;
 	/** @brief Smallest body height, in pixels. */
 	float minimumHeight = 22.0f;
+	/**
+	 * @brief Widest body in pixels; the text is wrapped to fit.
+	 *
+	 * Zero disables wrapping (one line, however wide). The wrap happens at spaces first and then
+	 * inside a word that is wider than the body, so a long path or identifier cannot overflow.
+	 */
+	float maximumWidth = 360.0f;
 	/** @brief Seconds the pointer must rest before the hint appears. */
 	float initialDelay = 0.5f;
 	/** @brief Seconds the hint stays before it hides itself. */

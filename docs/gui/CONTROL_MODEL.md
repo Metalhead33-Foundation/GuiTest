@@ -136,6 +136,10 @@ let the base class see half a press would select the row under the header.
 
 A row's text for the base class is its **first cell**, so `itemText()`, the selection signals and
 everything inherited keep meaning something: the view is still a list that happens to draw columns.
+A cell may also carry an atlas region (`setCellIcon(row, column, ListRowIcon)`): the icon is drawn at
+the start of that cell and the caption starts after it. The icons live in a `(row, column)` map rather
+than in a second row vector, which is what lets a virtual view provide images for the rows it is
+about to paint without holding them; a new `setRows()` or virtual count clears the map.
 
 ### 4.2 Virtual rows
 
@@ -188,6 +192,24 @@ control is useful either way, and the failure mode of guessing is a caption hang
 A check box is the case that makes the design visible: its glyph is part of the *caption's inset*
 rather than a special case of the caption rectangle, so the same rule that shifts the text past the
 glyph also grows a self-sizing box by it. One number, asked twice.
+
+### 4.5 A tree is the list's visible subset
+
+`TreeView` is not a second row engine: it is a `ListBox` that answers `rowCount()` and `rowText()`
+from a flattening of the nodes whose ancestors are expanded. Scrolling, hit testing, the body skin,
+the highlight bar, selection modes and the vertical keys therefore keep working with no tree-specific
+copy; the tree adds the expander gutter and the two horizontal keys. The stable identity is the
+`TreeNode`, not the row index, so a rebuild after an expansion points the current row back at the
+same node, and folding an ancestor of the current node selects the node that was folded. A press on
+the triangle toggles without selecting and consumes its release, so the toggle is not also an
+activation; a double click toggles the row. The expander is a flat triangle in `TreeViewStyle`, the
+icon is the same `ListRowIcon` a list row uses, and the caption starts after the reserved gutter
+(so a leaf lines up with its expandable siblings).
+
+The tab strip is the other half of "pages": `Tabber` already owns its pages and switches their
+visibility through the `RadioGroup` that owns the exclusive headers. The missing half was the
+keyboard, and the strip now answers Left/Right/Home/End (plus Ctrl+Tab when the focus policy lets the
+chord through).
 
 ## 5. Input rules
 
@@ -277,8 +299,7 @@ from the opposite edge or from its neighbour. The marker is `bands.z + air` from
 edge and the caption is `bands.x + air` from the left one, both from the same `air`
 (`ComboBoxStyle::captionPadding`), which is why one can be moved without the other following it.
 
-That is the useful half of `AnchorStyles` and `DefaultLayout` in the reference port
-(`winforms/src/System.Windows.Forms/System/Windows/Forms/Layout/AnchorStyles.cs`): a control
+That is the useful half of `AnchorStyles` and `DefaultLayout` in the reference toolkit: a control
 anchored to an edge keeps *that* edge's distance when its container changes size, so the number
 belongs to the edge rather than to the container. The marker is a `Right`-anchored child under
 that model and the caption a `Left` one; both are centred across the strip they share.
@@ -379,8 +400,9 @@ being noise: after an auto-pop the same widget stays suppressed until the pointe
 quick return to the last *shown* widget waits only `reshowDelay`. Placement is above the widget,
 flipped below at the top edge and clamped to the window. Click-through is the contract that keeps it
 out of the input model: `onClick()` hides and returns **false**, and the scene hides it on every
-press, key and wheel, so the press still reaches the control underneath. Word wrapping and a title
-line remain later; a hint is one line here.
+press, key and wheel, so the press still reaches the control underneath. The body is capped by
+`ToolTipStyle::maximumWidth`: the caption wraps at spaces, and a word wider than the body is broken
+on code points, so a hint cannot spill out of its frame. A title line and `ShowAlways` remain later.
 
 ## 12. Text selection is a range, not two carets
 
@@ -415,14 +437,14 @@ keys whose identity cannot come from the text event, which is why `KeyEvent` gai
 
 1. **Docking and a general layout engine**: a parent pointer, an ordered child list and the rule
    that places children; the splitter divides a rectangle, it does not re-flow a tree.
-2. **Nested containers with pages**: a tree view, and a tab control that owns pages instead of a
-   strip - both need a child list the scene can walk and hide as a unit.
-3. **Editor refinements**: undo, word/paragraph selection and Control+arrow movement (all need the
-   text break iterator), plus tooltip word wrapping and menu mnemonics/overflow.
+2. **Editor refinements**: undo, word/paragraph selection and Control+arrow movement (all need the
+   text break iterator).
+3. **Menu and hint polish**: mnemonics and title overflow, a tooltip title line and `ShowAlways`.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus (§10), the splitter and the tooltip
-(§11), text selection (§12), variable list row heights and row icons (§4).
+(§11), text selection (§12), variable list row heights and row icons (§4), per-cell list-view images
+and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -438,8 +460,8 @@ usable in-game GUI.
 
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
-  `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp` - the declarations
-  this note describes.
+  `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp` -
+  the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

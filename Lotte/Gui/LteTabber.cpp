@@ -264,6 +264,38 @@ void Tabber::onPointerMove(const glm::fvec2& offset)
 	}
 }
 
+bool Tabber::keyPress(const KeyEvent& event)
+{
+	if (!event.pressed || tabs.empty() || !getFlag(WidgetStateFlag::Enabled)) {
+		return false;
+	}
+	const int last = int(tabs.size()) - 1;
+	// Ctrl+Tab is the strip's shortcut when the scene lets the strip see it; the plain arrows are
+	// its everyday keyboard, and they work because the tabber itself is the focus stop.
+	const bool ctrlTab = event.code == KeyCode::Tab
+		&& hasModifier(event.modifiers, KeyModifier::Control);
+	const bool previous = event.code == KeyCode::Left
+		|| (ctrlTab && hasModifier(event.modifiers, KeyModifier::Shift));
+	const bool next = event.code == KeyCode::Right || (ctrlTab && !previous);
+	if (previous) {
+		setCurrentIndex(current > 0 ? current - 1 : 0);
+		return true;
+	}
+	if (next) {
+		setCurrentIndex(current >= 0 && current < last ? current + 1 : std::max(current, 0));
+		return true;
+	}
+	if (event.code == KeyCode::Home) {
+		setCurrentIndex(0);
+		return true;
+	}
+	if (event.code == KeyCode::End) {
+		setCurrentIndex(last);
+		return true;
+	}
+	return false;
+}
+
 void Tabber::render(GuiRenderer& renderer)
 {
 	if (hidden()) {

@@ -119,6 +119,8 @@ public:
 	void onPointerMove(const glm::fvec2& offset) override;
 	/** @brief Draws the strip and lays the tabs out; the children draw themselves. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief Left/Right, Home/End (and Ctrl+Tab when it reaches the strip) select a tab. */
+	bool keyPress(const KeyEvent& event) override;
 	/** @brief The strip takes the arrows and Ctrl+Tab, so it takes focus. */
 	bool selectable() const noexcept override { return true; }
 	/** @brief Yields the headers and the pages. */

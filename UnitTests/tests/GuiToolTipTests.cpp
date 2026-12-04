@@ -11,6 +11,8 @@
 #include <Lotte/Gui/LteToolTip.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,25 @@ struct RecordingPainter {
 glm::fvec2 eightBySixteen(const std::string& text, const Lotte::Text::TextAttributes&)
 {
 	return glm::fvec2(float(Lotte::Text::decodeUtf8(text).size()) * 8.0f, 16.0f);
+}
+
+/** @brief Eight pixels per code point and sixteen per line, honouring explicit newlines. */
+glm::fvec2 multilineMeasurer(const std::string& text, const Lotte::Text::TextAttributes&)
+{
+	std::size_t lines = 1;
+	std::size_t widest = 0;
+	std::size_t current = 0;
+	for (char32_t codepoint : Lotte::Text::decodeUtf8(text)) {
+		if (codepoint == U'\n') {
+			widest = std::max(widest, current);
+			current = 0;
+			++lines;
+		} else {
+			++current;
+		}
+	}
+	widest = std::max(widest, current);
+	return glm::fvec2(float(widest) * 8.0f, float(lines) * 16.0f);
 }
 
 /** @brief Places a widget on a fixed rectangle. */
@@ -210,4 +231,46 @@ TEST_CASE("A tooltip hides on demand and draws nothing while idle", "[gui][toolt
 	CHECK(tip.text().empty());
 	tip.render(renderer);
 	CHECK(painter.blocks.empty());
+}
+
+TEST_CASE("A tooltip wraps at its maximum width and breaks an over-wide word", "[gui][tooltip]")
+{
+	ToolTip tip;
+	configure(tip);
+	ToolTipStyle style = tip.toolTipStyle();
+	style.maximumWidth = 100.0f;
+	tip.setToolTipStyle(style);
+	tip.setTextMeasurer(multilineMeasurer);
+	Label target("target");
+	place(target, 100.0f, 100.0f, 200.0f, 140.0f);
+	target.setToolTip("one two three four");
+
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	// 100 - 16 padding - 2 frame = 82 content pixels: "one two" fits, adding " three" does not.
+	CHECK(tip.text() == "one two\nthree four");
+	// 10 px is the widest line, so 80 + 16 + 2 = 98; two lines are 32 + 8 + 2 = 42.
+	CHECK(tip.size().x == 98.0f);
+	CHECK(tip.size().y == 42.0f);
+
+	// A single word wider than the content is broken on code points, not bytes.
+	style.maximumWidth = 60.0f; // 60 - 18 = 42 content pixels, five characters
+	tip.setToolTipStyle(style);
+	tip.hide();
+	target.setToolTip("abcdefghijklm");
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	CHECK(tip.text() == "abcde\nfghij\nklm");
+
+	// Zero disables wrapping; the input reaches the painter unchanged.
+	style.maximumWidth = 0.0f;
+	tip.setToolTipStyle(style);
+	tip.hide();
+	target.setToolTip("one two three four");
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	CHECK(tip.text() == "one two three four");
 }

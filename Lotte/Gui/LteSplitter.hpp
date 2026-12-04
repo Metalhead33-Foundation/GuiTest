@@ -81,8 +81,8 @@ namespace Gui {
  *
  * `Vertical` means the divider is a vertical line: the first pane is on the left and the second on
  * the right. `Horizontal` means the divider is horizontal: the first pane is on top. Naming the
- * divider instead of the layout removes the WinForms ambiguity where `Orientation.Horizontal`
- * splits into top and bottom.
+ * divider instead of the layout removes the usual ambiguity where `Orientation.Horizontal` splits
+ * into top and bottom.
  */
 enum class SplitOrientation : std::uint8_t {
 	Vertical,  /**< Divider vertical; panes left/right. */

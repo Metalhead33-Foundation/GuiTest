@@ -24,6 +24,7 @@ using namespace Lotte::Gui;
 class Recorder : public GuiRenderer {
 public:
 	std::vector<ColouredQuad> quads;
+	std::vector<ColouredTexturedQuad> textured;
 	void render(const ColouredQuad& target) override { quads.push_back(target); }
 	void render(const GradientQuad&) override {}
 	void render(const ColouredTriangle&) override {}
@@ -31,7 +32,7 @@ public:
 	void render(const ColouredLine&) override {}
 	void render(const GradientLine&) override {}
 	void render(const TexturedQuad&) override {}
-	void render(const ColouredTexturedQuad&) override {}
+	void render(const ColouredTexturedQuad& target) override { textured.push_back(target); }
 	void render(const GradientTexturedQuad&) override {}
 	void flush() override {}
 };
@@ -351,4 +352,47 @@ TEST_CASE("A cell too wide for its column is shortened, and only with a measurer
 	blocks.clear();
 	view.render(renderer);
 	CHECK(blocks[1].text == "abcdefgh");
+}
+
+TEST_CASE("A list view cell can carry an icon that shifts its text", "[gui][listview][icon]")
+{
+	ListView view;
+	setup(view);
+	std::vector<TextBlock> blocks;
+	view.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) { blocks.push_back(block); });
+
+	ListRowIcon icon;
+	icon.binding.texture = 11u;
+	icon.coordinates.first = glm::fvec2(0.0f, 0.0f);
+	icon.coordinates.second = glm::fvec2(0.5f, 0.5f);
+	icon.size = glm::fvec2(16.0f);
+	view.setCellIcon(0, 0, icon);
+	CHECK(view.cellIcon(0, 0).visible());
+	CHECK_FALSE(view.cellIcon(1, 0).visible());
+
+	Recorder renderer;
+	view.render(renderer);
+	REQUIRE(renderer.textured.size() == 1);
+	CHECK(renderer.textured[0].binding.texture == 11u);
+
+	float left = 0.0f;
+	float right = 0.0f;
+	view.columnRect(0, left, right);
+	glm::fvec2 rowTopLeft;
+	glm::fvec2 rowBottomRight;
+	view.rowRect(0, rowTopLeft, rowBottomRight);
+	const float iconX = left + view.listViewStyle().columnPadding;
+	const float iconY = rowTopLeft.y + (rowBottomRight.y - rowTopLeft.y - 16.0f) * 0.5f;
+	CHECK(renderer.textured[0].topLeft == glm::fvec2(iconX, iconY));
+	CHECK(renderer.textured[0].bottomRight == glm::fvec2(iconX + 16.0f, iconY + 16.0f));
+
+	REQUIRE_FALSE(blocks.empty());
+	const auto alpha = std::find_if(blocks.begin(), blocks.end(),
+		[](const TextBlock& block) { return block.text == "Alpha"; });
+	REQUIRE(alpha != blocks.end());
+	CHECK(alpha->topLeft.x == iconX + 16.0f + view.listBoxStyle().rowIconGap);
+
+	// The map is cleared with the row set, so a reused view cannot show a stale image.
+	view.setRows({ { "New", "4", "row" } });
+	CHECK_FALSE(view.cellIcon(0, 0).visible());
 }

@@ -29,8 +29,10 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/LteListBox.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Lotte {
@@ -129,6 +131,21 @@ public:
 	/** @brief One cell's text, or an empty string for an index that does not exist. */
 	const std::string& cellText(int row, int column) const;
 	/**
+	 * @brief Sets one cell's image.
+	 * @param row Row index; out-of-range is ignored.
+	 * @param column Column index; out-of-range is ignored.
+	 * @param icon Atlas region and drawn size; an all-zero icon removes it.
+	 *
+	 * The icon is drawn at the start of the cell and the text starts after it. Icons live in a map
+	 * keyed by `(row, column)`, so a virtual view can provide them for the rows it is about to paint
+	 * without the view holding the rows themselves.
+	 */
+	void setCellIcon(int row, int column, const ListRowIcon& icon);
+	/** @brief Removes every per-cell image. */
+	void clearCellIcons();
+	/** @brief One cell's image, or an all-zero icon. */
+	const ListRowIcon& cellIcon(int row, int column) const noexcept;
+	/**
 	 * @brief Answers "the cells of row N" for a virtual view.
 	 *
 	 * The return is by value because the source owns the row; a view that kept a reference would be
@@ -200,6 +217,8 @@ private:
 	/** @brief Shortens @p text to fit @p width, marking the cut with an ellipsis. */
 	std::string fitText(const std::string& text, const Lotte::Text::TextAttributes& attributes,
 						float width) const;
+	/** @brief The map key of one cell. */
+	static std::uint64_t cellKey(int row, int column) noexcept;
 
 	/** @brief Columns, left to right. */
 	std::vector<ListViewColumn> columnList;
@@ -219,6 +238,8 @@ private:
 	mutable int drawnCellsRow = -1;
 	/** @brief Host-provided text measurement; empty when none was installed. */
 	TextMeasurer measurer;
+	/** @brief Per-cell images, keyed by `(row, column)`. */
+	std::unordered_map<std::uint64_t, ListRowIcon> cellIcons;
 };
 
 } // namespace Gui

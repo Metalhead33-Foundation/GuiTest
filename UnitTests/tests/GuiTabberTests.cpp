@@ -170,3 +170,50 @@ TEST_CASE("A tabber forwards clicks and hover to its headers and page", "[gui][t
 	CHECK(tabber.onClick(glm::fvec2(20.0f, 5.0f), 0, 1, 1));
 	CHECK_FALSE(tabber.header(0)->isDown());
 }
+
+TEST_CASE("A tabber's strip selects tabs with the keyboard", "[gui][tabber]")
+{
+	Tabber tabber;
+	tabber.setPosition(glm::fvec2(0.0f), glm::fvec2(300.0f, 200.0f));
+	tabber.addTab("First", page("one"));
+	tabber.addTab("Second", page("two"));
+	tabber.addTab("Third", page("three"));
+
+	auto press = [](KeyCode code, KeyModifiers modifiers = 0) {
+		KeyEvent event;
+		event.code = code;
+		event.modifiers = modifiers;
+		return event;
+	};
+	const KeyModifiers control = static_cast<KeyModifiers>(KeyModifier::Control);
+	const KeyModifiers shift = static_cast<KeyModifiers>(KeyModifier::Shift);
+
+	CHECK(tabber.keyPress(press(KeyCode::Right)));
+	CHECK(tabber.currentIndex() == 1);
+	CHECK(tabber.keyPress(press(KeyCode::Right)));
+	CHECK(tabber.currentIndex() == 2);
+	// The last tab does not wrap onto the first.
+	CHECK(tabber.keyPress(press(KeyCode::Right)));
+	CHECK(tabber.currentIndex() == 2);
+	CHECK(tabber.keyPress(press(KeyCode::Left)));
+	CHECK(tabber.currentIndex() == 1);
+	CHECK(tabber.keyPress(press(KeyCode::Home)));
+	CHECK(tabber.currentIndex() == 0);
+	CHECK(tabber.keyPress(press(KeyCode::End)));
+	CHECK(tabber.currentIndex() == 2);
+
+	// Ctrl+Tab is the strip's shortcut when the focus policy lets it through; Shift reverses it.
+	tabber.setCurrentIndex(0);
+	CHECK(tabber.keyPress(press(KeyCode::Tab, control)));
+	CHECK(tabber.currentIndex() == 1);
+	CHECK(tabber.keyPress(press(KeyCode::Tab, static_cast<KeyModifiers>(control | shift))));
+	CHECK(tabber.currentIndex() == 0);
+	CHECK_FALSE(tabber.keyPress(press(KeyCode::Tab)));
+
+	KeyEvent release = press(KeyCode::Right);
+	release.pressed = false;
+	CHECK_FALSE(tabber.keyPress(release));
+
+	tabber.setFlag(false, WidgetStateFlag::Enabled);
+	CHECK_FALSE(tabber.keyPress(press(KeyCode::Right)));
+}

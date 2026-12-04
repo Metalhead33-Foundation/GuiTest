@@ -1,5 +1,6 @@
 #include "LteToolTip.hpp"
 #include "LteSkinDraw.hpp"
+#include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <optional>
 
@@ -25,6 +26,76 @@ Text::TextAttributes captionAttributes(const Theme* theme, const ToolTipStyle& s
 		}
 	}
 	return attributes;
+}
+
+/**
+ * @brief Wraps @p text to @p maximumWidth pixels, breaking at spaces and then inside a word.
+ * @param text Source, UTF-8; explicit newlines start a new paragraph.
+ * @param measurer The host's text measurer; empty means "cannot wrap".
+ * @param attributes Style the text will be drawn with.
+ * @param maximumWidth Content width in pixels; zero disables wrapping.
+ * @return Text with `\n` at every break, or the input when it cannot be wrapped.
+ */
+std::string wrapText(const std::string& text, const TextMeasurer& measurer,
+					 const Text::TextAttributes& attributes, float maximumWidth)
+{
+	if (!measurer || maximumWidth <= 0.0f) {
+		return text;
+	}
+	const auto fits = [&](const std::string& line) {
+		return measurer(line, attributes).x <= maximumWidth + 0.5f;
+	};
+	std::string result;
+	const auto appendBrokenWord = [&](const std::string& word) {
+		std::string piece;
+		for (char32_t codepoint : Lotte::Text::decodeUtf8(word)) {
+			const std::string encoded = Lotte::Text::encodeUtf8(std::u32string(1, codepoint));
+			if (!piece.empty() && !fits(piece + encoded)) {
+				result += piece;
+				result += '\n';
+				piece.clear();
+			}
+			piece += encoded;
+		}
+		return piece;
+	};
+	std::size_t paragraphStart = 0;
+	while (paragraphStart <= text.size()) {
+		const std::size_t newline = text.find('\n', paragraphStart);
+		const std::string paragraph = text.substr(paragraphStart,
+			newline == std::string::npos ? std::string::npos : newline - paragraphStart);
+		std::string line;
+		std::size_t wordStart = 0;
+		while (wordStart <= paragraph.size()) {
+			const std::size_t space = paragraph.find(' ', wordStart);
+			const std::string word = paragraph.substr(wordStart,
+				space == std::string::npos ? std::string::npos : space - wordStart);
+			if (!word.empty()) {
+				const std::string candidate = line.empty() ? word : line + " " + word;
+				if (fits(candidate)) {
+					line = candidate;
+				} else if (line.empty()) {
+					line = appendBrokenWord(word);
+				} else {
+					result += line;
+					result += '\n';
+					line.clear();
+					line = fits(word) ? word : appendBrokenWord(word);
+				}
+			}
+			if (space == std::string::npos) {
+				break;
+			}
+			wordStart = space + 1;
+		}
+		result += line;
+		if (newline == std::string::npos) {
+			break;
+		}
+		result += '\n';
+		paragraphStart = newline + 1;
+	}
+	return result;
 }
 
 } // namespace
@@ -129,10 +200,6 @@ void ToolTip::show()
 		return;
 	}
 	const Text::TextAttributes attributes = captionAttributes(themedTheme, style);
-	glm::fvec2 measured(0.0f);
-	if (measurer) {
-		measured = measurer(text, attributes);
-	}
 	glm::fvec4 bands(std::max(style.frameWidth, 0.0f));
 	if (themedTheme != nullptr) {
 		if (const std::optional<ThemeSkin> skin = themedTheme->skin(ThemeElement::ToolTip,
@@ -143,6 +210,14 @@ void ToolTip::show()
 		}
 	}
 	const glm::fvec2 padding(std::max(style.padding.x, 0.0f), std::max(style.padding.y, 0.0f));
+	const float contentMaximum = style.maximumWidth > 0.0f
+		? std::max(style.maximumWidth - 2.0f * padding.x - bands.x - bands.z, 1.0f)
+		: 0.0f;
+	const std::string wrapped = wrapText(text, measurer, attributes, contentMaximum);
+	glm::fvec2 measured(0.0f);
+	if (measurer) {
+		measured = measurer(wrapped, attributes);
+	}
 	const float width = std::max(style.minimumWidth,
 		measured.x + 2.0f * padding.x + bands.x + bands.z);
 	const float height = std::max(style.minimumHeight,
@@ -160,7 +235,7 @@ void ToolTip::show()
 	y = std::clamp(y, boundPair[0].y, std::max(boundPair[0].y, boundPair[1].y - height));
 	setPosition(glm::fvec2(x, y), glm::fvec2(x + width, y + height));
 
-	shownText = text;
+	shownText = wrapped;
 	phase = Phase::Shown;
 	shownElapsed = 0.0f;
 }

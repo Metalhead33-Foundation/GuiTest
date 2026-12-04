@@ -114,8 +114,14 @@ float ListBox::rowHeight(int index) const
 
 float ListBox::rowOffset(int index) const
 {
+	const int rows = rowCount();
+	if (!heightProvider) {
+		// The fixed pitch is the common case and the virtual list's: a prefix sum is a product, not
+		// a loop, or rendering row N of a million-row source would walk N rows per row.
+		return float(std::clamp(index, 0, rows)) * std::max(style.itemHeight, 1.0f);
+	}
 	float offset = 0.0f;
-	const int last = std::min(index, rowCount());
+	const int last = std::clamp(index, 0, rows);
 	for (int row = 0; row < last; ++row) {
 		offset += rowHeight(row);
 	}
@@ -124,8 +130,12 @@ float ListBox::rowOffset(int index) const
 
 float ListBox::contentHeight() const
 {
+	const int rows = rowCount();
+	if (!heightProvider) {
+		return float(rows) * std::max(style.itemHeight, 1.0f);
+	}
 	float height = 0.0f;
-	for (int index = 0; index < rowCount(); ++index) {
+	for (int index = 0; index < rows; ++index) {
 		height += rowHeight(index);
 	}
 	return height;
@@ -362,19 +372,33 @@ void ListBox::setTopIndex(int index)
 
 void ListBox::ensureVisible(int index)
 {
+	if (!heightProvider) {
+		// Fixed pitch: the old O(1) arithmetic, and the only path a million-row virtual list takes.
+		const int visible = std::max(visibleCount(), 1);
+		if (index < top) {
+			setTopIndex(index);
+		} else if (index >= top + visible) {
+			setTopIndex(index - visible + 1);
+		}
+		return;
+	}
+	const float viewport = viewportHeight();
 	if (index < top) {
 		setTopIndex(index);
 		return;
 	}
-	const float viewport = viewportHeight();
-	int candidate = top;
-	while (candidate < index
-		&& (rowOffset(index) + rowHeight(index) - rowOffset(candidate)) > viewport) {
-		++candidate;
+	if (rowOffset(index) + rowHeight(index) - rowOffset(top) <= viewport) {
+		return;
 	}
-	if (candidate != top) {
-		setTopIndex(candidate);
+	// Walk *backwards* from the row until it and the rows above it fill the viewport. Walking
+	// forwards from the current top would be O(index) iterations, each with its own prefix sum.
+	int candidate = index;
+	float span = rowHeight(index);
+	while (candidate > 0 && span + rowHeight(candidate - 1) <= viewport) {
+		--candidate;
+		span += rowHeight(candidate);
 	}
+	setTopIndex(candidate);
 }
 
 void ListBox::setListBoxStyle(const ListBoxStyle& value)
