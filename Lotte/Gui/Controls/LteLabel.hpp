@@ -61,6 +61,7 @@
  * | a text span | @ref Lotte::Gui::TextRange - its own type, because no range in Elvavena or Euphemy speaks UTF-8 buffer offsets | a pair of unnamed `size_t`s at every call site |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/Controls/LteLabelAnimation.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
@@ -291,11 +292,11 @@ public:
 	/** @brief Starts or resumes playback; a finished non-looping animation restarts at zero. */
 	void playAnimation();
 	/** @brief Pauses playback at the current frame. */
-	void pauseAnimation() noexcept { animationClockRunning = false; }
+	void pauseAnimation() noexcept;
 	/** @brief Stops playback and rewinds to frame zero. */
 	void stopAnimation() noexcept;
 	/** @brief True while the frame clock is advancing. */
-	bool animationPlaying() const noexcept { return animationClockRunning; }
+	bool animationPlaying() const noexcept;
 	/** @brief Whether the animation wraps after the last frame. */
 	bool animationLoops() const noexcept { return animationLoop; }
 	/** @brief Replaces the looping flag. */
@@ -314,6 +315,17 @@ public:
 	Elv::Util::Signal<int> frameChanged;
 	/** @brief Emitted once when a non-looping animation reaches its last frame. */
 	Elv::Util::Signal<> animationFinished;
+	/** @brief Emitted with the new state name when a graph transitions. */
+	Elv::Util::Signal<std::string> animationStateChanged;
+	/**
+	 * @brief Installs a branching animation graph, replacing any flat frame table.
+	 *
+	 * The graph owns the state machine and the label relays its frame/state/finish signals; the
+	 * render path still samples one atlas rectangle. A null graph returns to the static atlas.
+	 */
+	void setAnimationGraph(std::shared_ptr<LabelAnimationGraph> graph);
+	/** @brief The installed graph, or null. */
+	const std::shared_ptr<LabelAnimationGraph>& animationGraph() const noexcept { return labelGraph; }
 	///@}
 
 	/// @name Widget
@@ -368,6 +380,14 @@ private:
 	bool animationClockRunning = false;
 	/** @brief True when playback wraps after the last frame. */
 	bool animationLoop = true;
+	/** @brief Optional branching state graph; when set it takes precedence over the flat frames. */
+	std::shared_ptr<LabelAnimationGraph> labelGraph;
+	/** @brief Relays the graph's state changes. */
+	Elv::Util::ScopedConnection<std::string> graphStateLink;
+	/** @brief Relays the graph's frame changes. */
+	Elv::Util::ScopedConnection<int> graphFrameLink;
+	/** @brief Relays the graph's finished clip. */
+	Elv::Util::ScopedConnection<std::string> graphFinishedLink;
 };
 
 } // namespace Gui

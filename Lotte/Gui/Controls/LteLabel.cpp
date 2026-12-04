@@ -61,6 +61,10 @@ void Label::clearAtlasRect() noexcept
 
 void Label::setAnimation(std::vector<TextureCoordDuo> frames, float secondsPerFrame, bool loop)
 {
+	graphStateLink.disconnect();
+	graphFrameLink.disconnect();
+	graphFinishedLink.disconnect();
+	labelGraph.reset();
 	animationFrames = std::move(frames);
 	animationFrameDuration = std::max(secondsPerFrame, 0.001f);
 	animationLoop = loop;
@@ -70,8 +74,30 @@ void Label::setAnimation(std::vector<TextureCoordDuo> frames, float secondsPerFr
 	contentKind = LabelContent::Texture;
 }
 
+void Label::setAnimationGraph(std::shared_ptr<LabelAnimationGraph> graph)
+{
+	clearAnimation();
+	labelGraph = std::move(graph);
+	if (!labelGraph) {
+		return;
+	}
+	contentKind = LabelContent::Texture;
+	graphFrameLink = Elv::Util::ScopedConnection<int>(
+		labelGraph->frameChanged.connect([this](int frame) { frameChanged.emit(frame); }));
+	graphStateLink = Elv::Util::ScopedConnection<std::string>(
+		labelGraph->stateChanged.connect([this](std::string state) {
+			animationStateChanged.emit(state);
+		}));
+	graphFinishedLink = Elv::Util::ScopedConnection<std::string>(
+		labelGraph->stateFinished.connect([this](std::string) { animationFinished.emit(); }));
+}
+
 void Label::clearAnimation()
 {
+	graphStateLink.disconnect();
+	graphFrameLink.disconnect();
+	graphFinishedLink.disconnect();
+	labelGraph.reset();
 	const bool hadFrame = animationFrameIndex != 0;
 	animationFrames.clear();
 	animationFrameIndex = 0;
@@ -84,6 +110,10 @@ void Label::clearAnimation()
 
 void Label::playAnimation()
 {
+	if (labelGraph) {
+		labelGraph->play();
+		return;
+	}
 	if (animationFrames.empty()) {
 		return;
 	}
@@ -95,8 +125,21 @@ void Label::playAnimation()
 	animationClockRunning = true;
 }
 
+void Label::pauseAnimation() noexcept
+{
+	if (labelGraph) {
+		labelGraph->pause();
+		return;
+	}
+	animationClockRunning = false;
+}
+
 void Label::stopAnimation() noexcept
 {
+	if (labelGraph) {
+		labelGraph->stop();
+		return;
+	}
 	const bool hadFrame = animationFrameIndex != 0;
 	animationClockRunning = false;
 	animationFrameIndex = 0;
@@ -111,8 +154,16 @@ void Label::setAnimationFrameSeconds(float value) noexcept
 	animationFrameDuration = std::max(value, 0.001f);
 }
 
+bool Label::animationPlaying() const noexcept
+{
+	return labelGraph ? labelGraph->playing() : animationClockRunning;
+}
+
 int Label::animationFrame() const noexcept
 {
+	if (labelGraph) {
+		return labelGraph->frame();
+	}
 	return animationFrames.empty() ? -1 : animationFrameIndex;
 }
 
@@ -153,8 +204,12 @@ void Label::render(GuiRenderer& renderer)
 		return;
 	}
 	case LabelContent::Texture: {
-		const TextureCoordDuo& region = animationFrames.empty()
-			? atlasRegion : animationFrames[std::size_t(animationFrameIndex)];
+		TextureCoordDuo region = atlasRegion;
+		if (labelGraph && labelGraph->currentFrame() != nullptr) {
+			region = *labelGraph->currentFrame();
+		} else if (!animationFrames.empty()) {
+			region = animationFrames[std::size_t(animationFrameIndex)];
+		}
 		ColouredTexturedQuad quad;
 		quad.topLeft = topLeft();
 		quad.bottomRight = bottomRight();
@@ -194,6 +249,10 @@ void Label::iterateOverChildren(const ConstChildIterator& iterator) const
 
 void Label::timedUpdate(float deltaSeconds)
 {
+	if (labelGraph) {
+		labelGraph->advance(deltaSeconds);
+		return;
+	}
 	if (!animationClockRunning || animationFrames.empty() || deltaSeconds <= 0.0f) {
 		return;
 	}

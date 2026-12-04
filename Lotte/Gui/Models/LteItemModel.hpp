@@ -519,9 +519,9 @@ private:
 	std::vector<std::shared_ptr<StringTreeNode>> rootNodes;
 	/** @brief Id to node record. */
 	std::unordered_map<std::uint64_t, Record> records;
-	/** @brief Node pointer to id. */
+	/** @brief Node pointer to stable id; ids are retained across a rebuild. */
 	std::unordered_map<const StringTreeNode*, std::uint64_t> nodeIds;
-	/** @brief Next id to hand out. */
+	/** @brief Next id to hand out; monotonic for the model's lifetime. */
 	std::uint64_t nextId = 1;
 };
 

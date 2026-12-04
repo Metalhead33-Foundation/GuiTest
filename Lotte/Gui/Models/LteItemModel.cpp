@@ -193,8 +193,6 @@ void StringTreeModel::setRoots(std::vector<std::shared_ptr<StringTreeNode>> root
 void StringTreeModel::rebuildIndex()
 {
 	records.clear();
-	nodeIds.clear();
-	nextId = 1;
 	const std::function<void(const std::shared_ptr<StringTreeNode>&,
 							 const std::shared_ptr<StringTreeNode>&, int)> visit =
 		[this, &visit](const std::shared_ptr<StringTreeNode>& node,
@@ -202,8 +200,13 @@ void StringTreeModel::rebuildIndex()
 			if (!node) {
 				return;
 			}
-			const std::uint64_t id = nextId++;
-			nodeIds[node.get()] = id;
+			// A node that survives a root replacement keeps its id, so an ItemIndex (and the
+			// TreeView adapter's node identity) can survive a reset. New nodes get a fresh id.
+			auto [idEntry, inserted] = nodeIds.emplace(node.get(), nextId);
+			if (inserted) {
+				++nextId;
+			}
+			const std::uint64_t id = idEntry->second;
 			records.emplace(id, Record { node, parent, row, id });
 			for (int child = 0; child < int(node->children.size()); ++child) {
 				visit(node->children[std::size_t(child)], node, child);

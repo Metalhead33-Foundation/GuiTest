@@ -86,8 +86,8 @@ TEST_CASE("A non-looping label stops at the last frame and emits once", "[gui][l
 	Label label;
 	label.setBinding(GuiTextureBinding { 9u, 0u });
 	label.setAnimation(frames(), 0.1f, false);
-	int finished = 0;
-	label.animationFinished.connect([&finished] { ++finished; });
+	int finishedCount = 0;
+	label.animationFinished.connect([&finishedCount] { ++finishedCount; });
 	label.playAnimation();
 	label.advance(0.1f);
 	CHECK(label.animationFrame() == 1);
@@ -95,12 +95,13 @@ TEST_CASE("A non-looping label stops at the last frame and emits once", "[gui][l
 	label.advance(0.1f);
 	CHECK(label.animationFrame() == 1);
 	CHECK_FALSE(label.animationPlaying());
-	CHECK(finished == 1);
+	CHECK(finishedCount == 1);
 	label.advance(1.0f);
-	CHECK(finished == 1);
+	CHECK(finishedCount == 1);
 
 	// Pausing and stopping keep the clock under the caller's control.
 	label.playAnimation();
+
 	label.pauseAnimation();
 	CHECK_FALSE(label.animationPlaying());
 	label.advance(1.0f);
@@ -110,69 +111,49 @@ TEST_CASE("A non-looping label stops at the last frame and emits once", "[gui][l
 	CHECK(label.animationFrame() == -1);
 }
 
-TEST_CASE("A selection model is shared by list-shaped views", "[gui][selection][model]")
+TEST_CASE("A label can run a branching animation graph", "[gui][label][animation][graph]")
 {
-	auto selection = std::make_shared<SelectionModel>();
-	ListBox first;
-	ListBox second;
-	first.setItems({ "a", "b", "c" });
-	second.setItems({ "a", "b", "c" });
-	first.setSelectionMode(SelectionMode::MultiSimple);
-	second.setSelectionMode(SelectionMode::MultiSimple);
-	first.setSelectionModel(selection);
-	second.setSelectionModel(selection);
-	CHECK(first.selectionModel() == selection);
+	auto graph = std::make_shared<LabelAnimationGraph>();
+	const std::vector<TextureCoordDuo> two = frames();
+	graph->addState("idle", { two[0] }, 10.0f, true);
+	graph->addState("run", { two[1] }, 0.1f, false);
+	graph->addState("done", { two[0] }, 0.1f, true);
+	bool start = false;
+	graph->addTransition("idle", "run", [&start] { return start; });
+	graph->addTransition("run", "done", [] { return true; }, true);
 
-	first.setSelected(1, true);
-	CHECK(selection->isSelected(1));
-	CHECK(second.isSelected(1));
+	Label label;
+	label.setPosition(glm::fvec2(0.0f), glm::fvec2(20.0f, 20.0f));
+	label.setBinding(GuiTextureBinding { 9u, 0u });
+	label.setAnimationGraph(graph);
+	REQUIRE(label.animationGraph() == graph);
+	REQUIRE(graph->setState("idle"));
+	std::vector<std::string> states;
+	int finishedCount = 0;
+	label.animationStateChanged.connect([&states](const std::string& state) { states.push_back(state); });
+	label.animationFinished.connect([&finishedCount] { ++finishedCount; });
 
-	selection->setSelected(2, true);
-	CHECK(first.isSelected(2));
-	CHECK(second.isSelected(2));
-	CHECK(selection->indices() == std::vector<int>{ 1, 2 });
+	label.playAnimation();
+	CHECK(label.animationPlaying());
+	LabelRenderer renderer;
+	label.render(renderer);
+	REQUIRE(renderer.quads.size() == 1u);
+	CHECK(renderer.quads[0].uv[0] == two[0].first);
 
-	second.setSelected(1, false);
-	CHECK_FALSE(first.isSelected(1));
-	CHECK(selection->indices() == std::vector<int>{ 2 });
+	// The host condition branches from idle to run without waiting for idle's 10 s frame.
+	start = true;
+	label.advance(0.1f);
+	REQUIRE(graph->currentState() == "run");
+	CHECK(states == std::vector<std::string>{ "run" });
+	renderer.quads.clear();
+	label.render(renderer);
+	REQUIRE(renderer.quads.size() == 1u);
+	CHECK(renderer.quads[0].uv[0] == two[1].first);
 
-	// A model detaches without clearing the list's own set.
-	second.setSelectionModel(nullptr);
-	CHECK_FALSE(second.selectionModel());
-	CHECK(second.isSelected(2));
-}
-
-TEST_CASE("A tree can be sourced from a hierarchical item model", "[gui][tree][model]")
-{
-	auto root = StringTreeNode::make("root");
-	auto child = StringTreeNode::make("child");
-	root->children = { child };
-	auto model = std::make_shared<StringTreeModel>(std::vector<std::shared_ptr<StringTreeNode>> { root });
-
-	const ItemIndex rootIndex = model->index(0, 0);
-	const ItemIndex childIndex = model->index(0, 0, rootIndex);
-	REQUIRE(rootIndex.isValid());
-	REQUIRE(childIndex.isValid());
-	CHECK(childIndex.parent() == rootIndex);
-	CHECK(childIndex.data().text() == "child");
-
-	TreeView tree;
-	tree.setModel(model);
-	CHECK(tree.model() == model);
-	REQUIRE(tree.visibleNodeCount() == 1u);
-	CHECK(tree.nodeAt(0)->text == "root");
-	tree.setExpanded(tree.nodeAt(0), true);
-	REQUIRE(tree.visibleNodeCount() == 2u);
-	CHECK(tree.nodeAt(1)->text == "child");
-
-	// A source reset rebuilds the adapter roots.
-	auto replacement = StringTreeNode::make("replacement");
-	model->setRoots({ replacement });
-	REQUIRE(tree.visibleNodeCount() == 1u);
-	CHECK(tree.nodeAt(0)->text == "replacement");
-
-	// Manual roots detach the model again.
-	tree.setRoots({ TreeNode::make("manual") });
-	CHECK_FALSE(tree.model());
-	CHECK(tree.nodeAt(0)->text == "manual");
+	// run is a one-frame non-looping clip; its finish transition goes to done and continues.
+	label.advance(0.1f);
+	CHECK(graph->currentState() == "done");
+	CHECK(finishedCount == 1);
+	CHECK(label.animationPlaying());
+	CHECK(states == std::vector<std::string>{ "run", "done" });
 }

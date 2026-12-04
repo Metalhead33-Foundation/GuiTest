@@ -8,10 +8,13 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/Controls/LteComboBox.hpp>
-#include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/Gui/Controls/LteListView.hpp>
+#include <Lotte/Gui/Controls/LteTreeView.hpp>
+#include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Lotte/Gui/Models/LteProxyModel.hpp>
+#include <Lotte/Gui/Models/LteSelectionModel.hpp>
+#include <Lotte/Gui/Models/LteSelectionScope.hpp>
 #include <memory>
 #include <string>
 #include <utility>
@@ -207,4 +210,82 @@ TEST_CASE("A sort/filter proxy maps both directions", "[gui][model][proxy]")
 	CHECK(resets == 1);
 	CHECK(proxy.rowCount() == 1);
 	CHECK(proxy.index(0, 0).data().text() == "Amber");
+}
+
+
+TEST_CASE("A selection scope follows a source item through a proxy sort", "[gui][selection][proxy]")
+{
+	auto source = std::make_shared<StringTableModel>(1);
+	source->setRows({ { "C" }, { "A" }, { "B" } });
+	auto proxy = std::make_shared<SortFilterProxyModel>();
+	proxy->setSourceModel(source);
+	proxy->setSortOrder(SortFilterProxyModel::SortOrder::Descending);
+	ListBox list;
+	list.setModel(proxy);
+	auto selection = std::make_shared<SelectionModel>();
+	list.setSelectionModel(selection);
+	SelectionScope scope(selection, proxy);
+
+	// Proxy row 0 is source row 0 ("C").
+	list.setSelected(0, true);
+	REQUIRE(selection->isSelected(0));
+	REQUIRE(scope.sourceIndexes().size() == 1u);
+	CHECK(scope.sourceIndexes().front().row() == 0);
+
+	// Sorting moves C to the end; the row number changes, the source item does not.
+	proxy->setSortOrder(SortFilterProxyModel::SortOrder::Ascending);
+	CHECK(list.itemText(0) == "A");
+	CHECK(list.itemText(2) == "C");
+	CHECK(list.isSelected(2));
+	CHECK_FALSE(list.isSelected(0));
+	CHECK(selection->indices() == std::vector<int>{ 2 });
+	CHECK(scope.sourceIndexes().front().row() == 0);
+
+	// Descending returns C to the front and the selection follows it back.
+	proxy->setSortOrder(SortFilterProxyModel::SortOrder::Descending);
+	CHECK(list.isSelected(0));
+	CHECK(list.itemText(0) == "C");
+}
+
+TEST_CASE("A tree preserves node identity across a source reset", "[gui][tree][model]")
+{
+	auto root = StringTreeNode::make("root");
+	auto child = StringTreeNode::make("child");
+	root->children = { child };
+	auto model = std::make_shared<StringTreeModel>(std::vector<std::shared_ptr<StringTreeNode>> { root });
+
+	const ItemIndex rootIndex = model->index(0, 0);
+	const ItemIndex childIndex = model->index(0, 0, rootIndex);
+	REQUIRE(rootIndex.isValid());
+	REQUIRE(childIndex.isValid());
+	CHECK(childIndex.parent() == rootIndex);
+	CHECK(childIndex.data().text() == "child");
+
+	TreeView tree;
+	tree.setModel(model);
+	CHECK(tree.model() == model);
+	tree.setExpanded(tree.nodeAt(0), true);
+	REQUIRE(tree.visibleNodeCount() == 2u);
+	TreeNode* const rootNode = tree.nodeAt(0);
+	TreeNode* const childNode = tree.nodeAt(1);
+
+	// The same source node keeps its ItemIndex id, so the adapter keeps the TreeNode and the
+	// expanded state instead of rebuilding a fresh tree.
+	model->setRoots({ root });
+	REQUIRE(tree.visibleNodeCount() == 2u);
+	CHECK(tree.nodeAt(0) == rootNode);
+	CHECK(tree.nodeAt(1) == childNode);
+	CHECK(tree.isExpanded(rootNode));
+
+	// A genuinely new source node gets a new TreeNode.
+	auto replacement = StringTreeNode::make("replacement");
+	model->setRoots({ replacement });
+	REQUIRE(tree.visibleNodeCount() == 1u);
+	CHECK(tree.nodeAt(0)->text == "replacement");
+	CHECK(tree.nodeAt(0) != rootNode);
+
+	// Manual roots detach the model again.
+	tree.setRoots({ TreeNode::make("manual") });
+	CHECK_FALSE(tree.model());
+	CHECK(tree.nodeAt(0)->text == "manual");
 }

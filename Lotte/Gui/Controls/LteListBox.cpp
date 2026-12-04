@@ -311,7 +311,6 @@ void ListBox::clampView()
 		std::fill(selectedRows.begin(), selectedRows.end(), false);
 	}
 	clampColumn();
-	publishSharedSelection();
 }
 
 void ListBox::selectRow(int index, bool extend, bool toggle, bool scrollIntoView)

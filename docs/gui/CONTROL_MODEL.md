@@ -246,11 +246,13 @@ loader once and replaces the child vector; a loader that returns none leaves a l
 is refused. Collapsing and reopening never calls it again, and selection identity is still the node.
 
 **A hierarchical model is a lazy source, not a second tree engine.** `StringTreeModel` stores
-`StringTreeNode` values and turns them into `ItemIndex`es; `TreeModelAdapter` makes one `TreeNode` per
-model row with a `childLoader` that asks the model for that row's children on first expansion. A
-source reset or structural change rebuilds the adapter roots, while the tree's own flattening,
-selection, expander and drag code remain the `TreeNode` code above. `TreeView::setModel()` installs
-the adapter; `setRoots()`, `addRoot()` and `clear()` detach it again.
+`StringTreeNode` values and turns them into `ItemIndex`es; a node that survives a root replacement
+keeps its id, so an index stays meaningful. `TreeModelAdapter` makes one `TreeNode` per model row
+with a `childLoader` that asks the model for that row's children on first expansion. Nodes are keyed
+by that id: a reset for retained nodes reuses the same `TreeNode`, keeps its expansion state and
+reconciles the already-loaded children; a genuinely new node gets a fresh pointer. The tree's own
+flattening, selection, expander and drag code remain the `TreeNode` code above.
+`TreeView::setModel()` installs the adapter; `setRoots()`, `addRoot()` and `clear()` detach it again.
 
 **Checks, type-ahead and dragging are tree policies over the same rows.** A check box is a reserved
 gutter before the expander; toggling one runs a tri-state propagation through descendants and up the
@@ -322,12 +324,17 @@ keeps `TreeNode` as the view identity.
 signal; `ListBox::setSelectionModel()` installs it on any number of list-shaped views while each view
 keeps its own current row and viewport. A list publishes its local selection into the model, and a
 remote change is copied back with a guard that prevents the two directions from echoing.
+`SelectionScope` adds the source identity: it remembers selected source `ItemIndex`es and, after a
+proxy reset, maps them back through `mapFromSource()`. A sorted view therefore keeps the same item
+selected when its row moves; a filtered row that no longer maps is simply not restored.
 
 **Animated textures are a label frame table.** `Label::setAnimation()` installs atlas regions and a
 per-frame duration; `playAnimation()`/`timedUpdate()` (or `advance()`) move the clock, `frameChanged`
 reports the sampled frame and `animationFinished` fires once for a non-looping table. The label still
 draws the same one textured quad, so no sprite node or second renderer is needed for a simple image
-sequence.
+sequence. `LabelAnimationGraph` adds branching: named states with their own frame tables, ordered
+transitions with host predicates, and an `onFinish` transition that runs when a non-looping state
+ends. `Label::setAnimationGraph()` relays the graph's state, frame and finish signals.
 
 **Two-way binding is explicit.** `BindingValue<T>` is an observable scalar; `TwoWayBinding<T>`
 connects it to a widget getter/setter with a re-entrancy guard. `ListBox::bindCurrentIndex()`,
@@ -696,12 +703,11 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 1. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
    existing `AbstractListModel`/`AbstractTableModel` instead of adding another row type.
-2. **A `TreeView` model adapter that preserves node identity across a source reset**: the current
-   adapter rebuilds `TreeNode` pointers conservatively when a model resets; a future version can map
-   old ids to new nodes and keep the expanded set.
-3. **Selection scopes beyond row numbers**: the shared `SelectionModel` deliberately stores row
-   indices; a model that needs stable selection across a sort can add an index/id mapper rather than
-   changing the list engine.
+2. **Hierarchical selection scopes**: `SelectionScope` maps a flat proxy row through
+   `mapFromSource()`; a tree needs a scope keyed by full parent chains as well.
+3. **Scene-level animation graphs**: `LabelAnimationGraph` is deliberately local to one label. A
+   graph that coordinates several widgets (a character, a HUD sequence) is still an application
+   layer, not a label feature.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` for label/button/composites (§4.4), menus, mnemonics,
@@ -715,13 +721,15 @@ reorder/column blocks, tree checks/type-ahead/drag/persistent selection, `Checke
 `ComboBox`, tab alignment/multiline/close, slider ticks, progress marquee and `BoundsSpecified` (§4),
 per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
 (§4.5), the item-model/index/role stack, model-backed `ListBox`/`ListView`/`ComboBox`, the
-sort/filter proxy and two-way bindings (§4.6), the hierarchical `StringTreeModel`/`TreeModelAdapter`,
-the shared `SelectionModel`, animated label frame tables, and the shared nine-slicer used by every
-framed control (`Dial`, `RadioButton`, progress fill and slider thumb included).
+sort/filter proxy and two-way bindings (§4.6), the hierarchical `StringTreeModel`/`TreeModelAdapter`
+with identity preserved across a reset, the shared `SelectionModel`/`SelectionScope`, animated label
+frame tables and branching `LabelAnimationGraph` states, indeterminate progress bars, and the shared
+nine-slicer used by every framed control (`Dial`, `RadioButton`, progress fill and slider thumb
+included).
 
-Deferred on purpose, and worth writing down so it stays deferred: **selection scopes across sorted
-models** and **animated sprite state graphs**. The label owns a flat frame table; branching animation
-still belongs to a scene node that owns the state machine.
+Deferred on purpose, and worth writing down so it stays deferred: **hierarchical selection scopes**
+and **cross-widget animation graphs**. The label owns a state machine for its own frames; a graph
+that coordinates several widgets still belongs to the scene or application layer.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
@@ -738,7 +746,7 @@ usable in-game GUI.
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteSlider.hpp`,
   `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`.
 - `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
-  `LteBinding.hpp`.
+  `LteSelectionScope.hpp`, `LteBinding.hpp`.
 - `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

@@ -28,6 +28,7 @@
 #include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace Lotte {
@@ -59,6 +60,8 @@ public:
 private:
 	/** @brief Builds a node for @p index. */
 	std::shared_ptr<TreeNode> makeNode(const ItemIndex& index);
+	/** @brief Reconciles an already-loaded node's children with the model. */
+	void reconcileChildren(const std::shared_ptr<TreeNode>& node, const ItemIndex& index);
 	/** @brief Builds every child of @p parent. */
 	std::vector<std::shared_ptr<TreeNode>> makeChildren(const ItemIndex& parent);
 	/** @brief Connects the source's change signals. */
@@ -70,6 +73,8 @@ private:
 	std::shared_ptr<AbstractItemModel> source;
 	/** @brief Lazy roots passed to the view. */
 	std::vector<std::shared_ptr<TreeNode>> rootNodes;
+	/** @brief Stable model id to the node that represented it last time. */
+	std::unordered_map<std::uint64_t, std::shared_ptr<TreeNode>> nodesById;
 	/** @brief Source reset connection. */
 	Elv::Util::ScopedConnection<> resetLink;
 	/** @brief Source insertion connection. */

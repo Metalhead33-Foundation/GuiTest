@@ -23,6 +23,7 @@ void TreeModelAdapter::setModel(std::shared_ptr<AbstractItemModel> value)
 		return;
 	}
 	disconnectSource();
+	nodesById.clear();
 	source = std::move(value);
 	connectSource();
 	refresh();
@@ -60,12 +61,44 @@ std::vector<std::shared_ptr<TreeNode>> TreeModelAdapter::makeChildren(const Item
 	return children;
 }
 
+void TreeModelAdapter::reconcileChildren(const std::shared_ptr<TreeNode>& node,
+										 const ItemIndex& index)
+{
+	if (!node) {
+		return;
+	}
+	node->children = makeChildren(index);
+	node->childrenLoaded = true;
+	node->childLoader = nullptr;
+}
+
 std::shared_ptr<TreeNode> TreeModelAdapter::makeNode(const ItemIndex& index)
 {
-	auto node = TreeNode::make(source->data(index, ItemRole::Display).text());
-	node->icon = source->data(index, ItemRole::Decoration).icon();
-	if (source->hasChildren(index)) {
-		node->childLoader = [this, index] { return makeChildren(index); };
+	const std::uint64_t id = index.internalId();
+	auto existing = nodesById.find(id);
+	std::shared_ptr<TreeNode> node;
+	if (existing != nodesById.end()) {
+		node = existing->second;
+		node->text = source->data(index, ItemRole::Display).text();
+		node->icon = source->data(index, ItemRole::Decoration).icon();
+	} else {
+		node = TreeNode::make(source->data(index, ItemRole::Display).text());
+		node->icon = source->data(index, ItemRole::Decoration).icon();
+		nodesById.emplace(id, node);
+	}
+	const bool children = source->hasChildren(index);
+	if (children) {
+		if (node->childrenLoaded) {
+			reconcileChildren(node, index);
+		} else {
+			node->childLoader = [this, index] { return makeChildren(index); };
+		}
+	} else if (node->childrenLoaded) {
+		node->children.clear();
+		node->childLoader = nullptr;
+	} else {
+		node->childLoader = nullptr;
+		node->childrenLoaded = true;
 	}
 	return node;
 }
