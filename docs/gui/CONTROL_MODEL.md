@@ -384,7 +384,8 @@ A caption is also a **mnemonic**: `&File` paints as "File" with an underline und
 one rule. `Menu::activateMnemonic()` and `MenuBar::activateMnemonic()` are the programmatic route;
 `MenuBar::keyPress` consumes Alt+letter and F10, and an open menu gets the first refusal for its own
 rows before a sibling title is considered. The scene offers Alt/F10 to the first bar it finds, so a
-mnemonic works while a text field has focus.
+mnemonic works while a text field has focus. With a menu down, a Left/Right that the menu itself
+declined moves to the neighbouring title; an open submenu keeps the key first.
 
 A bar whose titles do not fit does not spill them past its rectangle. It reserves
 `MenuBarStyle::overflowWidth` at the right for a chevron and builds a normal `Menu` of the hidden
@@ -501,7 +502,7 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
    answers.
 2. **A Unicode word-break table** and the editor's pointer cursor/right-click menu: the ASCII
    approximation and horizontal scrolling are in place.
-3. **Menu details**: Left/Right between bar titles, merge actions and a balloon tooltip.
+3. **Menu details**: merge actions and a balloon tooltip.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow and row glyphs

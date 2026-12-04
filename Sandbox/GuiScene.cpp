@@ -982,6 +982,16 @@ bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
 			}
 		}
 	}
+	// With a menu down, a Left/Right the menu itself declined moves to the neighbouring title.
+	if (event.pressed
+		&& (event.code == Lotte::Gui::KeyCode::Left
+			|| event.code == Lotte::Gui::KeyCode::Right)) {
+		if (Lotte::Gui::MenuBar* bar = findMenuBar(root)) {
+			if ((bar->openIndex() >= 0 || bar->isOverflowOpen()) && bar->keyPress(event)) {
+				return true;
+			}
+		}
+	}
 	// A popup that declined the key closed itself and stepped out of the way; the key carries on to
 	// the focus chain, which is what makes Tab leave a drop-down instead of being swallowed by it.
 	// Everything else is the focus chain's: Tab and Shift+Tab move it, and a key the focused widget

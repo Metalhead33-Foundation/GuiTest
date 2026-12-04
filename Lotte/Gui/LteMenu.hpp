@@ -46,7 +46,8 @@
  * `&&` is a literal `&`, and the host can either call @ref Lotte::Gui::MenuBar::activateMnemonic or
  * let the bar's `keyPress` see Alt+letter. While a menu is open, Alt+letter (or the bare letter) is
  * first offered to that menu's rows, then to a sibling title; F10 opens the first menu and closes
- * the open one. The parser is in the row renderer, so a menu item and a title use one rule.
+ * the open one. With a menu down, Left/Right move to the neighbouring title. The parser is in the
+ * row renderer, so a menu item and a title use one rule.
  *
  * @section lte_menu_glyphs Check, radio and icon rows
  *
@@ -512,7 +513,8 @@ public:
 				 std::uint8_t clicks) override;
 	/** @brief Highlights the title under the pointer; switches menus while one is open. */
 	void onPointerMove(const glm::fvec2& offset) override;
-	/** @brief F10 opens/closes the first menu; Alt+letter opens the matching title. */
+	/** @brief F10 opens/closes the first menu; Alt+letter opens the matching title; Left/Right switch
+	 * titles while a menu is down. */
 	bool keyPress(const KeyEvent& event) override;
 	/** @brief Draws the strip and the titles. */
 	void render(GuiRenderer& renderer) override;

@@ -526,9 +526,16 @@ TEST_CASE("Mnemonics parse, open a title and activate a row", "[gui][menu][mnemo
 	CHECK_FALSE(host.isOpen());
 	CHECK_FALSE(bar.keyPress(altKey(U'z')));
 
-	// F10 is the keyboard's way in and out of the bar.
+	// F10 is the keyboard's way in and out of the bar; Left/Right move between titles while a menu
+	// is down.
 	CHECK(bar.keyPress(key(KeyCode::F10)));
 	CHECK(host.content() == file.get());
+	CHECK(bar.keyPress(key(KeyCode::Right)));
+	CHECK(host.content() == edit.get());
+	CHECK(bar.openIndex() == 1);
+	CHECK(bar.keyPress(key(KeyCode::Left)));
+	CHECK(host.content() == file.get());
+	CHECK(bar.openIndex() == 0);
 	CHECK(bar.keyPress(key(KeyCode::F10)));
 	CHECK_FALSE(host.isOpen());
 

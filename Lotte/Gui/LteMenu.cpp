@@ -1393,6 +1393,22 @@ bool MenuBar::keyPress(const KeyEvent& event)
 	if (hasModifier(event.modifiers, KeyModifier::Alt) && event.character != 0) {
 		return activateMnemonic(event.character);
 	}
+	if ((event.code == KeyCode::Left || event.code == KeyCode::Right) && openMenuIndex >= 0) {
+		// A bar with a menu down is in menu mode: the in-menu arrows had the first refusal, so a
+		// Left/Right that reached here means "move to the neighbouring title".
+		const int direction = event.code == KeyCode::Right ? 1 : -1;
+		for (int step = 1; step <= int(entries.size()); ++step) {
+			const int candidate = openMenuIndex + direction * step;
+			if (candidate < 0 || candidate >= int(entries.size())) {
+				break;
+			}
+			if (entries[std::size_t(candidate)].menu) {
+				openMenu(candidate);
+				return true;
+			}
+		}
+		return true;
+	}
 	return false;
 }
 
