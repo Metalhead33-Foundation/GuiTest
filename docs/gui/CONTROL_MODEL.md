@@ -407,6 +407,11 @@ into two matching submenus. An empty key means the raw caption, and the current 
 because a merge can remove the row it was on. Which bars or context menus merge into which is
 application policy; the menu provides the operation and leaves ownership to the caller.
 
+A **merge coordinator** closes the policy gap without owning menus: it snapshots the base rows,
+registers source menus in merge order, and restores the snapshot before every rebuild. That is what
+stops an `Add` source from stacking on the previous result. `captureBase()` adopts a deliberate base
+edit; the coordinator never deletes a source, because a merged submenu may still be drawn elsewhere.
+
 ## 11. A splitter divides; a tooltip is a clock
 
 A **splitter** is the first container whose children are placed by it rather than by the caller.
@@ -444,6 +449,13 @@ a dock wins over an anchor because one widget cannot both consume an edge and ke
 Anchor margins are captured when the child is added and recaptured only when its mask changes, so a
 resize preserves them. The panel also sets `Widget::parent()` on add and clears it on remove - the
 parent/ordered-child piece the deferred layout work was waiting for.
+
+**`layoutTree(root)` is the universal pass.** It asks each `Widget` to lay out its own children and
+then recurses, so a scene never enumerates container types. `Widget::layout()` is the generic
+implementation over the per-widget properties, which is what lets a custom container participate
+without deriving from `LayoutPanel`; `DockPanel`, `AnchorPanel`, `LayoutPanel`, `Splitter`,
+`ScrollArea` and `Tabber` override the hook. Placement is guarded, so running the pass every frame is
+a rectangle comparison rather than a stream of change signals.
 
 A **tooltip** is the opposite kind of widget: it has no content and takes no input. The hint text
 lives on the widget (`Widget::toolTip()`); the scene owns one `ToolTip` at z-index 2000, above the
@@ -505,6 +517,12 @@ from the generated Unicode letter/number/connector/mark table in `LteWordBreak.h
 inside a run, Han ideographs step one code point at a time, and a kana/Hangul run stays together.
 Scripts that need dictionary segmentation (Thai, Lao, Khmer, Japanese) still fall back to a run.
 
+**Dictionary segmentation is a host seam, not shipped data.** `TextInput::setWordSegmenter()` installs
+a `Lotte::Text::WordSegmenter` callback that answers "where does the run containing this byte start
+or end". Ctrl+arrow and double click use it when present and the range table otherwise; the field
+never owns a dictionary, for the same reason it never owns a font or a clipboard. The library ships
+no language dictionaries, and emoji clusters are explicitly out of scope.
+
 **Horizontal scrolling is a view offset, not a second buffer.** The field keeps one number in pixels,
 shifts the block it hands the painter, and clips to the content rectangle; `ensureCaretVisible()` runs
 before every paint so typing and caret movement can never leave the caret outside the view. The
@@ -514,20 +532,20 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **A universal layout pass**: `LayoutPanel`, `Widget::parent()` and the per-widget properties
-   cover the common case; a scene-wide pass over arbitrary containers is the remaining tree work.
-2. **Dictionary segmentation** for Thai/Japanese, and the editor's pointer cursor/right-click menu;
-   the Unicode range table and horizontal scrolling are in place.
-3. **A scene-wide merge coordinator**: `Menu::merge()` provides the row operation; deciding which
-   bars and context menus merge, and how their commands are routed, remains application policy.
+1. **Root-level layout and z-order**: `layoutTree` covers widget containers; `RootNode` children still
+   have no parent and use insertion order rather than an explicit z-order.
+2. **Dictionaries and editor affordances**: the `WordSegmenter` seam exists; shipping Thai/Lao/Khmer/
+   Japanese dictionaries and adding the pointer cursor/right-click menu remain.
+3. **Command routing for merged menus**: the coordinator exists; mapping merged rows to application
+   commands is deliberately outside the widget.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs and
-merges (§10), the splitter, docking, anchoring, `LayoutPanel` and the parent pointer, and the tooltip,
-including its title line, icon, balloon and `ShowAlways` (§11), text selection, undo, word editing
-(with the Unicode range table) and horizontal scrolling (§12), variable list row heights and row
-icons (§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's
-keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics, overflow, row glyphs, merges
+and the merge coordinator (§10), the splitter, docking, anchoring, `LayoutPanel`, the parent pointer,
+`layoutTree` and the tooltip, including its title line, icon, balloon and `ShowAlways` (§11), text
+selection, undo, word editing (with the Unicode range table and `WordSegmenter` seam) and horizontal
+scrolling (§12), variable list row heights and row icons (§4), per-cell list-view images and tooltip
+wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how
@@ -544,8 +562,8 @@ usable in-game GUI.
 - `Lotte/Gui/LteGuiRenderable.hpp`, `LteWidget.hpp`, `LtePopupHost.hpp`, `LteMenu.hpp`,
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
   `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
-  `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteWordBreak.hpp` -
-  the declarations this note describes.
+  `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
+  `LteMenuMergeCoordinator.hpp`, `LteWordBreak.hpp` - the declarations this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

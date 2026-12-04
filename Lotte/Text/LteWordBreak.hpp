@@ -11,6 +11,8 @@
  * word run, and the ideograph test makes Han characters step one at a time.
  */
 #include <cstdint>
+#include <functional>
+#include <string_view>
 
 namespace Lotte {
 namespace Text {
@@ -20,6 +22,21 @@ bool isWordCodePoint(char32_t codepoint) noexcept;
 
 /** @brief True for a Han ideograph, which is one word per code point without a dictionary. */
 bool isIdeographic(char32_t codepoint) noexcept;
+
+/**
+ * @brief A host dictionary's word boundary callback.
+ *
+ * @param text The UTF-8 buffer.
+ * @param index Byte offset inside the buffer; always a code-point boundary.
+ * @param direction `+1` for the end of the run containing @p index, `-1` for its start.
+ * @return A byte offset on a code-point boundary, clamped by the field.
+ *
+ * The callback is the dictionary seam: Thai, Lao, Khmer and Japanese need a language dictionary,
+ * which this library does not ship. A host installs its segmenter on `TextInput`; without one the
+ * field uses the range table above and Han-per-ideograph stepping.
+ */
+using WordSegmenter =
+	std::function<std::size_t(std::string_view text, std::size_t index, int direction)>;
 
 } // namespace Text
 } // namespace Lotte

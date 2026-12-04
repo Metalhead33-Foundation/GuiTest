@@ -356,3 +356,38 @@ TEST_CASE("Word movement understands Unicode letters and CJK ideographs",
 	CHECK(field.selectedText() == "二");
 	CHECK(field.onClick(glm::fvec2(46.0f, 10.0f), 0, 0, 2));
 }
+
+TEST_CASE("A host dictionary segmenter overrides the range table", "[gui][textinput][wordbreak]")
+{
+	TextInput field;
+	field.setFocus(true);
+	field.setText("abcdef");
+	field.setWordSegmenter([](std::string_view text, std::size_t index, int direction) {
+		constexpr std::size_t block = 2;
+		if (direction > 0) {
+			return std::min(text.size(), (index / block + 1) * block);
+		}
+		if (index >= text.size()) {
+			return text.empty() ? std::size_t(0) : (text.size() - 1) / block * block;
+		}
+		return index / block * block;
+	});
+	CHECK(field.segmenter());
+	const KeyModifiers control = static_cast<KeyModifiers>(KeyModifier::Control);
+
+	field.setCaret(0);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 2);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 4);
+	field.setCaret(6);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 4);
+
+	// The same callback bounds a double click.
+	field.setTextMeasurer(tenByTwenty);
+	place(field, 0.0f, 0.0f, 100.0f, 30.0f);
+	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 1, 2));
+	CHECK(field.selectedText() == "ef");
+	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 0, 2));
+}

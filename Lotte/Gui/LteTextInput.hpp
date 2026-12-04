@@ -87,6 +87,7 @@
 #include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
+#include <Lotte/Text/LteWordBreak.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -245,6 +246,19 @@ public:
 	void setTextMeasurer(TextMeasurer value) noexcept { measurer = std::move(value); }
 	/** @brief The measurer, empty when the field cannot map a pointer to a caret. */
 	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
+	/**
+	 * @brief Installs a host dictionary segmenter for Ctrl+arrow and double-click.
+	 *
+	 * The callback answers "where does the run containing this byte start/end" for a language the
+	 * built-in Unicode ranges cannot segment (Thai, Lao, Khmer, Japanese). Without one the field uses
+	 * the range table and Han-per-ideograph stepping. The field never owns a dictionary.
+	 */
+	void setWordSegmenter(Lotte::Text::WordSegmenter value) noexcept
+	{
+		wordSegmenter = std::move(value);
+	}
+	/** @brief The dictionary segmenter, empty when none is installed. */
+	const Lotte::Text::WordSegmenter& segmenter() const noexcept { return wordSegmenter; }
 	/** @brief Copies the selection into the host through its writer, if one is installed. */
 	void copySelection() const;
 	/** @brief Copies and then removes the selection; a read-only field copies only. */
@@ -432,9 +446,9 @@ private:
 	/** @brief The code point starting at @p index, or 0 at the end. */
 	static char32_t codePointAt(const std::string& text, std::size_t index);
 	/** @brief The start of the word (or non-word run) before @p index. */
-	static std::size_t previousWordBoundary(const std::string& text, std::size_t index);
+	std::size_t previousWordBoundary(const std::string& text, std::size_t index) const;
 	/** @brief The end of the word (or non-word run) after @p index. */
-	static std::size_t nextWordBoundary(const std::string& text, std::size_t index);
+	std::size_t nextWordBoundary(const std::string& text, std::size_t index) const;
 	/** @brief The run around @p index: the word for a double click. */
 	void wordRangeAt(std::size_t index, std::size_t& begin, std::size_t& end) const;
 
@@ -474,6 +488,8 @@ private:
 	TextPainter painter;
 	/** @brief Host measurer a pointer press needs to find a caret; may be empty. */
 	TextMeasurer measurer;
+	/** @brief Host dictionary segmenter; empty uses the Unicode range table. */
+	Lotte::Text::WordSegmenter wordSegmenter;
 	/** @brief Host clipboard reader; may be empty. */
 	std::function<std::string()> clipboardRead;
 	/** @brief Host clipboard writer; may be empty. */

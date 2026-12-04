@@ -136,6 +136,16 @@ public:
 	glm::fvec2 size() const noexcept { return bottomRight_ - topLeft_; }
 
 	/**
+	 * @brief Lays out this widget's direct children with their layout properties.
+	 *
+	 * The base applies `dock()`/`dockSize()` edges, then `Fill`, then `anchors()` margins; it is
+	 * what makes an arbitrary container understand the per-widget properties without a
+	 * `LayoutPanel`. A specialised container overrides it (a splitter positions two panes, a scroll
+	 * area offsets its content). A scene calls `layoutTree(root)` to run the pass recursively.
+	 */
+	virtual void layout();
+
+	/**
 	 * @brief The container that added this widget, or null.
 	 *
 	 * A widget has at most one parent. A container sets it when the widget is added and clears it
@@ -143,8 +153,8 @@ public:
 	 * search, and what makes "whose edge am I anchored to" answerable from the child.
 	 */
 	Widget* parent() const noexcept { return parent_; }
-	/** @brief Sets the owner; containers call this on add/remove. */
-	void setParent(Widget* parent) noexcept { parent_ = parent; }
+	/** @brief Sets the owner; containers call this on add/remove and it captures anchor margins. */
+	void setParent(Widget* parent) noexcept;
 
 	/// @name Layout properties
 	///@{
@@ -159,7 +169,9 @@ public:
 	/** @brief The edges a generic `LayoutPanel` should preserve. */
 	AnchorStyles anchors() const noexcept { return anchorStyles; }
 	/** @brief Sets the anchor mask; a dock takes precedence when both are set. */
-	void setAnchors(AnchorStyles value) noexcept { anchorStyles = value; }
+	void setAnchors(AnchorStyles value) noexcept;
+	/** @brief Recaptures the four margins from the parent's current rectangle. */
+	void captureAnchorMargins();
 	///@}
 
 	/**
@@ -399,6 +411,13 @@ private:
 	float dockThickness = 0.0f;
 	/** @brief The anchor mask a generic layout panel reads. */
 	AnchorStyles anchorStyles = 0;
+	/** @brief The mask the margins below were captured for. */
+	AnchorStyles capturedAnchors = 0;
+	/** @brief Margins from the parent's four edges, captured for @ref capturedAnchors. */
+	float anchorLeft = 0.0f;
+	float anchorTop = 0.0f;
+	float anchorRight = 0.0f;
+	float anchorBottom = 0.0f;
 	/** @brief Hint a tooltip shows for this widget; see @ref setToolTip. */
 	std::string toolTipText;
 	/** @brief The title line of the hint. */

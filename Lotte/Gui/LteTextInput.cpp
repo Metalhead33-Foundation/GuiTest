@@ -526,9 +526,13 @@ char32_t TextInput::codePointAt(const std::string& text, std::size_t index)
 	return decoded.empty() ? 0 : decoded.front();
 }
 
-std::size_t TextInput::nextWordBoundary(const std::string& text, std::size_t index)
+std::size_t TextInput::nextWordBoundary(const std::string& text, std::size_t index) const
 {
 	std::size_t position = std::min(index, text.size());
+	if (wordSegmenter) {
+		const std::size_t boundary = wordSegmenter(text, position, 1);
+		return snapForward(std::min(boundary, text.size()));
+	}
 	if (position < text.size()
 		&& Lotte::Text::isIdeographic(codePointAt(text, position))) {
 		// Without a dictionary, one Han ideograph is one word; a kana/Hangul run stays a run.
@@ -545,9 +549,13 @@ std::size_t TextInput::nextWordBoundary(const std::string& text, std::size_t ind
 	return position;
 }
 
-std::size_t TextInput::previousWordBoundary(const std::string& text, std::size_t index)
+std::size_t TextInput::previousWordBoundary(const std::string& text, std::size_t index) const
 {
 	std::size_t position = std::min(index, text.size());
+	if (wordSegmenter) {
+		const std::size_t boundary = wordSegmenter(text, position, -1);
+		return snapForward(std::min(boundary, text.size()));
+	}
 	if (position > 0) {
 		const std::size_t previous = previousCodePoint(text, position);
 		if (Lotte::Text::isIdeographic(codePointAt(text, previous))) {
@@ -581,6 +589,15 @@ void TextInput::wordRangeAt(std::size_t index, std::size_t& begin, std::size_t& 
 	std::size_t position = std::min(index, buffer.size());
 	if (position >= buffer.size()) {
 		position = previousCodePoint(buffer, buffer.size());
+	}
+	if (wordSegmenter) {
+		const std::size_t start = snapForward(
+			std::min(wordSegmenter(buffer, position, -1), buffer.size()));
+		const std::size_t finish = snapForward(
+			std::min(wordSegmenter(buffer, position, 1), buffer.size()));
+		begin = std::min(start, position);
+		end = std::max(finish, position);
+		return;
 	}
 	if (Lotte::Text::isIdeographic(codePointAt(buffer, position))) {
 		begin = position;

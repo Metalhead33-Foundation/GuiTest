@@ -6,6 +6,7 @@
 #include <Lotte/Gui/LteButton.hpp>
 #include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteLayoutPanel.hpp>
+#include <Lotte/Gui/LteLayoutPass.hpp>
 #include <glm/glm.hpp>
 #include <memory>
 #include <vector>
@@ -153,4 +154,87 @@ TEST_CASE("A layout panel forwards presses to its children", "[gui][layout]")
 	panel.clear();
 	CHECK(panel.children().empty());
 	CHECK(button->parent() == nullptr);
+}
+
+namespace {
+
+/** @brief A container that inherits the base layout hook (no override). */
+class PlainContainer : public Widget {
+public:
+	PlainContainer() { setFlag<WidgetStateFlag::Enabled>(true); }
+	void add(std::shared_ptr<Widget> child)
+	{
+		if (child) {
+			child->setParent(this);
+			children_.push_back(std::move(child));
+		}
+	}
+	bool onClick(const glm::fvec2&, std::uint8_t, std::uint8_t, std::uint8_t) override
+	{
+		return false;
+	}
+	void render(GuiRenderer&) override {}
+	void iterateOverChildren(const ChildIterator& iterator) override
+	{
+		for (const auto& child : children_) {
+			iterator(*child);
+		}
+	}
+	void iterateOverChildren(const ConstChildIterator& iterator) const override
+	{
+		for (const auto& child : children_) {
+			iterator(*child);
+		}
+	}
+
+protected:
+	void timedUpdate(float) override {}
+
+private:
+	std::vector<std::shared_ptr<Widget>> children_;
+};
+
+} // namespace
+
+TEST_CASE("layoutTree gives arbitrary containers the per-widget layout properties",
+		  "[gui][layout][pass]")
+{
+	auto root = std::make_shared<PlainContainer>();
+	root->setPosition(glm::fvec2(0.0f), glm::fvec2(400.0f, 300.0f));
+	auto toolbar = std::make_shared<Label>();
+	toolbar->setDock(DockStyle::Top);
+	toolbar->setDockSize(30.0f);
+	auto page = std::make_shared<PlainContainer>();
+	page->setDock(DockStyle::Fill);
+	page->setPosition(glm::fvec2(0.0f, 30.0f), glm::fvec2(400.0f, 300.0f));
+	auto side = std::make_shared<Label>();
+	side->setDock(DockStyle::Left);
+	side->setDockSize(40.0f);
+	auto anchored = std::make_shared<Label>();
+	anchored->setPosition(glm::fvec2(10.0f, 40.0f), glm::fvec2(50.0f, 70.0f));
+	anchored->setAnchors(Anchor::Left | Anchor::Top | Anchor::Right | Anchor::Bottom);
+	page->add(side);
+	page->add(anchored);
+	root->add(toolbar);
+	root->add(page);
+
+	Lotte::Gui::layoutTree(*root);
+	CHECK(toolbar->topLeft() == glm::fvec2(0.0f, 0.0f));
+	CHECK(toolbar->bottomRight() == glm::fvec2(400.0f, 30.0f));
+	CHECK(page->topLeft() == glm::fvec2(0.0f, 30.0f));
+	CHECK(page->bottomRight() == glm::fvec2(400.0f, 300.0f));
+	CHECK(side->topLeft() == glm::fvec2(0.0f, 30.0f));
+	CHECK(side->bottomRight() == glm::fvec2(40.0f, 300.0f));
+	CHECK(anchored->topLeft() == glm::fvec2(10.0f, 40.0f));
+	CHECK(anchored->bottomRight() == glm::fvec2(50.0f, 70.0f));
+	CHECK(page->parent() == root.get());
+	CHECK(side->parent() == page.get());
+	CHECK(anchored->parent() == page.get());
+
+	// The pass is recursive: resizing the root re-flows the page and its anchored child.
+	root->setPosition(glm::fvec2(0.0f), glm::fvec2(500.0f, 350.0f));
+	Lotte::Gui::layoutTree(*root);
+	CHECK(page->bottomRight() == glm::fvec2(500.0f, 350.0f));
+	CHECK(side->bottomRight() == glm::fvec2(40.0f, 350.0f));
+	CHECK(anchored->bottomRight() == glm::fvec2(150.0f, 120.0f));
 }

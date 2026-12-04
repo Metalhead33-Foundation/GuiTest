@@ -119,7 +119,7 @@ public:
 	/// @name Layout and appearance
 	///@{
 	/** @brief Recomputes every child's rectangle; called by the setters and by @ref render. */
-	void layout();
+	void layout() override;
 	/** @brief The fallback background. */
 	const AnchorPanelStyle& anchorPanelStyle() const noexcept { return style; }
 	/** @brief Replaces the fallback background. */

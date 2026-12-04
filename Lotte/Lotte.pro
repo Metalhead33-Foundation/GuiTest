@@ -83,6 +83,7 @@ SOURCES += \
     Gui/LteDockPanel.cpp \
     Gui/LteAnchorPanel.cpp \
     Gui/LteLayoutPanel.cpp \
+    Gui/LteLayoutPass.cpp \
     Gui/LteDial.cpp \
     Gui/LteTabber.cpp \
     Gui/LteDialog.cpp \
@@ -90,6 +91,7 @@ SOURCES += \
     Gui/LteListBox.cpp \
     Gui/LteListView.cpp \
     Gui/LteMenu.cpp \
+    Gui/LteMenuMergeCoordinator.cpp \
     Gui/LteSkinDraw.cpp \
     Gui/LtePopupHost.cpp \
     Gui/LteProgressBar.cpp \
@@ -168,6 +170,7 @@ HEADERS += \
     Gui/LteDockPanel.hpp \
     Gui/LteAnchorPanel.hpp \
     Gui/LteLayoutPanel.hpp \
+    Gui/LteLayoutPass.hpp \
     Gui/LteTabber.hpp \
     Gui/LteDialog.hpp \
     Gui/LteComboBox.hpp \
@@ -175,6 +178,7 @@ HEADERS += \
     Gui/LteListBox.hpp \
     Gui/LteListView.hpp \
     Gui/LteMenu.hpp \
+    Gui/LteMenuMergeCoordinator.hpp \
     Gui/LteSkinDraw.hpp \
     Gui/LtePopupHost.hpp \
     Gui/LteDial.hpp \

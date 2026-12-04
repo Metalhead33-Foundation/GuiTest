@@ -1,6 +1,7 @@
 #include "GuiScene.hpp"
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/LteLayoutPass.hpp>
 #include <Lotte/Gui/LteSplitter.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -1050,6 +1051,7 @@ bool GuiScene::handleTextInput(std::string_view text)
 
 void GuiScene::update(float deltaSeconds)
 {
+	Lotte::Gui::layoutTree(root);
 	if (toolTipWidget) {
 		toolTipWidget->tick(deltaSeconds);
 	}

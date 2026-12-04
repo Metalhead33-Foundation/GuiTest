@@ -169,7 +169,7 @@ public:
 	[[nodiscard]] Gfx::PixelRect viewportRect() const noexcept { return clip; }
 
 	/** @brief Repositions the children and the bars; called by @ref render and the setters. */
-	void layout();
+	void layout() override;
 
 	/// @name Widget
 	///@{

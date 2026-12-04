@@ -128,7 +128,7 @@ public:
 	/** @brief Inset from the panel's rectangle, in pixels. */
 	const glm::fvec2& padding() const noexcept { return style.padding; }
 	/** @brief Recomputes every child's rectangle; called by the setters and by @ref render. */
-	void layout();
+	void layout() override;
 	/** @brief The fallback background and padding. */
 	const DockPanelStyle& dockPanelStyle() const noexcept { return style; }
 	/** @brief Replaces the fallback background and padding. */

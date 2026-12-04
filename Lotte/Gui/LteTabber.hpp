@@ -148,7 +148,7 @@ private:
 	};
 
 	/** @brief Positions the headers and the pages from the tabber's own rectangle. */
-	void layout();
+	void layout() override;
 	/** @brief Applies @p index to the headers and the page visibility; emits when it changes. */
 	void applyCurrent(int index);
 	/** @brief Index of a header pointer, or `-1`. */

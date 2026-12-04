@@ -167,7 +167,7 @@ public:
 	/** @brief Divider width, in pixels. */
 	float dividerThickness() const noexcept { return style.dividerThickness; }
 	/** @brief Repositions the divider and the panes; called by the setters and by @ref render. */
-	void layout();
+	void layout() override;
 	///@}
 
 	/// @name Appearance

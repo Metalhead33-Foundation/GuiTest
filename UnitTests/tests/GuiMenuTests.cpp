@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteMenu.hpp>
+#include <Lotte/Gui/LteMenuMergeCoordinator.hpp>
 #include <Lotte/Gui/LtePopupHost.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <glm/glm.hpp>
@@ -748,4 +749,54 @@ TEST_CASE("A menu merge follows each row's merge action and key", "[gui][menu][m
 	base->merge(*missing);
 	CHECK(base->itemCount() == 4);
 	CHECK(base->item(3)->text == "&Nothing");
+}
+
+TEST_CASE("A merge coordinator rebuilds from the pristine base", "[gui][menu][merge]")
+{
+	Menu base;
+	base.setItems({ MenuItem("&File"), MenuItem("&Edit"), MenuItem("&View") });
+	Menu help;
+	help.setItems({ MenuItem("&Contents"), MenuItem("&About") });
+	Menu edit;
+	MenuItem replace;
+	replace.text = "&Preferences";
+	replace.mergeAction = MenuMerge::Replace;
+	replace.mergeKey = "&Edit";
+	edit.setItems({ replace });
+
+	MenuMergeCoordinator coordinator;
+	coordinator.setBase(&base);
+	coordinator.addSource(&help);
+	coordinator.addSource(&edit);
+	coordinator.addSource(&help); // duplicate is ignored
+	CHECK(coordinator.sources().size() == 2);
+	coordinator.rebuild();
+	REQUIRE(base.itemCount() == 5);
+	CHECK(base.item(0)->text == "&File");
+	CHECK(base.item(1)->text == "&Preferences");
+	CHECK(base.item(2)->text == "&View");
+	CHECK(base.item(3)->text == "&Contents");
+	CHECK(base.item(4)->text == "&About");
+
+	// A second rebuild starts from the snapshot, so the Add rows do not stack.
+	coordinator.rebuild();
+	CHECK(base.itemCount() == 5);
+	CHECK(coordinator.base() == &base);
+
+	coordinator.removeSource(&help);
+	coordinator.rebuild();
+	CHECK(base.itemCount() == 3);
+	CHECK(base.item(1)->text == "&Preferences");
+
+	// A deliberate base edit becomes the new pristine state.
+	base.addItem("&Help");
+	coordinator.captureBase();
+	coordinator.rebuild();
+	CHECK(base.itemCount() == 4);
+	CHECK(base.item(3)->text == "&Help");
+
+	coordinator.clearSources();
+	CHECK(coordinator.sources().empty());
+	coordinator.rebuild();
+	CHECK(base.itemCount() == 4);
 }
