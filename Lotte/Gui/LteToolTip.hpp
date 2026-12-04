@@ -35,9 +35,10 @@
  *
  * @section lte_tooltip_deferred Deferred
  *
- * - Word wrapping is bounded by `maximumWidth` and breaks at spaces, then inside an over-wide
- *   word; a title line (`ToolTipTitle`) and per-widget delays remain later.
- * - A hover-only `ShowAlways` flag and a balloon shape; both are skin and policy, not geometry.
+ * - A balloon shape and an icon: skin and a second atlas part, not geometry. The title line and
+ *   `ShowAlways` are here; "always" means "ignore the auto-pop timer", because a scene is not a
+ *   window manager with an inactive state to bypass.
+ * - Per-widget delays beyond the uniform initial/reshow/auto-pop trio.
  *
  * @section lte_tooltip_reuse What this is built from
  *
@@ -70,6 +71,10 @@ struct ToolTipStyle {
 	float frameWidth = 1.0f;
 	/** @brief Caption colour. */
 	glm::fvec4 text { 0.92f, 0.92f, 0.88f, 1.0f };
+	/** @brief Title-line colour; the title is also drawn bold. */
+	glm::fvec4 titleText { 1.00f, 0.96f, 0.80f, 1.0f };
+	/** @brief Air between the title line and the caption, in pixels. */
+	float titleGap = 2.0f;
 	/** @brief Air between the frame and the caption, in pixels. */
 	glm::fvec2 padding { 8.0f, 4.0f };
 	/** @brief Gap between the hinted widget and the tooltip, in pixels. */
@@ -110,6 +115,10 @@ public:
 	///@{
 	/** @brief The text currently shown, or an empty string. */
 	const std::string& text() const noexcept { return shownText; }
+	/** @brief The title line currently shown, or an empty string. */
+	const std::string& title() const noexcept { return shownTitle; }
+	/** @brief True when the shown hint ignores the auto-pop timer. */
+	bool isShowAlways() const noexcept { return shownAlways; }
 	/** @brief True while the body is on screen. */
 	bool isShown() const noexcept { return visible(); }
 	/** @brief The hinted widget, or null. */
@@ -193,6 +202,14 @@ private:
 
 	/** @brief Hint text copied when the body is shown. */
 	std::string shownText;
+	/** @brief Title line copied when the body is shown. */
+	std::string shownTitle;
+	/** @brief Height of the title line, for the caption below it. */
+	float shownTitleHeight = 0.0f;
+	/** @brief Gap between the title and the caption at show time. */
+	float shownTitleGap = 0.0f;
+	/** @brief Whether the shown hint ignores the auto-pop timer. */
+	bool shownAlways = false;
 	/** @brief The widget the pointer is on, or null. */
 	Widget* hoverTarget = nullptr;
 	/** @brief The last widget that had a hint, for the reshow delay. */

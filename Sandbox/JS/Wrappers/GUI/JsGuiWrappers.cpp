@@ -216,6 +216,16 @@ bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		if (JS_GetProperty(cx, options, "tooltip", &tooltipValue) && tooltipValue.isString()) {
 			button->setToolTip(JsToNativeString(cx, tooltipValue.toString()));
 		}
+		JS::RootedValue tooltipTitleValue(cx);
+		if (JS_GetProperty(cx, options, "tooltipTitle", &tooltipTitleValue)
+			&& tooltipTitleValue.isString()) {
+			button->setToolTipTitle(JsToNativeString(cx, tooltipTitleValue.toString()));
+		}
+		JS::RootedValue showAlwaysValue(cx);
+		if (JS_GetProperty(cx, options, "showTooltipAlways", &showAlwaysValue)
+			&& showAlwaysValue.isBoolean()) {
+			button->setShowToolTipAlways(showAlwaysValue.toBoolean());
+		}
 
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &ButtonClass.protoClass, *ButtonClass.prototype));

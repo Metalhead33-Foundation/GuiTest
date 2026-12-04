@@ -28,6 +28,15 @@ Text::TextAttributes captionAttributes(const Theme* theme, const ToolTipStyle& s
 	return attributes;
 }
 
+/** @brief The title line uses the caption face, but bold and in its own colour. */
+Text::TextAttributes titleAttributes(const Theme* theme, const ToolTipStyle& style)
+{
+	Text::TextAttributes attributes = captionAttributes(theme, style);
+	attributes.colour = style.titleText;
+	attributes.bold = true;
+	return attributes;
+}
+
 /**
  * @brief Wraps @p text to @p maximumWidth pixels, breaking at spaces and then inside a word.
  * @param text Source, UTF-8; explicit newlines start a new paragraph.
@@ -126,7 +135,8 @@ void ToolTip::hover(Widget* widget)
 	}
 	hoverTarget = widget;
 	waitElapsed = 0.0f;
-	if (widget == nullptr || widget->toolTip().empty()) {
+	if (widget == nullptr
+		|| (widget->toolTip().empty() && widget->toolTipTitle().empty())) {
 		hoverTarget = nullptr;
 		phase = Phase::Idle;
 		return;
@@ -152,7 +162,7 @@ void ToolTip::tick(float deltaSeconds)
 		return;
 	case Phase::Shown:
 		shownElapsed += deltaSeconds;
-		if (shownElapsed >= style.autoPopDelay) {
+		if (!shownAlways && shownElapsed >= style.autoPopDelay) {
 			// Stay away from this widget until the pointer has left it: a hint that pops back while
 			// the user is still there is covering the thing they are trying to read.
 			suppressedTarget = hoverTarget;
@@ -183,6 +193,10 @@ void ToolTip::hideInternal()
 	hoverTarget = nullptr;
 	phase = Phase::Idle;
 	shownText.clear();
+	shownTitle.clear();
+	shownTitleHeight = 0.0f;
+	shownTitleGap = 0.0f;
+	shownAlways = false;
 	waitElapsed = 0.0f;
 	shownElapsed = 0.0f;
 	cooling = 0.0f;
@@ -195,11 +209,13 @@ void ToolTip::show()
 		return;
 	}
 	const std::string text = hoverTarget->toolTip();
-	if (text.empty()) {
+	const std::string title = hoverTarget->toolTipTitle();
+	if (text.empty() && title.empty()) {
 		hideInternal();
 		return;
 	}
 	const Text::TextAttributes attributes = captionAttributes(themedTheme, style);
+	const Text::TextAttributes titleStyle = titleAttributes(themedTheme, style);
 	glm::fvec4 bands(std::max(style.frameWidth, 0.0f));
 	if (themedTheme != nullptr) {
 		if (const std::optional<ThemeSkin> skin = themedTheme->skin(ThemeElement::ToolTip,
@@ -213,15 +229,30 @@ void ToolTip::show()
 	const float contentMaximum = style.maximumWidth > 0.0f
 		? std::max(style.maximumWidth - 2.0f * padding.x - bands.x - bands.z, 1.0f)
 		: 0.0f;
-	const std::string wrapped = wrapText(text, measurer, attributes, contentMaximum);
-	glm::fvec2 measured(0.0f);
+	const std::string wrappedTitle = wrapText(title, measurer, titleStyle, contentMaximum);
+	const std::string wrappedText = wrapText(text, measurer, attributes, contentMaximum);
+	glm::fvec2 measuredTitle(0.0f);
+	glm::fvec2 measuredText(0.0f);
 	if (measurer) {
-		measured = measurer(wrapped, attributes);
+		if (!wrappedTitle.empty()) {
+			measuredTitle = measurer(wrappedTitle, titleStyle);
+		}
+		if (!wrappedText.empty()) {
+			measuredText = measurer(wrappedText, attributes);
+		}
 	}
+	// A host with no measurer still gets a readable title line, sized by the face request rather
+	// than collapsing the row to zero.
+	const float titleHeight = wrappedTitle.empty() ? 0.0f
+		: std::max(measuredTitle.y, titleStyle.size);
+	const float textHeight = wrappedText.empty() ? 0.0f
+		: std::max(measuredText.y, attributes.size);
+	const float titleGap = (!wrappedTitle.empty() && !wrappedText.empty())
+		? std::max(style.titleGap, 0.0f) : 0.0f;
 	const float width = std::max(style.minimumWidth,
-		measured.x + 2.0f * padding.x + bands.x + bands.z);
+		std::max(measuredTitle.x, measuredText.x) + 2.0f * padding.x + bands.x + bands.z);
 	const float height = std::max(style.minimumHeight,
-		measured.y + 2.0f * padding.y + bands.y + bands.w);
+		titleHeight + titleGap + textHeight + 2.0f * padding.y + bands.y + bands.w);
 
 	// Above the widget by default, below it when there is no room above, and clamped in both axes.
 	const glm::fvec2 targetMinimum = glm::min(hoverTarget->topLeft(), hoverTarget->bottomRight());
@@ -235,7 +266,11 @@ void ToolTip::show()
 	y = std::clamp(y, boundPair[0].y, std::max(boundPair[0].y, boundPair[1].y - height));
 	setPosition(glm::fvec2(x, y), glm::fvec2(x + width, y + height));
 
-	shownText = wrapped;
+	shownTitle = wrappedTitle;
+	shownText = wrappedText;
+	shownTitleHeight = titleHeight;
+	shownTitleGap = titleGap;
+	shownAlways = hoverTarget->showToolTipAlways();
 	phase = Phase::Shown;
 	shownElapsed = 0.0f;
 }
@@ -295,15 +330,32 @@ void ToolTip::render(GuiRenderer& renderer)
 	if (!textPainter) {
 		return;
 	}
-	TextBlock block;
-	block.text = shownText;
-	block.attributes = captionAttributes(themedTheme, style);
 	const glm::fvec2 padding(std::max(style.padding.x, 0.0f), std::max(style.padding.y, 0.0f));
-	block.topLeft = glm::fvec2(minimum.x + bands.x + padding.x, minimum.y + bands.y + padding.y);
-	block.bottomRight = glm::fvec2(maximum.x - bands.z - padding.x,
-								   maximum.y - bands.w - padding.y);
-	block.align = LabelAlign::Left;
-	textPainter(block, renderer);
+	const glm::fvec2 contentTopLeft(minimum.x + bands.x + padding.x,
+									 minimum.y + bands.y + padding.y);
+	const glm::fvec2 contentBottomRight(maximum.x - bands.z - padding.x,
+										 maximum.y - bands.w - padding.y);
+	float textTop = contentTopLeft.y;
+	if (!shownTitle.empty()) {
+		TextBlock titleBlock;
+		titleBlock.text = shownTitle;
+		titleBlock.attributes = titleAttributes(themedTheme, style);
+		titleBlock.topLeft = glm::fvec2(contentTopLeft.x, textTop);
+		titleBlock.bottomRight = glm::fvec2(contentBottomRight.x,
+											 textTop + shownTitleHeight);
+		titleBlock.align = LabelAlign::Left;
+		textPainter(titleBlock, renderer);
+		textTop += shownTitleHeight + shownTitleGap;
+	}
+	if (!shownText.empty()) {
+		TextBlock block;
+		block.text = shownText;
+		block.attributes = captionAttributes(themedTheme, style);
+		block.topLeft = glm::fvec2(contentTopLeft.x, textTop);
+		block.bottomRight = contentBottomRight;
+		block.align = LabelAlign::Left;
+		textPainter(block, renderer);
+	}
 }
 
 void ToolTip::iterateOverChildren(const ChildIterator& iterator)

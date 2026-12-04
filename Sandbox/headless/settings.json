@@ -15,7 +15,7 @@
         { "state": "02-settings" },
         { "frame": "02-settings" },
 
-        { "click": [60, 12] },
+        { "press": "alt+g" },
         { "wait": 4 },
         { "state": "02a-game-menu" },
         { "frame": "02a-game-menu" },

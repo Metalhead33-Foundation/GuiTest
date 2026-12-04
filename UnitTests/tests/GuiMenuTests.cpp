@@ -66,6 +66,16 @@ KeyEvent key(KeyCode code)
 	return event;
 }
 
+/** @brief Alt+<letter>, the chord a backend reports for a mnemonic. */
+KeyEvent altKey(char32_t letter)
+{
+	KeyEvent event;
+	event.code = KeyCode::Unknown;
+	event.character = letter;
+	event.modifiers = static_cast<KeyModifiers>(KeyModifier::Alt);
+	return event;
+}
+
 } // namespace
 
 TEST_CASE("A pop-up host keeps a stack, and Escape peels one level at a time",
@@ -462,3 +472,137 @@ TEST_CASE("A menu bar opens below its title, switches on a press elsewhere and c
 	CHECK_FALSE(host.isOpen());
 }
 
+TEST_CASE("Mnemonics parse, open a title and activate a row", "[gui][menu][mnemonic]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(400.0f, 300.0f));
+	auto file = std::make_shared<Menu>();
+	file->addItem("&Open");
+	file->addItem("&Quit");
+	file->addSeparator();
+	file->addItem("&Disabled");
+	file->setItemEnabled(3, false);
+	file->setTextMeasurer(eightBySixteen);
+	auto edit = std::make_shared<Menu>();
+	edit->addItem("&Undo");
+	edit->setTextMeasurer(eightBySixteen);
+
+	MenuBar bar;
+	MenuBarStyle barStyle;
+	barStyle.titleWidth = 0.0f;
+	barStyle.barHeight = 30.0f;
+	barStyle.titlePadding = 4.0f;
+	bar.setMenuBarStyle(barStyle);
+	bar.setTextMeasurer(eightBySixteen);
+	bar.addMenu("&File", file);
+	bar.addMenu("&Edit", edit);
+	place(bar, 0.0f, 0.0f, 400.0f, 30.0f);
+	bar.setPopupHost(&host);
+
+	// The ampersand is a mnemonic, not part of the caption: "File" is four characters wide.
+	CHECK(bar.titleRect(0).width == 4.0f * 8.0f + 2.0f * barStyle.titlePadding);
+	CHECK(bar.mnemonicIndex(U'f') == 0);
+	CHECK(bar.mnemonicIndex(U'F') == 0);
+	CHECK(bar.mnemonicIndex(U'e') == 1);
+	CHECK(bar.mnemonicIndex(U'z') == -1);
+	CHECK(file->mnemonicIndex(U'o') == 0);
+	CHECK(file->mnemonicIndex(U'q') == 1);
+	// A disabled row does not answer its mnemonic.
+	CHECK(file->mnemonicIndex(U'd') == -1);
+
+	int fileTrigger = -1;
+	file->triggered.connect([&fileTrigger](Menu*, int index) { fileTrigger = index; });
+	CHECK(file->activateMnemonic(U'q'));
+	CHECK(fileTrigger == 1);
+
+	// Alt+letter opens the matching title; while Edit is open, its own rows get the first refusal.
+	int editTrigger = -1;
+	edit->triggered.connect([&editTrigger](Menu*, int index) { editTrigger = index; });
+	CHECK(bar.keyPress(altKey(U'e')));
+	CHECK(host.content() == edit.get());
+	CHECK(bar.openIndex() == 1);
+	CHECK(bar.keyPress(altKey(U'u')));
+	CHECK(editTrigger == 0);
+	CHECK_FALSE(host.isOpen());
+	CHECK_FALSE(bar.keyPress(altKey(U'z')));
+
+	// F10 is the keyboard's way in and out of the bar.
+	CHECK(bar.keyPress(key(KeyCode::F10)));
+	CHECK(host.content() == file.get());
+	CHECK(bar.keyPress(key(KeyCode::F10)));
+	CHECK_FALSE(host.isOpen());
+
+	// Rendering strips the marker from the captions; the painter never sees an ampersand.
+	RecordingPainter painter;
+	bar.setTextPainter(painter.painter());
+	SilentRenderer renderer;
+	bar.render(renderer);
+	REQUIRE(painter.blocks.size() == 2);
+	CHECK(painter.blocks[0].text == "File");
+	CHECK(painter.blocks[1].text == "Edit");
+
+	painter.blocks.clear();
+	file->setTextPainter(painter.painter());
+	place(*file, 0.0f, 30.0f, 160.0f, 150.0f);
+	file->render(renderer);
+	REQUIRE(painter.blocks.size() == 3);
+	CHECK(painter.blocks[0].text == "Open");
+	CHECK(painter.blocks[1].text == "Quit");
+	CHECK(painter.blocks[2].text == "Disabled");
+}
+
+TEST_CASE("Titles that do not fit move into the bar's overflow menu", "[gui][menu][overflow]")
+{
+	PopupHost host;
+	host.setBounds(glm::fvec2(0.0f), glm::fvec2(400.0f, 300.0f));
+	auto first = std::make_shared<Menu>();
+	auto second = std::make_shared<Menu>();
+	auto third = std::make_shared<Menu>();
+	MenuBar bar;
+	MenuBarStyle style;
+	style.titleWidth = 40.0f;
+	style.overflowWidth = 20.0f;
+	style.barHeight = 30.0f;
+	bar.setMenuBarStyle(style);
+	bar.setTextMeasurer(eightBySixteen);
+	bar.addMenu("&One", first);
+	bar.addMenu("&Two", second);
+	bar.addMenu("&Three", third);
+	place(bar, 0.0f, 0.0f, 110.0f, 30.0f);
+	bar.setPopupHost(&host);
+
+	// 110 wide, 20 reserved: two 40-pixel titles fit and the third is behind the chevron.
+	CHECK(bar.visibleTitleCount() == 2);
+	CHECK(bar.hasOverflow());
+	const Lotte::Gfx::PixelRect chevron = bar.overflowRect();
+	CHECK(chevron.x == 80.0f);
+	CHECK(chevron.width == 20.0f);
+	CHECK(bar.titleAt(glm::fvec2(90.0f, 10.0f)) == -1);
+
+	RecordingPainter painter;
+	bar.setTextPainter(painter.painter());
+	SilentRenderer renderer;
+	bar.render(renderer);
+	REQUIRE(painter.blocks.size() == 3);
+	CHECK(painter.blocks[0].text == "One");
+	CHECK(painter.blocks[1].text == "Two");
+	CHECK(painter.blocks[2].text == "\xC2\xBB");
+
+	// The chevron opens the hidden titles as a normal menu; choosing one opens that title's menu.
+	CHECK(bar.onClick(glm::fvec2(85.0f, 10.0f), 0, 1, 1));
+	REQUIRE(bar.overflowMenu() != nullptr);
+	CHECK(bar.isOverflowOpen());
+	CHECK(host.content() == bar.overflowMenu());
+	CHECK(bar.overflowMenu()->itemCount() == 1);
+	CHECK(bar.overflowMenu()->item(0)->text == "&Three");
+	CHECK(bar.overflowMenu()->activateMnemonic(U't'));
+	CHECK(host.content() == third.get());
+	CHECK(bar.openIndex() == 2);
+	CHECK_FALSE(bar.isOverflowOpen());
+
+	bar.closeMenu();
+	place(bar, 0.0f, 0.0f, 200.0f, 30.0f);
+	CHECK(bar.visibleTitleCount() == 3);
+	CHECK_FALSE(bar.hasOverflow());
+	CHECK(bar.overflowRect().width == 0.0f);
+}

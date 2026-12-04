@@ -1,5 +1,6 @@
 #include "LteMenu.hpp"
 #include "LteSkinDraw.hpp"
+#include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -8,6 +9,87 @@ namespace Lotte {
 namespace Gui {
 
 namespace {
+
+/** @brief A caption with its `&` mnemonic removed, and where the marked code point landed. */
+struct ParsedCaption {
+	std::string display;
+	char32_t mnemonic = 0;
+	std::size_t mnemonicByte = 0;
+	std::size_t mnemonicLength = 0;
+};
+
+/** @brief ASCII case folding; non-ASCII mnemonics compare exactly. */
+char32_t foldMnemonic(char32_t character) noexcept
+{
+	return character >= U'A' && character <= U'Z' ? character + (U'a' - U'A') : character;
+}
+
+/** @brief Parses the reference's ampersand syntax: `&File`, `&&` and a trailing `&`. */
+ParsedCaption parseCaption(std::string_view raw)
+{
+	ParsedCaption parsed;
+	for (std::size_t index = 0; index < raw.size();) {
+		if (raw[index] != '&') {
+			parsed.display.push_back(raw[index]);
+			++index;
+			continue;
+		}
+		if (index + 1 >= raw.size()) {
+			parsed.display.push_back('&');
+			++index;
+			continue;
+		}
+		if (raw[index + 1] == '&') {
+			parsed.display.push_back('&');
+			index += 2;
+			continue;
+		}
+		// One byte plus its continuation bytes is the code point the mnemonic names, even when the
+		// face has no ASCII letter for it.
+		std::size_t length = 1;
+		while (index + 1 + length < raw.size()
+			   && (static_cast<unsigned char>(raw[index + 1 + length]) & 0xC0u) == 0x80u) {
+			++length;
+		}
+		const std::u32string decoded = Lotte::Text::decodeUtf8(raw.substr(index + 1, length));
+		parsed.mnemonic = decoded.empty() ? 0 : decoded.front();
+		parsed.mnemonicByte = parsed.display.size();
+		parsed.mnemonicLength = length;
+		parsed.display.append(raw.substr(index + 1, length));
+		index += 1 + length;
+	}
+	return parsed;
+}
+
+/**
+ * @brief Draws the mnemonic underline below the marked code point.
+ *
+ * The caption painter owns the glyphs, so the bar cannot ask it for a per-run underline without a
+ * second text contract. It can measure the prefix and the marked code point, though, which is enough
+ * for the one line a mnemonic needs - and it works for any host painter that also has a measurer.
+ */
+void underlineMnemonic(GuiRenderer& renderer, const ParsedCaption& caption,
+					   const glm::fvec2& textTopLeft, float rowHeight,
+					   const Text::TextAttributes& attributes, const TextMeasurer& measurer)
+{
+	if (!measurer || caption.mnemonic == 0 || caption.mnemonicLength == 0) {
+		return;
+	}
+	const float offset =
+		measurer(caption.display.substr(0, caption.mnemonicByte), attributes).x;
+	const float width =
+		measurer(caption.display.substr(caption.mnemonicByte, caption.mnemonicLength),
+				 attributes).x;
+	const float thickness = std::max(1.0f, attributes.size * 0.08f);
+	const float y = textTopLeft.y + std::max(rowHeight - std::max(attributes.size * 0.25f, 3.0f),
+											attributes.size);
+	ColouredQuad line;
+	line.topLeft = glm::fvec2(textTopLeft.x + offset, y);
+	line.bottomRight = glm::fvec2(textTopLeft.x + offset + std::max(width, 1.0f),
+								  y + thickness);
+	line.colour = attributes.colour;
+	renderer.render(line);
+}
 
 /** @brief The bit a state flag stands for, so a mask can be built without a new operator. */
 constexpr WidgetState bit(WidgetStateFlag flag) noexcept
@@ -137,6 +219,28 @@ int Menu::firstSelectableIndex() const noexcept
 	return -1;
 }
 
+int Menu::mnemonicIndex(char32_t character) const
+{
+	const char32_t folded = foldMnemonic(character);
+	for (std::size_t index = 0; index < itemList.size(); ++index) {
+		const MenuItem& entry = itemList[index];
+		if (entry.separator || !entry.enabled) {
+			continue;
+		}
+		const char32_t mnemonic = parseCaption(entry.text).mnemonic;
+		if (mnemonic != 0 && foldMnemonic(mnemonic) == folded) {
+			return int(index);
+		}
+	}
+	return -1;
+}
+
+bool Menu::activateMnemonic(char32_t character)
+{
+	const int index = mnemonicIndex(character);
+	return index >= 0 && activateIndex(index);
+}
+
 void Menu::setPopupHost(PopupHost* popupHost)
 {
 	host = popupHost;
@@ -192,7 +296,8 @@ glm::fvec2 Menu::preferredSize() const
 		}
 		hasSubmenu = hasSubmenu || (entry.submenu != nullptr);
 		if (measurer) {
-			textWidth = std::max(textWidth, measurer(entry.text, attributes).x);
+			textWidth = std::max(textWidth,
+				measurer(parseCaption(entry.text).display, attributes).x);
 		}
 	}
 	const float rows = float(itemList.size() - separators) * std::max(style.rowHeight, 1.0f);
@@ -499,6 +604,12 @@ bool Menu::keyPress(const KeyEvent& event)
 	if (!event.pressed || hidden() || !getFlag(WidgetStateFlag::Enabled)) {
 		return false;
 	}
+	// A menu is modal, so the bare mnemonic letter is enough; Alt is accepted because the same
+	// events arrive at an open menu from a backend that was still in "menu mode".
+	if (event.character != 0 && !hasModifier(event.modifiers, KeyModifier::Control)
+		&& activateMnemonic(event.character)) {
+		return true;
+	}
 	switch (event.code) {
 	case KeyCode::Up:
 		moveCurrent(-1);
@@ -636,9 +747,10 @@ void Menu::render(GuiRenderer& renderer)
 		}
 
 		const bool hasSubmenu = entry.submenu != nullptr;
+		const ParsedCaption caption = parseCaption(entry.text);
 		if (textPainter) {
 			TextBlock block;
-			block.text = entry.text;
+			block.text = caption.display;
 			block.attributes = rowAttributes(index);
 			block.topLeft = glm::fvec2(rect.x + std::max(style.textPadding, 0.0f), rect.y);
 			block.bottomRight = glm::fvec2(
@@ -646,6 +758,8 @@ void Menu::render(GuiRenderer& renderer)
 				rect.y + rect.height);
 			block.align = LabelAlign::Left;
 			textPainter(block, renderer);
+			underlineMnemonic(renderer, caption, block.topLeft, rect.height, block.attributes,
+							  measurer);
 		}
 
 		if (hasSubmenu) {
@@ -673,9 +787,13 @@ MenuBar::~MenuBar()
 	// open a menu while the bar is being destroyed.
 	dismissPointLink.disconnect();
 	dismissalLink.disconnect();
+	overflowLink.disconnect();
 	// The host keeps a shared reference to an open menu, so a bar that is destroyed while its menu
 	// is up would leave a pop-up with no owner. Close only our own levels, never somebody else's.
 	if (host != nullptr) {
+		if (overflow && hostHas(host, overflow.get())) {
+			host->closeContent(overflow.get());
+		}
 		for (const Entry& entry : entries) {
 			if (entry.menu && hostHas(host, entry.menu.get())) {
 				host->closeContent(entry.menu.get());
@@ -693,6 +811,11 @@ void MenuBar::setMenus(std::vector<Entry> menuEntries)
 	openMenuIndex = -1;
 	hoveredTitle = -1;
 	pendingTitle = -1;
+	overflowLink.disconnect();
+	overflow.reset();
+	overflowFirst = -1;
+	overflowOpen = false;
+	overflowHovered = false;
 	for (Entry& entry : entries) {
 		if (entry.menu) {
 			prepareMenu(*entry.menu);
@@ -709,6 +832,7 @@ void MenuBar::addMenu(std::string title, std::shared_ptr<Menu> menu)
 		prepareMenu(*entry.menu);
 	}
 	entries.push_back(std::move(entry));
+	overflowFirst = -1;
 }
 
 Menu* MenuBar::menuAt(int index) const noexcept
@@ -763,10 +887,147 @@ float MenuBar::titleWidth(int index) const
 		return style.titleWidth;
 	}
 	if (index >= 0 && index < int(entries.size()) && measurer) {
-		return measurer(entries[std::size_t(index)].title, titleAttributes()).x
+		return measurer(parseCaption(entries[std::size_t(index)].title).display,
+			titleAttributes()).x
 			+ 2.0f * std::max(style.titlePadding, 0.0f);
 	}
 	return std::max(style.minimumTitleWidth, 1.0f);
+}
+
+int MenuBar::visibleTitleCount() const
+{
+	if (entries.empty()) {
+		return 0;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	const float available = std::max(maximum.x - minimum.x, 0.0f);
+	float total = 0.0f;
+	for (int index = 0; index < int(entries.size()); ++index) {
+		total += titleWidth(index);
+	}
+	// The epsilon keeps a bar whose titles exactly fill it from reserving a chevron for nothing.
+	if (total <= available + 0.01f) {
+		return int(entries.size());
+	}
+	const float reserve = std::max(style.overflowWidth, 1.0f);
+	const float room = available - reserve;
+	float used = 0.0f;
+	int count = 0;
+	for (int index = 0; index < int(entries.size()); ++index) {
+		const float width = titleWidth(index);
+		if (used + width > room + 0.01f) {
+			break;
+		}
+		used += width;
+		++count;
+	}
+	return count;
+}
+
+int MenuBar::overflowFirstIndex() const
+{
+	const int visible = visibleTitleCount();
+	return visible < int(entries.size()) ? visible : -1;
+}
+
+bool MenuBar::hasOverflow() const
+{
+	return overflowFirstIndex() >= 0;
+}
+
+Gfx::PixelRect MenuBar::overflowRect() const
+{
+	Gfx::PixelRect rect;
+	const int first = overflowFirstIndex();
+	if (first < 0) {
+		return rect;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	float x = minimum.x;
+	for (int index = 0; index < first; ++index) {
+		x += titleWidth(index);
+	}
+	rect.x = std::min(x, maximum.x);
+	rect.y = minimum.y;
+	rect.width = std::min(std::max(style.overflowWidth, 1.0f), std::max(maximum.x - rect.x, 0.0f));
+	rect.height = std::max(maximum.y - minimum.y, 0.0f);
+	return rect;
+}
+
+void MenuBar::refreshOverflow()
+{
+	const int first = overflowFirstIndex();
+	if (first < 0) {
+		if (host != nullptr && overflowOpen && overflow && hostHas(host, overflow.get())) {
+			host->close();
+		}
+		overflowLink.disconnect();
+		overflow.reset();
+		overflowFirst = -1;
+		overflowOpen = false;
+		return;
+	}
+	const int hidden = int(entries.size()) - first;
+	if (overflow && overflowFirst == first && int(overflow->itemCount()) == hidden) {
+		return;
+	}
+	if (!overflow) {
+		overflow = std::make_shared<Menu>();
+		overflowLink = Elv::Util::ScopedConnection<Menu*, int>(
+			overflow->triggered.connect([this](Menu*, int row) {
+				const int target = overflowFirst + row;
+				overflowOpen = false;
+				if (target >= 0 && target < int(entries.size())) {
+					openMenu(target);
+				}
+			}));
+	}
+	std::vector<MenuItem> rows;
+	rows.reserve(std::size_t(hidden));
+	for (int index = first; index < int(entries.size()); ++index) {
+		MenuItem row;
+		row.text = entries[std::size_t(index)].title;
+		row.enabled = entries[std::size_t(index)].menu != nullptr;
+		rows.push_back(std::move(row));
+	}
+	overflow->setItems(std::move(rows));
+	overflowFirst = first;
+	prepareMenu(*overflow);
+}
+
+void MenuBar::toggleOverflow()
+{
+	refreshOverflow();
+	if (!overflow || overflowFirst < 0 || host == nullptr) {
+		return;
+	}
+	if (overflowOpen && hostHas(host, overflow.get())) {
+		overflowOpen = false;
+		host->close();
+		return;
+	}
+	prepareMenu(*overflow);
+	const Gfx::PixelRect chevron = overflowRect();
+	const glm::fvec2 extent = overflow->preferredSize();
+	float x = chevron.x;
+	float y = chevron.y + chevron.height;
+	if (const glm::fvec2* bounds = host->bounds()) {
+		if (bounds[1].x > 0.0f && bounds[1].y > 0.0f) {
+			if (y + extent.y > bounds[1].y && chevron.y - extent.y >= bounds[0].y) {
+				y = chevron.y - extent.y;
+			}
+			x = std::max(bounds[0].x, std::min(x, bounds[1].x - extent.x));
+			y = std::max(bounds[0].y, std::min(y, bounds[1].y - extent.y));
+		}
+	}
+	overflow->setPosition(glm::fvec2(x, y), glm::fvec2(x + extent.x, y + extent.y));
+	overflow->setCurrentIndex(overflow->firstSelectableIndex());
+	host->open(overflow);
+	overflowOpen = true;
+	openMenuIndex = -1;
+	pendingTitle = -1;
 }
 
 Gfx::PixelRect MenuBar::titleRect(int index) const
@@ -796,7 +1057,8 @@ int MenuBar::titleAt(const glm::fvec2& offset) const
 
 int MenuBar::titleAtPoint(const glm::fvec2& point) const
 {
-	for (int index = 0; index < int(entries.size()); ++index) {
+	const int visible = visibleTitleCount();
+	for (int index = 0; index < visible; ++index) {
 		const Gfx::PixelRect rect = titleRect(index);
 		if (point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y
 			&& point.y <= rect.y + rect.height) {
@@ -846,12 +1108,16 @@ void MenuBar::setPopupHost(PopupHost* popupHost)
 	dismissalLink.disconnect();
 	if (host == nullptr) {
 		openMenuIndex = -1;
+		overflowOpen = false;
 		return;
 	}
 	for (Entry& entry : entries) {
 		if (entry.menu) {
 			entry.menu->setPopupHost(host);
 		}
+	}
+	if (overflow) {
+		overflow->setPopupHost(host);
 	}
 	// The press that dismissed a menu landed somewhere. If it was on one of our titles, the host
 	// consumed it before this bar could see it; the point travels with the dismissal so the bar can
@@ -865,6 +1131,7 @@ void MenuBar::setPopupHost(PopupHost* popupHost)
 		pendingTitle = -1;
 		const int previous = openMenuIndex;
 		openMenuIndex = -1;
+		overflowOpen = false;
 		// The same title toggles closed; a different one switches, which is what a menu bar does
 		// when the user rolls along it with a menu down.
 		if (target >= 0 && target != previous) {
@@ -881,15 +1148,22 @@ void MenuBar::setTextPainter(TextPainter value)
 			entry.menu->setTextPainter(textPainter);
 		}
 	}
+	if (overflow) {
+		overflow->setTextPainter(textPainter);
+	}
 }
 
 void MenuBar::setTextMeasurer(TextMeasurer value)
 {
 	measurer = std::move(value);
+	overflowFirst = -1;
 	for (Entry& entry : entries) {
 		if (entry.menu) {
 			entry.menu->setTextMeasurer(measurer);
 		}
+	}
+	if (overflow) {
+		overflow->setTextMeasurer(measurer);
 	}
 }
 
@@ -901,13 +1175,20 @@ void MenuBar::setTheme(const Theme* theme)
 			entry.menu->setTheme(theme);
 		}
 	}
+	if (overflow) {
+		overflow->setTheme(theme);
+	}
 }
 
 void MenuBar::syncOpen() const
 {
 	if (host == nullptr) {
 		openMenuIndex = -1;
+		overflowOpen = false;
 		return;
+	}
+	if (overflowOpen && (!overflow || !hostHas(host, overflow.get()))) {
+		overflowOpen = false;
 	}
 	if (openMenuIndex < 0) {
 		return;
@@ -932,6 +1213,7 @@ void MenuBar::openMenu(int index)
 	menu->setCurrentIndex(menu->firstSelectableIndex());
 	host->open(entries[std::size_t(index)].menu);
 	openMenuIndex = index;
+	overflowOpen = false;
 	hoveredTitle = index;
 	menuOpened(this, index);
 }
@@ -951,9 +1233,12 @@ void MenuBar::closeMenu()
 		}
 		return false;
 	}();
+	const bool ownsOverflow = host != nullptr && overflowOpen && overflow
+		&& hostHas(host, overflow.get());
 	openMenuIndex = -1;
+	overflowOpen = false;
 	pendingTitle = -1;
-	if (ownsLevel) {
+	if (ownsLevel || ownsOverflow) {
 		// Close the stack only when one of *our* menus is on it: the scene's surface is shared with
 		// combo boxes, and a bar tidying up after itself must not dismiss somebody else's drop-down.
 		host->close();
@@ -981,6 +1266,69 @@ bool MenuBar::isMenuOpen(int index) const
 	return host != nullptr && hostHas(host, menuAt(index));
 }
 
+int MenuBar::mnemonicIndex(char32_t character) const
+{
+	const char32_t folded = foldMnemonic(character);
+	for (std::size_t index = 0; index < entries.size(); ++index) {
+		if (!entries[index].menu) {
+			continue;
+		}
+		const char32_t mnemonic = parseCaption(entries[index].title).mnemonic;
+		if (mnemonic != 0 && foldMnemonic(mnemonic) == folded) {
+			return int(index);
+		}
+	}
+	return -1;
+}
+
+bool MenuBar::activateMnemonic(char32_t character)
+{
+	syncOpen();
+	if (openMenuIndex >= 0) {
+		if (Menu* open = menuAt(openMenuIndex)) {
+			if (open->activateMnemonic(character)) {
+				return true;
+			}
+		}
+	}
+	const int index = mnemonicIndex(character);
+	if (index < 0) {
+		return false;
+	}
+	openMenu(index);
+	return true;
+}
+
+bool MenuBar::keyPress(const KeyEvent& event)
+{
+	if (!event.pressed || hidden() || !getFlag(WidgetStateFlag::Enabled) || host == nullptr) {
+		return false;
+	}
+	syncOpen();
+	if (event.code == KeyCode::F10) {
+		if (openMenuIndex >= 0) {
+			closeMenu();
+			return true;
+		}
+		if (overflowOpen) {
+			overflowOpen = false;
+			host->close();
+			return true;
+		}
+		for (int index = 0; index < int(entries.size()); ++index) {
+			if (entries[std::size_t(index)].menu) {
+				openMenu(index);
+				return true;
+			}
+		}
+		return false;
+	}
+	if (hasModifier(event.modifiers, KeyModifier::Alt) && event.character != 0) {
+		return activateMnemonic(event.character);
+	}
+	return false;
+}
+
 
 bool MenuBar::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 					  std::uint8_t clicks)
@@ -993,6 +1341,15 @@ bool MenuBar::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_
 	syncOpen();
 	if (state == 0) {
 		return true;
+	}
+	if (hasOverflow()) {
+		const Gfx::PixelRect chevron = overflowRect();
+		const glm::fvec2 point = topLeft() + offset;
+		if (point.x >= chevron.x && point.x <= chevron.x + chevron.width && point.y >= chevron.y
+			&& point.y <= chevron.y + chevron.height) {
+			toggleOverflow();
+			return true;
+		}
 	}
 	const int title = titleAt(offset);
 	if (title < 0) {
@@ -1009,11 +1366,22 @@ bool MenuBar::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_
 void MenuBar::onPointerMove(const glm::fvec2& offset)
 {
 	syncOpen();
+	overflowHovered = false;
+	if (hasOverflow()) {
+		const Gfx::PixelRect chevron = overflowRect();
+		const glm::fvec2 point = topLeft() + offset;
+		if (point.x >= chevron.x && point.x <= chevron.x + chevron.width && point.y >= chevron.y
+			&& point.y <= chevron.y + chevron.height) {
+			overflowHovered = true;
+			hoveredTitle = -1;
+			return;
+		}
+	}
 	const int title = titleAt(offset);
 	hoveredTitle = title;
 	// Rolling along the bar with a menu down switches menus; this is the half the host cannot do
 	// for the bar, because motion is not a press.
-	if (openMenuIndex >= 0 && title >= 0 && title != openMenuIndex) {
+	if ((openMenuIndex >= 0 || overflowOpen) && title >= 0 && title != openMenuIndex) {
 		openMenu(title);
 	}
 }
@@ -1048,7 +1416,8 @@ void MenuBar::render(GuiRenderer& renderer)
 	}
 
 	const Text::TextAttributes attributes = titleAttributes();
-	for (int index = 0; index < int(entries.size()); ++index) {
+	const int visible = visibleTitleCount();
+	for (int index = 0; index < visible; ++index) {
 		const Gfx::PixelRect rect = titleRect(index);
 		if (rect.width <= 0.0f || rect.height <= 0.0f) {
 			continue;
@@ -1077,13 +1446,61 @@ void MenuBar::render(GuiRenderer& renderer)
 			}
 		}
 		if (textPainter) {
+			const ParsedCaption caption = parseCaption(entries[std::size_t(index)].title);
 			TextBlock block;
-			block.text = entries[std::size_t(index)].title;
+			block.text = caption.display;
 			block.attributes = attributes;
 			block.topLeft = topLeft;
 			block.bottomRight = bottomRight;
 			block.align = LabelAlign::Centre;
 			textPainter(block, renderer);
+			if (measurer) {
+				const float textWidth = measurer(caption.display, attributes).x;
+				const float textLeft = topLeft.x + (rect.width - textWidth) * 0.5f;
+				underlineMnemonic(renderer, caption, glm::fvec2(textLeft, topLeft.y), rect.height,
+								  attributes, measurer);
+			}
+		}
+	}
+	if (hasOverflow()) {
+		const Gfx::PixelRect rect = overflowRect();
+		if (rect.width > 0.0f && rect.height > 0.0f) {
+			const glm::fvec2 topLeft(rect.x, rect.y);
+			const glm::fvec2 bottomRight(rect.x + rect.width, rect.y + rect.height);
+			if (overflowOpen || overflowHovered) {
+				WidgetState bits = bit(WidgetStateFlag::Enabled);
+				if (overflowOpen) {
+					bits |= bit(WidgetStateFlag::Clicked);
+				} else {
+					bits |= bit(WidgetStateFlag::InMouseFocus);
+				}
+				bool highlightDrawn = false;
+				if (themedTheme != nullptr) {
+					if (const std::optional<ThemeSkin> skin =
+							themedTheme->skin(ThemeElement::MenuItem, bits)) {
+						if (skin->binding.texture != 0u) {
+							drawSkin(renderer, *skin, topLeft, bottomRight, glm::fvec4(1.0f));
+							highlightDrawn = true;
+						}
+					}
+				}
+				if (!highlightDrawn) {
+					ColouredQuad highlight;
+					highlight.topLeft = topLeft;
+					highlight.bottomRight = bottomRight;
+					highlight.colour = overflowOpen ? style.titleActive : style.titleHover;
+					renderer.render(highlight);
+				}
+			}
+			if (textPainter && !style.overflowCaption.empty()) {
+				TextBlock block;
+				block.text = style.overflowCaption;
+				block.attributes = attributes;
+				block.topLeft = topLeft;
+				block.bottomRight = bottomRight;
+				block.align = LabelAlign::Centre;
+				textPainter(block, renderer);
+			}
 		}
 	}
 }

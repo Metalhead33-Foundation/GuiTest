@@ -379,6 +379,19 @@ Rows keep the theme vocabulary: `MenuItem` is asked for `InMouseFocus` on the cu
 `Menu` element, the strip the `MenuBar` one. No new state bit was needed, and an unthemed menu falls
 back to `MenuStyle`/`MenuBarStyle`.
 
+A caption is also a **mnemonic**: `&File` paints as "File" with an underline under the `F`, and
+`&&` is a literal `&`. The parser lives next to the row renderer, so a menu item and a bar title use
+one rule. `Menu::activateMnemonic()` and `MenuBar::activateMnemonic()` are the programmatic route;
+`MenuBar::keyPress` consumes Alt+letter and F10, and an open menu gets the first refusal for its own
+rows before a sibling title is considered. The scene offers Alt/F10 to the first bar it finds, so a
+mnemonic works while a text field has focus.
+
+A bar whose titles do not fit does not spill them past its rectangle. It reserves
+`MenuBarStyle::overflowWidth` at the right for a chevron and builds a normal `Menu` of the hidden
+titles (`overflowMenu()`); choosing a row opens that title's menu. The chevron is hit-tested with the
+same press path as a title, and widening the bar makes the hidden titles visible again without a
+mode change.
+
 ## 11. A splitter divides; a tooltip is a clock
 
 A **splitter** is the first container whose children are placed by it rather than by the caller.
@@ -410,7 +423,11 @@ flipped below at the top edge and clamped to the window. Click-through is the co
 out of the input model: `onClick()` hides and returns **false**, and the scene hides it on every
 press, key and wheel, so the press still reaches the control underneath. The body is capped by
 `ToolTipStyle::maximumWidth`: the caption wraps at spaces, and a word wider than the body is broken
-on code points, so a hint cannot spill out of its frame. A title line and `ShowAlways` remain later.
+on code points, so a hint cannot spill out of its frame. A title line (`Widget::toolTipTitle()`) is
+drawn bold above the caption, and a title-only hint is valid. `Widget::setShowToolTipAlways(true)`
+maps the reference's `ShowAlways` to the policy this scene can express: the shown hint ignores
+`autoPopDelay` until the pointer leaves, because a single active scene has no inactive-window state
+to bypass.
 
 ## 12. Text selection is a range, not two carets
 
@@ -459,14 +476,15 @@ Unicode break table replaces it.
 
 1. **A general layout engine**: a parent pointer and an ordered child list in the tree, so `Dock`
    and `Anchor` can become properties of any widget; `DockPanel` is the container-level answer.
-2. **Menu and hint polish**: mnemonics and title overflow, a tooltip title line and `ShowAlways`.
-3. **Editor scrolling and word breaks**: horizontal scrolling and a Unicode break table.
+2. **Editor scrolling and word breaks**: horizontal scrolling and a Unicode break table.
+3. **Menu item glyphs**: check/radio marks and an icon column, which need an atlas part and no new
+   row model.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus (§10), the splitter, docking and the
-tooltip (§11), text selection, undo and word editing (§12), variable list row heights and row icons
-(§4), per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's
-keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` (§4.4), menus, mnemonics and overflow (§10), the
+splitter, docking and the tooltip, including its title line and `ShowAlways` (§11), text selection,
+undo and word editing (§12), variable list row heights and row icons (§4), per-cell list-view images
+and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
 
 Deferred on purpose, and worth writing down so it stays deferred: **item models**. A list view, a
 column view and a combo box can all be fed by one pure-virtual "give me row N" object, which is how

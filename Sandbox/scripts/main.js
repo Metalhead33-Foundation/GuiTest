@@ -27,6 +27,11 @@ function t(key) {
     return L[key] !== undefined ? L[key] : L.get(key);
 }
 
+/** A menu caption whose first letter is the mnemonic (`&Game`). */
+function mnemonic(key) {
+    return `&${t(key)}`;
+}
+
 // 1. The click sound. A missing file is not an error - `valid` is simply false and
 //    `play()` does nothing, which is exactly "play it if it exists".
 let clickSound = null;
@@ -100,7 +105,9 @@ function addButton(screen, captionKey, rect, options = {}) {
     const enabled = options.enabled ?? true;
     const button = new GUI.Button({
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, enabled,
-        tooltip: options.tooltip
+        tooltip: options.tooltip,
+        tooltipTitle: options.tooltipTitle,
+        showTooltipAlways: options.showTooltipAlways
     });
     // A disabled entry cannot be clicked, so its caption has to look the part. The
     // theme already carries a muted style for that job, which is why the *role*
@@ -169,6 +176,7 @@ const entries = [
     { key: 'menu_new_game', enabled: false },
     { key: 'menu_load_game', enabled: false },
     { key: 'menu_settings', enabled: true, tooltip: t('menu_settings_tooltip'),
+        tooltipTitle: t('menu_settings_title'), showTooltipAlways: true,
         onClick: () => showScreen('settings') },
     { key: 'menu_credits', enabled: false },
     { key: 'menu_exit', enabled: true, onClick: () => System.quit() }
@@ -178,7 +186,8 @@ let nextY = 160;
 for (const entry of entries) {
     addButton(screens.menu, entry.key,
         { x: COLUMN_X, y: nextY, width: BUTTON_WIDTH, height: BUTTON_HEIGHT },
-        { enabled: entry.enabled, tooltip: entry.tooltip, onClick: entry.onClick });
+        { enabled: entry.enabled, tooltip: entry.tooltip, tooltipTitle: entry.tooltipTitle,
+            showTooltipAlways: entry.showTooltipAlways, onClick: entry.onClick });
     nextY += ROW_PITCH;
 }
 
@@ -395,21 +404,21 @@ try {
         titleWidth: 120,
         menus: [
             {
-                title: t('menu_game'),
+                title: mnemonic('menu_game'),
                 items: [
-                    { text: t('menu_settings'), command: 'settings' },
-                    { text: t('menu_main_menu'), command: 'menu' },
+                    { text: mnemonic('menu_settings'), command: 'settings' },
+                    { text: mnemonic('menu_main_menu'), command: 'menu' },
                     { separator: true },
-                    { text: t('menu_exit'), command: 'quit' }
+                    { text: mnemonic('menu_exit'), command: 'quit' }
                 ]
             },
             {
-                title: t('menu_view'),
+                title: mnemonic('menu_view'),
                 items: [
-                    { text: t('menu_toggle_fullscreen'), command: 'fullscreen' },
+                    { text: mnemonic('menu_toggle_fullscreen'), command: 'fullscreen' },
                     { separator: true },
                     {
-                        text: t('menu_resolution_list'),
+                        text: mnemonic('menu_resolution_list'),
                         items: RESOLUTIONS.map(entry => ({
                             text: entry.label,
                             command: `resolution:${entry.width}x${entry.height}`
@@ -418,10 +427,10 @@ try {
                 ]
             },
             {
-                title: t('menu_help'),
+                title: mnemonic('menu_help'),
                 items: [
                     {
-                        text: t('menu_about'),
+                        text: mnemonic('menu_about'),
                         items: [
                             { text: t('credits_engine'), command: 'about:engine' },
                             { text: t('credits_fonts'), command: 'about:fonts' },

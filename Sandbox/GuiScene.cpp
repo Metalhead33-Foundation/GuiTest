@@ -16,6 +16,21 @@ constexpr std::size_t colourIndex(ButtonVisual visual) noexcept
 	return static_cast<std::size_t>(visual);
 }
 
+/** @brief The first menu bar in a render tree, or null. */
+Lotte::Gui::MenuBar* findMenuBar(Lotte::Gui::Renderable& node)
+{
+	if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(&node)) {
+		return bar;
+	}
+	Lotte::Gui::MenuBar* found = nullptr;
+	node.iterateOverChildren([&found](Lotte::Gui::Renderable& child) {
+		if (found == nullptr) {
+			found = findMenuBar(child);
+		}
+	});
+	return found;
+}
+
 } // namespace
 
 ScriptTexture::ScriptTexture(std::unique_ptr<Lotte::Gfx::WriteableTexture2D> newTexture,
@@ -954,6 +969,18 @@ bool GuiScene::handleKeyEvent(const Lotte::Gui::KeyEvent& event)
 	// edited before it opened.
 	if (popupWidget->isOpen() && popupWidget->keyPress(event)) {
 		return true;
+	}
+	// Alt+letter and F10 belong to the bar even when the focus is in a field: that is the whole
+	// point of a mnemonic. The popup above had the first refusal, so Alt+O inside an open File menu
+	// reached the row, not the bar's sibling titles.
+	if (event.pressed
+		&& (Lotte::Gui::hasModifier(event.modifiers, Lotte::Gui::KeyModifier::Alt)
+			|| event.code == Lotte::Gui::KeyCode::F10)) {
+		if (Lotte::Gui::MenuBar* bar = findMenuBar(root)) {
+			if (bar->keyPress(event)) {
+				return true;
+			}
+		}
 	}
 	// A popup that declined the key closed itself and stepped out of the way; the key carries on to
 	// the focus chain, which is what makes Tab leave a drop-down instead of being swallowed by it.

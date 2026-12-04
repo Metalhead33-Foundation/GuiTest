@@ -77,6 +77,7 @@ std::optional<Lotte::Gui::KeyCode> guiKeyCodeOf(SDL_Keycode symbol)
 	case SDLK_KP_ENTER: return Lotte::Gui::KeyCode::Enter;
 	case SDLK_TAB: return Lotte::Gui::KeyCode::Tab;
 	case SDLK_ESCAPE: return Lotte::Gui::KeyCode::Escape;
+	case SDLK_F10: return Lotte::Gui::KeyCode::F10;
 	default: return std::nullopt;
 	}
 }

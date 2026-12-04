@@ -40,14 +40,19 @@
  * readable. Captions come from the element's own text block, then the `Label` role, then the style -
  * the same three-step order a text field uses.
  *
+ * @section lte_menu_mnemonics Mnemonics
+ *
+ * A caption is the reference's ampersand syntax: `&File` is drawn as "File" with the `F` underlined,
+ * `&&` is a literal `&`, and the host can either call @ref Lotte::Gui::MenuBar::activateMnemonic or
+ * let the bar's `keyPress` see Alt+letter. While a menu is open, Alt+letter (or the bare letter) is
+ * first offered to that menu's rows, then to a sibling title; F10 opens the first menu and closes
+ * the open one. The parser is in the row renderer, so a menu item and a title use one rule.
+ *
  * @section lte_menu_deferred Deferred
  *
- * - Mnemonics (`&File`, Alt+F) and the F10/Alt entry into the bar need a caption parser and an Alt
- *   state; neither exists yet.
- * - A title row that does not fit the bar overflows into a drop-down (the tool-strip idea); the bar
- *   currently lets the last title run to its rectangle's end.
  * - Check and radio items, and an icon column: a row glyph is the same atlas-part problem a check
  *   box already solved, but nothing needs it yet.
+ * - Left/Right movement between bar titles (F10/Alt entry and the in-menu arrows are here).
  *
  * @section lte_menu_reuse What this is built from
  *
@@ -199,6 +204,10 @@ public:
 	void setCurrentIndex(int index);
 	/** @brief First row that is neither a separator nor disabled, or `-1`. */
 	int firstSelectableIndex() const noexcept;
+	/** @brief The row whose caption marks @p character as its mnemonic, or `-1`. */
+	int mnemonicIndex(char32_t character) const;
+	/** @brief Activates the row whose mnemonic is @p character; false when none matches. */
+	bool activateMnemonic(char32_t character);
 	///@}
 
 	/// @name The pop-up
@@ -325,6 +334,10 @@ struct MenuBarStyle {
 	float titleWidth = 0.0f;
 	/** @brief Width used when there is no measurer and @ref titleWidth is zero. */
 	float minimumTitleWidth = 72.0f;
+	/** @brief Width of the overflow button when some titles do not fit. */
+	float overflowWidth = 24.0f;
+	/** @brief Caption drawn on the overflow button; the chevron is UTF-8. */
+	std::string overflowCaption = "\xC2\xBB";
 	/** @brief Default bar height, in pixels (a scene still owns the rectangle). */
 	float barHeight = 28.0f;
 };
@@ -338,6 +351,11 @@ struct MenuBarStyle {
  * side has room); while one is open, moving onto another title switches menus and clicking another
  * title switches too, even though the host consumed that click - the host reports the dismissing
  * point through @ref Lotte::Gui::PopupHost::dismissedAt, which is exactly what the bar needs.
+ *
+ * Titles that do not fit the bar's rectangle do not spill past its edge: the bar reserves
+ * @ref Lotte::Gui::MenuBarStyle::overflowWidth at the right for a chevron, and the chevron opens a
+ * menu of the hidden titles. Choosing one opens that title's menu, so overflow is a second route to
+ * the same menus rather than a separate mode.
  */
 class MH_LOTTE_API MenuBar : public Widget
 {
@@ -375,6 +393,16 @@ public:
 	Gfx::PixelRect titleRect(int index) const;
 	/** @brief The rectangle the menu of @p index opens in, in window pixels. */
 	Gfx::PixelRect menuRect(int index) const;
+	/** @brief The first title that fits the bar, or the count when every title fits. */
+	int visibleTitleCount() const;
+	/** @brief True when at least one title is in the overflow menu. */
+	bool hasOverflow() const;
+	/** @brief The overflow chevron's rectangle, or an empty rectangle when none is needed. */
+	Gfx::PixelRect overflowRect() const;
+	/** @brief The menu of hidden titles, or null when every title fits. */
+	Menu* overflowMenu() const noexcept { return overflow.get(); }
+	/** @brief True while the overflow menu is the host's open level. */
+	bool isOverflowOpen() const noexcept { return overflowOpen; }
 	/** @brief The title under a widget-local point, or `-1`. */
 	int titleAt(const glm::fvec2& offset) const;
 	/** @brief Installs the surface the menus open on; null keeps them closed. */
@@ -391,6 +419,15 @@ public:
 	int openIndex() const;
 	/** @brief True when the menu at @p index is on the host's stack. */
 	bool isMenuOpen(int index) const;
+	/** @brief The title whose caption marks @p character as its mnemonic, or `-1`. */
+	int mnemonicIndex(char32_t character) const;
+	/**
+	 * @brief Opens the title whose mnemonic is @p character.
+	 *
+	 * With a menu down, the open menu's own rows get the first refusal (so Alt+O inside File can
+	 * choose Open); only then is the letter matched against the bar's titles.
+	 */
+	bool activateMnemonic(char32_t character);
 	/** @brief Default bar height from the style, for a wrapper that has no explicit height. */
 	float preferredBarHeight() const noexcept { return style.barHeight; }
 	///@}
@@ -400,7 +437,11 @@ public:
 	/** @brief The fallback look. */
 	const MenuBarStyle& menuBarStyle() const noexcept { return style; }
 	/** @brief Replaces the fallback look. */
-	void setMenuBarStyle(const MenuBarStyle& value) noexcept { style = value; }
+	void setMenuBarStyle(const MenuBarStyle& value) noexcept
+	{
+		style = value;
+		overflowFirst = -1;
+	}
 	/** @brief Installs the caption painter on the bar and every menu it owns. */
 	void setTextPainter(TextPainter value);
 	/** @brief The bar's caption painter. */
@@ -422,6 +463,8 @@ public:
 				 std::uint8_t clicks) override;
 	/** @brief Highlights the title under the pointer; switches menus while one is open. */
 	void onPointerMove(const glm::fvec2& offset) override;
+	/** @brief F10 opens/closes the first menu; Alt+letter opens the matching title. */
+	bool keyPress(const KeyEvent& event) override;
 	/** @brief Draws the strip and the titles. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief A bar is chrome, not a Tab stop. */
@@ -455,6 +498,12 @@ private:
 	Text::TextAttributes titleAttributes() const;
 	/** @brief The state bits a title's skin lookup uses. */
 	WidgetState titleState(int index) const noexcept;
+	/** @brief Rebuilds the hidden-title menu when the visible count or captions change. */
+	void refreshOverflow();
+	/** @brief Opens the chevron's menu, or closes it when it is already open. */
+	void toggleOverflow();
+	/** @brief The first title in the overflow menu, or `-1` when every title fits. */
+	int overflowFirstIndex() const;
 
 	/** @brief The titles and their menus. */
 	std::vector<Entry> entries;
@@ -466,6 +515,16 @@ private:
 	int hoveredTitle = -1;
 	/** @brief Title the dismissing press landed on, consumed by @ref Lotte::Gui::PopupHost::dismissed. */
 	int pendingTitle = -1;
+	/** @brief The menu of titles that do not fit, or null. */
+	std::shared_ptr<Menu> overflow;
+	/** @brief First title index in @ref overflow, or `-1`. */
+	int overflowFirst = -1;
+	/** @brief True while the chevron's menu is on the host. */
+	mutable bool overflowOpen = false;
+	/** @brief True while the pointer is over the chevron. */
+	bool overflowHovered = false;
+	/** @brief Opens the entry a row of @ref overflow names. */
+	Elv::Util::ScopedConnection<Menu*, int> overflowLink;
 	/** @brief Fallback look. */
 	MenuBarStyle style;
 	/** @brief Caption painter, applied to titles and menus. */

@@ -197,6 +197,23 @@ public:
 	/** @brief The hint a tooltip shows for this widget, or an empty string. */
 	const std::string& toolTip() const noexcept { return toolTipText; }
 	/**
+	 * @brief Sets the title line drawn above the hint, in the tooltip's stronger style.
+	 * @param title Title text; empty means a body-only hint.
+	 */
+	void setToolTipTitle(std::string title) { toolTipTitleText = std::move(title); }
+	/** @brief The title line of the hint, or an empty string. */
+	const std::string& toolTipTitle() const noexcept { return toolTipTitleText; }
+	/**
+	 * @brief Keeps the hint on screen while the pointer rests, ignoring the auto-pop timer.
+	 * @param value True for a hint that never fades on its own.
+	 *
+	 * The reference's `ShowAlways` is about a hint outliving its usual lifetime; a scene that is
+	 * always active has no "inactive window" to bypass, so the flag is exactly this policy.
+	 */
+	void setShowToolTipAlways(bool value) noexcept { toolTipAlways = value; }
+	/** @brief True when the hint ignores @ref ToolTipStyle::autoPopDelay. */
+	bool showToolTipAlways() const noexcept { return toolTipAlways; }
+	/**
 	 * @brief Gives or takes the keyboard focus.
 	 * @param value New focus.
 	 *
@@ -336,6 +353,10 @@ private:
 	KeyModifiers pointerModifiers_ = 0;
 	/** @brief Hint a tooltip shows for this widget; see @ref setToolTip. */
 	std::string toolTipText;
+	/** @brief The title line of the hint. */
+	std::string toolTipTitleText;
+	/** @brief Whether the hint ignores the auto-pop timer. */
+	bool toolTipAlways = false;
 	/** @brief Top-left corner in pixels. */
 	glm::fvec2 topLeft_ = glm::fvec2(0.0f);
 	/** @brief Bottom-right corner in pixels. */

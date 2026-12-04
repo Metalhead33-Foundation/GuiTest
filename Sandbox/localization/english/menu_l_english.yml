@@ -10,6 +10,7 @@ l_english:
  menu_load_game:0 "Load Game"
  menu_settings:0 "Settings"
  menu_settings_tooltip:0 "Open the settings screen."
+ menu_settings_title:0 "Settings"
  menu_credits:0 "Credits"
  menu_exit:0 "Exit"
  menu_back:0 "Back"

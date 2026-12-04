@@ -274,3 +274,61 @@ TEST_CASE("A tooltip wraps at its maximum width and breaks an over-wide word", "
 	REQUIRE(tip.isShown());
 	CHECK(tip.text() == "one two three four");
 }
+
+TEST_CASE("A tooltip title is a second line, and ShowAlways ignores the auto-pop",
+		  "[gui][tooltip][title]")
+{
+	ToolTip tip;
+	configure(tip);
+	Label target;
+	place(target, 100.0f, 100.0f, 200.0f, 130.0f);
+	target.setToolTip("body");
+	target.setToolTipTitle("Title");
+	target.setShowToolTipAlways(true);
+
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	CHECK(tip.title() == "Title");
+	CHECK(tip.text() == "body");
+	CHECK(tip.isShowAlways());
+	// Title 16 + gap 2 + body 16 + padding 8 + frame 2 = 44, taller than a body-only 26.
+	CHECK(tip.size().y == 44.0f);
+
+	RecordingPainter painter;
+	tip.setTextPainter(painter.painter());
+	SilentRenderer renderer;
+	tip.render(renderer);
+	REQUIRE(painter.blocks.size() == 2);
+	CHECK(painter.blocks[0].text == "Title");
+	CHECK(painter.blocks[0].attributes.bold);
+	CHECK(painter.blocks[1].text == "body");
+	CHECK(painter.blocks[0].topLeft.y < painter.blocks[1].topLeft.y);
+
+	// The auto-pop timer runs, but a ShowAlways hint stays put until the pointer leaves it.
+	tip.tick(3.0f);
+	CHECK(tip.isShown());
+
+	tip.hide();
+	target.setShowToolTipAlways(false);
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	CHECK_FALSE(tip.isShowAlways());
+	tip.tick(3.0f);
+	CHECK_FALSE(tip.isShown());
+
+	// A title with no body is still a hint, and renders exactly one block.
+	tip.hide();
+	target.setToolTip("");
+	target.setToolTipTitle("Only");
+	tip.hover(&target);
+	tip.tick(0.6f);
+	REQUIRE(tip.isShown());
+	CHECK(tip.title() == "Only");
+	CHECK(tip.text().empty());
+	painter.blocks.clear();
+	tip.render(renderer);
+	REQUIRE(painter.blocks.size() == 1);
+	CHECK(painter.blocks[0].text == "Only");
+}
