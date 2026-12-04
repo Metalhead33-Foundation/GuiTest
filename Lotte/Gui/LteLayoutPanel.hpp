@@ -100,6 +100,8 @@ public:
 	///@{
 	/** @brief Applies every child's dock/anchor properties. */
 	void layout() override;
+	/** @brief The size the docked children need, in their insertion order. */
+	glm::fvec2 preferredSize() const override;
 	/** @brief The fallback background. */
 	const LayoutPanelStyle& layoutPanelStyle() const noexcept { return style; }
 	/** @brief Replaces the fallback background. */

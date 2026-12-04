@@ -363,6 +363,27 @@ TEST_CASE("A progress bar fills a fraction of its track", "[gui][progress]")
 	CHECK(renderer.texturedQuads[0].binding.texture == 21u);
 }
 
+TEST_CASE("A progress bar marquee moves its band", "[gui][progress][marquee]")
+{
+	ProgressBar bar;
+	place(bar, 100.0f, 0.0f, 200.0f, 10.0f);
+	bar.setMarquee(true);
+	CHECK(bar.marquee());
+	bar.setMarqueeSpeed(0.5f);
+	CHECK(bar.marqueeSpeed() == 0.5f);
+	bar.advance(0.5f);
+	CHECK(bar.marqueePhase() == Catch::Approx(0.25f));
+	RecordingRenderer renderer;
+	bar.render(renderer);
+	REQUIRE(renderer.quads.size() == 2);
+	CHECK(renderer.quads[1].topLeft.x == Catch::Approx(117.5f));
+	CHECK(renderer.quads[1].bottomRight.x == Catch::Approx(147.5f));
+
+	bar.advance(2.0f);
+	CHECK(bar.marqueePhase() == Catch::Approx(0.25f)); // 1.25 wraps to 0.25
+}
+
+
 TEST_CASE("A group box owns children and draws its frame and title", "[gui][groupbox]")
 {
 	GroupBox group("Settings");

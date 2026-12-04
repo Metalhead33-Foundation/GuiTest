@@ -36,12 +36,93 @@ float ListView::contentTopInset() const noexcept
 	if (columnList.empty() || viewStyle.headerHeight <= 0.0f) {
 		return 0.0f;
 	}
-	return viewStyle.headerHeight;
+	const float blocks = columnBlockList.empty() ? 0.0f : std::max(viewStyle.blockHeaderHeight, 0.0f);
+	return blocks + viewStyle.headerHeight;
 }
 
 void ListView::setColumns(std::vector<ListViewColumn> columns)
 {
 	columnList = std::move(columns);
+	columnOrderIndex.clear();
+	rebuildColumnOrder();
+	columnBlockList.clear();
+}
+
+void ListView::rebuildColumnOrder()
+{
+	const int count = columnCount();
+	if (int(columnOrderIndex.size()) == count) {
+		std::vector<bool> seen(std::size_t(std::max(count, 0)), false);
+		bool valid = true;
+		for (int value : columnOrderIndex) {
+			if (value < 0 || value >= count || seen[std::size_t(value)]) {
+				valid = false;
+				break;
+			}
+			seen[std::size_t(value)] = true;
+		}
+		if (valid) {
+			return;
+		}
+	}
+	columnOrderIndex.resize(std::size_t(std::max(count, 0)));
+	for (int index = 0; index < count; ++index) {
+		columnOrderIndex[std::size_t(index)] = index;
+	}
+}
+
+void ListView::setColumnOrder(std::vector<int> order)
+{
+	columnOrderIndex = std::move(order);
+	rebuildColumnOrder();
+}
+
+void ListView::setColumnBlocks(std::vector<ListViewColumnBlock> blocks)
+{
+	columnBlockList = std::move(blocks);
+}
+
+bool ListView::moveColumn(int from, int to)
+{
+	if (from < 0 || from >= columnCount() || to < 0 || to >= columnCount() || from == to) {
+		return false;
+	}
+	const auto found = std::find(columnOrderIndex.begin(), columnOrderIndex.end(), from);
+	if (found == columnOrderIndex.end()) {
+		return false;
+	}
+	columnOrderIndex.erase(found);
+	columnOrderIndex.insert(columnOrderIndex.begin() + to, from);
+	return true;
+}
+
+void ListView::columnBlockRect(int index, float& left, float& right) const
+{
+	if (index < 0 || index >= int(columnBlockList.size())) {
+		left = right = 0.0f;
+		return;
+	}
+	const ListViewColumnBlock& block = columnBlockList[std::size_t(index)];
+	const int first = std::max(block.firstColumn, 0);
+	const int count = block.columnCount > 0 ? block.columnCount : columnCount() - first;
+	float spanLeft = 0.0f;
+	float spanRight = 0.0f;
+	bool any = false;
+	for (int column = first; column < first + std::max(count, 0); ++column) {
+		float columnLeft = 0.0f;
+		float columnRight = 0.0f;
+		columnRect(column, columnLeft, columnRight);
+		if (!any) {
+			spanLeft = columnLeft;
+			spanRight = columnRight;
+			any = true;
+		} else {
+			spanLeft = std::min(spanLeft, columnLeft);
+			spanRight = std::max(spanRight, columnRight);
+		}
+	}
+	left = spanLeft;
+	right = spanRight;
 }
 
 void ListView::setColumnWidth(int index, float width)
@@ -65,9 +146,17 @@ void ListView::columnRect(int index, float& left, float& right) const
 		right = end;
 		return;
 	}
-	// Widths are measured from the rows' own left edge, and the first column that asked for nothing
-	// takes the rest: that is the whole layout algorithm, and it needs no measuring pass because a
-	// column is a fixed width by definition.
+	int position = -1;
+	for (int display = 0; display < columnCount(); ++display) {
+		if (columnOrderIndex[std::size_t(display)] == index) {
+			position = display;
+			break;
+		}
+	}
+	if (position < 0) {
+		left = right = end;
+		return;
+	}
 	float x = start;
 	float fixed = 0.0f;
 	for (int column = 0; column < columnCount(); ++column) {
@@ -76,20 +165,21 @@ void ListView::columnRect(int index, float& left, float& right) const
 		}
 	}
 	const float remaining = std::max(end - start - fixed, 0.0f);
-	for (int column = 0; column < index; ++column) {
-		const float width = columnList[std::size_t(column)].width > 0.0f
+	const auto widthOf = [&](int column) {
+		return columnList[std::size_t(column)].width > 0.0f
 			? columnList[std::size_t(column)].width : remaining;
-		x += width;
+	};
+	for (int display = 0; display < position; ++display) {
+		x += widthOf(columnOrderIndex[std::size_t(display)]);
 	}
-	const float own = columnList[std::size_t(index)].width > 0.0f
-		? columnList[std::size_t(index)].width : remaining;
 	left = x;
-	right = std::min(x + own, end);
+	right = std::min(x + widthOf(index), end);
 }
 
 int ListView::columnAt(float x) const
 {
-	for (int column = 0; column < columnCount(); ++column) {
+	for (int display = 0; display < columnCount(); ++display) {
+		const int column = columnOrderIndex[std::size_t(display)];
 		float left = 0.0f;
 		float right = 0.0f;
 		columnRect(column, left, right);
@@ -102,10 +192,77 @@ int ListView::columnAt(float x) const
 
 int ListView::rowCount() const
 {
+	if (!groupList.empty()) {
+		return int(displayRows.size());
+	}
 	if (model()) {
 		return ListBox::rowCount();
 	}
 	return virtualMode ? virtualRowCount : int(cellRows.size());
+}
+
+void ListView::setGroups(std::vector<ListViewGroup> groups)
+{
+	groupList = std::move(groups);
+	rebuildDisplayRows();
+	clampView();
+}
+
+void ListView::rebuildDisplayRows()
+{
+	displayRows.clear();
+	displayGroups.clear();
+	if (groupList.empty()) {
+		return;
+	}
+	const int items = model() ? ListBox::rowCount()
+		: (virtualMode ? virtualRowCount : int(cellRows.size()));
+	std::vector<bool> assigned(std::size_t(std::max(items, 0)), false);
+	for (int groupIndex = 0; groupIndex < int(groupList.size()); ++groupIndex) {
+		const ListViewGroup& group = groupList[std::size_t(groupIndex)];
+		if (!group.header.empty()) {
+			displayRows.push_back(-1);
+			displayGroups.push_back(groupIndex);
+		}
+		for (int row : group.rows) {
+			if (row >= 0 && row < items && !assigned[std::size_t(row)]) {
+				assigned[std::size_t(row)] = true;
+				displayRows.push_back(row);
+				displayGroups.push_back(groupIndex);
+			}
+		}
+	}
+	// A row the caller did not group is still shown, after the groups, rather than silently lost.
+	for (int row = 0; row < items; ++row) {
+		if (!assigned[std::size_t(row)]) {
+			displayRows.push_back(row);
+			displayGroups.push_back(-1);
+		}
+	}
+}
+
+int ListView::itemRow(int displayRow) const noexcept
+{
+	if (displayRow < 0 || displayRow >= int(displayRows.size())) {
+		return -1;
+	}
+	return displayRows[std::size_t(displayRow)];
+}
+
+int ListView::displayRowOfItem(int itemRowIndex) const noexcept
+{
+	for (std::size_t index = 0; index < displayRows.size(); ++index) {
+		if (displayRows[index] == itemRowIndex) {
+			return int(index);
+		}
+	}
+	return -1;
+}
+
+bool ListView::isGroupRow(int displayRow) const noexcept
+{
+	return displayRow >= 0 && displayRow < int(displayRows.size())
+		&& displayRows[std::size_t(displayRow)] < 0;
 }
 
 void ListView::setVirtualRows(int count, RowProvider provider)
@@ -117,6 +274,7 @@ void ListView::setVirtualRows(int count, RowProvider provider)
 	drawnCellsRow = -1;
 	drawnCells.clear();
 	cellIcons.clear();
+	rebuildDisplayRows();
 	// The selection is a set sized to the rows, so a new count has to re-clamp it: a source that
 	// shrank cannot leave a selected row that no longer exists.
 	clampView();
@@ -131,6 +289,8 @@ void ListView::setModel(std::shared_ptr<const ItemModel> value)
 	drawnCellsRow = -1;
 	drawnCells.clear();
 	ListBox::setModel(std::move(value));
+	rebuildDisplayRows();
+	clampView();
 }
 
 const std::vector<std::string>& ListView::cellsOf(int index) const
@@ -157,6 +317,17 @@ const std::vector<std::string>& ListView::cellsOf(int index) const
 const std::string& ListView::rowText(int index) const
 {
 	static const std::string empty;
+	if (!groupList.empty()) {
+		if (index < 0 || index >= int(displayRows.size())) {
+			return empty;
+		}
+		const int group = displayGroups[std::size_t(index)];
+		if (displayRows[std::size_t(index)] < 0) {
+			return group >= 0 && group < int(groupList.size())
+				? groupList[std::size_t(group)].header : empty;
+		}
+		index = displayRows[std::size_t(index)];
+	}
 	const std::vector<std::string>& cells = cellsOf(index);
 	return cells.empty() ? empty : cells.front();
 }
@@ -169,6 +340,8 @@ void ListView::setRows(std::vector<std::vector<std::string>> rows)
 	cellRows = std::move(rows);
 	cellIcons.clear();
 	syncRowTexts();
+	rebuildDisplayRows();
+	clampView();
 }
 
 void ListView::syncRowTexts()
@@ -191,6 +364,12 @@ void ListView::setCellText(int row, int column, std::string text)
 	if (virtualMode || model() || row < 0 || row >= rowCount() || column < 0) {
 		return;
 	}
+	if (!groupList.empty()) {
+		if (isGroupRow(row)) {
+			return;
+		}
+		row = itemRow(row);
+	}
 	std::vector<std::string>& cells = cellRows[std::size_t(row)];
 	if (column >= int(cells.size())) {
 		cells.resize(std::size_t(column) + 1u);
@@ -207,6 +386,12 @@ const std::string& ListView::cellText(int row, int column) const
 	if (row < 0 || row >= rowCount() || column < 0) {
 		return empty;
 	}
+	if (!groupList.empty()) {
+		if (isGroupRow(row)) {
+			return column == 0 ? rowText(row) : empty;
+		}
+		row = itemRow(row);
+	}
 	const std::vector<std::string>& cells = cellsOf(row);
 	return column < int(cells.size()) ? cells[std::size_t(column)] : empty;
 }
@@ -220,6 +405,12 @@ void ListView::setCellIcon(int row, int column, const ListRowIcon& icon)
 {
 	if (row < 0 || row >= rowCount() || column < 0 || column >= columnCount()) {
 		return;
+	}
+	if (!groupList.empty()) {
+		if (isGroupRow(row)) {
+			return;
+		}
+		row = itemRow(row);
 	}
 	if (!icon.visible()) {
 		cellIcons.erase(cellKey(row, column));
@@ -236,6 +427,12 @@ void ListView::clearCellIcons()
 const ListRowIcon& ListView::cellIcon(int row, int column) const noexcept
 {
 	static const ListRowIcon empty;
+	if (!groupList.empty()) {
+		if (isGroupRow(row)) {
+			return empty;
+		}
+		row = itemRow(row);
+	}
 	const auto found = cellIcons.find(cellKey(row, column));
 	return found == cellIcons.end() ? empty : found->second;
 }
@@ -259,6 +456,12 @@ bool ListView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 				columnClicked(column);
 			}
 		}
+		return true;
+	}
+	const int displayRow = indexAt(offset);
+	if (isGroupRow(displayRow)) {
+		// A group caption is not an item; a press on it must not move the selection to a row that
+		// is not in the source.
 		return true;
 	}
 	return ListBox::onClick(offset, button, state, clicks);
@@ -303,8 +506,36 @@ void ListView::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
 	const glm::fvec2 headerMin = topLeft;
 	const glm::fvec2 headerMax(topLeft.x + (bottomRight.x - topLeft.x), topLeft.y + inset);
 	fill(renderer, headerMin, headerMax, viewStyle.headerBackground);
+	float headerTop = headerMin.y;
+	if (!columnBlockList.empty() && viewStyle.blockHeaderHeight > 0.0f) {
+		const float blockHeight = std::max(viewStyle.blockHeaderHeight, 0.0f);
+		const glm::fvec2 blockMax(headerMax.x, headerMin.y + blockHeight);
+		fill(renderer, headerMin, blockMax, viewStyle.blockBackground);
+		for (int block = 0; block < int(columnBlockList.size()); ++block) {
+			float left = 0.0f;
+			float right = 0.0f;
+			columnBlockRect(block, left, right);
+			const std::string& caption = columnBlockList[std::size_t(block)].caption;
+			if (rowPainter() && !caption.empty()) {
+				TextBlock text;
+				text.text = fitText(caption, attributes, right - left - 2.0f * viewStyle.columnPadding);
+				text.attributes = attributes;
+				text.attributes.colour = viewStyle.blockText;
+				text.topLeft = glm::fvec2(left + viewStyle.columnPadding, headerMin.y);
+				text.bottomRight = glm::fvec2(right - viewStyle.columnPadding, blockMax.y);
+				text.align = LabelAlign::Centre;
+				rowPainter()(text, renderer);
+			}
+			if (viewStyle.separators && block > 0) {
+				fill(renderer, glm::fvec2(left, headerMin.y), glm::fvec2(left + 1.0f, blockMax.y),
+					 viewStyle.separator);
+			}
+		}
+		headerTop = blockMax.y;
+	}
 
-	for (int column = 0; column < columnCount(); ++column) {
+	for (int display = 0; display < columnCount(); ++display) {
+		const int column = columnOrderIndex[std::size_t(display)];
 		float left = 0.0f;
 		float right = 0.0f;
 		columnRect(column, left, right);
@@ -314,13 +545,13 @@ void ListView::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
 			block.text = fitText(caption, attributes, right - left - 2.0f * viewStyle.columnPadding);
 			block.attributes = attributes;
 			block.attributes.colour = viewStyle.headerText;
-			block.topLeft = glm::fvec2(left + viewStyle.columnPadding, headerMin.y);
+			block.topLeft = glm::fvec2(left + viewStyle.columnPadding, headerTop);
 			block.bottomRight = glm::fvec2(right - viewStyle.columnPadding, headerMax.y);
 			block.align = columnList[std::size_t(column)].align;
 			rowPainter()(block, renderer);
 		}
-		if (viewStyle.separators && column > 0) {
-			fill(renderer, glm::fvec2(left, headerMin.y), glm::fvec2(left + 1.0f, headerMax.y),
+		if (viewStyle.separators && display > 0) {
+			fill(renderer, glm::fvec2(left, headerTop), glm::fvec2(left + 1.0f, headerMax.y),
 				 viewStyle.separator);
 		}
 	}
@@ -336,19 +567,38 @@ void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 {
 	(void)selected;
 	const TextPainter& painter = rowPainter();
-	if (!painter || index < 0 || index >= rowCount() || columnList.empty()) {
+	if (!painter || index < 0 || index >= rowCount()) {
+		return;
+	}
+	if (isGroupRow(index)) {
+		fill(renderer, topLeft, bottomRight, viewStyle.groupBackground);
+		const std::string& header = rowText(index);
+		if (!header.empty()) {
+			TextBlock block;
+			block.text = header;
+			block.attributes = attributes;
+			block.attributes.colour = viewStyle.groupText;
+			block.topLeft = glm::fvec2(topLeft.x + viewStyle.columnPadding, topLeft.y);
+			block.bottomRight = glm::fvec2(bottomRight.x - viewStyle.columnPadding,
+				bottomRight.y);
+			painter(block, renderer);
+		}
+		return;
+	}
+	if (columnList.empty()) {
 		return;
 	}
 	if (viewStyle.separators) {
-		for (int column = 1; column < columnCount(); ++column) {
+		for (int display = 1; display < columnCount(); ++display) {
 			float left = 0.0f;
 			float right = 0.0f;
-			columnRect(column, left, right);
+			columnRect(columnOrderIndex[std::size_t(display)], left, right);
 			fill(renderer, glm::fvec2(left, topLeft.y), glm::fvec2(left + 1.0f, bottomRight.y),
 				 viewStyle.separator);
 		}
 	}
-	for (int column = 0; column < columnCount(); ++column) {
+	for (int display = 0; display < columnCount(); ++display) {
+		const int column = columnOrderIndex[std::size_t(display)];
 		const std::string& cell = cellText(index, column);
 		float left = 0.0f;
 		float right = 0.0f;

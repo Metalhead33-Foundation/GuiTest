@@ -416,3 +416,42 @@ TEST_CASE("A list view reads its cells from an item model", "[gui][listview][mod
 	view.setCellText(0, 0, "changed");
 	CHECK(view.cellText(0, 0) == "Alpha");
 }
+
+TEST_CASE("A list view groups rows and reorders columns", "[gui][listview][groups]")
+{
+	ListView view;
+	ListViewStyle style;
+	style.headerHeight = 24.0f;
+	style.blockHeaderHeight = 20.0f;
+	style.separators = false;
+	view.setListViewStyle(style);
+	view.setPosition(glm::fvec2(0.0f), glm::fvec2(300.0f, 220.0f));
+	view.setColumns({ { "Name", 100.0f, LabelAlign::Left },
+					  { "Value", 80.0f, LabelAlign::Left } });
+	view.setRows({ { "zero", "0" }, { "one", "1" }, { "two", "2" } });
+	view.setGroups({ { "Group", { 2, 0 } } });
+	REQUIRE(view.rowCount() == 4);
+	CHECK(view.isGroupRow(0));
+	CHECK_FALSE(view.isGroupRow(1));
+	CHECK(view.itemText(0) == "Group");
+	CHECK(view.itemText(1) == "two");
+	CHECK(view.cellText(2, 0) == "zero");
+	CHECK(view.itemText(3) == "one");
+
+	view.moveColumn(1, 0);
+	CHECK(view.columnOrder() == std::vector<int> { 1, 0 });
+	float left = 0.0f;
+	float right = 0.0f;
+	view.columnRect(1, left, right);
+	CHECK(left == 5.0f);
+	view.columnRect(0, left, right);
+	CHECK(left == 85.0f);
+
+	view.setColumnBlocks({ { "Both", 0, 0 } });
+	glm::fvec2 topLeft;
+	glm::fvec2 bottomRight;
+	view.rowRect(0, topLeft, bottomRight);
+	CHECK(topLeft.y >= 44.0f);
+	view.columnBlockRect(0, left, right);
+	CHECK(right - left == 180.0f);
+}

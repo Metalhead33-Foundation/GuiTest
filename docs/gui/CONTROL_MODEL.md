@@ -86,6 +86,18 @@ selection, but `rowRect()` and `indexAt()` map that row to `(column, row-in-colu
 sideways and the wheel becomes horizontal; the vertical scroll indicator is suppressed because there
 is nothing vertical to indicate.
 
+**A list view layers presentation on the same rows.** `ListViewGroup` inserts a group header into
+the row mapping, so a group is a display row that is not an item: `rowText()`/`cellText()` map it,
+selection never lands on it, and group headers paint with their own colour. `columnOrder` is a
+permutation from display position to logical column: `columnRect()`, `columnAt()` and the painters all
+walk it, so reordering never rewrites cell storage. `ListViewColumnBlock` is the second header band:
+a spanning caption above a run of columns, with its own height added to `contentTopInset()`.
+
+**`ItemModel` here is a row-source seam, not the deferred model stack.** It answers
+`count`/`text`/`icon`/`height`/`cells` and is enough for a document page or a script array;
+`QAbstractItemModel`-shaped indexes, roles, proxies and change notifications remain deferred (the
+plan is below).
+
 The selection itself is a **set**, with one bit per row, and `SelectionMode` is the policy over it:
 `NoSelection` (the current row is only the keyboard position), `One` (a drop-down), `MultiSimple` (a
 press toggles) and `MultiExtended` (Shift ranges from an anchor, Control toggles, a plain press picks
@@ -224,10 +236,54 @@ A **lazy node** says it may have children through `TreeNode::childLoader` before
 loader once and replaces the child vector; a loader that returns none leaves a leaf and the expansion
 is refused. Collapsing and reopening never calls it again, and selection identity is still the node.
 
+**Checks, type-ahead and dragging are tree policies over the same rows.** A check box is a reserved
+gutter before the expander; toggling one runs a tri-state propagation through descendants and up the
+parents, with `checkStateChanged`. `typeAhead()` matches visible captions by prefix and restarts from
+the last character when a longer prefix dies. `beginDrag()`/`updateDrag()`/`drop()` expose the gesture
+without a windowing dependency; `moveNode()` detaches and re-inserts the shared node and refuses a
+drop into its own descendant. The persistent selection set is keyed by node, so folding an ancestor
+does not lose the selection: reopening restores it while the folded parent only holds the cursor.
+
 The tab strip is the other half of "pages": `Tabber` already owns its pages and switches their
 visibility through the `RadioGroup` that owns the exclusive headers. The missing half was the
 keyboard, and the strip now answers Left/Right/Home/End (plus Ctrl+Tab when the focus policy lets the
-chord through).
+chord through). Alignment, multiline wrapping and a close glyph are layout/style, not a second strip:
+`TabAlignment` chooses the edge, `multiline` shares the width across rows, and a close press emits
+`tabCloseRequested` so the host owns removal.
+
+**The smaller controls follow the same pattern.** `CheckedListBox` is a list plus a check gutter and
+tri-state marks; `ComboBoxMode::Simple` draws the same `ListBox` inline below the header instead of
+opening it on the pop-up host; `Slider` draws tick lines from its range; `ProgressBar` has a marquee
+band moved by `advance(dt)`. None of them introduces a second row or range engine.
+
+**Sizing is a widget contract now.** `preferredSize()` defaults to the union of a composite's
+children, Label/Button measure their content and `LayoutPanel` sums docked edges; `setAutoSize(true)`
+calls `adjustSize()`. `BoundsSpecified` narrows a geometry assignment to X/Y/Width/Height, which is
+what a resize gesture or a hosted layout transaction needs instead of replacing all four edges.
+
+### 4.6 Deferred: the Qt-shaped item-model stack
+
+The `ItemModel` above is deliberately only a **row source**: flat count/text/icon/height/cells with an
+explicit `refreshModel()`. The full model stack is deferred, and the intended shape is:
+
+- `AbstractItemModel`: stable `ItemIndex` (model + row + column + internal id), `parent()`,
+  `rowCount()`, `columnCount()`, `data(index, role)` and `flags()`.
+- `AbstractListModel` and `AbstractTableModel` as narrow defaults over that interface.
+- `AbstractProxyModel` with sort/filter mapping and `mapToSource()`/`mapFromSource()`.
+- Change notifications as signals (`modelReset`, `rowsInserted`, `rowsRemoved`, `dataChanged`) instead
+  of the current `refreshModel()` re-clamp. A view subscribes with `Elv::Util::ScopedConnection`.
+
+The flat row source remains the fast path for script arrays and simple pages. A full `ItemModel` is
+not retrofitted into `ListBox` until a second view needs shared selection/role semantics.
+
+**ComboBox and that model.** A later `ComboBox::setModel(shared_ptr<AbstractItemModel>, int column)`
+would read the current item from a model column, clamp a stale current index on `modelReset`, and keep
+the existing string path as `setItems()`. The inline `Simple` mode already proves the two-surface
+split; it is not a model feature and does not depend on the deferred stack.
+
+**Binding.** `BindingList` + `CurrencyManager` is the one-way change stack: the list owns rows, the
+manager owns a cursor, and both are explicit. A property-level two-way binding (a widget property
+writing back into a model, with guards against feedback) is later; a view never silently writes.
 
 ## 5. Input rules
 
@@ -586,27 +642,32 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 ## 13. What is next, in order
 
-1. **`ListView` groups, column reordering and a second column block**: the detail view, virtual
-   rows and per-cell images are in place; these are presentation extensions, not row-engine gaps.
-2. **Tree drag-and-drop, check boxes and selection that survives a collapse**: lazy loading is in
-   place; these are host policies over `nodeAt()`.
-3. **`AutoSize`/`PreferredSize` for controls beyond a label or a button**: the layout pass places
-   docked/anchored children; intrinsic sizing for every composite is a separate contract.
+1. **The Qt-shaped item-model stack**: `QAbstractItemModel`-equivalent indexes, list/table defaults,
+   proxy mapping and reset/insert/remove/data-changed signals (§4.6). The current `ItemModel` is a
+   flat row source and stays the fast path.
+2. **ComboBox model binding and two-way binding**: a model column for `ComboBox`, and a property
+   binding with feedback guards. `BindingList`/`CurrencyManager` deliberately stop at one-way
+   notification.
+3. **Composite `AutoSize` beyond `LayoutPanel`**: Label/Button measure, and `LayoutPanel` sums docked
+   edges; every custom composite still has to state its own `preferredSize()`.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
-(§4.2), column measurement (§4.3), `AutoSize` for label/button (§4.4), menus, mnemonics, overflow, row
-glyphs, merges, the merge coordinator and command routing (§10), the splitter, docking, anchoring,
-`LayoutPanel`, the parent pointer, `layoutTree`, suspension, root parentage/z-order/root layout and
-the tooltip (title, icon, textured balloon, per-widget delays and `ShowAlways`) (§11), text selection,
-undo, word editing (with the Unicode range table and `WordSegmenter`/`DictionarySegmenter`), horizontal
-scrolling, the right-click menu and the pointer cursor (§12), variable list row heights, row icons,
-`ItemModel`/`StringItemModel`, `MultiColumn` and lazy tree children (§4), per-cell list-view images and
-tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard (§4.5).
+(§4.2), column measurement (§4.3), `AutoSize` for label/button/composites (§4.4), menus, mnemonics,
+overflow, row glyphs, merges, the merge coordinator and command routing (§10), the splitter, docking,
+anchoring, `LayoutPanel`, the parent pointer, `layoutTree`, suspension, root parentage/z-order/root
+layout and the tooltip (title, icon, textured balloon, per-widget delays and `ShowAlways`) (§11), text
+selection, undo, word editing (with the Unicode range table and `WordSegmenter`/`DictionarySegmenter`),
+horizontal scrolling, the right-click menu and the pointer cursor (§12), variable list row heights, row
+icons, `ItemModel`/`StringItemModel`, `MultiColumn`, lazy tree children, list-view groups/column
+reorder/column blocks, tree checks/type-ahead/drag/persistent selection, `CheckedListBox`, simple
+`ComboBox`, tab alignment/multiline/close, slider ticks, progress marquee and `BoundsSpecified` (§4),
+per-cell list-view images and tooltip wrapping (§4.1/§11), the tree and the tab strip's keyboard
+(§4.5).
 
-Deferred on purpose, and worth writing down so it stays deferred: **a binding stack**. `ItemModel`
-gives the list a lazy row source, but there is no `CurrencyManager`, no change-notification graph and
-no two-way binding; a host that mutates its store calls `refreshModel()`. That is enough for a script
-object or a database page without making every widget depend on an observable model.
+Deferred on purpose, and worth writing down so it stays deferred: **the full model/proxy stack and
+two-way binding**. `BindingList`/`CurrencyManager` is the one-way change stack; a host that mutates
+its model calls `refreshModel()`, and a view never silently writes. The intended Qt-style shape is in
+§4.6.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
@@ -618,6 +679,8 @@ usable in-game GUI.
   `LteListBox.hpp`, `LteComboBox.hpp`, `LteSkinDraw.hpp`, `LteFocusRouter.hpp`,
   `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`,
   `LteDockPanel.hpp`, `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
+  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteBinding.hpp`, `LteSlider.hpp`,
+  `LteProgressBar.hpp`, `LteTabber.hpp`,
   `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`, `LteWordBreak.hpp` - the declarations
   this note describes.
 - `Lotte/Gui/LteTheme.hpp` - the element/state vocabulary and the text roles.

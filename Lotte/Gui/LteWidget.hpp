@@ -75,6 +75,29 @@ inline constexpr WidgetState WidgetStateMask = 0x1fu;
 /** @brief Number of possible state combinations, including the empty state. */
 inline constexpr std::size_t WidgetStateCount = std::size_t(WidgetStateMask) + 1u;
 
+/** @brief Which edges of a bounds assignment a setter should touch. */
+enum class BoundsSpecified : std::uint8_t {
+	NoBounds = 0,                 /**< Keep every edge. */
+	X = 1u << 0,              /**< Replace the left edge. */
+	Y = 1u << 1,              /**< Replace the top edge. */
+	Width = 1u << 2,          /**< Replace the width, keeping the left edge. */
+	Height = 1u << 3,         /**< Replace the height, keeping the top edge. */
+	All = 0x0f               /**< Replace the whole rectangle. */
+};
+
+/** @brief Combines two bounds flags. */
+constexpr BoundsSpecified operator|(BoundsSpecified left, BoundsSpecified right) noexcept
+{
+	return static_cast<BoundsSpecified>(static_cast<std::uint8_t>(left)
+		| static_cast<std::uint8_t>(right));
+}
+
+/** @brief Tests whether one bounds edge is selected. */
+constexpr bool hasBoundsFlag(BoundsSpecified flags, BoundsSpecified flag) noexcept
+{
+	return (static_cast<std::uint8_t>(flags) & static_cast<std::uint8_t>(flag)) != 0;
+}
+
 /** @brief The small mark a tooltip can show beside its title. */
 enum class ToolTipIcon : std::uint8_t {
 	NoIcon,  /**< No icon column. */
@@ -218,6 +241,32 @@ public:
 	 * @param newBottomRight New bottom-right corner in pixels.
 	 */
 	void setPosition(const glm::fvec2& newTopLeft, const glm::fvec2& newBottomRight);
+	/**
+	 * @brief Replaces only the selected edges of the rectangle.
+	 * @param position Requested top-left corner; its axes are read only for `X`/`Y`.
+	 * @param extent Requested size; its axes are read only for `Width`/`Height`.
+	 * @param specified Edges to replace; unselected edges keep their current value.
+	 */
+	void setBounds(const glm::fvec2& position, const glm::fvec2& extent,
+				   BoundsSpecified specified);
+
+	/// @name Auto size
+	///@{
+	/**
+	 * @brief The size this widget wants for its content.
+	 *
+	 * The default is the current size when the widget has no children, and the union of its
+	 * children's extents otherwise. A leaf with a measurable caption overrides it (Label and
+	 * Button do), and a composite with a layout contract overrides it with that contract's answer.
+	 */
+	virtual glm::fvec2 preferredSize() const;
+	/** @brief True when the widget follows @ref preferredSize. */
+	virtual bool autoSize() const noexcept { return autoSizeEnabled; }
+	/** @brief Enables auto sizing and, when enabled, applies @ref adjustSize immediately. */
+	virtual void setAutoSize(bool value);
+	/** @brief Resizes to @ref preferredSize while keeping the top-left corner. */
+	virtual void adjustSize();
+	///@}
 
 	/**
 	 * @brief True when @p point lies inside the rectangle.
@@ -461,6 +510,8 @@ private:
 	AnchorStyles anchorStyles = 0;
 	/** @brief Outstanding suspendLayout calls. */
 	int layoutSuspensions = 0;
+	/** @brief Whether @ref preferredSize follows content. */
+	bool autoSizeEnabled = false;
 	/** @brief The mask the margins below were captured for. */
 	AnchorStyles capturedAnchors = 0;
 	/** @brief Margins from the parent's four edges, captured for @ref capturedAnchors. */

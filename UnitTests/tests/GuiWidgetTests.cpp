@@ -10,6 +10,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/LteGuiRootNode.hpp>
+#include <Lotte/Gui/LteLabel.hpp>
 #include <Lotte/Gui/LteTexturedWidget.hpp>
 #include <Lotte/Gui/LteTheme.hpp>
 #include <array>
@@ -390,5 +391,28 @@ TEST_CASE("Theme exposes optional skins, text styles and metrics", "[gui][theme]
 	const ThemeMetrics defaultMetrics;
 	CHECK(defaultMetrics.borderWidth == 0.0f);
 	CHECK(defaultMetrics.cornerRadius == 0.0f);
+}
+
+TEST_CASE("BoundsSpecified replaces only the edges it names", "[gui][widget][bounds]")
+{
+	Label label;
+	label.setPosition(glm::fvec2(10.0f, 20.0f), glm::fvec2(110.0f, 60.0f));
+	label.setBounds(glm::fvec2(0.0f, 0.0f), glm::fvec2(30.0f, 40.0f),
+		BoundsSpecified::X | BoundsSpecified::Width);
+	CHECK(label.topLeft() == glm::fvec2(0.0f, 20.0f));
+	CHECK(label.bottomRight() == glm::fvec2(30.0f, 60.0f));
+
+	label.setBounds(glm::fvec2(5.0f, 7.0f), glm::fvec2(80.0f, 25.0f),
+		BoundsSpecified::Height);
+	CHECK(label.topLeft() == glm::fvec2(0.0f, 20.0f));
+	CHECK(label.bottomRight() == glm::fvec2(30.0f, 45.0f));
+
+	label.setBounds(glm::fvec2(1.0f, 2.0f), glm::fvec2(3.0f, 4.0f),
+		BoundsSpecified::NoBounds);
+	CHECK(label.topLeft() == glm::fvec2(0.0f, 20.0f));
+	CHECK(label.bottomRight() == glm::fvec2(30.0f, 45.0f));
+
+	CHECK(hasBoundsFlag(BoundsSpecified::All, BoundsSpecified::Height));
+	CHECK_FALSE(hasBoundsFlag(BoundsSpecified::X, BoundsSpecified::Y));
 }
 

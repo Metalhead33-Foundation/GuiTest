@@ -34,6 +34,7 @@
 #include <Lotte/Gui/LteButton.hpp>
 #include <Lotte/Gui/LteCheckBox.hpp>
 #include <Lotte/Gui/LteGuiRenderer.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/Gui/LteWidget.hpp>
 #include <Elvavena/Util/ElvSignal.hpp>
 #include <glm/glm.hpp>
@@ -45,14 +46,34 @@
 namespace Lotte {
 namespace Gui {
 
+/** @brief Which edge the tab strip sits on. */
+enum class TabAlignment : std::uint8_t {
+	Top,    /**< Strip above the pages. */
+	Bottom, /**< Strip below the pages. */
+	Left,   /**< Strip left of the pages. */
+	Right   /**< Strip right of the pages. */
+};
+
 /** @brief The look a tabber falls back to. */
 struct TabberStyle {
 	/** @brief Strip background. */
 	glm::fvec4 strip { 0.12f, 0.13f, 0.16f, 1.0f };
-	/** @brief Strip height in pixels. */
+	/** @brief Strip height in pixels (also the strip width for Left/Right). */
 	float tabHeight = 28.0f;
 	/** @brief Gap between two headers, in pixels. */
 	float tabGap = 2.0f;
+	/** @brief Edge the strip occupies. */
+	TabAlignment alignment = TabAlignment::Top;
+	/** @brief Wrap headers into further rows when they do not fit. */
+	bool multiline = false;
+	/** @brief Smallest header width before a multiline strip wraps. */
+	float minTabWidth = 52.0f;
+	/** @brief Draw a close glyph on each header. */
+	bool closable = false;
+	/** @brief Size of the close glyph box. */
+	float closeSize = 10.0f;
+	/** @brief Close glyph colour. */
+	glm::fvec4 closeColour { 0.82f, 0.80f, 0.72f, 1.0f };
 };
 
 /** @brief A tab strip with one visible page per tab. */
@@ -108,6 +129,10 @@ public:
 	void setTheme(const Theme* theme);
 	/** @brief The header button of one tab, or null. */
 	Button* header(int index) noexcept;
+	/** @brief The header rectangle of one tab, in window pixels. */
+	Gfx::PixelRect tabHeaderRect(int index) const;
+	/** @brief The close glyph rectangle of one tab, in window pixels. */
+	Gfx::PixelRect closeRect(int index) const;
 	///@}
 
 	/// @name Widget
@@ -131,6 +156,8 @@ public:
 
 	/** @brief Emitted with the new index whenever the visible page changes. */
 	Elv::Util::Signal<Tabber*, int> currentChanged;
+	/** @brief Emitted when a close glyph is pressed; the host decides whether to remove the tab. */
+	Elv::Util::Signal<int> tabCloseRequested;
 
 protected:
 	/** @brief No animation. */

@@ -51,8 +51,17 @@
 namespace Lotte {
 namespace Gui {
 
+/** @brief How the combo presents its list. */
+enum class ComboBoxMode : std::uint8_t {
+	DropDown,     /**< Editable-looking header with a pop-up list. */
+	DropDownList, /**< Header is a selector; the list still pops up. */
+	Simple        /**< The list is inline below the header and always visible. */
+};
+
 /** @brief The look a combo box falls back to. */
 struct ComboBoxStyle {
+	/** @brief Presentation mode. */
+	ComboBoxMode mode = ComboBoxMode::DropDownList;
 	/**
 	 * @brief Height of the header band, in pixels.
 	 *
@@ -167,6 +176,10 @@ public:
 	const ComboBoxStyle& comboBoxStyle() const noexcept { return style; }
 	/** @brief Replaces the fallback look and relayouts. */
 	void setComboBoxStyle(const ComboBoxStyle& value);
+	/** @brief How the list is presented. */
+	ComboBoxMode mode() const noexcept { return style.mode; }
+	/** @brief Switches modes; leaving Simple closes any pop-up. */
+	void setMode(ComboBoxMode value);
 	/** @brief Installs the painter the header and the rows use. */
 	void setTextPainter(TextPainter painter);
 	/** @brief Draws the header and the list through a theme. */
@@ -208,6 +221,10 @@ protected:
 private:
 	/** @brief The header band in window pixels. */
 	Gfx::PixelRect headerRect() const;
+	/** @brief The inline list rectangle in Simple mode. */
+	Gfx::PixelRect simpleListRect() const;
+	/** @brief Places the inline list from the current rectangle. */
+	void layoutSimpleList();
 	/** @brief Updates the header caption and emits when @p index differs from the current one. */
 	void applyCurrent(int index);
 

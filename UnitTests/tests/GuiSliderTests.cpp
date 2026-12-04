@@ -23,12 +23,13 @@ class RecordingRenderer : public GuiRenderer {
 public:
 	std::vector<ColouredQuad> quads;
 	std::vector<ColouredTexturedQuad> texturedQuads;
+	std::vector<ColouredLine> lines;
 
 	void render(const ColouredQuad& target) override { quads.push_back(target); }
 	void render(const GradientQuad& target) override { (void)target; }
 	void render(const ColouredTriangle& target) override { (void)target; }
 	void render(const GradientTriangle& target) override { (void)target; }
-	void render(const ColouredLine& target) override { (void)target; }
+	void render(const ColouredLine& target) override { lines.push_back(target); }
 	void render(const GradientLine& target) override { (void)target; }
 	void render(const TexturedQuad& target) override { (void)target; }
 	void render(const ColouredTexturedQuad& target) override { texturedQuads.push_back(target); }
@@ -299,3 +300,24 @@ TEST_CASE("A slider without a thumb maps the pointer across the whole track", "[
 	REQUIRE(renderer.texturedQuads[1].binding.texture == 13u);
 }
 
+TEST_CASE("A slider draws the ticks its range and style ask for", "[gui][slider][ticks]")
+{
+	Slider slider;
+	slider.setPosition(glm::fvec2(0.0f), glm::fvec2(200.0f, 40.0f));
+	slider.setRange(0.0f, 10.0f);
+	slider.setTickFrequency(5.0f);
+	CHECK(slider.tickFrequency() == 5.0f);
+	slider.setTickStyle(SliderTickStyle::BothTicks);
+	CHECK(slider.tickStyle() == SliderTickStyle::BothTicks);
+	RecordingRenderer renderer;
+	slider.render(renderer);
+	CHECK(renderer.lines.size() == 6u); // 0, 5, 10 on both sides
+	slider.setTickStyle(SliderTickStyle::AboveTick);
+	renderer.lines.clear();
+	slider.render(renderer);
+	CHECK(renderer.lines.size() == 3u);
+	slider.setTickFrequency(0.0f);
+	renderer.lines.clear();
+	slider.render(renderer);
+	CHECK(renderer.lines.empty());
+}

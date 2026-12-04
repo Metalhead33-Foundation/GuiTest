@@ -93,6 +93,8 @@ SOURCES += \
     Gui/LteMenu.cpp \
     Gui/LteMenuMergeCoordinator.cpp \
     Gui/LteMenuCommandRouter.cpp \
+    Gui/LteCheckedListBox.cpp \
+    Gui/LteBinding.cpp \
     Gui/LteSkinDraw.cpp \
     Gui/LtePopupHost.cpp \
     Gui/LteProgressBar.cpp \
@@ -181,6 +183,9 @@ HEADERS += \
     Gui/LteMenu.hpp \
     Gui/LteMenuMergeCoordinator.hpp \
     Gui/LteMenuCommandRouter.hpp \
+    Gui/LteCheckState.hpp \
+    Gui/LteCheckedListBox.hpp \
+    Gui/LteBinding.hpp \
     Gui/LteSkinDraw.hpp \
     Gui/LtePopupHost.hpp \
     Gui/LteDial.hpp \

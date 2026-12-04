@@ -47,6 +47,8 @@ struct ProgressBarStyle {
 	glm::fvec4 track { 0.12f, 0.14f, 0.19f, 1.0f };
 	/** @brief Filled portion when unthemed. */
 	glm::fvec4 fill { 0.55f, 0.70f, 0.35f, 1.0f };
+	/** @brief Width of the marquee band as a fraction of the track. */
+	float marqueeWidth = 0.30f;
 };
 
 /** @brief A bar whose filled length is a fraction of its range. */
@@ -69,6 +71,18 @@ public:
 	float value() const noexcept { return storedValue; }
 	/** @brief Position of the fill's end in `[0, 1]`. */
 	float fraction() const noexcept;
+	/** @brief True when the bar shows a moving indeterminate band instead of a fraction. */
+	bool marquee() const noexcept { return marqueeMode; }
+	/** @brief Enables the marquee; the stored value is kept but not drawn. */
+	void setMarquee(bool enabled) noexcept;
+	/** @brief Marquee travel per second, in track widths. */
+	float marqueeSpeed() const noexcept { return marqueeRate; }
+	/** @brief Replaces the marquee speed; negative values clamp to zero. */
+	void setMarqueeSpeed(float value) noexcept { marqueeRate = value > 0.0f ? value : 0.0f; }
+	/** @brief Current marquee position in `[0, 1]`. */
+	float marqueePhase() const noexcept { return marqueePosition; }
+	/** @brief Advances the marquee by @p deltaSeconds (the host's frame clock). */
+	void advance(float deltaSeconds) { timedUpdate(deltaSeconds); }
 	///@}
 
 	/// @name Appearance
@@ -113,6 +127,12 @@ private:
 	float storedValue = 0.0f;
 	/** @brief Direction the bar fills in. */
 	ProgressOrientation barOrientation = ProgressOrientation::Horizontal;
+	/** @brief True for the indeterminate marquee. */
+	bool marqueeMode = false;
+	/** @brief Marquee travel per second. */
+	float marqueeRate = 0.35f;
+	/** @brief Marquee position in `[0, 1]`. */
+	float marqueePosition = 0.0f;
 	/** @brief Fallback colours. */
 	ProgressBarStyle style;
 	/** @brief Theme the bar draws through, or null. */

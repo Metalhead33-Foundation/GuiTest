@@ -63,6 +63,14 @@ enum class SliderOrientation : std::uint8_t {
 	Vertical    /**< Minimum at the bottom edge. */
 };
 
+/** @brief Where a slider draws its tick marks. */
+enum class SliderTickStyle : std::uint8_t {
+	NoTickMarks, /**< No marks. */
+	AboveTick,   /**< Above a horizontal groove / left of a vertical one. */
+	BelowTick,   /**< Below / right. */
+	BothTicks    /**< Both sides. */
+};
+
 /**
  * @brief The look a slider falls back to when no theme skin is available.
  *
@@ -83,6 +91,10 @@ struct SliderStyle {
 	float thumbExtent = 0.80f;
 	/** @brief Groove size along the short axis, as a fraction of that axis. */
 	float grooveThickness = 0.45f;
+	/** @brief Tick length in pixels. */
+	float tickSize = 4.0f;
+	/** @brief Tick colour. */
+	glm::fvec4 tick { 0.72f, 0.68f, 0.50f, 1.0f };
 };
 
 /**
@@ -126,6 +138,14 @@ public:
 	 * Emits @ref valueChanged only when the stored value actually changes.
 	 */
 	void setValue(float newValue);
+	/** @brief Value step between tick marks; zero disables ticks. */
+	float tickFrequency() const noexcept { return tickStep; }
+	/** @brief Replaces the tick step; negative values clamp to zero. */
+	void setTickFrequency(float value) noexcept { tickStep = value > 0.0f ? value : 0.0f; }
+	/** @brief Where ticks are drawn. */
+	SliderTickStyle tickStyle() const noexcept { return ticks; }
+	/** @brief Replaces the tick placement. */
+	void setTickStyle(SliderTickStyle value) noexcept { ticks = value; }
 	/** @brief The current value. */
 	float value() const noexcept { return range.value(); }
 	/** @brief Position of the thumb in `[0, 1]`. */
@@ -307,6 +327,10 @@ private:
 	float thumbCentre = 0.5f;
 	/** @brief Direction the control travels in. */
 	SliderOrientation sliderOrientation = SliderOrientation::Horizontal;
+	/** @brief Value step between ticks; zero means none. */
+	float tickStep = 0.0f;
+	/** @brief Tick placement. */
+	SliderTickStyle ticks = SliderTickStyle::NoTickMarks;
 	/** @brief Fallback colours and proportions. */
 	SliderStyle style;
 	/** @brief Theme this slider draws through; null keeps @ref style. */

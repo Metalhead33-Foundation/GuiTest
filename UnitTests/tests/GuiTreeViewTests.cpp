@@ -292,3 +292,103 @@ TEST_CASE("A lazy tree asks for children only on the first expansion", "[gui][tr
 	CHECK_FALSE(tree.isExpanded(empty.get()));
 	CHECK_FALSE(empty->hasChildren());
 }
+
+TEST_CASE("A tree check state propagates through children and parents", "[gui][tree][check]")
+{
+	TreeView tree;
+	tree.setCheckBoxes(true);
+	auto root = TreeNode::make("root");
+	auto a = TreeNode::make("a");
+	auto b = TreeNode::make("b");
+	root->children = { a, b };
+	tree.addRoot(root);
+	CHECK(tree.checkBoxes());
+	tree.setNodeCheckState(a.get(), CheckState::Checked);
+	CHECK(tree.nodeCheckState(a.get()) == CheckState::Checked);
+	CHECK(tree.nodeCheckState(root.get()) == CheckState::Indeterminate);
+	tree.setNodeCheckState(b.get(), CheckState::Checked);
+	CHECK(tree.nodeCheckState(root.get()) == CheckState::Checked);
+	CHECK(tree.checkedNodes().size() == 3u);
+	tree.setNodeCheckState(root.get(), CheckState::Unchecked);
+	CHECK(tree.nodeCheckState(a.get()) == CheckState::Unchecked);
+	CHECK(tree.nodeCheckState(b.get()) == CheckState::Unchecked);
+	CHECK(tree.checkedNodes().empty());
+}
+
+TEST_CASE("Dragging a tree node moves it and emits a drop", "[gui][tree][drag]")
+{
+	TreeView tree;
+	tree.setDragDropEnabled(true);
+	auto left = TreeNode::make("left");
+	auto right = TreeNode::make("right");
+	auto child = TreeNode::make("child");
+	left->children = { child };
+	tree.addRoot(left);
+	tree.addRoot(right);
+	left->expanded = true;
+	tree.setExpanded(left.get(), true);
+	int drops = 0;
+	tree.itemDropped.connect([&drops](TreeView*, TreeNode*, TreeNode*, TreeDropPosition) {
+		++drops;
+	});
+	tree.beginDrag(child.get());
+	REQUIRE(tree.dragSource() == child.get());
+	REQUIRE(tree.updateDrag(right.get(), TreeDropPosition::On));
+	CHECK(tree.drop());
+	CHECK(drops == 1);
+	CHECK(left->children.empty());
+	REQUIRE(right->children.size() == 1u);
+	CHECK(right->children.front().get() == child.get());
+
+	// A node cannot be dropped into its own descendant.
+	auto branch = TreeNode::make("branch");
+	auto leaf = TreeNode::make("leaf");
+	branch->children = { leaf };
+	tree.addRoot(branch);
+	CHECK_FALSE(tree.moveNode(branch.get(), leaf.get(), TreeDropPosition::On));
+}
+
+TEST_CASE("Tree type-ahead selects by prefix and can restart", "[gui][tree][typeahead]")
+{
+	TreeView tree;
+	auto alpha = TreeNode::make("Alpha");
+	auto beta = TreeNode::make("Beta");
+	auto bravo = TreeNode::make("Bravo");
+	tree.addRoot(alpha);
+	tree.addRoot(beta);
+	tree.addRoot(bravo);
+	CHECK(tree.typeAhead("B"));
+	CHECK(tree.currentNode() == beta.get());
+	CHECK(tree.typeAhead("r"));
+	CHECK(tree.currentNode() == bravo.get());
+	tree.clearTypeAhead();
+	CHECK(tree.typeAhead("A"));
+	CHECK(tree.currentNode() == alpha.get());
+}
+
+TEST_CASE("A selected tree node survives collapsing its ancestor", "[gui][tree][selection]")
+{
+	TreeView tree;
+	tree.setSelectionMode(SelectionMode::MultiExtended);
+	auto root = TreeNode::make("root");
+	auto child = TreeNode::make("child");
+	root->children = { child };
+	tree.addRoot(root);
+	tree.setExpanded(root.get(), true);
+	REQUIRE(tree.rowOf(child.get()) >= 0);
+	CHECK(tree.rowOf(child.get()) == 1);
+
+	tree.setCurrentNode(child.get());
+	CHECK(tree.isSelected(tree.rowOf(child.get())));
+	CHECK(tree.selectedIndices().size() == 1u);
+	CHECK(tree.selectedIndices().front() == 1);
+	tree.setExpanded(root.get(), false);
+	CHECK(tree.rowOf(child.get()) == -1);
+	CHECK(tree.selectedCount() == 0); // the cursor is on the parent; the selection stays hidden
+	tree.setExpanded(root.get(), true);
+	REQUIRE(tree.rowOf(child.get()) >= 0);
+	CHECK(tree.selectedCount() == 1);
+	CHECK(tree.selectedIndices().size() == 1u);
+	CHECK(tree.selectedIndices().front() == tree.rowOf(child.get()));
+	CHECK(tree.isSelected(tree.rowOf(child.get())));
+}

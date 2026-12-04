@@ -1,6 +1,7 @@
 #include <Lotte/Gui/LteProgressBar.hpp>
 #include <Lotte/Gui/LteSkinDraw.hpp>
 #include <algorithm>
+#include <cmath>
 
 namespace Lotte {
 namespace Gui {
@@ -41,6 +42,14 @@ bool ProgressBar::onClick(const glm::fvec2& offset, std::uint8_t button, std::ui
 	(void)state;
 	(void)clicks;
 	return false;
+}
+
+void ProgressBar::setMarquee(bool enabled) noexcept
+{
+	marqueeMode = enabled;
+	if (enabled) {
+		marqueePosition = 0.0f;
+	}
 }
 
 void ProgressBar::render(GuiRenderer& renderer)
@@ -89,7 +98,18 @@ void ProgressBar::render(GuiRenderer& renderer)
 
 	glm::fvec2 fillTopLeft = minimum;
 	glm::fvec2 fillBottomRight = maximum;
-	if (barOrientation == ProgressOrientation::Horizontal) {
+	if (marqueeMode) {
+		const float band = glm::clamp(style.marqueeWidth, 0.02f, 1.0f);
+		if (barOrientation == ProgressOrientation::Horizontal) {
+			const float travel = (maximum.x - minimum.x) * (1.0f - band);
+			fillTopLeft.x = minimum.x + travel * marqueePosition;
+			fillBottomRight.x = fillTopLeft.x + (maximum.x - minimum.x) * band;
+		} else {
+			const float travel = (maximum.y - minimum.y) * (1.0f - band);
+			fillBottomRight.y = maximum.y - travel * marqueePosition;
+			fillTopLeft.y = fillBottomRight.y - (maximum.y - minimum.y) * band;
+		}
+	} else if (barOrientation == ProgressOrientation::Horizontal) {
 		fillBottomRight.x = minimum.x + (maximum.x - minimum.x) * amount;
 	} else {
 		// Bottom-up: the fill grows from the bottom edge, which is the pixel-space maximum y.
@@ -117,9 +137,10 @@ void ProgressBar::iterateOverChildren(const ConstChildIterator& iterator) const
 
 void ProgressBar::timedUpdate(float deltaSeconds)
 {
-	(void)deltaSeconds;
-	// TODO(indeterminate bars): a marquee mode is a quality tier, and it needs the frame clock the
-	// GUI loop does not own yet.
+	if (hidden() || !marqueeMode || marqueeRate <= 0.0f) {
+		return;
+	}
+	marqueePosition = std::fmod(marqueePosition + deltaSeconds * marqueeRate, 1.0f);
 }
 
 } // namespace Gui

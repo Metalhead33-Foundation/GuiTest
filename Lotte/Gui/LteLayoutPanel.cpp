@@ -224,6 +224,41 @@ Widget* LayoutPanel::childAt(const glm::fvec2& point) const
 	return nullptr;
 }
 
+glm::fvec2 LayoutPanel::preferredSize() const
+{
+	float width = 0.0f;
+	float height = 0.0f;
+	for (const Child& child : childList) {
+		const Widget* widget = child.widget.get();
+		if (widget == nullptr || widget->hidden()) {
+			continue;
+		}
+		const DockStyle dock = widget->dock();
+		const glm::fvec2 wanted = widget->preferredSize();
+		const glm::fvec2 extent = glm::abs(widget->size());
+		switch (dock) {
+		case DockStyle::Top:
+		case DockStyle::Bottom:
+			height += widget->dockSize() > 0.0f ? widget->dockSize() : wanted.y;
+			width = std::max(width, wanted.x);
+			break;
+		case DockStyle::Left:
+		case DockStyle::Right:
+			width += widget->dockSize() > 0.0f ? widget->dockSize() : wanted.x;
+			height = std::max(height, wanted.y);
+			break;
+		case DockStyle::Fill:
+		case DockStyle::NoDock:
+			width = std::max(width, widget->dockSize() > 0.0f
+				? widget->dockSize() : std::max(wanted.x, extent.x));
+			height = std::max(height, wanted.y);
+			break;
+		}
+	}
+	return glm::max(glm::fvec2(width, height), glm::fvec2(0.0f));
+}
+
+
 bool LayoutPanel::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 						  std::uint8_t clicks)
 {

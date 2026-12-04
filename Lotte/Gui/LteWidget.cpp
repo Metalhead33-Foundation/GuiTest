@@ -73,6 +73,52 @@ void Widget::setPosition(const glm::fvec2& newTopLeft, const glm::fvec2& newBott
 	positionChanged(this, topLeft_, bottomRight_);
 }
 
+void Widget::setBounds(const glm::fvec2& position, const glm::fvec2& extent,
+					   BoundsSpecified specified)
+{
+	glm::fvec2 minimum = topLeft_;
+	glm::fvec2 maximum = bottomRight_;
+	if (hasBoundsFlag(specified, BoundsSpecified::X)) {
+		minimum.x = position.x;
+	}
+	if (hasBoundsFlag(specified, BoundsSpecified::Y)) {
+		minimum.y = position.y;
+	}
+	if (hasBoundsFlag(specified, BoundsSpecified::Width)) {
+		maximum.x = minimum.x + extent.x;
+	}
+	if (hasBoundsFlag(specified, BoundsSpecified::Height)) {
+		maximum.y = minimum.y + extent.y;
+	}
+	setPosition(minimum, maximum);
+}
+
+glm::fvec2 Widget::preferredSize() const
+{
+	const glm::fvec2 origin = topLeft();
+	glm::fvec2 extent = size();
+	iterateOverChildren([&origin, &extent](const Renderable& child) {
+		if (const auto* widget = dynamic_cast<const Widget*>(&child)) {
+			const glm::fvec2 far = widget->bottomRight() - origin;
+			extent = glm::max(extent, far);
+		}
+	});
+	return glm::max(extent, glm::fvec2(0.0f));
+}
+
+void Widget::setAutoSize(bool value)
+{
+	autoSizeEnabled = value;
+	if (autoSizeEnabled) {
+		adjustSize();
+	}
+}
+
+void Widget::adjustSize()
+{
+	setPosition(topLeft(), topLeft() + preferredSize());
+}
+
 void Widget::layout()
 {
 	if (hidden() || layoutSuspended()) {

@@ -48,10 +48,44 @@ struct ListViewColumn {
 	LabelAlign align = LabelAlign::Left;
 };
 
+/** @brief A named row group; the view inserts its header before the listed rows. */
+struct ListViewGroup {
+	/** @brief Header caption, drawn across the row. */
+	std::string header;
+	/** @brief Item rows in this group, in display order; invalid indices are ignored. */
+	std::vector<int> rows;
+};
+
+/**
+ * @brief A spanning caption above a run of columns: the list view's second header block.
+ *
+ * The per-column captions remain the second band; this block is the top band that groups them
+ * (``Contact`` over First/Last, ``Address`` over Street/City). A view without blocks has only the
+ * ordinary header, so the feature costs one empty vector.
+ */
+struct ListViewColumnBlock {
+	/** @brief Caption drawn across the run. */
+	std::string caption;
+	/** @brief First logical column in the run. */
+	int firstColumn = 0;
+	/** @brief Number of logical columns covered; zero means "through the last column". */
+	int columnCount = 0;
+};
+
 /** @brief The parts of a list view that a plain list does not have. */
 struct ListViewStyle {
 	/** @brief Height of the header strip, in pixels; zero hides the header entirely. */
 	float headerHeight = 24.0f;
+	/** @brief Height of the optional spanning column-block band above the header. */
+	float blockHeaderHeight = 20.0f;
+	/** @brief Fill of the block band. */
+	glm::fvec4 blockBackground { 0.16f, 0.18f, 0.25f, 1.0f };
+	/** @brief Caption colour of the block band. */
+	glm::fvec4 blockText { 0.98f, 0.94f, 0.82f, 1.0f };
+	/** @brief Fill of a row-group header. */
+	glm::fvec4 groupBackground { 0.18f, 0.20f, 0.27f, 1.0f };
+	/** @brief Caption colour of a row-group header. */
+	glm::fvec4 groupText { 0.94f, 0.90f, 0.78f, 1.0f };
 	/** @brief Fill of the header strip. */
 	glm::fvec4 headerBackground { 0.20f, 0.22f, 0.30f, 1.0f };
 	/** @brief Caption colour of the header. */
@@ -107,6 +141,18 @@ public:
 	 * @return Column index, or `-1` when the point is past the last column.
 	 */
 	int columnAt(float x) const;
+	/** @brief Replaces the logical display order; must be a permutation of the columns. */
+	void setColumnOrder(std::vector<int> order);
+	/** @brief The logical column at each display position. */
+	const std::vector<int>& columnOrder() const noexcept { return columnOrderIndex; }
+	/** @brief Moves logical column @p from to display position @p to. */
+	bool moveColumn(int from, int to);
+	/** @brief Replaces the spanning column-block captions; empty removes the band. */
+	void setColumnBlocks(std::vector<ListViewColumnBlock> blocks);
+	/** @brief The column blocks, left to right. */
+	const std::vector<ListViewColumnBlock>& columnBlocks() const noexcept { return columnBlockList; }
+	/** @brief Horizontal extent of one column block, in widget-local pixels. */
+	void columnBlockRect(int index, float& left, float& right) const;
 	///@}
 
 	/// @name Rows and cells
@@ -119,6 +165,12 @@ public:
 	 * anything that expects a list.
 	 */
 	void setRows(std::vector<std::vector<std::string>> rows);
+	/** @brief Replaces the row groups; empty restores one flat row list. */
+	void setGroups(std::vector<ListViewGroup> groups);
+	/** @brief The row groups, in display order. */
+	const std::vector<ListViewGroup>& groups() const noexcept { return groupList; }
+	/** @brief True when a display row is a group header rather than an item row. */
+	bool isGroupRow(int displayRow) const noexcept;
 	/** @brief Replaces the row source with a shared model; it clears the virtual block. */
 	void setModel(std::shared_ptr<const ItemModel> value) override;
 	/** @brief Number of rows: the stored ones, or the virtual source's count. */
@@ -221,9 +273,27 @@ private:
 						float width) const;
 	/** @brief The map key of one cell. */
 	static std::uint64_t cellKey(int row, int column) noexcept;
+	/** @brief Rebuilds @ref displayRows from the groups, or clears it when flat. */
+	void rebuildDisplayRows();
+	/** @brief The item row behind a display row, or `-1` for a group header. */
+	int itemRow(int displayRow) const noexcept;
+	/** @brief The display row of an item row, or `-1` when it is not displayed. */
+	int displayRowOfItem(int itemRow) const noexcept;
+	/** @brief Resets a missing or invalid column order to the identity permutation. */
+	void rebuildColumnOrder();
 
 	/** @brief Columns, left to right. */
 	std::vector<ListViewColumn> columnList;
+	/** @brief Logical column at each display position; identity until reordered. */
+	std::vector<int> columnOrderIndex;
+	/** @brief Optional spanning captions above the column header. */
+	std::vector<ListViewColumnBlock> columnBlockList;
+	/** @brief Optional row groups. */
+	std::vector<ListViewGroup> groupList;
+	/** @brief Display rows: `-1` is a group header, otherwise an item row. */
+	std::vector<int> displayRows;
+	/** @brief Group index of each display row, or `-1` for an ungrouped item. */
+	std::vector<int> displayGroups;
 	/** @brief One vector of cell texts per row. */
 	std::vector<std::vector<std::string>> cellRows;
 	/** @brief Header and separator look. */

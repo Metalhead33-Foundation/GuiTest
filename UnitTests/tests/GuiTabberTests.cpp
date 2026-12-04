@@ -217,3 +217,44 @@ TEST_CASE("A tabber's strip selects tabs with the keyboard", "[gui][tabber]")
 	tabber.setFlag(false, WidgetStateFlag::Enabled);
 	CHECK_FALSE(tabber.keyPress(press(KeyCode::Right)));
 }
+
+TEST_CASE("A tab strip can sit on another edge, wrap and close", "[gui][tabber][layout]")
+{
+	Tabber tabber;
+	tabber.setPosition(glm::fvec2(0.0f), glm::fvec2(100.0f, 200.0f));
+	TabberStyle style;
+	style.alignment = TabAlignment::Bottom;
+	style.tabHeight = 20.0f;
+	style.multiline = false;
+	tabber.setTabberStyle(style);
+	tabber.addTab("A");
+	tabber.addTab("B");
+	auto first = tabber.tabHeaderRect(0);
+	CHECK(first.y == 180.0f);
+	CHECK(first.x == 0.0f);
+	CHECK(first.width == 49.0f);
+
+	style.multiline = true;
+	style.minTabWidth = 40.0f;
+	tabber.setTabberStyle(style);
+	tabber.addTab("C");
+	tabber.addTab("D");
+	first = tabber.tabHeaderRect(0);
+	const auto third = tabber.tabHeaderRect(2);
+	CHECK(first.y == 158.0f);
+	CHECK(third.y == 180.0f);
+	CHECK(third.x == 0.0f);
+
+	style.closable = true;
+	style.multiline = false;
+	tabber.setTabberStyle(style);
+	int closeRequests = 0;
+	tabber.tabCloseRequested.connect([&closeRequests](int index) {
+		closeRequests += index + 1;
+	});
+	const auto close = tabber.closeRect(1);
+	CHECK(close.width > 0.0f);
+	const glm::fvec2 point(close.x + close.width * 0.5f, close.y + close.height * 0.5f);
+	CHECK(tabber.onClick(point, 0, 1, 1));
+	CHECK(closeRequests == 2);
+}

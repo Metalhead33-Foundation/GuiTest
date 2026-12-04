@@ -229,6 +229,46 @@ void Slider::render(GuiRenderer& renderer)
 		renderer.render(quad);
 	}
 
+	// Ticks are part of the groove's axis: they are drawn before the fill and the thumb so a live
+	// thumb still covers the tick it sits on.
+	if (tickStep > 0.0f && ticks != SliderTickStyle::NoTickMarks) {
+		const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+		const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+		const float span = std::max(maximum.x - minimum.x, maximum.y - minimum.y);
+		if (span > 0.0f) {
+			const int count = int(std::floor((range.maximum - range.minimum) / tickStep));
+			const auto drawTick = [&](float fraction, bool above) {
+				ColouredLine line;
+				line.colour = style.tick;
+				line.thickness = 1.0f;
+				if (sliderOrientation == SliderOrientation::Horizontal) {
+					const float x = minimum.x + (maximum.x - minimum.x) * fraction;
+					const float y = above ? grooveTopLeft.y : grooveBottomRight.y;
+					line.position[0] = glm::fvec2(x, y);
+					line.position[1] = glm::fvec2(x, y + (above ? -style.tickSize : style.tickSize));
+				} else {
+					const float y = maximum.y - (maximum.y - minimum.y) * fraction;
+					const float x = above ? grooveTopLeft.x : grooveBottomRight.x;
+					line.position[0] = glm::fvec2(x, y);
+					line.position[1] = glm::fvec2(x + (above ? -style.tickSize : style.tickSize), y);
+				}
+				renderer.render(line);
+			};
+			for (int tick = 0; tick <= count; ++tick) {
+				const float value = range.minimum + float(tick) * tickStep;
+				const float denominator = range.maximum - range.minimum;
+				const float fraction = denominator == 0.0f ? 0.0f
+					: glm::clamp((value - range.minimum) / denominator, 0.0f, 1.0f);
+				if (ticks == SliderTickStyle::AboveTick || ticks == SliderTickStyle::BothTicks) {
+					drawTick(fraction, true);
+				}
+				if (ticks == SliderTickStyle::BelowTick || ticks == SliderTickStyle::BothTicks) {
+					drawTick(fraction, false);
+				}
+			}
+		}
+	}
+
 	// The fill sits between the groove and the thumb: it covers the groove's minimum end and the
 	// thumb has to stay legible on top of it. The *UV window* is what shrinks, not the rectangle
 	// scaling the art - a wedge revealed by copying would be a squashed wedge, not a rising level.

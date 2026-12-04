@@ -53,6 +53,7 @@
  * | expanded state | `TreeNode::expanded` | a side table of indices |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/LteCheckState.hpp>
 #include <Lotte/Gui/LteListBox.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <glm/glm.hpp>
@@ -61,6 +62,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Lotte {
@@ -83,6 +85,8 @@ struct TreeNode {
 	bool expanded = false;
 	/** @brief Optional image drawn between the expander and the caption. */
 	ListRowIcon icon;
+	/** @brief Three-state check mark; only drawn when the view enables check boxes. */
+	CheckState checkState = CheckState::Unchecked;
 	/** @brief Child nodes, in display order. */
 	std::vector<std::shared_ptr<TreeNode>> children;
 	/** @brief Called once when the node is first expanded, unless it already has children. */
@@ -132,6 +136,23 @@ struct TreeViewStyle {
 	float expanderGap = 4.0f;
 	/** @brief Expander triangle colour. */
 	glm::fvec4 expander { 0.82f, 0.85f, 0.92f, 1.0f };
+	/** @brief Check-box side in pixels. */
+	float checkBoxSize = 14.0f;
+	/** @brief Air between the check box and the expander. */
+	float checkBoxGap = 5.0f;
+	/** @brief Check-box fill. */
+	glm::fvec4 checkBox { 0.10f, 0.12f, 0.16f, 1.0f };
+	/** @brief Check-box border. */
+	glm::fvec4 checkBorder { 0.72f, 0.68f, 0.50f, 1.0f };
+	/** @brief Tick/dash colour. */
+	glm::fvec4 checkMark { 0.92f, 0.90f, 0.72f, 1.0f };
+};
+
+/** @brief Where a dragged node lands relative to the target. */
+enum class TreeDropPosition : std::uint8_t {
+	On,      /**< Become the target's last child. */
+	Before,  /**< Become the target's previous sibling. */
+	After    /**< Become the target's next sibling. */
 };
 
 /**
@@ -172,6 +193,56 @@ public:
 	void setCurrentNode(TreeNode* node);
 	///@}
 
+	/// @name Checks
+	///@{
+	/** @brief Turns the check column on or off. */
+	void setCheckBoxes(bool enabled) noexcept { checkBoxesEnabled = enabled; }
+	/** @brief True when rows draw a check box. */
+	bool checkBoxes() const noexcept { return checkBoxesEnabled; }
+	/** @brief The check rectangle of a visible row, in window pixels. */
+	Gfx::PixelRect checkBoxRect(int visibleRow) const;
+	/** @brief Sets a node's check state, optionally through its descendants and up its parents. */
+	void setNodeCheckState(TreeNode* node, CheckState state, bool recursive = true);
+	/** @brief A node's check state, or @ref CheckState::Unchecked for null. */
+	CheckState nodeCheckState(const TreeNode* node) const noexcept;
+	/** @brief Every checked node in the forest, depth-first. */
+	std::vector<TreeNode*> checkedNodes() const;
+	///@}
+
+	/// @name Drag and drop
+	///@{
+	/** @brief Enables the pointer-driven drag gesture. */
+	void setDragDropEnabled(bool enabled) noexcept { dragDropEnabled = enabled; }
+	/** @brief True when pointer motion can start a drag. */
+	bool dragDropEnabledValue() const noexcept { return dragDropEnabled; }
+	/** @brief Starts a drag from @p node (the host gesture or a test). */
+	void beginDrag(TreeNode* node);
+	/** @brief Updates the target and drop position; false when the target is invalid. */
+	bool updateDrag(TreeNode* target, TreeDropPosition position);
+	/** @brief Completes the drag: emits @ref itemDropped and moves the node by default. */
+	bool drop();
+	/** @brief Cancels the drag without moving anything. */
+	void cancelDrag();
+	/** @brief The node being dragged, or null. */
+	TreeNode* dragSource() const noexcept { return dragSourceNode; }
+	/** @brief The current drop target, or null. */
+	TreeNode* dragTarget() const noexcept { return dragTargetNode; }
+	/** @brief The current drop position. */
+	TreeDropPosition dragPosition() const noexcept { return dragDropPosition; }
+	/** @brief Moves @p source to @p target without emitting a drop signal. */
+	bool moveNode(TreeNode* source, TreeNode* target, TreeDropPosition position);
+	///@}
+
+	/// @name Type-ahead
+	///@{
+	/** @brief Appends UTF-8 text and selects the first visible node with that prefix. */
+	bool typeAhead(std::string_view text);
+	/** @brief Clears the type-ahead buffer. */
+	void clearTypeAhead();
+	/** @brief The text typed since the last clear. */
+	const std::string& typeAheadBuffer() const noexcept { return typeBuffer; }
+	///@}
+
 	/// @name Expansion
 	///@{
 	/** @brief Whether @p node's children are unfolded. */
@@ -201,6 +272,8 @@ public:
 	/** @brief A press on the expander toggles; every other press is the list's. */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
+	/** @brief Starts/updates a drag when the gesture is enabled. */
+	void onPointerMove(const glm::fvec2& offset) override;
 	/** @brief Right expands or enters, Left collapses or backs to the parent. */
 	bool keyPress(const KeyEvent& event) override;
 	/** @brief Draws the indent, the expander, the icon and the caption for one row. */
@@ -211,6 +284,12 @@ public:
 
 	/** @brief Emitted with the node and its new expansion state. */
 	Elv::Util::Signal<TreeView*, TreeNode*, bool> expansionChanged;
+	/** @brief Emitted when a node's check state changes. */
+	Elv::Util::Signal<TreeView*, TreeNode*, CheckState> checkStateChanged;
+	/** @brief Emitted when a drag starts. */
+	Elv::Util::Signal<TreeView*, TreeNode*> itemDragStarted;
+	/** @brief Emitted on drop, after the node has been moved. */
+	Elv::Util::Signal<TreeView*, TreeNode*, TreeNode*, TreeDropPosition> itemDropped;
 
 protected:
 	/** @brief Number of visible rows. */
@@ -230,6 +309,18 @@ private:
 	TreeNode* parentOf(const TreeNode* node) const noexcept;
 	/** @brief Walks @p node and its children, recording parents and visible rows. */
 	void visitNode(const std::shared_ptr<TreeNode>& node, int depth, TreeNode* parent);
+	/** @brief Keeps the persistent selection set in step with visible rows. */
+	void syncSelectedNodes();
+	/** @brief Restores persistent selection rows that are visible after a rebuild. */
+	void restoreSelectedNodes();
+	/** @brief Recomputes a parent's tri-state from its children, walking upwards. */
+	void updateParentCheckStates(TreeNode* node);
+	/** @brief True when @p candidate is @p root or inside its subtree. */
+	static bool isDescendant(const TreeNode* root, const TreeNode* candidate);
+	/** @brief Finds the shared owner of @p node, or null. */
+	std::shared_ptr<TreeNode> findNode(const TreeNode* node) const;
+	/** @brief Detaches @p node from its owner and returns it. */
+	std::shared_ptr<TreeNode> detachNode(TreeNode* node);
 
 	/** @brief Root nodes, in display order. */
 	std::vector<std::shared_ptr<TreeNode>> rootNodes;
@@ -237,10 +328,30 @@ private:
 	std::vector<VisibleRow> visibleRows;
 	/** @brief Parent of every node in the forest, for the Left key. */
 	std::unordered_map<const TreeNode*, TreeNode*> parents;
+	/** @brief Nodes selected while they were visible; survives a collapse. */
+	std::unordered_set<const TreeNode*> selectedNodes;
+	/** @brief True while a rebuild is clearing the base selection. */
+	bool rebuilding = false;
+	/** @brief Keeps the persistent selection set in step with the base signal. */
+	Elv::Util::ScopedConnection<> selectionLink;
 	/** @brief Fallback geometry and expander colour. */
 	TreeViewStyle treeStyle_;
 	/** @brief True after a press that toggled a node, so its release is not an activation. */
 	bool suppressRelease = false;
+	/** @brief Whether rows reserve and draw a check box. */
+	bool checkBoxesEnabled = false;
+	/** @brief Whether pointer motion can start a drag. */
+	bool dragDropEnabled = false;
+	/** @brief The row under a press that could become a drag. */
+	TreeNode* dragCandidate = nullptr;
+	/** @brief The node being dragged. */
+	TreeNode* dragSourceNode = nullptr;
+	/** @brief The current drop target. */
+	TreeNode* dragTargetNode = nullptr;
+	/** @brief Where the source would land. */
+	TreeDropPosition dragDropPosition = TreeDropPosition::On;
+	/** @brief Type-ahead text accumulated since the last clear. */
+	std::string typeBuffer;
 };
 
 } // namespace Gui

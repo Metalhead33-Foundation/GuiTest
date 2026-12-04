@@ -371,3 +371,27 @@ TEST_CASE("The drop-down marker sits in the caption's strip, against the right b
 	CHECK(marker.bottomRight.x <= 179.2f);
 	CHECK(marker.bottomRight.x > 179.2f * 0.75f);
 }
+
+TEST_CASE("A simple combo shows an inline list and selects from it", "[gui][combo][simple]")
+{
+	ComboBox combo({ "alpha", "beta" });
+	ComboBoxStyle style = combo.comboBoxStyle();
+	style.mode = ComboBoxMode::Simple;
+	style.headerHeight = 30.0f;
+	style.itemHeight = 20.0f;
+	combo.setComboBoxStyle(style);
+	combo.setPosition(glm::fvec2(0.0f), glm::fvec2(200.0f, 110.0f));
+	CHECK(combo.mode() == ComboBoxMode::Simple);
+	CHECK_FALSE(combo.isOpen());
+	CHECK(combo.currentIndex() == -1);
+
+	CHECK(combo.onClick(glm::fvec2(20.0f, 45.0f), 0, 1, 1));
+	CHECK(combo.onClick(glm::fvec2(20.0f, 45.0f), 0, 0, 1));
+	CHECK(combo.currentIndex() == 0);
+	CHECK(combo.captionText() == "alpha");
+
+	CHECK(combo.keyPress(KeyEvent { KeyCode::Down }));
+	CHECK(combo.currentIndex() == 1);
+	CHECK(combo.captionText() == "beta");
+	CHECK_FALSE(combo.keyPress(KeyEvent { KeyCode::Enter })); // Simple does not open a pop-up.
+}

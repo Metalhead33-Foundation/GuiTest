@@ -59,6 +59,7 @@ void ComboBox::setItems(std::vector<std::string> items)
 		listWidget->setPosition(glm::fvec2(rect.x, rect.y),
 								 glm::fvec2(rect.x + rect.width, rect.y + rect.height));
 	}
+	layoutSimpleList();
 }
 
 void ComboBox::setCurrentIndex(int index)
@@ -122,7 +123,7 @@ Gfx::PixelRect ComboBox::popupRect() const
 
 void ComboBox::open()
 {
-	if (opened || listWidget->itemCount() == 0) {
+	if (style.mode == ComboBoxMode::Simple || opened || listWidget->itemCount() == 0) {
 		return;
 	}
 	opened = true;
@@ -189,7 +190,7 @@ void ComboBox::close()
 
 bool ComboBox::isOpen() const noexcept
 {
-	return opened && hostContains(popupHost, listWidget.get());
+	return style.mode != ComboBoxMode::Simple && opened && hostContains(popupHost, listWidget.get());
 }
 
 Gfx::PixelRect ComboBox::headerRect() const
@@ -213,6 +214,42 @@ void ComboBox::setComboBoxStyle(const ComboBoxStyle& value)
 	rowStyle.textPadding = style.textPadding.x;
 	rowStyle.itemText = style.itemText;
 	listWidget->setListBoxStyle(rowStyle);
+	layoutSimpleList();
+}
+
+void ComboBox::setMode(ComboBoxMode value)
+{
+	if (style.mode == value) {
+		return;
+	}
+	if (value == ComboBoxMode::Simple) {
+		close();
+	}
+	style.mode = value;
+	layoutSimpleList();
+}
+
+Gfx::PixelRect ComboBox::simpleListRect() const
+{
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	const Gfx::PixelRect head = headerRect();
+	Gfx::PixelRect rect;
+	rect.x = minimum.x;
+	rect.y = head.y + head.height;
+	rect.width = std::max(0.0f, maximum.x - minimum.x);
+	rect.height = std::max(0.0f, maximum.y - rect.y);
+	return rect;
+}
+
+void ComboBox::layoutSimpleList()
+{
+	if (style.mode != ComboBoxMode::Simple) {
+		return;
+	}
+	const Gfx::PixelRect rect = simpleListRect();
+	listWidget->setPosition(glm::fvec2(rect.x, rect.y),
+		glm::fvec2(rect.x + rect.width, rect.y + rect.height));
 }
 
 void ComboBox::setTextPainter(TextPainter painter)
@@ -235,8 +272,17 @@ bool ComboBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 	if (hidden() || !getFlag(WidgetStateFlag::Enabled)) {
 		return true;
 	}
-	const Gfx::PixelRect head = headerRect();
 	const glm::fvec2 point = topLeft() + offset;
+	if (style.mode == ComboBoxMode::Simple) {
+		layoutSimpleList();
+		const Gfx::PixelRect listRect = simpleListRect();
+		if (point.x >= listRect.x && point.x <= listRect.x + listRect.width
+			&& point.y >= listRect.y && point.y <= listRect.y + listRect.height) {
+			return listWidget->onClick(point - listWidget->topLeft(), button, state, clicks);
+		}
+		return true;
+	}
+	const Gfx::PixelRect head = headerRect();
 	const bool inside = point.x >= head.x && point.x <= head.x + head.width &&
 		point.y >= head.y && point.y <= head.y + head.height;
 	if (state != 0) {
@@ -259,8 +305,13 @@ bool ComboBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 
 void ComboBox::onPointerMove(const glm::fvec2& offset)
 {
-	const Gfx::PixelRect head = headerRect();
 	const glm::fvec2 point = topLeft() + offset;
+	if (style.mode == ComboBoxMode::Simple) {
+		layoutSimpleList();
+		listWidget->onPointerMove(point - listWidget->topLeft());
+		return;
+	}
+	const Gfx::PixelRect head = headerRect();
 	headerHover = point.x >= head.x && point.x <= head.x + head.width &&
 		point.y >= head.y && point.y <= head.y + head.height;
 }
@@ -293,6 +344,9 @@ bool ComboBox::keyPress(const KeyEvent& event)
 			applyCurrent(count - 1);
 			return true;
 		case KeyCode::Enter:
+			if (style.mode == ComboBoxMode::Simple) {
+				return false;
+			}
 			open();
 			return true;
 		default:
@@ -429,6 +483,10 @@ void ComboBox::render(GuiRenderer& renderer)
 								   contentBottom);
 	block.align = LabelAlign::Left;
 	textPainter(block, renderer);
+	if (style.mode == ComboBoxMode::Simple) {
+		layoutSimpleList();
+		listWidget->render(renderer);
+	}
 }
 
 void ComboBox::iterateOverChildren(const ChildIterator& iterator)

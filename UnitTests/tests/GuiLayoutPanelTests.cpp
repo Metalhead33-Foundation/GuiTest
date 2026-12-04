@@ -259,3 +259,19 @@ TEST_CASE("Layout suspension batches work until the last resume", "[gui][layout]
 	CHECK_FALSE(panel.layoutSuspended());
 	CHECK(child->bottomRight() == glm::fvec2(300.0f, 20.0f));
 }
+
+TEST_CASE("A composite AutoSize follows its preferred content", "[gui][layout][autosize]")
+{
+	LayoutPanel panel;
+	auto child = std::make_shared<Label>("Title");
+	child->setTextMeasurer([](const std::string& text, const Lotte::Text::TextAttributes&) {
+		return glm::fvec2(8.0f * float(text.size()), 16.0f);
+	});
+	child->setAutoSize(true);
+	CHECK(child->size() == glm::fvec2(40.0f, 16.0f));
+	child->setDock(DockStyle::Top);
+	panel.addChild(child);
+	panel.setAutoSize(true);
+	CHECK(panel.size() == glm::fvec2(40.0f, 16.0f));
+	CHECK(panel.autoSize());
+}

@@ -4,6 +4,7 @@
  */
 #include <Lotte/Gui/LteTabber.hpp>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace Lotte {
@@ -209,24 +210,96 @@ void Tabber::layout()
 	}
 	const glm::fvec2 origin = topLeft();
 	const glm::fvec2 extent = size();
-	const float stripBottom = std::min(origin.y + style.tabHeight, origin.y + extent.y);
 	const std::size_t count = tabs.size();
-	if (count > 0) {
-		const float gaps = style.tabGap * static_cast<float>(count - 1);
-		const float width = std::max(0.0f, extent.x - gaps) / static_cast<float>(count);
-		float x = origin.x;
+	if (count == 0) {
+		return;
+	}
+	const float gap = std::max(style.tabGap, 0.0f);
+	const float tabHeight = std::max(style.tabHeight, 1.0f);
+	glm::fvec2 pageMin = origin;
+	glm::fvec2 pageMax = origin + extent;
+
+	if (style.alignment == TabAlignment::Left || style.alignment == TabAlignment::Right) {
+		const float stripWidth = std::min(tabHeight, std::max(extent.x, 0.0f));
+		const float stripX = style.alignment == TabAlignment::Left ? origin.x
+			: origin.x + extent.x - stripWidth;
+		float y = origin.y;
+		for (Tab& tab : tabs) {
+			tab.header->setPosition(glm::fvec2(stripX, y),
+				glm::fvec2(stripX + stripWidth, std::min(y + tabHeight, origin.y + extent.y)));
+			y += tabHeight + gap;
+		}
+		if (style.alignment == TabAlignment::Left) {
+			pageMin.x = stripX + stripWidth;
+		} else {
+			pageMax.x = stripX;
+		}
+	} else {
+		const float width = std::max(extent.x, 0.0f);
+		int perRow = int(count);
+		if (style.multiline) {
+			const float minimum = std::max(style.minTabWidth, 1.0f);
+			perRow = std::max(1, int(std::floor((width + gap) / (minimum + gap))));
+		}
+		perRow = std::max(1, std::min(perRow, int(count)));
+		const int rows = (int(count) + perRow - 1) / perRow;
+		const float contentWidth = std::max(width - gap * float(perRow - 1), 0.0f);
+		const float tabWidth = perRow > 0 ? contentWidth / float(perRow) : width;
+		const float stripHeight = float(rows) * tabHeight + float(rows - 1) * gap;
+		const float stripY = style.alignment == TabAlignment::Top ? origin.y
+			: origin.y + extent.y - stripHeight;
 		for (std::size_t i = 0; i < count; ++i) {
-			tabs[i].header->setPosition(glm::fvec2(x, origin.y),
-										glm::fvec2(x + width, stripBottom));
-			x += width + style.tabGap;
+			const int row = int(i) / perRow;
+			const int column = int(i) % perRow;
+			const float x = origin.x + float(column) * (tabWidth + gap);
+			const float y = stripY + float(row) * (tabHeight + gap);
+			tabs[i].header->setPosition(glm::fvec2(x, y),
+				glm::fvec2(std::min(x + tabWidth, origin.x + width), y + tabHeight));
+		}
+		if (style.alignment == TabAlignment::Top) {
+			pageMin.y = stripY + stripHeight;
+		} else {
+			pageMax.y = stripY;
 		}
 	}
 	for (Tab& tab : tabs) {
 		if (tab.page) {
-			tab.page->setPosition(glm::fvec2(origin.x, stripBottom),
-								  glm::fvec2(origin.x + extent.x, origin.y + extent.y));
+			tab.page->setPosition(pageMin, pageMax);
 		}
 	}
+}
+
+Gfx::PixelRect Tabber::tabHeaderRect(int index) const
+{
+	Gfx::PixelRect rect;
+	if (index < 0 || index >= int(tabs.size())) {
+		return rect;
+	}
+	const glm::fvec2 minimum = glm::min(tabs[std::size_t(index)].header->topLeft(),
+		tabs[std::size_t(index)].header->bottomRight());
+	const glm::fvec2 maximum = glm::max(tabs[std::size_t(index)].header->topLeft(),
+		tabs[std::size_t(index)].header->bottomRight());
+	rect.x = minimum.x;
+	rect.y = minimum.y;
+	rect.width = maximum.x - minimum.x;
+	rect.height = maximum.y - minimum.y;
+	return rect;
+}
+
+Gfx::PixelRect Tabber::closeRect(int index) const
+{
+	Gfx::PixelRect rect;
+	if (!style.closable || index < 0 || index >= int(tabs.size())) {
+		return rect;
+	}
+	const Gfx::PixelRect headerRect = tabHeaderRect(index);
+	const float size = std::min(std::max(style.closeSize, 2.0f),
+		std::min(headerRect.width, headerRect.height));
+	rect.x = headerRect.x + headerRect.width - size - 3.0f;
+	rect.y = headerRect.y + (headerRect.height - size) * 0.5f;
+	rect.width = size;
+	rect.height = size;
+	return rect;
 }
 
 bool Tabber::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
@@ -236,6 +309,16 @@ bool Tabber::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t
 		return true;
 	}
 	const glm::fvec2 point = topLeft() + offset;
+	if (state != 0 && style.closable) {
+		for (int index = 0; index < int(tabs.size()); ++index) {
+			const Gfx::PixelRect close = closeRect(index);
+			if (point.x >= close.x && point.x <= close.x + close.width
+				&& point.y >= close.y && point.y <= close.y + close.height) {
+				tabCloseRequested(index);
+				return true;
+			}
+		}
+	}
 	for (Tab& tab : tabs) {
 		if (tab.header->contains(point)) {
 			return tab.header->onClick(point - tab.header->topLeft(), button, state, clicks);
@@ -305,13 +388,40 @@ void Tabber::render(GuiRenderer& renderer)
 		return;
 	}
 	layout();
-	const glm::fvec2 origin = topLeft();
-	const float stripBottom = origin.y + style.tabHeight;
+	if (tabs.empty()) {
+		return;
+	}
+	glm::fvec2 stripMin = glm::min(tabs.front().header->topLeft(), tabs.front().header->bottomRight());
+	glm::fvec2 stripMax = glm::max(tabs.front().header->topLeft(), tabs.front().header->bottomRight());
+	for (const Tab& tab : tabs) {
+		stripMin = glm::min(stripMin, glm::min(tab.header->topLeft(), tab.header->bottomRight()));
+		stripMax = glm::max(stripMax, glm::max(tab.header->topLeft(), tab.header->bottomRight()));
+	}
 	ColouredQuad strip;
-	strip.topLeft = glm::fvec2(origin.x, origin.y);
-	strip.bottomRight = glm::fvec2(origin.x + size().x, stripBottom);
+	strip.topLeft = stripMin;
+	strip.bottomRight = stripMax;
 	strip.colour = style.strip;
 	renderer.render(strip);
+
+	if (style.closable) {
+		for (int index = 0; index < int(tabs.size()); ++index) {
+			const Gfx::PixelRect close = closeRect(index);
+			const glm::fvec2 near(close.x + close.width * 0.25f, close.y + close.height * 0.25f);
+			const glm::fvec2 far(close.x + close.width * 0.75f, close.y + close.height * 0.75f);
+			ColouredLine first;
+			first.position[0] = near;
+			first.position[1] = far;
+			first.colour = style.closeColour;
+			first.thickness = 1.0f;
+			renderer.render(first);
+			ColouredLine second;
+			second.position[0] = glm::fvec2(far.x, near.y);
+			second.position[1] = glm::fvec2(near.x, far.y);
+			second.colour = style.closeColour;
+			second.thickness = 1.0f;
+			renderer.render(second);
+		}
+	}
 }
 
 void Tabber::iterateOverChildren(const ChildIterator& iterator)
