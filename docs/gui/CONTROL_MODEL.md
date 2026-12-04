@@ -520,8 +520,10 @@ Scripts that need dictionary segmentation (Thai, Lao, Khmer, Japanese) still fal
 **Dictionary segmentation is a host seam, not shipped data.** `TextInput::setWordSegmenter()` installs
 a `Lotte::Text::WordSegmenter` callback that answers "where does the run containing this byte start
 or end". Ctrl+arrow and double click use it when present and the range table otherwise; the field
-never owns a dictionary, for the same reason it never owns a font or a clipboard. The library ships
-no language dictionaries, and emoji clusters are explicitly out of scope.
+never owns a dictionary, for the same reason it never owns a font or a clipboard. `DictionarySegmenter`
+is the concrete longest-match implementation over a host word list: forward/backward matching takes
+the longest word, falls back to one code point when nothing matches, and exposes `callback()`. The
+library ships no language dictionaries, and emoji clusters are explicitly out of scope.
 
 **Horizontal scrolling is a view offset, not a second buffer.** The field keeps one number in pixels,
 shifts the block it hands the painter, and clips to the content rectangle; `ensureCaretVisible()` runs

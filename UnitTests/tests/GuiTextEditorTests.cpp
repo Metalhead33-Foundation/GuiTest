@@ -357,6 +357,36 @@ TEST_CASE("Word movement understands Unicode letters and CJK ideographs",
 	CHECK(field.onClick(glm::fvec2(46.0f, 10.0f), 0, 0, 2));
 }
 
+TEST_CASE("A dictionary segmenter finds the longest host word", "[gui][textinput][wordbreak]")
+{
+	Lotte::Text::DictionarySegmenter dictionary;
+	dictionary.addWord("ภาษา");
+	dictionary.addWord("ไทย");
+	CHECK_FALSE(dictionary.empty());
+	CHECK(dictionary.words().size() == 2);
+	CHECK(dictionary.next("ภาษาไทย", 0) == 12);
+	CHECK(dictionary.next("ภาษาไทย", 12) == 21);
+	CHECK(dictionary.previous("ภาษาไทย", 21) == 12);
+	CHECK(dictionary.previous("ภาษาไทย", 12) == 0);
+	CHECK(dictionary.next("x", 0) == 1); // no word: one code point
+
+	TextInput field;
+	field.setFocus(true);
+	field.setText("ภาษาไทย");
+	field.setWordSegmenter(dictionary.callback());
+	const KeyModifiers control = static_cast<KeyModifiers>(KeyModifier::Control);
+	field.setCaret(0);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 12);
+	CHECK(field.keyPress(key(KeyCode::Right, control)));
+	CHECK(field.caret() == 21);
+	CHECK(field.keyPress(key(KeyCode::Left, control)));
+	CHECK(field.caret() == 12);
+
+	dictionary.clear();
+	CHECK(dictionary.empty());
+}
+
 TEST_CASE("A host dictionary segmenter overrides the range table", "[gui][textinput][wordbreak]")
 {
 	TextInput field;

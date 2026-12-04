@@ -12,6 +12,8 @@
  * as a word character.
  */
 #include <Lotte/Text/LteWordBreak.hpp>
+#include <algorithm>
+#include <utility>
 
 namespace Lotte {
 namespace Text {
@@ -872,6 +874,90 @@ bool isWordCodePoint(char32_t codepoint) noexcept
 bool isIdeographic(char32_t codepoint) noexcept
 {
     return inRanges(IdeographicRanges, codepoint);
+}
+
+namespace {
+
+/** @brief One UTF-8 code point forward, clamped to the end. */
+std::size_t nextBoundary(std::string_view text, std::size_t index) noexcept
+{
+    if (index >= text.size()) {
+        return text.size();
+    }
+    std::size_t position = index + 1;
+    while (position < text.size()
+           && (static_cast<unsigned char>(text[position]) & 0xC0u) == 0x80u) {
+        ++position;
+    }
+    return position;
+}
+
+/** @brief One UTF-8 code point backward, clamped to zero. */
+std::size_t previousBoundary(std::string_view text, std::size_t index) noexcept
+{
+    if (index == 0) {
+        return 0;
+    }
+    std::size_t position = std::min(index, text.size()) - 1;
+    while (position > 0
+           && (static_cast<unsigned char>(text[position]) & 0xC0u) == 0x80u) {
+        --position;
+    }
+    return position;
+}
+
+} // namespace
+
+void DictionarySegmenter::addWord(std::string word)
+{
+    if (!word.empty()) {
+        wordList.push_back(std::move(word));
+    }
+}
+
+void DictionarySegmenter::clear()
+{
+    wordList.clear();
+}
+
+std::size_t DictionarySegmenter::next(std::string_view text, std::size_t index) const
+{
+    if (index >= text.size()) {
+        return text.size();
+    }
+    std::size_t best = index;
+    for (const std::string& word : wordList) {
+        if (word.size() <= text.size() - index
+            && text.substr(index, word.size()) == word
+            && (best == index || word.size() > best - index)) {
+            best = index + word.size();
+        }
+    }
+    return best > index ? best : nextBoundary(text, index);
+}
+
+std::size_t DictionarySegmenter::previous(std::string_view text, std::size_t index) const
+{
+    if (index == 0) {
+        return 0;
+    }
+    const std::size_t clamped = std::min(index, text.size());
+    std::size_t best = clamped;
+    for (const std::string& word : wordList) {
+        if (word.size() <= clamped
+            && text.substr(clamped - word.size(), word.size()) == word
+            && (best == clamped || word.size() > clamped - best)) {
+            best = clamped - word.size();
+        }
+    }
+    return best < clamped ? best : previousBoundary(text, clamped);
+}
+
+WordSegmenter DictionarySegmenter::callback() const
+{
+    return [this](std::string_view text, std::size_t index, int direction) {
+        return direction > 0 ? next(text, index) : previous(text, index);
+    };
 }
 
 } // namespace Text

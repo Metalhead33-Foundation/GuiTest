@@ -12,7 +12,9 @@
  */
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace Lotte {
 namespace Text {
@@ -37,6 +39,40 @@ bool isIdeographic(char32_t codepoint) noexcept;
  */
 using WordSegmenter =
 	std::function<std::size_t(std::string_view text, std::size_t index, int direction)>;
+
+/**
+ * @brief A longest-match dictionary segmenter over a host-supplied word list.
+ *
+ * Add the words (UTF-8) and install @ref callback on a `TextInput`. Forward matching takes the
+ * longest word starting at the index, backward the longest ending there; when no word matches, the
+ * walk falls back to one code point so the caret still moves. The dictionary owns no language data
+ * and does not ship words; it is the mechanism a Thai/Lao/Khmer/Japanese host feeds.
+ *
+ * The callback captures `this`, so the dictionary must outlive the field's use of it.
+ */
+class DictionarySegmenter
+{
+public:
+	/** @brief Adds @p word; empty strings are ignored. */
+	void addWord(std::string word);
+	/** @brief Removes every word. */
+	void clear();
+	/** @brief True when no word is registered. */
+	bool empty() const noexcept { return wordList.empty(); }
+	/** @brief The registered words, in insertion order. */
+	const std::vector<std::string>& words() const noexcept { return wordList; }
+
+	/** @brief Longest word starting at @p index, or the next code point when none matches. */
+	std::size_t next(std::string_view text, std::size_t index) const;
+	/** @brief Longest word ending at @p index, or the previous code point when none matches. */
+	std::size_t previous(std::string_view text, std::size_t index) const;
+	/** @brief A callback that dispatches @ref next / @ref previous; captures this. */
+	WordSegmenter callback() const;
+
+private:
+	/** @brief Host words, insertion order. */
+	std::vector<std::string> wordList;
+};
 
 } // namespace Text
 } // namespace Lotte
