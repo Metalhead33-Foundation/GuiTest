@@ -312,6 +312,8 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	}
 	CHECK(foundExponent);
 	// The interpolated normal is normalized per fragment, which is what the reference assumes.
+
+
 	CHECK(glsl.find("normalize(") != std::string::npos);
 	// The GGX step's two constants: the dielectric F0 and the roughness floor. If either is edited
 	// in the shader alone, this fails - which is the point of parsing the shipping module.
@@ -530,5 +532,30 @@ TEST_CASE("The output transform is sRGB, applied once", "[shading][srgb]")
 	}
 	// An HDR value is clamped, not wrapped: the tonemap is what makes it fit.
 	CHECK(linearToSrgb(4.0f) == Catch::Approx(1.0f));
+}
+
+
+TEST_CASE("The alpha-test contract rejects below the reference", "[shading][alpha]")
+{
+	SurfaceConstants surface;
+	CHECK(surface.passesAlphaTest(0.0f)); // disabled by default
+	surface.flags.y = SurfaceConstants::AlphaTestFlag;
+	surface.surfaceParameters.w = 0.5f;
+	CHECK(surface.alphaReference() == Catch::Approx(0.5f));
+	CHECK_FALSE(surface.passesAlphaTest(0.49f));
+	CHECK(surface.passesAlphaTest(0.5f));
+	CHECK(surface.passesAlphaTest(0.9f));
+}
+
+TEST_CASE("A normal-map texel decodes to a tangent-space sample", "[shading][normal]")
+{
+	using Lotte::Material::decodeNormalSample;
+	const glm::fvec3 flat = decodeNormalSample(glm::fvec3(0.5f, 0.5f, 1.0f));
+	CHECK(flat.x == Catch::Approx(0.0f).margin(1e-6f));
+	CHECK(flat.y == Catch::Approx(0.0f).margin(1e-6f));
+	CHECK(flat.z == Catch::Approx(1.0f).margin(1e-6f));
+	const glm::fvec3 tilted = decodeNormalSample(glm::fvec3(1.0f, 0.5f, 1.0f));
+	CHECK(tilted.x > 0.0f);
+	CHECK(tilted.y == Catch::Approx(0.0f).margin(1e-6f));
 }
 

@@ -10,12 +10,22 @@
  * no parent pointers - so children can be moved between containers and the render list stays a
  * flat, sorted vector (`Renderable::updateRenderList`).
  *
- * @section lte_groupbox_layout No layout
+ * @section lte_groupbox_layout Layout
  *
- * Children keep the window-pixel rectangles they were given. Layout (rows, columns, grids) is
- * deliberately deferred: `docs` and the module README record it as the next project, and a
- * half-layout engine inside a group box is exactly the kind of duplicate `docs/REUSE.md`
- * refuses. A caller that wants a row of controls positions them.
+ * Absolute placement remains the default: children keep the window-pixel rectangles they were
+ * given. A caller that wants a form opts in with @ref Lotte::Gui::GroupBox::setGridLayout() or
+ * @ref Lotte::Gui::GroupBox::setFormLayout(); @ref Lotte::Gui::GroupBox::layoutChildren() then
+ * measures what each child asks for and places it in a column grid inside the frame. This is deliberately one small grid,
+ * not a second layout engine: `LayoutPanel` owns dock/row arithmetic, the base `Widget` owns
+ * `preferredSize()`, and a group box only needs the form case a dialog is built from.
+ *
+ * @section lte_groupbox_layout_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | child rectangles and preferred sizes | `Widget::setPosition` / `Widget::preferredSize` | a parallel bounds type |
+ * | the frame and title | `GroupBoxStyle`, `Label`, `drawSkin` | another title painter |
+ * | dock/row arithmetic | `LayoutPanel` (left there, not duplicated here) | a second general layout engine |
  *
  * @section lte_groupbox_visual What it draws
  *
@@ -31,6 +41,7 @@
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,6 +61,29 @@ struct GroupBoxStyle {
 	bool filled = true;
 	/** @brief Distance the title is inset from the frame's top-left corner, in pixels. */
 	glm::fvec2 titleInset { 6.0f, 2.0f };
+};
+
+/** @brief The layout policy a group box applies when @ref GroupBox::layoutChildren() runs. */
+enum class GroupBoxLayout : std::uint8_t {
+	Absolute, ///< Children keep their rectangles; layout does nothing.
+	Grid,     ///< Left-to-right cells with one common cell width per column.
+	Form      ///< Two columns; the first is right-aligned for labels.
+};
+
+/** @brief Grid measurements, in pixels. */
+struct GroupBoxLayoutOptions {
+	/// @brief Whether to place children or leave their rectangles alone.
+	GroupBoxLayout mode = GroupBoxLayout::Absolute;
+	/// @brief Number of columns; Form forces two.
+	int columns = 2;
+	/// @brief Gap between columns.
+	float columnGap = 8.0f;
+	/// @brief Gap between rows.
+	float rowGap = 6.0f;
+	/// @brief Inset from the frame's inner edge.
+	glm::fvec2 padding { 8.0f, 8.0f };
+	/// @brief Height reserved below the title before the first row.
+	float titleHeight = 18.0f;
 };
 
 /** @brief A titled frame owning child nodes. */
@@ -91,6 +125,27 @@ public:
 	std::size_t childCount() const noexcept { return children_.size(); }
 	///@}
 
+	/// @name Layout
+	///@{
+	/** @brief The current layout policy and measurements. */
+	const GroupBoxLayoutOptions& layoutOptions() const noexcept { return layout; }
+	/** @brief Replaces the layout policy and measures the children immediately. */
+	void setLayoutOptions(const GroupBoxLayoutOptions& value);
+	/** @brief Places children in @p columns columns with the current gaps. */
+	void setGridLayout(int columns = 2, float columnGap = 8.0f, float rowGap = 6.0f);
+	/** @brief Places children in a two-column label/field form. */
+	void setFormLayout();
+	/** @brief Returns to absolute placement without moving children. */
+	void setAbsoluteLayout();
+	/**
+	 * @brief Measures and places every direct `Widget` child according to the policy.
+	 *
+	 * A non-`Widget` `Renderable` cannot be measured and is left where it is. A child that asks for
+	 * a zero preferred size keeps its current size, which is what a manually sized canvas wants.
+	 */
+	void layoutChildren();
+	///@}
+
 	/// @name Appearance
 	///@{
 	/** @brief The fallback look. */
@@ -129,6 +184,8 @@ private:
 	GroupBoxStyle style;
 	/** @brief Theme the frame draws through, or null. */
 	const Theme* themedTheme = nullptr;
+	/** @brief Grid/form policy; absolute by default. */
+	GroupBoxLayoutOptions layout;
 };
 
 } // namespace Gui

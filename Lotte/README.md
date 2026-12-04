@@ -86,7 +86,7 @@ experiment (what it measured, deleted and kept) and
 | Header | Contents |
 |---|---|
 | `LotteLib.hpp` | `MH_LOTTE_API` export macro |
-| `LteKld.hpp` | Lotte aliases over the Kaldi facade: `CommandBuffer`, `Buffer`, `Framebuffer`, `Fence`, `Image`, `Pipeline`, `ComputePipeline`, `QueryPool`, `Sampler`, `Texture`, plus `OpAllocator`/`HandleAllocator` |
+| `LteKld.hpp` | Lotte aliases over the Kaldi facade: `CommandBuffer`, `Buffer`, `Framebuffer`, `Fence`, `Image`, `Pipeline`, `ComputePipeline`, `QueryPool`, `Sampler`, `Texture`, `Swapchain`, `RenderPass`, plus `OpAllocator`/`HandleAllocator` |
 | `Asset/LteGpuAssetStreamer.hpp` / `.cpp` | `GpuAssetStreamer` - bridges Euphemy's CPU `ResourceRegistry` to Kaldi command buffers. Queues buffer/texture uploads and evictions, accounts GPU bytes against a budget, supports priority/pinning/strong references, and records work into move-only `GpuCommandBatch` objects that keep payload memory alive until commit or fail |
 | `Text/LteFontFace.hpp` | FontPacker-compatible `WODF` font-face format (versions 1-3): SDF/MSDF/MSDFA channel types, distance metrics, glyph metrics, kerning tables, v2+ distance ranges/encoding flags/midpoint, float advances (26.6 decoded on import), deterministic absolute-offset TOC, and both importer (`operator>>`) and exporter (`operator<<`) over `Elv::Io::DataStream` |
 | `VectorGraphic/LteStoredVectorImage.hpp` | FontPacker-compatible `WODI` stored-vector-image format with mip levels, encoding flags and stream import/export |
@@ -209,6 +209,8 @@ context.endFrame();
 | `Asset/LteAssimpMesh.hpp` / `.cpp` | `aiMesh` to `MeshData`: positions/normals/tangents/bitangents/8 UV sets/4 colour sets, per-bone `mWeights` inverted into per-vertex influences with a four-influence cap and renormalisation, and quads fan-triangulated. The only mesh file that includes an Assimp header |
 | `GFX/LteMeshUpload.hpp` / `.cpp` | The last hop: `uploadMesh()` records the vertex and index buffer creations from a `MeshData` (payloads point at its bytes, so it outlives the commands), `UploadedMesh::view()` borrows the layout, `drawRangesOf()` turns submeshes into `MeshDrawRange`s |
 | `GFX/LteSkinPalette.hpp` / `.cpp` | The joint palette: `jointWorld * inverseBind` per joint, `UploadedSkinPalette` recording the SSBO (one `mat4` per joint), and `texels()` producing the `RGBA32F` fallback image (four texels per matrix; two for a dual quaternion) |
+| `GFX/LteMorphTarget.hpp` / `.cpp` | `MorphTarget`/`MorphTargetSet`: per-vertex position/normal/tangent deltas, clamped weights and the CPU weighted sum. The importer records glTF targets and default weights; the GPU delta buffer stays paired with the skinning palette rather than the vertex layout |
+| `GFX/LteShadowMap.hpp` / `.cpp` | `DirectionalShadowMap`: an orthographic light camera, world-to-shadow coordinates, a 3x3 PCF tap and normal/slope bias; `ShadowPass`: the depth-only pipeline + uniform + indexed draw into a target's depth image. Forward-shader sampling remains the next binding step |
 
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
 
@@ -260,7 +262,7 @@ context.endFrame();
 | `Gui/Controls/LteButton.hpp` / `.cpp` | `AbstractButton` - the interaction machine almost every control inherits: `Enabled`/`Clicked`/`InMouseFocus` bits, `isDown()`/`isHovered()`, click on release inside, `pressed`/`released`/`clicked` signals, `ButtonCheckState` with checkable/tri-state/auto-exclusive modes, `hoverHighlights()` (a button may keep its idle face while hovered), a composed `Label` caption, and virtual `paintFace()`/`paintContent()`/`onPress()`/`onClicked()`. `Button` adds the themed-or-flat face. No keyboard activation until the focus router exists `captionInset()` is the one number the caption's rectangle and `preferredSize()` both use - which is how a check box's glyph grows a self-sizing box by exactly the space the caption is shifted by - and `setAutoSize(true)` wears the measured caption plus that inset.
 | `Gui/Controls/LteCheckBox.hpp` / `.cpp` | `CheckBox` = `AbstractButton` + a glyph + the caption label, with `CheckBoxStyle` (box, mark, size, gap) and a theme skin path (`CheckBox`/`TickBox`). `RadioButton` = `CheckBox` with a dot glyph that cannot be clicked off. `RadioGroup` keeps one member checked through each member's `toggled` signal (`ScopedConnection`, so a dead button is never delivered to) and exposes `checkedIndex()`/`setCheckedIndex()`/`selectionChanged` |
 | `Gui/Controls/LteProgressBar.hpp` / `.cpp` | `ProgressBar`: a display-only track and fill over `[minimum, maximum]`, horizontal (left-to-right) or vertical (bottom-up, like a vertical slider), themed through `ProgressTrack`/`ProgressFill` or `ProgressBarStyle`. The percentage caption is composed, not built in - a number format belongs to the spin box. `setMarquee(true)` switches to a moving band; `advance(dt)` moves it and `marqueePhase()` reports the position; `[gui][progress][marquee]` pins the travel |
-| `Gui/Controls/LteGroupBox.hpp` / `.cpp` | `GroupBox`, the container primitive: a titled frame (style or `Panel` skin) that owns children through `std::shared_ptr` in insertion order, with the `RootNode`'s add/remove/iterate API and the title as a composed `Label`. Children keep the rectangles they were given; layout is deliberately deferred |
+| `Gui/Controls/LteGroupBox.hpp` / `.cpp` | `GroupBox`, the container primitive: a titled frame (style or `Panel` skin) that owns children through `std::shared_ptr` in insertion order, with the `RootNode`'s add/remove/iterate API and the title as a composed `Label`. Children keep the rectangles they were given unless `setGridLayout()`/`setFormLayout()` opts into measured grid or label/field placement |
 | `Gui/Controls/LteTextInput.hpp` / `.cpp` | `TextInput`, the one interactive control that is not a button: a UTF-8 `std::string` buffer, a byte caret that always sits on a code-point boundary, single-line and multi-line shapes (one flag), `keyPress(const KeyEvent&)` for the editing keys and `insertText()` for the backend's text events, `maxLength`, read-only mode, focus + caret blink (`timedUpdate`), `textChanged`/`returnPressed`/`editingFinished`/`focusChanged`, and a `TextPainter` block that carries the caret position. **Selection is an anchor and a caret**: `selection()` is derived from the pair, so a range grows and shrinks under Shift+arrows, Home/End, Up/Down, Shift+click and a drag; `selectionStart()`/`selectionLength()`/`setSelection()`/`selectAll()`/`clearSelection()`/`selectedText()` are the programmatic half and `selectionChanged` reports a moved range. Typing, Backspace, Delete, Cut and Paste all replace the range; Ctrl+A/C/X/V arrive as a chord and the clipboard itself is a host service (`setClipboard`), because Lotte has no windowing dependency. A pointer press maps to the nearest code-point boundary through the host's `TextMeasurer` (no measurer, no invented width: the caret goes to the end as before). The block reports the selected bytes and the plate colour, and the painter draws the plate - the widget never guesses glyph metrics. A themed frame is drawn with `fittedBorders()`, so its bands yield to the caption instead of letting a centred line spill over the art; the caption is placed with the same bands the frame was drawn with. `[gui][textinput][selection]` pins the anchor arithmetic, the collapse rules, the edit-replaces-range rules, the clipboard seam, the pointer mapping and the painter report. **Undo/redo** keeps snapshots of the buffer and both selection ends (`undo`/`redo`/`canUndo`/`canRedo`/`clearHistory`, one step per edit, 100 deep), with Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z; a programmatic `setText` starts a new baseline. **Word editing** adds Ctrl+Left/Right movement, Ctrl+Shift word ranges, double-click word selection, Ctrl+Home/End and Ctrl+Backspace/Delete, over the generated Unicode letter/digit/mark range table (`LteWordBreak.hpp`) with apostrophes kept in the run and Han ideographs stepped one at a time; dictionary segmentation is the host-installed `WordSegmenter` callback or `DictionarySegmenter` longest-match word list (the library ships neither). **Horizontal scrolling** shifts the painted block by `horizontalScroll()`, clips it to the content rectangle, and `ensureCaretVisible()` follows the caret on every paint; `setHorizontalScroll()` lets a host drive the same offset, and pointer hit-testing adds it back. `[gui][textinput][editor]` pins the history, the word arithmetic and the double click; `[gui][textinput][scroll]` pins the offset, clamping, clipping and click mapping. **Right-click** (button 1, normalized by the scene) opens a Cut/Copy/Paste `Menu` on the `PopupHost` installed with `setPopupHost()`; the caret is untouched and the items enable from the selection/read-only/clipboard state. `[gui][textinput][context]` pins the menu and copy path. Its `pointerCursor()` is `Text`; the sandbox host draws an I-beam instead of the textured arrow |
 | `Gui/Controls/LteSpinBox.hpp` / `.cpp` | `SpinBox`, the composite the family was built for: a `TextInput`, two `Button`s and a **type-erased** `SpinBoxValue` (`makeSpinBoxValue<T>()` for every fixed-width integer, `float`, `double` and `Elv::Util::fixed_point`; a new numeric domain is a new model, never a new widget class). Range, step snapping, radix 2-36 (`to_chars`/`from_chars`, exact decimal text for fixed point), buttons-only mode (`setEditable(false)`) and the button pair on any side. Parts are children of the node, so the render list draws them |
 | `Gui/Core/LteGuiRootNode.hpp` / `.cpp` | Owning `RootNode` (a `Widget`): shared-child vector, duplicate/null rejection, add/remove/clear APIs that set/clear `parent()`/`parentNode()`, insertion-order iteration, explicit sibling order (`indexOf`, `moveChild`, `bringToFront`, `sendToBack`, `raiseChild`, `lowerChild`) for equal-z painting, a no-op render and the generic root layout over its own rectangle |
@@ -273,7 +275,7 @@ context.endFrame();
 | `GFX/LteMesh.hpp` | `MeshView` (buffer handles + layout + counts + index width + `MeshDrawRange` groups) with inline `recordBind`/`recordDraw`/`recordDrawInstanced`, and `MeshBuilder<Vertex>` that owns the buffers and records uploads |
 | `GFX/LteLightClusters.hpp` / `.cpp` | The clustered-light assignment salvaged from `Buzhum/Unreal/light.cpp`: `LightBounds`, `ClusterGrid` (+ `ClipDepthRange`), `projectBounds`, `clusterRangeFor` and `assignLightsToClusters` into a capacity-bounded `ClusterLightLists`. One pass over the lights, a half-open cell range per light, and drops counted instead of overwritten. The GPU counterpart is `UnitTests/shaders/light_cluster.comp.wgsl`; the reasoning is in `docs/graphics/CLUSTERED_LIGHTS.md` |
 | `GFX/LteOcclusion.hpp` / `.cpp` | Occlusion culling behind one seam: `HierarchicalDepthBuffer` (a conservative max/min depth pyramid over a window-space image, with a clip-depth convention and CPU `test`), the `OcclusionGate` interface, `HierarchicalOcclusionGate`, and `QueryOcclusionGate` (the documented contract for Kaldi's query pool, answering `Unknown` until a renderer wires it). `cullBoxes` composes the frustum test with a gate |
-| `GFX/LteFrameGraph.hpp` / `.cpp` | The frame-graph seam: `FrameGraph` (reset, declare, add pass, compile, order), `FrameGraphPassDesc`/`FrameGraphResourceDesc`/`FrameGraphHazard`, and `LinearFrameGraph` - producer binding in either declaration order, `ReadAfterWrite`/`WriteAfterRead`/`WriteAfterWrite` hazards, cycle refusal and undeclared-resource validation. Scheduling only: no barriers, aliasing or recording yet |
+| `GFX/LteFrameGraph.hpp` / `.cpp` | The frame-graph seam: `FrameGraph` (reset, declare, add pass, compile, order), `FrameGraphPassDesc`/`FrameGraphResourceDesc`/`FrameGraphHazard`, and `LinearFrameGraph` - producer binding in either declaration order, `ReadAfterWrite`/`WriteAfterRead`/`WriteAfterWrite` hazards, cycle refusal and undeclared-resource validation. The compile also emits a barrier plan, transient alias slots, a queue filter and optional dead-pass culling; `Kld::GfxOp` recording remains the renderer's step |
 | `Procedural/LteMaterialLibrary.hpp` / `.cpp` | The world-material recipes: wood (five species), marble and granite (four families each), brushed metal with edge corrosion, running-bond brick, sand, snow, dirt, water, clouds and a galaxy, plus `terrainMaterial`, which blends ground bands by a caller-supplied elevation field. Each is a `SurfaceMaterial`, i.e. a pure per-pixel function, composed from the noise/pattern primitives plus `Elv::Util::lerp`/`smoothStep` |
 
 ### FontPacker binary formats
@@ -371,37 +373,36 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         node identity across a source reset, the shared `SelectionModel` and `SelectionScope` across
         proxy sorts, animated label frame tables and branching `LabelAnimationGraph` states,
         indeterminate progress bars and nine-sliced framed controls.
-  - [ ] Grid/form-specific layouts; `LteGroupBox` documents why children keep absolute rectangles
-        until a caller opts in.
+  - [ ] Grid/form-specific layouts are now available as an **opt-in**: `GroupBox::setGridLayout()`
+        and `setFormLayout()` place measured child widgets inside the frame; absolute rectangles
+        remain the default.
   - [x] A focus router, and with it keyboard activation (Space/Enter on a focused button) and
         Tab traversal.
   - [x] Selection and clipboard in `TextInput` (Shift+arrows, Ctrl+A/C/X/V), a mouse caret
         position through the host's `TextMeasurer`, and the painter's selection plate.
   - [x] Text-editor refinements: word/paragraph selection on a double click, Control+arrow movement,
         hover cursors, and the right-click Copy/Paste menu.
-- [ ] **No renderer**: no camera, no render target, no 3D scene, no post-processing. A
-      **material system exists** (`Material/LteMaterialModel`, the `.lss` surface scripts and
-      the opt-in glTF importer, see [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md))
-      and so does the whole CPU mesh pipeline, but nothing binds a material to a `Pipeline` yet.
-      The portability work a 3D renderer needs is already done: `GFX/LteClipSpaceConventions`
-      supplies the projection builders (y-up `[0,1]` depth, adapted per backend), the winding
-      compensation and the top-left pixel rectangle conversion, so a 3D renderer can be written
-      without a single backend check. **The plan is written down, not implied**:
+- [ ] **The renderer is partial**. A camera, a render target with a scoped pass, the forward
+      surface pass and a skinned variant exist; a scene loop, the material-to-pipeline cache and
+      the Sandbox 3D frame do not. A **material system exists**
+      (`Material/LteMaterialModel`, the `.lss` surface scripts and the opt-in glTF importer, see
+      [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md)) and so does the whole CPU mesh
+      pipeline. The portability work a 3D renderer needs is already done:
+      `GFX/LteClipSpaceConventions` supplies the projection builders (y-up `[0,1]` depth, adapted
+      per backend), the winding compensation and the top-left pixel rectangle conversion.
+      **The plan is written down, not implied**:
       [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) names the
-      three missing seams (a camera, a pass that owns a target, a surface function), orders
-      every feature family by dependency, and states the test each one ships with.
-- [ ] glTF animations, skins and instancing are **planned, not implemented**: the importer
-      records that an asset has them (summaries, joint lists, `GltfNode::instanced`) and the
-      plan - hard skinning only, a joint palette in an SSBO or a float texture, baked
-      keyframes - is written down in `docs/graphics/MATERIALS.md` §7-§8. The meshes are done
-      (`GFX/LteMeshData` + upload + the glTF/Assimp producers + `.lmesh`) and so is the palette
-      (`GFX/LteSkinPalette`, SSBO); what is missing is the skinned draw - a vertex shader
-      module, the palette binding in a pipeline layout, and the per-frame `recordUpdate`.
-- [ ] Morph (blend-shape) targets are **deferred with a plan**: glTF's
-      `primitives[].targets[]` and the weight vectors are ignored by the importer today, and
-      `docs/graphics/MATERIALS.md` §8.2 records why they belong with the skinning palette
-      (both are per-mesh parameters the vertex shader reads from a buffer) rather than with
-      the vertex layout itself.
+      seams, the tiers and the test each feature family ships with.
+- [x] glTF animations, skins and instancing are **partially implemented**: the importer
+      records the summaries, joint lists, `GltfNode::instanced` and the morph targets/weights;
+      hard skinning ships as `GFX/LteSkinPalette` (SSBO) plus the `lambert_skinned.vert` module and
+      `Gfx::ForwardPass`'s palette binding/`record()` overload. `GltfMeshOptions` still carries
+      instancing and animation keyframe playback as the next pieces, not a second mesh path.
+- [x] Morph (blend-shape) targets have a **seam, not a shader path**: glTF's
+      `primitives[].targets[]` and the weight vectors are recorded by the importer, and
+      `GFX/LteMorphTarget` owns the per-vertex deltas plus the CPU weighted sum. The GPU half
+      belongs with the skinning palette, as `docs/graphics/MATERIALS.md` §8.2 records, rather than
+      with the vertex layout itself.
 - [x] A GUI base hierarchy exists: `Renderable`, `Widget`, `TexturedWidget` and
       `RootNode`, plus the abstract `Theme`/`ThemeSkin`/`ThemeMetrics` contract.
       `TexturedWidget` selects its atlas rectangle from the state bitmask and is
@@ -438,24 +439,24 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       owns one lazily created atlas per face. `loadFontFace()` / `addFaceFromFile()`
       are the standalone `.wodf` loaders and use an `Elv::Io::System` (or an existing
       `Elv::Io::Device`), never a host path directly.
-- [ ] **3D rendering is at tier 0.** `GFX/LteMeshData`/`LteMeshUpload` and
-      `GFX/LteSkinPalette` cover geometry and joint palettes, `GFX/LteLightClusters` only
-      answers "which lights touch which cell" (no shading, no consumer inside Lotte yet), and
-      the seams are in: `GFX/LteCamera` (§3.1), `GFX/LteRenderTarget` with its scoped pass
-      (§3.2), and the surface function (§3.3) - `Material/LteShading` with its Lambert
-      transcription in `Shaders/lambert.frag.hlsl`, drawn by `GFX/LteForwardPass`. What tier 0
-      still lacks is the fixed-function state (depth, cull and blend, which are the material's
-      `RenderState`), a scene loop and the Sandbox frame that would show it; everything above
-      tier 0 in [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) is
-      **documentation-only**, with the tier, the seam and the test story for each family. None of
-      it has a stub in the tree, deliberately.
+- [ ] **3D rendering has crossed tier 0 and part of tier 1.** `GFX/LteMeshData`/`LteMeshUpload`
+      and `GFX/LteSkinPalette` cover geometry and joint palettes; the skinned draw, GGX, sRGB
+      output, alpha test and the shadow map's CPU/pass half are in. `GFX/LteLightClusters` only
+      answers "which lights touch which cell" (no shading, no consumer inside Lotte yet), and the
+      fixed-function state, a scene loop and the Sandbox frame that would show it are still
+      missing; everything above tier 1 in
+      [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) is
+      **documentation-only**, with the tier, the seam and the test story for each family.
   - [x] **Tier 0, the seams**: `GFX/LteCamera` (view/projection/near-far plus the frustum from
         `ElvFrustum`), `GFX/LteRenderTarget` (colour and depth-stencil images, the framebuffer
         and `RenderPassScope` over `OpBeginRenderPass`/`OpEndRenderPass`), and the surface
         function with its forward pass - which is what unblocks the frame graph's barriers and
         aliasing (§3, §7).
-  - [ ] **Tier 1, correct surfaces**: Cook-Torrance GGX, normal mapping, the sRGB-correct
-        output transform, one directional shadow map and alpha test.
+  - [ ] **Tier 1, correct surfaces**: Cook-Torrance GGX, the sRGB output transform and the alpha
+        test are in (`Material/LteShading`, `lambert.frag.hlsl`, the composite pass); the
+        normal-map sampling binding and the shadow map's forward-sampling binding are the
+        remaining shader/resource work. `GFX/LteShadowMap` now owns the light projection, PCF
+        reference and depth-only `ShadowPass`.
   - [ ] **Surface detail**: normal mapping (tangents are already in the vertex vocabulary),
         bump mapping (free once normals exist), parallax mapping and parallax occlusion mapping
         (needs a `heightMap`/`heightScale` material input), shell textures for fur and foliage,
@@ -508,17 +509,18 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       renderer records `ResetQueryPool`/`BeginQuery`/`EndQuery` and resolves an earlier frame
       with `ReadQueryResults`. The hierarchical path is implemented and tested on the CPU
       (`docs/graphics/CULLING.md`).
-- [ ] `LinearFrameGraph` schedules only. Barriers, transient resource aliasing, async-compute
-      queue assignment, dead-pass culling and translation to `Kld::GfxOp` are recorded as the
-      next steps in `docs/graphics/FRAME_GRAPH.md`.
+- [x] `LinearFrameGraph` now schedules, derives barriers from every hazard, plans transient
+      aliasing, assigns passes to the graphics/compute queue and culls passes that cannot reach an
+      external output. Recording to `Kld::GfxOp` remains the renderer's translation step.
 - [ ] There is no scene graph, and the culler does not assume one: `Elv::Util::cullByFrustum`
       takes a span of volumes and finds `classify` by ADL. A BSP/sector/spatial-hash layer is a
       future index over that span, not a replacement for it.
 - [ ] `MhPipeline`-style wrappers are intentionally absent: Kaldi's `Pipeline`, binding
       layouts and `OpBind*` opcodes already cover that level, and a second wrapper would
       duplicate the HAL.
-- [ ] No Kaldi `Swapchain`/`RenderPass` RAII proxies in `LteKld.hpp`; those commands are
-      available only through the raw Kaldi opcode vocabulary.
+- [x] Kaldi `Swapchain`/`RenderPass` RAII proxies now exist in `Kld::oop_detail` and are aliased
+      from `LteKld.hpp`; the raw opcode vocabulary remains available, and `createSwapchainRaw`
+      is the explicit opt-out.
 - [ ] The GPU command sequences recorded by `MeshBuilder`, `GuiGeometryBatch` and
       `KaldiGuiRenderer` are only smoke-tested: the Sandbox renders a cursor every frame
       through the Vulkan backend, but nothing asserts the resulting pixels yet.

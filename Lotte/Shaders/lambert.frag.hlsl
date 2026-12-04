@@ -93,10 +93,16 @@ float4 main(VsOutput input) : SV_Target {
     // §3.3's albedo product: baseColourFactor x base-colour texture x vertex colour. There is no
     // texture yet, so this is the factor times the interpolated vertex colour.
     const float3 albedo = saturate(surface.baseColour.rgb * input.colour.rgb);
+    const float opacity = saturate(surface.baseColour.a * input.colour.a);
+    // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
+    // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
+    if (surface.flags.y != 0 && opacity < surface.surfaceParameters.w) {
+        discard;
+    }
     if (surface.flags.x != 0) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
-        return float4(albedo, surface.baseColour.a);
+        return float4(albedo, opacity);
     }
 
     const float metallic = saturate(surface.surfaceParameters.x);
@@ -139,6 +145,6 @@ float4 main(VsOutput input) : SV_Target {
             (1.0 - f) * (1.0 - metallic) * albedo * (kPiInverse * pow(nDotL, kLambertExponent));
         radiance += (diffuse + specular) * (nDotL * lightColour.rgb);
     }
-    return float4(radiance, surface.baseColour.a);
+    return float4(radiance, opacity);
 }
 

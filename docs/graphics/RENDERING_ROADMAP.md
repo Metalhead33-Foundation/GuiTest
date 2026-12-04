@@ -2,11 +2,12 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 3 — 2026-12-02). **Documentation only.** It plans the feature
+Status: roadmap note (revision 4 — 2026-12-04). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
-waits for (§3), and says which of the five shader targets constrains it. Revision 3 records
-step 2 of §7 as landed - the surface function and the forward pass that draws it.
+waits for (§3), and says which of the five shader targets constrains it. Revision 4 records the
+skinned draw, the shadow map's CPU/pass half, the frame graph's barrier/alias/cull plan and the
+sRGB/alpha-test surface work.
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
 The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
@@ -244,12 +245,14 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 
 ### 5.3 Shadows
 
-- **One directional shadow map** - *Ready at tier 1*. A depth-only pass into a
-  `DEPTH_COMPONENT24`/`32F` target, a light "camera" built with the same
-  `LteClipSpaceConventions` builders, slope-scaled depth bias plus normal offset, and a 3x3
-  PCF tap. The polarity rule is already written down for the occlusion pyramid
-  ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way, reverse-Z the other, and
-  a shadow test that silently inverts is the most common way to spend an afternoon.
+- **One directional shadow map** - *CPU reference and depth-only pass implemented; forward
+  sampling is the next binding.* `GFX/LteShadowMap` owns the light orthographic camera,
+  world-to-shadow projection, normal/slope bias and the 3x3 PCF tap, and `ShadowPass` records the
+  depth-only draw into a `DEPTH_COMPONENT24`/`32F` target. The polarity rule is already written
+  down for the occlusion pyramid ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way,
+  reverse-Z the other, and a shadow test that silently inverts is the most common way to spend an
+  afternoon. What remains is the forward shader's shadow texture + light-matrix binding, which is
+  an explicit resource-layout step rather than a second pass.
 - **Cascaded shadow maps** - *Planned (tier 4)*. Three or four splits driven by the camera's
   frustum, selected by view depth, with texel snapping so the cascade does not shimmer when
   the camera moves. The Gribb-Hartmann frustum in `ElvFrustum` already extracts the corners a
@@ -598,9 +601,11 @@ lands *with its test*, or it does not land.
    surface, the distribution's unit normalization, the Fresnel endpoints and the sRGB anchor
    points; the shader is checked for both new constants. The camera position joined the frame
    block (128 bytes) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes).
-4. **One directional shadow map.** Depth-only pass, bias and normal offset, a 3x3 PCF tap, and
-   the polarity rule stated once. Test: a plane under a box produces a shadow whose corners
-   land where the CPU reference says they do.
+4. **One directional shadow map.** **Partially done.** `DirectionalShadowMap` provides the
+   orthographic light camera, world-to-shadow coordinates, normal/slope bias and the 3x3 PCF
+   reference; `ShadowPass` records the depth-only pipeline/uniform/draw. The forward shader's
+   shadow texture and light-matrix binding is the remaining step, so the pass is testable now while
+   the forward pass still renders unshadowed.
 5. **HDR target, tonemap, bloom, SMAA - and the CLUT fetch of §5.10**, whose data path is
    already implemented. The scene target becomes `RGBA16F`; the chain is a
    frame graph with four passes. Test: the tonemap curve against the CPU reference at fixed

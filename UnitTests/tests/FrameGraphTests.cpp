@@ -18,6 +18,7 @@ namespace {
 using Lotte::Gfx::FrameGraphDependency;
 using Lotte::Gfx::FrameGraphHazard;
 using Lotte::Gfx::FrameGraphPassDesc;
+using Lotte::Gfx::FrameGraphQueue;
 using Lotte::Gfx::FrameGraphResourceDesc;
 using Lotte::Gfx::FrameGraphResourceId;
 using Lotte::Gfx::FrameGraphResourceKind;
@@ -62,6 +63,19 @@ TEST_CASE("frame graph: a chain is ordered by its dependencies, not by insertion
 	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::ReadAfterWrite, lit));
 	REQUIRE(hasHazard(graph.hazards(), FrameGraphDependency::ReadAfterWrite, image));
 	REQUIRE(graph.errors().empty());
+
+	// Each hazard becomes one transition before its later pass.
+	REQUIRE(graph.barriers().size() == 3u);
+	const auto barrier = [&graph](FrameGraphResourceId resource) {
+		const auto found = std::find_if(graph.barriers().begin(), graph.barriers().end(),
+			[resource](const Lotte::Gfx::FrameGraphBarrier& entry) {
+				return entry.resource == resource;
+			});
+		return found == graph.barriers().end() ? Lotte::Gfx::FrameGraphBarrier {} : *found;
+	};
+	CHECK(barrier(scene).before == Lotte::Gfx::FrameGraphAccess::Write);
+	CHECK(barrier(scene).after == Lotte::Gfx::FrameGraphAccess::Read);
+	CHECK(barrier(scene).pass == light);
 }
 
 TEST_CASE("frame graph: independent passes keep their insertion order", "[lotte][framegraph]")
@@ -144,4 +158,67 @@ TEST_CASE("frame graph: reset returns the graph to its initial state", "[lotte][
 	// A fresh graph with no passes compiles to an empty plan.
 	REQUIRE(graph.compile());
 	REQUIRE(graph.executionOrder().empty());
+}
+
+
+TEST_CASE("frame graph: dead passes are culled when an external output defines the roots",
+		  "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	graph.setCullDeadPasses(true);
+	const FrameGraphResourceId temp = declare(graph, "temp");
+	const FrameGraphResourceId final = graph.declareResource(
+		FrameGraphResourceDesc { "final", FrameGraphResourceKind::Texture, 0, true });
+	const FrameGraphResourceId unused = declare(graph, "unused", FrameGraphResourceKind::Texture);
+
+	const std::uint32_t dead = graph.addPass(FrameGraphPassDesc { "dead", {}, { unused } });
+	const std::uint32_t produce = graph.addPass(FrameGraphPassDesc { "produce", {}, { temp } });
+	const std::uint32_t present =
+		graph.addPass(FrameGraphPassDesc { "present", { temp }, { final } });
+	REQUIRE(graph.compile());
+	CHECK(std::vector<std::uint32_t>(graph.culledPasses().begin(), graph.culledPasses().end()) ==
+		  std::vector<std::uint32_t> { dead });
+	const std::vector<std::uint32_t> expected { produce, present };
+	CHECK(std::vector<std::uint32_t>(graph.executionOrder().begin(),
+									 graph.executionOrder().end()) == expected);
+	// The culled pass contributes no hazard or barrier.
+	CHECK(graph.barriers().size() == 1u);
+	CHECK(graph.barriers()[0].pass == present);
+}
+
+TEST_CASE("frame graph: transient resources alias when their live ranges do not overlap",
+		  "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId first =
+		graph.declareResource(FrameGraphResourceDesc { "first", FrameGraphResourceKind::Texture, 64 });
+	const FrameGraphResourceId second =
+		graph.declareResource(FrameGraphResourceDesc { "second", FrameGraphResourceKind::Texture, 64 });
+	const FrameGraphResourceId third =
+		graph.declareResource(FrameGraphResourceDesc { "third", FrameGraphResourceKind::Texture, 64 });
+	graph.addPass(FrameGraphPassDesc { "write-first", {}, { first } });
+	graph.addPass(FrameGraphPassDesc { "write-second", {}, { second } });
+	graph.addPass(FrameGraphPassDesc { "write-third", {}, { third } });
+	REQUIRE(graph.compile());
+	REQUIRE(graph.aliases().size() == 3u);
+	// Each pass's resource is dead before the next starts, so all three share slot 0.
+	for (const Lotte::Gfx::FrameGraphAlias& alias : graph.aliases()) {
+		CHECK(alias.slot == 0u);
+	}
+}
+
+TEST_CASE("frame graph: a pass can be assigned to the async-compute queue",
+		  "[lotte][framegraph]")
+{
+	LinearFrameGraph graph;
+	const FrameGraphResourceId data = declare(graph, "data");
+	FrameGraphPassDesc compute { "compute", {}, { data } };
+	compute.queue = FrameGraphQueue::Compute;
+	FrameGraphPassDesc present { "present", { data }, {} };
+	present.queue = FrameGraphQueue::Graphics;
+	const std::uint32_t computePass = graph.addPass(compute);
+	const std::uint32_t presentPass = graph.addPass(present);
+	REQUIRE(graph.compile());
+	CHECK(graph.passesOn(FrameGraphQueue::Compute) == std::vector<std::uint32_t> { computePass });
+	CHECK(graph.passesOn(FrameGraphQueue::Graphics) == std::vector<std::uint32_t> { presentPass });
 }

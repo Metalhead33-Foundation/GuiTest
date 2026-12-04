@@ -57,6 +57,17 @@ struct ForwardPass::Layout {
 			1, static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::ShaderStage::Fragment },
 	} };
+	/**
+	 * @brief The optional joint-palette storage block: one `mat4` per joint, read by the vertex
+	 * stage at slot 0 of set 3.
+	 *
+	 * The declared range is one matrix, the smallest contract a backend can build a descriptor
+	 * from; the actual bind uses the uploaded palette's full byte size.
+	 */
+	std::array<Kld::StorageBufferBindingLayout, 1> storageBuffers { {
+		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+	} };
 	/// @brief The layout the pipeline is created with.
 	Kld::PipelineBindingLayout binding {};
 };
@@ -78,7 +89,7 @@ ForwardPass::~ForwardPass() = default;
 ForwardPass::ForwardPass(ForwardPass&&) noexcept = default;
 ForwardPass& ForwardPass::operator=(ForwardPass&&) noexcept = default;
 
-ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline)
+ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ForwardPass: the pipeline has no shader binary");
@@ -87,6 +98,7 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	ForwardPass pass;
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
+	pass.skinning_ = skinned;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
@@ -96,6 +108,11 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
 	layout->binding.uniformBufferCount =
 		static_cast<std::uint32_t>(layout->uniformBuffers.size());
+	if (skinned) {
+		// Storage buffers live in set 3; the shader declares `[[vk::binding(0, 3)]]`.
+		layout->binding.storageBuffers = layout->storageBuffers.data();
+		layout->binding.storageBufferCount = 1;
+	}
 	factory.retain(layout);
 
 	pass.pipelineHandle_ = factory.createPipeline(
@@ -136,8 +153,30 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const Material::SurfaceConstants& surface, const MeshView& mesh,
 						 const MeshDrawRange& range, const RenderPassOptions& options)
 {
+	recordDraw(target, frame, surface, mesh, range, nullptr, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+						 const Material::SurfaceConstants& surface, const MeshView& mesh,
+						 const MeshDrawRange& range, UploadedSkinPalette& palette,
+						 const RenderPassOptions& options)
+{
+	recordDraw(target, frame, surface, mesh, range, &palette, options);
+}
+
+void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
+							 const Material::SurfaceConstants& surface, const MeshView& mesh,
+							 const MeshDrawRange& range, UploadedSkinPalette* palette,
+							 const RenderPassOptions& options)
+{
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ForwardPass: the pass is invalid");
+	}
+	if (palette != nullptr && !skinning_) {
+		throw std::logic_error("ForwardPass: the pipeline was not created for skinning");
+	}
+	if (palette != nullptr && !palette->isValid()) {
+		throw std::logic_error("ForwardPass: the skin palette has no storage buffer");
 	}
 	if (!mesh.isValid() || range.indexCount == 0) {
 		// Nothing to draw: opening a pass that would clear the target is a different decision from
@@ -148,6 +187,11 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	uploadSurface(surface);
 
 	CommandBuffer& commands = factory_->commands();
+	// The palette update is recorded before the pass opens, like the uniform uploads: a buffer
+	// update is not a command that may appear between BeginRenderPass and EndRenderPass.
+	if (palette != nullptr) {
+		palette->recordUpdate(commands);
+	}
 	RenderPassScope pass = target.beginPass(commands, options);
 
 	// Top-left pixels in, HAL rectangle out: the y flip is the convention object's job, never the
@@ -169,6 +213,12 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 					{ .opBindUniformBuffer = { 1, surfaceBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(
 												   sizeof(Material::SurfaceConstants)) } } });
+	if (palette != nullptr) {
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+						{ .opBindStorageBuffer = { 0, palette->bufferHandle(), 0,
+												   palette->sizeBytes(),
+												   Kld::StorageAccess::ReadOnly } } });
+	}
 	Lotte::Gfx::recordDraw(commands, mesh, range);
 	// `pass` records `EndRenderPass` here, after the draw and before the caller's next command.
 }

@@ -60,6 +60,7 @@
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/Material/LteShading.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -133,15 +134,19 @@ public:
 	 * @param factory Factory that records every create/destroy command.
 	 * @param pipeline The shader binaries and the vertex input the pass draws with; copied, so the
 	 *        caller may drop its own copy afterwards.
+	 * @param skinned Declare the joint-palette storage buffer at slot 0 of set 3. The caller must
+	 *        then use the palette overload of @ref record; a non-skinned pass cannot bind one.
 	 * @return The pass.
 	 * @throws std::invalid_argument When @p pipeline has no shader binary.
 	 *
 	 * The pipeline is built for that pipeline's own vertex layout - `Pipeline::vertexInput()` - so
 	 * the descriptor the backend sees and the one `Gfx::recordBind` takes the stride from cannot
 	 * disagree. The two uniform blocks are declared for the stages that read them: the frame block
-	 * for vertex and fragment, the surface block for the fragment stage only.
+	 * for vertex and fragment, the surface block for the fragment stage only. A skinned pipeline
+	 * adds one read-only vertex-stage storage buffer for the `mat4` palette.
 	 */
-	static ForwardPass create(ResourceFactory& factory, const Pipeline& pipeline);
+	static ForwardPass create(ResourceFactory& factory, const Pipeline& pipeline,
+							  bool skinned = false);
 
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
@@ -173,6 +178,28 @@ public:
 				const MeshDrawRange& range, const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one pass and one hard-skinned draw.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Skinned mesh to bind; its layout must include `Joints0` and `Weights0`.
+	 * @param range Submesh range to draw.
+	 * @param palette Palette uploaded into the storage buffer; this call records its per-frame
+	 *        `recordUpdate()` before opening the pass, then binds the buffer at slot 0 of set 3.
+	 * @param options Clear choices of the pass.
+	 * @throws std::logic_error When the pass is invalid or was not created with `skinned = true`.
+	 *
+	 * The palette update is deliberately part of this call: the CPU matrices and the vertex shader
+	 * must describe the same frame, and a caller that uploaded a stale palette would otherwise get
+	 * a draw that looks like a pose one frame behind. `UploadedSkinPalette::recordCreate()` remains
+	 * the one-time setup call; only ownership of the per-frame update moves here.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, UploadedSkinPalette& palette,
+				const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one pass and one draw, building the frame block from a camera and lights.
 	 * @param target Target whose pass brackets the draw.
 	 * @param camera Camera for this frame.
@@ -197,6 +224,11 @@ private:
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
 	void uploadSurface(const Material::SurfaceConstants& surface);
+	/// @brief Shared recording path; @p palette is null for an unskinned draw.
+	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
+					const Material::SurfaceConstants& surface, const MeshView& mesh,
+					const MeshDrawRange& range, UploadedSkinPalette* palette,
+					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
 	/// @brief Owns the SPIR-V words and the vertex attributes the created pipeline points at.
@@ -212,6 +244,8 @@ private:
 	bool hasSurface_ = false;
 	FrameUniforms lastFrame_ {};
 	Material::SurfaceConstants lastSurface_ {};
+	/// @brief True when the pipeline was created with the palette storage layout.
+	bool skinning_ = false;
 };
 
 } // namespace Gfx

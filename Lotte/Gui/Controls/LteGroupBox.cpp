@@ -1,6 +1,7 @@
 #include <Lotte/Gui/Controls/LteGroupBox.hpp>
 #include <Lotte/Gui/Core/LteSkinDraw.hpp>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace Lotte {
@@ -17,6 +18,127 @@ void GroupBox::setTitle(std::string value)
 {
 	titleLabel_.setText(std::move(value));
 	titleLabel_.setAlign(LabelAlign::Left);
+}
+
+void GroupBox::setLayoutOptions(const GroupBoxLayoutOptions& value)
+{
+	layout = value;
+	if (layout.mode == GroupBoxLayout::Form) {
+		layout.columns = 2;
+	}
+	layout.columns = std::max(layout.columns, 1);
+	layoutChildren();
+}
+
+void GroupBox::setGridLayout(int columns, float columnGap, float rowGap)
+{
+	GroupBoxLayoutOptions value = layout;
+	value.mode = GroupBoxLayout::Grid;
+	value.columns = std::max(columns, 1);
+	value.columnGap = std::max(columnGap, 0.0f);
+	value.rowGap = std::max(rowGap, 0.0f);
+	setLayoutOptions(value);
+}
+
+void GroupBox::setFormLayout()
+{
+	GroupBoxLayoutOptions value = layout;
+	value.mode = GroupBoxLayout::Form;
+	value.columns = 2;
+	setLayoutOptions(value);
+}
+
+void GroupBox::setAbsoluteLayout()
+{
+	layout.mode = GroupBoxLayout::Absolute;
+}
+
+void GroupBox::layoutChildren()
+{
+	if (layout.mode == GroupBoxLayout::Absolute || children_.empty()) {
+		return;
+	}
+	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+	if (maximum.x <= minimum.x || maximum.y <= minimum.y) {
+		return;
+	}
+
+	std::vector<Widget*> widgets;
+	widgets.reserve(children_.size());
+	for (const ChildPtr& child : children_) {
+		if (auto* widget = dynamic_cast<Widget*>(child.get())) {
+			widgets.push_back(widget);
+		}
+	}
+	if (widgets.empty()) {
+		return;
+	}
+
+	const int columns = layout.mode == GroupBoxLayout::Form ? 2 : std::max(layout.columns, 1);
+	const glm::fvec2 origin = minimum + layout.padding +
+							  glm::fvec2(0.0f, layout.titleHeight);
+	const float availableWidth = std::max(maximum.x - minimum.x - 2.0f * layout.padding.x, 0.0f);
+	const float cellWidth = std::max(
+		(availableWidth - layout.columnGap * float(columns - 1)) / float(columns), 0.0f);
+	const std::size_t rowCount = (widgets.size() + std::size_t(columns) - 1) /
+								 std::size_t(columns);
+	std::vector<glm::fvec2> cellSizes(widgets.size());
+	for (std::size_t index = 0; index < widgets.size(); ++index) {
+		glm::fvec2 preferred = widgets[index]->preferredSize();
+		const glm::fvec2 current = widgets[index]->size();
+		if (preferred.x <= 0.0f) preferred.x = std::abs(current.x);
+		if (preferred.y <= 0.0f) preferred.y = std::abs(current.y);
+		cellSizes[index] = preferred;
+	}
+
+	// Form mode gives the label column its measured width and right-aligns its text; grid mode
+	// uses equal columns, which is what a field matrix wants and what keeps rows aligned.
+	float firstColumnWidth = cellWidth;
+	if (layout.mode == GroupBoxLayout::Form) {
+		firstColumnWidth = 0.0f;
+		for (std::size_t index = 0; index < widgets.size(); index += 2) {
+			firstColumnWidth = std::max(firstColumnWidth, cellSizes[index].x);
+		}
+		firstColumnWidth = std::min(firstColumnWidth, availableWidth);
+	}
+
+	float y = origin.y;
+	for (std::size_t row = 0; row < rowCount; ++row) {
+		float rowHeight = 0.0f;
+		for (int column = 0; column < columns; ++column) {
+			const std::size_t index = row * std::size_t(columns) + std::size_t(column);
+			if (index < widgets.size()) {
+				rowHeight = std::max(rowHeight, cellSizes[index].y);
+			}
+		}
+		for (int column = 0; column < columns; ++column) {
+			const std::size_t index = row * std::size_t(columns) + std::size_t(column);
+			if (index >= widgets.size()) {
+				continue;
+			}
+			const glm::fvec2 preferred = cellSizes[index];
+			glm::fvec2 cellOrigin = origin;
+			cellOrigin.y = y;
+			float width = std::min(preferred.x, cellWidth);
+			if (layout.mode == GroupBoxLayout::Form) {
+				cellOrigin.x = origin.x;
+				if (column == 0) {
+					width = std::min(preferred.x, firstColumnWidth);
+					cellOrigin.x += firstColumnWidth - width;
+				} else {
+					cellOrigin.x += firstColumnWidth + layout.columnGap;
+					width = std::min(preferred.x, std::max(
+						availableWidth - firstColumnWidth - layout.columnGap, 0.0f));
+				}
+			} else {
+				cellOrigin.x += float(column) * (cellWidth + layout.columnGap);
+			}
+			const float height = std::min(preferred.y, rowHeight);
+			widgets[index]->setPosition(cellOrigin, cellOrigin + glm::fvec2(width, height));
+		}
+		y += rowHeight + layout.rowGap;
+	}
 }
 
 void GroupBox::addChild(ChildPtr child)
@@ -64,6 +186,7 @@ void GroupBox::render(GuiRenderer& renderer)
 	if (hidden()) {
 		return;
 	}
+	layoutChildren();
 	const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 	const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 	if (maximum.x <= minimum.x || maximum.y <= minimum.y) {

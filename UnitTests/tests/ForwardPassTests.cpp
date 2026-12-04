@@ -18,6 +18,7 @@
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -118,6 +119,57 @@ FrameUniforms frameFromPlusZ()
 	frame.lightDirection = glm::fvec4(0.0f, 0.0f, 1.0f, 0.0f);
 	return frame;
 }
+
+/// @brief The skinned surface layout: three surface channels plus four influences.
+VertexLayout skinnedLayout()
+{
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::Joints0)
+		.with(VertexChannel::Weights0)
+		.build();
+}
+
+/// @brief The same unit quad, with every vertex fully weighted to joint 0.
+MeshData skinnedQuad()
+{
+	MeshData mesh { skinnedLayout() };
+	const float positions[4][3] { { -1.0f, -1.0f, 0.0f },
+								  { 1.0f, -1.0f, 0.0f },
+								  { 1.0f, 1.0f, 0.0f },
+								  { -1.0f, 1.0f, 0.0f } };
+	const float normal[3] { 0.0f, 0.0f, 1.0f };
+	const float colour[4] { 1.0f, 0.5f, 0.25f, 1.0f };
+	const float joints[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+	const float weights[4] { 1.0f, 0.0f, 0.0f, 0.0f };
+	for (int vertex = 0; vertex < 4; ++vertex) {
+		const std::uint32_t index = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Position, positions[vertex]));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Normal, normal));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Colour0, colour));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Joints0, joints));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Weights0, weights));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[6] { 0, 1, 2, 0, 2, 3 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+/// @brief The hard-skinned vertex module over the standard GGX fragment module.
+Pipeline skinnedPipeline(const VertexLayout& layout)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex =
+		Lotte::Gfx::embeddedShader("lambert_skinned.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
 
 } // namespace
 
@@ -320,4 +372,60 @@ TEST_CASE("An unbuilt pass refuses to record", "[forwardpass][lotte]")
 
 	// A pipeline with no shader binary cannot be created either.
 	CHECK_THROWS(ForwardPass::create(factory, Pipeline {}));
+}
+
+TEST_CASE("A skinned pass uploads the palette and binds it before the draw", "[forwardpass][skin]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = skinnedLayout();
+	const MeshData mesh = skinnedQuad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+
+	ForwardPass pass = ForwardPass::create(factory, skinnedPipeline(layout), true);
+	UploadedSkinPalette palette(1);
+	palette.recordCreate(commands);
+	REQUIRE(palette.isValid());
+	palette.palette().setJoint(0, glm::mat4(1.0f));
+	const RenderTarget target = smallTarget(factory);
+
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range,
+				palette);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+
+	const std::size_t update = findOp(ops, Kld::Opcode::UpdateBufferObject);
+	const std::size_t passBegin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	const std::size_t binding = findOp(ops, Kld::Opcode::BindStorageBuffer);
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(update < ops.size());
+	REQUIRE(passBegin < ops.size());
+	REQUIRE(binding < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(update < passBegin);          // the buffer update happens outside the pass
+	CHECK(passBegin < binding);
+	CHECK(binding < draw);
+
+	const Kld::OpBindStorageBuffer& storage = ops[binding].opt.opBindStorageBuffer;
+	CHECK(storage.slot == 0u);
+	CHECK(storage.buffer == palette.bufferHandle());
+	CHECK(storage.size == palette.sizeBytes());
+	CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+}
+
+TEST_CASE("A non-skinned pass refuses a palette", "[forwardpass][skin]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const RenderTarget target = smallTarget(factory);
+	UploadedSkinPalette palette(1);
+	palette.recordCreate(commands);
+
+	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+							 uploaded.view(mesh), drawRangesOf(mesh).front(), palette));
 }

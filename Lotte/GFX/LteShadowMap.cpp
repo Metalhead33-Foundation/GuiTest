@@ -1,0 +1,175 @@
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace Lotte {
+namespace Gfx {
+
+DirectionalShadowMap::DirectionalShadowMap(const DirectionalShadowMapDescription& description)
+{
+	configure(description);
+}
+
+void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& description)
+{
+	desc = description;
+	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
+	desc.radius = std::max(desc.radius, 0.001f);
+	desc.distance = std::max(desc.distance, desc.nearPlane);
+	desc.farPlane = std::max(desc.farPlane, desc.nearPlane + 0.001f);
+	depth.assign(std::size_t(desc.resolution) * std::size_t(desc.resolution), 1.0f);
+
+	const glm::fvec3 direction = glm::length(description.lightDirection) > 1e-6f
+		? glm::normalize(description.lightDirection)
+		: glm::fvec3(0.0f, 1.0f, 0.0f);
+	const glm::fvec3 up = std::abs(glm::dot(direction, glm::fvec3(0.0f, 1.0f, 0.0f))) > 0.99f
+		? glm::fvec3(0.0f, 0.0f, 1.0f)
+		: glm::fvec3(0.0f, 1.0f, 0.0f);
+	const glm::fvec3 eye = desc.centre - direction * desc.distance;
+	viewProjection = glm::ortho(-desc.radius, desc.radius, -desc.radius, desc.radius,
+								desc.nearPlane, desc.farPlane) *
+					 glm::lookAt(eye, desc.centre, up);
+}
+
+void DirectionalShadowMap::clear()
+{
+	std::fill(depth.begin(), depth.end(), 1.0f);
+}
+
+void DirectionalShadowMap::setDepth(std::uint32_t x, std::uint32_t y, float normalizedDepth)
+{
+	if (x >= desc.resolution || y >= desc.resolution) {
+		return;
+	}
+	depth[std::size_t(y) * desc.resolution + x] = std::clamp(normalizedDepth, 0.0f, 1.0f);
+}
+
+float DirectionalShadowMap::depthAt(float u, float v) const noexcept
+{
+	if (depth.empty() || u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) {
+		return 1.0f;
+	}
+	const std::uint32_t x = std::min<std::uint32_t>(
+		static_cast<std::uint32_t>(u * float(desc.resolution)), desc.resolution - 1);
+	const std::uint32_t y = std::min<std::uint32_t>(
+		static_cast<std::uint32_t>(v * float(desc.resolution)), desc.resolution - 1);
+	return depth[std::size_t(y) * desc.resolution + x];
+}
+
+glm::fvec4 DirectionalShadowMap::shadowCoordinate(const glm::fvec3& world) const noexcept
+{
+	const glm::fvec4 clip = viewProjection * glm::fvec4(world, 1.0f);
+	if (std::abs(clip.w) < 1e-8f) {
+		return glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f);
+	}
+	const glm::fvec3 ndc = glm::fvec3(clip) / clip.w;
+	return glm::fvec4(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f, ndc.z * 0.5f + 0.5f, clip.w);
+}
+
+float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) const noexcept
+{
+	if (depth.empty()) {
+		return 1.0f;
+	}
+	const glm::fvec4 coordinate = shadowCoordinate(world);
+	if (coordinate.w <= 0.0f || coordinate.x < 0.0f || coordinate.x > 1.0f ||
+		coordinate.y < 0.0f || coordinate.y > 1.0f || coordinate.z < 0.0f ||
+		coordinate.z > 1.0f) {
+		return 1.0f;
+	}
+	// The slope term grows as the light approaches the tangent; the normal term keeps a flat
+	// receiver from self-shadowing at the texel grid's resolution.
+	const float bias = std::max(desc.normalBias, 0.0f) +
+					   std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
+	const float receiver = coordinate.z - bias;
+	const float texel = 1.0f / float(desc.resolution);
+	unsigned lit = 0;
+	for (int y = -1; y <= 1; ++y) {
+		for (int x = -1; x <= 1; ++x) {
+			const float sample = depthAt(coordinate.x + float(x) * texel,
+										 coordinate.y + float(y) * texel);
+			if (receiver <= sample) {
+				++lit;
+			}
+		}
+	}
+	return float(lit) / 9.0f;
+}
+
+struct ShadowPass::Layout {
+	std::vector<Kld::ShaderBinaryDescriptor> binaries;
+	Kld::VertexDescriptor vertexInput {};
+	Kld::UniformBufferBindingLayout uniformBuffers[1] {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+										  Kld::ShaderStage::Vertex }
+	};
+	Kld::PipelineBindingLayout binding {};
+};
+
+ShadowPass::ShadowPass() = default;
+ShadowPass::~ShadowPass() = default;
+ShadowPass::ShadowPass(ShadowPass&&) noexcept = default;
+ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
+
+ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline)
+{
+	if (pipeline.shaderBinaries().empty()) {
+		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
+	}
+	ShadowPass pass;
+	pass.factory_ = &factory;
+	pass.pipeline_ = pipeline;
+
+	auto layout = std::make_shared<Layout>();
+	layout->binaries = pass.pipeline_.shaderDescriptors();
+	layout->vertexInput = pass.pipeline_.vertexInput();
+	layout->binding.uniformBuffers = layout->uniformBuffers;
+	layout->binding.uniformBufferCount = 1;
+	factory.retain(layout);
+	pass.pipelineHandle_ = factory.createPipeline("LotteShadowPass", layout->binaries.data(),
+		static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
+		&layout->binding);
+	return pass;
+}
+
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						const RenderPassOptions& options)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("ShadowPass: the pass is invalid");
+	}
+	if (!mesh.isValid() || range.indexCount == 0) {
+		return;
+	}
+	if (target.depthImage().id() == 0) {
+		throw std::invalid_argument("ShadowPass: the target has no depth attachment");
+	}
+	CommandBuffer& commands = factory_->commands();
+	if (!hasUniform_ || lastViewProjection_ != lightViewProjection) {
+		uniformData_ = std::make_shared<glm::mat4>(lightViewProjection);
+		uniformBuffer_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(glm::mat4)),
+			Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
+		lastViewProjection_ = lightViewProjection;
+		hasUniform_ = true;
+	}
+
+	RenderPassScope pass = target.beginPass(commands, options);
+	const float height = static_cast<float>(target.height());
+	const PixelRect viewport = factory_->conventions().halRect(
+		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
+	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
+							  0.0f, 1.0f);
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipelineHandle_.id() } } });
+	Lotte::Gfx::recordBind(commands, mesh);
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniformBuffer_.id(), 0,
+											   static_cast<std::uint32_t>(
+												   sizeof(glm::mat4)) } } });
+	Lotte::Gfx::recordDraw(commands, mesh, range);
+}
+
+} // namespace Gfx
+} // namespace Lotte

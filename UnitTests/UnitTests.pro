@@ -425,6 +425,7 @@ SOURCES += \
     tests/CompressedTextureTests.cpp \
     tests/ColorGradingTests.cpp \
     tests/RenderTargetTests.cpp \
+    tests/ShadowMapTests.cpp \
     tests/CameraTests.cpp \
     tests/ClutTests.cpp \
     tests/CompressionTests.cpp \
@@ -440,6 +441,7 @@ SOURCES += \
     tests/ForwardPassTests.cpp \
     tests/FrameGraphTests.cpp \
     tests/FormatTranslationTests.cpp \
+    tests/gui/GuiGroupBoxTests.cpp \
     tests/gui/GuiControlTests.cpp \
     tests/gui/GuiTabberTests.cpp \
     tests/gui/GuiDialogTests.cpp \
@@ -485,6 +487,7 @@ SOURCES += \
     tests/LocalizationTests.cpp \
     tests/MaterialLibraryTests.cpp \
     tests/MeshDataTests.cpp \
+    tests/MorphTargetTests.cpp \
     tests/MeshFormatTests.cpp \
     tests/MeshUploadTests.cpp \
     tests/NativeWindowTests.cpp \

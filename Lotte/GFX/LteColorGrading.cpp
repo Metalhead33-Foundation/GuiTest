@@ -1,4 +1,5 @@
 #include <Lotte/GFX/LteColorGrading.hpp>
+#include <Lotte/Material/LteShading.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <algorithm>
 #include <array>
@@ -92,6 +93,9 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		const glm::fvec4 graded = lut->sample(colour);
 		colour = glm::mix(colour, glm::fvec3(graded), std::clamp(lutStrength, 0.0f, 1.0f));
 	}
+	if (outputSrgb) {
+		colour = Lotte::Material::linearToSrgb(colour);
+	}
 	return colour;
 }
 
@@ -144,7 +148,8 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 	const bool changed = !hasUniforms_ || lastSettings_.exposure != settings.exposure ||
 						 lastSettings_.lutStrength != settings.lutStrength ||
 						 lastSettings_.toneMap != settings.toneMap ||
-						 lastSettings_.lutEnabled != settings.lutEnabled;
+						 lastSettings_.lutEnabled != settings.lutEnabled ||
+						 lastSettings_.outputSrgb != settings.outputSrgb;
 	if (changed) {
 		uniformData_ = std::make_shared<Uniforms>();
 		uniformData_->exposure = settings.exposure;
@@ -152,6 +157,7 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->toneMap = static_cast<std::uint32_t>(settings.toneMap);
 		uniformData_->lutEnabled = settings.lutEnabled ? 1u : 0u;
 		uniformData_->flipV = conventions_.yDown() ? 1.0f : 0.0f;
+		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
 		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
 		// that long.
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),

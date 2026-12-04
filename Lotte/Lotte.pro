@@ -48,6 +48,8 @@ SOURCES += \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
+    GFX/LteMorphTarget.cpp \
+    GFX/LteShadowMap.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -136,6 +138,8 @@ HEADERS += \
     GFX/LteLightClusters.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
+    GFX/LteMorphTarget.hpp \
+    GFX/LteShadowMap.hpp \
     GFX/LteMeshFormat.hpp \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \

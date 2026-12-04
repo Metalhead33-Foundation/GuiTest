@@ -173,6 +173,24 @@ struct SurfaceConstants {
 
 	/// @brief Bit of @ref flags that mirrors `MaterialDescription::unlit`.
 	static constexpr std::uint32_t UnlitFlag = 1u;
+	/// @brief Bit of @ref flags that enables the alpha cut-out test.
+	static constexpr std::uint32_t AlphaTestFlag = 2u;
+
+	/**
+	 * @brief The alpha reference from @ref surfaceParameters (`w`).
+	 * @return The cutoff in `[0, 1]`.
+	 */
+	[[nodiscard]] float alphaReference() const noexcept { return surfaceParameters.w; }
+
+	/**
+	 * @brief Applies the alpha cut-out contract the fragment shader implements.
+	 * @param alpha Interpolated opacity, `baseColour.a * vertexColour.a`.
+	 * @return True when the fragment survives; true unconditionally when the flag is clear.
+	 */
+	[[nodiscard]] bool passesAlphaTest(float alpha) const noexcept
+	{
+		return (flags.y & AlphaTestFlag) == 0u || alpha >= alphaReference();
+	}
 
 	/**
 	 * @brief Builds the reference inputs from the same constants the shader reads.
@@ -283,6 +301,20 @@ inline constexpr float kMinRoughness = 0.045f;
 {
 	const float f = std::pow(1.0f - vDotH, 5.0f);
 	return f0 + (1.0f - f0) * f;
+}
+
+/**
+ * @brief Decodes an RGB normal-map texel into a tangent-space sample.
+ * @param encoded Stored RGB in `[0, 1]`, the convention every normal map uses.
+ * @return A unit sample in `[-1, 1]` per component, ready for @ref shadingNormal.
+ *
+ * The `2 * value - 1` decode is a texture-sampling detail, not a second normal model; the shader
+ * performs the same expression after its fetch, and the reference keeps it here so a test can pin
+ * the flat `(0.5, 0.5, 1)` texel to `(0, 0, 1)`.
+ */
+[[nodiscard]] inline glm::fvec3 decodeNormalSample(const glm::fvec3& encoded) noexcept
+{
+	return glm::normalize(encoded * 2.0f - 1.0f);
 }
 
 /**
