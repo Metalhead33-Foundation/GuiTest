@@ -83,7 +83,7 @@ compiler is vendored.
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests
 ```
 
 `LD_LIBRARY_PATH` is required because the sibling libraries are not found through an rpath.

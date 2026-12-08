@@ -58,7 +58,7 @@
 
    ```bash
    cd build/Desktop-Debug && \
-   LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK:Kaldi ./UnitTests/UnitTests
+   LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests
    ```
 
 **Documentation is checked, not remembered.** A header, a note or a module README is part of

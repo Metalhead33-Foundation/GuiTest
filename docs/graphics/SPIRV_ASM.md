@@ -296,7 +296,7 @@ cd build/Desktop-Debug && /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
 
 # the suite (the only consumer of libSpirvAsm.a)
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK:SpirvAsm \
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:SpirvAsm \
     ./UnitTests/UnitTests "[spirv]"
 
 # the CLI checks, on the bytes the suite just validated

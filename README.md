@@ -5,6 +5,7 @@
 ![Lotte Mascot](Lotte/Lotte.jpg)
 ![Haruka Mascot](Haruka/Haruka.jpg)
 ![Kaldi Mascot](Kaldi/Kaldi.jpg)
+![Sepha Mascot](Sepha/Sepha.jpg)
 
 **All mascot art made by [Lori Hagami](https://www.deviantart.com/lorihagami)!**
 
@@ -57,6 +58,7 @@ expected to be warning-free ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §
 | `KaldiGLCommon/`, `KaldiD3DCommon/` | Shared sources compiled into the GL family and the D3D family (no library) |
 | `KaldiD3D11/`, `KaldiD3D12/` | The Direct3D backends: device ownership and capability probes; no command executor yet |
 | `Lotte/` | The graphics/GUI layer above Kaldi: shader compilation, GPU asset streaming, font/vector formats, rich text, geometry batches, GUI base |
+| `Sepha/` | The window layer: the abstract `Window` contract, the per-system backends, the null window and the factory - the hand-rolled replacement for a third-party windowing library |
 | `UnitTests/` | The Catch2 suite — the automated gate, including the documentation-tree checks |
 | `Sandbox/` | The manual playground; hardcoded paths and experiments are allowed here and it gates nothing |
 | `docs/` | The note tree (`docs/index.md` is its root) |
@@ -77,6 +79,7 @@ list, and the headers are the API reference.
 | [KaldiGL](KaldiGL/README.md), [KaldiGLES](KaldiGLES/README.md), [KaldiVK](KaldiVK/README.md), [KaldiD3D11](KaldiD3D11/README.md), [KaldiD3D12](KaldiD3D12/README.md) | GL/GLES: working; Vulkan: working, HAL 1.2; D3D11/D3D12: stubs | Shared library target and C ABI exports; real context/device creation (GL/GLES: EGL or GLX, WGL on Windows; Vulkan: instance/surface/device/queues; D3D11/D3D12: device + swap chain, unverified); format/vertex-input/sampler translation tables (`KaldiGLCommon/GlUtil`, `KaldiVK/VkUtil`, `KaldiD3DCommon/D3DUtil`); SPIR-V → GLSL/HLSL cross-compilation; complete GL/GLES and Vulkan `processCommandQueue` implementations (GL names retired by the driver, Vulkan with three frames in flight, fence-driven retirement and a descriptor ring); explicit swapchain objects on GL/GLES and Vulkan; Vulkan debug labels via `VK_EXT_debug_utils` | Direct3D 11/12 command translation; Vulkan depth/stencil readback; verification of the Windows-only halves |
 | [KaldiGLCommon](KaldiGLCommon/README.md), [KaldiD3DCommon](KaldiD3DCommon/README.md) | Shared sources (no library) | GL/GLES and D3D11/D3D12 common helpers: context layer (`Context`, `ContextConfig`, EGL/GLX), format tables, texture uploads, vertex layouts, SPIR-V cross-compilers, chained through a `.pri` | Nothing pending; grows with each backend |
 | [Lotte](Lotte/README.md) | Partial | Kaldi facade aliases, GPU asset streaming, the FontPacker font/vector formats, the rich-text pipeline, geometry batches and the GUI hierarchy. **No shader compiler**: its modules are compiled offline by [`ShaderGen`](ShaderGen/README.md) and embedded in the library (see [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md)) |
+| [Sepha](Sepha/README.md) | Partial | The window layer: the abstract `Sph::Window` contract (drawable, events, keyboard/mouse/text input, fullscreen, cursor) with its input vocabulary, the platform-independent `NullWindow`, and `createWindow()` picking native-else-null. Produces the `Kld::SystemWindowInfo` a Kaldi backend is created from, and takes nothing else from Kaldi | **A first native backend** (X11/XCB), then Wayland/Win32/Cocoa/Android; physical-key scancodes; scripted input for the application headless mode |
 | [ShaderGen](ShaderGen/README.md) | Implemented (experiment) | The offline shader compiler: a console tool that drives `dxc` (HLSL) or `naga` (WGSL), validates and optimizes the modules with SPIRV-Tools, and generates the `const std::uint32_t` tables Lotte links. Build-time only; neither compiler is vendored |
 | [SpirvAsm](SpirvAsm/README.md) | Implemented (experiment, milestones i-iv) | Programmatic SPIR-V assembly: modules built in `uint32_t` from code - no compiler, no text input - plus the node-graph model and its JSON round trip that a future editor and code generator will use (see [`docs/graphics/SPIRV_ASM.md`](docs/graphics/SPIRV_ASM.md)) |
 | [UnitTests](UnitTests/README.md) | Working | Catch2 suite: asset runtime behaviour, zstd/Snappy round-trips, PNG/TGA round-trips, font `WODF`/`WODI` round-trips, configuration round-trip, shader compilation, Vulkan/DXGI format tables, the Kaldi window descriptor, backend config clamping, bit-stream/loopback/session netcode, clock/RPC/replication core, snapshot delta baselines and field deltas, interpolation/jitter, prediction/rollback, lockstep, reference pipeline, HTTP parser/TCP/UDP client-server, ring-buffer/event-loop/event-poller/io_uring paths, localhost UDP, and the `[docs]` note-tree checks | More codec and Kaldi backend coverage; WinSock/IPv6/kqueue paths |
@@ -92,7 +95,7 @@ inside `build/`.
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka ./Sandbox/Sandbox
 ```
 
@@ -126,9 +129,9 @@ compilers are host tools rather than dependencies is in
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests            # everything
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests "[net]"    # one tag
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests "[docs]"   # the note tree
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests            # everything
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[net]"    # one tag
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[docs]"   # the note tree
 ```
 
 The suite and its tags are described in [`UnitTests/README.md`](UnitTests/README.md).

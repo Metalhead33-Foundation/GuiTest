@@ -130,13 +130,13 @@ The networking tests run without the OS socket path:
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests "[net]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[net]"
 ```
 
 The localhost UDP smoke test is tagged separately:
 
 ```sh
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests "[net][socket]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[net][socket]"
 ```
 
 `[net]` covers bit streams, sequence/ack windows, checksums, ring buffers,

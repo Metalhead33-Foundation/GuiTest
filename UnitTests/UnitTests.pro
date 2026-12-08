@@ -36,6 +36,9 @@ LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
+# The window layer: the suite pins the abstract contract, the null window and the
+# factory's native-else-null fallback without touching a windowing system.
+LIBS += -L$$OUT_PWD/../Sepha -lSepha
 # VkUtil is a pure translation layer shipped inside the (otherwise stubbed)
 # Vulkan backend, so the test binary can link it without creating a device.
 LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
@@ -511,6 +514,7 @@ SOURCES += \
     tests/SkinPaletteTests.cpp \
     tests/SpirvAsmModulesTests.cpp \
     tests/SpirvGraphTests.cpp \
+    tests/SephaTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
     tests/SurfaceScriptTests.cpp \
@@ -567,6 +571,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Elvavena/libElvavena.so \
     $$OUT_PWD/../Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lotte/libLotte.so \
-    $$OUT_PWD/../Haruka/libHaruka.so
+    $$OUT_PWD/../Haruka/libHaruka.so \
+    $$OUT_PWD/../Sepha/libSepha.so
 
     shaders/provenance/rust/src/lib.rs

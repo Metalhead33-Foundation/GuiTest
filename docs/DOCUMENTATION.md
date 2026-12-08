@@ -250,7 +250,7 @@ $BROWSER build/doxygen/html/index.html
 
 # 2. Enforce the note tree and the module pages (part of the default suite).
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests "[docs]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[docs]"
 
 # 3. The strict pass: measures the two things the default render cannot, because
 #    EXTRACT_ALL switches them off — a declaration with no block at all, and a
@@ -344,7 +344,7 @@ what a flat tree is. The hierarchy is therefore built by five index pages:
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The Kaldi tutorial and the shader pipeline note |
 | [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
 | [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note, and the platform I/O note (which lives in `docs/`) |
-| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the fourteen `<Module>/README.md` files |
+| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the seventeen `<Module>/README.md` files |
 
 A note declares its own id on the title line, and its folder's index lists that id in a
 `\subpage` row:
