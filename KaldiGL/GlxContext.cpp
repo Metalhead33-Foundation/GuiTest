@@ -34,7 +34,7 @@ int fbConfigAttribute(::Display* display, GLXFBConfig config, int attribute)
  *
  * A GLX drawable must use the same visual as its FBConfig: `glXMakeCurrent`
  * rejects anything else with an X `BadMatch`, and Xlib's default error handler
- * aborts the process on that error. A caller-owned window (SDL creates its window
+ * aborts the process on that error. A caller-owned window (the host creates the window
  * from its own GL setup) therefore selects the configuration, not the other way
  * round. `glXChooseFBConfig` is not usable for this: it filters by the requested
  * channel/depth/stencil sizes, and the window's visual is a single fixed layout
@@ -176,7 +176,7 @@ void GlxContext::swapBuffers()
 	glXSwapBuffers(display_, window_);
 }
 
-std::unique_ptr<Context> createGlxContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config)
+std::unique_ptr<Context> createGlxContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config)
 {
 	if (handles.system != Kld::WindowSystem::X11 || handles.display == nullptr || handles.window == nullptr) {
 		throw std::invalid_argument(std::string("GlxContext: GLX requires an X11 display and window, got ") +

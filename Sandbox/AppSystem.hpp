@@ -1,9 +1,9 @@
 #ifndef APPSYSTEM_HPP
 #define APPSYSTEM_HPP
+#include <Kaldi/KldNativeWindow.hpp>
 #include <memory>
 #include <string>
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_syswm.h>
 #include <glm/glm.hpp>
 
 class AppSystem
@@ -17,8 +17,14 @@ private:
 	AppSystem& operator=(const AppSystem& cpy) = delete; // Disable copy assignment operator
 protected:
 	uWindow window;
-	/** @brief SDL window-manager info, filled in by the constructor. */
-	SDL_SysWMinfo windowInfo {};
+	/**
+	 * @brief Native handles of @ref window, filled in by the constructor.
+	 *
+	 * This is the descriptor a Kaldi backend is created from. SDL is translated into it
+	 * once, here, because SDL is this application's windowing layer; Kaldi itself links
+	 * no windowing library and reads only this struct.
+	 */
+	Kld::SystemWindowInfo windowInfo {};
 	virtual void initialize() = 0;
 	virtual void updateLogic() = 0;
 	virtual void render() = 0;

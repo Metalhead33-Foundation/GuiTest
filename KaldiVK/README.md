@@ -147,7 +147,7 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 | `VkExecutorPipelines.cpp` | SPIR-V shader modules, descriptor set layouts per binding kind, graphics pipeline variants, compute pipelines, resource bindings, every draw form and compute dispatch |
 | `VkExecutorTransfer.cpp` | Occlusion/timestamp queries, buffer and image copies, and buffer/image readback through staging |
 | `VkCapabilities.hpp` / `.cpp` | `Vk::probeCapabilities(const Context&)`: maps `VkPhysicalDeviceLimits`, queue-family compute support and BC1/BC3 format support onto `Kld::HalCapabilities`; `supportsDebugLabels` stays false until the debug-marker extensions are enabled |
-| `VkPlatform.hpp` / `.cpp` | glad/Vulkan bootstrap and `VkSurfaceKHR` creation from `Kld::NativeWindowHandles` (`VK_KHR_xlib_surface`, `VK_KHR_wayland_surface`, `VK_KHR_win32_surface`, `VK_KHR_android_surface`), plus `resultName()` |
+| `VkPlatform.hpp` / `.cpp` | glad/Vulkan bootstrap and `VkSurfaceKHR` creation from `Kld::SystemWindowInfo` (`VK_KHR_xlib_surface`, `VK_KHR_wayland_surface`, `VK_KHR_win32_surface`, `VK_KHR_android_surface`), plus `resultName()` |
 | `VkContext.hpp` / `.cpp` | Instance creation (with optional `VK_LAYER_KHRONOS_validation`), physical-device scoring, graphics/present queue selection, logical device and queue retrieval |
 | `VkMemory.hpp` / `.cpp` | The `VmaAllocator` owner (`Vk::MemoryAllocator`) plus the single `VMA_IMPLEMENTATION` translation unit; documents why VMA is pinned to Vulkan 1.0 and to glad's function loading |
 | `KaldiVulkanDevice.cpp` | Stub exports: create returns `nullptr`, destroy is a no-op, renderer name is `"Vulkan Renderer"`, version is `"0.0.1"`, last error is `nullptr` |

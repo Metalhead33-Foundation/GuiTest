@@ -9,8 +9,8 @@ nodes write frames into an output packet, and mixers, panners, resamplers and st
 compose those nodes. Decoding is delegated to Euphemy (libsndfile, libopenmpt,
 libsamplerate).
 
-**Status: partial.** The graph primitives, the streamers and the effect chain work;
-there is no audio output device yet (see the TODO list).
+**Status: partial.** The graph primitives, the streamers, the effect chain and a PortAudio
+output device work; there is no listener/3D model yet (see the TODO list).
 
 ## Build and consumption
 
@@ -19,7 +19,7 @@ there is no audio output device yet (see the TODO list).
 | qmake target | `Haruka` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_HARUKA_EXPORT` while building, `MH_HARUKA_API` for consumers |
 | Consumer hook | `include(Haruka/Haruka.pri)` adds the include path and `-lHaruka` |
-| Dependency | Elvavena (includes), Euphemy (codec types, resampler, FFT convolution), libsndfile, libsamplerate, libopenmpt |
+| Dependency | Elvavena (includes), Euphemy (codec types, resampler, FFT convolution), libsndfile, libsamplerate, libopenmpt; PortAudio is **optional** - `Haruka.pro` links it and defines `MH_HAS_PORTAUDIO` when `pkg-config --exists portaudio-2.0` succeeds, and without it `IO/HrkPortAudioDevice.cpp` compiles to an unavailable device instead (the io_uring pattern from Euphemy) |
 
 `HarukaLib.hpp` currently only defines the export macro; there is no single umbrella
 header that includes every Haruka component.
@@ -51,6 +51,7 @@ header that includes every Haruka component.
 | `HrkRingBufferedStreamer.hpp` / `.cpp` | `RingBufferedStreamer` - base for pull-based decoders with a seekable ring buffer and decoder/state-cursor synchronisation. The sample storage is `Elv::Util::ContiguousRingBuffer<float>`; the class keeps only decoder/source state |
 | `HrkSoundStreamer.hpp` / `.cpp` | `SoundStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::SoundFile` (libsndfile) |
 | `HrkModuleStreamer.hpp` / `.cpp` | `ModuleStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::ModuleRenderer` (libopenmpt); `isValid()` exposes whether the underlying module parsed |
+| `HrkPortAudioDevice.hpp` / `.cpp` | `PortAudioDevice` - one PortAudio output stream that pulls a `Playable` from its callback, plus `portAudioAvailable()`. The stream opens **paused**, `lock()`/`unlock()` give the "the callback is not running" guarantee through two atomics (so the audio thread never blocks, and a `pause()` issued under the lock cannot deadlock), and `isValid()`/`errorMessage()` report a missing host API, a missing sound card or a build without PortAudio instead of throwing |
 
 ### `FX/` - the effect chain
 
@@ -67,8 +68,9 @@ header that includes every Haruka component.
 
 ## TODOs and known gaps
 
-- [ ] No audio output device/backend (ALSA, PulseAudio, PipeWire, SDL, ...). Haruka is a
-      pull-based graph only; the application must pull frames itself.
+- [ ] Only PortAudio, and only the default output device. There is no ALSA/PulseAudio/JACK
+      backend of its own, no device enumeration or selection, and no reaction to a device
+      that disappears (PortAudio reports it as a stream error the callback cannot act on).
 - [ ] No dedicated reverb/echo node. `FX::Convolver` plus `FX::createDelay()` and the
       filter generators cover the building blocks, but feedback loops and a "reverb"
       preset are not modelled.

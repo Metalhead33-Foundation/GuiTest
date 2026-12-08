@@ -15,17 +15,17 @@ namespace D3D11 {
 
 Device::Device() = default;
 
-Device::Device(const SDL_SysWMinfo& window)
+Device::Device(const Kld::SystemWindowInfo& window)
 {
 #ifndef _WIN32
 	(void)window;
 	throw std::runtime_error(
 		"KaldiD3D11: the Direct3D 11 backend is only available on Windows");
 #else
-	if (window.info.win.window == nullptr) {
-		throw std::invalid_argument("KaldiD3D11: the SDL window has no Win32 handle");
+	if (window.window == nullptr) {
+		throw std::invalid_argument("KaldiD3D11: the window descriptor has no Win32 handle");
 	}
-	context_ = new Context(window.info.win.window);
+	context_ = new Context(window.window);
 	try {
 		capabilities_ = probeCapabilities(context_->device());
 	} catch (...) {
@@ -87,7 +87,7 @@ const char* Device::apiName() const noexcept
 
 }
 
-MhRenderingDeviceHandle kld_create_rendering_device(const SDL_SysWMinfo* window_info,
+MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window_info,
 						    const MhRenderingDeviceCreationInfo* creationInfo)
 {
 	(void)creationInfo; // The drawable is already sized by the windowing layer.

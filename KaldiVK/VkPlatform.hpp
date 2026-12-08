@@ -6,7 +6,7 @@
  *
  * Vulkan itself is platform-neutral, but *presenting to a window* is not: the
  * instance has to enable `VK_KHR_surface` plus one platform surface extension,
- * and creating the surface needs the very handles `Kld::NativeWindowHandles`
+ * and creating the surface needs the very handles `Kld::SystemWindowInfo`
  * already carries for the GL backends.
  *
  * @section kaldivk_platform_macros Platform macros
@@ -101,7 +101,7 @@ std::vector<const char*> requiredInstanceExtensions(Kld::WindowSystem system);
  * @throws std::runtime_error When the driver rejects the surface; the message
  *         carries `resultName()`.
  */
-VkSurfaceKHR createSurface(VkInstance instance, const Kld::NativeWindowHandles& handles);
+VkSurfaceKHR createSurface(VkInstance instance, const Kld::SystemWindowInfo& handles);
 
 }
 

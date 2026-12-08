@@ -10,9 +10,9 @@
  * `Vk::Context` owns exactly that chain and nothing more; swapchain images and
  * command recording belong to the backend implementation.
  *
- * The platform half (`VkPlatform.hpp`) turns `Kld::NativeWindowHandles` into a
- * surface, so Vulkan windows come from the same SDL extraction the GL backends
- * use - no second copy of the `SDL_SysWMinfo` switch.
+ * The platform half (`VkPlatform.hpp`) turns `Kld::SystemWindowInfo` into a
+ * surface, so a Vulkan window arrives through the same struct the GL backends read -
+ * one window description for every backend, and no second switch over systems.
  *
  * @section kaldivk_context_device_selection Device selection
  *
@@ -63,13 +63,13 @@ class Context final {
 public:
 	/**
 	 * @brief Creates the whole instance/device chain for @p window.
-	 * @param window Native window handles, normally from `Kld::nativeWindowHandlesFrom`.
+	 * @param window Native window handles, filled by the host that owns the window.
 	 * @param config Instance/device tuning and device-selection hints.
 	 * @throws std::invalid_argument When @p window has no possible surface.
 	 * @throws std::runtime_error On any Vulkan failure; the message names the call
 	 *         and carries `resultName()`.
 	 */
-	Context(const Kld::NativeWindowHandles& window, const ContextConfig& config = ContextConfig());
+	Context(const Kld::SystemWindowInfo& window, const ContextConfig& config = ContextConfig());
 
 	/** @brief Waits for idle and destroys the device, surface and instance. */
 	~Context();

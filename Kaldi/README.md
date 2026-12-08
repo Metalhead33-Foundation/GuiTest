@@ -30,7 +30,7 @@ commands yet.
 | `KldDevice.hpp` | The abstract backend submission interface `Device` |
 | `KldCommandBuffer.hpp` | Header-only recording facade: `HandleStorage` (one id pool for every kind), `CommandDispatcher`, `OopFacade` proxies, `mergeCommandBuffers`, `DeferredDestroyQueue`; documented in [docs/graphics/KALDI_TUTORIAL.md](../docs/graphics/KALDI_TUTORIAL.md) |
 | `KldVertexFormat.hpp` | `PrimitiveType`, `AttributeDescriptor`, `VertexDescriptor` |
-| `KldNativeWindow.hpp` | `WindowSystem`, `NativeWindowHandles`, `nativeWindowHandlesFrom(SDL_SysWMinfo)` - the backend-neutral window-handle extraction shared by EGL/GLX/WGL/D3D/Vulkan |
+| `KldNativeWindow.hpp` | `WindowSystem`, `SystemWindowInfo` - the backend-neutral window descriptor a *host* fills and every backend (EGL/GLX/WGL/D3D/Vulkan) reads. Kaldi links no windowing library of any kind |
 | `KldConfig.hpp` | Configuration contract: `ContextPurpose`, `DeviceConfig`, `ConfigField`, `ConfigReader`, `ConfigProvider`, and the field-reading helpers that clamp values |
 | `KaldiLib.h` | C ABI shared with dynamically loaded backends (device creation, renderer name, version, last error) |
 
@@ -55,8 +55,20 @@ When adding enumerators or field names to Kaldi, keep them long enough not to co
 
 ## Window handles and configuration
 
-`KldNativeWindow.hpp` is the one place that knows how to turn `SDL_SysWMinfo` into native
-handles; every backend consumes the result instead of repeating the SDL switch.
+`KldNativeWindow.hpp` is the one place that describes a window to a backend, and the
+**host** fills it: `Kld::SystemWindowInfo` is a `WindowSystem` tag plus the display, window
+and (Wayland-only) EGL-wrapper pointers, so whatever created the window writes down what it
+has once and every backend reads the same struct. Kaldi performs no window-system query of
+its own and links no windowing library - the struct is the whole contract, and it is a plain
+aggregate so the backend C ABI can carry it across `dlopen`.
+
+That is a change from the earlier shape, which took the windowing library's own
+window-manager struct and translated it inside Kaldi. It made the translation free, but it
+also meant the *library* could only ever see the systems the host's windowing library had
+been built with, and that any consumer had to have that library's headers installed to
+compile a Kaldi backend at all. Both costs are gone; the host-side translation is a dozen
+lines (`Sandbox/AppSystem.cpp` has the SDL one).
+
 `KldConfig.hpp` is the configuration contract: a backend describes the settings it exposes
 (`ConfigField` with key, type, range, default, choices, help) and applies them from a
 `ConfigReader`. The GL provider lives in `KaldiGLCommon/GlContextConfig.hpp`, and the

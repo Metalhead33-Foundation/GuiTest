@@ -25,7 +25,6 @@
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"
-#include <SDL2/SDL_syswm.h>
 #include <span>
 
 namespace D3D11 {
@@ -49,7 +48,7 @@ public:
 	 * @throws std::invalid_argument When @p window has no Win32 handle.
 	 * @throws std::runtime_error When device or swap-chain creation fails.
 	 */
-	explicit Device(const SDL_SysWMinfo& window);
+	explicit Device(const Kld::SystemWindowInfo& window);
 
 	/** @brief Releases the context, swap chain and device. */
 	~Device() override;

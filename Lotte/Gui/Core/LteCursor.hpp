@@ -70,9 +70,10 @@ enum class CursorAnchor : std::uint8_t {
  * `NoCrawl` uses the anchor point itself and ignores the alpha mask.
  *
  * @note The "no crawl" enumerator is called `NoCrawl` rather than `None` because
- *       `<X11/Xlib.h>` - pulled in by `SDL_syswm.h`, and therefore by every SDL
- *       host - defines a `None` macro. The same restriction is why Kaldi spells
- *       the always-passing depth comparison `AlwaysPass`.
+ *       `<X11/Xlib.h>` defines a `None` macro, and Lotte is compiled in the same
+ *       translation unit as Xlib's headers in any host that renders through GLX. The
+ *       same restriction is why Kaldi spells the always-passing depth comparison
+ *       `AlwaysPass`.
  */
 enum class CursorCrawlMode : std::uint8_t {
 	NoCrawl,    /**< No crawl; the anchor point is the origin. */

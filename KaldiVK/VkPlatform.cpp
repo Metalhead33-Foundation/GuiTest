@@ -69,7 +69,7 @@ std::vector<const char*> requiredInstanceExtensions(Kld::WindowSystem system)
 	return extensions;
 }
 
-VkSurfaceKHR createSurface(VkInstance instance, const Kld::NativeWindowHandles& handles)
+VkSurfaceKHR createSurface(VkInstance instance, const Kld::SystemWindowInfo& handles)
 {
 	if (!handles.usable()) {
 		throw std::invalid_argument("VkPlatform: the window has no usable native drawable");

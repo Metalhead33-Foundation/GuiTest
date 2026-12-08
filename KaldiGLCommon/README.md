@@ -32,13 +32,13 @@ Both backends obtain their context through the same entry point, so neither of
 them hard-codes a window system:
 
 ```
-SDL_GetWindowWMInfo(&info)
+the host: window system + display/window (+ eglWindow for Wayland)
         │
         ▼
-Kld::nativeWindowHandlesFrom(info)   Kaldi/KldNativeWindow.hpp
+Kld::SystemWindowInfo                Kaldi/KldNativeWindow.hpp
         │  system + display/window (+ unsupportedReason)
         ▼
-createContext(handles, config)   GlContext.cpp
+createContext(window, config)   GlContext.cpp
         ├── ContextApi::EGL  -> createEglContext()   EglContext.cpp   (both backends)
         ├── ContextApi::GLX  -> createGlxContext()   GlxContext.cpp   (KaldiGL, X11)
         └── ContextApi::WGL  -> createWglContext()   WglContext.cpp   (KaldiGL, Win32)
@@ -85,15 +85,16 @@ Behaviour that the legacy code got wrong and that is now defined:
 
 ### Window systems
 
-`Kld::nativeWindowHandlesFrom()` (in `Kaldi/KldNativeWindow.hpp`) is the only place that
-knows about SDL's subsystems; this layer just maps the result onto a context API:
+`Kld::SystemWindowInfo` (in `Kaldi/KldNativeWindow.hpp`) is the only window input this layer
+takes; the host decides what the handles are, and this layer maps the system tag onto a
+context API:
 
-| SDL subsystem | display | window | Suggested API |
+| `WindowSystem` | display | window | Suggested API |
 |---|---|---|---|
-| `SDL_SYSWM_X11` | `Display*` | `Window` | `GLX` (EGL works too) |
-| `SDL_SYSWM_WAYLAND` | `wl_display*` | `wl_egl_window*` (from SDL 2.0.16+) | `EGL` |
-| `SDL_SYSWM_WINDOWS` | default | `HWND` | `EGL` (WGL is not implemented yet) |
-| `SDL_SYSWM_ANDROID` | default | `ANativeWindow*` | `EGL` |
+| `X11` | `Display*` | `Window` | `GLX` (EGL works too) |
+| `Wayland` | `wl_display*` | `wl_egl_window*` (via `eglWindow`) | `EGL` |
+| `Windows` | `HINSTANCE` (unused here) | `HWND` | `EGL` (WGL is the desktop path) |
+| `Android` | - | `ANativeWindow*` | `EGL` |
 | anything else | - | - | `unsupportedReason` is set and `createContext()` throws |
 
 ## Planned: backend configuration callbacks

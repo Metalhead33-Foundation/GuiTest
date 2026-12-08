@@ -5,7 +5,7 @@
  * @brief GLX implementation of the portable `Context` contract (desktop OpenGL, X11).
  *
  * GLX is the native X11 binding for desktop OpenGL and is what
- * `NativeWindowHandles` suggests for `SDL_SYSWM_X11` windows in the desktop
+ * `SystemWindowInfo` suggests for `Kld::WindowSystem::X11` windows in the desktop
  * build. It is only compiled into `KaldiGL`; the OpenGL ES backend has no GLX
  * path at all, and Wayland/Windows/Android must use the EGL implementation.
  *
@@ -44,7 +44,7 @@ namespace KALDIGL_NS {
  * @brief A GLX context for one X11 window.
  *
  * The context does not own the X11 display or the window: both belong to the
- * windowing layer (SDL) and must outlive this object.
+ * windowing layer and must outlive this object.
  *
  * @note Not copyable and not movable, for the same reasons as `EglContext`.
  */

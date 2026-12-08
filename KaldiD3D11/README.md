@@ -65,7 +65,7 @@ Windows SDK, and not something to ship in a binary release.
 - [x] Add `D3D11::probeCapabilities(ID3D11Device*)` reporting `KaldiHalVersion1_0` with probed limits.
 - [x] Give the device ownership of a `D3D11::Context` and wire the probe into `Device::capabilities()`; the C ABI now creates and destroys real devices.
 - [ ] Implement `CommandExecutor` (handle registries, create/bind/draw translation, SPIR-V -> HLSL, deferred destruction) and replace the `UnsupportedBaseline` stub in `Device::processCommandQueue()`.
-- [ ] Create the `ID3D11Device`/`ID3D11DeviceContext` and an `IDXGISwapChain` from the `SDL_SysWMinfo` HWND.
+- [ ] Create the `ID3D11Device`/`ID3D11DeviceContext` and an `IDXGISwapChain` from the `Kld::SystemWindowInfo` HWND.
 - [ ] Feed `D3D::spirvToHlsl()` output through `D3DCompile` (or `dxc`) and create the shader objects.
 - [ ] Implement descriptors, render targets, the default framebuffer/swapchain path and explicit swapchains.
 - [ ] Implement deferred resource retirement for destroy commands.

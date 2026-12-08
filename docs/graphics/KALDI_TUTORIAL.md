@@ -264,7 +264,7 @@ A backend builds into a shared library that exports a tiny C surface
 (`Kld/KldImplLib.h`):
 
 ```cpp
-MhRenderingDeviceHandle kld_create_rendering_device(const SDL_SysWMinfo* window,
+MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window,
 						   const MhRenderingDeviceCreationInfo* info);
 void        kld_destroy_rendering_device(MhRenderingDeviceHandle device);
 const char* kld_get_renderer_name(void);
@@ -497,9 +497,9 @@ Practical consequences:
     of consequences (pixel transform, projection, winding, rectangle origin) into
     `Gfx::ClipSpaceConventions`, which `ResourceFactory::conventions()` hands to
     renderers, so Lotte code never reads the field itself.
-11. **Hiding the system pointer is the host's job.** SDL keeps drawing its own
-    cursor over your rendered one; `SDL_ShowCursor(SDL_DISABLE)` (and restoring it
-    on focus loss) is not something a renderer can do for you.
+11. **Hiding the system pointer is the host's job.** Your windowing library keeps
+    drawing its own cursor over your rendered one; `SDL_ShowCursor(SDL_DISABLE)` on SDL
+    (and restoring it on focus loss) is not something a renderer can do for you.
 
 ---
 

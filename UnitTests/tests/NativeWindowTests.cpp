@@ -1,67 +1,109 @@
 /**
  * @file NativeWindowTests.cpp
- * @brief Verifies the SDL window-handle extraction in `Kaldi/KldNativeWindow.hpp`.
+ * @brief Verifies the window descriptor every Kaldi backend is created from.
  *
- * No context is created here - that needs a live display. What is tested is the
- * logic that decides *what* a backend would be given, which is the part that used
- * to be a hard-coded X11 assumption inside the GL backend.
+ * `Kld::SystemWindowInfo` (`Kaldi/KldNativeWindow.hpp`) is what a host hands a
+ * backend: a system tag plus borrowed display/window handles. No context is created
+ * here - that needs a live display - and no windowing library is involved either:
+ * the descriptor is filled in by hand, which means every system is exercised on every
+ * host instead of only the ones a windowing library happened to be built with.
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Kaldi/KldNativeWindow.hpp>
 #include <KaldiGLCommon/GlContext.hpp>
 #include <cstdint>
 #include <string_view>
+#include <type_traits>
 
-TEST_CASE("Unsupported SDL subsystems are reported instead of being used", "[nativewindow]")
+namespace {
+/** @brief A predictable non-null handle, so a test can tell two apart. */
+void* fakeHandle(std::uintptr_t value) noexcept
 {
-	SDL_SysWMinfo info{};
-	info.subsystem = SDL_SYSWM_UNKNOWN;
-
-	const Kld::NativeWindowHandles handles = Kld::nativeWindowHandlesFrom(info);
-	CHECK_FALSE(handles.usable());
-	CHECK(handles.system == Kld::WindowSystem::Unknown);
-	CHECK(handles.display == nullptr);
-	CHECK(handles.window == nullptr);
-	CHECK_FALSE(handles.unsupportedReason.empty());
+	return reinterpret_cast<void*>(value);
+}
 }
 
-#if defined(SDL_VIDEO_DRIVER_X11)
-TEST_CASE("X11 windows expose the X11 display, window and no EGL override", "[nativewindow]")
+static_assert(std::is_trivially_copyable<Kld::SystemWindowInfo>::value,
+	      "the backend C ABI carries this struct across dlopen by pointer");
+
+TEST_CASE("A descriptor with no drawable is unusable and carries no reason", "[nativewindow]")
 {
-	SDL_SysWMinfo info{};
-	info.subsystem = SDL_SYSWM_X11;
-	info.info.x11.display = reinterpret_cast<::Display*>(static_cast<uintptr_t>(0x1234));
-	info.info.x11.window = static_cast<::Window>(0x5678);
-
-	const Kld::NativeWindowHandles handles = Kld::nativeWindowHandlesFrom(info);
-	CHECK(handles.usable());
-	CHECK(handles.system == Kld::WindowSystem::X11);
-	CHECK(handles.display == reinterpret_cast<void*>(static_cast<uintptr_t>(0x1234)));
-	CHECK(handles.window == reinterpret_cast<void*>(static_cast<uintptr_t>(0x5678)));
-	CHECK(handles.eglWindow == nullptr);
-	CHECK(handles.eglDrawable() == handles.window);
-	CHECK(handles.unsupportedReason.empty());
+	// The default is what a host that could not obtain a window hands over: nothing
+	// to draw into, and no platform gap to report - the distinction matters, because
+	// a backend reports "no drawable" differently from "this system has no path".
+	const Kld::SystemWindowInfo window;
+	CHECK_FALSE(window.usable());
+	CHECK_FALSE(window.hasUnsupportedReason());
+	CHECK(window.system == Kld::WindowSystem::Unknown);
+	CHECK(window.eglDrawable() == nullptr);
 }
-#endif
 
-#if defined(SDL_VIDEO_DRIVER_WAYLAND)
+TEST_CASE("A host can record why a window cannot be used", "[nativewindow]")
+{
+	Kld::SystemWindowInfo window;
+	window.system = Kld::WindowSystem::Cocoa;
+	window.window = fakeHandle(0x4242);
+	window.unsupportedReason = "no backend path for Cocoa yet";
+
+	// A drawable alone does not make the window usable: the host said why it is not.
+	CHECK_FALSE(window.usable());
+	CHECK(window.hasUnsupportedReason());
+	CHECK(std::string_view(window.unsupportedReason) == "no backend path for Cocoa yet");
+}
+
+TEST_CASE("X11 windows expose the display, window and no EGL override", "[nativewindow]")
+{
+	Kld::SystemWindowInfo window;
+	window.system = Kld::WindowSystem::X11;
+	window.display = fakeHandle(0x1234);
+	window.window = fakeHandle(0x5678);
+
+	CHECK(window.usable());
+	CHECK(window.system == Kld::WindowSystem::X11);
+	CHECK(window.display == fakeHandle(0x1234));
+	CHECK(window.window == fakeHandle(0x5678));
+	CHECK(window.eglWindow == nullptr);
+	CHECK(window.eglDrawable() == window.window);
+	CHECK_FALSE(window.hasUnsupportedReason());
+}
+
 TEST_CASE("Wayland windows expose the surface and the wl_egl_window separately", "[nativewindow]")
 {
-	SDL_SysWMinfo info{};
-	info.subsystem = SDL_SYSWM_WAYLAND;
-	info.info.wl.display = nullptr;
-	info.info.wl.surface = reinterpret_cast<::wl_surface*>(static_cast<uintptr_t>(0x1111));
-	info.info.wl.egl_window = reinterpret_cast<::wl_egl_window*>(static_cast<uintptr_t>(0x2222));
+	Kld::SystemWindowInfo window;
+	window.system = Kld::WindowSystem::Wayland;
+	window.window = fakeHandle(0x1111);
+	window.eglWindow = fakeHandle(0x2222);
 
-	const Kld::NativeWindowHandles handles = Kld::nativeWindowHandlesFrom(info);
-	CHECK(handles.usable());
-	CHECK(handles.system == Kld::WindowSystem::Wayland);
-	CHECK(handles.window == reinterpret_cast<void*>(static_cast<uintptr_t>(0x1111)));
-	CHECK(handles.eglWindow == reinterpret_cast<void*>(static_cast<uintptr_t>(0x2222)));
+	CHECK(window.usable());
+	CHECK(window.system == Kld::WindowSystem::Wayland);
+	CHECK(window.window == fakeHandle(0x1111));
+	CHECK(window.eglWindow == fakeHandle(0x2222));
 	// EGL must consume the wrapper, Vulkan the raw surface.
-	CHECK(handles.eglDrawable() == handles.eglWindow);
+	CHECK(window.eglDrawable() == window.eglWindow);
+
+	// Without a wrapper EGL falls back to the surface itself, which is what a host
+	// that only knows the wl_surface can offer.
+	window.eglWindow = nullptr;
+	CHECK(window.eglDrawable() == window.window);
 }
-#endif
+
+TEST_CASE("Win32 and Android windows carry exactly one handle each", "[nativewindow]")
+{
+	Kld::SystemWindowInfo win32;
+	win32.system = Kld::WindowSystem::Windows;
+	win32.window = fakeHandle(0x3333);
+	win32.display = fakeHandle(0x4444); // HINSTANCE, which Direct3D wants
+	CHECK(win32.usable());
+	CHECK(win32.display == fakeHandle(0x4444));
+	CHECK(win32.eglDrawable() == win32.window);
+
+	Kld::SystemWindowInfo android;
+	android.system = Kld::WindowSystem::Android;
+	android.window = fakeHandle(0x5555);
+	CHECK(android.usable());
+	CHECK(android.display == nullptr);
+	CHECK(android.eglDrawable() == android.window);
+}
 
 TEST_CASE("Window system names are stable identifiers", "[nativewindow]")
 {

@@ -43,8 +43,8 @@ LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
 # linked by this suite only - nothing shipped depends on it yet.
 LIBS += -L$$OUT_PWD/../SpirvAsm -lSpirvAsm
 INCLUDEPATH += $$PWD/../glad/include
-# GlContext.hpp only needs SDL's window-manager structs, so the context tests can
-# include it without linking a GL library.
+# GlContext.hpp only needs the backend-neutral window descriptor, so the context tests
+# can include it without linking a GL library or a windowing library.
 INCLUDEPATH += $$PWD/../KaldiGLCommon
 
 # The DXGI table only needs <dxgiformat.h>, which the apitrace DXSDK mirror ships
@@ -474,6 +474,7 @@ SOURCES += \
     tests/gui/GuiSliderTests.cpp \
     tests/gui/GuiViewportTests.cpp \
     tests/gui/GuiWidgetTests.cpp \
+    tests/HarukaAudioDeviceTests.cpp \
     tests/HarukaStreamerRingTests.cpp \
     tests/HttpTests.cpp \
     tests/ImageLossyCodecTests.cpp \

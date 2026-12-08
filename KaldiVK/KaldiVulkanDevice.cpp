@@ -26,8 +26,8 @@ namespace Vk {
 
 Device::Device() = default;
 
-Device::Device(const SDL_SysWMinfo& window, const ContextConfig& config)
-	: context_(std::make_unique<Context>(Kld::nativeWindowHandlesFrom(window), config))
+Device::Device(const Kld::SystemWindowInfo& window, const ContextConfig& config)
+	: context_(std::make_unique<Context>(window, config))
 {
 	capabilities_ = probeCapabilities(*context_);
 	executor_ = std::make_unique<CommandExecutor>(*context_, capabilities_);
@@ -54,7 +54,7 @@ const char* Device::apiName() const noexcept
 
 }
 
-MhRenderingDeviceHandle kld_create_rendering_device(const SDL_SysWMinfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo)
+MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo)
 {
 	(void)creationInfo; // The swapchain derives its extent from the surface.
 	if (window_info == nullptr) {

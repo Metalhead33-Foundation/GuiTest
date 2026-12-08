@@ -4,6 +4,15 @@ CONFIG += shared c++2a
 CONFIG -= qt
 
 LIBS += -lsndfile -lsamplerate -lopenmpt
+# PortAudio is optional, the same way Euphemy treats io_uring: when pkg-config finds
+# it the output device is compiled and linked, and `MH_HAS_PORTAUDIO` is defined.
+# Without it `IO/HrkPortAudioDevice.cpp` still builds, as a device that reports why it
+# cannot work, so consumers never need a conditional of their own.
+CONFIG += link_pkgconfig
+system(pkg-config --exists portaudio-2.0) {
+    PKGCONFIG += portaudio-2.0
+    DEFINES += MH_HAS_PORTAUDIO
+}
 # Haruka exposes Euphemy's resampler, sound-file and FFT-convolution wrappers, so
 # it links against Euphemy (and Elvavena transitively) as well.
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
@@ -26,6 +35,7 @@ SOURCES +=  \
     IO/HrkModuleStreamer.cpp \
     IO/HrkPlaybackState.cpp \
     IO/HrkPlaybackStatePlayable.cpp \
+    IO/HrkPortAudioDevice.cpp \
     IO/HrkRingBufferedStreamer.cpp \
     IO/HrkSoundBuffer.cpp \
     IO/HrkSoundSource.cpp \
@@ -52,6 +62,7 @@ HEADERS += \
     IO/HrkModuleStreamer.hpp \
     IO/HrkPlaybackState.hpp \
     IO/HrkPlaybackStatePlayable.hpp \
+    IO/HrkPortAudioDevice.hpp \
     IO/HrkRingBufferedStreamer.hpp \
     IO/HrkSoundBuffer.hpp \
     IO/HrkSoundSource.hpp \

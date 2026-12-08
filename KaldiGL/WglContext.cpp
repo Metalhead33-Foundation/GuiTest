@@ -152,7 +152,7 @@ void WglContext::swapBuffers()
 	SwapBuffers(dc_);
 }
 
-std::unique_ptr<Context> createWglContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config)
+std::unique_ptr<Context> createWglContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config)
 {
 	if (handles.system != Kld::WindowSystem::Windows || handles.window == nullptr) {
 		throw std::invalid_argument(std::string("WglContext: WGL requires a Win32 window, got ") +

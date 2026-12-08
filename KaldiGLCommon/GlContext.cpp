@@ -63,14 +63,14 @@ void applyDefaultState()
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-std::unique_ptr<Context> createContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config)
+std::unique_ptr<Context> createContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config)
 {
 	if (!handles.usable()) {
 		std::string message = "GlContext: cannot create a context: ";
-		if (handles.unsupportedReason.empty()) {
-			message += "the window has no usable native drawable";
+		if (handles.hasUnsupportedReason()) {
+			message += handles.unsupportedReason;
 		} else {
-			message.append(handles.unsupportedReason);
+			message += "the window has no usable native drawable";
 		}
 		throw std::invalid_argument(message);
 	}
@@ -106,11 +106,6 @@ std::unique_ptr<Context> createContext(const Kld::NativeWindowHandles& handles, 
 	}
 	throw std::runtime_error("GlContext: no context implementation is available for the selected API");
 #endif
-}
-
-std::unique_ptr<Context> createContext(const SDL_SysWMinfo& info, const ContextConfig& config)
-{
-	return createContext(Kld::nativeWindowHandlesFrom(info), config);
 }
 
 }

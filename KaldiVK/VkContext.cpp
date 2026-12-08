@@ -156,7 +156,7 @@ int scoreDevice(const VkPhysicalDeviceProperties& properties, int32_t index, con
 
 } // namespace
 
-Context::Context(const Kld::NativeWindowHandles& window, const ContextConfig& config)
+Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& config)
 	: config_(config)
 {
 	try {
