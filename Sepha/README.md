@@ -10,9 +10,11 @@ It is the hand-rolled replacement for the windowing library the application used
 window creation, events, keyboard and mouse input, text input, fullscreen and the native handles
 a Kaldi backend is created from, with no third-party windowing library in the middle.
 
-**Status: partial.** The contract, the factory and the platform-independent window exist and are
-tested. **No native backend has landed yet**, so on every host the factory currently hands back
-the null window; that is the next piece of work, not a placeholder.
+**Status: partial.** The contract, the factory and **five backends** exist. Two are built and
+validated on this repository's host against a live X server: **X11 (Xlib)** and **XCB**, the
+latter through the factory, including input translation and a full render into the window by
+`libKaldiGL`. **Win32**, **Cocoa** and **Android** are written and reviewed but *not compiled
+here* - they need their own hosts, which the TODO list records. iOS has no backend on purpose.
 
 ## Build and consumption
 
@@ -21,8 +23,8 @@ the null window; that is the next piece of work, not a placeholder.
 | qmake target | `Sepha` (`TEMPLATE = lib`, `CONFIG += shared c++2a`, no Qt) |
 | Export macro | `MH_SEPHA_EXPORT` while building, `MH_SEPHA_API` for consumers |
 | Consumer hook | `include(Sepha/Sepha.pri)` adds the include path and `-lSepha` |
-| Dependency | **Kaldi - headers only**: `Kaldi/KldNativeWindow.hpp` defines the `Kld::SystemWindowInfo` descriptor this module produces, and Sepha links no Kaldi library. Elvavena, for the export and pointer macros every module shares. Nothing else: a native backend adds its own windowing library (`xcb`, `wayland-client`, `user32`, `Cocoa`), never a library of ours |
-| Optional dependencies | Per-platform backend, gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio |
+| Dependency | **Kaldi - headers only**: `Kaldi/KldNativeWindow.hpp` defines the `Kld::SystemWindowInfo` descriptor this module produces, and Sepha links no Kaldi library. Elvavena, for the export and pointer macros every module shares. Nothing else of ours; a backend adds its own windowing library (`xcb`, `X11`, `user32`, `Cocoa`, `android`) |
+| Optional dependencies | One per backend, each gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio: `xcb` + `xcb-keysyms` + `x11` (XCB), `x11` (Xlib), `win32` scope (Win32), `macx` scope + `-framework Cocoa` (Cocoa), `android` scope + `-landroid` (Android). A build with no backend at all is supported: `createWindow()` then hands back the null window and the application still runs |
 
 ## Implemented
 
@@ -30,6 +32,13 @@ the null window; that is the next piece of work, not a placeholder.
 |---|---|
 | `SphWindow.hpp` | The contract. `Window` - the abstract class: `nativeWindowInfo()`, `clientSize()`/`resize()`, `position()`/`move()`, `setTitle()`, `show()`/`hide()`/`isVisible()`, `setFullscreen()`/`isFullscreen()`, `setCursorVisible()`, `setTextInputEnabled()`, `pollEvent()`/`waitForEvents()`, `requestClose()`, plus `backendName()`, `system()` and the `isValid() == nativeWindowInfo().usable()` invariant. It also owns the input vocabulary: `KeyCode`, `KeyModifier(s)`, `MouseButton`, and the payloads one `Event` carries |
 | `SphWindowFactory.hpp` / `.cpp` | `WindowDescriptor`, `createWindow()` (native, else null), `createNativeWindow()` (`nullptr` when this build has no backend), `createNullWindow()`, `nativeBackendName()`, `nativeBackendAvailable()` |
+| `Platform/SphWindowState.hpp` | `WindowState` - the bookkeeping every backend keeps (size, position, title, visibility, mode flags) and `windowStateFrom()` |
+| `Platform/SphX11Keysyms.hpp` | The X11 keysym table, the modifier masks, the chord-versus-text rule and the UTF-8 encoder, shared by the two X11 backends |
+| `Platform/SphX11Window.hpp` / `.cpp` | `X11Window` - Xlib: `Display*` plus `Window`, `XkbSetDetectableAutoRepeat`, ICCCM/EWMH requests, inferred multi-click, buttons 4-7 as the wheel |
+| `Platform/SphXcbWindow.hpp` / `.cpp` | `XcbWindow` - XCB: the same protocol through cookies and replies, `xcb_key_symbols` for keysyms, and an Xlib connection opened **only** to hand a renderer its `Display*` |
+| `Platform/SphWin32Window.hpp` / `.cpp` | `Win32Window` - a `WNDPROC`, `WM_CHAR` for text, `WM_SETCURSOR` for the pointer, `MsgWaitForMultipleObjects` for the wait |
+| `Platform/SphCocoaWindow.hpp` / `.mm` | `CocoaWindow` - `NSWindow` plus one local event monitor, `NSEvent.characters` for composed text, points-to-pixels conversion for the descriptor |
+| `Platform/SphAndroidWindow.hpp` / `.cpp` | `AndroidWindow` - a borrowed `ANativeWindow` and `handleInputEvent()` for the `AInputEvent`s the activity forwards |
 | `Platform/SphNullWindow.hpp` / `.cpp` | `NullWindow` - the window that exists everywhere and draws nowhere: it records what it is told, reports no drawable and no events, and turns one `requestClose()` into one `Quit` |
 | `SephaLib.hpp` | The export macro |
 
@@ -45,31 +54,45 @@ the null window; that is the next piece of work, not a placeholder.
   consumer, so it cannot include `Lotte/Gui/Core/LteKeyEvent.hpp`; the two sets share the modifier
   bit values and the `character` convention so a host's adapter is a table lookup. The file block
   of `SphWindow.hpp` records the finding, as `docs/REUSE.md` §3.2 asks.
+- **Two X11 backends, one keysym table.** They speak the same protocol through different APIs, so everything protocol-level (keysyms, modifier bits, text encoding) lives once in `SphX11Keysyms.hpp`. The factory prefers XCB, because its event handling carries no Xlib global state; both link Xlib, because GLX and `VK_KHR_xlib_surface` take a `Display*` and an xcb connection is not one.
+- **Text is the platform's composition, and it is gated.** Every backend derives the chord character from the key and the typed text from the layout or input method, suppresses text while Control/Alt/Command is held, and delivers nothing until `setTextInputEnabled(true)` - which is why a game can leave an IME alone.
+- **A closed display and an unloaded GL driver do not mix.** Closing an X display *after* the GL library it rendered with was `dlclose`d segfaults inside `XCloseDisplay`: the driver's close-display hook outlives the code it points at. That is a property of the host's teardown order (and the reason the Sandbox leaves its last destructor to the operating system), not of the backend; keeping `libGL` loaded - linking it directly is enough - avoids it.
 - **`isValid()` is a statement about the OS window**, not about the object: the null window is a
   perfectly good object with no window behind it, which is how a host tells "headless on purpose"
   from "the backend could not create one".
 
 ## TODOs and known gaps
 
-- [ ] **A first native backend.** X11 (XCB) is the smallest step that makes the module useful: it
-      can report `Kld::WindowSystem::X11` with a `Display*`/`Window` pair, which is what GLX and
-      `VK_KHR_xlib_surface` were already tested against. It needs its `Sepha.pro` block, the
-      pkg-config probe, `Platform/SphX11Window.{hpp,cpp}`, and one branch in
-      `SphWindowFactory.cpp`.
-- [ ] Wayland, Win32, Cocoa and Android backends. Each needs its own event translation table
-      (keysyms, virtual keys, `NSEvent`, `AInputEvent`), and the Android one needs the
-      `ANativeWindow` acquisition dance that no desktop backend has.
-- [ ] Physical key identification. `KeyCode` names keys by *meaning*, so a game that wants
-      "the key where Z is on QWERTY" cannot ask for it. SDL separates the scancode from the
-      keycode for this reason; Sepha does not model it yet.
-- [ ] Scripted input, and rolling the application's headless mode onto it. The step format drives
-      the real event handlers by fabricating input events; a `NullWindow` (or a native one) that
-      accepts a queue of synthetic events would let that run through `pollEvent()` instead of
+- [x] **X11 (Xlib) and XCB backends**, validated against a live server: creation, the
+      `Kld::SystemWindowInfo` descriptor, a resize round trip, key/text/motion/click/wheel
+      translation, and a real `libKaldiGL` frame read back through `XGetImage`.
+- [ ] **Verify Win32, Cocoa and Android.** All three are written and reviewed; none has compiled on
+      this host. Each needs a build on its own platform, then the same test case the X11 backends
+      have (`UnitTests` `[sepha][window][native]`).
+- [ ] **Wayland.** Needs `wl_seat`/`wl_keyboard`/`wl_pointer` and `xkbcommon` for the keymap; the
+      descriptor side already exists (`Kld::WindowSystem::Wayland` with a `wl_surface` and a
+      `wl_egl_window`).
+- [ ] **iOS has no backend, on purpose.** There is no Metal backend in Kaldi, so a `UIWindow` /
+      `CAMetalLayer` drawable would have no consumer - the same reason `Kld::WindowSystem` has no
+      iOS enumerator.
+- [ ] **Composition on X11.** The X11 backends derive text from the keysym, so a dead key or an IME
+      composition never arrives; Win32 (`WM_CHAR`) and Cocoa (`NSEvent.characters`) get it from the
+      platform. X11 needs XIM or `xkbcommon-compose`, delivered through `TextEditingEvent`, which
+      is already in the event vocabulary for exactly this.
+- [ ] **Physical key identification.** `KeyCode` names keys by *meaning*, so a game that wants "the
+      key where Z is on QWERTY" cannot ask for it. SDL separates the scancode from the keycode for
+      this reason; Sepha does not model it yet.
+- [ ] **Scripted input, and rolling the application's headless mode onto it.** The step format drives
+      the real event handlers by fabricating input events; a window (the null one, or a native one)
+      that accepts a queue of synthetic events would let that run through `pollEvent()` instead of
       beside it.
-- [ ] Touch, gamepad, drag-and-drop and gesture input are not modelled. The application this
-      replaces has empty handlers for all of them, so nothing regresses by leaving them out;
-      the two that are actually missing for a finished GUI are multi-touch and IME pre-edit
-      positioning on the Android/Cocoa side.
-- [ ] Frame pacing and vsync hints belong to the graphics backend; a window that also promised
-      them would have to know the API. Nothing to add here - this row exists so the absence is
-      deliberate rather than forgotten.
+- [ ] **Touch, gamepad, drag-and-drop and gestures** are not modelled. The application this replaces
+      has empty handlers for all of them; multi-touch on Android is the one that will be missed
+      first, because there the touch *is* the pointer.
+- [ ] **An Android integration example.** The backend takes a borrowed `ANativeWindow` and forwarded
+      input events, which is the only shape a library can have - the activity hookup
+      (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
+      down anywhere yet.
+- [ ] Frame pacing and vsync hints belong to the graphics backend; a window that also promised them
+      would have to know the API. Nothing to add here - this row exists so the absence is deliberate
+      rather than forgotten.

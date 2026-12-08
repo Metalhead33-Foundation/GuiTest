@@ -33,6 +33,7 @@
  *       format drive the real event loop instead of calling handlers directly. It is not
  *       modelled yet - see the module TODO list.
  */
+#include <Sepha/Platform/SphWindowState.hpp>
 #include <Sepha/SphWindow.hpp>
 #include <string>
 
@@ -88,29 +89,15 @@ public:
 	void requestClose() override;
 
 	/** @brief The title the window currently holds. */
-	const std::string& title() const noexcept { return title_; }
+	const std::string& title() const noexcept { return state_.title; }
 	/** @brief Whether the pointer was last asked to be visible. */
-	bool isCursorVisible() const noexcept { return cursorVisible_; }
+	bool isCursorVisible() const noexcept { return state_.cursorVisible; }
 	/** @brief Whether platform text input was last asked to be on. */
-	bool isTextInputEnabled() const noexcept { return textInputEnabled_; }
+	bool isTextInputEnabled() const noexcept { return state_.textInputEnabled; }
 
 private:
-	/** @brief Client size the host last asked for. */
-	Extent size_;
-	/** @brief Screen position the host last asked for. */
-	Position position_;
-	/** @brief Title the host last set. */
-	std::string title_;
-	/** @brief True while the window is mapped, in this window's own bookkeeping. */
-	bool visible_;
-	/** @brief True while the window is fullscreen, in this window's own bookkeeping. */
-	bool fullscreen_;
-	/** @brief Last pointer-visibility request. */
-	bool cursorVisible_;
-	/** @brief Last text-input request. */
-	bool textInputEnabled_;
-	/** @brief True when a close was requested and not yet reported. */
-	bool quitRequested_;
+	/** @brief Size, position, title and the mode flags, shared with every backend. */
+	WindowState state_;
 };
 
 }

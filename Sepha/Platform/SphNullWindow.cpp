@@ -7,14 +7,7 @@
 namespace Sph {
 
 NullWindow::NullWindow(const WindowDescriptor& descriptor)
-	: size_(descriptor.size)
-	, position_(descriptor.position)
-	, title_(descriptor.title)
-	, visible_(!descriptor.hidden)
-	, fullscreen_(descriptor.fullscreen)
-	, cursorVisible_(true)
-	, textInputEnabled_(false)
-	, quitRequested_(false)
+	: state_(windowStateFrom(descriptor))
 {
 }
 
@@ -45,72 +38,72 @@ Kld::SystemWindowInfo NullWindow::nativeWindowInfo() const
 
 Extent NullWindow::clientSize() const
 {
-	return size_;
+	return state_.size;
 }
 
 void NullWindow::resize(const Extent& size)
 {
-	size_ = size;
+	state_.size = size;
 }
 
 Position NullWindow::position() const
 {
-	return position_;
+	return state_.position;
 }
 
 void NullWindow::move(const Position& position)
 {
-	position_ = position;
+	state_.position = position;
 }
 
 void NullWindow::setTitle(std::string_view title)
 {
-	title_.assign(title);
+	state_.title.assign(title);
 }
 
 void NullWindow::show()
 {
-	visible_ = true;
+	state_.visible = true;
 }
 
 void NullWindow::hide()
 {
-	visible_ = false;
+	state_.visible = false;
 }
 
 bool NullWindow::isVisible() const
 {
-	return visible_;
+	return state_.visible;
 }
 
 void NullWindow::setFullscreen(bool fullscreen)
 {
-	fullscreen_ = fullscreen;
+	state_.fullscreen = fullscreen;
 }
 
 bool NullWindow::isFullscreen() const
 {
-	return fullscreen_;
+	return state_.fullscreen;
 }
 
 void NullWindow::setCursorVisible(bool visible)
 {
-	cursorVisible_ = visible;
+	state_.cursorVisible = visible;
 }
 
 void NullWindow::setTextInputEnabled(bool enabled)
 {
-	textInputEnabled_ = enabled;
+	state_.textInputEnabled = enabled;
 }
 
 bool NullWindow::pollEvent(Event& event)
 {
 	// One close request, one event: the flag is cleared so a host that keeps polling does not
 	// see the same Quit forever and cannot tell it apart from a second request.
-	if (!quitRequested_) {
+	if (!state_.quitRequested) {
 		return false;
 	}
-	quitRequested_ = false;
+	state_.quitRequested = false;
 	event = Event {};
 	event.kind = EventKind::Quit;
 	return true;
@@ -123,7 +116,7 @@ void NullWindow::waitForEvents(int timeoutMilliseconds)
 
 void NullWindow::requestClose()
 {
-	quitRequested_ = true;
+	state_.quitRequested = true;
 }
 
 }

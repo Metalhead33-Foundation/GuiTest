@@ -36,9 +36,19 @@ LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
-# The window layer: the suite pins the abstract contract, the null window and the
-# factory's native-else-null fallback without touching a windowing system.
+# The window layer: the suite pins the abstract contract, the null window, the
+# factory's native-else-null fallback, and - when a server is reachable - a real window's
+# resize/close round trip. The probes below must stay in step with `Sepha/Sepha.pro`; the
+# defines are what the native test case is gated on.
 LIBS += -L$$OUT_PWD/../Sepha -lSepha
+system(pkg-config --exists x11) {
+    PKGCONFIG += x11
+    DEFINES += MH_SEPHA_HAS_X11
+}
+system(pkg-config --exists xcb xcb-keysyms x11) {
+    PKGCONFIG += xcb xcb-keysyms
+    DEFINES += MH_SEPHA_HAS_XCB
+}
 # VkUtil is a pure translation layer shipped inside the (otherwise stubbed)
 # Vulkan backend, so the test binary can link it without creating a device.
 LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK

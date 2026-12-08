@@ -47,6 +47,10 @@ MH_SEPHA_API bool nativeBackendAvailable() noexcept;
  * @brief Creates this host's native window.
  * @param descriptor Size, position, title and mode to create it with.
  * @return The window, or @c nullptr when this build has no backend for the host.
+ * @throws std::exception When a backend is compiled in but this session cannot provide it (no
+ *         `DISPLAY`, no server, no permission). The two failures stay distinct on purpose: a host
+ *         that wants the reason calls this, and a host that wants a window either way calls
+ *         @ref createWindow.
  */
 MH_SEPHA_API std::unique_ptr<Window> createNativeWindow(const WindowDescriptor& descriptor);
 
