@@ -264,7 +264,7 @@ inline constexpr FeatureInfo kFeatures[] = {
 	{ Feature::LogicalBlendOps, FeatureLevel::Level11_1, true }, // `LogicalBlendOp`
 	{ Feature::TargetIndependentRaster, FeatureLevel::Level11_1, false }, // not requestable
 	// 12_0.
-	{ Feature::TiledResources, FeatureLevel::Level12_0, false },  // no sparse resource op
+	{ Feature::TiledResources, FeatureLevel::Level12_0, true }, // `tiled` + `OpBindTile`
 	{ Feature::TypedUavLoadAdditional, FeatureLevel::Level12_0, true },
 	{ Feature::ResourceBindingTier2, FeatureLevel::Level12_0, true },
 	// 12_1.
@@ -273,8 +273,8 @@ inline constexpr FeatureInfo kFeatures[] = {
 	// 12_2.
 	{ Feature::MeshShaders, FeatureLevel::Level12_2, true }, // `Mesh` stage + `OpDispatchMesh`
 	{ Feature::VariableRateShading, FeatureLevel::Level12_2, true }, // `ShadingRate`
-	{ Feature::SamplerFeedback, FeatureLevel::Level12_2, false },
-	{ Feature::ResourceBindingTier3, FeatureLevel::Level12_2, false }, // fixed-size arrays
+	{ Feature::SamplerFeedback, FeatureLevel::Level12_2, true }, // `feedbackMap` on creation
+	{ Feature::ResourceBindingTier3, FeatureLevel::Level12_2, true }, // binding `count == 0`
 };
 
 /** @brief The row for @p feature, or null when the table does not mention it. */

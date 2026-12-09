@@ -206,6 +206,7 @@ enum class Opcode : uint16_t {
 	BeginRenderPass,
 	EndRenderPass,
 	DrawPatches,
+	BindTile,
 	DispatchMesh,
 	BeginStreamOutput,
 	EndStreamOutput
@@ -325,6 +326,23 @@ struct OpCreateTexture2D {
 	uint16_t height;
 	/** @brief Documents the pixels declaration. */
 	const void* pixels; // nullptr if you just want to reserve space
+	/**
+	 * @brief Reserve the image as a tiled (sparse) resource instead of allocating it.
+	 *
+	 * With this set @ref pixels must be null and the mips start unmapped: the caller binds
+	 * storage with @ref OpBindTile. That is what lets a megatexture stream residency instead of
+	 * committing the whole mip chain. A backend that reports no tiled-resource support must
+	 * answer `UnsupportedBaseline` rather than silently allocating.
+	 */
+	bool tiled = false;
+	/**
+	 * @brief Image that receives sampler feedback, or zero for none.
+	 *
+	 * Written when this image is sampled, in the backend's feedback encoding. It is the sampler
+	 * feedback counterpart of a depth prepass: the map records which mips were touched so a
+	 * streamer can promote exactly those tiles.
+	 */
+	HandleId feedbackMap = 0;
 	// Same problems as with OpCreateTexture1D
 };
 /** @brief Block-compressed texture layout metadata. */
@@ -1136,6 +1154,15 @@ struct StorageImageBindingLayout {
 	StorageAccess access;
 	/** @brief Documents the stages declaration. */
 	ShaderStage stages;
+	/**
+	 * @brief How many consecutive descriptors this binding covers.
+	 *
+	 * Zero means **unbounded**: any count the shader asks for is valid, which is what Direct3D 12
+	 * calls resource binding tier 3 and Vulkan calls `descriptorBindingVariableDescriptorCount`
+	 * with an update-after-bind pool. A backend below that tier must reject a zero here instead of
+	 * reading past the end of its descriptor table.
+	 */
+	uint32_t count = 1;
 };
 
 /**
@@ -1549,6 +1576,31 @@ struct OpSetDepthStencilState {
 	StencilFaceState front;
 	/** @brief Documents the back declaration. */
 	StencilFaceState back;
+};
+
+/**
+ * @brief Maps one tile of storage into a tiled image created by @ref OpCreateTexture2D.
+ *
+ * @ref sourceOffset is a byte offset into the backing buffer, which is where a residency manager
+ * keeps the tile; @p x/@p y are in tile units, not pixels. Binding a tile over an already-mapped
+ * one replaces it, and a null @ref sourceBuffer unmaps it - the two operations a streaming system
+ * needs.
+ */
+struct OpBindTile {
+	/** @brief Tiled image whose tile is being mapped. */
+	HandleId texture;
+	/** @brief Mip level the tile belongs to. */
+	uint8_t mipLevel;
+	/** @brief Array layer or cube face. */
+	uint16_t arrayLayer;
+	/** @brief Tile column inside the mip. */
+	uint16_t x;
+	/** @brief Tile row inside the mip. */
+	uint16_t y;
+	/** @brief Buffer holding the tile, or zero to unmap the tile. */
+	HandleId sourceBuffer;
+	/** @brief Byte offset of the tile inside @ref sourceBuffer. */
+	uint32_t sourceOffset;
 };
 
 /**
@@ -2277,6 +2329,7 @@ struct GfxOp {
 		OpBeginRenderPass opBeginRenderPass;
 		OpEndRenderPass opEndRenderPass;
 		OpDrawPatches opDrawPatches;
+		OpBindTile opBindTile;
 		OpDispatchMesh opDispatchMesh;
 		OpBeginStreamOutput opBeginStreamOutput;
 		OpEndStreamOutput opEndStreamOutput;

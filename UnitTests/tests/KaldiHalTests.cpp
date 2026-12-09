@@ -144,10 +144,7 @@ TEST_CASE("Only the features the HAL still cannot ask for are inexpressible", "[
 	// The list is meant to shrink to nothing. Naming the survivors - and asserting the count - is
 	// what stops a row drifting back to "not expressible" because nobody noticed it was missing.
 	const D3D::Feature stillMissing[] = {
-		D3D::Feature::TargetIndependentRaster, // needs a device-creation flag, not a command
-		D3D::Feature::TiledResources,          // needs sparse resource creation
-		D3D::Feature::SamplerFeedback,         // needs feedback maps on every sampled image
-		D3D::Feature::ResourceBindingTier3     // needs unbounded descriptor arrays
+		D3D::Feature::TargetIndependentRaster // needs a device-creation flag, not a command
 	};
 	std::size_t expressible = 0;
 	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
@@ -160,7 +157,7 @@ TEST_CASE("Only the features the HAL still cannot ask for are inexpressible", "[
 		CHECK(D3D::canExpress(feature) == expected);
 		expressible += D3D::canExpress(feature) ? 1u : 0u;
 	}
-	CHECK(expressible == D3D::featureCount() - 4);
+	CHECK(expressible == D3D::featureCount() - 1);
 }
 
 TEST_CASE("The feature reduction distinguishes level from device from HAL", "[hal][feature]")
