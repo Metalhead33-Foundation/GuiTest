@@ -237,7 +237,9 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 ## Capability reporting, and what is deliberately not here
 
 `Kld::HalCapabilities` (`KldHal.hpp`) is **backend-agnostic**: limits, the headline booleans, the
-clip-space convention and the HAL version. Nothing in this module numbers a feature level, because
+clip-space convention and the HAL version. HAL **1.3** adds `supportsTessellation`: patch-list
+draws were recordable but not askable, and a renderer should not have to try the draw to find out
+whether the device has the hull and domain stages. Nothing in this module numbers a feature level, because
 no API except Direct3D has them - a Vulkan or OpenGL device would have to invent a mapping, and an
 invented number is worse than no number.
 

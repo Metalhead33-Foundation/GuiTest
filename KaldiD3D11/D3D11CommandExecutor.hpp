@@ -148,6 +148,10 @@ struct PipelineObject {
 	ID3D11InputLayout* inputLayout = nullptr;
 	/** @brief Control points per patch when the pipeline tessellates, else zero. */
 	std::uint32_t patchControlPoints = 0;
+	/** @brief True when the pipeline declares a stream-output capture. */
+	bool streamOutput = false;
+	/** @brief Stride of each stream-out buffer, in bytes. */
+	std::uint32_t streamOutputStride = 0;
 	/** @brief True for a compute pipeline. */
 	bool compute = false;
 	/** @brief Optional debug name from the create command. */

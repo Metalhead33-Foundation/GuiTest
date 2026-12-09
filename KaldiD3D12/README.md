@@ -78,12 +78,15 @@ Done:
 
 Open, each refused with its reason at run time until it lands:
 
-- [ ] Stream-out capture: Direct3D 12 declares it in the PSO and the HAL has no field for the
-      varying list.
+- [x] Stream-out capture: the PSO carries `D3D12_STREAM_OUTPUT_DESC` built from
+      `OpCreatePipeline::streamOutputVaryings` (one component range per semantic) and
+      `streamOutputStride`, and the two commands call `SOSetTargets` around the session.
+- [x] Rasterizer-ordered views: accepted when `D3D12_FEATURE_D3D12_OPTIONS::ROVsSupported`; the
+      ordering itself is shader-declared, exactly as in the Vulkan backend.
 - [ ] Mip generation (`OpGenerateTextureMipmaps`) needs a compute pass.
 - [x] Indirect draws/dispatch (`ExecuteIndirect` with a per-call command signature).
-- [ ] Mesh shaders (PSO stages `MS`/`AS`), VRS, ROV and tiled resources: each needs a feature tier
-      this backend does not query yet, and in the ROV case a UAV flag the HAL models as draw state.
+- [ ] Mesh shaders (PSO stages `MS`/`AS`), VRS and tiled resources: each needs a feature tier this
+      backend does not query yet.
 - [ ] Tiled (`OpBindTile`) resources: reserved resources plus `UpdateTileMappings`.
 - [ ] Get the backend to compile against a real Windows toolchain and run on real hardware - the
       ABI shim exists precisely because a Linux harness speaks Wine's convention, not the SDK's.

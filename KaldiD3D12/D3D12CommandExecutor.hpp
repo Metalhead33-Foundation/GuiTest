@@ -193,6 +193,23 @@ struct PipelineKeyLess {
 	}
 };
 
+/**
+ * @brief One captured varying, with the semantic name owned by the pipeline.
+ *
+ * `D3D12_SO_DECLARATION_ENTRY` points at the name, so the pipeline has to keep it alive for as long
+ * as any PSO built from it exists.
+ */
+struct StreamOutputEntry {
+	/** @brief Semantic name of the captured shader output. */
+	std::string semantic;
+	/** @brief Index of the semantic when the name repeats. */
+	std::uint32_t semanticIndex = 0;
+	/** @brief First component captured. */
+	std::uint32_t startComponent = 0;
+	/** @brief Components captured. */
+	std::uint32_t componentCount = 0;
+};
+
 /** @brief One graphics or compute pipeline, with the PSOs created from it. */
 struct PipelineObject {
 	/** @brief Shader bytecode per stage, in `Kld::ShaderStage` order. */
@@ -203,6 +220,10 @@ struct PipelineObject {
 	InputLayout inputLayout;
 	/** @brief Control points per patch, or zero. */
 	std::uint32_t patchControlPoints = 0;
+	/** @brief Captured varyings; empty when the pipeline captures nothing. */
+	std::vector<StreamOutputEntry> streamOutputVaryings;
+	/** @brief Stride of each stream-out buffer, in bytes. */
+	std::uint32_t streamOutputStride = 0;
 	/** @brief True for a compute pipeline. */
 	bool compute = false;
 	/** @brief Graphics PSOs, keyed by attachment formats and state. */
@@ -545,9 +566,13 @@ private:
 	PipelineKey drawState_ {};
 	/** @brief Last descriptor-table GPU handle set per table, to skip redundant sets. */
 	std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 4> tableHandles_ {};
+	/** @brief True when the device reports rasterizer-ordered-view support. */
+	bool rasterizerOrderedViews_ = false;
 	/** @brief Tracked state of the context's back buffer (windowed path only). */
 	D3D12_RESOURCE_STATES backBufferState_ = D3D12_RESOURCE_STATE_COMMON;
 	bool streamOutputActive_ = false;
+	/** @brief Pool that receives the stream-out primitive count, or 0 when nobody asked. */
+	Kld::HandleId streamOutputQueryPool_ = 0;
 	std::uint64_t frameIndex_ = 0;
 };
 

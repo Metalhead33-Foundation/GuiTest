@@ -236,7 +236,15 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	// OpenGL clip space has y growing upwards: NDC +1 is the top of the
 	// framebuffer (HAL 1.2).
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Up;
-	capabilities.version = Kld::KaldiHalVersion1_2;
+	// Tessellation is core 4.0 on desktop GL and core 3.2 on OpenGL ES (EXT_tessellation_shader
+	// there); the same version gate that decides compute is not the right one, so it is asked
+	// separately.
+#if KALDIGL_IS_GLES
+	capabilities.supportsTessellation = glVersionAtLeast(version, 3, 2);
+#else
+	capabilities.supportsTessellation = glVersionAtLeast(version, 4, 0);
+#endif
+	capabilities.version = Kld::KaldiHalVersion1_3;
 
 	return capabilities;
 }

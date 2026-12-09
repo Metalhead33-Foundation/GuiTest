@@ -2,11 +2,13 @@
 
 *Running our own D3D11 and D3D12 backends on Linux, through DXVK Native and vkd3d-proton*
 
-Status: measurement (revision 2 — 2026-12-09). Revision 2 adds §6: the Direct3D 11 **command
-executor** runs under DXVK Native and reads its own framebuffer back. Direct3D 11 runs end to end and is proven by
-pixel readback; Direct3D 12 gets as far as a created device and swap chain and then crashes
-inside the private DXGI/D3D12 handoff. Both results are reproducible with the commands in §4,
-and neither changes a line of shipping code — the harness lives in `/tmp`.
+Status: measurement (revision 3 — 2026-12-09). Revision 2 adds §6: the Direct3D 11 **command
+executor** runs under DXVK Native and reads its own framebuffer back. Revision 3 adds §7: the
+Direct3D 12 executor runs headless under vkd3d-proton through a PSO built from SPIR-V → HLSL →
+DXIL, and both executors now implement transform feedback, because the HAL grew the varying list
+that `CreateGeometryShaderWithStreamOutput` and `D3D12_STREAM_OUTPUT_DESC` need. Both results are
+reproducible with the commands in §4, and neither changes a line of shipping code — the harness
+lives in `/tmp`.
 
 ## 1. Why this exists
 
@@ -191,6 +193,12 @@ executor on feature level 0xb000
   DispatchMesh on D3D11                  -> Direct3D 11 has no mesh or amplification shader stage
 ALL PASS
 ```
+
+The `BeginStreamOutput` line is the one result this note has since *retired*: HAL **1.3** adds
+`OpCreatePipeline::streamOutputVaryings`/`streamOutputStride`, so the Direct3D 11 executor now
+builds the pipeline with `CreateGeometryShaderWithStreamOutput` and the command calls
+`SOSetTargets`. The refusal is replaced by an implementation, and the probe's expectation moves
+with it - the transcript above is kept as the measurement it was.
 
 What that covers: frames (`BeginFrame`/`EndFrame`/`Present`), buffer/texture/sampler creation,
 an **offscreen image + framebuffer + clear whose texel is read back through the executor's own

@@ -446,7 +446,7 @@ private:
 	GLuint imageName(Kld::HandleId id) const;
 
 	Kld::HalStatus linkProgram(const Kld::ShaderBinaryDescriptor* binaries, std::uint32_t count,
-				   GLuint& program);
+				   GLuint& program, const Kld::OpCreatePipeline* pipeline = nullptr);
 	Kld::HalStatus makeVertexArray(GlPipelineObject& object, const Kld::VertexDescriptor* descriptor);
 	Kld::HalStatus buildGraphicsPipeline(GlPipelineObject& object, const Kld::OpCreatePipeline& op);
 	Kld::HalStatus buildComputePipeline(GlPipelineObject& object,

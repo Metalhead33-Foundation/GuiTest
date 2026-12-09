@@ -54,6 +54,17 @@ TEST_CASE("Detached capability snapshots report no usable limits", "[kaldi][capa
 	CHECK(capabilities.clipSpaceYAxis == Kld::ClipSpaceYAxis::Up);
 
 	CHECK(Kld::kDefaultMaxFramesInFlight > 0);
+	// HAL 1.3's tessellation flag is false here like every other capability.
+	CHECK_FALSE(capabilities.supportsTessellation);
+}
+
+TEST_CASE("The HAL 1.3 additions are additive only", "[kaldi][capabilities]")
+{
+	CHECK(Kld::KaldiHalVersion1_3.major == 1);
+	CHECK(Kld::KaldiHalVersion1_3.minor == 3);
+	// A 1.3 backend still reads as "at least 1.0/1.1/1.2" to every version comparison.
+	CHECK(Kld::KaldiHalVersion1_3.major == Kld::KaldiHalVersion1_2.major);
+	CHECK(Kld::KaldiHalVersion1_3.minor > Kld::KaldiHalVersion1_2.minor);
 }
 
 TEST_CASE("The HAL 1.2 additions are additive only", "[kaldi][capabilities]")

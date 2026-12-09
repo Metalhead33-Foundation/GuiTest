@@ -130,6 +130,9 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 			compressed |= static_cast<uint32_t>(Kld::CompressedASTC);
 		}
 		capabilities.compressedFormats = compressed;
+		// Tessellation is an optional Vulkan 1.0 feature, so the flag is the feature bit itself:
+		// a device that does not enable it rejects a patch-list pipeline at creation.
+		capabilities.supportsTessellation = families.tessellationShader != VK_FALSE;
 	}
 	// Explicit swapchain objects are implemented on top of the context surface.
 	capabilities.supportsExplicitSwapchains = true;
@@ -137,7 +140,7 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 	// framebuffer, unlike OpenGL/Direct3D. Renderers need this to orient their
 	// projections (HAL 1.2).
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Down;
-	capabilities.version = Kld::KaldiHalVersion1_2;
+	capabilities.version = Kld::KaldiHalVersion1_3;
 
 	return capabilities;
 }

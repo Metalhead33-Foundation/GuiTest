@@ -232,6 +232,16 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 		releaseAll();
 		throw std::runtime_error("D3D12CommandExecutor: the upload ring could not be created");
 	}
+	// Rasterizer-ordered views are a device option in Direct3D 12 (`ROVsSupported`); the ordering
+	// itself is declared by the shader, so the HAL flag only has to be accepted when the device
+	// implements it.
+	{
+		D3D12_FEATURE_DATA_D3D12_OPTIONS options {};
+		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options,
+							 sizeof(options)))) {
+			rasterizerOrderedViews_ = options.ROVsSupported == TRUE;
+		}
+	}
 	vertexBindings_.resize(std::max<std::uint32_t>(capabilities_.maxVertexBuffers, 16));
 	// A PSO bakes the state in, so "nothing was set yet" still has to be *valid* state: a zeroed
 	// `D3D12_RASTERIZER_DESC` has FillMode 0, which no pipeline accepts.
@@ -952,9 +962,9 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 		return failUnsupported("per-draw shading rate needs a shading-rate image this executor "
 				       "does not create");
 	}
-	if (op.rasterizerOrderedViews) {
-		return failUnsupported("rasterizer-ordered views need VK-style interlock resources; "
-				       "D3D12 spells them as a UAV flag this executor does not set");
+	if (op.rasterizerOrderedViews && !rasterizerOrderedViews_) {
+		return failUnsupported("this device does not report rasterizer-ordered-view support "
+				       "(D3D12_FEATURE_D3D12_OPTIONS::ROVsSupported)");
 	}
 	return Kld::HalOk;
 }

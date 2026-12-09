@@ -130,6 +130,38 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
 		return fail(Kld::HalStatusCode::InvalidCommand, "a patch has at most 32 control points");
 	}
 	object.patchControlPoints = op.patchControlPoints;
+	// Direct3D 12 declares the capture in the pipeline state object, so the varying list and the
+	// buffer stride are carried from the create command into every PSO built from it.
+	if (op.streamOutputVaryingCount > 0) {
+		if (op.streamOutputVaryings == nullptr) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "a stream-output pipeline needs its varying list");
+		}
+		object.streamOutputVaryings.reserve(op.streamOutputVaryingCount);
+		std::uint32_t derivedStride = 0;
+		for (std::uint32_t varying = 0; varying < op.streamOutputVaryingCount; ++varying) {
+			const Kld::StreamOutputVarying& source = op.streamOutputVaryings[varying];
+			if (source.semantic == nullptr) {
+				return fail(Kld::HalStatusCode::InvalidCommand,
+					    "a stream-output varying has no semantic name");
+			}
+			if (source.componentCount < 1 || source.componentCount > 4
+			    || source.startComponent + source.componentCount > 4) {
+				return fail(Kld::HalStatusCode::InvalidCommand,
+					    "a stream-output varying must capture one to four components, inside the "
+					    "semantic");
+			}
+			StreamOutputEntry entry;
+			entry.semantic = source.semantic;
+			entry.semanticIndex = source.semanticIndex;
+			entry.startComponent = source.startComponent;
+			entry.componentCount = source.componentCount;
+			object.streamOutputVaryings.push_back(entry);
+			derivedStride += source.componentCount * 4u;
+		}
+		object.streamOutputStride =
+			op.streamOutputStride != 0 ? op.streamOutputStride : derivedStride;
+	}
 	object.compute = false;
 	object.name = op.name != nullptr ? op.name : "";
 	return Kld::HalOk;
@@ -322,6 +354,28 @@ Kld::HalStatus CommandExecutor::buildPso(PipelineObject& object, const PipelineK
 	desc.SampleDesc.Count = key.samples == 0 ? 1 : key.samples;
 	desc.SampleMask = 0xFFFFFFFFu;
 	desc.DSVFormat = key.depthFormat;
+	// The stream-output declaration is part of the PSO; the semantic names live in the pipeline
+	// object, which outlives this call.
+	std::vector<D3D12_SO_DECLARATION_ENTRY> streamOutputEntries;
+	if (!object.streamOutputVaryings.empty()) {
+		streamOutputEntries.resize(object.streamOutputVaryings.size());
+		for (std::size_t varying = 0; varying < object.streamOutputVaryings.size(); ++varying) {
+			D3D12_SO_DECLARATION_ENTRY& entry = streamOutputEntries[varying];
+			entry.Stream = 0;
+			entry.SemanticName = object.streamOutputVaryings[varying].semantic.c_str();
+			entry.SemanticIndex = object.streamOutputVaryings[varying].semanticIndex;
+			entry.StartComponent = static_cast<BYTE>(
+				object.streamOutputVaryings[varying].startComponent);
+			entry.ComponentCount = static_cast<BYTE>(
+				object.streamOutputVaryings[varying].componentCount);
+			entry.OutputSlot = 0;
+		}
+		desc.StreamOutput.pSODeclaration = streamOutputEntries.data();
+		desc.StreamOutput.NumEntries = static_cast<UINT>(streamOutputEntries.size());
+		desc.StreamOutput.pBufferStrides = &object.streamOutputStride;
+		desc.StreamOutput.NumStrides = 1;
+		desc.StreamOutput.RasterizedStream = 0;
+	}
 	desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 	desc.NodeMask = 0;
 	desc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
@@ -781,13 +835,59 @@ Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh&)
 
 Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput& op)
 {
-	if (buffer(op.buffer) == nullptr) {
+	if (streamOutputActive_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "transform feedback is already active; end it before starting another");
+	}
+	PipelineObject* object = pipeline(boundPipeline_);
+	if (object == nullptr) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "no graphics pipeline is bound");
+	}
+	if (object->streamOutputVaryings.empty()) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the bound pipeline was created without `streamOutputVaryings`, so it captures "
+			    "nothing; declare the list at CreatePipeline");
+	}
+	BufferObject* target = buffer(op.buffer);
+	if (target == nullptr) {
 		return failInvalidHandle("buffer", op.buffer);
 	}
-	// Direct3D 12 declares stream output on the PSO (`D3D12_STREAM_OUTPUT_DESC`), and the HAL has
-	// no field for the captured varying list - so a capture cannot be configured from a command.
-	return failUnsupported("Direct3D 12 needs a stream-output declaration in the pipeline state, "
-			       "and the HAL has no field for the varying list");
+	if (op.offset > target->size) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the stream-out range starts outside the buffer");
+	}
+	QueryPoolObject* queryObject = nullptr;
+	if (op.query != 0) {
+		queryObject = queryPool(op.query);
+		if (queryObject == nullptr) {
+			return failInvalidHandle("query pool", op.query);
+		}
+		if (queryObject->type != Kld::QueryType::TransformFeedbackPrimitives
+		    || queryObject->count == 0) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the stream-out query must come from a TransformFeedbackPrimitives pool");
+		}
+	}
+	Kld::HalStatus status = transitionBuffer(*target, D3D12_RESOURCE_STATE_STREAM_OUT);
+	if (!status.ok()) {
+		return status;
+	}
+	status = ensureRecording();
+	if (!status.ok()) {
+		return status;
+	}
+	// Direct3D 12 has no offsets array: the range start belongs to the view's buffer location.
+	D3D12_STREAM_OUTPUT_BUFFER_VIEW view {};
+	view.BufferLocation = target->resource->GetGPUVirtualAddress() + op.offset;
+	view.SizeInBytes = target->size - op.offset;
+	view.BufferFilledSizeLocation = 0;
+	slot().list->SOSetTargets(0, 1, &view);
+	if (queryObject != nullptr) {
+		slot().list->BeginQuery(queryObject->heap, D3D12_QUERY_TYPE_SO_STATISTICS_STREAM0, 0);
+	}
+	streamOutputActive_ = true;
+	streamOutputQueryPool_ = op.query;
+	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op)
@@ -796,10 +896,23 @@ Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "EndStreamOutput without a matching BeginStreamOutput");
 	}
-	if (op.query != 0 && queryPool(op.query) == nullptr) {
-		return failInvalidHandle("query pool", op.query);
+	if (op.query != 0 && op.query != streamOutputQueryPool_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "EndStreamOutput names a query pool the begin command did not open");
 	}
+	const Kld::HalStatus status = ensureRecording();
+	if (!status.ok()) {
+		return status;
+	}
+	if (streamOutputQueryPool_ != 0) {
+		if (QueryPoolObject* queryObject = queryPool(streamOutputQueryPool_)) {
+			slot().list->EndQuery(queryObject->heap,
+					      D3D12_QUERY_TYPE_SO_STATISTICS_STREAM0, 0);
+		}
+	}
+	slot().list->SOSetTargets(0, 0, nullptr);
 	streamOutputActive_ = false;
+	streamOutputQueryPool_ = 0;
 	return Kld::HalOk;
 }
 

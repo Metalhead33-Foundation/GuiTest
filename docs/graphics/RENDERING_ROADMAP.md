@@ -204,11 +204,12 @@ from §1.
   `ShaderStage::TessControl`/`TessEvaluation`, `OpDrawPatches` runs them on patch-list topology,
   and `OpCreatePipeline::patchControlPoints` states the patch size where Vulkan needs it
   (pipeline creation) rather than only where OpenGL does (per draw). The GL and Vulkan executors
-  both translate the draw. Two things are still missing. One is a *capability* flag: there is no
-  `supportsTessellation` in `Kld::HalCapabilities`, so a renderer cannot ask a context whether it
-  has the stages, only try the draw and read the status. The other is **ours**: `MeshData` and
-  the vertex vocabulary have no patch topology or per-patch attributes, and whether displacement
-  is the right look for a level is an art decision. So it stays planned behind the surface work,
+  both translate the draw. The capability gap this note used to record is closed: HAL **1.3**
+  adds `HalCapabilities::supportsTessellation`, filled from the GL/ES version gate, the Vulkan
+  `tessellationShader` feature and the Direct3D feature level (11_0 and up), so a renderer can ask
+  before it records. What is still **ours**: `MeshData` and the vertex vocabulary have no patch
+  topology or per-patch attributes, and whether displacement is the right look for a level is an
+  art decision. So it stays planned behind the surface work,
   and the cheaper first step remains a compute pre-pass or baking subdivision into the `.lmesh`
   pipeline.
 

@@ -1197,6 +1197,23 @@ struct PipelineBindingLayout {
 };
 
 /**
+ * @brief One captured varying of a transform-feedback pipeline.
+ *
+ * @ref semantic is the shader output's semantic name, @ref semanticIndex disambiguates repeated
+ * names, and @ref startComponent / @ref componentCount pick the bytes inside it.
+ */
+struct StreamOutputVarying {
+	/** @brief Semantic name of the shader output to capture. */
+	const char* semantic;
+	/** @brief Index of the semantic when the name repeats, normally zero. */
+	uint32_t semanticIndex;
+	/** @brief First component captured, 0-3. */
+	uint32_t startComponent;
+	/** @brief Components captured, 1-4. */
+	uint32_t componentCount;
+};
+
+/**
  * @brief Creates a graphics pipeline from engine-supplied SPIR-V binaries.
  *
  * @warning The optional name, shader array, shader words, vertex descriptor,
@@ -1225,6 +1242,31 @@ struct OpCreatePipeline {
 	 * value there must match this one, and a zero there means "use this".
 	 */
 	uint32_t patchControlPoints; // Zero for a non-tessellating pipeline.
+	/**
+	 * @brief The varyings a transform-feedback pass captures, or null.
+	 *
+	 * OpenGL declares capture on the *program* (`glTransformFeedbackVaryings`, and only before the
+	 * link), Direct3D declares it when the pipeline is created
+	 * (`CreateGeometryShaderWithStreamOutput`, `D3D12_STREAM_OUTPUT_DESC`), and Vulkan needs no list
+	 * at all because the SPIR-V module already carries the `XfbBuffer` decorations - it ignores this
+	 * field. A portable stream states it where the strictest API needs it, which is here.
+	 *
+	 * The component range exists because Direct3D captures a byte range inside each semantic and
+	 * requires it explicitly: `D3D11_SO_DECLARATION_ENTRY` rejects a zero component count, and a
+	 * declaration claiming four components of a `float2` writes the wrong bytes. OpenGL and Vulkan
+	 * have no partial capture, so they read @ref Kld::StreamOutputVarying::semantic only - a caller
+	 * that wants three of a `float4` declares a narrower varying instead.
+	 */
+	const StreamOutputVarying* streamOutputVaryings;
+	/** @brief Number of entries in @ref streamOutputVaryings. */
+	uint32_t streamOutputVaryingCount;
+	/**
+	 * @brief Bytes per vertex in the stream-out buffer, or zero to derive it.
+	 *
+	 * Direct3D takes the buffer stride at pipeline creation, so it has to be declared with the
+	 * varying list; zero leaves the backend to sum the captured component widths.
+	 */
+	uint32_t streamOutputStride;
 };
 
 /** @brief Destroys a graphics pipeline. */

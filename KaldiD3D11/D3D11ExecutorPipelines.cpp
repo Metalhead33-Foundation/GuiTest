@@ -81,6 +81,7 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
 			    "a graphics pipeline needs at least one shader binary");
 	}
 	std::vector<std::uint8_t> vertexBytecode;
+	std::vector<std::uint8_t> geometryBytecode;
 	for (std::uint32_t index = 0; index < op.shaderBinaryCount; ++index) {
 		const Kld::ShaderBinaryDescriptor& binary = op.shaderBinaries[index];
 		if (binary.spirv == nullptr || binary.wordCount == 0) {
@@ -128,6 +129,7 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
 					return fail(Kld::HalStatusCode::ShaderCreationFailed,
 						    "CreateGeometryShader failed");
 				}
+				geometryBytecode = compiled.bytecode;
 				break;
 			case Kld::ShaderStage::TessControl:
 				if (FAILED(device->CreateHullShader(bytes, size, nullptr,
@@ -150,6 +152,51 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
 	if (object.vertexShader == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidCommand,
 			    "a graphics pipeline needs a vertex shader");
+	}
+	// Transform feedback: Direct3D declares the captured varyings when the geometry stage is
+	// created, so a pipeline that captures anything gets a stream-output declaration (over its own
+	// geometry stage, or over a pass-through one when it has none).
+	if (op.streamOutputVaryingCount > 0) {
+		if (op.streamOutputVaryings == nullptr) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "a stream-output pipeline needs its varying list");
+		}
+		std::vector<D3D11_SO_DECLARATION_ENTRY> entries(op.streamOutputVaryingCount);
+		std::uint32_t derivedStride = 0;
+		for (std::uint32_t varying = 0; varying < op.streamOutputVaryingCount; ++varying) {
+			const Kld::StreamOutputVarying& source = op.streamOutputVaryings[varying];
+			if (source.semantic == nullptr) {
+				return fail(Kld::HalStatusCode::InvalidCommand,
+					    "a stream-output varying has no semantic name");
+			}
+			if (source.componentCount < 1 || source.componentCount > 4
+			    || source.startComponent + source.componentCount > 4) {
+				return fail(Kld::HalStatusCode::InvalidCommand,
+					    "a stream-output varying must capture one to four components, inside the "
+					    "semantic");
+			}
+			D3D11_SO_DECLARATION_ENTRY& entry = entries[varying];
+			entry.Stream = 0;
+			entry.SemanticName = source.semantic;
+			entry.SemanticIndex = source.semanticIndex;
+			entry.StartComponent = static_cast<BYTE>(source.startComponent);
+			entry.ComponentCount = static_cast<BYTE>(source.componentCount);
+			entry.OutputSlot = 0;
+			derivedStride += source.componentCount * 4u;
+		}
+		const UINT stride = op.streamOutputStride != 0 ? op.streamOutputStride : derivedStride;
+		releaseCom(object.geometryShader);
+		const UINT strides[1] = { stride };
+		const BYTE* code = geometryBytecode.empty() ? nullptr : geometryBytecode.data();
+		if (FAILED(context_.device()->CreateGeometryShaderWithStreamOutput(
+				code, geometryBytecode.size(), entries.data(), op.streamOutputVaryingCount,
+				strides, 1, 0, nullptr, &object.geometryShader))) {
+			return fail(Kld::HalStatusCode::PipelineCreationFailed,
+				    "CreateGeometryShaderWithStreamOutput failed (a varying must match a shader "
+				    "output semantic)");
+		}
+		object.streamOutput = true;
+		object.streamOutputStride = stride;
 	}
 	if (op.vertexInput != nullptr && !op.vertexInput->descriptors.empty()) {
 		InputLayout layout = makeInputLayout(*op.vertexInput);
@@ -658,18 +705,52 @@ Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh&)
 
 Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput& op)
 {
-	if (buffer(op.buffer) == nullptr) {
+	if (streamOutputActive_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "transform feedback is already active; end it before starting another");
+	}
+	PipelineObject* object = boundPipeline_ != 0 ? pipeline(boundPipeline_) : nullptr;
+	if (object == nullptr) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "no graphics pipeline is bound");
+	}
+	if (!object->streamOutput) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the bound pipeline was created without `streamOutputVaryings`, so it captures "
+			    "nothing; declare the list at CreatePipeline");
+	}
+	BufferObject* target = buffer(op.buffer);
+	if (target == nullptr) {
 		return failInvalidHandle("buffer", op.buffer);
 	}
-	if (op.query != 0 && queryPool(op.query) == nullptr) {
-		return failInvalidHandle("query pool", op.query);
+	if (op.offset > target->size) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the stream-out range starts outside the buffer");
 	}
-	// Direct3D 11 declares the captured varyings at *pipeline* creation
-	// (`CreateGeometryShaderWithStreamOutput`) and the HAL has no field for that list, so a
-	// capture cannot be set up from a command. Binding the targets alone would write nothing and
-	// report zero primitives, which is exactly the silent lie this backend avoids.
-	return failUnsupported("Direct3D 11 needs a stream-output declaration when the pipeline is "
-			       "created, and the HAL has no field for the varying list");
+	ID3D11Query* queryObject = nullptr;
+	if (op.query != 0) {
+		QueryPoolObject* pool = queryPool(op.query);
+		if (pool == nullptr) {
+			return failInvalidHandle("query pool", op.query);
+		}
+		if (pool->type != Kld::QueryType::TransformFeedbackPrimitives
+		    || pool->queries.empty()) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the stream-out query must come from a TransformFeedbackPrimitives pool");
+		}
+		queryObject = pool->queries[0];
+	}
+	ID3D11Buffer* targetBuffer = target->buffer;
+	const UINT offset = op.offset;
+	context_.deviceContext()->SOSetTargets(1, &targetBuffer, &offset);
+	if (queryObject != nullptr) {
+		// The counter has to run for the whole session, so it is opened with the targets.
+		context_.deviceContext()->Begin(queryObject);
+	}
+	streamOutputActive_ = true;
+	streamOutputBuffer_ = targetBuffer;
+	streamOutputOffset_ = op.offset;
+	streamOutputQueryPool_ = op.query;
+	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op)
@@ -678,24 +759,20 @@ Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "EndStreamOutput without a matching BeginStreamOutput");
 	}
-	if (op.query != 0) {
-		QueryPoolObject* pool = queryPool(op.query);
-		if (pool == nullptr) {
-			return failInvalidHandle("query pool", op.query);
-		}
-		if (op.query != streamOutputQueryPool_) {
-			return fail(Kld::HalStatusCode::InvalidResourceState,
-				    "EndStreamOutput names a query pool the begin command did not open");
-		}
-		if (!pool->queries.empty()) {
+	if (op.query != 0 && op.query != streamOutputQueryPool_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "EndStreamOutput names a query pool the begin command did not open");
+	}
+	if (streamOutputQueryPool_ != 0) {
+		QueryPoolObject* pool = queryPool(streamOutputQueryPool_);
+		if (pool != nullptr && !pool->queries.empty()) {
 			context_.deviceContext()->End(pool->queries[0]);
 		}
 	}
-	ID3D11Buffer* none = nullptr;
-	const UINT offset = 0;
-	context_.deviceContext()->SOSetTargets(1, &none, &offset);
+	context_.deviceContext()->SOSetTargets(0, nullptr, nullptr);
 	streamOutputActive_ = false;
 	streamOutputBuffer_ = nullptr;
+	streamOutputOffset_ = 0;
 	streamOutputQueryPool_ = 0;
 	return Kld::HalOk;
 }

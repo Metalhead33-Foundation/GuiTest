@@ -237,7 +237,7 @@ map as follows:
 | `OpDrawPatches` | `glPatchParameteri(GL_PATCH_VERTICES, …)` + `glDrawArrays`/`glDrawElementsBaseVertex` with `GL_PATCHES` |
 | `OpBindTile` | `glTexPageCommitmentARB`/`EXT` (commit or unmap) plus a `GL_PIXEL_UNPACK_BUFFER` upload of the tile bytes |
 | `OpDispatchMesh` | `glDrawMeshTasksNV` (one-dimensional task grid) |
-| `OpBeginStreamOutput` / `OpEndStreamOutput` | `glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER)` + `glBeginTransformFeedback(GL_TRIANGLES)`, with an optional primitives-written query |
+| `OpBeginStreamOutput` / `OpEndStreamOutput` | `glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER)` + `glBeginTransformFeedback(GL_TRIANGLES)`, with an optional primitives-written query; the capture list reaches `glTransformFeedbackVaryings` before the program is linked |
 | `OpCreateTexture2D::tiled` | `glTexStorage2D` + `ARB_sparse_texture`/`EXT_sparse_texture` |
 | `OpCreateTexture2D::feedbackMap` | no GL equivalent: `UnsupportedBaseline` |
 | blend `alphaToCoverage` / `logicalOpEnabled` | `GL_SAMPLE_ALPHA_TO_COVERAGE`, `GL_COLOR_LOGIC_OP` (desktop only) |

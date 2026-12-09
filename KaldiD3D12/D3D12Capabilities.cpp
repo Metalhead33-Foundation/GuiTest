@@ -229,6 +229,15 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 	capabilities.supportsQueries = true;
 	capabilities.supportsReadback = true;
 	capabilities.supportsMultisampleResolve = true;
+	// Hull/domain stages, patch-list topology and `OpDrawPatches` all arrive with feature level
+	// 11_0; below that there is nothing for the tessellator to run on in this API.
+	capabilities.supportsTessellation = level >= D3D_FEATURE_LEVEL_11_0;
+	// Direct3D clip space matches OpenGL's: NDC +1 is the top of the framebuffer.
+	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Up;
+	// Explicit swapchains are a validated view of the context's own swap chain, exactly as in
+	// the GL backend.
+	capabilities.supportsExplicitSwapchains = true;
+	capabilities.version = Kld::KaldiHalVersion1_3;
 	// BeginEvent/EndEvent are part of the command-list interface (PIX markers).
 	capabilities.supportsDebugLabels = true;
 	capabilities.supportsTextureCompression =

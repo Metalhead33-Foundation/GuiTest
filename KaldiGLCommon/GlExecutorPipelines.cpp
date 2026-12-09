@@ -133,7 +133,8 @@ bool fetchProgramBinary(GLuint program, std::uint32_t& binaryFormat,
 } // namespace
 
 Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* binaries,
-					    std::uint32_t count, GLuint& program)
+					    std::uint32_t count, GLuint& program,
+					    const Kld::OpCreatePipeline* pipeline)
 {
 	if (binaries == nullptr || count == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand,
@@ -222,6 +223,29 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 		// Without the hint a driver may link in a way it cannot hand back.
 		glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
 	}
+	if (pipeline != nullptr && pipeline->streamOutputVaryingCount > 0) {
+		// A transform-feedback capture is *program* state in OpenGL: the varying list has to be
+		// declared before the link, which is why the pipeline's declaration is passed in here.
+		if (pipeline->streamOutputVaryings == nullptr) {
+			cleanup();
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "a stream-output pipeline needs its varying list");
+		}
+		std::vector<const char*> names;
+		names.reserve(pipeline->streamOutputVaryingCount);
+		for (std::uint32_t varying = 0; varying < pipeline->streamOutputVaryingCount; ++varying) {
+			const Kld::StreamOutputVarying& source = pipeline->streamOutputVaryings[varying];
+			if (source.semantic == nullptr) {
+				cleanup();
+				return fail(Kld::HalStatusCode::InvalidCommand,
+					    "a stream-output varying has no semantic name");
+			}
+			// OpenGL captures whole varyings: a partial range is the caller's to narrow.
+			names.push_back(source.semantic);
+		}
+		glTransformFeedbackVaryings(program, static_cast<GLsizei>(names.size()), names.data(),
+					    GL_INTERLEAVED_ATTRIBS);
+	}
 	glLinkProgram(program);
 	GLint linked = 0;
 	glGetProgramiv(program, GL_LINK_STATUS, &linked);
@@ -284,7 +308,8 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(GlPipelineObject& object,
 		return fail(Kld::HalStatusCode::InvalidCommand,
 			    "a graphics pipeline needs at least one shader binary");
 	}
-	Kld::HalStatus status = linkProgram(op.shaderBinaries, op.shaderBinaryCount, object.program);
+	Kld::HalStatus status = linkProgram(op.shaderBinaries, op.shaderBinaryCount, object.program,
+					    &op);
 	if (!status.ok()) {
 		return status;
 	}

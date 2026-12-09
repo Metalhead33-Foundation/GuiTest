@@ -53,6 +53,15 @@ inline constexpr HalVersion KaldiHalVersion1_1 { 1, 1, 0 };
 inline constexpr HalVersion KaldiHalVersion1_2 { 1, 2, 0 };
 
 /**
+ * @brief Version tag for the third additive extension of the HAL contract.
+ *
+ * 1.3 adds @ref HalCapabilities::supportsTessellation, the one capability the tessellation
+ * commands (`OpDrawPatches`, `OpCreatePipeline::patchControlPoints`) still left unanswerable: a
+ * renderer could record the draw but had no way to ask whether the device has the stages.
+ */
+inline constexpr HalVersion KaldiHalVersion1_3 { 1, 3, 0 };
+
+/**
  * @brief Direction of the positive y axis in normalized device coordinates.
  *
  * `OpSetViewport` uses the OpenGL convention for the viewport *rectangle*: `y` is
@@ -183,6 +192,16 @@ struct HalCapabilities {
 	 * @ref ClipSpaceYAxis for why a renderer must not hard-code either value.
 	 */
 	ClipSpaceYAxis clipSpaceYAxis;
+	/**
+	 * @brief True when patch-list draws run a hull/domain tessellator.
+	 *
+	 * `OpDrawPatches` is in the vocabulary either way, so a caller can always *record* one; this flag
+	 * says whether the device behind it has the tessellation stages. OpenGL 4.0 and OpenGL ES 3.2
+	 * have them in core, Vulkan 1.0 reports them as the optional `tessellationShader` feature, and
+	 * every Direct3D feature level from 11_0 up has them - so a backend that cannot promise the
+	 * stages answers `HalStatus`Code::UnsupportedBaseline during initialization instead.
+	 */
+	bool supportsTessellation;
 };
 
 /**
