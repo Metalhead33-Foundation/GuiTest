@@ -27,7 +27,7 @@
 #if __has_include(<d3d11.h>)
 #include <d3d11.h>
 #else
-#error "KaldiD3D11 needs <d3d11.h> from the Windows SDK (or the DXSDK fallback include path)."
+#error "KaldiD3D11 needs <d3d11.h> from extern/directx-headers (or the Windows SDK)."
 #endif
 #include <Kaldi/KldHal.hpp>
 

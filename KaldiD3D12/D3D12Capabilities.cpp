@@ -8,6 +8,29 @@
 #include "D3D12Capabilities.hpp"
 #include <cstdint>
 
+/*
+ * The slot and register limits reported below are spelled `D3D12_*` by the Windows SDK's `d3d12.h`,
+ * but mingw-w64's `d3d12.h` - which is what `extern/directx-headers` ships - only carries the
+ * `D3D12_*_REGISTER_COUNT` family. The values themselves are fixed by the Direct3D 11/12
+ * specifications and match the `D3D11_*` spelling in the same header set, so the five constants
+ * are provided here when the header set leaves them out.
+ */
+#ifndef D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT
+#define D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT 32
+#endif
+#ifndef D3D12_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT
+#define D3D12_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT 128
+#endif
+#ifndef D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT
+#define D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT 16
+#endif
+#ifndef D3D12_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT
+#define D3D12_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT 14
+#endif
+#ifndef D3D12_PS_CS_UAV_REGISTER_COUNT
+#define D3D12_PS_CS_UAV_REGISTER_COUNT 8
+#endif
+
 namespace D3D12 {
 
 namespace {

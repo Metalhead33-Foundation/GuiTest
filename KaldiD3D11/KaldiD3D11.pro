@@ -4,7 +4,7 @@ CONFIG += shared c++2a
 CONFIG -= qt
 
 INCLUDEPATH += $$PWD/..
-INCLUDEPATH += $$PWD/../extern/DXSDK/Include
+INCLUDEPATH += $$PWD/../extern/directx-headers
 DEFINES += MH_KALDI_IMPL_EXPORT
 include(../Kaldi/Kaldi.pri)
 

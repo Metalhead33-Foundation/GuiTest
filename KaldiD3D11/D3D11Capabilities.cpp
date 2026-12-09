@@ -8,6 +8,18 @@
 #include "D3D11Capabilities.hpp"
 #include <cstdint>
 
+#ifndef D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT
+/**
+ * @brief Input-assembler element limit, when the header set does not define it.
+ *
+ * The value is fixed by the Direct3D 11 specification (a single input layout holds at most 32
+ * elements), but it is a Windows SDK constant that `extern/directx-headers` - like the mingw-w64
+ * headers it is built from - never defines. Spelling the fallback here keeps the probe compiling
+ * against the vendored headers and against the SDK alike.
+ */
+#define D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT 32
+#endif
+
 namespace D3D11 {
 
 namespace {

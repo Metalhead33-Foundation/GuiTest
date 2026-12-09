@@ -18,12 +18,12 @@
  * `KaldiD3D12.pro`). Unlike the DXGI *format* tables, real D3D12 object creation
  * needs the Windows SDK (`d3d12.h`, `dxgi1_4.h`), not just `microsoft/DirectX-Headers`.
  */
-#if __has_include(<directx/d3d12.h>)
-#include <directx/d3d12.h>
-#elif __has_include(<d3d12.h>)
+#if __has_include(<d3d12.h>)
 #include <d3d12.h>
+#elif __has_include(<directx/d3d12.h>)
+#include <directx/d3d12.h>
 #else
-#error "KaldiD3D12 needs <directx/d3d12.h> from microsoft/DirectX-Headers (or <d3d12.h> from the Windows SDK)."
+#error "KaldiD3D12 needs <d3d12.h> from extern/directx-headers (or the Windows SDK)."
 #endif
 #include <dxgi1_4.h>
 #include <cstdint>

@@ -51,10 +51,11 @@ compiled without Position-Independent Code (`-fPIC`)
 | `../KaldiD3DCommon/D3DUtil.*` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, 256-byte alignment and mip-count helpers; Windows only |
 | `../KaldiD3DCommon/D3DSPirvShader.*` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source (Shader Model 5.1 default, `D3D::direct3D12Options()`); portable |
 
-Headers come from [`extern/DirectX-Headers`](https://github.com/microsoft/DirectX-Headers)
-(MIT, official Microsoft repository, included as `<directx/d3d12.h>` /
-`<directx/dxgiformat.h>`). Do **not** put `extern/DXSDK/Include` on the same include path:
-it contains an older `d3d12.h`/`dxgiformat.h` and the two header sets cannot be mixed.
+Headers come from [`extern/directx-headers`](../extern/directx-headers)
+(<https://github.com/misyltoad/mingw-directx-headers>), the same flat, permissively licensed
+set the D3D11 backend uses: `<d3d12.h>` and `<dxgi1_4.h>` resolve to it, while the
+`<directx/d3d12.h>` spelling kept in the sources covers a Windows SDK or
+microsoft/DirectX-Headers layout.
 
 ## TODO
 

@@ -60,8 +60,8 @@ INCLUDEPATH += $$PWD/../glad/include
 # can include it without linking a GL library or a windowing library.
 INCLUDEPATH += $$PWD/../KaldiGLCommon
 
-# The DXGI table only needs <dxgiformat.h>, which the apitrace DXSDK mirror ships
-# as a self-contained C header (no windows.h). Compiling it straight into the test
+# The DXGI table only needs <dxgiformat.h>, which `extern/directx-headers` ships, plus
+# the scalar typedefs its <windows.h> include asks for. Compiling it straight into the test
 # binary on non-Windows hosts verifies the values instead of merely asserting them
 # in a README. On Windows the table already lives inside libKaldiD3D11/12, so it is
 # skipped here to avoid duplicate symbols.
@@ -95,8 +95,13 @@ SOURCES += ../KaldiGLCommon/GlSpirvShader.cpp
 LIBS += -lspirv-cross-core -lspirv-cross-glsl -lspirv-cross-hlsl
 
 !win32 {
+    # <dxgiformat.h> wants <windows.h> for its scalar typedefs. DXVK Native's header shims are
+    # the vendored, header-only way to satisfy that on Linux, so the DXGI table keeps being
+    # compiled and checked here instead of only on a Windows host.
     DEFINES += KALDID3D_FORMAT_TESTS
-    INCLUDEPATH += $$PWD/../extern/DXSDK/Include
+    INCLUDEPATH += $$PWD/../extern/directx-headers
+    INCLUDEPATH += $$PWD/../extern/dxvk/include/native/windows
+    INCLUDEPATH += $$PWD/../extern/dxvk/include/native/directx
     SOURCES += ../KaldiD3DCommon/D3DUtil.cpp
 }
 

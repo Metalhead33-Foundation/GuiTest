@@ -6,7 +6,7 @@
 #   KALDID3D_COMMON_SOURCES        - portable SPIR-V -> HLSL translation
 #                                    (SPIRV-Cross only, compiles on any host)
 #   KALDID3D_COMMON_WIN32_SOURCES  - DXGI format tables, needs <dxgiformat.h>
-#                                    from the Windows SDK or DirectX-Headers
+#                                    from extern/directx-headers (or the Windows SDK)
 #
 # Consumers must add:
 #

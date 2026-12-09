@@ -5,6 +5,8 @@
  * @warning Windows-only, not built by the Linux CI host.
  */
 #include "D3D12Context.hpp"
+// ID3D12Debug and D3D12GetDebugInterface live in the SDK-layers header, not in d3d12.h.
+#include <d3d12sdklayers.h>
 #include <stdexcept>
 #include <string>
 

@@ -52,13 +52,12 @@ compiled without Position-Independent Code (`-fPIC`)
 
 ## Header provenance and validity
 
-The Direct3D 11 backend still takes its SDK headers from `extern/DXSDK`, which is a
-mirror of several DirectX SDK releases assembled by the
-[apitrace](https://github.com/apitrace/dxsdk) project rather than an official Microsoft
-distribution. See the "Header provenance" section of
-[KaldiD3DCommon](../KaldiD3DCommon/README.md) for what that means for ABI safety and
-redistribution. In short: fine as a **compilation fallback**, not a substitute for the
-Windows SDK, and not something to ship in a binary release.
+Headers come from [`extern/directx-headers`](../extern/directx-headers)
+(<https://github.com/misyltoad/mingw-directx-headers>), the flat permissively licensed set of
+mingw-w64 Direct3D headers that ships its own licence file. That is what `<d3d11.h>`,
+`<d3d11_1.h>` and `<dxgi1_2.h>` resolve to here. The "Header provenance" section of
+[KaldiD3DCommon](../KaldiD3DCommon/README.md) records why one set replaced the previous pair, and
+why a real Windows toolchain is still the authority for the COM declarations.
 
 ## TODO
 
