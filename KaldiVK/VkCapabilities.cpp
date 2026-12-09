@@ -112,6 +112,25 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 		capabilities.maxStorageBufferBindings > 0 && capabilities.maxStorageImageBindings > 0;
 	capabilities.supportsMultisampleResolve = capabilities.maxSamples > 1;
 	capabilities.supportsTextureCompression = supportsBcFormats(context.physicalDevice());
+	// Per family: `textureCompressionBC`/`ETC2`/`ASTC_LDR` are exactly the three the API defines,
+	// and each says the formats are sampleable rather than merely recognised.
+	{
+		VkPhysicalDeviceFeatures families {};
+		if (vkGetPhysicalDeviceFeatures != nullptr) {
+			vkGetPhysicalDeviceFeatures(context.physicalDevice(), &families);
+		}
+		uint32_t compressed = Kld::CompressedNone;
+		if (families.textureCompressionBC) {
+			compressed |= static_cast<uint32_t>(Kld::CompressedBC);
+		}
+		if (families.textureCompressionETC2) {
+			compressed |= static_cast<uint32_t>(Kld::CompressedETC);
+		}
+		if (families.textureCompressionASTC_LDR) {
+			compressed |= static_cast<uint32_t>(Kld::CompressedASTC);
+		}
+		capabilities.compressedFormats = compressed;
+	}
 	// Explicit swapchain objects are implemented on top of the context surface.
 	capabilities.supportsExplicitSwapchains = true;
 	// Vulkan's clip space has y growing downwards: NDC -1 is the top of the

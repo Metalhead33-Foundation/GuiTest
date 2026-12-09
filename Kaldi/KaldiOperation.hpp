@@ -204,7 +204,11 @@ enum class Opcode : uint16_t {
 	AcquireSwapchainImage,
 	PresentSwapchain,
 	BeginRenderPass,
-	EndRenderPass
+	EndRenderPass,
+	DrawPatches,
+	DispatchMesh,
+	BeginStreamOutput,
+	EndStreamOutput
 	// More to come later!
 };
 /**
@@ -1039,7 +1043,11 @@ enum class ShaderStage : uint8_t {
 	Geometry,
 	TessControl,
 	TessEvaluation,
-	Compute
+	Compute,
+	/** Mesh shader: produces primitives instead of vertices (12_2). */
+	Mesh,
+	/** Amplification (task) shader: runs before @ref Mesh. */
+	Amplification
 };
 
 /**
@@ -1401,6 +1409,16 @@ struct OpSetScissor {
 	uint32_t height;
 };
 
+/** @brief Bitwise colour combine: the 11_1 logical blend operations. */
+enum class LogicalBlendOp : uint8_t {
+	And,    /**< `src AND dst`. */
+	Or,     /**< `src OR dst`. */
+	Xor,    /**< `src XOR dst`. */
+	NotAnd, /**< `NOT (src AND dst)`. */
+	NotOr,  /**< `NOT (src OR dst)`. */
+	NotXor  /**< `NOT (src XOR dst)`. */
+};
+
 /** @brief Blend factor used by @ref OpSetBlendState. */
 enum class BlendFactor : uint8_t {
 	Zero,
@@ -1451,6 +1469,22 @@ struct OpSetBlendState {
 	BlendOp alphaOp;
 	/** @brief Documents the colorWriteMask declaration. */
 	uint8_t colorWriteMask;
+	/**
+	 * @brief Derive sample coverage from the fragment alpha instead of the coverage mask.
+	 *
+	 * @ref srcAlpha becomes the fraction of samples written: how a cut-out gets edge
+	 * antialiasing without a multisampled-resolve pass.
+	 */
+	bool alphaToCoverage;
+	/**
+	 * @brief Use a bitwise operation for colour instead of the arithmetic blend (11_1).
+	 *
+	 * The arithmetic fields stay meaningful for alpha; this replaces the colour combine, which
+	 * Direct3D calls a logical blend and Vulkan gates behind `VK_EXT_blend_operation_advanced`.
+	 */
+	bool logicalOpEnabled;
+	/** @brief Which bitwise operation, when @ref logicalOpEnabled is set. */
+	LogicalBlendOp logicalOp;
 };
 
 /**
@@ -1518,6 +1552,75 @@ struct OpSetDepthStencilState {
 };
 
 /**
+ * @brief Draws tessellated patches: the topology a hull/domain pipeline needs.
+ *
+ * Beside @ref OpDrawTriangles rather than replacing it, because the control-point count is what
+ * decides whether the tessellator runs. An @ref indexBuffer of zero draws non-indexed.
+ */
+struct OpDrawPatches {
+	/** @brief Index buffer handle, or zero for a non-indexed draw. */
+	HandleId indexBuffer;
+	/** @brief First index to read, when @ref indexBuffer is set. */
+	uint32_t firstIndex;
+	/** @brief Applied to every index (base vertex). */
+	int32_t baseVertex;
+	/** @brief First patch to draw. */
+	uint32_t firstPatch;
+	/** @brief How many patches to draw. */
+	uint32_t patchCount;
+	/** @brief Control points per patch, 1..32: the tessellator input size. */
+	uint32_t controlPoints;
+};
+
+/** @brief Launches mesh shader workgroups (12_2). */
+struct OpDispatchMesh {
+	/** @brief Workgroup count along x. */
+	uint32_t groupCountX;
+	/** @brief Workgroup count along y. */
+	uint32_t groupCountY;
+	/** @brief Workgroup count along z. */
+	uint32_t groupCountZ;
+};
+
+/**
+ * @brief Starts transform feedback into one buffer.
+ *
+ * One target is the portable subset: Vulkan needs a query for the written byte count and
+ * OpenGL needs the buffer bound before the draw, and both accept a single target.
+ */
+struct OpBeginStreamOutput {
+	/** @brief Buffer that receives the captured vertex output. */
+	HandleId buffer;
+	/** @brief Byte offset of the first captured byte. */
+	uint32_t offset;
+	/** @brief Components to write, or zero for the buffer remainder. */
+	uint32_t maxComponents;
+};
+
+/** @brief Stops transform feedback; the written count is a query result. */
+struct OpEndStreamOutput {
+	/** @brief Query that receives the primitive count, or zero when nobody asked. */
+	HandleId query;
+};
+
+/** @brief How far a rasterized triangle may grow (12_1). */
+enum class ConservativeRasterMode : uint8_t {
+	Off,          /**< Normal, sample-exact rasterization. */
+	Overestimate, /**< A pixel is covered if it touches the triangle. */
+	Underestimate /**< A pixel is covered only if it is entirely inside. */
+};
+
+/** @brief How many pixels one shaded fragment covers (12_2). */
+enum class ShadingRate : uint8_t {
+	Default, /**< Whatever the pipeline asked for. */
+	Rate1x1, /**< One fragment per pixel. */
+	Rate1x2, /**< One fragment per 1x2 pixels. */
+	Rate2x1, /**< One fragment per 2x1 pixels. */
+	Rate2x2, /**< One fragment per 2x2 pixels. */
+	Rate4x4  /**< One fragment per 4x4 pixels. */
+};
+
+/**
  * @brief Primitive culling mode.
  *
  * @note "no culling" is spelled `NoCulling` because `<X11/X.h>` defines `None` as
@@ -1562,6 +1665,25 @@ struct OpSetRasterizerState {
 	float depthBiasClamp;
 	/** @brief Documents the depthBiasSlopeFactor declaration. */
 	float depthBiasSlopeFactor;
+	/** @brief Conservative rasterization mode (12_1). */
+	ConservativeRasterMode conservativeRaster;
+	/**
+	 * @brief Rasterize with this many samples and no render target (11_1).
+	 *
+	 * Zero keeps the pass sample count. A non-zero value is "UAV-only rendering": the fragment
+	 * shader writes through storage resources with no colour target, so the sample count cannot
+	 * come from an RTV.
+	 */
+	uint8_t forcedSampleCount;
+	/** @brief Per-draw shading rate (12_2). */
+	ShadingRate shadingRate;
+	/**
+	 * @brief Treat storage binds as rasterizer-ordered for this pass (12_1).
+	 *
+	 * Direct3D 12 spells this as a UAV flag rather than pipeline state; the HAL exposes it here
+	 * because a backend that emulates it needs the decision at draw time.
+	 */
+	bool rasterizerOrderedViews;
 };
 
 /** @brief Resource class used by transition commands. */
@@ -2154,6 +2276,10 @@ struct GfxOp {
 		OpPresentSwapchain opPresentSwapchain;
 		OpBeginRenderPass opBeginRenderPass;
 		OpEndRenderPass opEndRenderPass;
+		OpDrawPatches opDrawPatches;
+		OpDispatchMesh opDispatchMesh;
+		OpBeginStreamOutput opBeginStreamOutput;
+		OpEndStreamOutput opEndStreamOutput;
 		// More to come later!
 	} opt;
 };

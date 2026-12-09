@@ -72,6 +72,26 @@ inline constexpr HalVersion KaldiHalVersion1_2 { 1, 2, 0 };
  * of the backends. Vulkan's inverted axis is the reason "one shader for every
  * backend" projects need this flag.
  */
+/** @brief Compressed texture families, as bits in @ref HalCapabilities::compressedFormats. */
+enum CompressedFormat : uint32_t {
+	CompressedNone = 0,
+	CompressedBC = 1u << 0,   /**< BC1-BC7 (S3TC/BPTC): desktop. */
+	CompressedETC = 1u << 1,  /**< ETC1/ETC2/EAC: GLES 3.0 up. */
+	CompressedASTC = 1u << 2, /**< ASTC LDR: mobile and Apple. */
+	CompressedPVRTC = 1u << 3 /**< PVRTC: PowerVR only. */
+};
+
+/**
+ * @brief True when @p format is in the reported families.
+ * @param compressedFamilies @ref HalCapabilities::compressedFormats.
+ * @param format One @ref CompressedFormat bit.
+ */
+inline constexpr bool supportsCompressedFormat(uint32_t compressedFamilies,
+					      CompressedFormat format) noexcept
+{
+	return (compressedFamilies & static_cast<uint32_t>(format)) != 0;
+}
+
 enum class ClipSpaceYAxis : uint8_t {
 	/** @brief NDC `y = +1` is the top of the framebuffer (OpenGL, Direct3D). */
 	Up,
@@ -124,6 +144,8 @@ struct HalCapabilities {
 	/** @brief Maximum storage image binding slots. */
 	uint32_t maxStorageImageBindings;
 	/** @brief Maximum frames the backend may keep in flight. */
+/** @brief Compressed texture families the device can sample, as bits of @ref CompressedFormat. */
+	uint32_t compressedFormats;
 	uint32_t maxFramesInFlight;
 	/** @brief True when compute pipelines and dispatch commands are supported. */
 	bool supportsCompute;

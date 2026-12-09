@@ -173,6 +173,24 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	capabilities.supportsMultisampleResolve = glVersionAtLeast(version, 3, 0);
 	capabilities.supportsIndirectDraw = glVersionAtLeast(version, 3, 1);
 	capabilities.supportsDebugLabels = hasGlExtension("GL_KHR_debug");
+	// Compressed families, by extension: a driver that recognises an enum cannot necessarily
+	// sample it, so every bit is gated on the extension that guarantees decoding.
+	uint32_t compressed = Kld::CompressedNone;
+	if (hasGlExtension("GL_EXT_texture_compression_s3tc")
+	    || hasGlExtension("GL_ARB_texture_compression")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedBC);
+	}
+	if (hasGlExtension("GL_ARB_ES3_compatibility")
+	    || hasGlExtension("GL_OES_compressed_ETC2_RGB8_texture")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedETC);
+	}
+	if (hasGlExtension("GL_KHR_texture_compression_astc_ldr")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedASTC);
+	}
+	if (hasGlExtension("GL_IMG_texture_compression_pvrtc")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedPVRTC);
+	}
+	capabilities.compressedFormats = compressed;
 #else
 	const bool computeSupported = glVersionAtLeast(version, 4, 3);
 	// The desktop 1D texture limit is shared with GL_MAX_TEXTURE_SIZE.
@@ -184,6 +202,25 @@ Kld::HalCapabilities probeCapabilities() noexcept
 	// glPushDebugGroup/glPopDebugGroup are core since 4.3; KHR_debug covers
 	// drivers that expose the extension on an older context.
 	capabilities.supportsDebugLabels = computeSupported || hasGlExtension("GL_KHR_debug");
+	// The same family report as the other branch: this path is what OpenGL ES and pre-4.3 desktop
+	// GL take, and on ES the families are the whole story - BC is often absent and ETC2/ASTC carry
+	// the texture budget.
+	uint32_t compressed = Kld::CompressedNone;
+	if (hasGlExtension("GL_EXT_texture_compression_s3tc")
+	    || hasGlExtension("GL_ARB_texture_compression")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedBC);
+	}
+	if (hasGlExtension("GL_ARB_ES3_compatibility")
+	    || hasGlExtension("GL_OES_compressed_ETC2_RGB8_texture")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedETC);
+	}
+	if (hasGlExtension("GL_KHR_texture_compression_astc_ldr")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedASTC);
+	}
+	if (hasGlExtension("GL_IMG_texture_compression_pvrtc")) {
+		compressed |= static_cast<uint32_t>(Kld::CompressedPVRTC);
+	}
+	capabilities.compressedFormats = compressed;
 #endif
 
 	capabilities.supportsCompute = computeSupported;

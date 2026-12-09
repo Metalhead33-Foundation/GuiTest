@@ -93,10 +93,7 @@ enum class Feature : std::uint16_t {
 	TypedUavLoadAdditional,  /**< Typed UAV loads beyond the 11_0 format set. */
 	ConservativeRaster,      /**< Conservative rasterization tiers. */
 	RasterizerOrderedViews,  /**< Rasterizer-ordered UAV access. */
-	ShaderModel6,            /**< DXIL and shader model 6.0. */
-	ShaderModel6_5,          /**< Shader model 6.5. */
 	MeshShaders,             /**< Mesh and amplification stages. */
-	RayTracing,              /**< Ray tracing tier 1.1 and above. */
 	VariableRateShading,     /**< Per-image or per-primitive shading rate. */
 	SamplerFeedback,         /**< Sampler feedback maps. */
 	ResourceBindingTier2,    /**< More descriptor slots than tier 1. */
@@ -240,8 +237,8 @@ struct FeatureInfo {
 inline constexpr FeatureInfo kFeatures[] = {
 	// 10_0.
 	{ Feature::GeometryShaders, FeatureLevel::Level10_0, true }, // `ShaderStage::Geometry`
-	{ Feature::StreamOut, FeatureLevel::Level10_0, false },      // no transform-feedback op
-	{ Feature::AlphaToCoverage, FeatureLevel::Level10_0, false },// no state carries it
+	{ Feature::StreamOut, FeatureLevel::Level10_0, true }, // `OpBeginStreamOutput`
+	{ Feature::AlphaToCoverage, FeatureLevel::Level10_0, true }, // blend state field
 	{ Feature::TextureArrays, FeatureLevel::Level10_0, true },
 	{ Feature::LargeTextures8K, FeatureLevel::Level10_0, true },
 	{ Feature::MultisampledTextures, FeatureLevel::Level10_0, true }, // `OpResolveImage2D`
@@ -257,28 +254,25 @@ inline constexpr FeatureInfo kFeatures[] = {
 	{ Feature::LargeTextures16K, FeatureLevel::Level11_0, true },
 	{ Feature::Bc6hBc7, FeatureLevel::Level11_0, true },
 	{ Feature::ExtendedPixelFormats, FeatureLevel::Level11_0, true },
-	{ Feature::Tessellation, FeatureLevel::Level11_0, false },  // stages exist, no patch draw
+	{ Feature::Tessellation, FeatureLevel::Level11_0, true }, // stages and `OpDrawPatches`
 	{ Feature::ComputeShaders, FeatureLevel::Level11_0, true },
 	{ Feature::StorageResources, FeatureLevel::Level11_0, true }, // `OpBindStorageBuffer`
 	// 11_1.
 	{ Feature::UavEveryStage, FeatureLevel::Level11_1, true }, // bindings are stage-agnostic
-	{ Feature::UavOnlyRendering, FeatureLevel::Level11_1, false }, // no forced sample count
+	{ Feature::UavOnlyRendering, FeatureLevel::Level11_1, true }, // `forcedSampleCount`
 	{ Feature::ConstantBufferOffsetting, FeatureLevel::Level11_1, true }, // offset and size
-	{ Feature::LogicalBlendOps, FeatureLevel::Level11_1, false }, // no logical op in `BlendOp`
+	{ Feature::LogicalBlendOps, FeatureLevel::Level11_1, true }, // `LogicalBlendOp`
 	{ Feature::TargetIndependentRaster, FeatureLevel::Level11_1, false }, // not requestable
 	// 12_0.
 	{ Feature::TiledResources, FeatureLevel::Level12_0, false },  // no sparse resource op
 	{ Feature::TypedUavLoadAdditional, FeatureLevel::Level12_0, true },
 	{ Feature::ResourceBindingTier2, FeatureLevel::Level12_0, true },
 	// 12_1.
-	{ Feature::ConservativeRaster, FeatureLevel::Level12_1, false }, // no rasterizer state
-	{ Feature::RasterizerOrderedViews, FeatureLevel::Level12_1, false }, // no ordered flag
-	{ Feature::ShaderModel6, FeatureLevel::Level12_1, false },      // SPIR-V in, no DXIL
+	{ Feature::ConservativeRaster, FeatureLevel::Level12_1, true }, // rasterizer state
+	{ Feature::RasterizerOrderedViews, FeatureLevel::Level12_1, true }, // ordered flag
 	// 12_2.
-	{ Feature::ShaderModel6_5, FeatureLevel::Level12_2, false },
-	{ Feature::MeshShaders, FeatureLevel::Level12_2, false },      // no mesh stage
-	{ Feature::RayTracing, FeatureLevel::Level12_2, false },       // no ray-tracing op
-	{ Feature::VariableRateShading, FeatureLevel::Level12_2, false }, // no shading rate
+	{ Feature::MeshShaders, FeatureLevel::Level12_2, true }, // `Mesh` stage + `OpDispatchMesh`
+	{ Feature::VariableRateShading, FeatureLevel::Level12_2, true }, // `ShadingRate`
 	{ Feature::SamplerFeedback, FeatureLevel::Level12_2, false },
 	{ Feature::ResourceBindingTier3, FeatureLevel::Level12_2, false }, // fixed-size arrays
 };
@@ -379,10 +373,7 @@ inline std::string_view featureName(Feature feature) noexcept
 		case Feature::TypedUavLoadAdditional: return "typedUavLoadAdditional";
 		case Feature::ConservativeRaster: return "conservativeRaster";
 		case Feature::RasterizerOrderedViews: return "rasterizerOrderedViews";
-		case Feature::ShaderModel6: return "shaderModel6";
-		case Feature::ShaderModel6_5: return "shaderModel6_5";
 		case Feature::MeshShaders: return "meshShaders";
-		case Feature::RayTracing: return "rayTracing";
 		case Feature::VariableRateShading: return "variableRateShading";
 		case Feature::SamplerFeedback: return "samplerFeedback";
 		case Feature::ResourceBindingTier2: return "resourceBindingTier2";

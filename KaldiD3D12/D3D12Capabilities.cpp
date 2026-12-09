@@ -189,6 +189,11 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 			       static_cast<D3D12_FORMAT_SUPPORT1>(D3D12_FORMAT_SUPPORT1_TEXTURE2D |
 								  D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE));
 
+	// Direct3D exposes block compression through BCn and nothing else: ETC2, ASTC and PVRTC
+	// are families this API cannot sample at all, so they stay zero rather than "unknown".
+	capabilities.compressedFormats = capabilities.supportsTextureCompression
+		? static_cast<uint32_t>(Kld::CompressedBC)
+		: static_cast<uint32_t>(Kld::CompressedNone);
 	return capabilities;
 }
 

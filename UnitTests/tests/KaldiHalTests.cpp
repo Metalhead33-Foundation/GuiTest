@@ -119,25 +119,48 @@ TEST_CASE("Every HAL feature has a row that says what it needs", "[hal][feature]
 	CHECK_FALSE(D3D::isKnownFeatureLevel(D3D::FeatureLevel::Unknown));
 }
 
-TEST_CASE("Tessellation is refused as inexpressible, not as old hardware", "[hal][feature]")
+TEST_CASE("Tessellation is expressible now, and the HAL says how", "[hal][feature]")
 {
-	// The example the model exists for: Kaldi has the hull and domain stages but no patch-list
-	// draw, so even a 12_2 device cannot be asked for it. Reporting "requires 11_0" here would
-	// send a caller looking for hardware it already has.
-	CHECK_FALSE(D3D::canExpress(D3D::Feature::Tessellation));
-	// The `expressible` parameter *is* the HAL's answer, so a caller that assumes instead of
-	// asking gets the optimistic answer - which is why a backend passes `halCanExpress` and
-	// never a literal. Both halves are pinned here so the contract cannot drift.
-	const D3D::FeatureReport handRolled = D3D::reportFeature(D3D::FeatureLevel::Level12_2,
-								  D3D::Feature::Tessellation, true, true);
-	CHECK(handRolled.status == D3D::FeatureStatus::Supported);
-	const D3D::FeatureReport real = D3D::reportFeature(D3D::FeatureLevel::Level12_2,
-							 D3D::Feature::Tessellation,
-							 D3D::canExpress(D3D::Feature::Tessellation),
-							 true);
-	CHECK(real.status == D3D::FeatureStatus::NotExpressible);
-	// What a caller *can* ask for on that device, to show the two answers differ.
-	CHECK(D3D::canExpress(D3D::Feature::ComputeShaders));
+	// This case used to pin the opposite. It flipped when the HAL grew `OpDrawPatches`: the hull
+	// and domain stages had existed all along, but without a patch-list topology there was
+	// nothing for them to run on, so the honest answer was "Kaldi cannot ask for this".
+	CHECK(D3D::canExpress(D3D::Feature::Tessellation));
+	const D3D::FeatureReport report = D3D::reportFeature(D3D::FeatureLevel::Level12_2,
+							    D3D::Feature::Tessellation,
+							    D3D::canExpress(D3D::Feature::Tessellation),
+							    true);
+	CHECK(report.status == D3D::FeatureStatus::Supported);
+	// On a 10_1 device the same feature is a hardware class, not a HAL gap: that distinction is
+	// the whole point of the four-way answer.
+	const D3D::FeatureReport old = D3D::reportFeature(D3D::FeatureLevel::Level10_1,
+							  D3D::Feature::Tessellation,
+							  D3D::canExpress(D3D::Feature::Tessellation), true);
+	CHECK(old.status == D3D::FeatureStatus::RequiresHigherLevel);
+	CHECK(old.required == D3D::FeatureLevel::Level11_0);
+}
+
+TEST_CASE("Only the features the HAL still cannot ask for are inexpressible", "[hal][feature]")
+{
+	// The list is meant to shrink to nothing. Naming the survivors - and asserting the count - is
+	// what stops a row drifting back to "not expressible" because nobody noticed it was missing.
+	const D3D::Feature stillMissing[] = {
+		D3D::Feature::TargetIndependentRaster, // needs a device-creation flag, not a command
+		D3D::Feature::TiledResources,          // needs sparse resource creation
+		D3D::Feature::SamplerFeedback,         // needs feedback maps on every sampled image
+		D3D::Feature::ResourceBindingTier3     // needs unbounded descriptor arrays
+	};
+	std::size_t expressible = 0;
+	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
+		const auto feature = static_cast<D3D::Feature>(index);
+		INFO("feature " << D3D::featureName(feature));
+		bool expected = true;
+		for (const D3D::Feature missing : stillMissing) {
+			expected = expected && feature != missing;
+		}
+		CHECK(D3D::canExpress(feature) == expected);
+		expressible += D3D::canExpress(feature) ? 1u : 0u;
+	}
+	CHECK(expressible == D3D::featureCount() - 4);
 }
 
 TEST_CASE("The feature reduction distinguishes level from device from HAL", "[hal][feature]")
