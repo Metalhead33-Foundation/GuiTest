@@ -5,6 +5,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
@@ -118,4 +119,73 @@ TEST_CASE("The shadow pass records a depth-only draw", "[shadow][lotte]")
 	CHECK(begin < pipeline);
 	CHECK(pipeline < uniform);
 	CHECK(uniform < draw);
+}
+
+TEST_CASE("The frame block carries the map's camera, texel size and biases", "[shadow][lotte]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0025f;
+	description.slopeBias = 0.01f;
+	DirectionalShadowMap map(description);
+
+	FrameUniforms frame;
+	map.applyTo(frame);
+	CHECK(frame.lightViewProjection == map.lightViewProjection());
+	CHECK(frame.shadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.shadowParameters.y == Catch::Approx(0.25f));
+	CHECK(frame.shadowParameters.z == Catch::Approx(0.0025f));
+	CHECK(frame.shadowParameters.w == Catch::Approx(0.01f));
+	// Nothing else in the block moved: the map fills the shadow half of the frame, not the frame.
+	CHECK(frame.lightColour == glm::fvec4(1.0f, 1.0f, 1.0f, 0.0f));
+	CHECK(frame.viewProjection == glm::mat4(1.0f));
+
+	// A map that was never configured is not a lookup, and the shader's enable flag says so.
+	FrameUniforms blank;
+	DirectionalShadowMap empty;
+	empty.applyTo(blank);
+	CHECK(blank.shadowParameters.x == Catch::Approx(0.0f));
+}
+
+TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][lotte]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+
+	// A caster in front of the receiver: every texel at 0.2 is nearer the light than the centre's
+	// depth, so the whole 3x3 tap is occluded and the answer is exactly zero.
+	DirectionalShadowMap occluded(description);
+	for (std::uint32_t y = 0; y < description.resolution; ++y) {
+		for (std::uint32_t x = 0; x < description.resolution; ++x) {
+			occluded.setDepth(x, y, 0.2f);
+		}
+	}
+	CHECK(occluded.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(0.0f));
+	// The same map with the receiver in front of the caster is fully lit.
+	DirectionalShadowMap clear(description);
+	for (std::uint32_t y = 0; y < description.resolution; ++y) {
+		for (std::uint32_t x = 0; x < description.resolution; ++x) {
+			clear.setDepth(x, y, 0.9f);
+		}
+	}
+	CHECK(clear.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(1.0f));
+
+	// A single occluded texel is one tap of nine, which is what makes the filter a fraction rather
+	// than a switch - the property the shader's 3x3 loop reproduces. Texel (1, 1) is the one the
+	// centre receiver's tap grid actually starts at (`uv - texel`), so it is the one to occlude.
+	DirectionalShadowMap single(description);
+	single.setDepth(1, 1, 0.1f);
+	const float coverage = single.visibility(glm::fvec3(0.0f), 1.0f);
+	CHECK(coverage < 1.0f);
+	CHECK(coverage == Catch::Approx(8.0f / 9.0f));
 }

@@ -114,6 +114,14 @@ struct SurfaceInputs {
 	float normalScale = 1.0f;
 	/// @brief When set, the surface function returns @ref albedo unchanged (glTF's unlit flag).
 	bool unlit = false;
+	/// @brief Visibility of the **direct** light, `1` lit to `0` fully shadowed.
+	///
+	/// This is the number a shadow lookup produces (`DirectionalShadowMap::visibility`,
+	/// `ShadowPass`/`lambert.frag.hlsl` for the GPU half), and it scales the directional term only:
+	/// the ambient term stands in for the environment the shadow map does not see, so occluding it
+	/// here would double-count what screen-space occlusion (§5.4) multiplies later. Default `1` is
+	/// "no map", which keeps every Lambert/GGX row from before shadows unchanged.
+	float shadow = 1.0f;
 };
 
 /** @brief A directional light: a direction and the radiance arriving from it. */
@@ -197,10 +205,12 @@ struct SurfaceConstants {
 	 * @param worldPosition World-space fragment position.
 	 * @param normal World-space geometric normal.
 	 * @param vertexColour Interpolated vertex colour; white when the layout has none.
+	 * @param visibility Direct-light shadow factor from a map lookup; `1` when there is no map.
 	 * @return The inputs @ref shade takes, with `albedo` computed exactly as the shader does it.
 	 */
 	[[nodiscard]] SurfaceInputs inputs(glm::fvec3 worldPosition, glm::fvec3 normal,
-									   glm::fvec3 vertexColour = glm::fvec3(1.0f)) const noexcept
+									   glm::fvec3 vertexColour = glm::fvec3(1.0f),
+									   float visibility = 1.0f) const noexcept
 	{
 		SurfaceInputs surface;
 		surface.worldPosition = worldPosition;
@@ -208,6 +218,7 @@ struct SurfaceConstants {
 		surface.albedo = glm::fvec3(baseColour) * vertexColour;
 		surface.normalScale = surfaceParameters.z;
 		surface.unlit = (flags.x & UnlitFlag) != 0u;
+		surface.shadow = visibility;
 		return surface;
 	}
 
@@ -365,7 +376,10 @@ inline constexpr float kMinRoughness = 0.045f;
 	const glm::fvec3 toLight = glm::normalize(lights.directional.direction);
 	const float cosine =
 		std::pow(Elv::Util::clamp01(glm::dot(normal, toLight)), kLambertExponent);
-	return surface.albedo * (kPiInverse * cosine * lights.directional.colour + lights.ambient);
+	// The shadow factor scales the direct term and nothing else; the clamp is the shader's.
+	const float visibility = Elv::Util::clamp01(surface.shadow);
+	return surface.albedo * (kPiInverse * cosine * visibility * lights.directional.colour +
+							 lights.ambient);
 }
 
 /**
@@ -429,7 +443,10 @@ inline constexpr float kMinRoughness = 0.045f;
 	const glm::fvec3 specular = f * (d * vis);
 	const glm::fvec3 diffuse = (glm::fvec3(1.0f) - f) * (1.0f - metallic) * albedo * kPiInverse;
 
-	return (diffuse + specular) * (nDotL * lights.directional.colour)
+	// The shadow factor is the direct term's visibility: the ambient term stands in for the
+	// environment, not for the light the map casts, so it is never scaled (`shade` says the same).
+	const float visibility = Elv::Util::clamp01(surface.shadow);
+	return (diffuse + specular) * (nDotL * visibility * lights.directional.colour)
 		   + albedo * (1.0f - metallic) * lights.ambient;
 }
 

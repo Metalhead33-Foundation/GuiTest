@@ -50,6 +50,7 @@ SOURCES += \
     GFX/LteMeshData.cpp \
     GFX/LteMorphTarget.cpp \
     GFX/LteShadowMap.cpp \
+    GFX/LtePostChain.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -143,6 +144,7 @@ HEADERS += \
     GFX/LteMeshFormat.hpp \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \
+    GFX/LtePostChain.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteCamera.hpp \
     GFX/LteForwardPass.hpp \

@@ -1,0 +1,69 @@
+// The one-pass AA resolve (`Lotte::Gfx::smaaResolve`).
+//
+// A morphological resolve over the display-referred image: find the largest absolute luma
+// difference between the centre and its four direct neighbours, normalise it by the neighbourhood's
+// luma range, and blend towards that neighbour by `clamp01(difference / range) * maxBlend`. A flat
+// neighbourhood (`range <= threshold`) returns the centre bit for bit, which is what keeps the pass
+// from softening texture detail.
+//
+// This is MLAA's single-pass form, not full SMAA. `docs/graphics/RENDERING_ROADMAP.md` §5.7 asks for
+// "one AA"; the precomputed area/search textures of full SMAA are three passes and a quality tier,
+// and `GFX/LtePostChain.hpp` says so rather than letting the class name claim more than it does.
+
+[[vk::binding(0, 0)]] Texture2D<float4> colourTexture : register(t0);
+[[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
+
+cbuffer SmaaConstants : register(b0) {
+    float2 texelSize;
+    float threshold;
+    float maxBlend;
+    float flipV;     // 1 on a y-down backend; the triangle is symmetric, the sampling is not
+    float pad0;
+    float pad1;
+    float pad2; // 32 bytes, matching SmaaPass::Uniforms
+};
+
+struct VsOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+float luma(float3 colour) {
+    return dot(colour, float3(0.2126, 0.7152, 0.0722));
+}
+
+float4 main(VsOutput input) : SV_Target {
+    float2 uv = input.uv;
+    if (flipV > 0.0) {
+        uv.y = 1.0 - uv.y;
+    }
+
+    const float3 centre = colourTexture.SampleLevel(resolveSampler, uv, 0).rgb;
+    const float centreLuma = luma(centre);
+
+    static const float2 offsets[4] = { float2(-1.0, 0.0), float2(1.0, 0.0),
+                                       float2(0.0, -1.0), float2(0.0, 1.0) };
+    float minimum = centreLuma;
+    float maximum = centreLuma;
+    float largest = 0.0;
+    float3 partner = centre;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        const float3 neighbour =
+            colourTexture.SampleLevel(resolveSampler, uv + offsets[i] * texelSize, 0).rgb;
+        const float neighbourLuma = luma(neighbour);
+        minimum = min(minimum, neighbourLuma);
+        maximum = max(maximum, neighbourLuma);
+        const float difference = abs(neighbourLuma - centreLuma);
+        if (difference > largest) {
+            largest = difference;
+            partner = neighbour;
+        }
+    }
+
+    const float range = maximum - minimum;
+    if (range <= threshold || largest <= 0.0) {
+        return float4(centre, 1.0);
+    }
+    const float weight = clamp(largest / range, 0.0, 1.0) * clamp(maxBlend, 0.0, 0.5);
+    return float4(lerp(centre, partner, weight), 1.0);
+}

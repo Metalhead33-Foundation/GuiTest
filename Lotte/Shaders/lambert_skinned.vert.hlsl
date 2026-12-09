@@ -15,10 +15,12 @@
 
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
+    column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
     float4 lightDirection;
     float4 lightColour;
     float4 ambient;
     float4 cameraPosition;
+    float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
 };
 
 struct VsInput {

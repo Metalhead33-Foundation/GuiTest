@@ -2,12 +2,13 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 4 — 2026-12-04). **Documentation only.** It plans the feature
+Status: roadmap note (revision 5 — 2026-12-09). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
-waits for (§3), and says which of the five shader targets constrains it. Revision 4 records the
+waits for (§3), and says which of the five shader targets constrains it. Revision 4 recorded the
 skinned draw, the shadow map's CPU/pass half, the frame graph's barrier/alias/cull plan and the
-sRGB/alpha-test surface work.
+sRGB/alpha-test surface work; revision 5 records the forward shader's shadow binding and the
+tier-2 HDR chain (bloom, tonemap + CLUT, one-pass AA) as built.
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
 The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
@@ -50,6 +51,8 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `GFX/LteLightClusters.hpp` | Light-to-cell assignment: a CPU reference pass **and** a WGSL compute shader compiled offline, with capacity and drop accounting. A clustered forward or deferred renderer consumes the same grid. |
 | `GFX/LteOcclusion.hpp` | A conservative depth pyramid over a previous depth image with the polarity rule for reverse-Z, plus the gate seam a renderer culls through. It is the hierarchy half of §5.11's occlusion method - the low-poly occluder pass that fills it is the part that is still missing - and SSAO, SSR and a depth-aware upsampler want exactly this input. |
 | `GFX/LteFrameGraph.hpp` | Passes, reads/writes, producer binding, hazard reporting, cycle refusal. A post-processing chain is a graph; this is the scheduler that proves it. |
+| `GFX/LtePostChain.hpp` | The tier-2 chain, as passes: an `RGBA16F` scene target plus an `RGBA8U` display intermediate, the bloom mip chain (energy-conserving by construction, with a CPU reference), the tonemap + CLUT composite it reuses from `LteColorGrading`, and a one-pass morphological AA. `HdrChain::buildPlan` hands the four passes to `LinearFrameGraph`, so the post chain is a plan rather than a sequence of calls. |
+| `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the 3x3 PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`, which is the half the forward fragment shader reads. A shadow therefore needs no second pass and no second light matrix. |
 | `GFX/LteClipSpaceConventions.hpp` | Projection builders for y-up `[0,1]` depth, adapted per backend, plus winding compensation and the top-left pixel rectangle. A camera is a small class on top, not new portability work. |
 | `Kaldi/KaldiOperation.hpp` | `OpBeginRenderPass`/`OpEndRenderPass` with colour and depth-stencil attachments, load/store ops, `FramebufferAttachmentRole`, blend/compare/stencil ops, cull and polygon modes, and `OpBufferBarrier`/`OpImageBarrier` with stage/access masks. The pass and barrier vocabulary a renderer needs **exists at the HAL**. |
 | `Kld::TextureFormat` (= `Euph::Media::Image::Format`) | `RGBA16F`/`RGBA32F` (HDR targets), `DEPTH_COMPONENT24/32F`, `DEPTH24_STENCIL8`, `STENCIL_INDEX8`. HDR and stencil techniques are expressible today, not blocked on a format. |
@@ -249,14 +252,15 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 
 ### 5.3 Shadows
 
-- **One directional shadow map** - *CPU reference and depth-only pass implemented; forward
-  sampling is the next binding.* `GFX/LteShadowMap` owns the light orthographic camera,
+- **One directional shadow map** - *Done.* `GFX/LteShadowMap` owns the light orthographic camera,
   world-to-shadow projection, normal/slope bias and the 3x3 PCF tap, and `ShadowPass` records the
-  depth-only draw into a `DEPTH_COMPONENT24`/`32F` target. The polarity rule is already written
-  down for the occlusion pyramid ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way,
-  reverse-Z the other, and a shadow test that silently inverts is the most common way to spend an
-  afternoon. What remains is the forward shader's shadow texture + light-matrix binding, which is
-  an explicit resource-layout step rather than a second pass.
+  depth-only draw into a `DEPTH_COMPONENT24`/`32F` target. The forward pass binds that depth image
+  at texture slot 0 (with a 1x1 "fully lit" fallback when a frame has no map) and reads the light
+  matrix and the biases from the frame block, so `lambert.frag.hlsl` performs the same lookup the
+  CPU reference does. The polarity rule is already written down for the occlusion pyramid
+  ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way, reverse-Z the other, and a
+  shadow test that silently inverts is the most common way to spend an afternoon. What is **not**
+  here: a skinned caster (the shadow pipeline has no palette binding) and cascades (§ below).
 - **Cascaded shadow maps** - *Planned (tier 4)*. Three or four splits driven by the camera's
   frustum, selected by view depth, with texel snapping so the cascade does not shimmer when
   the camera moves. The Gribb-Hartmann frustum in `ElvFrustum` already extracts the corners a
@@ -378,27 +382,33 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 
 ### 5.7 Post-processing: HDR, tonemapping, bloom, DOF, motion blur, grain
 
-- **HDR pipeline** - *Tier 2, the hinge.* Every effect below assumes the scene target is
-  `RGBA16F` and that colour stays linear until the very end. `Kld::TextureFormat` already has
-  `RGBA16F`/`RGBA32F`, so this is a target-creation choice plus the discipline of doing every
-  composite in linear space. It is the single change that makes bloom, emissive materials,
-  LTC area lights and GI look like the reference images instead of a washed-out photograph.
-- **Tonemapping** - *Tier 2, one curve choice.* Reinhard, ACES, Hable's Uncharted 2 curve, or
-  Lottes' filmic operator; the difference is a few constants and a look. It must be a
-  *separate pass* after the HDR target, so the choice is data (a quality tier) and not a
-  rewrite. The CPU reference implements the same curve, which makes "this pixel should be
-  grey 0.5" testable.
+- **HDR pipeline** - *Done (tier 2, the hinge).* Every effect below assumes the scene target is
+  `RGBA16F` and that colour stays linear until the very end. `Gfx::HdrChain`
+  (`GFX/LtePostChain`) owns that target: `RGBA16F` colour plus depth for the scene, an `RGBA8U`
+  intermediate for the display-referred image, and three recorders - bloom, the tonemap
+  composite, and the AA resolve. `Kld::TextureFormat` already had `RGBA16F`/`RGBA32F`, so this
+  was a target-creation choice plus the discipline of doing every composite in linear space.
+- **Tonemapping** - *Done (tier 2, one curve choice).* Reinhard, ACES and Hable's Uncharted 2
+  curve live in `Gfx::GradeSettings` (`GFX/LteColorGrading`, §5.10), which is a *separate pass*
+  after the HDR target, so the choice is data (a quality tier) and not a rewrite. The CPU
+  reference implements the same curve, which makes "this pixel should be grey 0.5" testable -
+  `UnitTests '[grading]'` and `'[postchain]'` pin the curve at fixed inputs.
 - **VDR and quantisation** - *Tier 2, the last metre.* HDR content stored in an 8-bit target
   bands; the fixes are dithering against the output bit depth and, where the display supports
   it, a 10-bit swapchain. Lottes' VDR talk treats the whole chain - HDR render, filmic curve,
   dither, display encoding - as one pipeline, which is why the tonemap, the dither and the
   output encoding are specified *together* here rather than as three unrelated passes.
-- **Bloom** - *Tier 2, cheap and enormous.* A downsampled bright-pass chain with a tent/dual
-  filter and a weighted upsample. The "physically based" refinement (a mip chain weighted by
-  exposure, energy-conserving rather than additive) is a tuning change, not a new structure;
-  the quality difference lives in the filter kernels and in the HDR target existing at all. The
-  primitives it is assembled from - separable box/Gaussian, Kawase downsampling, and the ping-pong
-  buffer every multi-pass blur needs - are worked through in [`BLUR.md`](BLUR.md).
+  `Elv::Util::OrderedDither` is the existing 4x4 quantiser; wiring it into the composite is the
+  remaining piece.
+- **Bloom** - *Done (tier 2, cheap and enormous).* `Gfx::BloomPass` records the bright pass into a
+  half-resolution `RGBA16F` level and halves from there, then walks back up with a 0.5/0.5
+  combine per level. The construction is deliberately energy-conserving - an area average down, a
+  normalised tent up, a convex pair between - so a bright square's total output does not depend on
+  the level count; `Gfx::BloomPyramid` is the CPU reference that proves it
+  (`UnitTests '[bloom]'`). The "physically based" refinement of §5.7 (a mip chain weighted by
+  exposure) is a tuning change, not a new structure; the primitives it is assembled from -
+  separable box/Gaussian, Kawase downsampling, and the ping-pong buffer every multi-pass blur
+  needs - are worked through in [`BLUR.md`](BLUR.md).
 - **Depth of field with bokeh** - *Planned (tier 2, after bloom).* A circle of confusion from
   depth, a scatter-as-gather blur with a polygonal or golden-angle kernel for the bokeh shape,
   and a tiled gather for wide apertures at playable cost. It needs a depth buffer at full
@@ -414,10 +424,13 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 - **Anti-aliasing** - *Tier 2, and a prerequisite for two other items.* Kaldi has both halves of
   MSAA - a multisampled image creation op and `OpResolveImage2D` - but no Lotte pass records
   either, so deciding whether the scene renders multisampled and resolves into the post chain
-  is part of the `RenderTarget` seam (§3.2), not a separate feature. Without MSAA the
-  practical pair is SMAA (spatial) and TAA (temporal: a jittered projection plus a history
-  buffer). TAA is what makes hashed alpha and SSR presentable, so it is not an optional
-  quality upgrade - it is the price of entry for the two techniques above.
+  is part of the `RenderTarget` seam (§3.2), not a separate feature. Without MSAA the chain ends
+  in a **one-pass morphological resolve** (`Gfx::SmaaPass`, `Shaders/smaa.frag.hlsl`): it finds
+  the largest luma contrast in a 3x3 neighbourhood and blends towards that neighbour by at most
+  `maxBlend`, and a flat neighbourhood is left bit for bit alone. That is MLAA's single-pass form,
+  not full SMAA - SMAA's precomputed area/search textures are three passes and a quality tier -
+  and the CPU reference (`Gfx::smaaResolve`) pins both properties. TAA is what makes hashed alpha
+  and SSR presentable, so it remains the price of entry for the two techniques above.
 
 ### 5.8 Geometry, scale and picking
 
@@ -604,17 +617,23 @@ lands *with its test*, or it does not land.
    pass. `[shading][ggx]` holds the white-furnace check, the normal-map flip on a symmetric
    surface, the distribution's unit normalization, the Fresnel endpoints and the sRGB anchor
    points; the shader is checked for both new constants. The camera position joined the frame
-   block (128 bytes) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes).
-4. **One directional shadow map.** **Partially done.** `DirectionalShadowMap` provides the
-   orthographic light camera, world-to-shadow coordinates, normal/slope bias and the 3x3 PCF
-   reference; `ShadowPass` records the depth-only pipeline/uniform/draw. The forward shader's
-   shadow texture and light-matrix binding is the remaining step, so the pass is testable now while
-   the forward pass still renders unshadowed.
-5. **HDR target, tonemap, bloom, SMAA - and the CLUT fetch of §5.10**, whose data path is
-   already implemented. The scene target becomes `RGBA16F`; the chain is a
-   frame graph with four passes. Test: the tonemap curve against the CPU reference at fixed
-   inputs, and bloom energy (a bright square's total output must not grow when the mip count
-   changes, only spread).
+   block (128 bytes at the time; 208 since step 4 added the light matrix and the shadow
+   parameters) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes).
+4. **One directional shadow map.** **Done.** `DirectionalShadowMap` provides the orthographic
+   light camera, world-to-shadow coordinates, normal/slope bias and the 3x3 PCF reference;
+   `ShadowPass` records the depth-only pipeline/uniform/draw; and the forward pass now binds that
+   depth image at texture slot 0 and carries the light matrix and the biases in its frame block
+   (`DirectionalShadowMap::applyTo`), so `lambert.frag.hlsl` performs the reference lookup. A frame
+   with no map binds a 1x1 "fully lit" texture and leaves the enable flag clear, which is why the
+   pipeline could gain the binding without a second shader variant.
+5. **HDR target, tonemap, bloom, SMAA - and the CLUT fetch of §5.10.** **Done.** `Gfx::HdrChain`
+   (`GFX/LtePostChain`) owns the `RGBA16F` scene target and the `RGBA8U` display intermediate, and
+   records bloom -> tonemap + CLUT -> AA into the caller's target; `buildPlan()` hands the same
+   frame to a `LinearFrameGraph` as four passes, so the ordering is a plan and not a comment. The
+   tests are the two the plan asked for: the tonemap curve at fixed inputs (`[postchain]` freezes
+   ACES + sRGB at 0.5 -> 0.80743) and bloom energy (`[bloom]`: a bright square's total output does
+   not grow from one level to eight, the peak drops and the footprint widens). The AA pass is a
+   one-pass morphological resolve rather than full SMAA, and §5.7 says so.
 
 After those five, the tree has a *renderer* - a camera, a target, a surface function, a shadow,
 and an HDR post chain - and every family in §5 becomes an addition to a working pipeline
@@ -700,6 +719,24 @@ gate can *execute* a fragment shader (`CLUSTERED_LIGHTS.md` §6 records the same
 one), so the claim stays **"a checked shared transcription"**, not "pixels match" - the pixel
 comparison is §9's proof 3 and waits for decision 4 above.
 
+### 7.3 What steps 4 and 5 left in place
+
+| Piece | Contract | Pinned by |
+|---|---|---|
+| `DirectionalShadowMap::applyTo(FrameUniforms&)` | Writes the light camera and the four lookup parameters (`x` enabled, `y` one texel, `z` normal bias, `w` slope bias) into the forward frame block; an unconfigured map writes `x = 0`, which is the shader's "no map" | `UnitTests '[shadow]'` |
+| `ForwardPass`'s shadow binding | One `Texture2D` at slot 0 of set 0 and one sampler at slot 0 of set 1, declared for the fragment stage on every pipeline; a 1x1 `R32F` texture holding `1.0` is bound when the caller passes no map, and a nearest-filter sampler is what the depth comparison needs | `UnitTests '[forwardpass][shadow]'` |
+| `Gfx::BloomSettings`, `bloomPrefilter`, `Gfx::BloomPyramid` | The soft-knee bright pass and the CPU mip chain; level 0 is half resolution, the downsample is a 2x2 area average, the upsample a normalised tent, the combine a 0.5/0.5 pair - which is what makes the composited energy independent of the level count | `UnitTests '[bloom]'` |
+| `Gfx::SmaaSettings`, `smaaResolve` | The one-pass morphological resolve: largest luma contrast in a 3x3 neighbourhood, blended towards that neighbour by at most `maxBlend`, flat neighbourhoods untouched | `UnitTests '[smaa]'` |
+| `Gfx::BloomPass` | One bright pass, `levelCount - 1` downsamples and `levelCount - 1` combines, each its own `RenderTarget` pass into an `RGBA16F` intermediate; the per-level block is created once, so a frame allocates no buffer | `UnitTests '[postchain]'` (opcode counts, level extents) |
+| `Gfx::SmaaPass` | Records one fullscreen resolve; the caller brackets it, exactly like `ColorGradingPass` | `UnitTests '[postchain]'` |
+| `Gfx::HdrChain` | The `RGBA16F` scene target, the `RGBA8U` intermediate, and `resolve()` = bloom -> tonemap + CLUT -> AA; `buildPlan()` describes the four passes (`scene`, `bloom`, `tonemap`, `smaa`) to a `LinearFrameGraph` | `UnitTests '[postchain][framegraph]'` |
+
+**What steps 4 and 5 deliberately do not own**: a skinned shadow caster (the palette binding in
+`ShadowPass`), cascades (§5.3), dithering/quantisation at the output (§5.7's "last metre"), MSAA
+(§3.2), and the recording half of the frame graph (`FRAME_GRAPH.md` §5) - `HdrChain::resolve`
+records the three post passes directly, and the plan exists so that a graph-driven recorder can
+replace that method without changing the passes.
+
 ## 8. Refused or deferred, with the reason
 
 These are not "planned but far away"; they are decisions, and they follow from the five-target
@@ -766,6 +803,12 @@ Notes in this tree that this one depends on, and the code it names:
 - `Lotte/GFX/LteClipSpaceConventions.hpp`, `Lotte/GFX/LteLightClusters.hpp`,
   `Lotte/GFX/LteMeshData.hpp`, `Lotte/GFX/LteMeshUpload.hpp`,
   `Lotte/GFX/LteSkinPalette.hpp`, `Lotte/Material/LteMaterialModel.hpp` — the inventory of §2.
+- `Lotte/GFX/LtePostChain.hpp` — the tier-2 chain (§5.7, §7.5): bloom, the tonemap composite it
+  reuses from `LteColorGrading`, the AA resolve and the four-pass plan.
+- `Lotte/GFX/LteShadowMap.hpp` — the directional shadow map (§5.3): the light camera, the 3x3 PCF
+  reference, the depth-only pass and the frame-block half the forward shader samples.
+- `UnitTests/tests/PostChainTests.cpp`, `UnitTests/tests/ShadowMapTests.cpp` — the executable
+  specifications of the two above.
 - `Kaldi/KaldiOperation.hpp` — the render-pass, barrier, draw and texture vocabulary the HAL
   already has.
 

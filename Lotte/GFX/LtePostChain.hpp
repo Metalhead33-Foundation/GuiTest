@@ -1,0 +1,482 @@
+#ifndef LTEPOSTCHAIN_HPP
+#define LTEPOSTCHAIN_HPP
+/**
+ * @file LtePostChain.hpp
+ * @brief The HDR chain of `docs/graphics/RENDERING_ROADMAP.md` §5.7 and §7.5: an `RGBA16F` scene
+ *        target, bloom, the tonemap + CLUT composite and a one-pass spatial AA.
+ *
+ * Tier 2 is one change plus a discipline: the scene renders into an `RGBA16F` target, every
+ * composite stays in linear radiance, and exactly one pass at the end turns that radiance into
+ * display values. This file is that chain, and it is a *frame graph* rather than a function:
+ *
+ * ```text
+ * scene (RGBA16F) -> bloom (mip chain) -> tonemap + CLUT (RGBA8U) -> AA -> output
+ * ```
+ *
+ * @section lte_post_chain_order Why this order
+ *
+ * - **Bloom before the tonemap**, because a bright-pass threshold is a statement about radiance.
+ *   Tonemapping first would make the threshold depend on the exposure setting.
+ * - **Tonemap before the CLUT**, because a grading table is built for display-referred values
+ *   (`GradeSettings::shade` says so and `LteColorGrading` owns that pass - this file reuses it
+ *   rather than growing a second curve).
+ * - **AA last**, because the alternative to MSAA is a spatial filter over the display-referred
+ *   image: it finds edges by *luma* contrast, which only exists after the tonemap. (§3.2 records
+ *   why MSAA is a `RenderTarget` decision; nothing here records a multisampled image.)
+ *
+ * @section lte_post_chain_cpu The CPU half, and why it exists
+ *
+ * `docs/graphics/RENDERING_ROADMAP.md` §1 refuses a technique whose CPU half cannot be tested
+ * without a GPU, so every stage here has a device-free twin:
+ *
+ * | Stage | Reference | What it pins |
+ * |---|---|---|
+ * | bright pass | @ref Lotte::Gfx::bloomPrefilter | the soft-knee curve: below the threshold the contribution is exactly zero |
+ * | mip chain + combine | @ref Lotte::Gfx::BloomPyramid | **energy**: a bright square's total output does not grow when the level count changes, it only spreads |
+ * | tonemap + CLUT | `GradeSettings::shade` (`GFX/LteColorGrading.hpp`) | the curve, at fixed inputs |
+ * | AA resolve | @ref Lotte::Gfx::smaaResolve | flat areas are untouched, a hard step is blended by at most `maxBlend` |
+ *
+ * The energy property is the reason `BloomPyramid` is a class rather than a function: it is only
+ * true if the downsample is an area average (a 2x2 box, which preserves the integral), the upsample
+ * is a normalised tent (which preserves it again) and the combine is a convex weight pair. Change
+ * any of the three and `UnitTests '[bloom]'` reports the gain.
+ *
+ * @section lte_post_chain_aa What the AA pass is, and is not
+ *
+ * The pass is a **one-pass morphological resolve**: the fragment stage finds the largest luma
+ * contrast in a 3x3 neighbourhood and blends towards that neighbour by at most `maxBlend`. That is
+ * MLAA's single-pass form, not full SMAA: SMAA's precomputed area and search textures are a
+ * quality tier, and they are three passes rather than one. The roadmap's "one AA (SMAA or TAA)"
+ * is satisfied by a resolve whose contract is stated, tested and replaceable - a second pass would
+ * change the plan's shape, not the caller's code.
+ *
+ * @section lte_post_chain_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | exposure, the tonemap curves, the CLUT fetch | `GradeSettings` + `ColorGradingPass` (`GFX/LteColorGrading.hpp`) | a second tonemap, a second 3D-texture fetch |
+ * | the linear <-> display transform | `Material::linearToSrgb`, through `GradeSettings::shade` (`Material/LteShading.hpp`) | another sRGB curve |
+ * | the scene/HDR targets and the pass brackets | `RenderTarget` / `RenderPassScope` (`GFX/LteRenderTarget.hpp`) | a second begin/end pair |
+ * | the two-buffer requirement of a multi-pass filter | the down/up `RenderTarget` arrays - a pass never reads the target it writes, which is the rule `Gfx::PingPong` exists to state (`GFX/LtePingPong.hpp`, `docs/graphics/BLUR.md` §1) | a private swap flag |
+ * | bilinear fetches with the clamped edge rule | `Elv::Util::bilinearSample` (`Elvavena/Util/ElvInterpolation.hpp`) | a hand-written 4-tap lerp ladder |
+ * | the order of the passes | `LinearFrameGraph` (`GFX/LteFrameGraph.hpp`), built by @ref Lotte::Gfx::HdrChain::buildPlan | a second scheduler |
+ * | pipelines, samplers and payload lifetime | `ResourceFactory` (`GFX/LteResourceFactory.hpp`) | a second resource cache |
+ * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteColorGrading.hpp>
+#include <Lotte/GFX/LteFrameGraph.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <glm/glm.hpp>
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace Lotte {
+namespace Gfx {
+
+
+/**
+ * @brief The bright pass and the mip chain's shape.
+ *
+ * The defaults are the "cheap and enormous" settings §5.7 describes: threshold at display white,
+ * a soft knee so a surface crossing the threshold does not pop, and a small intensity because
+ * bloom is added to the scene, not mixed with it.
+ */
+struct BloomSettings {
+	/// @brief Radiance above which a texel contributes; below it the contribution is exactly zero.
+	float threshold = 1.0f;
+	/// @brief Width of the soft knee in radiance; `0` is a hard cut.
+	float softKnee = 0.5f;
+	/// @brief Multiplier applied to the composited result when it is added to the scene.
+	float intensity = 0.05f;
+	/// @brief Colour the bloom is tinted with; white is neutral.
+	glm::fvec3 tint { 1.0f, 1.0f, 1.0f };
+	/// @brief Levels in the chain, 1 to @ref MaximumLevels; level 0 is half resolution.
+	std::uint8_t mipCount = 5;
+
+	/// @brief The largest chain the GPU pass allocates targets for.
+	static constexpr std::uint8_t MaximumLevels = 8;
+};
+
+/**
+ * @brief The bright pass, with the soft knee the shader implements.
+ * @param hdr Linear HDR colour of one texel.
+ * @param settings Threshold and knee.
+ * @return The colour that survives, already scaled by its contribution: `0` below the threshold.
+ *
+ * The curve is the standard soft-knee one: brightness is the largest channel, the knee widens the
+ * transition into a quadratic, and the result is the input colour scaled by
+ * `max(soft, brightness - threshold) / brightness`. At `brightness == threshold` the contribution
+ * is exactly zero, which is the property `[bloom]` pins.
+ */
+[[nodiscard]] MH_LOTTE_API glm::fvec3 bloomPrefilter(const glm::fvec3& hdr,
+													 const BloomSettings& settings) noexcept;
+
+/**
+ * @brief The CPU reference of the bloom mip chain, and the energy contract it exists to prove.
+ *
+ * Level 0 is the bright pass at **half resolution** (one 2x2 area average of the bright-passed
+ * source), and each further level halves again, exactly like the GPU targets @ref BloomPass
+ * allocates. The composite walks back up: `acc = level[i]` for the topmost level, then
+ * `acc = 0.5 * level[i] + 0.5 * upsample(acc)` for every level below, and a final bilinear
+ * upsample to the source resolution.
+ *
+ * That construction conserves the integral: a 2x2 box average preserves the sum, a normalised
+ * tent preserves it, and a convex combination of two equal-integral images preserves it - so the
+ * composited energy is the bright-pass energy **for any level count**. That is §7.5's test, and it
+ * is why the weights are `0.5/0.5` rather than a per-level curve.
+ */
+class MH_LOTTE_API BloomPyramid {
+public:
+	/// @brief An empty pyramid; @ref build produces a usable one.
+	BloomPyramid() = default;
+
+	/**
+	 * @brief Runs the bright pass and the mip chain over one HDR image.
+	 * @param hdr Row-major linear HDR texels, `width * height` entries.
+	 * @param width Source width in texels; must be non-zero.
+	 * @param height Source height in texels; must be non-zero.
+	 * @param settings Threshold, knee and level count.
+	 * @return The pyramid; empty when the image or the dimensions are unusable.
+	 */
+	static BloomPyramid build(std::span<const glm::fvec3> hdr, std::uint32_t width,
+							  std::uint32_t height, const BloomSettings& settings);
+
+	/// @brief Source width the pyramid was built from.
+	[[nodiscard]] std::uint32_t width() const noexcept { return width_; }
+	/// @brief Source height the pyramid was built from.
+	[[nodiscard]] std::uint32_t height() const noexcept { return height_; }
+	/// @brief Number of levels; zero for an empty pyramid.
+	[[nodiscard]] std::uint32_t levelCount() const noexcept
+	{
+		return static_cast<std::uint32_t>(levels_.size());
+	}
+	/// @brief Width of @p level, or zero when it does not exist.
+	[[nodiscard]] std::uint32_t levelWidth(std::uint32_t level) const noexcept;
+	/// @brief Height of @p level, or zero when it does not exist.
+	[[nodiscard]] std::uint32_t levelHeight(std::uint32_t level) const noexcept;
+	/// @brief Texels of @p level, row-major; empty when it does not exist.
+	[[nodiscard]] std::span<const glm::fvec3> level(std::uint32_t level) const noexcept;
+	/// @brief The bright-passed, composited image at the source resolution, before tint/intensity.
+	[[nodiscard]] std::vector<glm::fvec3> composite() const;
+	/// @brief @ref composite with @ref BloomSettings::intensity and @ref BloomSettings::tint applied.
+	[[nodiscard]] std::vector<glm::fvec3> gradedComposite() const;
+	/// @brief Sum of the composite's luminance: the number the level-count test compares.
+	[[nodiscard]] float energy() const;
+	/// @brief The settings the pyramid was built with.
+	[[nodiscard]] const BloomSettings& settings() const noexcept { return settings_; }
+
+private:
+	/// @brief One resolution of the chain.
+	struct Level {
+		std::uint32_t width = 0;        ///< Level width in texels.
+		std::uint32_t height = 0;       ///< Level height in texels.
+		std::vector<glm::fvec3> texels; ///< Row-major payload.
+	};
+
+	std::vector<Level> levels_;
+	BloomSettings settings_ {};
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
+};
+
+/** @brief The AA resolve's constants, in the layout the shader's uniform block expects. */
+struct SmaaSettings {
+	/// @brief Luma range below which a neighbourhood is considered flat and left untouched.
+	float threshold = 0.1f;
+	/// @brief Largest blend applied towards the highest-contrast neighbour, in `[0, 0.5]`.
+	float maxBlend = 0.5f;
+};
+
+/**
+ * @brief The AA pass's CPU reference: one display-referred pixel from its 3x3 neighbourhood.
+ * @param ldr Row-major display-referred texels, `width * height` entries.
+ * @param width Image width in texels.
+ * @param height Image height in texels.
+ * @param x Column of the pixel to resolve; coordinates outside the image are clamped.
+ * @param y Row of the pixel to resolve.
+ * @param settings Threshold and maximum blend.
+ * @return The resolved colour; the input pixel itself when the neighbourhood is flat.
+ *
+ * The rule is the one the fragment shader implements: find the largest absolute luma difference
+ * between the centre and its four direct neighbours, normalise it by the neighbourhood's luma
+ * range, and blend towards that neighbour by `clamp01(difference / range) * maxBlend`. A flat
+ * region has `range <= threshold` and comes back bit-for-bit unchanged, which is what keeps the
+ * pass from softening texture detail.
+ */
+[[nodiscard]] MH_LOTTE_API glm::fvec3 smaaResolve(std::span<const glm::fvec3> ldr,
+												  std::uint32_t width, std::uint32_t height,
+												  std::uint32_t x, std::uint32_t y,
+												  const SmaaSettings& settings) noexcept;
+
+/// @brief The bloom shaders' per-level block: one texel, the bright-pass curve, the combine weight.
+struct BloomUniforms {
+	glm::fvec2 texelSize { 1.0f, 1.0f }; ///< One texel of the level's *source*.
+	float threshold = 1.0f;              ///< Bright-pass threshold.
+	float softKnee = 0.5f;               ///< Bright-pass knee width.
+	float weight = 0.5f;                 ///< Weight of the current level in the combine.
+	float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Keeps the block 32 bytes.
+};
+static_assert(sizeof(BloomUniforms) == 32, "the bloom block must stay one 32-byte uniform block");
+
+/**
+ * @brief Records the bloom mip chain into one `RGBA16F` target pair per level.
+ *
+ * Move-only, like every recorder here: the proxies own Kaldi handles and record their own destroy
+ * commands. Created once per target size, then @ref record is called every frame.
+ */
+class MH_LOTTE_API BloomPass {
+public:
+	/** @brief Creates an empty, invalid pass. */
+	BloomPass();
+	~BloomPass();
+	BloomPass(const BloomPass&) = delete;
+	BloomPass& operator=(const BloomPass&) = delete;
+	BloomPass(BloomPass&&) noexcept;
+	BloomPass& operator=(BloomPass&&) noexcept;
+
+	/**
+	 * @brief Records the pipelines, the sampler, the per-level targets and their blocks.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param width Scene width in pixels; must be non-zero.
+	 * @param height Scene height in pixels; must be non-zero.
+	 * @param settings Threshold, knee and level count.
+	 * @return The pass.
+	 * @throws std::invalid_argument When an extent is zero.
+	 */
+	static BloomPass create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+							const BloomSettings& settings = {});
+
+	/** @brief True when the three pipelines and the level 0 target exist. */
+	[[nodiscard]] bool isValid() const noexcept { return prefilterPipeline_.id() != 0; }
+	/** @brief Number of levels the pass allocated (clamped from @ref BloomSettings::mipCount). */
+	[[nodiscard]] std::uint8_t levelCount() const noexcept { return levelCount_; }
+	/** @brief Width of @p level in pixels, or zero when it does not exist. */
+	[[nodiscard]] std::uint16_t levelWidth(std::uint8_t level) const noexcept;
+	/** @brief Height of @p level in pixels, or zero when it does not exist. */
+	[[nodiscard]] std::uint16_t levelHeight(std::uint8_t level) const noexcept;
+	/** @brief The composited colour image recorded by the last @ref record, or `0`. */
+	[[nodiscard]] Kld::HandleId bloomTexture() const noexcept { return bloomTexture_; }
+
+	/**
+	 * @brief Records the whole chain: one bright pass, `levelCount - 1` downsamples, then the
+	 *        combine walk back up.
+	 * @param scene The HDR scene's colour image (a render target's colour image, or a texture).
+	 * @return The composited image's handle; its size is level 0's.
+	 * @throws std::logic_error When the pass is invalid.
+	 *
+	 * Every level opens its own `RenderTarget` pass, so the returned handle is sampleable exactly
+	 * like any other render-target colour image - the Kaldi backends bind an image where a texture
+	 * is expected.
+	 */
+	Kld::HandleId record(Kld::HandleId scene);
+
+private:
+	/// @brief The heap block the create commands keep pointers into until submission.
+	struct Layout;
+	/// @brief Records one fullscreen pass for @p level, reading one or two sources.
+	///
+	/// @p pipeline selects the stage: `0` prefilter (one source, the scene), `1` downsample (one
+	/// source, the previous level), `2` combine (two sources, the level and the accumulator). The
+	/// number is the index into the three pipelines, so `record` names the walk rather than the
+	/// shader.
+	void recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::HandleId source0,
+					 Kld::HandleId source1);
+
+	ResourceFactory* factory_ = nullptr;
+	Lotte::Pipeline prefilterPipeline_;
+	Lotte::Pipeline downsamplePipeline_;
+	Lotte::Pipeline combinePipeline_;
+	/// @brief Level targets of the downsample walk; the combine walk reads them.
+	std::array<RenderTarget, BloomSettings::MaximumLevels> downPoly_;
+	/// @brief Level targets of the combine walk; each holds one level's accumulated result.
+	std::array<RenderTarget, BloomSettings::MaximumLevels> upPoly_;
+	Sampler sampler_;
+	/// @brief One 32-byte block per level; created once, so a frame allocates no buffer.
+	std::array<Buffer, BloomSettings::MaximumLevels> buffers_;
+	std::array<std::shared_ptr<BloomUniforms>, BloomSettings::MaximumLevels> bufferData_;
+	std::uint8_t levelCount_ = 0;
+	Kld::HandleId bloomTexture_ = 0;
+};
+
+/**
+ * @brief Records the one-pass AA resolve from a display-referred image into whatever pass is open.
+ *
+ * `record` draws three vertices, so the caller brackets it with its own target's pass. That is the
+ * same contract as `ColorGradingPass`, and it is what makes the pass usable both as the last stage
+ * of @ref HdrChain and inside an application's own final pass.
+ */
+class MH_LOTTE_API SmaaPass {
+public:
+	/** @brief Creates an empty, invalid pass. */
+	SmaaPass();
+	~SmaaPass();
+	SmaaPass(const SmaaPass&) = delete;
+	SmaaPass& operator=(const SmaaPass&) = delete;
+	SmaaPass(SmaaPass&&) noexcept;
+	SmaaPass& operator=(SmaaPass&&) noexcept;
+
+	/**
+	 * @brief Records the pipeline, the sampler and the AA block.
+	 * @param factory Factory that records the create/destroy commands.
+	 * @param width Width of the display-referred source in pixels; must be non-zero.
+	 * @param height Height of the display-referred source in pixels; must be non-zero.
+	 * @param settings Threshold and maximum blend.
+	 * @param conventions Clip-space conventions of the target; the vertex stage needs the y sign.
+	 * @return The pass.
+	 * @throws std::invalid_argument When an extent is zero.
+	 *
+	 * The extents are a creation parameter rather than a `record` argument because they are a
+	 * property of the *source the caller keeps*, and because the block they fill is then uploaded
+	 * once instead of once per frame.
+	 */
+	static SmaaPass create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+						   const SmaaSettings& settings = {},
+						   ClipSpaceConventions conventions = {});
+
+	/** @brief True when the pipeline exists. */
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/** @brief The graphics pipeline handle the pass binds. */
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
+	/** @brief The settings the block was built from. */
+	[[nodiscard]] const SmaaSettings& settings() const noexcept { return settings_; }
+
+	/**
+	 * @brief Records one fullscreen resolve.
+	 * @param source Display-referred colour image to resolve (a render target's colour image).
+	 * @throws std::logic_error When the pass is invalid.
+	 */
+	void record(Kld::HandleId source);
+
+private:
+	/// @brief The block the shader reads, std140-aligned to 32 bytes.
+	struct Uniforms {
+		glm::fvec2 texelSize { 1.0f, 1.0f };   ///< One texel of the source.
+		float threshold = 0.1f;                ///< Flat-neighbourhood cutoff.
+		float maxBlend = 0.5f;                 ///< Largest blend applied.
+		float flipV = 0.0f;                    ///< 1 on a y-down backend.
+		float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Keeps the block 32 bytes.
+	};
+	static_assert(sizeof(Uniforms) == 32, "the AA block must stay one 32-byte uniform block");
+
+	ResourceFactory* factory_ = nullptr;
+	Pipeline pipeline_;
+	Sampler sampler_;
+	Buffer uniforms_;
+	std::shared_ptr<Uniforms> uniformData_;
+	/// @brief The source extents the block was built from.
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
+	SmaaSettings settings_ {};
+	ClipSpaceConventions conventions_;
+};
+
+
+/** @brief The chain's shape: the scene extents and the two stage settings. */
+struct HdrChainDescription {
+	/// @brief Scene width in pixels; must be non-zero.
+	std::uint16_t width = 0;
+	/// @brief Scene height in pixels; must be non-zero.
+	std::uint16_t height = 0;
+	/// @brief Bright-pass and mip-chain settings.
+	BloomSettings bloom;
+	/// @brief AA resolve settings.
+	SmaaSettings smaa;
+};
+
+/**
+ * @brief The HDR chain: the scene target, bloom, the tonemap composite and the AA resolve.
+ *
+ * ```cpp
+ * Gfx::HdrChain chain = Gfx::HdrChain::create(factory, { 1280, 720 });
+ * // ... per frame
+ * forward.record(chain.sceneTarget(), frame, surface, mesh, range);   // HDR radiance
+ * chain.resolve(grade, outputTarget, lutHandle);                      // bloom -> tonemap -> AA
+ * ```
+ *
+ * The scene pass belongs to the caller (`ForwardPass`, or any other recorder) because *what* is
+ * drawn is not the chain's business; @ref buildPlan still describes it, so the graph an application
+ * reads is the whole frame and not three quarters of one.
+ */
+class MH_LOTTE_API HdrChain {
+public:
+	/** @brief Creates an empty, invalid chain. */
+	HdrChain();
+	~HdrChain();
+	HdrChain(const HdrChain&) = delete;
+	HdrChain& operator=(const HdrChain&) = delete;
+	HdrChain(HdrChain&&) noexcept;
+	HdrChain& operator=(HdrChain&&) noexcept;
+
+	/**
+	 * @brief Creates the scene and LDR targets and the three passes.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents and stage settings.
+	 * @return The chain.
+	 * @throws std::invalid_argument When an extent is zero.
+	 */
+	static HdrChain create(ResourceFactory& factory, const HdrChainDescription& description);
+
+	/** @brief True when the scene target and every pass exist. */
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return scene_.isValid() && bloom_.isValid() && grade_.isValid() && smaa_.isValid();
+	}
+	/** @brief The `RGBA16F` target the scene pass renders into. */
+	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
+	/** @brief The `RGBA8U` intermediate the tonemap writes and the AA pass reads. */
+	[[nodiscard]] const RenderTarget& ldrTarget() const noexcept { return ldr_; }
+	/** @brief The composited bloom image recorded by the last @ref resolve, or `0`. */
+	[[nodiscard]] Kld::HandleId bloomTexture() const noexcept { return bloom_.bloomTexture(); }
+	/** @brief The bloom pass, for a caller that wants its extents or its level count. */
+	[[nodiscard]] const BloomPass& bloom() const noexcept { return bloom_; }
+	/** @brief The chain's description. */
+	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
+
+	/**
+	 * @brief Records bloom, the tonemap composite and the AA resolve.
+	 * @param grade Exposure, curve and CLUT strength (`GradeSettings`, §5.10).
+	 * @param output Final target; receives display-referred, AA-resolved colour.
+	 * @param lut Optional 3D colour table; `0` binds the grading pass's identity cube.
+	 * @throws std::logic_error When the chain or @p output is invalid.
+	 *
+	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
+	 * not open a pass on it, so a caller may record the scene and the resolve into one submission.
+	 */
+	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0);
+
+	/**
+	 * @brief Fills @p graph with the four-pass plan this chain records.
+	 * @param graph Graph to reset and rebuild; its previous contents are dropped.
+	 *
+	 * The resources are the scene target, the bloom result, the LDR intermediate and the frame's
+	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`. Compiling the graph is
+	 * the caller's job, because only the caller knows whether it wants the hazard plan or the alias
+	 * plan as well - `docs/graphics/FRAME_GRAPH.md` §5 records what a graph still defers.
+	 */
+	void buildPlan(LinearFrameGraph& graph) const;
+
+private:
+	ResourceFactory* factory_ = nullptr;
+	/// @brief The `RGBA16F` scene: colour plus depth, sampleable.
+	RenderTarget scene_;
+	/// @brief The `RGBA8U` display-referred intermediate the tonemap writes.
+	RenderTarget ldr_;
+	BloomPass bloom_;
+	ColorGradingPass grade_;
+	SmaaPass smaa_;
+	ClipSpaceConventions conventions_;
+	HdrChainDescription description_ {};
+};
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTEPOSTCHAIN_HPP
+

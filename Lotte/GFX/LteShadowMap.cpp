@@ -1,4 +1,5 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -96,6 +97,17 @@ float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) con
 		}
 	}
 	return float(lit) / 9.0f;
+}
+
+void DirectionalShadowMap::applyTo(FrameUniforms& frame) const noexcept
+{
+	frame.lightViewProjection = viewProjection;
+	// `x` is the enable flag the fragment shader tests: a map that was never configured (`depth`
+	// empty) is not a lookup, and the shader would otherwise divide by a resolution of zero.
+	const bool enabled = !depth.empty();
+	frame.shadowParameters = glm::fvec4(
+		enabled ? 1.0f : 0.0f, enabled ? 1.0f / float(desc.resolution) : 1.0f,
+		std::max(desc.normalBias, 0.0f), std::max(desc.slopeBias, 0.0f));
 }
 
 struct ShadowPass::Layout {

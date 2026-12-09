@@ -1,0 +1,686 @@
+#include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace Lotte {
+namespace Gfx {
+
+namespace {
+
+/// @brief Weight of the current level in the combine walk; the accumulator takes `1 - this`.
+constexpr float kCombineWeight = 0.5f;
+/// @brief Rec. 709 luma weights: the proxy both the energy sum and the AA edge test use.
+constexpr glm::fvec3 kLumaWeights { 0.2126f, 0.7152f, 0.0722f };
+
+/// @brief Rec. 709 luma of a colour; the quantity both the bright pass and the AA edge test use.
+float luminance(const glm::fvec3& colour) noexcept
+{
+	return glm::dot(colour, kLumaWeights);
+}
+
+/// @brief Bilinear fetch with the clamped edge rule, through the tree's one sampler.
+glm::fvec3 sampleBilinear(const std::vector<glm::fvec3>& texels, std::uint32_t width,
+						  std::uint32_t height, float x, float y) noexcept
+{
+	return Elv::Util::bilinearSample(std::span<const glm::fvec3>(texels), width, height, x, y);
+}
+
+/// @brief Area average of @p source into a @p targetWidth x @p targetHeight image.
+///
+/// Four bilinear taps at the corners of each target texel's footprint. For the exact 2:1 step the
+/// levels use, those taps are the four source texel centres under the target pixel, so this *is*
+/// the 2x2 box average the shader's four corner taps compute - the same integral-preserving
+/// filter, which is the property `[bloom]` asserts.
+std::vector<glm::fvec3> areaAverage(const std::vector<glm::fvec3>& source, std::uint32_t sourceWidth,
+									std::uint32_t sourceHeight, std::uint32_t targetWidth,
+									std::uint32_t targetHeight)
+{
+	std::vector<glm::fvec3> result(std::size_t(targetWidth) * targetHeight);
+	const float scaleX = float(sourceWidth) / float(targetWidth);
+	const float scaleY = float(sourceHeight) / float(targetHeight);
+	for (std::uint32_t y = 0; y < targetHeight; ++y) {
+		const float y0 = float(y) * scaleY;
+		const float y1 = std::max(y0, float(y + 1) * scaleY - 1.0f);
+		for (std::uint32_t x = 0; x < targetWidth; ++x) {
+			const float x0 = float(x) * scaleX;
+			const float x1 = std::max(x0, float(x + 1) * scaleX - 1.0f);
+			result[std::size_t(y) * targetWidth + x] =
+				(sampleBilinear(source, sourceWidth, sourceHeight, x0, y0) +
+				 sampleBilinear(source, sourceWidth, sourceHeight, x1, y0) +
+				 sampleBilinear(source, sourceWidth, sourceHeight, x0, y1) +
+				 sampleBilinear(source, sourceWidth, sourceHeight, x1, y1)) *
+				0.25f;
+		}
+	}
+	return result;
+}
+
+/// @brief Normalised-tent upsample: bilinear at the target pixel centres, which sums to the source.
+std::vector<glm::fvec3> tentUpsample(const std::vector<glm::fvec3>& source, std::uint32_t sourceWidth,
+									 std::uint32_t sourceHeight, std::uint32_t targetWidth,
+									 std::uint32_t targetHeight)
+{
+	std::vector<glm::fvec3> result(std::size_t(targetWidth) * targetHeight);
+	const float scaleX = float(sourceWidth) / float(targetWidth);
+	const float scaleY = float(sourceHeight) / float(targetHeight);
+	for (std::uint32_t y = 0; y < targetHeight; ++y) {
+		const float v = (float(y) + 0.5f) * scaleY - 0.5f;
+		for (std::uint32_t x = 0; x < targetWidth; ++x) {
+			const float u = (float(x) + 0.5f) * scaleX - 0.5f;
+			result[std::size_t(y) * targetWidth + x] =
+				sampleBilinear(source, sourceWidth, sourceHeight, u, v);
+		}
+	}
+	return result;
+}
+
+/// @brief The top-left viewport of one target, in the HAL's coordinates.
+void setTargetViewport(CommandBuffer& commands, const RenderTarget& target,
+					   const ClipSpaceConventions& conventions)
+{
+	const float height = static_cast<float>(target.height());
+	const PixelRect viewport = conventions.halRect(
+		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
+	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
+							  0.0f, 1.0f);
+}
+
+/// @brief Fullscreen triangle, from `SV_VertexID`: three vertices, no buffer.
+void recordFullscreenDraw(CommandBuffer& commands)
+{
+	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
+}
+
+/// @brief Half of @p value, floored at 1 - a level is never empty.
+std::uint16_t halve(std::uint16_t value) noexcept
+{
+	return std::max<std::uint16_t>(1, value / 2);
+}
+
+} // namespace
+
+glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) noexcept
+{
+	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
+	const float brightness = std::max(colour.r, std::max(colour.g, colour.b));
+	if (brightness <= settings.threshold) {
+		// Exactly zero, not "nearly": the test that pins the curve reads this boundary.
+		return glm::fvec3(0.0f);
+	}
+	const float knee = std::max(settings.softKnee, 0.0f);
+	float contribution = brightness - settings.threshold;
+	if (knee > 0.0f) {
+		// The quadratic knee: the contribution ramps from 0 at the threshold to the hard cut's
+		// value at `threshold + knee`, and the wider of the two wins.
+		float soft = brightness - settings.threshold + knee;
+		soft = std::clamp(soft, 0.0f, 2.0f * knee);
+		soft = soft * soft / (4.0f * knee + 1e-5f);
+		contribution = std::max(soft, contribution);
+	}
+	return colour * (contribution / brightness);
+}
+
+BloomPyramid BloomPyramid::build(std::span<const glm::fvec3> hdr, std::uint32_t width,
+								 std::uint32_t height, const BloomSettings& settings)
+{
+	BloomPyramid pyramid;
+	if (width == 0 || height == 0 || hdr.size() < std::size_t(width) * height) {
+		return pyramid;
+	}
+	pyramid.settings_ = settings;
+	pyramid.width_ = width;
+	pyramid.height_ = height;
+
+	// The bright pass runs at the source resolution, then level 0's 2x2 average folds it down - the
+	// same two steps the GPU takes (one prefilter fragment per half-res pixel).
+	std::vector<glm::fvec3> bright(std::size_t(width) * height);
+	for (std::size_t texel = 0; texel < bright.size(); ++texel) {
+		bright[texel] = bloomPrefilter(hdr[texel], settings);
+	}
+
+	const std::uint32_t levels = std::clamp<std::uint32_t>(
+		settings.mipCount, 1u, static_cast<std::uint32_t>(BloomSettings::MaximumLevels));
+	Level first;
+	first.width = std::max(1u, width / 2);
+	first.height = std::max(1u, height / 2);
+	first.texels = areaAverage(bright, width, height, first.width, first.height);
+	pyramid.levels_.push_back(std::move(first));
+
+	while (pyramid.levels_.size() < levels) {
+		const Level& previous = pyramid.levels_.back();
+		if (previous.width <= 1 && previous.height <= 1) {
+			break;
+		}
+		Level next;
+		next.width = std::max(1u, previous.width / 2);
+		next.height = std::max(1u, previous.height / 2);
+		next.texels = areaAverage(previous.texels, previous.width, previous.height, next.width,
+								  next.height);
+		pyramid.levels_.push_back(std::move(next));
+	}
+	return pyramid;
+}
+
+std::uint32_t BloomPyramid::levelWidth(std::uint32_t level) const noexcept
+{
+	return level < levels_.size() ? levels_[level].width : 0;
+}
+
+std::uint32_t BloomPyramid::levelHeight(std::uint32_t level) const noexcept
+{
+	return level < levels_.size() ? levels_[level].height : 0;
+}
+
+std::span<const glm::fvec3> BloomPyramid::level(std::uint32_t level) const noexcept
+{
+	return level < levels_.size() ? std::span<const glm::fvec3>(levels_[level].texels)
+								  : std::span<const glm::fvec3>();
+}
+
+
+std::vector<glm::fvec3> BloomPyramid::composite() const
+{
+	if (levels_.empty()) {
+		return {};
+	}
+	// The topmost level is already the most blurred image, so the accumulator starts there and each
+	// step below mixes its own level with the upsampled accumulator: a convex pair, which is what
+	// keeps the integral equal to the bright pass's for any level count.
+	std::vector<glm::fvec3> accumulator = levels_.back().texels;
+	std::uint32_t accumulatorWidth = levels_.back().width;
+	std::uint32_t accumulatorHeight = levels_.back().height;
+	for (std::size_t index = levels_.size() - 1; index-- > 0;) {
+		const Level& current = levels_[index];
+		const std::vector<glm::fvec3> upsampled = tentUpsample(
+			accumulator, accumulatorWidth, accumulatorHeight, current.width, current.height);
+		std::vector<glm::fvec3> combined(current.texels.size());
+		for (std::size_t texel = 0; texel < combined.size(); ++texel) {
+			combined[texel] = current.texels[texel] * (1.0f - kCombineWeight) +
+							  upsampled[texel] * kCombineWeight;
+		}
+		accumulator = std::move(combined);
+		accumulatorWidth = current.width;
+		accumulatorHeight = current.height;
+	}
+	return tentUpsample(accumulator, accumulatorWidth, accumulatorHeight, width_, height_);
+}
+
+std::vector<glm::fvec3> BloomPyramid::gradedComposite() const
+{
+	std::vector<glm::fvec3> result = composite();
+	// Intensity and tint are applied *after* the chain, so they cannot change the energy the level
+	// count is supposed to preserve - only its scale.
+	const glm::fvec3 scale = settings_.tint * settings_.intensity;
+	for (glm::fvec3& texel : result) {
+		texel *= scale;
+	}
+	return result;
+}
+
+float BloomPyramid::energy() const
+{
+	const std::vector<glm::fvec3> result = composite();
+	float total = 0.0f;
+	for (const glm::fvec3& texel : result) {
+		total += luminance(texel);
+	}
+	return total;
+}
+
+glm::fvec3 smaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
+					   std::uint32_t x, std::uint32_t y, const SmaaSettings& settings) noexcept
+{
+	if (width == 0 || height == 0 || ldr.size() < std::size_t(width) * height) {
+		return glm::fvec3(0.0f);
+	}
+	const auto at = [&](int dx, int dy) {
+		const int cx = std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(width) - 1);
+		const int cy = std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(height) - 1);
+		return ldr[std::size_t(cy) * width + std::size_t(cx)];
+	};
+	const glm::fvec3 centre = at(0, 0);
+	const float centreLuma = luminance(centre);
+
+	// Four direct neighbours: left, right, up, down. A diagonal would blend across a corner, which
+	// this one-pass resolve deliberately does not do.
+	const glm::fvec3 neighbours[4] { at(-1, 0), at(1, 0), at(0, -1), at(0, 1) };
+	float minimum = centreLuma;
+	float maximum = centreLuma;
+	float largestDifference = 0.0f;
+	glm::fvec3 partner = centre;
+	for (const glm::fvec3& neighbour : neighbours) {
+		const float luma = luminance(neighbour);
+		minimum = std::min(minimum, luma);
+		maximum = std::max(maximum, luma);
+		const float difference = std::abs(luma - centreLuma);
+		if (difference > largestDifference) {
+			largestDifference = difference;
+			partner = neighbour;
+		}
+	}
+	const float range = maximum - minimum;
+	if (range <= settings.threshold || largestDifference <= 0.0f) {
+		return centre;
+	}
+	const float weight = std::clamp(largestDifference / range, 0.0f, 1.0f) *
+						 std::clamp(settings.maxBlend, 0.0f, 0.5f);
+	return glm::mix(centre, partner, weight);
+}
+
+
+/**
+ * @brief The heap block the three create commands keep pointers into until submission.
+ *
+ * Two binding layouts share the arrays: the single-texture one binds a prefilter or a downsample,
+ * the dual one binds a combine (the level and the accumulator). The arrays are members, so the
+ * layout pointers stay valid while the pipelines exist.
+ */
+struct BloomPass::Layout {
+	std::array<Kld::SampledTextureBindingLayout, 1> single { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SampledTextureBindingLayout, 2> dual { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(BloomUniforms)),
+										  Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::ShaderBinaryDescriptor, 2> prefilter {};
+	std::array<Kld::ShaderBinaryDescriptor, 2> downsample {};
+	std::array<Kld::ShaderBinaryDescriptor, 2> combine {};
+	Kld::PipelineBindingLayout singleBinding {};
+	Kld::PipelineBindingLayout dualBinding {};
+};
+
+BloomPass::BloomPass() = default;
+BloomPass::~BloomPass() = default;
+BloomPass::BloomPass(BloomPass&&) noexcept = default;
+BloomPass& BloomPass::operator=(BloomPass&&) noexcept = default;
+
+BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+							const BloomSettings& settings)
+{
+	if (width == 0 || height == 0) {
+		throw std::invalid_argument("BloomPass: the scene extent is zero");
+	}
+	BloomPass pass;
+	pass.factory_ = &factory;
+
+	auto layout = std::make_shared<Layout>();
+	layout->singleBinding.sampledTextures = layout->single.data();
+	layout->singleBinding.sampledTextureCount = 1;
+	layout->singleBinding.samplers = layout->samplers.data();
+	layout->singleBinding.samplerCount = 1;
+	layout->singleBinding.uniformBuffers = layout->uniformBuffers.data();
+	layout->singleBinding.uniformBufferCount = 1;
+	layout->dualBinding = layout->singleBinding;
+	layout->dualBinding.sampledTextures = layout->dual.data();
+	layout->dualBinding.sampledTextureCount = 2;
+
+	// One fullscreen vertex module for all three pipelines: the triangle is the same, only the
+	// fragment stage differs, and a second copy of it would be exactly the duplication `REUSE.md`
+	// refuses.
+	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
+	const auto buildBinaries = [&vertex](std::array<Kld::ShaderBinaryDescriptor, 2>& target,
+										 const char* fragmentName) {
+		const EmbeddedShader& fragment = embeddedShader(fragmentName);
+		target[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
+		target[1] =
+			Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	};
+	buildBinaries(layout->prefilter, "bloom.prefilter");
+	buildBinaries(layout->downsample, "bloom.downsample");
+	buildBinaries(layout->combine, "bloom.combine");
+	factory.retain(layout);
+
+	pass.prefilterPipeline_ = factory.createPipeline("LotteBloomPrefilter", layout->prefilter.data(),
+													 2, nullptr, &layout->singleBinding);
+	pass.downsamplePipeline_ =
+		factory.createPipeline("LotteBloomDownsample", layout->downsample.data(), 2, nullptr,
+							   &layout->singleBinding);
+	pass.combinePipeline_ = factory.createPipeline("LotteBloomCombine", layout->combine.data(), 2,
+												   nullptr, &layout->dualBinding);
+	pass.sampler_ =
+		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
+
+	pass.levelCount_ = std::clamp<std::uint8_t>(settings.mipCount, 1, BloomSettings::MaximumLevels);
+	std::uint16_t levelWidth = width;
+	std::uint16_t levelHeight = height;
+	for (std::uint8_t level = 0; level < pass.levelCount_; ++level) {
+		RenderTargetDescription description;
+		description.width = halve(levelWidth);
+		description.height = halve(levelHeight);
+		description.colorFormat = Kld::TextureFormat::RGBA16F;
+		// No depth attachment: a post-processing target has no geometry to sort.
+		description.depth = false;
+		description.mipLevels = 1;
+		description.sampleable = true;
+		pass.downPoly_[level] = RenderTarget::create(factory, description);
+		pass.upPoly_[level] = RenderTarget::create(factory, description);
+
+		auto block = std::make_shared<BloomUniforms>();
+		// The texel size belongs to the level's *source*: the downsample samples it with offsets.
+		block->texelSize = glm::fvec2(1.0f / static_cast<float>(levelWidth),
+									  1.0f / static_cast<float>(levelHeight));
+		block->threshold = settings.threshold;
+		block->softKnee = settings.softKnee;
+		block->weight = kCombineWeight;
+		pass.bufferData_[level] = block;
+		pass.buffers_[level] = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
+			block.get(), block);
+		levelWidth = description.width;
+		levelHeight = description.height;
+	}
+	return pass;
+}
+
+std::uint16_t BloomPass::levelWidth(std::uint8_t level) const noexcept
+{
+	return level < levelCount_ ? downPoly_[level].width() : 0;
+}
+
+std::uint16_t BloomPass::levelHeight(std::uint8_t level) const noexcept
+{
+	return level < levelCount_ ? downPoly_[level].height() : 0;
+}
+
+
+void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::HandleId source0,
+							Kld::HandleId source1)
+{
+	const bool combining = pipeline == 2;
+	const RenderTarget& target = combining ? upPoly_[level] : downPoly_[level];
+	CommandBuffer& commands = factory_->commands();
+	RenderPassScope pass = target.beginPass(commands);
+	setTargetViewport(commands, target,
+					  factory_->conventions());
+	const Lotte::Pipeline& handle =
+		combining ? combinePipeline_ : (pipeline == 0 ? prefilterPipeline_ : downsamplePipeline_);
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { handle.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, source0, Kld::TextureBindingType::Texture2D } } });
+	if (combining) {
+		// Only the combine pipeline declares slot 1, and a pipeline that declares a binding needs a
+		// resource there - so the second fetch is bound exactly when the layout has it.
+		commands.push({ Kld::Opcode::BindTexture,
+						{ .opBindTexture = { 1, source1, Kld::TextureBindingType::Texture2D } } });
+	}
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, buffers_[level].id(), 0,
+											   static_cast<std::uint32_t>(
+												   sizeof(BloomUniforms)) } } });
+	recordFullscreenDraw(commands);
+}
+
+Kld::HandleId BloomPass::record(Kld::HandleId scene)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("BloomPass: the pass is invalid");
+	}
+	if (levelCount_ == 0) {
+		return 0;
+	}
+	// Down: the bright pass writes level 0 from the scene, then each level halves the previous one.
+	for (std::uint8_t level = 0; level < levelCount_; ++level) {
+		const Kld::HandleId source =
+			level == 0 ? scene : downPoly_[level - 1].colorImage().id();
+		recordLevel(level, level == 0 ? 0 : 1, source, 0);
+	}
+	// Up: the topmost level is already accumulated; each step below mixes its own level with the
+	// upsampled accumulator, which is the same convex pair the CPU reference walks.
+	Kld::HandleId accumulator = downPoly_[levelCount_ - 1].colorImage().id();
+	for (std::uint8_t level = levelCount_; level-- > 1;) {
+		recordLevel(level - 1, 2, accumulator, downPoly_[level - 1].colorImage().id());
+		accumulator = upPoly_[level - 1].colorImage().id();
+	}
+	bloomTexture_ = accumulator;
+	return bloomTexture_;
+}
+
+namespace {
+
+/// @brief The heap block `SmaaPass`'s create command keeps pointers into until submission.
+struct SmaaLayout {
+	std::array<Kld::SampledTextureBindingLayout, 1> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
+	Kld::PipelineBindingLayout binding {};
+};
+
+} // namespace
+
+SmaaPass::SmaaPass() = default;
+SmaaPass::~SmaaPass() = default;
+SmaaPass::SmaaPass(SmaaPass&&) noexcept = default;
+SmaaPass& SmaaPass::operator=(SmaaPass&&) noexcept = default;
+
+SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+						  const SmaaSettings& settings, ClipSpaceConventions conventions)
+{
+	if (width == 0 || height == 0) {
+		throw std::invalid_argument("SmaaPass: the source extent is zero");
+	}
+	SmaaPass pass;
+	pass.factory_ = &factory;
+	pass.settings_ = settings;
+	pass.conventions_ = conventions;
+	pass.width_ = width;
+	pass.height_ = height;
+
+	auto layout = std::make_shared<SmaaLayout>();
+	layout->binding.sampledTextures = layout->textures.data();
+	layout->binding.sampledTextureCount = 1;
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = 1;
+	layout->binding.uniformBuffers = layout->uniforms.data();
+	layout->binding.uniformBufferCount = 1;
+
+	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
+	const EmbeddedShader& fragment = embeddedShader("smaa.resolve");
+	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
+	layout->binaries[1] =
+		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	factory.retain(layout);
+
+	pass.pipeline_ = factory.createPipeline("LotteSmaaResolve", layout->binaries.data(), 2, nullptr,
+											&layout->binding);
+	pass.sampler_ =
+		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
+
+	pass.uniformData_ = std::make_shared<Uniforms>();
+	pass.uniformData_->texelSize =
+		glm::fvec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
+	pass.uniformData_->threshold = settings.threshold;
+	pass.uniformData_->maxBlend = std::clamp(settings.maxBlend, 0.0f, 0.5f);
+	pass.uniformData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
+										  pass.uniformData_);
+	return pass;
+}
+
+void SmaaPass::record(Kld::HandleId source)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("SmaaPass: the pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	recordFullscreenDraw(commands);
+}
+
+
+HdrChain::HdrChain() = default;
+HdrChain::~HdrChain() = default;
+HdrChain::HdrChain(HdrChain&&) noexcept = default;
+HdrChain& HdrChain::operator=(HdrChain&&) noexcept = default;
+
+HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& description)
+{
+	if (description.width == 0 || description.height == 0) {
+		throw std::invalid_argument("HdrChain: the scene extent is zero");
+	}
+	HdrChain chain;
+	chain.factory_ = &factory;
+	chain.description_ = description;
+	chain.conventions_ = factory.conventions();
+
+	// The scene keeps radiance linear and above 1: that is the whole point of the HDR target, and
+	// `RGBA16F` is a format every Kaldi backend already accepts (§5.7).
+	RenderTargetDescription scene;
+	scene.width = description.width;
+	scene.height = description.height;
+	scene.colorFormat = Kld::TextureFormat::RGBA16F;
+	scene.depth = true;
+	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	scene.sampleable = true;
+	scene.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
+	chain.scene_ = RenderTarget::create(factory, scene);
+
+	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
+	// to read: the tonemap writes it, the resolve samples it, and nothing else touches it.
+	RenderTargetDescription ldr;
+	ldr.width = description.width;
+	ldr.height = description.height;
+	ldr.colorFormat = Kld::TextureFormat::RGBA8U;
+	ldr.depth = false;
+	ldr.sampleable = true;
+	chain.ldr_ = RenderTarget::create(factory, ldr);
+
+	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
+									 description.bloom);
+	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
+	chain.smaa_ = SmaaPass::create(factory, description.width, description.height,
+								   description.smaa, chain.conventions_);
+	return chain;
+}
+
+void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("HdrChain: the chain is invalid");
+	}
+	if (!output.isValid()) {
+		throw std::logic_error("HdrChain: the output target is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+
+	// 1. Bloom, from the scene's colour image. Every level is its own pass, so the chain is a graph
+	//    of passes rather than one shader - which is what `buildPlan` describes.
+	const Kld::HandleId bloom = bloom_.record(scene_.colorImage().id());
+
+	// 2. Tonemap + exposure + the CLUT, into the LDR intermediate. The grading pass records no pass
+	//    bracket of its own (`GFX/LteColorGrading.hpp`), so the chain opens it.
+	{
+		RenderPassScope pass = ldr_.beginPass(commands);
+		setTargetViewport(commands, ldr_, conventions_);
+		grade_.record(bloom, grade, lut);
+	}
+
+	// 3. The AA resolve, into the caller's target.
+	{
+		RenderPassScope pass = output.beginPass(commands);
+		setTargetViewport(commands, output, conventions_);
+		smaa_.record(ldr_.colorImage().id());
+	}
+}
+
+void HdrChain::buildPlan(LinearFrameGraph& graph) const
+{
+	graph.reset();
+	const std::uint32_t bytesPerRGBA16 = 8;
+	const std::uint32_t bytesPerRGBA8 = 4;
+	const std::uint32_t sceneBytes =
+		std::uint32_t(description_.width) * description_.height * bytesPerRGBA16;
+	const std::uint32_t levelBytes = std::uint32_t(std::max<std::uint16_t>(1, description_.width / 2))
+									 * std::max<std::uint16_t>(1, description_.height / 2)
+									 * bytesPerRGBA16;
+	const std::uint32_t ldrBytes =
+		std::uint32_t(description_.width) * description_.height * bytesPerRGBA8;
+
+	FrameGraphResourceDesc scene;
+	scene.name = "scene";
+	scene.kind = FrameGraphResourceKind::RenderTarget;
+	scene.bytes = sceneBytes;
+	const FrameGraphResourceId sceneId = graph.declareResource(scene);
+
+	FrameGraphResourceDesc bloomResource;
+	bloomResource.name = "bloom";
+	bloomResource.kind = FrameGraphResourceKind::Texture;
+	bloomResource.bytes = levelBytes;
+	const FrameGraphResourceId bloomId = graph.declareResource(bloomResource);
+
+	FrameGraphResourceDesc ldr;
+	ldr.name = "ldr";
+	ldr.kind = FrameGraphResourceKind::RenderTarget;
+	ldr.bytes = ldrBytes;
+	const FrameGraphResourceId ldrId = graph.declareResource(ldr);
+
+	FrameGraphResourceDesc output;
+	output.name = "output";
+	output.kind = FrameGraphResourceKind::RenderTarget;
+	output.bytes = ldrBytes;
+	output.external = true;
+	const FrameGraphResourceId outputId = graph.declareResource(output);
+
+	FrameGraphPassDesc scenePass;
+	scenePass.name = "scene";
+	scenePass.writes = { sceneId };
+	graph.addPass(scenePass);
+
+	FrameGraphPassDesc bloomPass;
+	bloomPass.name = "bloom";
+	bloomPass.reads = { sceneId };
+	bloomPass.writes = { bloomId };
+	graph.addPass(bloomPass);
+
+	FrameGraphPassDesc tonemapPass;
+	tonemapPass.name = "tonemap";
+	tonemapPass.reads = { bloomId };
+	tonemapPass.writes = { ldrId };
+	graph.addPass(tonemapPass);
+
+	FrameGraphPassDesc smaaPass;
+	smaaPass.name = "smaa";
+	smaaPass.reads = { ldrId };
+	smaaPass.writes = { outputId };
+	// The resolve writes what is presented, so it is a cull root even before the caller names an
+	// external resource it does not own.
+	smaaPass.sideEffects = true;
+	graph.addPass(smaaPass);
+
+	graph.compile();
+}
+
+} // namespace Gfx
+} // namespace Lotte
+

@@ -20,8 +20,12 @@
  * @section lte_shadow_map_scope What is not in this file
  *
  * Cascades, point/spot maps and filterable shadow formats are later tiers. The 3x3 filter here is
- * the tier-1 PCF contract, not a promise that every material samples it yet: the forward shader
- * binding is a separate, explicit step.
+ * the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
+ * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
+ * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
+ * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
+ * comment. A skinned caster is also not here: `ShadowPass` draws a static mesh, and the palette
+ * binding belongs to that pass's next step.
  *
  * @section lte_shadow_map_reuse What this is built from
  *
@@ -46,6 +50,8 @@
 
 namespace Lotte {
 namespace Gfx {
+
+struct FrameUniforms;
 
 /** @brief The light camera and depth map's shape. */
 struct DirectionalShadowMapDescription {
@@ -117,6 +123,19 @@ public:
 	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.
 	 */
 	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL = 1.0f) const noexcept;
+
+	/**
+	 * @brief Writes this map's light matrix and lookup parameters into a forward frame block.
+	 * @param frame The block `Gfx::ForwardPass` uploads at slot 0; every other member is untouched.
+	 *
+	 * This is the CPU/GPU seam of step 4: the reference lookup is @ref visibility, and the fragment
+	 * shader's transcription of it reads exactly these four numbers
+	 * (`FrameUniforms::shadowParameters`) plus @ref lightViewProjection. Because the map writes them
+	 * itself, a frame cannot end up with half a lookup - a light matrix from here and a bias from
+	 * somewhere else. The caller then hands the shadow target's depth image to
+	 * `Gfx::ForwardPass::record`.
+	 */
+	void applyTo(FrameUniforms& frame) const noexcept;
 
 private:
 	DirectionalShadowMapDescription desc;

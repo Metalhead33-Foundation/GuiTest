@@ -93,7 +93,7 @@ experiment (what it measured, deleted and kept) and
 | `Conf/LteBackendConfig.hpp` / `.cpp` | Bridge between `Kld::ConfigProvider` and `Euph::Conf::Configuration`: writes a backend's field defaults into an `.ini`, serializes/parses the text, loads/saves through `Elv::Io::System`, and applies the file back through a `Kld::ConfigReader` (which clamps every value) |
 | `GFX/LtePipeline.hpp` / `.cpp` | `ShaderBinary` (owning SPIR-V blob + its `Kld::ShaderBinaryDescriptor` view), `Pipeline` (the stages and vertex input of one pipeline, plus `shaderDescriptors()` for the create command) and `shaderStageName()`. **No compiler**: this file stopped compiling shaders on `offline-shaders-experiment` - it owns data the offline step produced. |
 | `GFX/LteEmbeddedShader.hpp` / `.cpp` | The shader modules compiled into this library at build time: `EmbeddedShader` (name, stage, entry point, language, words), `embeddedShaders()`, `findEmbeddedShader()`, `embeddedShader()` (throws with the available names) and `embeddedShaderToolchainTag()`. Backed by the table `ShaderGen` generates into the build tree, so a shipped Lotte needs no shader file and no compiler. |
-| `Shaders/` | The HLSL sources of Lotte's own pipelines (`gui_colour.*`, `gui_textured.*`, `text.*`), their `shaders.manifest`, and nothing else. The manifest is what the `ShaderGen` subproject compiles, validates, optimizes and embeds; editing a `.hlsl` file rebuilds them. |
+| `Shaders/` | The HLSL sources of Lotte's own pipelines - the GUI (`gui_colour.*`, `gui_textured.*`), text (`text.*`), the surface pass (`lambert.*`, `lambert_skinned.vert`), the shadow pass (`shadow.*`), and the post chain (`fullscreen.vert` as `grade.fullscreen`, `grading.frag`, `bloom_*.frag`, `smaa.frag`) - their `shaders.manifest`, and nothing else. The manifest is what the `ShaderGen` subproject compiles, validates, optimizes and embeds; editing a `.hlsl` file rebuilds them. |
 
 ### `GFX/` and `Gui/` - context, resources, cursor
 
@@ -110,7 +110,8 @@ experiment (what it measured, deleted and kept) and
 | `GFX/LteRenderTarget.hpp` / `.cpp` | `RenderTarget` and `RenderPassScope` - seam §3.2: a colour image (any format, `IMAGE_USAGE_COLOR_ATTACHMENT` and optionally `IMAGE_USAGE_SAMPLED`), an optional depth image, the framebuffer that binds them, and a RAII pass with load/store/clear policy. The attachment array and the pass descriptor are heap objects the factory **retains until submission**, so dropping the scope cannot leave a dangling pointer in the batch |
 | `GFX/LteCamera.hpp` / `.cpp` | `Camera` and `Ray` - the first of the renderer seams (`docs/graphics/RENDERING_ROADMAP.md` §3.1): `lookAt`, perspective and orthographic projections built through `ClipSpaceConventions` (so the matrix is correct on every backend), `frustum()` for `Elv::Util::cullByFrustum`, and `rayThroughPixel()` for picking. A ray is deliberately backend-independent: only the projection is mirrored. `depthRange()` picks the clip `z` form - `ZeroToOne` (the default, and the only one to draw with) or `MinusOneToOne` for the CPU consumers that document the OpenGL convention (`ClusterGrid`, `HierarchicalDepthBuffer`); the switch is one row (`z' = 2z - w`), and the picture, the frustum and the rays are identical either way |
 | `Material/LteShading.hpp` | The surface functions (`docs/graphics/RENDERING_ROADMAP.md` §3.3, §5.2). **`shade()`** is Lambert in linear space - `albedo * (1/pi * pow(clamp(N·L, 0, 1), 1) * lightColour + ambient)`, with `unlit` bypassing the light set. **`shadePbr()`** is the shipping Cook-Torrance model: `alpha = roughness²` (clamped by `ggxAlpha`), the GGX distribution, the height-correlated Smith visibility (already `G / 4 N·L N·V`), Schlick Fresnel with `F0 = mix(0.04, albedo, metallic)`, the `(1 - F)` diffuse split and a `1/pi`-free ambient that makes the white-furnace check exact. `shadingNormal()` is the normal-map path: a tangent-space sample through a TBN built from the geometric normal (so the flat sample is the geometric normal, bit for bit) scaled by `normalScale`. `linearToSrgb`/`srgbToLinear` are the output transform, applied once at the end of the chain. Header-only and device-free |
-| `GFX/LteForwardPass.hpp` / `.cpp` | `FrameUniforms`/`frameUniformsOf` and `ForwardPass` - the first renderer (`docs/graphics/RENDERING_ROADMAP.md` §7): `BeginRenderPass` -> `SetViewport` -> `BindPipeline` -> the mesh bindings -> the frame block at slot 0 (128 bytes: viewProjection, light direction, light colour, ambient, camera position) -> the per-draw `SurfaceConstants` at slot 1 (48 bytes: base colour, flags, metallic-roughness-normalScale) -> `DrawIndexedTriangles` -> `EndRenderPass`, into a `RenderTarget`. A uniform block is rebuilt only when its contents change, and the mesh bindings and the draw come from `Gfx::recordBind`/`recordDraw` |
+| `GFX/LteForwardPass.hpp` / `.cpp` | `FrameUniforms`/`frameUniformsOf` and `ForwardPass` - the first renderer (`docs/graphics/RENDERING_ROADMAP.md` §7): `BeginRenderPass` -> `SetViewport` -> `BindPipeline` -> the mesh bindings -> the shadow map at texture slot 0 + its sampler -> the frame block at slot 0 (208 bytes: viewProjection, lightViewProjection, light direction, light colour, ambient, camera position, shadow parameters) -> the per-draw `SurfaceConstants` at slot 1 (48 bytes: base colour, flags, metallic-roughness-normalScale) -> `DrawIndexedTriangles` -> `EndRenderPass`, into a `RenderTarget`. A uniform block is rebuilt only when its contents change, the mesh bindings and the draw come from `Gfx::recordBind`/`recordDraw`, and a frame with no shadow map binds a 1x1 "fully lit" `R32F` fallback rather than leaving the declared descriptor unwritten |
+| `GFX/LtePostChain.hpp` / `.cpp` | The HDR chain (`docs/graphics/RENDERING_ROADMAP.md` §5.7, §7.5). **CPU references**: `BloomSettings` + `bloomPrefilter` (soft knee), `BloomPyramid` (bright pass, half-res level 0, 2x2 area downsample, normalised-tent upsample, 0.5/0.5 combine - so the composited energy is independent of the level count) and `SmaaSettings` + `smaaResolve` (one-pass morphological AA). **Recorders**: `BloomPass` (one bright pass + `levelCount-1` downsamples + `levelCount-1` combines, each its own `RGBA16F` `RenderTarget` pass), `SmaaPass`, and `HdrChain` - the `RGBA16F` scene target, the `RGBA8U` intermediate, `resolve()` = bloom -> `ColorGradingPass` (tonemap + CLUT) -> AA, and `buildPlan()` which hands the four passes to a `LinearFrameGraph` |
 | `Gui/Core/LteKaldiGuiRenderer.hpp` / `.cpp` | The first concrete `GuiRenderer`: two pipelines built from embedded modules (coloured `ColouredGuiVertex`, textured `ColouredTexturedGuiVertex`), CPU pixel→clip-space transform via `ClipSpaceConventions` (so Vulkan's y-down clip space and OpenGL/Direct3D's y-up both render upright), `GuiGeometryBatch` per pipeline, texture-state runs and straight-alpha blending. `beginFrame()` resets the caches, `flush()` records uploads + draws. Clipping is a real primitive here: `supportsClipping()` answers true, `pushClip()`/`popClip()` flush the current batch and record the intersecting rectangle as the `SetScissor` of the next one, and `clipRect()` reports the effective rectangle (the whole viewport when nothing is pushed). `beginFrame()` clears an unpopped clip so it cannot leak into the next frame |
 | `Gui/Core/LteCursor.hpp` / `.cpp` | `AlphaCoverage` (alpha mask) + `CursorMetadata` (anchor, crawl mode, threshold, explicit hotspot, scale, visibility) + `Cursor`. Nine anchors (four corners, four edge midpoints, center) and five crawl modes (`NoCrawl`, `Diagonal`, `Vertical`, `Horizontal`, `Radial`); a 2D image visual (with atlas UVs) or a 3D model visual with a model-space origin and `modelPlacement()` |
 | `Gui/Core/LteControlPaint.hpp` / `.cpp` | Drawing primitives a control is built from rather than a widget of its own. `drawFocusRing()` is a one-pixel dotted rectangle emitted as quads, so it lands in the widget's own batch and needs no line primitive or blending mode; the dashes start on opposite phases on the two horizontal edges, which keeps the corners from doubling up, and a rectangle smaller than the inset draws nothing rather than drawing outside itself. The vocabulary is deliberately small: a primitive earns its place when two controls want it and neither owns it. `[gui][controlpaint]` counts the dashes and checks they stay inside the rectangle |
@@ -210,7 +211,7 @@ context.endFrame();
 | `GFX/LteMeshUpload.hpp` / `.cpp` | The last hop: `uploadMesh()` records the vertex and index buffer creations from a `MeshData` (payloads point at its bytes, so it outlives the commands), `UploadedMesh::view()` borrows the layout, `drawRangesOf()` turns submeshes into `MeshDrawRange`s |
 | `GFX/LteSkinPalette.hpp` / `.cpp` | The joint palette: `jointWorld * inverseBind` per joint, `UploadedSkinPalette` recording the SSBO (one `mat4` per joint), and `texels()` producing the `RGBA32F` fallback image (four texels per matrix; two for a dual quaternion) |
 | `GFX/LteMorphTarget.hpp` / `.cpp` | `MorphTarget`/`MorphTargetSet`: per-vertex position/normal/tangent deltas, clamped weights and the CPU weighted sum. The importer records glTF targets and default weights; the GPU delta buffer stays paired with the skinning palette rather than the vertex layout |
-| `GFX/LteShadowMap.hpp` / `.cpp` | `DirectionalShadowMap`: an orthographic light camera, world-to-shadow coordinates, a 3x3 PCF tap and normal/slope bias; `ShadowPass`: the depth-only pipeline + uniform + indexed draw into a target's depth image. Forward-shader sampling remains the next binding step |
+| `GFX/LteShadowMap.hpp` / `.cpp` | `DirectionalShadowMap`: an orthographic light camera, world-to-shadow coordinates, a 3x3 PCF tap and normal/slope bias, plus `applyTo(FrameUniforms&)`, which writes the light matrix and the four lookup parameters into the forward frame block (an unconfigured map writes the "no map" flag); `ShadowPass`: the depth-only pipeline + uniform + indexed draw into a target's depth image. The forward fragment shader's transcription of the same lookup lives in `Shaders/lambert.frag.hlsl`, and `[shadow]` pins the two halves |
 
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
 
@@ -434,12 +435,13 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       owns one lazily created atlas per face. `loadFontFace()` / `addFaceFromFile()`
       are the standalone `.wodf` loaders and use an `Elv::Io::System` (or an existing
       `Elv::Io::Device`), never a host path directly.
-- [ ] **3D rendering has crossed tier 0 and part of tier 1.** `GFX/LteMeshData`/`LteMeshUpload`
-      and `GFX/LteSkinPalette` cover geometry and joint palettes; the skinned draw, GGX, sRGB
-      output, alpha test and the shadow map's CPU/pass half are in. `GFX/LteLightClusters` only
-      answers "which lights touch which cell" (no shading, no consumer inside Lotte yet), and the
-      fixed-function state, a scene loop and the Sandbox frame that would show it are still
-      missing; everything above tier 1 in
+- [ ] **3D rendering has crossed tier 0, tier 1 and tier 2's post chain.** `GFX/LteMeshData`/
+      `LteMeshUpload` and `GFX/LteSkinPalette` cover geometry and joint palettes; the skinned draw,
+      GGX, sRGB output, alpha test, the shadow map (CPU half, depth-only pass **and** the forward
+      sampling binding) and the `RGBA16F` chain (`GFX/LtePostChain`: bloom, tonemap + CLUT, one-pass
+      AA) are in. `GFX/LteLightClusters` only answers "which lights touch which cell" (no shading,
+      no consumer inside Lotte yet), and the fixed-function state, a scene loop and the Sandbox
+      frame that would show it are still missing; everything above tier 2 in
       [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) is
       **documentation-only**, with the tier, the seam and the test story for each family.
   - [x] **Tier 0, the seams**: `GFX/LteCamera` (view/projection/near-far plus the frustum from
@@ -447,11 +449,17 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         and `RenderPassScope` over `OpBeginRenderPass`/`OpEndRenderPass`), and the surface
         function with its forward pass - which is what unblocks the frame graph's barriers and
         aliasing (§3, §7).
-  - [ ] **Tier 1, correct surfaces**: Cook-Torrance GGX, the sRGB output transform and the alpha
-        test are in (`Material/LteShading`, `lambert.frag.hlsl`, the composite pass); the
-        normal-map sampling binding and the shadow map's forward-sampling binding are the
-        remaining shader/resource work. `GFX/LteShadowMap` now owns the light projection, PCF
-        reference and depth-only `ShadowPass`.
+  - [ ] **Tier 1, correct surfaces**: Cook-Torrance GGX, the sRGB output transform, the alpha
+        test and the directional shadow map - including the forward shader's sampling binding
+        (`DirectionalShadowMap::applyTo` + the frame block's light matrix and biases) - are in
+        (`Material/LteShading`, `lambert.frag.hlsl`, `GFX/LteShadowMap`, the composite pass). The
+        normal-map sampling binding is the remaining shader/resource work, and a skinned caster
+        needs the palette in `ShadowPass`.
+  - [x] **Tier 2, HDR and the post chain**: `GFX/LtePostChain` - `RGBA16F` scene target, the bloom
+        mip chain with its energy-preserving construction and CPU reference, the tonemap + CLUT
+        composite (`GFX/LteColorGrading`), and a one-pass morphological AA - recorded as four
+        passes and described to `LinearFrameGraph`. Dither/10-bit output and TAA are the remaining
+        pieces of the tier (§5.7).
   - [ ] **Surface detail**: normal mapping (tangents are already in the vertex vocabulary),
         bump mapping (free once normals exist), parallax mapping and parallax occlusion mapping
         (needs a `heightMap`/`heightScale` material input), shell textures for fur and foliage,
@@ -464,9 +472,9 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         cluster grid), area lights via linearly transformed cosines, image-based lighting
         (irradiance plus the split-sum specular chain, both baked offline), then **clustered
         forward** shading on top of `LteLightClusters` (§5.2).
-  - [ ] **Shadows**: one directional shadow map first, then cascades with texel snapping, point
-        and spot shadows, and - consciously deferred - stencil shadow volumes and PCSS/VSM
-        quality tiers (§5.3).
+  - [ ] **Shadows**: the directional map is in (`GFX/LteShadowMap` + the forward binding); next are
+        cascades with texel snapping, point and spot shadows, and - consciously deferred - stencil
+        shadow volumes and PCSS/VSM quality tiers (§5.3).
   - [ ] **Ambient occlusion and reflections**: the SSAO family (HBAO/SAO/GTAO) over a
         depth-plus-normal pair, planar reflections for floors, box-projected reflection probes,
         and stochastic screen-space reflections behind a Hi-Z trace. The depth pyramid in

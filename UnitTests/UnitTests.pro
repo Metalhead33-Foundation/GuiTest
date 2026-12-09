@@ -442,6 +442,7 @@ SOURCES += \
     tests/BufferDeviceTests.cpp \
     tests/CompressedTextureTests.cpp \
     tests/ColorGradingTests.cpp \
+    tests/PostChainTests.cpp \
     tests/RenderTargetTests.cpp \
     tests/ShadowMapTests.cpp \
     tests/CameraTests.cpp \

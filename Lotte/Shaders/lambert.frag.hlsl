@@ -14,11 +14,21 @@
 
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
+    column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
     float4 lightDirection; // xyz: direction towards the light, world space
     float4 lightColour;    // rgb: radiance along lightDirection
     float4 ambient;        // rgb: radiance added regardless of orientation
     float4 cameraPosition; // xyz: eye position, world space
+    float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
 };
+
+// The directional shadow map (`Gfx::DirectionalShadowMap`): one depth texture and its sampler.
+// `shadowParameters.x == 0` means no map is bound, and the lookup below returns full visibility
+// without fetching - which is why the pass can bind a 1x1 fallback and still draw a complete
+// pipeline. `Texture2D<float>` reads the depth attachment as a single channel; a comparison sampler
+// would be a filterable-depth format, which is a later tier (`GFX/LteShadowMap.hpp`).
+[[vk::binding(0, 0)]] Texture2D<float> shadowMap : register(t0);
+[[vk::binding(0, 1)]] SamplerState shadowSampler : register(s0);
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
 // (a), a flag word whose `x` is "unlit", then the surface parameters - `x` metallic, `y` perceptual
@@ -89,6 +99,40 @@ void tangentFrame(float3 n, out float3 tangent, out float3 bitangent) {
     bitangent = cross(n, tangent);
 }
 
+// Direct-light visibility from the shadow map: the transcription of
+// `DirectionalShadowMap::visibility`, term for term. The receiver is projected with the light
+// camera, the bias is subtracted in light-space depth units (`z` normal, `w` slope-scaled), and
+// nine taps are compared - the same 3x3 PCF the CPU reference walks. Outside the map, behind the
+// light, or with no map bound, the answer is 1: "not proven shadowed" is lit.
+float shadowVisibility(float3 world, float nDotL) {
+    if (shadowParameters.x < 0.5) {
+        return 1.0;
+    }
+    const float4 clip = mul(lightViewProjection, float4(world, 1.0));
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    const float3 ndc = clip.xyz / clip.w;
+    const float2 uv = ndc.xy * 0.5 + 0.5;
+    const float receiverDepth = ndc.z * 0.5 + 0.5;
+    if (any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0)) || receiverDepth < 0.0 ||
+        receiverDepth > 1.0) {
+        return 1.0;
+    }
+    const float bias = max(shadowParameters.z, 0.0) +
+                       max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
+    const float compare = receiverDepth - bias;
+    const float texel = shadowParameters.y;
+    float lit = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            const float stored = shadowMap.SampleLevel(shadowSampler, uv + float2(x, y) * texel, 0);
+            lit += compare <= stored ? 1.0 : 0.0;
+        }
+    }
+    return lit / 9.0;
+}
+
 float4 main(VsOutput input) : SV_Target {
     // §3.3's albedo product: baseColourFactor x base-colour texture x vertex colour. There is no
     // texture yet, so this is the factor times the interpolated vertex colour.
@@ -131,6 +175,10 @@ float4 main(VsOutput input) : SV_Target {
     const float vDotH = saturate(dot(v, h));
     const float alpha = ggxAlpha(roughness);
     const float3 f0 = lerp(kDielectricF0.xxx, albedo, metallic);
+    // The direct term's visibility (step 4). The ambient term is *not* scaled: it stands in for the
+    // environment, which a single directional map does not describe - `Material::shade` says the
+    // same, and `[shading]` pins both sides.
+    const float visibility = shadowVisibility(input.worldPosition, nDotL);
 
     // The ambient term is albedo * ambient without a 1/pi: it stands in for the integral over a
     // uniform environment, which is what makes a white surface in a white room return white.
@@ -143,7 +191,7 @@ float4 main(VsOutput input) : SV_Target {
         // (1 - F) is the energy split: what the specular lobe reflects is not re-emitted diffusely.
         const float3 diffuse =
             (1.0 - f) * (1.0 - metallic) * albedo * (kPiInverse * pow(nDotL, kLambertExponent));
-        radiance += (diffuse + specular) * (nDotL * lightColour.rgb);
+        radiance += (diffuse + specular) * (nDotL * visibility * lightColour.rgb);
     }
     return float4(radiance, opacity);
 }

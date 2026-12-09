@@ -18,6 +18,7 @@
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <algorithm>
@@ -203,6 +204,28 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->uniformBuffers[2].size == sizeof(Lotte::Material::SurfaceConstants));
 	CHECK(op.bindingLayout->uniformBuffers[2].stages == Kld::ShaderStage::Fragment);
 
+	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
+	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
+	REQUIRE(op.bindingLayout->sampledTextureCount == 1);
+	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
+	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
+	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
+	CHECK(op.bindingLayout->sampledTextures[0].stages == Kld::ShaderStage::Fragment);
+	REQUIRE(op.bindingLayout->samplerCount == 1);
+	REQUIRE(op.bindingLayout->samplers != nullptr);
+	CHECK(op.bindingLayout->samplers[0].slot == 0);
+	CHECK(op.bindingLayout->samplers[0].stages == Kld::ShaderStage::Fragment);
+	// The nearest-filter sampler the depth comparison needs.
+	const Kld::GfxOp* sampler = nullptr;
+	for (const Kld::GfxOp& candidate : ops) {
+		if (candidate.opcode == Kld::Opcode::CreateSampler) {
+			sampler = &candidate;
+			break;
+		}
+	}
+	REQUIRE(sampler != nullptr);
+	CHECK(sampler->opt.opCreateSampler.filtering == Kld::SamplerFiltering::NEAREST);
+
 	// Nothing has been drawn yet, and neither block has been uploaded.
 	CHECK(findOp(ops, Kld::Opcode::BeginRenderPass) == ops.size());
 	CHECK(pass.frameUniformBuffer() == 0);
@@ -233,10 +256,18 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 	REQUIRE(ops.size() > before);
 
 	const std::vector<Kld::Opcode> expected {
-		Kld::Opcode::BeginRenderPass,	Kld::Opcode::SetViewport,	  Kld::Opcode::BindPipeline,
-		Kld::Opcode::BindVertexBuffer,	Kld::Opcode::BindIndexBuffer,
-		Kld::Opcode::BindUniformBuffer, Kld::Opcode::BindUniformBuffer,
-		Kld::Opcode::DrawIndexedTriangles, Kld::Opcode::EndRenderPass,
+		Kld::Opcode::BeginRenderPass,
+		Kld::Opcode::SetViewport,
+		Kld::Opcode::BindPipeline,
+		Kld::Opcode::BindVertexBuffer,
+		Kld::Opcode::BindIndexBuffer,
+		// The shadow map's texture unit and sampler, bound before the blocks they are read with.
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindUniformBuffer,
+		Kld::Opcode::BindUniformBuffer,
+		Kld::Opcode::DrawIndexedTriangles,
+		Kld::Opcode::EndRenderPass,
 	};
 	CHECK(opcodesUntil(ops, before, Kld::Opcode::EndRenderPass) == expected);
 
@@ -311,8 +342,8 @@ TEST_CASE("A uniform block is uploaded once and again only when it changes", "[f
 	const auto uploadsOf = [](std::uint32_t size) {
 		return [size](const std::vector<Kld::GfxOp>& ops) {
 			return std::count_if(ops.begin(), ops.end(), [size](const Kld::GfxOp& op) {
-				// The policy matters: a 112-byte quad vertex buffer is the same size as the frame
-				// block, and a size-only filter would count it.
+				// The policy matters: a vertex buffer can be any size, and a size-only filter
+				// would count one that happens to match the block's byte count.
 				return op.opcode == Kld::Opcode::CreateBufferObject
 					   && op.opt.opCreateBufferObject.policy == Kld::BUFFER_USAGE_UNIFORM
 					   && op.opt.opCreateBufferObject.size == size;
@@ -428,4 +459,65 @@ TEST_CASE("A non-skinned pass refuses a palette", "[forwardpass][skin]")
 
 	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
 							 uploaded.view(mesh), drawRangesOf(mesh).front(), palette));
+}
+
+TEST_CASE("The shadow map is bound at texture slot 0, or a lit fallback is", "[forwardpass][shadow]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 32;
+	targetDescription.height = 32;
+	const RenderTarget target = RenderTarget::create(factory, targetDescription);
+
+	// A frame whose shadow block was filled by the map: the pass binds the *caller's* depth image.
+	Lotte::Gfx::DirectionalShadowMapDescription shadowDescription;
+	shadowDescription.resolution = 8;
+	Lotte::Gfx::DirectionalShadowMap map(shadowDescription);
+	RenderTargetDescription shadowTarget;
+	shadowTarget.width = 8;
+	shadowTarget.height = 8;
+	shadowTarget.depth = true;
+	const RenderTarget shadow = RenderTarget::create(factory, shadowTarget);
+	FrameUniforms frame = frameFromPlusZ();
+	map.applyTo(frame);
+	REQUIRE(frame.shadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.lightViewProjection == map.lightViewProjection());
+	CHECK(frame.shadowParameters.y == Catch::Approx(1.0f / 8.0f));
+
+	pass.record(target, frame, Lotte::Material::SurfaceConstants {}, view, range,
+				shadow.depthImage().id());
+	const std::vector<Kld::GfxOp> withMap = writeOps(commands);
+	const Kld::GfxOp* bind = nullptr;
+	for (const Kld::GfxOp& op : withMap) {
+		if (op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.slot == 0) {
+			bind = &op;
+		}
+	}
+	REQUIRE(bind != nullptr);
+	CHECK(bind->opt.opBindTexture.texture == shadow.depthImage().id());
+	CHECK(bind->opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
+
+	// A frame without a map still binds a descriptor - a 1x1 texture holding 1.0 - because a declared
+	// binding without a resource is undefined behaviour on Vulkan, not an ignored fetch.
+	const std::size_t before = writeOps(commands).size();
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range);
+	const std::vector<Kld::GfxOp> withoutMap = writeOps(commands);
+	const Kld::GfxOp* fallback = nullptr;
+	for (std::size_t at = before; at < withoutMap.size(); ++at) {
+		if (withoutMap[at].opcode == Kld::Opcode::BindTexture) {
+			fallback = &withoutMap[at];
+		}
+	}
+	REQUIRE(fallback != nullptr);
+	CHECK(fallback->opt.opBindTexture.texture != 0);
+	CHECK(fallback->opt.opBindTexture.texture != shadow.depthImage().id());
+	CHECK(fallback->opt.opBindTexture.slot == 0);
 }

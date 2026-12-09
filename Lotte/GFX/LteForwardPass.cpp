@@ -13,9 +13,11 @@ namespace {
 bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 {
 	return left.viewProjection == right.viewProjection &&
+		   left.lightViewProjection == right.lightViewProjection &&
 		   left.lightDirection == right.lightDirection &&
 		   left.lightColour == right.lightColour && left.ambient == right.ambient &&
-		   left.cameraPosition == right.cameraPosition;
+		   left.cameraPosition == right.cameraPosition &&
+		   left.shadowParameters == right.shadowParameters;
 }
 
 /// @brief True when two surface blocks carry the same values.
@@ -56,6 +58,21 @@ struct ForwardPass::Layout {
 		Kld::UniformBufferBindingLayout {
 			1, static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::ShaderStage::Fragment },
+	} };
+	/**
+	 * @brief The shadow map's texture unit and its sampler, both read by the fragment stage.
+	 *
+	 * One row each: the fragment module declares `Texture2D` at `[[vk::binding(0, 0)]]` and its
+	 * `SamplerState` at `[[vk::binding(0, 1)]]`, which is exactly the "*slot* in set 0 / set 1"
+	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
+	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
+	 */
+	std::array<Kld::SampledTextureBindingLayout, 1> sampledTextures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
 	} };
 	/**
 	 * @brief The optional joint-palette storage block: one `mat4` per joint, read by the vertex
@@ -108,6 +125,11 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
 	layout->binding.uniformBufferCount =
 		static_cast<std::uint32_t>(layout->uniformBuffers.size());
+	layout->binding.sampledTextures = layout->sampledTextures.data();
+	layout->binding.sampledTextureCount =
+		static_cast<std::uint32_t>(layout->sampledTextures.size());
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
 	if (skinned) {
 		// Storage buffers live in set 3; the shader declares `[[vk::binding(0, 3)]]`.
 		layout->binding.storageBuffers = layout->storageBuffers.data();
@@ -119,6 +141,10 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 		"LotteForwardPass", layout->binaries.data(),
 		static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
 		&layout->binding);
+	// Nearest for the depth comparison - a filtered depth fetch would average the stored depths and
+	// turn every caster's silhouette into a ramp the bias was never tuned for.
+	pass.shadowSampler_ =
+		factory.createSampler(Kld::SamplerFiltering::NEAREST, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	return pass;
 }
 
@@ -151,9 +177,10 @@ void ForwardPass::uploadSurface(const Material::SurfaceConstants& surface)
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const Material::SurfaceConstants& surface, const MeshView& mesh,
-						 const MeshDrawRange& range, const RenderPassOptions& options)
+						 const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+						 const RenderPassOptions& options)
 {
-	recordDraw(target, frame, surface, mesh, range, nullptr, options);
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMap, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -161,13 +188,30 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const MeshDrawRange& range, UploadedSkinPalette& palette,
 						 const RenderPassOptions& options)
 {
-	recordDraw(target, frame, surface, mesh, range, &palette, options);
+	// The skinned path has no shadow overload yet: a skinned caster needs the palette bound in the
+	// shadow pass too, which is a change to `ShadowPass`, not a second argument here.
+	recordDraw(target, frame, surface, mesh, range, &palette, 0, options);
+}
+
+Kld::HandleId ForwardPass::shadowTexture(Kld::HandleId shadowDepthMap)
+{
+	if (shadowDepthMap != 0) {
+		return shadowDepthMap;
+	}
+	if (!shadowFallback_) {
+		// The texel is `1.0`, the depth of "nothing was rendered here", so a shader that ignored
+		// `shadowParameters.x` would still read a lit surface rather than a black one.
+		shadowFallbackData_ = std::make_shared<float>(1.0f);
+		shadowFallback_.emplace(factory_->createTexture2D(
+			Kld::TextureFormat::R32F, 1, 1, shadowFallbackData_.get()));
+	}
+	return shadowFallback_->id();
 }
 
 void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 							 const Material::SurfaceConstants& surface, const MeshView& mesh,
 							 const MeshDrawRange& range, UploadedSkinPalette* palette,
-							 const RenderPassOptions& options)
+							 Kld::HandleId shadowDepthMap, const RenderPassOptions& options)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ForwardPass: the pass is invalid");
@@ -185,6 +229,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	}
 	uploadFrame(frame);
 	uploadSurface(surface);
+	// A texture cannot be created inside a render pass either, so the fallback (if this frame needs
+	// one) is recorded before the pass opens, exactly like the two uniform uploads.
+	const Kld::HandleId shadow = shadowTexture(shadowDepthMap);
 
 	CommandBuffer& commands = factory_->commands();
 	// The palette update is recorded before the pass opens, like the uniform uploads: a buffer
@@ -205,6 +252,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipelineHandle_.id() } } });
 	// One recorder for the mesh bindings, shared with every other draw path in this tree.
 	Lotte::Gfx::recordBind(commands, mesh);
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, shadow, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, shadowSampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, frameBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(
