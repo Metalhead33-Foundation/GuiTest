@@ -273,6 +273,14 @@ of the six bitwise operations have no ES enum.
   per-shader one, and copying the directory to another machine must miss. The measured
   behaviour and the failure rules are in
   [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md) §1-§3.
+- **A merged image/sampler keeps the binding its shader declared.** SPIRV-Cross numbers the
+  combined variables of `build_combined_image_samplers()` in the order it discovers them and
+  drops the author's `Binding` decoration, which is invisible for a one-texture shader and wrong
+  for a two-texture one: a pass that binds its textures at units 0 and 1 could find them swapped,
+  and the symptom is a surface drawn with the wrong map (a depth texture sampled as colour reads
+  `(1, 0, 0, 1)`, so the picture comes out red). `GlSpirvShader` copies the image's binding onto
+  the merged variable for that reason - OpenGL has no descriptor sets, so a binding *is* a
+  texture unit.
 - **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
   dialect rather than temporary.
 - **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded

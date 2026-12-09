@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include "Headless.hpp"
+#include "SceneView.hpp"
 
 namespace JS {
 class Core;
@@ -218,6 +219,36 @@ private:
 	glm::uvec2 swapchainResize = glm::uvec2(0u);
 	/** @brief Frames to render before @ref pendingCapture is taken; the swapchain needs one. */
 	int pendingCaptureDelay = 0;
+
+	/** @brief What the demonstration level view is doing. */
+	enum class SceneState : std::uint8_t { None, Playing };
+	/// @brief The state of the demonstration view. */
+	SceneState sceneState = SceneState::None;
+	/// @brief The status line shown while the scene is open. */
+	std::string sceneStatus;
+	/// @brief The 3D scene, once "New Game" opened one. */
+	std::unique_ptr<Sandbox::SceneView> sceneView;
+	/// @brief Movement keys held this frame (scancodes, so the binding follows the keys). */
+	bool levelForward = false;
+	/// @brief See @ref levelForward. */
+	bool levelBack = false;
+	/// @brief See @ref levelForward. */
+	bool levelLeft = false;
+	/// @brief See @ref levelForward. */
+	bool levelRight = false;
+	/// @brief See @ref levelForward. */
+	bool levelUp = false;
+	/// @brief See @ref levelForward. */
+	bool levelDown = false;
+	/// @brief Shift held: the camera moves faster. */
+	bool levelFast = false;
+
+	/** @brief Opens the empty 3D scene and hands it the camera controls. */
+	void startScene();
+	/** @brief Leaves the scene and clears its status text. */
+	void stopScene();
+	/** @brief Puts @ref sceneStatus on screen through the rich-text path, if a font exists. */
+	void showSceneStatus();
 public:
 	GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys,
 			   Sandbox::HeadlessOptions headless = {});

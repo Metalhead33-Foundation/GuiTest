@@ -268,6 +268,63 @@ and the audio callback reads that map independently of the script.
 own finalizer deletes. The legacy `shared_ptr<void>` id table is gone: it hid the type, required a
 mutex for every access and could not be reasoned about.
 
+## Running it safely
+
+A run starts with two guards, both visible in the log's first lines:
+
+- **A memory cap.** `main()` sets `RLIMIT_AS`, so a runaway allocation fails inside this process
+  instead of pushing the machine into swap. The default is 6 GiB - far above what the program
+  needs, because an address-space cap counts what the graphics driver and the script engine
+  *reserve*, not what they touch - and `--memory-limit=<MiB>` overrides it.
+- **The OpenGL backend.** `[Graphics] sBackendLibrary` defaults to `libKaldiGL.so`; Vulkan is
+  opt-in by naming `libKaldiVK.so`. The `Kaldi HAL ... via OpenGL Renderer` line confirms which
+  one a run actually got.
+
+Settings live in `overwrite/config.ini` inside the run directory: written on exit, read on start,
+before anything asks for a value. Everything the interface exposes - volumes, video mode, the
+player's name - comes from there, so what a session changes is what the next session sees.
+
+## The 3D scene ("New Game")
+
+"New Game" opens an **empty 3D scene**: a checkerboard reference floor under a sky clear, with a
+free-fly camera. The menu disappears while it is open and Esc brings it back. It exists to
+demonstrate that the renderer, the depth buffer, the offscreen target and camera movement work,
+not to ship content - there is no map, no asset and no loader in the path.
+
+| Control | Effect |
+|---|---|
+| `W` `A` `S` `D` | Move in the camera's own frame (scancodes, so an AZERTY keyboard works) |
+| `Q` / `E` | Down / up |
+| `Shift` | Move faster |
+| mouse | Look; the pitch stops just short of vertical |
+| `Esc` | Leave the scene and show the menu again (press only - the release does nothing) |
+
+The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
+a demo that pretended to have them would be mistaken for one.
+
+### How it is built
+
+| Need | Existing type used |
+|---|---|
+| colour + depth to draw into | `Gfx::RenderTarget` (offscreen, sampleable) |
+| the draw, its pipeline and its depth test | `Gfx::ForwardPass` |
+| the floor's vertices and indices | `Gfx::MeshData`, `uploadMesh`, `MeshView` |
+| the projection | `Gfx::Camera` + `ClipSpaceConventions` |
+| presenting it | one `Gui::TexturedQuad` of the target's colour image, through the interface renderer |
+
+The shell presents the scene by drawing that colour image as a single quad and then rectangles the
+interface on top - the level pass, the quad and the draw order are the whole of it. Because a
+render pass in Kaldi is a state change rather than a stack, the shell rebinds the window and turns
+the depth test off again before the interface draws; a leftover scissor from the interface's own
+flush would otherwise clip a level pass to the last widget's rectangle.
+
+### The BSP reader is still here
+
+`BspLevel.cpp` - a reader for one legacy BSP flavour - is kept in the tree, unused, together with
+its `UnitTests "[bsp]"` cases. Nothing in the application path touches it: the scene above needs no
+archive at all. It is retained only because it may be wanted again; when it is not, deleting the
+three files and the test has no other consequence.
+
 ## Scripted runs (`--headless`)
 
 ```sh

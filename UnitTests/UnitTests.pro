@@ -77,6 +77,9 @@ SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
+# The demonstration level reader is a parser like the theme and localization loaders: it is
+# compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
+SOURCES += ../Sandbox/BspLevel.cpp
 # The SPIR-V node graph serializer is JSON, so it lives in the Sandbox by the same rule;
 # the round-trip test compiles the real codec instead of a copy of it.
 SOURCES += ../Sandbox/SpirvGraphJson.cpp
@@ -441,6 +444,7 @@ SOURCES += \
     tests/PingPongTests.cpp \
     tests/BufferDeviceTests.cpp \
     tests/CompressedTextureTests.cpp \
+    tests/BspLevelTests.cpp \
     tests/ColorGradingTests.cpp \
     tests/MaterialSeamTests.cpp \
     tests/RenderSeamTests.cpp \

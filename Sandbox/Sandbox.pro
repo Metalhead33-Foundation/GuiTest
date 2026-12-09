@@ -41,6 +41,8 @@ INCLUDEPATH += $$PWD/..
 
 SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
+    BspLevel.cpp \
+    SceneView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
     Headless.cpp \
@@ -67,6 +69,8 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/Util/JsRandom.cpp
 HEADERS += sandbox.hpp \
     AppSystem.hpp \
+    BspLevel.hpp \
+    SceneView.hpp \
     AudioLock.hpp \
     GameSystem.hpp \
     GuiScene.hpp \

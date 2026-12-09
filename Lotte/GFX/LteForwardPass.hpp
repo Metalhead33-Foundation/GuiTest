@@ -220,6 +220,26 @@ public:
 				const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one pass and one *textured* draw into a target.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind; its layout should carry `TexCoord0`.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMap The shadow target's depth image, or `0`.
+	 * @param baseColourTexture The material's base-colour texture, or `0` for the white fallback.
+	 * @param options Clear choices of the pass.
+	 *
+	 * The albedo product is `baseColourFactor * baseColourTexture * vertexColour`, which is what the
+	 * fragment module documents; the fallback makes the texture optional, so this is an overload
+	 * rather than a required argument everywhere.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+				Kld::HandleId baseColourTexture, const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one pass and one draw into a target, without a shadow map.
 	 * @param target Target whose pass brackets the draw.
 	 * @param frame Camera and lights for this frame.
@@ -285,11 +305,14 @@ private:
 	void uploadSurface(const Material::SurfaceConstants& surface);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
+	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
+	Kld::HandleId baseTexture(Kld::HandleId baseColourTexture);
 	/// @brief Shared recording path; @p palette is null for an unskinned draw.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
-					Kld::HandleId shadowDepthMap, const RenderPassOptions& options);
+					Kld::HandleId shadowDepthMap, Kld::HandleId baseColourTexture,
+					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
 	/// @brief Owns the SPIR-V words and the vertex attributes the created pipeline points at.
@@ -313,6 +336,14 @@ private:
 	std::optional<Texture> shadowFallback_;
 	/// @brief What @ref shadowFallback_'s texel points at; the upload reads it at submission.
 	std::shared_ptr<float> shadowFallbackData_;
+	/// @brief The sampler every base-colour lookup uses: linear filtering, wrapping. A level's
+	///        textures tile, and the shadow sampler's nearest/clamp would turn a tiled wall into
+	///        a smear of its edge texels.
+	Sampler baseSampler_;
+	/// @brief 1x1 white texture bound when the material names no base-colour texture.
+	std::optional<Texture> baseFallback_;
+	/// @brief What @ref baseFallback_'s texel points at.
+	std::shared_ptr<glm::fvec4> baseFallbackData_;
 };
 
 } // namespace Gfx

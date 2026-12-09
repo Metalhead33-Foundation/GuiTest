@@ -30,6 +30,14 @@
 [[vk::binding(0, 0)]] Texture2D<float> shadowMap : register(t0);
 [[vk::binding(0, 1)]] SamplerState shadowSampler : register(s0);
 
+// The material's base-colour texture, and its own sampler: a level's textures want linear filtering
+// and wrapping, the shadow lookup wants nearest and clamping, so one sampler cannot serve both.
+// `ForwardPass` binds a 1x1 white texel when the material has no texture, which is the neutral
+// element of the albedo product below - that is what makes the binding optional without a second
+// shader variant.
+[[vk::binding(1, 0)]] Texture2D<float4> baseColourTexture : register(t1);
+[[vk::binding(1, 1)]] SamplerState baseSampler : register(s1);
+
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
 // (a), a flag word whose `x` is "unlit", then the surface parameters - `x` metallic, `y` perceptual
 // roughness, `z` normal scale. A `bool` cannot live in a uniform block, and a `uint4`/`float4` is
@@ -46,6 +54,9 @@ struct VsOutput {
     float3 normal : TEXCOORD0;
     float4 colour : TEXCOORD1;
     float3 worldPosition : TEXCOORD2;
+    // The base-colour coordinates the vertex stage forwards (`lambert.vert` writes them at
+    // location 3, which this semantic names in the same order).
+    float2 uv : TEXCOORD3;
 };
 
 // 1/pi: a Lambertian BRDF is albedo/pi, which is what makes a white surface under a uniform white
@@ -136,7 +147,8 @@ float shadowVisibility(float3 world, float nDotL) {
 float4 main(VsOutput input) : SV_Target {
     // §3.3's albedo product: baseColourFactor x base-colour texture x vertex colour. There is no
     // texture yet, so this is the factor times the interpolated vertex colour.
-    const float3 albedo = saturate(surface.baseColour.rgb * input.colour.rgb);
+    const float3 albedo = saturate(surface.baseColour.rgb *
+        baseColourTexture.Sample(baseSampler, input.uv).rgb * input.colour.rgb);
     const float opacity = saturate(surface.baseColour.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.

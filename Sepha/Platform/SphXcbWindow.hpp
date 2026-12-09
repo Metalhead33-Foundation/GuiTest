@@ -90,6 +90,7 @@ public:
 	bool isFullscreen() const override;
 	/** @brief Creates a 1x1 blank cursor and selects it, or restores the default. */
 	void setCursorVisible(bool visible) override;
+	void setRelativePointerMode(bool enabled) override;
 	/** @brief Bookkeeping only: composition is not wired up yet. */
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */

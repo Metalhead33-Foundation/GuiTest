@@ -126,6 +126,12 @@ struct X11Window::Impl {
 	int lastPointerY = 0;
 	/** @brief True once a motion event has been seen. */
 	bool hasPointer = false;
+	/** @brief True while the pointer is held in relative mode (`setRelativePointerMode`). */
+	bool relativePointer_ = false;
+	/** @brief The point the pointer is warped back to while relative mode is on. */
+	int relativeX_ = 0;
+	/** @brief See @ref relativeX_. */
+	int relativeY_ = 0;
 	/** @brief Server time of the last button press, for multi-click counting. */
 	Time lastClickTime = 0;
 	/** @brief Pointer position of the last button press. */
@@ -552,14 +558,38 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			}
 			break;
 		case MotionNotify: {
-			const int x = xevent.xmotion.x;
-			const int y = xevent.xmotion.y;
+			int x = xevent.xmotion.x;
+			int y = xevent.xmotion.y;
+			const int reportedX = x;
+			const int reportedY = y;
+			if (relativePointer_) {
+				// A warp makes the server send *another* motion event, which would warp again: a feedback
+				// loop that floods this queue and pins the pointer at the centre for ever. So the echo of
+				// our own warp is recognised - a motion that lands on the centre we chose - and dropped
+				// without emitting anything. Only real movement is warped back.
+				const bool echo = std::abs(reportedX - relativeX_) <= 1 && std::abs(reportedY - relativeY_) <= 1;
+				if (echo) {
+					lastPointerX = reportedX;
+					lastPointerY = reportedY;
+					hasPointer = true;
+					break;
+				}
+				x = relativeX_;
+				y = relativeY_;
+				XWarpPointer(display, None, window, 0, 0, 0, 0, relativeX_, relativeY_);
+				XFlush(display);
+			}
 			Event event;
 			event.kind = EventKind::MouseMove;
 			event.mouseMove.x = x;
 			event.mouseMove.y = y;
-			event.mouseMove.dx = hasPointer ? x - lastPointerX : 0;
-			event.mouseMove.dy = hasPointer ? y - lastPointerY : 0;
+			event.mouseMove.dx = hasPointer ? reportedX - lastPointerX : 0;
+			event.mouseMove.dy = hasPointer ? reportedY - lastPointerY : 0;
+			// A flood guard: a pointer that is being warped can, in the worst case, produce events
+			// faster than the host drains them. Dropping motion is the right answer - the newest
+			// position is the one that matters - and it keeps the queue from growing without bound.
+			if (ready.size() > 1024)
+				break;
 			event.mouseMove.modifiers = x11::modifiersFromState(xevent.xmotion.state);
 			lastPointerX = x;
 			lastPointerY = y;
@@ -837,6 +867,29 @@ void X11Window::setCursorVisible(bool visible)
 		XFreePixmap(impl_->display, pixmap);
 	}
 	XDefineCursor(impl_->display, impl_->window, impl_->blankCursor);
+	XFlush(impl_->display);
+}
+
+void X11Window::setRelativePointerMode(bool enabled)
+{
+	if (!isValid()) {
+		return;
+	}
+	impl_->relativePointer_ = enabled;
+	if (!enabled) {
+		return;
+	}
+	// Re-centre from here on. The first warp also fixes where the deltas are measured from, so a
+	// host that was reading absolute positions does not see one enormous jump across the window.
+	XWindowAttributes attributes {};
+	if (XGetWindowAttributes(impl_->display, impl_->window, &attributes) == 0) {
+		return;
+	}
+	impl_->relativeX_ = attributes.width / 2;
+	impl_->relativeY_ = attributes.height / 2;
+	impl_->hasPointer = false;
+	XWarpPointer(impl_->display, None, impl_->window, 0, 0, 0, 0, impl_->relativeX_,
+			 impl_->relativeY_);
 	XFlush(impl_->display);
 }
 

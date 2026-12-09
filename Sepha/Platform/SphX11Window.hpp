@@ -97,6 +97,7 @@ public:
 	bool isFullscreen() const override;
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
+	void setRelativePointerMode(bool enabled) override;
 	/** @brief Bookkeeping only: XIM composition is not wired up yet. */
 	/** @brief Toggles composition and moves the input-context focus with it. */
 	void setTextInputEnabled(bool enabled) override;

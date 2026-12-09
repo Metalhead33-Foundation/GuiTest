@@ -111,6 +111,17 @@ struct ScriptHost {
 	std::function<void()> requestQuit;
 
 	/**
+	 * @brief Asks the application to open its 3D scene.
+	 *
+	 * "New Game" asks for it here because the scene, the camera and the frame are the
+	 * application's, not the script's; the script's whole part is the call (and the menu it hides,
+	 * which the shell does by not drawing the interface while the scene is up). An empty function
+	 * leaves the menu entry inert.
+	 */
+	std::function<void()> requestNewGame;
+
+
+	/**
 	 * @brief Asks the application to switch between fullscreen and windowed mode.
 	 *
 	 * Set by the application, because only it owns the window and the render target that has to

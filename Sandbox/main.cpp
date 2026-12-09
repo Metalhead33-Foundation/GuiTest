@@ -13,6 +13,12 @@
 #include <vector>
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
 #include "JS/JsCore.hpp"
+#include <filesystem>
+#include <algorithm>
+#include <cstdio>
+#include <sys/resource.h>
+
+const char *mountPathFormatForPrintf = "Mounting \"%s\"\n";
 
 int main(int argc, char *argv[])
 {
@@ -21,6 +27,27 @@ int main(int argc, char *argv[])
 	// command-line arguments at all, so this is now only politeness - but it is the kind that keeps
 	// a `--steps` path from reaching a backend that might grow one.
 	Sandbox::HeadlessOptions headless = Sandbox::parseHeadlessArguments(argc, argv);
+	// A hard cap on this process address space. A playground that loads a handful of shared
+	// libraries has no business reserving memory until the machine swaps itself to death: crossing
+	// this line fails one allocation here, with a message, instead of taking the desktop with it.
+	// `--memory-limit=<MiB>` raises or lowers it. The default is deliberately far above this
+	// program's actual needs: an address-space cap counts what the graphics driver and the
+	// script engine *reserve*, not what they touch, and both reserve gigabytes.
+	{
+		long megabytes = 6144;
+		for (int index = 1; index < argc; ++index) {
+			const std::string argument = argv[index] != nullptr ? argv[index] : "";
+			if (argument.rfind("--memory-limit=", 0) == 0)
+				megabytes = std::max(256L, std::atol(argument.c_str() + 15));
+		}
+		const rlim_t bytes = static_cast<rlim_t>(megabytes) * 1024u * 1024u;
+		const rlimit limit { bytes, bytes };
+		if (setrlimit(RLIMIT_AS, &limit) == 0)
+			std::printf("Memory: address space capped at %ld MiB (--memory-limit=<MiB> to change)\n",
+						megabytes);
+		else
+			std::perror("Memory: setrlimit(RLIMIT_AS)");
+	}
 	PhysFS::System::init(argv[0]);
 	JS::Core::inintializeJs();
 	// Before the window exists, not after: the backend picks its driver and its display the first
@@ -33,9 +60,15 @@ int main(int argc, char *argv[])
 	PhysFS::System physfsSystem;
 	std::string writepath = std::string(physfsSystem.getBaseDir()) + physfsSystem.separator() + "overwrite";
 	physfsSystem.setWriteDir(writepath.c_str());
+	std::printf(mountPathFormatForPrintf, writepath.c_str());
 	physfsSystem.mount(physfsSystem.getBaseDir(),"/");
+	std::printf(mountPathFormatForPrintf, "");
 	physfsSystem.mount(writepath.c_str(),"/");
 	Euph::Conf::Configuration config;
+	// The saved settings, read *after* the write directory is on the search path (above) and before
+	// anything asks for one. Removing this block is invisible until the next launch: every setting
+	// silently falls back to its default while the file on disk still holds the real values, which
+	// is exactly how the master volume came to reset itself to 100% on every start.
 	{
 		auto inifile = physfsSystem.open("config.ini", Elv::Io::Mode::READ);
 
@@ -44,19 +77,26 @@ int main(int argc, char *argv[])
 			std::istream stream(&buf);
 			stream.seekg(0);
 			config.fromString(stream);
+		} else {
+			std::cout << "Setup: no config.ini yet; starting from the defaults" << std::endl;
 		}
 	}
+	// Extra mount points from the configuration: semicolon-separated directories, each mounted at
+	// the filesystem root. This is how a machine adds asset directories without a rebuild.
 	{
 		std::string paths = std::string(config.getString("Game","sModPaths"));
 		std::string token;
 		std::stringstream ss(paths);
-		// Extract tokens separated by semicolons
 		while (getline(ss, token, ';')) {
+			if (token.empty())
+				continue;
+			std::printf(mountPathFormatForPrintf, token.c_str());
 			physfsSystem.mount(token.c_str(),"");
 		}
-
 	}
+	std::printf(mountPathFormatForPrintf, "/home/legacy/blenda");
 	physfsSystem.mount("/home/legacy/blenda","/");
+	std::printf(mountPathFormatForPrintf, "/home/legacy/zene/GameMusic/Unreal Tournament/mod");
 	physfsSystem.mount("/home/legacy/zene/GameMusic/Unreal Tournament/mod","/music");
 	// Offline shader path (see `Sandbox.pro`): `dxc` compiles
 	// `shaders/offline_smoke.hlsl` during the build, and this reads the blob back, so

@@ -1,4 +1,5 @@
 #include "GameSystem.hpp"
+#include <Kaldi/KaldiOperation.hpp>
 #include "Headless.hpp"
 #include "Log.hpp"
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
@@ -343,6 +344,9 @@ void GameSystem::startGraphics()
 		// The default is the GL backend rather than Vulkan: it is the one that runs on Mesa's
 		// software rasteriser without a driver-specific setup, which is what a playground (and a
 		// headless capture) wants first. A config.ini can still name any backend soname.
+		// Default is the OpenGL backend on purpose: it is the one this playground is developed
+		// against, and it has no device-memory pool of its own to exhaust. The configuration still
+		// selects another one (`libKaldiVK.so`, `libKaldiGLES.so`) when it names one.
 		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
 	// The configuration parses numbers in base 10, so the packed colour travels as a
 	// string: "0xAARRGGBB" or "AARRGGBB", whichever reads better in the ini file.
@@ -676,6 +680,8 @@ void GameSystem::startScript()
 	scriptHost->soundPlayer = soundPlayer.get();
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [this] { requestQuit(); };
+	// The demonstration level: the menu asks, the application loads and presents.
+	scriptHost->requestNewGame = [this] { startScene(); };
 	// The window is the application's, not the script's: the host gets the one operation a
 	// settings screen needs and nothing else. The window manager answers a mode switch by resizing
 	// the drawable, and `handleWindowEvent()` turns that `Resized` event into a new GUI resolution
@@ -778,6 +784,13 @@ void GameSystem::startScript()
 
 void GameSystem::updateLogic(float deltaSeconds)
 {
+	if (sceneState == SceneState::Playing && sceneView) {
+		const float speed = (levelFast ? 1400.0f : 420.0f) * deltaSeconds;
+		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
+		const float right = (levelRight ? 1.0f : 0.0f) - (levelLeft ? 1.0f : 0.0f);
+		const float up = (levelUp ? 1.0f : 0.0f) - (levelDown ? 1.0f : 0.0f);
+		sceneView->camera().move(forward * speed, right * speed, up * speed);
+	}
 	// A one-shot voice stops itself when its buffer runs out; somebody has to take it
 	// out of the mixer, and that somebody is the frame thread.
 	if (soundPlayer) {
@@ -1143,9 +1156,49 @@ void GameSystem::render(float deltaSeconds)
 		return;
 	}
 	guiRenderer->beginFrame();
+	// A level replaces the menu instead of sitting under it: the widgets keep their state and are
+	// simply not drawn, which is what makes Esc return to the menu the player left. The status line
+	// is not a widget - it is the text block below - so it keeps drawing over the picture.
+	const bool drawInterface = sceneState != SceneState::Playing;
+	if (sceneState == SceneState::Playing && sceneView && sceneView->isValid()) {
+		if (sceneView->width() != std::uint16_t(windowPixels.x) ||
+			sceneView->height() != std::uint16_t(windowPixels.y)) {
+			sceneView->resize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+		}
+		// The level renders into its own colour and depth target; presenting it is one textured quad
+		// through the interface renderer, which is the shell's whole part in a 3D frame.
+		sceneView->render();
+		// The level's pass binds its own target and ends it without restoring anything: a render
+		// pass in Kaldi is a state *change*, not a stack. So the window is rebound here and the depth
+		// test is switched off again - the interface renderer sets the viewport, the scissor and the
+		// blend state per draw, but it says nothing about depth, and a quad tested against a depth
+		// buffer it never wrote to would be the picture silently disappearing.
+		Lotte::CommandBuffer& commands = kaldi->resources().commands();
+		commands.push({ Kld::Opcode::BindFramebuffer,
+						{ .opBindFramebuffer = { Kld::DefaultFramebuffer } } });
+		Kld::OpSetDepthStencilState depthOff {};
+		depthOff.depthTestEnabled = false;
+		depthOff.depthWriteEnabled = false;
+		depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
+		depthOff.stencilTestEnabled = false;
+		commands.push({ Kld::Opcode::SetDepthStencilState,
+						{ .opSetDepthStencilState = depthOff } });
+		Lotte::Gui::TexturedQuad screen;
+		screen.topLeft = glm::fvec2(0.0f);
+		screen.bottomRight = glm::fvec2(float(windowPixels.x), float(windowPixels.y));
+		// V is flipped: the target's row 0 is its bottom edge in the HAL's clip space, while the
+		// quad's top-left corner is where the *window's* row 0 lands. Without this the scene is
+		// presented upside down - floor over the horizon - which reads as broken geometry rather
+		// than as a flipped rectangle.
+		screen.uv[0] = glm::fvec2(0.0f, 1.0f);
+		screen.uv[1] = glm::fvec2(1.0f, 0.0f);
+		screen.binding.texture = sceneView->colourImage();
+		guiRenderer->render(screen);
+		guiRenderer->flush();
+	}
 	// The widgets first, then the text on top of them, then the cursor: the same
 	// layering the hard-coded demo used, now driven by what the script created.
-	if (guiScene) {
+	if (guiScene && drawInterface) {
 		guiScene->render(*guiRenderer);
 	}
 	// The GUI renderer batches geometry and emits it in `flush()`. The text pass records
@@ -1161,7 +1214,7 @@ void GameSystem::render(float deltaSeconds)
 			// The scene's labels are ordinary text blocks from the text pipeline's point
 			// of view: they were laid out and prepared before the frame opened, so this
 			// pass only queues them and one flush covers all of them.
-			if (guiScene) {
+			if (guiScene && drawInterface) {
 				guiScene->renderText(*textRenderer);
 			}
 			const std::size_t glyphs = textRenderer->render(sampleLayout);
@@ -1183,7 +1236,7 @@ void GameSystem::render(float deltaSeconds)
 			sampleLayout.clear();
 		}
 	}
-	if (!cursors.empty()) {
+	if (!cursors.empty() && drawInterface) {
 		if (guiScene && guiScene->hoveredPointerCursor() == Lotte::Gui::PointerCursor::Text) {
 			// The software cursor is a texture; an I-beam is three lines, so draw it directly and
 			// skip the arrow. The outline keeps it visible over light and dark fields.
@@ -1241,6 +1294,30 @@ void GameSystem::render(float deltaSeconds)
 
 void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 {
+	if (sceneState == SceneState::Playing && sceneView) {
+		// Scancodes, not characters: the binding is "the key under the finger", so it works on
+		// AZERTY too. The interface gets nothing while a level is up - its widgets are hidden, and
+		// a stray chord must not type into a field behind the picture.
+		const bool held = event.pressed && !event.repeat;
+		switch (event.scancode) {
+			case Sph::Scancode::W: levelForward = held; return;
+			case Sph::Scancode::S: levelBack = held; return;
+			case Sph::Scancode::A: levelLeft = held; return;
+			case Sph::Scancode::D: levelRight = held; return;
+			case Sph::Scancode::E: levelUp = held; return;
+			case Sph::Scancode::Q: levelDown = held; return;
+			case Sph::Scancode::LeftShift: levelFast = held; return;
+			default: break;
+		}
+		if (event.code == Sph::KeyCode::Escape && held) {
+			// Press only. The *release* of the same key used to fall through to the quit branch
+			// below, so leaving a level closed the application a frame later - which is exactly what
+			// it looked like: the menu, for a moment, then nothing.
+			stopScene();
+		}
+		// A level swallows everything else: the interface is not on screen to receive it.
+		return;
+	}
 	// The GUI sees the key first, and only when a text field has focus: everything else is the
 	// playground's. `KeyEvent` is Lotte's backend-neutral vocabulary (`LteKeyEvent.hpp`), so this
 	// mapping is the only place a window-system key meets the GUI.
@@ -1267,7 +1344,12 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 	}
 	// Escape is the "abort" of a playground session; it goes through the same path as the Exit
 	// menu entry so the configuration still gets written.
-	if (event.code == Sph::KeyCode::Escape) requestQuit();
+	if (event.code == Sph::KeyCode::Escape) {
+		// Press only, here too: a key's release is not a second order.
+		if (event.pressed && !event.repeat)
+			requestQuit();
+		return;
+	}
 	if (!event.pressed || event.repeat) return;
 	if (event.code == Sph::KeyCode::Tab && !cursors.empty()) {
 		activeCursor = (activeCursor + 1) % cursors.size();
@@ -1282,6 +1364,17 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 void GameSystem::handleMouseMotionEvent(const Sph::MouseMoveEvent& event)
 {
 	cursorPosition = glm::fvec2(float(event.x), float(event.y));
+	if (sceneState == SceneState::Playing && sceneView) {
+		// Mouse look, without pointer capture: a moved pointer turns the camera. A real game would
+		// capture and hide it; a viewer that grabs the cursor is a worse neighbour on a desktop.
+		constexpr float kLookSensitivity = 0.0022f;
+		// `dx` turns: to the right when the pointer goes right, which is `+yaw` in this camera's
+		// convention (`forward` at yaw 0 is `-Z`, and `+yaw` swings it towards `+X`, the right
+		// vector). `dy` is inverted because window coordinates grow downwards while the pitch
+		// grows upwards. Getting the first sign wrong is a camera that turns away from the hand.
+		sceneView->camera().look(float(event.dx) * kLookSensitivity,
+							 -float(event.dy) * kLookSensitivity);
+	}
 	if (guiScene) {
 		guiScene->setMousePosition(cursorPosition);
 	}
@@ -1382,3 +1475,65 @@ void GameSystem::handleQuitEvent()
 	// the order the comments in the header explain.
 }
 
+
+void GameSystem::startScene()
+{
+	if (sceneState == SceneState::Playing)
+		return;
+	if (!kaldi) {
+		sceneStatus = "No graphics context; the 3D scene cannot be created.";
+		showSceneStatus();
+		return;
+	}
+	Sandbox::SceneView view = Sandbox::SceneView::create(*kaldi, std::uint16_t(windowPixels.x),
+												std::uint16_t(windowPixels.y));
+	if (!view.isValid()) {
+		sceneStatus = "Cannot create the 3D scene: " + view.error();
+		showSceneStatus();
+		Sandbox::log("Scene: %s", view.error().c_str());
+		return;
+	}
+	sceneView = std::make_unique<Sandbox::SceneView>(std::move(view));
+	sceneState = SceneState::Playing;
+	// The camera owns the pointer while it is up: relative motion, no visible pointer. Without this
+	// the deltas stop at the window's edge and the view can only be turned as far as the screen is
+	// wide - the single worst thing about driving a camera through an interface's pointer.
+	if (window) {
+		window->setRelativePointerMode(true);
+		window->setCursorVisible(false);
+	}
+	Sandbox::log("Scene: %u triangles in the reference floor", sceneView->triangles());
+	sceneStatus = "Reference floor - WASD move, Q/E down/up, mouse looks, Esc menu";
+	showSceneStatus();
+}
+
+void GameSystem::stopScene()
+{
+	if (window) {
+		window->setRelativePointerMode(false);
+		window->setCursorVisible(true);
+	}
+	sceneView.reset();
+	sceneState = SceneState::None;
+	sceneStatus.clear();
+	levelForward = levelBack = levelLeft = levelRight = levelUp = levelDown = levelFast = false;
+	// The rich text block the status line used is the shell's, so clearing it is too.
+	sampleLayout.clear();
+	textRendered = false;
+}
+
+void GameSystem::showSceneStatus()
+{
+	if (sceneStatus.empty() || !fontReady)
+		return;
+	Sandbox::RichTextRequest request;
+	request.mml = sceneStatus;
+	request.origin = glm::fvec2(24.0f, 44.0f);
+	request.scale = 1.0f;
+	try {
+		setRichText(request);
+	} catch (const std::exception& error) {
+		// A machine without a font still flies the scene; the status line is the only casualty.
+		Sandbox::log("Scene status text disabled: %s", error.what());
+	}
+}

@@ -222,6 +222,22 @@ bool js_system_quit(JSContext* cx, unsigned argc, JS::Value* vp)
 	}, cx, argc, vp);
 }
 
+/// @brief `System.newGame()`: asks the application to open its 3D scene.
+///
+/// The path, the loading screen and the frame belong to the application; the script's whole part is
+/// this one call (and hiding its own menu, which it does in `main.js`).
+bool js_system_new_game(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		if (gHost != nullptr && gHost->requestNewGame) {
+			gHost->requestNewGame();
+		}
+		args.rval().setUndefined();
+		return true;
+	}, cx, argc, vp);
+}
+
 /// @brief `System.setConfig(section, key, value)`: writes one value into the ini model.
 ///
 /// The type comes from the value: a number becomes a float (that is how the volume keys are
@@ -332,6 +348,7 @@ void RegisterSystemClasses(JSContext* cx, const JS::HandleObject& global, Sandbo
 	JS_DefineFunction(cx, global, "loadTexture", js_system_load_texture, 1, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "setRichText", js_system_set_rich_text, 2, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "textStyle", js_system_text_style, 1, JSPROP_ENUMERATE);
+	JS_DefineFunction(cx, global, "newGame", js_system_new_game, 0, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "quit", js_system_quit, 0, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "setConfig", js_system_set_config, 3, JSPROP_ENUMERATE);
 	JS_DefineFunction(cx, global, "setFullscreen", js_system_set_fullscreen, 1,

@@ -67,12 +67,18 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 1> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 2> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
+		// The material base-colour texture (`[[vk::binding(1, 0)]]`). Declared whether or not the
+		// material has one: the pass binds a 1x1 white texel when it does not, so the albedo
+		// product is unchanged rather than needing a second shader variant.
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
 	} };
-	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+	std::array<Kld::SamplerBindingLayout, 2> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
 	} };
 	/**
 	 * @brief The optional joint-palette storage block: one `mat4` per joint, read by the vertex
@@ -145,6 +151,10 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// turn every caster's silhouette into a ramp the bias was never tuned for.
 	pass.shadowSampler_ =
 		factory.createSampler(Kld::SamplerFiltering::NEAREST, Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	// Linear and wrapping for the base colour: a level's textures tile and a nearest fetch would
+	// turn a tiled wall into blocks the size of its texels.
+	pass.baseSampler_ =
+		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::REPEAT);
 	return pass;
 }
 
@@ -180,7 +190,16 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
 						 const RenderPassOptions& options)
 {
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMap, options);
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMap, 0, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+						 const Material::SurfaceConstants& surface, const MeshView& mesh,
+						 const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+						 Kld::HandleId baseColourTexture, const RenderPassOptions& options)
+{
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMap, baseColourTexture,
+			   options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -190,7 +209,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 {
 	// The skinned path has no shadow overload yet: a skinned caster needs the palette bound in the
 	// shadow pass too, which is a change to `ShadowPass`, not a second argument here.
-	recordDraw(target, frame, surface, mesh, range, &palette, 0, options);
+	recordDraw(target, frame, surface, mesh, range, &palette, 0, 0, options);
 }
 
 Kld::HandleId ForwardPass::shadowTexture(Kld::HandleId shadowDepthMap)
@@ -208,10 +227,29 @@ Kld::HandleId ForwardPass::shadowTexture(Kld::HandleId shadowDepthMap)
 	return shadowFallback_->id();
 }
 
+Kld::HandleId ForwardPass::baseTexture(Kld::HandleId baseColourTexture)
+{
+	if (baseColourTexture != 0) {
+		return baseColourTexture;
+	}
+	if (!baseFallback_) {
+		// White is the neutral element of the albedo product: a material without a texture renders
+		// exactly what it did before this binding existed.
+		// `RGBA8U` rather than a float format: this is a colour, it is 4 bytes, and every backend
+		// in this tree has an 8-bit RGBA path - a float fallback would be a format question asked
+		// of the device for no benefit.
+		baseFallbackData_ = std::make_shared<glm::fvec4>(1.0f, 1.0f, 1.0f, 1.0f);
+		std::uint8_t white[4] { 255u, 255u, 255u, 255u };
+		baseFallback_.emplace(factory_->createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1, white));
+	}
+	return baseFallback_->id();
+}
+
 void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 							 const Material::SurfaceConstants& surface, const MeshView& mesh,
 							 const MeshDrawRange& range, UploadedSkinPalette* palette,
-							 Kld::HandleId shadowDepthMap, const RenderPassOptions& options)
+							 Kld::HandleId shadowDepthMap, Kld::HandleId baseColourTexture,
+							 const RenderPassOptions& options)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ForwardPass: the pass is invalid");
@@ -232,6 +270,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	// A texture cannot be created inside a render pass either, so the fallback (if this frame needs
 	// one) is recorded before the pass opens, exactly like the two uniform uploads.
 	const Kld::HandleId shadow = shadowTexture(shadowDepthMap);
+	const Kld::HandleId base = baseTexture(baseColourTexture);
 
 	CommandBuffer& commands = factory_->commands();
 	// The palette update is recorded before the pass opens, like the uniform uploads: a buffer
@@ -255,6 +294,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, shadow, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, shadowSampler_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 1, base, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 1, baseSampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, frameBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(

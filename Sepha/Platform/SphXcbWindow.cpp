@@ -134,6 +134,12 @@ struct XcbWindow::Impl {
 	int lastPointerY = 0;
 	/** @brief True once a motion event has been seen. */
 	bool hasPointer = false;
+	/** @brief True while the pointer is held in relative mode (`setRelativePointerMode`). */
+	bool relativePointer = false;
+	/** @brief The point the pointer is warped back to while relative mode is on. */
+	int relativeX = 0;
+	/** @brief See @ref relativeX. */
+	int relativeY = 0;
 	/** @brief Server time of the last button press, for multi-click counting. */
 	std::uint32_t lastClickTime = 0;
 	/** @brief Pointer position of the last button press. */
@@ -337,14 +343,38 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		case XCB_MOTION_NOTIFY: {
 			const auto& motion = reinterpret_cast<const xcb_motion_notify_event_t&>(raw);
-			const int x = motion.event_x;
-			const int y = motion.event_y;
+			int x = motion.event_x;
+			int y = motion.event_y;
+			const int reportedX = x;
+			const int reportedY = y;
+			if (relativePointer) {
+				// A warp makes the server send *another* motion event, which would warp again: a feedback
+				// loop that floods this queue and pins the pointer at the centre for ever. So the echo of
+				// our own warp is recognised - a motion that lands on the centre we chose - and dropped
+				// without emitting anything. Only real movement is warped back.
+				const bool echo = std::abs(reportedX - relativeX) <= 1 && std::abs(reportedY - relativeY) <= 1;
+				if (echo) {
+					lastPointerX = reportedX;
+					lastPointerY = reportedY;
+					hasPointer = true;
+					break;
+				}
+				x = relativeX;
+				y = relativeY;
+				xcb_warp_pointer(connection, XCB_NONE, window, 0, 0, 0, 0, relativeX, relativeY);
+				xcb_flush(connection);
+			}
 			Event event;
 			event.kind = EventKind::MouseMove;
 			event.mouseMove.x = x;
 			event.mouseMove.y = y;
-			event.mouseMove.dx = hasPointer ? x - lastPointerX : 0;
-			event.mouseMove.dy = hasPointer ? y - lastPointerY : 0;
+			event.mouseMove.dx = hasPointer ? reportedX - lastPointerX : 0;
+			event.mouseMove.dy = hasPointer ? reportedY - lastPointerY : 0;
+			// A flood guard: a pointer that is being warped can, in the worst case, produce events
+			// faster than the host drains them. Dropping motion is the right answer - the newest
+			// position is the one that matters - and it keeps the queue from growing without bound.
+			if (ready.size() > 1024)
+				break;
 			event.mouseMove.modifiers = x11::modifiersFromState(motion.state);
 			lastPointerX = x;
 			lastPointerY = y;
@@ -645,6 +675,31 @@ void XcbWindow::setCursorVisible(bool visible)
 	}
 	const std::uint32_t cursor = impl_->blankCursor;
 	xcb_change_window_attributes(impl_->connection, impl_->window, XCB_CW_CURSOR, &cursor);
+	xcb_flush(impl_->connection);
+}
+
+void XcbWindow::setRelativePointerMode(bool enabled)
+{
+	if (!isValid()) {
+		return;
+	}
+	impl_->relativePointer = enabled;
+	if (!enabled) {
+		return;
+	}
+	// Re-centre from here on; the first warp also fixes where the deltas are measured from, so a
+	// host that was reading absolute positions does not see one enormous jump across the window.
+	auto* geometry = xcb_get_geometry_reply(impl_->connection,
+			xcb_get_geometry(impl_->connection, impl_->window), nullptr);
+	if (geometry == nullptr) {
+		return;
+	}
+	impl_->relativeX = geometry->width / 2;
+	impl_->relativeY = geometry->height / 2;
+	std::free(geometry);
+	impl_->hasPointer = false;
+	xcb_warp_pointer(impl_->connection, XCB_NONE, impl_->window, 0, 0, 0, 0, impl_->relativeX,
+			 impl_->relativeY);
 	xcb_flush(impl_->connection);
 }
 

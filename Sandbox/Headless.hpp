@@ -52,6 +52,8 @@
 
 namespace Sandbox {
 
+
+
 /** @brief What `--headless` and its options asked for. */
 struct HeadlessOptions {
 	/** @brief True when the mode is on; false means "run normally". */

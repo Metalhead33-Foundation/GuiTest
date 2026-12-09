@@ -20,6 +20,9 @@ const GUI = require('GUI');
 const Audio = require('Audio');
 const L = require('Localization');
 
+// The 3D scene "New Game" opens (see `SceneView`).
+// Also, it might be time to split this into separate modules?
+
 print(`Localization: ${L.count} key(s) loaded`);
 
 /** Caption for a key: the translation when it exists, the key itself otherwise. */
@@ -55,6 +58,8 @@ const volumes = {
     music: CONFIG.Audio?.fVolumeMusic ?? CONFIG.Game?.fModVolume ?? 0.1,
     effects: CONFIG.Audio?.fVolumeEffects ?? 1
 };
+
+print(`Volumes from the configuration: master ${Math.round(volumes.master * 100)}%, music ${Math.round(volumes.music * 100)}%, effects ${Math.round(volumes.effects * 100)}%`);
 
 const songPath = CONFIG.Game?.sSongPath ?? '/music/Magnus.it';
 let music = null;
@@ -174,7 +179,10 @@ addLabel(screens.menu, {
 });
 
 const entries = [
-    { key: 'menu_new_game', enabled: false },
+    // The demonstration view: the level, its camera and the loading screen are the
+    // application's; the menu only asks for them and gets out of the way.
+    { key: 'menu_new_game', enabled: true,
+        onClick: () => System.newGame() },
     { key: 'menu_load_game', enabled: false },
     { key: 'menu_settings', enabled: true, tooltip: t('menu_settings_tooltip'),
         tooltipTitle: t('menu_settings_title'), tooltipIcon: 'info', showTooltipAlways: true,

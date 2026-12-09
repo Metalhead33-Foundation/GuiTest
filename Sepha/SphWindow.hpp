@@ -609,6 +609,25 @@ public:
 	virtual void setCursorVisible(bool visible) = 0;
 
 	/**
+	 * @brief Asks for *relative* pointer motion: deltas with no edge to hit.
+	 * @param enabled True while a first-person or third-person camera owns the pointer.
+	 *
+	 * An absolute pointer stops reporting at the edge of the screen, which is exactly right for an
+	 * interface and useless for a camera: a view that turns with the mouse must be able to keep
+	 * turning. A backend re-centres the pointer on every motion while this is on (X11 and XCB do it
+	 * with a warp, Win32 with `ClipCursor`, Cocoa by disassociating the cursor), so the reported
+	 * deltas keep coming and the pointer never leaves the window.
+	 *
+	 * **Best effort, by design.** Wayland exposes pointer confinement only through a protocol most
+	 * compositors do not advertise, and Android and the null backend have no pointer at all. Those
+	 * backends do nothing here, which is why this is not a pure virtual: a host has to cope with an
+	 * absolute pointer anyway, and must not treat this call as a promise. A camera that turns
+	 * correctly but stops at the screen edge is a worse experience than one that also grabs, and a
+	 * far better one than a build that refuses to start.
+	 */
+	virtual void setRelativePointerMode(bool enabled) { (void)enabled; }
+
+	/**
 	 * @brief Turns platform text input (IME, dead keys) on or off.
 	 * @param enabled True while a text field has the focus.
 	 *
