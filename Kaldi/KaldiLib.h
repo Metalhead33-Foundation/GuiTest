@@ -7,9 +7,15 @@
  * This header is part of the public declaration surface for Kaldi.
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
+ *
+ * @note The exports below have C **linkage** so a backend can be resolved with
+ *       `dlsym`, but this header is a C++ header: the window descriptor they take is
+ *       `Kld::SystemWindowInfo` (`Kaldi/KldNativeWindow.hpp`). It used to be the
+ *       windowing library's own window-manager struct, and that single include was
+ *       the last place in Kaldi that named a windowing library at all.
  */
 #include <stddef.h>
-#include <SDL2/SDL_syswm.h>
+#include <Kaldi/KldNativeWindow.hpp>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,12 +41,21 @@ typedef struct MhRenderingDeviceCreationInfo_t {
 	int width;
 	/** @brief Initial rendering surface height in pixels. */
 	int height;
+	/**
+	 * @brief Ask for target-independent rasterization (Direct3D 11.1).
+	 *
+	 * Rasterization rules that depend on the render-target format are what makes a
+	 * sample count or a half-float target change how a triangle covers pixels. Asking
+	 * for this at creation is the only point in the API where it can be asked for, which
+	 * is why it is a creation flag and not a pipeline state.
+	 */
+	bool targetIndependentRaster;
 } MhRenderingDeviceCreationInfo;
 
 // --- Function Pointer Typedefs for Dynamic Loading ---
 
 /** @brief Function pointer for the `kld_create_rendering_device` backend export. */
-typedef MhRenderingDeviceHandle (*MhCreateRenderingDevice)(const SDL_SysWMinfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo);
+typedef MhRenderingDeviceHandle (*MhCreateRenderingDevice)(const Kld::SystemWindowInfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo);
 /** @brief Function pointer for the `kld_destroy_rendering_device` backend export. */
 typedef void                   (*MhDestroyRenderingDevice)(MhRenderingDeviceHandle device);
 /** @brief Function pointer for the `kld_get_renderer_name` backend export. */

@@ -50,6 +50,8 @@ SOURCES += \
     GFX/LteMeshData.cpp \
     GFX/LteMorphTarget.cpp \
     GFX/LteShadowMap.cpp \
+    GFX/LteShadowCascades.cpp \
+    GFX/LtePostChain.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -140,9 +142,13 @@ HEADERS += \
     GFX/LteMeshData.hpp \
     GFX/LteMorphTarget.hpp \
     GFX/LteShadowMap.hpp \
+    GFX/LteShadowCascades.hpp \
+    GFX/LteScreenSpace.hpp \
+    GFX/LteInstancing.hpp \
     GFX/LteMeshFormat.hpp \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \
+    GFX/LtePostChain.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteCamera.hpp \
     GFX/LteForwardPass.hpp \
@@ -211,6 +217,9 @@ HEADERS += \
     Gui/Controls/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \
     Material/LteShading.hpp \
+    Material/LteMaterialExtensions.hpp \
+    Material/LteLighting.hpp \
+    Material/LteTransparency.hpp \
     Material/LteSurfaceScript.hpp \
     Procedural/LteGuiAtlas.hpp \
     Procedural/LteGuiAtlasParts.hpp \

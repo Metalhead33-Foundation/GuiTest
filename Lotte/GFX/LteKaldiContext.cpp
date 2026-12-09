@@ -29,7 +29,7 @@ T requireSymbol(const Elv::Util::DynamicLibrary& library, const char* name,
 namespace Lotte {
 namespace Gfx {
 
-KaldiContext::KaldiContext(const SDL_SysWMinfo& window, std::uint16_t width,
+KaldiContext::KaldiContext(const Kld::SystemWindowInfo& window, std::uint16_t width,
 			   std::uint16_t height, const KaldiContextSettings& settings)
 	: commands_(), resources_(commands_)
 {

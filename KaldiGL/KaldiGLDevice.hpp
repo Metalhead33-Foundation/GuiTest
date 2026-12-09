@@ -40,19 +40,19 @@ public:
 
 	/**
 	 * @brief Creates a device and a GL context for @p window.
-	 * @param window SDL window-manager info of the window to render into.
+	 * @param window Native handles of the window to render into.
 	 * @param config Context request plus command-executor policy.
 	 * @throws std::invalid_argument When @p window has no usable native drawable.
 	 * @throws std::runtime_error When context creation or GL loading fails.
 	 */
-	explicit Device(const SDL_SysWMinfo& window, const DeviceConfig& config = defaultDeviceConfig());
+	explicit Device(const Kld::SystemWindowInfo& window, const DeviceConfig& config = defaultDeviceConfig());
 
 	/**
 	 * @brief Convenience overload using the default command-executor policy.
-	 * @param window SDL window-manager info of the window to render into.
+	 * @param window Native handles of the window to render into.
 	 * @param config Requested context version, profile and buffer sizes.
 	 */
-	explicit Device(const SDL_SysWMinfo& window, const ContextConfig& config);
+	explicit Device(const Kld::SystemWindowInfo& window, const ContextConfig& config);
 
 	/** @brief Releases the executor, the context and the GL entry points. */
 	~Device() override;

@@ -53,6 +53,15 @@ inline constexpr HalVersion KaldiHalVersion1_1 { 1, 1, 0 };
 inline constexpr HalVersion KaldiHalVersion1_2 { 1, 2, 0 };
 
 /**
+ * @brief Version tag for the third additive extension of the HAL contract.
+ *
+ * 1.3 adds @ref HalCapabilities::supportsTessellation, the one capability the tessellation
+ * commands (`OpDrawPatches`, `OpCreatePipeline::patchControlPoints`) still left unanswerable: a
+ * renderer could record the draw but had no way to ask whether the device has the stages.
+ */
+inline constexpr HalVersion KaldiHalVersion1_3 { 1, 3, 0 };
+
+/**
  * @brief Direction of the positive y axis in normalized device coordinates.
  *
  * `OpSetViewport` uses the OpenGL convention for the viewport *rectangle*: `y` is
@@ -72,6 +81,26 @@ inline constexpr HalVersion KaldiHalVersion1_2 { 1, 2, 0 };
  * of the backends. Vulkan's inverted axis is the reason "one shader for every
  * backend" projects need this flag.
  */
+/** @brief Compressed texture families, as bits in @ref HalCapabilities::compressedFormats. */
+enum CompressedFormat : uint32_t {
+	CompressedNone = 0,
+	CompressedBC = 1u << 0,   /**< BC1-BC7 (S3TC/BPTC): desktop. */
+	CompressedETC = 1u << 1,  /**< ETC1/ETC2/EAC: GLES 3.0 up. */
+	CompressedASTC = 1u << 2, /**< ASTC LDR: mobile and Apple. */
+	CompressedPVRTC = 1u << 3 /**< PVRTC: PowerVR only. */
+};
+
+/**
+ * @brief True when @p format is in the reported families.
+ * @param compressedFamilies @ref HalCapabilities::compressedFormats.
+ * @param format One @ref CompressedFormat bit.
+ */
+inline constexpr bool supportsCompressedFormat(uint32_t compressedFamilies,
+					      CompressedFormat format) noexcept
+{
+	return (compressedFamilies & static_cast<uint32_t>(format)) != 0;
+}
+
 enum class ClipSpaceYAxis : uint8_t {
 	/** @brief NDC `y = +1` is the top of the framebuffer (OpenGL, Direct3D). */
 	Up,
@@ -124,6 +153,8 @@ struct HalCapabilities {
 	/** @brief Maximum storage image binding slots. */
 	uint32_t maxStorageImageBindings;
 	/** @brief Maximum frames the backend may keep in flight. */
+/** @brief Compressed texture families the device can sample, as bits of @ref CompressedFormat. */
+	uint32_t compressedFormats;
 	uint32_t maxFramesInFlight;
 	/** @brief True when compute pipelines and dispatch commands are supported. */
 	bool supportsCompute;
@@ -161,6 +192,16 @@ struct HalCapabilities {
 	 * @ref ClipSpaceYAxis for why a renderer must not hard-code either value.
 	 */
 	ClipSpaceYAxis clipSpaceYAxis;
+	/**
+	 * @brief True when patch-list draws run a hull/domain tessellator.
+	 *
+	 * `OpDrawPatches` is in the vocabulary either way, so a caller can always *record* one; this flag
+	 * says whether the device behind it has the tessellation stages. OpenGL 4.0 and OpenGL ES 3.2
+	 * have them in core, Vulkan 1.0 reports them as the optional `tessellationShader` feature, and
+	 * every Direct3D feature level from 11_0 up has them - so a backend that cannot promise the
+	 * stages answers `HalStatus`Code::UnsupportedBaseline during initialization instead.
+	 */
+	bool supportsTessellation;
 };
 
 /**

@@ -237,6 +237,16 @@ inline GLenum shaderStage(Kld::ShaderStage stage) noexcept
 		case Kld::ShaderStage::TessControl: return GL_TESS_CONTROL_SHADER;
 		case Kld::ShaderStage::TessEvaluation: return GL_TESS_EVALUATION_SHADER;
 		case Kld::ShaderStage::Compute: return GL_COMPUTE_SHADER;
+#if !KALDIGL_IS_GLES
+		// `GL_NV_mesh_shader` spells the two stages the way Kaldi does, only with an NV suffix.
+		case Kld::ShaderStage::Mesh: return GL_MESH_SHADER_NV;
+		case Kld::ShaderStage::Amplification: return GL_TASK_SHADER_NV;
+#else
+		// OpenGL ES has no mesh-shader extension; 0 makes the caller report
+		// `UnsupportedBaseline` instead of creating a shader of the wrong stage.
+		case Kld::ShaderStage::Mesh: return 0;
+		case Kld::ShaderStage::Amplification: return 0;
+#endif
 	}
 	return GL_VERTEX_SHADER;
 }
@@ -289,8 +299,106 @@ inline std::uint32_t clientPixelSize(GLenum format, GLenum type) noexcept
 }
 
 /**
- * @brief Conservative `glMemoryBarrier` bits for a coarse stage/access pair.
+ * @brief GL logic operation for a Kaldi bitwise blend operation.
  *
+ * `EXT_blend_equation_advanced` would spell these as `GL_AND_EXT` and friends; the desktop core
+ * `glLogicOp` enums are the same hardware operation and need no extension, which is why the
+ * portable answer for "logical blend" is `GL_COLOR_LOGIC_OP` on desktop GL. OpenGL ES has no
+ * logical blending at all, so the caller rejects it before asking.
+ */
+inline GLenum logicOp(Kld::LogicalBlendOp operation) noexcept
+{
+#if KALDIGL_IS_GLES
+	// OpenGL ES 3.2 has no logical blending at all; the caller refuses the request before it
+	// gets here, and 0 keeps this translation unit free of enums the dialect does not define.
+	(void)operation;
+	return 0;
+#else
+	switch (operation) {
+		case Kld::LogicalBlendOp::And: return GL_AND;
+		case Kld::LogicalBlendOp::Or: return GL_OR;
+		case Kld::LogicalBlendOp::Xor: return GL_XOR;
+		case Kld::LogicalBlendOp::NotAnd: return GL_NAND;
+		case Kld::LogicalBlendOp::NotOr: return GL_NOR;
+		case Kld::LogicalBlendOp::NotXor: return GL_EQUIV;
+	}
+	return GL_COPY;
+#endif
+}
+
+/**
+ * @brief Sparse-texture page commitment, spelled per dialect.
+ *
+ * `ARB_sparse_texture` and `EXT_sparse_texture` are the same extension under two names, and so
+ * are their entry points and enums; the shared executor only ever calls through this pair.
+ *
+ * @param target Texture target of the tiled image.
+ * @param level Mip level the page belongs to.
+ * @param x Left edge of the page rectangle, in texels.
+ * @param y Top edge of the page rectangle, in texels.
+ * @param z First array layer or slice.
+ * @param width Page width in texels.
+ * @param height Page height in texels.
+ * @param depth Page depth in slices.
+ * @param commit True to map the page, false to unmap it.
+ * @return False when the context has no page-commitment entry point at all.
+ */
+inline bool commitTexturePages(GLenum target, GLint level, GLint x, GLint y, GLint z,
+			       GLsizei width, GLsizei height, GLsizei depth, bool commit) noexcept
+{
+	const GLboolean flag = commit ? GL_TRUE : GL_FALSE;
+#if KALDIGL_IS_GLES
+	if (glTexPageCommitmentEXT == nullptr) {
+		return false;
+	}
+	glTexPageCommitmentEXT(target, level, x, y, z, width, height, depth, flag);
+#else
+	if (glTexPageCommitmentARB == nullptr) {
+		return false;
+	}
+	glTexPageCommitmentARB(target, level, x, y, z, width, height, depth, flag);
+#endif
+	return true;
+}
+
+/** @brief True when the context exposes page commitment for tiled textures. */
+inline bool hasTexturePageCommitment() noexcept
+{
+#if KALDIGL_IS_GLES
+	return glTexPageCommitmentEXT != nullptr;
+#else
+	return glTexPageCommitmentARB != nullptr;
+#endif
+}
+
+/** @brief Query name of the sparse page size on the X axis, per dialect. */
+#if KALDIGL_IS_GLES
+constexpr GLenum kVirtualPageSizeX = GL_VIRTUAL_PAGE_SIZE_X_EXT;
+#else
+constexpr GLenum kVirtualPageSizeX = GL_VIRTUAL_PAGE_SIZE_X_ARB;
+#endif
+/** @brief Query name of the sparse page size on the Y axis, per dialect. */
+#if KALDIGL_IS_GLES
+constexpr GLenum kVirtualPageSizeY = GL_VIRTUAL_PAGE_SIZE_Y_EXT;
+#else
+constexpr GLenum kVirtualPageSizeY = GL_VIRTUAL_PAGE_SIZE_Y_ARB;
+#endif
+
+/**
+ * @brief Enable value for conservative rasterisation.
+ *
+ * `GL_NV_conservative_raster` is the only conservative-rasterisation extension the loader is
+ * built with, and it is desktop-only; OpenGL ES has no equivalent, so the caller reports
+ * `UnsupportedBaseline` there instead of writing an enum the driver would reject.
+ */
+#if !KALDIGL_IS_GLES
+constexpr GLenum kConservativeRasterization = GL_CONSERVATIVE_RASTERIZATION_NV;
+#else
+constexpr GLenum kConservativeRasterization = 0;
+#endif
+
+/**
+ * @brief Conservative `glMemoryBarrier` bits for a coarse stage/access pair.
  * OpenGL has no explicit resource states, so a Kaldi transition becomes a memory
  * barrier covering every way the destination stage might read the resource. An
  * empty or unrecognised request still synchronises fully (`GL_ALL_BARRIER_BITS`):

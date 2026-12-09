@@ -41,7 +41,7 @@
 #include <Kaldi/KldDevice.hpp>
 #include <Kaldi/KldHal.hpp>
 #include <Elvavena/Util/ElvDynamicLib.hpp>
-#include <SDL2/SDL_syswm.h>
+#include <Kaldi/KldNativeWindow.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <memory>
 #include <string>
@@ -84,7 +84,7 @@ class MH_LOTTE_API KaldiContext {
 public:
 	/**
 	 * @brief Loads @p settings.backendLibrary and creates its device for @p window.
-	 * @param window SDL window-manager info of the window to render into.
+	 * @param window Native handles of the window to render into.
 	 * @param width Initial surface width in device pixels.
 	 * @param height Initial surface height in device pixels.
 	 * @param settings Backend selection and clear colour.
@@ -92,7 +92,7 @@ public:
 	 *         the backend entry points, or refuses to create a device. The message
 	 *         carries the backend's own diagnostics when it has any.
 	 */
-	KaldiContext(const SDL_SysWMinfo& window, std::uint16_t width, std::uint16_t height,
+	KaldiContext(const Kld::SystemWindowInfo& window, std::uint16_t width, std::uint16_t height,
 		     const KaldiContextSettings& settings = {});
 
 	/** @brief Destroys the device, then unloads the backend library. */

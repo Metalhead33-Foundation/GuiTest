@@ -4,7 +4,7 @@ CONFIG += shared c++2a
 CONFIG -= qt
 
 INCLUDEPATH += $$PWD/..
-INCLUDEPATH += $$PWD/../extern/DXSDK/Include
+INCLUDEPATH += $$PWD/../extern/directx-headers
 DEFINES += MH_KALDI_IMPL_EXPORT
 include(../Kaldi/Kaldi.pri)
 
@@ -26,8 +26,10 @@ HEADERS += \
 
 # D3D11Util includes <d3d11.h>, which only exists on Windows hosts.
 win32 {
-    SOURCES += D3D11Util.cpp D3D11Context.cpp D3D11Capabilities.cpp
-    HEADERS += D3D11Util.hpp D3D11Context.hpp D3D11Capabilities.hpp
+    SOURCES += D3D11Util.cpp D3D11Context.cpp D3D11Capabilities.cpp \
+        D3D11CommandExecutor.cpp D3D11ExecutorResources.cpp D3D11ExecutorPipelines.cpp
+    HEADERS += D3D11Util.hpp D3D11Context.hpp D3D11Capabilities.hpp \
+        D3D11CommandExecutor.hpp
 }
 
 DISTFILES += \

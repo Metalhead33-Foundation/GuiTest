@@ -10,9 +10,9 @@
  * `Vk::Context` owns exactly that chain and nothing more; swapchain images and
  * command recording belong to the backend implementation.
  *
- * The platform half (`VkPlatform.hpp`) turns `Kld::NativeWindowHandles` into a
- * surface, so Vulkan windows come from the same SDL extraction the GL backends
- * use - no second copy of the `SDL_SysWMinfo` switch.
+ * The platform half (`VkPlatform.hpp`) turns `Kld::SystemWindowInfo` into a
+ * surface, so a Vulkan window arrives through the same struct the GL backends read -
+ * one window description for every backend, and no second switch over systems.
  *
  * @section kaldivk_context_device_selection Device selection
  *
@@ -23,8 +23,10 @@
  * A configuration file can override either field.
  */
 #include "VkPlatform.hpp"
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Vk {
 
@@ -63,13 +65,13 @@ class Context final {
 public:
 	/**
 	 * @brief Creates the whole instance/device chain for @p window.
-	 * @param window Native window handles, normally from `Kld::nativeWindowHandlesFrom`.
+	 * @param window Native window handles, filled by the host that owns the window.
 	 * @param config Instance/device tuning and device-selection hints.
 	 * @throws std::invalid_argument When @p window has no possible surface.
 	 * @throws std::runtime_error On any Vulkan failure; the message names the call
 	 *         and carries `resultName()`.
 	 */
-	Context(const Kld::NativeWindowHandles& window, const ContextConfig& config = ContextConfig());
+	Context(const Kld::SystemWindowInfo& window, const ContextConfig& config = ContextConfig());
 
 	/** @brief Waits for idle and destroys the device, surface and instance. */
 	~Context();
@@ -109,6 +111,44 @@ public:
 	 * relying on one of those options.
 	 */
 	const VkPhysicalDeviceFeatures& enabledFeatures() const noexcept { return features_; }
+
+	/**
+	 * @brief True when the device was created with @p name enabled.
+	 *
+	 * The executor asks this before translating an optional command: a Vulkan entry point is only
+	 * callable when the extension that defines it was enabled at device creation, so a loader
+	 * symbol is not the same thing as permission to call it.
+	 *
+	 * @param name Extension name, e.g. `VK_EXT_MESH_SHADER_EXTENSION_NAME`.
+	 */
+	bool hasDeviceExtension(std::string_view name) const noexcept
+	{
+		return std::find(deviceExtensions_.begin(), deviceExtensions_.end(), name)
+			!= deviceExtensions_.end();
+	}
+
+	/** @brief The transform-feedback features the device was created with. */
+	const VkPhysicalDeviceTransformFeedbackFeaturesEXT& transformFeedbackFeatures() const noexcept
+	{
+		return transformFeedbackFeatures_;
+	}
+	/** @brief The mesh-shader features the device was created with. */
+	const VkPhysicalDeviceMeshShaderFeaturesEXT& meshShaderFeatures() const noexcept
+	{
+		return meshShaderFeatures_;
+	}
+	/** @brief The fragment-shader-interlock features the device was created with. */
+	const VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT&
+	fragmentShaderInterlockFeatures() const noexcept
+	{
+		return fragmentShaderInterlockFeatures_;
+	}
+	/** @brief The fragment-shading-rate features the device was created with. */
+	const VkPhysicalDeviceFragmentShadingRateFeaturesKHR&
+	fragmentShadingRateFeatures() const noexcept
+	{
+		return fragmentShadingRateFeatures_;
+	}
 	/** @brief The configuration the context was created with. */
 	const ContextConfig& config() const noexcept { return config_; }
 	/** @brief `VkPhysicalDeviceProperties::deviceName`. */
@@ -145,6 +185,16 @@ private:
 	VkPhysicalDeviceFeatures features_{};
 	/** @brief True when `VK_EXT_debug_utils` was enabled on the instance. */
 	bool debugUtils_ = false;
+	/** @brief Device extensions the logical device was created with. */
+	std::vector<std::string> deviceExtensions_;
+	/** @brief Enabled `VK_EXT_transform_feedback` features. */
+	VkPhysicalDeviceTransformFeedbackFeaturesEXT transformFeedbackFeatures_ {};
+	/** @brief Enabled `VK_EXT_mesh_shader` features. */
+	VkPhysicalDeviceMeshShaderFeaturesEXT meshShaderFeatures_ {};
+	/** @brief Enabled `VK_EXT_fragment_shader_interlock` features. */
+	VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT fragmentShaderInterlockFeatures_ {};
+	/** @brief Enabled `VK_KHR_fragment_shading_rate` features. */
+	VkPhysicalDeviceFragmentShadingRateFeaturesKHR fragmentShadingRateFeatures_ {};
 };
 
 }

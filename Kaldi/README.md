@@ -25,12 +25,12 @@ commands yet.
 
 | File | Contents |
 |---|---|
-| `KaldiOperation.hpp` | The command vocabulary: 98 `Opcode` values, their POD payload structs, and the `GfxOp` tagged union |
+| `KaldiOperation.hpp` | The command vocabulary: 103 `Opcode` values, their POD payload structs, and the `GfxOp` tagged union |
 | `KldHal.hpp` | `HalVersion`/`KaldiHalVersion1_0`, `HalCapabilities`, `HalStatusCode`, `HalStatus` |
 | `KldDevice.hpp` | The abstract backend submission interface `Device` |
 | `KldCommandBuffer.hpp` | Header-only recording facade: `HandleStorage` (one id pool for every kind), `CommandDispatcher`, `OopFacade` proxies, `mergeCommandBuffers`, `DeferredDestroyQueue`; documented in [docs/graphics/KALDI_TUTORIAL.md](../docs/graphics/KALDI_TUTORIAL.md) |
 | `KldVertexFormat.hpp` | `PrimitiveType`, `AttributeDescriptor`, `VertexDescriptor` |
-| `KldNativeWindow.hpp` | `WindowSystem`, `NativeWindowHandles`, `nativeWindowHandlesFrom(SDL_SysWMinfo)` - the backend-neutral window-handle extraction shared by EGL/GLX/WGL/D3D/Vulkan |
+| `KldNativeWindow.hpp` | `WindowSystem` (X11, Xcb, Wayland, Win32, Android, Cocoa), `SystemWindowInfo` - the backend-neutral window descriptor a *host* fills and every backend (EGL/GLX/WGL/D3D/Vulkan) reads. Kaldi links no windowing library of any kind |
 | `KldConfig.hpp` | Configuration contract: `ContextPurpose`, `DeviceConfig`, `ConfigField`, `ConfigReader`, `ConfigProvider`, and the field-reading helpers that clamp values |
 | `KaldiLib.h` | C ABI shared with dynamically loaded backends (device creation, renderer name, version, last error) |
 
@@ -55,8 +55,21 @@ When adding enumerators or field names to Kaldi, keep them long enough not to co
 
 ## Window handles and configuration
 
-`KldNativeWindow.hpp` is the one place that knows how to turn `SDL_SysWMinfo` into native
-handles; every backend consumes the result instead of repeating the SDL switch.
+`KldNativeWindow.hpp` is the one place that describes a window to a backend, and the
+**host** fills it: `Kld::SystemWindowInfo` is a `WindowSystem` tag plus the display, window
+and (Wayland-only) EGL-wrapper pointers, so whatever created the window writes down what it
+has once and every backend reads the same struct. Kaldi performs no window-system query of
+its own and links no windowing library - the struct is the whole contract, and it is a plain
+aggregate so the backend C ABI can carry it across `dlopen`.
+
+That is a change from the earlier shape, which took the windowing library's own
+window-manager struct and translated it inside Kaldi. It made the translation free, but it
+also meant the *library* could only ever see the systems the host's windowing library had
+been built with, and that any consumer had to have that library's headers installed to
+compile a Kaldi backend at all. Both costs are gone; the host-side translation no longer exists -
+whoever creates the window produces the descriptor (`Sepha/SphWindow.hpp`), and
+`Sandbox/AppSystem.cpp` simply calls `nativeWindowInfo()` on it.
+
 `KldConfig.hpp` is the configuration contract: a backend describes the settings it exposes
 (`ConfigField` with key, type, range, default, choices, help) and applies them from a
 `ConfigReader`. The GL provider lives in `KaldiGLCommon/GlContextConfig.hpp`, and the
@@ -221,3 +234,26 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       deferred destruction). `Sandbox` currently has no direct Kaldi device coverage; its geometry-batch scenarios only record into a `CommandBuffer`.
 - [ ] Define portable fallback values for `HalCapabilities` so backends that cannot probe a
       limit do not report uninitialized data.
+
+## Capability reporting, and what is deliberately not here
+
+`Kld::HalCapabilities` (`KldHal.hpp`) is **backend-agnostic**: limits, the headline booleans, the
+clip-space convention and the HAL version. HAL **1.3** adds `supportsTessellation`: patch-list
+draws were recordable but not askable, and a renderer should not have to try the draw to find out
+whether the device has the hull and domain stages. Nothing in this module numbers a feature level, because
+no API except Direct3D has them - a Vulkan or OpenGL device would have to invent a mapping, and an
+invented number is worse than no number.
+
+Feature levels therefore live where the vocabulary does:
+
+| Module | Owns |
+|---|---|
+| `KaldiD3DCommon/D3DFeatureLevel.hpp` | `D3D_FEATURE_LEVEL` classes, per-feature answers, and which of them the HAL can express at all. Shared by both Direct3D backends. |
+| `KaldiD3D11/D3D11Capabilities.hpp` | `probeCapabilities()` for the portable snapshot, `probeFeatureReport()` for the Direct3D one. |
+| `KaldiD3D12/D3D12Capabilities.hpp` | The same pair for Direct3D 12. |
+| `KaldiGLCommon/GlCapabilities.hpp` | `GL::probeCapabilities()`, which fills the portable snapshot from a current GL or GLES context (limits, MSAA, compute/indirect/query support by version, debug labels by extension). |
+| `KaldiVK/VkCapabilities.hpp` | `Vk::probeCapabilities()`, the same from a Vulkan physical device. |
+
+A caller reads the portable snapshot through `Kld::Device::capabilities()` whatever backend it is
+on; a caller that *knows* it is driving Direct3D includes the D3D header and gets the richer,
+D3D-specific answer. Keeping the second out of the first is the point.

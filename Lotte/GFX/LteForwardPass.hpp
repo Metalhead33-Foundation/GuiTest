@@ -14,31 +14,47 @@
  *
  * ```text
  * BeginRenderPass -> SetViewport -> BindPipeline -> BindVertexBuffer -> BindIndexBuffer
- *     -> BindUniformBuffer(0, frame) -> BindUniformBuffer(1, surface) -> DrawIndexedTriangles
- *     -> EndRenderPass
+ *     -> BindTexture(0, shadow) -> BindSampler(0) -> BindUniformBuffer(0, frame)
+ *     -> BindUniformBuffer(1, surface) -> DrawIndexedTriangles -> EndRenderPass
  * ```
  *
  * @section lte_forward_pass_uniforms The two uniform blocks
  *
  * | Slot | Contents | Owner |
  * |---|---|---|
- * | 0 | `FrameUniforms`: `mat4 viewProjection`, the light direction, the light colour, ambient | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
+ * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (112 and 32 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (208 and 32 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
- * alternative is one GPU buffer allocation per frame for a 112-byte payload.
+ * alternative is one GPU buffer allocation per frame for a 208-byte payload.
  *
  * The frame block holds the camera and the lights because those change per frame; the surface block
  * holds the material because that is what changes per draw. Splitting them is what lets a batching
  * renderer (§5.8) rebind only the second one between draws that share a camera.
+ *
+ * @section lte_forward_pass_shadow The shadow binding
+ *
+ * The fragment stage declares one sampled texture at slot 0 and one sampler at slot 0, which is the
+ * directional shadow map's depth image (§5.3). Three things make that safe to declare
+ * unconditionally:
+ *
+ * 1. `FrameUniforms::shadowParameters.x` is the enable flag, so a frame without a map never samples
+ *    it and the fragment stage returns full visibility.
+ * 2. A declared binding still needs a descriptor on Vulkan, so the pass keeps a 1x1 `R32F` texture
+ *    holding `1.0` and binds it when the caller passes `0`. That texture is created on first use and
+ *    owned by the pass, like `ColorGradingPass`'s identity cube.
+ * 3. The light matrix and the biases travel in the frame block, filled by
+ *    `DirectionalShadowMap::applyTo(FrameUniforms&)`. The CPU reference for the same lookup is
+ *    `DirectionalShadowMap::visibility`, and `[shadow]` pins the two against each other.
  *
  * @section lte_forward_pass_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | the surface function the pass draws | `Material::shade`, `SurfaceInputs`, `LightSet`, `SurfaceConstants` (`Material/LteShading.hpp`) | a second Lambert |
+ * | the shadow lookup's numbers | `DirectionalShadowMap`, `ShadowPass` (`GFX/LteShadowMap.hpp`) | a second light matrix or PCF tap |
  * | the pass bracket and its descriptor | `RenderTarget::beginPass` / `RenderPassScope` | a second begin/end pair |
  * | the camera and its backend-adapted projection | `Gfx::Camera` | a second view-projection |
  * | the mesh bindings and the indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` (`GFX/LteMesh.hpp`) | a third copy of the stride and byte-offset arithmetic |
@@ -65,21 +81,28 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace Lotte {
 namespace Gfx {
 
 /**
- * @brief The per-frame uniform block: `mat4 viewProjection`, then four `vec4`s.
+ * @brief The per-frame uniform block: two matrices, then five `vec4`s.
  *
  * The layout is std140, which is what both the shader's `cbuffer FrameConstants : register(b0)`
- * and a WGSL `struct` of `mat4x4<f32>` plus four `vec4<f32>` produce: 64 + 4 x 16 bytes. The
+ * and a WGSL `struct` of `mat4x4<f32>` values plus `vec4<f32>`s produce: 128 + 5 x 16 bytes. The
  * `w` components are padding - a `vec3` in a uniform block still occupies a `vec4`, so making the
  * padding explicit is what keeps the C++ side and the shader from drifting apart.
  */
 struct FrameUniforms {
 	/// @brief `projection * view`, as @ref Camera::viewProjection returns it.
 	glm::mat4 viewProjection { 1.0f };
+	/// @brief The directional light camera's world-to-clip matrix, from @ref DirectionalShadowMap.
+	///
+	/// Added with step 4 of `RENDERING_ROADMAP.md` §7: the shadow map is sampled in the fragment
+	/// stage, so the matrix that projects a receiver into it belongs to the frame block rather than
+	/// to a block of its own - every draw in a frame shares one light camera.
+	glm::mat4 lightViewProjection { 1.0f };
 	/// @brief Direction **towards** the light in world space; `w` unused.
 	glm::fvec4 lightDirection { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief Linear radiance of the directional light; `w` unused.
@@ -91,11 +114,21 @@ struct FrameUniforms {
 	/// Added with the GGX step: the specular lobe needs a view vector, and the shader derives it as
 	/// `cameraPosition - worldPosition`. Everything before Cook-Torrance ignored it.
 	glm::fvec4 cameraPosition { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief The shadow lookup's parameters, the ones `DirectionalShadowMap` computes its
+	 *        reference from: `x` 1 when a map is bound, `y` one texel in `[0, 1]` UV units,
+	 *        `z` the normal bias, `w` the slope bias.
+	 *
+	 * `x == 0` is the documented "no map" state, and the fragment shader returns full visibility
+	 * without sampling - which is also why the pass can bind a 1x1 fallback texture and still draw
+	 * a complete pipeline.
+	 */
+	glm::fvec4 shadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 128-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 128,
-			  "FrameUniforms must stay one 128-byte std140 uniform block");
+/// @brief The frame block must stay one 208-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 208,
+			  "FrameUniforms must stay one 208-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.
@@ -143,7 +176,9 @@ public:
 	 * the descriptor the backend sees and the one `Gfx::recordBind` takes the stride from cannot
 	 * disagree. The two uniform blocks are declared for the stages that read them: the frame block
 	 * for vertex and fragment, the surface block for the fragment stage only. A skinned pipeline
-	 * adds one read-only vertex-stage storage buffer for the `mat4` palette.
+	 * adds one read-only vertex-stage storage buffer for the `mat4` palette. The shadow texture and
+	 * its sampler are declared for the fragment stage on **every** pipeline, because the same
+	 * fragment module reads them (see the file comment's shadow section).
 	 */
 	static ForwardPass create(ResourceFactory& factory, const Pipeline& pipeline,
 							  bool skinned = false);
@@ -167,15 +202,59 @@ public:
 	 * @param surface The drawn surface's constants.
 	 * @param mesh Uploaded mesh to bind; a view with no geometry records nothing at all.
 	 * @param range Submesh range to draw.
+	 * @param shadowDepthMap The shadow target's **depth image**, or `0` for an unshadowed frame.
 	 * @param options Clear choices of the pass.
 	 * @throws std::logic_error When the pass is invalid.
 	 *
 	 * The target's colour image is what the caller composites afterwards; this pass does not
 	 * resolve, copy or present anything.
+	 *
+	 * @p shadowDepthMap is a *handle*, not a `DirectionalShadowMap`: the map's CPU half owns the
+	 * light camera and the biases (and fills @p frame through `applyTo`), while the depth image
+	 * belongs to whichever `RenderTarget` `ShadowPass` rendered into. Both must describe the same
+	 * frame, which is why they are passed together rather than each defaulting separately.
 	 */
 	void record(const RenderTarget& target, const FrameUniforms& frame,
 				const Material::SurfaceConstants& surface, const MeshView& mesh,
-				const MeshDrawRange& range, const RenderPassOptions& options = {});
+				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+				const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one pass and one *textured* draw into a target.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind; its layout should carry `TexCoord0`.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMap The shadow target's depth image, or `0`.
+	 * @param baseColourTexture The material's base-colour texture, or `0` for the white fallback.
+	 * @param options Clear choices of the pass.
+	 *
+	 * The albedo product is `baseColourFactor * baseColourTexture * vertexColour`, which is what the
+	 * fragment module documents; the fallback makes the texture optional, so this is an overload
+	 * rather than a required argument everywhere.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+				Kld::HandleId baseColourTexture, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one pass and one draw into a target, without a shadow map.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind; a view with no geometry records nothing at all.
+	 * @param range Submesh range to draw.
+	 * @param options Clear choices of the pass.
+	 * @throws std::logic_error When the pass is invalid.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, const RenderPassOptions& options = {})
+	{
+		record(target, frame, surface, mesh, range, 0, options);
+	}
 
 	/**
 	 * @brief Records one pass and one hard-skinned draw.
@@ -224,10 +303,15 @@ private:
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
 	void uploadSurface(const Material::SurfaceConstants& surface);
+	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
+	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
+	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
+	Kld::HandleId baseTexture(Kld::HandleId baseColourTexture);
 	/// @brief Shared recording path; @p palette is null for an unskinned draw.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
+					Kld::HandleId shadowDepthMap, Kld::HandleId baseColourTexture,
 					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
@@ -246,6 +330,20 @@ private:
 	Material::SurfaceConstants lastSurface_ {};
 	/// @brief True when the pipeline was created with the palette storage layout.
 	bool skinning_ = false;
+	/// @brief The sampler every shadow lookup uses.
+	Sampler shadowSampler_;
+	/// @brief 1x1 `R32F` texture holding `1.0`, bound when the caller passes no map.
+	std::optional<Texture> shadowFallback_;
+	/// @brief What @ref shadowFallback_'s texel points at; the upload reads it at submission.
+	std::shared_ptr<float> shadowFallbackData_;
+	/// @brief The sampler every base-colour lookup uses: linear filtering, wrapping. A level's
+	///        textures tile, and the shadow sampler's nearest/clamp would turn a tiled wall into
+	///        a smear of its edge texels.
+	Sampler baseSampler_;
+	/// @brief 1x1 white texture bound when the material names no base-colour texture.
+	std::optional<Texture> baseFallback_;
+	/// @brief What @ref baseFallback_'s texel points at.
+	std::shared_ptr<glm::fvec4> baseFallbackData_;
 };
 
 } // namespace Gfx

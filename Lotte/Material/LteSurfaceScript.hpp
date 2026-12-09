@@ -118,6 +118,14 @@ struct SurfaceScript {
 	std::optional<SamplerDescription> sampler;
 	/// @brief Script-local texture name table; stage indices index into this.
 	std::vector<std::string> texturePaths;
+	/// @brief The glTF extension parameters the script sets, if any.
+	///
+	/// The descriptor language carries the *same* `MaterialExtensions` struct the glTF importer
+	/// fills, which is what §5.2's "an extension must extend the description, not fork it" means in
+	/// practice: one struct, two producers (an asset and a hand-written file), one material.
+	MaterialExtensions extensions;
+	/// @brief Parallax/displacement height scale; `0` is flat.
+	float heightScale = 0.0f;
 
 	/**
 	 * @brief Returns the index of a texture path, appending it when it is new.

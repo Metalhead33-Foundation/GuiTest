@@ -29,20 +29,30 @@
  *     { "wait": 2 } ] }
  * ```
  *
- * `move`/`click` take window pixels, exactly what SDL would deliver; `key` types text into the
+ * `move`/`click` take window pixels, exactly what a window delivers; `key` types text into the
  * focused field; `state` writes `<out>/<name>.json` and `frame` writes `<out>/<name>.png`; `wait`
  * skips that many frames. A step is applied once per frame, and the run ends when the list is
  * exhausted - so a script cannot race the renderer.
+ *
+ * @section sandbox_headless_injection Where a step goes
+ *
+ * Every scripted input is *injected* into the window (`Sph::Window::injectEvent`) and then drained
+ * by the loop's own dispatcher, so a step exercises the same `pollEvent()` -> `dispatchEvent()` ->
+ * handler path a real key or click takes. Sepha documents `injectEvent` as exactly that hook: it
+ * posts *after* translation, so it proves what the host does with an event and needs no platform
+ * support. The alternative - calling the handlers directly - is what this module used to do, and it
+ * tested a path that only the harness walked.
  */
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
+#include <Sepha/SphWindow.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <string>
 #include <vector>
 
-class SDL_Window;
-
 namespace Sandbox {
+
+
 
 /** @brief What `--headless` and its options asked for. */
 struct HeadlessOptions {
@@ -61,7 +71,8 @@ struct HeadlessOptions {
  * @return The parsed options.
  *
  * The options are removed rather than merely read so the rest of the application keeps seeing
- * only what it understands - SDL itself parses `argv`, and an unknown flag there is fatal.
+ * only what it understands - a window backend parses `argv` itself, and an unknown flag there is
+ * fatal.
  */
 HeadlessOptions parseHeadlessArguments(int& argc, char** argv);
 
@@ -134,16 +145,33 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
 
 /**
  * @brief Writes a window's current contents as a PNG.
- * @param window Window to read.
+ * @param window Window to read; needs a native drawable and an X11-family backend.
  * @param path Destination path on the host filesystem.
  * @param error Receives a message on failure.
  * @return True when the file was written.
  *
- * X11 only: the window's pixels are read back with `XGetImage` and encoded through Euphemy's PNG
- * writer. A backend without a host-visible window (a pure offscreen target) is a future: Lotte
- * exposes no readback yet, and pretending otherwise would produce a black image.
+ * The pixels are read back with `XGetImage` and encoded through Euphemy's PNG writer. A backend
+ * without a host-visible window (a pure offscreen target) cannot be captured: Lotte exposes no
+ * readback yet, and pretending otherwise would produce a black image.
+ *
+ * Both X11 backends are served, and the difference matters: a `Kld::WindowSystem::X11` window
+ * hands over a `Display*` that can be used as it is, while an `Xcb` window hands over an
+ * `xcb_connection_t*` and no `Display*` at all - by design, since Sepha's XCB backend links no
+ * Xlib. The XID is server-wide (XIDs are not per connection), so the capture opens its own,
+ * short-lived Xlib connection to the same display for the one call that needs one.
  */
-bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& error);
+bool captureWindowPng(Sph::Window& window, const std::string& path, std::string& error);
+
+/**
+ * @brief Restates a GUI key event in Sepha's vocabulary, so it can be injected into a window.
+ * @param event Event from @ref keyEventFromName.
+ * @return The same key press as a `Sph::KeyEvent`.
+ *
+ * The reverse of `GameSystem`'s `guiKeyCodeOf()`: a scripted run names a key in the GUI's
+ * vocabulary, and only `Sph::Window::injectEvent()` can hand it to the loop. The mapping is
+ * explicit for the same reason the forward one is - the two enums are aligned, not shared.
+ */
+Sph::KeyEvent sephaKeyEventOf(const Lotte::Gui::KeyEvent& event);
 
 } // namespace Sandbox
 

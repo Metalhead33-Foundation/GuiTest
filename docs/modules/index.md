@@ -21,6 +21,7 @@ in each module's own TODO list.
 | \subpage mod_haruka | Partial | The pull-based audio graph: mixers, panners, resamplers, streamers and the dry/wet effect chain. No output device yet. |
 | \subpage mod_kaldi | Implemented (contract + facade) | The graphics HAL/RHI: the 98-opcode command vocabulary, HAL 1.0–1.2, the header-only recording facade, and the C ABI the backends implement. |
 | \subpage mod_lotte | Partial | The graphics/GUI layer above Kaldi: shader compilation, GPU asset streaming, the FontPacker font/vector formats, the rich-text pipeline, geometry batches and the GUI base hierarchy. |
+| \subpage mod_sepha | Partial | The window layer: one abstract `Window` (drawable, events, keyboard/mouse/text input, fullscreen), a backend per windowing system (X11/Xlib and XCB validated, Win32/Cocoa/Android written), the platform-independent null window, and the factory that picks one. Only the two X11 backends have been built and exercised on this host. |
 | \subpage mod_shadergen | Implemented (experiment) | The offline shader compiler: a console tool that turns a manifest of HLSL/WGSL sources into `dxc`/`naga` SPIR-V, validates and optimizes it, and generates the byte arrays Lotte links. No runtime compiler exists any more. |
 | \subpage mod_spirvasm | Implemented (experiment, milestones i-iv) | Programmatic SPIR-V assembly: a word-level module writer, three hand-built reference modules (compute, SSBO vertex, constant-colour fragment), the node-graph model with its registry and validation, and a JSON round trip. **No compiler and no text input**: code generation from a graph is a stub that refuses, by design. |
 
@@ -31,8 +32,8 @@ in each module's own TODO list.
 | \subpage mod_kaldigl | Implemented | The OpenGL 4.3 core backend: EGL/GLX context, capability probe and the complete command executor. |
 | \subpage mod_kaldigles | Implemented | The OpenGL ES 3.2 backend: EGL context, capability probe and the ES-specific answers of the shared executor. |
 | \subpage mod_kaldivk | Implemented | The Vulkan backend: frames in flight, descriptor/staging rings, explicit swapchains and VMA-backed memory. |
-| \subpage mod_kaldid3d11 | Stub | The Direct3D 11 backend: the C ABI and device/context ownership exist; `processCommandQueue()` does not. |
-| \subpage mod_kaldid3d12 | Stub | The Direct3D 12 backend: the C ABI and device/context ownership exist; `processCommandQueue()` does not. |
+| \subpage mod_kaldid3d11 | Implemented (command executor runs under DXVK Native) | The Direct3D 11 backend: device/context ownership, capability and feature probes, and a command executor covering the whole opcode vocabulary - proven on a Linux host through DXVK Native. Deliberate gaps: mesh shaders, VRS, ROV, sampler feedback, tile mapping and stream-out capture. |
+| \subpage mod_kaldid3d12 | Implemented (command executor runs headless under vkd3d-proton) | The Direct3D 12 backend: device/queue ownership, an offscreen mode, capability and feature probes, and a command executor with a four-range root signature, per-frame descriptor rings, PSO caching, barrier tracking and the whole opcode vocabulary - proven headless on a Linux host. Deliberate gaps: mesh shaders, VRS, ROV, sampler feedback, tiled resources, mip generation. |
 | \subpage mod_kaldiglcommon | Implemented (shared sources) | Shared implementation of the GL family: context layer, format tables, SPIR-V → GLSL, capability probe and the command executor. No library. |
 | \subpage mod_kaldid3dcommon | Implemented (shared sources) | Shared implementation of the D3D family: the DXGI format table and SPIR-V → HLSL. No library. |
 

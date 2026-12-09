@@ -47,24 +47,46 @@ compiled without Position-Independent Code (`-fPIC`)
 | `KaldiD3D12Device.cpp` | Stub exports: create returns `nullptr`, destroy is a no-op, renderer name is `"Direct3D12 Renderer"`, version is `"0.0.1"`, last error is `nullptr` |
 | `D3D12Context.hpp` / `.cpp` | `D3D12::Context`: factory, adapter pick, device, direct queue, flip-model swap chain, RTV heap, fence-based `waitForGpu()`, `present()` and `resize()`; **Windows only, unverifiable here** |
 | `D3D12Util.hpp` / `D3D12Util.cpp` | `Kld::VertexDescriptor` -> owning `D3D12_INPUT_ELEMENT_DESC` layout, `DecodeTarget` -> `D3D12_SUBRESOURCE_DATA`; **Windows only** |
-| `D3D12Capabilities.hpp` / `.cpp` | `D3D12::probeCapabilities(ID3D12Device*)`: `D3D12_REQ_*` extents, MSAA quality levels, the always-available FL 11_0 feature set, BC1/BC3 `CheckFeatureSupport`; **Windows only, unverifiable here** |
+| `D3D12CommandExecutor.hpp` / `.cpp` | The executor core: handle registries, the `KLD_DISPATCH_*` opcode table, the four-range root signature, per-frame descriptor heaps and upload ring, tracked resource states, frames, clears, swapchain views, fences, query pools and the transfer/readback handlers |
+| `D3D12ExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, compressed and decode-target uploads through the upload ring, samplers, images (RTV/DSV/UAV flags), framebuffers (persistent RTV/DSV heaps) |
+| `D3D12ExecutorPipelines.cpp` | PSO cache keyed by attachment formats and state, SPIR-V → HLSL → DXIL through DXC per stage, descriptor writes into the per-slot rings, every draw form, patch draws and compute dispatch |
+| `D3D12AbiShim.hpp` | The three methods whose ABI differs between the Windows SDK (return by value) and Wine/vkd3d-proton (out-parameter); `KALDI_D3D12_WINE_ABI` selects the Wine convention for a Linux harness |
+| `D3D12Capabilities.hpp` / `.cpp` | `D3D12::probeCapabilities(ID3D12Device*)`: `D3D12_REQ_*` extents, MSAA quality levels, the always-available FL 11_0 feature set, BC1/BC3 `CheckFeatureSupport`; `D3D12::probeFeatureReport(ID3D12Device*)` answers the per-feature `D3D::FeatureStatus` table, where every expressible row reads `BackendPending` until an executor exists; **Windows only, unverifiable here** |
 | `../KaldiD3DCommon/D3DUtil.*` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, 256-byte alignment and mip-count helpers; Windows only |
 | `../KaldiD3DCommon/D3DSPirvShader.*` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source (Shader Model 5.1 default, `D3D::direct3D12Options()`); portable |
 
-Headers come from [`extern/DirectX-Headers`](https://github.com/microsoft/DirectX-Headers)
-(MIT, official Microsoft repository, included as `<directx/d3d12.h>` /
-`<directx/dxgiformat.h>`). Do **not** put `extern/DXSDK/Include` on the same include path:
-it contains an older `d3d12.h`/`dxgiformat.h` and the two header sets cannot be mixed.
+Headers come from [`extern/directx-headers`](../extern/directx-headers)
+(<https://github.com/misyltoad/mingw-directx-headers>), the same flat, permissively licensed
+set the D3D11 backend uses: `<d3d12.h>` and `<dxgi1_4.h>` resolve to it, while the
+`<directx/d3d12.h>` spelling kept in the sources covers a Windows SDK or
+microsoft/DirectX-Headers layout.
 
 ## TODO
 
-- [x] Add `D3D12::probeCapabilities(ID3D12Device*)` reporting `KaldiHalVersion1_0` with probed limits.
-- [x] Give the device ownership of a `D3D12::Context` and wire the probe into `Device::capabilities()`; the C ABI now creates and destroys real devices.
-- [ ] Implement the `CommandExecutor` (command-list recorder, descriptor heaps, root signatures, fence-driven retirement) and replace the `UnsupportedBaseline` stub in `Device::processCommandQueue()`.
-- [ ] Create the factory/device/command queue/swapchain and the descriptor heaps needed by the Kaldi resource model.
-- [ ] Translate the Kaldi render-pass and binding-layout descriptors into D3D12 root signatures and pipeline state objects.
-- [ ] Feed `D3D::spirvToHlsl()` output through `dxc` to DXIL (or `D3DCompile` to DXBC) and create the shader objects.
-- [ ] Implement fences, resource states/barriers and deferred resource retirement.
-- [ ] Return real status/error strings instead of `nullptr`.
-- [ ] Get the backend to compile against a real Windows toolchain.
-- [ ] Add a smoke test that creates a device, uploads a texture and presents a cleared frame.
+Done:
+
+- [x] `D3D12::probeCapabilities(ID3D12Device*)` and `probeFeatureReport(ID3D12Device*)`.
+- [x] Device/queue ownership in `Device`, and a real `processCommandQueue()` through the executor.
+- [x] `CommandExecutor`: four-range root signature, per-frame descriptor rings, PSO cache keyed by
+      attachment formats + state, tracked barrier states, resources, bindings, every draw form,
+      compute dispatch, queries, fences and transfers.
+- [x] `ContextConfig::offscreen`, so the backend can be exercised without the DXGI swap-chain
+      handoff that crashes under vkd3d-proton.
+- [x] Proved headless: `docs/graphics/DIRECT3D_NATIVE.md` §7 clears an offscreen target, reads the
+      texel back, builds a PSO from SPIR-V through DXC and draws a triangle over it, then runs a
+      compute dispatch.
+
+Open, each refused with its reason at run time until it lands:
+
+- [x] Stream-out capture: the PSO carries `D3D12_STREAM_OUTPUT_DESC` built from
+      `OpCreatePipeline::streamOutputVaryings` (one component range per semantic) and
+      `streamOutputStride`, and the two commands call `SOSetTargets` around the session.
+- [x] Rasterizer-ordered views: accepted when `D3D12_FEATURE_D3D12_OPTIONS::ROVsSupported`; the
+      ordering itself is shader-declared, exactly as in the Vulkan backend.
+- [ ] Mip generation (`OpGenerateTextureMipmaps`) needs a compute pass.
+- [x] Indirect draws/dispatch (`ExecuteIndirect` with a per-call command signature).
+- [ ] Mesh shaders (PSO stages `MS`/`AS`), VRS and tiled resources: each needs a feature tier this
+      backend does not query yet.
+- [ ] Tiled (`OpBindTile`) resources: reserved resources plus `UpdateTileMappings`.
+- [ ] Get the backend to compile against a real Windows toolchain and run on real hardware - the
+      ABI shim exists precisely because a Linux harness speaks Wine's convention, not the SDK's.

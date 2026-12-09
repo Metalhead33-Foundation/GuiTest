@@ -52,13 +52,13 @@
    LD_LIBRARY_PATH=build/Desktop-Debug/Elvavena:build/Desktop-Debug/Euphemy:build/Desktop-Debug/Lotte:build/Desktop-Debug/Haruka /tmp/probe
    ```
 
-   For a probe that uses SDL, add `-ISandbox $(pkg-config --cflags --libs sdl2)` and, when it must
-   exercise the real driver code, compile `Sandbox/HarukaContext.cpp` alongside it. The Catch2 suite
-   also needs the Kaldi stub libraries on the library path:
+   For a probe that uses the window layer, add `-ISandbox -ISepha` and link
+   `-Lbuild/Desktop-Debug/Sepha -lSepha`; the Catch2 suite also needs the Kaldi stub libraries on
+   the library path:
 
    ```bash
    cd build/Desktop-Debug && \
-   LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK:Kaldi ./UnitTests/UnitTests
+   LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests
    ```
 
 **Documentation is checked, not remembered.** A header, a note or a module README is part of
@@ -69,6 +69,41 @@
    source tree.
 
 Whenever calling `git`, always use `--no-pager`.
+
+**Be frugal with this machine's memory. It has 32 GiB and the desktop crawls below ~10 GiB free.**
+   This is not theoretical: twice, the *harness's own* process tree (not this application) reached
+   about 28 GiB while an agent was running things here, and the machine had to be rebooted once.
+   Both times the cause was the same three-way combination:
+
+   - **A child left attached to the output capture.** `cmd &` and `nohup cmd &` do not detach; the
+     harness keeps reading that pipe and only appends to what it holds, so the capture grows for as
+     long as the child lives. The harness says so itself — *"background processes still running;
+     their output is no longer captured"* is the warning, not an all-clear.
+   - **A very chatty producer.** `UnitTests` writes ~24 000 assertion lines and dumps whole recorded
+     operation lists on failure; a windowed program logs per frame and never exits on its own.
+   - **Re-reading that capture.** Each `tail`/`grep`/`cat` inside the same session touches what has
+     already accumulated, so the cost compounds instead of resetting.
+
+   The rules that follow from it:
+
+   - Run synchronously, redirect to a file, and read back a handful of lines:
+     `(cmd >/tmp/x.log 2>&1; echo exit=$?)` then `grep -E "…" /tmp/x.log`. Never print a whole log.
+   - Never `nohup … &` followed by `sleep` and a poll. If a run genuinely must outlive the command,
+     detach the pipe as well as the process: `setsid cmd >/tmp/x.log 2>&1 </dev/null &` — `setsid`
+     **and** `</dev/null`, because either one alone still leaves the pipe attached.
+   - Put a `timeout` on anything long-lived, even synchronously (`timeout 60 …`). A program with no
+     natural end is a leak with a schedule.
+   - **Do not run windowed programs on the developer's display** — neither `Sandbox` without
+     `--headless` nor `UnitTests` unrestricted: windows appear on their desktop, the process never
+     exits, and the capture rules above turn that into the 28 GiB case. Captures belong to
+     `Sandbox --headless --steps <file>`; verification belongs to narrow Catch2 filters
+     (`"[bsp]"`, `"[docs]"`) rather than the whole suite.
+   - Leave `Sandbox`'s own guard alone: `main()` caps the address space with `RLIMIT_AS`
+     (default 6 GiB, `--memory-limit=<MiB>`). It is deliberately far above the program's needs
+     because the cap counts what the graphics driver and the script engine *reserve*; 2 GiB was
+     already too small to finish a start-up.
+   - Check before and after: `free -g`, `pgrep -x Sandbox`, `pgrep -x UnitTests`. If a run was left
+     behind, `pkill -x` it rather than starting a second one.
 
 ## Where the project's rules live
 

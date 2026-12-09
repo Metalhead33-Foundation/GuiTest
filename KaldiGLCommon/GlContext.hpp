@@ -11,7 +11,7 @@
  *  - `Context` - the abstract context a backend owns and makes current;
  *  - `ContextConfig` - what the caller may tune (version, profile, buffer
  *    sizes, MSAA, ...);
- *  - `Kld::NativeWindowHandles` (see `Kaldi/KldNativeWindow.hpp`) - the
+ *  - `Kld::SystemWindowInfo` (see `Kaldi/KldNativeWindow.hpp`) - the
  *    backend-neutral window handles this layer consumes;
  *  - createContext() - the factory a backend calls, which picks EGL or GLX for
  *    desktop OpenGL and always uses EGL for OpenGL ES.
@@ -204,7 +204,15 @@ public:
  */
 int loadGlFunctions() noexcept;
 
-/** @brief Unloads the GL entry points previously loaded by loadGlFunctions(). */
+/**
+ * @brief Retires one user of the GL entry points loaded by `loadGlFunctions()`.
+ *
+ * The driver library itself is **not** unloaded, and pinned so it never can be: it registers
+ * per-display teardown hooks through the windowing library, and a host is free to destroy its
+ * window after it has `dlclose`d this backend - which would otherwise make the window's own
+ * `XCloseDisplay` call into unmapped code. The pointers are process-wide and stay valid, so the
+ * balanced-pair contract is kept by the internal counter alone.
+ */
 void unloadGlFunctions() noexcept;
 
 /**
@@ -225,7 +233,7 @@ void applyDefaultState();
  * @throws std::runtime_error When EGL fails; the message names the failing step and
  *         the `eglGetError()` code.
  */
-std::unique_ptr<Context> createEglContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config);
+std::unique_ptr<Context> createEglContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config);
 
 #if !KALDIGL_IS_GLES
 /**
@@ -233,7 +241,7 @@ std::unique_ptr<Context> createEglContext(const Kld::NativeWindowHandles& handle
  * @throws std::invalid_argument When @p handles does not contain an X11 display/window.
  * @throws std::runtime_error When GLX fails; the message names the failing step.
  */
-std::unique_ptr<Context> createGlxContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config);
+std::unique_ptr<Context> createGlxContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config);
 
 #if defined(_WIN32)
 /**
@@ -243,22 +251,18 @@ std::unique_ptr<Context> createGlxContext(const Kld::NativeWindowHandles& handle
  *
  * @note Only compiled on Windows hosts (`win32` scope of `KaldiGL.pro`).
  */
-std::unique_ptr<Context> createWglContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config);
+std::unique_ptr<Context> createWglContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config);
 #endif
 #endif
 
 /**
  * @brief Creates a context for @p handles using the binding selected by @p config.
  *
- * `ContextApi::Auto` resolves from `Kld::NativeWindowHandles::system`: GLX on
+ * `ContextApi::Auto` resolves from `Kld::SystemWindowInfo::system`: GLX on
  * X11, WGL on Win32, EGL on Wayland/Android - and the OpenGL ES build always ends
  * up on EGL, because it has no GLX/WGL path.
  */
-std::unique_ptr<Context> createContext(const Kld::NativeWindowHandles& handles,
-									   const ContextConfig& config = defaultContextConfig());
-
-/** @brief Convenience overload extracting the handles from SDL window-manager info. */
-std::unique_ptr<Context> createContext(const SDL_SysWMinfo& info,
+std::unique_ptr<Context> createContext(const Kld::SystemWindowInfo& handles,
 									   const ContextConfig& config = defaultContextConfig());
 
 }

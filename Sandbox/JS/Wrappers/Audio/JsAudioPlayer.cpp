@@ -1,11 +1,13 @@
 #include "JsAudioPlayer.hpp"
 #include <ScriptHost.hpp>
-#include <HarukaContext.hpp>
+#include <AudioLock.hpp>
 #include <Haruka/IO/HrkModuleStreamer.hpp>
 #include <js/Object.h>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
+
+using Sandbox::AudioLock;
 
 namespace JS {
 
@@ -32,13 +34,13 @@ struct ModuleHandle {
 };
 
 /**
- * @brief Serializes mixer and transport mutation with the SDL audio callback.
+ * @brief Serializes mixer and transport mutation with the audio callback.
  *
  * `Hrk::Mixer` and `Hrk::PlaybackState` are plain containers read by the audio
- * thread. `SDL_LockAudioDevice` guarantees the callback is not running, so a
- * script that inserts a module or toggles playback cannot race the decoder.
- * The class itself lives in `HarukaContext.hpp`, so the one-shot player and this
- * module share one definition.
+ * thread, and `Hrk::PortAudioDevice::lock()` guarantees the callback is not
+ * running, so a script that inserts a module or toggles playback cannot race the
+ * decoder. The class itself lives in `AudioLock.hpp`, so the one-shot player and
+ * this module share one definition.
  */
 
 /// @brief Reads a numeric property, falling back when it is missing or not a number.
@@ -76,7 +78,7 @@ ModuleHandle* moduleFromThis(JS::CallArgs& args)
 namespace {
 
 /// @brief The driver pointer to lock, or null when there is no audio device.
-Haruka_SDL_Driver* audioDriver()
+Sandbox::AudioDevice* audioDriver()
 {
 	return gHost != nullptr ? gHost->audio : nullptr;
 }

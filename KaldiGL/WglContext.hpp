@@ -22,7 +22,7 @@ namespace KALDIGL_NS {
 /**
  * @brief A WGL context for one Win32 window.
  *
- * The context does not own the window: it belongs to the windowing layer (SDL)
+ * The context does not own the window: it belongs to the windowing layer
  * and must outlive this object.
  */
 class WglContext final : public Context {

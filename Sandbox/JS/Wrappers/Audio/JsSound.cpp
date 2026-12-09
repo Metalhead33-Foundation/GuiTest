@@ -1,15 +1,17 @@
 #include "JsSound.hpp"
+#include "Log.hpp"
 #include <ScriptHost.hpp>
-#include <HarukaContext.hpp>
+#include <AudioLock.hpp>
 #include <Euphemy/Media/Audio/EuphSoundClip.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Haruka/IO/HrkSoundBuffer.hpp>
-#include <SDL2/SDL_log.h>
 #include <js/Object.h>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <utility>
+
+using Sandbox::AudioLock;
 
 namespace JS {
 
@@ -61,13 +63,13 @@ Hrk::SoundBufferHandle prepareSound(Sandbox::ScriptHost& host, const std::string
 		try {
 			device = host.io.openUnique(path.c_str(), Elv::Io::Mode::READ);
 		} catch (const std::exception& error) {
-			SDL_Log("Sound '%s' unavailable: %s", path.c_str(), error.what());
+			Sandbox::log("Sound '%s' unavailable: %s", path.c_str(), error.what());
 			return Hrk::SoundBufferHandle();
 		}
 		if (!device || !device->isValid()) {
 			// A missing file is a normal state, not a failure: the script asked for a
 			// click that this installation simply does not have.
-			SDL_Log("Sound '%s' not found; it stays silent", path.c_str());
+			Sandbox::log("Sound '%s' not found; it stays silent", path.c_str());
 			return Hrk::SoundBufferHandle();
 		}
 		clip = Euph::Media::Audio::SoundClip::load(std::move(device));
@@ -79,7 +81,7 @@ Hrk::SoundBufferHandle prepareSound(Sandbox::ScriptHost& host, const std::string
 												  : Hrk::ChannelCount(2);
 	const Hrk::SampleRate rate = host.mixer ? host.mixer->getSampleRate() : Hrk::SampleRate(48000);
 	if (clip.conformTo(channels, rate)) {
-		SDL_Log("Sound '%s': conformed to %u channel(s) at %u Hz", path.c_str(),
+		Sandbox::log("Sound '%s': conformed to %u channel(s) at %u Hz", path.c_str(),
 				unsigned(channels.var), unsigned(rate.var));
 	}
 	return Hrk::makeSoundBuffer(clip.data(), clip.frameCount(), clip.channels(),
@@ -107,7 +109,7 @@ bool js_audio_sound_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		try {
 			handle->buffer = prepareSound(*host, path, handle->seconds);
 		} catch (const std::exception& error) {
-			SDL_Log("Sound '%s' could not be decoded: %s", path.c_str(), error.what());
+			Sandbox::log("Sound '%s' could not be decoded: %s", path.c_str(), error.what());
 			handle->buffer = Hrk::SoundBufferHandle();
 		}
 		JS::RootedObject object(cx,

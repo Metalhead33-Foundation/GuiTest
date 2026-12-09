@@ -21,15 +21,17 @@
  * | `R16S`, `RGB8S`, `BGR*`, `BGRA16*` | no matching UNORM/SNORM layout |
  * | `STENCIL_INDEX8` | no 8-bit stencil-only format |
  *
- * These headers are only compiled by the Windows-side Direct3D builds
- * (`win32` scope in the `.pro` files); they are never part of a Linux build.
+ * The flat `<dxgiformat.h>` spelling is tried first: that is the layout of both the Windows SDK
+ * and `extern/directx-headers`. Only WSL-style microsoft/DirectX-Headers use a `directx/`
+ * directory, and those headers refuse to compile off Windows (`winapifamily.h`), so they must
+ * not win the `__has_include` race on a host that happens to have them installed.
  */
-#if __has_include(<directx/dxgiformat.h>)
-#include <directx/dxgiformat.h>
-#elif __has_include(<dxgiformat.h>)
+#if __has_include(<dxgiformat.h>)
 #include <dxgiformat.h>
+#elif __has_include(<directx/dxgiformat.h>)
+#include <directx/dxgiformat.h>
 #else
-#error "KaldiD3DCommon needs the Windows SDK or microsoft/DirectX-Headers on the include path."
+#error "KaldiD3DCommon needs <dxgiformat.h> from extern/directx-headers (or the Windows SDK)."
 #endif
 #include <Kaldi/KldVertexFormat.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>

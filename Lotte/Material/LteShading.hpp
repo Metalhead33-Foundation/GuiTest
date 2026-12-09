@@ -114,6 +114,14 @@ struct SurfaceInputs {
 	float normalScale = 1.0f;
 	/// @brief When set, the surface function returns @ref albedo unchanged (glTF's unlit flag).
 	bool unlit = false;
+	/// @brief Visibility of the **direct** light, `1` lit to `0` fully shadowed.
+	///
+	/// This is the number a shadow lookup produces (`DirectionalShadowMap::visibility`,
+	/// `ShadowPass`/`lambert.frag.hlsl` for the GPU half), and it scales the directional term only:
+	/// the ambient term stands in for the environment the shadow map does not see, so occluding it
+	/// here would double-count what screen-space occlusion (§5.4) multiplies later. Default `1` is
+	/// "no map", which keeps every Lambert/GGX row from before shadows unchanged.
+	float shadow = 1.0f;
 };
 
 /** @brief A directional light: a direction and the radiance arriving from it. */
@@ -140,6 +148,17 @@ struct LightSet {
 };
 
 /**
+ * @brief Ratio of the specular reflectance of a dielectric at normal incidence: glTF's 4%.
+ *
+ * `F0` for a non-metal, and the value `metallic` mixes towards `albedo`. It is 0.04 rather than
+ * the textbook 1.5 as well: everyone quotes the same number because it is what water and glass do,
+ * and a renderer that used 0.02 would look subtly wrong next to every reference image. It is
+ * declared above `MaterialSample` because that sample's default is this value, and
+ * `LteMaterialModel.hpp` mirrors it as `kDefaultDielectricF0` for the description side.
+ */
+inline constexpr float kDielectricF0 = 0.04f;
+
+/**
  * @brief The metallic-roughness pair of one fragment.
  *
  * The subset of `MaterialDescription` that the GGX path reads. `metallic` is glTF's metallic
@@ -150,6 +169,15 @@ struct MaterialSample {
 	float metallic = 0.0f;
 	/// @brief Perceptual roughness in `[0, 1]`; `ggxAlpha` squares it.
 	float roughness = 0.5f;
+	/**
+	 * @brief Dielectric reflectance at normal incidence, per channel, in `[0, 1]`.
+	 *
+	 * `kDielectricF0` is the default, and every row frozen before step 3 measures 4 %. The field
+	 * exists because `KHR_materials_specular` and `KHR_materials_iridescence` make F0 a material
+	 * parameter (`MaterialExtensions::dielectricF0`), and it is per channel because both extensions
+	 * tint it - a scalar would force a lossy collapse at the one place that has the information.
+	 */
+	glm::fvec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };
 };
 
 /**
@@ -197,10 +225,12 @@ struct SurfaceConstants {
 	 * @param worldPosition World-space fragment position.
 	 * @param normal World-space geometric normal.
 	 * @param vertexColour Interpolated vertex colour; white when the layout has none.
+	 * @param visibility Direct-light shadow factor from a map lookup; `1` when there is no map.
 	 * @return The inputs @ref shade takes, with `albedo` computed exactly as the shader does it.
 	 */
 	[[nodiscard]] SurfaceInputs inputs(glm::fvec3 worldPosition, glm::fvec3 normal,
-									   glm::fvec3 vertexColour = glm::fvec3(1.0f)) const noexcept
+									   glm::fvec3 vertexColour = glm::fvec3(1.0f),
+									   float visibility = 1.0f) const noexcept
 	{
 		SurfaceInputs surface;
 		surface.worldPosition = worldPosition;
@@ -208,6 +238,7 @@ struct SurfaceConstants {
 		surface.albedo = glm::fvec3(baseColour) * vertexColour;
 		surface.normalScale = surfaceParameters.z;
 		surface.unlit = (flags.x & UnlitFlag) != 0u;
+		surface.shadow = visibility;
 		return surface;
 	}
 
@@ -227,15 +258,6 @@ struct SurfaceConstants {
 /// @brief The block must stay one 48-byte uniform block, as the shader declares it.
 static_assert(sizeof(SurfaceConstants) == 48,
 			  "SurfaceConstants must stay one 48-byte std140 uniform block");
-
-/**
- * @brief Ratio of the specular reflectance of a dielectric at normal incidence: glTF's 4%.
- *
- * `F0` for a non-metal, and the value `metallic` mixes towards `albedo`. It is 0.04 rather than
- * the textbook 1.5 as well: everyone quotes the same number because it is what water and glass do,
- * and a renderer that used 0.02 would look subtly wrong next to every reference image.
- */
-inline constexpr float kDielectricF0 = 0.04f;
 
 /**
  * @brief The roughness the GGX path refuses to go below.
@@ -365,7 +387,10 @@ inline constexpr float kMinRoughness = 0.045f;
 	const glm::fvec3 toLight = glm::normalize(lights.directional.direction);
 	const float cosine =
 		std::pow(Elv::Util::clamp01(glm::dot(normal, toLight)), kLambertExponent);
-	return surface.albedo * (kPiInverse * cosine * lights.directional.colour + lights.ambient);
+	// The shadow factor scales the direct term and nothing else; the clamp is the shader's.
+	const float visibility = Elv::Util::clamp01(surface.shadow);
+	return surface.albedo * (kPiInverse * cosine * visibility * lights.directional.colour +
+							 lights.ambient);
 }
 
 /**
@@ -403,8 +428,10 @@ inline constexpr float kMinRoughness = 0.045f;
 
 	const float metallic = Elv::Util::clamp01(material.metallic);
 	const glm::fvec3 albedo = glm::max(surface.albedo, glm::fvec3(0.0f));
-	const glm::fvec3 f0 =
-		glm::mix(glm::fvec3(kDielectricF0), albedo, metallic);
+	// `kDielectricF0` unless the material's extensions moved it (`KHR_materials_specular`, and the
+	// thin-film tint of `KHR_materials_iridescence`); a metal ignores it entirely.
+	const glm::fvec3 f0 = glm::mix(glm::clamp(material.dielectricF0, glm::fvec3(0.0f), glm::fvec3(1.0f)),
+								   albedo, metallic);
 
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
@@ -429,7 +456,10 @@ inline constexpr float kMinRoughness = 0.045f;
 	const glm::fvec3 specular = f * (d * vis);
 	const glm::fvec3 diffuse = (glm::fvec3(1.0f) - f) * (1.0f - metallic) * albedo * kPiInverse;
 
-	return (diffuse + specular) * (nDotL * lights.directional.colour)
+	// The shadow factor is the direct term's visibility: the ambient term stands in for the
+	// environment, not for the light the map casts, so it is never scaled (`shade` says the same).
+	const float visibility = Elv::Util::clamp01(surface.shadow);
+	return (diffuse + specular) * (nDotL * visibility * lights.directional.colour)
 		   + albedo * (1.0f - metallic) * lights.ambient;
 }
 

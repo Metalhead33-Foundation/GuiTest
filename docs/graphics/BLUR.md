@@ -2,11 +2,13 @@
 
 *Ping-pong buffers, box and Gaussian convolution, Kawase downsampling, and the bokeh exception*
 
-Status: note (revision 1 — 2026-12-01). It records the reasoning behind the blur family the
-renderer will need, and the one thing that is already implemented: the **ping-pong buffer**
+Status: note (revision 2 — 2026-12-09). It records the reasoning behind the blur family the
+renderer will need, and the two things that are already implemented: the **ping-pong buffer**
 (`Lotte/GFX/LtePingPong.hpp`), which is a prerequisite of every multi-pass effect rather than a
-feature in itself. Everything else here is research and a plan; no blur shader exists yet.
-Audience: whoever writes the first post-processing pass, and whoever wonders why the tree owns a
+feature in itself, and the **bloom chain** (`Lotte/GFX/LtePostChain.hpp`, §7), which is a Kawase
+downsample plus a normalised-tent upsample and ships with its CPU reference. A general separable
+box or Gaussian blur is research and a plan; the shader is not written.
+Audience: whoever writes the first general blur, and whoever wonders why the tree owns a
 two-buffer helper before it owns a blur.
 
 Blur is the entry point to the post chain, not a decorative effect. Bloom is a blur of the
@@ -193,8 +195,8 @@ The order is deliberate: each row stands on something that exists by the time it
 | Ping-pong buffers | `GFX/LtePingPong` | **implemented**, with `[pingpong]` tests |
 | Box blur, separable, fixed radius | ping-pong, `RenderTarget`, a fullscreen pass | not written; the CPU reference comes first |
 | Gaussian blur, fixed tap count | the same, plus kernel weights in a uniform block | not written |
-| Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | not written |
-| Bloom | Kawase plus the grade pass's tonemap chain | not written |
+| Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | **the 2x2 area downsample** is what `GFX/LtePostChain`'s bloom chain records (`Shaders/bloom_downsample.frag.hlsl`), with `[bloom]` pinning the integral it preserves |
+| Bloom | Kawase plus the grade pass's tonemap chain | **implemented** (`Gfx::BloomPass`, `Gfx::BloomPyramid`, `UnitTests '[bloom]'`) - bright pass, half-res level 0, halving downsamples, 0.5/0.5 combine walk |
 | Bokeh depth of field | depth-aware gather, tiling, temporal resolve | deferred (§6) |
 
 Each of them is testable the way the light clusters and the grade are: a **CPU reference** that
@@ -219,8 +221,11 @@ buffer could be written, tested and reviewed before any blur existed.
   tonemapping, bloom, depth of field) and §5.10 (the grade the blur feeds).
 - [`MATERIALS.md`](MATERIALS.md) - the material model the grade and the post chain read from.
 - `Lotte/GFX/LtePingPong.hpp` - the implemented two-buffer pattern, documented in place.
+- `Lotte/GFX/LtePostChain.hpp` - the implemented bloom chain (§7): bright pass, area downsample,
+  tent upsample, and the `BloomPyramid` CPU reference that pins its energy.
 - `Lotte/GFX/LteRenderTarget.hpp` - the sampled render target a ping-pong pair is made of.
 - `UnitTests/tests/PingPongTests.cpp` - the executable specification of the swap semantics.
+- `UnitTests/tests/PostChainTests.cpp` - the same for the bloom chain and the AA resolve.
 - Masaki Kawase, *Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L (Wreckless)*, GDC 2003 -
   the downsampled bilinear-tap blur.
 - Marius Bjørge (ARM), *Bandwidth-Efficient Rendering*, SIGGRAPH 2015 course notes - the

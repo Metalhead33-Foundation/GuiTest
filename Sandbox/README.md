@@ -170,7 +170,7 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 |---|---|---|
 | `System` | `setRichText(mml, {x, y, spacing, wordSpacing, scale})`, `loadTexture(path)` / `new System.Texture(path)`, `textStyle(roleOrElement)`, `setConfig(section, key, number)`, `quit()`, `viewport` (the *real* window size; a layout should use `GUI.Layout` instead) | `Lotte::Text` MML + layout, `Lotte::Gfx::WriteableTexture2D`, `Lotte::Gui::Theme::textStyle()`/`elementTextStyle()`, `Euph::Conf::Configuration` |
 | `Localization` | one read-only property per loaded key (`L.menu_exit`), `get(key)` with the key as the fallback, `count` | `Euph::Loc::Localization` |
-| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?, tooltip?, tooltipTitle?, tooltipIcon?, showTooltipAlways?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? | key?, element? | role? | style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control; `new GUI.MenuBar({x, y, width, height, titleWidth?, hidden?, menus: [{title, items: [{text, command?, enabled?, separator?, items?}]}]})` with `open`, `index`, `menuCount`, `hidden`, `openMenu(i)`, `closeMenu()`, `remove()` and the assignable `onCommand(command)` - an item with `items` is a submenu, and the wrapper forwards a menu's `(Menu*, index)` commit to the command string each row was authored with; `new GUI.Splitter({x, y, width, height, orientation?, ratio?, position?, minSize?, minExtra?, thickness?, tabStop?, first?, second?, hidden?})` with `ratio`, `position`, `hidden` and `remove()`, where each pane is authored as `{text | key, align?}` and becomes a `Label` (the native splitter accepts any widgets) | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
+| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?, tooltip?, tooltipTitle?, tooltipIcon?, showTooltipAlways?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? / key?, element? / role? / style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control; `new GUI.MenuBar({x, y, width, height, titleWidth?, hidden?, menus: [{title, items: [{text, command?, enabled?, separator?, items?}]}]})` with `open`, `index`, `menuCount`, `hidden`, `openMenu(i)`, `closeMenu()`, `remove()` and the assignable `onCommand(command)` - an item with `items` is a submenu, and the wrapper forwards a menu's `(Menu*, index)` commit to the command string each row was authored with; `new GUI.Splitter({x, y, width, height, orientation?, ratio?, position?, minSize?, minExtra?, thickness?, tabStop?, first?, second?, hidden?})` with `ratio`, `position`, `hidden` and `remove()`, where each pane is authored as `{text / key, align?}` and becomes a `Label` (the native splitter accepts any widgets) | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
 | `Audio` | `new Audio.Module(path, {volume, repeating, playing})`, properties `playing`, `paused`, `status`, `volume`, `repeating`, `cursor`, `valid`, method `stop()`; `new Audio.Sound(path, {volume})` with `valid`, `volume`, `duration` and `play()` - a missing file yields `valid === false`, and `play()` is then a no-op | `Hrk::ModuleStreamer` inside the sandbox's `Hrk::Mixer`, and `Hrk::SoundPlayer` for one-shots |
 | `IO` | `new IO.File(path, "r"\|"w"\|"a"\|"rw"\|"ra")`, `readString()`, `read(n)`, `writeString(s)`, `seek(offset, "set"\|"cur"\|"end")`, `flush()`, `size`, `tell`, `eof`, `valid`; `IO.exists`, `IO.isFile`, `IO.isDirectory` | `Elv::Io::System` / `Elv::Io::Device` |
 | `random`, `CONFIG`, `console`, `print`, `require`, `dofile` | unchanged | `JsRandom`, `Euph::Conf::Configuration` |
@@ -205,26 +205,35 @@ static caption does not care, a caret does. The alternative - creating glyph atl
 render pass - is invalid on Vulkan, so the delay is the correct trade.
 
 `GameSystem` routes the keyboard through the same seam the control documents
-(`Lotte/Gui/Core/LteKeyEvent.hpp`): `SDL_KEYDOWN`/`SDL_KEYUP` become `KeyEvent`s (the editing subset -
-arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and `SDL_TEXTINPUT` becomes
+(`Lotte/Gui/Core/LteKeyEvent.hpp`): a `Sph::KeyEvent` becomes a `KeyEvent` (the editing subset -
+arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and a `Sph::TextEvent` becomes
 `TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
 key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
-stays the sandbox's (it switches cursors). `SDL_StartTextInput()` is enabled for the same reason.
-`GuiScene::focusedTextInput()` walks the renderable tree, so a text field *inside* a composite (a
-spin box's editor) is found without the composite knowing about the keyboard.
+stays the sandbox's (it switches cursors). `Sph::Window::setTextInputEnabled(true)` is asked for
+at start-up for the same reason. `GuiScene::focusedTextInput()` walks the renderable tree, so a
+text field *inside* a composite (a spin box's editor) is found without the composite knowing
+about the keyboard.
+
+The window layer is **Sepha** (`Sepha/SphWindow.hpp`), which models keys, committed text, IME
+pre-edit, pointer motion, buttons, the wheel and the window's own state changes; that is the whole
+of what an interactive application here receives. Composition is the one thing that depends on the
+session rather than on the build: the X11 backends compose through `XIM` when an input method
+answers, and derive text from the keysym when none does, so `supportsTextComposition()` reports
+per-session and a headless `Xvfb` run says `false` while typing still works. The pre-edit arrives
+as `Sph::TextEditingEvent` and is not drawn yet - the payload is there for the day a field wants
+to underline it.
 
 `GUI.TextInput` is the first script-visible Lotte control and exercises all three pieces at once
 (widget, painter, events). The remaining controls - button, check box, progress bar, spin box,
 dial, tabber, combo box, scroll area - are the same three pieces with a different face and are
-the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`,
-and IME composition (`SDL_TextEditingEvent`) is still a stub.
+the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`.
 
 ### Threading and lifetime
 
 The script executes **on the frame thread**, once, from `GameSystem::initialize()`. That is a
-deliberate simplification: a click handler arrives from the SDL event loop and mutates the same
-objects the frame draws, so the two cannot be on different threads without a marshalling layer that
-a temporary demonstration does not deserve. A script that blocks blocks the frame.
+deliberate simplification: a click handler arrives from the window's event loop and mutates the
+same objects the frame draws, so the two cannot be on different threads without a marshalling layer
+that a temporary demonstration does not deserve. A script that blocks blocks the frame.
 
 The teardown order in `GameSystem::stopScript()` is the part that matters:
 
@@ -235,22 +244,22 @@ widgets  ->  script context  ->  host  ->  renderer  ->  renderer context
 - a widget's click callback owns a JavaScript root, so widgets must die while the context is alive;
 - the context must die before the renderer, because its finalizers release textures and unlink
   streamers from the mixer;
-- the host outlives the context, because those finalizers reach the mixer and the SDL audio device
+- the host outlives the context, because those finalizers reach the mixer and the audio device
   through it.
 
-**Leaving the loop.** `System.quit()`, Escape and the window's close button all post an
-`SDL_QUIT` event; nothing calls `SDL_Quit()` while the loop is still polling, because that
-tears the event subsystem down underneath it. After the explicit teardown `main()` returns
-normally and static destructors run. It used to leave through `std::_Exit(0)`: while Lotte
-linked glslang and SPIRV-Tools, their process-global tables aborted the teardown with a
-corrupted arena on roughly two out of three runs once a Kaldi device had existed.
-`offline-shaders-experiment` removed both libraries, and the ordinary return was verified
-clean over five consecutive device runs, so the workaround is gone.
+**Leaving the loop.** `System.quit()`, Escape and the window's close button all end up as a
+`Sph::EventKind::Quit`: the window manager's close button because Sepha translates it, the other
+two because they call `Sph::Window::requestClose()`. `AppSystem::run()` stops on it and touches
+nothing else - every destructor runs after it returns. It used to leave through `std::_Exit(0)`:
+while Lotte linked glslang and SPIRV-Tools, their process-global tables aborted the teardown with
+a corrupted arena on roughly two out of three runs once a Kaldi device had existed.
+`offline-shaders-experiment` removed both libraries, and the ordinary return was verified clean
+over five consecutive device runs, so the workaround is gone.
 
 Two rules follow for anything added here: a wrapper's finalizer must not set
 `JSCLASS_BACKGROUND_FINALIZE` (background finalization runs on a GC helper thread and would race the
-audio callback), and every audio mutation goes through `SDL_LockAudioDevice` (the `AudioLock` RAII
-helper in `HarukaContext.hpp`, shared by the module and the one-shot wrappers), because
+audio callback), and every audio mutation goes through the device lock (the `Sandbox::AudioLock`
+RAII helper in `AudioLock.hpp`, shared by the module and the one-shot wrappers), because
 `Hrk::Mixer`, `Hrk::PlaybackState` and `Hrk::SoundPlayer` are read by the audio thread. The one-shot
 voices are also stopped before the widgets are released, because they are registered in the mixer
 and the audio callback reads that map independently of the script.
@@ -258,6 +267,63 @@ and the audio callback reads that map independently of the script.
 `JsUtil.hpp` stores a wrapper's native half in a reserved slot as a typed pointer that the class's
 own finalizer deletes. The legacy `shared_ptr<void>` id table is gone: it hid the type, required a
 mutex for every access and could not be reasoned about.
+
+## Running it safely
+
+A run starts with two guards, both visible in the log's first lines:
+
+- **A memory cap.** `main()` sets `RLIMIT_AS`, so a runaway allocation fails inside this process
+  instead of pushing the machine into swap. The default is 6 GiB - far above what the program
+  needs, because an address-space cap counts what the graphics driver and the script engine
+  *reserve*, not what they touch - and `--memory-limit=<MiB>` overrides it.
+- **The OpenGL backend.** `[Graphics] sBackendLibrary` defaults to `libKaldiGL.so`; Vulkan is
+  opt-in by naming `libKaldiVK.so`. The `Kaldi HAL ... via OpenGL Renderer` line confirms which
+  one a run actually got.
+
+Settings live in `overwrite/config.ini` inside the run directory: written on exit, read on start,
+before anything asks for a value. Everything the interface exposes - volumes, video mode, the
+player's name - comes from there, so what a session changes is what the next session sees.
+
+## The 3D scene ("New Game")
+
+"New Game" opens an **empty 3D scene**: a checkerboard reference floor under a sky clear, with a
+free-fly camera. The menu disappears while it is open and Esc brings it back. It exists to
+demonstrate that the renderer, the depth buffer, the offscreen target and camera movement work,
+not to ship content - there is no map, no asset and no loader in the path.
+
+| Control | Effect |
+|---|---|
+| `W` `A` `S` `D` | Move in the camera's own frame (scancodes, so an AZERTY keyboard works) |
+| `Q` / `E` | Down / up |
+| `Shift` | Move faster |
+| mouse | Look; the pitch stops just short of vertical |
+| `Esc` | Leave the scene and show the menu again (press only - the release does nothing) |
+
+The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
+a demo that pretended to have them would be mistaken for one.
+
+### How it is built
+
+| Need | Existing type used |
+|---|---|
+| colour + depth to draw into | `Gfx::RenderTarget` (offscreen, sampleable) |
+| the draw, its pipeline and its depth test | `Gfx::ForwardPass` |
+| the floor's vertices and indices | `Gfx::MeshData`, `uploadMesh`, `MeshView` |
+| the projection | `Gfx::Camera` + `ClipSpaceConventions` |
+| presenting it | one `Gui::TexturedQuad` of the target's colour image, through the interface renderer |
+
+The shell presents the scene by drawing that colour image as a single quad and then rectangles the
+interface on top - the level pass, the quad and the draw order are the whole of it. Because a
+render pass in Kaldi is a state change rather than a stack, the shell rebinds the window and turns
+the depth test off again before the interface draws; a leftover scissor from the interface's own
+flush would otherwise clip a level pass to the last widget's rectangle.
+
+### The BSP reader is still here
+
+`BspLevel.cpp` - a reader for one legacy BSP flavour - is kept in the tree, unused, together with
+its `UnitTests "[bsp]"` cases. Nothing in the application path touches it: the scene above needs no
+archive at all. It is retained only because it may be wanted again; when it is not, deleting the
+three files and the test has no other consequence.
 
 ## Scripted runs (`--headless`)
 
@@ -329,6 +395,45 @@ with `XGetImage failed` while the server settles. The process leaves with `_Exit
 tree's teardown still trips a glibc arena check now and then - after every artefact has been
 written.
 
+
+## Choosing the audio output (`--audio-devices`, `[Audio]`)
+
+```sh
+cd build/Desktop-Debug/Sandbox
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --audio-devices
+```
+
+`Hrk::PortAudioDevice` does not trust `Pa_GetDefaultOutputDevice()`. A default answer can be a
+PCM that opens, starts, returns `paNoError`, reports itself active and **never calls back** -
+silence with nothing to log - and on a desktop the remaining candidates are not equal either:
+`sysdefault` and the `hw:` devices reach the card directly and therefore bypass the session's
+mixer (PipeWire, PulseAudio, a JACK graph), which sounds exactly like a broken player.
+
+So the constructor scores candidates in this order and keeps the first that *proves* itself by
+producing a callback: the system default, then the session mixer's PCMs (`pipewire`, `pulse`,
+`jack`, `dmix`), then each host API's own default device (that is how a JACK patchbay is
+reached), then `sysdefault`, and last the individual devices. The chosen one is logged:
+
+```text
+Audio: 'pipewire (ALSA)' at 48000 Hz, 2 channel(s), 4096 frame(s) per buffer
+Audio: 16 callback(s) in the first second on 'pipewire (ALSA)'
+```
+
+That second line is the self-check: if the count stays at zero the sink is not being pulled, and
+if it is healthy but you hear nothing the sink itself is muted or routed elsewhere. Either way,
+name the one you want and stop guessing:
+
+```ini
+[Audio]
+; a case-insensitive substring of a device name - the portable form
+sDevice=pulse
+; or the PortAudio index, which is only stable for one session
+iDevice=-1
+```
+
+A named device is used **exactly as asked** and never silently replaced; when it fails, the log
+says why and lists every device this host has. `--audio-devices` prints that list without
+opening a window, a GPU or the graph.
 
 ## The theme demo (`--theme`)
 
@@ -407,13 +512,14 @@ DefinitionTheme 'legacy_crpg': 48 skin query(s) resolved   <- the CLI
 ## `GameSystem`: audio, a window and a cursor
 
 `main()` loads `config.ini` (if present, from the working directory), then hands it to a
-`GameSystem`, which wires up two independent halves and runs `updateLogic()`/`render()` until the
-window is closed or ESC is pressed:
+`GameSystem`, which wires up two independent halves and runs `updateLogic(deltaTime)`/`render(deltaTime)`
+on a variable-rate clock until the window is closed or ESC is pressed:
 
 | Half | What it does | Configuration |
 |---|---|---|
-| Audio | `Haruka_SDL_Driver` opens an SDL audio device and a `Hrk::Mixer` feeds it. The *script* inserts its `Audio.Module`s with `new Audio.Module(path, opts)` | `[Audio] uSamplerate`, `uChannels`, `uBufferSize`; the script reads `[Game] sSongPath` and `fModVolume` through `CONFIG` |
-| Graphics | `Lotte::Gfx::KaldiContext` loads a Kaldi backend library, creates its rendering device on the SDL window, and `render()` clears the window, draws the widgets the script created through `Lotte::Gui::KaldiGuiRenderer`, draws the rich text the script laid out through `Lotte::Text::TextRenderer`, then the cursor | `[Graphics] sBackendLibrary`, `sClearColor`, `sCursor`, `sFont` |
+| Audio | `Hrk::PortAudioDevice` opens one PortAudio output stream and `Hrk::Mixer` feeds it. The device is *verified* before it is accepted (a PCM that opens and starts but never calls back is the failure this guards against) and *routed* sinks are preferred over raw hardware, so the audio enters the session's own mixer. One line a second in reports how many callbacks arrived. A machine with no sound card gets a device whose `isValid()` is false instead of an error. The *script* inserts its `Audio.Module`s with `new Audio.Module(path, opts)` | `[Audio] uSamplerate`, `uChannels`, `uBufferSize`, `sDevice` (name substring) or `iDevice` (index), both optional; the script reads `[Game] sSongPath` and `fModVolume` through `CONFIG` |
+| Window | `Sph::createWindow()` picks this build's native backend (XCB, X11, Wayland, Win32, Cocoa or Android) and falls back to a null window that reports `isValid() == false`; `AppSystem::run()` drains `Sph::Event`s into eight callbacks | `[Video] sTitle`, `uWidth`, `uHeight`, `bFullscreen` |
+| Graphics | `Lotte::Gfx::KaldiContext` loads a Kaldi backend library, creates its rendering device on the window's `Kld::SystemWindowInfo`, and `render()` clears the window, draws the widgets the script created through `Lotte::Gui::KaldiGuiRenderer`, draws the rich text the script laid out through `Lotte::Text::TextRenderer`, then the cursor | `[Graphics] sBackendLibrary`, `sClearColor`, `sCursor`, `sFont` |
 
 The graphics half is the project's first end-to-end texture path. `KaldiContext` `dlopen`s the
 backend, calls `kld_create_rendering_device(window, size)` and reinterprets the handle as the

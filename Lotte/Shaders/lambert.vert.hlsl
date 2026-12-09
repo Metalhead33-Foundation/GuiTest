@@ -15,16 +15,22 @@
 
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
+    column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
     float4 lightDirection;
     float4 lightColour;
     float4 ambient;
     float4 cameraPosition;
+    float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
 };
 
 struct VsInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
     [[vk::location(2)]] float4 colour : COLOR0;
+    // The surface's base-colour coordinates. A mesh without them binds nothing here and the
+    // attribute reads (0, 0), which samples the pass's 1x1 white fallback - the same optional-
+    // binding rule the shadow map follows, so one shader serves textured and untextured draws.
+    [[vk::location(3)]] float2 uv : TEXCOORD0;
 };
 
 struct VsOutput {
@@ -32,6 +38,7 @@ struct VsOutput {
     [[vk::location(0)]] float3 normal : NORMAL;
     [[vk::location(1)]] float4 colour : COLOR0;
     [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
+    [[vk::location(3)]] float2 uv : TEXCOORD0;
 };
 
 VsOutput main(VsInput input) {
@@ -42,6 +49,7 @@ VsOutput main(VsInput input) {
     output.normal = input.normal;
     output.colour = input.colour;
     output.worldPosition = input.position;
+    output.uv = input.uv;
     return output;
 }
 

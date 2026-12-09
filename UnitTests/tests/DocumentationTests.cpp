@@ -7,7 +7,9 @@
  * renders a subdirectory README as directory documentation otherwise
  * (`docs/DOCUMENTATION.md` §11). These checks are the executable form of that document:
  * they read the files, so a page that has no id, is missing from its folder index, or is
- * named by a typo fails here instead of silently dropping out of the site.
+ * named by a typo fails here instead of silently dropping out of the site. The same reader
+ * validates every table, because a malformed table renders as slightly wrong prose rather
+ * than as an error.
  *
  * The checks are structural on purpose. They cannot tell whether a sentence is true or
  * useful; that remains a review question.
@@ -224,6 +226,236 @@ bool isReferencesHeading(const std::string& heading)
 	return text == "References";
 }
 
+/// @brief One malformed table, as the check reports it.
+struct TableProblem {
+	/// @brief One-based line number in the document.
+	std::size_t line = 0;
+	/// @brief What is wrong with it.
+	std::string message;
+};
+
+/// @brief The result of walking one document: how many tables were seen, and what is wrong.
+struct TableReport {
+	std::size_t tables = 0;
+	std::vector<TableProblem> problems;
+};
+
+/// @brief True when a line's first non-space character is a table pipe.
+bool isTableRow(const std::string& line)
+{
+	const std::size_t first = line.find_first_not_of(" \t");
+	return first != std::string::npos && line[first] == '|';
+}
+
+/// @brief True when a trimmed line is an ATX heading (`#`, `##`, ... followed by a space).
+bool isHeading(const std::string& line)
+{
+	const std::size_t first = line.find_first_not_of(" \t");
+	if (first == std::string::npos || line[first] != '#')
+		return false;
+	std::size_t hashes = 0;
+	while (first + hashes < line.size() && line[first + hashes] == '#')
+		++hashes;
+	return hashes <= 6 && first + hashes < line.size() && line[first + hashes] == ' ';
+}
+
+/// @brief Splits a table row into cells.
+/// @param line The row.
+/// @param pipeInCode Set when an unescaped `|` sits inside an inline code span.
+/// @return The trimmed cells, in order.
+///
+/// `\|` is an escape (which is how a cell spells a literal pipe) and a `|` inside a `` `code span` ``
+/// is *not* one - it splits the cell, which is the defect this splitter's second output exists to
+/// report.
+std::vector<std::string> tableCells(const std::string& line, bool& pipeInCode)
+{
+	pipeInCode = false;
+	std::string body = line;
+	const std::size_t first = body.find_first_not_of(" \t");
+	if (first != std::string::npos)
+		body.erase(0, first);
+	const std::size_t last = body.find_last_not_of(" \t");
+	if (last != std::string::npos)
+		body.erase(last + 1);
+	if (!body.empty() && body.front() == '|')
+		body.erase(body.begin());
+	if (body.size() >= 1 && body.back() == '|' &&
+		(body.size() < 2 || body[body.size() - 2] != '\\'))
+		body.pop_back();
+
+	std::vector<std::string> cells;
+	std::string current;
+	bool inCode = false;
+	for (std::size_t at = 0; at < body.size(); ++at) {
+		const char character = body[at];
+		if (character == '\\' && at + 1 < body.size()) {
+			current += character;
+			current += body[++at];
+			continue;
+		}
+		if (character == '`')
+			inCode = !inCode;
+		if (character == '|' && !inCode) {
+			cells.push_back(current);
+			current.clear();
+			continue;
+		}
+		if (character == '|' && inCode)
+			pipeInCode = true;
+		current += character;
+	}
+	cells.push_back(current);
+	for (std::string& cell : cells) {
+		const std::size_t begin = cell.find_first_not_of(" \t");
+		const std::size_t end = cell.find_last_not_of(" \t");
+		cell = begin == std::string::npos ? std::string() : cell.substr(begin, end - begin + 1);
+	}
+	return cells;
+}
+
+/// @brief True when a cell is a `---` / `:--:` delimiter cell.
+bool isDelimiterCell(const std::string& cell)
+{
+	if (cell.empty())
+		return false;
+	std::size_t at = 0;
+	if (cell[at] == ':')
+		++at;
+	std::size_t dashes = 0;
+	while (at < cell.size() && cell[at] == '-') {
+		++dashes;
+		++at;
+	}
+	if (dashes == 0)
+		return false;
+	if (at < cell.size() && cell[at] == ':')
+		++at;
+	return at == cell.size();
+}
+
+/// @brief Validates every table in one Markdown document.
+/// @param text The document.
+/// @return How many tables were checked, and what is malformed.
+///
+/// A table is a run of lines that start with `|`. The second line of the run must be a `---`
+/// delimiter row, every later row must have the header's cell count, the run must be preceded by a
+/// blank line (or a heading), and a cell must not hide a `|` inside an inline code span. A blank
+/// line *inside* what was meant to be one table therefore fails on the fragment after it - a run
+/// with no delimiter row - which is exactly the failure a two-chunk edit produces.
+TableReport checkTables(const std::string& text)
+{
+	TableReport report;
+	std::vector<std::string> lines;
+	for (std::size_t at = 0; at < text.size();) {
+		const std::size_t end = text.find('\n', at);
+		lines.push_back(text.substr(at, end == std::string::npos ? std::string::npos : end - at));
+		if (end == std::string::npos)
+			break;
+		at = end + 1;
+	}
+
+	const auto trimmed = [&lines](std::size_t index) {
+		const std::string& line = lines[index];
+		const std::size_t first = line.find_first_not_of(" \t");
+		const std::size_t last = line.find_last_not_of(" \t");
+		return first == std::string::npos ? std::string() : line.substr(first, last - first + 1);
+	};
+
+	std::vector<std::size_t> block; // zero-based indices into `lines`
+	bool inFence = false;
+	const auto flush = [&]() {
+		if (block.empty())
+			return;
+		++report.tables;
+		const std::size_t headerLine = block[0] + 1;
+		bool hidden = false;
+		const std::vector<std::string> header = tableCells(lines[block[0]], hidden);
+		if (hidden)
+			report.problems.push_back({ headerLine, "header has a | inside an inline code span" });
+		if (block.size() < 2) {
+			report.problems.push_back({ headerLine, "table has a header but no delimiter row" });
+			block.clear();
+			return;
+		}
+		const std::size_t delimiterLine = block[1] + 1;
+		bool delimiterHidden = false;
+		const std::vector<std::string> delimiter = tableCells(lines[block[1]], delimiterHidden);
+		for (const std::string& cell : delimiter) {
+			if (isDelimiterCell(cell))
+				continue;
+			report.problems.push_back(
+				{ delimiterLine,
+				  "the second row of this block is not a --- delimiter row, so a blank line split "
+				  "the table" });
+			block.clear();
+			return;
+		}
+		if (delimiter.size() != header.size())
+			report.problems.push_back(
+				{ delimiterLine, "delimiter and header have different cell counts" });
+		for (std::size_t index = 2; index < block.size(); ++index) {
+			bool rowHidden = false;
+			const std::vector<std::string> row = tableCells(lines[block[index]], rowHidden);
+			if (rowHidden)
+				report.problems.push_back(
+					{ block[index] + 1,
+					  "a | inside an inline code span splits the cell - write the cell without it "
+					  "(a code span cannot spell a literal pipe in a table)" });
+			if (row.size() != header.size())
+				report.problems.push_back(
+					{ block[index] + 1, "row has " + std::to_string(row.size()) +
+											" cells, the header has " +
+											std::to_string(header.size()) });
+		}
+		block.clear();
+	};
+
+	for (std::size_t index = 0; index < lines.size(); ++index) {
+		const std::string line = trimmed(index);
+		if (line.rfind("```", 0) == 0) {
+			flush();
+			inFence = !inFence;
+			continue;
+		}
+		if (inFence)
+			continue;
+		if (isTableRow(line)) {
+			if (block.empty() && index > 0) {
+				// A table needs a blank line (or a heading) above it, or a parser keeps reading the
+				// paragraph and renders the whole table as text.
+				const std::string previous = trimmed(index - 1);
+				if (!previous.empty() && !isHeading(previous))
+					report.problems.push_back({ index + 1, "table is not preceded by a blank line" });
+			}
+			block.push_back(index);
+			continue;
+		}
+		flush();
+	}
+	flush();
+	return report;
+}
+
+/// @brief Every Markdown file the note-tree checks read.
+/// @return The files, sorted by path; `build/`, `extern/` and dot folders are skipped.
+std::vector<fs::path> allMarkdownFiles()
+{
+	std::vector<fs::path> files;
+	const fs::recursive_directory_iterator end;
+	for (fs::recursive_directory_iterator entry(sourceRoot()); entry != end; ++entry) {
+		const std::string name = entry->path().filename().string();
+		if (entry->is_directory()) {
+			if (name == "build" || name == "extern" || (!name.empty() && name.front() == '.'))
+				entry.disable_recursion_pending();
+			continue;
+		}
+		if (entry->path().extension() == ".md")
+			files.push_back(entry->path());
+	}
+	std::sort(files.begin(), files.end());
+	return files;
+}
+
 }
 
 TEST_CASE("The source root is where the checks expect it", "[docs]")
@@ -402,5 +634,29 @@ TEST_CASE("Every image referenced from Markdown exists and has a unique name", "
 		}
 	}
 	REQUIRE(references > 0);
+}
+
+
+TEST_CASE("Every Markdown table is well formed", "[docs][tables]")
+{
+	// A table is the one Markdown construct that fails *silently*: a blank line inside it, a row
+	// with one cell too few, or a `|` hidden in a code span turns the table into a paragraph or
+	// drops a column, and the rendered site just looks slightly wrong. The note tree is generated
+	// by hand from several edits, so it is checked here rather than remembered.
+	const std::vector<fs::path> documents = allMarkdownFiles();
+	REQUIRE(documents.size() > 10);
+
+	std::size_t tables = 0;
+	for (const fs::path& document : documents) {
+		const TableReport report = checkTables(readFile(document));
+		tables += report.tables;
+		for (const TableProblem& problem : report.problems) {
+			INFO("document: " << fs::relative(document, sourceRoot()).string());
+			INFO("line: " << problem.line);
+			FAIL_CHECK(problem.message);
+		}
+	}
+	// The tree really does contain tables; a reader that stopped finding them would pass vacuously.
+	REQUIRE(tables > 20);
 }
 

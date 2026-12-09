@@ -2,38 +2,98 @@
 #define KLDNATIVEWINDOW_HPP
 /**
  * @file KldNativeWindow.hpp
- * @brief Backend-neutral extraction of native window handles from SDL.
+ * @brief The window descriptor a host hands to a Kaldi backend.
  *
- * Every backend faces the same first problem: the engine hands over an
- * `SDL_SysWMinfo`, but EGL wants an `EGLNativeDisplayType`/`EGLNativeWindowType`,
- * GLX wants a `Display*`/`Window`, WGL an `HWND`, Direct3D an `HWND` plus an
- * `HINSTANCE`, and Vulkan a platform surface create-info. Doing that switch once,
- * here, keeps it out of the individual backends.
+ * Every backend faces the same first problem. The host owns a window; EGL wants an
+ * `EGLNativeDisplayType` plus an `EGLNativeWindowType`, GLX wants a `Display*` and a
+ * `Window`, WGL an `HWND`, Direct3D an `HWND` and an `HINSTANCE`, and Vulkan a
+ * platform surface create-info. `SystemWindowInfo` is that window, described once in
+ * neutral terms: a `WindowSystem` tag and three `void*` handles, which each backend
+ * casts back to whatever its own platform API wants.
  *
- * The handles are `void*` on purpose: this header stays free of Xlib, Wayland,
- * Windows and EGL types, so it can be included from any backend translation unit
- * (and from tests). Casting back is the caller's job, and `WindowSystem` tells it
- * what the pointers really are.
+ * The handles are `void*` on purpose. This header stays free of Xlib, Wayland,
+ * Windows, Android and EGL types, so every backend translation unit, Lotte and the
+ * tests can include it on any host.
  *
- * @note SDL's `SDL_SysWMinfo` only contains the subsystem structs SDL itself was
- * built with, so every branch is guarded by the matching `SDL_VIDEO_DRIVER_*`
- * macro. A host without a given backend simply reports it as unsupported.
+ * @section kld_window_info_owner Who fills it, and why Kaldi cannot
+ *
+ * The **host** fills it. Whatever created the window already knows which system it
+ * belongs to and which handles it holds, so it records that once and every backend
+ * reads the same struct. Kaldi therefore performs no window-system query of its own
+ * and links no windowing library: this struct *is* the contract.
+ *
+ * It is a plain aggregate of a scalar and pointers, so the backend C ABI can carry
+ * it across `dlopen` without either side sharing a compiler, a runtime or an
+ * allocator. `unsupportedReason` is a string literal (or @c nullptr); the struct
+ * never owns memory and copying it is a byte copy.
+ *
+ * @section kld_window_info_systems The systems this names, and the ones it does not
+ *
+ * One enumerator per path some backend in this tree implements:
+ *
+ * | `WindowSystem` | `display` | `window` | `eglWindow` | Consumed by |
+ * |---|---|---|---|---|
+ * | `X11` | `Display*` | `Window` | - | GLX, EGL, `VK_KHR_xlib_surface` |
+ * | `Xcb` | `xcb_connection_t*` | `xcb_window_t` | - | EGL (`EGL_EXT_platform_xcb`), `VK_KHR_xcb_surface`, GLX (through its own `Display*`) |
+ * | `Wayland` | `wl_display*` | `wl_surface*` | `wl_egl_window*` | EGL, `VK_KHR_wayland_surface` |
+ * | `Windows` | `HINSTANCE` (may be null) | `HWND` | - | WGL, EGL, Direct3D 11/12, `VK_KHR_win32_surface` |
+ * | `Android` | - | `ANativeWindow*` | - | EGL, `VK_KHR_android_surface` |
+ * | `Cocoa` | - | `NSWindow*` | - | nothing yet, and `unsupportedReason` says so |
+ *
+ * Three candidates were considered and left out, because an enumerator with no
+ * consumer is a promise the tree cannot keep:
+ *
+ * - **iOS.** A `UIWindow`/`CAMetalLayer` drawable has no backend path in this tree
+ *   (there is no Metal backend), so iOS would be `Cocoa` without even the documented
+ *   "not yet" the desktop Apple path carries.
+ * - **Emscripten, Haiku, and every other target nobody has written a branch for.**
+ *   A host that grows one of those paths adds the enumerator together with the
+ *   backend branch that reads it; the two halves are one change, not two.
+ *
+ * @section kld_window_info_x11_and_xcb Why both `X11` and `Xcb` exist
+ *
+ * They are the *same* display server reached through two client libraries, and a host has whichever
+ * one it linked. Keeping them apart is what lets a window created through XCB reach a renderer
+ * without a conversion: `xcb_connection_t*` is what `EGL_EXT_platform_xcb` and
+ * `VK_KHR_xcb_surface` take, and a `Display*` is not - and vice versa for GLX and
+ * `VK_KHR_xlib_surface`, which take a `Display*` and cannot be handed a connection.
+ *
+ * Both tags therefore coexist, and every consumer states what it does with the pair it was given:
+ *
+ * - **EGL** takes `X11` through `eglGetDisplay` and `Xcb` through `eglGetPlatformDisplay` with
+ *   `EGL_PLATFORM_XCB_EXT`;
+ * - **Vulkan** has a surface extension for each (`VK_KHR_xlib_surface`, `VK_KHR_xcb_surface`);
+ * - **GLX** only accepts a `Display*`, so given an `Xcb` window it opens its own Xlib connection to
+ *   the same server and uses the XID (XIDs are server-wide, not per connection). It closes that
+ *   connection with the context.
+ *
+ * The one thing not to do is convert between them inside a host: an application that already has a
+ * `Display*` reports `X11`, and one that already has a connection reports `Xcb`. `XGetXCBConnection`
+ * and `XOpenDisplay` both work, and both cost either a second connection or a second library.
+ *
+ * @note Nothing here is compiled out per host. A previous revision forwarded
+ * whichever window-manager struct the *windowing library* had produced, so a backend
+ * only ever saw the systems that library had been built with, and the enumeration
+ * itself was a set of conditional branches. The tag is a plain value now; a backend
+ * built without a platform's Vulkan extension refuses at the point of use instead
+ * (see `Kld::supportsSurface` in `KaldiVK/VkPlatform.hpp`).
  */
 #include <cstdint>
 #include <string_view>
-#include <SDL2/SDL_syswm.h>
 
 namespace Kld {
 
-/** @brief Windowing system SDL reported for a window. */
+/** @brief Windowing system the handles of a @ref SystemWindowInfo belong to. */
 enum class WindowSystem : uint8_t {
-	/** @brief SDL could not tell, or the subsystem has no GL/Vulkan path here. */
+	/** @brief Nothing usable: no drawable was supplied, or the system is unhandled. */
 	Unknown,
-	/** @brief X11: `display` is `Display*`, `window` is `Window`. */
+	/** @brief X11: `display` is a `Display*`, `window` a `Window`. */
 	X11,
-	/** @brief Wayland: `display` is `wl_display*`, `window` is `wl_surface*`. */
+	/** @brief XCB: `display` is an `xcb_connection_t*`, `window` an `xcb_window_t`. */
+	Xcb,
+	/** @brief Wayland: `display` is a `wl_display*`, `window` a `wl_surface*`. */
 	Wayland,
-	/** @brief Win32: `display` is an `HINSTANCE` (may be null), `window` is an `HWND`. */
+	/** @brief Win32: `display` is an `HINSTANCE` (may be null), `window` an `HWND`. */
 	Windows,
 	/** @brief Android: `window` is an `ANativeWindow*`. */
 	Android,
@@ -47,6 +107,7 @@ constexpr std::string_view windowSystemName(WindowSystem system) noexcept
 	switch (system) {
 		case WindowSystem::Unknown: return "unknown";
 		case WindowSystem::X11: return "X11";
+		case WindowSystem::Xcb: return "XCB";
 		case WindowSystem::Wayland: return "Wayland";
 		case WindowSystem::Windows: return "Win32";
 		case WindowSystem::Android: return "Android";
@@ -58,91 +119,46 @@ constexpr std::string_view windowSystemName(WindowSystem system) noexcept
 /**
  * @brief Native handles of one window, tagged with the system that produced them.
  *
- * `display` is the *connection* handle (X11 display, Wayland display, HINSTANCE),
- * `window` the drawable. Both are borrowed: SDL owns them, and they must outlive
- * whatever backend object is created from them.
+ * `display` is the *connection* handle (X11 display, Wayland display, `HINSTANCE`),
+ * `window` the drawable. Both are borrowed: the windowing layer owns them, and they
+ * must outlive whatever backend object is created from them.
  */
-struct NativeWindowHandles {
+struct SystemWindowInfo {
 	/** @brief Windowing system the handles belong to. */
 	WindowSystem system = WindowSystem::Unknown;
 	/** @brief Connection/display handle, or @c nullptr when the platform has none. */
 	void* display = nullptr;
-	/** @brief Drawable handle; @c nullptr when extraction failed. */
+	/** @brief Drawable handle; @c nullptr when the host could not supply one. */
 	void* window = nullptr;
 	/**
 	 * @brief Alternate drawable for EGL, when the platform distinguishes them.
 	 *
 	 * Only Wayland does: Vulkan wants the `wl_surface`, EGL wants a
-	 * `wl_egl_window`. Null everywhere else, and null on Wayland when SDL did not
-	 * expose one.
+	 * `wl_egl_window` wrapper around it. Null everywhere else, and null on Wayland
+	 * when the host has no wrapper - EGL then receives @ref window, which most
+	 * drivers accept and none promise.
 	 */
 	void* eglWindow = nullptr;
-	/** @brief Non-empty when the window cannot be used (carries the reason). */
-	std::string_view unsupportedReason;
+	/**
+	 * @brief Why the window cannot be used; @c nullptr or empty when it can.
+	 *
+	 * A string literal with static storage duration, so the struct never owns
+	 * memory. A host sets it for a system this tree has no path for (Cocoa today).
+	 */
+	const char* unsupportedReason = nullptr;
 
-	/** @brief True when a drawable was extracted and no platform gap was hit. */
-	bool usable() const noexcept { return window != nullptr && unsupportedReason.empty(); }
+	/** @brief True when @ref unsupportedReason carries text. */
+	bool hasUnsupportedReason() const noexcept
+	{
+		return unsupportedReason != nullptr && *unsupportedReason != '\0';
+	}
 
-	/** @brief The drawable an EGL implementation should use (falls back to window()). */
+	/** @brief True when a drawable was supplied and no platform gap was reported. */
+	bool usable() const noexcept { return window != nullptr && !hasUnsupportedReason(); }
+
+	/** @brief The drawable an EGL implementation should use (falls back to @ref window). */
 	void* eglDrawable() const noexcept { return eglWindow != nullptr ? eglWindow : window; }
 };
 
-/**
- * @brief Extracts the native display/window handles from SDL window-manager info.
- *
- * The caller must have filled @p info through `SDL_GetWindowWMInfo()`; this
- * function only interprets it. No backend is selected here - the same handles
- * feed EGL, GLX, WGL, Direct3D and Vulkan.
- */
-inline NativeWindowHandles nativeWindowHandlesFrom(const SDL_SysWMinfo& info) noexcept
-{
-	NativeWindowHandles handles;
-	switch (info.subsystem) {
-#if defined(SDL_VIDEO_DRIVER_X11)
-		case SDL_SYSWM_X11:
-			handles.system = WindowSystem::X11;
-			handles.display = info.info.x11.display;
-			handles.window = reinterpret_cast<void*>(static_cast<uintptr_t>(info.info.x11.window));
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_WAYLAND)
-		case SDL_SYSWM_WAYLAND:
-			handles.system = WindowSystem::Wayland;
-			handles.display = info.info.wl.display;
-			// Vulkan (and Wayland's wl_surface semantics) want the surface itself;
-			// EGL additionally needs SDL's wl_egl_window wrapper.
-			handles.window = info.info.wl.surface;
-			handles.eglWindow = info.info.wl.egl_window;
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_WINDOWS)
-		case SDL_SYSWM_WINDOWS:
-			handles.system = WindowSystem::Windows;
-			handles.display = info.info.win.hinstance;
-			handles.window = info.info.win.window;
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_ANDROID)
-		case SDL_SYSWM_ANDROID:
-			handles.system = WindowSystem::Android;
-			handles.window = info.info.android.window;
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_COCOA)
-		case SDL_SYSWM_COCOA:
-			handles.system = WindowSystem::Cocoa;
-			handles.window = info.info.cocoa.window;
-			handles.unsupportedReason = "no OpenGL/Vulkan/Direct3D backend path is implemented for Cocoa yet";
-			break;
-#endif
-		default:
-			handles.system = WindowSystem::Unknown;
-			handles.unsupportedReason = "unsupported SDL window subsystem";
-			break;
-	}
-	return handles;
 }
-
-}
-
 #endif // KLDNATIVEWINDOW_HPP

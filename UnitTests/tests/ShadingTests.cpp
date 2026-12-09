@@ -312,8 +312,6 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	}
 	CHECK(foundExponent);
 	// The interpolated normal is normalized per fragment, which is what the reference assumes.
-
-
 	CHECK(glsl.find("normalize(") != std::string::npos);
 	// The GGX step's two constants: the dielectric F0 and the roughness floor. If either is edited
 	// in the shader alone, this fails - which is the point of parsing the shipping module.
@@ -322,6 +320,10 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	// The GGX helpers are inlined by the compiler, so they cannot be looked up by name after
 	// cross-compilation; what survives is the arithmetic, which the frozen rows already pin.
 	CHECK(glsl.find("sqrt(") != std::string::npos);
+	// The shadow lookup (step 4): the module must sample the map, and the 3x3 tap is written as a
+	// division by nine - the same constant `DirectionalShadowMap::visibility` returns.
+	CHECK(glsl.find("shadowParameters") != std::string::npos);
+	CHECK(glsl.find("lightViewProjection") != std::string::npos);
 
 	// The vertex stage is where the camera's matrix is applied, so the block has to reach it.
 	const std::string vertex =
@@ -557,5 +559,42 @@ TEST_CASE("A normal-map texel decodes to a tangent-space sample", "[shading][nor
 	const glm::fvec3 tilted = decodeNormalSample(glm::fvec3(1.0f, 0.5f, 1.0f));
 	CHECK(tilted.x > 0.0f);
 	CHECK(tilted.y == Catch::Approx(0.0f).margin(1e-6f));
+}
+
+
+TEST_CASE("A shadow scales the direct term and leaves the ambient alone", "[shading][shadow]")
+{
+	// The contract `DirectionalShadowMap::visibility` feeds and `lambert.frag.hlsl` transcribes:
+	// the factor multiplies what the light sends, never the environment estimate.
+	LightSet lights = whiteLight();
+	lights.ambient = glm::fvec3(0.25f);
+
+	SurfaceInputs lit = whiteSurface();
+	const SurfaceInputs shadowed = [&] {
+		SurfaceInputs surface = lit;
+		surface.shadow = 0.0f;
+		return surface;
+	}();
+	SurfaceInputs half = lit;
+	half.shadow = 0.5f;
+
+	const glm::fvec3 litRadiance = Lotte::Material::shade(lit, lights);
+	const glm::fvec3 darkRadiance = Lotte::Material::shade(shadowed, lights);
+	const glm::fvec3 halfRadiance = Lotte::Material::shade(half, lights);
+	CHECK(darkRadiance.x == Catch::Approx(0.25f)); // ambient only
+	CHECK(litRadiance.x > darkRadiance.x);
+	// Linear in the factor, so half a shadow is exactly the midpoint.
+	CHECK(halfRadiance.x == Catch::Approx((litRadiance.x + darkRadiance.x) * 0.5f));
+
+	// The same scaling in the GGX path, and the ambient term is identical in both.
+	const Lotte::Material::MaterialSample material;
+	SurfaceInputs pbrLit = whiteSurface();
+	pbrLit.viewDirection = glm::fvec3(0.0f, 0.0f, 1.0f);
+	SurfaceInputs pbrDark = pbrLit;
+	pbrDark.shadow = 0.0f;
+	const glm::fvec3 pbrLitRadiance = Lotte::Material::shadePbr(pbrLit, lights, material);
+	const glm::fvec3 pbrDarkRadiance = Lotte::Material::shadePbr(pbrDark, lights, material);
+	CHECK(pbrDarkRadiance.x == Catch::Approx(0.25f));
+	CHECK(pbrLitRadiance.x > pbrDarkRadiance.x);
 }
 

@@ -25,13 +25,15 @@
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"
-#include <SDL2/SDL_syswm.h>
 #include <span>
 
 namespace D3D12 {
 
 /** @brief Owns the D3D12 device, queues, heaps and swap chain. Windows-only. */
 class Context;
+
+/** @brief Executes Kaldi command queues on the owned device. Windows-only. */
+class CommandExecutor;
 
 /**
  * @brief Direct3D 12 implementation of the Kaldi rendering device contract.
@@ -49,7 +51,7 @@ public:
 	 * @throws std::invalid_argument When @p window has no Win32 handle.
 	 * @throws std::runtime_error When device, queue or swap-chain creation fails.
 	 */
-	explicit Device(const SDL_SysWMinfo& window);
+	explicit Device(const Kld::SystemWindowInfo& window);
 
 	/** @brief Waits for the queue to drain and releases every object. */
 	~Device() override;
@@ -62,8 +64,14 @@ public:
 	/** @brief The capabilities probed from the owned device, or none when detached. */
 	const Kld::HalCapabilities& capabilities() const noexcept override;
 
-	/** @brief Provisional: reports `UnsupportedBaseline` until an executor exists. */
+	/**
+	 * @brief Executes @p commands on the owned device.
+	 * @return `UnsupportedBaseline` for a detached device, otherwise the executor's status.
+	 */
 	Kld::HalStatus processCommandQueue(std::span<const Kld::GfxOp> commands) override;
+
+	/** @brief The owned executor, or @c nullptr for a detached device. */
+	CommandExecutor* executor() noexcept { return executor_; }
 
 	/** @brief The owned context, or @c nullptr for a detached device. */
 	Context* context() noexcept { return context_; }
@@ -79,6 +87,7 @@ private:
 	// A raw pointer keeps this header compilable without <d3d12.h>; the
 	// destructor deletes the context in the translation unit that defines it.
 	Context* context_ = nullptr;
+	CommandExecutor* executor_ = nullptr;
 	Kld::HalCapabilities capabilities_ = Kld::halCapabilitiesNone();
 };
 

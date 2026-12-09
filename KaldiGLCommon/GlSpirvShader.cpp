@@ -10,6 +10,7 @@
  */
 #include "GlSpirvShader.hpp"
 #include <spirv_cross/spirv_glsl.hpp>
+#include <spirv/unified1/spirv.hpp> // spv::Decoration*
 #include <stdexcept>
 
 namespace KALDIGL_NS {
@@ -61,6 +62,15 @@ std::string compileGlsl(std::span<const uint32_t> spirv, const GlslOptions& opti
 	glsl.build_combined_image_samplers();
 	for (const spirv_cross::CombinedImageSampler& remap : glsl.get_combined_image_samplers()) {
 		glsl.set_name(remap.combined_id, glsl.get_name(remap.image_id));
+		// SPIRV-Cross numbers the merged variables in the order it *discovers* them and forgets the
+		// binding the shader declared. OpenGL has no descriptor sets, so a binding number is a
+		// texture unit: keeping the author's number is what makes a shader with two textures
+		// deterministic. Without this, `t0` and `t1` can come out as units 1 and 0 because the
+		// optimizer emitted them in the other order - which draws the wrong texture and looks like
+		// a binding bug in the caller.
+		const std::uint32_t binding = glsl.get_decoration(remap.image_id, spv::DecorationBinding);
+		glsl.set_decoration(remap.combined_id, spv::DecorationBinding, binding);
+		glsl.set_decoration(remap.combined_id, spv::DecorationDescriptorSet, 0u);
 	}
 
 	return glsl.compile();

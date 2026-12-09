@@ -83,7 +83,7 @@ compiler is vendored.
 cd build/Desktop-Debug
 /usr/bin/qmake6 ../../Project.pro
 env MAKE=/usr/bin/make /usr/bin/make -j16 QMAKE=/usr/bin/qmake6
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:KaldiVK ./UnitTests/UnitTests
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests
 ```
 
 `LD_LIBRARY_PATH` is required because the sibling libraries are not found through an rpath.
@@ -118,7 +118,7 @@ The suite exits non-zero when a check fails, so it can be used as a gate. Useful
 ./UnitTests/UnitTests "[nativewindow]"     # SDL -> native window handles
 ./UnitTests/UnitTests "[dispatch]"         # Kaldi dispatch (computed goto + switch)
 ./UnitTests/UnitTests "[capabilities]"     # HAL fallbacks + status helpers
-./UnitTests/UnitTests "[docs]"             # the note tree, the module pages and their images
+./UnitTests/UnitTests "[docs]"             # the note tree, its tables, the module pages and their images
 ./UnitTests/UnitTests "[noise]"            # Euphemy noise: determinism, ranges, degenerate inputs
 ./UnitTests/UnitTests "[voronoi]"          # tile Voronoi: distances and cell indices vs brute force
 ./UnitTests/UnitTests "[procedural]"       # GUI atlas: manifest, determinism, shading
@@ -159,9 +159,10 @@ build Catch2 as a single amalgamated header and replace the includes.
 | `tests/FormatTranslationTests.cpp` | Vulkan (`VkUtil`) and DXGI (`D3DUtil`) tables: formats that exist, formats the APIs cannot express, vertex formats, sampler/layout/stage masks, alignment helpers |
 | `tests/GuiWidgetTests.cpp` | GUI base contract: accumulated and stable z-index ordering with min/max tracking, `RootNode` ownership/iteration/removal, widget state-bit signals and hit testing, `TexturedWidget` per-state atlas selection and no-op click/hidden behaviour, and the abstract theme skin/text/metric interface |
 | `tests/KaldiCommandBufferTests.cpp` | The object-oriented facade without a device: one handle namespace across kinds with id recycling, write-buffer-only recording, proxy create/destroy commands, move semantics, `mergeCommandBuffers` ordering, `DeferredDestroyQueue` mapping to the right destroy opcode, `submit()` handing the read buffer to a recording device |
+| `tests/HarukaAudioDeviceTests.cpp` | The PortAudio device contract on a host with or without a sound card: `portAudioAvailable()` is stable, construction never throws, an unusable device always reports why, and the graph API survives on a device with no stream |
 | `tests/HarukaStreamerRingTests.cpp` | Deterministic `RingBufferedStreamer` through a four-frame ring; interleaved and separate-channel output across repeated wraps |
 | `tests/HttpTests.cpp` | Request/response serialization, incomplete/malformed/oversize parsing, HEAD suppression, TCP POST, TCP HEAD, `EventLoop` async request, UDP request/response, failure-signal emission; `HttpServerHooks` (`authorise` short-circuit, `decodeRequest`, `decorateResponse`, keep-alive with two pipelined requests on one socket), and `HttpClientOptions::transport` replacing the socket |
-| `tests/NativeWindowTests.cpp` | `Kld::nativeWindowHandlesFrom()` for unsupported subsystems, X11 and Wayland (including the `wl_surface` vs `wl_egl_window` split), plus the GL `ContextConfig`/`ContextApi` defaults |
+| `tests/NativeWindowTests.cpp` | The `Kld::SystemWindowInfo` descriptor every backend is created from: the no-drawable and host-declared-unsupported cases, X11, Wayland (including the `wl_surface` vs `wl_egl_window` split and the EGL fallback), Win32/Android, and that the struct stays trivially copyable; plus the GL `ContextConfig`/`ContextApi` defaults |
 | `tests/NetClockRpcTests.cpp` | RTT/offset estimation and smoothing, bounded sample history, tick/time conversion; typed RPC encode/dispatch, enums/blobs, unknown/malformed/denied calls and handler exceptions |
 | `tests/NetPredictionInterpolationTests.cpp` | Jitter ordering/interpolation, schema field rules, snapshot jitter buffer, input/delay queues, checksum rollback, lockstep readiness and divergence |
 | `tests/NetReplicationPipelineTests.cpp` | Per-peer `OwnerInterest` snapshots, ack routing, peer removal, client parse/jitter buffer |

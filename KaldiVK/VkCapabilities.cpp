@@ -112,13 +112,35 @@ Kld::HalCapabilities probeCapabilities(const Context& context)
 		capabilities.maxStorageBufferBindings > 0 && capabilities.maxStorageImageBindings > 0;
 	capabilities.supportsMultisampleResolve = capabilities.maxSamples > 1;
 	capabilities.supportsTextureCompression = supportsBcFormats(context.physicalDevice());
+	// Per family: `textureCompressionBC`/`ETC2`/`ASTC_LDR` are exactly the three the API defines,
+	// and each says the formats are sampleable rather than merely recognised.
+	{
+		VkPhysicalDeviceFeatures families {};
+		if (vkGetPhysicalDeviceFeatures != nullptr) {
+			vkGetPhysicalDeviceFeatures(context.physicalDevice(), &families);
+		}
+		uint32_t compressed = Kld::CompressedNone;
+		if (families.textureCompressionBC) {
+			compressed |= static_cast<uint32_t>(Kld::CompressedBC);
+		}
+		if (families.textureCompressionETC2) {
+			compressed |= static_cast<uint32_t>(Kld::CompressedETC);
+		}
+		if (families.textureCompressionASTC_LDR) {
+			compressed |= static_cast<uint32_t>(Kld::CompressedASTC);
+		}
+		capabilities.compressedFormats = compressed;
+		// Tessellation is an optional Vulkan 1.0 feature, so the flag is the feature bit itself:
+		// a device that does not enable it rejects a patch-list pipeline at creation.
+		capabilities.supportsTessellation = families.tessellationShader != VK_FALSE;
+	}
 	// Explicit swapchain objects are implemented on top of the context surface.
 	capabilities.supportsExplicitSwapchains = true;
 	// Vulkan's clip space has y growing downwards: NDC -1 is the top of the
 	// framebuffer, unlike OpenGL/Direct3D. Renderers need this to orient their
 	// projections (HAL 1.2).
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Down;
-	capabilities.version = Kld::KaldiHalVersion1_2;
+	capabilities.version = Kld::KaldiHalVersion1_3;
 
 	return capabilities;
 }

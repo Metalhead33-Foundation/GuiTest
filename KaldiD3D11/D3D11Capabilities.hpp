@@ -26,8 +26,9 @@
  */
 #if __has_include(<d3d11.h>)
 #include <d3d11.h>
+#include <D3DFeatureLevel.hpp>
 #else
-#error "KaldiD3D11 needs <d3d11.h> from the Windows SDK (or the DXSDK fallback include path)."
+#error "KaldiD3D11 needs <d3d11.h> from extern/directx-headers (or the Windows SDK)."
 #endif
 #include <Kaldi/KldHal.hpp>
 
@@ -39,6 +40,16 @@ namespace D3D11 {
  * @return The probed snapshot, or `Kld::halCapabilitiesNone()` when @p device is null.
  */
 Kld::HalCapabilities probeCapabilities(ID3D11Device* device) noexcept;
+
+/**
+ * @brief The Direct3D feature-level report: one row per D3D feature.
+ *
+ * Deliberately *not* part of `Kld::HalCapabilities`: feature levels are Direct3D vocabulary
+ * and the HAL is backend-agnostic. A caller that knows it is on this backend reads the level
+ * and the per-feature answers here; see `KaldiD3DCommon/D3DFeatureLevel.hpp`.
+ * @param device Device to probe; null yields a table whose rows all read `NotExpressible`.
+ */
+D3D::FeatureTable probeFeatureReport(ID3D11Device* device) noexcept;
 
 }
 

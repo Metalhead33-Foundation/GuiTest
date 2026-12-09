@@ -859,6 +859,17 @@ Kld::HalStatus CommandExecutor::createTexture2D(const Kld::OpCreateTexture2D& op
 	if (op.id == 0 || isHandleInUse(op.id)) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "texture handle is zero or already in use");
 	}
+	// Two creation flags have no Vulkan path in this backend yet, and both change what the
+	// image *is*, so neither can be ignored: a tiled request would silently commit every
+	// page, and a feedback request would silently produce no map.
+	if (op.tiled) {
+		return failUnsupported("tiled (sparse) textures need sparse image flags and a "
+				       "sparse-binding queue, which this backend does not set up");
+	}
+	if (op.feedbackMap != 0) {
+		return failUnsupported("sampler feedback maps need VK_KHR_sampler_feedback, which "
+				       "this backend does not enable");
+	}
 	VkTextureObject object;
 	object.format = format;
 	object.euphemyFormat = op.format;

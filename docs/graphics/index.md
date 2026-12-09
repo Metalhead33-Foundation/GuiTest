@@ -2,16 +2,18 @@
 
 *The Kaldi walkthrough and the shader pipeline*
 
-Status: index (revision 13 — 2026-12-01). Thirteen notes cover the graphics stack: a hands-on
+Status: index (revision 15 — 2026-12-09). Fifteen notes cover the graphics stack: a hands-on
 guide to the HAL, the shading-language policy (HLSL first, WGSL supported, both compiled
 offline by host tools), the offline-shader experiment that made compilation a build step,
-shader caching (the driver's linked program - the one cache that still runs), a measured
+shader caching (the driver's linked program - the one cache that still runs), what it takes to
+run our Direct3D backends on a Linux host at all, a measured
 survey of every toolchain that can emit Vulkan SPIR-V, the programmatic SPIR-V
 assembler that needs no compiler at all, the clustered light assignment that a
 compute shader and a CPU reference implement side by side, the culling and frame-graph
 seams a renderer is built on, the one material *and mesh* pipeline the glTF importer,
-Assimp and the Quake-style surface scripts all feed, and the roadmap that orders the
-renderer's remaining feature families without writing a line of their code. The API itself is
+Assimp and the Quake-style surface scripts all feed, the roadmap that orders the
+renderer's remaining feature families without writing a line of their code, and the
+support matrix that says which of those features the five backends already implement. The API itself is
 in the headers and in the [`Kaldi`](../modules/index.md)
 module pages; these notes hold the reasoning a header comment cannot carry.
 
@@ -29,7 +31,9 @@ module pages; these notes hold the reasoning a header comment cannot carry.
 | \subpage doc_materials | **One** material model with two border dialects - glTF 2.0 (opt-in fastgltf) and the Quake-style `.lss` surface script - plus the mesh pipeline built on the same channel vocabulary: `MeshData`, the three producers (glTF accessors, `aiMesh`, `.lmesh`), the `.lmesh` binary and its device-level compression story, the divergence table from Quake 3 and Call of Duty, the glTF 1.0 up-conversion plan, and the deferred animation/skin/instancing/morph plan. |
 | \subpage doc_blur | **The blur family, and the two-buffer pattern every multi-pass effect needs.** The implemented ping-pong buffer (`GFX/LtePingPong`), box blur and why the separable form is the same convolution at 95.122 % fewer taps, why repeated boxes approximate a Gaussian (variances add), Gaussian separability and support, Kawase downsampling with bilinear midpoint taps (25 -> 9), and why bokeh is not separable and not a box - plus the order the engine will build them in |
 | \subpage doc_texture_compression | **Block-compressed formats from table to upload.** The one format table Euphemy and Kaldi share (BCn aliasing DXTn, ids above the special-type bit, one block layout), the DDS/PKM/ASTC readers and the payload arithmetic their headers do not answer, and a per-API coverage matrix - including why ETC1 and ASTC are `0` in some backends |
-| \subpage doc_rendering_roadmap | **What the renderer still needs, in the order it can be built.** The three missing seams (camera, a pass that owns a target, a surface function), the six dependency tiers, then each family in turn - surface detail (normal/parallax/shells), the BRDF ladder and area lights, shadows, SSAO and reflections, radiance cascades, transparency and the honest answer to "does deferred kill OIT?", HDR/tonemap/bloom/DOF/motion blur/AA, instancing and GPU-driven draws, sky/water/particles - each with the API it stands on, the five-target constraint, and the test it ships with. Ends with the late-1990s feature checklist mapped to modern replacements, the first five pull requests, and what is refused. |
+| \subpage doc_rendering_roadmap | **What the renderer still needs, in the order it can be built.** The three seams that unblocked the renderer (camera, a pass that owns a target, a surface function), the six dependency tiers, then each family in turn - surface detail (normal/parallax/shells), the BRDF ladder and area lights, shadows, SSAO and reflections, radiance cascades, transparency and the honest answer to "does deferred kill OIT?", HDR/tonemap/bloom/DOF/motion blur/AA, instancing and GPU-driven draws, sky/water/particles - each with the API it stands on, the five-target constraint, and the test it ships with. Ends with the late-1990s feature checklist mapped to modern replacements, the first five pull requests, what is refused, and §10's seam inventory - one row per non-rejected family naming the header that is its seam and the test that pins it. |
+| \subpage doc_direct3d_native | **Direct3D 11 and 12 without Windows.** DXVK Native and vkd3d-proton built by the host compiler, why the XCB WSI beats the SDL2 one (the "HWND" is a five-field struct around Sepha's connection and window id), the four Win32 calls our backends actually need, the measured D3D11 run with pixel readback, the D3D12 device that works and the swap-chain handoff that does not, and the six defects in our own code the exercise found. |
+| \subpage doc_backend_matrix | **Which HAL command works on which backend.** Five tables over the whole vocabulary - resources, pipelines and draws, transform feedback, queries and presentation - with every cell labelled *yes*, *yes (extension)*, *API* (the API cannot express it) or *gap* (it can, and we have not written it yet), the exact refusal text behind each gap, and the evidence each backend has: compile-only, run on this host, or run on its own platform. |
 
 The module pages these notes describe:
 

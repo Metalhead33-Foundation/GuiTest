@@ -1,69 +1,114 @@
 #include "AppSystem.hpp"
+#include "Log.hpp"
+#include <Sepha/SphWindowFactory.hpp>
+#include <algorithm>
+#include <chrono>
+#include <string>
 
-AppSystem::AppSystem(const char *title, int offsetX, int offsetY, int width, int height, Uint32 flags)
-	: window(SDL_CreateWindow(title,offsetX,offsetY,width,height,flags),SDL_DestroyWindow), width(width), height(height), sizeReciprocal(2.0f/static_cast<float>(width),2.0f/static_cast<float>(height))
+namespace {
+
+/**
+ * @brief One line describing the drawable this run got, for the start-up log.
+ * @param window Window to describe.
+ * @return Backend and size, or the reason there is no drawable.
+ *
+ * Worth printing because the two interesting failures look identical from outside: a build with
+ * no Sepha backend at all, and a session whose display could not be reached. The window tells the
+ * two apart through `isValid()` and `nativeWindowInfo().unsupportedReason`, and this is where
+ * that answer reaches a human.
+ */
+std::string describeWindow(const Sph::Window& window)
 {
-	// SDL decides which fields to fill from `info.version`, and the Kaldi backends
-	// read the X11/Wayland handles out of it, so it has to be set before the call.
-	SDL_VERSION(&windowInfo.version);
-	SDL_GetWindowWMInfo(window.get(),&windowInfo);
+	if (!window.isValid()) {
+		return std::string("no native drawable (") + window.backendName() + " backend)";
+	}
+	const Kld::SystemWindowInfo info = window.nativeWindowInfo();
+	const Sph::Extent size = window.clientSize();
+	return std::string(window.backendName()) + " backend on "
+		+ std::string(Kld::windowSystemName(info.system)) + ", "
+		+ std::to_string(size.width) + "x" + std::to_string(size.height);
 }
 
-AppSystem::AppSystem(const std::string &title, int offsetX, int offsetY, int width, int height, Uint32 flags)
-	: window(SDL_CreateWindow(title.c_str(),offsetX,offsetY,width,height,flags),SDL_DestroyWindow), width(width), height(height), sizeReciprocal(2.0f/static_cast<float>(width),2.0f/static_cast<float>(height))
+} // namespace
+
+AppSystem::AppSystem(const std::string &title, int offsetX, int offsetY, int width, int height,
+					 bool fullscreen)
+	: width(width), height(height)
 {
-	SDL_VERSION(&windowInfo.version);
-	SDL_GetWindowWMInfo(window.get(),&windowInfo);
+	Sph::WindowDescriptor descriptor;
+	descriptor.title = title;
+	descriptor.size = Sph::Extent{ width, height };
+	// A negative component is Sepha's "let the system place it", which is what a caller that
+	// passes `-1` means by it here as well.
+	descriptor.position = Sph::Position{ offsetX, offsetY };
+	descriptor.resizable = true;
+	descriptor.fullscreen = fullscreen;
+	// Never returns null: a build without a backend, or a session without a display, gets a
+	// window object whose `isValid()` is false. Everything below therefore needs no null check.
+	window = Sph::createWindow(descriptor);
+	// Read once, while the window is alive: the descriptor is borrowed from it and the renderer
+	// keeps the copy for as long as this object exists.
+	windowInfo = window->nativeWindowInfo();
+	Sandbox::log("Window: %s", describeWindow(*window).c_str());
+	if (!window->isValid()) {
+		Sandbox::log("Window: %s", windowInfo.hasUnsupportedReason()
+			? windowInfo.unsupportedReason
+			: "this build has no window backend for the host; the application runs unseen");
+	}
+}
+
+void AppSystem::dispatchEvent(const Sph::Event& event)
+{
+	switch (event.kind) {
+	case Sph::EventKind::Window: handleWindowEvent(event.window); break;
+	case Sph::EventKind::Key: handleKeyboardEvent(event.key); break;
+	case Sph::EventKind::Text: handleTextInputEvent(event.text); break;
+	case Sph::EventKind::TextEditing: handleTextEditingEvent(event.textEditing); break;
+	case Sph::EventKind::MouseMove: handleMouseMotionEvent(event.mouseMove); break;
+	case Sph::EventKind::MouseButton: handleMouseButtonEvent(event.mouseButton); break;
+	case Sph::EventKind::MouseWheel: handleMouseWheelEvent(event.mouseWheel); break;
+	case Sph::EventKind::None: break;
+	// `Quit` is not dispatched: it has no payload and the answer is the loop's, not a
+	// handler's. `drainEvents()` reports it instead.
+	case Sph::EventKind::Quit: break;
+	}
+}
+
+bool AppSystem::drainEvents()
+{
+	bool running = true;
+	Sph::Event event;
+	while (window->pollEvent(event)) {
+		if (event.kind == Sph::EventKind::Quit) {
+			running = false;
+			handleQuitEvent();
+			continue;
+		}
+		dispatchEvent(event);
+	}
+	return running;
 }
 
 void AppSystem::run()
 {
-	bool isInterrupted=false;
+	// The loop is *variable* rate on purpose: there is no frame limiter here, so the only honest
+	// clock is the one the wall provides. `previous` is stamped after `initialize()` because
+	// start-up (shader uploads, a font parse) is not a frame, and counting it would make the
+	// first tick a spurious half-second long.
 	initialize();
+	auto previous = std::chrono::steady_clock::now();
+	bool isInterrupted = false;
 	do {
-		SDL_Event ev;
-		while(SDL_PollEvent(&ev)) {
-			switch(ev.type) {
-			case SDL_QUIT: { isInterrupted = true; break; }
-			case SDL_AUDIODEVICEADDED: handleAudioDeviceEvent(ev.adevice); break;
-			case SDL_AUDIODEVICEREMOVED: handleAudioDeviceEvent(ev.adevice); break;
-			case SDL_CONTROLLERAXISMOTION: handleControllerAxisEvent(ev.caxis); break;
-			case SDL_CONTROLLERBUTTONDOWN: handleControllerButtonEvent(ev.cbutton); break;
-			case SDL_CONTROLLERBUTTONUP: handleControllerButtonEvent(ev.cbutton); break;
-			case SDL_CONTROLLERDEVICEADDED: handleControllerDeviceEvent(ev.cdevice); break;
-			case SDL_CONTROLLERDEVICEREMOVED: handleControllerDeviceEvent(ev.cdevice); break;
-			case SDL_CONTROLLERDEVICEREMAPPED: handleControllerDeviceEvent(ev.cdevice); break;
-			case SDL_DOLLARGESTURE: handleDollarGestureEvent(ev.dgesture); break;
-			case SDL_DOLLARRECORD: handleDollarGestureEvent(ev.dgesture); break;
-			case SDL_DROPFILE: handleDropEvent(ev.drop); break;
-			case SDL_DROPTEXT: handleDropEvent(ev.drop); break;
-			case SDL_DROPBEGIN: handleDropEvent(ev.drop); break;
-			case SDL_DROPCOMPLETE: handleDropEvent(ev.drop); break;
-			case SDL_FINGERMOTION: handleTouchFingerEvent(ev.tfinger); break;
-			case SDL_FINGERDOWN:handleTouchFingerEvent(ev.tfinger);  break;
-			case SDL_FINGERUP: handleTouchFingerEvent(ev.tfinger); break;
-			case SDL_KEYDOWN: handleKeyboardEvent(ev.key); break;
-			case SDL_KEYUP: handleKeyboardEvent(ev.key); break;
-			case SDL_JOYAXISMOTION: handleJoyAxisEvent(ev.jaxis); break;
-			case SDL_JOYBALLMOTION: handleJoyBallEvent(ev.jball); break;
-			case SDL_JOYHATMOTION: handleJoyHatEvent(ev.jhat); break;
-			case SDL_JOYBUTTONDOWN: handleJoyButtonEvent(ev.jbutton); break;
-			case SDL_JOYBUTTONUP: handleJoyButtonEvent(ev.jbutton); break;
-			case SDL_JOYDEVICEADDED: handleJoyDeviceEvent(ev.jdevice); break;
-			case SDL_JOYDEVICEREMOVED: handleJoyDeviceEvent(ev.jdevice); break;
-			case SDL_MOUSEMOTION: handleMouseMotionEvent(ev.motion); break;
-			case SDL_MOUSEBUTTONDOWN: handleMouseButtonEvent(ev.button); break;
-			case SDL_MOUSEBUTTONUP: handleMouseButtonEvent(ev.button); break;
-			case SDL_MOUSEWHEEL: handleMouseWheelEvent(ev.wheel); break;
-			case SDL_MULTIGESTURE: handleMultiGestureEvent(ev.mgesture); break;
-			case SDL_TEXTEDITING: handleTextEditingEvent(ev.edit); break;
-			case SDL_TEXTINPUT: handleTextInputEvent(ev.text); break;
-			case SDL_USEREVENT: handleUserEvent(ev.user); break;
-			case SDL_WINDOWEVENT: handleWindowEvent(ev.window); break;
-			default: break;
-			}
+		if (!drainEvents()) {
+			isInterrupted = true;
 		}
-		updateLogic();
-		render();
-	} while(!isInterrupted);
+		// Measured *after* the event drain: input handling is part of the frame it serves, so the
+		// time it took is time this frame owes the next one.
+		const auto now = std::chrono::steady_clock::now();
+		const float elapsed = std::chrono::duration<float>(now - previous).count();
+		previous = now;
+		deltaTime = std::min(elapsed, maxDeltaSeconds);
+		updateLogic(deltaTime);
+		render(deltaTime);
+	} while (!isInterrupted);
 }

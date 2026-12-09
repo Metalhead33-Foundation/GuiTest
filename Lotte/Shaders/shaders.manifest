@@ -32,3 +32,7 @@ lambert_skinned.vert hlsl     vertex     main   lambert_skinned.vert.hlsl
 lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
 shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
 shadow.frag         hlsl      fragment   main   shadow.frag.hlsl
+bloom.prefilter     hlsl      fragment   main   bloom_prefilter.frag.hlsl
+bloom.downsample    hlsl      fragment   main   bloom_downsample.frag.hlsl
+bloom.combine       hlsl      fragment   main   bloom_combine.frag.hlsl
+smaa.resolve        hlsl      fragment   main   smaa.frag.hlsl

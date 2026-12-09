@@ -33,12 +33,12 @@ public:
 
 	/**
 	 * @brief Creates a device and the whole Vulkan instance chain for @p window.
-	 * @param window SDL window-manager info of the window to present to.
+	 * @param window Native handles of the window to present to.
 	 * @param config Instance/device tuning and device-selection hints.
 	 * @throws std::invalid_argument When @p window has no usable native drawable.
 	 * @throws std::runtime_error When any Vulkan object cannot be created.
 	 */
-	explicit Device(const SDL_SysWMinfo& window, const ContextConfig& config = ContextConfig());
+	explicit Device(const Kld::SystemWindowInfo& window, const ContextConfig& config = ContextConfig());
 
 	/** @brief Waits for idle, destroys the executor, device, surface and instance. */
 	~Device() override;

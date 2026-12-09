@@ -1,0 +1,717 @@
+/**
+ * @file SphWin32Window.cpp
+ * @brief The Win32 backend: a `WNDPROC` that translates messages into Sepha events.
+ *
+ * @warning Not compiled on this repository's host. `Sepha.pro` adds this file inside a `win32`
+ *          scope only, so it is verified by review, like the Direct3D backends.
+ */
+#include "SphWin32Window.hpp"
+#include <windows.h>
+#include <windowsx.h>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <stdexcept>
+#include <string>
+
+namespace Sph {
+namespace {
+
+/** @brief Window class every Sepha window on this process uses. */
+constexpr wchar_t kWindowClass[] = L"SephaWindowClass";
+
+/** @brief Maps a Win32 virtual key to Sepha's named keys. */
+KeyCode keyCodeFromVirtualKey(WPARAM key) noexcept
+{
+	switch (key) {
+		case VK_ESCAPE: return KeyCode::Escape;
+		case VK_RETURN: return KeyCode::Enter;
+		case VK_TAB: return KeyCode::Tab;
+		case VK_BACK: return KeyCode::Backspace;
+		case VK_DELETE: return KeyCode::Delete;
+		case VK_INSERT: return KeyCode::Insert;
+		case VK_HOME: return KeyCode::Home;
+		case VK_END: return KeyCode::End;
+		case VK_PRIOR: return KeyCode::PageUp;
+		case VK_NEXT: return KeyCode::PageDown;
+		case VK_LEFT: return KeyCode::Left;
+		case VK_RIGHT: return KeyCode::Right;
+		case VK_UP: return KeyCode::Up;
+		case VK_DOWN: return KeyCode::Down;
+		case VK_SPACE: return KeyCode::Space;
+		case VK_SHIFT: return KeyCode::LeftShift;
+		case VK_LSHIFT: return KeyCode::LeftShift;
+		case VK_RSHIFT: return KeyCode::RightShift;
+		case VK_CONTROL: return KeyCode::LeftControl;
+		case VK_LCONTROL: return KeyCode::LeftControl;
+		case VK_RCONTROL: return KeyCode::RightControl;
+		case VK_MENU: return KeyCode::LeftAlt;
+		case VK_LMENU: return KeyCode::LeftAlt;
+		case VK_RMENU: return KeyCode::RightAlt;
+		case VK_LWIN: return KeyCode::LeftSuper;
+		case VK_RWIN: return KeyCode::RightSuper;
+		case VK_CAPITAL: return KeyCode::CapsLock;
+		case VK_NUMLOCK: return KeyCode::NumLock;
+		case VK_SCROLL: return KeyCode::ScrollLock;
+		case VK_SNAPSHOT: return KeyCode::PrintScreen;
+		case VK_PAUSE: return KeyCode::Pause;
+		case VK_APPS: return KeyCode::Menu;
+		case VK_F1: case VK_F2: case VK_F3: case VK_F4: case VK_F5: case VK_F6:
+		case VK_F7: case VK_F8: case VK_F9: case VK_F10: case VK_F11: case VK_F12:
+			return static_cast<KeyCode>(static_cast<std::uint16_t>(KeyCode::F1)
+						    + static_cast<std::uint16_t>(key - VK_F1));
+		default: return KeyCode::Unknown;
+	}
+}
+
+/** @brief The modifiers currently held, straight from the keyboard state. */
+KeyModifiers modifiersFromKeyboard() noexcept
+{
+	KeyModifiers modifiers = 0;
+	if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+		modifiers |= static_cast<KeyModifiers>(KeyModifier::Shift);
+	}
+	if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+		modifiers |= static_cast<KeyModifiers>(KeyModifier::Control);
+	}
+	if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
+		modifiers |= static_cast<KeyModifiers>(KeyModifier::Alt);
+	}
+	if ((GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0) {
+		modifiers |= static_cast<KeyModifiers>(KeyModifier::Super);
+	}
+	return modifiers;
+}
+
+/** @brief UTF-8 to UTF-16, for the caption. */
+std::wstring wideFromUtf8(std::string_view text)
+{
+	if (text.empty()) {
+		return std::wstring();
+	}
+	const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+					      nullptr, 0);
+	if (length <= 0) {
+		return std::wstring();
+	}
+	std::wstring wide(static_cast<std::size_t>(length), L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(),
+			    length);
+	return wide;
+}
+
+/** @brief Appends the UTF-8 encoding of one code point to a @ref TextEvent. */
+void appendCodePoint(TextEvent& text, char32_t codepoint) noexcept
+{
+	char bytes[4] = {};
+	std::uint8_t length = 0;
+	if (codepoint < 0x80) {
+		bytes[0] = static_cast<char>(codepoint);
+		length = 1;
+	} else if (codepoint < 0x800) {
+		bytes[0] = static_cast<char>(0xc0 | (codepoint >> 6));
+		bytes[1] = static_cast<char>(0x80 | (codepoint & 0x3f));
+		length = 2;
+	} else if (codepoint < 0x10000) {
+		bytes[0] = static_cast<char>(0xe0 | (codepoint >> 12));
+		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
+		bytes[2] = static_cast<char>(0x80 | (codepoint & 0x3f));
+		length = 3;
+	} else {
+		bytes[0] = static_cast<char>(0xf0 | (codepoint >> 18));
+		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f));
+		bytes[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
+		bytes[3] = static_cast<char>(0x80 | (codepoint & 0x3f));
+		length = 4;
+	}
+	for (std::uint8_t index = 0; index < length; ++index) {
+		if (text.length < maxTextBytes) {
+			text.text[text.length++] = bytes[index];
+		}
+	}
+}
+
+} // namespace
+
+/** @brief The `HWND`, the translated-event queue and the pointer bookkeeping. */
+struct Win32Window::Impl {
+	/** @brief The window handle. */
+	HWND window = nullptr;
+	/** @brief The module instance, which is also the `HINSTANCE` a renderer wants. */
+	HINSTANCE instance = nullptr;
+	/** @brief Owning object's state, so the message handler can update it. */
+	WindowState* state = nullptr;
+	/** @brief Translated events waiting for the host. */
+	std::deque<Event> ready;
+	/** @brief Window rectangle saved when fullscreen was entered, for the way back. */
+	RECT windowedRect {};
+	/** @brief Where the pointer was, so a move can report a delta. */
+	int lastPointerX = 0;
+	/** @brief See @ref lastPointerX. */
+	int lastPointerY = 0;
+	/** @brief True once a motion message has been seen. */
+	bool hasPointer = false;
+	/** @brief High half of a UTF-16 surrogate pair, while waiting for its low half. */
+	char32_t pendingHighSurrogate = 0;
+
+	/** @brief Static entry point the window class is registered with. */
+	static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+	/** @brief Per-window message handling behind @ref windowProc. */
+	LRESULT handleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+	/** @brief The pointer and wheel half of @ref handleMessage. */
+	LRESULT handlePointerMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+	/** @brief Pumps the queue until one event is translated. */
+	bool pump(Event& event);
+	/** @brief Translates `WM_KEYDOWN`/`WM_KEYUP`. */
+	void translateKey(WPARAM key, bool pressed, bool repeat);
+	/** @brief Translates `WM_CHAR`. */
+	void translateChar(WPARAM character);
+	/** @brief Translates a mouse-button message. */
+	void translateButton(MouseButton button, bool pressed, std::uint8_t clicks, int x, int y);
+	/** @brief Translates `WM_MOUSEMOVE`. */
+	void translateMove(int x, int y);
+};
+
+LRESULT CALLBACK Win32Window::Impl::windowProc(HWND window, UINT message, WPARAM wparam,
+					       LPARAM lparam)
+{
+	if (message == WM_NCCREATE) {
+		// Carry the owning object through creation so every later message can find it.
+		const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+		SetWindowLongPtrW(window, GWLP_USERDATA,
+				  reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+	}
+	auto* impl = reinterpret_cast<Impl*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+	if (impl != nullptr) {
+		return impl->handleMessage(window, message, wparam, lparam);
+	}
+	return DefWindowProcW(window, message, wparam, lparam);
+}
+
+LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	switch (message) {
+		case WM_CLOSE: {
+			// The system's close button: it asks, so this is a Quit event and not a teardown.
+			state->quitRequested = true;
+			Event event;
+			event.kind = EventKind::Quit;
+			ready.push_back(event);
+			return 0;
+		}
+		case WM_SIZE: {
+			state->size = Extent { LOWORD(lparam), HIWORD(lparam) };
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::Resized;
+			event.window.size = state->size;
+			ready.push_back(event);
+			return 0;
+		}
+		case WM_MOVE: {
+			state->position = Position { static_cast<short>(LOWORD(lparam)),
+						     static_cast<short>(HIWORD(lparam)) };
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::Moved;
+			event.window.position = state->position;
+			ready.push_back(event);
+			return 0;
+		}
+		case WM_SETFOCUS: {
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::FocusGained;
+			ready.push_back(event);
+			return 0;
+		}
+		case WM_KILLFOCUS: {
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::FocusLost;
+			ready.push_back(event);
+			return 0;
+		}
+		case WM_PAINT: {
+			// A Win32 window must validate the update region or it is repainted forever.
+			ValidateRect(window, nullptr);
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::Exposed;
+			event.window.size = state->size;
+			ready.push_back(event);
+			return 0;
+		}
+		case WM_ERASEBKGND:
+			// The renderer owns every pixel; erasing would flash the background first.
+			return 1;
+		case WM_SHOWWINDOW:
+			state->visible = wparam != 0;
+			return 0;
+		case WM_SETCURSOR:
+			if (!state->cursorVisible && LOWORD(lparam) == HTCLIENT) {
+				SetCursor(nullptr);
+				return TRUE;
+			}
+			break;
+		case WM_KEYDOWN:
+		case WM_SYSKEYDOWN:
+			translateKey(wparam, true, (lparam & (1 << 30)) != 0);
+			return 0;
+		case WM_KEYUP:
+		case WM_SYSKEYUP:
+			translateKey(wparam, false, false);
+			return 0;
+		case WM_CHAR:
+		case WM_SYSCHAR:
+			translateChar(wparam);
+			return 0;
+		default:
+			break;
+	}
+	return handlePointerMessage(window, message, wparam, lparam);
+}
+
+LRESULT Win32Window::Impl::handlePointerMessage(HWND window, UINT message, WPARAM wparam,
+						LPARAM lparam)
+{
+	switch (message) {
+		case WM_MOUSEMOVE:
+			translateMove(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_LBUTTONDOWN:
+		case WM_LBUTTONDBLCLK:
+			translateButton(MouseButton::Left, true, message == WM_LBUTTONDBLCLK ? 2 : 1,
+					GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_LBUTTONUP:
+			translateButton(MouseButton::Left, false, 0, GET_X_LPARAM(lparam),
+					GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_MBUTTONDOWN:
+		case WM_MBUTTONDBLCLK:
+			translateButton(MouseButton::Middle, true, message == WM_MBUTTONDBLCLK ? 2 : 1,
+					GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_MBUTTONUP:
+			translateButton(MouseButton::Middle, false, 0, GET_X_LPARAM(lparam),
+					GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_RBUTTONDOWN:
+		case WM_RBUTTONDBLCLK:
+			translateButton(MouseButton::Right, true, message == WM_RBUTTONDBLCLK ? 2 : 1,
+					GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_RBUTTONUP:
+			translateButton(MouseButton::Right, false, 0, GET_X_LPARAM(lparam),
+					GET_Y_LPARAM(lparam));
+			return 0;
+		case WM_XBUTTONDOWN:
+		case WM_XBUTTONDBLCLK:
+		case WM_XBUTTONUP: {
+			const MouseButton button = GET_XBUTTON_WPARAM(wparam) == XBUTTON1
+				? MouseButton::Extra1
+				: MouseButton::Extra2;
+			translateButton(button, message != WM_XBUTTONUP,
+					message == WM_XBUTTONDBLCLK ? 2 : 1, GET_X_LPARAM(lparam),
+					GET_Y_LPARAM(lparam));
+			return TRUE; // the documentation requires TRUE from an X-button message
+		}
+		case WM_MOUSEWHEEL:
+		case WM_MOUSEHWHEEL: {
+			// The wheel message carries screen coordinates, so they have to be converted.
+			POINT point { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+			ScreenToClient(window, &point);
+			Event event;
+			event.kind = EventKind::MouseWheel;
+			event.mouseWheel.x = point.x;
+			event.mouseWheel.y = point.y;
+			const float notches = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam))
+				/ static_cast<float>(WHEEL_DELTA);
+			if (message == WM_MOUSEWHEEL) {
+				event.mouseWheel.deltaY = notches;
+			} else {
+				event.mouseWheel.deltaX = notches;
+			}
+			event.mouseWheel.modifiers = modifiersFromKeyboard();
+			ready.push_back(event);
+			return 0;
+		}
+		default:
+			break;
+	}
+	return DefWindowProcW(window, message, wparam, lparam);
+}
+
+void Win32Window::Impl::translateKey(WPARAM key, bool pressed, bool repeat)
+{
+	const KeyModifiers modifiers = modifiersFromKeyboard();
+	Event event;
+	event.kind = EventKind::Key;
+	event.key.code = keyCodeFromVirtualKey(key);
+	// A printable key reports the character it stands for - lower-case for letters - so a chord
+	// like `Control+C` is recognisable even though `WM_CHAR` never arrives for it.
+	if (pressed && key >= 'A' && key <= 'Z') {
+		event.key.character = static_cast<char32_t>('a' + (key - 'A'));
+	} else if (pressed && key >= '0' && key <= '9') {
+		event.key.character = static_cast<char32_t>(key);
+	}
+	event.key.modifiers = modifiers;
+	event.key.pressed = pressed;
+	event.key.repeat = repeat;
+	ready.push_back(event);
+}
+
+void Win32Window::Impl::translateChar(WPARAM character)
+{
+	if (!state->textInputEnabled) {
+		return;
+	}
+	// `WM_CHAR` is UTF-16, so a code point outside the basic plane arrives as two messages: keep
+	// the high half until the low half completes it.
+	if (character >= 0xd800 && character <= 0xdbff) {
+		pendingHighSurrogate = static_cast<char32_t>(character);
+		return;
+	}
+	char32_t codepoint = static_cast<char32_t>(character);
+	if (character >= 0xdc00 && character <= 0xdfff && pendingHighSurrogate != 0) {
+		codepoint = 0x10000 + ((pendingHighSurrogate - 0xd800) << 10) + (codepoint - 0xdc00);
+		pendingHighSurrogate = 0;
+	}
+	// Control characters (Backspace, Enter, Escape) reach `WM_CHAR` too; those are keys, not text.
+	if (codepoint < 0x20 || codepoint == 0x7f) {
+		return;
+	}
+	TextEvent text;
+	appendCodePoint(text, codepoint);
+	if (text.length == 0) {
+		return;
+	}
+	Event event;
+	event.kind = EventKind::Text;
+	event.text = text;
+	ready.push_back(event);
+}
+
+void Win32Window::Impl::translateButton(MouseButton button, bool pressed, std::uint8_t clicks,
+				       int x, int y)
+{
+	Event event;
+	event.kind = EventKind::MouseButton;
+	event.mouseButton.x = x;
+	event.mouseButton.y = y;
+	event.mouseButton.button = button;
+	event.mouseButton.pressed = pressed;
+	event.mouseButton.clicks = clicks == 0 ? 1 : clicks;
+	event.mouseButton.modifiers = modifiersFromKeyboard();
+	ready.push_back(event);
+}
+
+void Win32Window::Impl::translateMove(int x, int y)
+{
+	Event event;
+	event.kind = EventKind::MouseMove;
+	event.mouseMove.x = x;
+	event.mouseMove.y = y;
+	event.mouseMove.dx = hasPointer ? x - lastPointerX : 0;
+	event.mouseMove.dy = hasPointer ? y - lastPointerY : 0;
+	event.mouseMove.modifiers = modifiersFromKeyboard();
+	lastPointerX = x;
+	lastPointerY = y;
+	hasPointer = true;
+	ready.push_back(event);
+}
+
+bool Win32Window::Impl::pump(Event& event)
+{
+	if (!ready.empty()) {
+		event = ready.front();
+		ready.pop_front();
+		return true;
+	}
+	MSG message {};
+	// Drain the queue until something worth reporting comes out of it.
+	while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
+		if (message.message == WM_QUIT) {
+			state->quitRequested = true;
+			Event quit;
+			quit.kind = EventKind::Quit;
+			ready.push_back(quit);
+		} else {
+			// TranslateMessage is what turns a WM_KEYDOWN into the WM_CHAR that carries text.
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		if (!ready.empty()) {
+			event = ready.front();
+			ready.pop_front();
+			return true;
+		}
+	}
+	return false;
+}
+
+Win32Window::Win32Window(const WindowDescriptor& descriptor)
+	: impl_(std::make_unique<Impl>()), state_(windowStateFrom(descriptor))
+{
+	impl_->instance = GetModuleHandleW(nullptr);
+	impl_->state = &state_;
+
+	// One class per process: registering it a second time is not an error, it just reports that
+	// it already exists.
+	WNDCLASSEXW windowClass {};
+	windowClass.cbSize = sizeof(windowClass);
+	// `CS_DBLCLKS` is what makes Windows deliver the double-click messages the click counter needs.
+	windowClass.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW;
+	windowClass.lpfnWndProc = &Impl::windowProc;
+	windowClass.hInstance = impl_->instance;
+	windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+	windowClass.lpszClassName = kWindowClass;
+	if (RegisterClassExW(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+		throw std::runtime_error("Sph::Win32Window: RegisterClassExW failed");
+	}
+
+	const DWORD style = descriptor.resizable
+		? WS_OVERLAPPEDWINDOW
+		: (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+	// The descriptor asks for a *client* size, so the frame has to be added around it; otherwise
+	// the drawable is smaller than requested by the caption and the borders.
+	RECT rect { 0, 0, state_.size.width > 0 ? state_.size.width : 1,
+		    state_.size.height > 0 ? state_.size.height : 1 };
+	AdjustWindowRectEx(&rect, style, FALSE, 0);
+	const int width = rect.right - rect.left;
+	const int height = rect.bottom - rect.top;
+	const int x = state_.position.x >= 0 ? state_.position.x : CW_USEDEFAULT;
+	const int y = state_.position.y >= 0 ? state_.position.y : CW_USEDEFAULT;
+
+	impl_->window = CreateWindowExW(0, kWindowClass, L"", style, x, y, width, height, nullptr,
+					nullptr, impl_->instance, impl_.get());
+	if (impl_->window == nullptr) {
+		throw std::runtime_error("Sph::Win32Window: CreateWindowExW failed");
+	}
+
+	setTitle(descriptor.title);
+	if (state_.fullscreen) {
+		setFullscreen(true);
+	}
+	if (state_.visible) {
+		show();
+	}
+}
+
+Win32Window::~Win32Window()
+{
+	if (impl_ != nullptr && impl_->window != nullptr) {
+		DestroyWindow(impl_->window);
+	}
+}
+
+const char* Win32Window::backendName() const noexcept
+{
+	return "win32";
+}
+
+Kld::WindowSystem Win32Window::system() const noexcept
+{
+	return Kld::WindowSystem::Windows;
+}
+
+bool Win32Window::isValid() const noexcept
+{
+	return impl_ != nullptr && impl_->window != nullptr;
+}
+
+Kld::SystemWindowInfo Win32Window::nativeWindowInfo() const
+{
+	Kld::SystemWindowInfo info;
+	if (!isValid()) {
+		info.unsupportedReason = "the Win32 window was not created";
+		return info;
+	}
+	// Direct3D and Vulkan take the HWND; WGL and EGL additionally take the HINSTANCE, which is
+	// the display slot in this descriptor.
+	info.system = Kld::WindowSystem::Windows;
+	info.display = impl_->instance;
+	info.window = impl_->window;
+	return info;
+}
+
+Extent Win32Window::clientSize() const
+{
+	RECT rect {};
+	if (!isValid() || GetClientRect(impl_->window, &rect) == 0) {
+		return state_.size;
+	}
+	return Extent { rect.right - rect.left, rect.bottom - rect.top };
+}
+
+void Win32Window::resize(const Extent& size)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.size = size;
+	SetWindowPos(impl_->window, nullptr, 0, 0, size.width, size.height,
+		     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+Position Win32Window::position() const
+{
+	if (!isValid()) {
+		return state_.position;
+	}
+	POINT origin { 0, 0 };
+	if (ClientToScreen(impl_->window, &origin) == 0) {
+		return state_.position;
+	}
+	return Position { origin.x, origin.y };
+}
+
+void Win32Window::move(const Position& position)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.position = position;
+	SetWindowPos(impl_->window, nullptr, position.x, position.y, 0, 0,
+		     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void Win32Window::setTitle(std::string_view title)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.title.assign(title);
+	const std::wstring wide = wideFromUtf8(state_.title);
+	SetWindowTextW(impl_->window, wide.c_str());
+}
+
+void Win32Window::show()
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.visible = true;
+	ShowWindow(impl_->window, SW_SHOW);
+	SetForegroundWindow(impl_->window);
+}
+
+void Win32Window::hide()
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.visible = false;
+	ShowWindow(impl_->window, SW_HIDE);
+}
+
+bool Win32Window::isVisible() const
+{
+	return state_.visible;
+}
+
+void Win32Window::setFullscreen(bool fullscreen)
+{
+	if (!isValid() || state_.fullscreen == fullscreen) {
+		return;
+	}
+	state_.fullscreen = fullscreen;
+	if (fullscreen) {
+		// Remember where the window was, because the way back is "put it there again".
+		GetWindowRect(impl_->window, &impl_->windowedRect);
+		MONITORINFO monitor {};
+		monitor.cbSize = sizeof(monitor);
+		const HMONITOR handle = MonitorFromWindow(impl_->window, MONITOR_DEFAULTTONEAREST);
+		if (GetMonitorInfoW(handle, &monitor) == 0) {
+			state_.fullscreen = false;
+			return;
+		}
+		SetWindowLongPtrW(impl_->window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+		SetWindowPos(impl_->window, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+			     monitor.rcMonitor.right - monitor.rcMonitor.left,
+			     monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+			     SWP_FRAMECHANGED | SWP_NOACTIVATE);
+		return;
+	}
+	SetWindowLongPtrW(impl_->window, GWL_STYLE,
+			  WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+	SetWindowPos(impl_->window, HWND_TOP, impl_->windowedRect.left, impl_->windowedRect.top,
+		     impl_->windowedRect.right - impl_->windowedRect.left,
+		     impl_->windowedRect.bottom - impl_->windowedRect.top,
+		     SWP_FRAMECHANGED | SWP_NOACTIVATE);
+}
+
+bool Win32Window::isFullscreen() const
+{
+	return state_.fullscreen;
+}
+
+void Win32Window::setCursorVisible(bool visible)
+{
+	state_.cursorVisible = visible;
+	// Nothing is called here on purpose: `WM_SETCURSOR` runs every time the pointer moves over the
+	// client area, and it is the only place where answering actually sticks. Setting the cursor
+	// directly would be undone by the next mouse move.
+	if (!visible && isValid()) {
+		SetCursor(nullptr);
+	}
+}
+
+void Win32Window::setTextInputEnabled(bool enabled)
+{
+	state_.textInputEnabled = enabled;
+	// `WM_CHAR` is always delivered; what changes is whether `translateChar` acts on it. IME
+	// composition would additionally need the input context attached to the window, which is on
+	// the module TODO list.
+}
+
+bool Win32Window::supportsTextComposition() const
+{
+	// IME composition needs a `WM_IME_*` handler and an input context attached to the
+	// window; `WM_CHAR` alone delivers committed characters only.
+	return false;
+}
+
+void Win32Window::injectEvent(const Event& event)
+{
+	impl_->ready.push_back(event);
+}
+
+bool Win32Window::pollEvent(Event& event)
+{
+	if (!isValid()) {
+		return false;
+	}
+	return impl_->pump(event);
+}
+
+void Win32Window::waitForEvents(int timeoutMilliseconds)
+{
+	if (!isValid()) {
+		return;
+	}
+	if (!impl_->ready.empty()) {
+		return;
+	}
+	// `MsgWaitForMultipleObjects` is the Win32 way to sleep until a message arrives: it wakes for
+	// input, and the timeout wakes it for nothing, which is what a frame-paced loop needs.
+	if (timeoutMilliseconds < 0) {
+		MsgWaitForMultipleObjects(0, nullptr, FALSE, INFINITE, QS_ALLINPUT);
+	} else {
+		MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(timeoutMilliseconds),
+					  QS_ALLINPUT);
+	}
+	// The messages are still queued; `pump` translates the first one it finds.
+}
+
+void Win32Window::requestClose()
+{
+	if (!isValid()) {
+		return;
+	}
+	// The same path the system's close button takes, so there is one way to close a window.
+	PostMessageW(impl_->window, WM_CLOSE, 0, 0);
+}
+
+}

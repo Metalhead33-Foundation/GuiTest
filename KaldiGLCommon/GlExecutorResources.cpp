@@ -239,6 +239,29 @@ Kld::HalStatus CommandExecutor::createTexture2D(const Kld::OpCreateTexture2D& op
 	if (op.id == 0 || isHandleInUse(op.id)) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "texture handle is zero or already in use");
 	}
+	// Sampler feedback is a *paired* resource in every API that has it (a feedback map next to
+	// the sampled image); OpenGL has neither the image flag nor the map, so a request for one is
+	// refused instead of quietly sampling without feedback.
+	if (op.feedbackMap != 0) {
+		return failUnsupported("sampler feedback maps need D3D12's sampler feedback or "
+				       "VK_KHR_sampler_feedback; OpenGL has no feedback-map resource");
+	}
+	const bool tiled = op.tiled;
+	if (tiled) {
+		if (op.pixels != nullptr) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "a tiled texture reserves storage: pass null pixels and map pages with "
+				    "BindTile");
+		}
+		if (!sparseTextureEnabled_ || !detail::hasTexturePageCommitment()) {
+			return failUnsupported("tiled (sparse) textures need GL_ARB_sparse_texture or "
+					       "GL_EXT_sparse_texture, which this context does not expose");
+		}
+		if (op.generateMipmaps) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "a tiled texture cannot generate mipmaps from uncommitted pages");
+		}
+	}
 	GlTextureObject object;
 	object.target = GL_TEXTURE_2D;
 	object.internalFormat = translated->internalFormat;
@@ -246,11 +269,22 @@ Kld::HalStatus CommandExecutor::createTexture2D(const Kld::OpCreateTexture2D& op
 	object.width = op.width;
 	object.height = op.height;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	object.tiled = tiled;
 	glGenTextures(1, &object.name);
 	if (object.name == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenTextures returned no name");
 	}
 	applyDefaultTextureParameters(object);
+	if (tiled) {
+		// Sparse storage has to be immutable: `glTexImage2D` would allocate every page at once,
+		// which is the cost the whole path exists to avoid. `glTexStorage2D` reserves the
+		// address range with every page uncommitted, and `BindTile` commits them one at a time.
+		glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(object.levels),
+			       static_cast<GLenum>(object.internalFormat), static_cast<GLsizei>(op.width),
+			       static_cast<GLsizei>(op.height));
+		textures_.emplace(op.id, object);
+		return Kld::HalOk;
+	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	for (std::uint8_t level = 0; level < object.levels; ++level) {
 		glTexImage2D(GL_TEXTURE_2D, level, static_cast<GLint>(object.internalFormat),
@@ -515,6 +549,12 @@ Kld::HalStatus CommandExecutor::resizeTexture2D(const Kld::OpResizeTexture2D& op
 	if (object->target != GL_TEXTURE_2D) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "ResizeTexture2D requires a 2D texture");
 	}
+	// `glTexStorage2D` storage cannot be re-specified, and re-allocating would free the pages the
+	// caller already mapped, so a tiled texture is replaced rather than resized.
+	if (object->tiled) {
+		return failUnsupported("a tiled texture has immutable sparse storage; destroy it and "
+				       "create a new reservation instead");
+	}
 	object->internalFormat = translated->internalFormat;
 	object->format = op.format;
 	object->width = op.width;
@@ -556,6 +596,96 @@ Kld::HalStatus CommandExecutor::updateTexture2D(const Kld::OpUpdateTexture2D& op
 	glTexSubImage2D(GL_TEXTURE_2D, op.mipLevel, op.x, op.y, op.width, op.height,
 			translated->format, translated->type, op.pixels);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)
+{
+	GlTextureObject* object = texture(op.texture);
+	if (object == nullptr) {
+		return failInvalidHandle("texture", op.texture);
+	}
+	if (!object->tiled) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the texture was not created tiled: BindTile only maps pages of an "
+			    "OpCreateTexture2D with `tiled` set");
+	}
+	if (!detail::hasTexturePageCommitment()) {
+		return failUnsupported("page commitment needs GL_ARB_sparse_texture or "
+				       "GL_EXT_sparse_texture");
+	}
+	if (op.mipLevel >= object->levels) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the tile's mip level is outside the texture");
+	}
+	// The reservation is a plain 2D one, so there is exactly one layer; a cube or array
+	// reservation would have to commit through the depth axis.
+	if (op.arrayLayer != 0) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a tiled 2D texture has a single layer; the array layer must be zero");
+	}
+	// The page size belongs to the internal format, not to the texture, so it is asked for
+	// rather than assumed: a tile is `x * pageWidth` texels wide, not `x` texels.
+	GLint pageWidth = 1;
+	GLint pageHeight = 1;
+	glGetInternalformativ(object->target, static_cast<GLenum>(object->internalFormat),
+			      detail::kVirtualPageSizeX, 1, &pageWidth);
+	glGetInternalformativ(object->target, static_cast<GLenum>(object->internalFormat),
+			      detail::kVirtualPageSizeY, 1, &pageHeight);
+	if (pageWidth <= 0) {
+		pageWidth = 1;
+	}
+	if (pageHeight <= 0) {
+		pageHeight = 1;
+	}
+	const std::uint32_t mipWidth = mipExtent(object->width, op.mipLevel);
+	const std::uint32_t mipHeight = mipExtent(object->height, op.mipLevel);
+	const std::uint32_t originX =
+		static_cast<std::uint32_t>(op.x) * static_cast<std::uint32_t>(pageWidth);
+	const std::uint32_t originY =
+		static_cast<std::uint32_t>(op.y) * static_cast<std::uint32_t>(pageHeight);
+	if (originX + static_cast<std::uint32_t>(pageWidth) > mipWidth
+	    || originY + static_cast<std::uint32_t>(pageHeight) > mipHeight) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the tile lies outside the mip it belongs to");
+	}
+	GlBufferObject* source = nullptr;
+	if (op.sourceBuffer != 0) {
+		source = buffer(op.sourceBuffer);
+		if (source == nullptr) {
+			return failInvalidHandle("buffer", op.sourceBuffer);
+		}
+		if (op.sourceOffset > source->size) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "the tile's byte offset is outside its source buffer");
+		}
+	}
+	const std::optional<TextureFormat> translated = translateTextureFormat(object->format);
+	if (!translated.has_value()) {
+		return failUnsupported("the tiled texture's format has no client-side upload format");
+	}
+	glBindTexture(object->target, object->name);
+	const bool committed = detail::commitTexturePages(
+		object->target, static_cast<GLint>(op.mipLevel), static_cast<GLint>(originX),
+		static_cast<GLint>(originY), 0, pageWidth, pageHeight, 1, source != nullptr);
+	if (!committed) {
+		glBindTexture(object->target, 0);
+		return failUnsupported("the context has no page-commitment entry point");
+	}
+	if (source != nullptr) {
+		// The tile bytes are already in the buffer a residency manager filled, so binding it as
+		// the unpack source turns the upload into one copy with no staging round trip.
+		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, source->name);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+		glTexSubImage2D(object->target, static_cast<GLint>(op.mipLevel),
+				static_cast<GLint>(originX), static_cast<GLint>(originY), pageWidth,
+				pageHeight, translated->format, translated->type,
+				reinterpret_cast<const void*>(
+					static_cast<std::uintptr_t>(op.sourceOffset)));
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+	}
+	glBindTexture(object->target, 0);
 	return Kld::HalOk;
 }
 
@@ -633,6 +763,11 @@ Kld::HalStatus CommandExecutor::generateTextureMipmaps(const Kld::OpGenerateText
 	GlTextureObject* object = texture(op.id);
 	if (object == nullptr) {
 		return failInvalidHandle("texture", op.id);
+	}
+	// Mip generation reads every texel of the source level; an uncommitted sparse page has no
+	// contents, so the result would depend on residency.
+	if (object->tiled) {
+		return failUnsupported("a tiled texture cannot generate mipmaps from uncommitted pages");
 	}
 	glBindTexture(object->target, object->name);
 	glGenerateMipmap(object->target);

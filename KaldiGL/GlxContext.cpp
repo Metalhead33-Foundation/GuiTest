@@ -34,7 +34,7 @@ int fbConfigAttribute(::Display* display, GLXFBConfig config, int attribute)
  *
  * A GLX drawable must use the same visual as its FBConfig: `glXMakeCurrent`
  * rejects anything else with an X `BadMatch`, and Xlib's default error handler
- * aborts the process on that error. A caller-owned window (SDL creates its window
+ * aborts the process on that error. A caller-owned window (the host creates the window
  * from its own GL setup) therefore selects the configuration, not the other way
  * round. `glXChooseFBConfig` is not usable for this: it filters by the requested
  * channel/depth/stencil sizes, and the window's visual is a single fixed layout
@@ -111,10 +111,12 @@ std::vector<int> contextAttributes(const ContextConfig& config)
 
 } // namespace
 
-GlxContext::GlxContext(::Display* display, ::Window window, const ContextConfig& config)
+GlxContext::GlxContext(::Display* display, ::Window window, const ContextConfig& config,
+		       bool ownsDisplay)
 	: config_(config)
 	, display_(display)
 	, window_(window)
+	, ownsDisplay_(ownsDisplay)
 {
 	if (display_ == nullptr) {
 		throw std::invalid_argument("GlxContext: no X11 display was supplied");
@@ -153,9 +155,17 @@ GlxContext::~GlxContext()
 		glXDestroyContext(display_, context_);
 		context_ = nullptr;
 	}
+	// `gladLoaderUnloadGLX()` is deliberately not called: it `dlclose`s the GLX driver, whose
+	// per-display teardown hooks are what `XCloseDisplay` runs later. The library is pinned at load
+	// time (`Elv::Util::retainLoadedModule`), and the entry points are process-wide, so there is
+	// nothing to release per context.
 	if (glxVersion_ != 0) {
-		gladLoaderUnloadGLX();
 		glxVersion_ = 0;
+	}
+	if (ownsDisplay_ && display_ != nullptr) {
+		XCloseDisplay(display_);
+		display_ = nullptr;
+		ownsDisplay_ = false;
 	}
 }
 
@@ -176,9 +186,27 @@ void GlxContext::swapBuffers()
 	glXSwapBuffers(display_, window_);
 }
 
-std::unique_ptr<Context> createGlxContext(const Kld::NativeWindowHandles& handles, const ContextConfig& config)
+std::unique_ptr<Context> createGlxContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config)
 {
-	if (handles.system != Kld::WindowSystem::X11 || handles.display == nullptr || handles.window == nullptr) {
+	if (handles.window == nullptr) {
+		throw std::invalid_argument("GlxContext: GLX needs a drawable, and none was supplied");
+	}
+	if (handles.system == Kld::WindowSystem::Xcb) {
+		// GLX only speaks Xlib. An XCB window is still an X window - XIDs are server-wide, not
+		// per connection - so the context opens its own connection to the same server and owns it.
+		// Refusing instead would be the other defensible answer; opening is what lets a host that
+		// already speaks XCB ask for GLX explicitly and actually get it.
+		::Display* display = XOpenDisplay(nullptr);
+		if (display == nullptr) {
+			throw std::runtime_error(
+				"GlxContext: an XCB window needs an Xlib connection for GLX, and "
+				"XOpenDisplay failed");
+		}
+		return std::make_unique<GlxContext>(
+			display, static_cast<::Window>(reinterpret_cast<uintptr_t>(handles.window)), config,
+			true);
+	}
+	if (handles.system != Kld::WindowSystem::X11 || handles.display == nullptr) {
 		throw std::invalid_argument(std::string("GlxContext: GLX requires an X11 display and window, got ") +
 									std::string(Kld::windowSystemName(handles.system)));
 	}

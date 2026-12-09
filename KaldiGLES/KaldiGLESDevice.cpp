@@ -30,7 +30,7 @@ namespace GLES {
 
 Device::Device() = default;
 
-Device::Device(const SDL_SysWMinfo& window, const DeviceConfig& config)
+Device::Device(const Kld::SystemWindowInfo& window, const DeviceConfig& config)
 	: context_(createContext(window, config.context))
 {
 	context_->makeCurrent();
@@ -43,7 +43,7 @@ Device::Device(const SDL_SysWMinfo& window, const DeviceConfig& config)
 	executor_ = std::make_unique<CommandExecutor>(*context_, capabilities_, config.executor);
 }
 
-Device::Device(const SDL_SysWMinfo& window, const ContextConfig& config)
+Device::Device(const Kld::SystemWindowInfo& window, const ContextConfig& config)
 	: Device(window, DeviceConfig { config, ExecutorConfig {} })
 {
 }
@@ -99,7 +99,7 @@ void Device::swapBuffers()
 
 }
 
-MhRenderingDeviceHandle kld_create_rendering_device(const SDL_SysWMinfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo)
+MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo)
 {
 	(void)creationInfo; // The drawable is already sized by the windowing layer.
 	if (window_info == nullptr) {

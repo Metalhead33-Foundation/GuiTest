@@ -4,7 +4,7 @@ CONFIG += shared c++2a
 CONFIG -= qt
 
 INCLUDEPATH += $$PWD/..
-INCLUDEPATH += $$PWD/../extern/DirectX-Headers/include
+INCLUDEPATH += $$PWD/../extern/directx-headers
 DEFINES += MH_KALDI_IMPL_EXPORT
 include(../Kaldi/Kaldi.pri)
 
@@ -26,8 +26,10 @@ HEADERS += \
 
 # D3D12Util includes <directx/d3d12.h>, which only exists on Windows hosts.
 win32 {
-    SOURCES += D3D12Util.cpp D3D12Context.cpp D3D12Capabilities.cpp
-    HEADERS += D3D12Util.hpp D3D12Context.hpp D3D12Capabilities.hpp
+    SOURCES += D3D12Util.cpp D3D12Context.cpp D3D12Capabilities.cpp \
+        D3D12CommandExecutor.cpp D3D12ExecutorResources.cpp D3D12ExecutorPipelines.cpp
+    HEADERS += D3D12Util.hpp D3D12Context.hpp D3D12Capabilities.hpp \
+        D3D12CommandExecutor.hpp
 }
 
 DISTFILES += \

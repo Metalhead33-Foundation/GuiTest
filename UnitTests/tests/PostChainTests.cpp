@@ -1,0 +1,321 @@
+/**
+ * @file PostChainTests.cpp
+ * @brief The HDR chain: bloom energy, the bright pass, the tonemap at fixed inputs, the AA resolve
+ *        and the recorded four-pass plan (`docs/graphics/RENDERING_ROADMAP.md` §7.5).
+ *
+ * The suite has no device, so the look is asserted through the CPU references - the same arithmetic
+ * the shaders transcribe - and the GPU half through the recorded `GfxOp` batch, exactly the way
+ * `[grading]` and `[forwardpass]` do it.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/Material/LteShading.hpp>
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gfx;
+
+constexpr std::uint32_t kSize = 64;
+
+/// @brief A black image; every test starts from one and puts light into it.
+std::vector<glm::fvec3> blackImage()
+{
+	return std::vector<glm::fvec3>(std::size_t(kSize) * kSize, glm::fvec3(0.0f));
+}
+
+/// @brief A square of @p value centred in a black image, @p radius texels either side of centre.
+std::vector<glm::fvec3> brightSquare(float value, std::uint32_t radius)
+{
+	std::vector<glm::fvec3> image = blackImage();
+	const std::uint32_t centre = kSize / 2;
+	for (std::uint32_t y = centre - radius; y < centre + radius; ++y) {
+		for (std::uint32_t x = centre - radius; x < centre + radius; ++x) {
+			image[std::size_t(y) * kSize + x] = glm::fvec3(value);
+		}
+	}
+	return image;
+}
+
+/// @brief The largest channel anywhere in an image.
+float peak(const std::vector<glm::fvec3>& image)
+{
+	float maximum = 0.0f;
+	for (const glm::fvec3& texel : image) {
+		maximum = std::max(maximum, std::max(texel.r, std::max(texel.g, texel.b)));
+	}
+	return maximum;
+}
+
+/// @brief How many texels carry at least @p threshold of red - the bloom's footprint.
+std::size_t coverage(const std::vector<glm::fvec3>& image, float threshold)
+{
+	return static_cast<std::size_t>(
+		std::count_if(image.begin(), image.end(),
+					  [threshold](const glm::fvec3& texel) { return texel.r >= threshold; }));
+}
+
+/// @brief Copies the dispatcher's pending command buffer.
+std::vector<Kld::GfxOp> writeOps(Lotte::CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+/// @brief Number of ops with @p opcode.
+std::size_t countOps(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	return static_cast<std::size_t>(
+		std::count_if(ops.begin(), ops.end(), [opcode](const Kld::GfxOp& op) {
+			return op.opcode == opcode;
+		}));
+}
+
+} // namespace
+
+TEST_CASE("The bright pass cuts what is under the threshold", "[bloom][postchain]")
+{
+	BloomSettings settings;
+	settings.threshold = 1.0f;
+	settings.softKnee = 0.5f;
+
+	// Below the threshold the contribution is exactly zero, not "small": a bright pass that leaks a
+	// midtone fogs the whole picture.
+	CHECK(bloomPrefilter(glm::fvec3(0.0f), settings).r == Catch::Approx(0.0f));
+	CHECK(bloomPrefilter(glm::fvec3(0.5f), settings).r == Catch::Approx(0.0f));
+	CHECK(bloomPrefilter(glm::fvec3(1.0f), settings).r == Catch::Approx(0.0f));
+	// Above it the curve is monotonic in brightness and never returns more than it was given.
+	const glm::fvec3 two = bloomPrefilter(glm::fvec3(2.0f), settings);
+	const glm::fvec3 ten = bloomPrefilter(glm::fvec3(10.0f), settings);
+	CHECK(two.r > 0.0f);
+	CHECK(ten.r > two.r);
+	CHECK(ten.r <= 10.0f);
+	// Negative radiance is clamped away rather than folded into the threshold test.
+	CHECK(bloomPrefilter(glm::fvec3(-5.0f), settings).r == Catch::Approx(0.0f));
+
+	// A hard cut (`softKnee == 0`) keeps only what is above the threshold, unchanged.
+	BloomSettings hard;
+	hard.threshold = 1.0f;
+	hard.softKnee = 0.0f;
+	CHECK(bloomPrefilter(glm::fvec3(3.0f), hard).r == Catch::Approx(2.0f));
+}
+
+TEST_CASE("Bloom energy does not grow with the level count, it only spreads", "[bloom][postchain]")
+{
+	const std::vector<glm::fvec3> image = brightSquare(10.0f, 4u);
+	BloomSettings settings;
+	settings.threshold = 1.0f;
+	settings.softKnee = 0.5f;
+
+	std::vector<float> energies;
+	std::vector<float> peaks;
+	std::vector<std::size_t> coverages;
+	for (const std::uint8_t mipCount : { 1, 2, 3, 5, 8 }) {
+		settings.mipCount = mipCount;
+		const BloomPyramid pyramid = BloomPyramid::build(image, kSize, kSize, settings);
+		REQUIRE(pyramid.levelCount() > 0);
+		CHECK(pyramid.levelWidth(0) == kSize / 2);
+		CHECK(pyramid.levelHeight(0) == kSize / 2);
+		const std::vector<glm::fvec3> composite = pyramid.composite();
+		energies.push_back(pyramid.energy());
+		peaks.push_back(peak(composite));
+		coverages.push_back(coverage(composite, 0.01f));
+	}
+
+	// The property: the total output is the bright pass's energy, whatever the chain's depth. The
+	// tolerance is the bilinear upsample's own error (measured: 575.998 of 576.000 between one level
+	// and eight), not a tuning knob.
+	const float reference = energies.front();
+	REQUIRE(reference > 0.0f);
+	for (const float energy : energies) {
+		CAPTURE(energy, reference);
+		CHECK(energy == Catch::Approx(reference).epsilon(0.001));
+	}
+	// And what *does* change is the spread: a deeper chain has a lower peak and a wider footprint.
+	CHECK(peaks.back() < peaks.front());
+	for (const float value : peaks) {
+		CHECK(value <= peaks.front() + 1e-4f);
+	}
+	CHECK(coverages.back() > coverages.front());
+
+	// The graded composite scales the result (intensity and tint) but keeps the same total shape.
+	settings.mipCount = 3;
+	settings.intensity = 2.0f;
+	const BloomPyramid plain = BloomPyramid::build(image, kSize, kSize, settings);
+	settings.intensity = 1.0f;
+	const BloomPyramid unscaled = BloomPyramid::build(image, kSize, kSize, settings);
+	CHECK(plain.energy() == Catch::Approx(unscaled.energy()));
+	const std::vector<glm::fvec3> graded = plain.gradedComposite();
+	float gradedTotal = 0.0f;
+	for (const glm::fvec3& texel : graded) {
+		gradedTotal += texel.r;
+	}
+	CHECK(gradedTotal == Catch::Approx(2.0f * plain.energy()).epsilon(1e-4));
+}
+
+TEST_CASE("The chain's tonemap maps a fixed HDR value to a pinned display value", "[postchain][grading]")
+{
+	// A midtone through ACES and the sRGB output transform. The number is frozen because it is the
+	// curve: `0.5 * (2.51 * 0.5 + 0.03) / (0.5 * (2.43 * 0.5 + 0.59) + 0.14) = 0.61631`, encoded
+	// through the piecewise sRGB transfer, which is 0.80743. Editing a constant on either side of
+	// this test is a change to the look, and it should fail here first.
+	GradeSettings grade;
+	grade.toneMap = ToneMap::Aces;
+	grade.exposure = 1.0f;
+	const glm::fvec3 display = grade.shade(glm::fvec3(0.5f));
+	CHECK(display.x == Catch::Approx(0.80743f).margin(0.002f));
+	CHECK(display.x == Catch::Approx(display.y));
+	CHECK(display.x == Catch::Approx(display.z));
+
+	// A bloom composite does not change the curve: it adds radiance before the tonemap, so the same
+	// input with bloom is *brighter* and still inside the display range.
+	GradeSettings bypass;
+	bypass.outputSrgb = false;
+	BloomSettings bloomSettings;
+	bloomSettings.threshold = 1.0f;
+	const BloomPyramid pyramid =
+		BloomPyramid::build(brightSquare(10.0f, 4u), kSize, kSize, bloomSettings);
+	const std::vector<glm::fvec3> bloomTexels = pyramid.gradedComposite();
+	const std::size_t centre = std::size_t(kSize / 2) * kSize + kSize / 2;
+	const glm::fvec3 withBloom = bypass.shade(glm::fvec3(0.5f) + bloomTexels[centre]);
+	const glm::fvec3 withoutBloom = bypass.shade(glm::fvec3(0.5f));
+	CHECK(withBloom.x > withoutBloom.x);
+	CHECK(withBloom.x <= 1.0f);
+}
+
+
+TEST_CASE("The AA resolve leaves flat areas and softens a hard step", "[smaa][postchain]")
+{
+	// Half black, half white, split down the middle at x = 32.
+	std::vector<glm::fvec3> image(std::size_t(kSize) * kSize);
+	for (std::uint32_t y = 0; y < kSize; ++y) {
+		for (std::uint32_t x = 0; x < kSize; ++x) {
+			image[std::size_t(y) * kSize + x] = glm::fvec3(x < kSize / 2 ? 0.0f : 1.0f);
+		}
+	}
+	SmaaSettings settings;
+
+	// A flat neighbourhood comes back bit for bit - the property that keeps text sharp.
+	CHECK(smaaResolve(image, kSize, kSize, 10, 10, settings).x == Catch::Approx(0.0f));
+	CHECK(smaaResolve(image, kSize, kSize, 50, 10, settings).x == Catch::Approx(1.0f));
+
+	// Both pixels of the step are blended towards each other, by at most `maxBlend`.
+	const glm::fvec3 darkSide = smaaResolve(image, kSize, kSize, kSize / 2 - 1, 20, settings);
+	const glm::fvec3 lightSide = smaaResolve(image, kSize, kSize, kSize / 2, 20, settings);
+	CHECK(darkSide.x > 0.0f);
+	CHECK(darkSide.x <= settings.maxBlend + 1e-5f);
+	CHECK(lightSide.x < 1.0f);
+	CHECK(lightSide.x >= 1.0f - settings.maxBlend - 1e-5f);
+	// The pair blurs the edge without moving its centre of mass.
+	CHECK(darkSide.x + lightSide.x == Catch::Approx(1.0f));
+
+	// A neighbourhood flatter than the threshold is not an edge at all.
+	std::vector<glm::fvec3> soft(std::size_t(kSize) * kSize, glm::fvec3(0.5f));
+	soft[std::size_t(20) * kSize + 20] = glm::fvec3(0.51f);
+	CHECK(smaaResolve(soft, kSize, kSize, 20, 20, settings).x == Catch::Approx(0.51f));
+}
+
+TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passes",
+		  "[postchain][lotte]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.bloom.mipCount = 3;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+
+	// The scene keeps radiance, so the target is half-float and has somewhere to write depth.
+	CHECK(chain.sceneTarget().description().colorFormat == Kld::TextureFormat::RGBA16F);
+	CHECK(chain.sceneTarget().description().depth);
+	CHECK(chain.ldrTarget().description().colorFormat == Kld::TextureFormat::RGBA8U);
+	CHECK_FALSE(chain.ldrTarget().description().depth);
+
+	// The mip chain halves from the scene's extents.
+	CHECK(chain.bloom().levelCount() == 3);
+	CHECK(chain.bloom().levelWidth(0) == 16);
+	CHECK(chain.bloom().levelWidth(1) == 8);
+	CHECK(chain.bloom().levelWidth(2) == 4);
+	CHECK(chain.bloom().levelHeight(0) == 8);
+
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+
+	const std::size_t before = writeOps(commands).size();
+	GradeSettings grade;
+	grade.toneMap = ToneMap::Aces;
+	chain.resolve(grade, output);
+	REQUIRE(chain.bloomTexture() != 0);
+
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+
+	// Three downsample passes, two combines, the tonemap and the resolve: seven brackets, each with
+	// exactly one fullscreen draw.
+	const std::size_t expectedPasses = 3u + 2u + 2u;
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == expectedPasses);
+	// The tonemap samples the bloom result, and its CLUT slot is a 3D texture even without a table.
+	const auto lutBindings = std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::BindTexture &&
+			   op.opt.opBindTexture.type == Kld::TextureBindingType::Texture3D;
+	});
+	CHECK(lutBindings == 1);
+
+	// An empty chain refuses to record, and a zero extent refuses to be created.
+	HdrChain empty;
+	CHECK_FALSE(empty.isValid());
+	CHECK_THROWS(empty.resolve(grade, output));
+	HdrChainDescription bad;
+	bad.width = 0;
+	bad.height = 16;
+	CHECK_THROWS(HdrChain::create(factory, bad));
+}
+
+
+TEST_CASE("The chain's plan is four passes in dependency order", "[postchain][framegraph]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 64;
+	description.height = 32;
+	HdrChain chain = HdrChain::create(factory, description);
+
+	LinearFrameGraph graph;
+	chain.buildPlan(graph);
+	CHECK(graph.errors().empty());
+	REQUIRE(graph.passes().size() == 4);
+	CHECK(graph.passes()[0].name == "scene");
+	CHECK(graph.passes()[1].name == "bloom");
+	CHECK(graph.passes()[2].name == "tonemap");
+	CHECK(graph.passes()[3].name == "smaa");
+
+	// The schedule is the insertion order because the chain is linear, and each step is a
+	// read-after-write on the previous one's output.
+	const std::span<const std::uint32_t> order = graph.executionOrder();
+	REQUIRE(order.size() == 4);
+	for (std::uint32_t pass = 0; pass < 4; ++pass) {
+		CHECK(order[pass] == pass);
+	}
+	REQUIRE(graph.hazards().size() == 3);
+	for (const FrameGraphHazard& hazard : graph.hazards()) {
+		CHECK(hazard.dependency == FrameGraphDependency::ReadAfterWrite);
+	}
+	// The output is the frame's external resource, which is what makes the AA pass a cull root.
+	CHECK(graph.resources().back().name == "output");
+	CHECK(graph.resources().back().external);
+}
+

@@ -24,12 +24,13 @@
  * @note Windows-only and **unverifiable in this repository** (`win32` scope of
  * `KaldiD3D12.pro`); written against the documented D3D12 API.
  */
-#if __has_include(<directx/d3d12.h>)
-#include <directx/d3d12.h>
-#elif __has_include(<d3d12.h>)
+#if __has_include(<d3d12.h>)
 #include <d3d12.h>
+#include <D3DFeatureLevel.hpp>
+#elif __has_include(<directx/d3d12.h>)
+#include <directx/d3d12.h>
 #else
-#error "KaldiD3D12 needs <directx/d3d12.h> from microsoft/DirectX-Headers (or <d3d12.h> from the Windows SDK)."
+#error "KaldiD3D12 needs <d3d12.h> from extern/directx-headers (or the Windows SDK)."
 #endif
 #include <Kaldi/KldHal.hpp>
 

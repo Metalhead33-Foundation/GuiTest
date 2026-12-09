@@ -59,6 +59,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -92,11 +93,163 @@ enum class TextureSlot : std::uint8_t {
 	MetallicRoughness, ///< glTF `metallicRoughnessTexture`.
 	Normal,            ///< glTF `normalTexture`.
 	Occlusion,         ///< glTF `occlusionTexture`.
-	Emissive           ///< glTF `emissiveTexture`.
+	Emissive,          ///< glTF `emissiveTexture`.
+	HeightMap          ///< Our extension, not glTF: the height field parallax and displacement read.
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 5;
+inline constexpr std::size_t TextureSlotCount = 6;
+
+/**
+ * @brief The dielectric reflectance at normal incidence, glTF's 4 % default.
+ *
+ * It lives here as well as in `LteShading.hpp`'s `kDielectricF0` because the *description* needs the
+ * default `KHR_materials_specular` scales, and a header that describes a material must not depend on
+ * the shading header that evaluates it. `[material]` asserts the two constants are equal.
+ */
+inline constexpr float kDefaultDielectricF0 = 0.04f;
+
+/**
+ * @brief The material extensions this tree can carry, as one bit each.
+ *
+ * `docs/graphics/RENDERING_ROADMAP.md` §5.2 states the rule these exist to obey: the glTF
+ * extensions "change the material model's shape (layers, an extra lobe, a second roughness), so they
+ * wait until the base BRDF has a reference and IBL parity ... an extension must extend the
+ * description, not fork it". `MaterialExtensions` is that extension: one struct inside the one
+ * `MaterialDescription`, with a bit per family so a renderer can key a shader variant, a pass or a
+ * quality tier on what a material actually uses.
+ */
+enum class MaterialFeature : std::uint32_t {
+	Clearcoat = 1u << 0,    ///< `KHR_materials_clearcoat`: a second, smoother specular lobe.
+	Sheen = 1u << 1,        ///< `KHR_materials_sheen`: a retroreflective cloth rim.
+	Transmission = 1u << 2, ///< `KHR_materials_transmission`: light passes through instead of scattering back.
+	Volume = 1u << 3,       ///< `KHR_materials_volume`: thickness and Beer-Lambert attenuation.
+	Iridescence = 1u << 4,  ///< `KHR_materials_iridescence`: a thin-film tint on the dielectric F0.
+	Anisotropy = 1u << 5,   ///< `KHR_materials_anisotropy`: a stretched highlight.
+	Dispersion = 1u << 6,   ///< `KHR_materials_dispersion`: per-wavelength IOR, so refraction separates.
+	Specular = 1u << 7      ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
+};
+
+/// @brief Bitmask of @ref MaterialFeature values.
+using MaterialFeatures = std::uint32_t;
+
+/// @brief Every feature bit set; the mask a "does this pipeline support it" test starts from.
+inline constexpr MaterialFeatures kAllMaterialFeatures =
+	static_cast<MaterialFeatures>(MaterialFeature::Clearcoat) |
+	static_cast<MaterialFeatures>(MaterialFeature::Sheen) |
+	static_cast<MaterialFeatures>(MaterialFeature::Transmission) |
+	static_cast<MaterialFeatures>(MaterialFeature::Volume) |
+	static_cast<MaterialFeatures>(MaterialFeature::Iridescence) |
+	static_cast<MaterialFeatures>(MaterialFeature::Anisotropy) |
+	static_cast<MaterialFeatures>(MaterialFeature::Dispersion) |
+	static_cast<MaterialFeatures>(MaterialFeature::Specular);
+
+/**
+ * @brief The glTF extensions' parameters, as data in the one material description.
+ *
+ * Every field defaults to the value that means "the extension is off", which is what lets a
+ * description built by the glTF importer, a surface script or hand-written code agree without a
+ * second "is this set" flag: a factor of `0` is inert by definition in all of them, and `ior` is
+ * glTF's default 1.5 whether or not `KHR_materials_ior` was present.
+ */
+struct MaterialExtensions {
+	/// @brief Clearcoat layer weight; `0` is no layer.
+	float clearcoatFactor = 0.0f;
+	/// @brief Perceptual roughness of the clearcoat layer; `0` is the smoothest allowed.
+	float clearcoatRoughness = 0.0f;
+	/// @brief Sheen colour (linear); all zero is no sheen.
+	glm::vec3 sheenColourFactor { 0.0f, 0.0f, 0.0f };
+	/// @brief Perceptual roughness of the sheen lobe.
+	float sheenRoughness = 0.0f;
+	/// @brief Fraction of light transmitted through the surface, `[0, 1]`.
+	float transmissionFactor = 0.0f;
+	/// @brief Volume thickness in metres; `0` disables the volume extension's tint.
+	float thicknessFactor = 0.0f;
+	/// @brief Distance at which the volume's transmittance reaches @ref attenuationColour.
+	float attenuationDistance = std::numeric_limits<float>::infinity();
+	/// @brief Per-channel transmittance at @ref attenuationDistance; white is no tint.
+	glm::vec3 attenuationColour { 1.0f, 1.0f, 1.0f };
+	/// @brief Index of refraction; glTF's default 1.5 is air-to-glass.
+	float ior = 1.5f;
+	/// @brief Iridescence layer weight, `[0, 1]`.
+	float iridescenceFactor = 0.0f;
+	/// @brief IOR of the thin film.
+	float iridescenceIor = 1.3f;
+	/// @brief Lower end of the thin-film thickness range, in nanometres.
+	float iridescenceThicknessMinimum = 100.0f;
+	/// @brief Upper end of the thin-film thickness range, in nanometres.
+	float iridescenceThicknessMaximum = 400.0f;
+	/// @brief Anisotropy strength, `[0, 1]`.
+	float anisotropyStrength = 0.0f;
+	/// @brief Anisotropy direction in radians, counter-clockwise from the tangent.
+	float anisotropyRotation = 0.0f;
+	/// @brief Dispersion strength (`KHR_materials_dispersion`), `0` for a single IOR.
+	float dispersion = 0.0f;
+	/// @brief Dielectric F0 multiplier (`KHR_materials_specular`), `1` is the 4 % default.
+	float specularFactor = 1.0f;
+	/// @brief Dielectric F0 colour (`KHR_materials_specular`), white is the 4 % default.
+	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
+
+	/**
+	 * @brief Every extension whose parameters are actually in play.
+	 * @return The bits derived from the factors above.
+	 *
+	 * A factor of zero is not a feature: a description that says nothing about clearcoat must not
+	 * produce a clearcoat shader variant, or every material in every asset would carry every layer.
+	 */
+	[[nodiscard]] MaterialFeatures features() const noexcept
+	{
+		MaterialFeatures mask = 0;
+		if (clearcoatFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Clearcoat);
+		if (sheenColourFactor != glm::vec3(0.0f))
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Sheen);
+		if (transmissionFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Transmission);
+		if (thicknessFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Volume);
+		if (iridescenceFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Iridescence);
+		if (anisotropyStrength > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Anisotropy);
+		if (dispersion > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Dispersion);
+		if (specularFactor != 1.0f || specularColourFactor != glm::vec3(1.0f))
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Specular);
+		return mask;
+	}
+
+	/** @brief True when @p feature's parameters are in play. */
+	[[nodiscard]] bool has(MaterialFeature feature) const noexcept
+	{
+		return (features() & static_cast<MaterialFeatures>(feature)) != 0u;
+	}
+
+	/**
+	 * @brief The dielectric F0 `KHR_materials_specular` asks for.
+	 * @return `min(0.04 * specularFactor, 1) * specularColourFactor`, per channel.
+	 *
+	 * The extension replaces the hard-coded 4 %: `specularFactor` scales it and
+	 * `specularColourFactor` tints it, and glTF says the scaled value is clamped before the tint -
+	 * a factor of 30 is a factor of 25, not a value above white.
+	 */
+	[[nodiscard]] glm::vec3 dielectricF0() const noexcept
+	{
+		const float scaled = std::min(kDefaultDielectricF0 * specularFactor, 1.0f);
+		return glm::fvec3(scaled) * glm::max(specularColourFactor, glm::fvec3(0.0f));
+	}
+};
+
+/// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
+MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
+/**
+ * @brief Parses a feature name.
+ * @param name Spelling to parse, as written in the table (camel case).
+ * @param feature Receives the feature when the name is known.
+ * @return True when the name named a feature.
+ */
+MH_LOTTE_API bool parseMaterialFeature(std::string_view name, MaterialFeature& feature);
+
 
 /** @brief Coarse flags a surface script attaches to its surface ("surface parameters"). */
 enum class SurfaceFlag : std::uint32_t {
@@ -521,6 +674,20 @@ struct MaterialDescription {
 	float normalScale = 1.0f;
 	/// @brief Occlusion strength (`occlusionTexture.strength`).
 	float occlusionStrength = 1.0f;
+	/// @brief Parallax/displacement height scale; `0` is a flat surface.
+	///
+	/// Our own input rather than a glTF one: glTF has no height convention, and the two techniques
+	/// that need it (parallax mapping and displacement) both read the `heightMap` slot with this
+	/// scale applied in tangent-space metres. `Material::parallaxOffset` is the reference that uses
+	/// it, so a shader binding the map has a formula rather than an invention.
+	float heightScale = 0.0f;
+	/// @brief The glTF extensions' parameters, in the one description (§5.2).
+	///
+	/// Default-constructed, every extension is off, so a description that never mentions them
+	/// behaves exactly like the metallic-roughness base model. `Material::shadeExtended` is the
+	/// reference that evaluates them and `Material::extensionsOf` reads them through the texture
+	/// samples.
+	MaterialExtensions extensions;
 	/// @brief Sampler applied to every binding that does not carry its own, when set.
 	///
 	/// Empty by default, because glTF gives every texture its own sampler. It is the

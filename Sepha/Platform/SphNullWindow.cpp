@@ -1,0 +1,140 @@
+/**
+ * @file SphNullWindow.cpp
+ * @brief The bookkeeping half of the platform-independent window.
+ */
+#include "SphNullWindow.hpp"
+
+namespace Sph {
+
+NullWindow::NullWindow(const WindowDescriptor& descriptor)
+	: state_(windowStateFrom(descriptor))
+{
+}
+
+const char* NullWindow::backendName() const noexcept
+{
+	return "null";
+}
+
+Kld::WindowSystem NullWindow::system() const noexcept
+{
+	return Kld::WindowSystem::Unknown;
+}
+
+bool NullWindow::isValid() const noexcept
+{
+	// No window exists, and saying so is what lets a host distinguish "headless on purpose"
+	// from "the native backend failed to create one".
+	return false;
+}
+
+Kld::SystemWindowInfo NullWindow::nativeWindowInfo() const
+{
+	// A default descriptor: system Unknown, no handles, no reason. `usable()` is false, so a
+	// Kaldi backend refuses to be created from it with its own message instead of dereferencing
+	// a null drawable.
+	return Kld::SystemWindowInfo {};
+}
+
+Extent NullWindow::clientSize() const
+{
+	return state_.size;
+}
+
+void NullWindow::resize(const Extent& size)
+{
+	state_.size = size;
+}
+
+Position NullWindow::position() const
+{
+	return state_.position;
+}
+
+void NullWindow::move(const Position& position)
+{
+	state_.position = position;
+}
+
+void NullWindow::setTitle(std::string_view title)
+{
+	state_.title.assign(title);
+}
+
+void NullWindow::show()
+{
+	state_.visible = true;
+}
+
+void NullWindow::hide()
+{
+	state_.visible = false;
+}
+
+bool NullWindow::isVisible() const
+{
+	return state_.visible;
+}
+
+void NullWindow::setFullscreen(bool fullscreen)
+{
+	state_.fullscreen = fullscreen;
+}
+
+bool NullWindow::isFullscreen() const
+{
+	return state_.fullscreen;
+}
+
+void NullWindow::setCursorVisible(bool visible)
+{
+	state_.cursorVisible = visible;
+}
+
+void NullWindow::setTextInputEnabled(bool enabled)
+{
+	state_.textInputEnabled = enabled;
+}
+
+bool NullWindow::supportsTextComposition() const
+{
+	// There is no system to ask, so there is nothing to compose with.
+	return false;
+}
+
+void NullWindow::injectEvent(const Event& event)
+{
+	ready_.push_back(event);
+}
+
+bool NullWindow::pollEvent(Event& event)
+{
+	// Injected events first, in the order a host fed them: this window has no system to
+	// produce any of its own.
+	if (!ready_.empty()) {
+		event = ready_.front();
+		ready_.pop_front();
+		return true;
+	}
+	// One close request, one event: the flag is cleared so a host that keeps polling does not
+	// see the same Quit forever and cannot tell it apart from a second request.
+	if (!state_.quitRequested) {
+		return false;
+	}
+	state_.quitRequested = false;
+	event = Event {};
+	event.kind = EventKind::Quit;
+	return true;
+}
+
+void NullWindow::waitForEvents(int timeoutMilliseconds)
+{
+	(void)timeoutMilliseconds;
+}
+
+void NullWindow::requestClose()
+{
+	state_.quitRequested = true;
+}
+
+}

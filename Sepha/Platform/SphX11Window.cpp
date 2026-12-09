@@ -1,0 +1,978 @@
+/**
+ * @file SphX11Window.cpp
+ * @brief The Xlib backend: window creation, ICCCM/EWMH requests and event translation.
+ *
+ * This is the only file in the tree that needs `<X11/Xlib.h>` for a window, and it is where all
+ * of Xlib's quirks are paid for once:
+ *
+ * - **Auto-repeat is detected by the server.** `XkbSetDetectableAutoRepeat` makes a held key send
+ *   repeated presses with no releases in between, so `KeyEvent::repeat` is "the previous event
+ *   was a press of this keycode" instead of guessing from Release/Press timestamp pairs.
+ * - **X11 has no click counter.** A double click is two presses of the same button at almost the
+ *   same place in quick succession, so the backend counts them itself.
+ * - **Buttons 4-7 are the wheel**, not buttons: they arrive as press/release pairs and become one
+ *   `MouseWheelEvent` per notch.
+ * - **Fullscreen is a request to the window manager**, not a window flag (`_NET_WM_STATE`), and a
+ *   display with no EWMH manager - which is exactly what a bare `Xvfb` is - answers it by doing
+ *   nothing at all.
+ * - **Composition is XIM or nothing.** `XOpenIM` asks the session's input-method server; when
+ *   there is one, the pre-edit arrives through four callbacks and becomes
+ *   `TextEditingEvent`, and committed text comes from `Xutf8LookupString` so the IM's own result
+ *   is what an editor inserts. When there is none - a bare `Xvfb`, `XMODIFIERS` unset - the
+ *   window says so through `supportsTextComposition()` and falls back to the keysym table,
+ *   which is what it always did.
+ */
+#include "SphX11Window.hpp"
+#include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <X11/XKBlib.h>
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <deque>
+#include <poll.h>
+#include <stdexcept>
+#include <string>
+
+namespace Sph {
+namespace {
+
+/** @brief Events this backend asks the server for; everything else stays off. */
+constexpr long kEventMask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask
+	| PointerMotionMask | StructureNotifyMask | FocusChangeMask | ExposureMask;
+
+/** @brief Largest gap between two presses that still counts as one multi-click, in milliseconds. */
+constexpr long kMultiClickMilliseconds = 400;
+/** @brief Largest pointer travel between two presses that still counts as one multi-click. */
+constexpr int kMultiClickSlop = 4;
+
+/**
+ * @brief Byte offset of the @p index -th character of a UTF-8 string.
+ *
+ * XIM counts pre-edit positions in *characters*, while `TextEditingEvent::cursor` counts bytes,
+ * so every callback position goes through this. An index past the end answers the string length,
+ * which is what makes a `chg_length` that overshoots harmless.
+ *
+ * @param text UTF-8 string to index into.
+ * @param index Character index; a negative value counts as zero.
+ * @return Byte offset of that character, or `text.size()` when it is past the end.
+ */
+std::size_t byteOffsetOfCharacter(const std::string& text, int index) noexcept
+{
+	if (index <= 0) {
+		return 0;
+	}
+	std::size_t byte = 0;
+	for (int character = 0; character < index && byte < text.size(); ++character) {
+		// Skip the continuation bytes (`10xxxxxx`) of this character; the next lead byte is the
+		// start of the following one.
+		++byte;
+		while (byte < text.size() && (static_cast<unsigned char>(text[byte]) & 0xc0u) == 0x80u) {
+			++byte;
+		}
+	}
+	return byte;
+}
+
+/** @brief Maps an X11 button number to Sepha's button. */
+MouseButton buttonFromNumber(unsigned button) noexcept
+{
+	switch (button) {
+		case Button1: return MouseButton::Left;
+		case Button2: return MouseButton::Middle;
+		case Button3: return MouseButton::Right;
+		case 8: return MouseButton::Extra1;
+		default: return MouseButton::Extra2;
+	}
+}
+
+} // namespace
+
+/** @brief Xlib handles, the translated-event queue and the pointer/click bookkeeping. */
+struct X11Window::Impl {
+	/** @brief Connection to the server; null while the constructor has not opened it. */
+	Display* display = nullptr;
+	/** @brief The server-side window id. */
+	::Window window = 0;
+	/** @brief Screen the window lives on. */
+	int screen = 0;
+	/** @brief `WM_PROTOCOLS`, the property that carries close requests. */
+	Atom wmProtocols = 0;
+	/** @brief `WM_DELETE_WINDOW`, what the window manager sends on close. */
+	Atom wmDelete = 0;
+	/** @brief `_NET_WM_STATE`, the EWMH request property. */
+	Atom netWmState = 0;
+	/** @brief `_NET_WM_STATE_FULLSCREEN`, the value fullscreen sets. */
+	Atom netWmStateFullscreen = 0;
+	/** @brief `_NET_WM_NAME`, the UTF-8 title modern window managers read. */
+	Atom netWmName = 0;
+	/** @brief `UTF8_STRING`, the type `_NET_WM_NAME` must have. */
+	Atom utf8String = 0;
+	/** @brief 1x1 transparent cursor used to hide the pointer; 0 until first needed. */
+	Cursor blankCursor = 0;
+	/** @brief Translated events waiting for the host. */
+	std::deque<Event> ready;
+	/** @brief Last keycode seen, for detectable auto-repeat. */
+	unsigned lastKeycode = 0;
+	/** @brief True when the last key event was a press. */
+	bool lastWasPress = false;
+	/** @brief Where the pointer was, so a move can report a delta. */
+	int lastPointerX = 0;
+	/** @brief See @ref lastPointerX. */
+	int lastPointerY = 0;
+	/** @brief True once a motion event has been seen. */
+	bool hasPointer = false;
+	/** @brief True while the pointer is held in relative mode (`setRelativePointerMode`). */
+	bool relativePointer_ = false;
+	/** @brief The point the pointer is warped back to while relative mode is on. */
+	int relativeX_ = 0;
+	/** @brief See @ref relativeX_. */
+	int relativeY_ = 0;
+	/** @brief Server time of the last button press, for multi-click counting. */
+	Time lastClickTime = 0;
+	/** @brief Pointer position of the last button press. */
+	int lastClickX = 0;
+	/** @brief See @ref lastClickX. */
+	int lastClickY = 0;
+	/** @brief Button of the last press. */
+	unsigned lastClickButton = 0;
+	/** @brief How many clicks the current press completes. */
+	std::uint8_t clickCount = 0;
+
+	/** @brief The input method, or null when the session has no IM server. */
+	XIM im = nullptr;
+	/** @brief The input context created from @ref im, or null. */
+	XIC ic = nullptr;
+	/** @brief Back-pointer, so the IM callbacks can see whether composition is wanted. */
+	WindowState* state = nullptr;
+	/**
+	 * @brief The composition in progress, as UTF-8.
+	 *
+	 * XIM reports a pre-edit as *edits* against the previous one (`chg_first`/`chg_length`), so
+	 * the backend keeps the string and applies them, exactly as a text buffer would.
+	 */
+	std::string preedit;
+
+	/** @brief Appends every event the server has already queued. */
+	void pump(WindowState& state);
+	/** @brief Translates one raw event into zero, one or two Sepha events. */
+	void translate(const XEvent& xevent, WindowState& state);
+	/** @brief Translates a key press or release, including the text it would insert. */
+	void translateKey(const XEvent& xevent, WindowState& state);
+	/** @brief Translates a button press or release, including the wheel. */
+	void translateButton(const XEvent& xevent, WindowState& state);
+
+	/** @brief Asks the session for an input method and creates the context from it. */
+	void openInputMethod();
+	/** @brief Releases the context and the input method. */
+	void closeInputMethod();
+	/** @brief Reports the composition in progress as a @ref EventKind::TextEditing event. */
+	void emitPreedit(std::int32_t caret);
+	/** @brief Replaces part of @ref preedit, the way a `preedit_draw` callback asks. */
+	void applyPreeditEdit(int first, int length, const std::string& insert);
+
+	/**
+	 * @brief XIM calls these four; each one is a static hook that forwards to the instance.
+	 *
+	 * They are static because a C callback has no `this`, and they take the `client_data` Xlib
+	 * hands back - which is the `X11Window::Impl` the callback was registered from.
+	 */
+	static void onPreeditStart(XIM im, XPointer clientData, XPointer callData);
+	static void onPreeditDraw(XIM im, XPointer clientData, XPointer callData);
+	static void onPreeditCaret(XIM im, XPointer clientData, XPointer callData);
+	static void onPreeditDone(XIM im, XPointer clientData, XPointer callData);
+};
+
+void X11Window::Impl::pump(WindowState& state)
+{
+	while (XPending(display) > 0) {
+		XEvent xevent {};
+		XNextEvent(display, &xevent); // cannot block: XPending said one is waiting
+		translate(xevent, state);
+	}
+}
+
+void X11Window::Impl::openInputMethod()
+{
+	// `XMODIFIERS` names the IM server; `XSetLocaleModifiers("")` fills it in from the locale
+	// the application already selected, which is what makes `XOpenIM` find the session's IM.
+	XSetLocaleModifiers("");
+	im = XOpenIM(display, nullptr, nullptr, nullptr);
+	if (im == nullptr) {
+		// No IM server: no composition, and `supportsTextComposition()` says so. Typing still
+		// works through the keysym table, so nothing else changes.
+		return;
+	}
+
+	// Pre-edit callbacks let the host draw the composition itself. Not every IM implements them,
+	// which is why the style is negotiated: callbacks first, the IM-draws-it style second.
+	XIMCallback startCallback { reinterpret_cast<XPointer>(this), &onPreeditStart };
+	XIMCallback drawCallback { reinterpret_cast<XPointer>(this), &onPreeditDraw };
+	XIMCallback caretCallback { reinterpret_cast<XPointer>(this), &onPreeditCaret };
+	XIMCallback doneCallback { reinterpret_cast<XPointer>(this), &onPreeditDone };
+	XVaNestedList preeditAttributes = XVaCreateNestedList(0,
+		XNPreeditStartCallback, &startCallback,
+		XNPreeditDrawCallback, &drawCallback,
+		XNPreeditCaretCallback, &caretCallback,
+		XNPreeditDoneCallback, &doneCallback,
+		nullptr);
+	ic = XCreateIC(im, XNInputStyle, XIMPreeditCallbacks | XIMStatusNothing,
+		       XNClientWindow, window, XNFocusWindow, window,
+		       XNPreeditAttributes, preeditAttributes,
+		       nullptr);
+	XFree(preeditAttributes);
+	if (ic == nullptr) {
+		ic = XCreateIC(im, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+			       XNClientWindow, window, XNFocusWindow, window, nullptr);
+	}
+	if (ic == nullptr) {
+		XCloseIM(im);
+		im = nullptr;
+	}
+}
+
+void X11Window::Impl::closeInputMethod()
+{
+	if (ic != nullptr) {
+		XDestroyIC(ic);
+		ic = nullptr;
+	}
+	if (im != nullptr) {
+		XCloseIM(im);
+		im = nullptr;
+	}
+	preedit.clear();
+}
+
+void X11Window::Impl::emitPreedit(std::int32_t caret)
+{
+	// A pre-edit is a text-field event; a game that never asked for text input must not see it.
+	if (state != nullptr && !state->textInputEnabled) {
+		return;
+	}
+	Event event;
+	event.kind = EventKind::TextEditing;
+	std::size_t length = preedit.size();
+	if (length > maxTextBytes) {
+		// Truncate, but never in the middle of a UTF-8 sequence.
+		length = maxTextBytes;
+		while (length > 0 && (static_cast<unsigned char>(preedit[length]) & 0xc0u) == 0x80u) {
+			--length;
+		}
+	}
+	std::memcpy(event.textEditing.text, preedit.data(), length);
+	event.textEditing.length = static_cast<std::uint8_t>(length);
+	event.textEditing.cursor = caret;
+	ready.push_back(event);
+}
+
+void X11Window::Impl::applyPreeditEdit(int first, int length, const std::string& insert)
+{
+	const std::size_t begin = byteOffsetOfCharacter(preedit, first);
+	const std::size_t end = byteOffsetOfCharacter(preedit, first + length);
+	preedit.replace(begin, end > begin ? end - begin : 0, insert);
+}
+
+void X11Window::Impl::onPreeditStart(XIM, XPointer clientData, XPointer)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	if (self == nullptr) {
+		return;
+	}
+	self->preedit.clear();
+	self->emitPreedit(-1);
+}
+
+void X11Window::Impl::onPreeditDraw(XIM, XPointer clientData, XPointer callData)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	auto* draw = reinterpret_cast<XIMPreeditDrawCallbackStruct*>(callData);
+	if (self == nullptr || draw == nullptr) {
+		return;
+	}
+	std::string insert;
+	if (draw->text != nullptr) {
+		if (draw->text->encoding_is_wchar) {
+			// A wide-char pre-edit is counted in characters, and the rest of this file is UTF-8.
+			for (std::size_t index = 0; index < draw->text->length; ++index) {
+				char buffer[8] = {};
+				const std::size_t written = std::wcstombs(buffer,
+					&draw->text->string.wide_char[index], sizeof(buffer));
+				if (written == static_cast<std::size_t>(-1)) {
+					break;
+				}
+				insert.append(buffer, written);
+			}
+		} else if (draw->text->string.multi_byte != nullptr) {
+			const std::size_t length = draw->text->length != 0
+				? draw->text->length
+				: std::strlen(draw->text->string.multi_byte);
+			insert.assign(draw->text->string.multi_byte, length);
+		}
+	}
+	self->applyPreeditEdit(draw->chg_first, draw->chg_length, insert);
+	self->emitPreedit(draw->caret);
+}
+
+void X11Window::Impl::onPreeditCaret(XIM, XPointer clientData, XPointer callData)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	auto* caret = reinterpret_cast<XIMPreeditCaretCallbackStruct*>(callData);
+	if (self == nullptr || caret == nullptr) {
+		return;
+	}
+	self->emitPreedit(caret->position);
+}
+
+void X11Window::Impl::onPreeditDone(XIM, XPointer clientData, XPointer)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	if (self == nullptr) {
+		return;
+	}
+	// The composition ended. Whatever it produced arrives as committed text on the key press
+	// that ended it, so this only retracts the pre-edit a host is drawing.
+	self->preedit.clear();
+	self->emitPreedit(-1);
+}
+
+void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
+
+{
+	const bool pressed = xevent.type == KeyPress;
+	// With detectable auto-repeat the server sends repeated presses and no releases, so a repeat
+	// is simply "the previous key event was a press of this same keycode".
+	const bool repeated = pressed && lastWasPress && lastKeycode == xevent.xkey.keycode;
+	lastKeycode = xevent.xkey.keycode;
+	lastWasPress = pressed;
+
+	const KeyModifiers modifiers = x11::modifiersFromState(xevent.xkey.state);
+	// Shift toggles the level and Caps Lock toggles it too for the alphabetic group. That is the
+	// correct answer for every two-level layout, which is all a keysym table can express.
+	const bool shifted = ((xevent.xkey.state & x11::shiftMask) != 0)
+		!= ((xevent.xkey.state & x11::lockMask) != 0);
+	// `::KeyCode` is Xlib's `unsigned char`, which shadows `Sph::KeyCode` in this translation
+	// unit - the exact reason `SphX11Window.hpp` includes no Xlib header.
+	const KeySym keysym = XkbKeycodeToKeysym(display,
+						 static_cast<::KeyCode>(xevent.xkey.keycode), 0,
+						 shifted ? 1 : 0);
+	const x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
+	// The unshifted symbol names the *position*: level 0 is the same key on every layout, and it
+	// is only consulted when the keycode is not the `evdev + 8` an X server on Linux reports.
+	const KeySym unshifted = XkbKeycodeToKeysym(display,
+						    static_cast<::KeyCode>(xevent.xkey.keycode), 0, 0);
+
+	Event keyEvent;
+	keyEvent.kind = EventKind::Key;
+	keyEvent.key.code = key.code;
+	keyEvent.key.scancode = x11::scancodeFromX11Keycode(xevent.xkey.keycode,
+							    static_cast<std::uint32_t>(unshifted));
+	keyEvent.key.character = key.character;
+	keyEvent.key.modifiers = modifiers;
+	keyEvent.key.pressed = pressed;
+	keyEvent.key.repeat = repeated;
+	ready.push_back(keyEvent);
+
+	// Text is what a *field* wants and a chord is not typing, so a press only types while text
+	// input is enabled and no Control/Alt/Super is held. Releases never type.
+	if (!pressed || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+		return;
+	}
+	if (ic != nullptr) {
+		// An input method is authoritative for text. Its answer is a *string*, not a code point:
+		// a dead key, a Hangul syllable or a whole IME candidate all arrive here, which is why
+		// this bypasses the keysym table entirely while a context exists.
+		char composed[maxTextBytes + 1] = {};
+		KeySym composedSym = 0;
+		Status status = 0;
+		const int written = Xutf8LookupString(ic, const_cast<XKeyEvent*>(&xevent.xkey),
+						      composed, static_cast<int>(maxTextBytes),
+						      &composedSym, &status);
+		if ((status == XLookupChars || status == XLookupBoth) && written > 0) {
+			Event textEvent;
+			textEvent.kind = EventKind::Text;
+			std::memcpy(textEvent.text.text, composed,
+				    static_cast<std::size_t>(written));
+			textEvent.text.length = static_cast<std::uint8_t>(written);
+			ready.push_back(textEvent);
+		}
+		return;
+	}
+	if (key.text == 0) {
+		return;
+	}
+	TextEvent text;
+	text.length = x11::encodeUtf8(key.text, text.text);
+	if (text.length == 0) {
+		return;
+	}
+	Event textEvent;
+	textEvent.kind = EventKind::Text;
+	textEvent.text = text;
+	ready.push_back(textEvent);
+}
+
+void X11Window::Impl::translateButton(const XEvent& xevent, WindowState&)
+{
+	const bool pressed = xevent.type == ButtonPress;
+	const unsigned button = xevent.xbutton.button;
+	const KeyModifiers modifiers = x11::modifiersFromState(xevent.xbutton.state);
+
+	// Buttons 4-7 are the wheel: 4/5 vertical, 6/7 horizontal. X reports a press and a release per
+	// notch, and the release carries no information the press did not.
+	if (button >= 4 && button <= 7) {
+		if (!pressed) {
+			return;
+		}
+		Event wheel;
+		wheel.kind = EventKind::MouseWheel;
+		wheel.mouseWheel.x = xevent.xbutton.x;
+		wheel.mouseWheel.y = xevent.xbutton.y;
+		// Positive is away from the user, so button 4 (wheel up) is +1.
+		wheel.mouseWheel.deltaY = (button == 4) ? 1.0f : (button == 5) ? -1.0f : 0.0f;
+		wheel.mouseWheel.deltaX = (button == 7) ? 1.0f : (button == 6) ? -1.0f : 0.0f;
+		wheel.mouseWheel.modifiers = modifiers;
+		ready.push_back(wheel);
+		return;
+	}
+
+	// X11 has no click counter, so a double click is inferred: same button, within a few pixels
+	// and within the multi-click window.
+	if (pressed) {
+		const bool sameButton = lastClickButton == button;
+		const bool nearEnough = std::abs(xevent.xbutton.x - lastClickX) <= kMultiClickSlop
+			&& std::abs(xevent.xbutton.y - lastClickY) <= kMultiClickSlop;
+		const Time elapsed = xevent.xbutton.time - lastClickTime;
+		const bool inTime = xevent.xbutton.time >= lastClickTime
+			&& elapsed <= static_cast<Time>(kMultiClickMilliseconds);
+		if (sameButton && nearEnough && inTime && clickCount > 0) {
+			clickCount = static_cast<std::uint8_t>(clickCount < 3 ? clickCount + 1 : 1);
+		} else {
+			clickCount = 1;
+		}
+		lastClickTime = xevent.xbutton.time;
+		lastClickX = xevent.xbutton.x;
+		lastClickY = xevent.xbutton.y;
+		lastClickButton = button;
+	}
+
+	Event click;
+	click.kind = EventKind::MouseButton;
+	click.mouseButton.x = xevent.xbutton.x;
+	click.mouseButton.y = xevent.xbutton.y;
+	click.mouseButton.button = buttonFromNumber(button);
+	click.mouseButton.pressed = pressed;
+	click.mouseButton.clicks = clickCount == 0 ? 1 : clickCount;
+	click.mouseButton.modifiers = modifiers;
+	ready.push_back(click);
+}
+
+void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
+{
+	// An input method gets first refusal on every key event: a composition in progress consumes
+	// the key, and the host must not also see it as a shortcut. Filtering is per-event, so the
+	// rest of the stream is unaffected.
+	if (ic != nullptr && state.textInputEnabled
+	    && (xevent.type == KeyPress || xevent.type == KeyRelease)) {
+		XEvent filtered = xevent;
+		if (XFilterEvent(&filtered, window) != 0) {
+			return;
+		}
+	}
+
+	switch (xevent.type) {
+		case ClientMessage:
+			// The window manager's close button: it asks, it does not destroy, so this is a Quit
+			// event and not a DestroyNotify.
+			if (xevent.xclient.message_type == wmProtocols
+			    && static_cast<Atom>(xevent.xclient.data.l[0]) == wmDelete) {
+				state.quitRequested = true;
+				Event event;
+				event.kind = EventKind::Quit;
+				ready.push_back(event);
+			}
+			break;
+		case ConfigureNotify: {
+			state.size = Extent { xevent.xconfigure.width, xevent.xconfigure.height };
+			state.position = Position { xevent.xconfigure.x, xevent.xconfigure.y };
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::Resized;
+			event.window.size = state.size;
+			event.window.position = state.position;
+			ready.push_back(event);
+			break;
+		}
+		case Expose:
+			// One Expose per damaged rectangle; only the last one means "the whole drawable".
+			if (xevent.xexpose.count != 0) {
+				break;
+			}
+			{
+				Event event;
+				event.kind = EventKind::Window;
+				event.window.kind = WindowEventKind::Exposed;
+				event.window.size = state.size;
+				ready.push_back(event);
+			}
+			break;
+		case FocusIn: {
+			// The input context only composes for the focused window; telling it so is what makes
+			// an IM show its candidate list at the right moment.
+			if (ic != nullptr) {
+				XSetICFocus(ic);
+			}
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::FocusGained;
+			ready.push_back(event);
+			break;
+		}
+		case FocusOut: {
+			if (ic != nullptr) {
+				XUnsetICFocus(ic);
+			}
+			Event event;
+			event.kind = EventKind::Window;
+			event.window.kind = WindowEventKind::FocusLost;
+			ready.push_back(event);
+			break;
+		}
+		case MapNotify:
+			state.visible = true;
+			break;
+		case UnmapNotify:
+			state.visible = false;
+			break;
+		case DestroyNotify:
+			// The server destroyed the window underneath us: nothing is left to drive.
+			state.quitRequested = true;
+			{
+				Event event;
+				event.kind = EventKind::Quit;
+				ready.push_back(event);
+			}
+			break;
+		case MotionNotify: {
+			int x = xevent.xmotion.x;
+			int y = xevent.xmotion.y;
+			const int reportedX = x;
+			const int reportedY = y;
+			if (relativePointer_) {
+				// A warp makes the server send *another* motion event, which would warp again: a feedback
+				// loop that floods this queue and pins the pointer at the centre for ever. So the echo of
+				// our own warp is recognised - a motion that lands on the centre we chose - and dropped
+				// without emitting anything. Only real movement is warped back.
+				const bool echo = std::abs(reportedX - relativeX_) <= 1 && std::abs(reportedY - relativeY_) <= 1;
+				if (echo) {
+					lastPointerX = reportedX;
+					lastPointerY = reportedY;
+					hasPointer = true;
+					break;
+				}
+				x = relativeX_;
+				y = relativeY_;
+				XWarpPointer(display, None, window, 0, 0, 0, 0, relativeX_, relativeY_);
+				XFlush(display);
+			}
+			Event event;
+			event.kind = EventKind::MouseMove;
+			event.mouseMove.x = x;
+			event.mouseMove.y = y;
+			event.mouseMove.dx = hasPointer ? reportedX - lastPointerX : 0;
+			event.mouseMove.dy = hasPointer ? reportedY - lastPointerY : 0;
+			// A flood guard: a pointer that is being warped can, in the worst case, produce events
+			// faster than the host drains them. Dropping motion is the right answer - the newest
+			// position is the one that matters - and it keeps the queue from growing without bound.
+			if (ready.size() > 1024)
+				break;
+			event.mouseMove.modifiers = x11::modifiersFromState(xevent.xmotion.state);
+			lastPointerX = x;
+			lastPointerY = y;
+			hasPointer = true;
+			ready.push_back(event);
+			break;
+		}
+		case ButtonPress:
+		case ButtonRelease:
+			translateButton(xevent, state);
+			break;
+		case KeyPress:
+		case KeyRelease:
+			translateKey(xevent, state);
+			break;
+		default:
+			break;
+	}
+}
+
+X11Window::X11Window(const WindowDescriptor& descriptor)
+	: impl_(std::make_unique<Impl>()), state_(windowStateFrom(descriptor))
+{
+	impl_->display = XOpenDisplay(nullptr);
+	if (impl_->display == nullptr) {
+		throw std::runtime_error(
+			"Sph::X11Window: cannot open the X display (is DISPLAY set, and the server running?)");
+	}
+	impl_->screen = DefaultScreen(impl_->display);
+	const ::Window root = RootWindow(impl_->display, impl_->screen);
+
+	// A held key then repeats as presses with no releases in between, which is what makes
+	// `KeyEvent::repeat` a fact instead of a guess.
+	Bool detectableRepeat = False;
+	XkbSetDetectableAutoRepeat(impl_->display, True, &detectableRepeat);
+
+	XSetWindowAttributes attributes {};
+	attributes.event_mask = kEventMask;
+	attributes.background_pixel = BlackPixel(impl_->display, impl_->screen);
+	// `CopyFromParent` for the visual and the colormap: the drawable then uses the screen's
+	// default visual, which is the one a GLX backend probes with XGetWindowAttributes.
+	const int originX = state_.position.x >= 0 ? state_.position.x : 0;
+	const int originY = state_.position.y >= 0 ? state_.position.y : 0;
+	impl_->window = XCreateWindow(impl_->display, root, originX, originY,
+				      static_cast<unsigned>(state_.size.width > 0 ? state_.size.width : 1),
+				      static_cast<unsigned>(state_.size.height > 0 ? state_.size.height : 1),
+				      0, CopyFromParent, InputOutput, CopyFromParent,
+				      CWEventMask | CWBackPixel, &attributes);
+	if (impl_->window == 0) {
+		throw std::runtime_error("Sph::X11Window: XCreateWindow failed");
+	}
+
+	impl_->wmProtocols = XInternAtom(impl_->display, "WM_PROTOCOLS", False);
+	impl_->wmDelete = XInternAtom(impl_->display, "WM_DELETE_WINDOW", False);
+	impl_->netWmState = XInternAtom(impl_->display, "_NET_WM_STATE", False);
+	impl_->netWmStateFullscreen = XInternAtom(impl_->display, "_NET_WM_STATE_FULLSCREEN", False);
+	impl_->netWmName = XInternAtom(impl_->display, "_NET_WM_NAME", False);
+	impl_->utf8String = XInternAtom(impl_->display, "UTF8_STRING", False);
+	// Without this the window manager disconnects us instead of asking, and an application never
+	// gets the chance to save anything.
+	XSetWMProtocols(impl_->display, impl_->window, &impl_->wmDelete, 1);
+
+	// A negative position means "the system places it": ICCCM says a window that does *not* claim
+	// USPosition is placed by the window manager's own policy, which is exactly that request.
+	XSizeHints hints {};
+	hints.flags = PSize;
+	hints.width = state_.size.width;
+	hints.height = state_.size.height;
+	if (state_.position.x >= 0 && state_.position.y >= 0) {
+		hints.flags |= USPosition;
+		hints.x = state_.position.x;
+		hints.y = state_.position.y;
+	}
+	XSetWMNormalHints(impl_->display, impl_->window, &hints);
+
+	// The IM callbacks need the window state (a pre-edit is only reported while text input is
+	// wanted), and the context needs the window id, so this runs once both exist.
+	impl_->state = &state_;
+	impl_->openInputMethod();
+
+	setTitle(descriptor.title);
+	if (state_.fullscreen) {
+		setFullscreen(true);
+	}
+	if (state_.visible) {
+		show();
+	}
+	XFlush(impl_->display);
+}
+
+X11Window::~X11Window()
+{
+	if (impl_ == nullptr || impl_->display == nullptr) {
+		return;
+	}
+	impl_->state = nullptr; // the callbacks below must not touch a dying window state
+	impl_->closeInputMethod();
+	if (impl_->blankCursor != 0) {
+		XFreeCursor(impl_->display, impl_->blankCursor);
+	}
+	if (impl_->window != 0) {
+		XDestroyWindow(impl_->display, impl_->window);
+	}
+	XCloseDisplay(impl_->display);
+}
+
+const char* X11Window::backendName() const noexcept
+{
+	return "x11";
+}
+
+Kld::WindowSystem X11Window::system() const noexcept
+{
+	return Kld::WindowSystem::X11;
+}
+
+bool X11Window::isValid() const noexcept
+{
+	return impl_ != nullptr && impl_->display != nullptr && impl_->window != 0;
+}
+
+Kld::SystemWindowInfo X11Window::nativeWindowInfo() const
+{
+	Kld::SystemWindowInfo info;
+	if (!isValid()) {
+		info.unsupportedReason = "the X11 window was not created";
+		return info;
+	}
+	info.system = Kld::WindowSystem::X11;
+	info.display = impl_->display;
+	info.window = reinterpret_cast<void*>(static_cast<uintptr_t>(impl_->window));
+	return info;
+}
+
+Extent X11Window::clientSize() const
+{
+	XWindowAttributes attributes {};
+	if (!isValid() || XGetWindowAttributes(impl_->display, impl_->window, &attributes) == 0) {
+		return state_.size;
+	}
+	return Extent { attributes.width, attributes.height };
+}
+
+void X11Window::resize(const Extent& size)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.size = size;
+	XResizeWindow(impl_->display, impl_->window,
+		      static_cast<unsigned>(size.width > 0 ? size.width : 1),
+		      static_cast<unsigned>(size.height > 0 ? size.height : 1));
+	XFlush(impl_->display);
+}
+
+Position X11Window::position() const
+{
+	if (!isValid()) {
+		return state_.position;
+	}
+	::Window child = 0;
+	int x = 0;
+	int y = 0;
+	const ::Window root = RootWindow(impl_->display, impl_->screen);
+	// X11 has no "where is my window": the answer is a coordinate translation against the root.
+	if (XTranslateCoordinates(impl_->display, impl_->window, root, 0, 0, &x, &y, &child) == 0) {
+		return state_.position;
+	}
+	return Position { x, y };
+}
+
+void X11Window::move(const Position& position)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.position = position;
+	XMoveWindow(impl_->display, impl_->window, position.x, position.y);
+	// A move the application asked for has to be claimed, or the window manager re-places the
+	// window on its next layout pass.
+	XSizeHints hints {};
+	hints.flags = USPosition;
+	hints.x = position.x;
+	hints.y = position.y;
+	XSetWMNormalHints(impl_->display, impl_->window, &hints);
+	XFlush(impl_->display);
+}
+
+void X11Window::setTitle(std::string_view title)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.title.assign(title);
+	// ICCCM for old clients, EWMH's UTF-8 property for everything written this century.
+	XStoreName(impl_->display, impl_->window, state_.title.c_str());
+	XChangeProperty(impl_->display, impl_->window, impl_->netWmName, impl_->utf8String, 8,
+			PropModeReplace, reinterpret_cast<const unsigned char*>(state_.title.c_str()),
+			static_cast<int>(state_.title.size()));
+	XFlush(impl_->display);
+}
+
+void X11Window::show()
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.visible = true;
+	XMapWindow(impl_->display, impl_->window);
+	XFlush(impl_->display);
+}
+
+void X11Window::hide()
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.visible = false;
+	XUnmapWindow(impl_->display, impl_->window);
+	XFlush(impl_->display);
+}
+
+bool X11Window::isVisible() const
+{
+	return state_.visible;
+}
+
+void X11Window::setFullscreen(bool fullscreen)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.fullscreen = fullscreen;
+	// EWMH: a client message to the root, asking the window manager to add or remove the state.
+	// With no window manager (a bare Xvfb, for instance) nothing selects the mask and the request
+	// is simply not answered - which is why this reports success and the size never changes.
+	XEvent request {};
+	request.type = ClientMessage;
+	request.xclient.window = impl_->window;
+	request.xclient.message_type = impl_->netWmState;
+	request.xclient.format = 32;
+	request.xclient.data.l[0] = fullscreen ? 1 : 0; // _NET_WM_STATE_ADD / _NET_WM_STATE_REMOVE
+	request.xclient.data.l[1] = static_cast<long>(impl_->netWmStateFullscreen);
+	request.xclient.data.l[2] = 0;
+	request.xclient.data.l[3] = 1; // source indication: a normal application
+	XSendEvent(impl_->display, RootWindow(impl_->display, impl_->screen), False,
+		   SubstructureRedirectMask | SubstructureNotifyMask, &request);
+	XFlush(impl_->display);
+}
+
+bool X11Window::isFullscreen() const
+{
+	return state_.fullscreen;
+}
+
+void X11Window::setCursorVisible(bool visible)
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.cursorVisible = visible;
+	if (visible) {
+		XUndefineCursor(impl_->display, impl_->window);
+		XFlush(impl_->display);
+		return;
+	}
+	// X11 has no "hide the pointer": the way to hide it is to give the window an invisible cursor.
+	if (impl_->blankCursor == 0) {
+		static const char kTransparent = 0;
+		const Pixmap pixmap =
+			XCreateBitmapFromData(impl_->display, impl_->window, &kTransparent, 1, 1);
+		XColor background {};
+		impl_->blankCursor = XCreatePixmapCursor(impl_->display, pixmap, pixmap, &background,
+							 &background, 0, 0);
+		XFreePixmap(impl_->display, pixmap);
+	}
+	XDefineCursor(impl_->display, impl_->window, impl_->blankCursor);
+	XFlush(impl_->display);
+}
+
+void X11Window::setRelativePointerMode(bool enabled)
+{
+	if (!isValid()) {
+		return;
+	}
+	impl_->relativePointer_ = enabled;
+	if (!enabled) {
+		return;
+	}
+	// Re-centre from here on. The first warp also fixes where the deltas are measured from, so a
+	// host that was reading absolute positions does not see one enormous jump across the window.
+	XWindowAttributes attributes {};
+	if (XGetWindowAttributes(impl_->display, impl_->window, &attributes) == 0) {
+		return;
+	}
+	impl_->relativeX_ = attributes.width / 2;
+	impl_->relativeY_ = attributes.height / 2;
+	impl_->hasPointer = false;
+	XWarpPointer(impl_->display, None, impl_->window, 0, 0, 0, 0, impl_->relativeX_,
+			 impl_->relativeY_);
+	XFlush(impl_->display);
+}
+
+void X11Window::setTextInputEnabled(bool enabled)
+{
+	state_.textInputEnabled = enabled;
+	if (impl_ == nullptr || impl_->ic == nullptr) {
+		return;
+	}
+	// With composition off the IM must stop filtering keys, and the pre-edit it was drawing has
+	// to be retracted - otherwise a half-typed word would stay on screen after a field blurred.
+	if (enabled) {
+		XSetICFocus(impl_->ic);
+	} else {
+		XUnsetICFocus(impl_->ic);
+		impl_->preedit.clear();
+	}
+}
+
+bool X11Window::supportsTextComposition() const
+{
+	return impl_ != nullptr && impl_->ic != nullptr;
+}
+
+void X11Window::injectEvent(const Event& event)
+{
+	if (impl_ == nullptr) {
+		return;
+	}
+	impl_->ready.push_back(event);
+}
+
+bool X11Window::pollEvent(Event& event)
+{
+	if (!isValid()) {
+		return false;
+	}
+	if (impl_->ready.empty()) {
+		impl_->pump(state_);
+	}
+	if (impl_->ready.empty()) {
+		return false;
+	}
+	event = impl_->ready.front();
+	impl_->ready.pop_front();
+	return true;
+}
+
+void X11Window::waitForEvents(int timeoutMilliseconds)
+{
+	if (!isValid()) {
+		return;
+	}
+	if (!impl_->ready.empty() || XPending(impl_->display) > 0) {
+		impl_->pump(state_);
+		return;
+	}
+	if (timeoutMilliseconds < 0) {
+		// Blocking: XNextEvent is the only call that sleeps for us, so take one event and let
+		// pump() collect whatever came with it.
+		XEvent xevent {};
+		XNextEvent(impl_->display, &xevent);
+		impl_->translate(xevent, state_);
+		impl_->pump(state_);
+		return;
+	}
+	pollfd descriptor {};
+	descriptor.fd = ConnectionNumber(impl_->display);
+	descriptor.events = POLLIN;
+	if (poll(&descriptor, 1, timeoutMilliseconds) > 0) {
+		impl_->pump(state_);
+	}
+}
+
+void X11Window::requestClose()
+{
+	if (!isValid()) {
+		return;
+	}
+	state_.quitRequested = true;
+	Event event;
+	event.kind = EventKind::Quit;
+	impl_->ready.push_back(event);
+}
+
+}

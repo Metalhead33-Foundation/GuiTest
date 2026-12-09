@@ -20,6 +20,9 @@ const GUI = require('GUI');
 const Audio = require('Audio');
 const L = require('Localization');
 
+// The 3D scene "New Game" opens (see `SceneView`).
+// Also, it might be time to split this into separate modules?
+
 print(`Localization: ${L.count} key(s) loaded`);
 
 /** Caption for a key: the translation when it exists, the key itself otherwise. */
@@ -55,6 +58,8 @@ const volumes = {
     music: CONFIG.Audio?.fVolumeMusic ?? CONFIG.Game?.fModVolume ?? 0.1,
     effects: CONFIG.Audio?.fVolumeEffects ?? 1
 };
+
+print(`Volumes from the configuration: master ${Math.round(volumes.master * 100)}%, music ${Math.round(volumes.music * 100)}%, effects ${Math.round(volumes.effects * 100)}%`);
 
 const songPath = CONFIG.Game?.sSongPath ?? '/music/Magnus.it';
 let music = null;
@@ -174,7 +179,10 @@ addLabel(screens.menu, {
 });
 
 const entries = [
-    { key: 'menu_new_game', enabled: false },
+    // The demonstration view: the level, its camera and the loading screen are the
+    // application's; the menu only asks for them and gets out of the way.
+    { key: 'menu_new_game', enabled: true,
+        onClick: () => System.newGame() },
     { key: 'menu_load_game', enabled: false },
     { key: 'menu_settings', enabled: true, tooltip: t('menu_settings_tooltip'),
         tooltipTitle: t('menu_settings_title'), tooltipIcon: 'info', showTooltipAlways: true,
@@ -345,7 +353,7 @@ try {
         checked: fullscreen
     });
     // Unlike the resolution this applies immediately: the window can go fullscreen without being
-    // recreated, and the scene refits its canvas to whatever size SDL reports afterwards.
+    // recreated, and the scene refits its canvas to whatever size the window reports afterwards.
     fullscreenToggle.onChange = function (checked) {
         fullscreen = checked;
         try {
@@ -360,7 +368,7 @@ try {
 }
 
 // 6d. The player's name. `GUI.TextInput` is the editable field the scene paints through the
-//     label/text pass and feeds from SDL's key and text events; the theme frames it with
+//     label/text pass and feeds from the window's key and text events; the theme frames it with
 //     `frame_text`. `onChange` writes the name into the configuration the application saves.
 const NAME_Y = rowY + COMBO_TALL + 56;
 addLabel(screens.settings, {

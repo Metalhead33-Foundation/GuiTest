@@ -204,7 +204,12 @@ enum class Opcode : uint16_t {
 	AcquireSwapchainImage,
 	PresentSwapchain,
 	BeginRenderPass,
-	EndRenderPass
+	EndRenderPass,
+	DrawPatches,
+	BindTile,
+	DispatchMesh,
+	BeginStreamOutput,
+	EndStreamOutput
 	// More to come later!
 };
 /**
@@ -321,6 +326,23 @@ struct OpCreateTexture2D {
 	uint16_t height;
 	/** @brief Documents the pixels declaration. */
 	const void* pixels; // nullptr if you just want to reserve space
+	/**
+	 * @brief Reserve the image as a tiled (sparse) resource instead of allocating it.
+	 *
+	 * With this set @ref pixels must be null and the mips start unmapped: the caller binds
+	 * storage with @ref OpBindTile. That is what lets a megatexture stream residency instead of
+	 * committing the whole mip chain. A backend that reports no tiled-resource support must
+	 * answer `UnsupportedBaseline` rather than silently allocating.
+	 */
+	bool tiled; // Zero (false) unless a tiled reservation is requested.
+	/**
+	 * @brief Image that receives sampler feedback, or zero for none.
+	 *
+	 * Written when this image is sampled, in the backend's feedback encoding. It is the sampler
+	 * feedback counterpart of a depth prepass: the map records which mips were touched so a
+	 * streamer can promote exactly those tiles.
+	 */
+	HandleId feedbackMap; // Zero for no feedback map.
 	// Same problems as with OpCreateTexture1D
 };
 /** @brief Block-compressed texture layout metadata. */
@@ -1039,7 +1061,11 @@ enum class ShaderStage : uint8_t {
 	Geometry,
 	TessControl,
 	TessEvaluation,
-	Compute
+	Compute,
+	/** Mesh shader: produces primitives instead of vertices (12_2). */
+	Mesh,
+	/** Amplification (task) shader: runs before @ref ShaderStage::Mesh. */
+	Amplification
 };
 
 /**
@@ -1128,6 +1154,15 @@ struct StorageImageBindingLayout {
 	StorageAccess access;
 	/** @brief Documents the stages declaration. */
 	ShaderStage stages;
+	/**
+	 * @brief How many consecutive descriptors this binding covers.
+	 *
+	 * Zero means **unbounded**: any count the shader asks for is valid, which is what Direct3D 12
+	 * calls resource binding tier 3 and Vulkan calls `descriptorBindingVariableDescriptorCount`
+	 * with an update-after-bind pool. A backend below that tier must reject a zero here instead of
+	 * reading past the end of its descriptor table.
+	 */
+	uint32_t count = 1;
 };
 
 /**
@@ -1162,6 +1197,23 @@ struct PipelineBindingLayout {
 };
 
 /**
+ * @brief One captured varying of a transform-feedback pipeline.
+ *
+ * @ref semantic is the shader output's semantic name, @ref semanticIndex disambiguates repeated
+ * names, and @ref startComponent / @ref componentCount pick the bytes inside it.
+ */
+struct StreamOutputVarying {
+	/** @brief Semantic name of the shader output to capture. */
+	const char* semantic;
+	/** @brief Index of the semantic when the name repeats, normally zero. */
+	uint32_t semanticIndex;
+	/** @brief First component captured, 0-3. */
+	uint32_t startComponent;
+	/** @brief Components captured, 1-4. */
+	uint32_t componentCount;
+};
+
+/**
  * @brief Creates a graphics pipeline from engine-supplied SPIR-V binaries.
  *
  * @warning The optional name, shader array, shader words, vertex descriptor,
@@ -1181,6 +1233,40 @@ struct OpCreatePipeline {
 	const VertexDescriptor* vertexInput;
 	/** @brief Documents the bindingLayout declaration. */
 	const PipelineBindingLayout* bindingLayout;
+	/**
+	 * @brief Control points per patch for a tessellating pipeline, or zero for "not tessellated".
+	 *
+	 * OpenGL takes this per draw (`glPatchParameteri`) while Vulkan bakes it into the pipeline
+	 * (`VkPipelineTessellationStateCreateInfo`), so a stream that has to run on both states it
+	 * where the stricter API needs it. @ref OpDrawPatches restates the count per draw; a nonzero
+	 * value there must match this one, and a zero there means "use this".
+	 */
+	uint32_t patchControlPoints; // Zero for a non-tessellating pipeline.
+	/**
+	 * @brief The varyings a transform-feedback pass captures, or null.
+	 *
+	 * OpenGL declares capture on the *program* (`glTransformFeedbackVaryings`, and only before the
+	 * link), Direct3D declares it when the pipeline is created
+	 * (`CreateGeometryShaderWithStreamOutput`, `D3D12_STREAM_OUTPUT_DESC`), and Vulkan needs no list
+	 * at all because the SPIR-V module already carries the `XfbBuffer` decorations - it ignores this
+	 * field. A portable stream states it where the strictest API needs it, which is here.
+	 *
+	 * The component range exists because Direct3D captures a byte range inside each semantic and
+	 * requires it explicitly: `D3D11_SO_DECLARATION_ENTRY` rejects a zero component count, and a
+	 * declaration claiming four components of a `float2` writes the wrong bytes. OpenGL and Vulkan
+	 * have no partial capture, so they read @ref Kld::StreamOutputVarying::semantic only - a caller
+	 * that wants three of a `float4` declares a narrower varying instead.
+	 */
+	const StreamOutputVarying* streamOutputVaryings;
+	/** @brief Number of entries in @ref streamOutputVaryings. */
+	uint32_t streamOutputVaryingCount;
+	/**
+	 * @brief Bytes per vertex in the stream-out buffer, or zero to derive it.
+	 *
+	 * Direct3D takes the buffer stride at pipeline creation, so it has to be declared with the
+	 * varying list; zero leaves the backend to sum the captured component widths.
+	 */
+	uint32_t streamOutputStride;
 };
 
 /** @brief Destroys a graphics pipeline. */
@@ -1401,6 +1487,16 @@ struct OpSetScissor {
 	uint32_t height;
 };
 
+/** @brief Bitwise colour combine: the 11_1 logical blend operations. */
+enum class LogicalBlendOp : uint8_t {
+	And,    /**< `src AND dst`. */
+	Or,     /**< `src OR dst`. */
+	Xor,    /**< `src XOR dst`. */
+	NotAnd, /**< `NOT (src AND dst)`. */
+	NotOr,  /**< `NOT (src OR dst)`. */
+	NotXor  /**< `NOT (src XOR dst)`. */
+};
+
 /** @brief Blend factor used by @ref OpSetBlendState. */
 enum class BlendFactor : uint8_t {
 	Zero,
@@ -1451,6 +1547,22 @@ struct OpSetBlendState {
 	BlendOp alphaOp;
 	/** @brief Documents the colorWriteMask declaration. */
 	uint8_t colorWriteMask;
+	/**
+	 * @brief Derive sample coverage from the fragment alpha instead of the coverage mask.
+	 *
+	 * @ref srcAlpha becomes the fraction of samples written: how a cut-out gets edge
+	 * antialiasing without a multisampled-resolve pass.
+	 */
+	bool alphaToCoverage;
+	/**
+	 * @brief Use a bitwise operation for colour instead of the arithmetic blend (11_1).
+	 *
+	 * The arithmetic fields stay meaningful for alpha; this replaces the colour combine, which
+	 * Direct3D calls a logical blend and Vulkan gates behind `VK_EXT_blend_operation_advanced`.
+	 */
+	bool logicalOpEnabled;
+	/** @brief Which bitwise operation, when @ref logicalOpEnabled is set. */
+	LogicalBlendOp logicalOp;
 };
 
 /**
@@ -1518,6 +1630,128 @@ struct OpSetDepthStencilState {
 };
 
 /**
+ * @brief Maps one tile of storage into a tiled image created by @ref OpCreateTexture2D.
+ *
+ * @ref sourceOffset is a byte offset into the backing buffer, which is where a residency manager
+ * keeps the tile; @p x/@p y are in tile units, not pixels. Binding a tile over an already-mapped
+ * one replaces it, and a null @ref sourceBuffer unmaps it - the two operations a streaming system
+ * needs.
+ */
+struct OpBindTile {
+	/** @brief Tiled image whose tile is being mapped. */
+	HandleId texture;
+	/** @brief Mip level the tile belongs to. */
+	uint8_t mipLevel;
+	/** @brief Array layer or cube face. */
+	uint16_t arrayLayer;
+	/** @brief Tile column inside the mip. */
+	uint16_t x;
+	/** @brief Tile row inside the mip. */
+	uint16_t y;
+	/** @brief Buffer holding the tile, or zero to unmap the tile. */
+	HandleId sourceBuffer;
+	/** @brief Byte offset of the tile inside @ref sourceBuffer. */
+	uint32_t sourceOffset;
+};
+
+/**
+ * @brief Draws tessellated patches: the topology a hull/domain pipeline needs.
+ *
+ * Beside @ref OpDrawTriangles rather than replacing it, because the control-point count is what
+ * decides whether the tessellator runs. An @ref indexBuffer of zero draws non-indexed.
+ */
+struct OpDrawPatches {
+	/**
+	 * @brief Index buffer handle, or zero for a non-indexed draw.
+	 *
+	 * A nonzero handle must be the buffer @ref OpBindIndexBuffer bound in the same stream: the
+	 * element width lives on that command, and every API needs the index buffer bound before the
+	 * draw rather than passed with it. A different handle is `InvalidResourceState`.
+	 */
+	HandleId indexBuffer;
+	/** @brief First index to read, when @ref indexBuffer is set. */
+	uint32_t firstIndex;
+	/** @brief Applied to every index (base vertex). */
+	int32_t baseVertex;
+	/** @brief First patch to draw. */
+	uint32_t firstPatch;
+	/** @brief How many patches to draw. */
+	uint32_t patchCount;
+	/**
+	 * @brief Control points per patch, 1..32: the tessellator input size.
+	 *
+	 * Must match @ref OpCreatePipeline::patchControlPoints when the pipeline declared one; zero
+	 * means "use the pipeline's value", which is the only way a stream can draw with a pipeline
+	 * whose size it does not repeat per draw.
+	 */
+	uint32_t controlPoints;
+};
+
+/** @brief Launches mesh shader workgroups (12_2). */
+struct OpDispatchMesh {
+	/** @brief Workgroup count along x. */
+	uint32_t groupCountX;
+	/** @brief Workgroup count along y. */
+	uint32_t groupCountY;
+	/** @brief Workgroup count along z. */
+	uint32_t groupCountZ;
+};
+
+/**
+ * @brief Starts transform feedback into one buffer.
+ *
+ * One target is the portable subset: Vulkan needs a query for the written byte count and
+ * OpenGL needs the buffer bound before the draw, and both accept a single target.
+ */
+struct OpBeginStreamOutput {
+	/** @brief Buffer that receives the captured vertex output. */
+	HandleId buffer;
+	/** @brief Byte offset of the first captured byte. */
+	uint32_t offset;
+	/** @brief Components to write, or zero for the buffer remainder. */
+	uint32_t maxComponents;
+	/**
+	 * @brief Query pool whose slot zero receives the primitive count, or zero when nobody asked.
+	 *
+	 * Every API that can count transform-feedback primitives - `glBeginQuery`, `vkCmdBeginQuery`,
+	 * D3D's `Begin(SO_STATISTICS)` - needs the query *before* the session starts, which is why it
+	 * is named here rather than only on @ref OpEndStreamOutput. Naming it there as well is
+	 * allowed and must match; naming it only there is rejected rather than silently counting zero
+	 * primitives.
+	 */
+	HandleId query; // Zero when nobody asked for a primitive count.
+};
+
+/** @brief Stops transform feedback; the written count is a query result. */
+struct OpEndStreamOutput {
+	/**
+	 * @brief Query pool that receives the primitive count, or zero when nobody asked.
+	 *
+	 * Must name the pool @ref OpBeginStreamOutput::query named, because the count covers the
+	 * whole session. A value here that the begin command did not open is
+	 * `InvalidResourceState`, not a silently empty result.
+	 */
+	HandleId query;
+};
+
+/** @brief How far a rasterized triangle may grow (12_1). */
+enum class ConservativeRasterMode : uint8_t {
+	Off,          /**< Normal, sample-exact rasterization. */
+	Overestimate, /**< A pixel is covered if it touches the triangle. */
+	Underestimate /**< A pixel is covered only if it is entirely inside. */
+};
+
+/** @brief How many pixels one shaded fragment covers (12_2). */
+enum class ShadingRate : uint8_t {
+	Default, /**< Whatever the pipeline asked for. */
+	Rate1x1, /**< One fragment per pixel. */
+	Rate1x2, /**< One fragment per 1x2 pixels. */
+	Rate2x1, /**< One fragment per 2x1 pixels. */
+	Rate2x2, /**< One fragment per 2x2 pixels. */
+	Rate4x4  /**< One fragment per 4x4 pixels. */
+};
+
+/**
  * @brief Primitive culling mode.
  *
  * @note "no culling" is spelled `NoCulling` because `<X11/X.h>` defines `None` as
@@ -1562,6 +1796,25 @@ struct OpSetRasterizerState {
 	float depthBiasClamp;
 	/** @brief Documents the depthBiasSlopeFactor declaration. */
 	float depthBiasSlopeFactor;
+	/** @brief Conservative rasterization mode (12_1). */
+	ConservativeRasterMode conservativeRaster;
+	/**
+	 * @brief Rasterize with this many samples and no render target (11_1).
+	 *
+	 * Zero keeps the pass sample count. A non-zero value is "UAV-only rendering": the fragment
+	 * shader writes through storage resources with no colour target, so the sample count cannot
+	 * come from an RTV.
+	 */
+	uint8_t forcedSampleCount;
+	/** @brief Per-draw shading rate (12_2). */
+	ShadingRate shadingRate;
+	/**
+	 * @brief Treat storage binds as rasterizer-ordered for this pass (12_1).
+	 *
+	 * Direct3D 12 spells this as a UAV flag rather than pipeline state; the HAL exposes it here
+	 * because a backend that emulates it needs the decision at draw time.
+	 */
+	bool rasterizerOrderedViews;
 };
 
 /** @brief Resource class used by transition commands. */
@@ -1801,7 +2054,20 @@ enum class QueryType : uint8_t {
 	 * callers must not depend on exact counts unless a future precise query type
 	 * or capability explicitly promises them.
 	 */
-	Occlusion
+	Occlusion,
+	/**
+	 * @brief Primitives written by a transform-feedback session.
+	 *
+	 * The result is the number of primitives the capture wrote between
+	 * @ref OpBeginStreamOutput and @ref OpEndStreamOutput. Every API that can count
+	 * them needs the query *inside* the session - `glBeginQuery`, `vkCmdBeginQuery`,
+	 * `D3D11_QUERY_SO_STATISTICS` - which is why @ref OpBeginStreamOutput also names
+	 * the pool; naming it only at the end is rejected rather than counted as zero.
+	 *
+	 * @note The underlying APIs report two numbers (written and generated). Kaldi
+	 * exposes the *written* count, which is the one a caller sizes a buffer from.
+	 */
+	TransformFeedbackPrimitives
 };
 
 /**
@@ -2154,6 +2420,11 @@ struct GfxOp {
 		OpPresentSwapchain opPresentSwapchain;
 		OpBeginRenderPass opBeginRenderPass;
 		OpEndRenderPass opEndRenderPass;
+		OpDrawPatches opDrawPatches;
+		OpBindTile opBindTile;
+		OpDispatchMesh opDispatchMesh;
+		OpBeginStreamOutput opBeginStreamOutput;
+		OpEndStreamOutput opEndStreamOutput;
 		// More to come later!
 	} opt;
 };

@@ -1,12 +1,6 @@
 [submodule "extern/doxygen-awesome-css"]
 	path = extern/doxygen-awesome-css
 	url = https://github.com/jothepro/doxygen-awesome-css.git
-[submodule "extern/DirectX-Headers"]
-	path = extern/DirectX-Headers
-	url = https://github.com/microsoft/DirectX-Headers
-[submodule "extern/DXSDK"]
-	path = extern/DXSDK
-	url = https://github.com/apitrace/dxsdk.git
 [submodule "extern/netsurf/libwapcaplet"]
 	path = extern/netsurf/libwapcaplet
 	url = git://git.netsurf-browser.org/libwapcaplet.git
@@ -19,3 +13,12 @@
 [submodule "extern/netsurf/buildsystem"]
 	path = extern/netsurf/buildsystem
 	url = git://git.netsurf-browser.org/buildsystem.git
+[submodule "extern/directx-headers"]
+	path = extern/directx-headers
+	url = https://github.com/misyltoad/mingw-directx-headers.git
+[submodule "extern/vkd3d-proton"]
+	path = extern/vkd3d-proton
+	url = https://github.com/HansKristian-Work/vkd3d-proton.git
+[submodule "extern/dxvk"]
+	path = extern/dxvk
+	url = https://github.com/doitsujin/dxvk.git

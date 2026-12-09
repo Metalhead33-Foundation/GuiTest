@@ -41,7 +41,7 @@ USE_MDFILE_AS_MAINPAGE = README.md
 # `AGENTS.md` is deliberately absent: it is contributor tooling, not documentation,
 # and notes refer to it as inline code for that reason (§7).
 INPUT                  = README.md \
-                         Elvavena Euphemy Haruka Kaldi \
+                         Elvavena Euphemy Haruka Kaldi Sepha \
                          KaldiGL KaldiGLCommon KaldiGLES KaldiVK \
                          KaldiD3D11 KaldiD3D12 KaldiD3DCommon \
                          Lotte ShaderGen SpirvAsm Sandbox UnitTests docs

@@ -1,0 +1,513 @@
+/**
+ * @file MaterialSeamTests.cpp
+ * @brief The material-side seams of `docs/graphics/RENDERING_ROADMAP.md` §5.2, §5.5 and §5.6, and
+ *        the descriptor language that carries them: the extension data and lobes, punctual/area
+ *        lights, the IBL and probe contracts, and transparency.
+ *
+ * Every seam here is a CPU reference plus, where it is a language, a round trip. That is the same
+ * bar `[shading]` sets for `shadePbr`: a seam that cannot be executed in this suite is the dead
+ * weight the roadmap's §1 refuses.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/Material/LteLighting.hpp>
+#include <Lotte/Material/LteMaterialExtensions.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
+#include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteSurfaceScript.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
+#include <cmath>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Material;
+
+/// @brief A white surface facing the default light.
+SurfaceInputs whiteSurface()
+{
+	SurfaceInputs surface;
+	surface.geometricNormal = glm::fvec3(0.0f, 1.0f, 0.0f);
+	surface.albedo = glm::fvec3(1.0f);
+	surface.viewDirection = glm::fvec3(0.0f, 1.0f, 0.0f);
+	return surface;
+}
+
+/// @brief A white light straight above the surface.
+LightSet whiteLight()
+{
+	LightSet lights;
+	lights.directional.direction = glm::fvec3(0.0f, 1.0f, 0.0f);
+	lights.directional.colour = glm::fvec3(1.0f, 1.0f, 1.0f);
+	return lights;
+}
+
+} // namespace
+
+TEST_CASE("The extensions are data inside the one material description", "[material][extensions]")
+{
+	MaterialDescription material;
+	// Inert by default: a description that says nothing about an extension is the base model.
+	CHECK(material.extensions.features() == 0u);
+	CHECK(material.heightScale == 0.0f);
+
+	material.extensions.clearcoatFactor = 1.0f;
+	material.extensions.sheenColourFactor = glm::vec3(0.2f);
+	CHECK(material.extensions.has(MaterialFeature::Clearcoat));
+	CHECK(material.extensions.has(MaterialFeature::Sheen));
+	CHECK_FALSE(material.extensions.has(MaterialFeature::Transmission));
+
+	// Every bit has a spelling, and the table round-trips.
+	const MaterialFeature features[] { MaterialFeature::Clearcoat, MaterialFeature::Sheen,
+									   MaterialFeature::Transmission, MaterialFeature::Volume,
+									   MaterialFeature::Iridescence, MaterialFeature::Anisotropy,
+									   MaterialFeature::Dispersion, MaterialFeature::Specular };
+	for (const MaterialFeature feature : features) {
+		CAPTURE(materialFeatureName(feature));
+		MaterialFeature parsed {};
+		REQUIRE(parseMaterialFeature(materialFeatureName(feature), parsed));
+		CHECK(parsed == feature);
+		CHECK((kAllMaterialFeatures & static_cast<MaterialFeatures>(feature)) != 0u);
+	}
+
+	// The description's default F0 and the shading header's constant are one number.
+	CHECK(kDefaultDielectricF0 == Catch::Approx(kDielectricF0));
+}
+
+TEST_CASE("KHR_materials_specular scales and clamps the dielectric F0", "[extensions][material]")
+{
+	MaterialExtensions neutral;
+	CHECK(neutral.dielectricF0().x == Catch::Approx(kDielectricF0));
+
+	MaterialExtensions scaled;
+	scaled.specularFactor = 0.5f;
+	CHECK(scaled.dielectricF0().x == Catch::Approx(0.02f));
+
+	// glTF clamps the scaled value before tinting: 30 is 25, and the result cannot exceed white.
+	MaterialExtensions hot;
+	hot.specularFactor = 30.0f;
+	CHECK(hot.dielectricF0().x == Catch::Approx(1.0f));
+
+	MaterialExtensions tinted;
+	tinted.specularColourFactor = glm::vec3(0.5f, 1.0f, 2.0f);
+	CHECK(tinted.dielectricF0().x == Catch::Approx(0.02f));
+	CHECK(tinted.dielectricF0().y == Catch::Approx(0.04f));
+	CHECK(tinted.dielectricF0().z == Catch::Approx(0.08f));
+}
+
+TEST_CASE("An extended material without extensions is the base model", "[extensions][shading]")
+{
+	const SurfaceInputs surface = whiteSurface();
+	const LightSet lights = whiteLight();
+	const MaterialSample sample;
+	const glm::vec3 base = shadePbr(surface, lights, sample);
+	const glm::vec3 extended = shadeExtended(surface, lights, sample, ExtendedSample {});
+	CHECK(extended.x == Catch::Approx(base.x));
+	CHECK(extended.y == Catch::Approx(base.y));
+	CHECK(extended.z == Catch::Approx(base.z));
+
+	// The unlit flag still wins, exactly like `shadePbr`: an extension cannot light a decal.
+	SurfaceInputs unlit = surface;
+	unlit.unlit = true;
+	unlit.albedo = glm::vec3(0.25f, 0.5f, 0.75f);
+	MaterialExtensions extensions;
+	extensions.clearcoatFactor = 1.0f;
+	const glm::vec3 unlitRadiance =
+		shadeExtended(unlit, lights, sample, ExtendedSample::from(extensions));
+	CHECK(unlitRadiance == unlit.albedo);
+}
+
+TEST_CASE("Clearcoat adds a second lobe and sheen only shows at grazing angles",
+		  "[extensions][shading]")
+{
+	const SurfaceInputs surface = whiteSurface();
+	const LightSet lights = whiteLight();
+	const MaterialSample sample;
+	const glm::vec3 base = shadePbr(surface, lights, sample);
+
+	MaterialExtensions coat;
+	coat.clearcoatFactor = 1.0f;
+	coat.clearcoatRoughness = 0.2f;
+	const glm::vec3 coated = shadeExtended(surface, lights, sample, ExtendedSample::from(coat));
+	CHECK(coated.x > base.x);
+
+	// Sheen is retroreflective: nothing head-on, a rim at grazing incidence.
+	MaterialExtensions sheen;
+	sheen.sheenColourFactor = glm::vec3(0.5f);
+	const ExtendedSample sheenSample = ExtendedSample::from(sheen);
+	const glm::vec3 headOn = shadeExtended(surface, lights, sample, sheenSample);
+	CHECK(headOn.x == Catch::Approx(base.x));
+
+	SurfaceInputs grazing = surface;
+	grazing.geometricNormal = glm::normalize(glm::vec3(0.0f, 0.2f, 0.98f));
+	const glm::vec3 rim = shadeExtended(grazing, lights, sample, sheenSample);
+	const glm::vec3 grazingBase = shadePbr(grazing, lights, sample);
+	CHECK(rim.x > grazingBase.x);
+}
+
+TEST_CASE("Transmission removes the reflected diffuse and the volume tints it",
+		  "[extensions][shading]")
+{
+	const SurfaceInputs surface = whiteSurface();
+	const LightSet lights = whiteLight();
+	const MaterialSample sample;
+	const glm::vec3 base = shadePbr(surface, lights, sample);
+
+	MaterialExtensions glass;
+	glass.transmissionFactor = 1.0f;
+	const glm::vec3 transmissive =
+		shadeExtended(surface, lights, sample, ExtendedSample::from(glass));
+	CHECK(transmissive.x < base.x);
+
+	// Beer-Lambert: no thickness is no tint, and the attenuation distance is exactly the thickness
+	// at which the authored colour is reached.
+	ExtendedSample volume;
+	volume.thickness = 0.0f;
+	volume.attenuationColour = glm::vec3(0.5f, 0.25f, 0.125f);
+	volume.attenuationDistance = 2.0f;
+	CHECK(volumeTransmittance(volume).x == Catch::Approx(1.0f));
+	const glm::vec3 atDistance = volumeTransmittance(volume, 2.0f);
+	CHECK(atDistance.x == Catch::Approx(0.5f));
+	CHECK(atDistance.y == Catch::Approx(0.25f));
+	CHECK(atDistance.z == Catch::Approx(0.125f));
+	// Halfway is the square root of the colour, not the colour.
+	CHECK(volumeTransmittance(volume, 1.0f).x == Catch::Approx(std::sqrt(0.5f)));
+}
+
+TEST_CASE("Iridescence tints the dielectric F0 and is white at zero thickness",
+		  "[extensions][shading]")
+{
+	const glm::vec3 white = thinFilmTint(0.0f, 1.3f);
+	CHECK(white.x == Catch::Approx(1.0f));
+	CHECK(white.y == Catch::Approx(1.0f));
+	CHECK(white.z == Catch::Approx(1.0f));
+
+	const glm::vec3 film = thinFilmTint(300.0f, 1.3f);
+	CHECK(film.x >= 0.0f);
+	CHECK(film.z <= 1.0f);
+	CHECK((film.x != film.z || film.y != film.z));
+	// A different thickness is a different band.
+	const glm::vec3 other = thinFilmTint(420.0f, 1.3f);
+	CHECK((other.x != film.x || other.y != film.y || other.z != film.z));
+
+	MaterialExtensions iridescent;
+	iridescent.iridescenceFactor = 1.0f;
+	iridescent.iridescenceThicknessMinimum = 300.0f;
+	iridescent.iridescenceThicknessMaximum = 300.0f;
+	const SurfaceInputs surface = whiteSurface();
+	const LightSet lights = whiteLight();
+	const MaterialSample sample;
+	const glm::vec3 plain = shadeExtended(surface, lights, sample, ExtendedSample {});
+	const glm::vec3 tinted =
+		shadeExtended(surface, lights, sample, ExtendedSample::from(iridescent));
+	CHECK((tinted.x != plain.x || tinted.y != plain.y || tinted.z != plain.z));
+}
+
+TEST_CASE("The parallax offset is flat at zero scale and grows with the view's tilt",
+		  "[extensions][parallax]")
+{
+	const glm::fvec2 uv(0.5f, 0.5f);
+	CHECK(parallaxOffset(uv, glm::fvec3(0.5f, 0.0f, 0.5f), 1.0f, 0.0f) == uv);
+	// Head-on, the offset is zero whatever the height.
+	CHECK(parallaxOffset(uv, glm::fvec3(0.0f, 0.0f, 1.0f), 1.0f, 0.1f) == uv);
+	// Tilted, it moves along the view's tangent plane, and a taller sample moves further.
+	const glm::fvec2 low = parallaxOffset(uv, glm::fvec3(0.3f, 0.0f, 0.5f), 0.5f, 0.1f);
+	const glm::fvec2 high = parallaxOffset(uv, glm::fvec3(0.3f, 0.0f, 0.5f), 1.0f, 0.1f);
+	CHECK(low.x > uv.x);
+	CHECK(low.y == Catch::Approx(uv.y));
+	CHECK(high.x > low.x);
+}
+
+
+TEST_CASE("A point light is the inverse square and cuts off at its range", "[lighting]")
+{
+	PunctualLight light;
+	light.position = glm::vec3(0.0f, 10.0f, 0.0f);
+	light.colour = glm::vec3(1.0f);
+	light.intensity = 1.0f;
+	light.range = 10.0f;
+	// At unit distance the window is almost 1, so the falloff is almost 1/d².
+	CHECK(rangeAttenuation(1.0f, 0.0f) == Catch::Approx(1.0f));
+	CHECK(rangeAttenuation(2.0f, 0.0f) == Catch::Approx(0.25f));
+	// The window reaches exactly zero at the range - the property that bounds a scene's light list.
+	CHECK(rangeAttenuation(10.0f, 10.0f) == Catch::Approx(0.0f));
+	CHECK(rangeAttenuation(11.0f, 10.0f) == Catch::Approx(0.0f));
+	// And it is continuous in between: inside the range, closer is always brighter.
+	CHECK(rangeAttenuation(1.0f, 10.0f) > rangeAttenuation(5.0f, 10.0f));
+
+	// A surface two metres below the light: the direction is up, the radiance is the falloff.
+	const IncidentLight incident = incidentLight(light, glm::vec3(0.0f, 8.0f, 0.0f));
+	CHECK(incident.direction.y == Catch::Approx(1.0f));
+	CHECK(incident.radiance.x == Catch::Approx(rangeAttenuation(2.0f, 10.0f)));
+
+	// A point outside the range gets nothing at all.
+	const IncidentLight far = incidentLight(light, glm::vec3(0.0f, 0.0f, 50.0f));
+	CHECK(far.radiance == glm::vec3(0.0f));
+}
+
+TEST_CASE("A spot light is full inside its cone and empty outside", "[lighting]")
+{
+	PunctualLight spot;
+	spot.kind = LightKind::Spot;
+	spot.position = glm::vec3(0.0f, 10.0f, 0.0f);
+	spot.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	spot.innerConeRadians = 0.2f;
+	spot.outerConeRadians = 0.4f;
+	spot.range = 100.0f;
+
+	// Straight down: full.
+	CHECK(spotConeFactor(spot, glm::vec3(0.0f, -1.0f, 0.0f)) == Catch::Approx(1.0f));
+	// Well outside the outer cone: zero.
+	CHECK(spotConeFactor(spot, glm::normalize(glm::vec3(1.0f, -1.0f, 0.0f))) == Catch::Approx(0.0f));
+	// Between the two angles: a fraction.
+	const float between = spotConeFactor(spot, glm::normalize(glm::vec3(0.3f, -1.0f, 0.0f)));
+	CHECK(between > 0.0f);
+	CHECK(between < 1.0f);
+	// A point light has no cone at all.
+	PunctualLight point;
+	CHECK(spotConeFactor(point, glm::vec3(1.0f, 0.0f, 0.0f)) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("A rectangle's solid angle grows with its area and shrinks with distance",
+		  "[lighting][area]")
+{
+	AreaLight light;
+	light.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	light.right = glm::vec3(1.0f, 0.0f, 0.0f);
+	light.up = glm::vec3(0.0f, 0.0f, 1.0f);
+	light.width = 1.0f;
+	light.height = 1.0f;
+
+	const float near = rectangleSolidAngle(light, glm::vec3(0.0f, 0.0f, 0.0f));
+	CHECK(near > 0.0f);
+	CHECK(near < 4.0f * kPi); // never more than the whole sphere
+	const float far = rectangleSolidAngle(light, glm::vec3(0.0f, -20.0f, 0.0f));
+	CHECK(far < near);
+
+	AreaLight bigger = light;
+	bigger.width = 4.0f;
+	bigger.height = 4.0f;
+	CHECK(rectangleSolidAngle(bigger, glm::vec3(0.0f, 0.0f, 0.0f)) > near);
+
+	// The radiance term is diffuse and non-negative, and it fades with distance.
+	const glm::vec3 irradianceNear =
+		areaLightRadiance(light, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::vec3 irradianceFar =
+		areaLightRadiance(light, glm::vec3(0.0f, -20.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	CHECK(irradianceNear.x > 0.0f);
+	CHECK(irradianceFar.x < irradianceNear.x);
+}
+
+TEST_CASE("The split-sum fit is a mirror at zero roughness and loses energy when rough",
+		  "[ibl]")
+{
+	// F0 = 1 at normal incidence and a smooth surface: the whole energy comes back.
+	const glm::fvec2 mirror = integrateBrdf(1.0f, 0.0f);
+	CHECK(mirror.x + mirror.y == Catch::Approx(1.0f).margin(0.01f));
+
+	// The known error the header documents: single-scattering GGX loses energy at high roughness,
+	// and the fit follows it. Pinning the number keeps the day it is fixed visible.
+	const glm::fvec2 rough = integrateBrdf(1.0f, 1.0f);
+	CHECK(rough.x + rough.y == Catch::Approx(0.45f).margin(0.05f));
+	CHECK(rough.x + rough.y < 1.0f);
+
+	// Scale never grows with roughness at a fixed angle, and the pair stays in range.
+	CHECK(integrateBrdf(0.7f, 0.0f).x >= integrateBrdf(0.7f, 0.8f).x);
+	const glm::fvec2 grazing = integrateBrdf(0.0f, 0.5f);
+	CHECK(grazing.x >= 0.0f);
+	CHECK(grazing.x <= 1.0f);
+}
+
+TEST_CASE("A white furnace environment returns white", "[ibl]")
+{
+	const ConstantEnvironment environment(glm::vec3(1.0f));
+	SurfaceInputs surface = whiteSurface();
+	surface.albedo = glm::vec3(1.0f);
+
+	// A purely diffuse surface - no specular F0 at all - returns the environment's radiance to
+	// within the split-sum fit's bias term (the grazing-Fresnel part that does not scale with F0).
+	MaterialSample diffuse;
+	diffuse.metallic = 0.0f;
+	diffuse.dielectricF0 = glm::vec3(0.0f);
+	CHECK(shadeEnvironment(surface, diffuse, environment).x == Catch::Approx(1.0f).margin(0.005f));
+
+	// A dielectric adds its 4 % specular reflection on top, so the sum is just above 1: the furnace
+	// is "white plus what the surface reflects", not something capped at white.
+	MaterialSample dielectric;
+	dielectric.metallic = 0.0f;
+	const glm::vec3 withSpecular = shadeEnvironment(surface, dielectric, environment);
+	CHECK(withSpecular.x > 1.0f);
+	CHECK(withSpecular.x < 1.0f + kDielectricF0 + 0.02f);
+
+	// A white metal at zero roughness returns the environment: its specular pair is 1.
+	MaterialSample metal;
+	metal.metallic = 1.0f;
+	metal.roughness = 0.0f;
+	CHECK(shadeEnvironment(surface, metal, environment).x == Catch::Approx(1.0f).margin(0.03f));
+
+	// A black environment returns nothing.
+	const ConstantEnvironment dark(glm::vec3(0.0f));
+	CHECK(shadeEnvironment(surface, metal, dark).x == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A probe field's diffuse term is albedo times irradiance", "[gi]")
+{
+	SurfaceInputs surface = whiteSurface();
+	surface.albedo = glm::vec3(0.5f, 0.25f, 0.125f);
+	MaterialSample sample;
+	const ConstantIrradiance field(glm::vec3(2.0f));
+	const glm::vec3 radiance = shadeIrradiance(surface, sample, field);
+	CHECK(radiance.x == Catch::Approx(1.0f));
+	CHECK(radiance.y == Catch::Approx(0.5f));
+	CHECK(radiance.z == Catch::Approx(0.25f));
+
+	// A metal has no diffuse response, so the field contributes nothing to it.
+	sample.metallic = 1.0f;
+	CHECK(shadeIrradiance(surface, sample, field) == glm::vec3(0.0f));
+}
+
+
+TEST_CASE("The transparency queue sorts back to front and keeps ties stable", "[transparency]")
+{
+	TransparencyQueue queue;
+	queue.add(5.0f, 1);
+	queue.add(1.0f, 2);
+	queue.add(9.0f, 3);
+	queue.add(5.0f, 4);
+	REQUIRE(queue.size() == 4);
+	const std::vector<std::uint32_t> order = queue.order();
+	REQUIRE(order.size() == 4);
+	// Farthest first; the two draws at depth 5 keep their submission order.
+	CHECK(order[0] == 3);
+	CHECK(order[1] == 1);
+	CHECK(order[2] == 4);
+	CHECK(order[3] == 2);
+
+	queue.clear();
+	CHECK(queue.size() == 0);
+	CHECK(queue.order().empty());
+}
+
+TEST_CASE("Hashed alpha covers exactly its alpha", "[transparency]")
+{
+	// Always on at 1 and always off at 0, whatever the position.
+	CHECK(hashedAlpha(1.0f, glm::fvec2(3.0f, 7.0f), 0));
+	CHECK_FALSE(hashedAlpha(0.0f, glm::fvec2(3.0f, 7.0f), 0));
+
+	// Over a block of pixels and several frames the kept fraction is the alpha: that is what makes
+	// the result average to sorted blending's picture.
+	const float alpha = 0.25f;
+	std::size_t kept = 0;
+	std::size_t total = 0;
+	for (std::uint32_t frame = 0; frame < 8; ++frame) {
+		for (std::uint32_t y = 0; y < 32; ++y) {
+			for (std::uint32_t x = 0; x < 32; ++x) {
+				if (hashedAlpha(alpha, glm::fvec2(float(x), float(y)), frame)) {
+					++kept;
+				}
+				++total;
+			}
+		}
+	}
+	REQUIRE(total > 0);
+	const float coverage = float(kept) / float(total);
+	CHECK(coverage == Catch::Approx(alpha).margin(0.03f));
+}
+
+TEST_CASE("Weighted blended OIT does not depend on the order", "[transparency]")
+{
+	const glm::vec3 nearColour(1.0f, 0.0f, 0.0f);
+	const glm::vec3 farColour(0.0f, 1.0f, 0.0f);
+	const float nearDepth = 2.0f;
+	const float farDepth = 6.0f;
+
+	WeightedBlendedBuffer forward;
+	accumulateWeightedBlended(forward, nearColour, 0.5f, nearDepth);
+	accumulateWeightedBlended(forward, farColour, 0.5f, farDepth);
+
+	WeightedBlendedBuffer reverse;
+	accumulateWeightedBlended(reverse, farColour, 0.5f, farDepth);
+	accumulateWeightedBlended(reverse, nearColour, 0.5f, nearDepth);
+
+	const glm::fvec4 a = resolveWeightedBlended(forward);
+	const glm::fvec4 b = resolveWeightedBlended(reverse);
+	CHECK(a.x == Catch::Approx(b.x));
+	CHECK(a.y == Catch::Approx(b.y));
+	CHECK(a.z == Catch::Approx(b.z));
+	CHECK(a.w == Catch::Approx(b.w));
+	// Both layers at half opacity leave a quarter of the background visible.
+	CHECK(a.w == Catch::Approx(0.75f));
+	// The nearer surface dominates the weight, so the result is mostly its colour.
+	CHECK(a.x > a.y);
+
+	// An empty buffer resolves to nothing at all.
+	CHECK(resolveWeightedBlended(WeightedBlendedBuffer {}).w == Catch::Approx(0.0f));
+}
+
+TEST_CASE("The descriptor language carries the extensions into the material", "[material][surface]")
+{
+	std::istringstream text(R"lss(
+textures/metal/iridescent
+{
+    clearcoat 1.0 0.15
+    sheen 0.2 0.1 0.05 0.6
+    transmission 0.75
+    volume 0.5 2.0 0.8 0.4 0.2
+    ior 1.45
+    iridescence 0.8 1.3 200 500
+    anisotropy 0.4 1.2
+    dispersion 0.3
+    specular 0.5 0.9 0.9 1.0
+    parallax 0.05
+    stage
+    {
+        texture "textures/metal/iridescent.tga"
+    }
+}
+)lss");
+	std::vector<SurfaceScript> scripts;
+	REQUIRE(parseSurfaceScripts(text, scripts));
+	REQUIRE(scripts.size() == 1);
+	const SurfaceScript& script = scripts.front();
+	CHECK(script.extensions.clearcoatFactor == Catch::Approx(1.0f));
+	CHECK(script.extensions.clearcoatRoughness == Catch::Approx(0.15f));
+	CHECK(script.extensions.sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
+	CHECK(script.extensions.transmissionFactor == Catch::Approx(0.75f));
+	CHECK(script.extensions.thicknessFactor == Catch::Approx(0.5f));
+	CHECK(script.extensions.attenuationDistance == Catch::Approx(2.0f));
+	CHECK(script.extensions.ior == Catch::Approx(1.45f));
+	CHECK(script.extensions.iridescenceFactor == Catch::Approx(0.8f));
+	CHECK(script.extensions.iridescenceThicknessMaximum == Catch::Approx(500.0f));
+	CHECK(script.extensions.anisotropyStrength == Catch::Approx(0.4f));
+	CHECK(script.extensions.dispersion == Catch::Approx(0.3f));
+	CHECK(script.extensions.specularFactor == Catch::Approx(0.5f));
+	CHECK(script.heightScale == Catch::Approx(0.05f));
+	CHECK(script.extensions.has(MaterialFeature::Volume));
+
+	// `toMaterial` carries them, because they are part of the description rather than a stage.
+	const MaterialDescription material = toMaterial(script, 0);
+	CHECK(material.extensions.clearcoatFactor == Catch::Approx(1.0f));
+	CHECK(material.heightScale == Catch::Approx(0.05f));
+
+	// And the writer round-trips them.
+	std::ostringstream written;
+	writeSurfaceScripts(written, std::span<const SurfaceScript>(&script, 1));
+	std::istringstream reparsed(written.str());
+	std::vector<SurfaceScript> again;
+	REQUIRE(parseSurfaceScripts(reparsed, again));
+	REQUIRE(again.size() == 1);
+	CHECK(again.front().extensions.clearcoatFactor == Catch::Approx(1.0f));
+	CHECK(again.front().extensions.sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
+	CHECK(again.front().extensions.iridescenceThicknessMaximum == Catch::Approx(500.0f));
+	CHECK(again.front().heightScale == Catch::Approx(0.05f));
+
+	// A script that says nothing about the extensions parses to the inert description.
+	std::istringstream plain("textures/plain\n{\n}\n");
+	std::vector<SurfaceScript> plainScripts;
+	REQUIRE(parseSurfaceScripts(plain, plainScripts));
+	REQUIRE(plainScripts.size() == 1);
+	CHECK(plainScripts.front().extensions.features() == 0u);
+}
+

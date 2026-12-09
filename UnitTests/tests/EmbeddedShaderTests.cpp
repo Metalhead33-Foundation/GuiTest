@@ -37,10 +37,37 @@ constexpr std::uint32_t spirvMagic = 0x07230203u;
  * `ForwardPass` look them up by these exact names, so a rename that misses one of them breaks the
  * sandbox at start-up, not at build time.
  */
-constexpr std::string_view requiredModules[] = {
-	"gui.colour.vert", "gui.colour.frag",   "gui.textured.vert", "gui.textured.frag",
-	"text.vert",	   "text.frag",			"lambert.vert",		"lambert.frag",
-	"lambert_skinned.vert", "shadow.vert",	  "shadow.frag"
+/**
+ * @brief One module every renderer needs, and the stage it must be compiled for.
+ *
+ * The stage is written down rather than inferred from the name: `grade.fullscreen` is a *vertex*
+ * module whose name carries no `.vert`, and inferring it made that one silently uncheckable.
+ */
+struct RequiredModule {
+	std::string_view name; ///< The name `embeddedShader()` is called with.
+	Kld::ShaderStage stage; ///< The stage the module must have been compiled for.
+};
+
+constexpr RequiredModule requiredModules[] = {
+	{ "gui.colour.vert", Kld::ShaderStage::Vertex },
+	{ "gui.colour.frag", Kld::ShaderStage::Fragment },
+	{ "gui.textured.vert", Kld::ShaderStage::Vertex },
+	{ "gui.textured.frag", Kld::ShaderStage::Fragment },
+	{ "text.vert", Kld::ShaderStage::Vertex },
+	{ "text.frag", Kld::ShaderStage::Fragment },
+	// The Lambert surface pass and its skinned variant, plus the shadow depth-only pass.
+	{ "lambert.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "lambert.frag", Kld::ShaderStage::Fragment },
+	{ "shadow.vert", Kld::ShaderStage::Vertex },
+	{ "shadow.frag", Kld::ShaderStage::Fragment },
+	// The HDR chain: one fullscreen vertex stage and the fragment stages it feeds.
+	{ "grade.fullscreen", Kld::ShaderStage::Vertex },
+	{ "grade.composite", Kld::ShaderStage::Fragment },
+	{ "bloom.prefilter", Kld::ShaderStage::Fragment },
+	{ "bloom.downsample", Kld::ShaderStage::Fragment },
+	{ "bloom.combine", Kld::ShaderStage::Fragment },
+	{ "smaa.resolve", Kld::ShaderStage::Fragment },
 };
 
 } // namespace
@@ -103,13 +130,12 @@ TEST_CASE("The modules the renderers need are part of the build", "[shader][embe
 {
 	using namespace Lotte::Gfx;
 
-	for (const std::string_view name : requiredModules) {
-		CAPTURE(name);
-		const EmbeddedShader* module = findEmbeddedShader(name);
+	for (const RequiredModule& required : requiredModules) {
+		CAPTURE(required.name);
+		const EmbeddedShader* module = findEmbeddedShader(required.name);
 		REQUIRE(module != nullptr);
-		CHECK(&embeddedShader(name) == module);
-		const bool vertexStage = name.find(".vert") != std::string_view::npos;
-		CHECK(module->stage == (vertexStage ? Kld::ShaderStage::Vertex : Kld::ShaderStage::Fragment));
+		CHECK(&embeddedShader(required.name) == module);
+		CHECK(module->stage == required.stage);
 	}
 
 	// Names are unique, otherwise a lookup would return whichever came first.

@@ -11,7 +11,9 @@ LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
-LIBS += -lSDL2
+# The window layer: one abstract class, one backend per windowing system, and a factory that
+# picks between them at build time. `.pri` adds the include path and `-lSepha`.
+include($$PWD/../Sepha/Sepha.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
@@ -39,13 +41,14 @@ INCLUDEPATH += $$PWD/..
 
 SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
+    BspLevel.cpp \
+    SceneView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
     Headless.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
-    HarukaContext.cpp \
     JS/JsCore.cpp \
     JS/JsException.cpp \
     JS/JsUtil.cpp \
@@ -66,10 +69,13 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/Util/JsRandom.cpp
 HEADERS += sandbox.hpp \
     AppSystem.hpp \
+    BspLevel.hpp \
+    SceneView.hpp \
+    AudioLock.hpp \
     GameSystem.hpp \
     GuiScene.hpp \
     Headless.hpp \
-    HarukaContext.hpp \
+    Log.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \
     ThemeJson.hpp \
@@ -152,4 +158,5 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Elvavena/libElvavena.so \
     $$OUT_PWD/../Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lotte/libLotte.so \
-    $$OUT_PWD/../Haruka/libHaruka.so
+    $$OUT_PWD/../Haruka/libHaruka.so \
+    $$OUT_PWD/../Sepha/libSepha.so

@@ -36,6 +36,19 @@ LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
+# The window layer: the suite pins the abstract contract, the null window, the
+# factory's native-else-null fallback, and - when a server is reachable - a real window's
+# resize/close round trip. The probes below must stay in step with `Sepha/Sepha.pro`; the
+# defines are what the native test case is gated on.
+LIBS += -L$$OUT_PWD/../Sepha -lSepha
+system(pkg-config --exists x11) {
+    PKGCONFIG += x11
+    DEFINES += MH_SEPHA_HAS_X11
+}
+system(pkg-config --exists xcb xcb-keysyms x11) {
+    PKGCONFIG += xcb xcb-keysyms
+    DEFINES += MH_SEPHA_HAS_XCB
+}
 # VkUtil is a pure translation layer shipped inside the (otherwise stubbed)
 # Vulkan backend, so the test binary can link it without creating a device.
 LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
@@ -43,12 +56,12 @@ LIBS += -L$$OUT_PWD/../KaldiVK -lKaldiVK
 # linked by this suite only - nothing shipped depends on it yet.
 LIBS += -L$$OUT_PWD/../SpirvAsm -lSpirvAsm
 INCLUDEPATH += $$PWD/../glad/include
-# GlContext.hpp only needs SDL's window-manager structs, so the context tests can
-# include it without linking a GL library.
+# GlContext.hpp only needs the backend-neutral window descriptor, so the context tests
+# can include it without linking a GL library or a windowing library.
 INCLUDEPATH += $$PWD/../KaldiGLCommon
 
-# The DXGI table only needs <dxgiformat.h>, which the apitrace DXSDK mirror ships
-# as a self-contained C header (no windows.h). Compiling it straight into the test
+# The DXGI table only needs <dxgiformat.h>, which `extern/directx-headers` ships, plus
+# the scalar typedefs its <windows.h> include asks for. Compiling it straight into the test
 # binary on non-Windows hosts verifies the values instead of merely asserting them
 # in a README. On Windows the table already lives inside libKaldiD3D11/12, so it is
 # skipped here to avoid duplicate symbols.
@@ -64,6 +77,9 @@ SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
+# The demonstration level reader is a parser like the theme and localization loaders: it is
+# compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
+SOURCES += ../Sandbox/BspLevel.cpp
 # The SPIR-V node graph serializer is JSON, so it lives in the Sandbox by the same rule;
 # the round-trip test compiles the real codec instead of a copy of it.
 SOURCES += ../Sandbox/SpirvGraphJson.cpp
@@ -82,8 +98,13 @@ SOURCES += ../KaldiGLCommon/GlSpirvShader.cpp
 LIBS += -lspirv-cross-core -lspirv-cross-glsl -lspirv-cross-hlsl
 
 !win32 {
+    # <dxgiformat.h> wants <windows.h> for its scalar typedefs. DXVK Native's header shims are
+    # the vendored, header-only way to satisfy that on Linux, so the DXGI table keeps being
+    # compiled and checked here instead of only on a Windows host.
     DEFINES += KALDID3D_FORMAT_TESTS
-    INCLUDEPATH += $$PWD/../extern/DXSDK/Include
+    INCLUDEPATH += $$PWD/../extern/directx-headers
+    INCLUDEPATH += $$PWD/../extern/dxvk/include/native/windows
+    INCLUDEPATH += $$PWD/../extern/dxvk/include/native/directx
     SOURCES += ../KaldiD3DCommon/D3DUtil.cpp
 }
 
@@ -423,7 +444,11 @@ SOURCES += \
     tests/PingPongTests.cpp \
     tests/BufferDeviceTests.cpp \
     tests/CompressedTextureTests.cpp \
+    tests/BspLevelTests.cpp \
     tests/ColorGradingTests.cpp \
+    tests/MaterialSeamTests.cpp \
+    tests/RenderSeamTests.cpp \
+    tests/PostChainTests.cpp \
     tests/RenderTargetTests.cpp \
     tests/ShadowMapTests.cpp \
     tests/CameraTests.cpp \
@@ -474,6 +499,7 @@ SOURCES += \
     tests/gui/GuiSliderTests.cpp \
     tests/gui/GuiViewportTests.cpp \
     tests/gui/GuiWidgetTests.cpp \
+    tests/HarukaAudioDeviceTests.cpp \
     tests/HarukaStreamerRingTests.cpp \
     tests/HttpTests.cpp \
     tests/ImageLossyCodecTests.cpp \
@@ -510,6 +536,7 @@ SOURCES += \
     tests/SkinPaletteTests.cpp \
     tests/SpirvAsmModulesTests.cpp \
     tests/SpirvGraphTests.cpp \
+    tests/SephaTests.cpp \
     tests/SoundPlaybackTests.cpp \
     tests/StreamBufferTests.cpp \
     tests/SurfaceScriptTests.cpp \
@@ -566,6 +593,7 @@ unix: PRE_TARGETDEPS += \
     $$OUT_PWD/../Elvavena/libElvavena.so \
     $$OUT_PWD/../Euphemy/libEuphemy.so \
     $$OUT_PWD/../Lotte/libLotte.so \
-    $$OUT_PWD/../Haruka/libHaruka.so
+    $$OUT_PWD/../Haruka/libHaruka.so \
+    $$OUT_PWD/../Sepha/libSepha.so
 
     shaders/provenance/rust/src/lib.rs

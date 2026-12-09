@@ -7,7 +7,7 @@
  * This is the first script-visible *Lotte* control (as opposed to the sandbox's own
  * `ScriptButton`/`ScriptLabel`), and it is the one that proves the whole chain: the widget draws
  * its frame through `GuiRenderer`, its text and caret travel through the scene's
- * `TextPainter` into the existing label/text pass, and `SDL_TEXTINPUT`/`SDL_KEYDOWN` reach it
+ * `TextPainter` into the existing label/text pass, and committed text and key events reach it
  * through `GuiScene::handleTextInput`/`handleKeyEvent`. The wrapper only translates options and
  * properties; nothing about the control lives in JavaScript except its placement and its text.
  *

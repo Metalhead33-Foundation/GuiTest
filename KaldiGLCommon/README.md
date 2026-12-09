@@ -19,7 +19,7 @@ only target one GLSL dialect at a time.
 | `GlDeviceConfig.hpp` / `GlDeviceConfig.cpp` | `DeviceConfig` (context + executor policy) and its `Kld::ConfigProvider`: UT-inspired keys (`bGlDebugLabels`, `bGlForceNearestFiltering`, `bGlForceTrilinear`, `fGlTextureLodBias`, `fGlMaxAnisotropy`, `iGlMaxTextureSize`) composed with the context fields |
 | `GlCommandExecutor.hpp` / `GlCommandExecutor.cpp` | The `Kld::Device::processCommandQueue()` implementation and its dispatch stream, handle registries, tracked state, frame/present path, clears, render passes and debug labels |
 | `GlExecutorResources.cpp` / `GlExecutorPipelines.cpp` / `GlExecutorTransfer.cpp` | Resource creation/updates, SPIR-V pipelines + binding + draw handlers, and copies/readbacks/queries/fences |
-| `GlProgramCache.hpp` / `GlProgramCache.cpp` | `ProgramCache` - the driver's linked programs, stored through the host's `Elv::Io::System` as `<root>/<gl|gles>/<key>.bin`. The key is a 128-bit hash of the dialect, the driver identity and the module words of every stage, because a program binary is only valid on the driver that produced it; `linkProgram()` tries an entry first, re-checks `GL_LINK_STATUS` after installing it, and stores the freshly linked program afterwards |
+| `GlProgramCache.hpp` / `GlProgramCache.cpp` | `ProgramCache` - the driver's linked programs, stored through the host's `Elv::Io::System` as `<root>/gl/<key>.bin` (or `<root>/gles/<key>.bin` for the ES dialect). The key is a 128-bit hash of the dialect, the driver identity and the module words of every stage, because a program binary is only valid on the driver that produced it; `linkProgram()` tries an entry first, re-checks `GL_LINK_STATUS` after installing it, and stores the freshly linked program afterwards |
 | `GlExecutorMapping.hpp` | Inline Kaldi -> GL enum tables (blend, compare, stencil, filters, wrapping, index type, barriers, formats) shared by the executor translation units |
 | `KaldiGLCommon.pri` | Adds the include path and exposes `$$KALDIGL_COMMON_SOURCES` / `$$KALDIGL_COMMON_HEADERS` |
 
@@ -32,13 +32,13 @@ Both backends obtain their context through the same entry point, so neither of
 them hard-codes a window system:
 
 ```
-SDL_GetWindowWMInfo(&info)
+the host: window system + display/window (+ eglWindow for Wayland)
         │
         ▼
-Kld::nativeWindowHandlesFrom(info)   Kaldi/KldNativeWindow.hpp
+Kld::SystemWindowInfo                Kaldi/KldNativeWindow.hpp
         │  system + display/window (+ unsupportedReason)
         ▼
-createContext(handles, config)   GlContext.cpp
+createContext(window, config)   GlContext.cpp
         ├── ContextApi::EGL  -> createEglContext()   EglContext.cpp   (both backends)
         ├── ContextApi::GLX  -> createGlxContext()   GlxContext.cpp   (KaldiGL, X11)
         └── ContextApi::WGL  -> createWglContext()   WglContext.cpp   (KaldiGL, Win32)
@@ -85,15 +85,17 @@ Behaviour that the legacy code got wrong and that is now defined:
 
 ### Window systems
 
-`Kld::nativeWindowHandlesFrom()` (in `Kaldi/KldNativeWindow.hpp`) is the only place that
-knows about SDL's subsystems; this layer just maps the result onto a context API:
+`Kld::SystemWindowInfo` (in `Kaldi/KldNativeWindow.hpp`) is the only window input this layer
+takes; the host decides what the handles are, and this layer maps the system tag onto a
+context API:
 
-| SDL subsystem | display | window | Suggested API |
+| `WindowSystem` | display | window | Suggested API |
 |---|---|---|---|
-| `SDL_SYSWM_X11` | `Display*` | `Window` | `GLX` (EGL works too) |
-| `SDL_SYSWM_WAYLAND` | `wl_display*` | `wl_egl_window*` (from SDL 2.0.16+) | `EGL` |
-| `SDL_SYSWM_WINDOWS` | default | `HWND` | `EGL` (WGL is not implemented yet) |
-| `SDL_SYSWM_ANDROID` | default | `ANativeWindow*` | `EGL` |
+| `X11` | `Display*` | `Window` | `GLX` (EGL works too) |
+| `Xcb` | `xcb_connection_t*` | `xcb_window_t` | `EGL` (`EGL_EXT_platform_xcb`), or `GLX` - which opens its own `Display*` for the XID |
+| `Wayland` | `wl_display*` | `wl_egl_window*` (via `eglWindow`) | `EGL` |
+| `Windows` | `HINSTANCE` (unused here) | `HWND` | `EGL` (WGL is the desktop path) |
+| `Android` | - | `ANativeWindow*` | `EGL` |
 | anything else | - | - | `unsupportedReason` is set and `createContext()` throws |
 
 ## Planned: backend configuration callbacks
@@ -215,7 +217,41 @@ What the current lists do and do not contain is worth knowing before planning wo
 around them: `GL_OES_get_program_binary` (both entry points) is already in the ES
 set, `glGetProgramBinary`/`glProgramBinary` are core 4.1 and already in the desktop
 set, and `GL_ARB_gl_spirv` is in neither - it was added, tried and removed again
-(see the TODOs).
+(see the TODOs). The lists are also what makes `OpBindTile` and `OpDispatchMesh`
+possible at all: `GL_ARB_sparse_texture` (desktop) / `GL_EXT_sparse_texture` (ES)
+supply `glTexPageCommitmentARB`/`glTexPageCommitmentEXT` plus the
+`GL_VIRTUAL_PAGE_SIZE_*` queries, `GL_NV_mesh_shader` supplies
+`glDrawMeshTasksNV` with the `GL_MESH_SHADER_NV`/`GL_TASK_SHADER_NV` stages, and
+`GL_NV_conservative_raster` supplies the enable the rasterizer state needs. A
+context that only has the version without the extension still answers
+`UnsupportedBaseline` for those commands, because the executor checks the extension
+string as well as the entry point.
+
+## Commands beyond the baseline
+
+The executor answers the whole `Kld::Opcode` vocabulary. The last group of commands
+map as follows:
+
+| Command | OpenGL |
+|---|---|
+| `OpDrawPatches` | `glPatchParameteri(GL_PATCH_VERTICES, …)` + `glDrawArrays`/`glDrawElementsBaseVertex` with `GL_PATCHES` |
+| `OpBindTile` | `glTexPageCommitmentARB`/`EXT` (commit or unmap) plus a `GL_PIXEL_UNPACK_BUFFER` upload of the tile bytes |
+| `OpDispatchMesh` | `glDrawMeshTasksNV` (one-dimensional task grid) |
+| `OpBeginStreamOutput` / `OpEndStreamOutput` | `glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER)` + `glBeginTransformFeedback(GL_TRIANGLES)`, with an optional primitives-written query; the capture list reaches `glTransformFeedbackVaryings` before the program is linked |
+| `OpCreateTexture2D::tiled` | `glTexStorage2D` + `ARB_sparse_texture`/`EXT_sparse_texture` |
+| `OpCreateTexture2D::feedbackMap` | no GL equivalent: `UnsupportedBaseline` |
+| blend `alphaToCoverage` / `logicalOpEnabled` | `GL_SAMPLE_ALPHA_TO_COVERAGE`, `GL_COLOR_LOGIC_OP` (desktop only) |
+| rasterizer `conservativeRaster` | `GL_CONSERVATIVE_RASTERIZATION_NV` (overestimate only) |
+| rasterizer `forcedSampleCount` / `shadingRate` / `rasterizerOrderedViews` | no GL equivalent: `UnsupportedBaseline` |
+
+Why the last three are refused rather than pending: the concepts do not exist in OpenGL at
+all. A framebuffer owns the sample count, so there is no "forced" one for target-less
+rasterisation; variable-rate shading would need `NV_shading_rate_image`'s rate *image* rather
+than the per-draw rate the HAL models; and rasteriser-ordered views are declared inside the
+fragment shader by `ARB_fragment_shader_interlock`, which the committed loader exposes as no
+callable entry point, so the backend cannot even verify it. `logicalOpEnabled` on OpenGL ES is
+in the same class: `NV_blend_equation_advanced` in this loader carries `GL_XOR_NV` only, so five
+of the six bitwise operations have no ES enum.
 
 ## TODOs and known gaps
 
@@ -237,6 +273,14 @@ set, and `GL_ARB_gl_spirv` is in neither - it was added, tried and removed again
   per-shader one, and copying the directory to another machine must miss. The measured
   behaviour and the failure rules are in
   [`docs/graphics/SHADER_CACHE.md`](../docs/graphics/SHADER_CACHE.md) §1-§3.
+- **A merged image/sampler keeps the binding its shader declared.** SPIRV-Cross numbers the
+  combined variables of `build_combined_image_samplers()` in the order it discovers them and
+  drops the author's `Binding` decoration, which is invisible for a one-texture shader and wrong
+  for a two-texture one: a pass that binds its textures at units 0 and 1 could find them swapped,
+  and the symptom is a surface drawn with the wrong map (a depth texture sampled as colour reads
+  `(1, 0, 0, 1)`, so the picture comes out red). `GlSpirvShader` copies the image's binding onto
+  the merged variable for that reason - OpenGL has no descriptor sets, so a binding *is* a
+  texture unit.
 - **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
   dialect rather than temporary.
 - **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded

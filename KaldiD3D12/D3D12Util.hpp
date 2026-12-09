@@ -14,12 +14,12 @@
  * included before `<directx/d3d12.h>`; that is a host-tooling concern of whoever
  * builds the backend, not something this header tries to guess.
  */
-#if __has_include(<directx/d3d12.h>)
-#include <directx/d3d12.h>
-#elif __has_include(<d3d12.h>)
+#if __has_include(<d3d12.h>)
 #include <d3d12.h>
+#elif __has_include(<directx/d3d12.h>)
+#include <directx/d3d12.h>
 #else
-#error "KaldiD3D12 needs <directx/d3d12.h> from microsoft/DirectX-Headers (or <d3d12.h> from the Windows SDK)."
+#error "KaldiD3D12 needs <d3d12.h> from extern/directx-headers (or the Windows SDK)."
 #endif
 #include "D3DUtil.hpp"
 #include <Kaldi/KaldiOperation.hpp>

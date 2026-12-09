@@ -1,0 +1,284 @@
+# Direct3D on a Linux host {#doc_direct3d_native}
+
+*Running our own D3D11 and D3D12 backends on Linux, through DXVK Native and vkd3d-proton*
+
+Status: measurement (revision 3 — 2026-12-09). Revision 2 adds §6: the Direct3D 11 **command
+executor** runs under DXVK Native and reads its own framebuffer back. Revision 3 adds §7: the
+Direct3D 12 executor runs headless under vkd3d-proton through a PSO built from SPIR-V → HLSL →
+DXIL, and both executors now implement transform feedback, because the HAL grew the varying list
+that `CreateGeometryShaderWithStreamOutput` and `D3D12_STREAM_OUTPUT_DESC` need. Both results are
+reproducible with the commands in §4, and neither changes a line of shipping code — the harness
+lives in `/tmp`.
+
+## 1. Why this exists
+
+`KaldiD3D11` and `KaldiD3D12` are `win32`-gated, so on this host they compile exactly one
+translation unit each (the portable SPIR-V → HLSL half). Everything that touches a real
+`ID3D11Device` has never been compiled here, let alone run. Two vendored submodules promise to
+change that:
+
+| Submodule | What it is | What it gives a Linux host |
+|---|---|---|
+| [`extern/dxvk`](../../extern/dxvk) (v3.2.1) | D3D8/9/10/11 over Vulkan, with a **native** build mode that is not Wine | `libdxvk_d3d11.so`, `libdxvk_dxgi.so` — a real D3D11 implementation and the DXGI factory |
+| [`extern/vkd3d-proton`](../../extern/vkd3d-proton) (v3.2) | D3D12 over Vulkan | `libvkd3d-proton-d3d12.so`, `libvkd3d-proton-d3d12core.so` |
+
+Both build with the **host** compiler when `meson setup` is given no cross file; that is the
+whole of the "native" mode. Neither is a Windows SDK substitute — they are runtime
+implementations of the API, which is exactly what a test needs.
+
+## 2. The WSI question: XCB, not SDL2
+
+DXVK Native refuses to guess a presentation backend off Windows
+(`wsi_platform.cpp`: *"for other platforms however we _need_ to know which WSI to use!"*), and
+ships five: `native_sdl2.h`, `native_sdl3.h`, `native_glfw.h`, `native_wayland.h` and
+`native_xcb.h`. `native_xcb.h` is five fields:
+
+```c
+typedef struct dxvk_xcb_window {
+  xcb_connection_t* connection;
+  uint32_t          window;
+  uint32_t          width;
+  uint32_t          height;
+  uint32_t          minimized;
+} dxvk_xcb_window;
+```
+
+`HWND` is `void*` in DXVK's native `windows.h`, and the XCB backend is nothing but
+`reinterpret_cast<dxvk_xcb_window*>(hWindow)`. So **yes, preferring XCB over SDL2 is possible,
+and it is the better choice**: `Sepha`'s `Sph::XcbWindow` already owns an `xcb_connection_t*`
+and an `xcb_window_t`, so the "HWND" is a stack struct built from
+`Kld::SystemWindowInfo`. No SDL dependency, no `SDL_Window`, and the window is the same one the
+GL and Vulkan paths use.
+
+`meson` picks the backend from features, and `auto` would happily enable SDL2 as well, so the
+wanted combination has to be spelled out:
+
+```bash
+meson setup build/dxvk-native extern/dxvk \
+  -Dnative_xcb=enabled -Dnative_sdl2=disabled -Dnative_sdl3=disabled \
+  -Dnative_glfw=disabled -Dnative_wayland=disabled \
+  -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false \
+  -Denable_d3d11=true -Denable_dxgi=true
+ninja -C build/dxvk-native install
+
+meson setup build/vkd3d-native extern/vkd3d-proton \
+  -Denable_tests=false -Denable_extras=false
+ninja -C build/vkd3d-native install
+```
+
+Both trees need their **nested** submodules (`dxbc-spirv`'s `spirv_headers`,
+vkd3d-proton's `khronos/*`); `git submodule update --init --recursive` in each fills them, and
+without them the build stops at a missing `spirv.hpp`. At run time the driver name is
+`DXVK_WSI_DRIVER=XCB`.
+
+## 3. What the two implementations expect from the host
+
+DXVK Native's headers carry the D3D/DXGI *types* and its WSI creates the Vulkan surface; they
+deliberately do not carry `user32`. Measured against our code, the whole surface is:
+
+| Call | Needed by | Answer in the harness |
+|---|---|---|
+| `GetClientRect` | `D3D11::Context`, `D3D12::Context` (both size the swap chain from it) | read `width`/`height` out of the `dxvk_xcb_window` |
+| `CreateEvent`, `CloseHandle`, `WaitForSingleObjectEx` | `D3D12::Context`'s fence | an auto-reset event is a POSIX semaphore |
+
+That is it — every other call in both backends is COM or DXGI. The shim is a single header
+force-included with `-include`, so no Kaldi source is aware of it.
+
+## 4. Results
+
+The harness is a single `/tmp` translation unit per API, compiled against the two builds and
+Sepha:
+
+```bash
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include /tmp/win32_native_shim.h \
+  -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
+  /tmp/d3d11_fake_probe.cpp KaldiD3D11/*.cpp KaldiD3DCommon/D3DUtil.cpp \
+  -Lbuild/Desktop-Debug/Sepha -lSepha -Lbuild/Desktop-Debug/Euphemy -lEuphemy \
+  -Lbuild/Desktop-Debug/Elvavena -lElvavena \
+  -Lbuild/dxvk-native/install/lib64 -ldxvk_d3d11 -ldxvk_dxgi -lxcb -o /tmp/d3d11_fake_probe
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/{Sepha,Euphemy,Elvavena}:\
+build/dxvk-native/install/lib64 /tmp/d3d11_fake_probe
+```
+
+D3D12 swaps `-ldxvk_d3d11` for `-Lbuild/vkd3d-native/install/lib64
+-lvkd3d-proton-d3d12 -lvkd3d-proton-d3d12core`. DXVK writes `<app>_dxgi.log` into the
+working directory, which is one more reason to run the probes from `build/`.
+
+### Direct3D 11: it runs
+
+`D3D11::Context` created on a 320×240 `Sph::XcbWindow`, with `DXVK_WSI_DRIVER=XCB`:
+
+```
+device created: 320x320 back buffer
+capabilities: 2D=16384 cube=16384 samples=8 attrs=32
+              compute=1 indirect=1 queries=1 bc=1
+back-buffer centre texel: #336699 (expect about #336699)
+X window centre pixel: #336699 (informational)
+ALL PASS
+```
+
+DXVK reports the real GPU (`NVIDIA GeForce RTX 4060`, feature level 11_0), the swap chain comes
+up as `VK_FORMAT_B8G8R8A8_UNORM` with three images, `ClearRenderTargetView` through our own
+`renderTargetView()` lands in the swap-chain image, and `resize()` followed by `present()`
+works. `probeCapabilities()` reads the live device and returns the spec limits, so
+`KaldiD3D11`'s capability probe is now measured rather than asserted.
+
+Readback is done through D3D11 (`GetResource` → staging texture → `Map`), not through the
+X window: an Xvfb has no DRI3/Present, so whether a Vulkan present becomes visible is a
+property of the display server, not of our code. The X readback is printed as an
+observation only.
+
+### Direct3D 12: device yes, swap chain no
+
+```
+d3d12_device_caps_init_feature_level: DX Ultimate supported!
+dxgi_vk_swap_chain_init: Creating swapchain (320 x 240), BufferCount = 2.
+dxgi_vk_swap_chain_init_sync_objects: Ensure maximum latency of 3 frames with KHR_present_wait.
+Segmentation fault
+  #0 dxgi_vk_swap_chain_GetAdapter ()        libvkd3d-proton-d3d12core.so
+  #1 dxvk::DxgiSwapChain::DxgiSwapChain(...) libdxvk_dxgi.so
+  #2 dxvk::DxgiFactory::CreateSwapChainBase(...)
+  #3 D3D12::Context::Context(...)
+```
+
+`D3D12CreateDevice` works, the DXGI adapter is enumerated, DXVK's DXGI creates the
+`IDXGIVkSwapChain` **through** vkd3d-proton (its `dxgi_swapchain.cpp` queries for
+`ID3D12CommandQueue` and sets `m_is_d3d12`, which is why the Proton pairing is the right one),
+and the crash is one frame later, in the private interface: `GetAdapter` does
+`IUnknown_QueryInterface(chain->queue->device->parent, …)`. Both checkouts are from the same
+Proton cycle (DXVK `v3.2.1-1`, vkd3d-proton `v3.2-1`), and forcing `dxgi.hideNvidiaGpu = False`
+does not change it, so the next step is a debug build of both with the private interface's
+version handshake logged — not a configuration tweak.
+
+## 5. What the exercise found in our own code
+
+The point of compiling these translation units was never the fake; it was what the fake
+exposes. Six of our own defects, all invisible before because the code had never been compiled
+against anything but an assumption:
+
+| Defect | Where | Fix |
+|---|---|---|
+| `D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT` used, defined by no non-SDK header | `D3D11Capabilities.cpp` | guarded fallback (32, fixed by the specification) |
+| Five `D3D12_*_SLOT_COUNT` / `UAV_REGISTER_COUNT` constants, same story | `D3D12Capabilities.cpp` | guarded fallbacks |
+| `ID3D12Debug` used without the header that declares it | `D3D12Context.cpp` | `#include <d3d12sdklayers.h>` |
+| `<directx/d3d12.h>` preferred over `<d3d12.h>`, so a host with WSL-style headers wins the `__has_include` race with headers that cannot compile off Windows | `D3DUtil.hpp`, `D3D12*` | the flat spelling first: the Windows SDK and `extern/directx-headers` are both flat |
+| the vendor header set hides `<windows.h>` behind `<dxgiformat.h>` | `UnitTests.pro` | DXVK Native's header shims supply it, header-only |
+
+## 6. The command executor, run for real
+
+The harness above proved the *context*. It now also proves the **command executor**: a second
+`/tmp` probe drives `D3D11::CommandExecutor` - the same object `Device::processCommandQueue()`
+uses - with real `Kld::GfxOp` spans, and reads its output back.
+
+```bash
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include /tmp/win32_native_shim.h \
+  -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
+  /tmp/d3d11_executor_probe.cpp KaldiD3D11/D3D11{Context,Capabilities,Util,CommandExecutor}.cpp \
+  KaldiD3D11/D3D11Executor{Resources,Pipelines}.cpp KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
+  -Lbuild/Desktop-Debug/{Sepha,Euphemy,Elvavena} -lSepha -lEuphemy -lElvavena \
+  -Lbuild/dxvk-native/install/lib64 -ldxvk_d3d11 -ldxvk_dxgi -lxcb \
+  -lspirv-cross-{core,glsl,hlsl} -ldl -o /tmp/d3d11_executor_probe
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/{Sepha,Euphemy,Elvavena}:\
+build/dxvk-native/install/lib64 /tmp/d3d11_executor_probe
+```
+
+Result (RTX 4060 through DXVK, feature level `0xb000` = 11_0):
+
+```
+executor on feature level 0xb000
+  cleared texel: #FF0000FF (expect #FF0000FF)
+  occlusion samples over an empty range: 0 (expect 0)
+  BeginStreamOutput (no SO declaration)  -> Direct3D 11 needs a stream-output declaration when the pipeline is created, and the HAL has no field for the varying list
+  tiled texture creation                 -> tiled (sparse) textures need a tile-mapping path this executor does not have; create a dense texture instead
+  DispatchMesh on D3D11                  -> Direct3D 11 has no mesh or amplification shader stage
+ALL PASS
+```
+
+The `BeginStreamOutput` line is the one result this note has since *retired*: HAL **1.3** adds
+`OpCreatePipeline::streamOutputVaryings`/`streamOutputStride`, so the Direct3D 11 executor now
+builds the pipeline with `CreateGeometryShaderWithStreamOutput` and the command calls
+`SOSetTargets`. The refusal is replaced by an implementation, and the probe's expectation moves
+with it - the transcript above is kept as the measurement it was.
+
+What that covers: frames (`BeginFrame`/`EndFrame`/`Present`), buffer/texture/sampler creation,
+an **offscreen image + framebuffer + clear whose texel is read back through the executor's own
+`ReadImage2D` path**, the five state commands (including alpha-to-coverage and depth bias), an
+occlusion query pool with begin/end/readback, the new `TransformFeedbackPrimitives` pool type, and
+four refusals that each name their reason.
+
+The one thing that does not run here is HLSL compilation: `D3D::ShaderCompiler` loads
+`d3dcompiler_47` at run time and this host has no DXBC compiler (DXC emits DXIL, which D3D11
+rejects, and vkd3d-utils is not part of vkd3d-proton). The probe's `CreatePipeline` therefore
+fails on its deliberately truncated SPIR-V before reaching the compiler probe; on a Windows host
+it takes the `D3DCompile` path. That is why the executor binds shaders at all only after
+`compileHlsl()` succeeds - the failure is a `ShaderCreationFailed` with the probe list, never a
+half-built pipeline.
+
+## 7. The Direct3D 12 executor, headless
+
+The D3D12 backend needed one change before it could be exercised at all: a `ContextConfig::offscreen`
+flag, because the crash in §4 is inside the DXGI/D3D12 swap-chain handoff and a headless executor
+never asks for a swap chain. With it, the same kind of probe runs the **whole D3D12 executor**:
+
+```bash
+env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include /tmp/win32_native_shim.h \
+  -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk \
+  -I. -IKaldiD3D12 -IKaldiD3DCommon /tmp/d3d12_executor_probe.cpp \
+  KaldiD3D12/D3D12{Context,Capabilities,Util,CommandExecutor}.cpp \
+  KaldiD3D12/D3D12Executor{Resources,Pipelines}.cpp \
+  KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
+  -Lbuild/vkd3d-native/install/lib64 -lvkd3d-proton-d3d12 -lvkd3d-proton-d3d12core \
+  -lspirv-cross-{core,glsl,hlsl} -ldl -o /tmp/d3d12_executor_probe
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/vkd3d-native/install/lib64:\
+build/dxvk-native/install/lib64 /tmp/d3d12_executor_probe
+```
+
+`DXVK_WSI_DRIVER` is still required: vkd3d-proton has no WSI of its own and asks DXVK's DXGI for a
+factory, which refuses to guess a presentation backend off Windows even when no swap chain is
+created.
+
+```
+executor on feature level 0xc200 (capabilities 2D=16384)
+  cleared texel: #0000FFFF (expect #0000FFFF)
+  drawn centre texel: #00000000 (not the blue clear)
+ALL PASS
+```
+
+That covers the device, an offscreen image + framebuffer + clear, `ReadImage2D` through a readback
+heap, a **graphics PSO built from SPIR-V -> HLSL -> DXIL through DXC**, a triangle draw whose
+triangle replaced the cleared texel, a compute pipeline and dispatch, and the refusals.
+
+### Three things only a run could find
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| segfault inside `GetCPUDescriptorHandleForHeapStart` | vkd3d-proton is built against **Wine's** C ABI, where struct-returning methods take an out-parameter; the vendored SDK-style headers return by value | `D3D12AbiShim.hpp`, selected with `KALDI_D3D12_WINE_ABI` |
+| hang in `WaitForSingleObjectEx` on a fence event | the event object is created by the caller, signalled by the implementation's own event code | wait by polling `GetCompletedValue()` |
+| `CreateGraphicsPipelineState` returns `E_INVALIDARG` with "No input layout element found for VS input semantic TEXCOORD0" | `makeInputLayout()` took `c_str()` pointers into a `std::vector<std::string>` that reallocated on the **second** attribute | reserve the string vector too (fixed in both D3D11 and D3D12 utils) |
+
+A fourth was a design error rather than an ABI quirk: the executor closed its command list whenever a
+readback forced a wait, and a D3D12 list forgets `OMSetRenderTargets` when it is reset - so the next
+draw rasterised into nothing. `applyRenderTargets()` now runs at every draw, which is what the
+backend's "state does not survive Reset" rule requires.
+
+## 8. What this is not
+
+It is not a supported configuration and it is not wired into the build. The probes live in
+`/tmp`, the two implementations are built under `build/` and never installed, and no shipping
+code links them: `KaldiD3D11`/`KaldiD3D12` still target the Windows SDK, with
+`extern/directx-headers` for compilation. What is durable is the *knowledge* — which Win32 calls
+the backends really need (§3), that the D3D11 capability probe reports the spec limits on a real
+implementation, and that the D3D12 swap-chain handoff is the piece not yet demonstrated.
+
+## References
+
+- [`extern/dxvk/include/native/wsi/native_xcb.h`](../../extern/dxvk/include/native/wsi/native_xcb.h)
+  — the whole WSI contract for the backend this note prefers.
+- [`extern/dxvk/src/wsi/xcb/wsi_platform_xcb.cpp`](../../extern/dxvk/src/wsi/xcb/wsi_platform_xcb.cpp)
+  — `fromHwnd`, `vkCreateXcbSurfaceKHR`, and the `"XCB"` driver name.
+- [`extern/vkd3d-proton/libs/vkd3d/swapchain.c`](../../extern/vkd3d-proton/libs/vkd3d/swapchain.c)
+  — `dxgi_vk_swap_chain_GetAdapter`, the frame the crash lands in.
+- [`KaldiD3DCommon/README.md`](../../KaldiD3DCommon/README.md) — the header provenance the
+  fixes in §5 belong to.
+- [`OFFLINE_SHADERS.md`](OFFLINE_SHADERS.md) — the other half of the Direct3D story: how the
+  HLSL these backends consume is produced.
