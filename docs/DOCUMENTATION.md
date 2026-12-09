@@ -442,7 +442,16 @@ Doxygen site reaches the same page through the `modules` node.
 - a module `README.md` has no `\page mod_<folder> …` line, or its id does not match its
   folder name, or the page is not listed in `docs/modules/index.md`;
 - two pages declare the same id;
-- a note under `docs/` puts any `##` section after its `## References`.
+- a note under `docs/` puts any `##` section after its `## References`;
+- **a Markdown table is malformed** — and this is the one that fails *silently* in every
+  other gate. A blank line inside a table (the classic two-chunk edit), a row with a
+  different cell count than its header, a block whose second line is not a `---` delimiter
+  row, a table glued to the paragraph above it, or a `|` inside an inline code span all
+  render as slightly wrong prose instead of an error. `UnitTests "[docs][tables]"` reads
+  every Markdown file outside `build/` and `extern/` and reports the file and line. A code
+  span in a table cell **cannot spell a literal pipe**: Doxygen keeps `\|` as a visible
+  backslash and `&#124;` as literal text, so the cell is written without it (`abs(in)` for
+  `|in|`, `gl or gles` for `gl|gles`). `\page` and `\|` *outside* code spans are fine.
 
 The test reads the files, so it also documents the conventions: its source is the shortest
 complete description of the tree.
