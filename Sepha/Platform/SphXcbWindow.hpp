@@ -92,6 +92,10 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Bookkeeping only: composition is not wired up yet. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Always false here: this backend has no input method wired up. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */
 	bool pollEvent(Event& event) override;
 	/** @brief Waits on the connection socket, then drains. */

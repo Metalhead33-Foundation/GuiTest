@@ -78,6 +78,10 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Enables or suppresses `WM_CHAR` to text translation. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Always false here: this backend has no input method wired up. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Pumps the message queue and translates one message. */
 	bool pollEvent(Event& event) override;
 	/** @brief Waits for a message with `MsgWaitForMultipleObjects`. */

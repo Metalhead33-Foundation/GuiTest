@@ -233,3 +233,24 @@ The strongest next move is probably not to add every modern GPU concept. It is t
       deferred destruction). `Sandbox` currently has no direct Kaldi device coverage; its geometry-batch scenarios only record into a `CommandBuffer`.
 - [ ] Define portable fallback values for `HalCapabilities` so backends that cannot probe a
       limit do not report uninitialized data.
+
+## Capability reporting, and what is deliberately not here
+
+`Kld::HalCapabilities` (`KldHal.hpp`) is **backend-agnostic**: limits, the headline booleans, the
+clip-space convention and the HAL version. Nothing in this module numbers a feature level, because
+no API except Direct3D has them - a Vulkan or OpenGL device would have to invent a mapping, and an
+invented number is worse than no number.
+
+Feature levels therefore live where the vocabulary does:
+
+| Module | Owns |
+|---|---|
+| `KaldiD3DCommon/D3DFeatureLevel.hpp` | `D3D_FEATURE_LEVEL` classes, per-feature answers, and which of them the HAL can express at all. Shared by both Direct3D backends. |
+| `KaldiD3D11/D3D11Capabilities.hpp` | `probeCapabilities()` for the portable snapshot, `probeFeatureReport()` for the Direct3D one. |
+| `KaldiD3D12/D3D12Capabilities.hpp` | The same pair for Direct3D 12. |
+| `KaldiGLCommon/GlCapabilities.hpp` | `GL::probeCapabilities()`, which fills the portable snapshot from a current GL or GLES context (limits, MSAA, compute/indirect/query support by version, debug labels by extension). |
+| `KaldiVK/VkCapabilities.hpp` | `Vk::probeCapabilities()`, the same from a Vulkan physical device. |
+
+A caller reads the portable snapshot through `Kld::Device::capabilities()` whatever backend it is
+on; a caller that *knows* it is driving Direct3D includes the D3D header and gets the richer,
+D3D-specific answer. Keeping the second out of the first is the point.

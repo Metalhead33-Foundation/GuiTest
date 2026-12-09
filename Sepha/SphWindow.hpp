@@ -153,6 +153,141 @@ enum class KeyCode : std::uint16_t {
 	Menu         /**< The context-menu key. */
 };
 
+/**
+ * @brief The physical key at a position on a standard 104-key board, whatever it types there.
+ *
+ * @ref KeyCode names keys whose *meaning* is layout-independent (Escape is Escape in every
+ * layout). The letters, digits and punctuation are not: on AZERTY the key at the top-left of the
+ * letter block types `a` where QWERTY types `q`. A game binds "the key under the middle finger of
+ * the left hand", not "the key that types w", so it needs a vocabulary that says *where* and not
+ * *what* - that is this enum, and it is why @ref KeyEvent carries both.
+ *
+ * The values are the Linux evdev codes, which are also the physical order of the 104-key layout.
+ * They are picked for one practical reason: an X11 server on Linux reports `evdev + 8` as its
+ * keycode, so the X backends map with a subtraction and a range check instead of a table that
+ * could disagree with the server about a key. A backend on a system without evdev maps its own
+ * key codes to the same enumerators.
+ *
+ * A host that only cares about typing uses @ref KeyEvent::code and @ref TextEvent; a host that
+ * binds controls uses this and gets the same binding on every layout.
+ */
+enum class Scancode : std::uint16_t {
+	Unknown = 0,    /**< A position this layer does not name. */
+
+	// The escaped row, left to right.
+	Escape = 1,     /**< Escape. */
+	D1 = 2,         /**< The `1` key. */
+	D2 = 3,         /**< The `2` key. */
+	D3 = 4,         /**< The `3` key. */
+	D4 = 5,         /**< The `4` key. */
+	D5 = 6,         /**< The `5` key. */
+	D6 = 7,         /**< The `6` key. */
+	D7 = 8,         /**< The `7` key. */
+	D8 = 9,         /**< The `8` key. */
+	D9 = 10,        /**< The `9` key. */
+	D0 = 11,        /**< The `0` key. */
+	Minus = 12,     /**< The `-` key. */
+	Equal = 13,     /**< The `=` key. */
+	Backspace = 14, /**< Backspace. */
+	Tab = 15,       /**< Tab. */
+
+	// The top letter row.
+	Q = 16,         /**< The key that types `q` on QWERTY. */
+	W = 17,         /**< The key that types `w` on QWERTY. */
+	E = 18,         /**< The key that types `e` on QWERTY. */
+	R = 19,         /**< The key that types `r` on QWERTY. */
+	T = 20,         /**< The key that types `t` on QWERTY. */
+	Y = 21,         /**< The key that types `y` on QWERTY. */
+	U = 22,         /**< The key that types `u` on QWERTY. */
+	I = 23,         /**< The key that types `i` on QWERTY. */
+	O = 24,         /**< The key that types `o` on QWERTY. */
+	P = 25,         /**< The key that types `p` on QWERTY. */
+	LeftBracket = 26,  /**< The `[` key. */
+	RightBracket = 27, /**< The `]` key. */
+	Enter = 28,        /**< Return. */
+	LeftControl = 29,  /**< The left Control key itself. */
+
+	// The home row.
+	A = 30,         /**< The key that types `a` on QWERTY. */
+	S = 31,         /**< The key that types `s` on QWERTY. */
+	D = 32,         /**< The key that types `d` on QWERTY. */
+	F = 33,         /**< The key that types `f` on QWERTY. */
+	G = 34,         /**< The key that types `g` on QWERTY. */
+	H = 35,         /**< The key that types `h` on QWERTY. */
+	J = 36,         /**< The key that types `j` on QWERTY. */
+	K = 37,         /**< The key that types `k` on QWERTY. */
+	L = 38,         /**< The key that types `l` on QWERTY. */
+	Semicolon = 39,    /**< The `;` key. */
+	Apostrophe = 40,   /**< The `'` key. */
+	Grave = 41,        /**< The `` ` `` key. */
+	LeftShift = 42,    /**< The left Shift key itself. */
+	Backslash = 43,    /**< The `\` key. */
+
+	// The bottom letter row.
+	Z = 44,         /**< The key that types `z` on QWERTY. */
+	X = 45,         /**< The key that types `x` on QWERTY. */
+	C = 46,         /**< The key that types `c` on QWERTY. */
+	V = 47,         /**< The key that types `v` on QWERTY. */
+	B = 48,         /**< The key that types `b` on QWERTY. */
+	N = 49,         /**< The key that types `n` on QWERTY. */
+	M = 50,         /**< The key that types `m` on QWERTY. */
+	Comma = 51,     /**< The `,` key. */
+	Period = 52,    /**< The `.` key. */
+	Slash = 53,     /**< The `/` key. */
+	RightShift = 54,   /**< The right Shift key itself. */
+	KpMultiply = 55,   /**< Keypad `*`. */
+	LeftAlt = 56,      /**< The left Alt (Option) key itself. */
+	Space = 57,        /**< Space. */
+	CapsLock = 58,     /**< Caps Lock. */
+	// Function keys and the system row.
+	F1 = 59,        /**< Function key 1; F2..F10 follow consecutively. */
+	NumLock = 69,   /**< Num Lock. */
+	ScrollLock = 70,/**< Scroll Lock. */
+	F11 = 87,       /**< Function key 11. */
+	F12 = 88,       /**< Function key 12. */
+
+	// The keypad.
+	KpEnter = 96,   /**< Keypad Enter. */
+	RightControl = 97, /**< The right Control key itself. */
+	KpDivide = 98,  /**< Keypad `/`. */
+	PrintScreen = 99,/**< Print Screen. */
+	RightAlt = 100, /**< The right Alt (AltGr) key itself. */
+
+	// The navigation block, in its physical arrangement.
+	Home = 102,     /**< Home. */
+	Up = 103,       /**< Up arrow. */
+	PageUp = 104,   /**< Page Up. */
+	Left = 105,     /**< Left arrow. */
+	Right = 106,    /**< Right arrow. */
+	End = 107,      /**< End. */
+	Down = 108,     /**< Down arrow. */
+	PageDown = 109, /**< Page Down. */
+	Insert = 110,   /**< Insert. */
+	Delete = 111,   /**< Delete (forward delete). */
+
+	// The system keys beside the right Super key.
+	Pause = 119,     /**< Pause/Break. */
+	LeftSuper = 125, /**< The left Windows/Command/Super key itself. */
+	RightSuper = 126,/**< The right Windows/Command/Super key itself. */
+	Menu = 127       /**< The context-menu key. */
+};
+
+/**
+ * @brief True when @p scancode names a position, rather than reporting @ref Scancode::Unknown.
+ * @param scancode Value to test.
+ */
+inline constexpr bool isNamedScancode(Scancode scancode) noexcept
+{
+	if (scancode == Scancode::Unknown) {
+		return false;
+	}
+	// Every enumerator above sits in one of these runs; the gaps are the keys a 104-key board
+	// does not have, which evdev reserves for the console and ACPI ranges.
+	const auto value = static_cast<std::uint16_t>(scancode);
+	return (value >= 1 && value <= 88) || (value >= 96 && value <= 111) || value == 119
+		|| (value >= 125 && value <= 127);
+}
+
 /** @brief One keyboard modifier bit; the values match `Lotte::Gui::KeyModifier`. */
 enum class KeyModifier : std::uint8_t {
 	Shift = 1u << 0,   /**< Shift is held. */
@@ -208,6 +343,15 @@ struct WindowEvent {
 struct KeyEvent {
 	/** @brief Which key, from the named set. */
 	KeyCode code = KeyCode::Unknown;
+	/**
+	 * @brief The physical key that produced this, independent of the keyboard layout.
+	 *
+	 * @ref code names keys whose meaning does not change with the layout; this names the
+	 * *position*, so a binding written against it follows the key and not the letter printed on
+	 * it. A host that wants both - a shortcut that must survive AZERTY, and a text field that
+	 * must not - reads `code` when it is named and this otherwise.
+	 */
+	Scancode scancode = Scancode::Unknown;
 	/**
 	 * @brief The character the key stands for, as a Unicode code point; `0` when it has none.
 	 *
@@ -472,6 +616,34 @@ public:
 	 * how an input method ends up eating a game's keystrokes.
 	 */
 	virtual void setTextInputEnabled(bool enabled) = 0;
+
+	/**
+	 * @brief True when this window can deliver @ref EventKind::TextEditing from a real input
+	 *        method, rather than only committed @ref EventKind::Text.
+	 *
+	 * This is the honest answer to "does composition work here", and it is a per-window question
+	 * because it depends on the *session* as much as on the backend: an X11 window answers true
+	 * only when an input-method server actually answered `XOpenIM`, so a bare `Xvfb` reports
+	 * false while the same binary on a desktop reports true. A host that needs composition - an
+	 * editor, a chat client - can therefore tell "there is no IME" from "the IME is idle", and a
+	 * game can ignore the difference.
+	 *
+	 * False does **not** mean nothing can be typed: committed ASCII still arrives as
+	 * @ref TextEvent on every backend. It means a multi-key composition cannot.
+	 */
+	virtual bool supportsTextComposition() const = 0;
+
+	/**
+	 * @brief Feeds one already-translated event into this window's queue.
+	 * @param event Event to report from the next @ref pollEvent.
+	 *
+	 * The scripting hook: a recorded run, a demo, a tutorial or a unit test can drive a window
+	 * without a human, and the backend needs no platform support for it. It injects *after*
+	 * translation, so it proves what a host does with an event and not what the system sends -
+	 * `Sepha/Platform/` tests that use real server input instead are the ones that prove the
+	 * translation.
+	 */
+	virtual void injectEvent(const Event& event) = 0;
 
 	/**
 	 * @brief Drains one pending event, without blocking.

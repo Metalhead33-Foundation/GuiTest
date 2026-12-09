@@ -700,6 +700,17 @@ void WaylandWindow::setTextInputEnabled(bool enabled)
 	state_.textInputEnabled = enabled;
 }
 
+bool WaylandWindow::supportsTextComposition() const
+{
+	// Composition needs `zwp_text_input_v3`, which this backend has not bound.
+	return false;
+}
+
+void WaylandWindow::injectEvent(const Event& event)
+{
+	impl_->ready.push_back(event);
+}
+
 bool WaylandWindow::pollEvent(Event& event)
 {
 	if (impl_ == nullptr || impl_->display == nullptr) {

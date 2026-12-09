@@ -86,11 +86,13 @@ unix:!macx:system(pkg-config --exists wayland-client wayland-egl xkbcommon wayla
 }
 
 SOURCES += \
+    SphInputScript.cpp \
     SphWindowFactory.cpp \
     Platform/SphNullWindow.cpp
 
 HEADERS += \
     SephaLib.hpp \
+    SphInputScript.hpp \
     SphWindow.hpp \
     SphWindowFactory.hpp \
     Platform/SphWindowState.hpp \

@@ -34,6 +34,7 @@
  *       modelled yet - see the module TODO list.
  */
 #include <Sepha/Platform/SphWindowState.hpp>
+#include <deque>
 #include <Sepha/SphWindow.hpp>
 #include <string>
 
@@ -81,6 +82,10 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Records the request; there is no input method to notify. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Always false here: this backend has no input method wired up. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Reports one @ref EventKind::Quit after @ref requestClose, then @c false. */
 	bool pollEvent(Event& event) override;
 	/** @brief Returns immediately; see the file block on why it does not sleep. */
@@ -98,6 +103,14 @@ public:
 private:
 	/** @brief Size, position, title and the mode flags, shared with every backend. */
 	WindowState state_;
+	/**
+	 * @brief Events a host injected, waiting for the next poll.
+	 *
+	 * A null window has no system to ask, so this queue is the only source it has - which
+	 * makes it the one backend where `injectEvent()` is the whole event stream rather than
+	 * a scripted overlay on a real one.
+	 */
+	std::deque<Event> ready_;
 };
 
 }

@@ -243,6 +243,140 @@ inline std::uint8_t encodeUtf8(char32_t codepoint, char* out) noexcept
 	return 4;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Physical positions
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * @brief Scancode of a key whose meaning does not depend on the layout.
+ * @param code Named key code to translate.
+ * @return The physical position, or @ref Scancode::Unknown for an unnamed key.
+ */
+inline Scancode scancodeFromKeyCode(KeyCode code) noexcept
+{
+	switch (code) {
+		case KeyCode::Escape: return Scancode::Escape;
+		case KeyCode::Enter: return Scancode::Enter;
+		case KeyCode::Tab: return Scancode::Tab;
+		case KeyCode::Backspace: return Scancode::Backspace;
+		case KeyCode::Delete: return Scancode::Delete;
+		case KeyCode::Insert: return Scancode::Insert;
+		case KeyCode::Home: return Scancode::Home;
+		case KeyCode::End: return Scancode::End;
+		case KeyCode::PageUp: return Scancode::PageUp;
+		case KeyCode::PageDown: return Scancode::PageDown;
+		case KeyCode::Left: return Scancode::Left;
+		case KeyCode::Right: return Scancode::Right;
+		case KeyCode::Up: return Scancode::Up;
+		case KeyCode::Down: return Scancode::Down;
+		case KeyCode::Space: return Scancode::Space;
+		case KeyCode::LeftShift: return Scancode::LeftShift;
+		case KeyCode::RightShift: return Scancode::RightShift;
+		case KeyCode::LeftControl: return Scancode::LeftControl;
+		case KeyCode::RightControl: return Scancode::RightControl;
+		case KeyCode::LeftAlt: return Scancode::LeftAlt;
+		case KeyCode::RightAlt: return Scancode::RightAlt;
+		case KeyCode::LeftSuper: return Scancode::LeftSuper;
+		case KeyCode::RightSuper: return Scancode::RightSuper;
+		case KeyCode::CapsLock: return Scancode::CapsLock;
+		case KeyCode::NumLock: return Scancode::NumLock;
+		case KeyCode::ScrollLock: return Scancode::ScrollLock;
+		case KeyCode::PrintScreen: return Scancode::PrintScreen;
+		case KeyCode::Pause: return Scancode::Pause;
+		case KeyCode::Menu: return Scancode::Menu;
+		default: break;
+	}
+	if (code >= KeyCode::F1 && code <= KeyCode::F12) {
+		const auto offset = static_cast<std::uint16_t>(code) - static_cast<std::uint16_t>(KeyCode::F1);
+		return offset < 10 ? static_cast<Scancode>(static_cast<std::uint16_t>(Scancode::F1) + offset)
+				   : static_cast<Scancode>(static_cast<std::uint16_t>(Scancode::F11)
+							   + (offset - 10));
+	}
+	return Scancode::Unknown;
+}
+
+/**
+ * @brief Scancode of the key that carries @p keysym in the unshifted level of a QWERTY layout.
+ *
+ * This is the fallback for an X server whose keycodes are not evdev-based, and it is also what
+ * makes injected input possible without a server at all. It answers for the US layout, which is
+ * the documented limit of a keysym table: a Dvorak user gets the position of the QWERTY letter
+ * they typed, exactly as `SDL_Scancode` does.
+ *
+ * @param keysym Unshifted keysym of the key.
+ * @return Its physical position, or @ref Scancode::Unknown.
+ */
+inline Scancode scancodeFromKeysym(std::uint32_t keysym) noexcept
+{
+	// The named keys first: they are the same in every layout and already have a translation.
+	const X11KeyTranslation named = translateKeysym(keysym);
+	if (named.code != KeyCode::Unknown) {
+		const Scancode byCode = scancodeFromKeyCode(named.code);
+		if (byCode != Scancode::Unknown) {
+			return byCode;
+		}
+	}
+
+	// A USB HID keyboard's letter block is not alphabetical, so the answer is a table. Both cases
+	// name the same key, which is why `A` and `a` land in the same place.
+	static constexpr Scancode kLetters[26] = {
+		Scancode::A, Scancode::B, Scancode::C, Scancode::D, Scancode::E, Scancode::F,
+		Scancode::G, Scancode::H, Scancode::I, Scancode::J, Scancode::K, Scancode::L,
+		Scancode::M, Scancode::N, Scancode::O, Scancode::P, Scancode::Q, Scancode::R,
+		Scancode::S, Scancode::T, Scancode::U, Scancode::V, Scancode::W, Scancode::X,
+		Scancode::Y, Scancode::Z
+	};
+	if (keysym >= 0x61u && keysym <= 0x7au) { // `a`..`z`
+		return kLetters[keysym - 0x61u];
+	}
+	if (keysym >= 0x41u && keysym <= 0x5au) { // `A`..`Z`
+		return kLetters[keysym - 0x41u];
+	}
+	if (keysym >= 0x30u && keysym <= 0x39u) { // `0`..`9`, which run D1..D9 then D0
+		const std::uint32_t digit = keysym - 0x30u;
+		return static_cast<Scancode>(static_cast<std::uint16_t>(Scancode::D1) + (digit + 9u) % 10u);
+	}
+
+	switch (keysym) {
+		case 0x2du: return Scancode::Minus;       // -
+		case 0x3du: return Scancode::Equal;       // =
+		case 0x5bu: return Scancode::LeftBracket; // [
+		case 0x5du: return Scancode::RightBracket;// ]
+		case 0x3bu: return Scancode::Semicolon;   // ;
+		case 0x27u: return Scancode::Apostrophe;  // '
+		case 0x60u: return Scancode::Grave;       // `
+		case 0x5cu: return Scancode::Backslash;   // backslash
+		case 0x2cu: return Scancode::Comma;       // ,
+		case 0x2eu: return Scancode::Period;      // .
+		case 0x2fu: return Scancode::Slash;       // /
+		default: return Scancode::Unknown;
+	}
+}
+
+/**
+ * @brief Scancode of an X11 keycode, with the unshifted keysym as the fallback.
+ *
+ * An X server on Linux numbers its keycodes as `evdev + 8`, so the whole mapping is a
+ * subtraction, a range check and - only when that fails, which means the server is not the one
+ * this backends assumes - the keysym table.
+ *
+ * @param keycode The keycode from the event.
+ * @param unshiftedKeysym `XkbKeycodeToKeysym`/`xcb_key_symbols_get_keysym` at level 0.
+ * @return The physical position, or @ref Scancode::Unknown.
+ */
+inline Scancode scancodeFromX11Keycode(unsigned keycode, std::uint32_t unshiftedKeysym) noexcept
+{
+	/// The offset a Linux X server applies to a Linux input-event code.
+	constexpr unsigned kEvdevOffset = 8;
+	if (keycode > kEvdevOffset && keycode <= kEvdevOffset + 0xffu) {
+		const auto candidate = static_cast<Scancode>(static_cast<std::uint16_t>(keycode - kEvdevOffset));
+		if (isNamedScancode(candidate)) {
+			return candidate;
+		}
+	}
+	return scancodeFromKeysym(unshiftedKeysym);
+}
+
 }
 }
 #endif // SPHX11KEYSYMS_HPP

@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Kaldi/KldHal.hpp>
 #include <Kaldi/KaldiOperation.hpp>
+#include "../KaldiD3DCommon/D3DFeatureLevel.hpp"
 #include <cstring>
 
 static_assert(Kld::halCapabilitiesNone().maxTexture2DSize == 0,
@@ -96,4 +97,97 @@ TEST_CASE("HalStatus distinguishes success from failure", "[kaldi][capabilities]
 	CHECK(failed.code == Kld::HalStatusCode::InvalidCommand);
 	REQUIRE(failed.message != nullptr);
 	CHECK(std::strcmp(failed.message, "bad command") == 0);
+}
+
+TEST_CASE("Every HAL feature has a row that says what it needs", "[hal][feature]")
+{
+	// The definition table is the only place that knows whether Kaldi can *ask* for a feature, so
+	// a feature it forgets would answer "not expressible" by accident. This walks the enum and
+	// requires every row to name a level.
+	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
+		const auto feature = static_cast<D3D::Feature>(index);
+		INFO("feature " << D3D::featureName(feature));
+		CHECK(D3D::isKnownFeatureLevel(D3D::featureRequiredLevel(feature)));
+		CHECK(D3D::featureName(feature) != std::string_view("unknown"));
+	}
+
+	// The levels themselves are the Direct3D names, and they compare as classes.
+	CHECK(D3D::featureLevelName(D3D::FeatureLevel::Level11_1) == std::string_view("11_1"));
+	CHECK(D3D::featureLevelName(D3D::FeatureLevel::Level12_2) == std::string_view("12_2"));
+	CHECK(D3D::featureLevelName(D3D::FeatureLevel::Unknown) == std::string_view("unknown"));
+	CHECK(D3D::FeatureLevel::Level11_1 > D3D::FeatureLevel::Level11_0);
+	CHECK_FALSE(D3D::isKnownFeatureLevel(D3D::FeatureLevel::Unknown));
+}
+
+TEST_CASE("Tessellation is refused as inexpressible, not as old hardware", "[hal][feature]")
+{
+	// The example the model exists for: Kaldi has the hull and domain stages but no patch-list
+	// draw, so even a 12_2 device cannot be asked for it. Reporting "requires 11_0" here would
+	// send a caller looking for hardware it already has.
+	CHECK_FALSE(D3D::canExpress(D3D::Feature::Tessellation));
+	// The `expressible` parameter *is* the HAL's answer, so a caller that assumes instead of
+	// asking gets the optimistic answer - which is why a backend passes `halCanExpress` and
+	// never a literal. Both halves are pinned here so the contract cannot drift.
+	const D3D::FeatureReport handRolled = D3D::reportFeature(D3D::FeatureLevel::Level12_2,
+								  D3D::Feature::Tessellation, true, true);
+	CHECK(handRolled.status == D3D::FeatureStatus::Supported);
+	const D3D::FeatureReport real = D3D::reportFeature(D3D::FeatureLevel::Level12_2,
+							 D3D::Feature::Tessellation,
+							 D3D::canExpress(D3D::Feature::Tessellation),
+							 true);
+	CHECK(real.status == D3D::FeatureStatus::NotExpressible);
+	// What a caller *can* ask for on that device, to show the two answers differ.
+	CHECK(D3D::canExpress(D3D::Feature::ComputeShaders));
+}
+
+TEST_CASE("The feature reduction distinguishes level from device from HAL", "[hal][feature]")
+{
+	using D3D::FeatureStatus;
+	const D3D::FeatureLevel modern = D3D::FeatureLevel::Level11_1;
+
+	// Expressible, device has it, level has it: use it.
+	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, true).status
+	      == FeatureStatus::Supported);
+	// Expressible, level below it: the device class is the reason, so the row names the level.
+	const D3D::FeatureReport below = D3D::reportFeature(D3D::FeatureLevel::Level10_0,
+							   D3D::Feature::ComputeShaders, true, true);
+	CHECK(below.status == FeatureStatus::RequiresHigherLevel);
+	CHECK(below.required == D3D::FeatureLevel::Level11_0);
+	// Expressible, level has it, device refuses: a quirk, not a class.
+	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, false).status
+	      == FeatureStatus::UnsupportedByDevice);
+	// Not expressible wins over every device and level answer.
+	CHECK(D3D::reportFeature(D3D::FeatureLevel::Level12_2, D3D::Feature::Tessellation, false,
+				 false)
+		      .status
+	      == FeatureStatus::NotExpressible);
+	// An unknown level is reported as needing one rather than as supported.
+	CHECK(D3D::reportFeature(D3D::FeatureLevel::Unknown, D3D::Feature::ComputeShaders, true,
+				 true)
+		      .status
+	      == FeatureStatus::RequiresHigherLevel);
+
+	CHECK(D3D::featureStatusName(FeatureStatus::NotExpressible)
+	      == std::string_view("notExpressible"));
+	CHECK(D3D::featureStatusName(FeatureStatus::RequiresHigherLevel)
+	      == std::string_view("requiresHigherLevel"));
+}
+
+TEST_CASE("A capability report defaults to knowing nothing", "[hal][feature]")
+{
+	// `halCapabilitiesNone()` is what a backend returns before it has asked a device anything, and
+	// the honest answer there is not "supported": a caller must not read an unfilled report as a
+	// promise. The struct stays trivially copyable for the dlopen ABI, and it carries no feature
+	// level - that vocabulary belongs to the Direct3D module, not to the HAL.
+	static_assert(std::is_trivially_copyable<Kld::HalCapabilities>::value,
+		      "the capability report crosses the dlopen ABI");
+	const Kld::HalCapabilities none = Kld::halCapabilitiesNone();
+	CHECK(none.maxTexture2DSize == 0);
+	CHECK_FALSE(none.supportsCompute);
+
+	// The Direct3D table's own default is "never try it", not "supported".
+	D3D::FeatureTable table;
+	table.fill(D3D::FeatureStatus::NotExpressible);
+	CHECK_FALSE(table.supports(D3D::Feature::ComputeShaders));
+	CHECK(table[D3D::Feature::Tessellation].status == D3D::FeatureStatus::NotExpressible);
 }

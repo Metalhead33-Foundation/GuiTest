@@ -15,6 +15,12 @@
  * - **Fullscreen is a request to the window manager**, not a window flag (`_NET_WM_STATE`), and a
  *   display with no EWMH manager - which is exactly what a bare `Xvfb` is - answers it by doing
  *   nothing at all.
+ * - **Composition is XIM or nothing.** `XOpenIM` asks the session's input-method server; when
+ *   there is one, the pre-edit arrives through four callbacks and becomes
+ *   `TextEditingEvent`, and committed text comes from `Xutf8LookupString` so the IM's own result
+ *   is what an editor inserts. When there is none - a bare `Xvfb`, `XMODIFIERS` unset - the
+ *   window says so through `supportsTextComposition()` and falls back to the keysym table,
+ *   which is what it always did.
  */
 #include "SphX11Window.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
@@ -22,9 +28,11 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <deque>
 #include <poll.h>
 #include <stdexcept>
@@ -41,6 +49,34 @@ constexpr long kEventMask = KeyPressMask | KeyReleaseMask | ButtonPressMask | Bu
 constexpr long kMultiClickMilliseconds = 400;
 /** @brief Largest pointer travel between two presses that still counts as one multi-click. */
 constexpr int kMultiClickSlop = 4;
+
+/**
+ * @brief Byte offset of the @p index -th character of a UTF-8 string.
+ *
+ * XIM counts pre-edit positions in *characters*, while `TextEditingEvent::cursor` counts bytes,
+ * so every callback position goes through this. An index past the end answers the string length,
+ * which is what makes a `chg_length` that overshoots harmless.
+ *
+ * @param text UTF-8 string to index into.
+ * @param index Character index; a negative value counts as zero.
+ * @return Byte offset of that character, or `text.size()` when it is past the end.
+ */
+std::size_t byteOffsetOfCharacter(const std::string& text, int index) noexcept
+{
+	if (index <= 0) {
+		return 0;
+	}
+	std::size_t byte = 0;
+	for (int character = 0; character < index && byte < text.size(); ++character) {
+		// Skip the continuation bytes (`10xxxxxx`) of this character; the next lead byte is the
+		// start of the following one.
+		++byte;
+		while (byte < text.size() && (static_cast<unsigned char>(text[byte]) & 0xc0u) == 0x80u) {
+			++byte;
+		}
+	}
+	return byte;
+}
 
 /** @brief Maps an X11 button number to Sepha's button. */
 MouseButton buttonFromNumber(unsigned button) noexcept
@@ -101,6 +137,20 @@ struct X11Window::Impl {
 	/** @brief How many clicks the current press completes. */
 	std::uint8_t clickCount = 0;
 
+	/** @brief The input method, or null when the session has no IM server. */
+	XIM im = nullptr;
+	/** @brief The input context created from @ref im, or null. */
+	XIC ic = nullptr;
+	/** @brief Back-pointer, so the IM callbacks can see whether composition is wanted. */
+	WindowState* state = nullptr;
+	/**
+	 * @brief The composition in progress, as UTF-8.
+	 *
+	 * XIM reports a pre-edit as *edits* against the previous one (`chg_first`/`chg_length`), so
+	 * the backend keeps the string and applies them, exactly as a text buffer would.
+	 */
+	std::string preedit;
+
 	/** @brief Appends every event the server has already queued. */
 	void pump(WindowState& state);
 	/** @brief Translates one raw event into zero, one or two Sepha events. */
@@ -109,6 +159,26 @@ struct X11Window::Impl {
 	void translateKey(const XEvent& xevent, WindowState& state);
 	/** @brief Translates a button press or release, including the wheel. */
 	void translateButton(const XEvent& xevent, WindowState& state);
+
+	/** @brief Asks the session for an input method and creates the context from it. */
+	void openInputMethod();
+	/** @brief Releases the context and the input method. */
+	void closeInputMethod();
+	/** @brief Reports the composition in progress as a @ref EventKind::TextEditing event. */
+	void emitPreedit(std::int32_t caret);
+	/** @brief Replaces part of @ref preedit, the way a `preedit_draw` callback asks. */
+	void applyPreeditEdit(int first, int length, const std::string& insert);
+
+	/**
+	 * @brief XIM calls these four; each one is a static hook that forwards to the instance.
+	 *
+	 * They are static because a C callback has no `this`, and they take the `client_data` Xlib
+	 * hands back - which is the `X11Window::Impl` the callback was registered from.
+	 */
+	static void onPreeditStart(XIM im, XPointer clientData, XPointer callData);
+	static void onPreeditDraw(XIM im, XPointer clientData, XPointer callData);
+	static void onPreeditCaret(XIM im, XPointer clientData, XPointer callData);
+	static void onPreeditDone(XIM im, XPointer clientData, XPointer callData);
 };
 
 void X11Window::Impl::pump(WindowState& state)
@@ -120,7 +190,152 @@ void X11Window::Impl::pump(WindowState& state)
 	}
 }
 
+void X11Window::Impl::openInputMethod()
+{
+	// `XMODIFIERS` names the IM server; `XSetLocaleModifiers("")` fills it in from the locale
+	// the application already selected, which is what makes `XOpenIM` find the session's IM.
+	XSetLocaleModifiers("");
+	im = XOpenIM(display, nullptr, nullptr, nullptr);
+	if (im == nullptr) {
+		// No IM server: no composition, and `supportsTextComposition()` says so. Typing still
+		// works through the keysym table, so nothing else changes.
+		return;
+	}
+
+	// Pre-edit callbacks let the host draw the composition itself. Not every IM implements them,
+	// which is why the style is negotiated: callbacks first, the IM-draws-it style second.
+	XIMCallback startCallback { reinterpret_cast<XPointer>(this), &onPreeditStart };
+	XIMCallback drawCallback { reinterpret_cast<XPointer>(this), &onPreeditDraw };
+	XIMCallback caretCallback { reinterpret_cast<XPointer>(this), &onPreeditCaret };
+	XIMCallback doneCallback { reinterpret_cast<XPointer>(this), &onPreeditDone };
+	XVaNestedList preeditAttributes = XVaCreateNestedList(0,
+		XNPreeditStartCallback, &startCallback,
+		XNPreeditDrawCallback, &drawCallback,
+		XNPreeditCaretCallback, &caretCallback,
+		XNPreeditDoneCallback, &doneCallback,
+		nullptr);
+	ic = XCreateIC(im, XNInputStyle, XIMPreeditCallbacks | XIMStatusNothing,
+		       XNClientWindow, window, XNFocusWindow, window,
+		       XNPreeditAttributes, preeditAttributes,
+		       nullptr);
+	XFree(preeditAttributes);
+	if (ic == nullptr) {
+		ic = XCreateIC(im, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+			       XNClientWindow, window, XNFocusWindow, window, nullptr);
+	}
+	if (ic == nullptr) {
+		XCloseIM(im);
+		im = nullptr;
+	}
+}
+
+void X11Window::Impl::closeInputMethod()
+{
+	if (ic != nullptr) {
+		XDestroyIC(ic);
+		ic = nullptr;
+	}
+	if (im != nullptr) {
+		XCloseIM(im);
+		im = nullptr;
+	}
+	preedit.clear();
+}
+
+void X11Window::Impl::emitPreedit(std::int32_t caret)
+{
+	// A pre-edit is a text-field event; a game that never asked for text input must not see it.
+	if (state != nullptr && !state->textInputEnabled) {
+		return;
+	}
+	Event event;
+	event.kind = EventKind::TextEditing;
+	std::size_t length = preedit.size();
+	if (length > maxTextBytes) {
+		// Truncate, but never in the middle of a UTF-8 sequence.
+		length = maxTextBytes;
+		while (length > 0 && (static_cast<unsigned char>(preedit[length]) & 0xc0u) == 0x80u) {
+			--length;
+		}
+	}
+	std::memcpy(event.textEditing.text, preedit.data(), length);
+	event.textEditing.length = static_cast<std::uint8_t>(length);
+	event.textEditing.cursor = caret;
+	ready.push_back(event);
+}
+
+void X11Window::Impl::applyPreeditEdit(int first, int length, const std::string& insert)
+{
+	const std::size_t begin = byteOffsetOfCharacter(preedit, first);
+	const std::size_t end = byteOffsetOfCharacter(preedit, first + length);
+	preedit.replace(begin, end > begin ? end - begin : 0, insert);
+}
+
+void X11Window::Impl::onPreeditStart(XIM, XPointer clientData, XPointer)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	if (self == nullptr) {
+		return;
+	}
+	self->preedit.clear();
+	self->emitPreedit(-1);
+}
+
+void X11Window::Impl::onPreeditDraw(XIM, XPointer clientData, XPointer callData)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	auto* draw = reinterpret_cast<XIMPreeditDrawCallbackStruct*>(callData);
+	if (self == nullptr || draw == nullptr) {
+		return;
+	}
+	std::string insert;
+	if (draw->text != nullptr) {
+		if (draw->text->encoding_is_wchar) {
+			// A wide-char pre-edit is counted in characters, and the rest of this file is UTF-8.
+			for (std::size_t index = 0; index < draw->text->length; ++index) {
+				char buffer[8] = {};
+				const std::size_t written = std::wcstombs(buffer,
+					&draw->text->string.wide_char[index], sizeof(buffer));
+				if (written == static_cast<std::size_t>(-1)) {
+					break;
+				}
+				insert.append(buffer, written);
+			}
+		} else if (draw->text->string.multi_byte != nullptr) {
+			const std::size_t length = draw->text->length != 0
+				? draw->text->length
+				: std::strlen(draw->text->string.multi_byte);
+			insert.assign(draw->text->string.multi_byte, length);
+		}
+	}
+	self->applyPreeditEdit(draw->chg_first, draw->chg_length, insert);
+	self->emitPreedit(draw->caret);
+}
+
+void X11Window::Impl::onPreeditCaret(XIM, XPointer clientData, XPointer callData)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	auto* caret = reinterpret_cast<XIMPreeditCaretCallbackStruct*>(callData);
+	if (self == nullptr || caret == nullptr) {
+		return;
+	}
+	self->emitPreedit(caret->position);
+}
+
+void X11Window::Impl::onPreeditDone(XIM, XPointer clientData, XPointer)
+{
+	auto* self = reinterpret_cast<Impl*>(clientData);
+	if (self == nullptr) {
+		return;
+	}
+	// The composition ended. Whatever it produced arrives as committed text on the key press
+	// that ended it, so this only retracts the pre-edit a host is drawing.
+	self->preedit.clear();
+	self->emitPreedit(-1);
+}
+
 void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
+
 {
 	const bool pressed = xevent.type == KeyPress;
 	// With detectable auto-repeat the server sends repeated presses and no releases, so a repeat
@@ -140,10 +355,16 @@ void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
 						 static_cast<::KeyCode>(xevent.xkey.keycode), 0,
 						 shifted ? 1 : 0);
 	const x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
+	// The unshifted symbol names the *position*: level 0 is the same key on every layout, and it
+	// is only consulted when the keycode is not the `evdev + 8` an X server on Linux reports.
+	const KeySym unshifted = XkbKeycodeToKeysym(display,
+						    static_cast<::KeyCode>(xevent.xkey.keycode), 0, 0);
 
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
 	keyEvent.key.code = key.code;
+	keyEvent.key.scancode = x11::scancodeFromX11Keycode(xevent.xkey.keycode,
+							    static_cast<std::uint32_t>(unshifted));
 	keyEvent.key.character = key.character;
 	keyEvent.key.modifiers = modifiers;
 	keyEvent.key.pressed = pressed;
@@ -152,7 +373,30 @@ void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
 
 	// Text is what a *field* wants and a chord is not typing, so a press only types while text
 	// input is enabled and no Control/Alt/Super is held. Releases never type.
-	if (!pressed || key.text == 0 || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+	if (!pressed || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+		return;
+	}
+	if (ic != nullptr) {
+		// An input method is authoritative for text. Its answer is a *string*, not a code point:
+		// a dead key, a Hangul syllable or a whole IME candidate all arrive here, which is why
+		// this bypasses the keysym table entirely while a context exists.
+		char composed[maxTextBytes + 1] = {};
+		KeySym composedSym = 0;
+		Status status = 0;
+		const int written = Xutf8LookupString(ic, const_cast<XKeyEvent*>(&xevent.xkey),
+						      composed, static_cast<int>(maxTextBytes),
+						      &composedSym, &status);
+		if ((status == XLookupChars || status == XLookupBoth) && written > 0) {
+			Event textEvent;
+			textEvent.kind = EventKind::Text;
+			std::memcpy(textEvent.text.text, composed,
+				    static_cast<std::size_t>(written));
+			textEvent.text.length = static_cast<std::uint8_t>(written);
+			ready.push_back(textEvent);
+		}
+		return;
+	}
+	if (key.text == 0) {
 		return;
 	}
 	TextEvent text;
@@ -223,6 +467,17 @@ void X11Window::Impl::translateButton(const XEvent& xevent, WindowState&)
 
 void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 {
+	// An input method gets first refusal on every key event: a composition in progress consumes
+	// the key, and the host must not also see it as a shortcut. Filtering is per-event, so the
+	// rest of the stream is unaffected.
+	if (ic != nullptr && state.textInputEnabled
+	    && (xevent.type == KeyPress || xevent.type == KeyRelease)) {
+		XEvent filtered = xevent;
+		if (XFilterEvent(&filtered, window) != 0) {
+			return;
+		}
+	}
+
 	switch (xevent.type) {
 		case ClientMessage:
 			// The window manager's close button: it asks, it does not destroy, so this is a Quit
@@ -260,6 +515,11 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			}
 			break;
 		case FocusIn: {
+			// The input context only composes for the focused window; telling it so is what makes
+			// an IM show its candidate list at the right moment.
+			if (ic != nullptr) {
+				XSetICFocus(ic);
+			}
 			Event event;
 			event.kind = EventKind::Window;
 			event.window.kind = WindowEventKind::FocusGained;
@@ -267,6 +527,9 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			break;
 		}
 		case FocusOut: {
+			if (ic != nullptr) {
+				XUnsetICFocus(ic);
+			}
 			Event event;
 			event.kind = EventKind::Window;
 			event.window.kind = WindowEventKind::FocusLost;
@@ -372,6 +635,11 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	}
 	XSetWMNormalHints(impl_->display, impl_->window, &hints);
 
+	// The IM callbacks need the window state (a pre-edit is only reported while text input is
+	// wanted), and the context needs the window id, so this runs once both exist.
+	impl_->state = &state_;
+	impl_->openInputMethod();
+
 	setTitle(descriptor.title);
 	if (state_.fullscreen) {
 		setFullscreen(true);
@@ -387,6 +655,8 @@ X11Window::~X11Window()
 	if (impl_ == nullptr || impl_->display == nullptr) {
 		return;
 	}
+	impl_->state = nullptr; // the callbacks below must not touch a dying window state
+	impl_->closeInputMethod();
 	if (impl_->blankCursor != 0) {
 		XFreeCursor(impl_->display, impl_->blankCursor);
 	}
@@ -573,6 +843,30 @@ void X11Window::setCursorVisible(bool visible)
 void X11Window::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
+	if (impl_ == nullptr || impl_->ic == nullptr) {
+		return;
+	}
+	// With composition off the IM must stop filtering keys, and the pre-edit it was drawing has
+	// to be retracted - otherwise a half-typed word would stay on screen after a field blurred.
+	if (enabled) {
+		XSetICFocus(impl_->ic);
+	} else {
+		XUnsetICFocus(impl_->ic);
+		impl_->preedit.clear();
+	}
+}
+
+bool X11Window::supportsTextComposition() const
+{
+	return impl_ != nullptr && impl_->ic != nullptr;
+}
+
+void X11Window::injectEvent(const Event& event)
+{
+	if (impl_ == nullptr) {
+		return;
+	}
+	impl_->ready.push_back(event);
 }
 
 bool X11Window::pollEvent(Event& event)

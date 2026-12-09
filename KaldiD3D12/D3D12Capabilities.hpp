@@ -26,6 +26,7 @@
  */
 #if __has_include(<d3d12.h>)
 #include <d3d12.h>
+#include <D3DFeatureLevel.hpp>
 #elif __has_include(<directx/d3d12.h>)
 #include <directx/d3d12.h>
 #else

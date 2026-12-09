@@ -93,6 +93,10 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Gates @ref Sph::TextEvent delivery, as on every other backend. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Always false here: this backend has no input method wired up. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Drains the monitor's queue. */
 	bool pollEvent(Event& event) override;
 	/** @brief Pumps the run loop for at most @p timeoutMilliseconds. */

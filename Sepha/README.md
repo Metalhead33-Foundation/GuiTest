@@ -102,3 +102,27 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 - [ ] Frame pacing and vsync hints belong to the graphics backend; a window that also promised them
       would have to know the API. Nothing to add here - this row exists so the absence is deliberate
       rather than forgotten.
+
+## Text composition, physical keys and scripted input
+
+Three input facilities landed together, because each one needs the other two to be useful:
+
+- **XIM composition** (`SphX11Window`). `XOpenIM`/`XCreateIC` with pre-edit callbacks, `XFilterEvent`
+  ahead of the translation switch, `Xutf8LookupString` for committed text, and `XSetICFocus`/
+  `XUnsetICFocus` following the window focus. A pre-edit arrives as `EventKind::TextEditing` with
+  the caret in bytes, so an editor can underline it before it commits. `supportsTextComposition()`
+  answers whether this *session* found an input method: an `Xvfb` says no and the keysym path takes
+  over, while the same binary on a desktop says yes. The XCB backend answers false and says why -
+  XIM is a libX11 API and it deliberately does not link Xlib.
+- **Physical keys** (`Sph::Scancode`). `KeyCode` names keys whose meaning survives a layout change;
+  the letters, digits and punctuation do not, so `KeyEvent::scancode` names the *position* using the
+  evdev numbering. An X server on Linux numbers its keycodes `evdev + 8`, so `SphX11Keysyms.hpp`
+  maps with a subtraction and falls back to the unshifted keysym for a server that does not. A game
+  binds `Scancode::W` and gets the same physical key on AZERTY; a text field keeps reading
+  `KeyEvent::code` and `TextEvent`.
+- **Scripted input** (`Sph::InputScript`). A small text grammar - `key w down`, `text "hello"`,
+  `move`, `click`, `wheel`, `resize`, `wait`, `close` - parsed strictly (a bad line names its line
+  number) and replayed through `Window::injectEvent`. Replay is post-translation, so it proves what
+  a host does with an event without needing a display, which is what makes the demo and test paths
+  deterministic; the `Sepha/Platform/` tests that drive real server input are the ones that prove
+  the translation.

@@ -111,6 +111,10 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Gates the `TextEvent`s produced from `AKeyEvent`s. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Always false here: this backend has no input method wired up. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event. */
 	bool pollEvent(Event& event) override;
 	/** @brief Sleeps: Android has no event queue to wait on, the host forwards input. */

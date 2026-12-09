@@ -635,6 +635,18 @@ void CocoaWindow::setTextInputEnabled(bool enabled)
 	// `NSTextInputClient`, which is on the module TODO list.
 }
 
+bool CocoaWindow::supportsTextComposition() const
+{
+	// Composition needs an `NSTextInputClient` implementation, which this backend does
+	// not have yet.
+	return false;
+}
+
+void CocoaWindow::injectEvent(const Event& event)
+{
+	impl->ready.push_back(event);
+}
+
 bool CocoaWindow::pollEvent(Event& event)
 {
 	if (!isValid()) {

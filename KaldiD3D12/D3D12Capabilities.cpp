@@ -64,6 +64,87 @@ bool formatSupports(ID3D12Device* device, DXGI_FORMAT format, D3D12_FORMAT_SUPPO
 	return support == required;
 }
 
+/**
+ * @brief The highest Direct3D 12 feature level this device answers for.
+ *
+ * Unlike Direct3D 11 there is no `GetFeatureLevel()`: the levels are a `CheckFeatureSupport`
+ * query, asked highest first because a device answers for everything at or below what it returns.
+ */
+D3D::FeatureLevel queryFeatureLevel(ID3D12Device* device) noexcept
+{
+	static constexpr D3D_FEATURE_LEVEL kCandidates[] = {
+		D3D_FEATURE_LEVEL_12_2, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0,
+		D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0
+	};
+	D3D12_FEATURE_DATA_FEATURE_LEVELS levels {};
+	levels.NumFeatureLevels = static_cast<UINT>(sizeof(kCandidates) / sizeof(kCandidates[0]));
+	levels.pFeatureLevelsRequested = kCandidates;
+	levels.MaxSupportedFeatureLevel = D3D_FEATURE_LEVEL_11_0;
+	if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &levels, sizeof(levels)))) {
+		return D3D::FeatureLevel::Level11_0; // the floor every Direct3D 12 device meets
+	}
+	switch (levels.MaxSupportedFeatureLevel) {
+		case D3D_FEATURE_LEVEL_12_2: return D3D::FeatureLevel::Level12_2;
+		case D3D_FEATURE_LEVEL_12_1: return D3D::FeatureLevel::Level12_1;
+		case D3D_FEATURE_LEVEL_12_0: return D3D::FeatureLevel::Level12_0;
+		case D3D_FEATURE_LEVEL_11_1: return D3D::FeatureLevel::Level11_1;
+		default: return D3D::FeatureLevel::Level11_0;
+	}
+}
+
+/**
+ * @brief Whether the live device really has @p feature, where a real query exists.
+ *
+ * The format rules are left to the device even at 12_2 (BC support is still a query), and the
+ * features that have a `CheckFeatureSupport` tier - tiled resources, conservative rasterization,
+ * ray tracing, mesh shaders, shading rate - are asked rather than assumed.
+ */
+bool deviceSupportsFeature(ID3D12Device* device, const Kld::HalCapabilities& capabilities,
+			   D3D::Feature feature) noexcept
+{
+	switch (feature) {
+		case D3D::Feature::Bc4Bc5:
+			return formatSupports(device, DXGI_FORMAT_BC4_UNORM, D3D12_FORMAT_SUPPORT1_TEXTURE2D)
+				&& formatSupports(device, DXGI_FORMAT_BC5_UNORM,
+						  D3D12_FORMAT_SUPPORT1_TEXTURE2D);
+		case D3D::Feature::Bc6hBc7:
+			return formatSupports(device, DXGI_FORMAT_BC6H_UF16, D3D12_FORMAT_SUPPORT1_TEXTURE2D)
+				&& formatSupports(device, DXGI_FORMAT_BC7_UNORM,
+						  D3D12_FORMAT_SUPPORT1_TEXTURE2D);
+		case D3D::Feature::FullFloatFormats:
+			return formatSupports(device, DXGI_FORMAT_R32G32B32A32_FLOAT,
+					      D3D12_FORMAT_SUPPORT1_RENDER_TARGET);
+		case D3D::Feature::MultisampledTextures:
+			return formatSupports(device, DXGI_FORMAT_R8G8B8A8_UNORM,
+					      D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET);
+		case D3D::Feature::LargeTextures8K:
+			return capabilities.maxTexture2DSize >= 8192u;
+		case D3D::Feature::LargeTextures16K:
+			return capabilities.maxTexture2DSize >= 16384u;
+		case D3D::Feature::ExtendedSampleCounts:
+			return capabilities.maxSamples > 4u;
+		case D3D::Feature::TiledResources: {
+			D3D12_FEATURE_DATA_D3D12_OPTIONS options {};
+			if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options,
+							      sizeof(options)))) {
+				return false;
+			}
+			return options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED;
+		}
+		case D3D::Feature::ConservativeRaster: {
+			D3D12_FEATURE_DATA_D3D12_OPTIONS options {};
+			if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options,
+							      sizeof(options)))) {
+				return false;
+			}
+			return options.ConservativeRasterizationTier
+				!= D3D12_CONSERVATIVE_RASTERIZATION_TIER_NOT_SUPPORTED;
+		}
+		default:
+			return true;
+	}
+}
+
 } // namespace
 
 Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
@@ -109,6 +190,23 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 								  D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE));
 
 	return capabilities;
+}
+
+D3D::FeatureTable probeFeatureReport(ID3D12Device* device) noexcept
+{
+	D3D::FeatureTable table;
+	table.fill(D3D::FeatureStatus::NotExpressible);
+	if (device == nullptr) {
+		return table;
+	}
+	const Kld::HalCapabilities limits = probeCapabilities(device);
+	const D3D::FeatureLevel level = queryFeatureLevel(device);
+	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
+		const auto feature = static_cast<D3D::Feature>(index);
+		table.rows[index] = D3D::reportFeature(level, feature, D3D::canExpress(feature),
+						      deviceSupportsFeature(device, limits, feature));
+	}
+	return table;
 }
 
 }

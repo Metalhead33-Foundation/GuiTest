@@ -96,8 +96,26 @@ void NullWindow::setTextInputEnabled(bool enabled)
 	state_.textInputEnabled = enabled;
 }
 
+bool NullWindow::supportsTextComposition() const
+{
+	// There is no system to ask, so there is nothing to compose with.
+	return false;
+}
+
+void NullWindow::injectEvent(const Event& event)
+{
+	ready_.push_back(event);
+}
+
 bool NullWindow::pollEvent(Event& event)
 {
+	// Injected events first, in the order a host fed them: this window has no system to
+	// produce any of its own.
+	if (!ready_.empty()) {
+		event = ready_.front();
+		ready_.pop_front();
+		return true;
+	}
 	// One close request, one event: the flag is cleared so a host that keeps polling does not
 	// see the same Quit forever and cannot tell it apart from a second request.
 	if (!state_.quitRequested) {

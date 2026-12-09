@@ -666,6 +666,18 @@ void Win32Window::setTextInputEnabled(bool enabled)
 	// the module TODO list.
 }
 
+bool Win32Window::supportsTextComposition() const
+{
+	// IME composition needs a `WM_IME_*` handler and an input context attached to the
+	// window; `WM_CHAR` alone delivers committed characters only.
+	return false;
+}
+
+void Win32Window::injectEvent(const Event& event)
+{
+	impl_->ready.push_back(event);
+}
+
 bool Win32Window::pollEvent(Event& event)
 {
 	if (!isValid()) {

@@ -88,6 +88,10 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Gates @ref TextEvent delivery. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Always false here: this backend has no input method wired up. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Dispatches pending protocol events and drains one translated event. */
 	bool pollEvent(Event& event) override;
 	/** @brief Waits on the connection socket, then dispatches. */

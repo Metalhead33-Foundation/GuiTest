@@ -98,7 +98,12 @@ public:
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
 	/** @brief Bookkeeping only: XIM composition is not wired up yet. */
+	/** @brief Toggles composition and moves the input-context focus with it. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief True when an input method answered `XOpenIM` for this session. */
+	bool supportsTextComposition() const override;
+	/** @brief Queues an already-translated event for the next poll. */
+	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */
 	bool pollEvent(Event& event) override;
 	/** @brief Waits on the display connection, then drains. */

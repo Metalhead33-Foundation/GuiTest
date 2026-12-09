@@ -8,9 +8,56 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Sepha/Platform/SphNullWindow.hpp>
+#include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <Sepha/SphInputScript.hpp>
 #include <Sepha/SphWindowFactory.hpp>
 #include <cstring>
+#include <stdexcept>
 #include <type_traits>
+
+TEST_CASE("Scancodes name positions and reject the gaps", "[sepha][input]")
+{
+	// The values are evdev's, which is also the physical order of the layout, so the digit row
+	// that ends at D0 is the one discontinuity worth pinning.
+	CHECK(static_cast<std::uint16_t>(Sph::Scancode::Escape) == 1);
+	CHECK(static_cast<std::uint16_t>(Sph::Scancode::A) == 30);
+	CHECK(static_cast<std::uint16_t>(Sph::Scancode::Z) == 44);
+	CHECK(static_cast<std::uint16_t>(Sph::Scancode::D0) == 11);
+	CHECK(static_cast<std::uint16_t>(Sph::Scancode::Space) == 57);
+	CHECK(static_cast<std::uint16_t>(Sph::Scancode::F12) == 88);
+
+	CHECK(Sph::isNamedScancode(Sph::Scancode::A));
+	CHECK(Sph::isNamedScancode(Sph::Scancode::Menu));
+	CHECK_FALSE(Sph::isNamedScancode(Sph::Scancode::Unknown));
+	// 89..95 and 112..124 are the console and ACPI ranges a 104-key board does not have.
+	CHECK_FALSE(Sph::isNamedScancode(static_cast<Sph::Scancode>(92)));
+	CHECK_FALSE(Sph::isNamedScancode(static_cast<Sph::Scancode>(120)));
+}
+
+TEST_CASE("An X11 keycode becomes a position, with the keysym as the fallback", "[sepha][input]")
+{
+	// A Linux X server numbers keycodes as `evdev + 8`, so that subtraction is the whole mapping:
+	// 38 is the physical A, whatever the layout prints on it.
+	CHECK(Sph::x11::scancodeFromX11Keycode(38, 0) == Sph::Scancode::A);
+	CHECK(Sph::x11::scancodeFromX11Keycode(9, 0) == Sph::Scancode::Escape);
+	CHECK(Sph::x11::scancodeFromX11Keycode(65, 0) == Sph::Scancode::Space);
+	// A keycode outside the evdev range - a server elsewhere - is answered from the unshifted
+	// keysym instead, and an unknown code answers Unknown rather than a wrong key.
+	CHECK(Sph::x11::scancodeFromX11Keycode(200, 'q') == Sph::Scancode::Q);
+	CHECK(Sph::x11::scancodeFromX11Keycode(200, 0) == Sph::Scancode::Unknown);
+
+	// The keysym path on its own, including the digit row's wrap at zero.
+	CHECK(Sph::x11::scancodeFromKeysym('1') == Sph::Scancode::D1);
+	CHECK(Sph::x11::scancodeFromKeysym('0') == Sph::Scancode::D0);
+	CHECK(Sph::x11::scancodeFromKeysym('a') == Sph::Scancode::A);
+	CHECK(Sph::x11::scancodeFromKeysym('A') == Sph::Scancode::A);
+	CHECK(Sph::x11::scancodeFromKeysym(0xff0d) == Sph::Scancode::Enter);
+	CHECK(Sph::x11::scancodeFromKeyCode(Sph::KeyCode::F11) == Sph::Scancode::F11);
+	CHECK(Sph::x11::scancodeFromKeyCode(Sph::KeyCode::RightControl) == Sph::Scancode::RightControl);
+	// Letters have no layout-independent name, which is the whole reason Scancode exists.
+	CHECK(Sph::x11::scancodeFromKeyCode(Sph::KeyCode::Unknown) == Sph::Scancode::Unknown);
+}
+
 
 TEST_CASE("A window descriptor has usable defaults", "[sepha][window]")
 {
@@ -65,6 +112,114 @@ TEST_CASE("createNativeWindow reports a missing backend and a missing server dif
 	if (native != nullptr) {
 		CHECK(native->isValid());
 	}
+}
+
+TEST_CASE("An input script parses into steps in order", "[sepha][input]")
+{
+	const Sph::InputScript script = Sph::InputScript::parse(
+		"# a comment, and a blank line follows\n"
+		"\n"
+		"resize 640 480\n"
+		"key w down\n"
+		"key w up\n"
+		"text \"hello, world\"\n"
+		"move 100 120\n"
+		"click right\n"
+		"wheel 0 1\n"
+		"wait 16\n"
+		"close\n");
+	const std::vector<Sph::InputStep>& steps = script.steps();
+	REQUIRE(steps.size() == 9);
+
+	CHECK(steps[0].kind == Sph::InputStep::Kind::Resize);
+	CHECK(steps[0].size.width == 640);
+	CHECK(steps[0].size.height == 480);
+
+	// `key w` is a *position*: it carries the scancode and no named code, because `w` has no
+	// layout-independent meaning.
+	CHECK(steps[1].kind == Sph::InputStep::Kind::Event);
+	CHECK(steps[1].event.kind == Sph::EventKind::Key);
+	CHECK(steps[1].event.key.scancode == Sph::Scancode::W);
+	CHECK(steps[1].event.key.code == Sph::KeyCode::Unknown);
+	CHECK(steps[1].event.key.pressed);
+	CHECK_FALSE(steps[2].event.key.pressed);
+
+	CHECK(steps[3].event.kind == Sph::EventKind::Text);
+	CHECK(steps[3].event.text.length == 12);
+	CHECK(std::string_view(steps[3].event.text.text, steps[3].event.text.length)
+	      == "hello, world");
+
+	CHECK(steps[4].event.mouseMove.x == 100);
+	CHECK(steps[4].event.mouseMove.y == 120);
+	CHECK(steps[5].event.mouseButton.button == Sph::MouseButton::Right);
+	CHECK(steps[6].event.mouseWheel.deltaY == 1.0f);
+	CHECK(steps[7].kind == Sph::InputStep::Kind::Wait);
+	CHECK(steps[7].milliseconds == 16);
+	CHECK(steps[8].kind == Sph::InputStep::Kind::Close);
+}
+
+TEST_CASE("An input script refuses what it cannot understand", "[sepha][input]")
+{
+	// Naming the line is the point: a demo that silently skipped half its instructions would be
+	// worse than one that refused to start.
+	CHECK_THROWS_AS(Sph::InputScript::parse("jump 3\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("key notakey\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("key\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("text \"unterminated\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("wait -5\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("resize wide 480\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("click sideways\n"), std::invalid_argument);
+
+	try {
+		Sph::InputScript::parse("resize 10 10\nbogus\n");
+		FAIL("the parser accepted an unknown command");
+	} catch (const std::invalid_argument& error) {
+		CHECK(std::string_view(error.what()).find("line 2") != std::string_view::npos);
+	}
+}
+
+TEST_CASE("A replayed script drives the window through its own interface", "[sepha][input]")
+{
+	// The null window is the one backend where injection is the whole event stream, which makes
+	// this the deterministic test of the replay loop - no display, no server, no human.
+	Sph::WindowDescriptor descriptor;
+	descriptor.size = Sph::Extent { 320, 240 };
+	Sph::NullWindow window(descriptor);
+
+	const Sph::InputScript script = Sph::InputScript::parse(
+		"resize 800 600\n"
+		"key a down\n"
+		"key a up\n"
+		"text \"hi\"\n"
+		"textediting \"pre\"\n"
+		"close\n");
+	script.play(window);
+
+	CHECK(window.clientSize().width == 800);
+
+	Sph::Event event;
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::Key);
+	CHECK(event.key.scancode == Sph::Scancode::A);
+	CHECK(event.key.pressed);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::Key);
+	CHECK_FALSE(event.key.pressed);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::Text);
+	CHECK(std::string_view(event.text.text, event.text.length) == "hi");
+
+	// A pre-edit reaches a host as its own event, so an overlay can draw it before it commits.
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::TextEditing);
+	CHECK(std::string_view(event.textEditing.text, event.textEditing.length) == "pre");
+	CHECK(event.textEditing.cursor == -1);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::Quit);
+	CHECK_FALSE(window.pollEvent(event));
 }
 
 TEST_CASE("The null window records what it is told and has no drawable", "[sepha][window]")

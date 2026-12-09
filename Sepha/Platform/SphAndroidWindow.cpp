@@ -397,6 +397,18 @@ void AndroidWindow::setTextInputEnabled(bool enabled)
 	state_.textInputEnabled = enabled;
 }
 
+bool AndroidWindow::supportsTextComposition() const
+{
+	// Composition needs the Java `InputConnection` bridge, which this backend does not
+	// have yet.
+	return false;
+}
+
+void AndroidWindow::injectEvent(const Event& event)
+{
+	impl_->ready.push_back(event);
+}
+
 bool AndroidWindow::pollEvent(Event& event)
 {
 	if (impl_ == nullptr || impl_->ready.empty()) {

@@ -182,9 +182,17 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 		: 0;
 	const x11::X11KeyTranslation key = x11::translateKeysym(static_cast<std::uint32_t>(keysym));
 
+	// The unshifted symbol names the physical position; it is only consulted when the keycode
+	// is not the `evdev + 8` an X server on Linux reports.
+	const xcb_keysym_t unshifted = symbols != nullptr
+		? xcb_key_symbols_get_keysym(symbols, event.detail, 0)
+		: 0;
+
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
 	keyEvent.key.code = key.code;
+	keyEvent.key.scancode = x11::scancodeFromX11Keycode(event.detail,
+							      static_cast<std::uint32_t>(unshifted));
 	keyEvent.key.character = key.character;
 	keyEvent.key.modifiers = modifiers;
 	keyEvent.key.pressed = pressed;
@@ -643,6 +651,18 @@ void XcbWindow::setCursorVisible(bool visible)
 void XcbWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
+}
+
+bool XcbWindow::supportsTextComposition() const
+{
+	// XIM is an Xlib API and this backend deliberately does not link Xlib, so there is
+	// no input context to compose with.
+	return false;
+}
+
+void XcbWindow::injectEvent(const Event& event)
+{
+	impl_->ready.push_back(event);
 }
 
 bool XcbWindow::pollEvent(Event& event)

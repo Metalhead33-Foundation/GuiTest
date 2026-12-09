@@ -24,6 +24,64 @@ namespace D3D11 {
 
 namespace {
 
+/** @brief The nearest HAL feature class for a Direct3D 11 device. */
+D3D::FeatureLevel featureLevelFromD3D(D3D_FEATURE_LEVEL level) noexcept
+{
+	switch (level) {
+		case D3D_FEATURE_LEVEL_9_1: return D3D::FeatureLevel::Level9_3;
+		case D3D_FEATURE_LEVEL_9_2: return D3D::FeatureLevel::Level9_3;
+		case D3D_FEATURE_LEVEL_9_3: return D3D::FeatureLevel::Level9_3;
+		case D3D_FEATURE_LEVEL_10_0: return D3D::FeatureLevel::Level10_0;
+		case D3D_FEATURE_LEVEL_10_1: return D3D::FeatureLevel::Level10_1;
+		case D3D_FEATURE_LEVEL_11_0: return D3D::FeatureLevel::Level11_0;
+		case D3D_FEATURE_LEVEL_11_1: return D3D::FeatureLevel::Level11_1;
+		case D3D_FEATURE_LEVEL_12_0: return D3D::FeatureLevel::Level12_0;
+		case D3D_FEATURE_LEVEL_12_1: return D3D::FeatureLevel::Level12_1;
+		case D3D_FEATURE_LEVEL_12_2: return D3D::FeatureLevel::Level12_2;
+		default: return D3D::FeatureLevel::Unknown;
+	}
+}
+
+/**
+ * @brief Whether the live device really has @p feature, where a query exists.
+ *
+ * Everything a feature level *guarantees* answers `true` here without a call - the level is the
+ * answer - and only the features the format rules leave to the device are actually asked.
+ */
+bool deviceSupportsFeature(ID3D11Device* device, const Kld::HalCapabilities& capabilities,
+			   D3D::Feature feature) noexcept
+{
+	switch (feature) {
+		case D3D::Feature::Bc4Bc5:
+			return formatSupports(device, DXGI_FORMAT_BC4_UNORM, D3D11_FORMAT_SUPPORT_TEXTURE2D)
+				&& formatSupports(device, DXGI_FORMAT_BC5_UNORM,
+						  D3D11_FORMAT_SUPPORT_TEXTURE2D);
+		case D3D::Feature::Bc6hBc7:
+			return formatSupports(device, DXGI_FORMAT_BC6H_UF16, D3D11_FORMAT_SUPPORT_TEXTURE2D)
+				&& formatSupports(device, DXGI_FORMAT_BC7_UNORM,
+						  D3D11_FORMAT_SUPPORT_TEXTURE2D);
+		case D3D::Feature::FullFloatFormats:
+			return formatSupports(device, DXGI_FORMAT_R32G32B32A32_FLOAT,
+					      D3D11_FORMAT_SUPPORT_RENDER_TARGET);
+		case D3D::Feature::GeneralRenderTargets:
+			return formatSupports(device, DXGI_FORMAT_R8G8B8A8_UNORM,
+					      D3D11_FORMAT_SUPPORT_RENDER_TARGET);
+		case D3D::Feature::MultisampledTextures:
+			return formatSupports(device, DXGI_FORMAT_R8G8B8A8_UNORM,
+					      D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET);
+		case D3D::Feature::LargeTextures8K:
+			return capabilities.maxTexture2DSize >= 8192u;
+		case D3D::Feature::LargeTextures16K:
+			return capabilities.maxTexture2DSize >= 16384u;
+		case D3D::Feature::ExtendedSampleCounts:
+			return capabilities.maxSamples > 4u;
+		case D3D::Feature::TextureArrays:
+			return capabilities.maxTextureArrayLayers > 1u;
+		default:
+			return true;
+	}
+}
+
 /** @brief Highest MSAA sample count an RGBA8 render target accepts; 1 when none. */
 std::uint32_t highestSampleCount(ID3D11Device* device) noexcept
 {
@@ -92,6 +150,25 @@ Kld::HalCapabilities probeCapabilities(ID3D11Device* device) noexcept
 		formatSupports(device, DXGI_FORMAT_BC3_UNORM, D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);
 
 	return capabilities;
+}
+
+D3D::FeatureTable probeFeatureReport(ID3D11Device* device) noexcept
+{
+	D3D::FeatureTable table;
+	table.fill(D3D::FeatureStatus::NotExpressible);
+	if (device == nullptr) {
+		return table;
+	}
+	// The limits come from the same read-only probe the capability snapshot uses, so the two
+	// answers cannot disagree about what this device can hold.
+	const Kld::HalCapabilities limits = probeCapabilities(device);
+	const D3D::FeatureLevel level = featureLevelFromD3D(device->GetFeatureLevel());
+	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
+		const auto feature = static_cast<D3D::Feature>(index);
+		table.rows[index] = D3D::reportFeature(level, feature, D3D::canExpress(feature),
+						      deviceSupportsFeature(device, limits, feature));
+	}
+	return table;
 }
 
 }
