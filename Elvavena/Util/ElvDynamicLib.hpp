@@ -168,6 +168,25 @@ public:
 	}
 };
 
+/**
+ * @brief Pins an already-loaded module so it can never be unmapped.
+ *
+ * A module is pinned by asking the loader to keep its pages for the life of the process, without
+ * loading anything that is not loaded already. The need is concrete and was a crash: a graphics
+ * driver registers per-display teardown hooks through the windowing library (`XESetCloseDisplay`
+ * is the X11 one), so a `dlclose` of the driver followed by `XCloseDisplay` calls a function
+ * pointer into unmapped memory. Pinning the driver makes every teardown order safe, including the
+ * ones this tree does not control - a host is free to `dlclose` a backend before it destroys its
+ * window.
+ *
+ * @param name Module name as the loader knows it (`libGL.so.1`, `libEGL.so.1`, ...).
+ * @return True when a loaded module of that name was found and pinned.
+ * @note Nothing is loaded: a name that is not already resident returns @c false. On Windows the
+ *       equivalent is `GetModuleHandleEx` with `GET_MODULE_HANDLE_EX_FLAG_PIN`; on a platform with
+ *       neither, this returns @c false and the caller carries on unpinned.
+ */
+MH_UTIL_API bool retainLoadedModule(const char* name) noexcept;
+
 }
 }
 #endif // DYNAMICLIB_HPP

@@ -9,7 +9,6 @@
  */
 #include "SphXcbWindow.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
-#include <X11/Xlib.h>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
 #include <cstdint>
@@ -123,14 +122,6 @@ struct XcbWindow::Impl {
 	xcb_atom_t utf8String = XCB_ATOM_NONE;
 	/** @brief 1x1 blank cursor; created the first time the pointer is hidden. */
 	xcb_cursor_t blankCursor = XCB_CURSOR_NONE;
-	/**
-	 * @brief Xlib connection opened only so a renderer gets a `Display*`.
-	 *
-	 * Nothing in this backend sends a request through it: no window, no events, no properties.
-	 * It exists because GLX and `VK_KHR_xlib_surface` take a `Display*`, and no supported API
-	 * accepted an xcb connection instead.
-	 */
-	Display* xlib = nullptr;
 	/** @brief Translated events waiting for the host. */
 	std::deque<Event> ready;
 	/** @brief Last keycode seen, for detectable auto-repeat. */
@@ -444,11 +435,6 @@ XcbWindow::~XcbWindow()
 	if (impl_->window != XCB_WINDOW_NONE) {
 		xcb_destroy_window(impl_->connection, impl_->window);
 	}
-	// The Xlib connection is only ever a renderer's handle, so it goes first: whatever drew into
-	// the window is done with it by the time the window itself is destroyed.
-	if (impl_->xlib != nullptr) {
-		XCloseDisplay(impl_->xlib);
-	}
 	xcb_disconnect(impl_->connection);
 }
 
@@ -459,7 +445,7 @@ const char* XcbWindow::backendName() const noexcept
 
 Kld::WindowSystem XcbWindow::system() const noexcept
 {
-	return Kld::WindowSystem::X11;
+	return Kld::WindowSystem::Xcb;
 }
 
 bool XcbWindow::isValid() const noexcept
@@ -476,18 +462,11 @@ Kld::SystemWindowInfo XcbWindow::nativeWindowInfo() const
 		info.unsupportedReason = "the XCB window was not created";
 		return info;
 	}
-	// Opened once, on first use, and never used for a request of our own: it is the handle a GLX
-	// or Vulkan-xlib renderer needs and an xcb connection is not one.
-	if (impl_->xlib == nullptr) {
-		impl_->xlib = XOpenDisplay(nullptr);
-	}
-	if (impl_->xlib == nullptr) {
-		info.unsupportedReason =
-			"the Xlib connection a renderer needs could not be opened for this XCB window";
-		return info;
-	}
-	info.system = Kld::WindowSystem::X11;
-	info.display = impl_->xlib;
+	// The connection and the window id, exactly as an XCB-native renderer wants them:
+	// `EGL_EXT_platform_xcb` takes the connection, `VK_KHR_xcb_surface` takes both. A GLX renderer
+	// opens its own Xlib connection to the same server, which is its business and not this one's.
+	info.system = Kld::WindowSystem::Xcb;
+	info.display = impl_->connection;
 	info.window = reinterpret_cast<void*>(static_cast<uintptr_t>(impl_->window));
 	return info;
 }

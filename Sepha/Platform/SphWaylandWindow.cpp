@@ -1,0 +1,759 @@
+/**
+ * @file SphWaylandWindow.cpp
+ * @brief The Wayland backend: `xdg-shell` for the window, `wl_seat` and xkbcommon for input.
+ *
+ * @warning Built on this repository's host but **not exercised**: there is no compositor on an X11
+ *          machine. `Sepha.pro` compiles it when the Wayland development packages are present.
+ */
+#include "SphWaylandWindow.hpp"
+#include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <wayland-client.h>
+#include <wayland-egl.h>
+#include <xkbcommon/xkbcommon.h>
+#include "xdg-shell-client-protocol.h"
+#include <sys/mman.h>
+#include <unistd.h>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <poll.h>
+#include <stdexcept>
+#include <string>
+
+namespace Sph {
+namespace {
+
+/**
+ * @brief Maps the xkb modifier state to Sepha's bits.
+ *
+ * xkbcommon answers by *name*, so the four bits this layer cares about are the four names every
+ * keymap defines; anything else a layout adds is not a modifier a widget would recognise.
+ */
+KeyModifiers modifiersFromXkb(xkb_state* state) noexcept
+{
+	KeyModifiers modifiers = 0;
+	if (state == nullptr) {
+		return modifiers;
+	}
+	const auto active = [state](const char* name) {
+		return xkb_state_mod_name_is_active(state, name, XKB_STATE_MODS_EFFECTIVE) > 0;
+	};
+	if (active(XKB_MOD_NAME_SHIFT)) modifiers |= static_cast<KeyModifiers>(KeyModifier::Shift);
+	if (active(XKB_MOD_NAME_CTRL)) modifiers |= static_cast<KeyModifiers>(KeyModifier::Control);
+	if (active(XKB_MOD_NAME_ALT)) modifiers |= static_cast<KeyModifiers>(KeyModifier::Alt);
+	if (active(XKB_MOD_NAME_LOGO)) modifiers |= static_cast<KeyModifiers>(KeyModifier::Super);
+	return modifiers;
+}
+
+}
+
+/** @brief Protocol objects, the xkb state and the translated-event queue. */
+struct WaylandWindow::Impl {
+	/** @brief Connection to the compositor. */
+	wl_display* display = nullptr;
+	/** @brief Global discovery. */
+	wl_registry* registry = nullptr;
+	/** @brief Creates surfaces. */
+	wl_compositor* compositor = nullptr;
+	/** @brief Shared memory, for the null buffer `hide()` commits. */
+	wl_shm* shm = nullptr;
+	/** @brief The seat carrying keyboard and pointer. */
+	wl_seat* seat = nullptr;
+	/** @brief Keyboard interface, once the seat has one. */
+	wl_keyboard* keyboard = nullptr;
+	/** @brief Pointer interface, once the seat has one. */
+	wl_pointer* pointer = nullptr;
+	/** @brief The shell that gives a surface its window role. */
+	xdg_wm_base* wmBase = nullptr;
+	/** @brief The surface. */
+	wl_surface* surface = nullptr;
+	/** @brief Its `xdg_surface` role (configure cycle). */
+	xdg_surface* xdgSurface = nullptr;
+	/** @brief Its `xdg_toplevel` role (title, size, fullscreen). */
+	xdg_toplevel* toplevel = nullptr;
+	/** @brief EGL's wrapper around @ref surface. */
+	wl_egl_window* eglWindow = nullptr;
+	/** @brief xkbcommon context, keymap and live state. */
+	xkb_context* xkbContext = nullptr;
+	/** @brief The keymap the compositor sent. */
+	xkb_keymap* xkbKeymap = nullptr;
+	/** @brief The live state for that keymap. */
+	xkb_state* xkbState = nullptr;
+	/** @brief Owning object's state. */
+	WindowState* state = nullptr;
+	/** @brief Translated events waiting for the host. */
+	std::deque<Event> ready;
+	/** @brief True once the first configure was acknowledged. */
+	bool configured = false;
+	/** @brief Last key code seen, so a held key can be reported as a repeat. */
+	std::uint32_t lastKey = 0;
+	/** @brief True when the last key event was a press. */
+	bool lastWasPress = false;
+	/** @brief Where the pointer was, so a move can report a delta. */
+	int lastPointerX = 0;
+	/** @brief See @ref lastPointerX. */
+	int lastPointerY = 0;
+	/** @brief True once a pointer motion has been seen. */
+	bool hasPointer = false;
+
+	/** @brief Marks the surface configured and emits the new extent. */
+	void applyConfigure(int32_t width, int32_t height);
+	/** @brief Translates and queues one key event. */
+	void handleKey(std::uint32_t key, bool pressed);
+	/** @brief Records a button press or release and queues it. */
+	void handleButton(std::uint32_t button, bool pressed);
+	/** @brief Builds the xkb state from a keymap string. */
+	void installKeymap(const char* data, std::size_t size);
+
+	// Wayland takes plain C function pointers, and a static member function is exactly that while
+	// still being able to see this private nested type.
+	static void onRegistryGlobal(void*, wl_registry*, std::uint32_t, const char*, std::uint32_t);
+	static void onRegistryRemove(void*, wl_registry*, std::uint32_t);
+	static void onPing(void*, xdg_wm_base*, std::uint32_t);
+	static void onSurfaceConfigure(void*, xdg_surface*, std::uint32_t);
+	static void onToplevelConfigure(void*, xdg_toplevel*, std::int32_t, std::int32_t, wl_array*);
+	static void onToplevelClose(void*, xdg_toplevel*);
+	static void onSeatCapabilities(void*, wl_seat*, std::uint32_t);
+	static void onKeyboardKeymap(void*, wl_keyboard*, std::uint32_t, std::int32_t, std::uint32_t);
+	static void onKeyboardEnter(void*, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*);
+	static void onKeyboardLeave(void*, wl_keyboard*, std::uint32_t, wl_surface*);
+	static void onKeyboardKey(void*, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t,
+				  std::uint32_t);
+	static void onKeyboardModifiers(void*, wl_keyboard*, std::uint32_t, std::uint32_t,
+					std::uint32_t, std::uint32_t, std::uint32_t);
+	static void onKeyboardRepeatInfo(void*, wl_keyboard*, std::int32_t, std::int32_t);
+	static void onPointerEnter(void*, wl_pointer*, std::uint32_t, wl_surface*, wl_fixed_t,
+				   wl_fixed_t);
+	static void onPointerLeave(void*, wl_pointer*, std::uint32_t, wl_surface*);
+	static void onPointerMotion(void*, wl_pointer*, std::uint32_t, wl_fixed_t, wl_fixed_t);
+	static void onPointerButton(void*, wl_pointer*, std::uint32_t, std::uint32_t, std::uint32_t,
+				    std::uint32_t);
+	static void onPointerAxis(void*, wl_pointer*, std::uint32_t, std::uint32_t, wl_fixed_t);
+
+	/** @brief Casts a listener's `data` back to this type. */
+	static Impl* from(void* data) noexcept { return static_cast<Impl*>(data); }
+	/** @brief The `wl_registry` listener table. */
+	static const wl_registry_listener registryListener;
+	/** @brief The `xdg_wm_base` listener table (ping). */
+	static const xdg_wm_base_listener wmBaseListener;
+	/** @brief The `xdg_surface` listener table (configure). */
+	static const xdg_surface_listener surfaceListener;
+	/** @brief The `xdg_toplevel` listener table (configure, close). */
+	static const xdg_toplevel_listener toplevelListener;
+	/** @brief The `wl_seat` listener table (capabilities). */
+	static const wl_seat_listener seatListener;
+	/** @brief The `wl_keyboard` listener table. */
+	static const wl_keyboard_listener keyboardListener;
+	/** @brief The `wl_pointer` listener table. */
+	static const wl_pointer_listener pointerListener;
+};
+
+const wl_registry_listener WaylandWindow::Impl::registryListener = {
+	&WaylandWindow::Impl::onRegistryGlobal, &WaylandWindow::Impl::onRegistryRemove };
+const xdg_wm_base_listener WaylandWindow::Impl::wmBaseListener = { &WaylandWindow::Impl::onPing };
+const xdg_surface_listener WaylandWindow::Impl::surfaceListener = {
+	&WaylandWindow::Impl::onSurfaceConfigure };
+const xdg_toplevel_listener WaylandWindow::Impl::toplevelListener = {
+	&WaylandWindow::Impl::onToplevelConfigure, &WaylandWindow::Impl::onToplevelClose };
+const wl_seat_listener WaylandWindow::Impl::seatListener = {
+	&WaylandWindow::Impl::onSeatCapabilities };
+const wl_keyboard_listener WaylandWindow::Impl::keyboardListener = {
+	&WaylandWindow::Impl::onKeyboardKeymap, &WaylandWindow::Impl::onKeyboardEnter,
+	&WaylandWindow::Impl::onKeyboardLeave, &WaylandWindow::Impl::onKeyboardKey,
+	&WaylandWindow::Impl::onKeyboardModifiers, &WaylandWindow::Impl::onKeyboardRepeatInfo };
+const wl_pointer_listener WaylandWindow::Impl::pointerListener = {
+	&WaylandWindow::Impl::onPointerEnter, &WaylandWindow::Impl::onPointerLeave,
+	&WaylandWindow::Impl::onPointerMotion, &WaylandWindow::Impl::onPointerButton,
+	&WaylandWindow::Impl::onPointerAxis };
+
+void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, std::uint32_t name,
+					   const char* interface, std::uint32_t version)
+{
+	Impl* self = from(data);
+	if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
+		self->compositor = static_cast<wl_compositor*>(wl_registry_bind(
+			registry, name, &wl_compositor_interface, version < 4 ? version : 4));
+	} else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
+		self->shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
+	} else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
+		self->seat = static_cast<wl_seat*>(wl_registry_bind(
+			registry, name, &wl_seat_interface, version < 5 ? version : 5));
+		wl_seat_add_listener(self->seat, &seatListener, self);
+	} else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
+		// Version 1: ping, toplevel configure and close are all this backend uses, and binding
+		// higher would promise callbacks it does not handle.
+		self->wmBase = static_cast<xdg_wm_base*>(
+			wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
+		xdg_wm_base_add_listener(self->wmBase, &wmBaseListener, self);
+	}
+}
+
+void WaylandWindow::Impl::onRegistryRemove(void*, wl_registry*, std::uint32_t)
+{
+	// A global going away cannot be repaired in place; the host sees the connection fail instead.
+}
+
+void WaylandWindow::Impl::onPing(void*, xdg_wm_base* shell, std::uint32_t serial)
+{
+	// Not answering makes the compositor treat the client as unresponsive.
+	xdg_wm_base_pong(shell, serial);
+}
+
+void WaylandWindow::Impl::onSurfaceConfigure(void* data, xdg_surface* surface,
+					     std::uint32_t serial)
+{
+	// The acknowledge is what tells the compositor this configure was seen; without it no frame is
+	// ever shown. The extent itself arrives through the toplevel's configure.
+	xdg_surface_ack_configure(surface, serial);
+	from(data)->applyConfigure(0, 0);
+}
+
+void WaylandWindow::Impl::onToplevelConfigure(void* data, xdg_toplevel*, std::int32_t width,
+					      std::int32_t height, wl_array* states)
+{
+	Impl* self = from(data);
+	bool fullscreen = false;
+	if (states != nullptr) {
+		const auto* values = static_cast<const std::uint32_t*>(states->data);
+		const std::size_t count = states->size / sizeof(std::uint32_t);
+		for (std::size_t index = 0; index < count; ++index) {
+			if (values[index] == XDG_TOPLEVEL_STATE_FULLSCREEN) {
+				fullscreen = true;
+			}
+		}
+	}
+	if (self->state != nullptr) {
+		self->state->fullscreen = fullscreen;
+	}
+	self->applyConfigure(width, height);
+}
+
+void WaylandWindow::Impl::onToplevelClose(void* data, xdg_toplevel*)
+{
+	// The compositor asks; the host decides - the same contract as X11's WM_DELETE_WINDOW.
+	Impl* self = from(data);
+	if (self->state != nullptr) {
+		self->state->quitRequested = true;
+	}
+	Event event;
+	event.kind = EventKind::Quit;
+	self->ready.push_back(event);
+}
+void WaylandWindow::Impl::onSeatCapabilities(void* data, wl_seat* seat, std::uint32_t capabilities)
+{
+	Impl* self = from(data);
+	const bool wantsKeyboard = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+	const bool wantsPointer = (capabilities & WL_SEAT_CAPABILITY_POINTER) != 0;
+	if (wantsKeyboard && self->keyboard == nullptr) {
+		self->keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(self->keyboard, &keyboardListener, self);
+	} else if (!wantsKeyboard && self->keyboard != nullptr) {
+		wl_keyboard_destroy(self->keyboard);
+		self->keyboard = nullptr;
+	}
+	if (wantsPointer && self->pointer == nullptr) {
+		self->pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(self->pointer, &pointerListener, self);
+	} else if (!wantsPointer && self->pointer != nullptr) {
+		wl_pointer_destroy(self->pointer);
+		self->pointer = nullptr;
+	}
+}
+
+void WaylandWindow::Impl::onKeyboardKeymap(void* data, wl_keyboard*, std::uint32_t format,
+					   std::int32_t fd, std::uint32_t size)
+{
+	Impl* self = from(data);
+	if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+		close(fd);
+		return;
+	}
+	void* mapped = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (mapped == MAP_FAILED) {
+		close(fd);
+		return;
+	}
+	self->installKeymap(static_cast<const char*>(mapped), size);
+	munmap(mapped, size);
+	close(fd);
+}
+
+void WaylandWindow::Impl::onKeyboardEnter(void*, wl_keyboard*, std::uint32_t, wl_surface*,
+					  wl_array*)
+{
+	// The compositor tells us which keys are already held; a window that wanted to pre-arm them
+	// would track them here. Nothing in this layer latches state from `enter`.
+}
+
+void WaylandWindow::Impl::onKeyboardLeave(void*, wl_keyboard*, std::uint32_t, wl_surface*)
+{
+	// A leave is where a host releases held keys; the key releases follow on their own.
+}
+
+void WaylandWindow::Impl::onKeyboardKey(void* data, wl_keyboard*, std::uint32_t,
+					std::uint32_t, std::uint32_t key, std::uint32_t keyState)
+{
+	// Wayland key codes are Linux evdev codes, which xkbcommon expects offset by 8.
+	from(data)->handleKey(key, keyState == WL_KEYBOARD_KEY_STATE_PRESSED);
+}
+
+void WaylandWindow::Impl::onKeyboardModifiers(void* data, wl_keyboard*, std::uint32_t,
+					      std::uint32_t depressed, std::uint32_t latched,
+					      std::uint32_t locked, std::uint32_t group)
+{
+	Impl* self = from(data);
+	if (self->xkbState != nullptr) {
+		xkb_state_update_mask(self->xkbState, depressed, latched, locked, 0, 0, group);
+	}
+}
+
+void WaylandWindow::Impl::onKeyboardRepeatInfo(void*, wl_keyboard*, std::int32_t,
+					       std::int32_t)
+{
+	// The compositor reports its repeat rate and delay; `KeyEvent::repeat` comes from the
+	// `wl_keyboard.key` state machine instead, so nothing has to be remembered here.
+}
+void WaylandWindow::Impl::onPointerEnter(void* data, wl_pointer*, std::uint32_t, wl_surface*,
+					 wl_fixed_t x, wl_fixed_t y)
+{
+	Impl* self = from(data);
+	// `enter` already carries a position, and reporting it as a motion keeps a host from having to
+	// special-case the first sample of a gesture.
+	self->lastPointerX = wl_fixed_to_int(x);
+	self->lastPointerY = wl_fixed_to_int(y);
+	self->hasPointer = true;
+}
+
+void WaylandWindow::Impl::onPointerLeave(void* data, wl_pointer*, std::uint32_t, wl_surface*)
+{
+	Impl* self = from(data);
+	self->hasPointer = false;
+}
+
+void WaylandWindow::Impl::onPointerMotion(void* data, wl_pointer*, std::uint32_t, wl_fixed_t x,
+					  wl_fixed_t y)
+{
+	Impl* self = from(data);
+	const int px = wl_fixed_to_int(x);
+	const int py = wl_fixed_to_int(y);
+	Event move;
+	move.kind = EventKind::MouseMove;
+	move.mouseMove.x = px;
+	move.mouseMove.y = py;
+	move.mouseMove.dx = self->hasPointer ? px - self->lastPointerX : 0;
+	move.mouseMove.dy = self->hasPointer ? py - self->lastPointerY : 0;
+	move.mouseMove.modifiers = modifiersFromXkb(self->xkbState);
+	self->lastPointerX = px;
+	self->lastPointerY = py;
+	self->hasPointer = true;
+	self->ready.push_back(move);
+}
+
+void WaylandWindow::Impl::onPointerButton(void* data, wl_pointer*, std::uint32_t,
+					 std::uint32_t, std::uint32_t button, std::uint32_t buttonState)
+{
+	from(data)->handleButton(button, buttonState == WL_POINTER_BUTTON_STATE_PRESSED);
+}
+
+void WaylandWindow::Impl::onPointerAxis(void* data, wl_pointer*, std::uint32_t,
+				       std::uint32_t axis, wl_fixed_t value)
+{
+	Impl* self = from(data);
+	Event wheel;
+	wheel.kind = EventKind::MouseWheel;
+	wheel.mouseWheel.x = self->lastPointerX;
+	wheel.mouseWheel.y = self->lastPointerY;
+	// Wayland's axis values are 256ths of a notch, and a positive value scrolls *down*, which is
+	// the opposite of Sepha's sign, so the negation is the conversion.
+	const float notches = -static_cast<float>(wl_fixed_to_double(value));
+	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		wheel.mouseWheel.deltaY = notches;
+	} else {
+		wheel.mouseWheel.deltaX = notches;
+	}
+	wheel.mouseWheel.modifiers = modifiersFromXkb(self->xkbState);
+	self->ready.push_back(wheel);
+}
+
+void WaylandWindow::Impl::applyConfigure(int32_t width, int32_t height)
+{
+	// A zero extent means "pick one yourself"; the descriptor's hint is what this client picks.
+	if (width > 0 && height > 0 && state != nullptr) {
+		state->size = Extent { width, height };
+	}
+	if (eglWindow != nullptr && state != nullptr) {
+		wl_egl_window_resize(eglWindow, state->size.width, state->size.height, 0, 0);
+	}
+	const bool first = !configured;
+	configured = true;
+	if (state == nullptr) {
+		return;
+	}
+	state->visible = true;
+	Event event;
+	event.kind = EventKind::Window;
+	event.window.kind = WindowEventKind::Resized;
+	event.window.size = state->size;
+	ready.push_back(event);
+	(void)first;
+}
+
+void WaylandWindow::Impl::handleKey(std::uint32_t key, bool pressed)
+{
+	// Wayland key codes are Linux evdev codes, which xkbcommon expects offset by 8.
+	const xkb_keycode_t code = static_cast<xkb_keycode_t>(key + 8);
+	const bool repeated = pressed && lastWasPress && lastKey == key;
+	lastKey = key;
+	lastWasPress = pressed;
+
+	// xkbcommon produces X11 keysyms, so the table the two X11 backends share applies unchanged.
+	const xkb_keysym_t keysym = xkbState != nullptr ? xkb_state_key_get_one_sym(xkbState, code) : 0;
+	const x11::X11KeyTranslation translated =
+		x11::translateKeysym(static_cast<std::uint32_t>(keysym));
+	const KeyModifiers modifiers = modifiersFromXkb(xkbState);
+
+	Event keyEvent;
+	keyEvent.kind = EventKind::Key;
+	keyEvent.key.code = translated.code;
+	keyEvent.key.character = translated.character;
+	keyEvent.key.modifiers = modifiers;
+	keyEvent.key.pressed = pressed;
+	keyEvent.key.repeat = repeated;
+	ready.push_back(keyEvent);
+
+	if (!pressed || state == nullptr || !state->textInputEnabled
+	    || x11::chordConsumesText(modifiers) || xkbState == nullptr) {
+		return;
+	}
+	// The compositor's keymap is what turns a code into text, so xkbcommon is asked directly: that
+	// is what makes a non-Latin layout, a dead key or a compose sequence type correctly.
+	char utf8[maxTextBytes] = {};
+	const int length = xkb_state_key_get_utf8(xkbState, code, utf8, sizeof(utf8));
+	if (length <= 0) {
+		return;
+	}
+	TextEvent text;
+	text.length = static_cast<std::uint8_t>(length < int(maxTextBytes) ? length : int(maxTextBytes));
+	std::memcpy(text.text, utf8, text.length);
+	Event textEvent;
+	textEvent.kind = EventKind::Text;
+	textEvent.text = text;
+	ready.push_back(textEvent);
+}
+
+void WaylandWindow::Impl::handleButton(std::uint32_t button, bool pressed)
+{
+	Event click;
+	click.kind = EventKind::MouseButton;
+	click.mouseButton.x = lastPointerX;
+	click.mouseButton.y = lastPointerY;
+	// Wayland numbers buttons the same way Linux evdev does: 0x110 is the left one.
+	switch (button) {
+		case 0x111: click.mouseButton.button = MouseButton::Right; break;
+		case 0x112: click.mouseButton.button = MouseButton::Middle; break;
+		case 0x113: click.mouseButton.button = MouseButton::Extra1; break;
+		case 0x114: click.mouseButton.button = MouseButton::Extra2; break;
+		default: click.mouseButton.button = MouseButton::Left; break;
+	}
+	click.mouseButton.pressed = pressed;
+	click.mouseButton.clicks = 1;
+	click.mouseButton.modifiers = modifiersFromXkb(xkbState);
+	ready.push_back(click);
+}
+
+void WaylandWindow::Impl::installKeymap(const char* data, std::size_t size)
+{
+	if (data == nullptr || size == 0) {
+		return;
+	}
+	if (xkbContext == nullptr) {
+		xkbContext = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	}
+	if (xkbContext == nullptr) {
+		return;
+	}
+	// The compositor's keymap is NUL-terminated text; the mapped region is not guaranteed to be.
+	const std::string text(data, std::strlen(data));
+	xkb_keymap* keymap = xkb_keymap_new_from_string(xkbContext, text.c_str(),
+					XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (keymap == nullptr) {
+		return;
+	}
+	xkb_state* state = xkb_state_new(keymap);
+	if (state == nullptr) {
+		xkb_keymap_unref(keymap);
+		return;
+	}
+	if (xkbState != nullptr) {
+		xkb_state_unref(xkbState);
+	}
+	if (xkbKeymap != nullptr) {
+		xkb_keymap_unref(xkbKeymap);
+	}
+	xkbKeymap = keymap;
+	xkbState = state;
+}
+WaylandWindow::WaylandWindow(const WindowDescriptor& descriptor)
+	: impl_(std::make_unique<Impl>()), state_(windowStateFrom(descriptor))
+{
+	impl_->state = &state_;
+	impl_->display = wl_display_connect(nullptr);
+	if (impl_->display == nullptr) {
+		throw std::runtime_error(
+			"Sph::WaylandWindow: no compositor is reachable (is WAYLAND_DISPLAY set?)");
+	}
+	impl_->registry = wl_display_get_registry(impl_->display);
+	wl_registry_add_listener(impl_->registry, &Impl::registryListener, impl_.get());
+	// One roundtrip discovers the globals, a second receives the first configure.
+	wl_display_roundtrip(impl_->display);
+	if (impl_->compositor == nullptr || impl_->wmBase == nullptr) {
+		throw std::runtime_error(
+			"Sph::WaylandWindow: the compositor offers no wl_compositor and/or xdg_wm_base");
+	}
+
+	impl_->surface = wl_compositor_create_surface(impl_->compositor);
+	impl_->xdgSurface = xdg_wm_base_get_xdg_surface(impl_->wmBase, impl_->surface);
+	xdg_surface_add_listener(impl_->xdgSurface, &Impl::surfaceListener, impl_.get());
+	impl_->toplevel = xdg_surface_get_toplevel(impl_->xdgSurface);
+	xdg_toplevel_add_listener(impl_->toplevel, &Impl::toplevelListener, impl_.get());
+	setTitle(descriptor.title);
+
+	// The descriptor's size is a hint: the compositor may hand back anything, and the configure
+	// callback is where the real extent arrives.
+	const int width = state_.size.width > 0 ? state_.size.width : 1280;
+	const int height = state_.size.height > 0 ? state_.size.height : 720;
+	impl_->eglWindow = wl_egl_window_create(impl_->surface, width, height);
+	if (impl_->eglWindow == nullptr) {
+		throw std::runtime_error("Sph::WaylandWindow: wl_egl_window_create failed");
+	}
+	if (!descriptor.resizable) {
+		xdg_toplevel_set_min_size(impl_->toplevel, width, height);
+		xdg_toplevel_set_max_size(impl_->toplevel, width, height);
+	}
+	wl_surface_commit(impl_->surface);
+	wl_display_roundtrip(impl_->display);
+	if (state_.fullscreen) {
+		setFullscreen(true);
+	}
+}
+
+WaylandWindow::~WaylandWindow()
+{
+	if (impl_ == nullptr) {
+		return;
+	}
+	if (impl_->eglWindow != nullptr) {
+		wl_egl_window_destroy(impl_->eglWindow);
+	}
+	if (impl_->toplevel != nullptr) {
+		xdg_toplevel_destroy(impl_->toplevel);
+	}
+	if (impl_->xdgSurface != nullptr) {
+		xdg_surface_destroy(impl_->xdgSurface);
+	}
+	if (impl_->surface != nullptr) {
+		wl_surface_destroy(impl_->surface);
+	}
+	if (impl_->keyboard != nullptr) {
+		wl_keyboard_destroy(impl_->keyboard);
+	}
+	if (impl_->pointer != nullptr) {
+		wl_pointer_destroy(impl_->pointer);
+	}
+	if (impl_->seat != nullptr) {
+		wl_seat_destroy(impl_->seat);
+	}
+	if (impl_->wmBase != nullptr) {
+		xdg_wm_base_destroy(impl_->wmBase);
+	}
+	if (impl_->shm != nullptr) {
+		wl_shm_destroy(impl_->shm);
+	}
+	if (impl_->compositor != nullptr) {
+		wl_compositor_destroy(impl_->compositor);
+	}
+	if (impl_->registry != nullptr) {
+		wl_registry_destroy(impl_->registry);
+	}
+	if (impl_->xkbState != nullptr) {
+		xkb_state_unref(impl_->xkbState);
+	}
+	if (impl_->xkbKeymap != nullptr) {
+		xkb_keymap_unref(impl_->xkbKeymap);
+	}
+	if (impl_->xkbContext != nullptr) {
+		xkb_context_unref(impl_->xkbContext);
+	}
+	if (impl_->display != nullptr) {
+		wl_display_flush(impl_->display);
+		wl_display_disconnect(impl_->display);
+	}
+}
+
+const char* WaylandWindow::backendName() const noexcept { return "wayland"; }
+Kld::WindowSystem WaylandWindow::system() const noexcept { return Kld::WindowSystem::Wayland; }
+bool WaylandWindow::isValid() const noexcept { return impl_ != nullptr && impl_->configured; }
+
+Kld::SystemWindowInfo WaylandWindow::nativeWindowInfo() const
+{
+	Kld::SystemWindowInfo info;
+	if (!isValid()) {
+		info.unsupportedReason = "the compositor has not configured the surface yet";
+		return info;
+	}
+	info.system = Kld::WindowSystem::Wayland;
+	info.display = impl_->display;
+	info.window = impl_->surface;
+	// EGL on Wayland wants the wl_egl_window wrapper around the surface, and Vulkan wants the
+	// surface itself - which is why the descriptor carries both.
+	info.eglWindow = impl_->eglWindow;
+	return info;
+}
+Extent WaylandWindow::clientSize() const
+{
+	return state_.size;
+}
+
+void WaylandWindow::resize(const Extent& size)
+{
+	state_.size = size;
+	if (impl_ == nullptr) {
+		return;
+	}
+	// A client cannot resize itself on Wayland; it states a size range and the compositor decides.
+	if (impl_->toplevel != nullptr) {
+		xdg_toplevel_set_min_size(impl_->toplevel, size.width, size.height);
+		xdg_toplevel_set_max_size(impl_->toplevel, size.width, size.height);
+	}
+	if (impl_->eglWindow != nullptr) {
+		wl_egl_window_resize(impl_->eglWindow, size.width, size.height, 0, 0);
+	}
+}
+
+Position WaylandWindow::position() const
+{
+	// A Wayland client is never told where its surface is: that is the compositor's business.
+	return Position { 0, 0 };
+}
+
+void WaylandWindow::move(const Position& position)
+{
+	state_.position = position;
+}
+
+void WaylandWindow::setTitle(std::string_view title)
+{
+	state_.title.assign(title);
+	if (impl_ != nullptr && impl_->toplevel != nullptr) {
+		xdg_toplevel_set_title(impl_->toplevel, state_.title.c_str());
+	}
+}
+
+void WaylandWindow::show()
+{
+	state_.visible = true;
+	if (impl_ != nullptr && impl_->surface != nullptr) {
+		// Committing is what asks the compositor to map the surface; the renderer's first buffer is
+		// what actually puts pixels in it.
+		wl_surface_commit(impl_->surface);
+		wl_display_flush(impl_->display);
+	}
+}
+
+void WaylandWindow::hide()
+{
+	state_.visible = false;
+	if (impl_ != nullptr && impl_->surface != nullptr) {
+		// A null buffer plus a commit is the protocol's way to unmap a surface.
+		wl_surface_attach(impl_->surface, nullptr, 0, 0);
+		wl_surface_commit(impl_->surface);
+		wl_display_flush(impl_->display);
+	}
+}
+
+bool WaylandWindow::isVisible() const { return state_.visible; }
+
+void WaylandWindow::setFullscreen(bool fullscreen)
+{
+	state_.fullscreen = fullscreen;
+	if (impl_ == nullptr || impl_->toplevel == nullptr) {
+		return;
+	}
+	if (fullscreen) {
+		xdg_toplevel_set_fullscreen(impl_->toplevel, nullptr);
+	} else {
+		xdg_toplevel_unset_fullscreen(impl_->toplevel);
+	}
+}
+
+bool WaylandWindow::isFullscreen() const { return state_.fullscreen; }
+
+void WaylandWindow::setCursorVisible(bool visible)
+{
+	// The cursor is a surface the *client* sets through wl_pointer; this backend installs none, so
+	// the compositor's own cursor stays. Recorded for the state's sake only.
+	state_.cursorVisible = visible;
+}
+
+void WaylandWindow::setTextInputEnabled(bool enabled)
+{
+	state_.textInputEnabled = enabled;
+}
+
+bool WaylandWindow::pollEvent(Event& event)
+{
+	if (impl_ == nullptr || impl_->display == nullptr) {
+		return false;
+	}
+	if (impl_->ready.empty() && wl_display_dispatch_pending(impl_->display) < 0) {
+		// The compositor went away: the only honest thing left is to report the window gone.
+		state_.quitRequested = true;
+		Event quit;
+		quit.kind = EventKind::Quit;
+		impl_->ready.push_back(quit);
+	}
+	if (impl_->ready.empty()) {
+		return false;
+	}
+	event = impl_->ready.front();
+	impl_->ready.pop_front();
+	return true;
+}
+
+void WaylandWindow::waitForEvents(int timeoutMilliseconds)
+{
+	if (impl_ == nullptr || impl_->display == nullptr || !impl_->ready.empty()) {
+		return;
+	}
+	// The documented Wayland read dance: dispatch what is queued, flush, then wait on the socket
+	// with `prepare_read` held so another thread cannot steal the events.
+	wl_display_dispatch_pending(impl_->display);
+	wl_display_flush(impl_->display);
+	pollfd descriptor {};
+	descriptor.fd = wl_display_get_fd(impl_->display);
+	descriptor.events = POLLIN;
+	if (poll(&descriptor, 1, timeoutMilliseconds < 0 ? -1 : timeoutMilliseconds) <= 0) {
+		return;
+	}
+	if (wl_display_prepare_read(impl_->display) == 0) {
+		wl_display_read_events(impl_->display);
+	} else {
+		wl_display_cancel_read(impl_->display);
+	}
+	wl_display_dispatch_pending(impl_->display);
+}
+
+void WaylandWindow::requestClose()
+{
+	if (impl_ == nullptr) {
+		return;
+	}
+	// The application-side close: no protocol request asks a compositor to close a window, so this
+	// is the same Quit the compositor's own `xdg_toplevel.close` produces.
+	state_.quitRequested = true;
+	Event event;
+	event.kind = EventKind::Quit;
+	impl_->ready.push_back(event);
+}
+
+}

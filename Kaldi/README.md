@@ -30,7 +30,7 @@ commands yet.
 | `KldDevice.hpp` | The abstract backend submission interface `Device` |
 | `KldCommandBuffer.hpp` | Header-only recording facade: `HandleStorage` (one id pool for every kind), `CommandDispatcher`, `OopFacade` proxies, `mergeCommandBuffers`, `DeferredDestroyQueue`; documented in [docs/graphics/KALDI_TUTORIAL.md](../docs/graphics/KALDI_TUTORIAL.md) |
 | `KldVertexFormat.hpp` | `PrimitiveType`, `AttributeDescriptor`, `VertexDescriptor` |
-| `KldNativeWindow.hpp` | `WindowSystem`, `SystemWindowInfo` - the backend-neutral window descriptor a *host* fills and every backend (EGL/GLX/WGL/D3D/Vulkan) reads. Kaldi links no windowing library of any kind |
+| `KldNativeWindow.hpp` | `WindowSystem` (X11, Xcb, Wayland, Win32, Android, Cocoa), `SystemWindowInfo` - the backend-neutral window descriptor a *host* fills and every backend (EGL/GLX/WGL/D3D/Vulkan) reads. Kaldi links no windowing library of any kind |
 | `KldConfig.hpp` | Configuration contract: `ContextPurpose`, `DeviceConfig`, `ConfigField`, `ConfigReader`, `ConfigProvider`, and the field-reading helpers that clamp values |
 | `KaldiLib.h` | C ABI shared with dynamically loaded backends (device creation, renderer name, version, last error) |
 

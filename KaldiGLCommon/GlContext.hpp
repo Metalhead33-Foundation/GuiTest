@@ -204,7 +204,15 @@ public:
  */
 int loadGlFunctions() noexcept;
 
-/** @brief Unloads the GL entry points previously loaded by loadGlFunctions(). */
+/**
+ * @brief Retires one user of the GL entry points loaded by `loadGlFunctions()`.
+ *
+ * The driver library itself is **not** unloaded, and pinned so it never can be: it registers
+ * per-display teardown hooks through the windowing library, and a host is free to destroy its
+ * window after it has `dlclose`d this backend - which would otherwise make the window's own
+ * `XCloseDisplay` call into unmapped code. The pointers are process-wide and stay valid, so the
+ * balanced-pair contract is kept by the internal counter alone.
+ */
 void unloadGlFunctions() noexcept;
 
 /**

@@ -220,7 +220,7 @@ so a reviewer can recognise it on sight.
 |---|---|---|
 | [`ElvDataStream.hpp`](../Elvavena/Io/ElvDataStream.hpp) | you need ULEB128/SLEB128 varints, or a stream over an `Io::Device` | a private `while (byte & 0x80)` loop, or `reinterpret_cast` through a byte cursor |
 | [`ElvDither.hpp`](../Elvavena/Util/ElvDither.hpp) | a value must be quantised with an ordered pattern, or alpha stippled | a new 4x4 Bayer matrix, or `if (alpha > 0.5)` |
-| [`ElvDynamicLib.hpp`](../Elvavena/Util/ElvDynamicLib.hpp) | you load a plugin or a system library | raw `dlopen`/`LoadLibrary` plus a hand-rolled handle guard |
+| [`ElvDynamicLib.hpp`](../Elvavena/Util/ElvDynamicLib.hpp) | you load a plugin or a system library, or pin one that is already loaded so its teardown hooks cannot outlive its code (`retainLoadedModule`) | raw `dlopen`/`LoadLibrary` plus a hand-rolled handle guard |
 | [`ElvFixedPoint.hpp`](../Elvavena/Util/ElvFixedPoint.hpp) | you need deterministic fixed-point arithmetic | a `float` scaled by 1000 and called "fixed point" |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/ElvFixedStack.hpp) | you need scratch frames with LIFO lifetime and no allocation | a `std::vector` plus a saved index |
 | [`ElvIntegralIterator.hpp`](../Elvavena/Util/ElvIntegralIterator.hpp) | you loop over a count (channels, samples, slots) | an `int` loop with an invented index typedef |

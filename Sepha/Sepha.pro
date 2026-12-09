@@ -13,11 +13,11 @@ INCLUDEPATH += $$PWD/..
 # runs. The define is the *only* switch, and it is also what the factory branches on.
 CONFIG += link_pkgconfig
 
-# XCB, preferred when it is present: the event loop and window management then run without
-# Xlib's global state. It still needs libX11, because a `Kld::SystemWindowInfo` for X11 carries a
-# `Display*` - that is what GLX and VK_KHR_xlib_surface take (see Platform/SphXcbWindow.hpp).
-unix:!macx:system(pkg-config --exists xcb xcb-keysyms x11) {
-    PKGCONFIG += xcb xcb-keysyms x11
+# XCB, preferred when it is present: no Xlib header, no Xlib link, no second connection. The
+# descriptor carries the `xcb_connection_t*` itself, which EGL (`EGL_EXT_platform_xcb`) and Vulkan
+# (`VK_KHR_xcb_surface`) both take; GLX opens whatever connection it needs inside KaldiGL.
+unix:!macx:system(pkg-config --exists xcb xcb-keysyms) {
+    PKGCONFIG += xcb xcb-keysyms
     DEFINES += MH_SEPHA_HAS_XCB
     SOURCES += Platform/SphXcbWindow.cpp
     HEADERS += Platform/SphXcbWindow.hpp
@@ -55,6 +55,34 @@ android {
     SOURCES += Platform/SphAndroidWindow.cpp
     HEADERS += Platform/SphAndroidWindow.hpp
     LIBS += -landroid
+}
+
+# Wayland. `xdg-shell` has no ABI-stable C library: its protocol code is generated from the XML by
+# `wayland-scanner`, so the build generates it into the build directory rather than vendoring the
+# output. `wayland-protocols` is where the XML lives; both come with the Wayland toolchain.
+unix:!macx:system(pkg-config --exists wayland-client wayland-egl xkbcommon wayland-protocols) {
+    PKGCONFIG += wayland-client wayland-egl xkbcommon
+    DEFINES += MH_SEPHA_HAS_WAYLAND
+    SOURCES += Platform/SphWaylandWindow.cpp
+    HEADERS += Platform/SphWaylandWindow.hpp
+
+    WAYLAND_PROTOCOLS_DIR = $$system(pkg-config --variable=pkgdatadir wayland-protocols)
+    XDG_SHELL_XML = $$WAYLAND_PROTOCOLS_DIR/stable/xdg-shell/xdg-shell.xml
+    INCLUDEPATH += $$OUT_PWD
+
+    xdgshellheader.input = XDG_SHELL_XML
+    xdgshellheader.output = ${QMAKE_FILE_IN_BASE}-client-protocol.h
+    xdgshellheader.commands = wayland-scanner client-header ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+    xdgshellheader.CONFIG += no_link target_predeps
+    xdgshellheader.variable_out = HEADERS
+    QMAKE_EXTRA_COMPILERS += xdgshellheader
+
+    xdgshellcode.input = XDG_SHELL_XML
+    xdgshellcode.output = ${QMAKE_FILE_IN_BASE}-protocol.c
+    xdgshellcode.commands = wayland-scanner private-code ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+    xdgshellcode.CONFIG += no_link target_predeps
+    xdgshellcode.variable_out = SOURCES
+    QMAKE_EXTRA_COMPILERS += xdgshellcode
 }
 
 SOURCES += \

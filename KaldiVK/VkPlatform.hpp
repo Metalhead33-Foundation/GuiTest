@@ -25,9 +25,10 @@
  * | Win32 | `VK_USE_PLATFORM_WIN32_KHR` | `VK_KHR_win32_surface` |
  * | Android | `VK_USE_PLATFORM_ANDROID_KHR` | `VK_KHR_android_surface` |
  * | Linux/BSD | `VK_USE_PLATFORM_XLIB_KHR` | `VK_KHR_xlib_surface` |
+ * | Linux/BSD | `VK_USE_PLATFORM_XCB_KHR` | `VK_KHR_xcb_surface` |
  * | Linux/BSD | `VK_USE_PLATFORM_WAYLAND_KHR` | `VK_KHR_wayland_surface` |
  *
- * Define `KALDIVK_NO_XLIB_SURFACE` / `KALDIVK_NO_WAYLAND_SURFACE` to drop one of
+ * Define `KALDIVK_NO_XLIB_SURFACE` / `KALDIVK_NO_XCB_SURFACE` / `KALDIVK_NO_WAYLAND_SURFACE` to drop one of
  * the Linux paths when its development headers are unavailable.
  */
 #if defined(_WIN32)
@@ -42,6 +43,9 @@
 #if !defined(VK_USE_PLATFORM_XLIB_KHR) && !defined(KALDIVK_NO_XLIB_SURFACE)
 #define VK_USE_PLATFORM_XLIB_KHR 1
 #endif
+#if !defined(VK_USE_PLATFORM_XCB_KHR) && !defined(KALDIVK_NO_XCB_SURFACE)
+#define VK_USE_PLATFORM_XCB_KHR 1
+#endif
 #if !defined(VK_USE_PLATFORM_WAYLAND_KHR) && !defined(KALDIVK_NO_WAYLAND_SURFACE)
 #define VK_USE_PLATFORM_WAYLAND_KHR 1
 #endif
@@ -50,6 +54,36 @@
 #include <Kaldi/KldNativeWindow.hpp>
 #include <glad/vulkan.h>
 #include <vector>
+
+/**
+ * @section kaldivk_xcb_surface The XCB surface declarations
+ *
+ * glad's generated header covers the XLIB, Win32, Wayland and Android surfaces but not
+ * `VK_KHR_xcb_surface`, so the one structure and the one entry point are declared here - the same
+ * treatment the debug-utils block below gets, and for the same reason: the header is generated
+ * Vulkan 1.0 core plus a fixed platform list, and regenerating it for one platform is a bigger
+ * change than declaring the eight lines it is missing.
+ */
+#if defined(VK_USE_PLATFORM_XCB_KHR) && !defined(VK_KHR_XCB_SURFACE_EXTENSION_NAME)
+#include <xcb/xcb.h>
+/** @brief Instance extension name of `VK_KHR_xcb_surface`. */
+#define VK_KHR_XCB_SURFACE_EXTENSION_NAME "VK_KHR_xcb_surface"
+/** @brief `VkStructureType` of @ref VkXcbSurfaceCreateInfoKHR. */
+#define VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR (VkStructureType)1000005000
+/** @brief Creation parameters for an XCB surface. */
+typedef struct VkXcbSurfaceCreateInfoKHR {
+	VkStructureType sType;        /**< `VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR`. */
+	const void* pNext;            /**< Extension chain. */
+	VkFlags flags;                /**< Reserved; zero. */
+	xcb_connection_t* connection; /**< The connection the window was created on. */
+	xcb_window_t window;          /**< The X window id. */
+} VkXcbSurfaceCreateInfoKHR;
+/** @brief Signature of `vkCreateXcbSurfaceKHR`, resolved through `vkGetInstanceProcAddr`. */
+typedef VkResult(VKAPI_PTR* PFN_vkCreateXcbSurfaceKHR)(VkInstance instance,
+							  const VkXcbSurfaceCreateInfoKHR* createInfo,
+							  const VkAllocationCallbacks* allocator,
+							  VkSurfaceKHR* surface);
+#endif
 
 /**
  * @section kaldivk_debug_utils Debug-utils declarations

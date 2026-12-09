@@ -7,6 +7,9 @@
 #if defined(MH_SEPHA_HAS_ANDROID)
 #include <Sepha/Platform/SphAndroidWindow.hpp>
 #endif
+#if defined(MH_SEPHA_HAS_WAYLAND)
+#include <Sepha/Platform/SphWaylandWindow.hpp>
+#endif
 #if defined(MH_SEPHA_HAS_WIN32)
 #include <Sepha/Platform/SphWin32Window.hpp>
 #endif
@@ -19,6 +22,7 @@
 #if defined(MH_SEPHA_HAS_X11)
 #include <Sepha/Platform/SphX11Window.hpp>
 #endif
+#include <cstdlib>
 #include <exception>
 #include <stdexcept>
 
@@ -28,10 +32,10 @@ namespace {
 /**
  * @brief Backend this build selected, or empty when it selected none.
  *
- * The order is stated once, here. Win32, Cocoa and Android are exclusive in practice, so their
- * position only matters on a host that compiles two of them. On the X11 hosts XCB wins over
- * Xlib because it carries no Xlib global state - except where a renderer needs a `Display*`,
- * which is why the XCB backend keeps one for the descriptor only.
+ * The name below is what this *build* prefers, which is not always what a session gets: a Unix
+ * host can carry several backends, and `createNativeWindow()` then asks the environment
+ * (`WAYLAND_DISPLAY`, then `DISPLAY`) which compositor is actually running. The window's own
+ * `backendName()` is always the authoritative answer.
  */
 #if defined(MH_SEPHA_HAS_WIN32)
 constexpr std::string_view selectedBackend = "win32";
@@ -39,6 +43,8 @@ constexpr std::string_view selectedBackend = "win32";
 constexpr std::string_view selectedBackend = "cocoa";
 #elif defined(MH_SEPHA_HAS_ANDROID)
 constexpr std::string_view selectedBackend = "android";
+#elif defined(MH_SEPHA_HAS_WAYLAND)
+constexpr std::string_view selectedBackend = "wayland";
 #elif defined(MH_SEPHA_HAS_XCB)
 constexpr std::string_view selectedBackend = "xcb";
 #elif defined(MH_SEPHA_HAS_X11)
@@ -61,26 +67,38 @@ bool nativeBackendAvailable() noexcept
 
 std::unique_ptr<Window> createNativeWindow(const WindowDescriptor& descriptor)
 {
-#if defined(MH_SEPHA_HAS_ANDROID)
+#if defined(MH_SEPHA_HAS_WIN32)
+	return std::make_unique<Win32Window>(descriptor);
+#elif defined(MH_SEPHA_HAS_ANDROID)
 	// An Android window *is* the activity surface, so there is nothing to create from a
-	// descriptor: the host constructs `Sph::AndroidWindow` from the `ANativeWindow` it was
-	// given. The factory says so instead of inventing a window the system does not have.
+	// descriptor: the host constructs `Sph::AndroidWindow` from the `ANativeWindow` it was given.
 	(void)descriptor;
 	throw std::runtime_error(
-		"Sph: Android has no window to create; construct Sph::AndroidWindow from the "
-		"activity surface instead");
-#elif defined(MH_SEPHA_HAS_WIN32)
-	return std::make_unique<Win32Window>(descriptor);
+		"Sph: Android has no window to create; construct Sph::AndroidWindow from the activity "
+		"surface instead");
 #elif defined(MH_SEPHA_HAS_COCOA)
 	return std::make_unique<CocoaWindow>(descriptor);
-#elif defined(MH_SEPHA_HAS_XCB)
-	return std::make_unique<XcbWindow>(descriptor);
-#elif defined(MH_SEPHA_HAS_X11)
-	return std::make_unique<X11Window>(descriptor);
 #else
+	// On a Unix desktop the *session* decides, not the build: a host can carry both an X11 and a
+	// Wayland backend, and only the environment knows which compositor is running. This is the same
+	// rule the windowing libraries apply, and it is why the compile-time order below is a fallback
+	// rather than the answer.
+#  if defined(MH_SEPHA_HAS_WAYLAND) && (defined(MH_SEPHA_HAS_XCB) || defined(MH_SEPHA_HAS_X11))
+	if (std::getenv("WAYLAND_DISPLAY") != nullptr) {
+		return std::make_unique<WaylandWindow>(descriptor);
+	}
+#  endif
+#  if defined(MH_SEPHA_HAS_XCB)
+	return std::make_unique<XcbWindow>(descriptor);
+#  elif defined(MH_SEPHA_HAS_X11)
+	return std::make_unique<X11Window>(descriptor);
+#  elif defined(MH_SEPHA_HAS_WAYLAND)
+	return std::make_unique<WaylandWindow>(descriptor);
+#  else
 	(void)descriptor;
 	// No backend is compiled in: this build cannot create a native window at all.
 	return nullptr;
+#  endif
 #endif
 }
 

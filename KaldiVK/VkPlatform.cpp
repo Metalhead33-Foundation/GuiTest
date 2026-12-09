@@ -48,6 +48,9 @@ const char* surfaceExtensionName(Kld::WindowSystem system) noexcept
 #if defined(VK_USE_PLATFORM_XLIB_KHR)
 		case Kld::WindowSystem::X11: return VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
 #endif
+#if defined(VK_USE_PLATFORM_XCB_KHR)
+		case Kld::WindowSystem::Xcb: return VK_KHR_XCB_SURFACE_EXTENSION_NAME;
+#endif
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR)
 		case Kld::WindowSystem::Wayland: return VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME;
 #endif
@@ -86,6 +89,25 @@ VkSurfaceKHR createSurface(VkInstance instance, const Kld::SystemWindowInfo& han
 			info.dpy = static_cast<Display*>(handles.display);
 			info.window = static_cast<::Window>(reinterpret_cast<uintptr_t>(handles.window));
 			result = vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface);
+			break;
+		}
+#endif
+#if defined(VK_USE_PLATFORM_XCB_KHR)
+		case Kld::WindowSystem::Xcb: {
+			// glad's header has no XCB entry point, so it is resolved through the instance. A loader
+			// that advertises the extension but not the function is broken; say so rather than
+			// calling a null pointer.
+			const auto createXcbSurface = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(
+				vkGetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
+			if (createXcbSurface == nullptr) {
+				throw std::runtime_error(
+					"VkPlatform: the Vulkan loader does not export vkCreateXcbSurfaceKHR");
+			}
+			VkXcbSurfaceCreateInfoKHR info{};
+			info.sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR;
+			info.connection = static_cast<xcb_connection_t*>(handles.display);
+			info.window = static_cast<xcb_window_t>(reinterpret_cast<uintptr_t>(handles.window));
+			result = createXcbSurface(instance, &info, nullptr, &surface);
 			break;
 		}
 #endif

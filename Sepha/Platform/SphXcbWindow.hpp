@@ -2,25 +2,23 @@
 #define SPHXCBWINDOW_HPP
 /**
  * @file SphXcbWindow.hpp
- * @brief The X11 backend built on XCB.
+ * @brief The X11 backend built on XCB, with no Xlib dependency at all.
  *
  * Same protocol as `SphX11Window`, different calls: every request returns a cookie and every
  * reply is waited for explicitly, nothing blocks behind Xlib's event queue, and the connection has
  * no process-wide state to share with anyone else.
  *
- * @section sph_xcb_window_why_xlib Why this backend still links libX11
+ * @section sph_xcb_window_independent No Xlib, and why that is now possible
  *
- * A `Kld::SystemWindowInfo` for X11 carries a `Display*`, because that is what GLX and
- * `VK_KHR_xlib_surface` take. An XCB connection is not a `Display*` and converting one into the
- * other is not a cast - so this backend opens an **Xlib connection on demand, for the renderer
- * only** (`nativeWindowInfo()`), and does all of its own work through XCB: window creation,
- * properties, the event loop, input and the pointer.
+ * This backend used to open an Xlib connection on demand, because a `Kld::SystemWindowInfo` for
+ * X11 carries a `Display*` and no supported API accepted a connection instead. It no longer has
+ * to: Kaldi grew `Kld::WindowSystem::Xcb`, so the descriptor carries the `xcb_connection_t*` and the
+ * `xcb_window_t` themselves, and every consumer that can use them does - EGL through
+ * `EGL_EXT_platform_xcb`, Vulkan through `VK_KHR_xcb_surface`, and GLX by opening the Xlib
+ * connection it insists on, inside KaldiGL where that requirement belongs.
  *
- * The gain is real but bounded, and it is worth stating plainly: input and window management no
- * longer touch Xlib's global state (its display list, its error handler, its IO error handler);
- * the drawable still needs an Xlib connection to be rendered into. A backend that dropped Xlib
- * completely would need Kaldi to grow a `VK_KHR_xcb_surface` or an EGL-xcb path - which is a
- * Kaldi change, not a Sepha one, and is on the module TODO list.
+ * The result is a backend whose whole dependency list is `xcb` and `xcb-keysyms`: no Xlib header,
+ * no Xlib link, no second connection, and none of Xlib's process-wide state.
  *
  * @section sph_xcb_window_scope What is deliberately missing
  *
@@ -68,7 +66,7 @@ public:
 	Kld::WindowSystem system() const noexcept override;
 	/** @brief True once the window exists on the server. */
 	bool isValid() const noexcept override;
-	/** @brief The `Display*` (opened on demand) and the XID. */
+	/** @brief The `xcb_connection_t*` and the `xcb_window_t` a renderer creates its surface from. */
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client size, from a geometry round trip. */
 	Extent clientSize() const override;

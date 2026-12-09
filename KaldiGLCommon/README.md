@@ -92,6 +92,7 @@ context API:
 | `WindowSystem` | display | window | Suggested API |
 |---|---|---|---|
 | `X11` | `Display*` | `Window` | `GLX` (EGL works too) |
+| `Xcb` | `xcb_connection_t*` | `xcb_window_t` | `EGL` (`EGL_EXT_platform_xcb`), or `GLX` - which opens its own `Display*` for the XID |
 | `Wayland` | `wl_display*` | `wl_egl_window*` (via `eglWindow`) | `EGL` |
 | `Windows` | `HINSTANCE` (unused here) | `HWND` | `EGL` (WGL is the desktop path) |
 | `Android` | - | `ANativeWindow*` | `EGL` |

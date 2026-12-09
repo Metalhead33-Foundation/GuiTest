@@ -56,11 +56,15 @@ public:
 	 * @param window X11 window the drawable is bound to.
 	 * @param config Requested version, profile, buffer sizes; `ContextConfig::screen`
 	 *        selects the X11 screen (-1 means the display's default screen).
+	 * @param ownsDisplay True when this context opened @p display itself - which is what an
+	 *        XCB window gets, since GLX needs a `Display*` and a connection is not one - and
+	 *        therefore has to close it again. False for a display belonging to the host.
 	 * @throws std::invalid_argument When @p display or @p window is null.
 	 * @throws std::runtime_error When libGL/GLX, the framebuffer configuration or
 	 *         the context itself cannot be obtained.
 	 */
-	GlxContext(::Display* display, ::Window window, const ContextConfig& config);
+	GlxContext(::Display* display, ::Window window, const ContextConfig& config,
+		    bool ownsDisplay = false);
 
 	/** @brief Releases the context and the GLX entry points it loaded. */
 	~GlxContext() override;
@@ -92,7 +96,13 @@ public:
 	GLXContext handle() const noexcept { return context_; }
 	/** @brief The `GLXFBConfig` the context was created from. */
 	GLXFBConfig fbConfig() const noexcept { return fbConfig_; }
-	/** @brief The X11 display (borrowed, not owned). */
+	/**
+	 * @brief The X11 display this context runs on.
+	 *
+	 * Borrowed unless the context opened it itself, which is what happens for an XCB window
+	 * (@ref Kld::WindowSystem::Xcb): GLX takes a `Display*` and an xcb connection is not one, so the
+	 * context opens its own connection to the same server and closes it again on destruction.
+	 */
 	::Display* nativeDisplay() const noexcept { return display_; }
 	/** @brief The X11 window (borrowed, not owned). */
 	::Window nativeWindow() const noexcept { return window_; }
@@ -104,6 +114,8 @@ private:
 	GLXFBConfig fbConfig_ = nullptr;
 	GLXContext context_ = nullptr;
 	int glxVersion_ = 0;
+	/** @brief True when `display_` was opened by this context and must be closed by it. */
+	bool ownsDisplay_ = false;
 };
 
 }

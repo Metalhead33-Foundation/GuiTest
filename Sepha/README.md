@@ -10,11 +10,12 @@ It is the hand-rolled replacement for the windowing library the application used
 window creation, events, keyboard and mouse input, text input, fullscreen and the native handles
 a Kaldi backend is created from, with no third-party windowing library in the middle.
 
-**Status: partial.** The contract, the factory and **five backends** exist. Two are built and
-validated on this repository's host against a live X server: **X11 (Xlib)** and **XCB**, the
-latter through the factory, including input translation and a full render into the window by
-`libKaldiGL`. **Win32**, **Cocoa** and **Android** are written and reviewed but *not compiled
-here* - they need their own hosts, which the TODO list records. iOS has no backend on purpose.
+**Status: partial.** The contract, the factory and **six backends** exist. Two are validated on
+this repository's host against a live X server: **X11 (Xlib)** and **XCB**, the latter through
+the factory - input translation, plus a full render by `libKaldiGL` (`EGL_EXT_platform_xcb` with a
+GLX fallback) and by `libKaldiVK` (`VK_KHR_xcb_surface`). **Wayland** is built here but not
+exercised - there is no compositor on an X11 machine. **Win32**, **Cocoa** and **Android** are
+written and reviewed but *not compiled*; they need their own hosts. iOS has no backend on purpose.
 
 ## Build and consumption
 
@@ -39,6 +40,7 @@ here* - they need their own hosts, which the TODO list records. iOS has no backe
 | `Platform/SphWin32Window.hpp` / `.cpp` | `Win32Window` - a `WNDPROC`, `WM_CHAR` for text, `WM_SETCURSOR` for the pointer, `MsgWaitForMultipleObjects` for the wait |
 | `Platform/SphCocoaWindow.hpp` / `.mm` | `CocoaWindow` - `NSWindow` plus one local event monitor, `NSEvent.characters` for composed text, points-to-pixels conversion for the descriptor |
 | `Platform/SphAndroidWindow.hpp` / `.cpp` | `AndroidWindow` - a borrowed `ANativeWindow` and `handleInputEvent()` for the `AInputEvent`s the activity forwards |
+| `Platform/SphWaylandWindow.hpp` / `.cpp` | `WaylandWindow` - `xdg-shell` for the surface role, `wl_seat`/xkbcommon for input, and the `wl_egl_window` a GL renderer needs. The `xdg-shell` protocol code is generated at build time by `wayland-scanner` |
 | `Platform/SphNullWindow.hpp` / `.cpp` | `NullWindow` - the window that exists everywhere and draws nowhere: it records what it is told, reports no drawable and no events, and turns one `requestClose()` into one `Quit` |
 | `SephaLib.hpp` | The export macro |
 
@@ -57,6 +59,7 @@ here* - they need their own hosts, which the TODO list records. iOS has no backe
 - **Two X11 backends, one keysym table.** They speak the same protocol through different APIs, so everything protocol-level (keysyms, modifier bits, text encoding) lives once in `SphX11Keysyms.hpp`. The factory prefers XCB, because its event handling carries no Xlib global state; both link Xlib, because GLX and `VK_KHR_xlib_surface` take a `Display*` and an xcb connection is not one.
 - **Text is the platform's composition, and it is gated.** Every backend derives the chord character from the key and the typed text from the layout or input method, suppresses text while Control/Alt/Command is held, and delivers nothing until `setTextInputEnabled(true)` - which is why a game can leave an IME alone.
 - **A closed display and an unloaded GL driver do not mix.** Closing an X display *after* the GL library it rendered with was `dlclose`d segfaults inside `XCloseDisplay`: the driver's close-display hook outlives the code it points at. That is a property of the host's teardown order (and the reason the Sandbox leaves its last destructor to the operating system), not of the backend; keeping `libGL` loaded - linking it directly is enough - avoids it.
+- **The session picks the backend, not the build.** A Unix host can carry X11, XCB and Wayland at once, so `createNativeWindow()` asks the environment which compositor is running (`WAYLAND_DISPLAY`, then `DISPLAY`), and only falls back to the compile-time order when neither answers. The window own `backendName()` is always the authoritative answer.
 - **`isValid()` is a statement about the OS window**, not about the object: the null window is a
   perfectly good object with no window behind it, which is how a host tells "headless on purpose"
   from "the backend could not create one".
@@ -69,9 +72,12 @@ here* - they need their own hosts, which the TODO list records. iOS has no backe
 - [ ] **Verify Win32, Cocoa and Android.** All three are written and reviewed; none has compiled on
       this host. Each needs a build on its own platform, then the same test case the X11 backends
       have (`UnitTests` `[sepha][window][native]`).
-- [ ] **Wayland.** Needs `wl_seat`/`wl_keyboard`/`wl_pointer` and `xkbcommon` for the keymap; the
-      descriptor side already exists (`Kld::WindowSystem::Wayland` with a `wl_surface` and a
-      `wl_egl_window`).
+- [x] **Wayland backend**, written and built: `xdg-shell`, `wl_seat`, xkbcommon keymaps and the
+      `wl_egl_window` wrapper, with the protocol code generated at build time. **Not exercised** -
+      there is no compositor on this host, so it needs a session before it can be trusted.
+- [ ] **A native cursor on Wayland.** `setCursorVisible()` records the request, but hiding a
+      pointer there means setting a `wl_cursor` of your own through `wl_pointer.set_cursor`, which
+      this backend does not do yet - the compositor keeps drawing its own.
 - [ ] **iOS has no backend, on purpose.** There is no Metal backend in Kaldi, so a `UIWindow` /
       `CAMetalLayer` drawable would have no consumer - the same reason `Kld::WindowSystem` has no
       iOS enumerator.

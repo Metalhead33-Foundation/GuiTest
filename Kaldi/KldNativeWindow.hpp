@@ -34,6 +34,7 @@
  * | `WindowSystem` | `display` | `window` | `eglWindow` | Consumed by |
  * |---|---|---|---|---|
  * | `X11` | `Display*` | `Window` | - | GLX, EGL, `VK_KHR_xlib_surface` |
+ * | `Xcb` | `xcb_connection_t*` | `xcb_window_t` | - | EGL (`EGL_EXT_platform_xcb`), `VK_KHR_xcb_surface`, GLX (through its own `Display*`) |
  * | `Wayland` | `wl_display*` | `wl_surface*` | `wl_egl_window*` | EGL, `VK_KHR_wayland_surface` |
  * | `Windows` | `HINSTANCE` (may be null) | `HWND` | - | WGL, EGL, Direct3D 11/12, `VK_KHR_win32_surface` |
  * | `Android` | - | `ANativeWindow*` | - | EGL, `VK_KHR_android_surface` |
@@ -42,16 +43,33 @@
  * Three candidates were considered and left out, because an enumerator with no
  * consumer is a promise the tree cannot keep:
  *
- * - **XCB.** GLX and `VK_KHR_xlib_surface` take a `Display*`, and a host whose
- *   connection is XCB reaches one through `XGetXCBConnection` - which is what the
- *   windowing libraries do internally. A separate tag would name a connection no
- *   backend here can consume.
  * - **iOS.** A `UIWindow`/`CAMetalLayer` drawable has no backend path in this tree
  *   (there is no Metal backend), so iOS would be `Cocoa` without even the documented
  *   "not yet" the desktop Apple path carries.
  * - **Emscripten, Haiku, and every other target nobody has written a branch for.**
  *   A host that grows one of those paths adds the enumerator together with the
  *   backend branch that reads it; the two halves are one change, not two.
+ *
+ * @section kld_window_info_x11_and_xcb Why both `X11` and `Xcb` exist
+ *
+ * They are the *same* display server reached through two client libraries, and a host has whichever
+ * one it linked. Keeping them apart is what lets a window created through XCB reach a renderer
+ * without a conversion: `xcb_connection_t*` is what `EGL_EXT_platform_xcb` and
+ * `VK_KHR_xcb_surface` take, and a `Display*` is not - and vice versa for GLX and
+ * `VK_KHR_xlib_surface`, which take a `Display*` and cannot be handed a connection.
+ *
+ * Both tags therefore coexist, and every consumer states what it does with the pair it was given:
+ *
+ * - **EGL** takes `X11` through `eglGetDisplay` and `Xcb` through `eglGetPlatformDisplay` with
+ *   `EGL_PLATFORM_XCB_EXT`;
+ * - **Vulkan** has a surface extension for each (`VK_KHR_xlib_surface`, `VK_KHR_xcb_surface`);
+ * - **GLX** only accepts a `Display*`, so given an `Xcb` window it opens its own Xlib connection to
+ *   the same server and uses the XID (XIDs are server-wide, not per connection). It closes that
+ *   connection with the context.
+ *
+ * The one thing not to do is convert between them inside a host: an application that already has a
+ * `Display*` reports `X11`, and one that already has a connection reports `Xcb`. `XGetXCBConnection`
+ * and `XOpenDisplay` both work, and both cost either a second connection or a second library.
  *
  * @note Nothing here is compiled out per host. A previous revision forwarded
  * whichever window-manager struct the *windowing library* had produced, so a backend
@@ -71,6 +89,8 @@ enum class WindowSystem : uint8_t {
 	Unknown,
 	/** @brief X11: `display` is a `Display*`, `window` a `Window`. */
 	X11,
+	/** @brief XCB: `display` is an `xcb_connection_t*`, `window` an `xcb_window_t`. */
+	Xcb,
 	/** @brief Wayland: `display` is a `wl_display*`, `window` a `wl_surface*`. */
 	Wayland,
 	/** @brief Win32: `display` is an `HINSTANCE` (may be null), `window` an `HWND`. */
@@ -87,6 +107,7 @@ constexpr std::string_view windowSystemName(WindowSystem system) noexcept
 	switch (system) {
 		case WindowSystem::Unknown: return "unknown";
 		case WindowSystem::X11: return "X11";
+		case WindowSystem::Xcb: return "XCB";
 		case WindowSystem::Wayland: return "Wayland";
 		case WindowSystem::Windows: return "Win32";
 		case WindowSystem::Android: return "Android";

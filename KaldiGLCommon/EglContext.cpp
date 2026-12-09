@@ -8,6 +8,11 @@
  * ignored every caller request and rejected RGBA8 windows on some drivers.
  */
 #include "EglContext.hpp"
+
+#if !defined(EGL_PLATFORM_XCB_EXT)
+/** @brief `EGL_PLATFORM_XCB_EXT` from `EGL_EXT_platform_xcb`, for headers that predate it. */
+#define EGL_PLATFORM_XCB_EXT 0x31DC
+#endif
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -108,10 +113,25 @@ std::vector<EGLint> buildContextAttributes(const ContextConfig& config, bool use
 	return attribs;
 }
 
+/**
+ * @brief The EGL display for @p handles, through whichever entry point its connection needs.
+ *
+ * An `xcb_connection_t*` has no spelling that `eglGetDisplay` understands, so an XCB window reaches
+ * EGL through `EGL_EXT_platform_xcb`. An X11 display, a Wayland display and the default all keep the
+ * legacy path, where EGL detects the platform itself.
+ */
+std::shared_ptr<EglDisplay> acquireDisplayFor(const Kld::SystemWindowInfo& handles)
+{
+	if (handles.system == Kld::WindowSystem::Xcb) {
+		return EglDisplay::acquirePlatform(EGL_PLATFORM_XCB_EXT, handles.display);
+	}
+	return EglDisplay::acquire(reinterpret_cast<EGLNativeDisplayType>(handles.display));
+}
+
 } // namespace
 
 EglContext::EglContext(const Kld::SystemWindowInfo& handles, const ContextConfig& config)
-	: EglContext(EglDisplay::acquire(reinterpret_cast<EGLNativeDisplayType>(handles.display)),
+	: EglContext(acquireDisplayFor(handles),
 				 reinterpret_cast<EGLNativeWindowType>(handles.eglDrawable()),
 				 config)
 {

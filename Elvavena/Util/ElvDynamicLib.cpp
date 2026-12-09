@@ -83,5 +83,34 @@ void* DynamicLibrary::link(const std::string& sname)
 	return link(sname.c_str());
 }
 
+bool retainLoadedModule(const char* name) noexcept
+{
+	if (name == nullptr || *name == '\0') {
+		return false;
+	}
+#ifdef _WIN32
+	// THE Windows equivalent of "never unmap this": PIN makes the module permanent for the
+	// process, and GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT keeps the call from taking a
+	// reference it would have to release.
+	HMODULE module = nullptr;
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN
+				       | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			       name, &module) == 0) {
+		return false;
+	}
+	return module != nullptr;
+#elif defined(RTLD_NODELETE) && defined(RTLD_NOLOAD)
+	// NOLOAD means "resolve only what is already there"; NODELETE then promotes that module to one
+	// the loader will never unmap, whichever way somebody else later dlcloses it. The handle is
+	// deliberately never closed: keeping it open is the point, and the process is the owner.
+	void* module = dlopen(name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);
+	return module != nullptr;
+#else
+	// A loader with neither flag cannot promise this; the caller learns so and carries on.
+	(void)name;
+	return false;
+#endif
+}
+
 } // namespace Util
 } // namespace Elv

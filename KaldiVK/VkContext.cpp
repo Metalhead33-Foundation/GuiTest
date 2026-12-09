@@ -7,6 +7,7 @@
  * (`vkEnumeratePhysicalDevices`, `vkCreateDevice`), then device level.
  */
 #include "VkContext.hpp"
+#include <Elvavena/Util/ElvDynamicLib.hpp>
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -28,11 +29,24 @@ namespace {
 	throw std::runtime_error(message);
 }
 
-/** @brief Loads the global Vulkan entry points through glad. */
+/**
+ * @brief Loads the global Vulkan entry points through glad, and pins the loader.
+ *
+ * The Vulkan loader implements the WSI, and a WSI backend registers per-display teardown hooks
+ * through the windowing library (`XESetCloseDisplay` on X11). Unmapping it while a display is
+ * still alive makes `XCloseDisplay` call into freed code, so it is pinned to the process. See
+ * `Elv::Util::retainLoadedModule`.
+ */
 void loadGlobalFunctions()
 {
 	if (gladLoaderLoadVulkan(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE) == 0) {
 		throw std::runtime_error("VkContext: the Vulkan loader could not be loaded");
+	}
+	static constexpr const char* kLoaderModules[] = { "libvulkan.so.1", "libvulkan.so" };
+	for (const char* module : kLoaderModules) {
+		if (Elv::Util::retainLoadedModule(module)) {
+			break;
+		}
 	}
 }
 
@@ -333,7 +347,9 @@ void Context::destroy() noexcept
 		vkDestroyInstance(instance_, nullptr);
 		instance_ = VK_NULL_HANDLE;
 	}
-	gladLoaderUnloadVulkan();
+	// No `gladLoaderUnloadVulkan()`: it would `dlclose` the loader whose WSI teardown hooks a
+	// host's later `XCloseDisplay` still reaches. The loader is pinned; the entry points are
+	// process-wide, so there is nothing per-context to release.
 }
 
 Context::~Context()

@@ -36,6 +36,20 @@ public:
 	 */
 	explicit EglDisplay(EGLNativeDisplayType nativeDisplay = EGL_DEFAULT_DISPLAY);
 
+	/**
+	 * @brief Gets the display of a *platform* extension and initializes it.
+	 * @param platform `EGLenum` such as `EGL_PLATFORM_XCB_EXT` (`EGL_EXT_platform_xcb`), or
+	 *        `EGL_PLATFORM_X11_KHR`; passed to `eglGetPlatformDisplayEXT`.
+	 * @param nativeDisplay The connection that platform takes - an `xcb_connection_t*` for XCB, a
+	 *        `Display*` for X11, a `wl_display*` for Wayland.
+	 * @throws std::runtime_error When libEGL cannot be loaded, `EGL_EXT_platform_base` is missing,
+	 *         or `eglGetPlatformDisplayEXT`/`eglInitialize` fails.
+	 *
+	 * This is the only way to reach a display whose platform is not the default one - an XCB
+	 * connection has no `EGLNativeDisplayType` spelling that `eglGetDisplay` understands.
+	 */
+	EglDisplay(EGLenum platform, void* nativeDisplay);
+
 	/** @brief Takes over another display; the source is left uninitialized. */
 	EglDisplay(EglDisplay&& other) noexcept;
 	/** @brief Terminates the current display and takes over @p other. */
@@ -56,6 +70,15 @@ public:
 	 * @throws std::runtime_error When libEGL cannot be loaded or initialization fails.
 	 */
 	static std::shared_ptr<EglDisplay> acquire(EGLNativeDisplayType nativeDisplay = EGL_DEFAULT_DISPLAY);
+
+	/**
+	 * @brief Returns the shared process-wide display for a platform extension connection.
+	 * @param platform `EGLenum` naming the platform, as the `EglDisplay` constructor takes it.
+	 * @param nativeDisplay The platform's connection handle.
+	 * @return The shared display, created on first use and destroyed with the last owner.
+	 * @throws std::runtime_error When libEGL cannot be loaded or initialization fails.
+	 */
+	static std::shared_ptr<EglDisplay> acquirePlatform(EGLenum platform, void* nativeDisplay);
 
 	/** @brief The raw `EGLDisplay` (`EGL_NO_DISPLAY` when uninitialized). */
 	EGLDisplay handle() const noexcept { return display_; }
@@ -78,6 +101,8 @@ public:
 	std::string description() const;
 
 private:
+	/** @brief Initializes @p display and takes it over. */
+	void initialize(EGLDisplay display);
 	/** @brief Terminates the display if it is initialized. */
 	void terminate() noexcept;
 

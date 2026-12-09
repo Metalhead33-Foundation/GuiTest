@@ -3,6 +3,7 @@
  * @brief Implements EglDisplay.hpp.
  */
 #include "EglDisplay.hpp"
+#include <Elvavena/Util/ElvDynamicLib.hpp>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -20,6 +21,15 @@ void ensureEglLoaded()
 	std::call_once(loadOnce, [] {
 		if (gladLoaderLoadEGL(nullptr) == 0) {
 			throw std::runtime_error("EglDisplay: libEGL could not be loaded");
+		}
+		// Pin the driver: it registers per-display teardown hooks through the windowing library, so
+		// it has to outlive every display it was used with, even the ones a host destroys after
+		// `dlclose`ing this backend. See `Elv::Util::retainLoadedModule`.
+		static constexpr const char* kEglModules[] = { "libEGL.so.1", "libEGL.so" };
+		for (const char* module : kEglModules) {
+			if (Elv::Util::retainLoadedModule(module)) {
+				break;
+			}
 		}
 	});
 }
@@ -50,6 +60,23 @@ bool hasExtension(const char* extensions, const char* name)
 	throw std::runtime_error(message);
 }
 
+/**
+ * @brief `eglGetPlatformDisplayEXT`, resolved by name.
+ *
+ * Resolved through `eglGetProcAddress` rather than called directly so this code does not depend on
+ * which EGL version the glad header happened to expose; `EGL_EXT_platform_base` is what provides
+ * it, and a display without that extension says so instead of calling a null pointer. Its
+ * signature uses `EGLint`, not the 1.5 `EGLAttrib`, precisely so it works on older headers.
+ */
+using GetPlatformDisplayFn = EGLDisplay (*)(EGLenum platform, void* nativeDisplay,
+					    const EGLint* attribs);
+
+/** @brief Returns `eglGetPlatformDisplayEXT`, or null when it is not available. */
+GetPlatformDisplayFn resolveGetPlatformDisplay() noexcept
+{
+	return reinterpret_cast<GetPlatformDisplayFn>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
+}
+
 } // namespace
 
 const char* eglErrorName(EGLint error) noexcept
@@ -77,8 +104,24 @@ const char* eglErrorName(EGLint error) noexcept
 EglDisplay::EglDisplay(EGLNativeDisplayType nativeDisplay)
 {
 	ensureEglLoaded();
+	initialize(eglGetDisplay(nativeDisplay));
+}
 
-	display_ = eglGetDisplay(nativeDisplay);
+EglDisplay::EglDisplay(EGLenum platform, void* nativeDisplay)
+{
+	ensureEglLoaded();
+	const GetPlatformDisplayFn getPlatformDisplay = resolveGetPlatformDisplay();
+	if (getPlatformDisplay == nullptr) {
+		throw std::runtime_error(
+			"EglDisplay: eglGetPlatformDisplayEXT is unavailable (EGL_EXT_platform_base is "
+			"required to use a platform connection such as an XCB one)");
+	}
+	initialize(getPlatformDisplay(platform, nativeDisplay, nullptr));
+}
+
+void EglDisplay::initialize(EGLDisplay display)
+{
+	display_ = display;
 	if (display_ == EGL_NO_DISPLAY) {
 		throwEglFailure("eglGetDisplay", eglGetError());
 	}
@@ -141,6 +184,50 @@ void EglDisplay::terminate() noexcept
 	supportsContextProfiles_ = false;
 	majorVersion_ = 0;
 	minorVersion_ = 0;
+}
+
+std::shared_ptr<EglDisplay> EglDisplay::acquirePlatform(EGLenum platform, void* nativeDisplay)
+{
+	ensureEglLoaded();
+	const GetPlatformDisplayFn getPlatformDisplay = resolveGetPlatformDisplay();
+	if (getPlatformDisplay == nullptr) {
+		throw std::runtime_error(
+			"EglDisplay: eglGetPlatformDisplayEXT is unavailable (EGL_EXT_platform_base is "
+			"required to use a platform connection such as an XCB one)");
+	}
+	const EGLDisplay key = getPlatformDisplay(platform, nativeDisplay, nullptr);
+	if (key == EGL_NO_DISPLAY) {
+		const EGLint error = eglGetError();
+		if (error == EGL_SUCCESS) {
+			// A loader that cannot dispatch the platform answers with no display and *no error*,
+			// which is otherwise indistinguishable from a broken display. Name the real cause.
+			throw std::runtime_error(
+				"EglDisplay: eglGetPlatformDisplayEXT returned no display without setting an "
+				"error, which means this EGL implementation cannot dispatch that platform "
+				"(a loader such as glvnd only routes platforms it knows, whatever its "
+				"extension string advertises)");
+		}
+		throwEglFailure("eglGetPlatformDisplayEXT", error);
+	}
+
+	// The cache is keyed by the resulting `EGLDisplay`, so a platform connection and a legacy one
+	// that resolve to the same display share one instance - which is what keeps two contexts from
+	// terminating each other's display.
+	static std::mutex mutex;
+	static std::map<EGLDisplay, std::weak_ptr<EglDisplay>> cache;
+	const std::lock_guard<std::mutex> lock(mutex);
+	for (auto it = cache.begin(); it != cache.end();) {
+		it = it->second.expired() ? cache.erase(it) : std::next(it);
+	}
+	if (const auto it = cache.find(key); it != cache.end()) {
+		if (std::shared_ptr<EglDisplay> existing = it->second.lock()) {
+			return existing;
+		}
+	}
+
+	std::shared_ptr<EglDisplay> created = std::make_shared<EglDisplay>(platform, nativeDisplay);
+	cache[key] = created;
+	return created;
 }
 
 std::shared_ptr<EglDisplay> EglDisplay::acquire(EGLNativeDisplayType nativeDisplay)
