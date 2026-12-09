@@ -65,26 +65,32 @@
  * depth attachment or caller-declared images. Limits come from
  * `Vk::probeCapabilities()`.
  *
- * The newer HAL commands are gated the same way, because each needs a device
- * extension `Vk::Context` does not enable yet - the extension list there is still
- * `VK_KHR_swapchain` only, so translating the command would produce an invalid
- * call on a device that offers the extension:
+ * The newer HAL commands are handled through the optional device extensions `Vk::Context` now
+ * enables when the device offers them - it chains each extension's feature struct into device
+ * creation and records the enabled names, and every command below checks both before calling an
+ * extension entry point:
  *
- * | Command | Needs |
+ * | Command | Extension / feature |
  * |---|---|
- * | `OpBindTile`, `OpCreateTexture2D` with `tiled` | a sparse-binding queue plus sparse image flags; `vkQueueBindSparse` is a queue operation, which the one-submit-per-stream model cannot order |
  * | `OpDispatchMesh`, mesh/amplification stages | `VK_EXT_mesh_shader` (`vkCmdDrawMeshTasksEXT`) |
- * | `OpBeginStreamOutput` / `OpEndStreamOutput` | `VK_EXT_transform_feedback` |
- * | `conservativeRaster` | `VK_EXT_conservative_rasterization` |
- * | `shadingRate` | `VK_KHR_fragment_shading_rate` |
- * | `rasterizerOrderedViews` | `VK_EXT_fragment_shader_interlock` (shader-declared, not draw state) |
- * | `forcedSampleCount` | no Vulkan equivalent: the render pass owns the sample count |
- * | `StorageImageBindingLayout::count == 0` | `VK_EXT_descriptor_indexing` variable-count arrays |
- * | `OpCreateTexture2D` with `feedbackMap` | `VK_KHR_sampler_feedback` |
+ * | `OpBeginStreamOutput` / `OpEndStreamOutput` | `VK_EXT_transform_feedback` (one target; the primitive count is refused because a pool's query type is fixed) |
+ * | `conservativeRaster` | `VK_EXT_conservative_rasterization` (pipeline variant) |
+ * | `shadingRate` | `VK_KHR_fragment_shading_rate` (`vkCmdSetFragmentShadingRateKHR`, dynamic state) |
+ * | `rasterizerOrderedViews` | `VK_EXT_fragment_shader_interlock` (the shader declares the ordering) |
  *
- * `D3D::FeatureStatus::BackendPending` exists for exactly this state: the HAL can
- * ask for the command and the device may have the hardware, but this executor does
- * not translate it yet.
+ * Still refused, because the hardware API has no equivalent or the backend's structure cannot
+ * express it:
+ *
+ * | Command | Why |
+ * |---|---|
+ * | `OpBindTile`, `OpCreateTexture2D` with `tiled` | sparse binding is a queue submission, and the images need sparse flags on a sparse-binding queue |
+ * | `forcedSampleCount` | the render pass owns the sample count |
+ * | `StorageImageBindingLayout::count == 0` | needs variable-count descriptor sets (`VK_EXT_descriptor_indexing`) |
+ * | `OpCreateTexture2D` with `feedbackMap` | no such Vulkan extension exists in the specification |
+ *
+ * `D3D::FeatureStatus::BackendPending` exists for exactly the remaining rows: the HAL
+ * can ask for the command and the device may have the hardware, but this executor has
+ * no translation for it.
  */
 #include "VkCapabilities.hpp"
 #include "VkContext.hpp"
@@ -252,6 +258,9 @@ struct VkPipelineState {
 	bool logicOpEnable = false;
 	/** @brief Which bitwise operation, when @ref logicOpEnable is set. */
 	VkLogicOp logicOp = VK_LOGIC_OP_COPY;
+	/** @brief `VkPipelineRasterizationConservativeStateCreateInfoEXT::conservativeRasterizationMode`. */
+	VkConservativeRasterizationModeEXT conservativeRaster =
+		VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
 
 	/** @brief Lexicographic key for the variant cache. */
 	auto asTuple() const noexcept
@@ -263,7 +272,7 @@ struct VkPipelineState {
 				back.passOp, back.depthFailOp, back.compareOp, back.compareMask,
 				back.writeMask, back.reference, cullMode, frontFace, depthClamp,
 				depthBias, biasConstant, biasClamp, biasSlope, hasDepth, patches,
-				alphaToCoverage, logicOpEnable, logicOp);
+				alphaToCoverage, logicOpEnable, logicOp, conservativeRaster);
 	}
 	bool operator<(const VkPipelineState& other) const noexcept
 	{
@@ -572,6 +581,8 @@ private:
 	VkQueryPoolObject* queryPool(Kld::HandleId id);
 
 	Kld::HalStatus ensureRecording();
+	/** @brief True when mesh/task shader stages can be created on this device. */
+	bool meshShaderAvailable() const noexcept;
 	Kld::HalStatus submitAndWait();
 	Kld::HalStatus submitCurrent(bool wait);
 	Kld::HalStatus flushForHostAccess();
@@ -847,6 +858,14 @@ private:
 	/** @brief Feature gates captured once at construction. */
 	bool wideLines_ = false;
 	bool depthClampEnabled_ = false;
+	/** @brief True between `BeginStreamOutput` and the matching `EndStreamOutput`. */
+	bool streamOutputActive_ = false;
+	/** @brief Pool that receives the stream-out primitive count, or 0 when nobody asked. */
+	Kld::HandleId streamOutputQueryPool_ = 0;
+	/** @brief True when a per-draw shading rate is in force (dynamic state). */
+	bool shadingRateActive_ = false;
+	/** @brief Texel size of the active shading rate, in pixels. */
+	VkExtent2D shadingRateExtent_ { 1, 1 };
 	bool depthBiasClampEnabled_ = false;
 	bool anisotropyEnabled_ = false;
 	bool depthRangeUnrestricted_ = false;

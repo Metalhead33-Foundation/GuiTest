@@ -11,8 +11,15 @@ backend.
 |---|---|
 | `D3DUtil.hpp` / `D3DUtil.cpp` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, `alignUp()`, `mipLevelCount()` |
 | `D3DSPirvShader.hpp` / `D3DSPirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source through SPIRV-Cross, parameterised by Shader Model |
+| `D3DShaderCompiler.hpp` / `.cpp` | HLSL source -> shader bytecode through the *platform's* compiler, loaded at run time (`d3dcompiler_47` / `libd3dcompiler_47.so` / `libvkd3d-utils.so`); reports the probe list when a host has none |
 | `KaldiD3DCommon.pri` | Include path plus `$$KALDID3D_COMMON_SOURCES` / `$$KALDID3D_COMMON_WIN32_SOURCES` / `$$KALDID3D_COMMON_HEADERS` |
 | `D3DFeatureLevel.hpp` | Direct3D feature levels, the per-feature expressibility table and the five-way `FeatureStatus` reduction (header-only, no D3D headers needed) |
+
+`D3DShaderCompiler.cpp` is the second portable unit: it reaches `D3DCompile` through
+`dlopen`/`LoadLibrary`, so a Linux harness can supply a compiler without Kaldi linking one.
+Which compiler a process has is a property of the host, not of the shader, so the failure is a
+`ShaderCreationFailed` carrying the probe list - a caller can tell "no compiler here" from "this
+HLSL is wrong".
 
 `D3DSPirvShader.cpp` deliberately touches no Direct3D API, so it compiles (and is tested)
 on every host. `D3DUtil.cpp` needs `<dxgiformat.h>` and is therefore only built inside a

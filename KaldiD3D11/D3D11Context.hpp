@@ -16,6 +16,9 @@
  */
 #include "D3DUtil.hpp"
 #include <d3d11_1.h>
+// The 11.1 and 11.3 state fields (constant-buffer offsetting, ForcedSampleCount,
+// ConservativeRaster) live in the later interface headers, not in d3d11.h.
+#include <d3d11_3.h>
 #include <dxgi1_2.h>
 #include <cstdint>
 

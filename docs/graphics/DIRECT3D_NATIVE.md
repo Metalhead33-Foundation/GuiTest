@@ -2,7 +2,8 @@
 
 *Running our own D3D11 and D3D12 backends on Linux, through DXVK Native and vkd3d-proton*
 
-Status: measurement (revision 1 — 2026-12-09). Direct3D 11 runs end to end and is proven by
+Status: measurement (revision 2 — 2026-12-09). Revision 2 adds §6: the Direct3D 11 **command
+executor** runs under DXVK Native and reads its own framebuffer back. Direct3D 11 runs end to end and is proven by
 pixel readback; Direct3D 12 gets as far as a created device and swap chain and then crashes
 inside the private DXGI/D3D12 handoff. Both results are reproducible with the commands in §4,
 and neither changes a line of shipping code — the harness lives in `/tmp`.
@@ -161,7 +162,51 @@ against anything but an assumption:
 | `<directx/d3d12.h>` preferred over `<d3d12.h>`, so a host with WSL-style headers wins the `__has_include` race with headers that cannot compile off Windows | `D3DUtil.hpp`, `D3D12*` | the flat spelling first: the Windows SDK and `extern/directx-headers` are both flat |
 | the vendor header set hides `<windows.h>` behind `<dxgiformat.h>` | `UnitTests.pro` | DXVK Native's header shims supply it, header-only |
 
-## 6. What this is not
+## 6. The command executor, run for real
+
+The harness above proved the *context*. It now also proves the **command executor**: a second
+`/tmp` probe drives `D3D11::CommandExecutor` - the same object `Device::processCommandQueue()`
+uses - with real `Kld::GfxOp` spans, and reads its output back.
+
+```bash
+env /usr/bin/g++ -std=gnu++2a -DDXVK_WSI_XCB -include /tmp/win32_native_shim.h \
+  -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon \
+  /tmp/d3d11_executor_probe.cpp KaldiD3D11/D3D11{Context,Capabilities,Util,CommandExecutor}.cpp \
+  KaldiD3D11/D3D11Executor{Resources,Pipelines}.cpp KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
+  -Lbuild/Desktop-Debug/{Sepha,Euphemy,Elvavena} -lSepha -lEuphemy -lElvavena \
+  -Lbuild/dxvk-native/install/lib64 -ldxvk_d3d11 -ldxvk_dxgi -lxcb \
+  -lspirv-cross-{core,glsl,hlsl} -ldl -o /tmp/d3d11_executor_probe
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/Desktop-Debug/{Sepha,Euphemy,Elvavena}:\
+build/dxvk-native/install/lib64 /tmp/d3d11_executor_probe
+```
+
+Result (RTX 4060 through DXVK, feature level `0xb000` = 11_0):
+
+```
+executor on feature level 0xb000
+  cleared texel: #FF0000FF (expect #FF0000FF)
+  occlusion samples over an empty range: 0 (expect 0)
+  BeginStreamOutput (no SO declaration)  -> Direct3D 11 needs a stream-output declaration when the pipeline is created, and the HAL has no field for the varying list
+  tiled texture creation                 -> tiled (sparse) textures need a tile-mapping path this executor does not have; create a dense texture instead
+  DispatchMesh on D3D11                  -> Direct3D 11 has no mesh or amplification shader stage
+ALL PASS
+```
+
+What that covers: frames (`BeginFrame`/`EndFrame`/`Present`), buffer/texture/sampler creation,
+an **offscreen image + framebuffer + clear whose texel is read back through the executor's own
+`ReadImage2D` path**, the five state commands (including alpha-to-coverage and depth bias), an
+occlusion query pool with begin/end/readback, the new `TransformFeedbackPrimitives` pool type, and
+four refusals that each name their reason.
+
+The one thing that does not run here is HLSL compilation: `D3D::ShaderCompiler` loads
+`d3dcompiler_47` at run time and this host has no DXBC compiler (DXC emits DXIL, which D3D11
+rejects, and vkd3d-utils is not part of vkd3d-proton). The probe's `CreatePipeline` therefore
+fails on its deliberately truncated SPIR-V before reaching the compiler probe; on a Windows host
+it takes the `D3DCompile` path. That is why the executor binds shaders at all only after
+`compileHlsl()` succeeds - the failure is a `ShaderCreationFailed` with the probe list, never a
+half-built pipeline.
+
+## 7. What this is not
 
 It is not a supported configuration and it is not wired into the build. The probes live in
 `/tmp`, the two implementations are built under `build/` and never installed, and no shipping

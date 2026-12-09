@@ -927,12 +927,24 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 	if (op.polygonMode != Kld::PolygonMode::Fill) {
 		return failUnsupported("Vulkan 1.0 (without VK_EXT_extended_dynamic_state) cannot switch polygon mode");
 	}
-	// Conservative rasterisation is `VK_EXT_conservative_rasterization`, which this loader's
-	// header and the device-creation path in VkContext do not wire up yet: `VkPipeline` would
-	// need a `VkPipelineRasterizationConservativeStateCreateInfoEXT` in its pNext chain.
-	if (op.conservativeRaster != Kld::ConservativeRasterMode::Off) {
-		return failUnsupported("conservative rasterisation needs VK_EXT_conservative_rasterization, "
-				       "which this backend does not enable yet");
+	// Conservative rasterisation is a pipeline-state struct in `VK_EXT_conservative_rasterization`,
+	// so the mode becomes part of the variant key instead of an enable bit.
+	switch (op.conservativeRaster) {
+		case Kld::ConservativeRasterMode::Off:
+			state_.conservativeRaster = VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
+			break;
+		case Kld::ConservativeRasterMode::Overestimate:
+		case Kld::ConservativeRasterMode::Underestimate:
+			if (!context_.hasDeviceExtension(VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME)) {
+				return failUnsupported("conservative rasterisation needs "
+						       "VK_EXT_conservative_rasterization, which this device does "
+						       "not expose");
+			}
+			state_.conservativeRaster =
+				op.conservativeRaster == Kld::ConservativeRasterMode::Overestimate
+				? VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT
+				: VK_CONSERVATIVE_RASTERIZATION_MODE_UNDERESTIMATE_EXT;
+			break;
 	}
 	// "UAV-only rendering" needs a rasterisation sample count that no attachment provides;
 	// Vulkan takes the sample count from the render pass, so there is nothing to force.
@@ -940,17 +952,35 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 		return failUnsupported("Vulkan takes the sample count from the render pass; there is no "
 				       "forced sample count for target-less rasterisation");
 	}
-	// Per-draw shading rate is `VK_KHR_fragment_shading_rate`: it needs the feature enabled and a
-	// `VkPipelineFragmentShadingRateStateCreateInfoKHR` in the pipeline.
-	if (op.shadingRate != Kld::ShadingRate::Default) {
-		return failUnsupported("per-draw shading rate needs VK_KHR_fragment_shading_rate, which "
-				       "this backend does not enable yet");
+	// Per-draw shading rate is *dynamic* state in Vulkan (`vkCmdSetFragmentShadingRateKHR`), so it is
+	// recorded with the draw rather than baked into the pipeline.
+	shadingRateActive_ = op.shadingRate != Kld::ShadingRate::Default;
+	if (shadingRateActive_) {
+		if (!context_.hasDeviceExtension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)
+		    || context_.fragmentShadingRateFeatures().pipelineFragmentShadingRate != VK_TRUE
+		    || vkCmdSetFragmentShadingRateKHR == nullptr) {
+			return failUnsupported("per-draw shading rate needs VK_KHR_fragment_shading_rate with "
+					       "the pipelineFragmentShadingRate feature, which this device "
+					       "does not expose");
+		}
 	}
-	// Rasterizer-ordered views are `VK_EXT_fragment_shader_interlock`: the ordering is declared by
-	// the fragment shader, so there is no draw state to switch on.
-	if (op.rasterizerOrderedViews) {
-		return failUnsupported("rasterizer-ordered views are declared by the fragment shader in "
-				       "Vulkan (VK_EXT_fragment_shader_interlock), not by draw state");
+	switch (op.shadingRate) {
+		case Kld::ShadingRate::Default:
+		case Kld::ShadingRate::Rate1x1: shadingRateExtent_ = { 1, 1 }; break;
+		case Kld::ShadingRate::Rate1x2: shadingRateExtent_ = { 1, 2 }; break;
+		case Kld::ShadingRate::Rate2x1: shadingRateExtent_ = { 2, 1 }; break;
+		case Kld::ShadingRate::Rate2x2: shadingRateExtent_ = { 2, 2 }; break;
+		case Kld::ShadingRate::Rate4x4: shadingRateExtent_ = { 4, 4 }; break;
+	}
+	// Rasterizer-ordered views: the *ordering* is declared by the fragment shader
+	// (`layout(pixel_interlock_ordered)`), and the HAL flag is the backend-side half of that
+	// contract. It is accepted when the device has the interlock, and refused otherwise - a shader
+	// cannot supply a feature the device lacks.
+	if (op.rasterizerOrderedViews
+	    && (!context_.hasDeviceExtension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME)
+		|| context_.fragmentShaderInterlockFeatures().fragmentShaderPixelInterlock != VK_TRUE)) {
+		return failUnsupported("rasterizer-ordered views need VK_EXT_fragment_shader_interlock with "
+				       "fragmentShaderPixelInterlock, which this device does not expose");
 	}
 	return Kld::HalOk;
 }
@@ -1149,13 +1179,13 @@ Kld::HalStatus CommandExecutor::debugMarker(const Kld::OpDebugMarker& op)
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Commands the Vulkan backend cannot express yet
+// Optional-extension commands
 //
-// Each of these needs an *optional device extension* that VkContext does not enable: the
-// extension list there is still `VK_KHR_swapchain` only, so even a device that offers
-// `VK_EXT_transform_feedback` or `VK_EXT_mesh_shader` would reject the command if the HAL
-// translated it. Answering `UnsupportedBaseline` with the name of the missing extension keeps the
-// gap visible and lets `D3D::FeatureStatus::BackendPending` tell a caller whose work it is.
+// Each of these is enabled per device in `Vk::Context`: the extension is asked for when the
+// device offers it, its feature struct is chained into device creation, and the command below
+// checks `hasDeviceExtension()` *and* the feature bit before calling an extension entry point.
+// A device that does not offer the extension still answers `UnsupportedBaseline` with the reason
+// instead of calling a null pointer or claiming support.
 // ─────────────────────────────────────────────────────────────────────────────
 
 Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)
@@ -1163,36 +1193,125 @@ Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)
 	if (texture(op.texture) == nullptr) {
 		return failInvalidHandle("texture", op.texture);
 	}
-	return failUnsupported("tiled (sparse) resources need a sparse-binding queue and "
-			       "VK_KHR_sparse_binding support at image creation, neither of which this "
-			       "backend sets up; vkQueueBindSparse is a queue operation, not a command, so "
-			       "the current one-submit-per-stream model cannot order it either");
+	// `vkQueueBindSparse` is a queue submission, not a command: it cannot be recorded into the
+	// command buffer this executor is filling, and the images would have to be created with
+	// `VK_IMAGE_CREATE_SPARSE_*` flags on a sparse-binding queue that Vk::Context does not select.
+	// Both are structural, so this stays refused rather than approximated with a dense image.
+	return failUnsupported("tiled (sparse) resources need a sparse-binding queue, sparse image "
+			       "flags and vkQueueBindSparse, none of which this backend sets up");
+}
+
+bool CommandExecutor::meshShaderAvailable() const noexcept
+{
+	return context_.hasDeviceExtension(VK_EXT_MESH_SHADER_EXTENSION_NAME)
+		&& context_.meshShaderFeatures().meshShader == VK_TRUE;
 }
 
 Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh& op)
 {
-	(void)op;
-	return failUnsupported("mesh shaders need VK_EXT_mesh_shader (`vkCmdDrawMeshTasksEXT` and "
-			       "mesh/task pipeline stages), which this backend does not enable yet");
+	if (!meshShaderAvailable() || vkCmdDrawMeshTasksEXT == nullptr) {
+		return failUnsupported("mesh shaders need VK_EXT_mesh_shader, which this device does not "
+				       "expose");
+	}
+	VkPipelineObject* object = nullptr;
+	const Kld::HalStatus status = prepareDraw(object, false);
+	if (!status.ok()) {
+		return status;
+	}
+	if (op.groupCountX == 0 || op.groupCountY == 0 || op.groupCountZ == 0) {
+		return Kld::HalOk;
+	}
+	vkCmdDrawMeshTasksEXT(commandBuffer_, op.groupCountX, op.groupCountY, op.groupCountZ);
+	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput& op)
 {
-	if (buffer(op.buffer) == nullptr) {
+	if (!context_.hasDeviceExtension(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME)
+	    || context_.transformFeedbackFeatures().transformFeedback != VK_TRUE
+	    || vkCmdBindTransformFeedbackBuffersEXT == nullptr
+	    || vkCmdBeginTransformFeedbackEXT == nullptr) {
+		return failUnsupported("transform feedback needs VK_EXT_transform_feedback, which this "
+				       "device does not expose");
+	}
+	if (streamOutputActive_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "transform feedback is already active; end it before starting another");
+	}
+	VkBufferObject* object = buffer(op.buffer);
+	if (object == nullptr) {
 		return failInvalidHandle("buffer", op.buffer);
 	}
-	return failUnsupported("transform feedback needs VK_EXT_transform_feedback "
-			       "(`vkCmdBindTransformFeedbackBuffersEXT` / "
-			       "`vkCmdBeginTransformFeedbackEXT`), which this backend does not enable yet");
+	if (op.offset > object->size) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the transform feedback range starts outside the buffer");
+	}
+	const std::uint32_t remaining = object->size - op.offset;
+	const std::uint32_t bytes = op.maxComponents != 0 ? op.maxComponents * 4u : remaining;
+	if (bytes == 0 || bytes > remaining) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the transform feedback range is outside the buffer");
+	}
+	VkQueryPoolObject* queryPoolObject = nullptr;
+	if (op.query != 0) {
+		queryPoolObject = queryPool(op.query);
+		if (queryPoolObject == nullptr) {
+			return failInvalidHandle("query pool", op.query);
+		}
+		if (queryPoolObject->type != Kld::QueryType::TransformFeedbackPrimitives
+		    || queryPoolObject->count == 0) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the stream-out query must come from a TransformFeedbackPrimitives pool");
+		}
+	}
+	Kld::HalStatus status = ensureRecording();
+	if (!status.ok()) {
+		return status;
+	}
+	// Transform feedback is recorded outside a render pass, so an open pass has to be closed
+	// first; the next draw re-opens it with the same attachments.
+	endActiveRenderPass();
+	const VkDeviceSize offset = op.offset;
+	const VkDeviceSize size = bytes;
+	vkCmdBindTransformFeedbackBuffersEXT(commandBuffer_, 0, 1, &object->buffer, &offset, &size);
+	if (queryPoolObject != nullptr) {
+		// The counter has to be running before the session starts, which is why the pool is
+		// named on the begin command as well as on the end.
+		vkCmdResetQueryPool(commandBuffer_, queryPoolObject->pool, 0, 1);
+		vkCmdBeginQuery(commandBuffer_, queryPoolObject->pool, 0, 0);
+	}
+	vkCmdBeginTransformFeedbackEXT(commandBuffer_, 0, 0, nullptr, nullptr);
+	streamOutputQueryPool_ = op.query;
+	streamOutputActive_ = true;
+	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op)
 {
-	if (op.query != 0 && queryPool(op.query) == nullptr) {
-		return failInvalidHandle("query pool", op.query);
+	if (!streamOutputActive_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "EndStreamOutput without a matching BeginStreamOutput");
 	}
-	return failUnsupported("transform feedback needs VK_EXT_transform_feedback, which this "
-			       "backend does not enable yet");
+	if (op.query != 0 && op.query != streamOutputQueryPool_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "EndStreamOutput names a query pool the begin command did not open");
+	}
+	Kld::HalStatus status = ensureRecording();
+	if (!status.ok()) {
+		return status;
+	}
+	if (vkCmdEndTransformFeedbackEXT != nullptr) {
+		vkCmdEndTransformFeedbackEXT(commandBuffer_, 0, 0, nullptr, nullptr);
+	}
+	if (streamOutputQueryPool_ != 0) {
+		VkQueryPoolObject* pool = queryPool(streamOutputQueryPool_);
+		if (pool != nullptr) {
+			vkCmdEndQuery(commandBuffer_, pool->pool, 0);
+		}
+	}
+	streamOutputQueryPool_ = 0;
+	streamOutputActive_ = false;
+	return Kld::HalOk;
 }
 
 }

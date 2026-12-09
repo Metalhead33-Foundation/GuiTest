@@ -334,7 +334,7 @@ struct OpCreateTexture2D {
 	 * committing the whole mip chain. A backend that reports no tiled-resource support must
 	 * answer `UnsupportedBaseline` rather than silently allocating.
 	 */
-	bool tiled = false;
+	bool tiled; // Zero (false) unless a tiled reservation is requested.
 	/**
 	 * @brief Image that receives sampler feedback, or zero for none.
 	 *
@@ -342,7 +342,7 @@ struct OpCreateTexture2D {
 	 * feedback counterpart of a depth prepass: the map records which mips were touched so a
 	 * streamer can promote exactly those tiles.
 	 */
-	HandleId feedbackMap = 0;
+	HandleId feedbackMap; // Zero for no feedback map.
 	// Same problems as with OpCreateTexture1D
 };
 /** @brief Block-compressed texture layout metadata. */
@@ -1677,7 +1677,7 @@ struct OpBeginStreamOutput {
 	 * allowed and must match; naming it only there is rejected rather than silently counting zero
 	 * primitives.
 	 */
-	HandleId query = 0;
+	HandleId query; // Zero when nobody asked for a primitive count.
 };
 
 /** @brief Stops transform feedback; the written count is a query result. */
@@ -2012,7 +2012,20 @@ enum class QueryType : uint8_t {
 	 * callers must not depend on exact counts unless a future precise query type
 	 * or capability explicitly promises them.
 	 */
-	Occlusion
+	Occlusion,
+	/**
+	 * @brief Primitives written by a transform-feedback session.
+	 *
+	 * The result is the number of primitives the capture wrote between
+	 * @ref OpBeginStreamOutput and @ref OpEndStreamOutput. Every API that can count
+	 * them needs the query *inside* the session - `glBeginQuery`, `vkCmdBeginQuery`,
+	 * `D3D11_QUERY_SO_STATISTICS` - which is why @ref OpBeginStreamOutput also names
+	 * the pool; naming it only at the end is rejected rather than counted as zero.
+	 *
+	 * @note The underlying APIs report two numbers (written and generated). Kaldi
+	 * exposes the *written* count, which is the one a caller sizes a buffer from.
+	 */
+	TransformFeedbackPrimitives
 };
 
 /**

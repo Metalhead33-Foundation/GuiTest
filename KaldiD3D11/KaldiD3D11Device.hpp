@@ -14,10 +14,9 @@
  * (`hasContext() == false`, `capabilities()` reports nothing), which keeps the
  * class usable - and honest - from portable code.
  *
- * `capabilities()` is probed from the owned device through
- * `D3D11::probeCapabilities()`. `processCommandQueue()` is still a documented
- * `UnsupportedBaseline` stub: no command executor exists yet, so claiming
- * otherwise would be a lie.
+ * `capabilities()` is probed from the owned device through `D3D11::probeCapabilities()`, and
+ * `processCommandQueue()` runs the commands on `D3D11::CommandExecutor`, which owns the handle
+ * registries and translates the whole `Kld::Opcode` vocabulary onto the immediate context.
  *
  * @note **Not validated.** `KaldiD3D11.pro` compiles the Direct3D translation
  * units inside a `win32` scope, so none of this can be built or run on this
@@ -31,6 +30,9 @@ namespace D3D11 {
 
 /** @brief Owns the D3D11 device, immediate context and swap chain. Windows-only. */
 class Context;
+
+/** @brief Executes Kaldi command queues on the owned immediate context. Windows-only. */
+class CommandExecutor;
 
 /**
  * @brief Direct3D 11 implementation of the Kaldi rendering device contract.
@@ -61,8 +63,15 @@ public:
 	/** @brief The capabilities probed from the owned device, or none when detached. */
 	const Kld::HalCapabilities& capabilities() const noexcept override;
 
-	/** @brief Provisional: reports `UnsupportedBaseline` until an executor exists. */
+	/**
+	 * @brief Executes @p commands on the owned immediate context.
+	 * @return `UnsupportedBaseline` for a detached device (there is nothing to execute on),
+	 *         otherwise the executor's own status.
+	 */
 	Kld::HalStatus processCommandQueue(std::span<const Kld::GfxOp> commands) override;
+
+	/** @brief The owned executor, or @c nullptr for a detached device. */
+	CommandExecutor* executor() noexcept { return executor_; }
 
 	/** @brief The owned context, or @c nullptr for a detached device. */
 	Context* context() noexcept { return context_; }
@@ -78,6 +87,7 @@ private:
 	// A raw pointer keeps this header compilable without <d3d11.h>; the
 	// destructor deletes the context in the translation unit that defines it.
 	Context* context_ = nullptr;
+	CommandExecutor* executor_ = nullptr;
 	Kld::HalCapabilities capabilities_ = Kld::halCapabilitiesNone();
 };
 

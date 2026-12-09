@@ -28,6 +28,24 @@
 
 namespace D3D11 {
 
+#ifndef D3D11_1_BLEND_OP_AND
+/**
+ * @brief The 11.1 logical blend operations, which the vendored headers omit entirely.
+ *
+ * `D3D11_1_BLEND_OP` continues the `D3D11_BLEND_OP` enumeration: 1-5 are the arithmetic
+ * operations, 6 is `INVERT`, and 7-12 are the bitwise ones used by
+ * `Kld::OpSetBlendState::logicalOpEnabled`. Only a 11.1 device accepts them, which the executor
+ * checks before writing one.
+ */
+#define D3D11_1_BLEND_OP_INVERT static_cast<D3D11_BLEND_OP>(6)
+#define D3D11_1_BLEND_OP_AND static_cast<D3D11_BLEND_OP>(7)
+#define D3D11_1_BLEND_OP_OR static_cast<D3D11_BLEND_OP>(8)
+#define D3D11_1_BLEND_OP_XOR static_cast<D3D11_BLEND_OP>(9)
+#define D3D11_1_BLEND_OP_NAND static_cast<D3D11_BLEND_OP>(10)
+#define D3D11_1_BLEND_OP_NOR static_cast<D3D11_BLEND_OP>(11)
+#define D3D11_1_BLEND_OP_EQUIV static_cast<D3D11_BLEND_OP>(12)
+#endif
+
 /**
  * @brief Owns the semantic-name storage that backs a `D3D11_INPUT_ELEMENT_DESC` array.
  *

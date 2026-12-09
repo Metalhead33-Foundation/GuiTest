@@ -122,34 +122,40 @@ mip generation for depth/stencil and block-compressed images, blits and readback
 of depth/stencil images, readback of block-compressed images, and block-compressed
 uploads whose extents are not multiples of four.
 
-The newer HAL commands are gated the same way, and for a mechanical reason: `Vk::Context`
-still enables exactly one device extension (`VK_KHR_swapchain`), so translating one of these
-would produce an invalid call on a device that offers the extension. Each refusal names the
-extension it would need, and `D3D::FeatureStatus::BackendPending` is the Direct3D-side mirror of
-the same state.
+The newer HAL commands go through the optional device extensions `Vk::Context` enables when the
+device offers them: it asks for `VK_EXT_transform_feedback`, `VK_EXT_mesh_shader`,
+`VK_EXT_conservative_rasterization`, `VK_KHR_fragment_shading_rate` and
+`VK_EXT_fragment_shader_interlock`, chains the matching feature structs into
+`VkDeviceCreateInfo::pNext` (querying support through
+`VK_KHR_get_physical_device_properties2` first), and records the enabled names so
+`hasDeviceExtension()` can gate every call. An extension the device does not offer keeps its
+feature struct out of the chain, and the command that needs it answers `UnsupportedBaseline`
+with the reason instead of calling a null entry point.
 
-| Command | Needs |
+| Command | Extension / feature |
 |---|---|
-| `OpBindTile`, `OpCreateTexture2D` with `tiled` | a sparse-binding queue and sparse image flags; `vkQueueBindSparse` is a *queue* operation, which one-submit-per-stream cannot order |
-| `OpDispatchMesh`, mesh/amplification stages | `VK_EXT_mesh_shader` |
-| `OpBeginStreamOutput` / `OpEndStreamOutput` | `VK_EXT_transform_feedback` |
-| `conservativeRaster` | `VK_EXT_conservative_rasterization` |
-| `shadingRate` | `VK_KHR_fragment_shading_rate` |
-| `rasterizerOrderedViews` | `VK_EXT_fragment_shader_interlock` (shader-declared, not draw state) |
-| `forcedSampleCount` | no equivalent: the render pass owns the sample count |
-| `StorageImageBindingLayout::count == 0` | `VK_EXT_descriptor_indexing` variable-count arrays |
-| `OpCreateTexture2D` with `feedbackMap` | `VK_KHR_sampler_feedback` |
+| `OpDispatchMesh`, mesh/amplification stages | `VK_EXT_mesh_shader` (`vkCmdDrawMeshTasksEXT`, `VK_SHADER_STAGE_MESH_BIT_EXT`) |
+| `OpBeginStreamOutput` / `OpEndStreamOutput` | `VK_EXT_transform_feedback` (one target; a primitive-count query is refused because a pool's query type is fixed at creation) |
+| `conservativeRaster` | `VK_EXT_conservative_rasterization` (pipeline variant) |
+| `shadingRate` | `VK_KHR_fragment_shading_rate` (`vkCmdSetFragmentShadingRateKHR`, dynamic state) |
+| `rasterizerOrderedViews` | `VK_EXT_fragment_shader_interlock` (the fragment shader declares the ordering) |
 
-What *is* implemented from that group: `OpDrawPatches` (patch-list topology plus
-`VkPipelineTessellationStateCreateInfo`, with the patch size taken from
-`OpCreatePipeline::patchControlPoints`), `alphaToCoverage`
-(`VkPipelineMultisampleStateCreateInfo::alphaToCoverageEnable`) and the logical blend operations
-(`VkPipelineColorBlendStateCreateInfo::logicOp`, which needs the device's optional core `logicOp`
-feature). The loader is generated with those extensions' entry points available
-(`VK_EXT_mesh_shader`, `VK_EXT_transform_feedback`, `VK_EXT_conservative_rasterization`,
-`VK_KHR_fragment_shading_rate`, `VK_EXT_descriptor_indexing`, `VK_EXT_fragment_shader_interlock`),
-so wiring them up is a matter of enabling them in `Vk::Context` and translating the commands -
-not of regenerating headers.
+Still refused, and for a structural reason rather than missing plumbing:
+
+| Command | Why |
+|---|---|
+| `OpBindTile`, `OpCreateTexture2D` with `tiled` | `vkQueueBindSparse` is a queue submission, not a command, and the image needs sparse flags on a sparse-binding queue neither `Vk::Context` nor the one-submit-per-stream model provides |
+| `forcedSampleCount` | no equivalent: the render pass owns the sample count |
+| `StorageImageBindingLayout::count == 0` | needs variable-count descriptor sets (`VK_EXT_descriptor_indexing`) plus an update-after-bind pool |
+| `OpCreateTexture2D` with `feedbackMap` | the specification has no sampler-feedback extension; the feature is Direct3D 12 only |
+
+Two more commands were already expressible without an extension and are fully implemented:
+`OpDrawPatches` (patch-list topology plus `VkPipelineTessellationStateCreateInfo`, with the patch
+size taken from `OpCreatePipeline::patchControlPoints` because Vulkan bakes it into the pipeline)
+and `alphaToCoverage` plus the logical blend operations
+(`VkPipelineMultisampleStateCreateInfo::alphaToCoverageEnable`,
+`VkPipelineColorBlendStateCreateInfo::logicOp`, the latter gated on the device's optional core
+`logicOp` feature).
 
 Vulkan consumes SPIR-V directly, so this backend needs no shader cross-compiler: it takes
 the words straight out of `Kld::ShaderBinaryDescriptor`.

@@ -3,6 +3,7 @@
 #include <string>
 #ifdef _WIN32
 #include "D3D11Capabilities.hpp"
+#include "D3D11CommandExecutor.hpp"
 #include "D3D11Context.hpp"
 #endif
 
@@ -28,7 +29,10 @@ Device::Device(const Kld::SystemWindowInfo& window)
 	context_ = new Context(window.window);
 	try {
 		capabilities_ = probeCapabilities(context_->device());
+		executor_ = new CommandExecutor(*context_, capabilities_);
 	} catch (...) {
+		delete executor_;
+		executor_ = nullptr;
 		delete context_;
 		context_ = nullptr;
 		throw;
@@ -39,10 +43,13 @@ Device::Device(const Kld::SystemWindowInfo& window)
 Device::~Device()
 {
 #ifdef _WIN32
-	// `Context` is only defined in a Windows translation unit, so the delete has
-	// to live in the platform-specific branch.
+	// `Context` and `CommandExecutor` are only defined in a Windows translation unit, so the
+	// deletes have to live in the platform-specific branch. The executor goes first: it holds
+	// views into the device the context owns.
+	delete executor_;
 	delete context_;
 #endif
+	executor_ = nullptr;
 	context_ = nullptr;
 }
 
@@ -51,32 +58,18 @@ const Kld::HalCapabilities& Device::capabilities() const noexcept
 	return capabilities_;
 }
 
-Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp>)
+Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp> commands)
 {
-	// PROVISIONAL, NON-FUNCTIONAL STUB - read this before implementing anything.
-	//
-	// The device now owns a real `D3D11::Context`, but no command executor exists
-	// yet, so not a single command could be executed correctly. Returning
-	// `UnsupportedBaseline` is the honest answer; the capabilities above are real.
-	//
-	// The intended structure, now that the context is available:
-	//
-	//   1. keep `std::unordered_map<Kld::HandleId, ...>` registries per resource
-	//      kind (buffers, textures, images, samplers, framebuffers, pipelines,
-	//      queries, fences), exactly like `GlCommandExecutor.hpp`;
-	//   2. translate `Kld::OpCreate*` into CreateBuffer/CreateTexture2D/...,
-	//      `OpCreatePipeline` through `D3D::spirvToHlsl()` + D3DCompile/dxc, and
-	//      the bind/draw ops through `context_->deviceContext()`;
-	//   3. destroy commands are logical retirement requests: D3D11 has no GPU
-	//      timeline, so queue them and release after the next Present/Flush
-	//      (compare `Kld::kDefaultMaxFramesInFlight`);
-	//   4. use `KLD_DISPATCH_*` from `Kaldi/KldDispatch.hpp` so this backend shares
-	//      the opcode table and the computed-goto/switch structure with GL/GLES/VK.
-	//
-	// None of that can be compiled or validated on this Linux host: the D3D11
-	// translation units are behind `win32` in KaldiD3D11.pro.
+#ifdef _WIN32
+	// `CommandExecutor` is only defined in a Windows translation unit.
+	if (executor_ != nullptr) {
+		return executor_->process(commands);
+	}
+#else
+	(void)commands;
+#endif
 	static constexpr char message[] =
-		"the Direct3D 11 backend has no command executor yet (provisional stub)";
+		"the Direct3D 11 backend is detached: it owns no device to execute on";
 	return Kld::HalStatus { Kld::HalStatusCode::UnsupportedBaseline, message };
 }
 

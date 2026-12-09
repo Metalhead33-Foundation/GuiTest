@@ -284,6 +284,24 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 		std::vector<const char*> deviceExtensions;
 		if (deviceExtensionAvailable(physicalDevice_, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
 			deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+			deviceExtensions_.emplace_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+		}
+		// Optional extensions: enabled when the device offers them, because the executor uses the
+		// entry points they define. Anything the device does *not* offer stays absent from
+		// `deviceExtensions_`, which is what makes the matching command report
+		// `HalStatusCode::UnsupportedBaseline` instead of calling a null function pointer.
+		static constexpr const char* kOptionalDeviceExtensions[] = {
+			VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME,
+			VK_EXT_MESH_SHADER_EXTENSION_NAME,
+			VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME,
+			VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME,
+			VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME
+		};
+		for (const char* name : kOptionalDeviceExtensions) {
+			if (deviceExtensionAvailable(physicalDevice_, name)) {
+				deviceExtensions.push_back(name);
+				deviceExtensions_.emplace_back(name);
+			}
 		}
 
 		// Enable every optional feature the device offers. Vulkan validates
@@ -308,6 +326,66 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 		supported.inheritedQueries = VK_FALSE;
 		features_ = supported;
 
+		// The extension features go through a `pNext` chain: Vulkan 1.0's `pEnabledFeatures`
+		// only carries the core feature struct, and asking for an extension feature the device does
+		// not have fails device creation - so each one is queried first and enabled only when the
+		// matching extension was enabled and the device reports it.
+		VkPhysicalDeviceTransformFeedbackFeaturesEXT supportedTransformFeedback {};
+		supportedTransformFeedback.sType =
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT;
+		VkPhysicalDeviceMeshShaderFeaturesEXT supportedMeshShader {};
+		supportedMeshShader.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+		VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT supportedInterlock {};
+		supportedInterlock.sType =
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+		VkPhysicalDeviceFragmentShadingRateFeaturesKHR supportedShadingRate {};
+		supportedShadingRate.sType =
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+		supportedTransformFeedback.pNext = &supportedMeshShader;
+		supportedMeshShader.pNext = &supportedInterlock;
+		supportedInterlock.pNext = &supportedShadingRate;
+		supportedShadingRate.pNext = nullptr;
+		// `VK_KHR_get_physical_device_properties2` supplies the only feature-2 query this Vulkan
+		// 1.0 loader has; without it (or without the extension on the device) the extension
+		// features stay zero and the executor keeps refusing those commands, which is safe.
+		if (vkGetPhysicalDeviceFeatures2KHR != nullptr) {
+			VkPhysicalDeviceFeatures2 features2 {};
+			features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+			features2.pNext = &supportedTransformFeedback;
+			vkGetPhysicalDeviceFeatures2KHR(physicalDevice_, &features2);
+		}
+		transformFeedbackFeatures_ = supportedTransformFeedback;
+		transformFeedbackFeatures_.sType =
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT;
+		meshShaderFeatures_ = supportedMeshShader;
+		meshShaderFeatures_.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+		fragmentShaderInterlockFeatures_ = supportedInterlock;
+		fragmentShaderInterlockFeatures_.sType =
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+		fragmentShadingRateFeatures_ = supportedShadingRate;
+		fragmentShadingRateFeatures_.sType =
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+		// Only an enabled extension may appear in the device's `pNext` chain. A disabled extension
+		// keeps its feature struct out of the chain, and the executor refuses the matching command
+		// because it cannot be called at all.
+		void* featureChain = nullptr;
+		const auto linkFeature = [&featureChain](auto& structure) {
+			structure.pNext = featureChain;
+			featureChain = &structure;
+		};
+		if (hasDeviceExtension(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME)) {
+			linkFeature(transformFeedbackFeatures_);
+		}
+		if (hasDeviceExtension(VK_EXT_MESH_SHADER_EXTENSION_NAME)) {
+			linkFeature(meshShaderFeatures_);
+		}
+		if (hasDeviceExtension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME)) {
+			linkFeature(fragmentShaderInterlockFeatures_);
+		}
+		if (hasDeviceExtension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
+			linkFeature(fragmentShadingRateFeatures_);
+		}
+
 		VkDeviceCreateInfo deviceInfo{};
 		deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 		deviceInfo.queueCreateInfoCount = static_cast<uint32_t>(queueInfos.size());
@@ -315,6 +393,7 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 		deviceInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
 		deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
 		deviceInfo.pEnabledFeatures = &features_;
+		deviceInfo.pNext = featureChain;
 
 		result = vkCreateDevice(physicalDevice_, &deviceInfo, nullptr, &device_);
 		if (result != VK_SUCCESS) {

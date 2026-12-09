@@ -1003,6 +1003,10 @@ Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput
 		if (pool == nullptr) {
 			return failInvalidHandle("query pool", op.query);
 		}
+		if (pool->type != Kld::QueryType::TransformFeedbackPrimitives) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the stream-out query must come from a TransformFeedbackPrimitives pool");
+		}
 		if (pool->queries.empty()) {
 			return fail(Kld::HalStatusCode::InvalidCommand, "the query pool has no slots");
 		}
@@ -1035,6 +1039,9 @@ Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op
 	if (op.query != 0 && op.query != streamOutputQueryPool_) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "EndStreamOutput names a query pool the begin command did not open");
+	}
+	if (op.query != 0 && queryPool(op.query) == nullptr) {
+		return failInvalidHandle("query pool", op.query);
 	}
 	glEndTransformFeedback();
 	if (streamOutputQueryPool_ != 0) {

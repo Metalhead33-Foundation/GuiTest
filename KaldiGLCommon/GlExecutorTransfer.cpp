@@ -15,6 +15,24 @@ namespace {
 /** @brief Query target for a Kaldi occlusion query (`GL_ANY_SAMPLES_PASSED`). */
 constexpr GLenum occlusionQueryTarget = GL_ANY_SAMPLES_PASSED;
 
+/**
+ * @brief Query target for a Kaldi interval query, or 0 for a type that has none.
+ *
+ * `GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN` is the target @ref OpBeginStreamOutput uses; a query
+ * name is type-agnostic in OpenGL, so the pool's declared type only decides which target the
+ * begin/end pair (or the stream-out session) selects.
+ */
+constexpr GLenum intervalQueryTarget(Kld::QueryType type) noexcept
+{
+	switch (type) {
+		case Kld::QueryType::Occlusion: return occlusionQueryTarget;
+		case Kld::QueryType::TransformFeedbackPrimitives:
+			return GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN;
+		case Kld::QueryType::Timestamp: return 0;
+	}
+	return 0;
+}
+
 } // namespace
 
 Kld::HalStatus CommandExecutor::createFence(const Kld::OpCreateFence& op)
@@ -147,14 +165,16 @@ Kld::HalStatus CommandExecutor::beginQuery(const Kld::OpBeginQuery& op)
 	if (pool == nullptr) {
 		return failInvalidHandle("query pool", op.id);
 	}
-	if (pool->type != Kld::QueryType::Occlusion) {
+	const GLenum target = intervalQueryTarget(pool->type);
+	if (target == 0) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
-			    "only occlusion queries use begin/end; timestamps use WriteTimestamp");
+			    "only occlusion and transform-feedback pools use begin/end; timestamps use "
+			    "WriteTimestamp");
 	}
 	if (op.query >= pool->queries.size()) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the query index is outside the pool");
 	}
-	glBeginQuery(occlusionQueryTarget, pool->queries[op.query]);
+	glBeginQuery(target, pool->queries[op.query]);
 	return Kld::HalOk;
 }
 
@@ -164,14 +184,16 @@ Kld::HalStatus CommandExecutor::endQuery(const Kld::OpEndQuery& op)
 	if (pool == nullptr) {
 		return failInvalidHandle("query pool", op.id);
 	}
-	if (pool->type != Kld::QueryType::Occlusion) {
+	const GLenum target = intervalQueryTarget(pool->type);
+	if (target == 0) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
-			    "only occlusion queries use begin/end; timestamps use WriteTimestamp");
+			    "only occlusion and transform-feedback pools use begin/end; timestamps use "
+			    "WriteTimestamp");
 	}
 	if (op.query >= pool->queries.size()) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the query index is outside the pool");
 	}
-	glEndQuery(occlusionQueryTarget);
+	glEndQuery(target);
 	return Kld::HalOk;
 }
 
@@ -212,7 +234,10 @@ Kld::HalStatus CommandExecutor::readQueryResults(const Kld::OpReadQueryResults& 
 	std::vector<std::uint64_t> values(op.queryCount, 0);
 	for (std::uint32_t index = 0; index < op.queryCount; ++index) {
 		const GLuint name = pool->queries[op.firstQuery + index];
-		if (pool->type == Kld::QueryType::Occlusion) {
+		if (pool->type == Kld::QueryType::Occlusion
+		    || pool->type == Kld::QueryType::TransformFeedbackPrimitives) {
+			// Both counters are 32-bit in every dialect, including ES, where the 64-bit getter
+			// only exists for timestamps.
 			GLuint value = 0;
 			glGetQueryObjectuiv(name, GL_QUERY_RESULT, &value);
 			values[index] = value;

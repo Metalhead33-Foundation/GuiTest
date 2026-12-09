@@ -85,6 +85,33 @@ TEST_CASE("The HAL 1.1 additions are additive only", "[kaldi][capabilities]")
 	CHECK(Kld::BackendHandleBase == 0x80000000u);
 }
 
+/**
+ * @brief A command is a plain aggregate: default-constructible and trivially copyable.
+ *
+ * The union makes this easy to break: a default member initialiser on a *second* union member
+ * deletes `GfxOp`'s default constructor, and the breakage only shows up at a caller that
+ * declares `Kld::GfxOp command;`. Pinning it here keeps the VM-style API usable.
+ */
+static_assert(std::is_default_constructible<Kld::GfxOp>::value,
+	      "a caller must be able to declare a command and fill it in");
+static_assert(std::is_trivially_copyable<Kld::GfxOp>::value,
+	      "commands are copied into and out of command buffers");
+
+TEST_CASE("A command is a plain aggregate the caller can fill in", "[kaldi][capabilities]")
+{
+	Kld::GfxOp command {};
+	command.opcode = Kld::Opcode::DrawPatches;
+	command.opt.opDrawPatches.patchCount = 3;
+	command.opt.opDrawPatches.controlPoints = 4;
+	CHECK(command.opcode == Kld::Opcode::DrawPatches);
+	CHECK(command.opt.opDrawPatches.patchCount == 3);
+	// The newest payloads zero their optional fields through the aggregate initialiser, not
+	// through a default member initialiser (see the static_assert above).
+	CHECK(command.opt.opDrawPatches.indexBuffer == 0);
+	Kld::GfxOp tiled {};
+	CHECK_FALSE(tiled.opt.opCreateTexture2D.tiled);
+}
+
 TEST_CASE("HalStatus distinguishes success from failure", "[kaldi][capabilities]")
 {
 	const Kld::HalStatus ok = Kld::HalOk;

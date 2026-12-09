@@ -42,7 +42,10 @@ compiled without Position-Independent Code (`-fPIC`)
 | File | State |
 |---|---|
 | `KldImplLib.h` | Declares the backend C ABI: `kld_create_rendering_device`, `kld_destroy_rendering_device`, `kld_get_renderer_name`, `kld_get_version`, `kld_get_last_error_message` |
-| `KaldiD3D11Device.hpp` / `.cpp` | `D3D11::Device : Kld::Device`; owns a `D3D11::Context` (Windows only, forward-declared in the header), probes `capabilities()` from the owned device, reports `UnsupportedBaseline` from `processCommandQueue()` until an executor exists, and implements the C ABI with a thread-local error message |
+| `KaldiD3D11Device.hpp` / `.cpp` | `D3D11::Device : Kld::Device`; owns a `D3D11::Context` **and** a `D3D11::CommandExecutor` (both Windows only, forward-declared in the header), probes `capabilities()` from the owned device, runs the queue through the executor, and implements the C ABI with a thread-local error message |
+| `D3D11CommandExecutor.hpp` / `.cpp` | The executor core: handle registries, the `KLD_DISPATCH_*` opcode table, the cached blend/depth-stencil/rasterizer state objects, frames, clears, swapchain views, fences, query pools and the transfer/readback handlers |
+| `D3D11ExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, compressed and decode-target uploads, blits and mip generation, samplers, images (RTV/DSV/UAV), framebuffers |
+| `D3D11ExecutorPipelines.cpp` | SPIR-V → HLSL → DXBC per stage, input layouts, resource bindings (SRVs, samplers, constant buffers incl. 11.1 offsetting, UAVs), every draw form, patch draws, compute dispatch |
 | `KaldiD3D11Device.cpp` | Stub exports: create returns `nullptr`, destroy is a no-op, renderer name is `"Direct3D11 Renderer"`, version is `"0.0.1"`, last error is `nullptr` |
 | `D3D11Context.hpp` / `.cpp` | `D3D11::Context`: `D3D11CreateDeviceAndSwapChain`, the RTV/DSV pair, `present()` and `resize()`; **Windows only, unverifiable here** |
 | `D3D11Util.hpp` / `D3D11Util.cpp` | `Kld::VertexDescriptor` -> owning `D3D11_INPUT_ELEMENT_DESC` layout, `Kld::BufferMapAccess` -> `D3D11_MAP`, `DecodeTarget` -> `D3D11_SUBRESOURCE_DATA`; **Windows only** |
@@ -63,7 +66,10 @@ why a real Windows toolchain is still the authority for the COM declarations.
 
 - [x] Add `D3D11::probeCapabilities(ID3D11Device*)` reporting `KaldiHalVersion1_0` with probed limits.
 - [x] Give the device ownership of a `D3D11::Context` and wire the probe into `Device::capabilities()`; the C ABI now creates and destroys real devices.
-- [ ] Implement `CommandExecutor` (handle registries, create/bind/draw translation, SPIR-V -> HLSL, deferred destruction) and replace the `UnsupportedBaseline` stub in `Device::processCommandQueue()`.
+- [x] Implement `CommandExecutor` (handle registries, create/bind/draw translation, SPIR-V -> HLSL) and wire it into `Device::processCommandQueue()`.
+- [x] Prove the executor on a Linux host: `docs/graphics/DIRECT3D_NATIVE.md` §7 runs it under DXVK Native and reads a cleared texel back through its own framebuffer path.
+- [ ] Stream-out capture: Direct3D 11 declares the captured varyings at pipeline creation and the HAL has no field for that list (`OpBeginStreamOutput` is refused with that reason).
+- [ ] Tile mapping (`OpBindTile`): needs `GetResourceTiling` + `ID3D11DeviceContext2::UpdateTiles`; the resource creation path already refuses `tiled` with a named reason.
 - [ ] Create the `ID3D11Device`/`ID3D11DeviceContext` and an `IDXGISwapChain` from the `Kld::SystemWindowInfo` HWND.
 - [ ] Feed `D3D::spirvToHlsl()` output through `D3DCompile` (or `dxc`) and create the shader objects.
 - [ ] Implement descriptors, render targets, the default framebuffer/swapchain path and explicit swapchains.

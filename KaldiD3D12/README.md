@@ -60,6 +60,29 @@ microsoft/DirectX-Headers layout.
 ## TODO
 
 - [x] Add `D3D12::probeCapabilities(ID3D12Device*)` reporting `KaldiHalVersion1_0` with probed limits.
+- [ ] Implement `CommandExecutor`, in this order - the Direct3D 11 executor (`D3D11CommandExecutor.*`)
+      is the model, and the parts that carry over unchanged are the handle registries, the
+      `KLD_DISPATCH_*` table and the `Kld::Opcode` semantics:
+      1. **Root signature + descriptor heaps.** Kaldi numbers each binding kind independently
+         (texture unit 0, sampler unit 0, uniform block 0, ...), which maps onto four descriptor
+         ranges (SRV, sampler, CBV, UAV) in one root signature plus a shader-visible heap per
+         frame slot - the same table `VkExecutorPipelines.cpp` documents for Vulkan's sets.
+      2. **Per-frame objects**: command allocator, command list, fence and upload ring, with
+         `D3D12::Context`'s existing fence used for retirement.
+      3. **Resources**: committed resources through `createCommittedResource`, upload buffers for
+         the initial data, and view creation into the frame's heap ranges.
+      4. **Barriers**: the HAL's coarse `Kld::ResourceState` maps onto
+         `D3D12_RESOURCE_STATES`, so `OpTransitionResource`/`OpBufferBarrier`/`OpImageBarrier`
+         become `ResourceBarrier` batches - the one place D3D12 is *more* work than D3D11.
+      5. **PSOs** from SPIR-V -> HLSL (`direct3D12Options()`, Shader Model 5.1) -> DXIL through
+         `D3D::compileHlsl()` with `preferDxil = true`; D3D12 accepts DXBC too, so a host with
+         only `d3dcompiler` still works.
+      6. **Commands**: the same draw/dispatch/patch/stream-out set as the D3D11 executor.
+- [ ] Runtime validation: the swap-chain path crashes inside the vkd3d-proton/DXVK private DXGI
+      handoff (`docs/graphics/DIRECT3D_NATIVE.md` §4), so the probe needs an offscreen context
+      (a `ContextConfig::offscreen` flag that skips `CreateSwapChainForHwnd`) before the executor
+      can be exercised on a Linux host. That is a small, self-contained change to `D3D12Context`,
+      and it is the cheapest way to make this backend testable.
 - [x] Give the device ownership of a `D3D12::Context` and wire the probe into `Device::capabilities()`; the C ABI now creates and destroys real devices.
 - [ ] Implement the `CommandExecutor` (command-list recorder, descriptor heaps, root signatures, fence-driven retirement) and replace the `UnsupportedBaseline` stub in `Device::processCommandQueue()`.
 - [ ] Create the factory/device/command queue/swapchain and the descriptor heaps needed by the Kaldi resource model.

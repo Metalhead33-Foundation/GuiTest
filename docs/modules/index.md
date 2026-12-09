@@ -32,7 +32,7 @@ in each module's own TODO list.
 | \subpage mod_kaldigl | Implemented | The OpenGL 4.3 core backend: EGL/GLX context, capability probe and the complete command executor. |
 | \subpage mod_kaldigles | Implemented | The OpenGL ES 3.2 backend: EGL context, capability probe and the ES-specific answers of the shared executor. |
 | \subpage mod_kaldivk | Implemented | The Vulkan backend: frames in flight, descriptor/staging rings, explicit swapchains and VMA-backed memory. |
-| \subpage mod_kaldid3d11 | Stub | The Direct3D 11 backend: the C ABI and device/context ownership exist; `processCommandQueue()` does not. |
+| \subpage mod_kaldid3d11 | Implemented (command executor runs under DXVK Native) | The Direct3D 11 backend: device/context ownership, capability and feature probes, and a command executor covering the whole opcode vocabulary - proven on a Linux host through DXVK Native. Deliberate gaps: mesh shaders, VRS, ROV, sampler feedback, tile mapping and stream-out capture. |
 | \subpage mod_kaldid3d12 | Stub | The Direct3D 12 backend: the C ABI and device/context ownership exist; `processCommandQueue()` does not. |
 | \subpage mod_kaldiglcommon | Implemented (shared sources) | Shared implementation of the GL family: context layer, format tables, SPIR-V → GLSL, capability probe and the command executor. No library. |
 | \subpage mod_kaldid3dcommon | Implemented (shared sources) | Shared implementation of the D3D family: the DXGI format table and SPIR-V → HLSL. No library. |

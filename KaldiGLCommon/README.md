@@ -244,6 +244,15 @@ map as follows:
 | rasterizer `conservativeRaster` | `GL_CONSERVATIVE_RASTERIZATION_NV` (overestimate only) |
 | rasterizer `forcedSampleCount` / `shadingRate` / `rasterizerOrderedViews` | no GL equivalent: `UnsupportedBaseline` |
 
+Why the last three are refused rather than pending: the concepts do not exist in OpenGL at
+all. A framebuffer owns the sample count, so there is no "forced" one for target-less
+rasterisation; variable-rate shading would need `NV_shading_rate_image`'s rate *image* rather
+than the per-draw rate the HAL models; and rasteriser-ordered views are declared inside the
+fragment shader by `ARB_fragment_shader_interlock`, which the committed loader exposes as no
+callable entry point, so the backend cannot even verify it. `logicalOpEnabled` on OpenGL ES is
+in the same class: `NV_blend_equation_advanced` in this loader carries `GL_XOR_NV` only, so five
+of the six bitwise operations have no ES enum.
+
 ## TODOs and known gaps
 
 - **No direct SPIR-V loading, because OpenGL cannot take it.** `GL_ARB_gl_spirv`

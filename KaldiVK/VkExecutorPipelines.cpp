@@ -275,6 +275,16 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	raster.depthBiasClamp = depthBiasClampEnabled_ ? state.biasClamp : 0.0f;
 	raster.depthBiasSlopeFactor = state.biasSlope;
 	raster.lineWidth = 1.0f;
+	// `VK_EXT_conservative_rasterization` is expressed as a pNext struct on the rasterisation
+	// state, so it is part of the pipeline variant rather than dynamic state.
+	VkPipelineRasterizationConservativeStateCreateInfoEXT conservative {};
+	conservative.sType =
+		VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT;
+	conservative.conservativeRasterizationMode = state.conservativeRaster;
+	conservative.extraPrimitiveOverestimationSize = 0.0f;
+	if (state.conservativeRaster != VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT) {
+		raster.pNext = &conservative;
+	}
 	VkPipelineMultisampleStateCreateInfo multisample {};
 	multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
 	multisample.rasterizationSamples = pass.samples;
@@ -392,12 +402,18 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 		if (binary.spirv == nullptr || binary.wordCount == 0) {
 			return fail(Kld::HalStatusCode::InvalidCommand, "a shader binary has no SPIR-V words");
 		}
-		const VkShaderStageFlagBits stage = shaderStage(binary.stage);
+		VkShaderStageFlagBits stage = shaderStage(binary.stage);
 		if (stage == 0) {
-			// Mesh and amplification stages need VK_EXT_mesh_shader, which this backend does not
-			// enable; refusing here keeps a mesh pipeline from being built as vertex-only.
-			return failUnsupported("mesh and amplification shader stages need "
-					       "VK_EXT_mesh_shader, which this backend does not enable yet");
+			// The two modern stages are spelled by an extension, so they only exist when the device
+			// was created with it; anything else would make the pipeline invalid.
+			if (meshShaderAvailable()) {
+				stage = binary.stage == Kld::ShaderStage::Mesh
+					? VK_SHADER_STAGE_MESH_BIT_EXT
+					: VK_SHADER_STAGE_TASK_BIT_EXT;
+			} else {
+				return failUnsupported("mesh and amplification shader stages need "
+						       "VK_EXT_mesh_shader, which this device does not expose");
+			}
 		}
 		object.spirv.emplace_back(binary.spirv, binary.spirv + binary.wordCount);
 		object.stages.push_back(stage);
@@ -963,6 +979,15 @@ Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool line
 		}
 	}
 	vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, variant);
+	// Per-draw shading rate is dynamic state in Vulkan, so it is recorded here, right after the
+	// pipeline that will consume it.
+	if (shadingRateActive_ && vkCmdSetFragmentShadingRateKHR != nullptr) {
+		const VkFragmentShadingRateCombinerOpKHR combiners[2] = {
+			VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR,
+			VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR
+		};
+		vkCmdSetFragmentShadingRateKHR(commandBuffer_, &shadingRateExtent_, combiners);
+	}
 	status = bindVertexInputs();
 	if (!status.ok()) {
 		return status;

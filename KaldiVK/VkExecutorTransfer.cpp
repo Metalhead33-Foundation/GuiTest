@@ -83,8 +83,24 @@ Kld::HalStatus CommandExecutor::createQueryPool(const Kld::OpCreateQueryPool& op
 	}
 	VkQueryPoolCreateInfo info {};
 	info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-	info.queryType = op.type == Kld::QueryType::Timestamp ? VK_QUERY_TYPE_TIMESTAMP
-							      : VK_QUERY_TYPE_OCCLUSION;
+	switch (op.type) {
+		case Kld::QueryType::Timestamp:
+			info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+			break;
+		case Kld::QueryType::Occlusion:
+			info.queryType = VK_QUERY_TYPE_OCCLUSION;
+			break;
+		case Kld::QueryType::TransformFeedbackPrimitives:
+			// Vulkan fixes a pool's type at creation, which is why the HAL grew this type instead of
+			// letting the stream-out commands reuse an occlusion pool.
+			if (!context_.hasDeviceExtension(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME)) {
+				return failUnsupported("transform-feedback queries need "
+						       "VK_EXT_transform_feedback, which this device does not "
+						       "expose");
+			}
+			info.queryType = VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT;
+			break;
+	}
 	info.queryCount = op.queryCount;
 	VkQueryPoolObject object;
 	object.type = op.type;
@@ -213,6 +229,23 @@ Kld::HalStatus CommandExecutor::readQueryResults(const Kld::OpReadQueryResults& 
 		return status;
 	}
 	std::vector<std::uint64_t> values(op.queryCount, 0);
+	if (pool->type == Kld::QueryType::TransformFeedbackPrimitives) {
+		// Each stream-out slot is a (primitivesWritten, primitivesGenerated) pair; the HAL
+		// exposes the written count, so the flat result is de-interleaved here.
+		std::vector<std::uint64_t> pairs(static_cast<std::size_t>(op.queryCount) * 2, 0);
+		const VkResult result = vkGetQueryPoolResults(
+			context_.device(), pool->pool, op.firstQuery, op.queryCount,
+			pairs.size() * sizeof(std::uint64_t), pairs.data(), 2 * sizeof(std::uint64_t),
+			VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+		if (result != VK_SUCCESS) {
+			return fail(Kld::HalStatusCode::BackendError, "vkGetQueryPoolResults failed");
+		}
+		for (std::uint32_t index = 0; index < op.queryCount; ++index) {
+			values[index] = pairs[static_cast<std::size_t>(index) * 2];
+		}
+		op.callback(values.data(), op.queryCount, op.userData);
+		return Kld::HalOk;
+	}
 	const VkResult result = vkGetQueryPoolResults(
 		context_.device(), pool->pool, op.firstQuery, op.queryCount,
 		values.size() * sizeof(std::uint64_t), values.data(), sizeof(std::uint64_t),
