@@ -205,26 +205,35 @@ static caption does not care, a caret does. The alternative - creating glyph atl
 render pass - is invalid on Vulkan, so the delay is the correct trade.
 
 `GameSystem` routes the keyboard through the same seam the control documents
-(`Lotte/Gui/Core/LteKeyEvent.hpp`): `SDL_KEYDOWN`/`SDL_KEYUP` become `KeyEvent`s (the editing subset -
-arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and `SDL_TEXTINPUT` becomes
+(`Lotte/Gui/Core/LteKeyEvent.hpp`): a `Sph::KeyEvent` becomes a `KeyEvent` (the editing subset -
+arrows, Home/End, Backspace/Delete, Enter/Tab/Escape) and a `Sph::TextEvent` becomes
 `TextInput::insertText`, so a composed character or a dead key arrives as text rather than as a
 key code. The GUI sees an event first and the playground only if no field consumed it; `Tab`
-stays the sandbox's (it switches cursors). `SDL_StartTextInput()` is enabled for the same reason.
-`GuiScene::focusedTextInput()` walks the renderable tree, so a text field *inside* a composite (a
-spin box's editor) is found without the composite knowing about the keyboard.
+stays the sandbox's (it switches cursors). `Sph::Window::setTextInputEnabled(true)` is asked for
+at start-up for the same reason. `GuiScene::focusedTextInput()` walks the renderable tree, so a
+text field *inside* a composite (a spin box's editor) is found without the composite knowing
+about the keyboard.
+
+The window layer is **Sepha** (`Sepha/SphWindow.hpp`), which models keys, committed text, IME
+pre-edit, pointer motion, buttons, the wheel and the window's own state changes; that is the whole
+of what an interactive application here receives. Composition is the one thing that depends on the
+session rather than on the build: the X11 backends compose through `XIM` when an input method
+answers, and derive text from the keysym when none does, so `supportsTextComposition()` reports
+per-session and a headless `Xvfb` run says `false` while typing still works. The pre-edit arrives
+as `Sph::TextEditingEvent` and is not drawn yet - the payload is there for the day a field wants
+to underline it.
 
 `GUI.TextInput` is the first script-visible Lotte control and exercises all three pieces at once
 (widget, painter, events). The remaining controls - button, check box, progress bar, spin box,
 dial, tabber, combo box, scroll area - are the same three pieces with a different face and are
-the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`,
-and IME composition (`SDL_TextEditingEvent`) is still a stub.
+the next wrappers; `onChange` for the field waits for a string argument converter in `JsUtil`.
 
 ### Threading and lifetime
 
 The script executes **on the frame thread**, once, from `GameSystem::initialize()`. That is a
-deliberate simplification: a click handler arrives from the SDL event loop and mutates the same
-objects the frame draws, so the two cannot be on different threads without a marshalling layer that
-a temporary demonstration does not deserve. A script that blocks blocks the frame.
+deliberate simplification: a click handler arrives from the window's event loop and mutates the
+same objects the frame draws, so the two cannot be on different threads without a marshalling layer
+that a temporary demonstration does not deserve. A script that blocks blocks the frame.
 
 The teardown order in `GameSystem::stopScript()` is the part that matters:
 
@@ -235,22 +244,22 @@ widgets  ->  script context  ->  host  ->  renderer  ->  renderer context
 - a widget's click callback owns a JavaScript root, so widgets must die while the context is alive;
 - the context must die before the renderer, because its finalizers release textures and unlink
   streamers from the mixer;
-- the host outlives the context, because those finalizers reach the mixer and the SDL audio device
+- the host outlives the context, because those finalizers reach the mixer and the audio device
   through it.
 
-**Leaving the loop.** `System.quit()`, Escape and the window's close button all post an
-`SDL_QUIT` event; nothing calls `SDL_Quit()` while the loop is still polling, because that
-tears the event subsystem down underneath it. After the explicit teardown `main()` returns
-normally and static destructors run. It used to leave through `std::_Exit(0)`: while Lotte
-linked glslang and SPIRV-Tools, their process-global tables aborted the teardown with a
-corrupted arena on roughly two out of three runs once a Kaldi device had existed.
-`offline-shaders-experiment` removed both libraries, and the ordinary return was verified
-clean over five consecutive device runs, so the workaround is gone.
+**Leaving the loop.** `System.quit()`, Escape and the window's close button all end up as a
+`Sph::EventKind::Quit`: the window manager's close button because Sepha translates it, the other
+two because they call `Sph::Window::requestClose()`. `AppSystem::run()` stops on it and touches
+nothing else - every destructor runs after it returns. It used to leave through `std::_Exit(0)`:
+while Lotte linked glslang and SPIRV-Tools, their process-global tables aborted the teardown with
+a corrupted arena on roughly two out of three runs once a Kaldi device had existed.
+`offline-shaders-experiment` removed both libraries, and the ordinary return was verified clean
+over five consecutive device runs, so the workaround is gone.
 
 Two rules follow for anything added here: a wrapper's finalizer must not set
 `JSCLASS_BACKGROUND_FINALIZE` (background finalization runs on a GC helper thread and would race the
-audio callback), and every audio mutation goes through `SDL_LockAudioDevice` (the `AudioLock` RAII
-helper in `HarukaContext.hpp`, shared by the module and the one-shot wrappers), because
+audio callback), and every audio mutation goes through the device lock (the `Sandbox::AudioLock`
+RAII helper in `AudioLock.hpp`, shared by the module and the one-shot wrappers), because
 `Hrk::Mixer`, `Hrk::PlaybackState` and `Hrk::SoundPlayer` are read by the audio thread. The one-shot
 voices are also stopped before the widgets are released, because they are registered in the mixer
 and the audio callback reads that map independently of the script.
@@ -330,6 +339,45 @@ tree's teardown still trips a glibc arena check now and then - after every artef
 written.
 
 
+## Choosing the audio output (`--audio-devices`, `[Audio]`)
+
+```sh
+cd build/Desktop-Debug/Sandbox
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --audio-devices
+```
+
+`Hrk::PortAudioDevice` does not trust `Pa_GetDefaultOutputDevice()`. A default answer can be a
+PCM that opens, starts, returns `paNoError`, reports itself active and **never calls back** -
+silence with nothing to log - and on a desktop the remaining candidates are not equal either:
+`sysdefault` and the `hw:` devices reach the card directly and therefore bypass the session's
+mixer (PipeWire, PulseAudio, a JACK graph), which sounds exactly like a broken player.
+
+So the constructor scores candidates in this order and keeps the first that *proves* itself by
+producing a callback: the system default, then the session mixer's PCMs (`pipewire`, `pulse`,
+`jack`, `dmix`), then each host API's own default device (that is how a JACK patchbay is
+reached), then `sysdefault`, and last the individual devices. The chosen one is logged:
+
+```text
+Audio: 'pipewire (ALSA)' at 48000 Hz, 2 channel(s), 4096 frame(s) per buffer
+Audio: 16 callback(s) in the first second on 'pipewire (ALSA)'
+```
+
+That second line is the self-check: if the count stays at zero the sink is not being pulled, and
+if it is healthy but you hear nothing the sink itself is muted or routed elsewhere. Either way,
+name the one you want and stop guessing:
+
+```ini
+[Audio]
+; a case-insensitive substring of a device name - the portable form
+sDevice=pulse
+; or the PortAudio index, which is only stable for one session
+iDevice=-1
+```
+
+A named device is used **exactly as asked** and never silently replaced; when it fails, the log
+says why and lists every device this host has. `--audio-devices` prints that list without
+opening a window, a GPU or the graph.
+
 ## The theme demo (`--theme`)
 
 ```sh
@@ -407,13 +455,14 @@ DefinitionTheme 'legacy_crpg': 48 skin query(s) resolved   <- the CLI
 ## `GameSystem`: audio, a window and a cursor
 
 `main()` loads `config.ini` (if present, from the working directory), then hands it to a
-`GameSystem`, which wires up two independent halves and runs `updateLogic()`/`render()` until the
-window is closed or ESC is pressed:
+`GameSystem`, which wires up two independent halves and runs `updateLogic(deltaTime)`/`render(deltaTime)`
+on a variable-rate clock until the window is closed or ESC is pressed:
 
 | Half | What it does | Configuration |
 |---|---|---|
-| Audio | `Haruka_SDL_Driver` opens an SDL audio device and a `Hrk::Mixer` feeds it. The *script* inserts its `Audio.Module`s with `new Audio.Module(path, opts)` | `[Audio] uSamplerate`, `uChannels`, `uBufferSize`; the script reads `[Game] sSongPath` and `fModVolume` through `CONFIG` |
-| Graphics | `Lotte::Gfx::KaldiContext` loads a Kaldi backend library, creates its rendering device on the SDL window, and `render()` clears the window, draws the widgets the script created through `Lotte::Gui::KaldiGuiRenderer`, draws the rich text the script laid out through `Lotte::Text::TextRenderer`, then the cursor | `[Graphics] sBackendLibrary`, `sClearColor`, `sCursor`, `sFont` |
+| Audio | `Hrk::PortAudioDevice` opens one PortAudio output stream and `Hrk::Mixer` feeds it. The device is *verified* before it is accepted (a PCM that opens and starts but never calls back is the failure this guards against) and *routed* sinks are preferred over raw hardware, so the audio enters the session's own mixer. One line a second in reports how many callbacks arrived. A machine with no sound card gets a device whose `isValid()` is false instead of an error. The *script* inserts its `Audio.Module`s with `new Audio.Module(path, opts)` | `[Audio] uSamplerate`, `uChannels`, `uBufferSize`, `sDevice` (name substring) or `iDevice` (index), both optional; the script reads `[Game] sSongPath` and `fModVolume` through `CONFIG` |
+| Window | `Sph::createWindow()` picks this build's native backend (XCB, X11, Wayland, Win32, Cocoa or Android) and falls back to a null window that reports `isValid() == false`; `AppSystem::run()` drains `Sph::Event`s into eight callbacks | `[Video] sTitle`, `uWidth`, `uHeight`, `bFullscreen` |
+| Graphics | `Lotte::Gfx::KaldiContext` loads a Kaldi backend library, creates its rendering device on the window's `Kld::SystemWindowInfo`, and `render()` clears the window, draws the widgets the script created through `Lotte::Gui::KaldiGuiRenderer`, draws the rich text the script laid out through `Lotte::Text::TextRenderer`, then the cursor | `[Graphics] sBackendLibrary`, `sClearColor`, `sCursor`, `sFont` |
 
 The graphics half is the project's first end-to-end texture path. `KaldiContext` `dlopen`s the
 backend, calls `kld_create_rendering_device(window, size)` and reinterprets the handle as the

@@ -8,26 +8,28 @@
 #include <cstring>
 #include <iostream>
 #include <Euphemy/Io/PhysFS.hpp>
+#include <Haruka/IO/HrkPortAudioDevice.hpp>
 #include <sstream>
+#include <vector>
 #include <Elvavena/Io/ElvStreamBuffer.hpp>
 #include "JS/JsCore.hpp"
 
 int main(int argc, char *argv[])
 {
-	// The headless options are removed from `argv` before anything else looks at it: SDL
-	// parses the vector itself and an unknown flag there is fatal.
+	// The headless options are removed from `argv` before anything else looks at it: a windowing
+	// layer parses the vector itself and an unknown flag there is fatal. Sepha takes no
+	// command-line arguments at all, so this is now only politeness - but it is the kind that keeps
+	// a `--steps` path from reaching a backend that might grow one.
 	Sandbox::HeadlessOptions headless = Sandbox::parseHeadlessArguments(argc, argv);
 	PhysFS::System::init(argv[0]);
 	JS::Core::inintializeJs();
-	// Before SDL initializes video, not after: the video subsystem picks its driver and its
-	// display the first time it is asked for a window, so a virtual server has to exist by then.
+	// Before the window exists, not after: the backend picks its driver and its display the first
+	// time it is asked for a drawable, so a virtual server has to exist by then.
 	if (headless.enabled && !Sandbox::ensureHeadlessDisplay(headless)) {
 		std::cerr << "Headless: no display available" << std::endl;
 		JS::Core::shutdownJs();
 		return 1;
 	}
-	SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
-	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS,"1");
 	PhysFS::System physfsSystem;
 	std::string writepath = std::string(physfsSystem.getBaseDir()) + physfsSystem.separator() + "overwrite";
 	physfsSystem.setWriteDir(writepath.c_str());
@@ -79,6 +81,22 @@ int main(int argc, char *argv[])
 		}
 	}
 
+	// A terminal-only listing of the audio outputs: `[Audio] sDevice` wants a name, and the
+	// names come from whichever host APIs this machine happens to have. No window, no GPU, no
+	// graph - it answers "what can I write into sDevice?" and exits.
+	if (argc > 1 && std::string(argv[1]) == "--audio-devices") {
+		const std::vector<std::string> devices = Hrk::outputDeviceNames();
+		if (devices.empty()) {
+			std::cout << "No audio output devices (PortAudio unavailable or silent host).\n";
+		}
+		for (const std::string& line : devices) {
+			std::cout << line << '\n';
+		}
+		std::cout.flush();
+		JS::Core::shutdownJs();
+		PhysFS::System::deinit();
+		return 0;
+	}
 	// A terminal-only path: parse the theme document, generate its procedural atlas,
 	// dump the PNG next to the working directory and exit. It needs no window, no GPU
 	// and no audio device, which is what makes it usable from CI.

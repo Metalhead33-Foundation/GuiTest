@@ -66,8 +66,9 @@ That is a change from the earlier shape, which took the windowing library's own
 window-manager struct and translated it inside Kaldi. It made the translation free, but it
 also meant the *library* could only ever see the systems the host's windowing library had
 been built with, and that any consumer had to have that library's headers installed to
-compile a Kaldi backend at all. Both costs are gone; the host-side translation is a dozen
-lines (`Sandbox/AppSystem.cpp` has the SDL one).
+compile a Kaldi backend at all. Both costs are gone; the host-side translation no longer exists -
+whoever creates the window produces the descriptor (`Sepha/SphWindow.hpp`), and
+`Sandbox/AppSystem.cpp` simply calls `nativeWindowInfo()` on it.
 
 `KldConfig.hpp` is the configuration contract: a backend describes the settings it exposes
 (`ConfigField` with key, type, range, default, choices, help) and applies them from a

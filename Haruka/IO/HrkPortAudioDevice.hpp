@@ -45,6 +45,33 @@
  * @note A stream is opened **paused**, mirroring what a callback-driven API forces on a
  *       caller: wire the graph first, then `pause(false)`. Starting it earlier would run
  *       the callback over a half-built graph.
+ *
+ * @section hrk_portaudio_selection Which device, and why the default is not trusted
+ *
+ * `Pa_GetDefaultOutputDevice()` is a *name*, not a guarantee. On a host whose ALSA `default`
+ * PCM is a plugin graph (a `plug` over a daemon that is not running, a stalled `dmix`, a
+ * `null` slave), PortAudio opens it successfully, `Pa_StartStream` returns @c paNoError, the
+ * stream reports itself active - and the callback is never invoked. The application is then
+ * silent with nothing to log, which is exactly the bug this section exists to prevent.
+ *
+ * The constructor therefore *verifies* the device: it opens a stream, starts it, waits up to
+ * a fifth of a second for the first callback, and stops it again. The first candidate that
+ * proves itself is kept (still paused, as the contract above says).
+ *
+ * @section hrk_portaudio_preference Preferring the system mixer over raw hardware
+ *
+ * Passing the callback test is necessary and **not sufficient**: `sysdefault` and the `hw:`
+ * devices pass it and are still the wrong answer on a desktop. They reach the card directly,
+ * so the audio never enters the session's mixer - PipeWire, PulseAudio, a JACK graph - and a
+ * user whose output is routed through one of those hears nothing while every counter says the
+ * device is healthy. That is the second half of the same bug this section exists for.
+ *
+ * The candidate order is therefore *routed sinks first*: the system default, then the PCMs a
+ * session mixer publishes (`pipewire`, `pulse`), then each host API's own default device (which
+ * is how a JACK patchbay is reached), then `sysdefault`, and only then the individual devices.
+ * A caller that knows better names one: `PortAudioDevice`'s `deviceIndex` or its
+ * `preferredName` (a case-insensitive substring of the device name, e.g. `"Easy Effects Sink"`
+ * or `"pulse"`), and `outputDeviceNames()` lists what there is to choose from.
  */
 #include <Haruka/HarukaLib.hpp>
 #include <Haruka/Core/HrkAudioPacket.hpp>
@@ -52,6 +79,8 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 /** @brief PortAudio's own struct tag for the callback time info; forward declared. */
 struct PaStreamCallbackTimeInfo;
@@ -66,6 +95,17 @@ namespace Hrk {
  * caller that wants to run without audio branches on this instead of on a build macro.
  */
 MH_HARUKA_API bool portAudioAvailable() noexcept;
+
+/**
+ * @brief Every output device this host offers, one line each.
+ * @return `"<index>\\t<name> (<host API>)"` per device, in PortAudio's own order; empty when
+ *         PortAudio is unavailable.
+ *
+ * Exists so a human can find out what to write into a `deviceIndex` or a name preference
+ * instead of guessing. Indices are stable only for one session - they come from the order the
+ * host API enumerated its devices in - so a *name* is the setting to write down.
+ */
+MH_HARUKA_API std::vector<std::string> outputDeviceNames();
 
 /**
  * @brief One PortAudio output stream feeding a `Playable`.
@@ -89,12 +129,29 @@ private:
 	std::atomic<bool> callbackBlocked;
 	/** @brief Set by the callback while it is reading @ref playable. */
 	std::atomic<bool> callbackRunning;
+	/**
+	 * @brief Callbacks entered so far; the evidence the device-selection probe waits for.
+	 *
+	 * Counted at the top of @ref pull, before the lock gate, so a blocked callback still
+	 * proves the device is driving the stream. A host may read it to notice a device that
+	 * stalled *after* it was chosen.
+	 */
+	std::atomic<unsigned long> callbackCount;
 	/** @brief Sample rate the stream was opened with. */
 	int sampleRate;
 	/** @brief Channel count the stream was opened with. */
 	uint8_t channelCount;
 	/** @brief Frames per buffer the host asked for. */
 	uint16_t framesPerBuffer;
+	/**
+	 * @brief PortAudio's index of the device that was actually chosen, or `-1`.
+	 *
+	 * Not necessarily the one that was requested: see the file block's device-selection
+	 * section. `-1` means no device answered, in which case @ref error says why.
+	 */
+	int chosenDevice = -1;
+	/** @brief `"name (host API)"` of @ref chosenDevice, for a host's start-up log. */
+	std::string deviceLabel;
 	/** @brief Why this device cannot be used; empty when it is valid. */
 	std::string error;
 	/** @brief True until `pause(false)` starts the stream; read by `isPaused()`. */
@@ -109,11 +166,20 @@ public:
 	 * @param sampleRate Sample rate to request, in Hz.
 	 * @param channels Channel count to request.
 	 * @param framesPerBuffer Buffer size to request, in frames per channel.
+	 * @param deviceIndex PortAudio device to use, or `-1` to choose a working one.
+	 * @param preferredName Case-insensitive substring of a device *name* to use instead of
+	 *        choosing; ignored when @p deviceIndex is not `-1`.
 	 *
 	 * Never throws: a host with no sound card is a normal state, not an error. Check
 	 * `isValid()` (or `errorMessage()`) afterwards. The stream is opened paused.
+	 *
+	 * A named device - by index or by @p preferredName - is used **as asked**, never replaced:
+	 * a caller that names a sink wants that sink or a reason, not a different one. With
+	 * neither set the constructor picks a device and verifies it delivers callbacks (see the
+	 * file block's device-selection section).
 	 */
-	PortAudioDevice(int sampleRate, uint8_t channels, uint16_t framesPerBuffer);
+	PortAudioDevice(int sampleRate, uint8_t channels, uint16_t framesPerBuffer,
+					int deviceIndex = -1, std::string_view preferredName = {});
 	/** @brief Stops and closes the stream. */
 	~PortAudioDevice();
 
@@ -156,6 +222,25 @@ public:
 	uint8_t getChannels() const noexcept { return channelCount; }
 	/** @brief Buffer size in frames the stream was opened with. */
 	uint16_t getSamples() const noexcept { return framesPerBuffer; }
+
+	/** @brief PortAudio index of the device that was chosen, or `-1` when none was. */
+	int deviceIndex() const noexcept { return chosenDevice; }
+
+	/**
+	 * @brief `"name (host API)"` of the device that was chosen; empty when none was.
+	 *
+	 * Worth printing at start-up: an application that is silent because it is playing into
+	 * the wrong sink should say which sink that is.
+	 */
+	const char* deviceName() const noexcept { return deviceLabel.c_str(); }
+
+	/**
+	 * @brief Callbacks entered so far.
+	 *
+	 * The evidence a host can poll to notice a device that stopped being pulled after it
+	 * was chosen - the failure mode this class now also guards against at construction.
+	 */
+	unsigned long callbacks() const noexcept { return callbackCount.load(); }
 
 	/**
 	 * @brief PortAudio's callback: fills the device buffer from the graph.

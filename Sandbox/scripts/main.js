@@ -345,7 +345,7 @@ try {
         checked: fullscreen
     });
     // Unlike the resolution this applies immediately: the window can go fullscreen without being
-    // recreated, and the scene refits its canvas to whatever size SDL reports afterwards.
+    // recreated, and the scene refits its canvas to whatever size the window reports afterwards.
     fullscreenToggle.onChange = function (checked) {
         fullscreen = checked;
         try {
@@ -360,7 +360,7 @@ try {
 }
 
 // 6d. The player's name. `GUI.TextInput` is the editable field the scene paints through the
-//     label/text pass and feeds from SDL's key and text events; the theme frames it with
+//     label/text pass and feeds from the window's key and text events; the theme frames it with
 //     `frame_text`. `onChange` writes the name into the configuration the application saves.
 const NAME_Y = rowY + COMBO_TALL + 56;
 addLabel(screens.settings, {

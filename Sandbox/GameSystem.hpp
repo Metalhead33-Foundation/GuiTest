@@ -1,10 +1,10 @@
 #ifndef GAMESYSTEM_HPP
 #define GAMESYSTEM_HPP
+#include "AudioLock.hpp"
 #include "AppSystem.hpp"
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <Euphemy/Config/EuphConfiguration.hpp>
 #include <Euphemy/Localization/EuphLocalization.hpp>
-#include "HarukaContext.hpp"
 #include <Haruka/Core/HrkMixer.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
 #include <Lotte/GFX/LteKaldiContext.hpp>
@@ -70,7 +70,15 @@ private:
 	 * caption into its own key rather than into an empty string.
 	 */
 	Euph::Loc::Localization localization;
-	std::unique_ptr<Haruka_SDL_Driver> sdlDriver;
+	/**
+	 * @brief The output device the mixer feeds, or null when no device could be opened.
+	 *
+	 * `Hrk::PortAudioDevice` opens one PortAudio stream and pulls `mixer` from its
+	 * callback. It never throws and never fails to construct: a machine with no sound
+	 * card gets an object whose `isValid()` is false, `lock()` is a no-op and whose
+	 * `errorMessage()` says why, which is why nothing downstream branches on null.
+	 */
+	std::unique_ptr<Sandbox::AudioDevice> audioDevice;
 	/**
 	 * @brief Engine services the script modules talk to.
 	 *
@@ -82,7 +90,7 @@ private:
 	 * @brief The script context.
 	 *
 	 * The script is executed on this thread, not a worker one: a click handler
-	 * runs from the SDL event loop and has to observe and mutate the same state
+	 * runs from the window's event loop and has to observe and mutate the same state
 	 * the frame does. A blocking script pauses the frame, which is an accepted
 	 * property of the playground (see `README.md`).
 	 */
@@ -147,6 +155,17 @@ private:
 	float clearColor[4] = { 0.05f, 0.06f, 0.09f, 1.0f };
 	/** @brief True once a frame has failed, so the log is not spammed per frame. */
 	bool frameFailureLogged = false;
+	/**
+	 * @brief Seconds of run time so far, for the one-shot audio self-check.
+	 *
+	 * A device that opened, started and reports itself active while never calling back is
+	 * silent with nothing to show for it - the exact failure Haruka now guards against, and
+	 * the reason this counter exists: one line a second in says whether the machine is
+	 * actually being fed.
+	 */
+	float audioCheckSeconds = 0.0f;
+	/** @brief True once @ref audioCheckSeconds passed the one-second mark. */
+	bool audioChecked = false;
 
 	/** @brief Loads the backend, the GUI renderer and the cursor textures. */
 	void startGraphics();
@@ -215,30 +234,16 @@ public:
 	/** @brief The `AppSystem` callbacks this system fills in. */
 protected:
 	void initialize() override;
-	void updateLogic() override;
-	void render() override;
-	void handleAudioDeviceEvent(const SDL_AudioDeviceEvent& event) override;
-	void handleControllerAxisEvent(const SDL_ControllerAxisEvent& event) override;
-	void handleControllerButtonEvent(const SDL_ControllerButtonEvent& event) override;
-	void handleControllerDeviceEvent(const SDL_ControllerDeviceEvent& event) override;
-	void handleDollarGestureEvent(const SDL_DollarGestureEvent& event) override;
-	void handleDropEvent(const SDL_DropEvent& event) override;
-	void handleTouchFingerEvent(const SDL_TouchFingerEvent& event) override;
-	void handleKeyboardEvent(const SDL_KeyboardEvent& event) override;
-	void handleJoyAxisEvent(const SDL_JoyAxisEvent& event) override;
-	void handleJoyBallEvent(const SDL_JoyBallEvent& event) override;
-	void handleJoyHatEvent(const SDL_JoyHatEvent& event) override;
-	void handleJoyButtonEvent(const SDL_JoyButtonEvent& event) override;
-	void handleJoyDeviceEvent(const SDL_JoyDeviceEvent& event) override;
-	void handleMouseMotionEvent(const SDL_MouseMotionEvent& event) override;
-	void handleMouseButtonEvent(const SDL_MouseButtonEvent& event) override;
-	void handleMouseWheelEvent(const SDL_MouseWheelEvent& event) override;
-	void handleMultiGestureEvent(const SDL_MultiGestureEvent& event) override;
-	void handleQuitEvent(const SDL_QuitEvent& event) override;
-	void handleTextEditingEvent(const SDL_TextEditingEvent& event) override;
-	void handleTextInputEvent(const SDL_TextInputEvent& event) override;
-	void handleUserEvent(const SDL_UserEvent& event) override;
-	void handleWindowEvent(const SDL_WindowEvent& event) override;
+	void updateLogic(float deltaSeconds) override;
+	void render(float deltaSeconds) override;
+	void handleKeyboardEvent(const Sph::KeyEvent& event) override;
+	void handleMouseMotionEvent(const Sph::MouseMoveEvent& event) override;
+	void handleMouseButtonEvent(const Sph::MouseButtonEvent& event) override;
+	void handleMouseWheelEvent(const Sph::MouseWheelEvent& event) override;
+	void handleTextInputEvent(const Sph::TextEvent& event) override;
+	void handleTextEditingEvent(const Sph::TextEditingEvent& event) override;
+	void handleWindowEvent(const Sph::WindowEvent& event) override;
+	void handleQuitEvent() override;
 };
 
 #endif // GAMESYSTEM_HPP

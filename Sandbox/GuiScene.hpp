@@ -22,7 +22,7 @@
  *   widgets must be released before the factory's dispatcher and device, so the
  *   scene has to be destroyed first.
  *
- * The scene does not poll SDL. `GameSystem` forwards the mouse position and the
+ * The scene does not poll the window. `GameSystem` forwards the mouse position and the
  * button transitions; hit testing is this class's job because it owns the widget
  * rectangles.
  */

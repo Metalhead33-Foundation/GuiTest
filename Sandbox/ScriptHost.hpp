@@ -14,6 +14,7 @@
  * context is, which is what lets a finalizer stop playback or release a widget
  * without guessing whether the engine half still exists.
  */
+#include "AudioLock.hpp"
 #include "GuiScene.hpp"
 #include <Euphemy/Config/EuphConfiguration.hpp>
 #include <Euphemy/Localization/EuphLocalization.hpp>
@@ -25,8 +26,6 @@
 #include <functional>
 #include <string>
 #include <utility>
-
-class Haruka_SDL_Driver;
 
 namespace Sandbox {
 
@@ -56,8 +55,8 @@ struct ScriptHost {
 	Elv::Io::System& io;
 	/** @brief Mixer the `Audio` module inserts playables into. */
 	Hrk::sMixer mixer;
-	/** @brief SDL audio device; its lock serializes mixer mutations with the callback. */
-	Haruka_SDL_Driver* audio = nullptr;
+	/** @brief Output device; its lock serializes mixer mutations with the callback. */
+	AudioDevice* audio = nullptr;
 	/** @brief The widget scene, or null when the renderer did not start. */
 	GuiScene* gui = nullptr;
 	/**

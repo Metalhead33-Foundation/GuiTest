@@ -1,11 +1,10 @@
 #include "Headless.hpp"
+#include "Log.hpp"
 #include <array>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Euphemy/Io/EuphStdfileWrapper.hpp>
 #include <nlohmann/json.hpp>
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_syswm.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -109,7 +108,7 @@ bool ensureHeadlessDisplay(HeadlessOptions& options)
 {
 	(void)options;
 	if (const char* existing = std::getenv("DISPLAY"); existing != nullptr && *existing != '\0') {
-		SDL_Log("Headless: using the existing display %s", existing);
+		Sandbox::log("Headless: using the existing display %s", existing);
 		return true;
 	}
 	// A free display number, starting from 99 and walking up: the same range `Xvfb` defaults to,
@@ -147,7 +146,7 @@ bool ensureHeadlessDisplay(HeadlessOptions& options)
 		return false;
 	}
 	setenv("DISPLAY", displayName.c_str(), 1);
-	SDL_Log("Headless: started Xvfb on %s (pid %d)", displayName.c_str(), int(displayPid));
+	Sandbox::log("Headless: started Xvfb on %s (pid %d)", displayName.c_str(), int(displayPid));
 	return true;
 }
 
@@ -279,28 +278,87 @@ Lotte::Gui::KeyEvent keyEventFromName(std::string_view name)
 	return event;
 }
 
-bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& error)
+Sph::KeyEvent sephaKeyEventOf(const Lotte::Gui::KeyEvent& event)
+{
+	// Explicit rather than a cast, for the same reason `GameSystem`'s `guiKeyCodeOf()` is: the two
+	// vocabularies are aligned, not shared, and `Sph::KeyCode` is a superset - so the enumerators
+	// do not line up and a cast would be a coincidence rather than a mapping.
+	Sph::KeyEvent key;
+	switch (event.code) {
+		case Lotte::Gui::KeyCode::Backspace: key.code = Sph::KeyCode::Backspace; break;
+		case Lotte::Gui::KeyCode::Delete: key.code = Sph::KeyCode::Delete; break;
+		case Lotte::Gui::KeyCode::Left: key.code = Sph::KeyCode::Left; break;
+		case Lotte::Gui::KeyCode::Right: key.code = Sph::KeyCode::Right; break;
+		case Lotte::Gui::KeyCode::Up: key.code = Sph::KeyCode::Up; break;
+		case Lotte::Gui::KeyCode::Down: key.code = Sph::KeyCode::Down; break;
+		case Lotte::Gui::KeyCode::Home: key.code = Sph::KeyCode::Home; break;
+		case Lotte::Gui::KeyCode::End: key.code = Sph::KeyCode::End; break;
+		case Lotte::Gui::KeyCode::PageUp: key.code = Sph::KeyCode::PageUp; break;
+		case Lotte::Gui::KeyCode::PageDown: key.code = Sph::KeyCode::PageDown; break;
+		case Lotte::Gui::KeyCode::Enter: key.code = Sph::KeyCode::Enter; break;
+		case Lotte::Gui::KeyCode::Tab: key.code = Sph::KeyCode::Tab; break;
+		case Lotte::Gui::KeyCode::Escape: key.code = Sph::KeyCode::Escape; break;
+		case Lotte::Gui::KeyCode::Space: key.code = Sph::KeyCode::Space; break;
+		case Lotte::Gui::KeyCode::F10: key.code = Sph::KeyCode::F10; break;
+		case Lotte::Gui::KeyCode::Unknown: break;
+	}
+	// The modifier masks are the same four bits in the same order, so this one *is* a cast.
+	key.modifiers = static_cast<Sph::KeyModifiers>(event.modifiers);
+	key.character = event.character;
+	// A scripted step stands for what a press does; the GUI acts on presses, and a release would
+	// only repeat the same answer.
+	key.pressed = true;
+	key.repeat = false;
+	return key;
+}
+
+
+bool captureWindowPng(Sph::Window& window, const std::string& path, std::string& error)
 {
 #if SANDBOX_HEADLESS_X11
-	if (window == nullptr) {
-		error = "no window to capture";
+	if (!window.isValid()) {
+		error = "the window has no drawable";
 		return false;
 	}
-	SDL_SysWMinfo info;
-	SDL_VERSION(&info.version);
-	if (SDL_GetWindowWMInfo(window, &info) != SDL_TRUE || info.subsystem != SDL_SYSWM_X11) {
-		error = "the window is not an X11 window";
-		return false;
-	}
-	Display* display = info.info.x11.display;
-	const Window handle = info.info.x11.window;
-	int windowWidth = 0;
-	int windowHeight = 0;
-	SDL_GetWindowSize(window, &windowWidth, &windowHeight);
+	const Kld::SystemWindowInfo info = window.nativeWindowInfo();
+	const Sph::Extent extent = window.clientSize();
+	int windowWidth = extent.width;
+	int windowHeight = extent.height;
 	if (windowWidth <= 0 || windowHeight <= 0) {
 		error = "the window has no size";
 		return false;
 	}
+	// A `Display*` and the drawable's XID. An X11 window already carries both; an XCB window
+	// carries the connection instead and no Xlib object at all - Sepha's XCB backend links no
+	// Xlib by design - so this opens its own connection for the one call that needs one. XIDs are
+	// server-wide (they are not per connection), so both connections address the same drawable.
+	Display* display = nullptr;
+	bool ownsDisplay = false;
+	switch (info.system) {
+		case Kld::WindowSystem::X11:
+			display = static_cast<Display*>(info.display);
+			break;
+		case Kld::WindowSystem::Xcb:
+			display = XOpenDisplay(nullptr);
+			ownsDisplay = true;
+			break;
+		default:
+			error = std::string("the window belongs to ") + std::string(Kld::windowSystemName(info.system))
+				+ ", and a capture needs an X11-family one";
+			return false;
+	}
+	if (display == nullptr) {
+		error = "cannot open a display for the capture";
+		return false;
+	}
+	// Every exit below has to give the connection back, so it is closed by scope rather than by
+	// six copies of the same line.
+	struct DisplayCloser {
+		Display* display;
+		bool owns;
+		~DisplayCloser() { if (owns && display != nullptr) XCloseDisplay(display); }
+	} closer{ display, ownsDisplay };
+	const Window handle = static_cast<Window>(reinterpret_cast<std::uintptr_t>(info.window));
 	// A capture can race a window that is being resized or remapped (toggling fullscreen does
 	// exactly that), and Xlib's *default* error handler aborts the process on BadMatch. A local
 	// handler turns "the window is mid-resize" into a failed attempt instead of a dead harness.
@@ -311,7 +369,11 @@ bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& 
 			// The mode switch completes over a few frames; retrying is what turns a transient
 			// BadMatch into the screenshot the step asked for.
 			usleep(40 * 1000);
-			SDL_GetWindowSize(window, &windowWidth, &windowHeight);
+			const Sph::Extent retry = window.clientSize();
+			if (retry.width > 0 && retry.height > 0) {
+				windowWidth = retry.width;
+				windowHeight = retry.height;
+			}
 		}
 		image = XGetImage(display, handle, 0, 0, unsigned(windowWidth),
 						  unsigned(windowHeight), AllPlanes, ZPixmap);
@@ -320,10 +382,8 @@ bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& 
 	if (image == nullptr) {
 		// Last resort: the window may be unviewable while the mode settles, but its pixels are
 		// still on the root. The window's own position is the only thing needed to crop them.
-		int windowX = 0;
-		int windowY = 0;
-		SDL_GetWindowPosition(window, &windowX, &windowY);
-		image = XGetImage(display, DefaultRootWindow(display), windowX, windowY,
+		const Sph::Position origin = window.position();
+		image = XGetImage(display, DefaultRootWindow(display), origin.x, origin.y,
 						  unsigned(windowWidth), unsigned(windowHeight), AllPlanes, ZPixmap);
 		XSync(display, False);
 	}
@@ -372,3 +432,5 @@ bool captureWindowPng(SDL_Window* window, const std::string& path, std::string& 
 }
 
 } // namespace Sandbox
+
+

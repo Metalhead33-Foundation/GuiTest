@@ -1,142 +1,114 @@
 #include "AppSystem.hpp"
-#include <SDL2/SDL_syswm.h>
-#include <cstdint>
+#include "Log.hpp"
+#include <Sepha/SphWindowFactory.hpp>
+#include <algorithm>
+#include <chrono>
+#include <string>
 
 namespace {
+
 /**
- * @brief Translates SDL's window-manager info into the descriptor Kaldi consumes.
+ * @brief One line describing the drawable this run got, for the start-up log.
+ * @param window Window to describe.
+ * @return Backend and size, or the reason there is no drawable.
  *
- * This mapping used to live in `Kaldi/KldNativeWindow.hpp`, which made the whole
- * library depend on a windowing library's header for one struct. It belongs here,
- * next to the windowing library that produces the struct: Kaldi now only *reads*
- * `Kld::SystemWindowInfo`, and a host on any other toolkit (GLFW, raw xcb, a platform
- * view) fills the same descriptor directly and skips this function.
- *
- * @param info Window-manager info SDL filled in for @ref AppSystem::window.
- * @return The native handles, or a descriptor carrying @c unsupportedReason when this
- *         build of SDL cannot report them.
+ * Worth printing because the two interesting failures look identical from outside: a build with
+ * no Sepha backend at all, and a session whose display could not be reached. The window tells the
+ * two apart through `isValid()` and `nativeWindowInfo().unsupportedReason`, and this is where
+ * that answer reaches a human.
  */
-Kld::SystemWindowInfo sdlWindowInfo(const SDL_SysWMinfo& info)
+std::string describeWindow(const Sph::Window& window)
 {
-	Kld::SystemWindowInfo window;
-	switch (info.subsystem) {
-#if defined(SDL_VIDEO_DRIVER_X11)
-		case SDL_SYSWM_X11:
-			window.system = Kld::WindowSystem::X11;
-			window.display = info.info.x11.display;
-			window.window = reinterpret_cast<void*>(static_cast<uintptr_t>(info.info.x11.window));
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_WAYLAND)
-		case SDL_SYSWM_WAYLAND:
-			window.system = Kld::WindowSystem::Wayland;
-			window.display = info.info.wl.display;
-			// Vulkan and Wayland's surface semantics want the surface itself; EGL
-			// additionally needs SDL's wl_egl_window wrapper.
-			window.window = info.info.wl.surface;
-			window.eglWindow = info.info.wl.egl_window;
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_WINDOWS)
-		case SDL_SYSWM_WINDOWS:
-			window.system = Kld::WindowSystem::Windows;
-			window.display = info.info.win.hinstance;
-			window.window = info.info.win.window;
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_ANDROID)
-		case SDL_SYSWM_ANDROID:
-			window.system = Kld::WindowSystem::Android;
-			window.window = info.info.android.window;
-			break;
-#endif
-#if defined(SDL_VIDEO_DRIVER_COCOA)
-		case SDL_SYSWM_COCOA:
-			window.system = Kld::WindowSystem::Cocoa;
-			window.window = info.info.cocoa.window;
-			window.unsupportedReason =
-				"no OpenGL/Vulkan/Direct3D backend path is implemented for Cocoa yet";
-			break;
-#endif
-		default:
-			window.system = Kld::WindowSystem::Unknown;
-			window.unsupportedReason = "unsupported SDL window subsystem";
-			break;
+	if (!window.isValid()) {
+		return std::string("no native drawable (") + window.backendName() + " backend)";
 	}
-	return window;
+	const Kld::SystemWindowInfo info = window.nativeWindowInfo();
+	const Sph::Extent size = window.clientSize();
+	return std::string(window.backendName()) + " backend on "
+		+ std::string(Kld::windowSystemName(info.system)) + ", "
+		+ std::to_string(size.width) + "x" + std::to_string(size.height);
 }
 
-/** @brief Queries SDL for @p window and translates the answer. */
-Kld::SystemWindowInfo windowInfoOf(SDL_Window* window)
+} // namespace
+
+AppSystem::AppSystem(const std::string &title, int offsetX, int offsetY, int width, int height,
+					 bool fullscreen)
+	: width(width), height(height)
 {
-	SDL_SysWMinfo info {};
-	// SDL decides which fields to fill from `info.version`, so it has to be set first.
-	SDL_VERSION(&info.version);
-	SDL_GetWindowWMInfo(window, &info);
-	return sdlWindowInfo(info);
-}
+	Sph::WindowDescriptor descriptor;
+	descriptor.title = title;
+	descriptor.size = Sph::Extent{ width, height };
+	// A negative component is Sepha's "let the system place it", which is what a caller that
+	// passes `-1` means by it here as well.
+	descriptor.position = Sph::Position{ offsetX, offsetY };
+	descriptor.resizable = true;
+	descriptor.fullscreen = fullscreen;
+	// Never returns null: a build without a backend, or a session without a display, gets a
+	// window object whose `isValid()` is false. Everything below therefore needs no null check.
+	window = Sph::createWindow(descriptor);
+	// Read once, while the window is alive: the descriptor is borrowed from it and the renderer
+	// keeps the copy for as long as this object exists.
+	windowInfo = window->nativeWindowInfo();
+	Sandbox::log("Window: %s", describeWindow(*window).c_str());
+	if (!window->isValid()) {
+		Sandbox::log("Window: %s", windowInfo.hasUnsupportedReason()
+			? windowInfo.unsupportedReason
+			: "this build has no window backend for the host; the application runs unseen");
+	}
 }
 
-AppSystem::AppSystem(const char *title, int offsetX, int offsetY, int width, int height, Uint32 flags)
-	: window(SDL_CreateWindow(title,offsetX,offsetY,width,height,flags),SDL_DestroyWindow), width(width), height(height), sizeReciprocal(2.0f/static_cast<float>(width),2.0f/static_cast<float>(height))
+void AppSystem::dispatchEvent(const Sph::Event& event)
 {
-	windowInfo = windowInfoOf(window.get());
+	switch (event.kind) {
+	case Sph::EventKind::Window: handleWindowEvent(event.window); break;
+	case Sph::EventKind::Key: handleKeyboardEvent(event.key); break;
+	case Sph::EventKind::Text: handleTextInputEvent(event.text); break;
+	case Sph::EventKind::TextEditing: handleTextEditingEvent(event.textEditing); break;
+	case Sph::EventKind::MouseMove: handleMouseMotionEvent(event.mouseMove); break;
+	case Sph::EventKind::MouseButton: handleMouseButtonEvent(event.mouseButton); break;
+	case Sph::EventKind::MouseWheel: handleMouseWheelEvent(event.mouseWheel); break;
+	case Sph::EventKind::None: break;
+	// `Quit` is not dispatched: it has no payload and the answer is the loop's, not a
+	// handler's. `drainEvents()` reports it instead.
+	case Sph::EventKind::Quit: break;
+	}
 }
 
-AppSystem::AppSystem(const std::string &title, int offsetX, int offsetY, int width, int height, Uint32 flags)
-	: window(SDL_CreateWindow(title.c_str(),offsetX,offsetY,width,height,flags),SDL_DestroyWindow), width(width), height(height), sizeReciprocal(2.0f/static_cast<float>(width),2.0f/static_cast<float>(height))
+bool AppSystem::drainEvents()
 {
-	windowInfo = windowInfoOf(window.get());
+	bool running = true;
+	Sph::Event event;
+	while (window->pollEvent(event)) {
+		if (event.kind == Sph::EventKind::Quit) {
+			running = false;
+			handleQuitEvent();
+			continue;
+		}
+		dispatchEvent(event);
+	}
+	return running;
 }
 
 void AppSystem::run()
 {
-	bool isInterrupted=false;
+	// The loop is *variable* rate on purpose: there is no frame limiter here, so the only honest
+	// clock is the one the wall provides. `previous` is stamped after `initialize()` because
+	// start-up (shader uploads, a font parse) is not a frame, and counting it would make the
+	// first tick a spurious half-second long.
 	initialize();
+	auto previous = std::chrono::steady_clock::now();
+	bool isInterrupted = false;
 	do {
-		SDL_Event ev;
-		while(SDL_PollEvent(&ev)) {
-			switch(ev.type) {
-			case SDL_QUIT: { isInterrupted = true; break; }
-			case SDL_AUDIODEVICEADDED: handleAudioDeviceEvent(ev.adevice); break;
-			case SDL_AUDIODEVICEREMOVED: handleAudioDeviceEvent(ev.adevice); break;
-			case SDL_CONTROLLERAXISMOTION: handleControllerAxisEvent(ev.caxis); break;
-			case SDL_CONTROLLERBUTTONDOWN: handleControllerButtonEvent(ev.cbutton); break;
-			case SDL_CONTROLLERBUTTONUP: handleControllerButtonEvent(ev.cbutton); break;
-			case SDL_CONTROLLERDEVICEADDED: handleControllerDeviceEvent(ev.cdevice); break;
-			case SDL_CONTROLLERDEVICEREMOVED: handleControllerDeviceEvent(ev.cdevice); break;
-			case SDL_CONTROLLERDEVICEREMAPPED: handleControllerDeviceEvent(ev.cdevice); break;
-			case SDL_DOLLARGESTURE: handleDollarGestureEvent(ev.dgesture); break;
-			case SDL_DOLLARRECORD: handleDollarGestureEvent(ev.dgesture); break;
-			case SDL_DROPFILE: handleDropEvent(ev.drop); break;
-			case SDL_DROPTEXT: handleDropEvent(ev.drop); break;
-			case SDL_DROPBEGIN: handleDropEvent(ev.drop); break;
-			case SDL_DROPCOMPLETE: handleDropEvent(ev.drop); break;
-			case SDL_FINGERMOTION: handleTouchFingerEvent(ev.tfinger); break;
-			case SDL_FINGERDOWN:handleTouchFingerEvent(ev.tfinger);  break;
-			case SDL_FINGERUP: handleTouchFingerEvent(ev.tfinger); break;
-			case SDL_KEYDOWN: handleKeyboardEvent(ev.key); break;
-			case SDL_KEYUP: handleKeyboardEvent(ev.key); break;
-			case SDL_JOYAXISMOTION: handleJoyAxisEvent(ev.jaxis); break;
-			case SDL_JOYBALLMOTION: handleJoyBallEvent(ev.jball); break;
-			case SDL_JOYHATMOTION: handleJoyHatEvent(ev.jhat); break;
-			case SDL_JOYBUTTONDOWN: handleJoyButtonEvent(ev.jbutton); break;
-			case SDL_JOYBUTTONUP: handleJoyButtonEvent(ev.jbutton); break;
-			case SDL_JOYDEVICEADDED: handleJoyDeviceEvent(ev.jdevice); break;
-			case SDL_JOYDEVICEREMOVED: handleJoyDeviceEvent(ev.jdevice); break;
-			case SDL_MOUSEMOTION: handleMouseMotionEvent(ev.motion); break;
-			case SDL_MOUSEBUTTONDOWN: handleMouseButtonEvent(ev.button); break;
-			case SDL_MOUSEBUTTONUP: handleMouseButtonEvent(ev.button); break;
-			case SDL_MOUSEWHEEL: handleMouseWheelEvent(ev.wheel); break;
-			case SDL_MULTIGESTURE: handleMultiGestureEvent(ev.mgesture); break;
-			case SDL_TEXTEDITING: handleTextEditingEvent(ev.edit); break;
-			case SDL_TEXTINPUT: handleTextInputEvent(ev.text); break;
-			case SDL_USEREVENT: handleUserEvent(ev.user); break;
-			case SDL_WINDOWEVENT: handleWindowEvent(ev.window); break;
-			default: break;
-			}
+		if (!drainEvents()) {
+			isInterrupted = true;
 		}
-		updateLogic();
-		render();
-	} while(!isInterrupted);
+		// Measured *after* the event drain: input handling is part of the frame it serves, so the
+		// time it took is time this frame owes the next one.
+		const auto now = std::chrono::steady_clock::now();
+		const float elapsed = std::chrono::duration<float>(now - previous).count();
+		previous = now;
+		deltaTime = std::min(elapsed, maxDeltaSeconds);
+		updateLogic(deltaTime);
+		render(deltaTime);
+	} while (!isInterrupted);
 }

@@ -52,9 +52,9 @@
    LD_LIBRARY_PATH=build/Desktop-Debug/Elvavena:build/Desktop-Debug/Euphemy:build/Desktop-Debug/Lotte:build/Desktop-Debug/Haruka /tmp/probe
    ```
 
-   For a probe that uses SDL, add `-ISandbox $(pkg-config --cflags --libs sdl2)` and, when it must
-   exercise the real driver code, compile `Sandbox/HarukaContext.cpp` alongside it. The Catch2 suite
-   also needs the Kaldi stub libraries on the library path:
+   For a probe that uses the window layer, add `-ISandbox -ISepha` and link
+   `-Lbuild/Desktop-Debug/Sepha -lSepha`; the Catch2 suite also needs the Kaldi stub libraries on
+   the library path:
 
    ```bash
    cd build/Desktop-Debug && \

@@ -51,7 +51,7 @@ header that includes every Haruka component.
 | `HrkRingBufferedStreamer.hpp` / `.cpp` | `RingBufferedStreamer` - base for pull-based decoders with a seekable ring buffer and decoder/state-cursor synchronisation. The sample storage is `Elv::Util::ContiguousRingBuffer<float>`; the class keeps only decoder/source state |
 | `HrkSoundStreamer.hpp` / `.cpp` | `SoundStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::SoundFile` (libsndfile) |
 | `HrkModuleStreamer.hpp` / `.cpp` | `ModuleStreamer` - `RingBufferedStreamer` backed by `Euph::Media::Audio::ModuleRenderer` (libopenmpt); `isValid()` exposes whether the underlying module parsed |
-| `HrkPortAudioDevice.hpp` / `.cpp` | `PortAudioDevice` - one PortAudio output stream that pulls a `Playable` from its callback, plus `portAudioAvailable()`. The stream opens **paused**, `lock()`/`unlock()` give the "the callback is not running" guarantee through two atomics (so the audio thread never blocks, and a `pause()` issued under the lock cannot deadlock), and `isValid()`/`errorMessage()` report a missing host API, a missing sound card or a build without PortAudio instead of throwing |
+| `HrkPortAudioDevice.hpp` / `.cpp` | `PortAudioDevice` - one PortAudio output stream that pulls a `Playable` from its callback, plus `portAudioAvailable()` and `outputDeviceNames()`. The stream opens **paused**, `lock()`/`unlock()` give the "the callback is not running" guarantee through two atomics (so the audio thread never blocks, and a `pause()` issued under the lock cannot deadlock), and `isValid()`/`errorMessage()` report a missing host API, a missing sound card or a build without PortAudio instead of throwing. Device choice is **verified and routed**: a candidate is accepted only after it has produced a real callback (`Pa_GetDefaultOutputDevice()` can name a PCM that opens, starts, reports itself active and never calls back), and the session mixer's PCMs are preferred over `sysdefault`/`hw:`, which reach the card without entering PipeWire, PulseAudio or a JACK graph. `deviceIndex`/`preferredName` pin a sink, `deviceIndex()`/`deviceName()` say what was chosen, `callbacks()` lets a host notice a device that stalls later |
 
 ### `FX/` - the effect chain
 
@@ -68,9 +68,13 @@ header that includes every Haruka component.
 
 ## TODOs and known gaps
 
-- [ ] Only PortAudio, and only the default output device. There is no ALSA/PulseAudio/JACK
-      backend of its own, no device enumeration or selection, and no reaction to a device
-      that disappears (PortAudio reports it as a stream error the callback cannot act on).
+- [ ] Only PortAudio. There is no ALSA/PulseAudio/JACK backend of its own. Device *selection*
+      exists - the constructor verifies a candidate delivers callbacks and prefers routed sinks
+      (`pulse`/`pipewire`/`jack`) over `sysdefault` and `hw:`, `preferredName`/`deviceIndex` pin
+      one, and `outputDeviceNames()` lists them - but there is no re-selection when a device
+      disappears (PortAudio reports it as a stream error the callback cannot act on;
+      `callbacks()` stops advancing, which is all a host can observe today) and no automatic
+      move to the next candidate at run time.
 - [ ] No dedicated reverb/echo node. `FX::Convolver` plus `FX::createDelay()` and the
       filter generators cover the building blocks, but feedback loops and a "reverb"
       preset are not modelled.

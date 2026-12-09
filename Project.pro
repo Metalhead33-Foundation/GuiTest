@@ -23,5 +23,5 @@ Sepha.depends = Kaldi
 # UnitTests is the automated (Catch2) suite; Sandbox is the manual playground.
 # UnitTests also links the KaldiVK stub to exercise VkUtil's format tables.
 UnitTests.depends = Euphemy Elvavena Lotte Haruka KaldiVK SpirvAsm Sepha
-Sandbox.depends = Euphemy Elvavena Lotte Haruka
+Sandbox.depends = Euphemy Elvavena Lotte Haruka Sepha
 
