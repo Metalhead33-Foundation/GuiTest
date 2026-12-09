@@ -20,9 +20,31 @@
 #define D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT 32
 #endif
 
+#ifndef D3D_FEATURE_LEVEL_12_2
+/**
+ * @brief The 12_2 feature level, when the header set predates it.
+ *
+ * `D3D_FEATURE_LEVEL_12_2` arrived with DirectX 12 Ultimate; the vendored header set stops at
+ * `12_1`, and a D3D11 device never reports 12_x at all. The numeric value is the one the
+ * specification assigns, so the switch below maps a value it will never see rather than failing
+ * to compile against a header set that has not caught up.
+ */
+#define D3D_FEATURE_LEVEL_12_2 static_cast<D3D_FEATURE_LEVEL>(0xc200)
+#endif
+
 namespace D3D11 {
 
 namespace {
+
+/**
+ * @brief True when @p format advertises at least the @p required support bits.
+ *
+ * Declared here because `deviceSupportsFeature()` (below) asks about formats before the
+ * definition appears; a Windows-only translation unit is easy to leave in that state, which is
+ * why the synthetic-header probe exists.
+ */
+bool formatSupports(ID3D11Device* device, DXGI_FORMAT format, UINT required) noexcept;
+
 
 /** @brief The nearest HAL feature class for a Direct3D 11 device. */
 D3D::FeatureLevel featureLevelFromD3D(D3D_FEATURE_LEVEL level) noexcept
@@ -80,6 +102,20 @@ bool deviceSupportsFeature(ID3D11Device* device, const Kld::HalCapabilities& cap
 		default:
 			return true;
 	}
+}
+
+/**
+ * @brief Whether this backend's command executor already handles @p feature's commands.
+ *
+ * The Direct3D 11 command executor does not exist yet - `Device::processCommandQueue()` answers
+ * `UnsupportedBaseline` for every opcode - so nothing is executable and the report says
+ * `BackendPending` rather than `Supported`. That is the honest answer: the device does have the
+ * hardware and the HAL can ask for it, and only this backend is missing the translation. The
+ * function is the single place a feature moves from "pending" to "supported" as its handler lands.
+ */
+bool executorHandlesFeature(D3D::Feature) noexcept
+{
+	return false;
 }
 
 /** @brief Highest MSAA sample count an RGBA8 render target accepts; 1 when none. */
@@ -171,7 +207,8 @@ D3D::FeatureTable probeFeatureReport(ID3D11Device* device) noexcept
 	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
 		const auto feature = static_cast<D3D::Feature>(index);
 		table.rows[index] = D3D::reportFeature(level, feature, D3D::canExpress(feature),
-						      deviceSupportsFeature(device, limits, feature));
+						      deviceSupportsFeature(device, limits, feature),
+						      executorHandlesFeature(feature));
 	}
 	return table;
 }

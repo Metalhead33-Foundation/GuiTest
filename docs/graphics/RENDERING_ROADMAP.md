@@ -195,18 +195,21 @@ from §1.
   instance index selects the shell. It is fill-rate bound, not feature bound, so it is a
   *content* decision rather than an engine one; it is listed here so it is not mistaken for
   a new pipeline.
-- **Displacement and tessellation** - *Planned, and **not** blocked by the platform.* All five
-  targets have the tessellation stages: GL 4.5 and D3D11 by core, Vulkan 1.0 through the
-  `tessellationShader` feature, and GLES through **3.2**, where `EXT_tessellation_shader`
-  became core - ESSL 3.20 accepts `layout(vertices = 3) out` with no `#extension` line, which
-  was verified against the same glslang the provenance study uses (ESSL 3.10 rejects it unless
-  the extension is requested). Kaldi already carries `ShaderStage::TessControl`/`TessEvaluation`
-  and the GL and Vulkan executors map them - but there is no `supportsTessellation` in
-  `Kld::Capabilities` yet, so a renderer cannot *ask* whether a context has the stages, and that
-  flag is part of the work. What is missing besides is **ours**: `MeshData` and the vertex
-  vocabulary have no patch topology or per-patch attributes, and whether displacement is the
-  right look for a level is an art decision. So it stays planned behind the surface work, and
-  the cheaper first step remains a compute pre-pass or baking subdivision into the `.lmesh`
+- **Displacement and tessellation** - *Planned, and **not** blocked by the platform, and no
+  longer blocked by the API either.* All five targets have the tessellation stages: GL 4.5 and
+  D3D11 by core, Vulkan 1.0 through the `tessellationShader` feature, and GLES through **3.2**,
+  where `EXT_tessellation_shader` became core - ESSL 3.20 accepts `layout(vertices = 3) out`
+  with no `#extension` line, which was verified against the same glslang the provenance study
+  uses (ESSL 3.10 rejects it unless the extension is requested). Kaldi carries
+  `ShaderStage::TessControl`/`TessEvaluation`, `OpDrawPatches` runs them on patch-list topology,
+  and `OpCreatePipeline::patchControlPoints` states the patch size where Vulkan needs it
+  (pipeline creation) rather than only where OpenGL does (per draw). The GL and Vulkan executors
+  both translate the draw. Two things are still missing. One is a *capability* flag: there is no
+  `supportsTessellation` in `Kld::HalCapabilities`, so a renderer cannot ask a context whether it
+  has the stages, only try the draw and read the status. The other is **ours**: `MeshData` and
+  the vertex vocabulary have no patch topology or per-patch attributes, and whether displacement
+  is the right look for a level is an art decision. So it stays planned behind the surface work,
+  and the cheaper first step remains a compute pre-pass or baking subdivision into the `.lmesh`
   pipeline.
 
 ### 5.2 Lighting and the BRDF ladder

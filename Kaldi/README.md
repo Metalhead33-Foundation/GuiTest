@@ -25,7 +25,7 @@ commands yet.
 
 | File | Contents |
 |---|---|
-| `KaldiOperation.hpp` | The command vocabulary: 98 `Opcode` values, their POD payload structs, and the `GfxOp` tagged union |
+| `KaldiOperation.hpp` | The command vocabulary: 103 `Opcode` values, their POD payload structs, and the `GfxOp` tagged union |
 | `KldHal.hpp` | `HalVersion`/`KaldiHalVersion1_0`, `HalCapabilities`, `HalStatusCode`, `HalStatus` |
 | `KldDevice.hpp` | The abstract backend submission interface `Device` |
 | `KldCommandBuffer.hpp` | Header-only recording facade: `HandleStorage` (one id pool for every kind), `CommandDispatcher`, `OopFacade` proxies, `mergeCommandBuffers`, `DeferredDestroyQueue`; documented in [docs/graphics/KALDI_TUTORIAL.md](../docs/graphics/KALDI_TUTORIAL.md) |

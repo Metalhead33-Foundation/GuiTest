@@ -32,7 +32,7 @@ namespace Vk {
 
 namespace {
 
-/** @brief Vulkan shader stage for a Kaldi stage. */
+/** @brief Vulkan shader stage for a Kaldi stage; 0 for a stage this backend does not build. */
 VkShaderStageFlagBits shaderStage(Kld::ShaderStage stage) noexcept
 {
 	switch (stage) {
@@ -42,6 +42,11 @@ VkShaderStageFlagBits shaderStage(Kld::ShaderStage stage) noexcept
 		case Kld::ShaderStage::TessControl: return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
 		case Kld::ShaderStage::TessEvaluation: return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 		case Kld::ShaderStage::Compute: return VK_SHADER_STAGE_COMPUTE_BIT;
+		case Kld::ShaderStage::Mesh:
+		case Kld::ShaderStage::Amplification:
+			// `VK_EXT_mesh_shader` is not enabled by this backend, so creating the stage would
+			// make every pipeline that uses it invalid. 0 makes the caller refuse.
+			return static_cast<VkShaderStageFlagBits>(0);
 	}
 	return VK_SHADER_STAGE_VERTEX_BIT;
 }
@@ -56,6 +61,33 @@ Kld::HalStatus CommandExecutor::createPipelineLayout(VkPipelineObject& object,
 		VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
 		VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
 	};
+	// A zero count is the HAL's "unbounded array". Vulkan can only express that with
+	// `VK_EXT_descriptor_indexing` (variable descriptor count plus an update-after-bind pool),
+	// and this backend's sets are plain Vulkan 1.0 ones, so every kind rejects it here instead
+	// of silently coercing the array to one descriptor and reading past it at draw time.
+	if (layout != nullptr) {
+		for (std::uint32_t index = 0; index < layout->sampledTextureCount; ++index) {
+			if (layout->sampledTextures[index].count == 0) {
+				return failUnsupported("an unbounded sampled texture array (count == 0) needs "
+						       "VK_EXT_descriptor_indexing, which this backend does not "
+						       "enable");
+			}
+		}
+		for (std::uint32_t index = 0; index < layout->samplerCount; ++index) {
+			if (layout->samplers[index].count == 0) {
+				return failUnsupported("an unbounded sampler array (count == 0) needs "
+						       "VK_EXT_descriptor_indexing, which this backend does not "
+						       "enable");
+			}
+		}
+		for (std::uint32_t index = 0; index < layout->storageImageCount; ++index) {
+			if (layout->storageImages[index].count == 0) {
+				return failUnsupported("an unbounded storage image array (count == 0) needs "
+						       "VK_EXT_descriptor_indexing, which this backend does not "
+						       "enable");
+			}
+		}
+	}
 	for (std::vector<VkDescriptorSlot>& slots : object.slotsByKind) {
 		slots.clear();
 	}
@@ -93,7 +125,7 @@ Kld::HalStatus CommandExecutor::createPipelineLayout(VkPipelineObject& object,
 		}
 		for (std::uint32_t index = 0; index < layout->storageImageCount; ++index) {
 			const Kld::StorageImageBindingLayout& entry = layout->storageImages[index];
-			addSlot(4, entry.slot, 1, shaderStage(entry.stages));
+			addSlot(4, entry.slot, entry.count, shaderStage(entry.stages));
 		}
 	}
 	std::map<VkDescriptorType, std::uint32_t> poolSizes;
@@ -213,9 +245,20 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	vertexInput.pVertexAttributeDescriptions = attributes.empty() ? nullptr : attributes.data();
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly {};
 	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-	inputAssembly.topology = state.lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
-					    : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+	// Patch-list topology is what runs a tessellator: without it the hull and domain stages the
+	// SPIR-V declares have nothing to consume, which is why the HAL grew `OpDrawPatches`.
+	inputAssembly.topology = state.patches ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST
+		: state.lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
+			      : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	inputAssembly.primitiveRestartEnable = VK_FALSE;
+	VkPipelineTessellationStateCreateInfo tessellation {};
+	tessellation.sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
+	tessellation.patchControlPoints = object.patchControlPoints;
+	if (state.patches && object.patchControlPoints == 0) {
+		cleanup();
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a patch-list pipeline needs `patchControlPoints` at creation");
+	}
 	VkPipelineViewportStateCreateInfo viewportState {};
 	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
 	viewportState.viewportCount = 1;
@@ -237,6 +280,7 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	multisample.rasterizationSamples = pass.samples;
 	multisample.sampleShadingEnable = VK_FALSE;
 	multisample.minSampleShading = 1.0f;
+	multisample.alphaToCoverageEnable = state.alphaToCoverage ? VK_TRUE : VK_FALSE;
 	VkPipelineDepthStencilStateCreateInfo depthStencil {};
 	depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
 	depthStencil.depthTestEnable = pass.hasDepth && state.depthTest;
@@ -259,7 +303,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	}
 	VkPipelineColorBlendStateCreateInfo blendState {};
 	blendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-	blendState.logicOpEnable = VK_FALSE;
+	// A logical operation replaces the arithmetic colour combine; the per-attachment blend state
+	// still describes what happens to alpha, which is how Direct3D defines it too.
+	blendState.logicOpEnable = state.logicOpEnable ? VK_TRUE : VK_FALSE;
+	blendState.logicOp = state.logicOp;
 	blendState.attachmentCount = static_cast<std::uint32_t>(blends.size());
 	blendState.pAttachments = blends.empty() ? nullptr : blends.data();
 	std::vector<VkDynamicState> dynamicStates { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
@@ -282,6 +329,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	info.pDepthStencilState = &depthStencil;
 	info.pColorBlendState = &blendState;
 	info.pDynamicState = &dynamic;
+	// PATCH_LIST requires a tessellation state; every other topology must leave it null.
+	if (state.patches) {
+		info.pTessellationState = &tessellation;
+	}
 	info.layout = object.layout;
 	info.renderPass = renderPass;
 	info.subpass = 0;
@@ -341,14 +392,28 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 		if (binary.spirv == nullptr || binary.wordCount == 0) {
 			return fail(Kld::HalStatusCode::InvalidCommand, "a shader binary has no SPIR-V words");
 		}
+		const VkShaderStageFlagBits stage = shaderStage(binary.stage);
+		if (stage == 0) {
+			// Mesh and amplification stages need VK_EXT_mesh_shader, which this backend does not
+			// enable; refusing here keeps a mesh pipeline from being built as vertex-only.
+			return failUnsupported("mesh and amplification shader stages need "
+					       "VK_EXT_mesh_shader, which this backend does not enable yet");
+		}
 		object.spirv.emplace_back(binary.spirv, binary.spirv + binary.wordCount);
-		object.stages.push_back(shaderStage(binary.stage));
+		object.stages.push_back(stage);
 	}
 	if (op.vertexInput != nullptr) {
 		object.stride = op.vertexInput->stride;
 		object.attributes.assign(op.vertexInput->descriptors.begin(),
 					op.vertexInput->descriptors.end());
 	}
+	// Vulkan fixes the patch size at pipeline creation, so it is validated here rather than per
+	// draw: a value above 32 is outside both the HAL and the specification.
+	if (op.patchControlPoints > 32) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a patch has at most 32 control points");
+	}
+	object.patchControlPoints = op.patchControlPoints;
 	Kld::HalStatus status = createPipelineLayout(object, op.bindingLayout);
 	if (!status.ok()) {
 		if (object.layout != VK_NULL_HANDLE) {
@@ -835,7 +900,7 @@ Kld::HalStatus CommandExecutor::bindVertexInputs()
 	return Kld::HalOk;
 }
 
-Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool lines)
+Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool lines, bool patches)
 {
 	VkPipelineObject* pipelineObject = pipeline(boundPipelineId_);
 	if (pipelineObject == nullptr) {
@@ -887,6 +952,7 @@ Kld::HalStatus CommandExecutor::prepareDraw(VkPipelineObject*& object, bool line
 		}
 	}
 	VkPipelineState state = currentPipelineState(lines);
+	state.patches = patches;
 	const VkPassInfo* pass = currentPassInfo();
 	state.hasDepth = pass != nullptr && pass->hasDepth;
 	VkPipeline& variant = object->variants[activePass_][state];
@@ -1210,6 +1276,70 @@ Kld::HalStatus CommandExecutor::dispatchComputeIndirect(const Kld::OpDispatchCom
 	vkCmdPipelineBarrier(commandBuffer_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
 			     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0,
 			     nullptr);
+	return Kld::HalOk;
+}
+Kld::HalStatus CommandExecutor::drawPatches(const Kld::OpDrawPatches& op)
+{
+	VkPipelineObject* object = nullptr;
+	// The pipeline decides the topology as well as the patch size, so a draw on a pipeline that
+	// was not created with `patchControlPoints` cannot work no matter what the draw says.
+	VkPipelineObject* bound = pipeline(boundPipelineId_);
+	if (bound == nullptr) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "no graphics pipeline is bound");
+	}
+	if (bound->patchControlPoints == 0) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the bound pipeline was created without `patchControlPoints`; a patch draw "
+			    "needs a patch-list pipeline");
+	}
+	std::uint32_t controlPoints = op.controlPoints != 0 ? op.controlPoints
+							    : bound->patchControlPoints;
+	if (controlPoints != bound->patchControlPoints) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "Vulkan fixes the patch size at pipeline creation, so the draw cannot "
+			    "restate it with a different value");
+	}
+	const Kld::HalStatus status = prepareDraw(object, false, true);
+	if (!status.ok()) {
+		return status;
+	}
+	if (op.patchCount == 0) {
+		return Kld::HalOk;
+	}
+	const std::uint64_t vertices =
+		static_cast<std::uint64_t>(op.patchCount) * static_cast<std::uint64_t>(controlPoints);
+	if (vertices > 0xFFFFFFFFull) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "the patch range is too large");
+	}
+	if (op.indexBuffer == 0) {
+		const std::uint64_t first =
+			static_cast<std::uint64_t>(op.firstPatch) * static_cast<std::uint64_t>(controlPoints);
+		if (first + vertices > 0xFFFFFFFFull) {
+			return fail(Kld::HalStatusCode::InvalidCommand, "the patch range is too large");
+		}
+		vkCmdDraw(commandBuffer_, static_cast<std::uint32_t>(vertices), 1,
+			  static_cast<std::uint32_t>(first), 0);
+		return Kld::HalOk;
+	}
+	// The element width is recorded by `OpBindIndexBuffer`, so an indexed patch draw needs that
+	// command to have bound this same buffer.
+	if (!indexBinding_.valid || indexBinding_.buffer != op.indexBuffer) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "an indexed patch draw needs OpBindIndexBuffer to have bound the same buffer");
+	}
+	const std::uint32_t size = indexByteSize(indexBinding_.type);
+	if ((indexBinding_.offset % size) != 0) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the index offset is not a multiple of the index size");
+	}
+	const std::uint64_t firstIndex =
+		static_cast<std::uint64_t>(indexBinding_.offset) / size + op.firstIndex;
+	if (firstIndex > 0xFFFFFFFFull || vertices > 0xFFFFFFFFull) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "the patch range is too large");
+	}
+	vkCmdDrawIndexed(commandBuffer_, static_cast<std::uint32_t>(vertices), 1,
+			 static_cast<std::uint32_t>(firstIndex),
+			 static_cast<std::uint32_t>(op.baseVertex), 0);
 	return Kld::HalOk;
 }
 

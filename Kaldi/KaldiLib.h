@@ -41,6 +41,15 @@ typedef struct MhRenderingDeviceCreationInfo_t {
 	int width;
 	/** @brief Initial rendering surface height in pixels. */
 	int height;
+	/**
+	 * @brief Ask for target-independent rasterization (Direct3D 11.1).
+	 *
+	 * Rasterization rules that depend on the render-target format are what makes a
+	 * sample count or a half-float target change how a triangle covers pixels. Asking
+	 * for this at creation is the only point in the API where it can be asked for, which
+	 * is why it is a creation flag and not a pipeline state.
+	 */
+	bool targetIndependentRaster;
 } MhRenderingDeviceCreationInfo;
 
 // --- Function Pointer Typedefs for Dynamic Loading ---

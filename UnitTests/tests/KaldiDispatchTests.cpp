@@ -50,6 +50,14 @@ TEST_CASE("KLD_OPCODE_LIST mirrors the Opcode enum", "[kaldi][dispatch]")
 	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::CreateBufferObject), "CreateBufferObject") == 0);
 	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::SetViewport), "SetViewport") == 0);
 	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::EndRenderPass), "EndRenderPass") == 0);
+	// The newest commands are in the list too. An opcode that `KLD_OPCODE_LIST` forgets is
+	// "unknown" to every backend's dispatch table - a silent no-op rather than a build error,
+	// which is exactly what this case exists to prevent.
+	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::DrawPatches), "DrawPatches") == 0);
+	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::BindTile), "BindTile") == 0);
+	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::DispatchMesh), "DispatchMesh") == 0);
+	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::BeginStreamOutput), "BeginStreamOutput") == 0);
+	CHECK(std::strcmp(Kld::opcodeName(Kld::Opcode::EndStreamOutput), "EndStreamOutput") == 0);
 	CHECK(std::strcmp(Kld::opcodeName(static_cast<std::uint16_t>(0xFFFFu)), "Unknown") == 0);
 
 	CHECK(Kld::isKnownOpcode(0));

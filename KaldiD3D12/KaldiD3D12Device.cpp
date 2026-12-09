@@ -92,7 +92,13 @@ const char* Device::apiName() const noexcept
 MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window_info,
 						    const MhRenderingDeviceCreationInfo* creationInfo)
 {
-	(void)creationInfo; // The drawable is already sized by the windowing layer.
+	// The drawable is already sized by the windowing layer, so `width`/`height` are advisory.
+	// `targetIndependentRaster` is a real request - Direct3D 12 reports
+	// `D3D12_FEATURE_D3D12_OPTIONS::TargetIndependentRasterization` - but nothing in this backend
+	// reads it yet: the device is created from `D3D12::ContextConfig`, which has no field for it.
+	// Until that plumb-through exists the flag is expressible in the HAL and *pending* here, which
+	// is what `D3D::FeatureStatus::BackendPending` reports for `TargetIndependentRaster`.
+	(void)creationInfo;
 	if (window_info == nullptr) {
 		d3d12LastError = "kld_create_rendering_device: window_info is null";
 		return nullptr;

@@ -139,58 +139,85 @@ TEST_CASE("Tessellation is expressible now, and the HAL says how", "[hal][featur
 	CHECK(old.required == D3D::FeatureLevel::Level11_0);
 }
 
-TEST_CASE("Only the features the HAL still cannot ask for are inexpressible", "[hal][feature]")
+TEST_CASE("No feature is inexpressible any more", "[hal][feature]")
 {
-	// The list is meant to shrink to nothing. Naming the survivors - and asserting the count - is
-	// what stops a row drifting back to "not expressible" because nobody noticed it was missing.
-	const D3D::Feature stillMissing[] = {
-		D3D::Feature::TargetIndependentRaster // needs a device-creation flag, not a command
-	};
+	// This case used to name the survivors. There are none: the last one was
+	// `TargetIndependentRaster`, which needed a device-creation flag rather than a command, and
+	// now has one on `MhRenderingDeviceCreationInfo`. The loop stays because it is the assertion
+	// that keeps it that way - a row that regresses to inexpressible fails here.
 	std::size_t expressible = 0;
 	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
 		const auto feature = static_cast<D3D::Feature>(index);
 		INFO("feature " << D3D::featureName(feature));
-		bool expected = true;
-		for (const D3D::Feature missing : stillMissing) {
-			expected = expected && feature != missing;
-		}
-		CHECK(D3D::canExpress(feature) == expected);
+		CHECK(D3D::canExpress(feature));
 		expressible += D3D::canExpress(feature) ? 1u : 0u;
 	}
-	CHECK(expressible == D3D::featureCount() - 1);
+	CHECK(expressible == D3D::featureCount());
 }
 
-TEST_CASE("The feature reduction distinguishes level from device from HAL", "[hal][feature]")
+TEST_CASE("The feature reduction distinguishes HAL, level, device and backend", "[hal][feature]")
 {
 	using D3D::FeatureStatus;
 	const D3D::FeatureLevel modern = D3D::FeatureLevel::Level11_1;
 
-	// Expressible, device has it, level has it: use it.
-	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, true).status
+	// Expressible, device has it, level has it, executor runs it: use it.
+	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, true, true).status
 	      == FeatureStatus::Supported);
 	// Expressible, level below it: the device class is the reason, so the row names the level.
 	const D3D::FeatureReport below = D3D::reportFeature(D3D::FeatureLevel::Level10_0,
-							   D3D::Feature::ComputeShaders, true, true);
+							   D3D::Feature::ComputeShaders, true, true,
+							   true);
 	CHECK(below.status == FeatureStatus::RequiresHigherLevel);
 	CHECK(below.required == D3D::FeatureLevel::Level11_0);
 	// Expressible, level has it, device refuses: a quirk, not a class.
-	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, false).status
+	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, false, true).status
 	      == FeatureStatus::UnsupportedByDevice);
-	// Not expressible wins over every device and level answer.
+	// Expressible, device and level are fine, this executor has no handler yet.
+	const D3D::FeatureReport pending =
+		D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, true, false);
+	CHECK(pending.status == FeatureStatus::BackendPending);
+	CHECK(pending.required == D3D::FeatureLevel::Level11_0);
+	// Not expressible wins over every device, level and backend answer.
 	CHECK(D3D::reportFeature(D3D::FeatureLevel::Level12_2, D3D::Feature::Tessellation, false,
-				 false)
+				 false, false)
 		      .status
 	      == FeatureStatus::NotExpressible);
 	// An unknown level is reported as needing one rather than as supported.
 	CHECK(D3D::reportFeature(D3D::FeatureLevel::Unknown, D3D::Feature::ComputeShaders, true,
-				 true)
+				 true, true)
 		      .status
 	      == FeatureStatus::RequiresHigherLevel);
+	// A device that is too old is "too old" even when the executor is also missing: the hardware
+	// fact is the more useful answer, so the level and device checks come first.
+	CHECK(D3D::reportFeature(D3D::FeatureLevel::Level10_0, D3D::Feature::ComputeShaders, true,
+				 true, false)
+		      .status
+	      == FeatureStatus::RequiresHigherLevel);
+
+	// The four-argument form is the same reduction with a backend that handles everything.
+	CHECK(D3D::reportFeature(modern, D3D::Feature::ComputeShaders, true, true).status
+	      == FeatureStatus::Supported);
 
 	CHECK(D3D::featureStatusName(FeatureStatus::NotExpressible)
 	      == std::string_view("notExpressible"));
 	CHECK(D3D::featureStatusName(FeatureStatus::RequiresHigherLevel)
 	      == std::string_view("requiresHigherLevel"));
+	CHECK(D3D::featureStatusName(FeatureStatus::BackendPending)
+	      == std::string_view("backendPending"));
+}
+
+TEST_CASE("A backend-pending feature is not reported as supported", "[hal][feature]")
+{
+	// `FeatureTable::pending()` is what a caller uses to tell "my backend cannot do this yet"
+	// from "my hardware cannot do this at all", so the two predicates must not overlap.
+	D3D::FeatureTable table;
+	table.fill(D3D::FeatureStatus::NotExpressible);
+	table.rows[static_cast<std::size_t>(D3D::Feature::TiledResources)] =
+		D3D::reportFeature(D3D::FeatureLevel::Level12_2, D3D::Feature::TiledResources, true,
+				   true, false);
+	CHECK(table.pending(D3D::Feature::TiledResources));
+	CHECK_FALSE(table.supports(D3D::Feature::TiledResources));
+	CHECK_FALSE(table.pending(D3D::Feature::MeshShaders));
 }
 
 TEST_CASE("A capability report defaults to knowing nothing", "[hal][feature]")

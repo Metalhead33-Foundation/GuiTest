@@ -193,7 +193,16 @@ Kld::HalStatus CommandExecutor::linkProgram(const Kld::ShaderBinaryDescriptor* b
 			cleanup();
 			return fail(Kld::HalStatusCode::ShaderCreationFailed, error.what());
 		}
-		const GLuint shader = glCreateShader(detail::shaderStage(binary.stage));
+		const GLenum stage = detail::shaderStage(binary.stage);
+		if (stage == 0) {
+			// The dialect has no such stage (mesh/amplification on OpenGL ES). Refusing here
+			// rather than creating a vertex shader from mesh-shader SPIR-V is the difference
+			// between an honest answer and a pipeline that links into nonsense.
+			cleanup();
+			return failUnsupported("this GL dialect has no shader stage for the requested "
+					       "SPIR-V module");
+		}
+		const GLuint shader = glCreateShader(stage);
 		const char* text = source.c_str();
 		glShaderSource(shader, 1, &text, nullptr);
 		glCompileShader(shader);
@@ -289,7 +298,10 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(GlPipelineObject& object,
 	// cannot fit the probed limits is still worth rejecting early.
 	const Kld::PipelineBindingLayout* layout = op.bindingLayout;
 	const auto exceeds = [](std::uint32_t slot, std::uint32_t count, std::uint32_t limit) {
-		return limit != 0 && slot + count > limit;
+		// Zero is the HAL's "unbounded" and OpenGL expresses it for free: a GLSL binding is a
+		// name, not a descriptor-table index, so there is no fixed array to overrun. Every other
+		// backend has to reject it, which is why the field exists at all.
+		return count != 0 && limit != 0 && slot + count > limit;
 	};
 	if (layout != nullptr) {
 		for (std::uint32_t index = 0; index < layout->sampledTextureCount; ++index) {
@@ -322,12 +334,18 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(GlPipelineObject& object,
 		}
 		for (std::uint32_t index = 0; index < layout->storageImageCount; ++index) {
 			const Kld::StorageImageBindingLayout& entry = layout->storageImages[index];
-			if (exceeds(entry.slot, 1, capabilities_.maxStorageImageBindings)) {
+			if (exceeds(entry.slot, entry.count, capabilities_.maxStorageImageBindings)) {
 				releasePipelineObjects(object);
 				return failUnsupported("the pipeline's storage image layout exceeds the limit");
 			}
 		}
 	}
+	if (op.patchControlPoints > 32) {
+		releasePipelineObjects(object);
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a patch has at most 32 control points");
+	}
+	object.patchControlPoints = op.patchControlPoints;
 	object.name = op.name != nullptr ? op.name : "";
 	return Kld::HalOk;
 }
@@ -451,6 +469,11 @@ Kld::HalStatus CommandExecutor::bindPipeline(const Kld::OpBindPipeline& op)
 	// Vertex and index buffer bindings are VAO state, so a pipeline switch has to
 	// reapply what the stream recorded.
 	reapplyVertexState();
+	// The patch size is context state here, unlike Vulkan where it is baked into the pipeline
+	// object, so binding a tessellating pipeline is what sets it.
+	if (object->patchControlPoints != 0) {
+		glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(object->patchControlPoints));
+	}
 	return Kld::HalOk;
 }
 
@@ -862,6 +885,164 @@ Kld::HalStatus CommandExecutor::dispatchComputeIndirect(
 	glDispatchComputeIndirect(op.offset);
 	glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
 	glMemoryBarrier(GL_ALL_BARRIER_BITS);
+	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::drawPatches(const Kld::OpDrawPatches& op)
+{
+	if (!graphicsPipelineBound(currentProgram_, computePipelineActive_)) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "no graphics pipeline is bound");
+	}
+	const GlPipelineObject* bound = boundPipeline_ != 0 ? pipeline(boundPipeline_) : nullptr;
+	std::uint32_t controlPoints = op.controlPoints;
+	if (controlPoints == 0 && bound != nullptr) {
+		// The pipeline's size is the fallback, because that is the only copy Vulkan has.
+		controlPoints = bound->patchControlPoints;
+	}
+	if (controlPoints == 0) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a patch draw needs a control-point count: set it on the draw or on the "
+			    "pipeline");
+	}
+	if (controlPoints > 32) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "a patch has at most 32 control points");
+	}
+	if (bound != nullptr && bound->patchControlPoints != 0 && op.controlPoints != 0
+	    && op.controlPoints != bound->patchControlPoints) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the draw's control-point count disagrees with the bound pipeline's");
+	}
+	if (op.patchCount == 0) {
+		return Kld::HalOk;
+	}
+	glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(controlPoints));
+	const std::uint64_t vertices =
+		static_cast<std::uint64_t>(op.patchCount) * static_cast<std::uint64_t>(controlPoints);
+	if (op.indexBuffer == 0) {
+		const std::uint64_t first =
+			static_cast<std::uint64_t>(op.firstPatch) * static_cast<std::uint64_t>(controlPoints);
+		if (first + vertices > 0x7FFFFFFFull) {
+			return fail(Kld::HalStatusCode::InvalidCommand, "the patch range is too large");
+		}
+		glDrawArrays(GL_PATCHES, static_cast<GLint>(first), static_cast<GLsizei>(vertices));
+		return Kld::HalOk;
+	}
+	// The element width lives on `OpBindIndexBuffer`, so the draw names the buffer it was bound
+	// with rather than guessing a width from the handle.
+	if (!indexBinding_.valid || indexBinding_.buffer != op.indexBuffer) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "an indexed patch draw needs OpBindIndexBuffer to have bound the same buffer");
+	}
+	const std::uint32_t indexSize = indexBinding_.type == Kld::IndexType::Uint32 ? 4u : 2u;
+	const std::uint64_t byteOffset = static_cast<std::uint64_t>(indexBinding_.offset)
+		+ static_cast<std::uint64_t>(op.firstIndex) * indexSize;
+	if (byteOffset > 0x7FFFFFFFull || vertices > 0x7FFFFFFFull) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "the patch range is too large");
+	}
+	glDrawElementsBaseVertex(GL_PATCHES, static_cast<GLsizei>(vertices),
+				 detail::indexType(indexBinding_.type),
+				 reinterpret_cast<const void*>(static_cast<std::uintptr_t>(byteOffset)),
+				 static_cast<GLint>(op.baseVertex));
+	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh& op)
+{
+#if KALDIGL_IS_GLES
+	(void)op;
+	return failUnsupported("OpenGL ES has no mesh-shader extension");
+#else
+	if (!meshShaderEnabled_ || glDrawMeshTasksNV == nullptr) {
+		return failUnsupported("mesh shaders need GL_NV_mesh_shader, which this context does "
+				       "not expose");
+	}
+	if (currentProgram_ == 0) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "no pipeline is bound");
+	}
+	if (op.groupCountX == 0 || op.groupCountY == 0 || op.groupCountZ == 0) {
+		return Kld::HalOk;
+	}
+	// NV_mesh_shader launches a one-dimensional task grid; Vulkan's three-dimensional dispatch
+	// has no GL equivalent, so a caller that needs one is told rather than given a silently
+	// truncated launch.
+	if (op.groupCountY != 1 || op.groupCountZ != 1) {
+		return failUnsupported("GL_NV_mesh_shader dispatches a one-dimensional task grid; the "
+				       "y and z workgroup counts must be 1");
+	}
+	glDrawMeshTasksNV(0, op.groupCountX);
+	// Mesh shader output is consumed by later commands (a following draw or a read), so the
+	// barrier is the same conservative one a compute dispatch uses.
+	glMemoryBarrier(GL_ALL_BARRIER_BITS);
+	return Kld::HalOk;
+#endif
+}
+
+Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput& op)
+{
+	if (streamOutputActive_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "transform feedback is already active; end it before starting another");
+	}
+	GlBufferObject* object = buffer(op.buffer);
+	if (object == nullptr) {
+		return failInvalidHandle("buffer", op.buffer);
+	}
+	if (op.offset > object->size) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the transform feedback range starts outside the buffer");
+	}
+	const std::uint32_t remaining = object->size - op.offset;
+	const std::uint32_t bytes = op.maxComponents != 0 ? op.maxComponents * 4u : remaining;
+	if (bytes == 0 || bytes > remaining) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the transform feedback range is outside the buffer");
+	}
+	GLuint queryName = 0;
+	if (op.query != 0) {
+		GlQueryPoolObject* pool = queryPool(op.query);
+		if (pool == nullptr) {
+			return failInvalidHandle("query pool", op.query);
+		}
+		if (pool->queries.empty()) {
+			return fail(Kld::HalStatusCode::InvalidCommand, "the query pool has no slots");
+		}
+		queryName = pool->queries[0];
+	}
+	if (glBeginTransformFeedback == nullptr) {
+		return failUnsupported("this context has no transform feedback");
+	}
+	glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, object->name, op.offset,
+			  static_cast<GLsizeiptr>(bytes));
+	if (queryName != 0) {
+		// The primitive counter has to be running *before* the session starts, which is why the
+		// pool is named on the begin command as well as on the end.
+		glBeginQuery(GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, queryName);
+	}
+	// One target and one primitive class is the portable subset the HAL promises: capture is
+	// triangle-oriented, and the HAL has no topology field to say otherwise.
+	glBeginTransformFeedback(GL_TRIANGLES);
+	streamOutputActive_ = true;
+	streamOutputQueryPool_ = op.query;
+	return Kld::HalOk;
+}
+
+Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op)
+{
+	if (!streamOutputActive_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "EndStreamOutput without a matching BeginStreamOutput");
+	}
+	if (op.query != 0 && op.query != streamOutputQueryPool_) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "EndStreamOutput names a query pool the begin command did not open");
+	}
+	glEndTransformFeedback();
+	if (streamOutputQueryPool_ != 0) {
+		glEndQuery(GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN);
+	}
+	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+	streamOutputActive_ = false;
+	streamOutputQueryPool_ = 0;
 	return Kld::HalOk;
 }
 

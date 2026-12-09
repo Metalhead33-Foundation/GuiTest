@@ -30,10 +30,31 @@
 #ifndef D3D12_PS_CS_UAV_REGISTER_COUNT
 #define D3D12_PS_CS_UAV_REGISTER_COUNT 8
 #endif
+#ifndef D3D_FEATURE_LEVEL_12_2
+/*
+ * `D3D_FEATURE_LEVEL_12_2` (DirectX 12 Ultimate) arrived after the vendored header set, which
+ * stops at `12_1`. Unlike the D3D11 backend this level *is* reachable here, so the value has to be
+ * the one the specification assigns rather than something the switch never sees.
+ */
+#define D3D_FEATURE_LEVEL_12_2 static_cast<D3D_FEATURE_LEVEL>(0xc200)
+#endif
 
 namespace D3D12 {
 
 namespace {
+
+/**
+ * @brief Whether this backend's command executor already handles @p feature's commands.
+ *
+ * Direct3D 12 has a device, a command queue and a swap chain, but no command executor:
+ * `Device::processCommandQueue()` answers `UnsupportedBaseline` for every opcode. Every
+ * expressible feature the device supports therefore reports `BackendPending` instead of
+ * `Supported`, and this function is the one place a feature moves as its handler lands.
+ */
+bool executorHandlesFeature(D3D::Feature) noexcept
+{
+	return false;
+}
 
 /** @brief Highest MSAA sample count an RGBA8 render target accepts; 1 when none. */
 std::uint32_t highestSampleCount(ID3D12Device* device) noexcept
@@ -209,7 +230,8 @@ D3D::FeatureTable probeFeatureReport(ID3D12Device* device) noexcept
 	for (std::size_t index = 0; index < D3D::featureCount(); ++index) {
 		const auto feature = static_cast<D3D::Feature>(index);
 		table.rows[index] = D3D::reportFeature(level, feature, D3D::canExpress(feature),
-						      deviceSupportsFeature(device, limits, feature));
+						      deviceSupportsFeature(device, limits, feature),
+						      executorHandlesFeature(feature));
 	}
 	return table;
 }

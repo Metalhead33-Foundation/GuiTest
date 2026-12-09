@@ -122,6 +122,35 @@ mip generation for depth/stencil and block-compressed images, blits and readback
 of depth/stencil images, readback of block-compressed images, and block-compressed
 uploads whose extents are not multiples of four.
 
+The newer HAL commands are gated the same way, and for a mechanical reason: `Vk::Context`
+still enables exactly one device extension (`VK_KHR_swapchain`), so translating one of these
+would produce an invalid call on a device that offers the extension. Each refusal names the
+extension it would need, and `D3D::FeatureStatus::BackendPending` is the Direct3D-side mirror of
+the same state.
+
+| Command | Needs |
+|---|---|
+| `OpBindTile`, `OpCreateTexture2D` with `tiled` | a sparse-binding queue and sparse image flags; `vkQueueBindSparse` is a *queue* operation, which one-submit-per-stream cannot order |
+| `OpDispatchMesh`, mesh/amplification stages | `VK_EXT_mesh_shader` |
+| `OpBeginStreamOutput` / `OpEndStreamOutput` | `VK_EXT_transform_feedback` |
+| `conservativeRaster` | `VK_EXT_conservative_rasterization` |
+| `shadingRate` | `VK_KHR_fragment_shading_rate` |
+| `rasterizerOrderedViews` | `VK_EXT_fragment_shader_interlock` (shader-declared, not draw state) |
+| `forcedSampleCount` | no equivalent: the render pass owns the sample count |
+| `StorageImageBindingLayout::count == 0` | `VK_EXT_descriptor_indexing` variable-count arrays |
+| `OpCreateTexture2D` with `feedbackMap` | `VK_KHR_sampler_feedback` |
+
+What *is* implemented from that group: `OpDrawPatches` (patch-list topology plus
+`VkPipelineTessellationStateCreateInfo`, with the patch size taken from
+`OpCreatePipeline::patchControlPoints`), `alphaToCoverage`
+(`VkPipelineMultisampleStateCreateInfo::alphaToCoverageEnable`) and the logical blend operations
+(`VkPipelineColorBlendStateCreateInfo::logicOp`, which needs the device's optional core `logicOp`
+feature). The loader is generated with those extensions' entry points available
+(`VK_EXT_mesh_shader`, `VK_EXT_transform_feedback`, `VK_EXT_conservative_rasterization`,
+`VK_KHR_fragment_shading_rate`, `VK_EXT_descriptor_indexing`, `VK_EXT_fragment_shader_interlock`),
+so wiring them up is a matter of enabling them in `Vk::Context` and translating the commands -
+not of regenerating headers.
+
 Vulkan consumes SPIR-V directly, so this backend needs no shader cross-compiler: it takes
 the words straight out of `Kld::ShaderBinaryDescriptor`.
 
@@ -144,7 +173,7 @@ the words straight out of `Kld::ShaderBinaryDescriptor`.
 | `VkExecutorFrames.cpp` | Default swapchain creation, render pass/framebuffers, acquire/present (with the layout transitions), render-pass scoping and clears |
 | `VkExecutorSwapchains.cpp` | Explicit swapchain objects: create/destroy/resize/acquire/present, backend-owned framebuffer handles from the reserved range, per-image views and render pass |
 | `VkExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, 2D and multisampled images, samplers, framebuffers (one render pass per attachment set), the per-slot staging ring, mip chains and blits |
-| `VkExecutorPipelines.cpp` | SPIR-V shader modules, descriptor set layouts per binding kind, graphics pipeline variants, compute pipelines, resource bindings, every draw form and compute dispatch |
+| `VkExecutorPipelines.cpp` | SPIR-V shader modules, descriptor set layouts per binding kind, graphics pipeline variants, compute pipelines, resource bindings, every draw form (including tessellated patch draws) and compute dispatch |
 | `VkExecutorTransfer.cpp` | Occlusion/timestamp queries, buffer and image copies, and buffer/image readback through staging |
 | `VkCapabilities.hpp` / `.cpp` | `Vk::probeCapabilities(const Context&)`: maps `VkPhysicalDeviceLimits`, queue-family compute support and BC1/BC3 format support onto `Kld::HalCapabilities`; `supportsDebugLabels` stays false until the debug-marker extensions are enabled |
 | `VkPlatform.hpp` / `.cpp` | glad/Vulkan bootstrap and `VkSurfaceKHR` creation from `Kld::SystemWindowInfo` (`VK_KHR_xlib_surface`, `VK_KHR_xcb_surface`, `VK_KHR_wayland_surface`, `VK_KHR_win32_surface`, `VK_KHR_android_surface`), plus `resultName()` |

@@ -64,6 +64,23 @@
  * on GLES without `EXT_disjoint_timer_query`. Everything else in `Kld::Opcode` is
  * implemented.
  *
+ * The optional-extension commands are the interesting ones, because each of them
+ * is *expressible* in the HAL but not in every context:
+ *
+ * | Command | Needs | Without it |
+ * |---|---|---|
+ * | `OpBindTile`, `OpCreateTexture2D` with `tiled` | `ARB_sparse_texture` (desktop) / `EXT_sparse_texture` (ES) | `UnsupportedBaseline` |
+ * | `OpDispatchMesh` | `NV_mesh_shader`, desktop only; one-dimensional task grid | `UnsupportedBaseline` |
+ * | `OpBeginStreamOutput` / `OpEndStreamOutput` | core 3.0 (desktop) / ES 3.0; one target, triangle capture | `UnsupportedBaseline` |
+ * | `OpSetBlendState` with `logicalOpEnabled` | `GL_COLOR_LOGIC_OP`, desktop only | `UnsupportedBaseline` |
+ * | `OpSetRasterizerState` with `conservativeRaster` | `NV_conservative_raster`, overestimate only | `UnsupportedBaseline` |
+ * | `OpSetRasterizerState` with `forcedSampleCount`/`shadingRate`/`rasterizerOrderedViews` | no GL equivalent (a framebuffer owns the sample count, VRS and ROV are shader-declared) | `UnsupportedBaseline` |
+ * | `OpCreateTexture2D` with `feedbackMap` | no GL equivalent | `UnsupportedBaseline` |
+ *
+ * `alphaToCoverage` is core (`GL_SAMPLE_ALPHA_TO_COVERAGE`) and always honoured.
+ * Unbounded binding-layout counts (`count == 0`) are honoured too: a GLSL binding
+ * is a name, not a descriptor-table index, so there is no array to overrun.
+ *
  * Explicit swapchains are a *validated view* of the default drawable rather than
  * a second presentation target: `AcquireSwapchainImage` reports
  * `DefaultFramebuffer` with image index `0`, and `PresentSwapchain` swaps the
@@ -129,6 +146,13 @@ struct GlTextureObject {
 	bool compressed = false;
 	/** @brief True for multisample textures. */
 	bool multisampled = false;
+	/**
+	 * @brief True when the texture is a tiled (sparse) reservation.
+	 *
+	 * Only `ARB_sparse_texture` contexts can create one; its pages start uncommitted and
+	 * `OpBindTile` maps them, so an unbound page reads as undefined rather than as zero.
+	 */
+	bool tiled = false;
 };
 
 /** @brief One GL sampler object. */
@@ -207,6 +231,8 @@ struct GlPipelineObject {
 	std::size_t stride = 0;
 	/** @brief True when the pipeline declared a vertex input. */
 	bool hasVertexInput = false;
+	/** @brief Patch control points the pipeline was built for, or 0 when it does not tessellate. */
+	std::uint32_t patchControlPoints = 0;
 	/** @brief Optional debug name from the create command. */
 	std::string name;
 };
@@ -349,6 +375,11 @@ private:
 	Kld::HalStatus drawIndexedLinesInstanced(const Kld::OpDrawIndexedLinesInstanced&);
 	Kld::HalStatus drawIndirect(const Kld::OpDrawIndirect&);
 	Kld::HalStatus drawIndexedIndirect(const Kld::OpDrawIndexedIndirect&);
+	Kld::HalStatus drawPatches(const Kld::OpDrawPatches&);
+	Kld::HalStatus dispatchMesh(const Kld::OpDispatchMesh&);
+	Kld::HalStatus beginStreamOutput(const Kld::OpBeginStreamOutput&);
+	Kld::HalStatus endStreamOutput(const Kld::OpEndStreamOutput&);
+	Kld::HalStatus bindTile(const Kld::OpBindTile&);
 
 	Kld::HalStatus setViewport(const Kld::OpSetViewport&);
 	Kld::HalStatus setScissor(const Kld::OpSetScissor&);
@@ -492,6 +523,16 @@ private:
 	bool debugLabelsEnabled_ = false;
 	bool anisotropyEnabled_ = false;
 	bool timestampQueriesEnabled_ = false;
+	/** @brief True when the context exposes `ARB_sparse_texture`'s page commitment. */
+	bool sparseTextureEnabled_ = false;
+	/** @brief True when the context exposes `NV_mesh_shader`'s task/mesh draw. */
+	bool meshShaderEnabled_ = false;
+	/** @brief True when the context exposes `NV_conservative_raster`. */
+	bool conservativeRasterEnabled_ = false;
+	/** @brief True between `BeginStreamOutput` and the matching `EndStreamOutput`. */
+	bool streamOutputActive_ = false;
+	/** @brief Query pool bound for the active stream-out session, or 0 when nobody asked. */
+	Kld::HandleId streamOutputQueryPool_ = 0;
 	GLint maxTextureUnits_ = 0;
 	GLint maxImageUnits_ = 0;
 

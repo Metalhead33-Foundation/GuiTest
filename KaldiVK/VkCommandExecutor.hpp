@@ -48,7 +48,9 @@
  * multisampled attachments, each with its own render pass and sample count -
  * graphics pipelines from SPIR-V with a pipeline-variant cache and one descriptor
  * set per binding kind; compute pipelines and dispatch; texture/sampler/uniform/
- * storage-buffer/storage-image bindings; every draw and indirect form; viewport and
+ * storage-buffer/storage-image bindings; every draw and indirect form; tessellated patch
+ * draws (`OpDrawPatches`, with the patch size baked into the pipeline as Vulkan requires);
+ * alpha-to-coverage and logical blend operations; viewport and
  * scissor; clears; barriers/transitions; buffer and image copies; occlusion and
  * timestamp queries; debug labels (`VK_EXT_debug_utils`); explicit swapchain
  * objects; and the default swapchain path (`BeginFrame`/`EndFrame`/`Present`).
@@ -62,6 +64,27 @@
  * uploads whose extents are not multiples of four, and explicit swapchains with a
  * depth attachment or caller-declared images. Limits come from
  * `Vk::probeCapabilities()`.
+ *
+ * The newer HAL commands are gated the same way, because each needs a device
+ * extension `Vk::Context` does not enable yet - the extension list there is still
+ * `VK_KHR_swapchain` only, so translating the command would produce an invalid
+ * call on a device that offers the extension:
+ *
+ * | Command | Needs |
+ * |---|---|
+ * | `OpBindTile`, `OpCreateTexture2D` with `tiled` | a sparse-binding queue plus sparse image flags; `vkQueueBindSparse` is a queue operation, which the one-submit-per-stream model cannot order |
+ * | `OpDispatchMesh`, mesh/amplification stages | `VK_EXT_mesh_shader` (`vkCmdDrawMeshTasksEXT`) |
+ * | `OpBeginStreamOutput` / `OpEndStreamOutput` | `VK_EXT_transform_feedback` |
+ * | `conservativeRaster` | `VK_EXT_conservative_rasterization` |
+ * | `shadingRate` | `VK_KHR_fragment_shading_rate` |
+ * | `rasterizerOrderedViews` | `VK_EXT_fragment_shader_interlock` (shader-declared, not draw state) |
+ * | `forcedSampleCount` | no Vulkan equivalent: the render pass owns the sample count |
+ * | `StorageImageBindingLayout::count == 0` | `VK_EXT_descriptor_indexing` variable-count arrays |
+ * | `OpCreateTexture2D` with `feedbackMap` | `VK_KHR_sampler_feedback` |
+ *
+ * `D3D::FeatureStatus::BackendPending` exists for exactly this state: the HAL can
+ * ask for the command and the device may have the hardware, but this executor does
+ * not translate it yet.
  */
 #include "VkCapabilities.hpp"
 #include "VkContext.hpp"
@@ -221,6 +244,14 @@ struct VkPipelineState {
 	float biasClamp = 0.0f;
 	float biasSlope = 0.0f;
 	bool hasDepth = false;
+	/** @brief True when the variant is built for `VK_PRIMITIVE_TOPOLOGY_PATCH_LIST`. */
+	bool patches = false;
+	/** @brief `VkPipelineMultisampleStateCreateInfo::alphaToCoverageEnable`. */
+	bool alphaToCoverage = false;
+	/** @brief True when the colour combine is a bitwise operation instead of a blend. */
+	bool logicOpEnable = false;
+	/** @brief Which bitwise operation, when @ref logicOpEnable is set. */
+	VkLogicOp logicOp = VK_LOGIC_OP_COPY;
 
 	/** @brief Lexicographic key for the variant cache. */
 	auto asTuple() const noexcept
@@ -231,7 +262,8 @@ struct VkPipelineState {
 				front.compareMask, front.writeMask, front.reference, back.failOp,
 				back.passOp, back.depthFailOp, back.compareOp, back.compareMask,
 				back.writeMask, back.reference, cullMode, frontFace, depthClamp,
-				depthBias, biasConstant, biasClamp, biasSlope, hasDepth);
+				depthBias, biasConstant, biasClamp, biasSlope, hasDepth, patches,
+				alphaToCoverage, logicOpEnable, logicOp);
 	}
 	bool operator<(const VkPipelineState& other) const noexcept
 	{
@@ -280,6 +312,13 @@ struct VkPipelineObject {
 	std::vector<Kld::AttributeDescriptor> attributes;
 	std::size_t stride = 0;
 	std::map<VkRenderPass, std::map<VkPipelineState, VkPipeline>> variants;
+	/**
+	 * @brief Control points per patch, or zero for a pipeline that does not tessellate.
+	 *
+	 * Vulkan bakes this into the pipeline (`VkPipelineTessellationStateCreateInfo`), so it is
+	 * fixed at creation; `OpDrawPatches` may restate it but not change it.
+	 */
+	std::uint32_t patchControlPoints = 0;
 	VkPipeline computePipeline = VK_NULL_HANDLE;
 	/** @brief True for a compute pipeline (selects the descriptor bind point). */
 	bool compute = false;
@@ -474,6 +513,11 @@ private:
 	Kld::HalStatus drawIndexedLinesInstanced(const Kld::OpDrawIndexedLinesInstanced&);
 	Kld::HalStatus drawIndirect(const Kld::OpDrawIndirect&);
 	Kld::HalStatus drawIndexedIndirect(const Kld::OpDrawIndexedIndirect&);
+	Kld::HalStatus drawPatches(const Kld::OpDrawPatches&);
+	Kld::HalStatus bindTile(const Kld::OpBindTile&);
+	Kld::HalStatus dispatchMesh(const Kld::OpDispatchMesh&);
+	Kld::HalStatus beginStreamOutput(const Kld::OpBeginStreamOutput&);
+	Kld::HalStatus endStreamOutput(const Kld::OpEndStreamOutput&);
 	Kld::HalStatus setViewport(const Kld::OpSetViewport&);
 	Kld::HalStatus setScissor(const Kld::OpSetScissor&);
 	Kld::HalStatus setBlendState(const Kld::OpSetBlendState&);
@@ -595,7 +639,7 @@ private:
 	 */
 	VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout,
 					      const std::vector<VkDescriptorPoolSize>& sizes);
-	Kld::HalStatus prepareDraw(VkPipelineObject*& object, bool lines);
+	Kld::HalStatus prepareDraw(VkPipelineObject*& object, bool lines, bool patches = false);
 	VkStencilOpState toStencilState(const Kld::StencilFaceState& state) const;
 	VkPipelineState currentPipelineState(bool lines) const;
 	Kld::HalStatus bindVertexInputs();

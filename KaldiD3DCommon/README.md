@@ -12,6 +12,7 @@ backend.
 | `D3DUtil.hpp` / `D3DUtil.cpp` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, `alignUp()`, `mipLevelCount()` |
 | `D3DSPirvShader.hpp` / `D3DSPirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source through SPIRV-Cross, parameterised by Shader Model |
 | `KaldiD3DCommon.pri` | Include path plus `$$KALDID3D_COMMON_SOURCES` / `$$KALDID3D_COMMON_WIN32_SOURCES` / `$$KALDID3D_COMMON_HEADERS` |
+| `D3DFeatureLevel.hpp` | Direct3D feature levels, the per-feature expressibility table and the five-way `FeatureStatus` reduction (header-only, no D3D headers needed) |
 
 `D3DSPirvShader.cpp` deliberately touches no Direct3D API, so it compiles (and is tested)
 on every host. `D3DUtil.cpp` needs `<dxgiformat.h>` and is therefore only built inside a
@@ -23,6 +24,34 @@ The input is HLSL authored at Shader Model 4/5 level, compiled to Vulkan SPIR-V 
 Model 5.0/5.1 output is what bounds which shader constructs the engine may use (no Shader
 Model 6 features). The authoring rules are in
 [`docs/graphics/SHADERS.md`](../docs/graphics/SHADERS.md).
+
+## The feature report
+
+`D3DFeatureLevel.hpp` answers "does this device have feature X" without pretending that a
+Direct3D feature level is the whole answer. Feature levels are Direct3D vocabulary, so the types
+live here rather than in `Kaldi/`: a Vulkan or OpenGL renderer never sees them.
+
+`D3D::reportFeature()` reduces four inputs - is the feature expressible in the HAL at all, does
+the level promise it, does the live device agree, does *this backend* translate the command - to
+one of five statuses:
+
+| Status | Means | What a caller does |
+|---|---|---|
+| `Supported` | The device has it and this HAL can express it | Use it |
+| `BackendPending` | Expressible, level is enough, device has it, but this backend has no handler yet | Do not use it yet |
+| `RequiresHigherLevel` | Expressible, but the device's level is below it | Take the fallback |
+| `UnsupportedByDevice` | The level promises it, the live device refuses it | Take the fallback |
+| `NotExpressible` | No HAL command can ask for it, at any level | Never try it |
+
+`BackendPending` is what keeps `Supported` truthful while the executors land one command at a
+time: both Direct3D backends have a real capability probe and a real device, but no command
+executor yet, so every expressible row they *could* run reports `BackendPending` instead of
+claiming support. The level and device checks come first, because "your hardware is too old" is a
+more useful answer than "my translator is missing".
+
+The expressibility column is one `inline constexpr` table (`D3D::kFeatures`), so a command that
+lands in `Kaldi/KaldiOperation.hpp` flips a feature's answer in one place instead of four
+backend-specific ones.
 
 ## Header provenance
 

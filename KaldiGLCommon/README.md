@@ -217,7 +217,32 @@ What the current lists do and do not contain is worth knowing before planning wo
 around them: `GL_OES_get_program_binary` (both entry points) is already in the ES
 set, `glGetProgramBinary`/`glProgramBinary` are core 4.1 and already in the desktop
 set, and `GL_ARB_gl_spirv` is in neither - it was added, tried and removed again
-(see the TODOs).
+(see the TODOs). The lists are also what makes `OpBindTile` and `OpDispatchMesh`
+possible at all: `GL_ARB_sparse_texture` (desktop) / `GL_EXT_sparse_texture` (ES)
+supply `glTexPageCommitmentARB`/`glTexPageCommitmentEXT` plus the
+`GL_VIRTUAL_PAGE_SIZE_*` queries, `GL_NV_mesh_shader` supplies
+`glDrawMeshTasksNV` with the `GL_MESH_SHADER_NV`/`GL_TASK_SHADER_NV` stages, and
+`GL_NV_conservative_raster` supplies the enable the rasterizer state needs. A
+context that only has the version without the extension still answers
+`UnsupportedBaseline` for those commands, because the executor checks the extension
+string as well as the entry point.
+
+## Commands beyond the baseline
+
+The executor answers the whole `Kld::Opcode` vocabulary. The last group of commands
+map as follows:
+
+| Command | OpenGL |
+|---|---|
+| `OpDrawPatches` | `glPatchParameteri(GL_PATCH_VERTICES, …)` + `glDrawArrays`/`glDrawElementsBaseVertex` with `GL_PATCHES` |
+| `OpBindTile` | `glTexPageCommitmentARB`/`EXT` (commit or unmap) plus a `GL_PIXEL_UNPACK_BUFFER` upload of the tile bytes |
+| `OpDispatchMesh` | `glDrawMeshTasksNV` (one-dimensional task grid) |
+| `OpBeginStreamOutput` / `OpEndStreamOutput` | `glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER)` + `glBeginTransformFeedback(GL_TRIANGLES)`, with an optional primitives-written query |
+| `OpCreateTexture2D::tiled` | `glTexStorage2D` + `ARB_sparse_texture`/`EXT_sparse_texture` |
+| `OpCreateTexture2D::feedbackMap` | no GL equivalent: `UnsupportedBaseline` |
+| blend `alphaToCoverage` / `logicalOpEnabled` | `GL_SAMPLE_ALPHA_TO_COVERAGE`, `GL_COLOR_LOGIC_OP` (desktop only) |
+| rasterizer `conservativeRaster` | `GL_CONSERVATIVE_RASTERIZATION_NV` (overestimate only) |
+| rasterizer `forcedSampleCount` / `shadingRate` / `rasterizerOrderedViews` | no GL equivalent: `UnsupportedBaseline` |
 
 ## TODOs and known gaps
 

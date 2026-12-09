@@ -54,6 +54,19 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 {
 	debugLabelsEnabled_ = config_.debugLabels && glPushDebugGroup != nullptr && glPopDebugGroup != nullptr;
 	anisotropyEnabled_ = config_.maxAnisotropy > 0.0f && hasGlExtension("GL_EXT_texture_filter_anisotropic");
+	// The three optional capabilities the newer commands need. Each is a context property, so it
+	// is asked once here instead of on every command that depends on it.
+#if KALDIGL_IS_GLES
+	// `EXT_sparse_texture` is the ES spelling; the mesh-shader and conservative-raster NV
+	// extensions are desktop-only, so they stay off.
+	sparseTextureEnabled_ = detail::hasTexturePageCommitment()
+		&& hasGlExtension("GL_EXT_sparse_texture");
+#else
+	sparseTextureEnabled_ = detail::hasTexturePageCommitment()
+		&& hasGlExtension("GL_ARB_sparse_texture");
+	meshShaderEnabled_ = glDrawMeshTasksNV != nullptr && hasGlExtension("GL_NV_mesh_shader");
+	conservativeRasterEnabled_ = hasGlExtension("GL_NV_conservative_raster");
+#endif
 #if KALDIGL_IS_GLES
 	timestampQueriesEnabled_ = glQueryCounterEXT != nullptr && glGetQueryObjectui64vEXT != nullptr;
 #else
@@ -139,6 +152,8 @@ void CommandExecutor::releaseAll() noexcept
 	queryPools_.clear();
 	vertexBindings_.assign(vertexBindings_.size(), VertexBindingState{});
 	indexBinding_ = IndexBindingState{};
+	streamOutputActive_ = false;
+	streamOutputQueryPool_ = 0;
 	currentProgram_ = 0;
 	currentVertexArray_ = 0;
 	boundPipeline_ = 0;
@@ -368,6 +383,11 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	KALDI_GL_HANDLER(PresentSwapchain, presentSwapchain)
 	KALDI_GL_HANDLER(BeginRenderPass, beginRenderPass)
 	KALDI_GL_HANDLER(EndRenderPass, endRenderPass)
+	KALDI_GL_HANDLER(DrawPatches, drawPatches)
+	KALDI_GL_HANDLER(BindTile, bindTile)
+	KALDI_GL_HANDLER(DispatchMesh, dispatchMesh)
+	KALDI_GL_HANDLER(BeginStreamOutput, beginStreamOutput)
+	KALDI_GL_HANDLER(EndStreamOutput, endStreamOutput)
 	KLD_DISPATCH_UNKNOWN()
 	{
 		kldStatus = fail(Kld::HalStatusCode::InvalidCommand,
@@ -410,6 +430,27 @@ Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 		    (op.colorWriteMask & Kld::COLOR_WRITE_GREEN) != 0,
 		    (op.colorWriteMask & Kld::COLOR_WRITE_BLUE) != 0,
 		    (op.colorWriteMask & Kld::COLOR_WRITE_ALPHA) != 0);
+	// Alpha-to-coverage replaces the coverage mask with the fragment's alpha, which is what gives
+	// a cut-out edge antialiasing without a multisample resolve pass.
+	if (op.alphaToCoverage) {
+		glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	} else {
+		glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	}
+#if KALDIGL_IS_GLES
+	if (op.logicalOpEnabled) {
+		return failUnsupported("OpenGL ES has no logical blending; use arithmetic blend state");
+	}
+#else
+	// `GL_COLOR_LOGIC_OP` *replaces* the colour combine. The arithmetic fields above stay
+	// meaningful for alpha, exactly as Direct3D's logical blend leaves alpha alone.
+	if (op.logicalOpEnabled) {
+		glEnable(GL_COLOR_LOGIC_OP);
+		glLogicOp(detail::logicOp(op.logicalOp));
+	} else {
+		glDisable(GL_COLOR_LOGIC_OP);
+	}
+#endif
 	return Kld::HalOk;
 }
 
@@ -470,6 +511,47 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 		return failUnsupported("OpenGL ES has no depth clamp");
 	}
 #endif
+	// Conservative rasterisation only exists as an NV extension in this loader, and it only
+	// overestimates: a pixel is covered if the triangle touches it. Underestimation is a separate
+	// extension (`GL_NV_conservative_raster_underestimation`), so it is refused rather than
+	// silently rasterising the wrong thing.
+	switch (op.conservativeRaster) {
+		case Kld::ConservativeRasterMode::Off:
+			if (conservativeRasterEnabled_) {
+				glDisable(detail::kConservativeRasterization);
+			}
+			break;
+		case Kld::ConservativeRasterMode::Overestimate:
+			if (!conservativeRasterEnabled_) {
+				return failUnsupported(
+					"conservative rasterisation needs GL_NV_conservative_raster");
+			}
+			glEnable(detail::kConservativeRasterization);
+			break;
+		case Kld::ConservativeRasterMode::Underestimate:
+			return failUnsupported("GL_NV_conservative_raster can only overestimate; "
+					       "underestimation needs "
+					       "GL_NV_conservative_raster_underestimation");
+	}
+	// "UAV-only rendering" needs a rasterisation sample count that does not come from a render
+	// target. GL has no forced sample count at all: the sample count is a property of the
+	// framebuffer, so a non-zero value here cannot be honoured.
+	if (op.forcedSampleCount != 0) {
+		return failUnsupported("OpenGL takes the sample count from the framebuffer; there is no "
+				       "forced sample count for target-less rasterisation");
+	}
+	// Per-draw shading rate is `NV_shading_rate_image`/`VK_KHR_fragment_shading_rate` territory;
+	// the NV extension needs a shading-rate image bound and is not part of this loader.
+	if (op.shadingRate != Kld::ShadingRate::Default) {
+		return failUnsupported("per-draw shading rate needs an API this backend does not expose "
+				       "(GL has no core equivalent of a variable-rate shading attachment)");
+	}
+	// Rasterizer-ordered views are a shader-declared guarantee in GL
+	// (`ARB_fragment_shader_interlock`), not pipeline state a draw can switch on.
+	if (op.rasterizerOrderedViews) {
+		return failUnsupported("rasterizer-ordered views are declared by the fragment shader in "
+				       "OpenGL (ARB_fragment_shader_interlock), not by draw state");
+	}
 	if (op.depthBiasEnabled) {
 		glEnable(GL_POLYGON_OFFSET_FILL);
 		// GL has one constant and one slope factor; Kaldi's depthBiasClamp has no

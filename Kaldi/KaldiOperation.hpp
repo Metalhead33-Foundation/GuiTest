@@ -1064,7 +1064,7 @@ enum class ShaderStage : uint8_t {
 	Compute,
 	/** Mesh shader: produces primitives instead of vertices (12_2). */
 	Mesh,
-	/** Amplification (task) shader: runs before @ref Mesh. */
+	/** Amplification (task) shader: runs before @ref ShaderStage::Mesh. */
 	Amplification
 };
 
@@ -1216,6 +1216,15 @@ struct OpCreatePipeline {
 	const VertexDescriptor* vertexInput;
 	/** @brief Documents the bindingLayout declaration. */
 	const PipelineBindingLayout* bindingLayout;
+	/**
+	 * @brief Control points per patch for a tessellating pipeline, or zero for "not tessellated".
+	 *
+	 * OpenGL takes this per draw (`glPatchParameteri`) while Vulkan bakes it into the pipeline
+	 * (`VkPipelineTessellationStateCreateInfo`), so a stream that has to run on both states it
+	 * where the stricter API needs it. @ref OpDrawPatches restates the count per draw; a nonzero
+	 * value there must match this one, and a zero there means "use this".
+	 */
+	uint32_t patchControlPoints; // Zero for a non-tessellating pipeline.
 };
 
 /** @brief Destroys a graphics pipeline. */
@@ -1610,7 +1619,13 @@ struct OpBindTile {
  * decides whether the tessellator runs. An @ref indexBuffer of zero draws non-indexed.
  */
 struct OpDrawPatches {
-	/** @brief Index buffer handle, or zero for a non-indexed draw. */
+	/**
+	 * @brief Index buffer handle, or zero for a non-indexed draw.
+	 *
+	 * A nonzero handle must be the buffer @ref OpBindIndexBuffer bound in the same stream: the
+	 * element width lives on that command, and every API needs the index buffer bound before the
+	 * draw rather than passed with it. A different handle is `InvalidResourceState`.
+	 */
 	HandleId indexBuffer;
 	/** @brief First index to read, when @ref indexBuffer is set. */
 	uint32_t firstIndex;
@@ -1620,7 +1635,13 @@ struct OpDrawPatches {
 	uint32_t firstPatch;
 	/** @brief How many patches to draw. */
 	uint32_t patchCount;
-	/** @brief Control points per patch, 1..32: the tessellator input size. */
+	/**
+	 * @brief Control points per patch, 1..32: the tessellator input size.
+	 *
+	 * Must match @ref OpCreatePipeline::patchControlPoints when the pipeline declared one; zero
+	 * means "use the pipeline's value", which is the only way a stream can draw with a pipeline
+	 * whose size it does not repeat per draw.
+	 */
 	uint32_t controlPoints;
 };
 
@@ -1647,11 +1668,27 @@ struct OpBeginStreamOutput {
 	uint32_t offset;
 	/** @brief Components to write, or zero for the buffer remainder. */
 	uint32_t maxComponents;
+	/**
+	 * @brief Query pool whose slot zero receives the primitive count, or zero when nobody asked.
+	 *
+	 * Every API that can count transform-feedback primitives - `glBeginQuery`, `vkCmdBeginQuery`,
+	 * D3D's `Begin(SO_STATISTICS)` - needs the query *before* the session starts, which is why it
+	 * is named here rather than only on @ref OpEndStreamOutput. Naming it there as well is
+	 * allowed and must match; naming it only there is rejected rather than silently counting zero
+	 * primitives.
+	 */
+	HandleId query = 0;
 };
 
 /** @brief Stops transform feedback; the written count is a query result. */
 struct OpEndStreamOutput {
-	/** @brief Query that receives the primitive count, or zero when nobody asked. */
+	/**
+	 * @brief Query pool that receives the primitive count, or zero when nobody asked.
+	 *
+	 * Must name the pool @ref OpBeginStreamOutput::query named, because the count covers the
+	 * whole session. A value here that the begin command did not open is
+	 * `InvalidResourceState`, not a silently empty result.
+	 */
 	HandleId query;
 };
 

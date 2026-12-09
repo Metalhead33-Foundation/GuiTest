@@ -732,6 +732,11 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	KALDI_VK_HANDLER(PresentSwapchain, presentSwapchain)
 	KALDI_VK_HANDLER(BeginRenderPass, beginRenderPass)
 	KALDI_VK_HANDLER(EndRenderPass, endRenderPass)
+	KALDI_VK_HANDLER(DrawPatches, drawPatches)
+	KALDI_VK_HANDLER(BindTile, bindTile)
+	KALDI_VK_HANDLER(DispatchMesh, dispatchMesh)
+	KALDI_VK_HANDLER(BeginStreamOutput, beginStreamOutput)
+	KALDI_VK_HANDLER(EndStreamOutput, endStreamOutput)
 	KLD_DISPATCH_UNKNOWN()
 	{
 		kldStatus = fail(Kld::HalStatusCode::InvalidCommand,
@@ -835,6 +840,17 @@ Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 		}
 		return VK_BLEND_OP_ADD;
 	};
+	const auto logical = [](Kld::LogicalBlendOp value) {
+		switch (value) {
+			case Kld::LogicalBlendOp::And: return VK_LOGIC_OP_AND;
+			case Kld::LogicalBlendOp::Or: return VK_LOGIC_OP_OR;
+			case Kld::LogicalBlendOp::Xor: return VK_LOGIC_OP_XOR;
+			case Kld::LogicalBlendOp::NotAnd: return VK_LOGIC_OP_NAND;
+			case Kld::LogicalBlendOp::NotOr: return VK_LOGIC_OP_NOR;
+			case Kld::LogicalBlendOp::NotXor: return VK_LOGIC_OP_EQUIVALENT;
+		}
+		return VK_LOGIC_OP_COPY;
+	};
 	state_.blendEnabled = op.enabled;
 	state_.srcColor = factor(op.srcColor);
 	state_.dstColor = factor(op.dstColor);
@@ -848,6 +864,19 @@ Kld::HalStatus CommandExecutor::setBlendState(const Kld::OpSetBlendState& op)
 	if ((op.colorWriteMask & Kld::COLOR_WRITE_BLUE) != 0) mask |= VK_COLOR_COMPONENT_B_BIT;
 	if ((op.colorWriteMask & Kld::COLOR_WRITE_ALPHA) != 0) mask |= VK_COLOR_COMPONENT_A_BIT;
 	state_.colorMask = mask;
+	// Alpha-to-coverage is a multisample-state flag in Vulkan, so it becomes part of the variant
+	// key rather than of the attachment blend state.
+	state_.alphaToCoverage = op.alphaToCoverage;
+	if (op.logicalOpEnabled) {
+		// `VkPhysicalDeviceFeatures::logicOp` is an *optional* core feature: without it a pipeline
+		// with a logical op is invalid, so the refusal happens here instead of at draw time.
+		if (!context_.enabledFeatures().logicOp) {
+			return failUnsupported("this Vulkan device has no logical blend (the core `logicOp` "
+					       "feature is not enabled)");
+		}
+		state_.logicOp = logical(op.logicalOp);
+	}
+	state_.logicOpEnable = op.logicalOpEnabled;
 	return Kld::HalOk;
 }
 
@@ -897,6 +926,31 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 	// Vulkan 1.0 has no dynamic polygon mode; the pipeline variants always fill.
 	if (op.polygonMode != Kld::PolygonMode::Fill) {
 		return failUnsupported("Vulkan 1.0 (without VK_EXT_extended_dynamic_state) cannot switch polygon mode");
+	}
+	// Conservative rasterisation is `VK_EXT_conservative_rasterization`, which this loader's
+	// header and the device-creation path in VkContext do not wire up yet: `VkPipeline` would
+	// need a `VkPipelineRasterizationConservativeStateCreateInfoEXT` in its pNext chain.
+	if (op.conservativeRaster != Kld::ConservativeRasterMode::Off) {
+		return failUnsupported("conservative rasterisation needs VK_EXT_conservative_rasterization, "
+				       "which this backend does not enable yet");
+	}
+	// "UAV-only rendering" needs a rasterisation sample count that no attachment provides;
+	// Vulkan takes the sample count from the render pass, so there is nothing to force.
+	if (op.forcedSampleCount != 0) {
+		return failUnsupported("Vulkan takes the sample count from the render pass; there is no "
+				       "forced sample count for target-less rasterisation");
+	}
+	// Per-draw shading rate is `VK_KHR_fragment_shading_rate`: it needs the feature enabled and a
+	// `VkPipelineFragmentShadingRateStateCreateInfoKHR` in the pipeline.
+	if (op.shadingRate != Kld::ShadingRate::Default) {
+		return failUnsupported("per-draw shading rate needs VK_KHR_fragment_shading_rate, which "
+				       "this backend does not enable yet");
+	}
+	// Rasterizer-ordered views are `VK_EXT_fragment_shader_interlock`: the ordering is declared by
+	// the fragment shader, so there is no draw state to switch on.
+	if (op.rasterizerOrderedViews) {
+		return failUnsupported("rasterizer-ordered views are declared by the fragment shader in "
+				       "Vulkan (VK_EXT_fragment_shader_interlock), not by draw state");
 	}
 	return Kld::HalOk;
 }
@@ -1091,6 +1145,54 @@ Kld::HalStatus CommandExecutor::debugMarker(const Kld::OpDebugMarker& op)
 	}
 	cmdInsertDebugUtilsLabel_(commandBuffer_, &label);
 	return Kld::HalOk;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Commands the Vulkan backend cannot express yet
+//
+// Each of these needs an *optional device extension* that VkContext does not enable: the
+// extension list there is still `VK_KHR_swapchain` only, so even a device that offers
+// `VK_EXT_transform_feedback` or `VK_EXT_mesh_shader` would reject the command if the HAL
+// translated it. Answering `UnsupportedBaseline` with the name of the missing extension keeps the
+// gap visible and lets `D3D::FeatureStatus::BackendPending` tell a caller whose work it is.
+// ─────────────────────────────────────────────────────────────────────────────
+
+Kld::HalStatus CommandExecutor::bindTile(const Kld::OpBindTile& op)
+{
+	if (texture(op.texture) == nullptr) {
+		return failInvalidHandle("texture", op.texture);
+	}
+	return failUnsupported("tiled (sparse) resources need a sparse-binding queue and "
+			       "VK_KHR_sparse_binding support at image creation, neither of which this "
+			       "backend sets up; vkQueueBindSparse is a queue operation, not a command, so "
+			       "the current one-submit-per-stream model cannot order it either");
+}
+
+Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh& op)
+{
+	(void)op;
+	return failUnsupported("mesh shaders need VK_EXT_mesh_shader (`vkCmdDrawMeshTasksEXT` and "
+			       "mesh/task pipeline stages), which this backend does not enable yet");
+}
+
+Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput& op)
+{
+	if (buffer(op.buffer) == nullptr) {
+		return failInvalidHandle("buffer", op.buffer);
+	}
+	return failUnsupported("transform feedback needs VK_EXT_transform_feedback "
+			       "(`vkCmdBindTransformFeedbackBuffersEXT` / "
+			       "`vkCmdBeginTransformFeedbackEXT`), which this backend does not enable yet");
+}
+
+Kld::HalStatus CommandExecutor::endStreamOutput(const Kld::OpEndStreamOutput& op)
+{
+	if (op.query != 0 && queryPool(op.query) == nullptr) {
+		return failInvalidHandle("query pool", op.query);
+	}
+	return failUnsupported("transform feedback needs VK_EXT_transform_feedback, which this "
+			       "backend does not enable yet");
 }
 
 }

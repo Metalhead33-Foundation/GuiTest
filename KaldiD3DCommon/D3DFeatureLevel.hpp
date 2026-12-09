@@ -16,15 +16,19 @@
  * | Status | Means | What a caller does |
  * |---|---|---|
  * | `Supported` | The device has it *and* the HAL can express it | Use it |
+ * | `BackendPending` | Expressible and the device has it, but *this* backend cannot execute it yet | Do not use it yet |
  * | `RequiresHigherLevel` | Expressible; this device's level is below it | Take the fallback |
  * | `UnsupportedByDevice` | The level promises it, the live device refuses it | Take the fallback |
  * | `NotExpressible` | No HAL command can ask for it, at any level | Never try it |
  *
- * The third and fourth differ by *whose* gap it is: a device quirk versus a missing command in
- * `Kaldi/KaldiOperation.hpp`. Tessellation is the classic example - `ShaderStage` names the hull
- * and domain stages, but every draw is `OpDrawTriangles`/`OpDrawLines`, so there is no patch-list
- * topology to run a tessellator on. Reporting "requires 11_0" there would send a caller looking
- * for hardware it already owns.
+ * The fourth and fifth differ by *whose* gap it is: a device quirk versus a missing command in
+ * `Kaldi/KaldiOperation.hpp`. `BackendPending` is the third possibility and the one that keeps
+ * `Supported` truthful while the executors land one command at a time: the command exists in the
+ * vocabulary, the device has the hardware, and the backend in hand simply does not handle the
+ * opcode yet. Saying `Supported` there would be a promise the backend breaks on the first draw.
+ * Tessellation is the classic example of the *other* direction: `ShaderStage` names the hull and
+ * domain stages, but before `OpDrawPatches` existed every draw was `OpDrawTriangles`/
+ * `OpDrawLines`, so there was no patch-list topology to run a tessellator on.
  *
  * @section d3d_feature_table The expressibility column
  *
@@ -106,7 +110,18 @@ enum class FeatureStatus : std::uint8_t {
 	Supported,           /**< The device has it and this HAL can express it. */
 	RequiresHigherLevel, /**< Expressible, but this device's level is below it. */
 	UnsupportedByDevice, /**< The level promises it, the live device refuses it. */
-	NotExpressible       /**< No HAL command can ask for it at any level. */
+	NotExpressible,      /**< No HAL command can ask for it at any level. */
+	/**
+	 * @brief Expressible, high enough level, and the device has it - but this backend has no
+	 *        executor for the command yet.
+	 *
+	 * The command landed in `KaldiOperation.hpp` (so `canExpress()` is true) and the level
+	 * promises the hardware, yet the backend in hand does not translate the opcode. It is
+	 * deliberately distinct from both neighbours: `Supported` would lie until the executor
+	 * lands, and `NotExpressible` would stay a lie afterwards. A caller treats it exactly like
+	 * `RequiresHigherLevel` - take the fallback - but the row says *whose* work is missing.
+	 */
+	BackendPending
 };
 
 /** @brief One row of the report. */
@@ -141,6 +156,18 @@ struct FeatureTable {
 	bool supports(Feature feature) const noexcept
 	{
 		return (*this)[feature].status == FeatureStatus::Supported;
+	}
+
+	/**
+	 * @brief True when @p feature is @ref FeatureStatus::BackendPending.
+	 *
+	 * The question a caller asks after `supports()` came back false: "is this my hardware, or
+	 * the backend I happened to load?" A pending row is worth retrying on another backend; a
+	 * `RequiresHigherLevel` one is not.
+	 */
+	bool pending(Feature feature) const noexcept
+	{
+		return (*this)[feature].status == FeatureStatus::BackendPending;
 	}
 
 	/** @brief Fills every row with @p status, used before a backend knows anything. */
@@ -196,6 +223,21 @@ FeatureLevel featureRequiredLevel(Feature feature) noexcept;
  * Every backend reduces to this once it has decided two things it alone knows: the device's level,
  * and whether the HAL can express the feature at all. Keeping the reduction here is what stops the
  * four backends from inventing four different tri-state conventions.
+ *
+ * @param level Level the live device reports.
+ * @param feature Feature being asked about.
+ * @param expressible False when no HAL command can ask for @p feature.
+ * @param deviceSupports False when the live device refused it despite the level.
+ * @param backendExecutes False when this backend has no executor for the command yet.
+ */
+FeatureReport reportFeature(FeatureLevel level, Feature feature, bool expressible,
+			    bool deviceSupports, bool backendExecutes) noexcept;
+
+/**
+ * @brief The same reduction for a backend that executes every command it can express.
+ *
+ * Equivalent to the five-argument form with `backendExecutes` set; kept because most call sites
+ * are a backend asking about a command it does implement.
  *
  * @param level Level the live device reports.
  * @param feature Feature being asked about.
@@ -262,7 +304,7 @@ inline constexpr FeatureInfo kFeatures[] = {
 	{ Feature::UavOnlyRendering, FeatureLevel::Level11_1, true }, // `forcedSampleCount`
 	{ Feature::ConstantBufferOffsetting, FeatureLevel::Level11_1, true }, // offset and size
 	{ Feature::LogicalBlendOps, FeatureLevel::Level11_1, true }, // `LogicalBlendOp`
-	{ Feature::TargetIndependentRaster, FeatureLevel::Level11_1, false }, // not requestable
+	{ Feature::TargetIndependentRaster, FeatureLevel::Level11_1, true }, // creation flag
 	// 12_0.
 	{ Feature::TiledResources, FeatureLevel::Level12_0, true }, // `tiled` + `OpBindTile`
 	{ Feature::TypedUavLoadAdditional, FeatureLevel::Level12_0, true },
@@ -310,7 +352,7 @@ inline FeatureLevel featureRequiredLevel(Feature feature) noexcept
 }
 
 inline FeatureReport reportFeature(FeatureLevel level, Feature feature, bool expressible,
-				   bool deviceSupports) noexcept
+				   bool deviceSupports, bool backendExecutes) noexcept
 {
 	if (!expressible) {
 		return FeatureReport { FeatureStatus::NotExpressible, featureRequiredLevel(feature) };
@@ -322,7 +364,19 @@ inline FeatureReport reportFeature(FeatureLevel level, Feature feature, bool exp
 	if (!deviceSupports) {
 		return FeatureReport { FeatureStatus::UnsupportedByDevice, required };
 	}
+	// The device and the HAL are both ready; only this executor is missing the command. Placed
+	// after the level and device checks on purpose: a 10_1 device that also lacks the executor
+	// is still "too old", and telling it "backend pending" would hide a hardware fact.
+	if (!backendExecutes) {
+		return FeatureReport { FeatureStatus::BackendPending, required };
+	}
 	return FeatureReport { FeatureStatus::Supported, required };
+}
+
+inline FeatureReport reportFeature(FeatureLevel level, Feature feature, bool expressible,
+				   bool deviceSupports) noexcept
+{
+	return reportFeature(level, feature, expressible, deviceSupports, true);
 }
 
 inline std::string_view featureLevelName(FeatureLevel level) noexcept
@@ -390,6 +444,7 @@ inline std::string_view featureStatusName(FeatureStatus status) noexcept
 		case FeatureStatus::RequiresHigherLevel: return "requiresHigherLevel";
 		case FeatureStatus::UnsupportedByDevice: return "unsupportedByDevice";
 		case FeatureStatus::NotExpressible: return "notExpressible";
+		case FeatureStatus::BackendPending: return "backendPending";
 	}
 	return "unknown";
 }
