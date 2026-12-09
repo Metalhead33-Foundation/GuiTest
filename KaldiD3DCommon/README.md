@@ -11,7 +11,7 @@ backend.
 |---|---|
 | `D3DUtil.hpp` / `D3DUtil.cpp` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, `alignUp()`, `mipLevelCount()` |
 | `D3DSPirvShader.hpp` / `D3DSPirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source through SPIRV-Cross, parameterised by Shader Model |
-| `D3DShaderCompiler.hpp` / `.cpp` | HLSL source -> shader bytecode through the *platform's* compiler, loaded at run time (`d3dcompiler_47` / `libd3dcompiler_47.so` / `libvkd3d-utils.so`); reports the probe list when a host has none |
+| `D3DShaderCompiler.hpp` / `.cpp` / `D3DShaderCompilerDxc.hpp` | HLSL source -> shader bytecode through the *platform's* compiler, loaded at run time: `d3dcompiler_47` for DXBC, and `dxcompiler` (through a three-vtable `IDxcCompiler3` prefix, so no `dxcapi.h` is needed) for the DXIL path `preferDxil` asks for. A host with neither reports the probe list instead of failing obscurely |
 | `KaldiD3DCommon.pri` | Include path plus `$$KALDID3D_COMMON_SOURCES` / `$$KALDID3D_COMMON_WIN32_SOURCES` / `$$KALDID3D_COMMON_HEADERS` |
 | `D3DFeatureLevel.hpp` | Direct3D feature levels, the per-feature expressibility table and the five-way `FeatureStatus` reduction (header-only, no D3D headers needed) |
 

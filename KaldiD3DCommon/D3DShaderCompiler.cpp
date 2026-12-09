@@ -7,6 +7,7 @@
  * Direct3D 11, Direct3D 12, and a Linux harness with DXVK or vkd3d.
  */
 #include "D3DShaderCompiler.hpp"
+#include "D3DShaderCompilerDxc.hpp"
 #include <cstdio>
 #include <cstring>
 
@@ -107,6 +108,13 @@ std::string_view hlslCompilerProbeList() noexcept
 CompiledShader compileHlsl(std::string_view source, const HlslCompileOptions& options) noexcept
 {
 	CompiledShader result;
+	if (options.preferDxil) {
+		// Direct3D 12 wants DXIL: DXC first, then `d3dcompiler` (which produces DXBC, also valid).
+		result = dxc::compile(source, options);
+		if (result.ok || !source.empty()) {
+			return result;
+		}
+	}
 	const CompilerProbe& compiler = probe();
 	if (compiler.compile == nullptr) {
 		result.log = "no HLSL compiler is reachable in this process (probed ";
@@ -117,11 +125,6 @@ CompiledShader compileHlsl(std::string_view source, const HlslCompileOptions& op
 	if (source.empty()) {
 		result.log = "the HLSL source is empty";
 		return result;
-	}
-	if (options.preferDxil) {
-		// `D3DCompile` only ever emits DXBC. A DXIL request is still satisfied - Direct3D 12
-		// accepts both - but the caller learns which one it got from `dxil`.
-		result.log.clear();
 	}
 	void* code = nullptr;
 	void* messages = nullptr;

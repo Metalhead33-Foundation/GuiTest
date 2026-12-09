@@ -9,7 +9,11 @@ namespace D3D12 {
 InputLayout makeInputLayout(const Kld::VertexDescriptor& descriptor, const char* fallbackSemantic)
 {
 	InputLayout layout;
+	// Both arrays are reserved up front: `semantics_` owns the null-terminated names the elements
+	// point at, so a later `emplace_back` that reallocates it would dangle every pointer taken
+	// before it (which is exactly what a two-attribute layout hits).
 	layout.elements_.reserve(descriptor.descriptors.size());
+	layout.semantics_.reserve(descriptor.descriptors.size());
 	for (std::size_t index = 0; index < descriptor.descriptors.size(); ++index) {
 		const Kld::AttributeDescriptor& attribute = descriptor.descriptors[index];
 		if (attribute.SemanticName.empty()) {

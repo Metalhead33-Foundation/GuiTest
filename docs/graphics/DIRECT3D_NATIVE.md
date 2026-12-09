@@ -206,7 +206,54 @@ it takes the `D3DCompile` path. That is why the executor binds shaders at all on
 `compileHlsl()` succeeds - the failure is a `ShaderCreationFailed` with the probe list, never a
 half-built pipeline.
 
-## 7. What this is not
+## 7. The Direct3D 12 executor, headless
+
+The D3D12 backend needed one change before it could be exercised at all: a `ContextConfig::offscreen`
+flag, because the crash in §4 is inside the DXGI/D3D12 swap-chain handoff and a headless executor
+never asks for a swap chain. With it, the same kind of probe runs the **whole D3D12 executor**:
+
+```bash
+env /usr/bin/g++ -std=gnu++2a -DKALDI_D3D12_WINE_ABI -include /tmp/win32_native_shim.h \
+  -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk \
+  -I. -IKaldiD3D12 -IKaldiD3DCommon /tmp/d3d12_executor_probe.cpp \
+  KaldiD3D12/D3D12{Context,Capabilities,Util,CommandExecutor}.cpp \
+  KaldiD3D12/D3D12Executor{Resources,Pipelines}.cpp \
+  KaldiD3DCommon/D3D{Util,SPirvShader,ShaderCompiler}.cpp \
+  -Lbuild/vkd3d-native/install/lib64 -lvkd3d-proton-d3d12 -lvkd3d-proton-d3d12core \
+  -lspirv-cross-{core,glsl,hlsl} -ldl -o /tmp/d3d12_executor_probe
+DISPLAY=:77 DXVK_WSI_DRIVER=XCB LD_LIBRARY_PATH=build/vkd3d-native/install/lib64:\
+build/dxvk-native/install/lib64 /tmp/d3d12_executor_probe
+```
+
+`DXVK_WSI_DRIVER` is still required: vkd3d-proton has no WSI of its own and asks DXVK's DXGI for a
+factory, which refuses to guess a presentation backend off Windows even when no swap chain is
+created.
+
+```
+executor on feature level 0xc200 (capabilities 2D=16384)
+  cleared texel: #0000FFFF (expect #0000FFFF)
+  drawn centre texel: #00000000 (not the blue clear)
+ALL PASS
+```
+
+That covers the device, an offscreen image + framebuffer + clear, `ReadImage2D` through a readback
+heap, a **graphics PSO built from SPIR-V -> HLSL -> DXIL through DXC**, a triangle draw whose
+triangle replaced the cleared texel, a compute pipeline and dispatch, and the refusals.
+
+### Three things only a run could find
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| segfault inside `GetCPUDescriptorHandleForHeapStart` | vkd3d-proton is built against **Wine's** C ABI, where struct-returning methods take an out-parameter; the vendored SDK-style headers return by value | `D3D12AbiShim.hpp`, selected with `KALDI_D3D12_WINE_ABI` |
+| hang in `WaitForSingleObjectEx` on a fence event | the event object is created by the caller, signalled by the implementation's own event code | wait by polling `GetCompletedValue()` |
+| `CreateGraphicsPipelineState` returns `E_INVALIDARG` with "No input layout element found for VS input semantic TEXCOORD0" | `makeInputLayout()` took `c_str()` pointers into a `std::vector<std::string>` that reallocated on the **second** attribute | reserve the string vector too (fixed in both D3D11 and D3D12 utils) |
+
+A fourth was a design error rather than an ABI quirk: the executor closed its command list whenever a
+readback forced a wait, and a D3D12 list forgets `OMSetRenderTargets` when it is reset - so the next
+draw rasterised into nothing. `applyRenderTargets()` now runs at every draw, which is what the
+backend's "state does not survive Reset" rule requires.
+
+## 8. What this is not
 
 It is not a supported configuration and it is not wired into the build. The probes live in
 `/tmp`, the two implementations are built under `build/` and never installed, and no shipping

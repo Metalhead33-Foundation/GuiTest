@@ -104,17 +104,41 @@ bool deviceSupportsFeature(ID3D11Device* device, const Kld::HalCapabilities& cap
 	}
 }
 
-/**
- * @brief Whether this backend's command executor already handles @p feature's commands.
- *
- * The Direct3D 11 command executor does not exist yet - `Device::processCommandQueue()` answers
- * `UnsupportedBaseline` for every opcode - so nothing is executable and the report says
- * `BackendPending` rather than `Supported`. That is the honest answer: the device does have the
- * hardware and the HAL can ask for it, and only this backend is missing the translation. The
- * function is the single place a feature moves from "pending" to "supported" as its handler lands.
- */
-bool executorHandlesFeature(D3D::Feature) noexcept
+// Features whose commands this executor implements. Everything else keeps reporting
+// `BackendPending`, which is what that status exists for: the HAL can ask, the device has the
+// hardware, and *this* backend still refuses (with a reason) at run time.
+static constexpr D3D::Feature kExecuted[] = {
+	D3D::Feature::GeometryShaders,
+	D3D::Feature::AlphaToCoverage,
+	D3D::Feature::TextureArrays,
+	D3D::Feature::CubemapArrays,
+	D3D::Feature::LargeTextures8K,
+	D3D::Feature::LargeTextures16K,
+	D3D::Feature::MultisampledTextures,
+	D3D::Feature::ExtendedSampleCounts,
+	D3D::Feature::TwoSidedStencil,
+	D3D::Feature::GeneralRenderTargets,
+	D3D::Feature::Bc4Bc5,
+	D3D::Feature::Bc6hBc7,
+	D3D::Feature::FullFloatFormats,
+	D3D::Feature::ExtendedPixelFormats,
+	D3D::Feature::Tessellation,
+	D3D::Feature::ComputeShaders,
+	D3D::Feature::IndirectDraw,
+	D3D::Feature::StorageResources,
+	D3D::Feature::UavEveryStage,
+	D3D::Feature::TypedUavLoadAdditional,
+	D3D::Feature::ResourceBindingTier2
+};
+
+/** @brief True when @p feature is in @ref kExecuted. */
+bool executorHandlesFeature(D3D::Feature feature) noexcept
 {
+	for (const D3D::Feature handled : kExecuted) {
+		if (handled == feature) {
+			return true;
+		}
+	}
 	return false;
 }
 

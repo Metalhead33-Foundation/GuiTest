@@ -45,6 +45,16 @@ struct ContextConfig {
 	DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 	/** @brief Feature level the device must reach. */
 	D3D_FEATURE_LEVEL minimumFeatureLevel = D3D_FEATURE_LEVEL_11_0;
+	/**
+	 * @brief Create the device and queue **without** a swap chain.
+	 *
+	 * Headless rendering needs a device, not a window, and two things follow: a probe can run the
+	 * command executor on a host whose DXGI implementation cannot hand a swap chain to this API
+	 * (vkd3d-proton through DXVK's DXGI crashes in that handoff - see
+	 * `docs/graphics/DIRECT3D_NATIVE.md`), and a benchmark or an offline capture does not have to
+	 * open a window at all. `present()` and `resize()` then only update the recorded extent.
+	 */
+	bool offscreen = false;
 };
 
 /**
@@ -95,11 +105,14 @@ public:
 	unsigned width() const noexcept { return width_; }
 	/** @brief Height of the swap chain, in pixels. */
 	unsigned height() const noexcept { return height_; }
-	/** @brief True when device, queue and swap chain exist. */
+	/** @brief True when the device and queue exist (and the swap chain too, unless offscreen). */
 	bool isValid() const noexcept
 	{
-		return device_ != nullptr && commandQueue_ != nullptr && swapChain_ != nullptr;
+		return device_ != nullptr && commandQueue_ != nullptr
+			&& (config_.offscreen || swapChain_ != nullptr);
 	}
+	/** @brief True when the context was created without a swap chain. */
+	bool isOffscreen() const noexcept { return config_.offscreen; }
 
 	/** @brief Blocks until every command submitted so far has finished. */
 	void waitForGpu();
