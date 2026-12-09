@@ -79,6 +79,7 @@ HEADERS += \
     Util/ElvFixedPointStr.hpp \
     Util/ElvFixedPointMath.hpp \
     Util/ElvBounds.hpp \
+    Util/ElvRay.hpp \
     Util/ElvFixedStack.hpp \
     Util/ElvFrustum.hpp \
     Util/ElvFreelist.hpp \

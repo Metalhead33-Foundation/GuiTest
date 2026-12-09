@@ -478,6 +478,89 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.editorImage = arguments[0].text;
 		return;
 	}
+	// The glTF extension parameters (§5.2). One directive per family, positional arguments, and
+	// only the ones the extension actually has - a script that says nothing about clearcoat writes
+	// a material without one, exactly like an asset that never mentioned it.
+	if (matches(tokens[0], options, "clearcoat")) {
+		if (!need(1) || !number(0, script.extensions.clearcoatFactor))
+			return;
+		if (arguments.size() > 1 && !number(1, script.extensions.clearcoatRoughness))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "sheen")) {
+		if (!need(3))
+			return;
+		if (!number(0, script.extensions.sheenColourFactor.r) ||
+			!number(1, script.extensions.sheenColourFactor.g) ||
+			!number(2, script.extensions.sheenColourFactor.b))
+			return;
+		if (arguments.size() > 3 && !number(3, script.extensions.sheenRoughness))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "transmission")) {
+		if (!need(1) || !number(0, script.extensions.transmissionFactor))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "volume")) {
+		if (!need(1) || !number(0, script.extensions.thicknessFactor))
+			return;
+		if (arguments.size() > 1 && !number(1, script.extensions.attenuationDistance))
+			return;
+		if (arguments.size() > 4) {
+			if (!number(2, script.extensions.attenuationColour.r) ||
+				!number(3, script.extensions.attenuationColour.g) ||
+				!number(4, script.extensions.attenuationColour.b))
+				return;
+		}
+		return;
+	}
+	if (matches(tokens[0], options, "ior")) {
+		if (!need(1) || !number(0, script.extensions.ior))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "iridescence")) {
+		if (!need(1) || !number(0, script.extensions.iridescenceFactor))
+			return;
+		if (arguments.size() > 1 && !number(1, script.extensions.iridescenceIor))
+			return;
+		if (arguments.size() > 2 && !number(2, script.extensions.iridescenceThicknessMinimum))
+			return;
+		if (arguments.size() > 3 && !number(3, script.extensions.iridescenceThicknessMaximum))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "anisotropy")) {
+		if (!need(1) || !number(0, script.extensions.anisotropyStrength))
+			return;
+		if (arguments.size() > 1 && !number(1, script.extensions.anisotropyRotation))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "dispersion")) {
+		if (!need(1) || !number(0, script.extensions.dispersion))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "specular")) {
+		if (!need(1) || !number(0, script.extensions.specularFactor))
+			return;
+		if (arguments.size() > 3) {
+			if (!number(1, script.extensions.specularColourFactor.r) ||
+				!number(2, script.extensions.specularColourFactor.g) ||
+				!number(3, script.extensions.specularColourFactor.b))
+				return;
+		}
+		return;
+	}
+	if (matches(tokens[0], options, "parallax")) {
+		if (!need(1) || !number(0, script.heightScale))
+			return;
+		return;
+	}
 	if (matches(tokens[0], options, "sampler")) {
 		std::string problem;
 		SamplerDescription sampler;
@@ -965,6 +1048,10 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	material.roughnessFactor = 1.0f;
 	material.samplerOverride = script.sampler;
 	material.state = script.state;
+	// The extension parameters travel with the material, because they are part of the description
+	// rather than a per-stage decoration (§5.2).
+	material.extensions = script.extensions;
+	material.heightScale = script.heightScale;
 	material.stages = script.stages;
 	if (!material.stages.empty())
 		material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)]
@@ -1201,6 +1288,56 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (script.state.fog != defaults.fog)
 		output << "\tfog " << (script.state.fog ? "on" : "off") << '\n';
+	// The extension parameters (§5.2), written only when they differ from the inert default, so a
+	// script without them round-trips byte for byte.
+	const MaterialExtensions& extensions = script.extensions;
+	if (extensions.clearcoatFactor > 0.0f) {
+		output << "\tclearcoat " << formatFloat(extensions.clearcoatFactor) << ' '
+			   << formatFloat(extensions.clearcoatRoughness) << '\n';
+	}
+	if (extensions.sheenColourFactor != glm::vec3(0.0f)) {
+		output << "\tsheen " << formatFloat(extensions.sheenColourFactor.r) << ' '
+			   << formatFloat(extensions.sheenColourFactor.g) << ' '
+			   << formatFloat(extensions.sheenColourFactor.b) << ' '
+			   << formatFloat(extensions.sheenRoughness) << '\n';
+	}
+	if (extensions.transmissionFactor > 0.0f)
+		output << "\ttransmission " << formatFloat(extensions.transmissionFactor) << '\n';
+	if (extensions.thicknessFactor > 0.0f) {
+		if (std::isfinite(extensions.attenuationDistance)) {
+			output << "\tvolume " << formatFloat(extensions.thicknessFactor) << ' '
+				   << formatFloat(extensions.attenuationDistance) << ' '
+				   << formatFloat(extensions.attenuationColour.r) << ' '
+				   << formatFloat(extensions.attenuationColour.g) << ' '
+				   << formatFloat(extensions.attenuationColour.b) << '\n';
+		} else {
+			// An infinite distance is the inert default, so only the thickness is written and the
+			// parsed material gets the same "no tint" volume back.
+			output << "\tvolume " << formatFloat(extensions.thicknessFactor) << '\n';
+		}
+	}
+	if (extensions.ior != 1.5f)
+		output << "\tior " << formatFloat(extensions.ior) << '\n';
+	if (extensions.iridescenceFactor > 0.0f) {
+		output << "\tiridescence " << formatFloat(extensions.iridescenceFactor) << ' '
+			   << formatFloat(extensions.iridescenceIor) << ' '
+			   << formatFloat(extensions.iridescenceThicknessMinimum) << ' '
+			   << formatFloat(extensions.iridescenceThicknessMaximum) << '\n';
+	}
+	if (extensions.anisotropyStrength > 0.0f) {
+		output << "\tanisotropy " << formatFloat(extensions.anisotropyStrength) << ' '
+			   << formatFloat(extensions.anisotropyRotation) << '\n';
+	}
+	if (extensions.dispersion > 0.0f)
+		output << "\tdispersion " << formatFloat(extensions.dispersion) << '\n';
+	if (extensions.specularFactor != 1.0f || extensions.specularColourFactor != glm::vec3(1.0f)) {
+		output << "\tspecular " << formatFloat(extensions.specularFactor) << ' '
+			   << formatFloat(extensions.specularColourFactor.r) << ' '
+			   << formatFloat(extensions.specularColourFactor.g) << ' '
+			   << formatFloat(extensions.specularColourFactor.b) << '\n';
+	}
+	if (script.heightScale > 0.0f)
+		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
 	for (const MaterialStage& stage : script.stages)
 		writeStage(output, script, stage);
 	output << "}\n\n";

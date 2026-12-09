@@ -1,0 +1,275 @@
+#ifndef LTESCREENSPACE_HPP
+#define LTESCREENSPACE_HPP
+/**
+ * @file LteScreenSpace.hpp
+ * @brief The screen-space seams of `RENDERING_ROADMAP.md` §5.4 and §5.7: the depth/normal source,
+ *        SSAO, depth of field, motion vectors, the TAA jitter sequence and film grain.
+ *
+ * Every effect in this file is a function of the depth buffer (and sometimes of normals), which is
+ * what makes them seams rather than passes: the *source* is an interface, and the arithmetic is a
+ * CPU reference the shader transcribes. That is the house pattern (`GradeSettings::shade`,
+ * `DirectionalShadowMap::visibility`) and it is the only way to prove a screen-space effect in a
+ * suite with no device.
+ *
+ * @section lte_screen_space_seams What each seam is for
+ *
+ * | Family | Seam | Reference |
+ * |---|---|---|
+ * | SSAO (§5.4) | `DepthNormalSource`, `computeOcclusion` | the Crytek-style depth-difference estimate: sample a spiral, compare depths, average |
+ * | SSR (§5.4) | `DepthNormalSource` + the Hi-Z pyramid in `GFX/LteOcclusion.hpp` | *named, not placed*: the march's thickness convention has to be decided with the depth-pass owner, and a trace without it would be the stub §1 refuses |
+ * | depth of field (§5.7) | `DofSettings`, `circleOfConfusion` | the thin-lens circle of confusion, clamped to the shader's maximum |
+ * | motion blur and TAA (§5.7) | `velocityOf` | reprojection of a world point through two view-projections |
+ * | TAA (§5.7) | `haltonJitter` | a Halton(2,3) sub-pixel sequence, the standard resolve input |
+ * | film grain (§5.7) | `filmGrain` | a deterministic per-pixel hash, scaled by strength |
+ *
+ * @section lte_screen_space_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the depth/normal pair SSAO and SSR read | `DepthNormalSource`, over the image contract `GFX/LteOcclusion` documents | a second depth-buffer description |
+ * | the projection maths motion vectors need | `glm` | a hand-rolled matrix type |
+ * | the noise for grain | `Material::interleavedGradientNoise` (`Material/LteTransparency.hpp`) | a second hash |
+ * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <glm/glm.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace Lotte {
+namespace Gfx {
+
+/**
+ * @brief The depth and normal image every screen-space effect reads.
+ *
+ * Depth is window-space, `[0, 1]`, row 0 at the top - the same convention `HierarchicalDepthBuffer`
+ * documents and `RenderTarget` produces. The interface exists so an effect can be tested against a
+ * synthetic plane instead of a GPU readback, which is what `[screenspace]` does.
+ */
+class DepthNormalSource {
+public:
+	/// @brief Virtual destructor for the polymorphic seam.
+	virtual ~DepthNormalSource() = default;
+	/// @brief Image width in pixels.
+	[[nodiscard]] virtual std::uint32_t width() const noexcept = 0;
+	/// @brief Image height in pixels.
+	[[nodiscard]] virtual std::uint32_t height() const noexcept = 0;
+	/// @brief Window-space depth at a pixel; coordinates outside are clamped.
+	[[nodiscard]] virtual float depthAt(std::uint32_t x, std::uint32_t y) const noexcept = 0;
+	/// @brief The normal at a pixel; coordinates outside are clamped.
+	[[nodiscard]] virtual glm::vec3 normalAt(std::uint32_t x, std::uint32_t y) const noexcept = 0;
+};
+
+/** @brief A constant-depth, constant-normal image: the degenerate case every effect must pass. */
+class PlaneDepthSource final : public DepthNormalSource {
+public:
+	/** @brief Builds a plane of @p depth with @p normal. */
+	PlaneDepthSource(std::uint32_t width, std::uint32_t height, float depth,
+					 const glm::vec3& normal = glm::vec3(0.0f, 0.0f, 1.0f)) noexcept
+		: width_(width), height_(height), depth_(depth), normal_(normal)
+	{
+	}
+	/// @brief Image width.
+	[[nodiscard]] std::uint32_t width() const noexcept override { return width_; }
+	/// @brief Image height.
+	[[nodiscard]] std::uint32_t height() const noexcept override { return height_; }
+	/// @brief The constant depth.
+	[[nodiscard]] float depthAt(std::uint32_t x, std::uint32_t y) const noexcept override
+	{
+		(void)x;
+		(void)y;
+		return depth_;
+	}
+	/// @brief The constant normal.
+	[[nodiscard]] glm::vec3 normalAt(std::uint32_t x, std::uint32_t y) const noexcept override
+	{
+		(void)x;
+		(void)y;
+		return normal_;
+	}
+
+private:
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
+	float depth_ = 1.0f;
+	glm::vec3 normal_ { 0.0f, 0.0f, 1.0f };
+};
+
+/** @brief SSAO's shape. */
+struct SsaoSettings {
+	/// @brief Sampling radius in pixels; the spiral's outermost ring.
+	float radius = 8.0f;
+	/// @brief Depth difference below which a neighbour is considered the same surface.
+	float bias = 0.002f;
+	/// @brief Strength of the estimate; `1` is the raw average.
+	float intensity = 1.0f;
+	/// @brief Number of taps in the spiral; more is smoother and slower.
+	std::uint32_t sampleCount = 8;
+};
+
+/**
+ * @brief One pixel's ambient occlusion, from a spiral of depth comparisons.
+ * @param source The depth image.
+ * @param x Column of the pixel to shade.
+ * @param y Row of the pixel to shade.
+ * @param settings Radius, bias, strength and tap count.
+ * @return `1` fully unoccluded, `0` fully occluded.
+ *
+ * A neighbour that is *nearer* than the centre by more than the bias occludes it, and the taps are
+ * placed on a golden-angle spiral so a small `sampleCount` covers the disc evenly. This is the
+ * Crytek-style estimate (no view-space reconstruction, no horizon test): the cheap rung §5.4 names
+ * as the depth-only variant, and the HBAO/SAO/GTAO family replaces this function rather than a
+ * caller.
+ */
+[[nodiscard]] inline float computeOcclusion(const DepthNormalSource& source, std::uint32_t x,
+											std::uint32_t y, const SsaoSettings& settings) noexcept
+{
+	const std::uint32_t width = source.width();
+	const std::uint32_t height = source.height();
+	if (width == 0 || height == 0 || x >= width || y >= height) {
+		return 1.0f;
+	}
+	const std::uint32_t taps = std::max<std::uint32_t>(settings.sampleCount, 1u);
+	const float centre = source.depthAt(x, y);
+	const float radius = std::max(settings.radius, 0.0f);
+	const float bias = std::max(settings.bias, 0.0f);
+	float occlusion = 0.0f;
+	for (std::uint32_t tap = 0; tap < taps; ++tap) {
+		const float angle = float(tap) * 2.39996323f; // the golden angle, in radians
+		const float distance = radius * std::sqrt((float(tap) + 0.5f) / float(taps));
+		const int offsetX = static_cast<int>(std::lround(std::cos(angle) * distance));
+		const int offsetY = static_cast<int>(std::lround(std::sin(angle) * distance));
+		const int sampleX = std::clamp(static_cast<int>(x) + offsetX, 0, static_cast<int>(width) - 1);
+		const int sampleY = std::clamp(static_cast<int>(y) + offsetY, 0,
+									   static_cast<int>(height) - 1);
+		const float neighbour = source.depthAt(std::uint32_t(sampleX), std::uint32_t(sampleY));
+		// A nearer neighbour is in front of this surface, so it hides part of the hemisphere. The
+		// difference is scaled by the radius so a bigger disc weighs a bigger occlusion.
+		const float difference = (centre - neighbour) - bias;
+		if (difference > 0.0f) {
+			occlusion += std::min(difference * radius, 1.0f);
+		}
+	}
+	const float estimate = occlusion / float(taps);
+	return Elv::Util::clamp01(1.0f - estimate * std::max(settings.intensity, 0.0f));
+}
+
+/** @brief Depth of field's shape, in the thin-lens model. */
+struct DofSettings {
+	/// @brief Distance in world units that is in focus.
+	float focusDistance = 10.0f;
+	/// @brief Lens aperture; larger is blurrier.
+	float aperture = 0.02f;
+	/// @brief Focal length in world units.
+	float focalLength = 0.05f;
+	/// @brief Largest circle of confusion, in pixels; the shader's kernel bound.
+	float maxCircleOfConfusion = 8.0f;
+};
+
+/**
+ * @brief The circle of confusion for a fragment.
+ * @param depth View-space depth in world units.
+ * @param settings Focus distance, aperture, focal length and the clamp.
+ * @return The blur radius in pixels; `0` at the focus plane, never above the clamp.
+ *
+ * The thin-lens `|d - focus| / d * focal^2 / (aperture * (focus - focal))`, clamped. A zero or
+ * negative depth returns zero rather than an infinity - that is a background pixel, not a lens
+ * problem.
+ */
+[[nodiscard]] inline float circleOfConfusion(float depth, const DofSettings& settings) noexcept
+{
+	if (!(depth > 0.0f) || !(settings.focusDistance > 0.0f)) {
+		return 0.0f;
+	}
+	const float focal = std::max(settings.focalLength, 1e-4f);
+	const float aperture = std::max(settings.aperture, 1e-6f);
+	const float denominator = aperture * std::max(settings.focusDistance - focal, 1e-4f);
+	const float coc =
+		std::abs(depth - settings.focusDistance) / depth * focal * focal / denominator;
+	return std::min(coc, std::max(settings.maxCircleOfConfusion, 0.0f));
+}
+
+
+/**
+ * @brief A world point's motion in normalized screen space.
+ * @param previousViewProjection Last frame's `projection * view`.
+ * @param currentViewProjection This frame's.
+ * @param world World-space point.
+ * @return The `(u, v)` delta in `[0, 1]` screen units; zero when the point is behind either camera.
+ *
+ * The reprojection motion blur and TAA both consume, in the units a texture coordinate uses rather
+ * than NDC - a `-1..1` vector would silently halve a blur or a history fetch.
+ */
+[[nodiscard]] inline glm::fvec2 velocityOf(const glm::mat4& previousViewProjection,
+										   const glm::mat4& currentViewProjection,
+										   const glm::vec3& world) noexcept
+{
+	const glm::vec4 previousClip = previousViewProjection * glm::vec4(world, 1.0f);
+	const glm::vec4 currentClip = currentViewProjection * glm::vec4(world, 1.0f);
+	if (previousClip.w <= 1e-6f || currentClip.w <= 1e-6f) {
+		return glm::fvec2(0.0f);
+	}
+	const glm::fvec2 previous = glm::fvec2(previousClip) / previousClip.w;
+	const glm::fvec2 current = glm::fvec2(currentClip) / currentClip.w;
+	return (current - previous) * 0.5f;
+}
+
+/**
+ * @brief One sub-pixel jitter offset for temporal anti-aliasing.
+ * @param frame Frame index; reduced modulo the sequence length.
+ * @param sequenceLength Frames in the sequence; `0` or `1` gives a zero offset.
+ * @return An offset in `[-0.5, 0.5]` screen pixels, from the Halton(2,3) sequence.
+ *
+ * Halton because its low-discrepancy property is what makes a short history converge; the offset is
+ * in *pixels* so a caller can add it to a pixel coordinate. A zero-length sequence is a still frame,
+ * which is why it returns exactly zero rather than dividing by zero.
+ */
+[[nodiscard]] inline glm::fvec2 haltonJitter(std::uint32_t frame,
+											 std::uint32_t sequenceLength) noexcept
+{
+	if (sequenceLength <= 1) {
+		return glm::fvec2(0.0f);
+	}
+	const auto radicalInverse = [](std::uint32_t index, std::uint32_t base) {
+		float result = 0.0f;
+		float fraction = 1.0f / float(base);
+		while (index > 0) {
+			result += float(index % base) * fraction;
+			index /= base;
+			fraction /= float(base);
+		}
+		return result;
+	};
+	// Halton's index starts at 1, so frame 0 is the first sample rather than the origin.
+	const std::uint32_t index = (frame % sequenceLength) + 1u;
+	const glm::fvec2 sample(radicalInverse(index, 2u), radicalInverse(index, 3u));
+	return sample - glm::fvec2(0.5f);
+}
+
+/**
+ * @brief A deterministic per-pixel grain offset.
+ * @param uv Pixel coordinate or a `[0, 1]` texture coordinate - only the pattern's adjacency matters.
+ * @param frame Frame index, so the grain animates.
+ * @param strength Amplitude; `0` is off.
+ * @return An offset in `[-strength, strength]`.
+ *
+ * Applied *after* the tonemap and scaled by luminance by the caller: grain in the shadows and not in
+ * the highlights is what hides 8-bit banding without looking like noise on a white wall (§5.7).
+ */
+[[nodiscard]] inline float filmGrain(const glm::fvec2& uv, std::uint32_t frame,
+									 float strength) noexcept
+{
+	if (strength <= 0.0f) {
+		return 0.0f;
+	}
+	return (Material::interleavedGradientNoise(uv, frame) - 0.5f) * 2.0f * strength;
+}
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTESCREENSPACE_HPP
+

@@ -128,6 +128,17 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
+constexpr std::array<NameEntry<MaterialFeature>, 8> kMaterialFeatures { {
+	{ "clearcoat", MaterialFeature::Clearcoat },
+	{ "sheen", MaterialFeature::Sheen },
+	{ "transmission", MaterialFeature::Transmission },
+	{ "volume", MaterialFeature::Volume },
+	{ "iridescence", MaterialFeature::Iridescence },
+	{ "anisotropy", MaterialFeature::Anisotropy },
+	{ "dispersion", MaterialFeature::Dispersion },
+	{ "specular", MaterialFeature::Specular }
+} };
+
 constexpr std::array<NameEntry<RenderQueue>, 6> kRenderQueues { {
 	{ "opaque", RenderQueue::Opaque },
 	{ "alphaTest", RenderQueue::AlphaTest },
@@ -387,6 +398,16 @@ std::string_view alphaModeName(AlphaMode mode)
 bool parseAlphaMode(std::string_view name, AlphaMode& mode)
 {
 	return valueFrom(kAlphaModes, name, mode);
+}
+
+std::string_view materialFeatureName(MaterialFeature feature)
+{
+	return nameFrom(kMaterialFeatures, feature, kUnknown);
+}
+
+bool parseMaterialFeature(std::string_view name, MaterialFeature& feature)
+{
+	return valueFrom(kMaterialFeatures, name, feature);
 }
 
 std::string_view renderQueueName(RenderQueue queue)

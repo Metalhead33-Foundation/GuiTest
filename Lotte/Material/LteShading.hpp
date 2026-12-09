@@ -148,6 +148,17 @@ struct LightSet {
 };
 
 /**
+ * @brief Ratio of the specular reflectance of a dielectric at normal incidence: glTF's 4%.
+ *
+ * `F0` for a non-metal, and the value `metallic` mixes towards `albedo`. It is 0.04 rather than
+ * the textbook 1.5 as well: everyone quotes the same number because it is what water and glass do,
+ * and a renderer that used 0.02 would look subtly wrong next to every reference image. It is
+ * declared above `MaterialSample` because that sample's default is this value, and
+ * `LteMaterialModel.hpp` mirrors it as `kDefaultDielectricF0` for the description side.
+ */
+inline constexpr float kDielectricF0 = 0.04f;
+
+/**
  * @brief The metallic-roughness pair of one fragment.
  *
  * The subset of `MaterialDescription` that the GGX path reads. `metallic` is glTF's metallic
@@ -158,6 +169,15 @@ struct MaterialSample {
 	float metallic = 0.0f;
 	/// @brief Perceptual roughness in `[0, 1]`; `ggxAlpha` squares it.
 	float roughness = 0.5f;
+	/**
+	 * @brief Dielectric reflectance at normal incidence, per channel, in `[0, 1]`.
+	 *
+	 * `kDielectricF0` is the default, and every row frozen before step 3 measures 4 %. The field
+	 * exists because `KHR_materials_specular` and `KHR_materials_iridescence` make F0 a material
+	 * parameter (`MaterialExtensions::dielectricF0`), and it is per channel because both extensions
+	 * tint it - a scalar would force a lossy collapse at the one place that has the information.
+	 */
+	glm::fvec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };
 };
 
 /**
@@ -238,15 +258,6 @@ struct SurfaceConstants {
 /// @brief The block must stay one 48-byte uniform block, as the shader declares it.
 static_assert(sizeof(SurfaceConstants) == 48,
 			  "SurfaceConstants must stay one 48-byte std140 uniform block");
-
-/**
- * @brief Ratio of the specular reflectance of a dielectric at normal incidence: glTF's 4%.
- *
- * `F0` for a non-metal, and the value `metallic` mixes towards `albedo`. It is 0.04 rather than
- * the textbook 1.5 as well: everyone quotes the same number because it is what water and glass do,
- * and a renderer that used 0.02 would look subtly wrong next to every reference image.
- */
-inline constexpr float kDielectricF0 = 0.04f;
 
 /**
  * @brief The roughness the GGX path refuses to go below.
@@ -417,8 +428,10 @@ inline constexpr float kMinRoughness = 0.045f;
 
 	const float metallic = Elv::Util::clamp01(material.metallic);
 	const glm::fvec3 albedo = glm::max(surface.albedo, glm::fvec3(0.0f));
-	const glm::fvec3 f0 =
-		glm::mix(glm::fvec3(kDielectricF0), albedo, metallic);
+	// `kDielectricF0` unless the material's extensions moved it (`KHR_materials_specular`, and the
+	// thin-film tint of `KHR_materials_iridescence`); a metal ignores it entirely.
+	const glm::fvec3 f0 = glm::mix(glm::clamp(material.dielectricF0, glm::fvec3(0.0f), glm::fvec3(1.0f)),
+								   albedo, metallic);
 
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
