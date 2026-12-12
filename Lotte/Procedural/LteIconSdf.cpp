@@ -9,6 +9,7 @@
  * all come from the tree.
  */
 #include "LteIconSdf.hpp"
+#include <Lotte/GFX/LteImageDecode.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
@@ -415,6 +416,98 @@ IconSdfImage rasteriseIconSdf(const SdfFunction& shape, const IconSdfRasterSetti
 	}
 	return finishPayload(grid.size, grid.factor, metricsOf(grid), false, accumulated);
 }
+namespace {
+
+/// @brief Turns a decoded RGBA8 payload into the typed layout the container asks for.
+/// @param decoded Decoded payload.
+/// @param type FontPacker channel layout of the container.
+/// @param metrics Padding block to attach.
+/// @return The payload; empty when the decoded image is.
+IconSdfImage payloadFromDecoded(const Gfx::Rgba8Image& decoded, Text::SDFType type,
+								IconSdfMetrics metrics)
+{
+	IconSdfImage result;
+	if (decoded.getDimensions().width == 0 || decoded.getDimensions().height == 0) return result;
+	const std::span<const Euph::Media::Image::PixelRGBA_U8> source = decoded.getPixels();
+	const unsigned width = decoded.getDimensions().width;
+	const unsigned height = decoded.getDimensions().height;
+	if (type == Text::SDFType::SDF) {
+		// A single-channel payload decodes to an RGBA image whose channels are equal, so the
+		// red one is the payload byte for byte.
+		result.grey = Euph::Media::Image::Image2D<Euph::Media::Image::PixelGreyscale_U8>(width, height);
+		const std::span<Euph::Media::Image::PixelGreyscale_U8> target = result.grey.getPixels();
+		for (std::size_t index = 0; index < target.size(); ++index)
+			target[index].pixel = source[index].r;
+	} else {
+		result.rgba = Euph::Media::Image::Image2D<Euph::Media::Image::PixelRGBA_U8>(width, height);
+		const std::span<Euph::Media::Image::PixelRGBA_U8> target = result.rgba.getPixels();
+		for (std::size_t index = 0; index < target.size(); ++index) {
+			Euph::Media::Image::PixelRGBA_U8& pixel = target[index];
+			pixel.r = source[index].r;
+			pixel.g = source[index].g;
+			pixel.b = source[index].b;
+			if (type == Text::SDFType::MSDF) {
+				// An MSDF payload has no alpha channel. Its smooth field is the median of the
+				// three distances, so synthesise it: otherwise every glow would read "deep
+				// inside" everywhere and the bevels would flatten.
+				pixel.a = std::max(std::min(pixel.r, pixel.g), std::min(std::max(pixel.r, pixel.g), pixel.b));
+			} else {
+				pixel.a = source[index].a;
+			}
+		}
+	}
+	result.metrics = metrics;
+	// A container that never declared its encoded radius cannot be sampled: the sampler divides
+	// by it. FontPacker always writes one; a hand-made payload falls back to its own size.
+	if (!(result.metrics.distanceRangeX > 0.0f))
+		result.metrics.distanceRangeX = float(result.metrics.actualSize ? result.metrics.actualSize : width);
+	if (!(result.metrics.distanceRangeY > 0.0f))
+		result.metrics.distanceRangeY = result.metrics.distanceRangeX;
+	return result;
+}
+
+} // namespace
+
+IconSdfImage iconSdfFromStoredVectorImage(const VectorGraphic::StoredVectorImage& image,
+										 std::size_t level)
+{
+	if (level >= image.mipmaps.size())
+		throw std::runtime_error("iconSdfFromStoredVectorImage: the requested mip level does not exist");
+	const std::vector<std::byte>& bytes = image.mipmaps[level].data;
+	const std::span<const std::byte> payload(bytes.data(), bytes.size());
+	const Gfx::Rgba8Image decoded = Gfx::decodeImagePayload(payload, image.imageFormatName());
+	return payloadFromDecoded(decoded, image.type, iconSdfMetricsOf(image));
+}
+
+IconSdfImage iconSdfFromStoredCharacter(const Text::StoredCharacter& character,
+									   const Text::PreprocessedFontFace& face)
+{
+	if (character.sdf.empty()) return IconSdfImage();
+	const std::span<const std::byte> payload(character.sdf.data(), character.sdf.size());
+	const Gfx::Rgba8Image decoded = Gfx::decodeImagePayload(payload, face.imageFormatName());
+	return payloadFromDecoded(decoded, face.type, iconSdfMetricsOf(character, face));
+}
+
+SdfFunction iconSdfFunction(const IconSdfView& field, glm::fvec2 origin, glm::fvec2 extent,
+							float grow)
+{
+	if (!field.isValid() || !(extent.x > 0.0f) || !(extent.y > 0.0f))
+		return [](glm::fvec2) { return 1.0e9f; };
+	// One texel spans `extent / size` pixels and `distanceRange` texels span the 0..1 range,
+	// so the conversion is a single multiplication. The sign flips because a payload stores
+	// "above 0.5 is inside" while an `SdfFunction` is negative inside - and `grow` is negated
+	// with it, so a positive `grow` still fattens the shape.
+	const float pixelsPerTexel = extent.x / float(field.width);
+	const float scale = field.metrics.distanceRangeX * pixelsPerTexel;
+	return [field, origin, extent, scale, grow](glm::fvec2 point) {
+		const glm::fvec2 uv = (point - origin) / extent;
+		const IconSdfSample sample =
+			field.sample(glm::fvec2(uv.x * float(field.width), uv.y * float(field.height)));
+		return (0.5f - sample.smooth) * scale - grow;
+	};
+}
+
+
 
 VectorGraphic::StoredVectorImage toStoredVectorImage(const IconSdfImage& image,
 													 float compressionLevel)

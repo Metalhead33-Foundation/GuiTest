@@ -50,7 +50,7 @@ language.
 | `ui_forge.cpp` (Claude) | the SDF painter, the height-to-normal lighting pass, the material set, the element recipes | the built-in PNG writer (Euphemy encodes), the on-disk element dump, the hard-coded `atlas.json` layout |
 | `gemini.md` | the material-mask idea, the per-state widget recipes | its own atlas writer and its fixed 1024x768 layout |
 | `grok.md` | the flat bevel vocabulary used by the simple recipes | the per-element hard-coded rectangles |
-| `AI_Archives/forceicons2/{claude,grok,gemini,chatgpt,deepseek}` | the SDF/MSDFA icon pipeline - payload and padding block, per-layer materials, the style presets, the ray-cast stone cube, the stock glyph library, the atlas manifest | every private image type and colour struct (five of them), claude's own PNG writer and atlas sheets, gemini's PPM dump, deepseek's hash noise, all five private lerp/median/bilinear ladders, and the demo binaries that shipped with them |
+| `AI_Archives/forceicons2/{claude,grok,gemini,chatgpt,deepseek}` | the SDF/MSDFA icon pipeline - payload and padding block, per-layer materials, the style presets, the ray-cast stone cube, the stock glyph library, the atlas manifest, and the asset container (a payload is written to and read from a FontPacker `WODI` file) | every private image type and colour struct (five of them), claude's own PNG writer and atlas sheets, gemini's PPM dump, deepseek's hash noise, all five private lerp/median/bilinear ladders, and the demo binaries that shipped with them |
 
 Nothing here writes a file. A generated atlas is a `Lotte::Gfx::Rgba8Image`;
 `Lotte::Procedural::toDecodeTarget()` hands it to any Euphemy encoder (PNG, TGA, DDS),
@@ -317,6 +317,17 @@ contour into three colour segments at its sharp corners), and `rasteriseIconSdf(
 analytic `SdfFunction` - which is what makes the whole `LteSdf` vocabulary available as a
 payload source. `iconGlyphShape()` is the stock symbol library, and `shapeSdf()` turns the
 same contours back into an analytic field, so a glyph has one representation and two forms.
+
+**The payload can also arrive as an asset.** `toStoredVectorImage()` writes a payload into a
+FontPacker `WODI` container, and `iconSdfFromStoredVectorImage()` /
+`iconSdfFromStoredCharacter()` read one back - through `Gfx::decodeImagePayload()`, the single
+decoder the font atlas uses as well - into an `IconSdfImage` with its padding block intact. A
+vector asset built by FontPacker (or by any pipeline that writes `WODI`), a glyph of an icon
+font and a payload this generator produced earlier are therefore all icon layers, *next to* the
+stock glyph library and the procedural `SdfFunction`s rather than instead of them.
+`iconSdfFunction()` closes the loop the other way: it places any payload as an ordinary
+`SdfFunction`, which is what lets a `GuiAtlasEmblem` chase a stored asset into a generated
+button with the same `SurfaceCanvas` materials the element recipes use.
 
 **The painter is forward, not deferred.** `SurfaceCanvas` is a deferred canvas: layers write
 albedo and height and one `shade()` pass lights the sheet. An icon cannot use that contract,

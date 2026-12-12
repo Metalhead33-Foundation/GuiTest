@@ -63,6 +63,7 @@ SOURCES += \
     GFX/LteVertexFormat.cpp \
     GFX/LteEmbeddedShader.cpp \
     GFX/LteFrameGraph.cpp \
+    GFX/LteImageDecode.cpp \
     GFX/LteWriteableTexture2D.cpp \
     Gui/Core/LteControlPaint.cpp \
     Gui/Core/LteCursor.cpp \
@@ -164,6 +165,7 @@ HEADERS += \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
+    GFX/LteImageDecode.hpp \
     GFX/LteWriteableTexture2D.hpp \
     Gui/Core/LteControlPaint.hpp \
     Gui/Core/LteCursor.hpp \

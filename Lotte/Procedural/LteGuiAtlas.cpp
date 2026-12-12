@@ -103,6 +103,56 @@ options);
 flatMaterial(glm::fvec3(1.0f, 0.91f, 0.91f), 0.0f, 1.0f), glint);
 }
 
+/**
+ * @brief Chases the settings' emblems for one element into its canvas.
+ * @param canvas Element canvas, element plus margin, as the recipes build it.
+ * @param part Which element the canvas belongs to.
+ * @param settings Atlas settings carrying the emblems.
+ *
+ * The emblem is placed in the element's *content* box (the canvas minus its margin), its
+ * padding included, so the same payload lands where a themed quad would put it. The inlay is
+ * two paints: a dark engraving one and a half pixels wider than the shape, then the metal or
+ * the gem, so the emblem stays legible against every palette.
+ */
+void paintEmblems(SurfaceCanvas& canvas, GuiAtlasPart part, const GuiAtlasSettings& settings)
+{
+	if (settings.emblems.empty()) return;
+	const float margin = static_cast<float>(settings.margin);
+	const glm::fvec2 content(float(canvas.width()) - 2.0f * margin,
+							 float(canvas.height()) - 2.0f * margin);
+	if (!(content.x > 0.0f) || !(content.y > 0.0f)) return;
+	const glm::fvec2 centre(0.5f * float(canvas.width()), 0.5f * float(canvas.height()));
+
+	for (const GuiAtlasEmblem& emblem : settings.emblems) {
+		if (emblem.part != part || !emblem.field.isValid() || !(emblem.scale > 0.0f)) continue;
+		const float side = std::min(content.x, content.y) * emblem.scale;
+		const glm::fvec2 extent(side);
+		const glm::fvec2 origin = centre - extent * 0.5f + emblem.offset * content * 0.5f;
+		const SdfFunction shape = iconSdfFunction(emblem.field, origin, extent);
+
+		PaintOptions engraving;
+		engraving.bevel = 1.0f;
+		engraving.slope = 0.0f;
+		canvas.paint(inset(shape, -1.5f), flatMaterial(glm::fvec3(0.043f, 0.039f, 0.071f)),
+					 engraving);
+
+		PaintOptions inlay;
+		if (emblem.inlay == GuiAtlasInlay::Gem) {
+			const float inner = side * 0.30f;
+			inlay.bevel = inner * 0.62f;
+			inlay.slope = 1.35f;
+			canvas.paint(shape,
+						 gemMaterial(glm::fvec3(0.557f, 0.0f, 0.078f) * settings.faceTint,
+									 glm::fvec3(1.0f, 0.227f, 0.282f) * settings.faceTint, inner),
+						 inlay);
+		} else {
+			inlay.bevel = std::max(1.5f, side * 0.12f);
+			inlay.slope = 1.0f;
+			canvas.paint(shape, goldMaterial(emblem.seed == 0 ? settings.seed : emblem.seed), inlay);
+		}
+	}
+}
+
 SurfaceCanvas paintPanel(const GuiAtlasSettings& settings, std::uint32_t seed)
 {
 	const float margin = static_cast<float>(settings.margin);
@@ -705,7 +755,10 @@ if (settings.atlasWidth == 0) return atlas;
 
 std::vector<PendingElement> elements;
 elements.reserve(GuiAtlasPartCount);
-const auto add = [&elements](GuiAtlasPart part, SurfaceCanvas&& canvas) {
+const auto add = [&elements, &settings](GuiAtlasPart part, SurfaceCanvas&& canvas) {
+// Emblems are part of the element: they are chased in before the canvas is shaded, so the
+// inlay shares the element's bevel, gloss and drop shadow.
+paintEmblems(canvas, part, settings);
 PendingElement element;
 element.part = part;
 element.image = canvas.shade();

@@ -21,6 +21,12 @@
  * `toStoredVectorImage` is a real `WODI` file, so the same asset pipeline (and the same
  * `distanceRange`-based quad expansion) feeds an icon and a glyph.
  *
+ * The traffic runs both ways: `iconSdfFromStoredVectorImage` and
+ * `iconSdfFromStoredCharacter` decode a `WODI` level or a stored glyph back into a payload,
+ * so a vector asset authored by FontPacker (or by any SVG pipeline that writes `WODI`) is an
+ * icon layer next to the stock glyphs and the procedural fields - not instead of them - and
+ * `iconSdfFunction` hands any payload to `SurfaceCanvas` as an ordinary distance field.
+ *
  * @section lte_icon_sdf_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
@@ -32,6 +38,7 @@
  * | padding, processing size, distance range, UV mapping | `StoredVectorImage`, `StoredCharacter` | a second padding convention with its own names |
  * | the analytic shape vocabulary | `LteSdf.hpp` (`polygon`, `unite`, `subtract`, `intersect`, `inset`) | a second polygon/parity implementation |
  * | PNG payload encoding | `PNG::encode` over `Euph::Io::MemoryDevice` | a private stored-icon format |
+ * | decoding a stored payload | `PNG`/`TGA`/`JPEG`/`WEBP` from Euphemy through `Gfx::decodeImagePayload` | a second format dispatch (the font atlas uses the same one) |
  *
  * The one new type is the *raster* of a distance field: an analytic `SdfFunction` cannot
  * carry an affine resample of an encoded texture, MSDF's per-channel distances, or the
@@ -460,6 +467,55 @@ MH_LOTTE_API IconSdfImage rasteriseIconSdf(const SdfFunction& shape,
  */
 MH_LOTTE_API VectorGraphic::StoredVectorImage toStoredVectorImage(const IconSdfImage& image,
 																 float compressionLevel = 0.0f);
+
+/**
+ * @brief Decodes one stored vector image into an icon payload.
+ * @param image `WODI` image whose level @p level holds the payload.
+ * @param level Mip level to decode; level 0 is the stored square.
+ * @return The typed payload, with its padding block taken from the container.
+ * @throws std::runtime_error When the level does not exist or the payload cannot be decoded.
+ *
+ * The input half of the container traffic: a vector asset authored or generated elsewhere
+ * (FontPacker, an SVG pipeline, a previous run of this generator) becomes an icon layer with
+ * no second container and no second decoder. The container's `type` decides the layout -
+ * `SDF` decodes to @ref IconSdfFormat::Grey8, `MSDF` and `MSDFA` to
+ * @ref IconSdfFormat::MsdfaRgba8 - and an `MSDF` payload, which carries no alpha channel,
+ * gets its smooth channel synthesised from the median so a glow still has a field to read.
+ */
+MH_LOTTE_API IconSdfImage iconSdfFromStoredVectorImage(
+	const VectorGraphic::StoredVectorImage& image, std::size_t level = 0);
+
+/**
+ * @brief Decodes one stored glyph of a font face into an icon payload.
+ * @param character Glyph record to decode.
+ * @param face Face the glyph belongs to; supplies the codec tag, `L`, `P` and the distances.
+ * @return The typed payload; an invalid one when the glyph has no payload.
+ * @throws std::runtime_error When the payload cannot be decoded.
+ *
+ * This is how an icon font dresses a widget: the glyphs are already generated, padded and
+ * ranged for text, and an icon that wants one reads it through the same padding block text
+ * uses instead of re-rasterising the outline.
+ */
+MH_LOTTE_API IconSdfImage iconSdfFromStoredCharacter(const Text::StoredCharacter& character,
+													const Text::PreprocessedFontFace& face);
+
+/**
+ * @brief Wraps a payload as an analytic distance field over a placed rectangle.
+ * @param field Payload to place.
+ * @param origin Top-left corner of the payload in the caller's pixels.
+ * @param extent Size of the payload in the caller's pixels.
+ * @param grow Pixels the shape grows by; negative erodes it.
+ * @return A distance field in the caller's pixels - what `SurfaceCanvas::paint` and the
+ *         `LteSdf` operators take.
+ *
+ * The payload's padding is part of @p extent, exactly as it is part of a drawing quad, so the
+ * content box is `contentFraction()` of it and the painter adds no padding of its own. The
+ * *smooth* channel is sampled, because that is the well-behaved field a bevel, an engraving or
+ * a glow follows; an analytic `SdfFunction` from `LteSdf` and a decoded `WODI` payload are
+ * therefore interchangeable at every call site that takes one.
+ */
+MH_LOTTE_API SdfFunction iconSdfFunction(const IconSdfView& field, glm::fvec2 origin,
+										 glm::fvec2 extent, float grow = 0.0f);
 
 } // namespace Procedural
 } // namespace Lotte

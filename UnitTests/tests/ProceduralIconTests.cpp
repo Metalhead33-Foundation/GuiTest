@@ -9,15 +9,22 @@
  * actually removing pixels rather than merely being listed.
  */
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/Procedural/LteGuiAtlas.hpp>
+#include <Lotte/Procedural/LteGuiMaterials.hpp>
 #include <Lotte/Procedural/LteIconGlyphs.hpp>
 #include <Lotte/Procedural/LteIconRenderer.hpp>
 #include <Lotte/Procedural/LteIconSdf.hpp>
 #include <Lotte/Procedural/LteSdf.hpp>
 #include <Lotte/Procedural/LteShelfPack.hpp>
+#include <Lotte/Procedural/LteSurfaceCanvas.hpp>
+#include <Euphemy/Io/EuphMemoryDevice.hpp>
+#include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
+#include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -444,5 +451,174 @@ TEST_CASE("Icon atlas: every named icon has a rectangle inside the sheet", "[pro
 	}
 	REQUIRE(atlas.find("no_such_icon") == nullptr);
 	REQUIRE_FALSE(buildIconAtlas({}, atlasSettings).image.getDimensions().width != 0);
+}
+
+TEST_CASE("Icon payload: a WODI round trip decodes back into the same payload",
+		  "[procedural][icon][wodi]")
+{
+	const IconSdfImage source = makePayload(IconGlyph::Gear, 32, IconSdfFormat::MsdfaRgba8);
+	const Lotte::VectorGraphic::StoredVectorImage stored = toStoredVectorImage(source);
+
+	// Write the container through the shared reader/writer, the way a caller saves an asset.
+	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
+	Lotte::VectorGraphic::writeStoredVectorImage(device, stored);
+	REQUIRE(device.size() > 0);
+	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+	const Lotte::VectorGraphic::StoredVectorImage loaded =
+		Lotte::VectorGraphic::readStoredVectorImage(device);
+	REQUIRE(loaded.mipmaps.size() == 1);
+
+	// And back into a payload: same size, same layout, same padding block.
+	const IconSdfImage decoded = iconSdfFromStoredVectorImage(loaded);
+	REQUIRE(decoded.isValid());
+	REQUIRE(decoded.format() == IconSdfFormat::MsdfaRgba8);
+	REQUIRE(decoded.width() == source.width());
+	REQUIRE(decoded.height() == source.height());
+	REQUIRE(decoded.metrics.processingSize == source.metrics.processingSize);
+	REQUIRE(decoded.metrics.padding == source.metrics.padding);
+	REQUIRE(decoded.metrics.distanceRangeX == source.metrics.distanceRangeX);
+
+	// PNG is lossless, so every filtered sample has to agree with the original.
+	const IconSdfView before = source.view();
+	const IconSdfView after = decoded.view();
+	for (const glm::fvec2 probe : { glm::fvec2(16.0f, 16.0f), glm::fvec2(9.0f, 21.0f),
+									glm::fvec2(23.5f, 12.5f), glm::fvec2(4.0f, 28.0f) }) {
+		const IconSdfSample expected = before.sample(probe);
+		const IconSdfSample actual = after.sample(probe);
+		REQUIRE(std::fabs(expected.sharp - actual.sharp) < 1.0e-6f);
+		REQUIRE(std::fabs(expected.smooth - actual.smooth) < 1.0e-6f);
+	}
+
+	// A single-channel payload survives the same trip through the grey layout.
+	const IconSdfImage greySource = makePayload(IconGlyph::Diamond, 32);
+	const IconSdfImage greyDecoded =
+		iconSdfFromStoredVectorImage(toStoredVectorImage(greySource));
+	REQUIRE(greyDecoded.format() == IconSdfFormat::Grey8);
+	REQUIRE(std::fabs(greyDecoded.view().sample(glm::fvec2(16.0f, 16.0f)).sharp -
+					  greySource.view().sample(glm::fvec2(16.0f, 16.0f)).sharp) < 1.0e-6f);
+
+	// Asking for a level that does not exist is an error, not an empty payload.
+	REQUIRE_THROWS_AS(iconSdfFromStoredVectorImage(loaded, 1), std::runtime_error);
+}
+
+TEST_CASE("Icon payload: a stored glyph becomes an icon payload", "[procedural][icon][wodi]")
+{
+	// Encode the field the way FontPacker does: a PNG payload inside a glyph record.
+	const IconSdfImage field = makePayload(IconGlyph::Star5, 32);
+	const Euph::Media::Image::DecodeTarget target =
+		Euph::Media::Image::fromImageToDecodeTarget(field.grey);
+	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
+	Euph::Media::Image::PNG::encode(device, target, 0.0f);
+	REQUIRE(device.size() > 0);
+	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+	std::vector<std::byte> bytes(device.size());
+	REQUIRE(device.read(bytes.data(), 1, bytes.size()) == bytes.size());
+
+	Lotte::Text::PreprocessedFontFace face;
+	face.familyName = "test";
+	face.type = Lotte::Text::SDFType::SDF;
+	face.bitmapSize = 32;
+	face.bitmapLogicalSize = 64;
+	face.bitmapPadding = 4;
+	face.distanceRangeX = 32.0f;
+	face.distanceRangeY = 32.0f;
+	face.setImageFormat("PNG");
+	Lotte::Text::StoredCharacter character;
+	character.valid = true;
+	character.sdf = std::move(bytes);
+
+	const IconSdfImage decoded = iconSdfFromStoredCharacter(character, face);
+	REQUIRE(decoded.isValid());
+	REQUIRE(decoded.format() == IconSdfFormat::Grey8);
+	REQUIRE(decoded.metrics.processingSize == 64);
+	REQUIRE(decoded.metrics.padding == 4);
+	// The star's centre is inside the glyph, its corner is not.
+	REQUIRE(decoded.view().sampleSharp(glm::fvec2(16.0f, 16.0f)) > 0.5f);
+	REQUIRE(decoded.view().sampleSharp(glm::fvec2(1.0f, 1.0f)) < 0.5f);
+
+	// A glyph with no payload is not an error, it is simply not an icon.
+	const Lotte::Text::StoredCharacter empty;
+	REQUIRE_FALSE(iconSdfFromStoredCharacter(empty, face).isValid());
+}
+
+
+
+TEST_CASE("Icon payload: a placed payload is an analytic distance field",
+		  "[procedural][icon][wodi]")
+{
+	const IconSdfImage field = makePayload(IconGlyph::Cross, 32);
+	const glm::fvec2 origin(10.0f, 6.0f);
+	const glm::fvec2 extent(32.0f, 32.0f);
+	const SdfFunction shape = iconSdfFunction(field.view(), origin, extent);
+	// Inside at the payload's centre, outside at a corner of the placed rectangle.
+	REQUIRE(shape(origin + extent * 0.5f) < 0.0f);
+	REQUIRE(shape(glm::fvec2(0.0f, 0.0f)) > 0.0f);
+
+	// The field is what `SurfaceCanvas` paints, which is the path the GUI emblems take: a
+	// gold inlay of a decoded payload shades to a covered image.
+	Lotte::Procedural::SurfaceCanvas canvas(48, 48);
+	canvas.paint(iconSdfFunction(field.view(), glm::fvec2(8.0f, 8.0f), glm::fvec2(32.0f)),
+				 Lotte::Procedural::flatMaterial(glm::fvec3(0.8f, 0.6f, 0.2f)));
+	const Lotte::Gfx::Rgba8Image image = canvas.shade();
+	REQUIRE(coveredFraction(image) > 0.05);
+	REQUIRE(image.getPixels()[std::size_t(24) * 48 + 24].a > 200);
+}
+
+TEST_CASE("Gui atlas: an emblem from a stored vector image lands in its element",
+		  "[procedural][icon][wodi][gui]")
+{
+	// A vector asset: rasterise, store as `WODI`, load it back through the shared reader.
+	const IconSdfImage asset = makePayload(IconGlyph::Bolt, 32);
+	const Lotte::VectorGraphic::StoredVectorImage stored = toStoredVectorImage(asset);
+	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
+	Lotte::VectorGraphic::writeStoredVectorImage(device, stored);
+	REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+	const IconSdfImage emblem = iconSdfFromStoredVectorImage(
+		Lotte::VectorGraphic::readStoredVectorImage(device));
+	REQUIRE(emblem.isValid());
+
+	GuiAtlasSettings baseline;
+	baseline.seed = 4242;
+	baseline.buttonWidth = 64;
+	baseline.buttonHeight = 48;
+	const GuiAtlas plain = buildGuiAtlas(baseline);
+
+	GuiAtlasSettings decorated = baseline;
+	GuiAtlasEmblem decal;
+	decal.part = GuiAtlasPart::ButtonIdle;
+	decal.field = emblem.view();
+	decal.scale = 0.6f;
+	decorated.emblems.push_back(decal);
+	const GuiAtlas emblazoned = buildGuiAtlas(decorated);
+
+	REQUIRE(emblazoned.image.getDimensions().width == plain.image.getDimensions().width);
+	REQUIRE(emblazoned.image.getDimensions().height == plain.image.getDimensions().height);
+
+	// The emblem changes the element it names and nothing else: the panel keeps its bytes.
+	const auto rectsEqual = [&](const GuiAtlasRect& left, const GuiAtlasRect& right) {
+		for (std::uint32_t y = 0; y < left.height; ++y) {
+			for (std::uint32_t x = 0; x < left.width; ++x) {
+				const auto& a = plain.image.getPixels()[
+					std::size_t(left.y + y) * plain.image.getDimensions().width + left.x + x];
+				const auto& b = emblazoned.image.getPixels()[
+					std::size_t(right.y + y) * emblazoned.image.getDimensions().width + right.x + x];
+				if (a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a) return false;
+			}
+		}
+		return true;
+	};
+	const GuiAtlasRect* plainButton = plain.find(GuiAtlasPart::ButtonIdle);
+	const GuiAtlasRect* emblemButton = emblazoned.find(GuiAtlasPart::ButtonIdle);
+	REQUIRE(plainButton != nullptr);
+	REQUIRE(emblemButton != nullptr);
+	REQUIRE(plainButton->width == emblemButton->width);
+	REQUIRE_FALSE(rectsEqual(*plainButton, *emblemButton));
+
+	const GuiAtlasRect* plainPanel = plain.find(GuiAtlasPart::Panel);
+	const GuiAtlasRect* emblemPanel = emblazoned.find(GuiAtlasPart::Panel);
+	REQUIRE(plainPanel != nullptr);
+	REQUIRE(emblemPanel != nullptr);
+	REQUIRE(plainPanel->width == emblemPanel->width);
+	REQUIRE(rectsEqual(*plainPanel, *emblemPanel));
 }
 

@@ -21,6 +21,12 @@
  * - **Sizes are settings, not constants.** The original packed a 1106x826 sheet with
  *   hand-placed coordinates; this builder packs by shelf and takes the element sizes
  *   from `GuiAtlasSettings`, so a theme can ask for a different scale.
+ * - **An element can wear an emblem.** `GuiAtlasEmblem` paints one distance payload - usually
+ *   a FontPacker `WODI` stored vector image decoded by
+ *   `Lotte::Procedural::iconSdfFromStoredVectorImage`, but any `IconSdfView` works - into the
+ *   element's own recipe, with the atlas' gold/gem materials. The procedural element recipes
+ *   and an artist-drawn vector asset therefore share one atlas and one manifest; the emblem is
+ *   geometry the recipe paints, not a second element.
  *
  * @note GPU plan: the painter is the same per-pixel work a compute shader would do,
  *       and the packing is already a CPU-side layout step; only the shading loop moves.
@@ -29,12 +35,42 @@
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <Lotte/Procedural/LteGuiAtlasParts.hpp>
 #include <Lotte/Procedural/LteGuiMaterials.hpp>
+#include <Lotte/Procedural/LteIconSdf.hpp>
 #include <cstdint>
 #include <string_view>
 #include <vector>
 
 namespace Lotte {
 namespace Procedural {
+
+/** @brief How a generated element carries an emblem. */
+enum class GuiAtlasInlay : std::uint8_t {
+	Gold, /**< Chased into the face as tarnished gold. */
+	Gem   /**< A faceted gem set into the face. */
+};
+
+/**
+ * @brief One distance payload painted into a generated element.
+ *
+ * The payload is a view, because the caller owns it - `iconSdfFromStoredVectorImage` returns
+ * an `IconSdfImage` whose `view()` this holds, and the settings must not outlive it. Emblems
+ * are painted *after* the element's own recipe ran, so the element keeps its stone body and
+ * the emblem sits in it, engraved and shaded by the same canvas.
+ */
+struct GuiAtlasEmblem {
+	/** @brief Generated element the emblem is painted onto. */
+	GuiAtlasPart part = GuiAtlasPart::ButtonIdle;
+	/** @brief The payload; the caller keeps it alive while the settings are in use. */
+	IconSdfView field;
+	/** @brief Centre offset from the element centre, as a fraction of its content box. */
+	glm::fvec2 offset = glm::fvec2(0.0f);
+	/** @brief Emblem extent as a fraction of the element's shorter content side. */
+	float scale = 0.5f;
+	/** @brief Inlay material. */
+	GuiAtlasInlay inlay = GuiAtlasInlay::Gold;
+	/** @brief Seed of the inlay's material; zero uses the atlas seed. */
+	std::uint32_t seed = 0;
+};
 
 /** @brief A generated atlas image plus the manifest of its parts. */
 struct GuiAtlas {
@@ -146,6 +182,16 @@ struct GuiAtlasSettings {
 	 * without a second palette.
 	 */
 	glm::fvec3 faceTint = glm::fvec3(1.0f);
+	/**
+	 * @brief Emblems painted onto the generated elements, in order.
+	 *
+	 * Each emblem names the element it belongs to. A payload usually comes from a stored
+	 * vector image (`readStoredVectorImage` + `iconSdfFromStoredVectorImage`), which is how a
+	 * theme ships an artist-drawn emblem next to the procedural elements without a second
+	 * atlas; a glyph payload (`iconSdfFromStoredCharacter`) or a rasterised
+	 * `rasteriseIconShape` result works the same way.
+	 */
+	std::vector<GuiAtlasEmblem> emblems;
 };
 
 /**
