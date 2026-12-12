@@ -19,8 +19,11 @@
  */
 #include <Euphemy/Media/Image/EuphImage.hpp>
 #include <Euphemy/Media/Image/EuphImageConvert.hpp>
+#include <glm/glm.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -40,6 +43,46 @@ inline std::size_t bytesPerPixel(Euph::Media::Image::Format format) noexcept
 inline bool isRgba8Convertible(Euph::Media::Image::Format format) noexcept
 {
 	return Euph::Media::Image::isRgba8Convertible(format);
+}
+
+/**
+ * @brief Alpha-composites one RGBA8 image over another, in kernel space.
+ * @param target Destination image; writing outside it is ignored.
+ * @param source Source image, tightly packed.
+ * @param destination Top-left corner of the stamp in @p target.
+ *
+ * This is the "stamp an atlas element" primitive: both sides are typed images, so the blend
+ * is two `toKernel` calls and one `fromKernel`, and the 8-bit quantisation stays the pixel
+ * type's business. It lives here rather than in each atlas builder because the widget atlas
+ * and the icon atlas would otherwise carry the same twenty lines each.
+ */
+inline void blitOver(Rgba8Image& target, const Rgba8Image& source, glm::uvec2 destination)
+{
+	const Euph::Media::Image::ImageDimensions& sourceDimensions = source.getDimensions();
+	const Euph::Media::Image::ImageDimensions& targetDimensions = target.getDimensions();
+	if (sourceDimensions.width == 0 || sourceDimensions.height == 0) return;
+	const std::span<const Euph::Media::Image::PixelRGBA_U8> from = source.getPixels();
+	std::span<Euph::Media::Image::PixelRGBA_U8> into = target.getPixels();
+	for (std::uint32_t y = 0; y < sourceDimensions.height; ++y) {
+		const std::uint32_t targetY = destination.y + y;
+		if (targetY >= targetDimensions.height) break;
+		for (std::uint32_t x = 0; x < sourceDimensions.width; ++x) {
+			const std::uint32_t targetX = destination.x + x;
+			if (targetX >= targetDimensions.width) break;
+			glm::fvec4 sourceKernel;
+			from[std::size_t(y) * sourceDimensions.width + x].toKernel(sourceKernel);
+			Euph::Media::Image::PixelRGBA_U8& pixel =
+				into[std::size_t(targetY) * targetDimensions.width + targetX];
+			glm::fvec4 targetKernel;
+			pixel.toKernel(targetKernel);
+			const float alpha = sourceKernel.a;
+			const float keep = 1.0f - alpha;
+			pixel.fromKernel(glm::fvec4(sourceKernel.r * alpha + targetKernel.r * keep,
+										sourceKernel.g * alpha + targetKernel.g * keep,
+										sourceKernel.b * alpha + targetKernel.b * keep,
+										alpha + targetKernel.a * keep));
+		}
+	}
 }
 
 /**

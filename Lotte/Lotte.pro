@@ -115,7 +115,11 @@ SOURCES += \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
     Procedural/LteGuiMaterials.cpp \
+    Procedural/LteIconGlyphs.cpp \
+    Procedural/LteIconRenderer.cpp \
+    Procedural/LteIconSdf.cpp \
     Procedural/LteMaterialLibrary.cpp \
+    Procedural/LteShelfPack.cpp \
     Procedural/LteSurfaceCanvas.cpp \
     Text/LteCssStyle.cpp \
     Text/LteFontAtlas.cpp \
@@ -224,8 +228,12 @@ HEADERS += \
     Procedural/LteGuiAtlas.hpp \
     Procedural/LteGuiAtlasParts.hpp \
     Procedural/LteGuiMaterials.hpp \
+    Procedural/LteIconGlyphs.hpp \
+    Procedural/LteIconRenderer.hpp \
+    Procedural/LteIconSdf.hpp \
     Procedural/LteMaterialLibrary.hpp \
     Procedural/LteSdf.hpp \
+    Procedural/LteShelfPack.hpp \
     Procedural/LteSurfaceCanvas.hpp \
     LteKld.hpp \
     Text/LteFontAtlas.hpp \

@@ -35,9 +35,10 @@ Compiled units: `Asset/LteGpuAssetStreamer.cpp`, `Conf/LteBackendConfig.cpp`,
 `Gui/Core/LteGuiRenderable.cpp`, `Gui/Core/LteGuiRootNode.cpp`, `Gui/Core/LteKaldiGuiRenderer.cpp`,
 `Gui/Core/LteTexturedWidget.cpp`, `Gui/Core/LteWidget.cpp`, `Gui/Core/LteThemeDefinition.cpp`,
 `Procedural/LteGuiAtlas.cpp`, `Procedural/LteGuiMaterials.cpp`,
-`Procedural/LteSurfaceCanvas.cpp` and the ten `Text/*.cpp` files. `Procedural/LteSdf.hpp`
-and the remaining `Gui/` and `GFX/` headers are header-only (templates plus inline
-recording helpers).
+`Procedural/LteIconGlyphs.cpp`, `Procedural/LteIconRenderer.cpp`, `Procedural/LteIconSdf.cpp`,
+`Procedural/LteShelfPack.cpp`, `Procedural/LteSurfaceCanvas.cpp` and the ten `Text/*.cpp`
+files. `Procedural/LteSdf.hpp` and the remaining `Gui/` and `GFX/` headers are header-only
+(templates plus inline recording helpers).
 
 Kaldi is consumed header-only through `Kaldi.pri`. Do not add `-lKaldi` or `libKaldi`
 to Lotte; use the top-level include path.
@@ -193,7 +194,11 @@ context.endFrame();
 | `Procedural/LteSurfaceCanvas.hpp` / `.cpp` | Layered `paint(shape, material)` writing albedo + height + micro-height + material ids, `glow()`, `blit()`, and one deferred `shade()` pass: height -> normal, top-left key light, ambient occlusion from a blurred height field, Blinn-Phong specular, metal tint, emissive and a drop shadow. `toDecodeTarget()` hands the result to Euphemy's encoders |
 | `Procedural/LteGuiMaterials.hpp` / `.cpp` | The material set: eight named `StonePalette`s with chisel streaks, Voronoi-fed fissures and frosted edge wear, `goldMaterial`, `flatMaterial`, `gemMaterial`, `parchmentMaterial`, plus `GuiField` (a sampled float mask) and `makeVoronoiCrackField()` which uses Euphemy's tile Voronoi for the crack mask. Every generator comes from `Euphemy/Util/EuphNoise.hpp` (gradient fbm with rotated octaves for the faces, one stretched lattice for a fibre); the recipes only compose them |
 | `Procedural/LteGuiAtlasParts.hpp` | The atlas vocabulary on its own: `GuiAtlasPart`, its name table and `GuiAtlasRect`. Split out so the theme schema can name a part without pulling in the painter |
-| `Procedural/LteGuiAtlas.hpp` / `.cpp` | Element recipes (panel, four button states, slot, title plate, two checkbox states, two radio states, slider track and thumb (plus the plain-ring and volume-wedge variants and the wedge fill), parchment, inset bar, up/down arrows, dropdown triangle, scroll track and thumb, active/inactive tab, wide text/portrait frame, inventory slot group, nine-sliceable border strip and a gem icon tile) shaded and shelf-packed into one RGBA8 image, with an enum-keyed manifest (`GuiAtlasPart`, `guiAtlasPartName`/`parseGuiAtlasPart`). No file output: the caller encodes |
+| `Procedural/LteGuiAtlas.hpp` / `.cpp` | Element recipes (panel, four button states, slot, title plate, two checkbox states, two radio states, slider track and thumb (plus the plain-ring and volume-wedge variants and the wedge fill), parchment, inset bar, up/down arrows, dropdown triangle, scroll track and thumb, active/inactive tab, wide text/portrait frame, inventory slot group, nine-sliceable border strip and a gem icon tile) shaded and shelf-packed into one RGBA8 image, with an enum-keyed manifest (`GuiAtlasPart`, `guiAtlasPartName`/`parseGuiAtlasPart`). No file output: the caller encodes. The packing loop is `shelfPack()` and the stamping is `Gfx::blitOver()`, both shared with the icon atlas |
+| `Procedural/LteShelfPack.hpp` / `.cpp` | `shelfPack()` - the one shelf layout rule the two atlas builders place rectangles with: sizes in, placements plus the grown sheet size out, a too-wide rectangle widening the sheet instead of being clipped |
+| `Procedural/LteIconSdf.hpp` / `.cpp` | The icon distance payload: `IconSdfFormat` (Grey8 / MSDFA), `IconSdfMetrics` (`L`, `S`, `P`, the encoded radius - the *FontPacker* padding block, with `paddingInTexels`, `contentFraction`, `quadExpansion` and the UV-to-content maps), `IconSdfView` (filtered sharp/smooth samples, the MSDF median and error guard, central-difference gradients, the outside-the-rectangle distance correction), `IconSdfImage` (owning, typed `Image2D` payload), `IconShape`/`shapeSdf` (even-odd polygon geometry), and two rasterisers - `rasteriseIconShape` (exact Euclidean distance, or the corner-aware multi-channel MSDF) and `rasteriseIconSdf` (an analytic field) - plus `toStoredVectorImage`, which writes the payload as a real `WODI` file through Euphemy's PNG encoder |
+| `Procedural/LteIconGlyphs.hpp` / `.cpp` | The stock symbol library the reference demos each carried separately: `IconGlyph` (circle, ring, diamond, octagon, cross, bolt, spire, wedge, star4, star5, eye, flower, gear, burst, chevrons, claw) with one name table, and `iconGlyphShape()` returning the contours of one glyph in a `[0, 1]` box - one representation for both the analytic and the raster form |
+| `Procedural/LteIconRenderer.hpp` / `.cpp` | The icon pipeline of the five `forceicons2` references, with the union of their features: `IconLayerSpec` stacks (`Plate`/`Accent`/`Glyph`/`Overlay`/`Detail` and a geometry-only `Cut`) with offset/scale/rotation/mirror/grow, per-layer `IconLayerStyle` (solid, vertical, radial, metallic-bevel and emissive-core fills; normal/additive/screen blends; outline, inner rim, directional chamfer, specular, gloss, inner and outer glow, drop shadow, extrusion, plate ornaments), `IconPaletteName` (seven themes), `IconStyle` presets (`Flat`, `Mini`, `Compact`, `Glyph`, `Cube`), `renderIcon()` and `buildIconAtlas()`. The cube is a ray-cast chamfered box with a procedurally grained stone face, a recessed dish and the glowing emblem inlaid into its front; everything ends as a `Gfx::Rgba8Image` |
 
 ### `Material/` and `Asset/LteGltfIO` - one material model, two dialects
 
@@ -514,6 +519,16 @@ box, a combo box and a dialog will all agree on typography without knowing what 
 - [ ] The material library is CPU-only and 2D. Each recipe is a per-pixel pure function,
       which is what makes a compute/fragment port a translation rather than a rewrite; that
       port, time animation and any volumetric use are deferred (`docs/PROCEDURAL.md` 5.2).
+- [x] The procedural **icon** generator exists: the union of the five `forceicons2`
+      references - padded SDF/MSDFA payloads (`Procedural/LteIconSdf`), the stock glyph
+      library (`LteIconGlyphs`), per-layer materials, five style presets, the ray-cast stone
+      cube and a name-keyed atlas (`LteIconRenderer`). `[procedural][icon]` pins the padding
+      block, both rasterisers, the glyph and palette tables, determinism, the `Cut` role and
+      the atlas manifest.
+- [ ] What the icon pipeline still owes: an icon-set **loader** (the manifest is C++ today;
+      a JSON reader belongs in the Sandbox, by the same rule the theme loader follows), the
+      GPU port of the painter (`docs/PROCEDURAL.md` §8), and stone-material plates - a
+      `stoneMaterial` face is expressible through `LteGuiMaterials` but is not a preset yet.
 - [ ] `QueryOcclusionGate` is a contract, not an implementation: it answers `Unknown` until a
       renderer records `ResetQueryPool`/`BeginQuery`/`EndQuery` and resolves an earlier frame
       with `ReadQueryResults`. The hierarchical path is implemented and tested on the CPU

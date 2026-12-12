@@ -529,6 +529,7 @@ SOURCES += \
     tests/OcclusionTests.cpp \
     tests/PlatformWrappersTests.cpp \
     tests/ProceduralAtlasTests.cpp \
+    tests/ProceduralIconTests.cpp \
     tests/EmbeddedShaderTests.cpp \
     tests/ShadingTests.cpp \
     tests/ShaderAssetTests.cpp \
