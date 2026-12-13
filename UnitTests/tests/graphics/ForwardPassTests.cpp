@@ -194,7 +194,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	// The frame block is declared for both stages (two rows, one slot), the surface block only for
 	// the fragment stage - which is what the shaders read.
 	REQUIRE(op.bindingLayout != nullptr);
-	REQUIRE(op.bindingLayout->uniformBufferCount == 3);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 4);
 	CHECK(op.bindingLayout->uniformBuffers[0].slot == 0);
 	CHECK(op.bindingLayout->uniformBuffers[0].size == sizeof(FrameUniforms));
 	CHECK(op.bindingLayout->uniformBuffers[0].stages == Kld::ShaderStage::Vertex);
@@ -203,25 +203,31 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->uniformBuffers[2].slot == 1);
 	CHECK(op.bindingLayout->uniformBuffers[2].size == sizeof(Lotte::Material::SurfaceConstants));
 	CHECK(op.bindingLayout->uniformBuffers[2].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[3].slot == 2);
+	CHECK(op.bindingLayout->uniformBuffers[3].size == sizeof(Lotte::Gfx::PunctualLightBlock));
+	CHECK(op.bindingLayout->uniformBuffers[3].stages == Kld::ShaderStage::Fragment);
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
 	// Two sampled units since the material texture step: the shadow map at slot 0 and the optional
 	// base-colour texture at slot 1 (a 1x1 white fallback when the material has none).
-	REQUIRE(op.bindingLayout->sampledTextureCount == 2);
+	REQUIRE(op.bindingLayout->sampledTextureCount == 6);
 	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[0].stages == Kld::ShaderStage::Fragment);
-	REQUIRE(op.bindingLayout->samplerCount == 2);
+	REQUIRE(op.bindingLayout->samplerCount == 6);
 	REQUIRE(op.bindingLayout->samplers != nullptr);
 	CHECK(op.bindingLayout->samplers[0].slot == 0);
 	CHECK(op.bindingLayout->samplers[0].stages == Kld::ShaderStage::Fragment);
-	// The base colour's sampler: linear and wrapping, because a level's textures tile.
-	CHECK(op.bindingLayout->samplers[1].slot == 1);
-	CHECK(op.bindingLayout->samplers[1].stages == Kld::ShaderStage::Fragment);
-	CHECK(op.bindingLayout->sampledTextures[1].slot == 1);
-	CHECK(op.bindingLayout->sampledTextures[1].type == Kld::TextureBindingType::Texture2D);
+	// The material samplers: linear and wrapping, because a level's textures tile.
+	for (std::uint32_t slot = 1; slot < 6; ++slot) {
+		CHECK(op.bindingLayout->samplers[slot].slot == slot);
+		CHECK(op.bindingLayout->samplers[slot].stages == Kld::ShaderStage::Fragment);
+		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
+		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+			Kld::TextureBindingType::Texture2D);
+	}
 	// The nearest-filter sampler the depth comparison needs.
 	const Kld::GfxOp* sampler = nullptr;
 	for (const Kld::GfxOp& candidate : ops) {
@@ -268,12 +274,21 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindPipeline,
 		Kld::Opcode::BindVertexBuffer,
 		Kld::Opcode::BindIndexBuffer,
-		// The two texture units and their samplers, bound before the blocks they are read with:
-		// the shadow map at slot 0, the material's base colour at slot 1.
+		// The six texture units and their samplers, bound before the blocks they are read with:
+		// the shadow map at slot 0, then the five material maps at slots 1..5.
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::DrawIndexedTriangles,

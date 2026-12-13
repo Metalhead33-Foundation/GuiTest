@@ -618,6 +618,30 @@ glm::mat4 toGlm(const fastgltf::math::nmat4x4& source)
  * decomposed into translation, rotation and scale here, because the renderer wants TRS: a
  * scene graph that carries both forms would force every consumer to handle two cases.
  */
+/**
+ * @brief Converts one `KHR_lights_punctual` light.
+ * @param source fastgltf light.
+ * @return Lotte's light record.
+ */
+GltfLight convertLight(const fastgltf::Light& source)
+{
+	GltfLight light;
+	light.name = source.name;
+	light.kind = source.type == fastgltf::LightType::Directional ? GltfLightKind::Directional
+		: source.type == fastgltf::LightType::Spot ? GltfLightKind::Spot
+		: GltfLightKind::Point;
+	const auto colour = componentsOf<3>(source.color);
+	light.colour = glm::vec3(colour[0], colour[1], colour[2]);
+	light.intensity = static_cast<float>(source.intensity);
+	if (source.range)
+		light.range = static_cast<float>(*source.range);
+	if (source.innerConeAngle)
+		light.innerConeRadians = static_cast<float>(*source.innerConeAngle);
+	if (source.outerConeAngle)
+		light.outerConeRadians = static_cast<float>(*source.outerConeAngle);
+	return light;
+}
+
 GltfNode convertNode(const fastgltf::Node& source)
 {
 	GltfNode node;
@@ -667,6 +691,8 @@ GltfNode convertNode(const fastgltf::Node& source)
 		node.mesh = static_cast<std::uint32_t>(*source.meshIndex);
 	if (source.cameraIndex)
 		node.camera = static_cast<std::uint32_t>(*source.cameraIndex);
+	if (source.lightIndex)
+		node.light = static_cast<std::uint32_t>(*source.lightIndex);
 	if (source.skinIndex)
 		node.skin = static_cast<std::uint32_t>(*source.skinIndex);
 	node.instanced = !source.instancingAttributes.empty();
@@ -774,6 +800,8 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 	}
 	for (const fastgltf::Camera& camera : source.cameras)
 		asset.cameras.push_back(convertCamera(camera));
+	for (const fastgltf::Light& light : source.lights)
+		asset.lights.push_back(convertLight(light));
 	for (const fastgltf::Node& node : source.nodes)
 		asset.nodes.push_back(convertNode(node));
 	for (const fastgltf::Skin& skin : source.skins)
@@ -806,6 +834,7 @@ constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_t
 	| fastgltf::Extensions::KHR_materials_pbrSpecularGlossiness
 	| fastgltf::Extensions::KHR_materials_specular
 	| fastgltf::Extensions::KHR_materials_ior
+	| fastgltf::Extensions::KHR_lights_punctual
 	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
 
 /**

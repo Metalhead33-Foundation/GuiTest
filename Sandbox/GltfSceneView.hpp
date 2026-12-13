@@ -33,8 +33,10 @@
 #include <Lotte/GFX/LteRenderSurface.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
 #include <Euphemy/Asset/EuphAssetRuntime.hpp>
 #include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
+#include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -126,6 +128,8 @@ public:
 private:
 	struct Source;
 	struct TextureRecord;
+	struct DrawItem;
+	struct MaterialTextures;
 	struct MaterialDraw;
 	struct BuildUnit;
 
@@ -133,8 +137,12 @@ private:
 	Elv::Io::System* io_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
 	Lotte::Gfx::ForwardPass pass_;
+	Lotte::Gfx::RenderTarget shadowTarget_;
+	Lotte::Gfx::DirectionalShadowMap shadowMap_;
+	Lotte::Gfx::ShadowPass shadowPass_;
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
+	Lotte::Gfx::PunctualLightBlock lights_;
 	std::string error_;
 	std::uint64_t revision_ = 1u;
 	std::uint32_t triangles_ = 0;
@@ -171,6 +179,7 @@ private:
 	void requestSources();
 	void parseSources();
 	void createDrawsAndBuildUnits();
+	void collectLights();
 	void queueTextures();
 	void buildOneUnit();
 	void pumpGpu();
@@ -179,7 +188,8 @@ private:
 	void fail(std::string message);
 	[[nodiscard]] std::string resolveImagePath(const Source& source, const std::string& uri) const;
 	[[nodiscard]] Euph::Asset::AssetId textureForMaterial(const Source& source,
-		std::uint32_t materialIndex);
+		std::uint32_t materialIndex,
+		Lotte::Material::TextureSlot slot = Lotte::Material::TextureSlot::BaseColour);
 };
 
 } // namespace Sandbox

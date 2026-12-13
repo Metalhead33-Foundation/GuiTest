@@ -31,8 +31,19 @@
  *
  * `move`/`click` take window pixels, exactly what a window delivers; `key` types text into the
  * focused field; `state` writes `<out>/<name>.json` and `frame` writes `<out>/<name>.png`; `wait`
- * skips that many frames. A step is applied once per frame, and the run ends when the list is
- * exhausted - so a script cannot race the renderer.
+ * skips that many frames; `waitScene` blocks until the 3D scene reports `Playing` (the value is an
+ * optional frame budget, default 120000); `quit` ends the run immediately. A step is applied once
+ * per frame, and the run ends when the list is exhausted - so a script cannot race the renderer.
+ * The typical Sponza capture is:
+ *
+ * ```json
+ * { "steps": [
+ *     { "move": [320, 150] },
+ *     { "click": [320, 150] },
+ *     { "waitScene": true },
+ *     { "frame": "sponza" },
+ *     { "quit": true } ] }
+ * ```
  *
  * @section sandbox_headless_injection Where a step goes
  *
@@ -116,6 +127,8 @@ struct HeadlessStep {
 		Key,   /**< Type @ref text into the focused field. */
 		Press, /**< Press the key named in `text`: `tab`, `shift+tab`, `enter`, `space`, `f3`. */
 		Wait,  /**< Render @ref frames frames and do nothing else. */
+		WaitScene, /**< Block until the 3D scene reaches `Playing`, then continue. */
+		Quit,  /**< End the headless run immediately. */
 		State, /**< Write the widget tree to `<out>/<name>.json`. */
 		Frame  /**< Capture the window to `<out>/<name>.png`. */
 	};

@@ -26,11 +26,11 @@
 struct VsInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
-    [[vk::location(2)]] float4 colour : COLOR0;
-    // The surface's base-colour coordinates. A mesh without them binds nothing here and the
-    // attribute reads (0, 0), which samples the pass's 1x1 white fallback - the same optional-
-    // binding rule the shadow map follows, so one shader serves textured and untextured draws.
-    [[vk::location(3)]] float2 uv : TEXCOORD0;
+    [[vk::location(2)]] float4 tangent : TANGENT;
+    [[vk::location(3)]] float4 colour : COLOR0;
+    // The surface's texture coordinates. The material maps all use set 0 today; the per-map
+    // transform remains a material uniform so a single layout serves every map.
+    [[vk::location(4)]] float2 uv : TEXCOORD0;
 };
 
 struct VsOutput {
@@ -39,6 +39,7 @@ struct VsOutput {
     [[vk::location(1)]] float4 colour : COLOR0;
     [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
     [[vk::location(3)]] float2 uv : TEXCOORD0;
+    [[vk::location(4)]] float4 tangent : TANGENT;
 };
 
 VsOutput main(VsInput input) {
@@ -50,6 +51,7 @@ VsOutput main(VsInput input) {
     output.colour = input.colour;
     output.worldPosition = input.position;
     output.uv = input.uv;
+    output.tangent = input.tangent;
     return output;
 }
 

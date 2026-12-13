@@ -217,6 +217,12 @@ private:
 	std::size_t headlessCursor = 0;
 	/** @brief Frames still to skip before the next step is applied. */
 	int headlessWait = 0;
+	/** @brief True while a `waitScene` step is blocked on the scene state. */
+	bool headlessWaitingForScene = false;
+	/** @brief Frames spent in the current `waitScene` step. */
+	int headlessSceneWaitFrames = 0;
+	/** @brief Frame budget of the current `waitScene`; zero means no finite budget. */
+	int headlessSceneWaitLimit = 0;
 	/** @brief Name of the frame to capture, or empty. */
 	std::string pendingCapture;
 	/** @brief Size the swapchain should be rebuilt at before the next frame, or zero. */

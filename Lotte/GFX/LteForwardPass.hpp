@@ -79,12 +79,60 @@
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/Material/LteShading.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 
 namespace Lotte {
 namespace Gfx {
+
+/**
+ * @brief The five material texture handles one draw binds.
+ *
+ * Zero means "use the pass's neutral fallback": white for base colour, metallic-roughness and
+ * occlusion, flat for the normal map, black for emission. Keeping the slots explicit is what lets
+ * the shader have one code path for textured and untextured materials.
+ */
+struct MaterialTextureHandles {
+	Kld::HandleId baseColour = 0;
+	Kld::HandleId metallicRoughness = 0;
+	Kld::HandleId normal = 0;
+	Kld::HandleId occlusion = 0;
+	Kld::HandleId emissive = 0;
+};
+
+/**
+ * @brief One punctual light as the fragment shader consumes it.
+ *
+ * `positionRange.xyz` is world position, `w` intensity; `colourIntensity.rgb` is linear colour,
+ * `w` range; `directionKind.xyz` is the spot direction, `w` is 1 for a spot and 0 for a point;
+ * `cone.x/y` are the inner and outer cone cosines. Point lights leave the direction/cone unused.
+ */
+struct GpuPunctualLight {
+	glm::fvec4 positionRange { 0.0f, 0.0f, 0.0f, 0.0f };
+	glm::fvec4 colourIntensity { 1.0f, 1.0f, 1.0f, 1.0f };
+	glm::fvec4 directionKind { 0.0f, -1.0f, 0.0f, 0.0f };
+	glm::fvec4 cone { 1.0f, 1.0f, 0.0f, 0.0f };
+};
+
+/** @brief Maximum number of punctual lights one frame carries. */
+inline constexpr std::size_t MaxPunctualLights = 32;
+
+/**
+ * @brief The punctual-light uniform block, kept separate from the frame block.
+ *
+ * The vertex shader never reads the lights. Keeping them in their own `b2` block avoids forcing
+ * the vertex and fragment programs to agree on an otherwise unused array layout, which is exactly
+ * the kind of link-time mismatch the two-stage shader pipeline would otherwise report.
+ */
+struct PunctualLightBlock {
+	std::array<glm::fvec4, MaxPunctualLights> positionRange {};
+	std::array<glm::fvec4, MaxPunctualLights> colourIntensity {};
+	std::array<glm::fvec4, MaxPunctualLights> directionKind {};
+	std::array<glm::fvec4, MaxPunctualLights> cone {};
+	glm::uvec4 count { 0u, 0u, 0u, 0u };
+};
 
 /**
  * @brief The per-frame uniform block: two matrices, then five `vec4`s.
@@ -185,6 +233,15 @@ public:
 
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+
+	/**
+	 * @brief Uploads the punctual-light block used by subsequent draws.
+	 * @param lights Packed point/spot light array and count.
+	 *
+	 * The block is separate from the frame block because the vertex stage does not read it; that
+	 * keeps the vertex and fragment `FrameConstants` layouts identical.
+	 */
+	void setLights(const PunctualLightBlock& lights);
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipelineHandle_.id(); }
 	/** @brief The per-frame uniform buffer bound at slot 0. */
@@ -238,6 +295,25 @@ public:
 				const Material::SurfaceConstants& surface, const MeshView& mesh,
 				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
 				Kld::HandleId baseColourTexture, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one pass and one draw with the full glTF material texture set.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMap The shadow target's depth image, or `0`.
+	 * @param textures Base colour, metallic-roughness, normal, occlusion and emissive handles.
+	 * @param options Clear choices of the pass.
+	 *
+	 * Missing handles bind neutral fallbacks, so one shader path serves textured and untextured
+	 * materials without a material-specific shader permutation.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
 
 	/**
 	 * @brief Records one pass and one draw into a target, without a shadow map.
@@ -303,15 +379,23 @@ private:
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
 	void uploadSurface(const Material::SurfaceConstants& surface);
+	/// @brief Rebuilds the punctual-light buffer when @p lights differs from the last upload.
+	void uploadLights(const PunctualLightBlock& lights);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
 	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
 	Kld::HandleId baseTexture(Kld::HandleId baseColourTexture);
+	/// @brief A neutral fallback for the metallic-roughness and occlusion slots.
+	Kld::HandleId whiteTexture(Kld::HandleId texture);
+	/// @brief A flat `(0, 0, 1)` fallback for the normal slot.
+	Kld::HandleId flatNormalTexture(Kld::HandleId texture);
+	/// @brief A black fallback for the emissive slot.
+	Kld::HandleId blackTexture(Kld::HandleId texture);
 	/// @brief Shared recording path; @p palette is null for an unskinned draw.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
-					Kld::HandleId shadowDepthMap, Kld::HandleId baseColourTexture,
+					Kld::HandleId shadowDepthMap, const MaterialTextureHandles& textures,
 					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
@@ -324,6 +408,12 @@ private:
 	std::shared_ptr<FrameUniforms> frameData_;
 	/// @brief Payload of @ref surfaceBuffer_.
 	std::shared_ptr<Material::SurfaceConstants> surfaceData_;
+	/// @brief The separate `b2` light block.
+	Buffer lightsBuffer_;
+	/// @brief Payload of @ref lightsBuffer_.
+	std::shared_ptr<PunctualLightBlock> lightsData_;
+	bool hasLights_ = false;
+	PunctualLightBlock lastLights_ {};
 	bool hasFrame_ = false;
 	bool hasSurface_ = false;
 	FrameUniforms lastFrame_ {};
@@ -344,6 +434,12 @@ private:
 	std::optional<Texture> baseFallback_;
 	/// @brief What @ref baseFallback_'s texel points at.
 	std::shared_ptr<glm::fvec4> baseFallbackData_;
+	/// @brief 1x1 white texture for metallic-roughness and occlusion fallbacks.
+	std::optional<Texture> whiteFallback_;
+	/// @brief 1x1 flat normal `(0, 0, 1)` for normal-map fallback.
+	std::optional<Texture> flatNormalFallback_;
+	/// @brief 1x1 black texture for emissive fallback.
+	std::optional<Texture> blackFallback_;
 };
 
 } // namespace Gfx

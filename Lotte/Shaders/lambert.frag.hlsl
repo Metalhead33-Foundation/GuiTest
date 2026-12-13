@@ -22,6 +22,16 @@
     float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
 };
 
+// Punctual lights live in their own block because only the fragment stage reads them.
+// The four arrays match `Gfx::PunctualLightBlock`, member for member.
+[[vk::binding(2, 0)]] cbuffer LightConstants : register(b2) {
+    float4 punctualPositionRange[32];   // xyz position, w intensity
+    float4 punctualColourIntensity[32]; // rgb colour, w range
+    float4 punctualDirectionKind[32];   // xyz spot direction, w 1 for spot
+    float4 punctualCone[32];            // x inner cosine, y outer cosine
+    uint4 punctualCount;                // x number of valid entries
+};
+
 // The directional shadow map (`Gfx::DirectionalShadowMap`): one depth texture and its sampler.
 // `shadowParameters.x == 0` means no map is bound, and the lookup below returns full visibility
 // without fetching - which is why the pass can bind a 1x1 fallback and still draw a complete
@@ -37,15 +47,20 @@
 // shader variant.
 [[vk::binding(1, 0)]] Texture2D<float4> baseColourTexture : register(t1);
 [[vk::binding(1, 1)]] SamplerState baseSampler : register(s1);
+[[vk::binding(2, 0)]] Texture2D<float4> metallicRoughnessTexture : register(t2);
+[[vk::binding(3, 0)]] Texture2D<float4> normalTexture : register(t3);
+[[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
+[[vk::binding(5, 0)]] Texture2D<float4> emissiveTexture : register(t5);
+[[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
 // (a), a flag word whose `x` is "unlit", then the surface parameters - `x` metallic, `y` perceptual
-// roughness, `z` normal scale. A `bool` cannot live in a uniform block, and a `uint4`/`float4` is
-// the std140-friendly spelling of the flag and the three scalars.
+// roughness, `z` normal scale, `w` alpha cutoff - and finally emissive rgb and strength.
 struct SurfaceConstants {
     float4 baseColour;
     uint4 flags;
     float4 surfaceParameters;
+    float4 emissive;
 };
 [[vk::binding(1, 0)]] cbuffer Surface : register(b1) { SurfaceConstants surface; };
 
@@ -54,9 +69,8 @@ struct VsOutput {
     float3 normal : TEXCOORD0;
     float4 colour : TEXCOORD1;
     float3 worldPosition : TEXCOORD2;
-    // The base-colour coordinates the vertex stage forwards (`lambert.vert` writes them at
-    // location 3, which this semantic names in the same order).
     float2 uv : TEXCOORD3;
+    float4 tangent : TEXCOORD4;
 };
 
 // 1/pi: a Lambertian BRDF is albedo/pi, which is what makes a white surface under a uniform white
@@ -144,38 +158,60 @@ float shadowVisibility(float3 world, float nDotL) {
     return lit / 9.0;
 }
 
+float3 srgbToLinear(float3 value) {
+    // Base colour and emission are authored in sRGB; the lighting math is linear.
+    return pow(saturate(value), 2.2);
+}
+
+float3 linearToSrgb(float3 value) {
+    // The target is RGBA8 and has no post/tonemap pass yet; encode the linear radiance once at the
+    // end so the displayed image has the gamma the textures were authored in.
+    return pow(saturate(value), 1.0 / 2.2);
+}
+
 float4 main(VsOutput input) : SV_Target {
-    // §3.3's albedo product: baseColourFactor x base-colour texture x vertex colour. There is no
-    // texture yet, so this is the factor times the interpolated vertex colour.
-    const float3 albedo = saturate(surface.baseColour.rgb *
-        baseColourTexture.Sample(baseSampler, input.uv).rgb * input.colour.rgb);
+    const float3 baseSample = srgbToLinear(baseColourTexture.Sample(baseSampler, input.uv).rgb);
+    const float3 albedo = saturate(surface.baseColour.rgb * baseSample * input.colour.rgb);
     const float opacity = saturate(surface.baseColour.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
     if (surface.flags.y != 0 && opacity < surface.surfaceParameters.w) {
         discard;
     }
+    const float4 metallicRoughness = metallicRoughnessTexture.Sample(materialSampler, input.uv);
+    const float metallic = saturate(surface.surfaceParameters.x * metallicRoughness.b);
+    const float roughness = saturate(surface.surfaceParameters.y * metallicRoughness.g);
+    const float normalScale = surface.surfaceParameters.z;
+    const float occlusion = lerp(1.0, occlusionTexture.Sample(materialSampler, input.uv).r,
+        saturate(surface.flags.z));
+    const float3 emissive = surface.emissive.rgb * surface.emissive.a *
+        srgbToLinear(emissiveTexture.Sample(materialSampler, input.uv).rgb);
+
     if (surface.flags.x != 0) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
-        return float4(albedo, opacity);
+        return float4(linearToSrgb(albedo + emissive), opacity);
     }
 
-    const float metallic = saturate(surface.surfaceParameters.x);
-    const float roughness = surface.surfaceParameters.y;
-    const float normalScale = surface.surfaceParameters.z;
-
-    // The shading normal: the geometric normal tilted by a tangent-space sample. No normal-map
-    // binding exists yet (the material texture bindings are the next step), so the sample is the
-    // flat one and `normalScale` has nothing to scale - the TBN is built anyway, which is what
-    // makes binding a map a texture fetch rather than a rewrite.
+    // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
+    // supplied by the mesh; when it is absent the frame falls back to the derivative-free frame
+    // below, which is exactly what an unmapped surface needs.
     const float3 n = normalize(input.normal);
-    float3 tangent;
-    float3 bitangent;
-    tangentFrame(n, tangent, bitangent);
-    const float2 tilt = float2(0.0, 0.0) * normalScale;
-    const float3 sample = normalize(float3(tilt, 1.0));
-    const float3 shadingN = normalize(tangent * sample.x + bitangent * sample.y + n * sample.z);
+    float3 tangent = input.tangent.xyz;
+    tangent = tangent - n * dot(n, tangent);
+    if (dot(tangent, tangent) < 1e-8) {
+        float3 fallback;
+        float3 unused;
+        tangentFrame(n, fallback, unused);
+        tangent = fallback;
+    }
+    tangent = normalize(tangent);
+    const float3 bitangent = cross(n, tangent) * input.tangent.w;
+    const float3 sampledNormalRaw = normalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
+    const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
+        ? float3(0.0, 0.0, 1.0) : sampledNormalRaw;
+    const float2 tilt = sampledNormal.xy * normalScale;
+    const float3 shadingN = normalize(tangent * tilt.x + bitangent * tilt.y + n * sampledNormal.z);
 
     const float3 l = normalize(lightDirection.xyz);
     const float3 v = normalize(cameraPosition.xyz - input.worldPosition);
@@ -194,7 +230,7 @@ float4 main(VsOutput input) : SV_Target {
 
     // The ambient term is albedo * ambient without a 1/pi: it stands in for the integral over a
     // uniform environment, which is what makes a white surface in a white room return white.
-    float3 radiance = albedo * (1.0 - metallic) * ambient.rgb;
+    float3 radiance = albedo * (1.0 - metallic) * ambient.rgb * occlusion;
     if (nDotL > 0.0 && nDotV > 0.0) {
         const float d = distributionGgx(nDotH, alpha);
         const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
@@ -205,6 +241,60 @@ float4 main(VsOutput input) : SV_Target {
             (1.0 - f) * (1.0 - metallic) * albedo * (kPiInverse * pow(nDotL, kLambertExponent));
         radiance += (diffuse + specular) * (nDotL * visibility * lightColour.rgb);
     }
-    return float4(radiance, opacity);
+
+    // Point/spot lights. The first forward-lighting path carries a bounded array (32); the
+    // clustered consumer can replace the loop without changing the BRDF below.
+    for (uint index = 0; index < punctualCount.x; ++index) {
+        const float4 positionRange = punctualPositionRange[index];
+        const float4 colourIntensity = punctualColourIntensity[index];
+        const float4 directionKind = punctualDirectionKind[index];
+        const float4 cone = punctualCone[index];
+        const float3 toLight = positionRange.xyz - input.worldPosition;
+        const float distance = length(toLight);
+        if (distance <= 1e-6) {
+            continue;
+        }
+        const float range = colourIntensity.w;
+        if (range > 0.0 && distance >= range) {
+            continue;
+        }
+        const float3 lightDirection = toLight / distance;
+        const float lightNdotL = saturate(dot(shadingN, lightDirection));
+        if (lightNdotL <= 0.0) {
+            continue;
+        }
+        float attenuation = 1.0 / max(distance * distance, 1e-4);
+        if (range > 0.0) {
+            const float ratio = distance / range;
+            const float window = 1.0 - ratio * ratio * ratio * ratio;
+            attenuation *= window * window;
+        }
+        if (directionKind.w > 0.5) {
+            const float cosine = dot(normalize(directionKind.xyz), -lightDirection);
+            const float inner = cone.x;
+            const float outer = cone.y;
+            if (cosine <= outer) {
+                continue;
+            }
+            if (cosine < inner) {
+                const float coneT = (cosine - outer) / max(inner - outer, 1e-6);
+                attenuation *= coneT * coneT * (3.0 - 2.0 * coneT);
+            }
+        }
+        const float3 halfVector = normalize(v + lightDirection);
+        const float lightNdotV = saturate(dot(shadingN, v));
+        const float lightNdotH = saturate(dot(shadingN, halfVector));
+        const float lightVdotH = saturate(dot(v, halfVector));
+        const float lightDistribution = distributionGgx(lightNdotH, alpha);
+        const float lightVisibility = visibilitySmithGgx(lightNdotV, lightNdotL, alpha);
+        const float3 lightFresnel = fresnelSchlick(lightVdotH, f0);
+        const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility);
+        const float3 lightDiffuse = (1.0 - lightFresnel) * (1.0 - metallic) * albedo *
+            (kPiInverse * lightNdotL);
+        const float3 intensity = colourIntensity.rgb * positionRange.w;
+        radiance += (lightDiffuse + lightSpecular) *
+            (lightNdotL * attenuation * intensity);
+    }
+    return float4(linearToSrgb(radiance + emissive), opacity);
 }
 

@@ -184,8 +184,8 @@ struct MaterialSample {
  * @brief The surface function's per-draw constants, in the layout the shader's `b1` block expects.
  *
  * The fragment shader declares these as `cbuffer Surface : register(b1) { float4 baseColour;
- * uint4 flags; }` - 32 bytes, std140-aligned, which is what `Kld::UniformBufferBindingLayout`
- * names and what @ref Lotte::Gfx::ForwardPass uploads.
+ * uint4 flags; float4 surfaceParameters; float4 emissive; }` - 64 bytes, std140-aligned, which is
+ * what `Kld::UniformBufferBindingLayout` names and what @ref Lotte::Gfx::ForwardPass uploads.
  */
 struct SurfaceConstants {
 	/// @brief Linear base-colour factor; `rgb` is the albedo multiplier, `a` the opacity.
@@ -198,6 +198,11 @@ struct SurfaceConstants {
 	/// Added with the GGX step: the metallic-roughness pair and `normalScale` are three floats that
 	/// every fragment needs, and a fourth alignment slot costs nothing next to a second block.
 	glm::fvec4 surfaceParameters { 0.0f, 0.5f, 1.0f, 0.0f };
+	/// @brief Emissive radiance: `rgb` is the factor, `a` is `emissiveStrength`.
+	///
+	/// The emissive texture, when present, multiplies this factor; the shader adds the result after
+	/// the lit terms and before tonemapping.
+	glm::fvec4 emissive { 0.0f, 0.0f, 0.0f, 0.0f };
 
 	/// @brief Bit of @ref flags that mirrors `MaterialDescription::unlit`.
 	static constexpr std::uint32_t UnlitFlag = 1u;
@@ -255,9 +260,9 @@ struct SurfaceConstants {
 	}
 };
 
-/// @brief The block must stay one 48-byte uniform block, as the shader declares it.
-static_assert(sizeof(SurfaceConstants) == 48,
-			  "SurfaceConstants must stay one 48-byte std140 uniform block");
+/// @brief The block must stay one 64-byte uniform block, as the shader declares it.
+static_assert(sizeof(SurfaceConstants) == 64,
+			  "SurfaceConstants must stay one 64-byte std140 uniform block");
 
 /**
  * @brief The roughness the GGX path refuses to go below.

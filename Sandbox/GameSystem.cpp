@@ -822,7 +822,11 @@ void GameSystem::updateLogic(float deltaSeconds)
 		}
 	}
 	if (sceneState == SceneState::Playing && sceneView) {
-		const float speed = (levelFast ? 1400.0f : 420.0f) * deltaSeconds;
+		// Sponza is roughly 30 world units across; the old 420/1400 values crossed it in a
+		// fraction of a second. These are deliberately walk/run speeds, not fly-through speeds.
+		constexpr float kWalkSpeed = 16.0f;
+		constexpr float kSprintSpeed = 64.0f;
+		const float speed = (levelFast ? kSprintSpeed : kWalkSpeed) * deltaSeconds;
 		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
 		const float right = (levelRight ? 1.0f : 0.0f) - (levelLeft ? 1.0f : 0.0f);
 		const float up = (levelUp ? 1.0f : 0.0f) - (levelDown ? 1.0f : 0.0f);
@@ -864,6 +868,30 @@ void GameSystem::updateLogic(float deltaSeconds)
 
 void GameSystem::advanceHeadless()
 {
+	if (headlessWaitingForScene) {
+		++headlessSceneWaitFrames;
+		if (sceneState == SceneState::Playing) {
+			headlessWaitingForScene = false;
+			Sandbox::log("Headless: scene is playing after %d frame(s)",
+				headlessSceneWaitFrames);
+			return;
+		}
+		if (sceneState == SceneState::None) {
+			// A failed load clears the view and leaves `None`; a wait that cannot ever finish is a
+			// failed harness step, not something to hide behind the frame budget.
+			headlessWaitingForScene = false;
+			Sandbox::log("Headless: scene wait failed after %d frame(s)",
+				headlessSceneWaitFrames);
+			return;
+		}
+		if (headlessSceneWaitLimit > 0 && headlessSceneWaitFrames >= headlessSceneWaitLimit) {
+			headlessWaitingForScene = false;
+			Sandbox::log("Headless: scene wait timed out after %d frame(s)",
+				headlessSceneWaitFrames);
+			return;
+		}
+		return;
+	}
 	if (headlessWait > 0) {
 		--headlessWait;
 		return;
@@ -966,6 +994,16 @@ void GameSystem::advanceHeadless()
 			}
 			case Sandbox::HeadlessStep::Kind::Wait:
 				headlessWait = step.frames;
+				return;
+			case Sandbox::HeadlessStep::Kind::WaitScene:
+				headlessWaitingForScene = true;
+				headlessSceneWaitFrames = 0;
+				headlessSceneWaitLimit = step.frames;
+				return;
+			case Sandbox::HeadlessStep::Kind::Quit:
+				Sandbox::log("Headless: quit requested");
+				std::cout.flush();
+				std::_Exit(0);
 				return;
 			case Sandbox::HeadlessStep::Kind::State:
 				writeGuiState(step.text);

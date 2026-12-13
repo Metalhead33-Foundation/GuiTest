@@ -669,7 +669,8 @@ lands *with its test*, or it does not land.
    surface, the distribution's unit normalization, the Fresnel endpoints and the sRGB anchor
    points; the shader is checked for both new constants. The camera position joined the frame
    block (128 bytes at the time; 208 since step 4 added the light matrix and the shadow
-   parameters) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes).
+   parameters) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes; the
+   material-map and emissive step grew it to 64).
 4. **One directional shadow map.** **Done.** `DirectionalShadowMap` provides the orthographic
    light camera, world-to-shadow coordinates, normal/slope bias and the 3x3 PCF reference;
    `ShadowPass` records the depth-only pipeline/uniform/draw; and the forward pass now binds that
@@ -708,7 +709,7 @@ A forward pass records into a target handed to it; that is enough for a first fr
 | Piece | Contract | Pinned by |
 |---|---|---|
 | `Material::shade`, `SurfaceInputs`, `LightSet`, `DirectionalLight` (`Material/LteShading.hpp`) | Lambert in linear space: `albedo * (1/pi * pow(clamp(N.L, 0, 1), 1) * lightColour + ambient)`, with `unlit` returning `albedo` unchanged. Header-only and device-free | `UnitTests '[shading]'` - eight frozen rows plus the properties |
-| `Material::SurfaceConstants` | The surface function's per-draw constants - the base-colour factor and the unlit flag - in the 32-byte std140 layout the shader's `b1` block declares, plus `inputs()`, which builds the reference's `SurfaceInputs` the way the shader builds its interpolants | a `static_assert`, `[shading]`, `[forwardpass]` |
+| `Material::SurfaceConstants` | The surface function's per-draw constants - base-colour factor, flags, metallic/roughness/normal scale, alpha cutoff and emissive factor/strength - in the 64-byte std140 layout the shader's `b1` block declares, plus `inputs()`, which builds the reference's `SurfaceInputs` the way the shader builds its interpolants | a `static_assert`, `[shading]`, `[forwardpass]` |
 | `Shaders/lambert.vert.hlsl`, `Shaders/lambert.frag.hlsl` | The transcription of `shade`, compiled by `ShaderGen` into the library (`embeddedShader("lambert.frag")`). `column_major` is stated so the uploaded bytes are glm's `mat4` on every backend | `[shader][embedded]` (valid SPIR-V, cross-compiles) and `[shading]` (its constants agree with the header's) |
 | `Gfx::ForwardPass`, `FrameUniforms`, `frameUniformsOf` (`GFX/LteForwardPass.hpp`) | The pass: `BeginRenderPass` -> `SetViewport` -> `BindPipeline` -> `BindVertexBuffer` -> `BindIndexBuffer` -> `BindUniformBuffer(0)` -> `BindUniformBuffer(1)` -> `DrawIndexedTriangles` -> `EndRenderPass`, into the `RenderTarget` it is handed | `UnitTests '[forwardpass]'` |
 

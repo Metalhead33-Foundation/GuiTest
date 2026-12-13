@@ -421,6 +421,10 @@ the same `GuiScene` the window uses. Each `state` step writes the widget tree as
 script what the focus chain does, since Tab and Space cannot be expressed as typed characters.
 `drag` is `[fromX, fromY, toX, toY]`: a press, eight interpolated motions and a release, which is
 what a divider, a slider thumb or a scroll thumb needs.
+`waitScene` blocks until the 3D scene reports `Playing` instead of guessing a frame count; its
+optional value is a frame budget (default 120000). `quit` ends the run immediately, and a final
+unconsumed list still exits after the frame capture is written. The Sponza example is
+`headless/sponza.json`:
 A chord names its printable key: `ctrl+a`, `ctrl+c`, `ctrl+x`, `ctrl+v` are the text field's
 select-all / copy / cut / paste, and `shift+left` (and the other arrows, Home and End) extend the
 selection. `headless/focus.json` is the example: it opens Settings, walks the chain, activates a

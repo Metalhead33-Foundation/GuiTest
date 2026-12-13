@@ -263,7 +263,32 @@ struct GltfCamera {
 	std::string name;
 };
 
-/** @brief One node of the scene graph. */
+/** @brief The punctual light types glTF's `KHR_lights_punctual` declares. */
+enum class GltfLightKind : std::uint8_t {
+	Directional, ///< Infinite-distance directional light.
+	Point,       ///< Point light, attenuated by distance.
+	Spot         ///< Cone-shaped light.
+};
+
+/** @brief One `KHR_lights_punctual` light, in the document's units. */
+struct GltfLight {
+	/// @brief Light type.
+	GltfLightKind kind = GltfLightKind::Point;
+	/// @brief Linear RGB colour.
+	glm::vec3 colour { 1.0f };
+	/// @brief Candela (point/spot) or lux (directional).
+	float intensity = 1.0f;
+	/// @brief Cut-off range; `0` means infinite.
+	float range = 0.0f;
+	/// @brief Inner cone angle in radians (spot only).
+	float innerConeRadians = 0.0f;
+	/// @brief Outer cone angle in radians (spot only).
+	float outerConeRadians = 0.0f;
+	/// @brief Name from the document, empty when absent.
+	std::string name;
+};
+
+/// @brief One node of the scene graph.
 struct GltfNode {
 	/// @brief Node name from the document, empty when absent.
 	std::string name;
@@ -279,6 +304,8 @@ struct GltfNode {
 	std::uint32_t mesh = Material::NoIndex;
 	/// @brief Camera attached to this node, or @ref Material::NoIndex.
 	std::uint32_t camera = Material::NoIndex;
+	/// @brief Punctual light attached to this node, or @ref Material::NoIndex.
+	std::uint32_t light = Material::NoIndex;
 	/// @brief Skin deforming this node's mesh, or @ref Material::NoIndex.
 	std::uint32_t skin = Material::NoIndex;
 	/// @brief Whether `EXT_mesh_gpu_instancing` supplies per-instance data for this node.
@@ -348,6 +375,8 @@ struct GltfAsset {
 	std::vector<std::string> extensionsUsed;
 	/// @brief Materials, in the unified model.
 	std::vector<Material::MaterialDescription> materials;
+	/// @brief Punctual lights declared by `KHR_lights_punctual`.
+	std::vector<GltfLight> lights;
 	/// @brief Samplers, in the unified model.
 	std::vector<Material::SamplerDescription> samplers;
 	/// @brief Textures: image plus sampler.

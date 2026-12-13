@@ -221,6 +221,15 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
 		} else if (entry.contains("wait")) {
 			step.kind = HeadlessStep::Kind::Wait;
 			step.frames = std::max(1, entry.value("wait", 1));
+		} else if (entry.contains("waitScene")) {
+			step.kind = HeadlessStep::Kind::WaitScene;
+			// The value is an optional frame budget; `true` uses the default, a number overrides it,
+			// and zero means "until the process ends or the scene reports a failure".
+			const auto& value = entry["waitScene"];
+			step.frames = value.is_number_integer()
+				? std::max(0, value.get<int>()) : 120000;
+		} else if (entry.contains("quit")) {
+			step.kind = HeadlessStep::Kind::Quit;
 		} else if (entry.contains("state")) {
 			step.kind = HeadlessStep::Kind::State;
 			step.text = stringOf(entry, "state", std::string("state"));
