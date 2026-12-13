@@ -137,7 +137,7 @@ private:
 	static_assert(sizeof(Uniforms) == 32, "the grade block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Pipeline pipeline_;
+	Lotte::Pipeline pipeline_;
 	Sampler sampler_;
 	/// @brief Identity 3D cube bound at slot 1 when no LUT is supplied (a declared binding
 	/// must always have a descriptor, even when the shader never samples it).

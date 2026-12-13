@@ -259,9 +259,9 @@ TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passe
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
 
-	// Three downsample passes, two combines, the tonemap and the resolve: seven brackets, each with
-	// exactly one fullscreen draw.
-	const std::size_t expectedPasses = 3u + 2u + 2u;
+	// Three downsample passes, two combines, the full-resolution scene+bloom composite, the tonemap
+	// and the resolve: eight brackets, each with exactly one fullscreen draw.
+	const std::size_t expectedPasses = 3u + 2u + 1u + 2u;
 	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == expectedPasses);
 	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == expectedPasses);
 	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == expectedPasses);

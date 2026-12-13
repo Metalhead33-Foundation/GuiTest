@@ -169,6 +169,15 @@ float3 linearToSrgb(float3 value) {
     return pow(saturate(value), 1.0 / 2.2);
 }
 
+float3 outputColour(float3 linearRadiance, uint hdr) {
+    // The HDR chain tonemaps linear radiance exactly once. The legacy RGBA8 surface has no such
+    // pass, so it asks for the sRGB encode here instead.
+    if (hdr != 0u) {
+        return linearRadiance;
+    }
+    return linearToSrgb(linearRadiance);
+}
+
 float4 main(VsOutput input) : SV_Target {
     const float3 baseSample = srgbToLinear(baseColourTexture.Sample(baseSampler, input.uv).rgb);
     const float3 albedo = saturate(surface.baseColour.rgb * baseSample * input.colour.rgb);
@@ -190,7 +199,7 @@ float4 main(VsOutput input) : SV_Target {
     if (surface.flags.x != 0) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
-        return float4(linearToSrgb(albedo + emissive), opacity);
+        return float4(outputColour(albedo + emissive, surface.flags.w), opacity);
     }
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
@@ -295,6 +304,6 @@ float4 main(VsOutput input) : SV_Target {
         radiance += (lightDiffuse + lightSpecular) *
             (lightNdotL * attenuation * intensity);
     }
-    return float4(linearToSrgb(radiance + emissive), opacity);
+    return float4(outputColour(radiance + emissive, surface.flags.w), opacity);
 }
 

@@ -186,6 +186,8 @@ struct MaterialSample {
  * The fragment shader declares these as `cbuffer Surface : register(b1) { float4 baseColour;
  * uint4 flags; float4 surfaceParameters; float4 emissive; }` - 64 bytes, std140-aligned, which is
  * what `Kld::UniformBufferBindingLayout` names and what @ref Lotte::Gfx::ForwardPass uploads.
+ * `flags.w` is reserved for the target's output contract: `0` writes display-referred sRGB (the
+ * legacy RGBA8 surface), `1` writes linear HDR radiance for the post chain.
  */
 struct SurfaceConstants {
 	/// @brief Linear base-colour factor; `rgb` is the albedo multiplier, `a` the opacity.
@@ -208,6 +210,8 @@ struct SurfaceConstants {
 	static constexpr std::uint32_t UnlitFlag = 1u;
 	/// @brief Bit of @ref flags that enables the alpha cut-out test.
 	static constexpr std::uint32_t AlphaTestFlag = 2u;
+	/// @brief Value of `flags.w` that asks the shader to write linear HDR radiance instead of sRGB.
+	static constexpr std::uint32_t HdrOutputFlag = 1u;
 
 	/**
 	 * @brief The alpha reference from @ref surfaceParameters (`w`).

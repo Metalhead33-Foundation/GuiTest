@@ -156,7 +156,7 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->lutStrength = settings.lutStrength;
 		uniformData_->toneMap = static_cast<std::uint32_t>(settings.toneMap);
 		uniformData_->lutEnabled = settings.lutEnabled ? 1u : 0u;
-		uniformData_->flipV = conventions_.yDown() ? 1.0f : 0.0f;
+		uniformData_->flipV = conventions_.yDown() ? 0.0f : 1.0f;
 		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
 		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
 		// that long.

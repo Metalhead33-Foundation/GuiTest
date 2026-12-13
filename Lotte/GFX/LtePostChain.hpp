@@ -268,12 +268,12 @@ public:
 	 * @brief Records the whole chain: one bright pass, `levelCount - 1` downsamples, then the
 	 *        combine walk back up.
 	 * @param scene The HDR scene's colour image (a render target's colour image, or a texture).
-	 * @return The composited image's handle; its size is level 0's.
+	 * @return The scene-plus-bloom composite's handle; its size is the scene's.
 	 * @throws std::logic_error When the pass is invalid.
 	 *
-	 * Every level opens its own `RenderTarget` pass, so the returned handle is sampleable exactly
-	 * like any other render-target colour image - the Kaldi backends bind an image where a texture
-	 * is expected.
+	 * The mip chain stores only the bright contribution. The final pass mixes the original scene
+	 * with that contribution by @ref BloomSettings::intensity, so the tonemap receives the complete
+	 * radiance image rather than just the glow.
 	 */
 	Kld::HandleId record(Kld::HandleId scene);
 
@@ -301,6 +301,10 @@ private:
 	/// @brief One 32-byte block per level; created once, so a frame allocates no buffer.
 	std::array<Buffer, BloomSettings::MaximumLevels> buffers_;
 	std::array<std::shared_ptr<BloomUniforms>, BloomSettings::MaximumLevels> bufferData_;
+	/// @brief Full-resolution scene-plus-bloom image the tonemap reads.
+	RenderTarget composite_;
+	Buffer compositeBuffer_;
+	std::shared_ptr<BloomUniforms> compositeData_;
 	std::uint8_t levelCount_ = 0;
 	Kld::HandleId bloomTexture_ = 0;
 };
@@ -366,7 +370,7 @@ private:
 	static_assert(sizeof(Uniforms) == 32, "the AA block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Pipeline pipeline_;
+	Lotte::Pipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

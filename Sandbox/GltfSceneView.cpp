@@ -117,6 +117,42 @@ glm::mat4 localTransform(const Lotte::Asset::GltfNode& node)
 		* glm::scale(glm::mat4(1.0f), node.scale);
 }
 
+/** @brief Applies one material's fixed-function state before its draw. */
+void applyMaterialState(Lotte::CommandBuffer& commands,
+						const Lotte::Material::RenderState& state)
+{
+	// The OpenGL backend does not expose a dynamic rasterizer-state command (its cull mode is a
+	// pipeline field), so this first cache entry only carries the dynamic depth and blend half.
+	// The pipeline cache that owns the cull variants is the next tier; depth/blend are enough to
+	// make the material states functional today.
+	Kld::OpSetDepthStencilState depth {};
+	depth.depthTestEnabled = state.depth.testEnabled;
+	depth.depthWriteEnabled = state.depth.writeEnabled;
+	depth.depthCompare = state.depth.compare;
+	depth.stencilTestEnabled = false;
+	depth.front.compareOp = Kld::CompareOp::AlwaysPass;
+	depth.front.failOp = Kld::StencilOp::Keep;
+	depth.front.passOp = Kld::StencilOp::Keep;
+	depth.front.depthFailOp = Kld::StencilOp::Keep;
+	depth.back = depth.front;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+		{ .opSetDepthStencilState = depth } });
+
+	Kld::OpSetBlendState blend {};
+	blend.enabled = state.blend.enabled;
+	blend.srcColor = state.blend.srcColour;
+	blend.dstColor = state.blend.dstColour;
+	blend.colorOp = state.blend.colourOp;
+	blend.srcAlpha = state.blend.srcAlpha;
+	blend.dstAlpha = state.blend.dstAlpha;
+	blend.alphaOp = state.blend.alphaOp;
+	blend.colorWriteMask = state.colourWriteMask;
+	blend.alphaToCoverage = false;
+	blend.logicalOpEnabled = false;
+	blend.logicalOp = Kld::LogicalBlendOp::And;
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blend } });
+}
+
 /** @brief A neutral material surface block. */
 Lotte::Material::SurfaceConstants surfaceOf(const Lotte::Material::MaterialDescription& material)
 {
@@ -134,6 +170,8 @@ Lotte::Material::SurfaceConstants surfaceOf(const Lotte::Material::MaterialDescr
 		surface.flags.y |= Lotte::Material::SurfaceConstants::AlphaTestFlag;
 	if (Lotte::Material::textureAt(material, Lotte::Material::TextureSlot::Occlusion).isBound())
 		surface.flags.z = 1u;
+	// This view renders into the RGBA16F scene target; the HDR chain owns the display transform.
+	surface.flags.w = Lotte::Material::SurfaceConstants::HdrOutputFlag;
 	return surface;
 }
 
@@ -151,7 +189,8 @@ GltfSceneView::GltfSceneView()
 
 bool GltfSceneView::isValid() const noexcept
 {
-	return context_ != nullptr && target_.isValid() && pass_.isValid();
+	return context_ != nullptr && target_.isValid() && hdr_ && hdr_->isValid() && pass_.isValid()
+		&& !progress_.failed;
 }
 
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
@@ -165,15 +204,30 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	description.width = width;
 	description.height = height;
 	description.colorFormat = Kld::TextureFormat::RGBA8U;
-	description.depth = true;
-	description.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	description.depth = false;
 	description.sampleable = true;
-	description.clearColor = glm::fvec4(0.42f, 0.47f, 0.55f, 1.0f);
+	description.clearColor = glm::fvec4(0.02f, 0.025f, 0.035f, 1.0f);
 	view->target_ = Lotte::Gfx::RenderTarget::create(context.resources(), description);
 	if (!view->target_.isValid()) {
-		view->fail("the render target could not be created");
+		view->fail("the display target could not be created");
 		return view;
 	}
+	Lotte::Gfx::HdrChainDescription hdrDescription;
+	hdrDescription.width = width;
+	hdrDescription.height = height;
+	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
+		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
+	if (!view->hdr_ || !view->hdr_->isValid()) {
+		view->fail("the HDR chain could not be created");
+		return view;
+	}
+	// ACES compresses the highlight shoulder instead of letting the sRGB encode clip it, which is
+	// what turned the first HDR-less pass into a nearly uniform white wall. Exposure stays below
+	// one so the authored albedo and the lamp falloff still read as contrast rather than haze.
+	view->grade_.exposure = 0.95f;
+	view->grade_.toneMap = Lotte::Gfx::ToneMap::Aces;
+	view->grade_.outputSrgb = true;
+	view->grade_.lutEnabled = false;
 
 	const Lotte::Gfx::VertexLayout layout = sceneLayout();
 	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
@@ -215,6 +269,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the shadow pass could not be created");
 		return view;
 	}
+	view->buildFrameGraph();
 
 	view->camera_ = std::make_unique<SceneCamera>();
 	view->camera_->position = glm::fvec3(-8.80743f, 1.592219f, -0.858258f);
@@ -223,7 +278,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->camera_->pitch = 0.1956f;
 	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.4f, 0.85f, 0.3f, 0.0f));
 	view->frame_.lightColour = glm::fvec4(2.5f, 2.4f, 2.2f, 0.0f);
-	view->frame_.ambient = glm::fvec4(1.35f, 1.40f, 1.55f, 0.0f);
+	view->frame_.ambient = glm::fvec4(0.75f, 0.79f, 0.88f, 0.0f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
 
 	view->residency_.setBudget(Euph::Asset::BudgetKind::CpuBytes, view->cpuBudget_);
@@ -329,6 +384,7 @@ struct GltfSceneView::MaterialDraw {
 	std::unique_ptr<MeshData> mesh;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> uploaded;
 	Lotte::Material::SurfaceConstants surface;
+	Lotte::Material::RenderState state;
 	MaterialTextures textures;
 	std::vector<DrawItem> items;
 	bool drawable = true;
@@ -530,7 +586,9 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				const Lotte::Material::MaterialDescription& material =
 					source.asset.materials[materialIndex];
 				draw->surface = surfaceOf(material);
-				draw->drawable = material.alphaMode != Lotte::Material::AlphaMode::Blend;
+				draw->state = material.state;
+				// Blended materials are drawn after the opaque queue; they are not dropped anymore.
+				draw->drawable = true;
 				draw->textures.baseColour = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::BaseColour);
 				draw->textures.metallicRoughness = textureForMaterial(source, materialIndex,
@@ -988,6 +1046,60 @@ void GltfSceneView::update(float deltaSeconds)
 }
 
 
+void GltfSceneView::buildFrameGraph()
+{
+	frameGraph_.reset();
+	const std::uint32_t width = target_.width();
+	const std::uint32_t height = target_.height();
+	const std::uint32_t sceneBytes = width * height * 8u;
+	const std::uint32_t outputBytes = width * height * 4u;
+	const std::uint32_t shadowBytes = 1024u * 1024u * 8u;
+
+	Lotte::Gfx::FrameGraphResourceDesc shadow;
+	shadow.name = "shadow-map";
+	shadow.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
+	shadow.bytes = shadowBytes;
+	const auto shadowId = frameGraph_.declareResource(shadow);
+
+	Lotte::Gfx::FrameGraphResourceDesc scene;
+	scene.name = "scene-hdr";
+	scene.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
+	scene.bytes = sceneBytes;
+	const auto sceneId = frameGraph_.declareResource(scene);
+
+	Lotte::Gfx::FrameGraphResourceDesc output;
+	output.name = "present";
+	output.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
+	output.bytes = outputBytes;
+	output.external = true;
+	const auto outputId = frameGraph_.declareResource(output);
+
+	Lotte::Gfx::FrameGraphPassDesc shadowPass;
+	shadowPass.name = "shadow";
+	shadowPass.writes = { shadowId };
+	frameGraph_.addPass(shadowPass);
+
+	Lotte::Gfx::FrameGraphPassDesc scenePass;
+	scenePass.name = "scene";
+	scenePass.reads = { shadowId };
+	scenePass.writes = { sceneId };
+	frameGraph_.addPass(scenePass);
+
+	Lotte::Gfx::FrameGraphPassDesc postPass;
+	postPass.name = "post";
+	postPass.reads = { sceneId };
+	postPass.writes = { outputId };
+	postPass.sideEffects = true;
+	frameGraph_.addPass(postPass);
+
+	if (!frameGraph_.compile()) {
+		std::string message = "the frame graph could not be compiled";
+		for (const std::string& reason : frameGraph_.errors())
+			message += "; " + reason;
+		fail(std::move(message));
+	}
+}
+
 void GltfSceneView::resize(glm::uvec2 targetSize)
 {
 	if (targetSize.x == 0 || targetSize.y == 0 || !context_)
@@ -998,6 +1110,14 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	target_ = Lotte::Gfx::RenderTarget::create(context_->resources(), description);
 	if (!target_.isValid())
 		fail("the resized render target could not be created");
+	Lotte::Gfx::HdrChainDescription hdrDescription;
+	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
+	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
+	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
+		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
+	if (!hdr_ || !hdr_->isValid())
+		fail("the resized HDR chain could not be created");
+	buildFrameGraph();
 	++revision_;
 }
 
@@ -1046,23 +1166,11 @@ void GltfSceneView::render()
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
 	// The scene pass is opaque; the GUI's own flush sets its blend state again afterwards.
 
-	// Clear explicitly instead of making the first material's pass do it. If every material draw
-	// is skipped (a partially resident batch, a zero-index mesh) the target would otherwise keep
-	// its uninitialised black contents, and the root presentation would show a black window with
-	// no indication that the clear itself is the part that failed.
-	{
-		Lotte::Gfx::RenderPassOptions clearOptions;
-		clearOptions.clearColor = true;
-		clearOptions.clearDepth = true;
-		Lotte::Gfx::RenderPassScope clearPass = target_.beginPass(commands, clearOptions);
-	}
-
-	// Upload the punctual-light block once per frame; the pass binds it for every draw.
-	pass_.setLights(lights_);
-
-	// Render the directional shadow casters before the forward pass. The shadow target is a
-	// depth-only image; its colour attachment exists only because Kaldi's target contract needs one.
+	// The graph and the drawing both use the camera frustum, so it is computed once.
 	const Elv::Util::Frustum frustum = camera.frustum();
+
+	// The shadow pass clears its own target on the first caster, or explicitly when there is none.
+	const auto recordShadow = [&] {
 	if (shadowPass_.isValid() && shadowTarget_.isValid()) {
 		bool firstShadow = true;
 		for (const auto& holder : draws_) {
@@ -1089,6 +1197,22 @@ void GltfSceneView::render()
 			(void)clearPass;
 		}
 	}
+	};
+
+	const auto recordScene = [&] {
+	// Clear explicitly instead of making the first material's pass do it. If every material draw
+	// is skipped (a partially resident batch, a zero-index mesh) the target would otherwise keep
+	// its uninitialised black contents, and the root presentation would show a black window with
+	// no indication that the clear itself is the part that failed.
+	{
+		Lotte::Gfx::RenderPassOptions clearOptions;
+		clearOptions.clearColor = true;
+		clearOptions.clearDepth = true;
+		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
+	}
+
+	// Upload the punctual-light block once per frame; the pass binds it for every draw.
+	pass_.setLights(lights_);
 
 	std::uint32_t drawnItems = 0;
 	for (const auto& holder : draws_) {
@@ -1111,16 +1235,67 @@ void GltfSceneView::render()
 		for (const DrawItem& item : draw.items) {
 			if (Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
 				continue;
+			applyMaterialState(commands, draw.state);
 			Lotte::Gfx::RenderPassOptions options;
 			options.clearColor = false;
 			options.clearDepth = false;
-			pass_.record(target_, frame_, draw.surface, mesh, item.range,
+			pass_.record(hdr_->sceneTarget(), frame_, draw.surface, mesh, item.range,
 				shadowTarget_.isValid() ? shadowTarget_.depthImage().id() : Kld::HandleId{ 0 },
 				textures, options);
 			++drawnItems;
 		}
 	}
 	(void)drawnItems;
+	};
+
+	// The frame graph's compiled order drives the three renderer-owned passes. The HDR chain's
+	// internal bloom/tonemap/AA order is its own compiled plan; this graph is the outer frame.
+	const auto recordPost = [&] {
+	// The post chain's targets have no depth attachment. The scene pass left depth testing enabled;
+	// a fullscreen resolve with depth test on and no depth buffer draws nothing on several backends.
+	Kld::OpSetDepthStencilState depthOff {};
+	depthOff.depthTestEnabled = false;
+	depthOff.depthWriteEnabled = false;
+	depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
+	depthOff.stencilTestEnabled = false;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+		{ .opSetDepthStencilState = depthOff } });
+	Kld::OpSetBlendState opaquePost {};
+	opaquePost.enabled = false;
+	opaquePost.srcColor = Kld::BlendFactor::One;
+	opaquePost.dstColor = Kld::BlendFactor::Zero;
+	opaquePost.colorOp = Kld::BlendOp::Add;
+	opaquePost.srcAlpha = Kld::BlendFactor::One;
+	opaquePost.dstAlpha = Kld::BlendFactor::Zero;
+	opaquePost.alphaOp = Kld::BlendOp::Add;
+	opaquePost.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+	opaquePost.alphaToCoverage = false;
+	opaquePost.logicalOpEnabled = false;
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
+
+	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
+	// root presents. This is the single place the linear pipeline becomes display-referred.
+	hdr_->resolve(grade_, target_);
+	};
+
+	const std::span<const std::uint32_t> order = frameGraph_.executionOrder();
+	if (order.empty()) {
+		recordShadow();
+		recordScene();
+		recordPost();
+	} else {
+		for (const std::uint32_t pass : order) {
+			if (pass >= frameGraph_.passes().size())
+				continue;
+			const std::string& name = frameGraph_.passes()[pass].name;
+			if (name == "shadow")
+				recordShadow();
+			else if (name == "scene")
+				recordScene();
+			else if (name == "post")
+				recordPost();
+		}
+	}
 }
 
 } // namespace Sandbox

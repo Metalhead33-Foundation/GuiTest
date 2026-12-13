@@ -28,8 +28,10 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
@@ -136,6 +138,9 @@ private:
 	Lotte::Gfx::KaldiContext* context_ = nullptr;
 	Elv::Io::System* io_ = nullptr;
 	Lotte::Gfx::RenderTarget target_;
+	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	Lotte::Gfx::GradeSettings grade_ {};
+	Lotte::Gfx::LinearFrameGraph frameGraph_;
 	Lotte::Gfx::ForwardPass pass_;
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
@@ -180,6 +185,7 @@ private:
 	void parseSources();
 	void createDrawsAndBuildUnits();
 	void collectLights();
+	void buildFrameGraph();
 	void queueTextures();
 	void buildOneUnit();
 	void pumpGpu();

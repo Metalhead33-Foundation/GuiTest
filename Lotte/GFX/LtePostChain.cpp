@@ -385,6 +385,20 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 		levelWidth = description.width;
 		levelHeight = description.height;
 	}
+	// The final composite is at the scene's extent, not level 0's half extent: the tonemap and AA
+	// stages both expect a full-resolution image.
+	RenderTargetDescription composite;
+	composite.width = width;
+	composite.height = height;
+	composite.colorFormat = Kld::TextureFormat::RGBA16F;
+	composite.depth = false;
+	composite.sampleable = true;
+	pass.composite_ = RenderTarget::create(factory, composite);
+	pass.compositeData_ = std::make_shared<BloomUniforms>();
+	pass.compositeData_->weight = std::clamp(settings.intensity, 0.0f, 1.0f);
+	pass.compositeBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
+		pass.compositeData_.get(), pass.compositeData_);
 	return pass;
 }
 
@@ -448,7 +462,26 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 		recordLevel(level - 1, 2, accumulator, downPoly_[level - 1].colorImage().id());
 		accumulator = upPoly_[level - 1].colorImage().id();
 	}
-	bloomTexture_ = accumulator;
+	// The mip chain is the bright contribution only. Add it back to the scene at the configured
+	// intensity, in a full-resolution target, so the tonemap sees the complete radiance image.
+	{
+		CommandBuffer& commands = factory_->commands();
+		RenderPassScope pass = composite_.beginPass(commands);
+		setTargetViewport(commands, composite_, factory_->conventions());
+		commands.push({ Kld::Opcode::BindPipeline,
+			{ .opBindPipeline = { combinePipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 1, accumulator, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindSampler,
+			{ .opBindSampler = { 0, sampler_.id() } } });
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 0, compositeBuffer_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(BloomUniforms)) } } });
+		recordFullscreenDraw(commands);
+	}
+	bloomTexture_ = composite_.colorImage().id();
 	return bloomTexture_;
 }
 
