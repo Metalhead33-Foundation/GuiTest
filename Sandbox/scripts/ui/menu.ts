@@ -5,9 +5,9 @@
 // and `showTooltipAlways` in one entry.
 
 import System = require('System');
-import * as Layout from 'lib/layout';
-import * as Localization from 'lib/localization';
-import * as Screens from 'ui/screens';
+import * as Layout from '../lib/layout';
+import * as Localization from '../lib/localization';
+import * as Screens from './screens';
 
 interface MenuEntry extends Screens.ButtonEntry {
     key: string;

@@ -4,6 +4,7 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
+#include <Lotte/Gui/Controls/LteWidgetAnimation.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/Gui/Controls/LteTreeView.hpp>
 #include <Lotte/Gui/Models/LteItemModel.hpp>
@@ -109,6 +110,65 @@ TEST_CASE("A non-looping label stops at the last frame and emits once", "[gui][l
 	label.clearAnimation();
 	CHECK_FALSE(label.hasAnimation());
 	CHECK(label.animationFrame() == -1);
+}
+
+TEST_CASE("A widget animation graph drives several labels together", "[gui][label][animation][widget]")
+{
+	const std::vector<TextureCoordDuo> two = frames();
+	auto graphA = std::make_shared<LabelAnimationGraph>();
+	auto graphB = std::make_shared<LabelAnimationGraph>();
+	for (const auto& graph : { graphA, graphB }) {
+		graph->addState("idle", { two[0] }, 10.0f, true);
+		graph->addState("run", { two[1] }, 0.1f, true);
+	}
+	auto labelA = std::make_shared<Label>();
+	auto labelB = std::make_shared<Label>();
+	labelA->setAnimationGraph(graphA);
+	labelB->setAnimationGraph(graphB);
+
+	WidgetAnimationGraph scene;
+	int entered = 0;
+	WidgetAnimationState idle;
+	idle.name = "idle";
+	idle.labels = { { labelA, "idle" }, { labelB, "idle" } };
+	idle.enter = { [&entered] { ++entered; } };
+	scene.addState(std::move(idle));
+	WidgetAnimationState run;
+	run.name = "run";
+	run.labels = { { labelA, "run" }, { labelB, "run" } };
+	run.enter = { [&entered] { ++entered; } };
+	scene.addState(std::move(run));
+	bool start = false;
+	scene.addTransition("idle", "run", [&start] { return start; });
+
+	REQUIRE(scene.setState("idle"));
+	scene.play();
+	CHECK(graphA->currentState() == "idle");
+	CHECK(graphB->currentState() == "idle");
+	CHECK(graphA->playing());
+	CHECK(graphB->playing());
+	CHECK(entered == 1);
+
+	// One predicate moves both labels; the scene does not need to know how many there are.
+	start = true;
+	scene.advance(0.016f);
+	CHECK(scene.currentState() == "run");
+	CHECK(graphA->currentState() == "run");
+	CHECK(graphB->currentState() == "run");
+	CHECK(entered == 2);
+
+	// A state with a duration reports its finish once and can stop the clock.
+	WidgetAnimationState timed;
+	timed.name = "timed";
+	timed.seconds = 0.1f;
+	scene.addState(std::move(timed));
+	int finished = 0;
+	scene.stateFinished.connect([&finished](const std::string&) { ++finished; });
+	REQUIRE(scene.setState("timed"));
+	scene.play();
+	scene.advance(0.11f);
+	CHECK(finished == 1);
+	CHECK_FALSE(scene.playing());
 }
 
 TEST_CASE("A label can run a branching animation graph", "[gui][label][animation][graph]")

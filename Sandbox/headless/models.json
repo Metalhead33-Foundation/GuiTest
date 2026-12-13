@@ -43,6 +43,23 @@
         { "wait": 5 },
         { "state": "04-reversed" },
         { "frame": "04-reversed" },
+
+        { "click": [70, 296] },
+        { "wait": 2 },
+        { "key": "9" },
+        { "wait": 5 },
+        { "state": "05-composite-focus" },
+        { "frame": "05-composite-focus" },
+
+        { "click": [392, 339] },
+        { "wait": 5 },
+        { "state": "06-child-removed" },
+        { "frame": "06-child-removed" },
+
+        { "click": [208, 296] },
+        { "wait": 5 },
+        { "state": "07-plus-gone" },
+        { "frame": "07-plus-gone" },
         { "wait": 2 }
     ]
 }

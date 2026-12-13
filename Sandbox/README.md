@@ -109,7 +109,9 @@ volume or an MML string.
 `Sandbox.pro` runs `tsc` into the shadow build's `scripts/` directory; there is no
 copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
 `typescript`, a `tsc` on `PATH` is the fallback, and `qmake Sandbox.pro TSC=/path/to/tsc`
-overrides both. `npm run typecheck` runs the same project with `--noEmit`.
+overrides both. `npm run typecheck` runs the same project with `--noEmit`. Module imports
+use the CommonJS relative forms (`./screens`, `../lib/layout`); the loader resolves them
+against the importing module and also supplies `__filename`/`__dirname`.
 
 The **Help > Models** screen is the delegation demo. Its list is a `GUI.ListModel`: a native
 `AbstractListModel` whose every virtual call lands in the screen's closures, and whose
@@ -118,7 +120,9 @@ policy is `scroll` by default (clipped rows, wheel/keys scroll); the "Truncate t
 check box switches it to `truncate`, which clips and shows only the complete rows without
 moving the viewport. Below it is a `GUI.Widget` composed of a `TextInput` and two `CheckBox`es
 created with `attach: false`; the scene sees one widget and forwards its clicks to the child
-under the pointer.
+under the pointer. Clicking the stepper's editor focuses it (the `05-composite-focus` capture
+types into it), and "Remove the + step" exercises the live child list: the check box leaves
+the composite and the remaining `-` still works.
 [`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module/build contract;
 [`docs/gui/DELEGATION.md`](../docs/gui/DELEGATION.md) is the model/composite bridge.
 

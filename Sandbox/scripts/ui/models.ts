@@ -8,14 +8,16 @@
 //   are forwarded to the child under the pointer.
 
 import * as GUI from 'GUI';
-import { t } from 'lib/localization';
-import { screens, addLabel, addButton } from 'ui/screens';
+import { t } from '../lib/localization';
+import { screens, addLabel, addButton } from './screens';
 
 const initialRows = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'];
 
 let rows = initialRows.slice();
 let model: GUI.ListModel;
 let editor: GUI.TextInput;
+let stepper: GUI.Widget;
+let plusButton: GUI.CheckBox;
 let value = 0;
 
 function renderValue(): void {
@@ -80,6 +82,7 @@ export function build(): void {
     const plus = new GUI.CheckBox({
         x: 236, y: 352, width: 48, height: 36, text: '+', attach: false
     });
+    plusButton = plus;
     minus.onChange = (checked: boolean) => {
         if (!checked) return;
         value -= 1;
@@ -92,10 +95,11 @@ export function build(): void {
         renderValue();
         plus.checked = false;
     };
-    const stepper = new GUI.Widget({
+    const stepperWidget = new GUI.Widget({
         x: 48, y: 352, width: 236, height: 36,
         children: [editor, minus, plus]
     });
+    stepper = stepperWidget;
     screen.widgets.push(stepper);
 
     addButton(screen, 'models_reverse',
@@ -103,5 +107,12 @@ export function build(): void {
         { enabled: true, onClick: () => {
             rows = rows.slice().reverse();
             model.reset();
+        } });
+    addButton(screen, 'models_remove_step',
+        { x: 380, y: 408, width: 220, height: 32 },
+        { enabled: true, onClick: () => {
+            // Exercises the dynamic child list: the composite keeps working with one fewer
+            // child, and the removed check box is no longer part of its hit-test path.
+            stepper.removeChild(plusButton);
         } });
 }

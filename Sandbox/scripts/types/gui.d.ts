@@ -352,10 +352,12 @@ export interface WidgetOptions extends CanvasRect {
  */
 export class Widget implements WidgetHandle {
     hidden: boolean;
-    readonly children: WidgetHandle[];
+    children: WidgetHandle[];
     onClick: ((offsetX: number, offsetY: number, button: number, state: number,
                clicks: number) => boolean) | null;
     constructor(options?: WidgetOptions);
     remove(): void;
+    /** Removes one child from the composite; true when it was in the list. */
+    removeChild(child: WidgetHandle): boolean;
 }
 

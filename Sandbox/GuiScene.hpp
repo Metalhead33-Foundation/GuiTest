@@ -504,6 +504,13 @@ public:
 	 * per-class entry.
 	 */
 	void addWidget(std::shared_ptr<Lotte::Gui::Widget> widget);
+	/**
+	 * @brief Re-applies the scene's services to a widget subtree.
+	 *
+	 * A composite that replaces its child array calls this so the new text fields get the
+	 * measurer/painter and the pop-up host, exactly as if they had entered through `addWidget`.
+	 */
+	void refreshWidgetServices(Lotte::Gui::Widget& widget);
 
 	/// @name Text painted by Lotte controls
 	///@{

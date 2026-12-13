@@ -193,6 +193,79 @@ TEST_CASE("Polling event loop executes commands and dispatches readiness", "[pla
 	CHECK_FALSE(loop->running());
 }
 
+TEST_CASE("Polling event loop fires, repeats and cancels per-handle timers", "[platform][eventloop][timer]")
+{
+	using Loop = Elv::Util::PollingEventLoop;
+	struct TimerLatch {
+		std::atomic<int> count { 0 };
+		std::promise<Loop::TimerEvent> first;
+	};
+	auto timerFired = +[](void* userData, const Loop::TimerEvent& event) {
+		auto* latch = static_cast<TimerLatch*>(userData);
+		if (latch->count.fetch_add(1) == 0) {
+			try {
+				latch->first.set_value(event);
+			} catch (...) {
+				// The one-shot value was already published.
+			}
+		}
+	};
+
+	auto loop = Euph::Platform::createPollingEventLoop();
+	REQUIRE(loop != nullptr);
+	REQUIRE(loop->isValid());
+
+	TimerLatch oneShot;
+	auto first = oneShot.first.get_future();
+	const auto id = loop->addTimer(Elv::Io::InvalidNativeHandle, 10ms,
+		{ timerFired, &oneShot });
+	REQUIRE(id != 0);
+	REQUIRE(first.wait_for(2s) == std::future_status::ready);
+	const Loop::TimerEvent event = first.get();
+	CHECK(event.id == id);
+	CHECK(event.handle == Elv::Io::InvalidNativeHandle);
+	CHECK(oneShot.count.load() == 1);
+
+	// A repeating timer keeps firing until it is cancelled. Cancel from this thread; the loop
+	// marshals the change and the callback runs on the loop thread.
+	TimerLatch repeating;
+	const auto repeatingId = loop->addTimer(Elv::Io::InvalidNativeHandle, 5ms,
+		{ timerFired, &repeating }, 10ms);
+	REQUIRE(repeatingId != 0);
+	const auto deadline = std::chrono::steady_clock::now() + 2s;
+	while (repeating.count.load() < 2 && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(2ms);
+	}
+	CHECK(repeating.count.load() >= 2);
+	CHECK(loop->cancelTimer(repeatingId));
+	const int settled = repeating.count.load();
+	std::this_thread::sleep_for(40ms);
+	CHECK(repeating.count.load() == settled);
+
+	// Removing a handle cancels the timers registered for it, even when the handle itself was
+	// never added to the poller. A timer-only handle is exactly the "per-handle" case.
+	TimerLatch owned;
+	const auto ownedId = loop->addTimer(static_cast<Elv::Io::NativeHandle>(4242), 20ms,
+		{ timerFired, &owned });
+	REQUIRE(ownedId != 0);
+	CHECK(loop->remove(static_cast<Elv::Io::NativeHandle>(4242)));
+	std::this_thread::sleep_for(50ms);
+	CHECK(owned.count.load() == 0);
+
+	// Cancellation interrupts the loop's in-flight poll wait, and the token observes it.
+	const auto token = loop->cancellationToken();
+	CHECK_FALSE(token.stop_requested());
+	loop->cancel();
+	const auto stopDeadline = std::chrono::steady_clock::now() + 2s;
+	while (loop->running() && std::chrono::steady_clock::now() < stopDeadline) {
+		std::this_thread::sleep_for(2ms);
+	}
+	CHECK_FALSE(loop->running());
+	CHECK(token.stop_requested());
+		CHECK(loop->addTimer(Elv::Io::InvalidNativeHandle, 1ms, { timerFired, &owned }) == 0);
+	loop->stop();
+}
+
 TEST_CASE("kqueue backend is available only on BSD-like platforms", "[platform][kqueue]")
 {
 	auto poller = Euph::Platform::createEventPoller(Euph::Platform::PollerBackend::Kqueue);

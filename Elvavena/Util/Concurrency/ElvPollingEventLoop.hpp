@@ -20,12 +20,16 @@
 #include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <memory_resource>
 #include <mutex>
+#include <optional>
+#include <stop_token>
 #include <thread>
 #include <tuple>
 #include <type_traits>
@@ -53,6 +57,28 @@ public:
 	 */
 	struct EventHandler {
 		EventCallback callback = nullptr; ///< Callback, or null to ignore events.
+		void* userData = nullptr;         ///< Opaque callback context.
+	};
+
+	/** @brief Monotonic timer identifier; zero means "not scheduled". */
+	using TimerId = std::uint64_t;
+
+	/** @struct TimerEvent
+	 *  @brief One timer firing, including the handle the timer was registered for.
+	 */
+	struct TimerEvent {
+		TimerId id = 0;                                  ///< Timer identifier.
+		Elv::Io::NativeHandle handle = Elv::Io::InvalidNativeHandle; ///< Associated handle.
+	};
+
+	/** @brief Timer callback invoked on the loop thread. */
+	using TimerCallback = void (*)(void* userData, const TimerEvent& event);
+
+	/** @struct TimerHandler
+	 *  @brief Callback and opaque user data for one timer.
+	 */
+	struct TimerHandler {
+		TimerCallback callback = nullptr; ///< Callback, or null to only wake the loop.
 		void* userData = nullptr;         ///< Opaque callback context.
 	};
 
@@ -107,6 +133,46 @@ public:
 	/** @brief Removes a registration and its callback. */
 	bool remove(Elv::Io::NativeHandle handle);
 
+	/**
+	 * @brief Schedules a timer on the loop thread.
+	 * @param handle Handle the timer belongs to, or `InvalidNativeHandle` for a pure timer.
+	 * @param delay First firing, from now.
+	 * @param handler Callback/user-data pair.
+	 * @param interval When set, the timer repeats at this interval; when empty it is one-shot.
+	 * @return The timer id, or zero when the loop is not running.
+	 *
+	 * The timer is associated with @p handle: removing that handle from the loop cancels its
+	 * pending timers, and @ref cancelTimers can cancel them directly. A timer callback runs on
+	 * the loop thread, after the command batch and before the next poll wait.
+	 */
+	TimerId addTimer(Elv::Io::NativeHandle handle, Elv::Io::EventDuration delay,
+		TimerHandler handler,
+		std::optional<Elv::Io::EventDuration> interval = std::nullopt);
+
+	/** @brief Cancels one timer; false when it was already gone. */
+	bool cancelTimer(TimerId id);
+
+	/** @brief Cancels every timer associated with @p handle; returns how many were removed. */
+	int cancelTimers(Elv::Io::NativeHandle handle);
+
+	/**
+	 * @brief The token that is cancelled when the loop stops or @ref cancel is called.
+	 *
+	 * A handler can hold this token to observe the loop's lifetime, and a caller can call
+	 * @ref cancel to interrupt an in-flight poll wait: the stop callback notifies the wakeup
+	 * handle, so the poller returns even when it was waiting with an infinite timeout.
+	 */
+	[[nodiscard]] std::stop_token cancellationToken() const noexcept
+	{
+		return cancellationSource.get_token();
+	}
+
+	/** @brief Requests cancellation and wakes the poller; does not join the thread. */
+	void cancel();
+
+	/** @brief Stops the loop and wakes a blocked poller. */
+	void stop();
+
 	/** @brief Enqueues a fire-and-forget command. */
 	void enqueue(Command&& callable);
 
@@ -138,15 +204,21 @@ public:
 		return future;
 	}
 
-	/** @brief Stops the loop and wakes a blocked poller. */
-	void stop();
-
 private:
 	/** @brief Registration record keyed by handle. */
 	struct Registration {
 		std::uint64_t token = 0;
 		Elv::Io::EventMask interest = Elv::Io::EventMask::None;
 		Elv::Io::PollFlags flags = Elv::Io::PollFlags::None;
+	};
+
+	/** @brief One scheduled timer. */
+	struct Timer {
+		TimerId id = 0;
+		Elv::Io::NativeHandle handle = Elv::Io::InvalidNativeHandle;
+		TimerHandler handler;
+		std::chrono::steady_clock::time_point deadline;
+		std::optional<Elv::Io::EventDuration> interval;
 	};
 
 	/** @brief Internal wakeup token; rejected for user registrations. */
@@ -164,8 +236,26 @@ private:
 	Elv::Io::NativeHandle wakeupHandle = Elv::Io::InvalidNativeHandle;
 	bool valid = false;
 	std::atomic<int> lastErrorMessage { 0 };
+	/** @brief Cancellation token state; `cancel()` and `stop()` request a stop. */
+	std::stop_source cancellationSource;
+	/** @brief Wakes the poller when the token is cancelled from another thread. */
+	std::unique_ptr<std::stop_callback<std::function<void()>>> cancellationCallback;
+	/** @brief Scheduled timers, keyed by id. */
+	std::unordered_map<TimerId, Timer> timers;
+	/** @brief Deadline index; an entry whose id is no longer in @ref timers is stale. */
+	std::multimap<std::chrono::steady_clock::time_point, TimerId> timerQueue;
+	/** @brief Next timer id; zero is reserved for "not scheduled". */
+	TimerId nextTimerId = 1;
 
 	void loopFunction();
+	/** @brief Runs every timer whose deadline has passed; returns false when cancelled. */
+	bool runDueTimers();
+	/** @brief The next poll timeout, or empty when no timer is pending. */
+	std::optional<Elv::Io::EventDuration> nextTimerWait() const;
+	TimerId addTimerImpl(Elv::Io::NativeHandle handle, Elv::Io::EventDuration delay,
+		TimerHandler handler, std::optional<Elv::Io::EventDuration> interval);
+	bool cancelTimerImpl(TimerId id);
+	int cancelTimersImpl(Elv::Io::NativeHandle handle);
 	bool addImpl(Elv::Io::NativeHandle handle, Elv::Io::EventMask interest,
 		std::uint64_t token, EventHandler handler, Elv::Io::PollFlags flags);
 	bool modifyImpl(Elv::Io::NativeHandle handle, Elv::Io::EventMask interest,

@@ -101,18 +101,26 @@ two, and the `02a-scrolled` / `02b-truncated` captures show the difference. The
 The stepper on the **Models** screen is a `TextInput` plus two `CheckBox`es used as captioned
 buttons; its `onChange` handlers are the only "logic" it has.
 
-Known limits, deliberately left for a later step:
+The original limits are now closed:
 
-- **Mouse focus does not cross the composite.** The scene focuses the top-level widget it
-  hit; a `TextInput` inside a composite is reached by Tab (the focus router recurses into
-  children) but not by a click. A composite that edits text needs the scene's click path
-  to deliver to the deepest widget, or a focus-router seam.
-- **The child list is captured at construction.** Mutating the `children` array afterwards
-  does not change the C++ side; rebuild the composite instead.
-- **There is no paint callback.** A composite draws only its children; a script that needs
-  custom geometry should add a native control, not a `render` hook.
-- **Removing a child individually is not supported.** Remove or hide the composite; its
-  child wrappers stay reachable through the rooted array.
+- **Mouse focus crosses the composite.** `Widget::focusTargetAt()` asks a widget for the
+  deepest focusable node under a widget-local point; the default returns the widget itself
+  when it is selectable, `JsCompositeWidget` recurses into its children, and `SpinBox` does
+  the same for its editor and step buttons. `GuiScene::setMouseButton` focuses that target
+  before it delivers the press, so a `TextInput` inside a composite takes a click. The
+  `05-composite-focus` capture types into the stepper's editor.
+- **The child list is live.** Assigning `widget.children = [...]` replaces the C++ child
+  list and `widget.removeChild(child)` removes one entry from the rooted array. The scene
+  re-applies its measurer, painter (including list rows) and pop-up host to the new subtree;
+  parent pointers are kept in step. The `06-child-removed`/`07-plus-gone` captures remove
+  the `+` step and show that the composite no longer responds there.
+- **A composite still has no paint callback, by design.** The script composes native
+  controls, so the render list, theme, focus and hit-testing stay native. For control-level
+  UI the available surface is enough: `GUI.Button` with `colours`, or `texture` + `uv`, is
+  a solid fill or an image, `GUI.Label` is text, and any control can be a child. It is not a
+  complete primitive set: there is no gradient/line/arbitrary-quad or clip primitive yet, so
+  a composite that needs custom geometry should get a small native primitive widget rather
+  than a `render` hook.
 
 ## 5. Adding another delegated class
 
@@ -129,8 +137,8 @@ Known limits, deliberately left for a later step:
 `Lotte::Gui::SpinBoxValue` is the next natural candidate: five virtuals, all pure, and a
 script can supply a rounding/formatting domain without a new widget class. `Widget` itself
 is already covered by the composite shape; the remaining abstract controls (`Renderable`,
-`AbstractItemModel`'s tree form) need the focus and paint seams above before they are
-useful.
+`AbstractItemModel`'s tree form) are now unblocked by the focus seam; a custom-paint
+widget is the one case that should become a native primitive instead.
 
 ## 6. Where this goes
 

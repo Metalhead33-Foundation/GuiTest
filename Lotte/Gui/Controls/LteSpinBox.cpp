@@ -354,6 +354,21 @@ bool SpinBox::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_
 	return false;
 }
 
+Widget* SpinBox::focusTargetAt(const glm::fvec2& point)
+{
+	layoutParts();
+	const glm::fvec2 position = topLeft() + point;
+	for (Widget* part : { static_cast<Widget*>(&editorField), static_cast<Widget*>(&stepUpButton),
+						  static_cast<Widget*>(&stepDownButton) }) {
+		if (!part->hidden() && part->contains(position)) {
+			if (Widget* target = part->focusTargetAt(position - part->topLeft())) {
+				return target;
+			}
+		}
+	}
+	return nullptr;
+}
+
 void SpinBox::render(GuiRenderer& renderer)
 {
 	(void)renderer;

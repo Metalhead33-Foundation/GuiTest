@@ -8,10 +8,10 @@
 import * as GUI from 'GUI';
 import CONFIG = require('CONFIG');
 import System = require('System');
-import * as Layout from 'lib/layout';
-import * as Localization from 'lib/localization';
-import * as Sound from 'audio/sound';
-import * as Screens from 'ui/screens';
+import * as Layout from '../lib/layout';
+import * as Localization from '../lib/localization';
+import * as Sound from '../audio/sound';
+import * as Screens from './screens';
 
 export interface ResolutionOption {
     label: string;

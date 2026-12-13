@@ -3,6 +3,8 @@
 #include <functional>
 #include <memory>
 #include <map>
+#include <string>
+#include <vector>
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <mozjs-153/jsapi.h>
 #include <js/Object.h>
@@ -37,6 +39,16 @@ private:
 	std::map<std::string, JS::PersistentRootedObject> moduleRegistry;
 	/// @brief Modules loaded from a file: name -> `module` object (`module.exports` is the value).
 	std::map<std::string, JS::PersistentRootedObject> commonJsModules;
+	/// @brief The module currently executing, for relative `require()` resolution.
+	std::vector<std::string> moduleStack;
+	/// @brief Normalizes a module name (`.`/`..`, slashes) without changing the root.
+	std::string normalizeModuleName(const std::string& name) const;
+	/// @brief Resolves a specifier against the module that issued it.
+	std::string resolveModuleName(const std::string& caller, const std::string& specifier) const;
+	/// @brief The innermost executing module, or an empty string outside a module.
+	std::string currentModuleName() const;
+	/// @brief The virtual filename a module name is reported under.
+	static std::string moduleFileName(const std::string& name);
 	Elv::Io::System& iosys;
 	std::unique_ptr<JS::RootedObject> global;
 	std::unique_ptr<JSAutoRealm> realm;

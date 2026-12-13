@@ -48,6 +48,22 @@ through the command queue, keeping all poller access on the loop thread.
 The wakeup is eventfd on Linux, a non-blocking pipe on other POSIX systems, and a
 loopback UDP socket pair on Windows (WSAPoll cannot watch a Win32 event handle).
 
+### Timers and cancellation
+
+`PollingEventLoop::addTimer(handle, delay, handler, interval)` schedules work on the
+loop thread. A timer is associated with the handle it was registered for (or
+`InvalidNativeHandle` for a pure timer); `cancelTimer(id)` removes one and
+`cancelTimers(handle)`/`remove(handle)` remove the handle's pending timers. An interval
+turns the timer into a repeating one. The loop runs due timers after each command batch
+and computes the next poll timeout from the earliest deadline, so a pending timer never
+needs a busy poll.
+
+`cancellationToken()` returns a `std::stop_token` that `cancel()` and `stop()` cancel. A
+registered `std::stop_callback` notifies the wakeup handle, which means `cancel()`
+interrupts an in-flight `wait()` even when it was waiting with an infinite timeout. A
+handler can hold the token to tell "the loop is stopping" apart from ordinary shutdown of
+its own work.
+
 ### Completion
 
 `IoUring` wraps liburing with RAII queue ownership and helpers for NOP, read,
@@ -112,8 +128,8 @@ and state-cursor logic.
 - io_uring is a wrapper, not a liburing binding: it covers the operations this tree
   needs, in this tree's terms (`FutexDomain`, `AsyncCompletion`), and an opcode that
   a future consumer wants is added there rather than exposed as raw liburing.
-- The polling loop processes command batches before waiting, but it does not yet
-  expose per-handle timers or a cancellation token for in-flight poll waits.
+- The polling loop's timers are one-shot or fixed-interval; a cron-like calendar or a
+  drift-corrected periodic schedule is a caller policy, not a loop primitive.
 
 ## Tests
 
@@ -121,6 +137,7 @@ and state-cursor logic.
 cd build/Desktop-Debug
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[ringbuffer]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[eventloop]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[timer]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[epoll]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[kqueue]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[uring]"
@@ -134,6 +151,8 @@ LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTest
   [`../Elvavena/Io/ElvEventLoopWakeup.hpp`](../Elvavena/Io/ElvEventLoopWakeup.hpp) and
   [`../Elvavena/Io/ElvAsyncCompletion.hpp`](../Elvavena/Io/ElvAsyncCompletion.hpp) — the
   three portable seams.
+- [`../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp)
+  — the command/timer loop and its cancellation token.
 - [`../Euphemy/Platform/EuphEventPollerFactory.hpp`](../Euphemy/Platform/EuphEventPollerFactory.hpp)
   — the factory that selects the concrete poller and wakeup.
 - [`../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../Elvavena/Util/Containers/ElvRingBuffer.hpp) and

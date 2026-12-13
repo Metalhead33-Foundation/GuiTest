@@ -5,7 +5,7 @@
 // entry cannot be clicked, which is the same as "only enabled widgets click".
 
 import * as GUI from 'GUI';
-import * as Sound from 'audio/sound';
+import * as Sound from '../audio/sound';
 
 export interface Screen {
     widgets: GUI.WidgetHandle[];

@@ -79,6 +79,7 @@ SOURCES += \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
     Gui/Controls/LteLabelAnimation.cpp \
+    Gui/Controls/LteWidgetAnimation.cpp \
     Gui/Controls/LteButton.cpp \
     Gui/Controls/LteCheckBox.cpp \
     Gui/Controls/LteScrollBar.cpp \
@@ -106,6 +107,7 @@ SOURCES += \
     Gui/Models/LteBinding.cpp \
     Gui/Models/LteSelectionModel.cpp \
     Gui/Models/LteSelectionScope.cpp \
+    Gui/Models/LteHierarchicalSelection.cpp \
     Gui/Core/LteSkinDraw.cpp \
     Gui/Controls/LtePopupHost.cpp \
     Gui/Controls/LteProgressBar.cpp \
@@ -185,6 +187,7 @@ HEADERS += \
     Gui/Core/LteKeyEvent.hpp \
     Gui/Controls/LteLabel.hpp \
     Gui/Controls/LteLabelAnimation.hpp \
+    Gui/Controls/LteWidgetAnimation.hpp \
     Gui/Controls/LteButton.hpp \
     Gui/Controls/LteCheckBox.hpp \
     Gui/Core/LteRangeValue.hpp \
@@ -214,6 +217,7 @@ HEADERS += \
     Gui/Models/LteProxyModel.hpp \
     Gui/Models/LteSelectionModel.hpp \
     Gui/Models/LteSelectionScope.hpp \
+    Gui/Models/LteHierarchicalSelection.hpp \
     Gui/Core/LteSkinDraw.hpp \
     Gui/Controls/LtePopupHost.hpp \
     Gui/Controls/LteDial.hpp \

@@ -3,6 +3,11 @@
 
 declare function print(...values: unknown[]): void;
 
+/** The virtual `/scripts/...` path of the current CommonJS module. */
+declare const __filename: string;
+/** The `/scripts/...` directory of the current CommonJS module. */
+declare const __dirname: string;
+
 declare const console: {
     log(...values: unknown[]): void;
 };

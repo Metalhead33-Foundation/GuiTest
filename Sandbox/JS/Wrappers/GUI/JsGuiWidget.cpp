@@ -35,6 +35,11 @@ public:
 	/** @brief Re-reads `implementation.children`. */
 	void refreshChildren(JSContext* cx)
 	{
+		for (Lotte::Gui::Widget* previous : childWidgets) {
+			if (previous != nullptr && previous->parent() == this) {
+				previous->setParent(nullptr);
+			}
+		}
 		childWidgets.clear();
 		JS::RootedObject target(cx);
 		target.set(impl.object());
@@ -63,9 +68,68 @@ public:
 			auto* widget = static_cast<Lotte::Gui::Widget*>(
 				JS::GetMaybePtrFromReservedSlot<void>(child, 1));
 			if (widget != nullptr) {
+				widget->setParent(this);
 				childWidgets.push_back(widget);
 			}
 		}
+	}
+
+	/** @brief Replaces the child array and refreshes the C++ view of it. */
+	void setChildren(JSContext* cx, JS::HandleValue value)
+	{
+		JS::RootedObject target(cx);
+		target.set(impl.object());
+		JSAutoRealm realm(cx, target);
+		JS_SetProperty(cx, target, "children", value);
+		refreshChildren(cx);
+		if (gHost != nullptr && gHost->gui != nullptr) {
+			gHost->gui->refreshWidgetServices(*this);
+		}
+	}
+
+	/** @brief Reads the script-visible child array. */
+	bool childrenValue(JSContext* cx, JS::MutableHandleValue value)
+	{
+		JS::RootedObject target(cx);
+		target.set(impl.object());
+		JSAutoRealm realm(cx, target);
+		return JS_GetProperty(cx, target, "children", value);
+	}
+
+	/** @brief Removes one child from the array; true when the array changed. */
+	bool removeChild(JSContext* cx, JS::HandleObject child)
+	{
+		JS::RootedObject target(cx);
+		target.set(impl.object());
+		JSAutoRealm realm(cx, target);
+		JS::RootedValue current(cx);
+		if (!JS_GetProperty(cx, target, "children", &current) || !current.isObject()) {
+			return false;
+		}
+		JS::RootedObject array(cx, &current.toObject());
+		bool isArray = false;
+		if (!JS::IsArrayObject(cx, array, &isArray) || !isArray) {
+			return false;
+		}
+		uint32_t length = 0;
+		JS::GetArrayLength(cx, array, &length);
+		JS::RootedObject kept(cx, JS::NewArrayObject(cx, 0));
+		uint32_t keptIndex = 0;
+		bool removed = false;
+		for (uint32_t index = 0; index < length; ++index) {
+			JS::RootedValue element(cx);
+			JS_GetElement(cx, array, index, &element);
+			if (element.isObject() && &element.toObject() == child) {
+				removed = true;
+				continue;
+			}
+			JS_SetElement(cx, kept, keptIndex++, element);
+		}
+		if (removed) {
+			JS::RootedValue next(cx, JS::ObjectValue(*kept));
+			setChildren(cx, next);
+		}
+		return removed;
 	}
 
 	/** @brief The children, in yield order. */
@@ -126,6 +190,22 @@ public:
 
 	/** @brief A composite draws nothing itself; the render list draws its children. */
 	void render(Lotte::Gui::GuiRenderer& renderer) override { (void)renderer; }
+
+	/** @brief Finds the deepest focusable child under a widget-local point. */
+	Lotte::Gui::Widget* focusTargetAt(const glm::fvec2& offset) override
+	{
+		const glm::fvec2 position = topLeft() + offset;
+		for (auto it = childWidgets.rbegin(); it != childWidgets.rend(); ++it) {
+			Lotte::Gui::Widget* child = *it;
+			if (child == nullptr || child->hidden() || !child->contains(position)) {
+				continue;
+			}
+			if (Lotte::Gui::Widget* target = child->focusTargetAt(position - child->topLeft())) {
+				return target;
+			}
+		}
+		return selectable() ? this : nullptr;
+	}
 
 	/** @brief A composite has no animation of its own. */
 	void timedUpdate(float deltaSeconds) override { (void)deltaSeconds; }
@@ -256,6 +336,44 @@ bool js_gui_widget_set_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
 	}, cx, argc, vp);
 }
 
+/// @brief `widget.children`.
+bool js_gui_widget_get_children(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		if (!widgetFromThis(args)->childrenValue(cx, args.rval())) {
+			args.rval().setUndefined();
+		}
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `widget.children = [...]`.
+bool js_gui_widget_set_children(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		widgetFromThis(args)->setChildren(cx, args.get(0));
+		args.rval().set(args.get(0));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `widget.removeChild(child)`.
+bool js_gui_widget_remove_child(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		bool removed = false;
+		if (args.get(0).isObject()) {
+			JS::RootedObject child(cx, &args.get(0).toObject());
+			removed = widgetFromThis(args)->removeChild(cx, child);
+		}
+		args.rval().setBoolean(removed);
+		return true;
+	}, cx, argc, vp);
+}
+
 /// @brief `widget.onClick`.
 bool js_gui_widget_get_on_click(JSContext* cx, unsigned argc, JS::Value* vp)
 {
@@ -313,11 +431,14 @@ void RegisterGuiWidgetClass(JSContext* cx, const JS::HandleObject& global,
 		JS_NewObject(cx, &WidgetClass.protoClass));
 	WidgetClass.ps.push_back(JS_PSGS("hidden", js_gui_widget_get_hidden,
 		js_gui_widget_set_hidden, JSPROP_ENUMERATE));
+	WidgetClass.ps.push_back(JS_PSGS("children", js_gui_widget_get_children,
+		js_gui_widget_set_children, JSPROP_ENUMERATE));
 	WidgetClass.ps.push_back(JS_PSGS("onClick", js_gui_widget_get_on_click,
 		js_gui_widget_set_on_click, JSPROP_ENUMERATE));
 	WidgetClass.ps.push_back(JS_PS_END);
 	WidgetClass.static_ps.push_back(JS_PS_END);
 	WidgetClass.fs.push_back(JS_FN("remove", js_gui_widget_remove, 0, 0));
+	WidgetClass.fs.push_back(JS_FN("removeChild", js_gui_widget_remove_child, 1, 0));
 	WidgetClass.fs.push_back(JS_FS_END);
 	WidgetClass.static_fs.push_back(JS_FS_END);
 	WidgetClass.registerToJS(cx, global, *WidgetClass.prototype);

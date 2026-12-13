@@ -293,6 +293,18 @@ public:
 	 * to opt in, the way a new control does when it is not given the selectable style.
 	 */
 	virtual bool selectable() const noexcept { return false; }
+	/**
+	 * @brief The widget that should receive focus for a press at @p point (widget-local).
+	 *
+	 * A leaf returns itself when it is selectable. A composite overrides this to find the deepest
+	 * focusable child under the pointer, which is what lets a `TextInput` inside a script-composed
+	 * widget take a mouse click without the scene knowing the composition.
+	 */
+	virtual Widget* focusTargetAt(const glm::fvec2& point)
+	{
+		(void)point;
+		return selectable() ? this : nullptr;
+	}
 	/** @brief Whether Tab stops here. A non-stop widget stays selectable, it is just stepped over. */
 	bool tabStop() const noexcept { return tabStop_; }
 	/** @brief Sets whether Tab stops here. */

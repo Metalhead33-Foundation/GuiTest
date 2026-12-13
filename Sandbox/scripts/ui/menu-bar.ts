@@ -10,11 +10,11 @@
 
 import * as GUI from 'GUI';
 import System = require('System');
-import * as Layout from 'lib/layout';
-import * as Localization from 'lib/localization';
-import * as Sound from 'audio/sound';
-import * as Screens from 'ui/screens';
-import * as Settings from 'ui/settings';
+import * as Layout from '../lib/layout';
+import * as Localization from '../lib/localization';
+import * as Sound from '../audio/sound';
+import * as Screens from './screens';
+import * as Settings from './settings';
 
 export function build(): void {
     try {

@@ -725,10 +725,14 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 			// scene only has to say what was held.
 			widget->setPointerModifiers(modifiers);
 			// Focus moves on the press, not on the release: a drag that starts in a field belongs to
-			// the field even if it ends somewhere else.
-			if (down && button == 0 && widget->selectable()) {
+			// the field even if it ends somewhere else. A composite asks its children first, so a
+			// field inside a script-made widget takes the click like a top-level field would.
+			if (down && button == 0) {
 				syncFocusRoots();
-				focusRouter.setFocus(widget);
+				if (Lotte::Gui::Widget* target =
+						widget->focusTargetAt(position - widget->topLeft())) {
+					focusRouter.setFocus(target);
+				}
 			}
 			widget->onClick(position - widget->topLeft(), button, state, clicks);
 		} else if (widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
@@ -804,6 +808,13 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	}
 	buttons.push_back(widget);
 	root.addChild(widget);
+}
+
+void GuiScene::refreshWidgetServices(Lotte::Gui::Widget& widget)
+{
+	applyTextMeasurer(widget, measurer);
+	applyTextPainter(widget, textPainter());
+	applyPopupHost(widget, popupWidget.get());
 }
 
 void GuiScene::setTextMeasurer(Lotte::Gui::TextMeasurer value)

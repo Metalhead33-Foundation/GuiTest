@@ -180,6 +180,7 @@ DISTFILES += \
     scripts/tsconfig.json \
     scripts/lib/localization.ts \
     scripts/lib/layout.ts \
+    scripts/lib/module-path.ts \
     scripts/audio/sound.ts \
     scripts/ui/screens.ts \
     scripts/ui/menu.ts \

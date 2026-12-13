@@ -12,9 +12,11 @@
 #include <Lotte/Gui/Controls/LteListView.hpp>
 #include <Lotte/Gui/Controls/LteTreeView.hpp>
 #include <Lotte/Gui/Models/LteItemModel.hpp>
+#include <Lotte/Gui/Models/LteHierarchicalSelection.hpp>
 #include <Lotte/Gui/Models/LteProxyModel.hpp>
 #include <Lotte/Gui/Models/LteSelectionModel.hpp>
 #include <Lotte/Gui/Models/LteSelectionScope.hpp>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
@@ -245,6 +247,49 @@ TEST_CASE("A selection scope follows a source item through a proxy sort", "[gui]
 	proxy->setSortOrder(SortFilterProxyModel::SortOrder::Descending);
 	CHECK(list.isSelected(0));
 	CHECK(list.itemText(0) == "C");
+}
+
+TEST_CASE("A hierarchical selection scope remembers full parent chains", "[gui][selection][hierarchy]")
+{
+	auto a = StringTreeNode::make("A");
+	auto a1 = StringTreeNode::make("A1");
+	auto a2 = StringTreeNode::make("A2");
+	a->children = { a1, a2 };
+	auto b = StringTreeNode::make("B");
+	auto model = std::make_shared<StringTreeModel>(
+		std::vector<std::shared_ptr<StringTreeNode>> { a, b });
+
+	auto selection = std::make_shared<ItemSelectionModel>();
+	HierarchicalSelectionScope scope(selection, model);
+	const ItemIndex aIndex = model->index(0, 0);
+	const ItemIndex a1Index = model->index(0, 0, aIndex);
+	const ItemIndex bIndex = model->index(1, 0);
+	REQUIRE(a1Index.isValid());
+	REQUIRE(bIndex.isValid());
+
+	selection->setIndexes({ a1Index, bIndex });
+	REQUIRE(scope.sourcePaths().size() == 2);
+	// The child's path is [A, A1], not a bare row number.
+	const auto childPath = std::find_if(scope.sourcePaths().begin(), scope.sourcePaths().end(),
+		[&](const HierarchicalSelectionScope::Path& path) { return path.size() == 2; });
+	REQUIRE(childPath != scope.sourcePaths().end());
+	CHECK(childPath->front().internalId() == aIndex.internalId());
+	CHECK(childPath->back().internalId() == a1Index.internalId());
+
+	// Reordering the roots keeps the node identities. The selection has to follow A1 and B to
+	// their new rows, which only a parent-chain scope can do.
+	model->setRoots(std::vector<std::shared_ptr<StringTreeNode>> { b, a });
+	const ItemIndex movedA = model->index(1, 0);
+	const ItemIndex movedA1 = model->index(0, 0, movedA);
+	const ItemIndex movedB = model->index(0, 0);
+	REQUIRE(movedA1.isValid());
+	REQUIRE(movedB.isValid());
+
+	const std::vector<ItemIndex> selected = selection->indexes();
+	CHECK(selected.size() == 2);
+	CHECK(selection->isSelected(movedA1));
+	CHECK(selection->isSelected(movedB));
+	CHECK_FALSE(selection->isSelected(model->index(1, 0, movedA))); // A2 is still unselected
 }
 
 TEST_CASE("A tree preserves node identity across a source reset", "[gui][tree][model]")

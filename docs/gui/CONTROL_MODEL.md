@@ -703,11 +703,6 @@ origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
 1. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
    existing `AbstractListModel`/`AbstractTableModel` instead of adding another row type.
-2. **Hierarchical selection scopes**: `SelectionScope` maps a flat proxy row through
-   `mapFromSource()`; a tree needs a scope keyed by full parent chains as well.
-3. **Scene-level animation graphs**: `LabelAnimationGraph` is deliberately local to one label. A
-   graph that coordinates several widgets (a character, a HUD sequence) is still an application
-   layer, not a label feature.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` for label/button/composites (§4.4), menus, mnemonics,
@@ -725,11 +720,9 @@ sort/filter proxy and two-way bindings (§4.6), the hierarchical `StringTreeMode
 with identity preserved across a reset, the shared `SelectionModel`/`SelectionScope`, animated label
 frame tables and branching `LabelAnimationGraph` states, indeterminate progress bars, and the shared
 nine-slicer used by every framed control (`Dial`, `RadioButton`, progress fill and slider thumb
-included).
-
-Deferred on purpose, and worth writing down so it stays deferred: **hierarchical selection scopes**
-and **cross-widget animation graphs**. The label owns a state machine for its own frames; a graph
-that coordinates several widgets still belongs to the scene or application layer.
+included), the `ItemSelectionModel`/`HierarchicalSelectionScope` pair that remembers full parent
+chains across a tree reset, and the scene-level `WidgetAnimationGraph` that drives several labels
+and callbacks from one predicate-driven state machine.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
@@ -744,9 +737,10 @@ usable in-game GUI.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteSlider.hpp`,
-  `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`.
+  `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`,
+  `LteLabelAnimation.hpp`, `LteWidgetAnimation.hpp`.
 - `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
-  `LteSelectionScope.hpp`, `LteBinding.hpp`.
+  `LteSelectionScope.hpp`, `LteHierarchicalSelection.hpp`, `LteBinding.hpp`.
 - `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row

@@ -18,13 +18,13 @@ worked example, and how to run the result headlessly. The API the modules call i
 A module is compiled into the wrapper Node uses:
 
 ```js
-(function (exports, require, module) { /* the file */ })
+(function (exports, require, module, __filename, __dirname) { /* the file */ })
 ```
 
 and the wrapper is called in the **caller's realm**. Two consequences matter:
 
-- a module gets `exports`, `require` and `module` as ordinary parameters, so
-  `exports.build = build;` and `module.exports = function ...` both work;
+- a module gets `exports`, `require`, `module`, `__filename` and `__dirname` as ordinary
+  parameters, so `exports.build = build;` and `module.exports = function ...` both work;
 - a widget created by one module is an ordinary object in the others. The native wrappers
   keep their C++ half in a reserved slot, and a cross-compartment wrapper has none, so a
   fresh global per module would make every property access unsafe. The loader deliberately
@@ -40,7 +40,7 @@ DAG, which makes that a safety net rather than a technique.
 | Directory | Owns |
 |---|---|
 | `Sandbox/scripts/main.ts` | The composition root: imports the modules and calls their builders in the order the scene expects |
-| `Sandbox/scripts/lib/` | Helpers with no state of their own: `localization.ts` (`t`, `mnemonic`) and `layout.ts` (the `GUI.Layout` canvas and its arithmetic) |
+| `Sandbox/scripts/lib/` | Helpers with no state of their own: `localization.ts` (`t`, `mnemonic`), `layout.ts` (the `GUI.Layout` canvas and its arithmetic) and `module-path.ts` (the `__dirname`/`__filename` smoke test) |
 | `Sandbox/scripts/audio/` | The sound state: the click player, the music stream and the three volumes (`sound.ts`) |
 | `Sandbox/scripts/ui/` | The screens and the chrome: `screens.ts` (the shared arrays), `menu.ts`, `settings.ts`, `models.ts` (the delegation demo) and `menu-bar.ts` |
 | `Sandbox/scripts/types/` | The handwritten `.d.ts` declarations for the native modules |
@@ -59,8 +59,8 @@ The examples assume a "Controls" screen with three faders.
 
    ```ts
    import * as GUI from 'GUI';
-   import * as Layout from 'lib/layout';
-   import * as Screens from 'ui/screens';
+   import * as Layout from '../lib/layout';
+   import * as Screens from './screens';
 
    export function build(): void {
        const screen = Screens.screens.controls;
@@ -114,16 +114,22 @@ cd Sandbox && env -u DISPLAY \
 `env -u DISPLAY` is not cosmetic: without it the harness uses the desktop display and a
 window appears there. With it, the program starts its own Xvfb and the run is reproducible.
 
-## 4. Module names are root-relative
+## 4. Module names, relative specifiers and module metadata
 
 `getCodeFromJsFile()` tries the name as written, then `/scripts/<name>`,
-`/scripts/<name>.js` and `/scripts/<name>.mjs`. A module therefore writes
-`import * as Sound from 'audio/sound'`, not `from './sound'`; `tsconfig.json` maps the bare
-specifiers to the source files for type checking, and tsc emits `require('audio/sound')`.
+`/scripts/<name>.js` and `/scripts/<name>.mjs`. A *bare* name is root-relative and stays
+that way (`audio/sound` is `/scripts/audio/sound.js`); `tsconfig.json` maps those names to
+the source files for type checking, and tsc emits the same `require()` call.
 
-Relative specifiers are the one piece of CommonJS the loader does not implement yet. They
-are the next loader change (together with `__dirname`), not a style choice: use the
-root-relative form in every new module today.
+A specifier that starts with `./` or `../` is resolved against the directory of the module
+that issued it. Each executing module is on `Core::moduleStack`, so a nested require cannot
+borrow its caller's directory; the resolved name is normalized (`.`/`..`, both slash kinds,
+an optional `/scripts/` prefix) and used as the cache key. Escaping the script root with
+`..` is an error, not a silent lookup above `/scripts`.
+
+The wrapper also supplies `__filename` (`/scripts/ui/menu.js`) and `__dirname`
+(`/scripts/ui`); `module.filename` carries the same virtual path. `lib/module-path.ts` is
+the smoke test the sandbox prints on start-up.
 
 ## 5. The road to AssemblyScript, then WasmJIT
 
@@ -135,7 +141,7 @@ function Node uses, so `import`/`export` in `.ts` becomes `require`/`exports` in
    documented ones. Done.
 2. **TypeScript.** The sources are `.ts`, the native surface is the handwritten
    `scripts/types/*.d.ts` files, and `Sandbox.pro` compiles them with `tsc` into the shadow
-   build. Done.
+   build. Relative specifiers, `__filename` and `__dirname` are in the loader. Done.
 3. **AssemblyScript/WasmJIT later.** SpiderMonkey is a temporary dependency. The long-term
    runtime is QuickJS plus the project's own WasmJIT, with AssemblyScript as the source
    language. That is deliberately out of scope for the current stage; the `.d.ts` files are

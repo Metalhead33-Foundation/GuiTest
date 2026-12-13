@@ -194,6 +194,8 @@ public:
 	/** @brief Forwards the click to the part under @p offset. */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
+	/** @brief Finds the editor or a step button under a widget-local point. */
+	Lotte::Gui::Widget* focusTargetAt(const glm::fvec2& point) override;
 	/** @brief Lays the parts out; they draw themselves through the render list. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Yields the editor, the up button and the down button, in that order. */

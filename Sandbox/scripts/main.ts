@@ -20,14 +20,16 @@
 // against the resource root (`audio/sound` is `scripts/audio/sound.js`).
 
 import Localization = require('Localization');
-import * as Sound from 'audio/sound';
-import * as Screens from 'ui/screens';
-import * as Menu from 'ui/menu';
-import * as Settings from 'ui/settings';
-import * as Models from 'ui/models';
-import * as MenuBar from 'ui/menu-bar';
+import * as Sound from './audio/sound';
+import * as Screens from './ui/screens';
+import * as Menu from './ui/menu';
+import * as Settings from './ui/settings';
+import * as Models from './ui/models';
+import * as MenuBar from './ui/menu-bar';
+import * as ModulePath from './lib/module-path';
 
 print(`Localization: ${Localization.count} key(s) loaded`);
+print(`Module paths: ${ModulePath.describeModulePath()}`);
 
 Sound.initialise();
 
