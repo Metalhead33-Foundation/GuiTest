@@ -16,9 +16,10 @@
 #   * **macos** - compiles and *runs* the kqueue poller. kqueue is a real backend with real
 #     behaviour (level-triggered knote semantics, EVFILT_WRITE edge cases), so the platform tests
 #     are the point of this job, not the compile.
-#   * **windows** - compiles WSAPoll and IOCP. Build only: the test binary links SDL, the codec
+#   * **windows** - compiles WSAPoll and IOCP. Build only: the test binary links the codec
 #     libraries and a Qt runtime, and getting all of that installed is a separate piece of work
-#     from "does the WinSock code compile".
+#     from "does the WinSock code compile". (No third-party windowing library is linked by
+#     any target here - the window layer is Sepha, which is ours.)
 #   * **freebsd** - compiles and runs the kqueue path on the BSD the code was written for,
 #     through a VM action because GitHub has no native FreeBSD runner.
 #
@@ -51,7 +52,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential qt6-base-dev qt6-base-dev-tools pkg-config \
-            libsdl2-dev libpng-dev libjpeg-turbo8-dev libwebp-dev libgif-dev \
+            libx11-dev libxcb1-dev libxcb-keysyms1-dev portaudio19-dev \
+            libpng-dev libjpeg-turbo8-dev libwebp-dev libgif-dev \
             zlib1g-dev libzstd-dev libsnappy-dev libphysfs-dev \
             libssl-dev liburing-dev catch2 doxygen
       - name: Configure

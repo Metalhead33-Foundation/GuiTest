@@ -301,6 +301,39 @@ inline VectorGraphicDataStream<IoType>& operator>>(VectorGraphicDataStream<IoTyp
 	return left;
 }
 
+/**
+ * @brief Reads one `WODI` stored vector image through the FontPacker stream reader.
+ * @param device Device positioned at the four-byte magic.
+ * @return The decoded image.
+ * @throws std::runtime_error If the magic or the version is unsupported.
+ *
+ * The wrapper a caller of the format actually wants: a `.wodi` file opened with an
+ * `Elv::Io::System` (or a device it already holds) becomes a `StoredVectorImage`, and
+ * `Lotte::Procedural::iconSdfFromStoredVectorImage` turns that into an icon payload. The
+ * stream operators remain available for a container that embeds one.
+ */
+inline StoredVectorImage readStoredVectorImage(Elv::Io::Device& device)
+{
+	VectorGraphicDataStream<Elv::Io::Device> stream(device);
+	StoredVectorImage image;
+	stream >> image;
+	return image;
+}
+
+/**
+ * @brief Writes one `WODI` stored vector image through the FontPacker stream writer.
+ * @param device Device to write to.
+ * @param image Image to write.
+ *
+ * The counterpart of @ref readStoredVectorImage, so a generated or edited payload can be
+ * saved as a `.wodi` without a caller spelling out the stream type.
+ */
+inline void writeStoredVectorImage(Elv::Io::Device& device, const StoredVectorImage& image)
+{
+	VectorGraphicDataStream<Elv::Io::Device> stream(device);
+	stream << image;
+}
+
 } // namespace VectorGraphic
 } // namespace Lotte
 

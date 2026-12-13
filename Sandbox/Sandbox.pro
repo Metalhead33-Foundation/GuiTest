@@ -46,6 +46,7 @@ SOURCES += main.cpp sandbox.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
     Headless.cpp \
+    IconDemo.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
@@ -75,6 +76,7 @@ HEADERS += sandbox.hpp \
     GameSystem.hpp \
     GuiScene.hpp \
     Headless.hpp \
+    IconDemo.hpp \
     Log.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \

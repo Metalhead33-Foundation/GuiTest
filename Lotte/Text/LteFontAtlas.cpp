@@ -1,56 +1,33 @@
 #include "LteFontAtlas.hpp"
 #include <Lotte/GFX/LteImageConvert.hpp>
-#include <Euphemy/Io/EuphMemoryDevice.hpp>
-#include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
-#include <Euphemy/Media/Image/EuphJPEG.hpp>
-#include <Euphemy/Media/Image/EuphPNG.hpp>
-#include <Euphemy/Media/Image/EuphTGA.hpp>
-#include <Euphemy/Media/Image/EuphWEBP.hpp>
+#include <Lotte/GFX/LteImageDecode.hpp>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <algorithm>
-#include <cctype>
 
 namespace Lotte {
 namespace Text {
 
 namespace {
 
-/** @brief Decodes one stored glyph payload into tightly packed RGBA8. */
+/**
+ * @brief Decodes one stored glyph payload into tightly packed RGBA8.
+ * @param face Face that names the payload's codec.
+ * @param bytes Encoded payload of one glyph.
+ * @return The decoded glyph tile.
+ *
+ * The decode itself is `Gfx::decodeImagePayload`, shared with the icon payload reader: a
+ * `.wodf` glyph and a `.wodi` level are the same kind of encoded image, so the two must not
+ * each own a copy of the format dispatch.
+ */
 Gfx::Rgba8Image decodePayload(const PreprocessedFontFace& face, const std::vector<std::byte>& bytes)
 {
 	if (bytes.empty()) {
 		throw std::runtime_error("the glyph has an empty SDF payload");
 	}
-	using namespace Euph::Media::Image;
-	DecodeTarget target;
-	std::string format(face.imageFormatName());
-	std::transform(format.begin(), format.end(), format.begin(),
-				   [](unsigned char character) {
-					   return static_cast<char>(std::toupper(character));
-				   });
 	const std::span<const std::byte> span(bytes.data(), bytes.size());
-
-	if (format == "PNG") {
-		Euph::Io::MemoryDevice device(Elv::Io::Mode::READ, std::vector<std::byte>(bytes));
-		PNG::decode(device, target);
-	} else if (format == "TGA") {
-		Euph::Io::MemoryDevice device(Elv::Io::Mode::READ, std::vector<std::byte>(bytes));
-		TGA::decode(device, target);
-	} else if (format == "JPEG" || format == "JPG") {
-		if (!JPEG::decode(span, target)) {
-			throw std::runtime_error("JPEG payload decoding failed");
-		}
-	} else if (format == "WEBP") {
-		if (!WEBP::decode(span, target)) {
-			throw std::runtime_error("WebP payload decoding failed");
-		}
-	} else {
-		throw std::runtime_error("unsupported glyph image format '" + std::string(format) + "'");
-	}
-	return Gfx::toRgba8(target);
+	return Gfx::decodeImagePayload(span, face.imageFormatName());
 }
 
 } // namespace

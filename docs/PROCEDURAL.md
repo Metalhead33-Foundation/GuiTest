@@ -2,11 +2,11 @@
 
 *Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are*
 
-Status: policy note (revision 2 — 2026-11-28). It owns the JSON rule, the "enums over
+Status: policy note (revision 3 - 2026-12-12). It owns the JSON rule, the "enums over
 strings" rule, what was salvaged from the old trees and what was deliberately dropped, the
-structured-pattern primitives and the natural-material library that compose them.
-The API reference lives in the headers ([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp),
-`Lotte/Procedural/*`,
+structured-pattern primitives, the natural-material library that composes them, and the
+procedural icon pipeline. The API reference lives in the headers
+([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp), `Lotte/Procedural/*`,
 [`LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp)); the module pages list
 what exists and what is still a TODO.
 
@@ -50,10 +50,14 @@ language.
 | `ui_forge.cpp` (Claude) | the SDF painter, the height-to-normal lighting pass, the material set, the element recipes | the built-in PNG writer (Euphemy encodes), the on-disk element dump, the hard-coded `atlas.json` layout |
 | `gemini.md` | the material-mask idea, the per-state widget recipes | its own atlas writer and its fixed 1024x768 layout |
 | `grok.md` | the flat bevel vocabulary used by the simple recipes | the per-element hard-coded rectangles |
+| `AI_Archives/forceicons2/{claude,grok,gemini,chatgpt,deepseek}` | the SDF/MSDFA icon pipeline - payload and padding block, per-layer materials, the style presets, the ray-cast stone cube, the stock glyph library, the atlas manifest, and the asset container (a payload is written to and read from a FontPacker `WODI` file) | every private image type and colour struct (five of them), claude's own PNG writer and atlas sheets, gemini's PPM dump, deepseek's hash noise, all five private lerp/median/bilinear ladders, and the demo binaries that shipped with them |
 
 Nothing here writes a file. A generated atlas is a `Lotte::Gfx::Rgba8Image`;
 `Lotte::Procedural::toDecodeTarget()` hands it to any Euphemy encoder (PNG, TGA, DDS),
-and `WriteableTexture2D::fromRgba8()` uploads the same bytes without a round-trip.
+and `WriteableTexture2D::fromRgba8()` uploads the same bytes without a round-trip. An
+icon *distance payload* is the one generated asset that is worth keeping, and it is stored
+as a FontPacker `WODI` file through `toStoredVectorImage()` rather than in a private
+container.
 
 ## 3. The pipeline
 
@@ -218,7 +222,7 @@ Every recipe is the same three steps, which is what makes them reviewable side b
 What the library deliberately does not do:
 
 - **No GPU path.** Each recipe is a per-pixel function, so it *can* be a compute shader, and
-  §7 keeps that as the plan; the CPU version is the reference image and the editor-time path.
+  §8 keeps that as the plan; the CPU version is the reference image and the editor-time path.
 - **No world generation.** `terrainMaterial` blends the ground bands a height field puts a pixel between; producing that field (and deciding what a mountain is) is the caller's job, because it is a gameplay and art decision, not a texturing one.
 - **No volumetric or animated materials.** These are flat 2D textures; a 3D world projects them
   onto surfaces. Animation is a time parameter the caller would add, and none of the recipes
@@ -285,7 +289,157 @@ Two rules make that safe to use:
   back. Two parsers would disagree about `em`, `pt` and shorthand sooner or later, and the
   CSS one is already tested by its own suite.
 
-## 7. The GPU plan
+## 7. The icon pipeline
+
+The five `forceicons2` references are the same generator written five times: take a square
+signed-distance texture, stack a few of them as layers, paint each layer with a small material
+model, and composite. They disagree on everything else - what the payload is, whether the
+lighting is forward per layer or deferred, whether the badge is drawn or ray-cast - so the
+port keeps the union and puts each decision where the tree already had an owner.
+
+**The payload is not a new format.** It is an `IconSdfImage`: a typed
+`Image2D<PixelGreyscale_U8>` or `Image2D<PixelRGBA_U8>` (MSDF in RGB, smooth SDF in alpha)
+plus `IconSdfMetrics`, which is the FontPacker padding block - `L` the generation square, `S`
+the stored square, `P` the padding inside it, and the encoded radius in level-0 texels. The
+consequences are the ones `LteFontFace.hpp` already documents for glyphs:
+
+| Question | Answer |
+|---|---|
+| Where does the content sit? | In `[P/L, (L-P)/L]` on both axes; the rest is the runway the glow and the bevel need |
+| How much does the quad grow? | `quadExpansion()` = `L / (L - 2P)` per axis; a consumer never adds padding of its own |
+| How big is a texel? | `distanceRange` texels span the `0..1` range, so `0.5` is the contour and the interior saturates at the payload's radius |
+| What if the shape is deeper than that? | `deepDistance()` reconstructs the interior with an exact Euclidean transform, which is what contour ornaments, gem cores and the cube's socket need |
+
+Two rasterisers produce that payload from geometry, because the references generated their
+own input and a caller should not need a vector tool to get one: `rasteriseIconShape()` takes
+polygons (exact Euclidean distance, or the corner-aware multi-channel MSDF that splits a
+contour into three colour segments at its sharp corners), and `rasteriseIconSdf()` takes any
+analytic `SdfFunction` - which is what makes the whole `LteSdf` vocabulary available as a
+payload source. `iconGlyphShape()` is the stock symbol library, and `shapeSdf()` turns the
+same contours back into an analytic field, so a glyph has one representation and two forms.
+
+**The sign convention is the seam where a bug hides.** An `SdfFunction` is negative inside; an
+encoded payload is positive inside, `0.5` being the contour. The bust icon was the proof: the
+analytic rasteriser passed the field through unflipped, so every analytic shape came out as its
+own *outline* - a head and a pair of shoulders drawn as two rings, and the two analytic plates
+drawing as frames - while the polygon rasteriser, which computes a positive-inside distance
+directly, was correct. The fix is one negation in `rasteriseIconSdf`, and
+`[procedural][icon]` now pins the polarity by rasterising the same square both ways and
+comparing the fields instead of trusting either.
+
+**The payload can also arrive as an asset.** `toStoredVectorImage()` writes a payload into a
+FontPacker `WODI` container, and `iconSdfFromStoredVectorImage()` /
+`iconSdfFromStoredCharacter()` read one back - through `Gfx::decodeImagePayload()`, the single
+decoder the font atlas uses as well - into an `IconSdfImage` with its padding block intact. A
+vector asset built by FontPacker (or by any pipeline that writes `WODI`), a glyph of an icon
+font and a payload this generator produced earlier are therefore all icon layers, *next to* the
+stock glyph library and the procedural `SdfFunction`s rather than instead of them.
+`iconSdfFunction()` closes the loop the other way: it places any payload as an ordinary
+`SdfFunction`, which is what lets a `GuiAtlasEmblem` chase a stored asset into a generated
+button with the same `SurfaceCanvas` materials the element recipes use.
+
+**The painter is forward, not deferred.** `SurfaceCanvas` is a deferred canvas: layers write
+albedo and height and one `shade()` pass lights the sheet. An icon cannot use that contract,
+because a layer carries its own outline, glow, drop shadow, extrusion and blend mode, and a
+`Cut` layer removes geometry instead of adding height. So `IconCanvas`'s successor here is
+`IconComposite`, a premultiplied float surface with `over`, `add` and `screen`, un-premultiplied
+once at the end through the pixel type - and the rest of the pipeline is claude's structure
+with gemini's material model:
+
+```text
+IconSpec (layers + palette) + IconRenderSettings (style, sizes, light, camera)
+  -> rasterise every layer into its role field        (IconSdfView -> pixel distances)
+  -> Cut subtracts from Accent/Glyph/Overlay          (max(a, -b), the raster form of LteSdf::subtract)
+  -> whole-stack shadow, plate (+ornament), contact shadow
+  -> accent, glyph, overlay, detail                   (per-layer material, bevel, rim, gloss)
+  -> atmosphere glow                                  (one blurred silhouette)
+  -> resolve()                                        (un-premultiply, soft-knee tonemap, fromKernel)
+```
+
+**The five styles are one pipeline with five presets.** `Flat` is the badge with a patterned
+plate (claude's `ui_forge` look), `Mini` is the same recipe at 24-48 px with thicker outlines
+and no shadow, `Compact` is gemini's status icon (vertical gradient, strong dark keyline,
+narrow inner rim), `Glyph` is chatgpt's transparent glyph whose fill is its own light source,
+and `Cube` is the ray-cast stone box claude, gemini and deepseek all built. A role's recipe is
+`iconLayerStyle(role, palette, settings)`, so a caller that wants a different look changes
+parameters instead of writing a second painter.
+
+**The cube casts a ray, it does not march.** gemini raymarched a chamfered box; the box here
+is rotated and tested against its axis-aligned slabs, which is exact, cheaper, and lets the
+front face be the *flat pipeline's own output* pasted into a stone material. The faces are
+`Euph::Util::Noise` (gradient fBm for the grain, one fine lattice for the tooth), the dish is
+the plate layer's own field, and the emblem is composited additively into the albedo plus an
+emissive bleed - the three-part inlay claude described.
+
+**Icons wear the theme, when asked to.** The two demos stay apart on purpose - the reference
+sheets are the artefact the port is checked against, so `--icons` without a theme is unchanged -
+but `--icons <dir> <theme>` renders the same catalogue a second time out of the *interface's own
+pixels*: `iconPaletteFromGuiAtlas()` samples the generated widget atlas (the panel's lit band
+for the stone and the badge, its idle button for the metal lip and the ornament, the checked
+box's tick for the gold, the slider thumb's most saturated pixel for the ruby, the parchment for
+the detail), and the document's CSS `border-width` becomes the icons' chamfer. One theme, one
+atlas, one palette: nothing to keep in step by hand, and the sky-blue CRPG interface of the
+Sandbox can carry icons that belong to it.
+
+**A themed icon can also be cut from the interface's *materials*.** A palette makes an icon
+*look* like the theme's colours; it does not make it look like the theme's *surface*, and a
+flat badge next to a grained stone panel reads as a different program. So a layer's fill can be
+`IconFillMode::Material`, and `iconSurfaceMaterial()` builds one of five surfaces -
+`IconMaterial::Stone`, `Steel`, `Gold`, `Gem`, `Parchment` - out of the recipes the interface
+already paints with: `stoneMaterial` with its Voronoi-fed fissures, `goldMaterial`'s tarnish,
+`gemMaterial`'s facet ramp, `parchmentMaterial`'s soak. `iconTexturedLayerStyle(role, palette,
+settings, material)` dresses a role with one, keeping the role's own outline, rim, glow, shadow
+and extrusion and handing the gloss, metalness and shine to the material. The micro-height the
+recipes answer is not decoration: `paintField` collects the samples in a first pass over the
+layer's bounds and derives a normal from the *slope* of that micro-height in the second, so the
+grain tilts the key light per pixel, which is what embossing is and what a colour pattern
+cannot fake.
+
+Three details are worth knowing, because each of them was a visible bug first:
+
+- **The sign of the distance.** A material reads the sign - it is how `gemMaterial` knows which
+  end is the centre and how `stoneMaterial` fades its edge wear - and the two pipelines
+  disagreed: an icon field grows inwards, a `SurfaceCanvas` field grows outwards. Passing the
+  icon field straight through frosted the *whole* plate, because every interior pixel looked
+  like the very edge. The renderer negates, so a material always sees the convention it was
+  written against. This is the same seam the analytic rasteriser had, met from the other side.
+- **Which tone is the face.** The recipes centre their tone on the `stoneStyle` mid tone, and the
+  palette's own stone scale is what an interface panel is sampled into: `dish` (the wells)
+  → `stoneDark` → `stoneLight` (the panel's lit face) → `frost`. Mapping the scale onto
+  dark/mid/light lands a plate's face on the panel's own colour, recesses on the well's and the
+  frosted edge wear on the highlight, so the badge and the frame are the same rock.
+- **How big a feature is.** The recipes are authored against a panel of about 128 px, so an
+  icon samples them over that same span instead of over its own smaller size. A 32 px badge then
+  shows the features a 128 px panel would, rather than a quarter of them shrunk into speckle.
+
+The palette reaches a material the way it reaches a gradient - as colour - through
+`IconLayerStyle::materialTint` on top of a recipe built *in* that palette, so "themed palette,
+flat surface", "themed palette, textured surface", "no theme, textured in the icon's own
+colours" and the reference sheets are one code path with two independent switches, and a
+secondary palette needs no separate mechanism. `Sandbox --icons <dir> <theme>` writes both
+themed sets, `themed/` and `textured/`, side by side.
+
+**The sheets the references shipped are reproducible.** `Sandbox --icons` rebuilds claude's
+cube, flat, mini and combined atlas sheets and grok's seven looks with this pipeline and writes
+them as PNG next to the working directory, and `Sandbox/IconDemo` is compiled into the test
+suite as well (`[procedural][icon][catalogue]`), which renders every entry of both catalogues.
+The comparison against `forceicons2` is therefore a matter of looking at two images, while the
+catalogue itself - glyph, style, palette, sheet layout - is checked by the gate.
+
+What the port deliberately does not do:
+
+- **No file writers.** No PNG in claude's demo, no PPM in gemini's, no TGA in grok's; the
+  result is a `Gfx::Rgba8Image` and the payload is a `WODI` written by Euphemy's encoder.
+- **No private noise, colour, image or interpolation.** The cube's grain is `EuphNoise`, the
+  colour is `glm::fvec3`, the pixels are Euphemy's typed images, the filtering is
+  `Elv::Util::blerp` and the ramps are `smoothStep`/`lerp`/`clamp01`.
+- **No second packer.** The widget atlas and the icon atlas share `shelfPack()`, and both
+  stamp elements with `Gfx::blitOver()`.
+- **No JSON in the library.** `IconAtlas`'s manifest is keyed by the caller's own names
+  because an application's icon set is its vocabulary; a loader that reads a document belongs
+  in the Sandbox, exactly like the theme loader.
+
+## 8. The GPU plan
 
 Every algorithmic piece is written as "per-pixel pure function of position": SDFs,
 materials, the lighting pass. Those are exactly what a compute shader evaluates, so the
@@ -293,7 +447,7 @@ CPU implementations are the reference images the shaders will be checked against
 the tests are the fixture. What does *not* move to the GPU is the packing and the theme
 resolution: those are layout decisions that run once per theme.
 
-## 8. References
+## 9. References
 
 - [`Euphemy/Util/EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp) - the noise API and the
   degenerate-input rules.
@@ -301,6 +455,12 @@ resolution: those are layout decisions that run once per theme.
   the painter and the lighting pass.
 - [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
+- [`Lotte/Procedural/LteIconSdf.hpp`](../Lotte/Procedural/LteIconSdf.hpp) - the icon
+  payload, its padding block, the two rasterisers and the `WODI` export.
+- [`Lotte/Procedural/LteIconRenderer.hpp`](../Lotte/Procedural/LteIconRenderer.hpp) - the
+  layer model, the palettes, the five styles, the cube and the icon atlas.
+- [`Lotte/Procedural/LteIconGlyphs.hpp`](../Lotte/Procedural/LteIconGlyphs.hpp) - the stock
+  glyph library and its name table.
 - [`Lotte/Gui/Core/LteThemeDefinition.hpp`](../Lotte/Gui/Core/LteThemeDefinition.hpp) - the theme
   data form and `DefinitionTheme`.
 - [`DOCUMENTATION.md`](DOCUMENTATION.md) - the comment and note-tree policy this note

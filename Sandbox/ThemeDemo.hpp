@@ -13,7 +13,9 @@
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace Sandbox {
 
@@ -37,6 +39,29 @@ std::string readVirtualFile(Elv::Io::System& io, const std::string& path);
  * same atlas from the same document.
  */
 Lotte::Procedural::GuiAtlasSettings atlasSettingsFor(const Lotte::Gui::ThemeAtlasDefinition& atlas);
+
+/** @brief What a theme document yields when it is loaded for its painted pixels. */
+struct ThemeAtlasLoad {
+	/** @brief The first generated procedural atlas; null when the document has none. */
+	std::shared_ptr<Lotte::Procedural::GuiAtlas> atlas;
+	/** @brief CSS `border-width` the atlas was carved with, in pixels; `0` when unstated. */
+	float borderWidth = 0.0f;
+};
+
+/**
+ * @brief Reads a theme document and generates its first procedural atlas.
+ * @param io Filesystem the theme file is read from (the sandbox PhysFS mount).
+ * @param themePath Virtual path of the theme document.
+ * @param problems Receives the loader's complaints, when it has any.
+ * @return The atlas and the CSS border width; @ref ThemeAtlasLoad::atlas is null when the
+ *         document could not be read, parsed, or carries no procedural atlas.
+ *
+ * `--icons <dir> <theme>` calls this: the icons then read their stone, gold and gem out of the
+ * atlas the widgets actually wear, instead of a reference palette. The document is unchanged -
+ * the same `theme_000.json` that generates the interface generates the icons' palette.
+ */
+ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
+							  std::vector<std::string>* problems = nullptr);
 
 /**
  * @brief Runs the theme demonstration.

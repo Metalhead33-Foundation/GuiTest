@@ -477,6 +477,120 @@ the plain structs of `Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vo
 name tables instead of a string map. The rules are recorded in
 [`../docs/PROCEDURAL.md`](../docs/PROCEDURAL.md).
 
+## The icon demo (`--icons`)
+
+```sh
+cd build/Desktop-Debug/Sandbox
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out /gfx/theme_000.json
+```
+
+The icon port's smoke test, and the same kind of terminal-only path as `--theme`: it reads
+nothing, needs no window, GPU or audio device, and writes PNGs into `icon_out` (or the directory
+named after the flag). It rebuilds the sheets the two reference generators shipped, so the port
+can be compared against `AI_Archives/forceicons2/claude` and `.../grok` by eye:
+
+| Sheet | What it is | Reference |
+|---|---|---|
+| `claude_cubes.png` | 20 ray-cast stone cubes with a glowing inlay, 128 px | `claude/cubes.png` |
+| `claude_flat.png` | the same 20 icons as patterned badges, 128 px | `claude/flat.png` |
+| `claude_mini.png` | 120 status icons at 32 px, six rows of twenty | `claude/mini.png` |
+| `claude_mini_x3.png` | the mini sheet at three times the size | `claude/mini_x3.png` |
+| `claude_atlas.png` | the three sheets stacked on one white 1024x832 sheet | `claude/atlas.png` |
+| `grok_sheet.png` | the plate-and-glow set, the flat bolt and the tech diamond | `grok/icon_*.tga` |
+
+The catalogue is claude's sixteen glyph kinds (`pinwheel`, `claw`, `flower`, `bolt`,
+`bolt_claw`, `spire`, `cross`, `cross_spikes`, `ring`, `eye`, `star`, `gear`, `wedge`,
+`chevrons`, `wedge_stripes`, `bust`) on its four themes, and grok's seven looks. Three kinds
+exercise the payload API instead of a new glyph: the pinwheel is the stock flower, the striped
+wedge is a stock wedge with a contour-built `Cut` layer, and the bust is an `LteSdf` union
+rasterised through `rasteriseIconSdf`.
+
+```text
+claude flat: 20 icon(s)
+  flat_00_pinwheel_crimson   claude 128 px   83.4% covered
+  flat_01_claw_crimson       claude 128 px   89.2% covered
+  ...
+claude_flat.png         512x640  -> icon_out/claude_flat.png
+claude_atlas.png       1024x832  -> icon_out/claude_atlas.png
+icon demo: every icon rendered
+```
+
+The per-icon coverage line is the smoke test's own gate: a style that draws nothing reports a
+low fraction and makes the run exit non-zero. The same catalogue is compiled into `UnitTests`
+(`[procedural][icon][catalogue]`), which renders every entry of both sets, so the sheets are a
+manual comparison and the data path is an automated one.
+
+### Wearing the GUI theme (`--icons <dir> <theme>`)
+
+The reference palettes are what the port is checked against, which is why the third argument is
+opt-in: without it every sheet is byte-for-byte the reference look. With a theme document the
+catalogue is rendered **twice more**: once into `<dir>/themed`, wearing the interface's own
+colours, and once into `<dir>/textured`, wearing its materials as well (see below) - and the
+palette is not a second palette in a second file, it is read out of the atlas the theme's
+widgets already wear (`Lotte::Procedural::iconPaletteFromGuiAtlas`):
+
+| Icon palette | Sampled from the generated atlas' part |
+|---|---|
+| stone light / dark / dish | the panel's lit band, and its ramp (a panel's darkest pixels are a recess, not a stone) |
+| plate hi / lo | that same stone: the panel is what an interface is made of, not its buttons |
+| plate rim / edge / ornament | the idle button - its metal lip, its outline and its engraved tone |
+| glyph gold, accent | the checked box's tick |
+| glow | the slider thumb's most saturated pixel (the ruby) |
+| detail | the parchment's light tone |
+
+```text
+icon demo: dressing the catalogue after '/gfx/theme_000.json' (atlas 1024x586)
+    glow         247  56  70
+    stone light  105 109 166
+    stone dark    65  68 103
+    dish          23  24  37
+    plate hi     140 145 167
+    gold hi      255 255 165
+    gold lo      211 159  63
+    detail       225 173 110
+...
+icon demo: the themed set, after '/gfx/theme_000.json'
+claude_flat.png         512x640  -> /tmp/icon_out/themed/claude_flat.png
+```
+
+Two consequences worth knowing:
+
+- **the CSS reaches the icon.** The document's `border-width` becomes `IconCatalogueTheme::bevelFraction`
+  (`borderWidth / iconSize`), so the chamfer `SurfaceCanvas`-less painter carves is the same
+  border the widget atlas was carved with; `background-color` reaches the atlas, and the atlas
+  reaches the palette.
+- **the themed sheet has one badge shape.** claude's flat sheet cycles four plate silhouettes
+  because it has four palettes; a theme has one badge, so the themed sheet uses the rounded box
+  its buttons are, and the per-kind ornament (contours, diagonals, spokes) is kept but drawn in
+  the theme's colour.
+
+Themed entries are named `<reference>_<kind>_theme`, so a themed manifest cannot be confused
+with a reference one; the plain set keeps its `_crimson`, `_cobalt`, ... names.
+
+### Wearing the GUI theme's *materials* (`<dir>/textured`)
+
+A palette makes an icon wear the interface's colours; it does not make it wear the interface's
+*surface*. The same theme run therefore renders a third set into `<dir>/textured`, where every
+non-`Cut` layer's fill is `IconFillMode::Material` - the interface's own `stoneMaterial`,
+`goldMaterial`, `gemMaterial` and `parchmentMaterial` from `Lotte/Procedural/LteGuiMaterials`,
+built in the theme's palette by `iconSurfaceMaterial()` and dressed with the role's outline,
+rim, glow and chamfer by `iconTexturedLayerStyle()`. The plates become the panel's stone with
+its chisel grain and fissures, the glyphs become the theme's gold, and grok's symbols become the
+ruby's gem; the palette is still the theme's, so the two half-dressings are independent:
+
+| Look | How to ask for it | Where it lands |
+|---|---|---|
+| the reference sheets | `--icons <dir>` | `<dir>/*.png` |
+| themed palette, flat surfaces | `--icons <dir> <theme>` | `<dir>/themed/*.png` |
+| themed palette *and* materials | `--icons <dir> <theme>` | `<dir>/textured/*.png` |
+| materials in the icon's own colours | `IconCatalogueTheme::textured`, no palette | the library API |
+
+`IconCatalogueTheme::materialSeed` re-seeds the textures; the catalogue leaves it at zero and
+mixes each entry's *name* into the seed instead, so twenty badges are twenty pieces of stone
+rather than the same one stamped twenty times.
+
 ### The theme drives the sandbox, not only the CLI
 
 `GameSystem::startTheme()` runs the same load path before the script starts: it reads

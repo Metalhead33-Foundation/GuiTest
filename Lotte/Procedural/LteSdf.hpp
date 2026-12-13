@@ -178,6 +178,54 @@ inline SdfFunction unite(SdfFunction first, SdfFunction second)
 }
 
 /**
+ * @brief Intersection of two shapes.
+ * @param first First shape.
+ * @param second Second shape.
+ * @return The pointwise maximum of the two distances.
+ */
+inline SdfFunction intersect(SdfFunction first, SdfFunction second)
+{
+	return [first = std::move(first), second = std::move(second)](glm::fvec2 point) {
+		return std::max(first(point), second(point));
+	};
+}
+
+/**
+ * @brief Difference of two shapes: @p first with @p second carved out of it.
+ * @param first Shape to keep.
+ * @param second Shape to remove.
+ * @return `max(first, -second)`, the distance to the carved result.
+ * @note This is the operator a `Cut` layer is: the reference implementations spelled it
+ *       out per pipeline, and the raster distance-field algebra in `LteIconSdf` is the
+ *       pointwise form of the same three expressions.
+ */
+inline SdfFunction subtract(SdfFunction first, SdfFunction second)
+{
+	return [first = std::move(first), second = std::move(second)](glm::fvec2 point) {
+		return std::max(first(point), -second(point));
+	};
+}
+
+/**
+ * @brief Union of two shapes with a fillet of width @p smoothing.
+ * @param first First shape.
+ * @param second Second shape.
+ * @param smoothing Radius of the blend in pixels; zero degrades to @ref unite.
+ * @return The polynomial smooth-minimum distance field.
+ */
+inline SdfFunction smoothUnite(SdfFunction first, SdfFunction second, float smoothing)
+{
+	return [first = std::move(first), second = std::move(second), smoothing](glm::fvec2 point) {
+		const float a = first(point);
+		const float b = second(point);
+		if (smoothing <= 0.0f) return std::min(a, b);
+		const float h = std::clamp(0.5f + 0.5f * (b - a) / smoothing, 0.0f, 1.0f);
+		return a + (b - a) * h - smoothing * h * (1.0f - h);
+	};
+}
+
+
+/**
  * @brief Erodes or dilates a shape.
  * @param shape Shape to offset.
  * @param distance Positive shrinks (inset), negative grows (outset).
