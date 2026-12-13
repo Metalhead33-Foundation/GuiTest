@@ -367,7 +367,8 @@ MhLib                     (README.md, the main page)
     ├── gui                (docs/gui/index.md)
     │   ├── Putting a screen together
     │   ├── Control model
-    │   └── Implementing a C++ interface in TypeScript
+    │   ├── Implementing a C++ interface in TypeScript
+    │   └── Render surfaces and the GUI compositor
     ├── modules            (docs/modules/index.md)
     │   ├── Elvavena, Euphemy, Haruka, Kaldi, …
     │   └── UnitTests, Sandbox

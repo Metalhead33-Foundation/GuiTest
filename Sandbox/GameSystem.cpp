@@ -91,6 +91,7 @@ std::optional<Lotte::Gui::KeyCode> guiKeyCodeOf(Sph::KeyCode key)
 	case Sph::KeyCode::Escape: return Lotte::Gui::KeyCode::Escape;
 	case Sph::KeyCode::Space: return Lotte::Gui::KeyCode::Space;
 	case Sph::KeyCode::F10: return Lotte::Gui::KeyCode::F10;
+	case Sph::KeyCode::F3: return Lotte::Gui::KeyCode::F3;
 	default: return std::nullopt;
 	}
 }
@@ -1185,40 +1186,11 @@ void GameSystem::render(float deltaSeconds)
 	// is not a widget - it is the text block below - so it keeps drawing over the picture.
 	const bool drawInterface = sceneState != SceneState::Playing;
 	if (sceneState == SceneState::Playing && sceneView && sceneView->isValid()) {
-		if (sceneView->width() != std::uint16_t(windowPixels.x) ||
-			sceneView->height() != std::uint16_t(windowPixels.y)) {
-			sceneView->resize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
-		}
-		// The level renders into its own colour and depth target; presenting it is one textured quad
-		// through the interface renderer, which is the shell's whole part in a 3D frame.
-		sceneView->render();
-		// The level's pass binds its own target and ends it without restoring anything: a render
-		// pass in Kaldi is a state *change*, not a stack. So the window is rebound here and the depth
-		// test is switched off again - the interface renderer sets the viewport, the scissor and the
-		// blend state per draw, but it says nothing about depth, and a quad tested against a depth
-		// buffer it never wrote to would be the picture silently disappearing.
-		Lotte::CommandBuffer& commands = kaldi->resources().commands();
-		commands.push({ Kld::Opcode::BindFramebuffer,
-						{ .opBindFramebuffer = { Kld::DefaultFramebuffer } } });
-		Kld::OpSetDepthStencilState depthOff {};
-		depthOff.depthTestEnabled = false;
-		depthOff.depthWriteEnabled = false;
-		depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
-		depthOff.stencilTestEnabled = false;
-		commands.push({ Kld::Opcode::SetDepthStencilState,
-						{ .opSetDepthStencilState = depthOff } });
-		Lotte::Gui::TexturedQuad screen;
-		screen.topLeft = glm::fvec2(0.0f);
-		screen.bottomRight = glm::fvec2(float(windowPixels.x), float(windowPixels.y));
-		// V is flipped: the target's row 0 is its bottom edge in the HAL's clip space, while the
-		// quad's top-left corner is where the *window's* row 0 lands. Without this the scene is
-		// presented upside down - floor over the horizon - which reads as broken geometry rather
-		// than as a flipped rectangle.
-		screen.uv[0] = glm::fvec2(0.0f, 1.0f);
-		screen.uv[1] = glm::fvec2(1.0f, 0.0f);
-		screen.binding.texture = sceneView->colourImage();
-		guiRenderer->render(screen);
-		guiRenderer->flush();
+		renderRootSurface();
+	}
+	if (drawInterface) {
+		// Nested surfaces are prepassed here, before the GUI batch, not from their widgets.
+		renderNestedSurface();
 	}
 	// The widgets first, then the text on top of them, then the cursor: the same
 	// layering the hard-coded demo used, now driven by what the script created.
@@ -1340,6 +1312,12 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 			stopScene();
 		}
 		// A level swallows everything else: the interface is not on screen to receive it.
+		return;
+	}
+	// F3 is the C++-only nested-surface demo: the widget is a TextureView, and no 3D primitive is
+	// exposed to the script layer.
+	if (event.pressed && !event.repeat && event.code == Sph::KeyCode::F3) {
+		toggleNestedPreview();
 		return;
 	}
 	// The GUI sees the key first, and only when a text field has focus: everything else is the
@@ -1507,6 +1485,114 @@ void GameSystem::handleQuitEvent()
 }
 
 
+void GameSystem::restoreInterfaceState()
+{
+	if (!kaldi) {
+		return;
+	}
+	Lotte::CommandBuffer& commands = kaldi->resources().commands();
+	commands.push({ Kld::Opcode::BindFramebuffer,
+					{ .opBindFramebuffer = { Kld::DefaultFramebuffer } } });
+	Kld::OpSetDepthStencilState depthOff {};
+	depthOff.depthTestEnabled = false;
+	depthOff.depthWriteEnabled = false;
+	depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
+	depthOff.stencilTestEnabled = false;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+					{ .opSetDepthStencilState = depthOff } });
+}
+
+void GameSystem::ensureNestedPreview()
+{
+	if (nestedPanel || !kaldi || !guiScene || !guiRenderer) {
+		return;
+	}
+	Sandbox::SceneView scene = Sandbox::SceneView::create(*kaldi, 320u, 200u);
+	if (!scene.isValid()) {
+		Sandbox::log("Nested surface: %s", scene.error().c_str());
+		return;
+	}
+	nestedScene = std::make_shared<Sandbox::SceneView>(std::move(scene));
+	nestedView = std::make_shared<Sandbox::RenderSurfaceView>(nestedScene);
+	nestedPanel = std::make_shared<Lotte::Gui::GroupBox>();
+	nestedPanel->setTheme(theme.get());
+	nestedPanel->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(true);
+	nestedPanel->setAbsoluteLayout();
+	nestedPanel->addChild(nestedView);
+	nestedView->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(true);
+
+	Sandbox::CanvasRect panel;
+	panel.origin = glm::fvec2(420.0f, 296.0f);
+	panel.size = glm::fvec2(320.0f, 216.0f);
+	guiScene->setCanvasRect(*nestedPanel, panel);
+	Sandbox::CanvasRect inner;
+	inner.origin = panel.origin + glm::fvec2(8.0f, 8.0f);
+	inner.size = panel.size - glm::fvec2(16.0f, 16.0f);
+	guiScene->setCanvasRect(*nestedView, inner);
+	guiScene->addWidget(nestedPanel);
+	nestedPanel->setHidden(true);
+	Sandbox::log("Nested surface ready: F3 shows the offscreen floor panel");
+}
+
+void GameSystem::toggleNestedPreview()
+{
+	if (sceneState == SceneState::Playing) {
+		return;
+	}
+	ensureNestedPreview();
+	if (!nestedPanel) {
+		return;
+	}
+	const bool show = nestedPanel->hidden();
+	nestedPanel->setHidden(!show);
+	if (show) {
+		Sandbox::log("Nested surface shown: its target follows the panel rectangle");
+	}
+}
+
+void GameSystem::renderNestedSurface()
+{
+	if (!nestedPanel || nestedPanel->hidden() || !nestedView) {
+		return;
+	}
+	// This is a prepass: the panel's TextureView only samples the image during the GUI batch.
+	if (nestedView->prepare()) {
+		restoreInterfaceState();
+	}
+}
+
+void GameSystem::renderRootSurface()
+{
+	if (!sceneView || !sceneView->isValid() || !guiRenderer || !kaldi) {
+		return;
+	}
+	Lotte::Gfx::RenderSurface& surface = *sceneView;
+	const glm::uvec2 wanted(windowPixels.x, windowPixels.y);
+	if (surface.size() != wanted) {
+		surface.resize(wanted);
+	}
+	// The level renders into its own colour and depth target; the root stage is a full-window
+	// presentation of that image. It is not a widget: there is no layout, z-index or hit-testing
+	// relationship between the scene and the HUD.
+	surface.render();
+	// A render pass in Kaldi is a state change, not a stack. Rebinding the window and switching
+	// depth off here is the host's side of the RenderSurface contract; a nested SurfaceView's
+	// prepass has the same requirement.
+	restoreInterfaceState();
+
+	Lotte::Gui::TexturedQuad screen;
+	screen.topLeft = glm::fvec2(0.0f);
+	screen.bottomRight = glm::fvec2(float(windowPixels.x), float(windowPixels.y));
+	// V is flipped: the target's row 0 is its bottom edge in the HAL's clip space, while the quad's
+	// top-left corner is where the window's row 0 lands.
+	screen.uv[0] = glm::fvec2(0.0f, 1.0f);
+	screen.uv[1] = glm::fvec2(1.0f, 0.0f);
+	screen.binding.texture = surface.presentImage();
+	guiRenderer->render(screen);
+	// Keep the root image before every queued widget/text command; the GUI pass follows.
+	guiRenderer->flush();
+}
+
 void GameSystem::startScene()
 {
 	if (sceneState == SceneState::Playing)
@@ -1526,6 +1612,9 @@ void GameSystem::startScene()
 	}
 	sceneView = std::make_unique<Sandbox::SceneView>(std::move(view));
 	sceneState = SceneState::Playing;
+	if (nestedPanel) {
+		nestedPanel->setHidden(true);
+	}
 	// The camera owns the pointer while it is up: relative motion, no visible pointer. Without this
 	// the deltas stop at the window's edge and the view can only be turned as far as the screen is
 	// wide - the single worst thing about driving a camera through an interface's pointer.

@@ -2,7 +2,7 @@
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 
-Status: design note (revision 3 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
+Status: design note (revision 4 — 2026-12-13). Covers `Lotte/Gui/` and the scene that hosts it.
 Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
 
 The control family grew one widget at a time: a label, a button, a slider, a field, a check box,
@@ -712,7 +712,25 @@ logical block and `paintedBlock()` stay unshifted, which is why `indexAtPoint()`
 offset back and a click lands on the character under the pointer rather than the one at the old
 origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
-## 13. What is next, in order
+## 13. Render surfaces are content, not paint callbacks
+
+The GUI can present a produced image without learning how it was produced. `Gfx::RenderSurface`
+owner records a scene or pass into its own target; `Gui::TextureView` is an ordinary leaf that
+samples the resulting image with a source window, fit mode, V flip and tint. `RenderSurfaceView`
+is the Sandbox bridge that sizes the target to its widget rectangle and refreshes the binding.
+
+The placement decides the composition model. A full-screen 3D world is a **root surface**: it
+renders and presents before `GuiScene` paints, and it has no widget z-index. A character preview or
+mini-map is a **nested surface**: it is a normal GUI leaf, so the outer z-order decides what covers
+it. The world is not "the most-behind widget"; the root is a frame-composition stage.
+
+The 2D z-index and the surface's 3D depth are independent. A `TextureView` is one flat image at one
+z; two surfaces that need shared depth must render into one target. A surface is also prepassed
+before the GUI batch: it must not call its render pass from `render()`, because a pass in the middle
+of a GUI batch changes framebuffer/depth state and breaks the batch order. See
+[`RENDER_SURFACES.md`](RENDER_SURFACES.md).
+
+## 14. What is next, in order
 
 1. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
    existing `AbstractListModel`/`AbstractTableModel` instead of adding another row type.
@@ -755,7 +773,9 @@ usable in-game GUI.
 - `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
   `LteSelectionScope.hpp`, `LteHierarchicalSelection.hpp`, `LteBinding.hpp`.
 - `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
+- `Lotte/GFX/LteRenderSurface.hpp` and `Lotte/Gui/Controls/LteTextureView.hpp` - the producer/presenter seam.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
+- [`RENDER_SURFACES.md`](RENDER_SURFACES.md) - root vs nested composition, the prepass rule and the cache boundary.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row
   list, and `PopupHost` instead of a second window concept.
 - [`../graphics/RENDERING_ROADMAP.md`](../graphics/RENDERING_ROADMAP.md) - where the renderer this

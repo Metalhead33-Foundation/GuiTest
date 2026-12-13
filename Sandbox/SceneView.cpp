@@ -175,6 +175,7 @@ void SceneView::resize(std::uint16_t width, std::uint16_t height)
 	description.width = width;
 	description.height = height;
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
+	++revision_;
 }
 
 void SceneView::render()

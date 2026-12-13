@@ -86,8 +86,9 @@ void Slider::thumbRect(glm::fvec2& topLeft, glm::fvec2& bottomRight) const
 		return;
 	}
 	const float travel = std::max(extent.y - thumb.y, 0.0f);
-	// Vertical sliders grow upwards, so the maximum sits at the top edge.
-	const float y = origin.y + travel * (1.0f - t);
+	// A fader grows upwards; a scroll bar grows downwards. Both use the same value model.
+	const float tPosition = verticalInverted ? t : 1.0f - t;
+	const float y = origin.y + travel * tPosition;
 	const float x = origin.x + glm::clamp(extent.x * band - thumb.x * 0.5f, 0.0f,
 										  std::max(extent.x - thumb.x, 0.0f));
 	topLeft = glm::fvec2(x, y);
@@ -112,9 +113,11 @@ float Slider::fractionAt(const glm::fvec2& offset) const
 	if (travel <= 0.0f) {
 		return 0.0f;
 	}
-	// Vertical sliders grow upwards, so the maximum sits at the top edge.
+	// Vertical faders grow upwards; vertical scroll bars grow downwards. Both use the same
+	// value model, so only the mapping differs.
 	const float centre = offset.y - thumb.y * 0.5f;
-	return clamp01(1.0f - centre / travel);
+	const float fraction = clamp01(centre / travel);
+	return verticalInverted ? fraction : 1.0f - fraction;
 }
 
 float Slider::valueFromOffset(const glm::fvec2& offset) const

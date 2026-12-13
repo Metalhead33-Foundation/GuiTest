@@ -1,0 +1,18 @@
+{
+    "//": "Nested-surface demo: F3 creates a second SceneView, sizes it to a GroupBox panel and presents it through a TextureView. The panel is a GUI leaf, not a full-window root. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/nested.json --out /tmp/nested-out",
+    "steps": [
+        { "wait": 30 },
+        { "state": "00-menu" },
+        { "frame": "00-menu" },
+
+        { "press": "f3" },
+        { "wait": 12 },
+        { "state": "01-nested-surface" },
+        { "frame": "01-nested-surface" },
+
+        { "press": "f3" },
+        { "wait": 6 },
+        { "state": "02-nested-hidden" },
+        { "frame": "02-nested-hidden" }
+    ]
+}

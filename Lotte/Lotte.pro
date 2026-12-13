@@ -72,6 +72,7 @@ SOURCES += \
     Gui/Core/LteGuiRootNode.cpp \
     Gui/Core/LteTexturedWidget.cpp \
     Gui/Core/LteWidget.cpp \
+    Gui/Controls/LteTextureView.cpp \
     Gui/Core/LteKaldiGuiRenderer.cpp \
     Gui/Core/LteThemeDefinition.cpp \
     Gui/Controls/LteSlider.cpp \
@@ -158,6 +159,7 @@ HEADERS += \
     GFX/LteColorGrading.hpp \
     GFX/LtePostChain.hpp \
     GFX/LteRenderTarget.hpp \
+    GFX/LteRenderSurface.hpp \
     GFX/LteCamera.hpp \
     GFX/LteForwardPass.hpp \
     GFX/LteMeshUpload.hpp \
@@ -179,6 +181,7 @@ HEADERS += \
     Gui/Core/LteWidget.hpp \
     Gui/Core/LteGuiRenderCache.hpp \
     Gui/Core/LteGuiRenderer.hpp \
+    Gui/Controls/LteTextureView.hpp \
     Gui/Core/LteGuiVertex.hpp \
     Gui/Core/LteKaldiGuiRenderer.hpp \
     Gui/Core/LteThemeDefinition.hpp \

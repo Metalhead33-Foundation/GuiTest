@@ -350,13 +350,26 @@ a demo that pretended to have them would be mistaken for one.
 | the draw, its pipeline and its depth test | `Gfx::ForwardPass` |
 | the floor's vertices and indices | `Gfx::MeshData`, `uploadMesh`, `MeshView` |
 | the projection | `Gfx::Camera` + `ClipSpaceConventions` |
-| presenting it | one `Gui::TexturedQuad` of the target's colour image, through the interface renderer |
+| presenting it | `Gfx::RenderSurface` + one `Gui::TextureView` presentation of the final colour image (the root path uses a full-window `TexturedQuad`) |
 
 The shell presents the scene by drawing that colour image as a single quad and then rectangles the
 interface on top - the level pass, the quad and the draw order are the whole of it. Because a
 render pass in Kaldi is a state change rather than a stack, the shell rebinds the window and turns
 the depth test off again before the interface draws; a leftover scissor from the interface's own
 flush would otherwise clip a level pass to the last widget's rectangle.
+
+### Nested surface demo (`F3`)
+
+`F3` creates a second, smaller `SceneView`, wraps it in a `RenderSurfaceView` and puts it in a
+`GroupBox` panel. The panel is a normal GUI leaf: the surface's target follows the panel rectangle,
+and the panel's z-index is what decides whether it covers the menu. It is the inverse placement of
+the full-window scene above, and it is intentionally **not** exposed to TypeScript: the only new
+script-visible thing would be a high-level view, not a 3D primitive.
+
+The prepass is explicit. `GameSystem::renderNestedSurface()` calls `RenderSurfaceView::prepare()`
+before `GuiScene::render()` and restores the default framebuffer/depth state afterwards; the
+view's own `render()` only submits the sampled image. `headless/nested.json` presses `F3` twice and
+captures both states.
 
 ### The BSP reader is still here
 
@@ -404,7 +417,7 @@ the same `GuiScene` the window uses. Each `state` step writes the widget tree as
 ```
 
 `key` types *text*; `press` sends a *key code* - `tab`, `shift+tab`, `enter`, `space`, `escape`,
-`left`, `right`, `up`, `down`, `home`, `end`, `backspace`, `delete` - which is the only way to
+`left`, `right`, `up`, `down`, `home`, `end`, `backspace`, `delete`, `f3` - which is the only way to
 script what the focus chain does, since Tab and Space cannot be expressed as typed characters.
 `drag` is `[fromX, fromY, toX, toY]`: a press, eight interpolated motions and a release, which is
 what a divider, a slider thumb or a scroll thumb needs.
@@ -414,7 +427,7 @@ selection. `headless/focus.json` is the example: it opens Settings, walks the ch
 combo box with Space and then leaves it with Shift+Tab. `headless/settings.json` also hovers the
 Settings button long enough for its tooltip, opens the Game menu, switches to View, opens its
 Resolution submenu and picks 1280 x 720, and drags the splitter divider - the captures show the
-hint, the pop-up stack and a live layout change.
+hint, the pop-up stack and a live layout change. `headless/nested.json` exercises the C++-only nested surface: F3 shows the panel, F3 again hides it.
 
 The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
 (`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` plus

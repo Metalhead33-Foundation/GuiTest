@@ -82,6 +82,9 @@ TEST_CASE("A scroll bar pages on the groove and drags on the thumb", "[gui][scro
 	// The bar is a slider with the scrollbar parts, not a second widget.
 	CHECK(bar.trackThemeElement() == ThemeElement::ScrollTrack);
 	CHECK(bar.thumbThemeElement() == ThemeElement::ScrollThumb);
+	// A vertical scroll bar's zero is the top edge; the same slider would put it at the bottom.
+	CHECK(bar.fractionAt(glm::fvec2(10.0f, 0.0f)) == Catch::Approx(0.0f));
+	CHECK(bar.fractionAt(glm::fvec2(10.0f, 199.0f)) == Catch::Approx(1.0f));
 
 	// A press far below the thumb pages towards the pointer instead of jumping there.
 	CHECK(bar.onClick(glm::fvec2(10.0f, 180.0f), 0, 1, 1));
@@ -89,11 +92,11 @@ TEST_CASE("A scroll bar pages on the groove and drags on the thumb", "[gui][scro
 	CHECK_FALSE(bar.pressed());
 	bar.onClick(glm::fvec2(10.0f, 180.0f), 0, 0, 1);
 
-	// ... and one near the other end pages back. A vertical slider's fraction 0 is at the
-	// bottom, so the "page up" press is near the bottom edge (200 - half a thumb).
-	CHECK(bar.onClick(glm::fvec2(10.0f, 196.0f), 0, 1, 1));
+	// ... and one near the other end pages back. A vertical scroll bar's fraction 0 is at
+	// the top, so the "page up" press is near the top edge.
+	CHECK(bar.onClick(glm::fvec2(10.0f, 4.0f), 0, 1, 1));
 	CHECK(bar.value() == Catch::Approx(0.0f));
-	bar.onClick(glm::fvec2(10.0f, 196.0f), 0, 0, 1);
+	bar.onClick(glm::fvec2(10.0f, 4.0f), 0, 0, 1);
 
 	// pageUp/pageDown are the keyboard/arrow form of the same move.
 	bar.pageDown();
@@ -102,7 +105,7 @@ TEST_CASE("A scroll bar pages on the groove and drags on the thumb", "[gui][scro
 	CHECK(bar.value() == Catch::Approx(0.0f));
 
 	// A press inside the thumb's band starts a drag (the slider's own gesture), not a page.
-	const float thumbMiddleY = 200.0f - bar.thumbSizePixels().y * 0.5f;
+	const float thumbMiddleY = bar.thumbSizePixels().y * 0.5f;
 	CHECK(bar.onClick(glm::fvec2(10.0f, thumbMiddleY), 0, 1, 1));
 	CHECK(bar.pressed());
 	CHECK(bar.value() == Catch::Approx(0.0f));
@@ -226,16 +229,19 @@ TEST_CASE("A wheel notch scrolls a tenth of the viewport", "[gui][scroll]")
 	area.setContentSize(glm::fvec2(200.0f, 600.0f));
 	area.layout();
 
-	// One notch is a tenth of the viewport, and "away from the user" means further down.
+	// One notch is a tenth of the viewport. A positive wheel is away from the user (up), so it
+	// is the negative notch that moves further down the content.
 	CHECK(area.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
-	CHECK(area.scrollOffset().y == Catch::Approx(20.0f));
+	CHECK(area.scrollOffset().y == Catch::Approx(0.0f));
 	CHECK(area.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(area.scrollOffset().y == Catch::Approx(20.0f));
+	CHECK(area.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
 	CHECK(area.scrollOffset().y == Catch::Approx(0.0f));
 
 	// A wheel outside the area belongs to whatever is under it.
 	CHECK_FALSE(area.onWheel(1.0f, glm::fvec2(400.0f, 400.0f)));
 	// And the top of the content cannot scroll up further, but the notch is still consumed.
-	CHECK(area.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(area.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
 	CHECK(area.scrollOffset().y == Catch::Approx(0.0f));
 }
 

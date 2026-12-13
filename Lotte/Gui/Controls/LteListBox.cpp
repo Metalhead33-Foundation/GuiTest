@@ -772,7 +772,8 @@ bool ListBox::onWheel(float notches, const glm::fvec2& offset)
 		setFirstColumn(firstColumnIndex + int(std::lround(notches * 3.0f)));
 		return true;
 	}
-	setTopIndex(top + int(std::lround(notches * float(WheelRows))));
+	// Positive notches are away from the user (wheel up), so the top row moves towards zero.
+	setTopIndex(top - int(std::lround(notches * float(WheelRows))));
 	return true;
 }
 

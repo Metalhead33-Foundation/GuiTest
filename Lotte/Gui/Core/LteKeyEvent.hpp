@@ -64,7 +64,9 @@ enum class KeyCode : std::uint16_t {
 	 */
 	Space,
 	/** @brief The menu-bar key: a bar opens its first menu, or closes the open one. */
-	F10
+	F10,
+	/** @brief Function key 3. */
+	F3
 };
 
 /** @brief One keyboard modifier bit. */
@@ -131,6 +133,7 @@ inline constexpr std::string_view keyCodeName(KeyCode code) noexcept
 	case KeyCode::Escape: return "escape";
 	case KeyCode::Space: return "space";
 	case KeyCode::F10: return "f10";
+	case KeyCode::F3: return "f3";
 	case KeyCode::Unknown: break;
 	}
 	return "unknown";

@@ -77,6 +77,7 @@ SOURCES += ../Sandbox/ThemeJson.cpp
 SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
+SOURCES += ../Sandbox/RenderSurfaceView.cpp
 # The demonstration level reader is a parser like the theme and localization loaders: it is
 # compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
 SOURCES += ../Sandbox/BspLevel.cpp
@@ -506,6 +507,8 @@ SOURCES += \
     tests/gui/widgets/GuiSliderTests.cpp \
     tests/gui/core/GuiViewportTests.cpp \
     tests/gui/core/GuiWidgetTests.cpp \
+    tests/gui/core/GuiTextureViewTests.cpp \
+    tests/gui/core/GuiRenderSurfaceViewTests.cpp \
     tests/audio/HarukaAudioDeviceTests.cpp \
     tests/audio/HarukaStreamerRingTests.cpp \
     tests/net/HttpTests.cpp \

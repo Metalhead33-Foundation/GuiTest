@@ -19,7 +19,9 @@
 #include <string>
 #include <vector>
 #include "Headless.hpp"
+#include "RenderSurfaceView.hpp"
 #include "SceneView.hpp"
+#include <Lotte/Gui/Controls/LteGroupBox.hpp>
 
 namespace JS {
 class Core;
@@ -226,7 +228,14 @@ private:
 	SceneState sceneState = SceneState::None;
 	/// @brief The status line shown while the scene is open. */
 	std::string sceneStatus;
-	/// @brief The 3D scene, once "New Game" opened one. */
+	/// @brief A small offscreen scene used by the F3 nested-surface demo.
+	std::shared_ptr<Sandbox::SceneView> nestedScene;
+	/// @brief The GUI view that presents @ref nestedScene.
+	std::shared_ptr<Sandbox::RenderSurfaceView> nestedView;
+	/// @brief The panel that frames @ref nestedView; hiding it hides the whole demo.
+	std::shared_ptr<Lotte::Gui::GroupBox> nestedPanel;
+
+	/// @brief The 3D scene, once "New Game" opened one.
 	std::unique_ptr<Sandbox::SceneView> sceneView;
 	/// @brief Movement keys held this frame (scancodes, so the binding follows the keys). */
 	bool levelForward = false;
@@ -247,6 +256,21 @@ private:
 	void startScene();
 	/** @brief Leaves the scene and clears its status text. */
 	void stopScene();
+	/**
+	 * @brief Renders and presents the full-window 3D surface before the GUI paint pass.
+	 *
+	 * This is the root-composition placement, not a widget: the scene keeps its own target and
+	 * depth, the shell restores the window/depth state, and the GUI tree paints over the image.
+	 */
+	void renderRootSurface();
+	/** @brief Creates the nested scene/panel once, on first use. */
+	void ensureNestedPreview();
+	/** @brief Shows or hides the F3 nested-surface demo. */
+	void toggleNestedPreview();
+	/** @brief Prepares the visible nested surface before the GUI paint pass. */
+	void renderNestedSurface();
+	/** @brief Rebinds the window and disables depth after a surface pass. */
+	void restoreInterfaceState();
 	/** @brief Puts @ref sceneStatus on screen through the rich-text path, if a font exists. */
 	void showSceneStatus();
 public:

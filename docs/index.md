@@ -40,6 +40,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | build a control, or ask why a drop-down escapes its rectangle | \subpage doc_gui_control_model | the control tree, the pop-up surface, the list model, input routing and the theming contract |
 | put a screen together for the first time | \subpage doc_gui_tutorial | a worked settings screen: the canvas, roles, screens, a fader and the headless capture |
 | implement an abstract Lotte class in a script, or build a control out of other controls | \subpage doc_gui_delegation | script-implemented item models, composite widgets, the rooted delegate, lifetime rules and the focus/paint limits |
+| show a 3D scene or a live preview inside the interface | \subpage doc_gui_render_surfaces | render surfaces, texture views, root vs nested composition, the prepass rule and cache boundary |
 | write or extend the sandbox menu | \subpage doc_scripting | the TypeScript sources, the CommonJS output, `require()` resolution, the handwritten `.d.ts` surface and the headless runner |
 | find a text note | \subpage docs_text_index | the combined MML specification and CSS integration study |
 | find a networking or platform note | \subpage docs_networking_index | netcode, HTTP and the platform I/O wrappers |

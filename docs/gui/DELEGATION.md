@@ -2,7 +2,7 @@
 
 *Models, composites, and the bridge between a virtual call and a script method*
 
-Status: guide (revision 1 — 2026-12-13). Audience: anyone adding a script-driven control or
+Status: guide (revision 2 — 2026-12-13). Audience: anyone adding a script-driven control or
 another abstract class the sandbox should be able to implement. It describes the two
 delegation shapes the sandbox ships, the lifetime rules behind them, and the limits a new
 implementation has to respect.
@@ -120,9 +120,12 @@ The original limits are now closed:
   controls, so the render list, theme, focus and hit-testing stay native. For control-level
   UI the available surface is enough: `GUI.Button` with `colours`, or `texture` + `uv`, is
   a solid fill or an image, `GUI.Label` is text, and any control can be a child. It is not a
-  complete primitive set: there is no gradient/line/arbitrary-quad or clip primitive yet, so
-  a composite that needs custom geometry should get a small native primitive widget rather
-  than a `render` hook.
+  complete primitive set: there is no gradient/line/clip or script arbitrary-quad primitive
+  yet. (The C++ renderer has `ColouredTexturedQuadCorners` for internal sprites such as the
+  dial needle; it is not part of the script API.) A composite that needs custom geometry still
+  gets a small native primitive widget rather than a `render` hook. A live image is the same
+  rule: `Gfx::RenderSurface` + `Gui::TextureView` present a produced texture as a native
+  widget, not as a script paint callback; see [`RENDER_SURFACES.md`](RENDER_SURFACES.md).
 
 ## 5. Adding another delegated class
 

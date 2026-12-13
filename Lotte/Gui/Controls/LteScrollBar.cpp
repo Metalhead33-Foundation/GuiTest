@@ -10,6 +10,10 @@ ScrollBar::ScrollBar(SliderOrientation orientation)
 {
 	// The only visual difference from a slider: the theme's scrollbar parts.
 	setThemeElements(ThemeElement::ScrollTrack, ThemeElement::ScrollThumb);
+	// A vertical scroll bar grows downwards; a vertical volume fader grows upwards.
+	if (orientation == SliderOrientation::Vertical) {
+		setVerticalInverted(true);
+	}
 }
 
 void ScrollBar::setPageFraction(float fraction) noexcept

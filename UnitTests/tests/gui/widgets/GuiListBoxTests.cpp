@@ -197,12 +197,12 @@ TEST_CASE("A list box scrolls three rows per notch and keeps the selection in vi
 	list.setCurrentIndex(0);
 	CHECK(list.topIndex() == 0);
 
-	CHECK(list.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
+	CHECK(list.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
 	CHECK(list.topIndex() == 3);
 	CHECK(list.currentIndex() == 0);
 	// The wheel is the viewport's, not the selection's: stepping back returns the view without
-	// moving the current row.
-	CHECK(list.onWheel(-1.0f, glm::fvec2(10.0f, 10.0f)));
+	// moving the current row. A positive wheel is away from the user, so it scrolls back up.
+	CHECK(list.onWheel(1.0f, glm::fvec2(10.0f, 10.0f)));
 	CHECK(list.topIndex() == 0);
 
 	// Moving the selection past the viewport scrolls it, and no further.

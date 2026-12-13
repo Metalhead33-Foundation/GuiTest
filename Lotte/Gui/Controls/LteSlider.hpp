@@ -309,6 +309,16 @@ public:
 protected:
 	/** @brief No animation. */
 	void timedUpdate(float deltaSeconds) override;
+	/**
+	 * @brief Reverses a vertical control's fraction-to-pixel mapping.
+	 * @param inverted True to put fraction zero at the top (a scroll bar), false to put it at
+	 *        the bottom (a volume fader).
+	 *
+	 * Horizontal controls are unaffected: their fraction zero is already the left edge. A
+	 * vertical fader grows upwards, while a vertical scroll bar grows downwards; both use the
+	 * same value model and the same gesture, so only the mapping differs.
+	 */
+	void setVerticalInverted(bool inverted) noexcept { verticalInverted = inverted; }
 
 private:
 	/** @brief Size of the thumb in pixels for the current geometry. */
@@ -348,6 +358,8 @@ private:
 	float thumbCentre = 0.5f;
 	/** @brief Direction the control travels in. */
 	SliderOrientation sliderOrientation = SliderOrientation::Horizontal;
+	/** @brief Whether a vertical control's fraction zero is at the top edge. */
+	bool verticalInverted = false;
 	/** @brief Value step between ticks; zero means none. */
 	float tickStep = 0.0f;
 	/** @brief Tick placement. */

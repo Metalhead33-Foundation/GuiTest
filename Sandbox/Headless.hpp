@@ -91,7 +91,7 @@ void releaseHeadlessDisplay();
 
 /**
  * @brief Maps a `press` step's name to a key event.
- * @param name `tab`, `shift+tab`, `enter`, `space`, `escape`, `left`, `right`, `up`, `down`.
+ * @param name `tab`, `shift+tab`, `enter`, `space`, `escape`, `left`, `right`, `up`, `down`, `f3`.
  * @return The event; an unknown name gives @ref Lotte::Gui::KeyCode::Unknown.
  *
  * A scripted key *code* is a different thing from scripted *text* (`key: "Ada"`): the focus chain
@@ -114,7 +114,7 @@ struct HeadlessStep {
 		Click, /**< Press and release the primary button at @ref point. */
 		Drag,  /**< Press at @ref point, move to @ref endPoint, release there. */
 		Key,   /**< Type @ref text into the focused field. */
-		Press, /**< Press the key named in `text`: `tab`, `shift+tab`, `enter`, `space`. */
+		Press, /**< Press the key named in `text`: `tab`, `shift+tab`, `enter`, `space`, `f3`. */
 		Wait,  /**< Render @ref frames frames and do nothing else. */
 		State, /**< Write the widget tree to `<out>/<name>.json`. */
 		Frame  /**< Capture the window to `<out>/<name>.png`. */

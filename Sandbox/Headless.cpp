@@ -254,11 +254,12 @@ Lotte::Gui::KeyEvent keyEventFromName(std::string_view name)
 	if (key.size() == 1 && key[0] >= 'a' && key[0] <= 'z') {
 		event.character = char32_t(key[0]);
 	}
-	static const std::array<std::pair<std::string_view, Lotte::Gui::KeyCode>, 13> Names = {{
+	static const std::array<std::pair<std::string_view, Lotte::Gui::KeyCode>, 14> Names = {{
 		{ "tab", Lotte::Gui::KeyCode::Tab },
 		{ "enter", Lotte::Gui::KeyCode::Enter },
 		{ "space", Lotte::Gui::KeyCode::Space },
 		{ "f10", Lotte::Gui::KeyCode::F10 },
+		{ "f3", Lotte::Gui::KeyCode::F3 },
 		{ "escape", Lotte::Gui::KeyCode::Escape },
 		{ "left", Lotte::Gui::KeyCode::Left },
 		{ "right", Lotte::Gui::KeyCode::Right },
@@ -300,6 +301,7 @@ Sph::KeyEvent sephaKeyEventOf(const Lotte::Gui::KeyEvent& event)
 		case Lotte::Gui::KeyCode::Escape: key.code = Sph::KeyCode::Escape; break;
 		case Lotte::Gui::KeyCode::Space: key.code = Sph::KeyCode::Space; break;
 		case Lotte::Gui::KeyCode::F10: key.code = Sph::KeyCode::F10; break;
+		case Lotte::Gui::KeyCode::F3: key.code = Sph::KeyCode::F3; break;
 		case Lotte::Gui::KeyCode::Unknown: break;
 	}
 	// The modifier masks are the same four bits in the same order, so this one *is* a cast.
