@@ -167,6 +167,18 @@ struct GuiAtlasSettings {
 	std::uint32_t borderStripThickness = 16;
 	/** @brief Side of a decorated icon tile in pixels. */
 	std::uint32_t tileSize = 48;
+	/** @brief Side of the generated stone dial face in pixels. */
+	std::uint32_t dialSize = 96;
+	/** @brief Width of the generated dial tick sprite in pixels. */
+	std::uint32_t dialTickWidth = 10;
+	/** @brief Height of the generated dial tick sprite in pixels. */
+	std::uint32_t dialTickHeight = 18;
+	/** @brief Width of the generated dial needle sprite in pixels. */
+	std::uint32_t dialNeedleWidth = 16;
+	/** @brief Height of the generated dial needle sprite in pixels. */
+	std::uint32_t dialNeedleHeight = 64;
+	/** @brief Thickness of a generated slider tooth in pixels. */
+	std::uint32_t detentThickness = 8;
 	/**
 	 * @brief Bevel the recipes carve, in pixels; zero keeps each recipe's own default.
 	 *

@@ -21,41 +21,11 @@ Slider::Slider(SliderOrientation orientation) : sliderOrientation(orientation)
 	// Like every other widget, a slider is usable the moment it exists: a caller that
 	// wants a disabled control clears the bit itself.
 	setFlag<WidgetStateFlag::Enabled>(true);
-}
-
-void Slider::setRange(float newMinimum, float newMaximum, float newStep)
-{
-	const float before = range.value();
-	range.setRange(newMinimum, newMaximum, newStep);
-	// Re-normalising also re-emits when clamping moved the value, which is what a
-	// caller needs to keep its model in sync after a range change.
-	if (range.value() != before) {
-		valueChanged(range.value());
-	}
-}
-
-void Slider::setValue(float newValue)
-{
-	if (range.setValue(newValue)) {
-		valueChanged(range.value());
-	}
-}
-
-void Slider::setStops(std::vector<float> values)
-{
-	const float before = range.value();
-	range.setStops(std::move(values));
-	if (range.value() != before) {
-		valueChanged(range.value());
-	}
-}
-
-void Slider::clearStops()
-{
-	const float before = range.value();
-	range.clearStops();
-	if (range.value() != before) {
-		valueChanged(range.value());
+	// A native vertical slider should not stretch the horizontal slab; the script wrapper can
+	// still override the parts with `setThemeElements()` after construction.
+	if (sliderOrientation == SliderOrientation::Vertical) {
+		trackElement = ThemeElement::SliderTrackVertical;
+		drawFill = false;
 	}
 }
 
@@ -232,6 +202,8 @@ void Slider::render(GuiRenderer& renderer)
 		themedTheme != nullptr ? themedTheme->skin(thumbElement, state()) : std::nullopt;
 	const std::optional<ThemeSkin> fillSkin =
 		themedTheme != nullptr ? themedTheme->skin(fillElement, state()) : std::nullopt;
+	const std::optional<ThemeSkin> detentSkin = themedTheme != nullptr
+		? themedTheme->skin(detentThemeElement(), state()) : std::nullopt;
 
 	if (trackSkin.has_value() && trackSkin->binding.texture != 0) {
 		// The groove is a frame in miniature: nine quads keep its rounded end caps the size they
@@ -291,7 +263,7 @@ void Slider::render(GuiRenderer& renderer)
 	// The fill sits between the groove and the thumb: it covers the groove's minimum end and the
 	// thumb has to stay legible on top of it. The *UV window* is what shrinks, not the rectangle
 	// scaling the art - a wedge revealed by copying would be a squashed wedge, not a rising level.
-	if (fillSkin.has_value() && fillSkin->binding.texture != 0) {
+	if (drawFill && fillSkin.has_value() && fillSkin->binding.texture != 0) {
 		const float amount = glm::clamp(fraction(), 0.0f, 1.0f);
 		const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 		const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
@@ -340,15 +312,32 @@ void Slider::render(GuiRenderer& renderer)
 			if (sliderOrientation == SliderOrientation::Horizontal) {
 				const float x = minimum.x + thumb.x * 0.5f
 					+ std::max(maximum.x - minimum.x - thumb.x, 0.0f) * t;
-				tooth.position[0] = glm::fvec2(x, grooveTopLeft.y - overhang);
-				tooth.position[1] = glm::fvec2(x, grooveBottomRight.y + overhang);
+				if (detentSkin.has_value() && detentSkin->binding.texture != 0) {
+					const float half = std::max(style.detentWidth, 1.0f) * 0.5f;
+					drawSkin(renderer, *detentSkin,
+						glm::fvec2(x - half, grooveTopLeft.y - overhang),
+						glm::fvec2(x + half, grooveBottomRight.y + overhang),
+						enabled ? glm::fvec4(1.0f) : glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f));
+				} else {
+					tooth.position[0] = glm::fvec2(x, grooveTopLeft.y - overhang);
+					tooth.position[1] = glm::fvec2(x, grooveBottomRight.y + overhang);
+					renderer.render(tooth);
+				}
 			} else {
 				const float y = minimum.y + thumb.y * 0.5f
 					+ std::max(maximum.y - minimum.y - thumb.y, 0.0f) * (1.0f - t);
-				tooth.position[0] = glm::fvec2(grooveTopLeft.x - overhang, y);
-				tooth.position[1] = glm::fvec2(grooveBottomRight.x + overhang, y);
+				if (detentSkin.has_value() && detentSkin->binding.texture != 0) {
+					const float half = std::max(style.detentWidth, 1.0f) * 0.5f;
+					drawSkin(renderer, *detentSkin,
+						glm::fvec2(grooveTopLeft.x - overhang, y - half),
+						glm::fvec2(grooveBottomRight.x + overhang, y + half),
+						enabled ? glm::fvec4(1.0f) : glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f));
+				} else {
+					tooth.position[0] = glm::fvec2(grooveTopLeft.x - overhang, y);
+					tooth.position[1] = glm::fvec2(grooveBottomRight.x + overhang, y);
+					renderer.render(tooth);
+				}
 			}
-			renderer.render(tooth);
 		}
 	}
 

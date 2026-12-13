@@ -62,7 +62,13 @@ enum class ThemeElement : std::uint8_t {
 	SliderTrackPlain,       /**< The same groove without the gold ring. */
 	SliderTrackWedge,       /**< Volume-fader slab: stone body with a low groove. */
 	SliderFill,             /**< Filled portion of a slider, revealed from the minimum end. */
+	SliderTrackVertical,    /**< Vertical slider groove (the gold-ring recipe). */
+	SliderTrackVerticalPlain, /**< Vertical groove without the ring. */
+	SliderDetentHorizontal, /**< Stone tooth for a horizontal slider. */
+	SliderDetentVertical,   /**< Stone tooth for a vertical slider. */
 	Dial,                   /**< Rotary dial. */
+	DialTick,               /**< Tick sprite around a dial. */
+	DialNeedle,             /**< Needle sprite of a dial. */
 	ProgressTrack,          /**< Progress-bar groove. */
 	ProgressFill,           /**< Progress-bar filled portion. */
 	ScrollTrack,            /**< Scroll-bar groove. */

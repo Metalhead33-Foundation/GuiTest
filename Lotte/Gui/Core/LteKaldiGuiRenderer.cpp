@@ -281,6 +281,26 @@ void KaldiGuiRenderer::render(const GradientTexturedQuad& target)
 			   target.colour);
 }
 
+void KaldiGuiRenderer::render(const ColouredTexturedQuadCorners& target)
+{
+	// Same run bookkeeping as `appendTexturedQuad`, but the four positions are independent, so
+	// a needle or tick can be an angled textured sprite instead of a line primitive.
+	if (texturedRuns_.empty() || activeTexture_.texture != target.binding.texture ||
+	    activeTexture_.sampler != target.binding.sampler) {
+		activeTexture_ = target.binding;
+		TexturedRun run;
+		run.binding = target.binding;
+		run.indexBegin = static_cast<std::uint32_t>(texturedBatch_.getIndices().size());
+		texturedRuns_.push_back(run);
+	}
+	texturedBatch_.appendQuad(
+		ColouredTexturedGuiVertex{ toNdc(target.position[0]), target.uv[0], target.colour },
+		ColouredTexturedGuiVertex{ toNdc(target.position[1]), target.uv[1], target.colour },
+		ColouredTexturedGuiVertex{ toNdc(target.position[2]), target.uv[2], target.colour },
+		ColouredTexturedGuiVertex{ toNdc(target.position[3]), target.uv[3], target.colour });
+	texturedRuns_.back().indexCount += 6;
+}
+
 void KaldiGuiRenderer::recordDrawState()
 {
 	CommandBuffer& commands = factory_.commands();

@@ -29,40 +29,6 @@ Dial::Dial(DialStyle style_)
 	setFlag(true, WidgetStateFlag::Enabled);
 }
 
-void Dial::setRange(float newMinimum, float newMaximum, float newStep)
-{
-	const float before = range.value();
-	range.setRange(newMinimum, newMaximum, newStep);
-	if (range.value() != before) {
-		valueChanged(range.value());
-	}
-}
-
-void Dial::setValue(float newValue)
-{
-	if (range.setValue(newValue)) {
-		valueChanged(range.value());
-	}
-}
-
-void Dial::setStops(std::vector<float> values)
-{
-	const float before = range.value();
-	range.setStops(std::move(values));
-	if (range.value() != before) {
-		valueChanged(range.value());
-	}
-}
-
-void Dial::clearStops()
-{
-	const float before = range.value();
-	range.clearStops();
-	if (range.value() != before) {
-		valueChanged(range.value());
-	}
-}
-
 glm::fvec2 Dial::centre() const noexcept
 {
 	return glm::min(topLeft(), bottomRight()) + glm::abs(bottomRight() - topLeft()) * 0.5f;
@@ -177,11 +143,13 @@ void Dial::render(GuiRenderer& renderer)
 
 	// The face: a themed knob skin, or a flat quad. A theme makes it round; the fallback is the
 	// cheapest shape that still reads as "a control is here".
+	bool faceFromTheme = false;
 	if (themedTheme != nullptr) {
 		if (const auto skin = themedTheme->skin(ThemeElement::Dial, state())) {
 			// A dial face can be a framed piece of art too; the shared path keeps any authored bands
 			// at their source size and falls back to one quad when the skin has no slice.
 			drawSkin(renderer, *skin, minimum, maximum);
+			faceFromTheme = true;
 		}
 	} else {
 		ColouredQuad face;
@@ -198,7 +166,7 @@ void Dial::render(GuiRenderer& renderer)
 	// A thin ring is the fallback's way of making the control read as round even when the face
 	// skin is a gem or a simple quad. It is painting only; the angle and value logic do not know
 	// whether a gear, a speedometer or a gem is drawn.
-	if (style.ringSegments >= 3 && style.ringThickness > 0.0f) {
+	if (!faceFromTheme && style.ringSegments >= 3 && style.ringThickness > 0.0f) {
 		const float ringRadius = dialRadius * style.ringRadius;
 		for (int index = 0; index < style.ringSegments; ++index) {
 			const float first = kTwoPi * static_cast<float>(index)
@@ -219,6 +187,27 @@ void Dial::render(GuiRenderer& renderer)
 	// uses the evenly spaced `tickCount`.
 	const bool stopped = range.discrete();
 	const int tickCount = stopped ? static_cast<int>(range.stopCount()) : style.tickCount;
+	const std::optional<ThemeSkin> tickSkin = themedTheme != nullptr
+		? themedTheme->skin(ThemeElement::DialTick, state()) : std::nullopt;
+	const std::optional<ThemeSkin> needleSkin = themedTheme != nullptr
+		? themedTheme->skin(ThemeElement::DialNeedle, state()) : std::nullopt;
+	const auto drawSprite = [&renderer](const ThemeSkin& skin, const glm::fvec2& topLeft,
+		const glm::fvec2& topRight, const glm::fvec2& bottomLeft,
+		const glm::fvec2& bottomRight) {
+		ColouredTexturedQuadCorners sprite;
+		sprite.position[0] = topLeft;
+		sprite.position[1] = topRight;
+		sprite.position[2] = bottomLeft;
+		sprite.position[3] = bottomRight;
+		sprite.uv[0] = glm::fvec2(0.0f, 0.0f);
+		sprite.uv[1] = glm::fvec2(1.0f, 0.0f);
+		sprite.uv[2] = glm::fvec2(0.0f, 1.0f);
+		sprite.uv[3] = glm::fvec2(1.0f, 1.0f);
+		sprite.binding = skin.binding;
+		sprite.colour = skin.tint;
+		renderer.render(sprite);
+	};
+
 	if (style.tickCount != 0) {
 		for (int index = 0; index < tickCount; ++index) {
 			const float t = stopped
@@ -226,24 +215,42 @@ void Dial::render(GuiRenderer& renderer)
 				: (tickCount <= 1 ? 0.0f
 					: static_cast<float>(index) / static_cast<float>(tickCount - 1));
 			const glm::fvec2 direction = directionOf(angleForFraction(t));
-			ColouredLine tick;
-			tick.position[0] = centrePoint + direction * (dialRadius * style.tickRadius);
-			tick.position[1] = centrePoint
+			const glm::fvec2 outer = centrePoint + direction * (dialRadius * style.tickRadius);
+			const glm::fvec2 inner = centrePoint
 				+ direction * (dialRadius * (style.tickRadius - style.tickLength));
-			tick.colour = style.ticks;
-			tick.thickness = style.tickThickness;
-			renderer.render(tick);
+			if (tickSkin.has_value() && tickSkin->binding.texture != 0) {
+				const glm::fvec2 across(-direction.y, direction.x);
+				const float half = std::max(style.tickThickness, 1.0f) * 0.5f;
+				drawSprite(*tickSkin, outer - across * half, outer + across * half,
+					inner - across * half, inner + across * half);
+			} else {
+				ColouredLine tick;
+				tick.position[0] = outer;
+				tick.position[1] = inner;
+				tick.colour = style.ticks;
+				tick.thickness = style.tickThickness;
+				renderer.render(tick);
+			}
 		}
 	}
 
-	// The needle.
+	// The needle. A themed needle is the same SDF blade rendered through an angled quad.
 	const glm::fvec2 needleDirection = directionOf(angleForFraction(fraction()));
-	ColouredLine needle;
-	needle.position[0] = centrePoint + needleDirection * (dialRadius * style.pointerInset);
-	needle.position[1] = centrePoint + needleDirection * (dialRadius * style.pointerLength);
-	needle.colour = style.pointer;
-	needle.thickness = style.pointerThickness;
-	renderer.render(needle);
+	const glm::fvec2 pivot = centrePoint + needleDirection * (dialRadius * style.pointerInset);
+	const glm::fvec2 tip = centrePoint + needleDirection * (dialRadius * style.pointerLength);
+	if (needleSkin.has_value() && needleSkin->binding.texture != 0) {
+		const glm::fvec2 across(-needleDirection.y, needleDirection.x);
+		const float half = std::max(style.pointerThickness, 1.0f) * 0.5f;
+		drawSprite(*needleSkin, tip - across * half, tip + across * half,
+			pivot - across * half, pivot + across * half);
+	} else {
+		ColouredLine needle;
+		needle.position[0] = pivot;
+		needle.position[1] = tip;
+		needle.colour = style.pointer;
+		needle.thickness = style.pointerThickness;
+		renderer.render(needle);
+	}
 }
 
 void Dial::iterateOverChildren(const ChildIterator& iterator)

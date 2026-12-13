@@ -16,7 +16,9 @@ constexpr std::array<const char*, ThemeElementCount> ElementNames = {
 	"radio_button", "text_box", "spin_box", "combo_box", "combo_box_arrow", "slider_track",
 	"slider_thumb",
 	"slider_track_plain", "slider_wedge_track", "slider_fill",
-	"dial", "progress_track", "progress_fill", "scroll_track", "scroll_thumb", "scroll_area",
+	"slider_track_vertical", "slider_track_vertical_plain", "slider_detent_horizontal",
+	"slider_detent_vertical",
+	"dial", "dial_tick", "dial_needle", "progress_track", "progress_fill", "scroll_track", "scroll_thumb", "scroll_area",
 	"tab_bar", "tab_page", "tab_widget", "table_view", "table_header", "window_title_bar",
 	"tool_tip", "menu_bar", "menu", "menu_item"
 };

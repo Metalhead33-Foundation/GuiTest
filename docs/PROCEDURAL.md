@@ -84,19 +84,25 @@ too:
 | Window edge | `border_strip` | `ui_forge.cpp` (`border_strip`) |
 | Gem icon tile | `gem_tile` | `ui_forge.cpp` (`tile_star`, `tile_gem`) |
 | Slider, plain groove | `slider_track_plain` | `ui_forge.cpp` (`elSlider(..., gold=false)`) - the gold recipe minus one call |
+| Slider, vertical groove | `slider_track_vertical`, `slider_track_vertical_plain` | generated with the long axis swapped; the horizontal slab is not rotated, because its nine-slice bands and groove are authored for a horizontal row |
+| Slider teeth | `slider_detent_horizontal`, `slider_detent_vertical` | the track's stone recipe in miniature; one orientation per long axis, so a tooth is a textured stone stop, not a line overlay |
+| Rotary dial face | `dial_face` | stone disc with an embossed outer ring, recessed centre and gold rim; no gem |
+| Dial ticks | `dial_tick` | a small stone tick with a gold edge, generated as a sprite and drawn through an angled textured quad |
+| Dial needle | `dial_needle` | a tapered gold blade generated as a sprite; the widget rotates the quad, not the line |
 | Volume fader body | `slider_wedge_track` | `ui_forge.cpp` (`elWedge`) - body and groove only |
 | Volume fader level | `slider_wedge_fill` | `ui_forge.cpp` (`elWedge`) - the gold wedge alone, on transparency |
 
-The three slider recipes are one recipe with one difference each, and the *animation* is what
-separates them from the reference sheet: `elSlider` and `elWedge` bake the thumb (and, for the
-wedge, the level) into a still image, while the atlas ships the layers - body, fill, gem - because
-a control has to move them. The gem is shared: `slider_thumb` is the thumb of all three.
+The three horizontal slider recipes are one recipe with one difference each, and the *animation*
+is what separates them from the reference sheet: `elSlider` and `elWedge` bake the thumb (and, for
+the wedge, the level) into a still image, while the atlas ships the layers - body, fill, gem - because
+a control has to move them. The gem is shared: `slider_thumb` is the thumb of all horizontal and
+vertical slider looks.
 
 Deliberate non-additions: the reference sheets draw ten grey button faces and five pill
 shades, which are *instances* of one recipe - the atlas ships the four button states and
-one thumb, and a theme tints them. Orientation (vertical slider, reversed arrow) is a
-rotation of the existing part, not a part of its own, and the nine-slice margins a theme
-already stores are what stretch a tab or a border.
+one thumb, and a theme tints them. The vertical track is a separate part rather than a rotated
+horizontal one because its long axis, groove and nine-slice bands differ; the nine-slice margins a
+theme already stores are what stretch a tab or a border.
 
 ## 4. The two Voronoi outputs
 

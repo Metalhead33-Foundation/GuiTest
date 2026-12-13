@@ -20,7 +20,9 @@ constexpr std::array<const char*, GuiAtlasPartCount> PartNames = {
 	"radio_empty",    "radio_checked", "arrow_up",        "arrow_down",
 	"tri_down",       "tri_up",       "scroll_track", "scroll_thumb",   "tab_active",
 	"tab_inactive",   "frame_text",   "slot_group",   "border_strip",
-	"gem_tile"
+	"gem_tile",       "slider_track_vertical", "slider_track_vertical_plain",
+	"slider_detent_horizontal", "slider_detent_vertical", "dial_face",
+	"dial_tick",      "dial_needle"
 };
 
 /// @brief Pointer to a rectangle's top-left corner.
@@ -295,23 +297,24 @@ return canvas;
 /// `paintSliderTrack` and `paintSliderTrackPlain` differ in exactly one call - the gold ring the
 /// reference's `elSlider(gold)` adds - so the slab and the groove live here once. A ring that
 /// drifted from the groove would be two recipes pretending to be one.
-SurfaceCanvas sliderTrackBody(const GuiAtlasSettings& settings, std::uint32_t seed, bool goldRing)
+SurfaceCanvas sliderTrackBody(const GuiAtlasSettings& settings, std::uint32_t seed, bool goldRing,
+			      bool vertical)
 {
 const float margin = static_cast<float>(settings.margin);
-const float width = static_cast<float>(settings.sliderWidth);
-const float height = static_cast<float>(settings.sliderHeight);
-SurfaceCanvas canvas(settings.sliderWidth + settings.margin * 2,
-settings.sliderHeight + settings.margin * 2);
+const float width = static_cast<float>(vertical ? settings.sliderHeight : settings.sliderWidth);
+const float height = static_cast<float>(vertical ? settings.sliderWidth : settings.sliderHeight);
+SurfaceCanvas canvas(static_cast<std::uint32_t>(width) + settings.margin * 2,
+static_cast<std::uint32_t>(height) + settings.margin * 2);
 const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 18, seed);
 paintRaised(canvas,
 roughen(roundedBox(corner(margin, margin), corner(margin + width, margin + height), 9.0f),
 0.7f, 0.15f, seed),
 tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint), &cracks, 3.0f, 0.8f);
-const float grooveTop = margin + height * 0.34f;
-const float grooveBottom = margin + height * 0.66f;
-const SdfFunction groove = roundedBox(corner(margin + 16.0f, grooveTop),
-corner(margin + width - 16.0f, grooveBottom),
-(grooveBottom - grooveTop) * 0.5f);
+const SdfFunction groove = vertical
+? roundedBox(corner(margin + width * 0.34f, margin + 16.0f),
+corner(margin + width * 0.66f, margin + height - 16.0f), width * 0.16f)
+: roundedBox(corner(margin + 16.0f, margin + height * 0.34f),
+corner(margin + width - 16.0f, margin + height * 0.66f), height * 0.16f);
 paintSunken(canvas, groove, tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), &cracks, 2.2f, 0.7f);
 if (goldRing) {
 paintGold(canvas, outline(groove, 2.4f, 0.0f), seed + 2u);
@@ -321,12 +324,102 @@ return canvas;
 
 SurfaceCanvas paintSliderTrack(const GuiAtlasSettings& settings, std::uint32_t seed)
 {
-return sliderTrackBody(settings, seed, true);
+return sliderTrackBody(settings, seed, true, false);
 }
 
 SurfaceCanvas paintSliderTrackPlain(const GuiAtlasSettings& settings, std::uint32_t seed)
 {
-return sliderTrackBody(settings, seed, false);
+return sliderTrackBody(settings, seed, false, false);
+}
+
+SurfaceCanvas paintSliderTrackVertical(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+return sliderTrackBody(settings, seed, true, true);
+}
+
+SurfaceCanvas paintSliderTrackVerticalPlain(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+return sliderTrackBody(settings, seed, false, true);
+}
+
+/// @brief A stone tooth: the track's slab/grain recipe in miniature.
+SurfaceCanvas paintSliderDetent(const GuiAtlasSettings& settings, std::uint32_t seed, bool vertical)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(vertical ? settings.sliderHeight : settings.detentThickness);
+const float height = static_cast<float>(vertical ? settings.detentThickness : settings.sliderHeight);
+SurfaceCanvas canvas(static_cast<std::uint32_t>(width) + settings.margin * 2,
+static_cast<std::uint32_t>(height) + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 10, seed);
+const SdfFunction body = roundedBox(corner(margin, margin),
+corner(margin + width, margin + height), std::min(width, height) * 0.35f);
+paintRaised(canvas, body, tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint),
+&cracks, 1.6f, 0.7f);
+const SdfFunction slot = vertical
+? roundedBox(corner(margin + width * 0.24f, margin + 2.0f),
+corner(margin + width * 0.76f, margin + height - 2.0f), 1.0f)
+: roundedBox(corner(margin + 2.0f, margin + height * 0.24f),
+corner(margin + width - 2.0f, margin + height * 0.76f), 1.0f);
+paintSunken(canvas, slot, dimStone(tinted(stoneStyle(StonePalette::Void, seed + 1u),
+settings.faceTint), 0.7f), &cracks, 1.2f, 0.8f);
+return canvas;
+}
+
+/// @brief A dial tick: a small gold-edged stone mark, generated as an angled sprite.
+SurfaceCanvas paintDialTick(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(settings.dialTickWidth);
+const float height = static_cast<float>(settings.dialTickHeight);
+SurfaceCanvas canvas(settings.dialTickWidth + settings.margin * 2,
+settings.dialTickHeight + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 8, seed);
+const SdfFunction body = roundedBox(corner(margin, margin),
+corner(margin + width, margin + height), width * 0.30f);
+paintRaised(canvas, body, tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint),
+&cracks, 1.3f, 0.7f);
+paintGold(canvas, outline(body, 1.2f, 0.0f), seed + 1u);
+return canvas;
+}
+
+/// @brief A dial needle: a tapered gold blade, generated as an angled sprite.
+SurfaceCanvas paintDialNeedle(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(settings.dialNeedleWidth);
+const float height = static_cast<float>(settings.dialNeedleHeight);
+SurfaceCanvas canvas(settings.dialNeedleWidth + settings.margin * 2,
+settings.dialNeedleHeight + settings.margin * 2);
+const std::array<glm::fvec2, 4> blade = {
+corner(margin + width * 0.5f, margin),
+corner(margin + width * 0.82f, margin + height * 0.55f),
+corner(margin + width * 0.5f, margin + height),
+corner(margin + width * 0.18f, margin + height * 0.55f)
+};
+paintGold(canvas, polygon(std::span<const glm::fvec2>(blade)), seed);
+return canvas;
+}
+
+/// @brief The rotary face: stone, an embossed outer ring and a recessed centre - no gem.
+SurfaceCanvas paintDialFace(const GuiAtlasSettings& settings, std::uint32_t seed)
+
+
+{
+const float margin = static_cast<float>(settings.margin);
+const float size = static_cast<float>(settings.dialSize);
+SurfaceCanvas canvas(settings.dialSize + settings.margin * 2,
+settings.dialSize + settings.margin * 2);
+const glm::fvec2 centre = corner(margin + size * 0.5f, margin + size * 0.5f);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 16, seed);
+const float outerRadius = size * 0.47f;
+paintRaised(canvas, circle(centre, outerRadius),
+tinted(stoneStyle(StonePalette::Blue, seed), settings.faceTint), &cracks, 3.0f, 0.85f);
+paintSunken(canvas, circle(centre, outerRadius * 0.70f),
+tinted(stoneStyle(StonePalette::Navy, seed + 1u), settings.faceTint), &cracks, 2.6f, 0.9f);
+paintRaised(canvas, circle(centre, outerRadius * 0.20f),
+tinted(stoneStyle(StonePalette::Steel, seed + 2u), settings.faceTint), &cracks, 1.8f, 0.8f);
+paintGold(canvas, outline(circle(centre, outerRadius), 2.0f, 0.0f), seed + 3u);
+return canvas;
 }
 
 SurfaceCanvas paintSliderThumb(const GuiAtlasSettings& settings, std::uint32_t seed)
@@ -780,6 +873,13 @@ elements.push_back(std::move(element));
 	add(GuiAtlasPart::SliderTrack, paintSliderTrack(settings, seed + 9u));
 	add(GuiAtlasPart::SliderThumb, paintSliderThumb(settings, seed + 10u));
 	add(GuiAtlasPart::SliderTrackPlain, paintSliderTrackPlain(settings, seed + 9u));
+	add(GuiAtlasPart::SliderTrackVertical, paintSliderTrackVertical(settings, seed + 29u));
+	add(GuiAtlasPart::SliderTrackVerticalPlain, paintSliderTrackVerticalPlain(settings, seed + 30u));
+	add(GuiAtlasPart::SliderDetentHorizontal, paintSliderDetent(settings, seed + 31u, false));
+	add(GuiAtlasPart::SliderDetentVertical, paintSliderDetent(settings, seed + 32u, true));
+	add(GuiAtlasPart::DialFace, paintDialFace(settings, seed + 33u));
+	add(GuiAtlasPart::DialTick, paintDialTick(settings, seed + 34u));
+	add(GuiAtlasPart::DialNeedle, paintDialNeedle(settings, seed + 35u));
 	add(GuiAtlasPart::SliderWedgeTrack, paintWedgeTrack(settings, seed + 26u));
 	add(GuiAtlasPart::SliderWedgeFill, paintWedgeFill(settings, seed + 27u));
 	add(GuiAtlasPart::Parchment, paintParchment(settings, seed + 11u));

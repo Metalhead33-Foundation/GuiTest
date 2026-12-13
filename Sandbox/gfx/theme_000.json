@@ -171,6 +171,50 @@
 				}
 			]
 		},
+		"slider_track_vertical": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"slice": [
+						12,
+						16,
+						12,
+						16
+					],
+					"part": "slider_track_vertical"
+				}
+			]
+		},
+		"slider_track_vertical_plain": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"slice": [
+						12,
+						16,
+						12,
+						16
+					],
+					"part": "slider_track_vertical_plain"
+				}
+			]
+		},
+		"slider_detent_horizontal": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "slider_detent_horizontal"
+				}
+			]
+		},
+		"slider_detent_vertical": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "slider_detent_vertical"
+				}
+			]
+		},
 		"slider_wedge_track": {
 			"skins": [
 				{
@@ -427,7 +471,7 @@
 			"skins": [
 				{
 					"atlas": "PROC",
-					"part": "slider_thumb"
+					"part": "dial_face"
 				}
 			],
 			"metrics": {
@@ -436,6 +480,22 @@
 					32
 				]
 			}
+		},
+		"dial_tick": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "dial_tick"
+				}
+			]
+		},
+		"dial_needle": {
+			"skins": [
+				{
+					"atlas": "PROC",
+					"part": "dial_needle"
+				}
+			]
 		},
 		"tool_button": {
 			"skins": [

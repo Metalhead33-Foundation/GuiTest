@@ -274,14 +274,14 @@ tri-state marks; `ComboBoxMode::Simple` draws the same `ListBox` inline below th
 opening it on the pop-up host; `Slider` draws tick lines or detent lines from its range; `ProgressBar`
 has a marquee band moved by `advance(dt)`. None of them introduces a second row or range engine.
 
-**Sliders and dials are one mechanism with two gestures.** Both own a `RangeValue`
+**Sliders and dials are one mechanism with two gestures.** Both inherit `AbstractSlider`, which owns the `RangeValue`
 (`LteRangeValue.hpp`), so `setRange`, `setValue`, `valueAtFraction` and `fraction` behave identically.
 A continuous range is `min`/`max` with an optional numeric `step`; an explicit `setStops({1, 5, 15,
 100})` turns either control into the small-enum/gear form, with the thumb or needle allowed only on a
 stop. Stops are equally spaced in fraction even when their numeric values are not; `RangeValue` owns
 that mapping so the slider's teeth, the dial's ticks and the pointer all agree. `setRange()` clears the
 stops again. The fallback `Slider` painter draws a detent line per stop, and a themed slider can replace
-that art without changing the model; the `Dial` painter draws one tick per stop. Integer ranges larger
+that art without changing the model; the `Dial` painter draws one SDF tick sprite per stop and its needle as an angled textured quad, with line fallbacks only when a theme supplies no sprite. Fill/level indicators are off by default (`fill: none`); `fill: wedge` is the opt-in volume indicator used by the Settings volume rows. Integer ranges larger
 than the small-enum case remain the documented floating-point recipe: use the continuous slider (or
 dial), multiply `fraction`/the normalized value by the intended range, and cast on the consumer side;
 the same recommendation applies to fixed-point values. Painting and theme lookup stay outside
@@ -749,7 +749,7 @@ usable in-game GUI.
   declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
-  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteSlider.hpp`,
+  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,
   `LteDial.hpp`, `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`,
   `LteLabelAnimation.hpp`, `LteWidgetAnimation.hpp`.
 - `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,

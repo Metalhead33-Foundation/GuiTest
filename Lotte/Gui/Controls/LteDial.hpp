@@ -42,9 +42,9 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
-#include <Lotte/Gui/Core/LteRangeValue.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
+#include <Lotte/Gui/Controls/LteAbstractSlider.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -75,15 +75,15 @@ struct DialStyle {
 	/** @brief Where the needle ends, as a fraction of the radius. */
 	float pointerLength = 0.80f;
 	/** @brief Needle width in pixels. */
-	float pointerThickness = 3.0f;
+	float pointerThickness = 7.0f;
 	/** @brief Radius of the tick ring, as a fraction of the shorter half-extent. */
 	float tickRadius = 0.92f;
 	/** @brief Tick length, as a fraction of the radius. */
-	float tickLength = 0.09f;
+	float tickLength = 0.12f;
 	/** @brief Number of tick lines; `0` draws none. With explicit stops, one tick per stop. */
 	int tickCount = 9;
 	/** @brief Tick width in pixels. */
-	float tickThickness = 1.0f;
+	float tickThickness = 5.0f;
 	/**
 	 * @brief Fallback ring colour.
 	 *
@@ -100,54 +100,12 @@ struct DialStyle {
 };
 
 /** @brief A rotary control: the pointer's angle around the centre selects the value. */
-class MH_LOTTE_API Dial : public Widget {
+class MH_LOTTE_API Dial : public AbstractSlider {
 public:
 	/** @brief Creates a dial over `[0, 1]`, at the minimum, with the default look. */
 	explicit Dial(DialStyle style = {});
 
-	/// @name Range and value
-	///@{
-	/** @brief Replaces the range and snaps the current value into it. */
-	void setRange(float newMinimum, float newMaximum, float newStep = 0.0f);
-	/** @brief Value at fraction 0 (the minimum angle). */
-	float minimum() const noexcept { return range.minimum; }
-	/** @brief Value at fraction 1 (the maximum angle). */
-	float maximum() const noexcept { return range.maximum; }
-	/** @brief Snap granularity; `0` means continuous. */
-	float step() const noexcept { return range.step; }
-	/** @brief Sets the value, clamped and snapped; emits @ref valueChanged on a real change. */
-	void setValue(float newValue);
-	/** @brief The current value. */
-	float value() const noexcept { return range.value(); }
-	/** @brief Position of the needle in `[0, 1]`. */
-	float fraction() const noexcept { return range.fraction(); }
-	/** @brief The value at @p fraction, snapped like @ref setValue. */
-	float valueAtFraction(float fractionOfValue) const
-	{
-		return range.valueAtFraction(fractionOfValue);
-	}
-	/** @brief The shared model, for a caller that wants it without the widget. */
-	const RangeValue& rangeValue() const noexcept { return range; }
-	/**
-	 * @brief Replaces the continuous range with explicit stops.
-	 * @param values Values in any order; sorted and de-duplicated by @ref RangeValue.
-	 *
-	 * The dial and the slider share this model: a stopped dial is the gear-like form, with its
-	 * needle only on a permitted value and one tick at every stop. A theme can render the teeth,
-	 * but the set of legal values stays in the value model.
-	 */
-	void setStops(std::vector<float> values);
-	/** @brief Removes the explicit stops and returns to the current continuous range. */
-	void clearStops();
-	/** @brief True when the dial snaps to an explicit stop list. */
-	bool discrete() const noexcept { return range.discrete(); }
-	/** @brief Number of explicit stops; zero for a continuous dial. */
-	std::size_t stopCount() const noexcept { return range.stopCount(); }
-	/** @brief The fraction of stop @p index. */
-	float stopFraction(std::size_t index) const noexcept { return range.stopFraction(index); }
-	///@}
-
-	/// @name Geometry
+	/** @brief Geometry helpers: a press jumps to an angle and starts a drag. */
 	///@{
 	/** @brief True while a press that landed inside is still held (the drag is live). */
 	bool isDown() const noexcept { return getFlag(WidgetStateFlag::Clicked); }
@@ -194,9 +152,6 @@ public:
 	void iterateOverChildren(const ConstChildIterator& iterator) const override;
 	///@}
 
-	/** @brief Emitted with the new value whenever it changes. */
-	Elv::Util::Signal<float> valueChanged;
-
 protected:
 	/** @brief No animation; a knob that eases to its value is a quality tier. */
 	void timedUpdate(float deltaSeconds) override;
@@ -209,8 +164,6 @@ private:
 	/** @brief Face colour for the current state. */
 	glm::fvec4 faceColour() const noexcept;
 
-	/** @brief The shared range model. */
-	RangeValue range;
 	/** @brief Fallback look. */
 	DialStyle style;
 	/** @brief Theme the dial draws through, or null. */

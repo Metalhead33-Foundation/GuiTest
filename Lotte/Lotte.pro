@@ -75,6 +75,7 @@ SOURCES += \
     Gui/Core/LteKaldiGuiRenderer.cpp \
     Gui/Core/LteThemeDefinition.cpp \
     Gui/Controls/LteSlider.cpp \
+    Gui/Controls/LteAbstractSlider.cpp \
     Gui/Core/LteGuiViewport.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
@@ -182,6 +183,7 @@ HEADERS += \
     Gui/Core/LteKaldiGuiRenderer.hpp \
     Gui/Core/LteThemeDefinition.hpp \
     Gui/Controls/LteSlider.hpp \
+    Gui/Controls/LteAbstractSlider.hpp \
     Gui/Core/LteGuiViewport.hpp \
     Gui/Core/LteThemeCss.hpp \
     Gui/Core/LteKeyEvent.hpp \

@@ -144,18 +144,45 @@ bool js_gui_slider_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 			look = JsToNativeString(cx, lookValue.toString());
 		}
 		if (look == "plain") {
-			slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackPlain,
+			slider->setThemeElements(orientation == Lotte::Gui::SliderOrientation::Vertical
+				? Lotte::Gui::ThemeElement::SliderTrackVerticalPlain
+				: Lotte::Gui::ThemeElement::SliderTrackPlain,
 				Lotte::Gui::ThemeElement::SliderThumb);
 		} else if (look == "wedge") {
-			slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackWedge,
-				Lotte::Gui::ThemeElement::SliderThumb);
-			// The wedge art puts its groove at 58..86% of the slab, so the gem's centre belongs at
-			// 72% - the reference image has its gem there too. Size, pointer mapping and hover are
-			// the same as every other slider: a fader whose handle is smaller than its neighbour's
-			// reads as a different control, not as a different skin.
-			slider->setThumbBand(0.72f);
+			if (orientation == Lotte::Gui::SliderOrientation::Vertical) {
+				// The wedge is a horizontal level indicator; a vertical fader uses the vertical
+				// stone track and no fill instead of stretching that slab sideways.
+				slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackVertical,
+					Lotte::Gui::ThemeElement::SliderThumb);
+			} else {
+				slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackWedge,
+					Lotte::Gui::ThemeElement::SliderThumb);
+				// The wedge art puts its groove at 58..86% of the slab, so the gem's centre belongs at
+				// 72% - the reference image has its gem there too. Size, pointer mapping and hover are
+				// the same as every other slider: a fader whose handle is smaller than its neighbour's
+				// reads as a different control, not as a different skin.
+				slider->setThumbBand(0.72f);
+			}
 		} else if (look != "gold") {
 			throw std::runtime_error("GUI.Slider: unknown look '" + look + "'");
+		} else if (orientation == Lotte::Gui::SliderOrientation::Vertical) {
+			slider->setThemeElements(Lotte::Gui::ThemeElement::SliderTrackVertical,
+				Lotte::Gui::ThemeElement::SliderThumb);
+		}
+		if (orientation == Lotte::Gui::SliderOrientation::Vertical) {
+			// There is no vertical wedge-fill recipe; the vertical track's own groove is the
+			// indicator, so hiding the horizontal fill avoids a sideways wedge.
+			slider->setFillVisible(false);
+		}
+		std::string fill = "none";
+		JS::RootedValue fillValue(cx);
+		if (JS_GetProperty(cx, options, "fill", &fillValue) && fillValue.isString()) {
+			fill = JsToNativeString(cx, fillValue.toString());
+		}
+		if (fill == "wedge") {
+			slider->setFillVisible(orientation != Lotte::Gui::SliderOrientation::Vertical);
+		} else if (fill != "none") {
+			throw std::runtime_error("GUI.Slider: unknown fill '" + fill + "'");
 		}
 		slider->setRange(float(numberProperty(cx, options, "min", 0.0)),
 						 float(numberProperty(cx, options, "max", 1.0)),
@@ -365,6 +392,38 @@ bool js_slider_set_tick_style(JSContext* cx, unsigned argc, JS::Value* vp)
 	}, cx, argc, vp);
 }
 
+/// @brief `slider.fill`: `'none'` or `'wedge'`.
+bool js_slider_get_fill(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		args.rval().setString(JS_NewStringCopyZ(cx,
+			sliderFromThis(args)->fillVisible() ? "wedge" : "none"));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.fill = value`.
+bool js_slider_set_fill(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		if (args.get(0).isString()) {
+			const std::string fill = JsToNativeString(cx, args.get(0).toString());
+			if (fill == "none") {
+				sliderFromThis(args)->setFillVisible(false);
+			} else if (fill == "wedge") {
+				sliderFromThis(args)->setFillVisible(true);
+			} else {
+				throw std::runtime_error("GUI.Slider: unknown fill '" + fill + "'");
+			}
+		}
+		args.rval().set(args.get(0));
+		return true;
+	}, cx, argc, vp);
+}
+
 /// @brief `slider.enabled`.
 bool js_slider_get_enabled(JSContext* cx, unsigned argc, JS::Value* vp)
 {
@@ -459,6 +518,8 @@ void RegisterGuiSliderClass(JSContext* cx, const JS::HandleObject& global, Sandb
 		js_slider_set_tick_frequency, JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSGS("tickStyle", js_slider_get_tick_style,
 		js_slider_set_tick_style, JSPROP_ENUMERATE));
+	SliderClass.ps.push_back(JS_PSGS("fill", js_slider_get_fill, js_slider_set_fill,
+		JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSGS("enabled", js_slider_get_enabled, js_slider_set_enabled,
 		JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSGS("hidden", js_slider_get_hidden, js_slider_set_hidden,

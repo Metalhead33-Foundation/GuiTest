@@ -277,6 +277,7 @@ TEST_CASE("Slider reveals a themed fill by cropping its UV window", "[gui][slide
 	configureSlider(slider);
 	FillTheme theme;
 	slider.setTheme(&theme);
+	slider.setFillVisible(true);
 	slider.setValue(0.25f);
 
 	RecordingRenderer renderer;
@@ -331,6 +332,7 @@ TEST_CASE("A slider without a thumb maps the pointer across the whole track", "[
 	};
 	FillTheme theme;
 	slider.setTheme(&theme);
+	slider.setFillVisible(true);
 	RecordingRenderer renderer;
 	slider.render(renderer);
 	REQUIRE(renderer.texturedQuads.size() == 2u);

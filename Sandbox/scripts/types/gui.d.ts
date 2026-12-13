@@ -81,6 +81,8 @@ export interface SliderOptions extends CanvasRect {
     value?: number;
     /** Explicit stops; at least two entries make this the integer/gear-like form. */
     values?: number[];
+    /** Optional fill/level indicator; `none` is the default. */
+    fill?: 'none' | 'wedge';
     tickFrequency?: number;
     tickStyle?: 'none' | 'above' | 'below' | 'both';
     enabled?: boolean;
@@ -94,6 +96,8 @@ export class Slider implements WidgetHandle {
     readonly max: number;
     /** Explicit stops; assigning an empty list restores the continuous range. */
     values: number[];
+    /** Fill/level indicator; `none` by default. */
+    fill: 'none' | 'wedge';
     readonly discrete: boolean;
     readonly stopCount: number;
     tickFrequency: number;

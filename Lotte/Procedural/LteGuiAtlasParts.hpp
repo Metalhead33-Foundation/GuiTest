@@ -49,6 +49,13 @@ enum class GuiAtlasPart : std::uint8_t {
 	SlotGroup,        /**< Panel with a nameplate and a grid of wells. */
 	BorderStrip,      /**< Nine-sliceable window edge. */
 	GemTile,          /**< Decorated icon tile with a gem. */
+	SliderTrackVertical, /**< Vertical slider groove, the gold-ring recipe. */
+	SliderTrackVerticalPlain, /**< The same vertical groove without the gold ring. */
+	SliderDetentHorizontal, /**< Stone tooth for a horizontal slider. */
+	SliderDetentVertical, /**< Stone tooth for a vertical slider. */
+	DialFace,         /**< Stone rotary face, embossed and shadowed. */
+	DialTick,         /**< Stone/gold tick sprite for a dial. */
+	DialNeedle,       /**< Tapered gold needle sprite for a dial. */
 	Count             /**< Number of parts; not a valid part. */
 };
 

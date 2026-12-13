@@ -97,6 +97,7 @@ export function build(): void {
             max: 1,
             step: 0.01,
             value: Sound.volumes[row.field],
+            fill: 'wedge',
             look: row.look
         });
         const readout = Screens.addLabel(screen, {

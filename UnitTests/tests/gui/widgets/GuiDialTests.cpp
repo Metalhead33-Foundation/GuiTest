@@ -22,6 +22,7 @@ class DialRenderer : public GuiRenderer {
 public:
 	std::vector<ColouredQuad> quads;
 	std::vector<ColouredLine> lines;
+	std::vector<ColouredTexturedQuadCorners> texturedCorners;
 
 	void render(const ColouredQuad& target) override { quads.push_back(target); }
 	void render(const GradientQuad&) override {}
@@ -32,6 +33,10 @@ public:
 	void render(const TexturedQuad&) override {}
 	void render(const ColouredTexturedQuad&) override {}
 	void render(const GradientTexturedQuad&) override {}
+	void render(const ColouredTexturedQuadCorners& target) override
+	{
+		texturedCorners.push_back(target);
+	}
 	void flush() override {}
 };
 
@@ -83,7 +88,55 @@ TEST_CASE("A dial maps screen angles to its range", "[gui][dial]")
 	CHECK(dial.fraction() == Catch::Approx(0.0f));
 }
 
+/** @brief Theme that supplies the generated dial face, tick and needle skins. */
+class DialAssetTheme : public Theme {
+public:
+	std::string_view name() const override { return "DialAssetTheme"; }
+
+	std::optional<ThemeSkin> skin(ThemeElement element, WidgetState state) const override
+	{
+		(void)state;
+		if (element != ThemeElement::Dial && element != ThemeElement::DialTick &&
+			element != ThemeElement::DialNeedle) {
+			return std::nullopt;
+		}
+		ThemeSkin skin;
+		skin.binding.texture = element == ThemeElement::Dial ? 21u
+			: element == ThemeElement::DialTick ? 22u : 23u;
+		skin.uv[0] = glm::fvec2(0.0f, 0.0f);
+		skin.uv[1] = glm::fvec2(1.0f, 1.0f);
+		return skin;
+	}
+
+	Lotte::Text::TextAttributes textStyle(ThemeTextRole, WidgetState) const override
+	{
+		return Lotte::Text::TextAttributes {};
+	}
+
+	ThemeMetrics metrics(ThemeElement) const override { return ThemeMetrics {}; }
+};
+
+TEST_CASE("A themed dial draws SDF tick and needle sprites", "[gui][dial][sprites]")
+{
+	Dial dial;
+	place(dial, 0.0f, 0.0f, 100.0f, 100.0f);
+	dial.setRange(0.0f, 100.0f);
+	dial.setValue(50.0f);
+	DialAssetTheme theme;
+	dial.setTheme(&theme);
+
+	DialRenderer renderer;
+	dial.render(renderer);
+	// Nine ticks plus the needle, all as angled textured quads; the themed face replaces the
+	// fallback ring, so no line primitive is submitted at all.
+	CHECK(renderer.lines.empty());
+	CHECK(renderer.texturedCorners.size() == 10u);
+	CHECK(renderer.texturedCorners.back().binding.texture == 23u);
+}
+
 TEST_CASE("A dial can use explicit stops as its gear teeth", "[gui][dial][stops]")
+
+
 {
 	Dial dial;
 	place(dial, 0.0f, 0.0f, 100.0f, 100.0f);
