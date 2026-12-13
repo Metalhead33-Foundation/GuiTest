@@ -99,6 +99,8 @@ public:
 	 * @return False when nothing could be parsed; the model's value is then unchanged.
 	 */
 	virtual bool parse(std::string_view text, int radix) = 0;
+	/** @brief True when the domain has a fractional part (a decimal point is meaningful). */
+	[[nodiscard]] virtual bool allowsFraction() const noexcept { return false; }
 };
 
 /** @brief Shared-ownership handle of a @ref Lotte::Gui::SpinBoxValue. */
@@ -216,6 +218,8 @@ private:
 	void commit(double candidate);
 	/** @brief Parses the field's text into the value. */
 	void commitFromEditor();
+	/** @brief Installs the candidate filter that matches the radix and domain. */
+	void updateEditorFilter();
 	/** @brief Rewrites the field's text from the model. */
 	void refreshEditor();
 	/** @brief Whether the editor is currently typing (guards against feedback). */

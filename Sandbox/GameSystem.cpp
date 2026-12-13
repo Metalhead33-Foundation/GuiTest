@@ -1018,6 +1018,7 @@ std::string GameSystem::describeGuiState() const
 					if (const auto* input = dynamic_cast<const Lotte::Gui::TextInput*>(&node)) {
 						entry["text"] = input->text();
 						entry["focused"] = input->hasFocus();
+						entry["caret"] = input->caret();
 						entry["selectionStart"] = input->selectionStart();
 						entry["selectionLength"] = input->selectionLength();
 					}
@@ -1348,6 +1349,13 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 			| static_cast<Lotte::Gui::KeyModifiers>(Lotte::Gui::KeyModifier::Super);
 		const bool chord = key.character != 0 && (key.modifiers & chordModifiers) != 0;
 		if ((code.has_value() || chord) && guiScene->handleKeyEvent(key)) {
+			return;
+		}
+		// A focused field owns printable keys, including digits. The cursor-anchor shortcuts
+		// below are playground controls, not editing keys: letting them see a digit typed into a
+		// spin box moved the software cursor's hotspot while the text was inserted, so the visible
+		// cursor and the hit-test point drifted apart by up to a cursor-sized offset.
+		if (guiScene->focusedTextInput() != nullptr) {
 			return;
 		}
 	}

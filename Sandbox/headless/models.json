@@ -51,6 +51,20 @@
         { "state": "05-composite-focus" },
         { "frame": "05-composite-focus" },
 
+        { "press": "backspace" },
+        { "wait": 4 },
+        { "state": "05a-backspace" },
+        { "frame": "05a-backspace" },
+        { "key": "9" },
+        { "wait": 4 },
+        { "state": "05b-retyped" },
+        { "frame": "05b-retyped" },
+
+        { "key": "x" },
+        { "wait": 4 },
+        { "state": "05c-text-rejected" },
+        { "frame": "05c-text-rejected" },
+
         { "click": [392, 339] },
         { "wait": 5 },
         { "state": "06-child-removed" },

@@ -47,13 +47,43 @@ public:
 	{
 		char buffer[64];
 		const auto result = std::to_chars(buffer, buffer + sizeof(buffer), stored, radix);
-		return result.ec == std::errc() ? std::string(buffer, result.ptr) : std::string();
+		if (result.ec != std::errc()) {
+			return std::string();
+		}
+		std::string digits(buffer, result.ptr);
+		// A hexadecimal spin box says so in its text; decimal is the unprefixed default.
+		if (radix == 16) {
+			if (!digits.empty() && digits.front() == '-') {
+				return "-0x" + digits.substr(1);
+			}
+			return "0x" + digits;
+		}
+		return digits;
 	}
 	bool parse(std::string_view text, int radix) override
 	{
+		std::string_view digits = text;
+		bool negative = false;
+		if (!digits.empty() && (digits.front() == '-' || digits.front() == '+')) {
+			negative = digits.front() == '-';
+			digits.remove_prefix(1);
+		}
+		if (radix == 16 && digits.size() >= 2 && digits[0] == '0'
+			&& (digits[1] == 'x' || digits[1] == 'X')) {
+			digits.remove_prefix(2);
+		}
+		if (digits.empty()) {
+			return false;
+		}
+		std::string normalized;
+		if (negative) {
+			normalized.push_back('-');
+		}
+		normalized.append(digits);
 		T parsed {};
-		const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed, radix);
-		if (result.ec != std::errc() || result.ptr != text.data() + text.size()) {
+		const auto result = std::from_chars(normalized.data(),
+			normalized.data() + normalized.size(), parsed, radix);
+		if (result.ec != std::errc() || result.ptr != normalized.data() + normalized.size()) {
 			return false;
 		}
 		stored = parsed;
@@ -95,6 +125,7 @@ public:
 		stored = parsed;
 		return true;
 	}
+	bool allowsFraction() const noexcept override { return true; }
 
 private:
 	/** @brief The stored value. */
@@ -134,6 +165,7 @@ public:
 		stored = value_type::from_exact_string(text).to_raw();
 		return true;
 	}
+	bool allowsFraction() const noexcept override { return true; }
 
 private:
 	/** @brief The stored value, as raw bits. */
@@ -189,6 +221,7 @@ SpinBox::SpinBox(SpinBoxValuePtr model_)
 	editorField.textChanged.connect([this](TextInput*, const std::string&) {
 		commitFromEditor();
 	});
+	updateEditorFilter();
 	refreshEditor();
 }
 
@@ -200,6 +233,7 @@ void SpinBox::setValueModel(SpinBoxValuePtr newModel)
 	model = std::move(newModel);
 	// The new domain may not share the old range, so the value is clamped into the range that is
 	// currently in force rather than silently dropped.
+	updateEditorFilter();
 	commit(value());
 	refreshEditor();
 }
@@ -238,7 +272,18 @@ void SpinBox::stepDown()
 void SpinBox::setRadix(int newRadix)
 {
 	numberRadix = std::clamp(newRadix, 2, 36);
+	updateEditorFilter();
 	refreshEditor();
+}
+
+void SpinBox::updateEditorFilter()
+{
+	const bool fraction = model && model->allowsFraction();
+	// A floating-point model has no radix: its text stays decimal even if a caller asked for 16.
+	const int radix = fraction ? 10 : numberRadix;
+	editorField.setInputFilter([radix, fraction](std::string_view text) {
+		return TextInput::isNumericCandidate(text, radix, fraction);
+	});
 }
 
 void SpinBox::setEditable(bool value)

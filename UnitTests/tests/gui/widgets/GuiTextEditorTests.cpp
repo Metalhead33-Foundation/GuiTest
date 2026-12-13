@@ -217,6 +217,35 @@ TEST_CASE("Control+Backspace and Control+Delete remove a word and undo restores 
 	CHECK(field.text() == "one two three");
 }
 
+TEST_CASE("A field away from the origin maps a click to the caret it is over",
+		  "[gui][textinput][caret]")
+{
+	TextInput field;
+	field.setText("abcd");
+	field.setTextMeasurer(tenByTwenty);
+	place(field, 60.0f, 80.0f, 260.0f, 110.0f);
+	field.setFocus(true);
+
+	// Local (45, 10) is screen (105, 90); with padding (6, 3) it is past the four 10 px glyphs,
+	// so it has to mean "end", not "start". The old code compared the local x to the screen box
+	// and put the caret at the beginning, which is why typing prepended.
+	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 1, 1));
+	CHECK(field.caret() == 4);
+	CHECK(field.onClick(glm::fvec2(45.0f, 10.0f), 0, 0, 1));
+	field.insertText("e");
+	CHECK(field.text() == "abcde");
+
+	// The middle of the field is between the second and third glyph; Backspace and Delete then
+	// operate at that caret rather than at a caret stuck on the left edge.
+	CHECK(field.onClick(glm::fvec2(31.0f, 10.0f), 0, 1, 1));
+	CHECK(field.caret() == 2);
+	CHECK(field.onClick(glm::fvec2(31.0f, 10.0f), 0, 0, 1));
+	CHECK(field.keyPress(key(KeyCode::Backspace)));
+	CHECK(field.text() == "acde");
+	CHECK(field.keyPress(key(KeyCode::Delete)));
+	CHECK(field.text() == "ade");
+}
+
 TEST_CASE("A double click selects the word under the pointer", "[gui][textinput][editor]")
 {
 	TextInput field;

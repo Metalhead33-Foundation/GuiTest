@@ -134,11 +134,13 @@ export interface TextInputOptions extends CanvasRect {
     text?: string;
     focused?: boolean;
     attach?: boolean;
+    inputMode?: 'text' | 'integer' | 'decimal' | 'hex';
 }
 
 export class TextInput implements WidgetHandle {
     text: string;
     placeholder: string;
+    inputMode: 'text' | 'integer' | 'decimal' | 'hex';
     readonly focused: boolean;
     hidden: boolean;
     onChange: ((text: string) => void) | null;

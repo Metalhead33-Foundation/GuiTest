@@ -121,8 +121,11 @@ check box switches it to `truncate`, which clips and shows only the complete row
 moving the viewport. Below it is a `GUI.Widget` composed of a `TextInput` and two `CheckBox`es
 created with `attach: false`; the scene sees one widget and forwards its clicks to the child
 under the pointer. Clicking the stepper's editor focuses it (the `05-composite-focus` capture
-types into it), and "Remove the + step" exercises the live child list: the check box leaves
-the composite and the remaining `-` still works.
+types into it), and its `inputMode: 'integer'` rejects ordinary text. The caret follows the click,
+so typing appends or inserts at the clicked position and Backspace/Delete edit there; the
+`05a-backspace`/`05b-retyped` captures show the same character removed and entered again.
+"Remove the + step" exercises the live child list: the check box leaves the composite and the
+remaining `-` still works.
 [`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module/build contract;
 [`docs/gui/DELEGATION.md`](../docs/gui/DELEGATION.md) is the model/composite bridge.
 
@@ -701,7 +704,7 @@ path still runs when the binary is started from the build directory.
 |---|---|
 | Mouse motion / click | Moves the cursor; the cursor's origin point (hotspot) is what lands on the pointer. The window system's pointer is hidden while the window is focused, so only the engine cursor is visible. The same position is hit-tested against the script's buttons: hover swaps their visual state and a completed click runs the button's `onClick`. The handlers live in the `ui/` modules; a click plays the click sound and runs the entry's handler, so one click exercises the GUI, the audio and the text path together |
 | `Tab` | Cycles the loaded cursors (`wodmouse.png`: upper-left arrow, `hourglass2.png`: center-intended hourglass) |
-| `1`-`9` | Sets the active cursor's anchor in enum order: TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight. Each change logs the re-resolved hotspot |
+| `1`-`9` | Sets the active cursor's anchor in enum order: TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight. Each change logs the re-resolved hotspot. The shortcuts are ignored while a text field has focus, so typing a digit never moves the software cursor's origin |
 | `Esc` | Quits |
 
 The startup log names the loaded backend and the clip-space y axis it reports, because that

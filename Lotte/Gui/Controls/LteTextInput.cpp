@@ -35,6 +35,39 @@ bool acceptsCharacter(char character, bool multiline) noexcept
 	return byte >= 0x20u || byte == '\t';
 }
 
+/// @brief True when @p text is a prefix-valid number in @p radix.
+///
+/// "Prefix-valid" is the point: `-`, `0x` and a trailing `.` have to be typeable states on the
+/// way to a complete number, while a letter in a decimal field is rejected immediately.
+bool numericCandidate(std::string_view text, int radix, bool fraction) noexcept
+{
+	if (radix < 2 || radix > 36) return true;
+	std::size_t index = 0;
+	if (!text.empty() && (text.front() == '-' || text.front() == '+')) {
+		++index;
+	}
+	if (radix == 16 && text.size() >= index + 2 && text[index] == '0'
+		&& (text[index + 1] == 'x' || text[index + 1] == 'X')) {
+		index += 2;
+	}
+	bool dotUsed = false;
+	for (; index < text.size(); ++index) {
+		const char character = text[index];
+		if (fraction && character == '.' && !dotUsed) {
+			dotUsed = true;
+			continue;
+		}
+		const int digit = character >= '0' && character <= '9' ? character - '0'
+			: character >= 'a' && character <= 'z' ? character - 'a' + 10
+			: character >= 'A' && character <= 'Z' ? character - 'A' + 10
+			: -1;
+		if (digit < 0 || digit >= radix) {
+			return false;
+		}
+	}
+	return true;
+}
+
 } // namespace
 
 TextInput::TextInput(bool multiline_)
@@ -507,12 +540,17 @@ void TextInput::replaceSelection(std::string_view text)
 	if (filtered.empty()) {
 		return;
 	}
-	pushHistory();
 	const TextRange before = selection();
 	const TextRange range = before;
 	std::string edited = buffer;
 	edited.replace(range.begin, range.length(), filtered);
 	truncateToLimit(edited);
+	// The filter sees the buffer the edit would leave behind. Rejecting here means the caret,
+	// selection and undo history are exactly as they were before the key press.
+	if (inputFilter && !inputFilter(edited)) {
+		return;
+	}
+	pushHistory();
 	const std::size_t caretTarget =
 		std::min(range.begin + filtered.size(), edited.size());
 	// An edit leaves a caret, not a selection: the range it consumed is gone, and the bytes it
@@ -582,6 +620,36 @@ void TextInput::insertText(std::string_view text)
 		return;
 	}
 	replaceSelection(text);
+}
+
+bool TextInput::isNumericCandidate(std::string_view text, int radix, bool fraction) noexcept
+{
+	return numericCandidate(text, radix, fraction);
+}
+
+void TextInput::setInputMode(TextInputMode value)
+{
+	mode = value;
+	switch (value) {
+		case TextInputMode::Text:
+			inputFilter = {};
+			break;
+		case TextInputMode::Integer:
+			inputFilter = [](std::string_view text) {
+				return numericCandidate(text, 10, false);
+			};
+			break;
+		case TextInputMode::Decimal:
+			inputFilter = [](std::string_view text) {
+				return numericCandidate(text, 10, true);
+			};
+			break;
+		case TextInputMode::Hexadecimal:
+			inputFilter = [](std::string_view text) {
+				return numericCandidate(text, 16, false);
+			};
+			break;
+	}
 }
 
 bool TextInput::isWordCodePoint(char32_t codepoint) noexcept
@@ -910,6 +978,10 @@ std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
 	if (buffer.empty() || !measurer) {
 		return buffer.size();
 	}
+	// `offset` is widget-local, while `painted` and `topLeft()` are screen pixels. Convert once;
+	// mixing the two spaces made a click at the right edge measure as a negative x and put the
+	// caret at the start, so typing only ever prepended.
+	const glm::fvec2 position = topLeft() + offset;
 	// The measurement uses the attributes the last paint used, because that is the line the user
 	// clicked on; before the first paint the field's own attributes are the best available answer.
 	const bool paintedOnce = painted.bottomRight.x > painted.topLeft.x;
@@ -939,14 +1011,14 @@ std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
 	// The painter centres the block vertically in its box (see `TextBlock`), so the first line
 	// starts where the centring puts it - not at the box's top edge.
 	const float textTop = boxMin.y + std::max((boxMax.y - boxMin.y - measured.y) * 0.5f, 0.0f);
-	int line = int(std::floor((offset.y - textTop) / lineHeight));
+	int line = int(std::floor((position.y - textTop) / lineHeight));
 	line = std::max(0, std::min(line, int(lineCount) - 1));
 	std::size_t begin = 0;
 	for (int index = 0; index < line; ++index) {
 		begin = lineEnd(buffer, begin) + 1;
 	}
 	const std::size_t end = std::min(lineEnd(buffer, begin), buffer.size());
-	const float x = offset.x - boxMin.x + scrollOffset;
+	const float x = position.x - boxMin.x + scrollOffset;
 
 	// Nearest code-point boundary, measured from the line's start: clicking the left half of a
 	// character puts the caret before it, the right half after it.

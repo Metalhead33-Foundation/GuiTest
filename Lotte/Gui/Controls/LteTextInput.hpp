@@ -104,6 +104,14 @@
 namespace Lotte {
 namespace Gui {
 
+/** @brief The character set a field accepts, as a convenience over a custom filter. */
+enum class TextInputMode : std::uint8_t {
+	Text,        ///< Every printable character; the default.
+	Integer,     ///< An optional sign and decimal digits.
+	Decimal,     ///< An optional sign, digits and one decimal point.
+	Hexadecimal  ///< An optional sign, an optional `0x`, and hexadecimal digits.
+};
+
 /** @brief The look an editable field falls back to when no theme skin covers it. */
 struct TextInputStyle {
 	/** @brief Field fill when unfocused. */
@@ -272,6 +280,23 @@ public:
 	void setTextMeasurer(TextMeasurer value) noexcept { measurer = std::move(value); }
 	/** @brief The measurer, empty when the field cannot map a pointer to a caret. */
 	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
+	/** @brief True when @p text is a prefix-valid number in @p radix (and optional fraction). */
+	static bool isNumericCandidate(std::string_view text, int radix, bool fraction) noexcept;
+	/**
+	 * @brief Installs a filter for the text an edit would leave behind.
+	 *
+	 * The filter sees the whole candidate buffer, not one character, so a mode can allow a
+	 * transient `-`, `0x` or `.` while still rejecting a letter. A rejected edit leaves the buffer,
+	 * caret and undo history untouched. Programmatic `setText()` is not filtered.
+	 */
+	using InputFilter = std::function<bool(std::string_view)>;
+	void setInputFilter(InputFilter value) { inputFilter = std::move(value); mode = TextInputMode::Text; }
+	/** @brief The filter in force, empty when every printable character is accepted. */
+	const InputFilter& filter() const noexcept { return inputFilter; }
+	/** @brief Applies one of the built-in numeric modes; `Text` clears the filter. */
+	void setInputMode(TextInputMode value);
+	/** @brief The built-in mode last installed, or `Text` after a custom filter. */
+	TextInputMode inputMode() const noexcept { return mode; }
 	/**
 	 * @brief Installs a host dictionary segmenter for Ctrl+arrow and double-click.
 	 *
@@ -514,6 +539,10 @@ private:
 	TextPainter painter;
 	/** @brief Host measurer a pointer press needs to find a caret; may be empty. */
 	TextMeasurer measurer;
+	/** @brief Candidate-buffer filter for an edit; empty accepts everything. */
+	InputFilter inputFilter;
+	/** @brief The built-in mode behind @ref inputFilter. */
+	TextInputMode mode = TextInputMode::Text;
 	/** @brief Host dictionary segmenter; empty uses the Unicode range table. */
 	Lotte::Text::WordSegmenter wordSegmenter;
 	/** @brief Host clipboard reader; may be empty. */

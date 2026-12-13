@@ -29,6 +29,10 @@ public:
 	JsCompositeWidget(JSContext* cx, JS::HandleObject implementation)
 		: impl(cx, implementation)
 	{
+		// A widget starts with no state bits; a control's constructor sets `Enabled`. A composite
+		// must too, or the focus router treats its whole subtree as disabled and refuses to focus
+		// a child even though the child was returned by `focusTargetAt()`.
+		setFlag(true, Lotte::Gui::WidgetStateFlag::Enabled);
 		refreshChildren(cx);
 	}
 

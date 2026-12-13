@@ -108,7 +108,9 @@ The original limits are now closed:
   when it is selectable, `JsCompositeWidget` recurses into its children, and `SpinBox` does
   the same for its editor and step buttons. `GuiScene::setMouseButton` focuses that target
   before it delivers the press, so a `TextInput` inside a composite takes a click. The
-  `05-composite-focus` capture types into the stepper's editor.
+  `05-composite-focus` capture types into the stepper's editor. The composite itself has to carry
+  `WidgetStateFlag::Enabled`; the focus router skips a disabled subtree even when
+  `focusTargetAt()` names a child in it.
 - **The child list is live.** Assigning `widget.children = [...]` replaces the C++ child
   list and `widget.removeChild(child)` removes one entry from the rooted array. The scene
   re-applies its measurer, painter (including list rows) and pop-up host to the new subtree;

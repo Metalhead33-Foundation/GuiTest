@@ -70,12 +70,19 @@ export function build(): void {
     };
     screen.widgets.push(truncate);
 
-    // A numeric stepper built from existing controls. The readout is a `TextInput`
-    // (read-only in practice: nothing routes a caret to a composite child yet), and the
-    // two steps are check boxes used as captioned buttons.
+    // A numeric stepper built from existing controls. The readout is a `TextInput` with an
+    // integer input mode, so it accepts digits and a sign but rejects ordinary text; the two
+    // steps are check boxes used as captioned buttons.
     editor = new GUI.TextInput({
-        x: 48, y: 352, width: 120, height: 36, text: `${value}`, attach: false
+        x: 48, y: 352, width: 120, height: 36, text: `${value}`, attach: false,
+        inputMode: 'integer'
     });
+    editor.onChange = (text: string) => {
+        const parsed = Number.parseInt(text, 10);
+        if (Number.isFinite(parsed)) {
+            value = parsed;
+        }
+    };
     const minus = new GUI.CheckBox({
         x: 180, y: 352, width: 48, height: 36, text: '-', attach: false
     });

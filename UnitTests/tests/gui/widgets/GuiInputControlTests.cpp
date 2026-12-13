@@ -255,12 +255,14 @@ TEST_CASE("A spin box formats in any radix and takes typed input", "[gui][spinbo
 	CHECK(box.editor().text() == "255");
 
 	box.setRadix(16);
-	CHECK(box.editor().text() == "ff");
+	CHECK(box.editor().text() == "0xff");
 	CHECK(box.radix() == 16);
 
 	// Typing goes through the field, which is a real composed `TextInput`.
 	box.editor().setFocus(true);
 	box.editor().setText("10");
+	CHECK(box.value() == Catch::Approx(16.0));
+	box.editor().setText("0x10");
 	CHECK(box.value() == Catch::Approx(16.0));
 
 	// A radix outside the supported range is clamped rather than refused.
@@ -272,6 +274,54 @@ TEST_CASE("A spin box formats in any radix and takes typed input", "[gui][spinbo
 	CHECK(box.editor().isReadOnly());
 	box.stepUp();
 	CHECK(box.value() > 16.0);
+}
+
+TEST_CASE("A spin box rejects text that is not a number in its radix", "[gui][spinbox][filter]")
+{
+	SpinBox decimal;
+	decimal.setValue(0.0);
+	decimal.editor().setFocus(true);
+	decimal.editor().setText("");
+	decimal.editor().insertText("12");
+	CHECK(decimal.editor().text() == "12");
+	CHECK(decimal.value() == Catch::Approx(12.0));
+
+	// A decimal integer model has no `.` and no letters; `-` is allowed as a transient prefix.
+	decimal.editor().insertText("a");
+	CHECK(decimal.editor().text() == "12");
+	decimal.editor().insertText(".");
+	CHECK(decimal.editor().text() == "12");
+	decimal.editor().setText("");
+	decimal.editor().insertText("-");
+	CHECK(decimal.editor().text() == "-");
+	decimal.editor().insertText("7");
+	CHECK(decimal.editor().text() == "-7");
+
+	// Hexadecimal is opt-in, prefixed in its formatted text and accepts an optional 0x on input.
+	SpinBox hexadecimal;
+	hexadecimal.setRange(0.0, 4096.0);
+	hexadecimal.setRadix(16);
+	hexadecimal.setValue(255.0);
+	CHECK(hexadecimal.editor().text() == "0xff");
+	hexadecimal.editor().setFocus(true);
+	hexadecimal.editor().setText("");
+	hexadecimal.editor().insertText("0x1f");
+	CHECK(hexadecimal.editor().text() == "0x1f");
+	CHECK(hexadecimal.value() == Catch::Approx(31.0));
+	hexadecimal.editor().insertText("g");
+	CHECK(hexadecimal.editor().text() == "0x1f");
+
+	// A floating-point model accepts the decimal point and keeps the parse exact enough for the
+	// commit; the radix request cannot turn it into a hex field.
+	SpinBox fractional;
+	fractional.setValueModel(makeSpinBoxValue(0.0));
+	fractional.setStep(0.25);
+	fractional.setRadix(16);
+	fractional.editor().setFocus(true);
+	fractional.editor().setText("");
+	fractional.editor().insertText("1.5");
+	CHECK(fractional.editor().text() == "1.5");
+	CHECK(fractional.value() == Catch::Approx(1.5));
 }
 
 TEST_CASE("A spin box can edit a fixed-point value exactly", "[gui][spinbox]")
