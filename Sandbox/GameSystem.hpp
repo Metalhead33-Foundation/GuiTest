@@ -21,7 +21,9 @@
 #include "Headless.hpp"
 #include "RenderSurfaceView.hpp"
 #include "SceneView.hpp"
+#include "GltfSceneView.hpp"
 #include <Lotte/Gui/Controls/LteGroupBox.hpp>
+#include <Lotte/Gui/Controls/LteLoadingScreen.hpp>
 
 namespace JS {
 class Core;
@@ -223,7 +225,7 @@ private:
 	int pendingCaptureDelay = 0;
 
 	/** @brief What the demonstration level view is doing. */
-	enum class SceneState : std::uint8_t { None, Playing };
+	enum class SceneState : std::uint8_t { None, Loading, Playing };
 	/// @brief The state of the demonstration view. */
 	SceneState sceneState = SceneState::None;
 	/// @brief The status line shown while the scene is open. */
@@ -236,7 +238,9 @@ private:
 	std::shared_ptr<Lotte::Gui::GroupBox> nestedPanel;
 
 	/// @brief The 3D scene, once "New Game" opened one.
-	std::unique_ptr<Sandbox::SceneView> sceneView;
+	std::unique_ptr<Sandbox::GltfSceneView> sceneView;
+	/// @brief The modal cover shown while @ref sceneView loads.
+	std::shared_ptr<Lotte::Gui::LoadingScreen> loadingScreen;
 	/// @brief Movement keys held this frame (scancodes, so the binding follows the keys). */
 	bool levelForward = false;
 	/// @brief See @ref levelForward. */
@@ -256,6 +260,12 @@ private:
 	void startScene();
 	/** @brief Leaves the scene and clears its status text. */
 	void stopScene();
+	/** @brief Creates and installs the modal loading cover. */
+	void showLoadingScreen();
+	/** @brief Removes and drops the loading cover. */
+	void hideLoadingScreen();
+	/** @brief Copies the current scene progress into the loading cover. */
+	void updateLoadingScreen();
 	/**
 	 * @brief Renders and presents the full-window 3D surface before the GUI paint pass.
 	 *

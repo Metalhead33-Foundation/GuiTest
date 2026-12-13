@@ -403,6 +403,49 @@ void GuiScene::forgetLabelPlacement(const ScriptLabel* label)
 		labelPlacements.end());
 }
 
+void GuiScene::setLoadingOverlay(Lotte::Gui::Widget* overlay, bool active)
+{
+	if (active) {
+		if (loadingOverlay == overlay)
+			return;
+		if (loadingOverlay != nullptr)
+			setLoadingOverlay(loadingOverlay, false);
+		loadingOverlay = overlay;
+		loadingHiddenWidgets.clear();
+		loadingHiddenLabels.clear();
+		for (const auto& widget : buttons) {
+			if (!widget || widget.get() == overlay)
+				continue;
+			loadingHiddenWidgets.emplace_back(widget, widget->hidden());
+			widget->setHidden(true);
+		}
+		for (const LabelPtr& label : labels) {
+			if (!label)
+				continue;
+			loadingHiddenLabels.emplace_back(label, label->hidden());
+			label->setHidden(true);
+		}
+		// The text pass rebuilds these from the last painted frame; that frame belongs to the page
+		// that is now hidden, so drop it rather than letting one stale caption survive.
+		transientLabels.clear();
+		paintedText.clear();
+		return;
+	}
+	for (const auto& [widget, wasHidden] : loadingHiddenWidgets) {
+		if (widget)
+			widget->setHidden(wasHidden);
+	}
+	for (const auto& [label, wasHidden] : loadingHiddenLabels) {
+		if (label)
+			label->setHidden(wasHidden);
+	}
+	loadingHiddenWidgets.clear();
+	loadingHiddenLabels.clear();
+	loadingOverlay = nullptr;
+	transientLabels.clear();
+	paintedText.clear();
+}
+
 void GuiScene::clear()
 {
 	root.clearChildren();

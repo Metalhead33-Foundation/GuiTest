@@ -43,6 +43,7 @@ SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
     BspLevel.cpp \
     SceneView.cpp \
+    GltfSceneView.cpp \
     RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
@@ -76,6 +77,7 @@ HEADERS += sandbox.hpp \
     AppSystem.hpp \
     BspLevel.hpp \
     SceneView.hpp \
+    GltfSceneView.hpp \
     RenderSurfaceView.hpp \
     AudioLock.hpp \
     GameSystem.hpp \

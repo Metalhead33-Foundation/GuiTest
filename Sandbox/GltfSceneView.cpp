@@ -1,0 +1,932 @@
+#include "GltfSceneView.hpp"
+#include "SceneView.hpp"
+#include "Log.hpp"
+
+#include <Lotte/Asset/LteGltfMesh.hpp>
+#include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteImageDecode.hpp>
+#include <Lotte/GFX/LteKaldiContext.hpp>
+#include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
+#include <Euphemy/Media/Image/EuphImage.hpp>
+#include <Euphemy/Media/Image/EuphImageConvert.hpp>
+#include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
+#include <Kaldi/KldCommandBuffer.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <utility>
+
+namespace Sandbox {
+
+namespace {
+
+using Lotte::Gfx::MeshData;
+using Lotte::Gfx::MeshView;
+using Lotte::Gfx::VertexChannel;
+using Lotte::Gfx::VertexLayout;
+
+/// @brief `pi` is not used, but the camera's pitch clamp mirrors the floor scene.
+constexpr float kPitchLimit = 1.5533431f;
+
+/** @brief The shader/pipeline layout used by the asset pass. */
+VertexLayout sceneLayout()
+{
+	return Lotte::Gfx::VertexLayoutBuilder{}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.build();
+}
+
+/** @brief Lower-case extension of @p path, without the dot. */
+std::string extensionOf(const std::string& path)
+{
+	const std::size_t dot = path.find_last_of('.');
+	if (dot == std::string::npos)
+		return {};
+	std::string extension = path.substr(dot + 1);
+	std::transform(extension.begin(), extension.end(), extension.begin(),
+		[](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+	return extension;
+}
+
+/** @brief A bounded RGBA8 image, used for the first-load texture policy. */
+Lotte::Gfx::Rgba8Image downsample(const Lotte::Gfx::Rgba8Image& source, unsigned maxExtent)
+{
+	const Euph::Media::Image::ImageDimensions& dimensions = source.getDimensions();
+	if (dimensions.width == 0 || dimensions.height == 0)
+		return source;
+	const unsigned width = std::min(dimensions.width, maxExtent);
+	const unsigned height = std::min(dimensions.height, maxExtent);
+	if (width == dimensions.width && height == dimensions.height)
+		return source;
+	Lotte::Gfx::Rgba8Image result(width, height);
+	const auto input = source.getPixels();
+	auto output = result.getPixels();
+	for (unsigned y = 0; y < height; ++y) {
+		const unsigned y0 = (y * dimensions.height) / height;
+		const unsigned y1 = std::max(y0 + 1, ((y + 1) * dimensions.height) / height);
+		for (unsigned x = 0; x < width; ++x) {
+			const unsigned x0 = (x * dimensions.width) / width;
+			const unsigned x1 = std::max(x0 + 1, ((x + 1) * dimensions.width) / width);
+			std::uint32_t red = 0;
+			std::uint32_t green = 0;
+			std::uint32_t blue = 0;
+			std::uint32_t alpha = 0;
+			std::uint32_t count = 0;
+			for (unsigned sy = y0; sy < y1 && sy < dimensions.height; ++sy) {
+				for (unsigned sx = x0; sx < x1 && sx < dimensions.width; ++sx) {
+					const Euph::Media::Image::PixelRGBA_U8& pixel =
+						input[std::size_t(sy) * dimensions.width + sx];
+					red += pixel.r;
+					green += pixel.g;
+					blue += pixel.b;
+					alpha += pixel.a;
+					++count;
+				}
+			}
+			if (count != 0) {
+				Euph::Media::Image::PixelRGBA_U8& pixel = output[std::size_t(y) * width + x];
+				pixel.r = static_cast<std::uint8_t>(red / count);
+				pixel.g = static_cast<std::uint8_t>(green / count);
+				pixel.b = static_cast<std::uint8_t>(blue / count);
+				pixel.a = static_cast<std::uint8_t>(alpha / count);
+			}
+		}
+	}
+	return result;
+}
+
+/** @brief The parent-space transform of one glTF node. */
+glm::mat4 localTransform(const Lotte::Asset::GltfNode& node)
+{
+	return glm::translate(glm::mat4(1.0f), node.translation)
+		* glm::mat4_cast(node.rotation)
+		* glm::scale(glm::mat4(1.0f), node.scale);
+}
+
+/** @brief A neutral material surface block. */
+Lotte::Material::SurfaceConstants surfaceOf(const Lotte::Material::MaterialDescription& material)
+{
+	Lotte::Material::SurfaceConstants surface;
+	surface.baseColour = material.baseColourFactor;
+	// Sponza's materials omit `metallicFactor`; glTF's default is 1, which zeroes the ambient
+	// diffuse term (`albedo * (1 - metallic) * ambient`) and leaves the interior almost black.
+	// The asset is stone/wood/curtain, so treat it as dielectric while retaining the authored
+	// roughness.
+	surface.surfaceParameters = glm::fvec4(0.0f, material.roughnessFactor,
+		material.normalScale, material.alphaCutoff);
+	if (material.unlit)
+		surface.flags.x |= Lotte::Material::SurfaceConstants::UnlitFlag;
+	if (material.alphaMode == Lotte::Material::AlphaMode::Mask)
+		surface.flags.y |= Lotte::Material::SurfaceConstants::AlphaTestFlag;
+	return surface;
+}
+
+} // namespace
+
+GltfSceneView::GltfSceneView()
+	: residency_(cpuRegistry_, &catalog_),
+	  pool_(2),
+	  // The streamer owns a separate command dispatcher, so its handle allocator must not start at
+	  // one: Kaldi has a single handle namespace and the GUI/factory already own the low ids. Keep
+	  // the asset texture handles in a reserved high range instead of colliding with the page.
+	  gpuStreamer_(cpuRegistry_, 10000)
+{
+}
+
+bool GltfSceneView::isValid() const noexcept
+{
+	return context_ != nullptr && target_.isValid() && pass_.isValid();
+}
+
+std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
+	Elv::Io::System& io, std::uint16_t width, std::uint16_t height)
+{
+	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
+	view->context_ = &context;
+	view->io_ = &io;
+
+	Lotte::Gfx::RenderTargetDescription description;
+	description.width = width;
+	description.height = height;
+	description.colorFormat = Kld::TextureFormat::RGBA8U;
+	description.depth = true;
+	description.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+	description.sampleable = true;
+	description.clearColor = glm::fvec4(0.42f, 0.47f, 0.55f, 1.0f);
+	view->target_ = Lotte::Gfx::RenderTarget::create(context.resources(), description);
+	if (!view->target_.isValid()) {
+		view->fail("the render target could not be created");
+		return view;
+	}
+
+	const Lotte::Gfx::VertexLayout layout = sceneLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+	const Lotte::Gfx::Pipeline pipeline(
+		{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+		  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+		layout.stride());
+	view->pass_ = Lotte::Gfx::ForwardPass::create(context.resources(), pipeline);
+	if (!view->pass_.isValid()) {
+		view->fail("the forward pass could not be created");
+		return view;
+	}
+
+	view->camera_ = std::make_unique<SceneCamera>();
+	view->camera_->position = glm::fvec3(-8.80743f, 1.592219f, -0.858258f);
+	view->camera_->fovY = 1.021226f;
+	view->camera_->yaw = 1.7574f;
+	view->camera_->pitch = 0.1956f;
+	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.4f, 0.85f, 0.3f, 0.0f));
+	view->frame_.lightColour = glm::fvec4(2.0f, 1.9f, 1.7f, 0.0f);
+	view->frame_.ambient = glm::fvec4(0.65f, 0.68f, 0.75f, 0.0f);
+	view->frame_.shadowParameters = glm::fvec4(0.0f);
+
+	view->residency_.setBudget(Euph::Asset::BudgetKind::CpuBytes, view->cpuBudget_);
+	view->residency_.setBudget(Euph::Asset::BudgetKind::IoInflightBytes, 512ull << 20);
+	view->residency_.setBudget(Euph::Asset::BudgetKind::DecodeInflightBytes, 512ull << 20);
+	view->gpuStreamer_.setBudget(view->gpuBudget_);
+
+	// The source paths are the ones `main.cpp` mounts. Keeping them here rather than in the
+	// windowing layer makes the scene self-describing and keeps the shell unaware of PhysFS.
+	view->addSource("New Sponza", "/main_sponza/",
+		"/main_sponza/NewSponza_Main_glTF_003.gltf",
+		"/main_sponza/NewSponza_Main_glTF_003.bin");
+	view->addSource("Sponza Curtains", "/pkg_a_curtains/",
+		"/pkg_a_curtains/NewSponza_Curtains_glTF.gltf",
+		"/pkg_a_curtains/NewSponza_Curtains_glTF.bin");
+
+	Euph::Asset::StreamingSchedulerOptions options;
+	options.maxIoJobs = 2;
+	options.autoRequestDependencies = true;
+	options.residency = &view->residency_;
+	options.evictOnBudgetPressure = true;
+	options.maxQueuedRequests = 512;
+
+	Elv::Io::System* filesystem = &io;
+	Euph::Asset::StreamingScheduler::Loader loader =
+		[filesystem](const Euph::Asset::AssetRecord& record) {
+			return filesystem->openShared(record.path.c_str(), Elv::Io::Mode::READ);
+		};
+	Euph::Asset::StreamingScheduler::Decoder decoder =
+		[](const Euph::Asset::AssetRecord& record, std::span<const std::byte> bytes) {
+			Euph::Asset::DecodedAsset decoded;
+			if (record.type == "gltf" || record.type == "bin") {
+				std::vector<std::byte> copy(bytes.begin(), bytes.end());
+				decoded.payload = Euph::Asset::makeBytePayload(std::move(copy), "bytes");
+				decoded.cpuBytes = bytes.size();
+				return decoded;
+			}
+			const std::string format = extensionOf(record.path);
+			const Lotte::Gfx::Rgba8Image full = Lotte::Gfx::decodeImagePayload(bytes, format);
+			const Lotte::Gfx::Rgba8Image bounded = downsample(full, 1024u);
+			auto target = std::make_shared<Euph::Media::Image::DecodeTarget>(
+				Euph::Media::Image::fromImageToDecodeTarget(bounded));
+			decoded.payload = Lotte::Asset::makeDecodeTargetPayload(target);
+			decoded.cpuBytes = target->getFrames().front().data.size();
+			decoded.kind = Euph::Asset::ResourceKind::Image;
+			return decoded;
+		};
+
+	view->scheduler_ = std::make_unique<Euph::Asset::StreamingScheduler>(
+		view->catalog_, view->cpuRegistry_, view->pool_, std::move(loader), std::move(decoder),
+		options);
+	view->scheduler_->setProgressCallback([pointer = view.get()](const Euph::Asset::StreamProgress& progress) {
+		pointer->lastCpuProgress_ = progress;
+	});
+	view->gpuStreamer_.setProgressCallback([pointer = view.get()](const Lotte::Asset::GpuStreamProgress& progress) {
+		pointer->lastGpuProgress_ = progress;
+	});
+
+	view->requestSources();
+	view->updateProgress();
+	// The target and the pass record create commands; submit them before the first load poll.
+	const Kld::HalStatus status = context.submit();
+	if (!status.ok()) {
+		view->fail(std::string("graphics submission failed: ")
+			+ (status.message != nullptr ? status.message : "no message"));
+	}
+	return view;
+}
+
+
+struct GltfSceneView::Source {
+	std::string label;
+	std::string directory;
+	std::string documentPath;
+	std::string binaryPath;
+	Euph::Asset::AssetId documentId = 0;
+	Euph::Asset::AssetId binaryId = 0;
+	Lotte::Asset::GltfAsset asset;
+	bool parsed = false;
+};
+
+struct GltfSceneView::TextureRecord {
+	Euph::Asset::AssetId id = 0;
+	std::string path;
+	bool gpuRequested = false;
+	bool failed = false;
+};
+
+struct GltfSceneView::MaterialDraw {
+	std::unique_ptr<MeshData> mesh;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> uploaded;
+	Lotte::Material::SurfaceConstants surface;
+	Euph::Asset::AssetId textureAsset = 0;
+	bool drawable = true;
+	std::uint64_t geometryBytes = 0;
+};
+
+struct GltfSceneView::BuildUnit {
+	std::size_t source = 0;
+	std::size_t draw = 0;
+	std::uint32_t mesh = 0;
+	std::uint32_t primitive = 0;
+	glm::mat4 world { 1.0f };
+};
+
+GltfSceneView::~GltfSceneView() = default;
+
+void GltfSceneView::requestSources()
+{
+	for (const Source& source : sources_) {
+		scheduler_->request(source.documentId, Euph::Asset::StreamPriority { 10 });
+		scheduler_->request(source.binaryId, Euph::Asset::StreamPriority { 10 });
+	}
+}
+
+void GltfSceneView::fail(std::string message)
+{
+	phase_ = Phase::Failed;
+	error_ = std::move(message);
+	progress_.failed = true;
+	progress_.ready = false;
+	progress_.stage = "Loading failed";
+	progress_.detail = error_;
+}
+
+void GltfSceneView::addSource(const std::string& label, const std::string& directory,
+	const std::string& document, const std::string& binary)
+{
+	Source source;
+	source.label = label;
+	source.directory = directory;
+	source.documentPath = document;
+	source.binaryPath = binary;
+	source.documentId = nextAssetId_++;
+	source.binaryId = nextAssetId_++;
+
+	Euph::Asset::AssetRecord documentRecord;
+	documentRecord.id = source.documentId;
+	documentRecord.path = document;
+	documentRecord.type = "gltf";
+	catalog_.addRecord(std::move(documentRecord));
+
+	Euph::Asset::AssetRecord binaryRecord;
+	binaryRecord.id = source.binaryId;
+	binaryRecord.path = binary;
+	binaryRecord.type = "bin";
+	catalog_.addRecord(std::move(binaryRecord));
+
+	sources_.push_back(std::move(source));
+}
+
+std::string GltfSceneView::resolveImagePath(const Source& source, const std::string& uri) const
+{
+	if (uri.empty())
+		return {};
+	if (uri.rfind("data:", 0) == 0 || uri.rfind("http:", 0) == 0
+		|| uri.rfind("https:", 0) == 0) {
+		return {};
+	}
+	std::string path = uri;
+	if (!path.empty() && path.front() == '/')
+		return path;
+	while (path.rfind("./", 0) == 0)
+		path.erase(0, 2);
+	std::string directory = source.directory;
+	if (!directory.empty() && directory.back() != '/')
+		directory.push_back('/');
+	return directory + path;
+}
+
+Euph::Asset::AssetId GltfSceneView::textureForMaterial(const Source& source,
+	std::uint32_t materialIndex)
+{
+	if (materialIndex >= source.asset.materials.size())
+		return 0;
+	const Lotte::Material::MaterialDescription& material = source.asset.materials[materialIndex];
+	const Lotte::Material::TextureBinding& binding =
+		Lotte::Material::textureAt(material, Lotte::Material::TextureSlot::BaseColour);
+	if (!binding.isBound() || binding.texture >= source.asset.textures.size())
+		return 0;
+	const Lotte::Asset::GltfTexture& texture = source.asset.textures[binding.texture];
+	if (texture.image == Lotte::Material::NoIndex || texture.image >= source.asset.images.size())
+		return 0;
+	const Lotte::Asset::GltfImage& image = source.asset.images[texture.image];
+	if (image.source != Lotte::Asset::GltfImageSource::File)
+		return 0;
+	const std::string path = resolveImagePath(source, image.uri);
+	if (path.empty())
+		return 0;
+	const auto existing = textureByPath_.find(path);
+	if (existing != textureByPath_.end())
+		return existing->second;
+
+	const Euph::Asset::AssetId id = nextAssetId_++;
+	Euph::Asset::AssetRecord record;
+	record.id = id;
+	record.path = path;
+	record.type = "image";
+	if (!catalog_.addRecord(std::move(record))) {
+		--nextAssetId_;
+		return 0;
+	}
+	textureByPath_.emplace(path, id);
+	textureIndex_.emplace(id, textures_.size());
+	textures_.push_back(TextureRecord{ id, path, false, false });
+	return id;
+}
+
+
+
+void GltfSceneView::parseSources()
+{
+	for (Source& source : sources_) {
+		const Euph::Asset::ResidencyState documentState = cpuRegistry_.state(source.documentId);
+		const Euph::Asset::ResidencyState binaryState = cpuRegistry_.state(source.binaryId);
+		if (documentState == Euph::Asset::ResidencyState::Failed
+			|| binaryState == Euph::Asset::ResidencyState::Failed) {
+			fail(source.label + ": a source file failed to load");
+			return;
+		}
+		if (documentState != Euph::Asset::ResidencyState::Resident
+			|| binaryState != Euph::Asset::ResidencyState::Resident) {
+			fail(source.label + ": source files are not resident");
+			return;
+		}
+
+		const Euph::Asset::ResidentPayload* documentPayload =
+			cpuRegistry_.payload(source.documentId);
+		const Euph::Asset::ResidentPayload* binaryPayload =
+			cpuRegistry_.payload(source.binaryId);
+		if (!documentPayload || !binaryPayload || !documentPayload->data || !binaryPayload->data) {
+			fail(source.label + ": a retained source payload disappeared");
+			return;
+		}
+		const auto documentBytes =
+			std::static_pointer_cast<std::vector<std::byte>>(documentPayload->data);
+		if (!documentBytes) {
+			fail(source.label + ": the document is not a byte payload");
+			return;
+		}
+
+		Lotte::Asset::GltfImportResult imported = Lotte::Asset::importGltf(
+			std::span<const std::byte>(documentBytes->data(), documentBytes->size()), source.label);
+		if (!imported.ok()) {
+			fail(source.label + ": glTF import failed: " + imported.message);
+			return;
+		}
+		source.asset = std::move(imported.asset);
+
+		// The JSON importer deliberately does not fetch an external .bin through a virtual
+		// filesystem it does not own. The runtime already fetched it, so move the bytes into the
+		// asset and release the registry's copy.
+		const auto binaryBytes =
+			std::static_pointer_cast<std::vector<std::byte>>(binaryPayload->data);
+		if (!binaryBytes) {
+			fail(source.label + ": the .bin is not a byte payload");
+			return;
+		}
+		source.asset.buffers.resize(1);
+		source.asset.buffers[0] = std::move(*binaryBytes);
+		cpuRegistry_.clearPayload(source.documentId);
+		cpuRegistry_.clearPayload(source.binaryId);
+		source.parsed = true;
+		Sandbox::log("glTF: '%s' %zu mesh(es), %zu material(s), %zu texture(s)", source.label.c_str(),
+			source.asset.meshes.size(), source.asset.materials.size(),
+			source.asset.textures.size());
+	}
+}
+
+
+void GltfSceneView::createDrawsAndBuildUnits()
+{
+	buildUnits_.clear();
+	draws_.clear();
+
+	for (std::size_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
+		Source& source = sources_[sourceIndex];
+		const std::size_t materialCount = source.asset.materials.size();
+		std::vector<std::size_t> drawForMaterial(materialCount, std::numeric_limits<std::size_t>::max());
+		std::size_t fallbackDraw = std::numeric_limits<std::size_t>::max();
+
+		const auto ensureDraw = [&](std::uint32_t materialIndex) -> std::size_t {
+			const bool hasMaterial = materialIndex != Lotte::Material::NoIndex
+				&& materialIndex < materialCount;
+			std::size_t& slot = hasMaterial ? drawForMaterial[materialIndex] : fallbackDraw;
+			if (slot != std::numeric_limits<std::size_t>::max())
+				return slot;
+			auto draw = std::make_unique<MaterialDraw>();
+			draw->mesh = std::make_unique<MeshData>(sceneLayout());
+			draw->mesh->openSubmesh(hasMaterial ? materialIndex : Lotte::Material::NoIndex);
+			if (hasMaterial) {
+				const Lotte::Material::MaterialDescription& material =
+					source.asset.materials[materialIndex];
+				draw->surface = surfaceOf(material);
+				draw->drawable = material.alphaMode != Lotte::Material::AlphaMode::Blend;
+				draw->textureAsset = textureForMaterial(source, materialIndex);
+			}
+			slot = draws_.size();
+			draws_.push_back(std::move(draw));
+			return slot;
+		};
+
+		const auto visit = [&](std::uint32_t nodeIndex, const glm::mat4& parentWorld) {
+			const auto self = [&](std::uint32_t index, const glm::mat4& parent,
+				auto&& recurse) -> void {
+				if (index >= source.asset.nodes.size())
+					return;
+				const Lotte::Asset::GltfNode& node = source.asset.nodes[index];
+				const glm::mat4 world = parent * localTransform(node);
+				if (node.mesh != Lotte::Material::NoIndex
+					&& node.mesh < source.asset.meshes.size()) {
+					const Lotte::Asset::GltfMesh& mesh = source.asset.meshes[node.mesh];
+					for (std::uint32_t primitive = 0; primitive < mesh.primitives.size();
+						++primitive) {
+						const Lotte::Asset::GltfPrimitive& part = mesh.primitives[primitive];
+						const std::size_t draw = ensureDraw(part.material);
+						if (!draws_[draw]->drawable)
+							continue;
+						buildUnits_.push_back(BuildUnit{ sourceIndex, draw, node.mesh,
+							primitive, world });
+					}
+				}
+				for (std::uint32_t child : node.children)
+					recurse(child, world, recurse);
+			};
+			self(nodeIndex, parentWorld, self);
+		};
+
+		std::uint32_t sceneIndex = source.asset.defaultScene;
+		if (sceneIndex >= source.asset.scenes.size())
+			sceneIndex = source.asset.scenes.empty() ? Lotte::Material::NoIndex : 0;
+		if (sceneIndex != Lotte::Material::NoIndex) {
+			for (std::uint32_t root : source.asset.scenes[sceneIndex].roots)
+				visit(root, glm::mat4(1.0f));
+		} else {
+			for (std::uint32_t node = 0; node < source.asset.nodes.size(); ++node)
+				visit(node, glm::mat4(1.0f));
+		}
+	}
+	Sandbox::log("glTF: %zu draw(s), %zu primitive unit(s)", draws_.size(), buildUnits_.size());
+	buildCursor_ = 0;
+}
+
+void GltfSceneView::queueTextures()
+{
+	for (TextureRecord& texture : textures_) {
+		if (texture.failed)
+			continue;
+		const Euph::Asset::ResidencyState state = cpuRegistry_.state(texture.id);
+		if (state == Euph::Asset::ResidencyState::Failed) {
+			texture.failed = true;
+			continue;
+		}
+		if (state == Euph::Asset::ResidencyState::Known
+			|| state == Euph::Asset::ResidencyState::Missing) {
+			scheduler_->request(texture.id, Euph::Asset::StreamPriority { 5 });
+		}
+	}
+}
+
+void GltfSceneView::buildOneUnit()
+{
+	if (buildCursor_ >= buildUnits_.size())
+		return;
+	const BuildUnit unit = buildUnits_[buildCursor_++];
+	if (unit.source >= sources_.size() || unit.draw >= draws_.size())
+		return;
+	Source& source = sources_[unit.source];
+	MaterialDraw& draw = *draws_[unit.draw];
+	if (!draw.drawable)
+		return;
+
+	std::string problem;
+	const std::optional<MeshData> built = Lotte::Asset::buildPrimitive(source.asset, unit.mesh,
+		unit.primitive, {}, &problem);
+	if (!built) {
+		Sandbox::log("glTF: primitive %u/%u skipped: %s", unit.mesh, unit.primitive,
+			problem.c_str());
+		return;
+	}
+	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
+	const std::uint32_t base = static_cast<std::uint32_t>(draw.mesh->vertexCount());
+	float position[3] { 0.0f, 0.0f, 0.0f };
+	float normal[3] { 0.0f, 1.0f, 0.0f };
+	float colour[4] { 1.0f, 1.0f, 1.0f, 1.0f };
+	float uv[2] { 0.0f, 0.0f };
+	for (std::uint32_t vertex = 0; vertex < built->vertexCount(); ++vertex) {
+		position[0] = position[1] = position[2] = 0.0f;
+		normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
+		colour[0] = colour[1] = colour[2] = colour[3] = 1.0f;
+		uv[0] = uv[1] = 0.0f;
+		built->vertexChannel(vertex, VertexChannel::Position, std::span<float>(position, 3));
+		built->vertexChannel(vertex, VertexChannel::Normal, std::span<float>(normal, 3));
+		built->vertexChannel(vertex, VertexChannel::Colour0, std::span<float>(colour, 4));
+		built->vertexChannel(vertex, VertexChannel::TexCoord0, std::span<float>(uv, 2));
+		const glm::fvec4 worldPosition = unit.world * glm::fvec4(position[0], position[1],
+			position[2], 1.0f);
+		const glm::fvec3 worldNormal = glm::normalize(normalMatrix * glm::fvec3(normal[0],
+			normal[1], normal[2]));
+		const float transformed[3] { worldPosition.x, worldPosition.y, worldPosition.z };
+		const float normalValues[3] { worldNormal.x, worldNormal.y, worldNormal.z };
+		const std::uint32_t index = draw.mesh->pushVertex();
+		draw.mesh->setVertexChannel(index, VertexChannel::Position,
+			std::span<const float>(transformed, 3));
+		draw.mesh->setVertexChannel(index, VertexChannel::Normal,
+			std::span<const float>(normalValues, 3));
+		draw.mesh->setVertexChannel(index, VertexChannel::Colour0,
+			std::span<const float>(colour, 4));
+		draw.mesh->setVertexChannel(index, VertexChannel::TexCoord0,
+			std::span<const float>(uv, 2));
+	}
+	const std::span<const std::uint32_t> indices = built->indices();
+	for (std::uint32_t index : indices)
+		draw.mesh->pushIndex(base + index);
+}
+
+void GltfSceneView::uploadGeometry()
+{
+	if (geometryUploaded_)
+		return;
+	Lotte::CommandBuffer& commands = context_->resources().commands();
+	for (const auto& holder : draws_) {
+		MaterialDraw& draw = *holder;
+		if (!draw.drawable || !draw.mesh || draw.mesh->indexCount() == 0)
+			continue;
+		const std::uint64_t bytes = static_cast<std::uint64_t>(draw.mesh->vertexBytes().size())
+			+ static_cast<std::uint64_t>(draw.mesh->indexCount()) * sizeof(std::uint32_t);
+		if (geometryGpuBytes_ + bytes > gpuBudget_ - gpuStreamer_.currentUsage()) {
+			fail("the geometry does not fit in the configured GPU budget");
+			return;
+		}
+		draw.uploaded = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(commands, *draw.mesh));
+		if (!draw.uploaded->isValid()) {
+			draw.uploaded.reset();
+			continue;
+		}
+		draw.geometryBytes = bytes;
+		geometryGpuBytes_ += bytes;
+		triangles_ += draw.mesh->indexCount() / 3u;
+	}
+	const Kld::HalStatus status = context_->submit();
+	if (!status.ok()) {
+		fail(std::string("geometry upload failed: ")
+			+ (status.message != nullptr ? status.message : "no message"));
+		return;
+	}
+	geometryUploaded_ = true;
+	Sandbox::log("glTF: uploaded %u triangle(s), %.1f MiB of vertex/index data", triangles_,
+		double(geometryGpuBytes_) / (1024.0 * 1024.0));
+}
+
+void GltfSceneView::pumpGpu()
+{
+	for (TextureRecord& texture : textures_) {
+		if (texture.failed || texture.gpuRequested)
+			continue;
+		const Euph::Asset::ResidencyState state = cpuRegistry_.state(texture.id);
+		if (state == Euph::Asset::ResidencyState::Failed) {
+			texture.failed = true;
+			continue;
+		}
+		if (state != Euph::Asset::ResidencyState::Resident
+			&& state != Euph::Asset::ResidencyState::Evictable)
+			continue;
+		if (gpuStreamer_.requestTexture(texture.id, Lotte::Asset::TextureUploadOptions{ 1, false },
+			Euph::Asset::StreamPriority{ 5 }))
+			texture.gpuRequested = true;
+		else
+			texture.failed = true;
+	}
+
+	Lotte::Asset::GpuCommandBatch batch = gpuStreamer_.recordUploads(64ull << 20);
+	if (batch.empty())
+		return;
+	batch.commands->getCommandBuffer().swapBuffers();
+	const Kld::HalStatus status = batch.commands->submit(*context_->device());
+	if (status.ok()) {
+		gpuStreamer_.commitUploads(batch);
+	} else {
+		gpuStreamer_.failUploads(batch, Lotte::Asset::GpuFailureReason::BackendRejected,
+			status.message != nullptr ? status.message : "texture upload submission failed");
+		Sandbox::log("glTF: texture upload failed: %s",
+			status.message != nullptr ? status.message : "no message");
+	}
+}
+
+
+void GltfSceneView::updateProgress()
+{
+	std::size_t sourcesDone = 0;
+	for (const Source& source : sources_) {
+		if (cpuRegistry_.state(source.documentId) == Euph::Asset::ResidencyState::Resident
+			&& cpuRegistry_.state(source.binaryId) == Euph::Asset::ResidencyState::Resident)
+			++sourcesDone;
+	}
+	std::size_t residentTextures = 0;
+	for (TextureRecord& texture : textures_) {
+		const Euph::Asset::ResidencyState state = cpuRegistry_.state(texture.id);
+		if (state == Euph::Asset::ResidencyState::Failed) {
+			if (!texture.failed) {
+				Sandbox::log("glTF texture failed: %s (%s)", texture.path.c_str(),
+					cpuRegistry_.failureMessage(texture.id).c_str());
+				texture.failed = true;
+			}
+			continue;
+		}
+		if (state == Euph::Asset::ResidencyState::Resident
+			|| state == Euph::Asset::ResidencyState::Evictable)
+			++residentTextures;
+	}
+	const float sourceFraction = sources_.empty() ? 1.0f
+		: float(sourcesDone) / float(sources_.size());
+	const float buildFraction = buildUnits_.empty() ? 1.0f
+		: float(buildCursor_) / float(buildUnits_.size());
+	const float textureFraction = textures_.empty() ? 1.0f
+		: float(residentTextures) / float(textures_.size());
+	const float gpuFraction = (geometryUploaded_ ? 0.5f : 0.0f)
+		+ (textures_.empty() ? 0.5f
+			: 0.5f * float(lastGpuProgress_.residentResources)
+				/ float(std::max<std::size_t>(textures_.size(), 1)));
+	progress_.fraction = std::clamp(0.15f * sourceFraction + 0.45f * buildFraction
+		+ 0.25f * textureFraction + 0.15f * gpuFraction, 0.0f, 1.0f);
+	progress_.assetsResident = lastCpuProgress_.residentAssets;
+	progress_.assetsTotal = lastCpuProgress_.totalAssets;
+	progress_.buildUnitsDone = buildCursor_;
+	progress_.buildUnitsTotal = buildUnits_.size();
+	progress_.texturesResident = residentTextures;
+	progress_.texturesTotal = textures_.size();
+	progress_.cpuBytes = lastCpuProgress_.cpuBytes;
+	progress_.gpuBytes = geometryGpuBytes_ + gpuStreamer_.currentUsage();
+	progress_.cpuBudget = cpuBudget_;
+	progress_.gpuBudget = gpuBudget_;
+	switch (phase_) {
+	case Phase::Reading:
+		progress_.stage = "Reading Sponza documents";
+		break;
+	case Phase::Parsing:
+		progress_.stage = "Parsing glTF";
+		break;
+	case Phase::Building:
+		progress_.stage = "Baking world-space geometry";
+		break;
+	case Phase::Uploading:
+		progress_.stage = geometryUploaded_ ? "Uploading textures" : "Uploading geometry";
+		break;
+	case Phase::Ready:
+		progress_.stage = "Scene ready";
+		break;
+	case Phase::Failed:
+		progress_.stage = "Loading failed";
+		break;
+	}
+	progress_.detail = std::to_string(progress_.buildUnitsDone) + "/"
+		+ std::to_string(progress_.buildUnitsTotal) + " primitives, "
+		+ std::to_string(residentTextures) + "/" + std::to_string(textures_.size())
+		+ " textures, CPU " + std::to_string(progress_.cpuBytes >> 20) + " MiB/"
+		+ std::to_string(progress_.cpuBudget >> 20) + " MiB, GPU "
+		+ std::to_string(progress_.gpuBytes >> 20) + " MiB/"
+		+ std::to_string(progress_.gpuBudget >> 20) + " MiB";
+}
+
+
+void GltfSceneView::update(float deltaSeconds)
+{
+	(void)deltaSeconds;
+	if (phase_ == Phase::Failed || phase_ == Phase::Ready)
+		return;
+	if (!scheduler_ || !context_) {
+		fail("the scene has no streaming runtime");
+		return;
+	}
+	scheduler_->pollCompletions();
+
+	if (phase_ == Phase::Reading) {
+		bool ready = true;
+		for (const Source& source : sources_) {
+			if (cpuRegistry_.state(source.documentId) == Euph::Asset::ResidencyState::Failed
+				|| cpuRegistry_.state(source.binaryId) == Euph::Asset::ResidencyState::Failed) {
+				fail(source.label + ": source loading failed");
+				return;
+			}
+			if (cpuRegistry_.state(source.documentId) != Euph::Asset::ResidencyState::Resident
+				|| cpuRegistry_.state(source.binaryId) != Euph::Asset::ResidencyState::Resident)
+				ready = false;
+		}
+		if (ready)
+			phase_ = Phase::Parsing;
+		updateProgress();
+		return;
+	}
+
+	if (phase_ == Phase::Parsing) {
+		parseSources();
+		if (phase_ == Phase::Failed)
+			return;
+		createDrawsAndBuildUnits();
+		queueTextures();
+		phase_ = Phase::Building;
+		updateProgress();
+		return;
+	}
+
+	if (phase_ == Phase::Building) {
+		if (buildCursor_ < buildUnits_.size()) {
+			buildOneUnit();
+		} else {
+			for (const auto& holder : draws_) {
+				if (holder->mesh && holder->mesh->hasOpenSubmesh())
+					holder->mesh->closeSubmesh();
+			}
+			phase_ = Phase::Uploading;
+		}
+		updateProgress();
+		return;
+	}
+
+	if (phase_ == Phase::Uploading) {
+		if (!geometryUploaded_)
+			uploadGeometry();
+		if (phase_ == Phase::Failed)
+			return;
+		pumpGpu();
+		bool texturesDone = true;
+		for (TextureRecord& texture : textures_) {
+			if (texture.failed)
+				continue;
+			const Lotte::Asset::GpuResidencyState gpuState = gpuStreamer_.state(texture.id);
+			if (gpuState != Lotte::Asset::GpuResidencyState::Resident
+				&& gpuState != Lotte::Asset::GpuResidencyState::Evictable)
+				texturesDone = false;
+		}
+		if (texturesDone && geometryUploaded_) {
+			phase_ = Phase::Ready;
+			progress_.ready = true;
+			progress_.fraction = 1.0f;
+			updateProgress();
+		}
+		updateProgress();
+	}
+}
+
+
+void GltfSceneView::resize(glm::uvec2 targetSize)
+{
+	if (targetSize.x == 0 || targetSize.y == 0 || !context_)
+		return;
+	Lotte::Gfx::RenderTargetDescription description = target_.description();
+	description.width = static_cast<std::uint16_t>(targetSize.x);
+	description.height = static_cast<std::uint16_t>(targetSize.y);
+	target_ = Lotte::Gfx::RenderTarget::create(context_->resources(), description);
+	if (!target_.isValid())
+		fail("the resized render target could not be created");
+	++revision_;
+}
+
+void GltfSceneView::render()
+{
+	if (!isValid() || !progress_.ready)
+		return;
+	Lotte::Gfx::Camera camera(context_->resources().conventions());
+	const glm::fvec3 eye = camera_->position;
+	camera.lookAt(eye, eye + camera_->forward(), camera_->up());
+	const float aspect = float(target_.width()) / float(target_.height() > 0 ? target_.height() : 1);
+	camera.setPerspective(camera_->fovY, aspect, 0.1f, 16384.0f);
+	frame_.viewProjection = camera.viewProjection();
+	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+
+	// A render pass is a state change, not a stack. The host restores depth/blend for the GUI after
+	// the previous frame, so a 3D pass has to put its own state back explicitly; otherwise the
+	// first scene frame inherits "depth off" from the menu and draws every material in submission
+	// order.
+	Lotte::CommandBuffer& commands = context_->resources().commands();
+	Kld::OpSetDepthStencilState depthState {};
+	depthState.depthTestEnabled = true;
+	depthState.depthWriteEnabled = true;
+	depthState.depthCompare = Kld::CompareOp::LessOrEqual;
+	depthState.stencilTestEnabled = false;
+	depthState.front.failOp = Kld::StencilOp::Keep;
+	depthState.front.passOp = Kld::StencilOp::Keep;
+	depthState.front.depthFailOp = Kld::StencilOp::Keep;
+	depthState.front.compareOp = Kld::CompareOp::AlwaysPass;
+	depthState.front.compareMask = 0xFFu;
+	depthState.front.writeMask = 0xFFu;
+	depthState.back = depthState.front;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+		{ .opSetDepthStencilState = depthState } });
+	Kld::OpSetBlendState blendState {};
+	blendState.enabled = false;
+	blendState.srcColor = Kld::BlendFactor::One;
+	blendState.dstColor = Kld::BlendFactor::Zero;
+	blendState.colorOp = Kld::BlendOp::Add;
+	blendState.srcAlpha = Kld::BlendFactor::One;
+	blendState.dstAlpha = Kld::BlendFactor::Zero;
+	blendState.alphaOp = Kld::BlendOp::Add;
+	blendState.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+	blendState.alphaToCoverage = false;
+	blendState.logicalOpEnabled = false;
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendState } });
+	// The scene pass is opaque; the GUI's own flush sets its blend state again afterwards.
+
+	// Clear explicitly instead of making the first material's pass do it. If every material draw
+	// is skipped (a partially resident batch, a zero-index mesh) the target would otherwise keep
+	// its uninitialised black contents, and the root presentation would show a black window with
+	// no indication that the clear itself is the part that failed.
+	{
+		Lotte::Gfx::RenderPassOptions clearOptions;
+		clearOptions.clearColor = true;
+		clearOptions.clearDepth = true;
+		Lotte::Gfx::RenderPassScope clearPass = target_.beginPass(commands, clearOptions);
+	}
+
+	bool first = false;
+	for (const auto& holder : draws_) {
+		const MaterialDraw& draw = *holder;
+		if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
+			continue;
+		const MeshView mesh = draw.uploaded->view(*draw.mesh);
+		Lotte::Gfx::MeshDrawRange range;
+		range.indexCount = draw.mesh->indexCount();
+		Kld::HandleId texture = 0;
+		if (draw.textureAsset != 0) {
+			const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(draw.textureAsset);
+			if (handle)
+				texture = *handle;
+		}
+		Lotte::Gfx::RenderPassOptions options;
+		options.clearColor = first;
+		options.clearDepth = first;
+		pass_.record(target_, frame_, draw.surface, mesh, range, Kld::HandleId{ 0 }, texture,
+			options);
+		first = false;
+	}
+}
+
+} // namespace Sandbox

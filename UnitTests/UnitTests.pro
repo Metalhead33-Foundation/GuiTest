@@ -563,7 +563,7 @@ SOURCES += \
 # importer symbols and these cases would not link. With the switch, the read-only fixture in
 # `tests/asset/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
 # graph and the version gate.
-!isEmpty(GLTF) {
+!equals(GLTF, 0) {
     SOURCES += tests/asset/GltfIOTests.cpp
 }
 

@@ -139,6 +139,51 @@ GpuAssetStreamer::GpuAssetStreamer(Euph::Asset::ResourceRegistry& resourceRegist
 		(void)commandHub.acquireId(Kld::ResourceHandleKind::Buffer);
 }
 
+void GpuAssetStreamer::setProgressCallback(GpuStreamProgressCallback callback)
+{
+	progressCallback = std::move(callback);
+	notifyProgress();
+}
+
+void GpuAssetStreamer::notifyProgress(Euph::Asset::AssetId lastAssetId,
+	GpuResidencyState lastState, GpuResourceKind lastKind)
+{
+	if (!progressCallback)
+		return;
+	GpuStreamProgress progress;
+	progress.totalResources = records.size();
+	progress.pendingUploads = uploadQueue.size();
+	progress.pendingDestroys = destroyQueue.size();
+	progress.usageBytes = currentUsage();
+	progress.budgetBytes = gpuBudgetBytes;
+	progress.lastAssetId = lastAssetId;
+	progress.lastState = lastState;
+	progress.lastKind = lastKind;
+	for (const auto& [id, record] : records) {
+		(void)id;
+		switch (record.state) {
+		case GpuResidencyState::Resident:
+		case GpuResidencyState::Evictable:
+			++progress.residentResources;
+			break;
+		case GpuResidencyState::QueuedUpload:
+		case GpuResidencyState::QueuedDestroy:
+			++progress.queuedResources;
+			break;
+		case GpuResidencyState::RecordedUpload:
+		case GpuResidencyState::RecordedDestroy:
+			++progress.recordedResources;
+			break;
+		case GpuResidencyState::Failed:
+			++progress.failedResources;
+			break;
+		default:
+			break;
+		}
+	}
+	progressCallback(progress);
+}
+
 GpuResourceRecord& GpuAssetStreamer::ensureRecord(Euph::Asset::AssetId id, GpuResourceKind kind)
 {
 	auto [it, inserted] = records.emplace(id, GpuResourceRecord {});
@@ -347,7 +392,9 @@ bool GpuAssetStreamer::requestBuffer(Euph::Asset::AssetId id, BufferUploadOption
 	record.state = GpuResidencyState::QueuedUpload;
 	record.failureReason = GpuFailureReason::None;
 	record.failureMessage.clear();
-	return queueUpload(id);
+	const bool queued = queueUpload(id);
+	notifyProgress(id, record.state, record.kind);
+	return queued;
 }
 
 bool GpuAssetStreamer::requestTexture(Euph::Asset::AssetId id, TextureUploadOptions options, Euph::Asset::StreamPriority priority)
@@ -367,7 +414,9 @@ bool GpuAssetStreamer::requestTexture(Euph::Asset::AssetId id, TextureUploadOpti
 	record.state = GpuResidencyState::QueuedUpload;
 	record.failureReason = GpuFailureReason::None;
 	record.failureMessage.clear();
-	return queueUpload(id);
+	const bool queued = queueUpload(id);
+	notifyProgress(id, record.state, record.kind);
+	return queued;
 }
 
 bool GpuAssetStreamer::cancelUpload(Euph::Asset::AssetId id)
@@ -514,6 +563,7 @@ GpuCommandBatch GpuAssetStreamer::recordUploads(std::uint64_t maxUploadBytes, st
 			removeQueuedUpload(record->assetId);
 		}
 	}
+	notifyProgress();
 	return batch;
 }
 
@@ -528,6 +578,7 @@ void GpuAssetStreamer::commitUploads(const GpuCommandBatch& batch)
 		record->failureReason = GpuFailureReason::None;
 		record->failureMessage.clear();
 	}
+	notifyProgress();
 }
 
 void GpuAssetStreamer::failUploads(const GpuCommandBatch& batch, GpuFailureReason reason, std::string message)
@@ -538,6 +589,7 @@ void GpuAssetStreamer::failUploads(const GpuCommandBatch& batch, GpuFailureReaso
 			continue;
 		failRecord(*record, reason, message);
 	}
+	notifyProgress();
 }
 
 GpuCommandBatch GpuAssetStreamer::recordEvictions(std::size_t maxDestroyCount, std::pmr::memory_resource* memory)
@@ -575,6 +627,7 @@ GpuCommandBatch GpuAssetStreamer::recordEvictions(std::size_t maxDestroyCount, s
 			++recordedCount;
 		}
 	}
+	notifyProgress();
 	return batch;
 }
 
@@ -591,6 +644,7 @@ void GpuAssetStreamer::commitEvictions(const GpuCommandBatch& batch)
 		record->failureReason = GpuFailureReason::None;
 		record->failureMessage.clear();
 	}
+	notifyProgress();
 }
 
 void GpuAssetStreamer::failEvictions(const GpuCommandBatch& batch, std::string message)
@@ -603,6 +657,7 @@ void GpuAssetStreamer::failEvictions(const GpuCommandBatch& batch, std::string m
 		record->failureReason = GpuFailureReason::BackendRejected;
 		record->failureMessage = message;
 	}
+	notifyProgress();
 }
 
 const GpuResourceRecord* GpuAssetStreamer::find(Euph::Asset::AssetId id) const

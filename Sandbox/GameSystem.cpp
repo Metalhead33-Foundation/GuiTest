@@ -795,6 +795,32 @@ void GameSystem::startScript()
 
 void GameSystem::updateLogic(float deltaSeconds)
 {
+	if (sceneState == SceneState::Loading && sceneView) {
+		sceneView->update(deltaSeconds);
+		updateLoadingScreen();
+		if (sceneView->failed()) {
+			const std::string reason = sceneView->error();
+			sceneStatus = "Cannot load the 3D scene: " + reason;
+			Sandbox::log("Scene: %s", reason.c_str());
+			hideLoadingScreen();
+			sceneView.reset();
+			sceneState = SceneState::None;
+			showSceneStatus();
+		} else if (sceneView->isReady()) {
+			sceneState = SceneState::Playing;
+			hideLoadingScreen();
+			if (nestedPanel)
+				nestedPanel->setHidden(true);
+			if (window) {
+				window->setRelativePointerMode(true);
+				window->setCursorVisible(false);
+			}
+			Sandbox::log("Scene: %u triangles, %zu material draw(s)",
+				sceneView->triangles(), sceneView->drawCount());
+			sceneStatus = "New Sponza - WASD move, Q/E down/up, mouse looks, Esc menu";
+			showSceneStatus();
+		}
+	}
 	if (sceneState == SceneState::Playing && sceneView) {
 		const float speed = (levelFast ? 1400.0f : 420.0f) * deltaSeconds;
 		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
@@ -1290,6 +1316,12 @@ void GameSystem::render(float deltaSeconds)
 
 void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 {
+	if (sceneState == SceneState::Loading) {
+		if (event.code == Sph::KeyCode::Escape && event.pressed && !event.repeat)
+			stopScene();
+		// A loading cover is modal: WASD and menu chords must not leak into the menu behind it.
+		return;
+	}
 	if (sceneState == SceneState::Playing && sceneView) {
 		// Scancodes, not characters: the binding is "the key under the finger", so it works on
 		// AZERTY too. The interface gets nothing while a level is up - its widgets are hidden, and
@@ -1452,6 +1484,10 @@ void GameSystem::handleWindowEvent(const Sph::WindowEvent& event)
 					guiScene->setResolution(glm::fvec2(float(event.size.width),
 													   float(event.size.height)));
 				}
+				if (loadingScreen) {
+					loadingScreen->setPosition(glm::fvec2(0.0f),
+						glm::fvec2(float(event.size.width), float(event.size.height)));
+				}
 				// Three renderers keep their own copy of the size, and each one clips or scales by
 				// it: the GUI pass, the text pass and the swapchain. A fullscreen switch that
 				// updated only one of them drew a 640x480 layout into a 1280x800 window.
@@ -1595,36 +1631,67 @@ void GameSystem::renderRootSurface()
 
 void GameSystem::startScene()
 {
-	if (sceneState == SceneState::Playing)
+	if (sceneState != SceneState::None)
 		return;
 	if (!kaldi) {
 		sceneStatus = "No graphics context; the 3D scene cannot be created.";
 		showSceneStatus();
 		return;
 	}
-	Sandbox::SceneView view = Sandbox::SceneView::create(*kaldi, std::uint16_t(windowPixels.x),
-												std::uint16_t(windowPixels.y));
-	if (!view.isValid()) {
-		sceneStatus = "Cannot create the 3D scene: " + view.error();
+	sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys, std::uint16_t(windowPixels.x),
+		std::uint16_t(windowPixels.y));
+	if (!sceneView || !sceneView->isValid()) {
+		const std::string reason = sceneView ? sceneView->error() : "the scene view is null";
+		sceneStatus = "Cannot create the 3D scene: " + reason;
 		showSceneStatus();
-		Sandbox::log("Scene: %s", view.error().c_str());
+		Sandbox::log("Scene: %s", reason.c_str());
+		sceneView.reset();
 		return;
 	}
-	sceneView = std::make_unique<Sandbox::SceneView>(std::move(view));
-	sceneState = SceneState::Playing;
+	sceneState = SceneState::Loading;
+	if (window)
+		window->setCursorVisible(false);
+	showLoadingScreen();
 	if (nestedPanel) {
 		nestedPanel->setHidden(true);
 	}
-	// The camera owns the pointer while it is up: relative motion, no visible pointer. Without this
-	// the deltas stop at the window's edge and the view can only be turned as far as the screen is
-	// wide - the single worst thing about driving a camera through an interface's pointer.
-	if (window) {
-		window->setRelativePointerMode(true);
-		window->setCursorVisible(false);
+	Sandbox::log("Scene: loading New Sponza and curtains through the asset runtime");
+}
+
+void GameSystem::showLoadingScreen()
+{
+	if (!guiScene || loadingScreen)
+		return;
+	loadingScreen = std::make_shared<Lotte::Gui::LoadingScreen>();
+	loadingScreen->setTitle("New Sponza");
+	loadingScreen->setStatus("Opening asset archives...");
+	loadingScreen->setDetail("CPU and GPU budgets are being accounted");
+	loadingScreen->setTheme(theme.get());
+	loadingScreen->setPosition(glm::fvec2(0.0f),
+		glm::fvec2(float(windowPixels.x), float(windowPixels.y)));
+	guiScene->addWidget(loadingScreen);
+	loadingScreen->setTextPainter(guiScene->textPainter());
+	loadingScreen->setTextMeasurer(guiScene->textMeasurer());
+	guiScene->setLoadingOverlay(loadingScreen.get(), true);
+}
+
+void GameSystem::hideLoadingScreen()
+{
+	if (loadingScreen && guiScene) {
+		guiScene->setLoadingOverlay(loadingScreen.get(), false);
+		guiScene->removeWidget(loadingScreen.get());
 	}
-	Sandbox::log("Scene: %u triangles in the reference floor", sceneView->triangles());
-	sceneStatus = "Reference floor - WASD move, Q/E down/up, mouse looks, Esc menu";
-	showSceneStatus();
+	loadingScreen.reset();
+}
+
+void GameSystem::updateLoadingScreen()
+{
+	if (!loadingScreen || !sceneView)
+		return;
+	const Sandbox::GltfSceneView::Progress& progress = sceneView->progress();
+	loadingScreen->setProgress(progress.fraction);
+	loadingScreen->setStatus(progress.stage);
+	loadingScreen->setDetail(progress.detail);
 }
 
 void GameSystem::stopScene()
@@ -1633,6 +1700,7 @@ void GameSystem::stopScene()
 		window->setRelativePointerMode(false);
 		window->setCursorVisible(true);
 	}
+	hideLoadingScreen();
 	sceneView.reset();
 	sceneState = SceneState::None;
 	sceneStatus.clear();

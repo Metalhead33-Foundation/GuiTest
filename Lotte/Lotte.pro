@@ -113,6 +113,7 @@ SOURCES += \
     Gui/Core/LteSkinDraw.cpp \
     Gui/Controls/LtePopupHost.cpp \
     Gui/Controls/LteProgressBar.cpp \
+    Gui/Controls/LteLoadingScreen.cpp \
     Gui/Controls/LteGroupBox.cpp \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
@@ -227,6 +228,7 @@ HEADERS += \
     Gui/Controls/LtePopupHost.hpp \
     Gui/Controls/LteDial.hpp \
     Gui/Controls/LteProgressBar.hpp \
+    Gui/Controls/LteLoadingScreen.hpp \
     Gui/Controls/LteGroupBox.hpp \
     Gui/Controls/LteTextInput.hpp \
     Gui/Controls/LteSpinBox.hpp \
@@ -313,21 +315,19 @@ SOURCES += $$SHADER_STAMP
 # on the include path of this project only (it is not part of the public API).
 INCLUDEPATH += $$OUT_PWD
 
-# --- glTF import: opt-in while the dependency question is open --------------------------
+# --- glTF import: enabled by default, opt-out for dependency-free builds ----------------
 #
-# `Asset/LteGltfIO.cpp` imports glTF 2.0 through [fastgltf](https://github.com/spnda/fastgltf),
-# and fastgltf is not a self-contained static library: it links `simdjson` and `simdutf`, and
-# the installed archive is 10.6 MB. Adopting three link-time dependencies into a graphics
-# library is a decision that has been **deferred indefinitely**, so the importer is a switch
-# and not a fact of the build:
+# `Asset/LteGltfIO.cpp` imports glTF 2.0 through [fastgltf](https://github.com/spnda/fastgltf).
+# It links `simdjson` and `simdutf`, both installed by the build host. The importer was opt-in
+# while that dependency was being evaluated; the first Sponza scene makes it part of the shipping
+# renderer, so it is now on by default. Set `GLTF=0` to build a Lotte without the importer (the
+# headers remain, the translation units and the three link-time dependencies do not).
 #
-#     qmake Lotte.pro GLTF=1          # then build as usual
+#     qmake Lotte.pro GLTF=0        # dependency-free build
 #
-# Without it, nothing here mentions fastgltf, `simdjson` or `simdutf`, and the library has no
-# glTF code in it at all - the header stays, the translation unit does not. The switch exists
-# because the importer is finished and tested: turning it on must be one word, not a port.
 # `docs/graphics/MATERIALS.md` §6 owns the reasoning and the alternative (our own reader).
-!isEmpty(GLTF) {
+isEmpty(GLTF): GLTF = 1
+!equals(GLTF, 0) {
     SOURCES += Asset/LteGltfIO.cpp
     SOURCES += Asset/LteGltfMesh.cpp
     HEADERS += Asset/LteGltfIO.hpp

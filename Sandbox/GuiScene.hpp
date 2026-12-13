@@ -596,6 +596,18 @@ public:
 	bool removeLabel(const ScriptLabel* label);
 	/** @brief Takes every widget and label off the screen. */
 	void clear();
+	/**
+	 * @brief Makes one widget the only interactive/painted page while a modal cover is up.
+	 * @param overlay The cover widget, or the previously active overlay to release.
+	 * @param active True to hide every other registered widget and label; false to restore the
+	 *        exact hidden state that was captured.
+	 *
+	 * A loading screen paints a backdrop, but text is a second pass: without hiding the page's
+	 * widgets and script labels, their captions would still be submitted over the cover. This is
+	 * the document-level equivalent of a modal pop-up, expressed once here rather than in every
+	 * caller.
+	 */
+	void setLoadingOverlay(Lotte::Gui::Widget* overlay, bool active);
 
 	/**
 	 * @brief Installs the layout producer for labels.
@@ -710,6 +722,12 @@ private:
 	glm::fvec4 popupOverlay() const;
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
+	/** @brief Active loading cover, or null. */
+	Lotte::Gui::Widget* loadingOverlay = nullptr;
+	/** @brief Widgets hidden by @ref setLoadingOverlay and their previous state. */
+	std::vector<std::pair<std::shared_ptr<Lotte::Gui::Widget>, bool>> loadingHiddenWidgets;
+	/** @brief Labels hidden by @ref setLoadingOverlay and their previous state. */
+	std::vector<std::pair<LabelPtr, bool>> loadingHiddenLabels;
 	/** @brief Every label this scene owns. */
 	std::vector<LabelPtr> labels;
 	/** @brief Lays a label out; supplied by the application, may be empty. */

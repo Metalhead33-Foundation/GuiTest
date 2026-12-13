@@ -1654,6 +1654,38 @@ struct StreamingSchedulerOptions {
 };
 
 /**
+ * @brief A snapshot of the CPU streaming runtime's progress.
+ *
+ * The scheduler calls a progress callback on the polling thread after it changes any asset's
+ * state, so a loading screen can report the real queue instead of guessing with a timer. The
+ * counts are derived from the catalog and registry at the moment of the callback; `bytes` are
+ * the registry's accounted costs, not estimates.
+ */
+struct StreamProgress {
+	/** @brief Records currently in the catalog, including ones not requested yet. */
+	std::size_t totalAssets = 0;
+	/** @brief Assets in @ref ResidencyState::Resident or @ref ResidencyState::Evictable. */
+	std::size_t residentAssets = 0;
+	/** @brief Assets that failed while loading or decoding. */
+	std::size_t failedAssets = 0;
+	/** @brief Assets waiting for an I/O slot. */
+	std::size_t queuedAssets = 0;
+	/** @brief Assets parked until their dependencies become resident. */
+	std::size_t waitingAssets = 0;
+	/** @brief Assets currently reading or decoding. */
+	std::size_t runningAssets = 0;
+	/** @brief Accounted CPU payload bytes. */
+	std::uint64_t cpuBytes = 0;
+	/** @brief Accounted in-flight I/O bytes. */
+	std::uint64_t ioBytes = 0;
+	/** @brief Accounted in-flight decode bytes. */
+	std::uint64_t decodeBytes = 0;
+};
+
+/** @brief Receives a CPU streaming progress snapshot on the polling thread. */
+using StreamProgressCallback = std::function<void(const StreamProgress&)>;
+
+/**
  * @brief Coordinates dependency checks, async byte reads, decode callbacks, and commits.
  *
  * StreamingScheduler uses the caller-provided ThreadPool and loader/decoder callbacks. It never
@@ -1738,6 +1770,16 @@ public:
 	 * @return Decoded payload and its accounted costs.
 	 */
 	using Decoder = std::function<DecodedAsset(const AssetRecord&, std::span<const std::byte>)>;
+
+	/**
+	 * @brief Installs a progress observer for the CPU streaming pipeline.
+	 *
+	 * The callback runs on the thread that calls @ref pollCompletions / @ref request, never on a
+	 * worker thread, and sees the registry after the state change has been committed. Passing an
+	 * empty callback removes the observer. It is invoked immediately with the current snapshot.
+	 */
+	void setProgressCallback(StreamProgressCallback callback);
+
 private:
 	/**
 	 * @brief One in-flight request and the future representing its current stage.
@@ -1765,6 +1807,12 @@ private:
 	std::vector<AssetId> waiting;
 	/** @brief Requests with a running read or decode. */
 	std::vector<Job> jobs;
+	/** @brief Optional CPU progress observer; invoked on the polling thread only. */
+	StreamProgressCallback progressCallback;
+	/**
+	 * @brief Builds a snapshot from the catalog and registry and calls @ref progressCallback.
+	 */
+	void notifyProgress();
 	/**
 	 * @brief True when the last `pollCompletions` had to stall because of budgets.
 	 *

@@ -1,0 +1,187 @@
+#ifndef SANDBOX_GLTFSCENEVIEW_HPP
+#define SANDBOX_GLTFSCENEVIEW_HPP
+/**
+ * @file GltfSceneView.hpp
+ * @brief The first asset-backed 3D surface: glTF import, CPU residency, GPU upload, draw.
+ *
+ * This is a `Gfx::RenderSurface`, like the reference-floor `SceneView`, so the shell presents it
+ * through the same root composition seam. The difference is inside: a glTF document is read
+ * through `Euph::Asset::StreamingScheduler`, textures are decoded through Euphemy's image codecs,
+ * and the GPU streamer owns the texture handles while `MeshData` owns the geometry bytes.
+ *
+ * @section sandbox_gltf_scene_view_pipeline The load pipeline
+ *
+ * 1. The source documents and their sidecar `.bin` files are catalogued and requested from the CPU
+ *    runtime.
+ * 2. The document bytes are parsed with `Asset::importGltf`; the runtime's `.bin` payload is moved
+ *    into `GltfAsset::buffers[0]` (a JSON import cannot fetch an external buffer through PhysFS).
+ * 3. Base-colour images referenced by the materials are requested as image assets and decoded
+ *    asynchronously. They are downsampled before they become resident, which keeps 4K Sponza maps
+ *    from consuming the whole machine.
+ * 4. Node transforms are baked into world-space vertices as each primitive is built. The forward
+ *    pass has no model matrix yet, so baking is the honest first step and keeps the shader path
+ *    unchanged.
+ * 5. Completed textures go through `GpuAssetStreamer`; geometry goes through `uploadMesh` because
+ *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Lotte/Asset/LteGpuAssetStreamer.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteRenderSurface.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Euphemy/Asset/EuphAssetRuntime.hpp>
+#include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
+#include <glm/glm.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Elv {
+namespace Io {
+class System;
+}
+} // namespace Elv
+
+namespace Lotte {
+namespace Gfx {
+class KaldiContext;
+}
+} // namespace Lotte
+
+namespace Sandbox {
+
+struct SceneCamera;
+
+/** @brief A glTF scene rendered into an offscreen colour/depth target. */
+class GltfSceneView : public Lotte::Gfx::RenderSurface {
+public:
+	/** @brief One loading-screen snapshot. */
+	struct Progress {
+		float fraction = 0.0f;
+		std::string stage;
+		std::string detail;
+		std::size_t assetsResident = 0;
+		std::size_t assetsTotal = 0;
+		std::size_t buildUnitsDone = 0;
+		std::size_t buildUnitsTotal = 0;
+		std::size_t texturesResident = 0;
+		std::size_t texturesTotal = 0;
+		std::uint64_t cpuBytes = 0;
+		std::uint64_t gpuBytes = 0;
+		std::uint64_t cpuBudget = 0;
+		std::uint64_t gpuBudget = 0;
+		bool ready = false;
+		bool failed = false;
+	};
+
+	GltfSceneView();
+	~GltfSceneView();
+	GltfSceneView(const GltfSceneView&) = delete;
+	GltfSceneView& operator=(const GltfSceneView&) = delete;
+
+	/**
+	 * @brief Creates the target, the pass and the load job for the configured scene.
+	 * @param context Kaldi context; must outlive the view.
+	 * @param io PhysFS-backed virtual filesystem; must outlive the view.
+	 * @param width,height Initial target size.
+	 * @return The view; @ref error() says why it is invalid.
+	 */
+	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
+		Elv::Io::System& io, std::uint16_t width, std::uint16_t height);
+
+	[[nodiscard]] bool isValid() const noexcept override;
+	[[nodiscard]] const std::string& error() const noexcept { return error_; }
+	[[nodiscard]] const Progress& progress() const noexcept { return progress_; }
+	[[nodiscard]] bool isReady() const noexcept { return progress_.ready; }
+	[[nodiscard]] bool failed() const noexcept { return progress_.failed; }
+
+	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
+	void update(float deltaSeconds);
+
+	[[nodiscard]] glm::uvec2 size() const noexcept override
+	{
+		return glm::uvec2(target_.width(), target_.height());
+	}
+	void resize(glm::uvec2 targetSize) override;
+	void render() override;
+	[[nodiscard]] Kld::HandleId presentImage() const noexcept override
+	{
+		return target_.colorImage().id();
+	}
+	[[nodiscard]] std::uint64_t revision() const noexcept override { return revision_; }
+
+	[[nodiscard]] SceneCamera& camera() noexcept { return *camera_; }
+	[[nodiscard]] const SceneCamera& camera() const noexcept { return *camera_; }
+	[[nodiscard]] std::uint32_t triangles() const noexcept { return triangles_; }
+	[[nodiscard]] std::size_t drawCount() const noexcept { return draws_.size(); }
+
+
+private:
+	struct Source;
+	struct TextureRecord;
+	struct MaterialDraw;
+	struct BuildUnit;
+
+	Lotte::Gfx::KaldiContext* context_ = nullptr;
+	Elv::Io::System* io_ = nullptr;
+	Lotte::Gfx::RenderTarget target_;
+	Lotte::Gfx::ForwardPass pass_;
+	std::unique_ptr<SceneCamera> camera_;
+	Lotte::Gfx::FrameUniforms frame_;
+	std::string error_;
+	std::uint64_t revision_ = 1u;
+	std::uint32_t triangles_ = 0;
+
+	Euph::Asset::AssetCatalog catalog_;
+	Euph::Asset::ResourceRegistry cpuRegistry_;
+	Euph::Asset::ResidencyManager residency_;
+	Elv::Util::ThreadPool pool_;
+	std::unique_ptr<Euph::Asset::StreamingScheduler> scheduler_;
+	Lotte::Asset::GpuAssetStreamer gpuStreamer_;
+
+	std::vector<Source> sources_;
+	std::vector<TextureRecord> textures_;
+	std::unordered_map<std::string, Euph::Asset::AssetId> textureByPath_;
+	std::unordered_map<Euph::Asset::AssetId, std::size_t> textureIndex_;
+	std::vector<std::unique_ptr<MaterialDraw>> draws_;
+	std::vector<BuildUnit> buildUnits_;
+	std::size_t buildCursor_ = 0;
+	bool geometryUploaded_ = false;
+
+	Progress progress_;
+	Euph::Asset::StreamProgress lastCpuProgress_;
+	Lotte::Asset::GpuStreamProgress lastGpuProgress_;
+	std::uint64_t cpuBudget_ = 1536ull << 20;
+	std::uint64_t gpuBudget_ = 768ull << 20;
+	std::uint64_t geometryGpuBytes_ = 0;
+
+	enum class Phase : std::uint8_t { Reading, Parsing, Building, Uploading, Ready, Failed };
+	Phase phase_ = Phase::Reading;
+	Euph::Asset::AssetId nextAssetId_ = 1;
+
+	void addSource(const std::string& label, const std::string& directory,
+		const std::string& document, const std::string& binary);
+	void requestSources();
+	void parseSources();
+	void createDrawsAndBuildUnits();
+	void queueTextures();
+	void buildOneUnit();
+	void pumpGpu();
+	void uploadGeometry();
+	void updateProgress();
+	void fail(std::string message);
+	[[nodiscard]] std::string resolveImagePath(const Source& source, const std::string& uri) const;
+	[[nodiscard]] Euph::Asset::AssetId textureForMaterial(const Source& source,
+		std::uint32_t materialIndex);
+};
+
+} // namespace Sandbox
+
+#endif // SANDBOX_GLTFSCENEVIEW_HPP

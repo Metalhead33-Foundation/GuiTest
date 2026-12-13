@@ -826,6 +826,49 @@ bool StreamingScheduler::queueFull() const
 	return options.maxQueuedRequests != 0 && queued.size() >= options.maxQueuedRequests;
 }
 
+void StreamingScheduler::setProgressCallback(StreamProgressCallback callback)
+{
+	progressCallback = std::move(callback);
+	notifyProgress();
+}
+
+void StreamingScheduler::notifyProgress()
+{
+	if (!progressCallback)
+		return;
+	StreamProgress progress;
+	const std::vector<AssetId> ids = catalog.assetIds();
+	progress.totalAssets = ids.size();
+	for (AssetId id : ids) {
+		progress.cpuBytes += registry.cpuCost(id);
+		progress.ioBytes += registry.cost(id, BudgetKind::IoInflightBytes);
+		progress.decodeBytes += registry.cost(id, BudgetKind::DecodeInflightBytes);
+		switch (registry.state(id)) {
+		case ResidencyState::Resident:
+		case ResidencyState::Evictable:
+			++progress.residentAssets;
+			break;
+		case ResidencyState::Failed:
+			++progress.failedAssets;
+			break;
+		case ResidencyState::Requested:
+		case ResidencyState::WaitingDependencies:
+			++progress.queuedAssets;
+			break;
+		case ResidencyState::LoadingIO:
+		case ResidencyState::Decoding:
+		case ResidencyState::WaitingCommit:
+		case ResidencyState::Committing:
+			++progress.runningAssets;
+			break;
+		default:
+			break;
+		}
+	}
+	progress.queuedAssets = std::max(progress.queuedAssets, queued.size() + waiting.size());
+	progressCallback(progress);
+}
+
 bool StreamingScheduler::budgetAllowsMoreWork()
 {
 	if (!options.residency) {
@@ -922,7 +965,9 @@ bool StreamingScheduler::requestInternal(AssetId id, StreamPriority requestPrior
 
 bool StreamingScheduler::request(AssetId id, StreamPriority priority)
 {
-	return requestInternal(id, priority, false);
+	const bool accepted = requestInternal(id, priority, false);
+	notifyProgress();
+	return accepted;
 }
 
 bool StreamingScheduler::cancel(AssetId id)
@@ -944,6 +989,7 @@ bool StreamingScheduler::cancel(AssetId id)
 	}
 	if (canceled)
 		registry.fail(id, FailureReason::Canceled, "Streaming request canceled");
+	notifyProgress();
 	return canceled;
 }
 
@@ -1139,6 +1185,7 @@ void StreamingScheduler::pollCompletions()
 
 	wakeWaitingRequests();
 	startQueuedRequests();
+	notifyProgress();
 }
 
 ResidencyState StreamingScheduler::state(AssetId id) const
