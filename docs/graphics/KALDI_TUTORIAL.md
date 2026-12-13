@@ -509,4 +509,4 @@ Practical consequences:
 - [Shaders](SHADERS.md) - HLSL -> SPIR-V, and how each backend consumes it
 - \ref mod_lotte - the renderer built on this API
 - `Kaldi/KldCommandBuffer.hpp` - every helper, documented in place
-- `UnitTests/tests/KaldiCommandBufferTests.cpp` - the facade's behaviour as executable spec
+- `UnitTests/tests/kaldi/KaldiCommandBufferTests.cpp` - the facade's behaviour as executable spec

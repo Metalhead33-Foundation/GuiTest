@@ -15,7 +15,7 @@
 #include <Elvavena/Net/ElvDatagramTransport.hpp>
 #include <Elvavena/Net/ElvNetCongestion.hpp>
 #include <Elvavena/Net/ElvNetTypes.hpp>
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <array>
 #include <chrono>
 #include <cstddef>

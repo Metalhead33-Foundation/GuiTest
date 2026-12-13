@@ -12,7 +12,7 @@
 #else
 #include <glad/gl.h>
 #endif
-#include <Elvavena/Util/ElvDynamicLib.hpp>
+#include <Elvavena/Util/Core/ElvDynamicLib.hpp>
 #include <atomic>
 #include <stdexcept>
 #include <string>

@@ -8,8 +8,8 @@
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
  */
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
-#include <Elvavena/Util/ElvAllocatorBasic.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Memory/ElvAllocatorBasic.hpp>
 
 #if defined(MH_HARUKA_EXPORT)
 #define MH_HARUKA_API MH33_API_EXPORT

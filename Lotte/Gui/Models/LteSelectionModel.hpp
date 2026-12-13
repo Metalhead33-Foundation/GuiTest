@@ -17,7 +17,7 @@
  * | ordered unique rows | `std::set<int>` | a sorted vector kept sorted by hand |
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <set>
 #include <vector>
 

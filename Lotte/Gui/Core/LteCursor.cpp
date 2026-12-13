@@ -1,5 +1,5 @@
 #include "Lotte/Gui/Core/LteCursor.hpp"
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>

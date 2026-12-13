@@ -40,7 +40,7 @@
 #include <Kaldi/KaldiLib.h>
 #include <Kaldi/KldDevice.hpp>
 #include <Kaldi/KldHal.hpp>
-#include <Elvavena/Util/ElvDynamicLib.hpp>
+#include <Elvavena/Util/Core/ElvDynamicLib.hpp>
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
 #include <memory>

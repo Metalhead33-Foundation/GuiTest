@@ -58,7 +58,7 @@
  * | the linear <-> display transform | `Material::linearToSrgb`, through `GradeSettings::shade` (`Material/LteShading.hpp`) | another sRGB curve |
  * | the scene/HDR targets and the pass brackets | `RenderTarget` / `RenderPassScope` (`GFX/LteRenderTarget.hpp`) | a second begin/end pair |
  * | the two-buffer requirement of a multi-pass filter | the down/up `RenderTarget` arrays - a pass never reads the target it writes, which is the rule `Gfx::PingPong` exists to state (`GFX/LtePingPong.hpp`, `docs/graphics/BLUR.md` §1) | a private swap flag |
- * | bilinear fetches with the clamped edge rule | `Elv::Util::bilinearSample` (`Elvavena/Util/ElvInterpolation.hpp`) | a hand-written 4-tap lerp ladder |
+ * | bilinear fetches with the clamped edge rule | `Elv::Util::bilinearSample` (`Elvavena/Util/Math/ElvInterpolation.hpp`) | a hand-written 4-tap lerp ladder |
  * | the order of the passes | `LinearFrameGraph` (`GFX/LteFrameGraph.hpp`), built by @ref Lotte::Gfx::HdrChain::buildPlan | a second scheduler |
  * | pipelines, samplers and payload lifetime | `ResourceFactory` (`GFX/LteResourceFactory.hpp`) | a second resource cache |
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |

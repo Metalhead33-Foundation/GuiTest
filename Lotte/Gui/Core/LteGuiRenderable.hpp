@@ -4,10 +4,9 @@
  * @file LteGuiRenderable.hpp
  * @brief Abstract render-tree node with z-index accumulation and child iteration.
  *
- * Salvaged from `GUI/MhGuiRenderable.{hpp,cpp}` on the `GuiTest-legacy2` tree. The
- * original was a tiny base class with one `int32_t` z-index, two `std::function`
- * child iterators and two `updateRenderList()` overloads. It is kept because the
- * idea is sound and because every future widget needs it:
+ * The base class is small on purpose: a `int32_t` z-index, two `std::function`
+ * child iterators and two `updateRenderList()` overloads. Every widget needs it:
+
  *
  * - a node contributes its own z-index to its parent's accumulated index, so a
  *   child is always relative to its container;

@@ -8,7 +8,7 @@
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
  */
-#include <Elvavena/Util/ElvIntegralIterator.hpp>
+#include <Elvavena/Util/Containers/ElvIntegralIterator.hpp>
 #include <cstdint>
 #include <cmath>
 #include <type_traits>

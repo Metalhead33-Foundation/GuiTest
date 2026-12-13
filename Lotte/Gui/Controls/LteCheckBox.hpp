@@ -39,7 +39,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteButton.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <vector>

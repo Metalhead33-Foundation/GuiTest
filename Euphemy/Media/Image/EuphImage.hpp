@@ -12,9 +12,9 @@
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Euphemy/Media/Image/EuphImageType.hpp>
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
-#include <Elvavena/Util/ElvEdgeFunction.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvSpanHelpers.hpp>
+#include <Elvavena/Util/Math/ElvEdgeFunction.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Containers/ElvSpanHelpers.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
 
 #include <algorithm>

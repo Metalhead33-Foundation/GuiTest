@@ -16,7 +16,7 @@ sockets live in Euphemy.
 
 | Layer | Module | Contents |
 |---|---|---|
-| Wire primitives | `Elvavena/Io/ElvBitStream.hpp`, `Elvavena/Util/ElvChecksum.hpp`, `Elvavena/Util/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
+| Wire primitives | `Elvavena/Io/ElvBitStream.hpp`, `Elvavena/Util/Serialization/ElvChecksum.hpp`, `Elvavena/Util/Containers/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
 | Packet protocol | `Elvavena/Net/ElvNetProtocol.hpp`, `ElvNetSequence.hpp`, `ElvNetFragment.hpp` | Header/handshake/fragment layouts, wrap-safe ack window, bounded reassembly |
 | Transport seam | `Elvavena/Net/ElvDatagramTransport.hpp` | Non-blocking datagram send/receive over opaque endpoints |
 | Session | `Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam |
@@ -157,7 +157,7 @@ has 132 cases and 1393 assertions; `[net][socket]` adds the localhost UDP path a
   describes.
 - [`../../Euphemy/Net/EuphUdpTransport.hpp`](../../Euphemy/Net/EuphUdpTransport.hpp)
   — the concrete transport the session layer is driven by.
-- [`../../UnitTests/tests/NetSessionTests.cpp`](../../UnitTests/tests/NetSessionTests.cpp)
+- [`../../UnitTests/tests/net/NetSessionTests.cpp`](../../UnitTests/tests/net/NetSessionTests.cpp)
   and its siblings — the executable contract for every milestone row above.
 - \ref mod_elvavena and \ref mod_euphemy — the module pages that own the two halves.
 

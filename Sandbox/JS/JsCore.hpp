@@ -33,7 +33,10 @@ public:
 	typedef std::function<void(JSContext&)> ContextAccessor;
 private:
 	JsContext cx;
+	/// @brief Modules registered from C++ (`GUI`, `Audio`, ...): name -> exports object.
 	std::map<std::string, JS::PersistentRootedObject> moduleRegistry;
+	/// @brief Modules loaded from a file: name -> `module` object (`module.exports` is the value).
+	std::map<std::string, JS::PersistentRootedObject> commonJsModules;
 	Elv::Io::System& iosys;
 	std::unique_ptr<JS::RootedObject> global;
 	std::unique_ptr<JSAutoRealm> realm;

@@ -2,9 +2,9 @@
 #define LTELIGHTCLUSTERS_HPP
 /**
  * @file LteLightClusters.hpp
- * @brief CPU reference of the clustered light assignment salvaged from `Buzhum/Unreal/light.cpp`.
+ * @brief CPU reference of the clustered light assignment.
  *
- * The legacy file was a twenty-line scatter loop inside an Unreal project: for every light,
+ * The reference is a twenty-line scatter loop from an Unreal project: for every light,
  * project its bounds through the camera frustum into the tile grid, cull what falls outside,
  * and append the light index to every tile it covers. That is the whole of clustered forward
  * lighting's assignment pass, and it is worth keeping because it is *cheap* - one pass over
@@ -39,7 +39,7 @@
  *       a cluster's list as a set. Determinism *is* promised for the set and for the counts.
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -244,7 +244,7 @@ private:
  * @return The per-cluster light lists.
  * @throws std::invalid_argument When a grid dimension is zero.
  *
- * This is the salvaged scatter loop: one pass over the lights, a range per light, an append
+ * This is the scatter loop: one pass over the lights, a range per light, an append
  * per covered cell. It replaces the legacy loop's `for (light) for (cluster in range)` triple
  * loop with the same traversal, minus the ring-buffer overwrite and with the clip-space depth
  * convention made explicit.

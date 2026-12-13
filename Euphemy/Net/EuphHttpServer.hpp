@@ -13,7 +13,7 @@
 #include <Euphemy/Io/EuphSocket.hpp>
 #include <Euphemy/Net/EuphHttpConnection.hpp>
 #include <Elvavena/Net/ElvHttp.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <atomic>
 #include <functional>
 #include <chrono>

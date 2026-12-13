@@ -91,7 +91,7 @@
 #include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
 #include <Lotte/Text/LteWordBreak.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>

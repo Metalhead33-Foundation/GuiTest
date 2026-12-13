@@ -136,10 +136,10 @@ LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTest
   three portable seams.
 - [`../Euphemy/Platform/EuphEventPollerFactory.hpp`](../Euphemy/Platform/EuphEventPollerFactory.hpp)
   — the factory that selects the concrete poller and wakeup.
-- [`../Elvavena/Util/ElvRingBuffer.hpp`](../Elvavena/Util/ElvRingBuffer.hpp) and
-  [`../Elvavena/Util/ElvContiguousRingBuffer.hpp`](../Elvavena/Util/ElvContiguousRingBuffer.hpp)
+- [`../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../Elvavena/Util/Containers/ElvRingBuffer.hpp) and
+  [`../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp`](../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp)
   — the two buffer contracts compared in this note.
-- [`../UnitTests/tests/PlatformWrappersTests.cpp`](../UnitTests/tests/PlatformWrappersTests.cpp)
+- [`../UnitTests/tests/platform/PlatformWrappersTests.cpp`](../UnitTests/tests/platform/PlatformWrappersTests.cpp)
   — the pollers, pollers-vs-completion split and ring buffers as executable spec.
 - \ref mod_elvavena and \ref mod_euphemy — the module pages for the two halves.
 

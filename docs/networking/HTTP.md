@@ -118,7 +118,7 @@ UDP request/response and failure-signal emission.
 - [`../../Euphemy/Net/EuphHttpClient.hpp`](../../Euphemy/Net/EuphHttpClient.hpp) and
   [`../../Euphemy/Net/EuphHttpServer.hpp`](../../Euphemy/Net/EuphHttpServer.hpp) — the
   connection halves.
-- [`../../UnitTests/tests/HttpTests.cpp`](../../UnitTests/tests/HttpTests.cpp) — the
+- [`../../UnitTests/tests/net/HttpTests.cpp`](../../UnitTests/tests/net/HttpTests.cpp) — the
   parser and socket paths as executable spec.
 - \ref doc_netcode — the session layer this HTTP scaffold deliberately does not use.
 

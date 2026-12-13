@@ -18,7 +18,7 @@
  */
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Elvavena/Io/ElvEventPoller.hpp>
-#include <Elvavena/Util/ElvThreadPool.hpp>
+#include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
 #include <memory>
 #include <memory_resource>
 

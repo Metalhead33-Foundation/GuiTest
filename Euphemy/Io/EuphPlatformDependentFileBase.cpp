@@ -16,7 +16,7 @@
 #error "Unsupported operating system type!"
 #endif
 #include <cstring>
-#include <Elvavena/Util/ElvException.hpp>
+#include <Elvavena/Util/Core/ElvException.hpp>
 
 namespace Euph {
 namespace Io {

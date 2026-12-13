@@ -101,7 +101,7 @@ correct-but-slow frame, while a missing light is a visible bug.
 
 ## 6. What the checks pin down
 
-`UnitTests/tests/LightClusterTests.cpp` fixes the four repairs: an identity projection maps the
+`UnitTests/tests/graphics/LightClusterTests.cpp` fixes the four repairs: an identity projection maps the
 clip volume onto the grid, a small box touches exactly one cell, a box outside the volume touches
 none, the depth convention decides the slices, an eye-plane box covers everything, and a full
 cluster drops instead of overwriting. `UnitTests '[shader][wgsl]'` compiles the compute shader
@@ -131,8 +131,8 @@ checked for *compilability* and for the mapping onto GLSL, not for pixels.
 - `Lotte/GFX/LteLightClusters.hpp` — the CPU contract, documented declaration by declaration.
 - `UnitTests/shaders/light_cluster.comp.wgsl` — the GPU half, compiled offline by the same rule
   as the other test shaders.
-- `UnitTests/tests/LightClusterTests.cpp` — the executable specification of the repairs.
-- [`SALVAGE.md`](../SALVAGE.md) — the decision log entry for the original `light.cpp`.
+- `UnitTests/tests/graphics/LightClusterTests.cpp` — the executable specification of the repairs.
+- Git history of the `AssetStreamingMkII` branch — the commits that ported `light.cpp`.
 - [`SHADERS.md`](SHADERS.md) — why a shader is compiled offline by a host tool rather than at
   run time, which is why the GPU half lives as an asset instead of as a string in the library.
 

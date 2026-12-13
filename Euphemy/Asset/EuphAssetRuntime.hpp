@@ -292,7 +292,7 @@
 #include <Euphemy/Asset/EuphAssetTypes.hpp>
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
-#include <Elvavena/Util/ElvThreadPool.hpp>
+#include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>

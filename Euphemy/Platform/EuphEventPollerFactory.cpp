@@ -5,7 +5,7 @@
 #include "EuphKqueuePoller.hpp"
 #include "EuphSelectPoller.hpp"
 #include "EuphWSAPollPoller.hpp"
-#include <Elvavena/Util/ElvPollingEventLoop.hpp>
+#include <Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp>
 #include <memory>
 #include <thread>
 

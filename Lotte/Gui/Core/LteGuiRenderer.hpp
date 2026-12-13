@@ -4,17 +4,10 @@
  * @file LteGuiRenderer.hpp
  * @brief The GUI draw-command vocabulary and the renderer interface Lotte expects.
  *
- * Salvaged from `GUI/MhGuiRenderer.hpp` and
- * `GFX/Advanced/MhHardwareAcceleratedGuiRenderer.{hpp,cpp}` on the
- * `NewBeginning` branch. Both were an abstract `Renderer` with one `render()`
- * overload per primitive plus a `flush()`, and both were implemented by batching
- * geometry per (pipeline, texture) and flushing when that state changed.
- *
- * What is salvaged: the primitive vocabulary (widgets produce these, so it is a
- * useful contract) and the batching *policy* documented below.
- *
- * What is not salvaged: the implementation. That version hard-coded four cache
- * members, a `lastRenderType`/`lastTexture` state machine, and a
+ * The primitive vocabulary is the contract (widgets produce these), and the
+ * batching *policy* is documented below. What is deliberately absent is the
+ * implementation: it hard-coded four cache members, a
+ * `lastRenderType`/`lastTexture` state machine, and a
  * `uintptr_t texturePtr` that it `reinterpret_cast` to a texture object - which
  * both hid the type and made the renderer impossible to use without also having
  * its exact texture class. The reusable pieces live in

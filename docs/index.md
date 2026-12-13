@@ -2,8 +2,8 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 3 — 2026-12-01). This page is the root of the documentation
-tree: four notes live here, `graphics/`, `text/` and `networking/` hold the topical
+Status: index (revision 4 — 2026-12-13). This page is the root of the documentation
+tree: five notes live here, `graphics/`, `text/` and `networking/` hold the topical
 notes, and `modules/` holds one page per module. The policy behind all of it is
 [`DOCUMENTATION.md`](DOCUMENTATION.md).
 
@@ -23,7 +23,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | If you are about to… | Read only | It owns |
 |---|---|---|
 | draw anything through Kaldi, or choose between the raw and the object-oriented API | \subpage doc_kaldi_tutorial | the command stream, the facade, a complete textured triangle, retirement/lifetime/threading, the per-backend differences |
-| assign lights to a cluster grid, or port that pass to a shader | \subpage doc_clustered_lights | the salvaged scatter pass, the depth convention, the capacity/drop contract, the CPU reference and its compute-shader twin |
+| assign lights to a cluster grid, or port that pass to a shader | \subpage doc_clustered_lights | the scatter pass, the depth convention, the capacity/drop contract, the CPU reference and its compute-shader twin |
 | cull by frustum, or ask whether something is already hidden | \subpage doc_culling | bounds in Elvavena, the frustum planes and their depth convention, the ADL culler, and the two occlusion sources behind one gate |
 | add a render pass, or wonder why there is no scene graph yet | \subpage doc_frame_graph | passes, resources, hazards and the linear scheduler, plus what a real frame graph adds |
 | author, compile or port a shader | \subpage doc_shaders | WGSL → SPIR-V 1.0, how each backend consumes it, the Naga experiment and what it replaced |
@@ -36,9 +36,10 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | add or edit a header, a note or a module README | \subpage doc_documentation | the comment policy, the note tree, the checks |
 | add a container, a conversion, a sampler or a geometry helper | \subpage doc_reuse | the reuse-before-invention rule, what to search for by shape, the four exceptions, and the header table that records the finding |
 | find out what a module implements | \subpage docs_modules_index | one page per module: status, implemented surface, TODOs |
-| ask where a salvaged concept came from | \subpage doc_salvage | the decision log for the older trees and what was deliberately dropped |
 | find a graphics note | \subpage docs_graphics_index | the Kaldi tutorial, the offline shader pipeline and the retired cache |
 | build a control, or ask why a drop-down escapes its rectangle | \subpage doc_gui_control_model | the control tree, the pop-up surface, the list model, input routing and the theming contract |
+| put a screen together for the first time | \subpage doc_gui_tutorial | a worked settings screen: the canvas, roles, screens, a fader and the headless capture |
+| write or extend the sandbox menu | \subpage doc_scripting | the CommonJS module layout, `require()` resolution, the module graph and the headless runner |
 | find a text note | \subpage docs_text_index | the combined MML specification and CSS integration study |
 | find a networking or platform note | \subpage docs_networking_index | netcode, HTTP and the platform I/O wrappers |
 
@@ -54,7 +55,7 @@ contract all read alike.
 | **Guide** | how to use the shipped thing, with worked examples | \subpage doc_kaldi_tutorial, \subpage doc_shaders |
 | **Study** | a question answered with evidence; it opens no work, and its verdict may be "boundary" | the CSS section of \subpage doc_mml |
 | **Status report** | a dated snapshot of implemented vs TODO for one module | every `<Module>/README.md` (\subpage docs_modules_index) |
-| **History** | what happened and why, not what is true today | \subpage doc_salvage |
+| **History** | what happened and why, not what is true today | git history; a note records the current contract, not its ancestry |
 
 Two consequences worth stating, because both are easy to get wrong:
 

@@ -42,7 +42,7 @@
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | the surface description a caller fills this from | `Lotte::Material::MaterialDescription` (`baseColourFactor`, `unlit`), whose field-to-input mapping is §3.3's table | a second material model |
- * | the `[0, 1]` clamp on `N·L` | `Elv::Util::clamp01` (`Elvavena/Util/ElvMathUtil.hpp`) | a private `clamp` |
+ * | the `[0, 1]` clamp on `N·L` | `Elv::Util::clamp01` (`Elvavena/Util/Math/ElvMathUtil.hpp`) | a private `clamp` |
  * | vectors, the dot product, normalization | `glm` | a hand-written vector type |
  * | the surface function's variant | this header, extended in place (GGX in step 3) | a second shading entry point per model |
  *
@@ -50,7 +50,7 @@
  * of a `MaterialDescription` the Lambert shader reads, laid out as std140 expects.
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>

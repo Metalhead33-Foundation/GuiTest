@@ -4,10 +4,9 @@
  * @file LteGuiRootNode.hpp
  * @brief Owning root of a GUI render tree.
  *
- * Salvaged from `GUI/MhGuiRootNode.{hpp,cpp}` on the `GuiTest-legacy2` tree. The
- * legacy root owned a `std::unordered_set<shared_ptr<Renderable>>` but offered no
- * way to add, remove or inspect children, so it could never actually be used. This
- * version keeps shared ownership but makes the tree usable:
+ * An earlier root owned a `std::unordered_set<shared_ptr<Renderable>>` but offered
+ * no way to add, remove or inspect children, so it could never actually be used.
+ * This version keeps shared ownership but makes the tree usable:
  *
  * - children are stored in a **vector**, in insertion order. The z-index sort is
  *   stable, so equal-z siblings still paint in the order they were added; the old

@@ -22,11 +22,11 @@
  *
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
- * | the `[0, 1]` clamp | `Elv::Util::clamp01` (`Elvavena/Util/ElvMathUtil.hpp`) | another clamp |
+ * | the `[0, 1]` clamp | `Elv::Util::clamp01` (`Elvavena/Util/Math/ElvMathUtil.hpp`) | another clamp |
  * | the clamp/snap policy | extracted from `Slider` - the same code, moved | a second rounding rule |
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <utility>

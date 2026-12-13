@@ -4,9 +4,7 @@
  * @file LteRichText.hpp
  * @brief Converts styled character input into a list of @ref Lotte::Text::TextRun.
  *
- * Salvaged from `Text/RichTextProcessor.{hpp,cpp}` on the `NewBeginning` branch.
- * The public surface is deliberately close to the original so that ported call
- * sites stay readable: the `enable*`/`disable*`/`reset*` mutators, the static
+ * The public surface is deliberately familiar to ported call sites: the `enable*`/`disable*`/`reset*` mutators, the static
  * `Manipulator` factories and the `operator<<` chain all survive.
  *
  * What changed, and why:

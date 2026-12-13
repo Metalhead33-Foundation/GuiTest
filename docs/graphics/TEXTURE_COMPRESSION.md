@@ -128,7 +128,7 @@ is precise where the capability flag is only indicative.
 - `Euphemy/Media/Image/EuphImageType.hpp` - the format enum, the block table and the family tests.
 - `Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three container readers.
 - `KaldiGLCommon/GlVendorFormats.hpp` - the ASTC constants glad does not carry.
-- `UnitTests/tests/CompressedTextureTests.cpp` and `tests/FormatTranslationTests.cpp` - the tables
+- `UnitTests/tests/graphics/CompressedTextureTests.cpp` and `UnitTests/tests/kaldi/FormatTranslationTests.cpp` - the tables
   and the rejection paths, executable.
 - Microsoft, *DDS pixel format* and *DDS header* -
   <https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dds-pixelformat>,

@@ -14,7 +14,7 @@
  * ticks. Neither type owns a thread or a timer.
  */
 #include <Elvavena/Net/ElvNetTypes.hpp>
-#include <Elvavena/Util/ElvRingBuffer.hpp>
+#include <Elvavena/Util/Containers/ElvRingBuffer.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>

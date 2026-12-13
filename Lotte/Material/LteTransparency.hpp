@@ -27,7 +27,7 @@
  * `MaterialDescription::state`'s job; this header never records a command.
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>

@@ -3,7 +3,7 @@
 *Bounds, frustum rejection, and the two ways to prove something is already hidden*
 
 Status: revision 2 — 2026-12-02. Frustum culling is implemented in
-`Elvavena/Util/ElvBounds.hpp` and `Elvavena/Util/ElvFrustum.hpp` and covered by
+`Elvavena/Util/Math/ElvBounds.hpp` and `Elvavena/Util/Math/ElvFrustum.hpp` and covered by
 `UnitTests '[elvavena][frustum]'`. The hierarchical depth buffer and the gate seam are
 implemented in `Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][occlusion]'`.
 The query-based source is a documented stub: Kaldi exposes the whole query vocabulary, but
@@ -66,7 +66,7 @@ the picture.
 In the `[0, 1]` case clip `z = 0` is the near plane, so the `z` row alone carries it. `row3`
 is the `w = 0` plane **through the eye**: using it as the near plane leaves the frustum open
 behind the camera and keeps geometry the projection clips away. That mistake was in this tree
-until the camera's near-plane test caught it (see `UnitTests/tests/CameraTests.cpp`), and it
+until the camera's near-plane test caught it (see `UnitTests/tests/graphics/CameraTests.cpp`), and it
 is the same class of bug as the `[-1, 1]` confusion the enum exists to prevent.
 
 Lotte's canonical 3D space is right-handed, y-up, `[0, 1]` depth (`LteClipSpaceConventions`), so
@@ -102,9 +102,9 @@ into the caller's storage**, so the culler never allocates and never copies a vo
 output span is shorter than the input the surplus is dropped, which is how a caller expresses a
 draw budget.
 
-### The salvaged `light.cpp` relationship
+### Relationship to the clustered-light pass
 
-The salvaged clustered-light pass (`docs/graphics/CLUSTERED_LIGHTS.md`) projects the same kind
+The clustered-light pass (`docs/graphics/CLUSTERED_LIGHTS.md`) projects the same kind
 of box and clamps it to a grid, but it asks a different question: "which cells does this light
 overlap", not "is this box on screen". It keeps its own `LightBounds` because that struct is
 also the shader's storage layout, and it pre-dates `ElvBounds`; both use the same
@@ -207,11 +207,11 @@ order wrong is an easy, invisible waste.
 ## References
 
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
-- `Elvavena/Util/ElvBounds.hpp`, `Elvavena/Util/ElvFrustum.hpp` — the bounds vocabulary, the
+- `Elvavena/Util/Math/ElvBounds.hpp`, `Elvavena/Util/Math/ElvFrustum.hpp` — the bounds vocabulary, the
   plane extraction and the generic culler.
 - `Lotte/GFX/LteOcclusion.hpp` — the pyramid and the two gates, documented declaration by
   declaration.
-- `UnitTests/tests/CullingTests.cpp`, `UnitTests/tests/OcclusionTests.cpp` — the executable
+- `UnitTests/tests/graphics/CullingTests.cpp`, `UnitTests/tests/graphics/OcclusionTests.cpp` — the executable
   specification of both halves.
 - [`CLUSTERED_LIGHTS.md`](CLUSTERED_LIGHTS.md) — the other consumer of a projected box, and the
   reason `ClipDepthRange` lives in Elvavena.

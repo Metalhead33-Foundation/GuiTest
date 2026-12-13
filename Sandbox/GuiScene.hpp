@@ -49,7 +49,7 @@
 #include <Lotte/Text/LteTextLayout.hpp>
 #include <Lotte/Text/LteTextRenderer.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>

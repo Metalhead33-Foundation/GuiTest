@@ -224,8 +224,8 @@ buffer could be written, tested and reviewed before any blur existed.
 - `Lotte/GFX/LtePostChain.hpp` - the implemented bloom chain (§7): bright pass, area downsample,
   tent upsample, and the `BloomPyramid` CPU reference that pins its energy.
 - `Lotte/GFX/LteRenderTarget.hpp` - the sampled render target a ping-pong pair is made of.
-- `UnitTests/tests/PingPongTests.cpp` - the executable specification of the swap semantics.
-- `UnitTests/tests/PostChainTests.cpp` - the same for the bloom chain and the AA resolve.
+- `UnitTests/tests/graphics/PingPongTests.cpp` - the executable specification of the swap semantics.
+- `UnitTests/tests/graphics/PostChainTests.cpp` - the same for the bloom chain and the AA resolve.
 - Masaki Kawase, *Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L (Wreckless)*, GDC 2003 -
   the downsampled bilinear-tap blur.
 - Marius Bjørge (ARM), *Bandwidth-Efficient Rendering*, SIGGRAPH 2015 course notes - the

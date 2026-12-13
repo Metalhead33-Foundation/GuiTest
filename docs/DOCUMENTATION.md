@@ -2,7 +2,7 @@
 
 *The Comment Policy in the Headers, the Module Pages, and the Note Tree*
 
-Status: policy note (revision 1 — 2026-11-24). Every header outside `extern/` and
+Status: policy note (revision 2 — 2026-12-13). Every header outside `extern/` and
 `build/` is covered by §4–§7; the Markdown note tree is part of the generated site with
 five index pages (`docs/`, `graphics/`, `text/`, `networking/`, `modules/`), stable page
 ids, and §11 carries the rule that **References is always the last section**. Revision
@@ -340,7 +340,7 @@ what a flat tree is. The hierarchy is therefore built by five index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The three notes in `docs/` (`DOCUMENTATION.md`, `PLATFORM.md`, `SALVAGE.md`) plus the four folder nodes |
+| [`index.md`](index.md) | `docs_index` | The five notes in `docs/` (`DOCUMENTATION.md`, `PLATFORM.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) plus the five folder nodes |
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The Kaldi tutorial and the shader pipeline note |
 | [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
 | [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note, and the platform I/O note (which lives in `docs/`) |
@@ -360,10 +360,13 @@ which produces:
 MhLib                     (README.md, the main page)
 ├── Documentation map, Repository layout, …   (the README's own sections)
 └── docs                   (docs/index.md)
-    ├── Documentation, Platform I/O, Salvage …  (notes in docs/)
+    ├── Documentation, Platform I/O, Procedural, Reuse, Scripting …  (notes in docs/)
     ├── graphics           (docs/graphics/index.md)
     │   ├── Using Kaldi
     │   └── Shader pipeline
+    ├── gui                (docs/gui/index.md)
+    │   ├── Putting a screen together
+    │   └── Control model
     ├── modules            (docs/modules/index.md)
     │   ├── Elvavena, Euphemy, Haruka, Kaldi, …
     │   └── UnitTests, Sandbox
@@ -485,7 +488,7 @@ folder index, and keep `## References` last. When adding a module, follow §11.1
   is a page.
 - [`index.md`](index.md) — the note tree this policy describes.
 - [`modules/index.md`](modules/index.md) — the module pages and the `\page` convention.
-- `UnitTests/tests/DocumentationTests.cpp` — the `[docs]` check, and therefore the
+- `UnitTests/tests/meta/DocumentationTests.cpp` — the `[docs]` check, and therefore the
   executable description of the tree.
 - `.github/workflows/doxygen.yml` — the CI render and the Pages deployment.
 - `AGENTS.md` — the build rules (absolute `make`/`qmake6`, artefacts under `build/`) that

@@ -9,7 +9,7 @@
  * and backend implementations that include this module.
  */
 #include <Haruka/IO/HrkPlaybackStatePlayable.hpp>
-#include <Elvavena/Util/ElvContiguousRingBuffer.hpp>
+#include <Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp>
 #include <algorithm>
 #include <cstring>
 #include <memory_resource>

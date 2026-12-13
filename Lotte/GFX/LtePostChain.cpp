@@ -1,6 +1,6 @@
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>

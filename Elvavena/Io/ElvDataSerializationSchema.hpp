@@ -1,9 +1,9 @@
 #ifndef ELVDATASERIALIZATIONSCHEMA_HPP
 #define ELVDATASERIALIZATIONSCHEMA_HPP
 
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
-#include <Elvavena/Util/ElvEndianness.hpp>
-#include <Elvavena/Util/ElvContainerBasic.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Serialization/ElvEndianness.hpp>
+#include <Elvavena/Util/Containers/ElvContainerBasic.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <cstdint>
 #include <type_traits>

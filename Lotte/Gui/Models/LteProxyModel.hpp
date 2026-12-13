@@ -28,7 +28,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Models/LteItemModel.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <cstddef>
 #include <memory>
 #include <string>

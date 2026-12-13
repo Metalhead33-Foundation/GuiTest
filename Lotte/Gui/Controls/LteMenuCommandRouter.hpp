@@ -22,7 +22,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteMenu.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <functional>
 #include <string>
 #include <unordered_map>

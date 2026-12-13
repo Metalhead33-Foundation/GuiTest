@@ -17,7 +17,7 @@
 #include <Elvavena/Io/ElvBitStream.hpp>
 #include <Elvavena/Io/ElvDataSerializationSchema.hpp>
 #include <Elvavena/Net/ElvNetTypes.hpp>
-#include <Elvavena/Util/ElvChecksum.hpp>
+#include <Elvavena/Util/Serialization/ElvChecksum.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>

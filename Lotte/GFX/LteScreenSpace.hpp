@@ -33,7 +33,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>

@@ -13,14 +13,14 @@ SOURCES += \
     Net/ElvNetReplicationSchema.cpp \
     Net/ElvNetSession.cpp \
     Net/ElvHttp.cpp \
-    Util/ElvDynamicLib.cpp \
-    Util/ElvEventLoop.cpp \
-    Util/ElvFrustum.cpp \
-    Util/ElvPollingEventLoop.cpp \
-    Util/ElvRng.cpp \
-    Util/ElvThreadPool.cpp \
-    Util/ElvUuid.cpp \
-    Util/r128.c
+    Util/Core/ElvDynamicLib.cpp \
+    Util/Concurrency/ElvEventLoop.cpp \
+    Util/Math/ElvFrustum.cpp \
+    Util/Concurrency/ElvPollingEventLoop.cpp \
+    Util/Core/ElvRng.cpp \
+    Util/Concurrency/ElvThreadPool.cpp \
+    Util/Serialization/ElvUuid.cpp \
+    Util/Serialization/r128.c
 
 HEADERS += \
     Io/ElvAsyncCompletion.hpp \
@@ -55,56 +55,56 @@ HEADERS += \
     Net/ElvNetSnapshot.hpp \
     Net/ElvNetSession.hpp \
     Net/ElvNetTypes.hpp \
-    Util/ElvAlexandrescuResource.hpp \
-    Util/ElvAllocatorBasic.hpp \
-    Util/ElvAsyncExecutor.hpp \
-    Util/ElvBinaryTree.hpp \
-    Util/ElvBitmapAllocator.hpp \
-    Util/ElvChecksum.hpp \
-    Util/ElvChunkyArray.hpp \
-    Util/ElvCommandQueue.hpp \
-    Util/ElvContainerBasic.hpp \
-    Util/ElvContiguousRingBuffer.hpp \
-    Util/ElvContinuousIterator.hpp \
-    Util/ElvDeferStack.hpp \
-    Util/ElvDither.hpp \
-    Util/ElvDoubleBufferedVector.hpp \
-    Util/ElvDynamicLib.hpp \
-    Util/ElvEdgeFunction.hpp \
-    Util/ElvEndianness.hpp \
-    Util/ElvEventLoop.hpp \
-    Util/ElvPollingEventLoop.hpp \
-    Util/ElvException.hpp \
-    Util/ElvFixedPoint.hpp \
-    Util/ElvFixedPointStr.hpp \
-    Util/ElvFixedPointMath.hpp \
-    Util/ElvBounds.hpp \
-    Util/ElvRay.hpp \
-    Util/ElvFixedStack.hpp \
-    Util/ElvFrustum.hpp \
-    Util/ElvFreelist.hpp \
-    Util/ElvFuzzy.hpp \
-    Util/ElvHeapArray.hpp \
-    Util/ElvIdPool.hpp \
-    Util/ElvIntegralIterator.hpp \
-    Util/ElvInterpolation.hpp \
-    Util/ElvIntrusiveArray.hpp \
-    Util/ElvMathUtil.hpp \
-    Util/ElvNormDenorm.hpp \
-    Util/ElvObserv.hpp \
-    Util/ElvRingBuffer.hpp \
-    Util/ElvRng.hpp \
-    Util/ElvScopeGuard.hpp \
-    Util/ElvSnowflake.hpp \
-    Util/ElvSpanHelpers.hpp \
-    Util/ElvStackAllocator.hpp \
-    Util/ElvStringhashMap.hpp \
-    Util/ElvThreadPool.hpp \
-    Util/ElvThreadsafeContainer.hpp \
-    Util/ElvThreadsafeQueue.hpp \
-    Util/ElvUtilGlobals.hpp \
-    Util/ElvUuid.hpp \
-    Util/half.hpp
+    Util/Memory/ElvAlexandrescuResource.hpp \
+    Util/Memory/ElvAllocatorBasic.hpp \
+    Util/Concurrency/ElvAsyncExecutor.hpp \
+    Util/Containers/ElvBinaryTree.hpp \
+    Util/Memory/ElvBitmapAllocator.hpp \
+    Util/Serialization/ElvChecksum.hpp \
+    Util/Containers/ElvChunkyArray.hpp \
+    Util/Concurrency/ElvCommandQueue.hpp \
+    Util/Containers/ElvContainerBasic.hpp \
+    Util/Containers/ElvContiguousRingBuffer.hpp \
+    Util/Containers/ElvContinuousIterator.hpp \
+    Util/Core/ElvDeferStack.hpp \
+    Util/Math/ElvDither.hpp \
+    Util/Containers/ElvDoubleBufferedVector.hpp \
+    Util/Core/ElvDynamicLib.hpp \
+    Util/Math/ElvEdgeFunction.hpp \
+    Util/Serialization/ElvEndianness.hpp \
+    Util/Concurrency/ElvEventLoop.hpp \
+    Util/Concurrency/ElvPollingEventLoop.hpp \
+    Util/Core/ElvException.hpp \
+    Util/Math/ElvFixedPoint.hpp \
+    Util/Math/ElvFixedPointStr.hpp \
+    Util/Math/ElvFixedPointMath.hpp \
+    Util/Math/ElvBounds.hpp \
+    Util/Math/ElvRay.hpp \
+    Util/Containers/ElvFixedStack.hpp \
+    Util/Math/ElvFrustum.hpp \
+    Util/Memory/ElvFreelist.hpp \
+    Util/Math/ElvFuzzy.hpp \
+    Util/Memory/ElvHeapArray.hpp \
+    Util/Containers/ElvIdPool.hpp \
+    Util/Containers/ElvIntegralIterator.hpp \
+    Util/Math/ElvInterpolation.hpp \
+    Util/Memory/ElvIntrusiveArray.hpp \
+    Util/Math/ElvMathUtil.hpp \
+    Util/Math/ElvNormDenorm.hpp \
+    Util/Core/ElvObserv.hpp \
+    Util/Containers/ElvRingBuffer.hpp \
+    Util/Core/ElvRng.hpp \
+    Util/Core/ElvScopeGuard.hpp \
+    Util/Serialization/ElvSnowflake.hpp \
+    Util/Containers/ElvSpanHelpers.hpp \
+    Util/Memory/ElvStackAllocator.hpp \
+    Util/Containers/ElvStringhashMap.hpp \
+    Util/Concurrency/ElvThreadPool.hpp \
+    Util/Containers/ElvThreadsafeContainer.hpp \
+    Util/Containers/ElvThreadsafeQueue.hpp \
+    Util/Core/ElvUtilGlobals.hpp \
+    Util/Serialization/ElvUuid.hpp \
+    Util/Math/half.hpp
 
 DISTFILES += \
     Elvavena.pri \

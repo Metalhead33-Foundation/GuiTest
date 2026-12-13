@@ -4,8 +4,7 @@
  * @file HrkConvolver.hpp
  * @brief Multi-channel FFT convolution effect for Haruka.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/FX/MhConvolver.{hpp,cpp}` on the
- * `NewBeginning` branch. The idea is unchanged: one FFT convolver per channel,
+ * The idea: one FFT convolver per channel,
  * each with its own impulse response, so an effect slot can host reverb,
  * cabinet simulation, delays and any other linear filter built from
  * @ref Hrk::FX::createLowpassFilter and friends.

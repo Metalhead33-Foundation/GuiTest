@@ -18,7 +18,7 @@
  * | the row storage | `std::vector<std::string>` | a generic property bag |
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <cstddef>
 #include <functional>
 #include <memory>

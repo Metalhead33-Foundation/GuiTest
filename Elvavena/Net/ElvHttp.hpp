@@ -10,7 +10,7 @@
  * support chunked transfer encoding, compression, cookies, URL parsing, TLS or
  * automatic body serialization; callers add those above this layer.
  */
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>

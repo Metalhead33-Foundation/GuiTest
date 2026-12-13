@@ -10,7 +10,7 @@
  */
 #include <Haruka/HarukaLib.hpp>
 #include <Haruka/Core/HrkAudioPacket.hpp>
-#include <Elvavena/Util/ElvIntrusiveArray.hpp>
+#include <Elvavena/Util/Memory/ElvIntrusiveArray.hpp>
 #include <cstddef>
 #include <cstring>
 #include <memory_resource>

@@ -8,7 +8,7 @@
 #include <Lotte/Gui/Controls/LteCheckState.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <vector>

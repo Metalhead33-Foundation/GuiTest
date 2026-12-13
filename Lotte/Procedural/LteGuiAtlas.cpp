@@ -1,6 +1,6 @@
 #include "LteGuiAtlas.hpp"
 #include <Lotte/Procedural/LteShelfPack.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>

@@ -50,8 +50,8 @@
 #include <Lotte/Gui/Controls/LteButton.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvFixedPoint.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Math/ElvFixedPoint.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>

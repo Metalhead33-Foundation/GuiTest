@@ -1,6 +1,6 @@
 #include "Lotte/Gui/Controls/LteSlider.hpp"
 #include "Lotte/Gui/Core/LteSkinDraw.hpp"
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <optional>

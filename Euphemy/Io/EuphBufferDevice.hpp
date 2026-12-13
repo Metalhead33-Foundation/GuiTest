@@ -12,7 +12,7 @@
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <cstring>
 #include <vector>
-#include <Elvavena/Util/ElvChunkyArray.hpp>
+#include <Elvavena/Util/Containers/ElvChunkyArray.hpp>
 namespace Euph {
 namespace Io {
 

@@ -4,8 +4,7 @@
  * @file LteMml.hpp
  * @brief Parser for MML, the markup language used by Lotte's rich text.
  *
- * Salvaged from `Text/MmlParser.{hpp,cpp}` and `Text/MML.md` on the
- * `NewBeginning` branch. MML is a union of a BBCode subset and an HTML subset:
+ * MML is a union of a BBCode subset and an HTML subset:
  * `<b>` and `[b]` are interchangeable, tags are case-insensitive, whitespace
  * inside a tag is ignored, and HTML character references are required for the
  * characters that would otherwise start markup. The full grammar lives in

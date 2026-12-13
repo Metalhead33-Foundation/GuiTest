@@ -4,7 +4,6 @@
  * @file LteMarkupStack.hpp
  * @brief Nesting stack for markup attributes.
  *
- * Salvaged from `Text/RtProcessorStack.{hpp,cpp}` on the `NewBeginning` branch.
  * A markup document nests attributes - `[b]bold [i]bold italic[/i] bold[/b]` -
  * so each attribute needs a depth counter: the innermost tag decides the state,
  * and closing a tag restores whatever was active before it.

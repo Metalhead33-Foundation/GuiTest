@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
-#include <Elvavena/Util/ElvAllocatorBasic.hpp>
+#include <Elvavena/Util/Memory/ElvAllocatorBasic.hpp>
 
 namespace Euph {
 namespace Media {

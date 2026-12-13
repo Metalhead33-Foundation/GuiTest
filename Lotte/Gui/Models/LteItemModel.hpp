@@ -45,7 +45,7 @@
 #include <Lotte/Gui/Controls/LteCheckState.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cstdint>

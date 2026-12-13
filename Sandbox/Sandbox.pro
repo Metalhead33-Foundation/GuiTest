@@ -111,6 +111,18 @@ COPIES += cursorImages
 js_scripts.files = $$files($$PWD/scripts/*.js)
 js_scripts.path = $$OUT_PWD/scripts
 COPIES += js_scripts
+# Modules live in subdirectories of `scripts/`, and `require('audio/sound')` resolves
+# through the resource root (`/scripts/audio/sound.js`). One copy rule per directory
+# keeps that structure; a recursive glob would flatten it into `scripts/`.
+js_lib_scripts.files = $$files($$PWD/scripts/lib/*.js)
+js_lib_scripts.path = $$OUT_PWD/scripts/lib
+COPIES += js_lib_scripts
+js_audio_scripts.files = $$files($$PWD/scripts/audio/*.js)
+js_audio_scripts.path = $$OUT_PWD/scripts/audio
+COPIES += js_audio_scripts
+js_ui_scripts.files = $$files($$PWD/scripts/ui/*.js)
+js_ui_scripts.path = $$OUT_PWD/scripts/ui
+COPIES += js_ui_scripts
 # Localization documents travel with the executable: the script reads them through
 # PhysFS as `/localization/<language>/*.yml`. One copy rule per language keeps the
 # directory structure, because `$$files()` on a recursive glob would flatten it and
@@ -146,6 +158,13 @@ QMAKE_EXTRA_COMPILERS += sandbox_shader
 DISTFILES += \
     README.md \
     scripts/main.js \
+    scripts/lib/localization.js \
+    scripts/lib/layout.js \
+    scripts/audio/sound.js \
+    scripts/ui/screens.js \
+    scripts/ui/menu.js \
+    scripts/ui/settings.js \
+    scripts/ui/menu-bar.js \
     shaders/offline_smoke.hlsl
 
 

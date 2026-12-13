@@ -8,7 +8,7 @@
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
  */
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <Kaldi/KaldiLib.h>
 #ifdef __cplusplus
 extern "C" {

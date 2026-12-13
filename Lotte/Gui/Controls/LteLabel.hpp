@@ -66,7 +66,7 @@
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>

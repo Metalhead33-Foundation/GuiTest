@@ -4,9 +4,7 @@
  * @file LteMarkupColour.hpp
  * @brief Parses MML colour specifications into normalized RGBA colours.
  *
- * Salvaged from `MhLib/Util/ColourHelper.{hpp,cpp}` and the `color=` tag
- * handler of `Text/MmlParser.cpp` on the `NewBeginning` branch. The three
- * accepted forms are the ones the MML specification documents:
+ * The three accepted forms are the ones the MML specification documents:
  *
  * - a web colour name, `[color=blue]`;
  * - a hexadecimal code, `[color=#00FF00]` (with optional alpha, `#00FF0080`);

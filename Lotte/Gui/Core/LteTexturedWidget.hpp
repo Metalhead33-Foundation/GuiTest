@@ -4,10 +4,9 @@
  * @file LteTexturedWidget.hpp
  * @brief Display-only widget whose atlas rectangle is selected by its state.
  *
- * Salvaged from `GUI/MhTexturedWidget.{hpp,cpp}` on the `GuiTest-legacy2` tree.
- * The legacy class was a useful idea - one texture coordinate pair per state
- * combination, indexed by the state bitmask - but it exposed the texture as a
- * `void*` and used `reinterpret_cast`. Here the texture is a
+ * The useful idea is one texture coordinate pair per state combination, indexed
+ * by the state bitmask. The earlier version exposed the texture as a `void*` and
+ * used `reinterpret_cast`. Here the texture is a
  * @ref Lotte::Gui::GuiTextureBinding, the same type the GUI renderer already
  * consumes, so there is no cast and no hidden ownership.
  *

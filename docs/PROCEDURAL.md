@@ -2,8 +2,8 @@
 
 *Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are*
 
-Status: policy note (revision 3 - 2026-12-12). It owns the JSON rule, the "enums over
-strings" rule, what was salvaged from the old trees and what was deliberately dropped, the
+Status: policy note (revision 4 - 2026-12-13). It owns the JSON rule, the "enums over
+strings" rule, the output pipeline and its non-goals, the
 structured-pattern primitives, the natural-material library that composes them, and the
 procedural icon pipeline. The API reference lives in the headers
 ([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp), `Lotte/Procedural/*`,
@@ -41,16 +41,7 @@ own vocabulary. The loader accepts the colour strings MML already accepts
 (`Lotte::Text::parseMarkupColour`), so a theme and a text block speak the same colour
 language.
 
-## 2. What was salvaged
-
-| From | Kept | Dropped, and why |
-|---|---|---|
-| `GuiTest-legacy2/MhLib/Util/MhNoise.{hpp,cpp}` | white, value, Perlin, bilinear Perlin, simplex, Voronoi, sum-of-sines | the `srand()`/`rand()` overloads (one process-wide seed made a "seeded" result unreproducible), the `glm` lattice type (a pair of integers does not need a geometry library) |
-| `ProceduralGenerationTest/Voronoi.{hpp,cpp}` | the tile traversal with border wrapping, both distance metrics - folded into `EuphNoise.hpp` because a Voronoi distance field and a Voronoi tile map are the same algorithm | `std::pair<int,int>` and the misspelled `Distance::Eucledian`; the global `rand()` default assigner |
-| `ui_forge.cpp` (Claude) | the SDF painter, the height-to-normal lighting pass, the material set, the element recipes | the built-in PNG writer (Euphemy encodes), the on-disk element dump, the hard-coded `atlas.json` layout |
-| `gemini.md` | the material-mask idea, the per-state widget recipes | its own atlas writer and its fixed 1024x768 layout |
-| `grok.md` | the flat bevel vocabulary used by the simple recipes | the per-element hard-coded rectangles |
-| `AI_Archives/forceicons2/{claude,grok,gemini,chatgpt,deepseek}` | the SDF/MSDFA icon pipeline - payload and padding block, per-layer materials, the style presets, the ray-cast stone cube, the stock glyph library, the atlas manifest, and the asset container (a payload is written to and read from a FontPacker `WODI` file) | every private image type and colour struct (five of them), claude's own PNG writer and atlas sheets, gemini's PPM dump, deepseek's hash noise, all five private lerp/median/bilinear ladders, and the demo binaries that shipped with them |
+## 2. Output and non-goals
 
 Nothing here writes a file. A generated atlas is a `Lotte::Gfx::Rgba8Image`;
 `Lotte::Procedural::toDecodeTarget()` hands it to any Euphemy encoder (PNG, TGA, DDS),

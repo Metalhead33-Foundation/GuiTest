@@ -4,9 +4,7 @@
  * @file LteTextAttributes.hpp
  * @brief Styling attributes and text runs shared by Lotte's rich-text pipeline.
  *
- * Salvaged from `Text/Font.hpp` (`TextRenderState`, `TextBlockUtf8`,
- * `TextBlockUtf32`) and `Text/RichTextProcessor.hpp` on the `NewBeginning`
- * branch. Two things changed, both forced by the font decision:
+ * Two things changed, both forced by the font decision:
  *
  * - The blocks used to carry a `Font*` - an object that owned a FreeType face
  *   and a glyph texture atlas. Lotte deliberately has no such object; fonts are
@@ -20,7 +18,7 @@
  *
  * `TextRenderState` from the same header is preserved as
  * @ref Lotte::Text::TextLayoutState in `LteTextLayout.hpp`, because it is the
- * cursor state that the salvaged rendering algorithm mutates.
+ * cursor state that the rendering algorithm mutates.
  */
 
 #include <Lotte/LotteLib.hpp>

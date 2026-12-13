@@ -10,8 +10,8 @@
 #include "LteIconRenderer.hpp"
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteShelfPack.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>

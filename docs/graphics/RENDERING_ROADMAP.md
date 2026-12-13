@@ -68,7 +68,7 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `KaldiGLCommon/GlContext.hpp`, `GlSpirvShader.hpp` | The ES target is a **3.2** context: `defaultContextConfig()` and the config defaults both say 3/2, `EglContext` passes the `MAJOR`/`MINOR` pair (only the pre-`KHR_create_context` fallback can say just "3.x"), and `defaultGlslOptions()` hands the ES dialect `#version 320 es`. So ESSL 3.20 is the floor for the ES backend, not 3.10: image atomics, the sample variables and the tessellation stages are core there rather than `#extension`-gated, which is what several families in §5 rely on. |
 | `ShaderGen` + `docs/graphics/SHADER_PROVENANCE.md` | An offline compiler step and a measured matrix of what each producer emits for Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0 and D3D12. Every "is this shader feature available?" question has a recorded answer. |
 | `Euphemy/Util/EuphNoise.hpp` | Structured noise patterns and fBm on the CPU - the reference an FFT ocean or a cloud texture is compared against. |
-| `Elvavena/Util/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. Ray casting is *not* among the bounds primitives - picking (§5.8) adds it. |
+| `Elvavena/Util/Math/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. Ray casting is *not* among the bounds primitives - picking (§5.8) adds it. |
 
 ## 3. The three missing seams
 
@@ -504,7 +504,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   *application* layer (transforms, parent-child, dirty flags) - useful, well understood, and
   not something the renderer should own before there is a renderer.
 - **3D picking** - *Seam placed (§10).* `Elv::Util::Ray` and `intersect` (against `Aabb`
-  and `Sphere`) live in `Elvavena/Util/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
+  and `Sphere`) live in `Elvavena/Util/Math/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
   world-space ray from a screen point, and `[ray][picking]` pins the slab test and the
   inside-the-volume cases. A pick is now `rayThroughPixel` followed by `intersect`.
 - **Large worlds** - *Planned (tier 6); the origin is placed (§10)* as `FloatingOrigin`.
@@ -864,7 +864,7 @@ reason.
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`) | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]` | the passes themselves; TAA needs the history buffer and the jitter plumbed into the projection |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
 | LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`) | `[instancing][lod]` | the `.lmesh` producer side (several meshes per node) |
-| 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/ElvRay.hpp`) | `[ray][picking]` | none: `Camera::rayThroughPixel` already produces the ray |
+| 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`) | `[ray][picking]` | none: `Camera::rayThroughPixel` already produces the ray |
 | large worlds (§5.8) | `FloatingOrigin`, `floatingOrigin` (`GFX/LteInstancing.hpp`) | `[instancing][largeworld]` | uploading local-space vertices and re-adding the origin in the shader |
 | GPU-driven draws (§5.8) | **named, not placed**: the culler's CPU output and `OpDrawIndexedIndirect` are both in the tree | - | the compute pass that writes the argument buffer needs tier 5's buffers to exist first |
 | sky and environment (§5.9) | the `EnvironmentLight` seam above, with `LightSet::ambient` as the sky's diffuse stand-in | `[ibl]` | the cubemap capture/prefilter passes and an atmospheric model |
@@ -904,7 +904,7 @@ Notes in this tree that this one depends on, and the code it names:
   reuses from `LteColorGrading`, the AA resolve and the four-pass plan.
 - `Lotte/GFX/LteShadowMap.hpp` — the directional shadow map (§5.3): the light camera, the 3x3 PCF
   reference, the depth-only pass and the frame-block half the forward shader samples.
-- `UnitTests/tests/PostChainTests.cpp`, `UnitTests/tests/ShadowMapTests.cpp` — the executable
+- `UnitTests/tests/graphics/PostChainTests.cpp`, `UnitTests/tests/graphics/ShadowMapTests.cpp` — the executable
   specifications of the two above.
 - `Kaldi/KaldiOperation.hpp` — the render-pass, barrier, draw and texture vocabulary the HAL
   already has.

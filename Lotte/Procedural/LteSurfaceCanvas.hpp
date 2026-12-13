@@ -4,9 +4,9 @@
  * @file LteSurfaceCanvas.hpp
  * @brief Layered albedo+height painting and one deferred lighting pass.
  *
- * The salvage of the `Canvas`/`paint()`/`shade()` core of
- * `Sandbox/slop_advice/gui_procedural_generation/claude/ui_forge.cpp`. The idea the
- * file is built on is the one worth keeping: **nothing is pre-lit**. A layer writes
+ * The `Canvas`/`paint()`/`shade()` core comes from
+ * `Sandbox/slop_advice/gui_procedural_generation/claude/ui_forge.cpp`. The idea it
+ * is built on: **nothing is pre-lit**. A layer writes
  * albedo plus a height delta derived from the shape's signed distance, and a single
  * final pass turns the accumulated height field into normals, lights it from one
  * direction, adds specular, cheap ambient occlusion and a drop shadow.

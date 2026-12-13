@@ -45,8 +45,8 @@
  *          `QueryPool::begin`/`end` around each candidate and feeds the results back.
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvBounds.hpp>
-#include <Elvavena/Util/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvBounds.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <span>

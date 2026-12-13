@@ -4,8 +4,8 @@
  * @file EuphNeuronProgram.hpp
  * @brief A data-oriented neuron network: one flat state array plus an instruction stream.
  *
- * The salvage of the `Neuronics/Neuron` types (`Simpleton`, `Complex`, `Random`, the `Node`
- * hierarchy and `NeuronValue`). That design made every neuron an object with a virtual
+ * This design replaces the object-per-neuron model (`Simpleton`, `Complex`, `Random`, the
+ * `Node` hierarchy and `NeuronValue`). That model made every neuron an object with a virtual
  * `getNeuron()`, a `std::unordered_map` of weighted parents, and a clamp on every write - the
  * shape two independent reviews of it (`DEEPSEEK_SUGGESTION.md`, `GEMINI_SUGGESTION.md`) said
  * to replace with **contiguous state plus an opcode program**.
@@ -32,7 +32,7 @@
  * construction.
  */
 #include <Euphemy/Config/EuphLib.hpp>
-#include <Elvavena/Util/ElvRng.hpp>
+#include <Elvavena/Util/Core/ElvRng.hpp>
 #include <cstdint>
 #include <span>
 #include <string>

@@ -1,5 +1,5 @@
 #include <Euphemy/Media/Image/EuphClut.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
 #include <algorithm>
 #include <cstddef>
 

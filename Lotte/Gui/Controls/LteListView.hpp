@@ -28,7 +28,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <cstdint>
 #include <functional>
 #include <string>

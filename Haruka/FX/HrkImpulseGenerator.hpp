@@ -4,8 +4,7 @@
  * @file HrkImpulseGenerator.hpp
  * @brief Synthesizes impulse responses (filters, delays) for @ref Hrk::FX::Convolver.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/FX/MhImpulseGenerator.{hpp,cpp}` on
- * the `NewBeginning` branch. The DSP is the original windowed-sinc design:
+ * The DSP is a windowed-sinc design:
  * a Blackman-windowed sinc low-pass, a spectral-inversion high-pass, band
  * variants built from those two, and a single-tap delay. All generators are
  * offline operations - they allocate and run `O(N)` math, so call them while

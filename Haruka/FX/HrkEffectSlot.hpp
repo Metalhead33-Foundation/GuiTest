@@ -4,10 +4,8 @@
  * @file HrkEffectSlot.hpp
  * @brief Serial dry/wet effect chain node for Haruka.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/MhAudioEffectSlot.{hpp,cpp}` on the
- * `NewBeginning` branch and rewritten for the pull-based Haruka graph, where
- * the slot is a @ref Hrk::ProxyPlayable that owns a sequence of
- * @ref Hrk::Effect objects with individual dry/wet mixes.
+ * The slot is a @ref Hrk::ProxyPlayable in the pull-based Haruka graph: it owns
+ * a sequence of @ref Hrk::Effect objects with individual dry/wet mixes.
  *
  * @section hrk_effectslot_design Design notes (what changed and why)
  *

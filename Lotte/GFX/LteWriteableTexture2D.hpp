@@ -4,10 +4,9 @@
  * @file LteWriteableTexture2D.hpp
  * @brief A CPU-backed RGBA8 texture that uploads only its dirty rectangle.
  *
- * Salvaged from `GFX/GL/GlWriteableTexture2D.{hpp,cpp}` on the `GuiTest-legacy2`
- * tree, which wrapped an `Image2D` next to a GL texture name and tracked the
- * union of updated rectangles so `update()` could call `glTexSubImage2D()` per
- * changed row instead of re-uploading the whole surface.
+ * It wraps a CPU image next to a GL texture name and tracks the union of updated
+ * rectangles, so `update()` can call `glTexSubImage2D()` per changed row instead
+ * of re-uploading the whole surface.
  *
  * This version keeps the idea and replaces the GL calls with Kaldi commands:
  *

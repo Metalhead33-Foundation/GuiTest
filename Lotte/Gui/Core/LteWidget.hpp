@@ -4,10 +4,9 @@
  * @file LteWidget.hpp
  * @brief Abstract widget base: state flags, geometry, visibility and signals.
  *
- * Salvaged from `GUI/MhWidget.{hpp,cpp}` on the `GuiTest-legacy2` tree. The class
- * had the right responsibilities - a bitmask of interaction states, a rectangle,
- * a hidden flag and two change notifications - but its implementation had three
- * problems that are fixed here:
+ * The class has four responsibilities - a bitmask of interaction states, a
+ * rectangle, a hidden flag and two change notifications - and its implementation
+ * fixes three problems the earlier one had:
  *
  * - `sigslot::signal` was used for the notifications. Lotte already has
  *   @ref Elv::Util::Signal, so the dependency is gone and listeners can use
@@ -34,7 +33,7 @@
 #include <Lotte/Gui/Core/LteGuiRenderable.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteLayout.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>

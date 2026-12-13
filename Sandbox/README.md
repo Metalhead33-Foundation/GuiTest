@@ -92,12 +92,16 @@ The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended t
 
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
-`scripts/main.js` is the program the sandbox runs: the menu (New Game, Load Game, Settings,
-Credits, Exit), its localization keys, the settings screen with its three volume sliders, its
-resolution drop-down, its fullscreen check box and its player-name field, a persistent Game/View/Help
-menu bar with submenus, a tooltip on the Settings button and a splitter at the bottom of the settings
-screen, the click sound and every handler are declared there. The engine half only provides services,
-and `GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
+`scripts/main.js` is the composition root: it requires the modules under `scripts/` and
+calls their builders in the order the scene expects. `lib/` holds the localization and
+canvas helpers, `audio/` owns the click sound, the music and the three volumes, and `ui/`
+builds the menu, the settings screen and the menu bar. The menu (New Game, Load Game,
+Settings, Credits, Exit), its localization keys, the settings screen with its three volume
+sliders, its resolution drop-down, its fullscreen check box and its player-name field, the
+persistent Game/View/Help menu bar with submenus, the tooltip on the Settings button and the
+splitter are declared in those modules; the engine half only provides services, and
+`GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
+[`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module contract and a worked example.
 
 The drop-down is the sandbox's proof that a control can escape its rectangle: the combo box is a
 30-pixel header, and opening it hands a `ListBox` to the scene's pop-up surface

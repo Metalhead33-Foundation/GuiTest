@@ -4,9 +4,8 @@
  * @file LteTextLayout.hpp
  * @brief Turns styled text runs into positioned glyphs and decoration lines.
  *
- * This is the salvage of `Font::renderText` and `Font::renderTextBlocks` from
- * `Text/Font.cpp` on the `NewBeginning` branch. Those methods mixed three
- * responsibilities: walking the string, measuring and positioning glyphs, and
+ * This is the layout half of `Font::renderText` and `Font::renderTextBlocks`.
+ * Those methods mixed three responsibilities: walking the string, measuring and positioning glyphs, and
  * issuing draw calls against a texture atlas. Only the middle one is portable,
  * so it is what lives here.
  *
@@ -341,7 +340,7 @@ struct TextLayout {
 	}
 };
 
-/** @brief Cursor carried between runs; the salvage of `TextRenderState`. */
+/** @brief Cursor carried between runs; the counterpart of `TextRenderState`. */
 struct TextLayoutState {
 	/** @brief Left edge of the current line. */
 	glm::fvec2 origin = glm::fvec2(0.0f);

@@ -33,7 +33,7 @@
 #include "GlBackend.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <Elvavena/Util/ElvChecksum.hpp>
+#include <Elvavena/Util/Serialization/ElvChecksum.hpp>
 #include <cstdint>
 #include <span>
 #include <string>

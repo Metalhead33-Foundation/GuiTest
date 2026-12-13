@@ -4,8 +4,8 @@
  * @file LteGuiMaterials.hpp
  * @brief The stone/gold/gem/parchment materials the procedural theme atlas paints with.
  *
- * Salvaged from the material functions of
- * `Sandbox/slop_advice/gui_procedural_generation/claude/ui_forge.cpp` (and the
+ * The material functions started in
+ * `Sandbox/slop_advice/gui_procedural_generation/claude/ui_forge.cpp` (with the
  * material-id idea of `gemini.md`), reduced to what a theme atlas needs and split
  * from the element recipes so a caller can paint its own widgets with the same look.
  *

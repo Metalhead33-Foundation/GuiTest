@@ -17,7 +17,7 @@
  * the conversion runs; `unchecked` is used for the hot path once the input is known
  * to be valid.
  *
- * The salvaged text code on the `NewBeginning` branch used
+ * The earlier implementation used
  * `std::wstring_convert<std::codecvt_utf8<char32_t>, char32_t>`, which is deprecated
  * in C++17 and removed in C++26; these helpers are the replacement.
  */

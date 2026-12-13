@@ -2,12 +2,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <Elvavena/Util/ElvHeapArray.hpp>
-#include <Elvavena/Util/ElvChunkyArray.hpp>
-#include <Elvavena/Util/ElvIntegralIterator.hpp>
-#include <Elvavena/Util/ElvFreelist.hpp>
-#include <Elvavena/Util/ElvBitmapAllocator.hpp>
-#include <Elvavena/Util/ElvThreadPool.hpp>
+#include <Elvavena/Util/Memory/ElvHeapArray.hpp>
+#include <Elvavena/Util/Containers/ElvChunkyArray.hpp>
+#include <Elvavena/Util/Containers/ElvIntegralIterator.hpp>
+#include <Elvavena/Util/Memory/ElvFreelist.hpp>
+#include <Elvavena/Util/Memory/ElvBitmapAllocator.hpp>
+#include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
 #include <Elvavena/Io/ElvIoAsync.hpp>
 #include <Euphemy/Asset/EuphAssetRuntime.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
@@ -21,12 +21,12 @@
 #include <Euphemy/Io/EuphCryptoProxyDevice.hpp>
 #include <Euphemy/Io/EuphFile.hpp>
 #include <Euphemy/Io/EuphTempFile.hpp>
-#include <Elvavena/Util/ElvDynamicLib.hpp>
+#include <Elvavena/Util/Core/ElvDynamicLib.hpp>
 #include <Euphemy/Config/EuphConfiguration.hpp>
 #include <fstream>
 #include <Euphemy/Memory/EuphMemory.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvFixedPoint.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvFixedPoint.hpp>
 #include <Euphemy/Media/Image/EuphTGA.hpp>
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
 #include <Euphemy/Media/Image/EuphTGA.hpp>
@@ -59,7 +59,7 @@
 #include <Haruka/FX/HrkCrushEffect.hpp>
 #include <Haruka/FX/HrkConvolver.hpp>
 #include <Haruka/FX/HrkImpulseGenerator.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 
 template<class T>
 struct Mallocator
@@ -1648,7 +1648,7 @@ void testTextPipeline()
 	requireCondition(!decodeNamedHtmlEntity("definitelynotanentity", utf8),
 		"An unknown named reference must be reported");
 	requireCondition(getNamedHtmlEntityCount() > 1000,
-		"The salvaged HTML entity table must stay populated");
+		"The HTML entity table must stay populated");
 
 	{
 		// UTF-8 <-> UTF-32 via utfcpp, including malformed and astral input.

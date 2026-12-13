@@ -17,7 +17,7 @@
  * failure sets a status and leaves the caller in control; malformed packets
  * must not unwind through a network loop.
  */
-#include <Elvavena/Util/half.hpp>
+#include <Elvavena/Util/Math/half.hpp>
 #include <bit>
 #include <cmath>
 #include <cstddef>

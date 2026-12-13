@@ -4,8 +4,7 @@
  * @file HrkCrushEffect.hpp
  * @brief Bit-crush / quantization effect for Haruka.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/FX/MhCrushEffect.{hpp,cpp}` on the
- * `NewBeginning` branch. The original algorithm remaps the signed sample range
+ * The algorithm remaps the signed sample range
  * to `[0,1]`, quantizes it into a fixed number of steps, then maps it back:
  *
  *     u   = (in + 2) / 2

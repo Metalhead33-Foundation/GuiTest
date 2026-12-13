@@ -30,8 +30,8 @@
 #include <span>
 #include <utility>
 #include <vector>
-#include <Elvavena/Util/ElvIdPool.hpp>
-#include <Elvavena/Util/ElvDoubleBufferedVector.hpp>
+#include <Elvavena/Util/Containers/ElvIdPool.hpp>
+#include <Elvavena/Util/Containers/ElvDoubleBufferedVector.hpp>
 
 namespace Kld {
 

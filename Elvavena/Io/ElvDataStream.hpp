@@ -9,8 +9,8 @@
  * and backend implementations that include this module.
  */
 #include <Elvavena/Io/ElvIoDevice.hpp>
-#include <Elvavena/Util/ElvContainerBasic.hpp>
-#include <Elvavena/Util/ElvEndianness.hpp>
+#include <Elvavena/Util/Containers/ElvContainerBasic.hpp>
+#include <Elvavena/Util/Serialization/ElvEndianness.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>

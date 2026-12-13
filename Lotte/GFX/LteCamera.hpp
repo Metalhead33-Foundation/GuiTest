@@ -44,7 +44,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
-#include <Elvavena/Util/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
 #include <cmath>
 
