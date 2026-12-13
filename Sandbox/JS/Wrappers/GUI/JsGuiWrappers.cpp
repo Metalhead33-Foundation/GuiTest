@@ -240,12 +240,19 @@ bool js_gui_button_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &ButtonClass.protoClass, *ButtonClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Sandbox::ScriptButton>(button));
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(button.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		// The handler lives on the wrapper, so defining it before `addButton()` means
 		// no click can reach an object whose property is not there yet.
 		JS::RootedValue undefined(cx, JS::UndefinedValue());
 		JS_DefineProperty(cx, object, "onClick", undefined, JSPROP_ENUMERATE | JSPROP_PERMANENT);
 		connectSignalToJS(cx, object, "onClick", button->activated);
-		host->gui->addButton(button);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addButton(button);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -461,7 +468,7 @@ void RegisterGuiClasses(JSContext* cx, const JS::HandleObject& global, Sandbox::
 	ButtonClass.protoClass.name = "Button";
 	// Foreground finalization: the finalizer releases a shared widget, and that
 	// widget's signal owns a JavaScript root.
-	ButtonClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	ButtonClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	ButtonClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &ButtonClass.protoClass));
 	ButtonClass.ps.push_back(JS_PSGS("x", js_button_get_x, js_button_set_x, JSPROP_ENUMERATE));

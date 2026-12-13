@@ -56,6 +56,11 @@ jobs:
             libpng-dev libjpeg-turbo8-dev libwebp-dev libgif-dev \
             zlib1g-dev libzstd-dev libsnappy-dev libphysfs-dev \
             libssl-dev liburing-dev catch2 doxygen
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install TypeScript
+        run: npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
       - name: Configure
         run: |
           mkdir -p build/Desktop-Debug
@@ -75,6 +80,11 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.7.*'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install TypeScript
+        run: npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
       - name: Build
         run: |
           mkdir -p build/Desktop-Debug
@@ -96,6 +106,12 @@ jobs:
         with:
           version: '6.7.*'
           arch: win64_msvc2022_64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install TypeScript
+        shell: cmd
+        run: npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
       - name: Configure
         shell: cmd
         run: |
@@ -120,8 +136,9 @@ jobs:
         uses: vmactions/freebsd-vm@v1
         with:
           usesh: true
-          prepare: pkg install -y qt6-base gmake pkgconf
+          prepare: pkg install -y qt6-base gmake pkgconf node npm
           run: |
+            npm install --prefix Sandbox --no-audit --no-fund --no-package-lock
             mkdir -p build/Desktop-Debug
             cd build/Desktop-Debug
             qmake6 ../../

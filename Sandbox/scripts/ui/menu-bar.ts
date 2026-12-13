@@ -8,15 +8,15 @@
 // Menu geometry is in window pixels; a fixed title width keeps the headless steps
 // stable whatever the localized title length happens to be.
 
-const GUI = require('GUI');
-const System = require('System');
-const Layout = require('lib/layout');
-const Localization = require('lib/localization');
-const Sound = require('audio/sound');
-const Screens = require('ui/screens');
-const Settings = require('ui/settings');
+import * as GUI from 'GUI';
+import System = require('System');
+import * as Layout from 'lib/layout';
+import * as Localization from 'lib/localization';
+import * as Sound from 'audio/sound';
+import * as Screens from 'ui/screens';
+import * as Settings from 'ui/settings';
 
-function build() {
+export function build(): void {
     try {
         const menuBar = new GUI.MenuBar({
             x: 0, y: 0, width: Layout.UI.width, height: 30,
@@ -48,6 +48,8 @@ function build() {
                 {
                     title: Localization.mnemonic('menu_help'),
                     items: [
+                        { text: Localization.t('menu_models'), command: 'models' },
+                        { separator: true },
                         {
                             text: Localization.mnemonic('menu_about'),
                             items: [
@@ -60,7 +62,7 @@ function build() {
                 }
             ]
         });
-        menuBar.onCommand = function (command) {
+        menuBar.onCommand = function (command: string) {
             Sound.playClick();
             if (command === 'settings') {
                 Screens.showScreen('settings');
@@ -70,6 +72,8 @@ function build() {
                 System.quit();
             } else if (command === 'fullscreen') {
                 Settings.toggleFullscreen();
+            } else if (command === 'models') {
+                Screens.showScreen('models');
             } else if (command.startsWith('resolution:')) {
                 const [width, height] = command.slice('resolution:'.length).split('x').map(Number);
                 try {
@@ -86,5 +90,3 @@ function build() {
         print(`Menu bar unavailable: ${error}`);
     }
 }
-
-exports.build = build;

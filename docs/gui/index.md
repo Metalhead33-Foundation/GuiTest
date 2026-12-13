@@ -2,11 +2,12 @@
 
 *The control model, the pop-up surface, and the rules a widget is built under*
 
-Status: index (revision 2 — 2026-12-13). Two notes: a tutorial that builds a screen step by
-step, and the control model the hierarchy follows - the tree and its z-order, the two-phase
+Status: index (revision 3 — 2026-12-13). Three notes: a tutorial that builds a screen step by
+step, the control model the hierarchy follows - the tree and its z-order, the two-phase
 text render, the pop-up surface that lets a drop-down escape its owner, the selection/scroll
 model every list shares, and the input rules that make a pop-up modal without a window
-manager. The API itself is in the headers under `Lotte/Gui/` and in the
+manager - and the delegation guide that turns an abstract C++ class into a script
+implementation. The API itself is in the headers under `Lotte/Gui/` and in the
 [`Lotte`](../modules/index.md) module page; these notes hold the reasoning and the
 walkthrough a header comment cannot carry.
 
@@ -14,6 +15,7 @@ walkthrough a header comment cannot carry.
 |---|---|
 | \subpage doc_gui_tutorial | **Start here.** The virtual canvas, the two arrays a screen is made of, theme roles, one worked settings row, global chrome and the pop-up surface, and the headless capture that verifies a layout. |
 | \subpage doc_gui_control_model | The control tree, the pop-up surface, the list model, input routing (hover, focus, modal pop-ups), the theming contract and what the next controls (list view, menu, tooltip, tree) need from this base. |
+| \subpage doc_gui_delegation | Script-implemented models (`GUI.ListModel`, `GUI.TableModel`, `GUI.ItemModel`) and composite widgets (`GUI.Widget`): the rooted delegate, value conversions, change notifications, child ownership, the focus/paint limits, and how to add another delegated class. |
 
 ## References
 

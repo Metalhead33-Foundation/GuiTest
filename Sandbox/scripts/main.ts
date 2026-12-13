@@ -3,8 +3,8 @@
 // Everything the player sees is declared in the modules under `scripts/`: `lib/` holds
 // the localization and canvas helpers, `audio/` owns the sound state and `ui/` builds
 // the screens and the menu bar. This file only chooses the order: the sound first (the
-// settings screen reads its volumes), then the canvas, then the screens, then the bar
-// that can switch between them.
+// settings screen reads its volumes), then the screens, then the bar that can switch
+// between them.
 //
 // Two rules keep the modules free of things that belong in C++:
 //
@@ -15,25 +15,25 @@
 //   colour from the theme through `element: 'button'` / `role: 'heading'`, so a new
 //   theme restyles the menu without touching a script.
 //
-// `require()` resolves a name against the resource root: `audio/sound` is
-// `scripts/audio/sound.js`. The loader caches by name, and every module shares this
-// realm, so a widget built in one module is an ordinary object in the others.
+// This file is a CommonJS module like every other one: `JS::Core` wraps it in
+// `(function (exports, require, module) { ... })`, and tsc's `require()` calls resolve
+// against the resource root (`audio/sound` is `scripts/audio/sound.js`).
 
-const Localization = require('Localization');
+import Localization = require('Localization');
+import * as Sound from 'audio/sound';
+import * as Screens from 'ui/screens';
+import * as Menu from 'ui/menu';
+import * as Settings from 'ui/settings';
+import * as Models from 'ui/models';
+import * as MenuBar from 'ui/menu-bar';
 
 print(`Localization: ${Localization.count} key(s) loaded`);
 
-const Sound = require('audio/sound');
 Sound.initialise();
-
-const Layout = require('lib/layout');
-const Screens = require('ui/screens');
-const Menu = require('ui/menu');
-const Settings = require('ui/settings');
-const MenuBar = require('ui/menu-bar');
 
 Menu.build();
 Settings.build();
+Models.build();
 MenuBar.build();
 Settings.buildFooter();
 

@@ -1,0 +1,31 @@
+{
+    "//": "Drives the two delegation paths: Help > Models opens a script-implemented ListModel in a native ListBox and a composite widget (TextInput + two CheckBoxes), the stepper is clicked twice, then the model's rows are reversed.",
+    "steps": [
+        { "wait": 30 },
+        { "state": "01-menu" },
+        { "frame": "01-menu" },
+
+        { "press": "alt+h" },
+        { "wait": 4 },
+        { "state": "01a-help-menu" },
+        { "frame": "01a-help-menu" },
+
+        { "click": [300, 42] },
+        { "wait": 8 },
+        { "state": "02-models" },
+        { "frame": "02-models" },
+
+        { "click": [208, 296] },
+        { "wait": 3 },
+        { "click": [208, 296] },
+        { "wait": 5 },
+        { "state": "03-stepper" },
+        { "frame": "03-stepper" },
+
+        { "click": [392, 298] },
+        { "wait": 5 },
+        { "state": "04-reversed" },
+        { "frame": "04-reversed" },
+        { "wait": 2 }
+    ]
+}

@@ -189,6 +189,11 @@ bool js_gui_menu_bar_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 			JS_NewObjectWithGivenProto(cx, &MenuBarClass.protoClass, *MenuBarClass.prototype));
 		auto* holder = new MenuBarHolder { bar };
 		setNativePointer(object, holder);
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(bar.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		JS_DefineProperty(cx, object, "onCommand", JS::UndefinedHandleValue,
 						  JSPROP_ENUMERATE | JSPROP_PERMANENT);
 
@@ -205,7 +210,9 @@ bool js_gui_menu_bar_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 				});
 		}
 
-		host->gui->addWidget(bar);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addWidget(bar);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -339,7 +346,7 @@ void RegisterGuiMenuBarClass(JSContext* cx, const JS::HandleObject& global,
 	MenuBarClass.protoClass.cOps = &MenuBarClass.ops;
 	MenuBarClass.protoClass.name = "MenuBar";
 	// Foreground finalization: the finalizer releases a bar whose menus own JavaScript roots.
-	MenuBarClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	MenuBarClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	MenuBarClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &MenuBarClass.protoClass));
 	MenuBarClass.ps.push_back(JS_PSG("open", js_gui_menu_bar_get_open, JSPROP_ENUMERATE));

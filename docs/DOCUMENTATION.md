@@ -366,7 +366,8 @@ MhLib                     (README.md, the main page)
     │   └── Shader pipeline
     ├── gui                (docs/gui/index.md)
     │   ├── Putting a screen together
-    │   └── Control model
+    │   ├── Control model
+    │   └── Implementing a C++ interface in TypeScript
     ├── modules            (docs/modules/index.md)
     │   ├── Elvavena, Euphemy, Haruka, Kaldi, …
     │   └── UnitTests, Sandbox

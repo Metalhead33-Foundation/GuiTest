@@ -757,6 +757,16 @@ void applyTextMeasurer(Lotte::Gui::Renderable& node, const Lotte::Gui::TextMeasu
 		[&measurer](Lotte::Gui::Renderable& child) { applyTextMeasurer(child, measurer); });
 }
 
+/** @brief Hands the scene's painter to every list in one subtree. */
+void applyTextPainter(Lotte::Gui::Renderable& node, const Lotte::Gui::TextPainter& painter)
+{
+	if (auto* list = dynamic_cast<Lotte::Gui::ListBox*>(&node)) {
+		list->setTextPainter(painter);
+	}
+	node.iterateOverChildren(
+		[&painter](Lotte::Gui::Renderable& child) { applyTextPainter(child, painter); });
+}
+
 /** @brief Gives every text field the pop-up surface its right-click menu opens on. */
 void applyPopupHost(Lotte::Gui::Renderable& node, Lotte::Gui::PopupHost* host)
 {
@@ -777,6 +787,7 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	// place that knows what the host installed, so it hands it over as the field enters the page.
 	// The walk is recursive because a composite (a spin box) owns its editor instead of adding it.
 	applyTextMeasurer(*widget, measurer);
+	applyTextPainter(*widget, textPainter());
 	applyPopupHost(*widget, popupWidget.get());
 	// A menu bar needs the same host services every control gets from the scene: the pop-up surface
 	// its menus open on, the caption collector, the measurer and the theme. It forwards them to the

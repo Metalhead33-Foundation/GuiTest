@@ -5,28 +5,30 @@
 // hears. A missing sound file is not an error: `valid` is false and `play()` does
 // nothing, which is exactly "play it if it exists".
 
-const CONFIG = require('CONFIG');
-const Audio = require('Audio');
-const System = require('System');
+import CONFIG = require('CONFIG');
+import Audio = require('Audio');
+import System = require('System');
 
-const volumes = {
+export const volumes = {
     master: CONFIG.Audio?.fVolumeMaster ?? 1,
     music: CONFIG.Audio?.fVolumeMusic ?? CONFIG.Game?.fModVolume ?? 0.1,
     effects: CONFIG.Audio?.fVolumeEffects ?? 1
 };
 
-let clickSound = null;
-let music = null;
+export type VolumeField = keyof typeof volumes;
+
+let clickSound: Audio.SoundLike | null = null;
+let music: Audio.ModuleLike | null = null;
 let started = false;
 
 /** Pushes the volume state into the music stream and the one-shot player. */
-function applyVolumes() {
+export function applyVolumes(): void {
     if (music !== null) music.volume = volumes.music * volumes.master;
     if (clickSound !== null) clickSound.volume = volumes.effects * volumes.master;
 }
 
 /** Stores the volume state in the configuration the application saves on exit. */
-function persistVolumes() {
+export function persistVolumes(): void {
     try {
         System.setConfig('Audio', 'fVolumeMaster', volumes.master);
         System.setConfig('Audio', 'fVolumeMusic', volumes.music);
@@ -37,7 +39,7 @@ function persistVolumes() {
 }
 
 /** Creates the click sound and the music stream, then applies the stored volumes. */
-function initialise() {
+export function initialise(): void {
     if (started) return;
     started = true;
 
@@ -71,12 +73,6 @@ function initialise() {
 }
 
 /** A disabled entry never reaches its handler, so this is "only enabled widgets click". */
-function playClick() {
+export function playClick(): void {
     if (clickSound !== null) clickSound.play();
 }
-
-exports.volumes = volumes;
-exports.initialise = initialise;
-exports.applyVolumes = applyVolumes;
-exports.persistVolumes = persistVolumes;
-exports.playClick = playClick;

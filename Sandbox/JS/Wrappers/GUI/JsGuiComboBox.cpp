@@ -99,11 +99,18 @@ bool js_gui_combo_box_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &ComboBoxClass.protoClass, *ComboBoxClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Lotte::Gui::ComboBox>(comboBox));
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(comboBox.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		// The widget pointer is a C++ slot's business; a script bound to this object wants the
 		// index, and reads the caption back through `combo.text`.
 		connectProjectedSignalToJS(cx, object, "onChange", comboBox->currentChanged,
 			[](Lotte::Gui::ComboBox*, int index) { return index; });
-		host->gui->addWidget(comboBox);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addWidget(comboBox);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -252,7 +259,7 @@ void RegisterGuiComboBoxClass(JSContext* cx, const JS::HandleObject& global,
 	ComboBoxClass.protoClass.name = "ComboBox";
 	// Foreground finalization: the finalizer releases a shared widget whose signal owns a
 	// JavaScript root.
-	ComboBoxClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	ComboBoxClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	ComboBoxClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &ComboBoxClass.protoClass));
 	ComboBoxClass.ps.push_back(JS_PSGS("index", js_combo_box_get_index,

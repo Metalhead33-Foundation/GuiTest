@@ -1,0 +1,51 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "lib": [
+      "ES2020"
+    ],
+    "types": [],
+    "paths": {
+      "GUI": [
+        "./types/gui"
+      ],
+      "System": [
+        "./types/system"
+      ],
+      "Audio": [
+        "./types/audio"
+      ],
+      "CONFIG": [
+        "./types/config"
+      ],
+      "Localization": [
+        "./types/localization"
+      ],
+      "IO": [
+        "./types/io"
+      ],
+      "random": [
+        "./types/random"
+      ],
+      "lib/*": [
+        "./lib/*"
+      ],
+      "audio/*": [
+        "./audio/*"
+      ],
+      "ui/*": [
+        "./ui/*"
+      ]
+    },
+    "strict": true,
+    "noImplicitOverride": true,
+    "noEmitOnError": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "**/*.ts"
+  ]
+}

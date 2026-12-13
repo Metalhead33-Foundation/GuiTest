@@ -35,6 +35,7 @@
 #include <Lotte/Gui/Core/LteGuiViewport.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
+#include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
 #include <Lotte/Gui/Controls/LteToolTip.hpp>
 #include <Lotte/Gui/Controls/LteSlider.hpp>

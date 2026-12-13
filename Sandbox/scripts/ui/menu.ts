@@ -4,12 +4,17 @@
 // the way. The tooltip on Settings exercises the separate title line, the muted role
 // and `showTooltipAlways` in one entry.
 
-const System = require('System');
-const Layout = require('lib/layout');
-const Localization = require('lib/localization');
-const Screens = require('ui/screens');
+import System = require('System');
+import * as Layout from 'lib/layout';
+import * as Localization from 'lib/localization';
+import * as Screens from 'ui/screens';
 
-const entries = [
+interface MenuEntry extends Screens.ButtonEntry {
+    key: string;
+    enabled: boolean;
+}
+
+const entries: MenuEntry[] = [
     { key: 'menu_new_game', enabled: true,
         onClick: () => System.newGame() },
     { key: 'menu_load_game', enabled: false },
@@ -22,7 +27,7 @@ const entries = [
     { key: 'menu_exit', enabled: true, onClick: () => System.quit() }
 ];
 
-function build() {
+export function build(): void {
     const screen = Screens.screens.menu;
     Screens.addLabel(screen, {
         key: 'menu_title',
@@ -44,5 +49,3 @@ function build() {
         nextY += Layout.ROW_PITCH;
     }
 }
-
-exports.build = build;

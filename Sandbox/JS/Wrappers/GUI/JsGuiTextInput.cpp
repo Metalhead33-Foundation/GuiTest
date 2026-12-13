@@ -101,11 +101,18 @@ bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &TextInputClass.protoClass, *TextInputClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Lotte::Gui::TextInput>(input));
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(input.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		// One handler for "the buffer changed", with the widget argument projected away: the
 		// script owns exactly one field per handler.
 		connectProjectedSignalToJS(cx, object, "onChange", input->textChanged,
 			[](Lotte::Gui::TextInput*, const std::string& text) { return text; });
-		host->gui->addWidget(input);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addWidget(input);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -232,7 +239,7 @@ void RegisterGuiTextInputClass(JSContext* cx, const JS::HandleObject& global,
 	TextInputClass.ops.finalize = js_text_input_finalizer;
 	TextInputClass.protoClass.cOps = &TextInputClass.ops;
 	TextInputClass.protoClass.name = "TextInput";
-	TextInputClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	TextInputClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	TextInputClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &TextInputClass.protoClass));
 	TextInputClass.ps.push_back(JS_PSGS("text", js_text_input_get_text, js_text_input_set_text,

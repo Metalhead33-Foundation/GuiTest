@@ -1,19 +1,19 @@
 # Scripting the sandbox {#doc_scripting}
 
-*The CommonJS module layer, from `require()` to a widget*
+*The TypeScript sources, the CommonJS modules they compile to, and the loader in between*
 
-Status: guide (revision 1 — 2026-12-13). Audience: anyone adding a screen, a control or a
-handler to the sandbox. It describes the module contract `Sandbox/JS/JsCore.cpp` implements,
-the directory layout under `Sandbox/scripts/`, a worked example, and how to run the result
-headlessly. The API the modules call is in the headers and in
+Status: guide (revision 2 — 2026-12-13). Audience: anyone adding a screen, a control or a
+handler to the sandbox. It describes the TypeScript project under `Sandbox/scripts/`, the
+CommonJS contract `Sandbox/JS/JsCore.cpp` implements, the handwritten `.d.ts` surface, a
+worked example, and how to run the result headlessly. The API the modules call is in the headers and in
 [`docs/gui/TUTORIAL.md`](gui/TUTORIAL.md); this note is about how the files fit together.
 
 ## 1. What runs, and in which realm
 
 `GameSystem::startScript()` builds a `JS::Core`, registers the native modules (`CONFIG`,
-`System`, `GUI`, `Audio`, `IO`, `Localization`) and calls `Core::run()`. That executes
-`Sandbox/scripts/main.js` as a **classic script**; every other file is loaded through the global
-`require()` function.
+`System`, `GUI`, `Audio`, `IO`, `Localization`) and calls `Core::run()`. That loads
+`scripts/main.js` through the same CommonJS path as every other module: tsc compiled
+`Sandbox/scripts/main.ts` into it, and `run()` no longer treats the entry point specially.
 
 A module is compiled into the wrapper Node uses:
 
@@ -39,29 +39,30 @@ DAG, which makes that a safety net rather than a technique.
 
 | Directory | Owns |
 |---|---|
-| `Sandbox/scripts/main.js` | The composition root: requires the modules and calls their builders in the order the scene expects |
-| `Sandbox/scripts/lib/` | Helpers with no state of their own: `localization.js` (`t`, `mnemonic`) and `layout.js` (the `GUI.Layout` canvas and its arithmetic) |
-| `Sandbox/scripts/audio/` | The sound state: the click player, the music stream and the three volumes (`sound.js`) |
-| `Sandbox/scripts/ui/` | The screens and the chrome: `screens.js` (the shared arrays), `menu.js`, `settings.js`, `menu-bar.js` |
+| `Sandbox/scripts/main.ts` | The composition root: imports the modules and calls their builders in the order the scene expects |
+| `Sandbox/scripts/lib/` | Helpers with no state of their own: `localization.ts` (`t`, `mnemonic`) and `layout.ts` (the `GUI.Layout` canvas and its arithmetic) |
+| `Sandbox/scripts/audio/` | The sound state: the click player, the music stream and the three volumes (`sound.ts`) |
+| `Sandbox/scripts/ui/` | The screens and the chrome: `screens.ts` (the shared arrays), `menu.ts`, `settings.ts`, `models.ts` (the delegation demo) and `menu-bar.ts` |
+| `Sandbox/scripts/types/` | The handwritten `.d.ts` declarations for the native modules |
 
-The split is by **lifetime**, not by taste. `sound.js` owns the players and the volume
-object because the settings screen mutates them; `screens.js` owns the arrays because two
-screens and the menu bar all switch them; `layout.js` owns the canvas because every
+The split is by **lifetime**, not by taste. `sound.ts` owns the players and the volume
+object because the settings screen mutates them; `screens.ts` owns the arrays because three
+screens and the menu bar all switch them; `layout.ts` owns the canvas because every
 coordinate is relative to it.
 
 ## 3. Adding a screen: the five steps
 
 The examples assume a "Controls" screen with three faders.
 
-1. **Add the data.** Create `Sandbox/scripts/ui/controls.js` with a `build()` that pushes widgets
+1. **Add the data.** Create `Sandbox/scripts/ui/controls.ts` with a `build()` that pushes widgets
    and labels into a screen object. It is a normal module:
 
-   ```js
-   const GUI = require('GUI');
-   const Layout = require('lib/layout');
-   const Screens = require('ui/screens');
+   ```ts
+   import * as GUI from 'GUI';
+   import * as Layout from 'lib/layout';
+   import * as Screens from 'ui/screens';
 
-   function build() {
+   export function build(): void {
        const screen = Screens.screens.controls;
        Screens.addLabel(screen, {
            key: 'controls_title', role: 'heading', align: 'centre',
@@ -84,23 +85,24 @@ The examples assume a "Controls" screen with three faders.
            { enabled: true, onClick: () => Screens.showScreen('menu') });
    }
 
-   exports.build = build;
    ```
 
 2. **Give it a slot.** Add `controls: { widgets: [], labels: [] }` to the `screens` object
-   in `screens.js`. `showScreen()` iterates every entry, so no other change is needed.
-3. **Give it a way in.** Add an entry to `entries` in `menu.js`
+   in `screens.ts`. `showScreen()` iterates every entry, so no other change is needed.
+3. **Give it a way in.** Add an entry to `entries` in `menu.ts`
    (`{ key: 'menu_controls', enabled: true, onClick: () => Screens.showScreen('controls') }`).
 4. **Add the captions.** A caption is a key, never a literal: add
    `menu_controls:0 "Controls"` and `controls_title:0 "Controls"` to
    `Sandbox/localization/english/menu_l_english.yml`. A missing key renders as the key
    itself, which is visible but ugly - that is the failure mode to look for.
-5. **Call the builder.** In `main.js`, `require('ui/controls')` and call `Controls.build()`
+5. **Call the builder.** In `main.ts`, `import * as Controls from 'ui/controls'` and call `Controls.build()`
    after `Settings.build()` and before `MenuBar.build()` if the bar should paint over the
    screen. Creation order is paint order for same-z widgets.
 
-Rebuild and run (the copy rules in `Sandbox.pro` mirror `scripts/lib`, `scripts/audio` and
-`scripts/ui` into the build tree):
+Rebuild and run. `Sandbox.pro` runs `tsc` into `$$OUT_PWD/scripts`; there is no copy rule
+left to keep in step. The compiler is an external tool like `dxc`: a local
+`npm install` in `Sandbox/` is preferred, a `tsc` on `PATH` is the fallback, and
+`qmake Sandbox.pro TSC=/path/to/tsc` overrides both.
 
 ```sh
 cd build/Desktop-Debug && env MAKE=/usr/bin/make /usr/bin/make -j16
@@ -116,26 +118,28 @@ window appears there. With it, the program starts its own Xvfb and the run is re
 
 `getCodeFromJsFile()` tries the name as written, then `/scripts/<name>`,
 `/scripts/<name>.js` and `/scripts/<name>.mjs`. A module therefore writes
-`require('audio/sound')`, not `require('./sound')`. Root-relative names are also what keeps
-the cache keys stable.
+`import * as Sound from 'audio/sound'`, not `from './sound'`; `tsconfig.json` maps the bare
+specifiers to the source files for type checking, and tsc emits `require('audio/sound')`.
 
 Relative specifiers are the one piece of CommonJS the loader does not implement yet. They
-are a prerequisite for the TypeScript stage (see §5), not a style choice: use the
+are the next loader change (together with `__dirname`), not a style choice: use the
 root-relative form in every new module today.
 
-## 5. The road to TypeScript, then WasmJIT
+## 5. The road to AssemblyScript, then WasmJIT
 
-The module files are already the shape `tsc --module commonjs` emits: a classic script
-whose only boundary is `exports`. The planned stages are:
+The TypeScript stage is the current one. `tsc --module node16` emits CommonJS because
+`Sandbox/package.json` has no `"type": "module"`; the loader wraps each file in the same
+function Node uses, so `import`/`export` in `.ts` becomes `require`/`exports` in `.js`.
 
-1. **CommonJS now.** One file per concern, `exports.name = ...`, no ES `import`/`export`.
-2. **TypeScript next.** Move the same files to `.ts`, add types for the native modules, and
-   feed tsc's CommonJS output to the existing loader. The missing loader features at that
-   point are relative specifiers and `__dirname`; both are additions to `JsCore.cpp`, not
-   a new runtime.
+1. **CommonJS.** One file per concern, one `build()` per screen, no globals besides the
+   documented ones. Done.
+2. **TypeScript.** The sources are `.ts`, the native surface is the handwritten
+   `scripts/types/*.d.ts` files, and `Sandbox.pro` compiles them with `tsc` into the shadow
+   build. Done.
 3. **AssemblyScript/WasmJIT later.** SpiderMonkey is a temporary dependency. The long-term
    runtime is QuickJS plus the project's own WasmJIT, with AssemblyScript as the source
-   language. That is deliberately out of scope for the current module split.
+   language. That is deliberately out of scope for the current stage; the `.d.ts` files are
+   the seam a future WIT description would replace.
 
 The native side is already isolated for it: `Sandbox/JS/Wrappers/` talks to the narrow
 `ScriptHost` facade, not to `GameSystem`, so the engine swap touches the wrappers and the

@@ -24,8 +24,13 @@ void Core::run(bool module)
 	registerGlobals(*global);
 	if(module) {
 		runToplevelModule("main.js");
+	} else {
+		// The entry point is a CommonJS module too. It is the same wrapper every other
+		// module gets, so a TypeScript build can emit `require()` calls from `import`
+		// statements in `main.ts` without a special entry-point path.
+		JS::RootedValue entryExports(cx.get());
+		compileAndExecuteCommonJSModule(entryExports, "main.js");
 	}
-	else compileAndExecuteScript(nullptr, "main.js");
 }
 
 std::string Core::GetJsFileAsString(JS::CallArgs& args) const {

@@ -45,7 +45,7 @@ A screen is `{ widgets: [], labels: [] }`. The split is not cosmetic:
 - nothing is destroyed on a switch, so the faders keep their values and going back is
   instant.
 
-Creation order is paint order for widgets with the same z-index. This is why `main.js`
+Creation order is paint order for widgets with the same z-index. This is why `main.ts`
 builds the menu, then the settings screen, then the menu bar, and why the settings footer
 is a second `buildFooter()` pass: the bar is global chrome that must stay above the page.
 
@@ -66,9 +66,9 @@ screen module is a bug, because it survives the next theme and looks wrong in it
 ## 5. One settings row
 
 The row is a caption on the left, a fader in the middle and a readout on the right. The
-numbers come from `Sandbox/scripts/lib/layout.js`, so the row lines up with the title:
+numbers come from `Sandbox/scripts/lib/layout.ts`, so the row lines up with the title:
 
-```js
+```ts
 const slider = new GUI.Slider({
     x: Layout.SLIDER_X,
     y: rowY,

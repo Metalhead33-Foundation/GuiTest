@@ -39,6 +39,7 @@
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
+#include "JS/Wrappers/GUI/JsGuiModels.hpp"
 #include "JS/Wrappers/GUI/JsGuiSplitter.hpp"
 #include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LteSplitter.hpp>
@@ -46,6 +47,7 @@
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
 #include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
+#include "JS/Wrappers/GUI/JsGuiWidget.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
 #include "JS/Wrappers/Io/JsIO.hpp"
 #include "JS/Wrappers/Localization/JsLocalization.hpp"
@@ -753,6 +755,11 @@ void GameSystem::startScript()
 		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiSplitterClass(&ctx, obj, *scriptHost);
+		// The delegation surface: models and composite widgets are implemented by the
+		// script, so they are registered after the concrete controls their children use.
+		JS::RegisterGuiModelClasses(&ctx, obj, *scriptHost);
+		JS::RegisterGuiListBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiWidgetClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -974,6 +981,8 @@ std::string GameSystem::describeGuiState() const
 						entry["type"] = "menu";
 					} else if (dynamic_cast<const Lotte::Gui::Splitter*>(&node) != nullptr) {
 						entry["type"] = "splitter";
+					} else if (dynamic_cast<const Lotte::Gui::ListBox*>(&node) != nullptr) {
+						entry["type"] = "listbox";
 					} else if (dynamic_cast<const Lotte::Gui::ToolTip*>(&node) != nullptr) {
 						entry["type"] = "tooltip";
 					} else if (dynamic_cast<const Lotte::Gui::ScrollBar*>(&node) != nullptr) {

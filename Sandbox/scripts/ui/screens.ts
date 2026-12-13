@@ -4,15 +4,38 @@
 // their state. `addButton` is the one place the click sound is wired in: a disabled
 // entry cannot be clicked, which is the same as "only enabled widgets click".
 
-const GUI = require('GUI');
-const Sound = require('audio/sound');
+import * as GUI from 'GUI';
+import * as Sound from 'audio/sound';
 
-const screens = {
+export interface Screen {
+    widgets: GUI.WidgetHandle[];
+    labels: GUI.Label[];
+}
+
+export const screens: Record<string, Screen> = {
     menu: { widgets: [], labels: [] },
-    settings: { widgets: [], labels: [] }
+    settings: { widgets: [], labels: [] },
+    models: { widgets: [], labels: [] }
 };
 
-function addButton(screen, captionKey, rect, options = {}) {
+export interface Rect {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+
+export interface ButtonEntry {
+    enabled?: boolean;
+    tooltip?: string;
+    tooltipTitle?: string;
+    tooltipIcon?: 'info' | 'warning' | 'error';
+    showTooltipAlways?: boolean;
+    onClick?: () => void;
+}
+
+export function addButton(screen: Screen, captionKey: string, rect: Rect,
+                          options: ButtonEntry = {}): GUI.Button {
     const enabled = options.enabled ?? true;
     const button = new GUI.Button({
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, enabled,
@@ -32,31 +55,27 @@ function addButton(screen, captionKey, rect, options = {}) {
         width: rect.width,
         height: rect.height
     });
+    const handler = options.onClick;
     button.onClick = function () {
         Sound.playClick();
-        if (options.onClick) options.onClick();
+        if (handler) handler();
     };
     screen.widgets.push(button);
     screen.labels.push(caption);
     return button;
 }
 
-function addLabel(screen, options) {
+export function addLabel(screen: Screen, options: GUI.LabelOptions): GUI.Label {
     const label = new GUI.Label(options);
     screen.labels.push(label);
     return label;
 }
 
 /** Shows one screen and hides the other. */
-function showScreen(name) {
+export function showScreen(name: string): void {
     for (const [key, screen] of Object.entries(screens)) {
         const visible = key === name;
         for (const widget of screen.widgets) widget.hidden = !visible;
         for (const label of screen.labels) label.hidden = !visible;
     }
 }
-
-exports.screens = screens;
-exports.addButton = addButton;
-exports.addLabel = addLabel;
-exports.showScreen = showScreen;

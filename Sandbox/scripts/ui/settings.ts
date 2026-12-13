@@ -5,15 +5,21 @@
 // because a window cannot be resized into a new *mode* while it is open, and the hint
 // under the controls says so. Fullscreen is the exception that applies immediately.
 
-const GUI = require('GUI');
-const CONFIG = require('CONFIG');
-const System = require('System');
-const Layout = require('lib/layout');
-const Localization = require('lib/localization');
-const Sound = require('audio/sound');
-const Screens = require('ui/screens');
+import * as GUI from 'GUI';
+import CONFIG = require('CONFIG');
+import System = require('System');
+import * as Layout from 'lib/layout';
+import * as Localization from 'lib/localization';
+import * as Sound from 'audio/sound';
+import * as Screens from 'ui/screens';
 
-const RESOLUTIONS = [
+export interface ResolutionOption {
+    label: string;
+    width: number;
+    height: number;
+}
+
+export const RESOLUTIONS: ResolutionOption[] = [
     { label: '640 x 480', width: 640, height: 480 },
     { label: '800 x 600', width: 800, height: 600 },
     { label: '1280 x 720', width: 1280, height: 720 },
@@ -25,10 +31,10 @@ const RESOLUTIONS = [
 const COMBO_TALL = 40;
 
 let fullscreen = Boolean(CONFIG.Video?.bFullscreen ?? false);
-let fullscreenToggle = null;
+let fullscreenToggle: GUI.CheckBox | null = null;
 
 /** Applies a fullscreen state to the window and keeps the check box in step. */
-function setFullscreen(value) {
+function setFullscreen(value: boolean): void {
     fullscreen = value;
     if (fullscreenToggle !== null) fullscreenToggle.checked = fullscreen;
     try {
@@ -38,13 +44,13 @@ function setFullscreen(value) {
     }
 }
 
-function toggleFullscreen() {
+export function toggleFullscreen(): void {
     setFullscreen(!fullscreen);
 }
 
-function build() {
+export function build(): void {
     const screen = Screens.screens.settings;
-    const rows = [
+    const rows: { label: string; field: Sound.VolumeField; look: 'wedge' | 'gold' | 'plain' }[] = [
         { label: 'settings_volume_master', field: 'master', look: 'wedge' },
         { label: 'settings_volume_music', field: 'music', look: 'gold' },
         { label: 'settings_volume_effects', field: 'effects', look: 'plain' }
@@ -102,7 +108,7 @@ function build() {
             width: Layout.READOUT_WIDTH,
             height: Layout.ROW_HEIGHT
         });
-        slider.onChange = function (value) {
+        slider.onChange = function (value: number) {
             Sound.volumes[row.field] = value;
             readout.text = `${Math.round(value * 100)}%`;
             Sound.applyVolumes();
@@ -139,7 +145,7 @@ function build() {
         });
         // The mode is read once, when the window is created, so the choice is stored and
         // the hint below says when it takes effect.
-        combo.onChange = function (index) {
+        combo.onChange = function (index: number) {
             const choice = RESOLUTIONS[index];
             if (choice === undefined) return;
             try {
@@ -167,7 +173,7 @@ function build() {
         });
         // Unlike the resolution this applies immediately: the window can go fullscreen
         // without being recreated, and the scene refits its canvas afterwards.
-        fullscreenToggle.onChange = function (checked) {
+        fullscreenToggle.onChange = function (checked: boolean) {
             setFullscreen(checked);
         };
         screen.widgets.push(fullscreenToggle);
@@ -178,26 +184,26 @@ function build() {
     // The player's name. `GUI.TextInput` is the editable field the scene paints through
     // the label/text pass and feeds from the window's key and text events; the theme
     // frames it with `frame_text`. `onChange` writes the name into the configuration.
-    const NAME_Y = rowY + COMBO_TALL + 56;
+    const nameY = rowY + COMBO_TALL + 56;
     Screens.addLabel(screen, {
         key: 'settings_player_name',
         role: 'label',
         align: 'right',
         x: Layout.MARGIN,
-        y: NAME_Y,
+        y: nameY,
         width: Math.max(Layout.SLIDER_X - Layout.MARGIN - Layout.MARGIN, 120),
         height: 24
     });
     try {
         const field = new GUI.TextInput({
             x: Layout.SLIDER_X,
-            y: NAME_Y - 6,
+            y: nameY - 6,
             width: Layout.UI.width - Layout.SLIDER_X - Layout.MARGIN,
             height: 44,
             placeholder: Localization.t('settings_field_hint'),
             text: CONFIG.Game?.sPlayerName ?? ''
         });
-        field.onChange = function (value) {
+        field.onChange = function (value: string) {
             try {
                 System.setConfig('Game', 'sPlayerName', value);
             } catch (error) {
@@ -215,9 +221,10 @@ function build() {
 // reference captures were taken with it created before the back button and the
 // splitter. Keeping that order keeps the scene's widget list - and therefore a
 // headless `state` capture - identical.
-function buildFooter() {
+export function buildFooter(): void {
     const screen = Screens.screens.settings;
-    const NAME_Y = Layout.FIRST_SETTINGS_ROW + 3 * Layout.SETTINGS_ROW_PITCH + COMBO_TALL + 56;
+    const nameY = Layout.FIRST_SETTINGS_ROW + 3 * Layout.SETTINGS_ROW_PITCH + COMBO_TALL + 56;
+
 
     // The one setting that cannot take effect before the window is recreated says so,
     // right under the controls it applies to.
@@ -225,12 +232,12 @@ function buildFooter() {
         key: 'settings_restart',
         role: 'placeholder',
         x: Layout.MARGIN,
-        y: NAME_Y + 50,
+        y: nameY + 50,
         width: Layout.UI.width - 2 * Layout.MARGIN,
         height: 20
     });
     Screens.addButton(screen, 'menu_back',
-        { x: Layout.COLUMN_X, y: NAME_Y + 78, width: Layout.BUTTON_WIDTH, height: Layout.BUTTON_HEIGHT },
+        { x: Layout.COLUMN_X, y: nameY + 78, width: Layout.BUTTON_WIDTH, height: Layout.BUTTON_HEIGHT },
         { enabled: true, onClick: () => Screens.showScreen('menu') });
 
     // The splitter demo: two labelled panes and a draggable divider, filling the bottom
@@ -254,9 +261,4 @@ function buildFooter() {
         print(`Splitter unavailable: ${error}`);
     }
 }
-
-exports.RESOLUTIONS = RESOLUTIONS;
-exports.build = build;
-exports.buildFooter = buildFooter;
-exports.toggleFullscreen = toggleFullscreen;
 

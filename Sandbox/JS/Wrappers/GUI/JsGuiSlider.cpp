@@ -115,12 +115,19 @@ bool js_gui_slider_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &SliderClass.protoClass, *SliderClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Lotte::Gui::Slider>(slider));
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(slider.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		// The handler exists before the widget reaches the scene, so no drag can land
 		// on an object whose property is not there yet.
 		JS::RootedValue undefined(cx, JS::UndefinedValue());
 		JS_DefineProperty(cx, object, "onChange", undefined, JSPROP_ENUMERATE | JSPROP_PERMANENT);
 		connectSignalToJS(cx, object, "onChange", slider->valueChanged);
-		host->gui->addSlider(slider);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addSlider(slider);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -256,7 +263,7 @@ void RegisterGuiSliderClass(JSContext* cx, const JS::HandleObject& global, Sandb
 	SliderClass.protoClass.name = "Slider";
 	// Foreground finalization: the finalizer releases a shared widget whose signal
 	// owns a JavaScript root.
-	SliderClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	SliderClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	SliderClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &SliderClass.protoClass));
 	SliderClass.ps.push_back(JS_PSGS("value", js_slider_get_value, js_slider_set_value,

@@ -92,16 +92,32 @@ The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended t
 
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
-`scripts/main.js` is the composition root: it requires the modules under `scripts/` and
-calls their builders in the order the scene expects. `lib/` holds the localization and
-canvas helpers, `audio/` owns the click sound, the music and the three volumes, and `ui/`
-builds the menu, the settings screen and the menu bar. The menu (New Game, Load Game,
-Settings, Credits, Exit), its localization keys, the settings screen with its three volume
-sliders, its resolution drop-down, its fullscreen check box and its player-name field, the
-persistent Game/View/Help menu bar with submenus, the tooltip on the Settings button and the
-splitter are declared in those modules; the engine half only provides services, and
-`GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
-[`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module contract and a worked example.
+The script sources are **TypeScript**, compiled offline into the CommonJS modules
+`JS::Core` loads. `scripts/main.ts` is the composition root: it imports the modules under
+`scripts/` and calls their builders in the order the scene expects. `lib/` holds the
+localization and canvas helpers, `audio/` owns the click sound, the music and the three
+volumes, `ui/` builds the menu, the settings screen, the models screen and the menu bar, and
+`scripts/types/*.d.ts` is the handwritten declaration of the native surface (`GUI`,
+`System`, `Audio`, `CONFIG`, `Localization`, `IO`, `random`, `print`). The menu (New Game,
+Load Game, Settings, Credits, Exit), its localization keys, the settings screen with its
+three volume sliders, its resolution drop-down, its fullscreen check box and its
+player-name field, the persistent Game/View/Help menu bar with submenus, the tooltip on the
+Settings button and the splitter are declared in those modules; the engine half only
+provides services, and `GameSystem` contains neither a caption nor a demo song path, a
+volume or an MML string.
+
+`Sandbox.pro` runs `tsc` into the shadow build's `scripts/` directory; there is no
+copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
+`typescript`, a `tsc` on `PATH` is the fallback, and `qmake Sandbox.pro TSC=/path/to/tsc`
+overrides both. `npm run typecheck` runs the same project with `--noEmit`.
+
+The **Help > Models** screen is the delegation demo. Its list is a `GUI.ListModel`: a native
+`AbstractListModel` whose every virtual call lands in the screen's closures, and whose
+"Reverse the rows" button mutates the array and calls `model.reset()`. Below it is a
+`GUI.Widget` composed of a `TextInput` and two `CheckBox`es created with `attach: false`;
+the scene sees one widget and forwards its clicks to the child under the pointer.
+[`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module/build contract;
+[`docs/gui/DELEGATION.md`](../docs/gui/DELEGATION.md) is the model/composite bridge.
 
 The drop-down is the sandbox's proof that a control can escape its rectangle: the combo box is a
 30-pixel header, and opening it hands a `ListBox` to the scene's pop-up surface
@@ -663,7 +679,7 @@ endFrame     -> EndFrame + Present, swapBuffers, processCommandQueue
 
 The face is loaded from `[Graphics] sFont` through the PhysFS `Elv::Io::System` (mount its
 directory, or point `sFont` at a virtual path). The text itself is whatever the script passes to
-`System.setRichText(...)`: `main.js` builds an MML document from `CONFIG`, so the family/weight
+`System.setRichText(...)`: the menu modules build an MML document from `CONFIG`, so the family/weight
 lookup, bold/italic/underline/strike/colour tags and the SDF atlas are all exercised by content that
 lives in the script, not in the binary. A missing font logs `Text disabled: ...` and leaves the
 cursor path working; a script that calls `setRichText` without a font gets a JavaScript exception it
@@ -676,7 +692,7 @@ path still runs when the binary is started from the build directory.
 
 | Input | Effect |
 |---|---|
-| Mouse motion / click | Moves the cursor; the cursor's origin point (hotspot) is what lands on the pointer. The window system's pointer is hidden while the window is focused, so only the engine cursor is visible. The same position is hit-tested against the script's buttons: hover swaps their visual state and a completed click runs the button's `onClick`. In `main.js` that handler switches the music on and off and rewrites the status line, so one click exercises the GUI, the audio and the text path together |
+| Mouse motion / click | Moves the cursor; the cursor's origin point (hotspot) is what lands on the pointer. The window system's pointer is hidden while the window is focused, so only the engine cursor is visible. The same position is hit-tested against the script's buttons: hover swaps their visual state and a completed click runs the button's `onClick`. The handlers live in the `ui/` modules; a click plays the click sound and runs the entry's handler, so one click exercises the GUI, the audio and the text path together |
 | `Tab` | Cycles the loaded cursors (`wodmouse.png`: upper-left arrow, `hourglass2.png`: center-intended hourglass) |
 | `1`-`9` | Sets the active cursor's anchor in enum order: TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight. Each change logs the re-resolved hotspot |
 | `Esc` | Quits |
