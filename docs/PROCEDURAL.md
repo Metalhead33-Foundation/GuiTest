@@ -318,6 +318,15 @@ analytic `SdfFunction` - which is what makes the whole `LteSdf` vocabulary avail
 payload source. `iconGlyphShape()` is the stock symbol library, and `shapeSdf()` turns the
 same contours back into an analytic field, so a glyph has one representation and two forms.
 
+**The sign convention is the seam where a bug hides.** An `SdfFunction` is negative inside; an
+encoded payload is positive inside, `0.5` being the contour. The bust icon was the proof: the
+analytic rasteriser passed the field through unflipped, so every analytic shape came out as its
+own *outline* - a head and a pair of shoulders drawn as two rings, and the two analytic plates
+drawing as frames - while the polygon rasteriser, which computes a positive-inside distance
+directly, was correct. The fix is one negation in `rasteriseIconSdf`, and
+`[procedural][icon]` now pins the polarity by rasterising the same square both ways and
+comparing the fields instead of trusting either.
+
 **The payload can also arrive as an asset.** `toStoredVectorImage()` writes a payload into a
 FontPacker `WODI` container, and `iconSdfFromStoredVectorImage()` /
 `iconSdfFromStoredCharacter()` read one back - through `Gfx::decodeImagePayload()`, the single
@@ -361,6 +370,13 @@ front face be the *flat pipeline's own output* pasted into a stone material. The
 `Euph::Util::Noise` (gradient fBm for the grain, one fine lattice for the tooth), the dish is
 the plate layer's own field, and the emblem is composited additively into the albedo plus an
 emissive bleed - the three-part inlay claude described.
+
+**The sheets the references shipped are reproducible.** `Sandbox --icons` rebuilds claude's
+cube, flat, mini and combined atlas sheets and grok's seven looks with this pipeline and writes
+them as PNG next to the working directory, and `Sandbox/IconDemo` is compiled into the test
+suite as well (`[procedural][icon][catalogue]`), which renders every entry of both catalogues.
+The comparison against `forceicons2` is therefore a matter of looking at two images, while the
+catalogue itself - glyph, style, palette, sheet layout - is checked by the gate.
 
 What the port deliberately does not do:
 

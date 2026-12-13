@@ -409,7 +409,12 @@ IconSdfImage rasteriseIconSdf(const SdfFunction& shape, const IconSdfRasterSetti
 		for (std::uint32_t x = 0; x < grid.processing; ++x) {
 			const glm::dvec2 point = texelToContent(grid, x, y);
 			const float distance = shape(glm::fvec2(point));
-			const float texels = distance * static_cast<float>(grid.contentStored);
+			// Two sign conventions meet here: an `SdfFunction` is negative inside, while the
+			// encoded payload (and `encodeDistance`) is positive inside. Feeding the field in
+			// unflipped turns every analytic shape into its own outline - which is exactly how
+			// the bust icon came out as two rings instead of a silhouette.
+			const float positiveInside = -distance;
+			const float texels = positiveInside * static_cast<float>(grid.contentStored);
 			accumulated[std::size_t(y / grid.factor) * grid.size + x / grid.factor] +=
 				encodeDistance(texels, grid.range);
 		}

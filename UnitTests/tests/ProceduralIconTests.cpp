@@ -9,6 +9,7 @@
  * actually removing pixels rather than merely being listed.
  */
 #include <catch2/catch_test_macros.hpp>
+#include <Sandbox/IconDemo.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteGuiMaterials.hpp>
 #include <Lotte/Procedural/LteIconGlyphs.hpp>
@@ -151,8 +152,82 @@ TEST_CASE("Icon payload: a grey field is inside at the centre and outside at the
 			view.sampleSharp(glm::fvec2(1.0f, 16.0f)));
 }
 
+TEST_CASE("Icon payload: an analytic field rasterises with the same polarity as a contour",
+		  "[procedural][icon]")
+{
+	// An `SdfFunction` is negative inside; an encoded payload is positive inside. The bust
+	// icon caught this the hard way - it came out as the *outline* of a bust - so the two
+	// rasterisers are compared here instead of trusted.
+	IconSdfRasterSettings settings;
+	settings.size = 32;
+	settings.padding = 4;
+	settings.supersample = 1;
+	const IconSdfImage analytic = rasteriseIconSdf(
+		roundedBox(glm::fvec2(0.12f), glm::fvec2(0.88f), 0.08f), settings);
+	REQUIRE(analytic.isValid());
+	REQUIRE(analytic.format() == IconSdfFormat::Grey8);
+	// Filled in the middle, empty in the corner, and the interior is a real distance rather
+	// than the plateau an inverted field would give at the edge.
+	REQUIRE(analytic.view().sampleSharp(glm::fvec2(16.0f, 16.0f)) > 0.6f);
+	REQUIRE(analytic.view().sampleSharp(glm::fvec2(1.5f, 1.5f)) < 0.45f);
+
+	// The same square as a contour: the two fields have to agree where they are sampled. The
+	// probes avoid the corners, which is the one place a rounded box and a sharp polygon are
+	// allowed to differ.
+	const IconShape square = { { glm::fvec2(0.12f, 0.12f), glm::fvec2(0.88f, 0.12f),
+								 glm::fvec2(0.88f, 0.88f), glm::fvec2(0.12f, 0.88f) } };
+	const IconSdfImage contour = rasteriseIconShape(square, settings);
+	REQUIRE(contour.isValid());
+	for (const glm::fvec2 probe : { glm::fvec2(16.0f, 16.0f), glm::fvec2(8.8f, 16.0f),
+									glm::fvec2(16.0f, 23.2f), glm::fvec2(4.5f, 4.5f) }) {
+		CAPTURE(probe.x, probe.y);
+		REQUIRE(std::fabs(analytic.view().sampleSharp(probe) -
+						  contour.view().sampleSharp(probe)) < 0.05f);
+	}
+}
+
+TEST_CASE("Icon payload: the bust shapes are solid silhouettes, not outlines",
+		  "[procedural][icon][catalogue]")
+{
+	// The demo's own bust payload (the head and shoulders the reference built from a closed
+	// form), sampled at the head and at the shoulder: both are inside, the gap between the
+	// head and the shoulder box is not.
+	Sandbox::IconPayloads payloads(48, IconSdfFormat::MsdfaRgba8, 1);
+	const std::vector<Sandbox::IconDemoEntry> mini =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Mini, 24);
+	const Sandbox::IconDemoEntry* bust = nullptr;
+	for (const Sandbox::IconDemoEntry& entry : mini) {
+		if (entry.name.find("bust") != std::string::npos) {
+			bust = &entry;
+			break;
+		}
+	}
+	REQUIRE(bust != nullptr);
+	REQUIRE(!bust->spec.layers.empty());
+	const IconSdfView field = bust->spec.layers.back().field;
+	REQUIRE(field.isValid());
+	// Content coordinates of the head (0.5, 0.36) and of a shoulder corner (0.25, 0.88),
+	// mapped through the payload's padding block into texels.
+	const IconSdfMetrics& metrics = field.metrics;
+	const auto texelOf = [&](glm::fvec2 content) {
+		const glm::fvec2 uv = metrics.contentToUv(content);
+		return glm::fvec2(uv.x * float(field.width), uv.y * float(field.height));
+	};
+	const float head = field.sampleSharp(texelOf(glm::fvec2(0.5f, 0.36f)));
+	const float shoulder = field.sampleSharp(texelOf(glm::fvec2(0.30f, 0.86f)));
+	// Above the head and beside the shoulders: the two places a silhouette is not.
+	const float above = field.sampleSharp(texelOf(glm::fvec2(0.5f, 0.10f)));
+	const float beside = field.sampleSharp(texelOf(glm::fvec2(0.06f, 0.86f)));
+	CAPTURE(head, shoulder, above, beside);
+	REQUIRE(head > 0.5f);
+	REQUIRE(shoulder > 0.5f);
+	REQUIRE(above < 0.5f);
+	REQUIRE(beside < 0.5f);
+}
+
 TEST_CASE("Icon payload: the MSDF payload keeps its channels and its smooth alpha",
 		  "[procedural][icon]")
+
 {
 	const IconSdfImage image = makePayload(IconGlyph::Star5, 32, IconSdfFormat::MsdfaRgba8);
 	REQUIRE(image.isValid());
@@ -620,5 +695,93 @@ TEST_CASE("Gui atlas: an emblem from a stored vector image lands in its element"
 	REQUIRE(emblemPanel != nullptr);
 	REQUIRE(plainPanel->width == emblemPanel->width);
 	REQUIRE(rectsEqual(*plainPanel, *emblemPanel));
+}
+
+
+TEST_CASE("Icon catalogue: both reference sets render every icon and compose into sheets",
+		  "[procedural][icon][catalogue]")
+{
+	// The Sandbox's `--icons` catalogue, rendered small: this is the automated half of that
+	// smoke test, so a broken glyph, style or palette fails here instead of producing a blank
+	// sheet somebody has to notice by eye.
+	Sandbox::IconPayloads payloads(48, IconSdfFormat::MsdfaRgba8, 1);
+
+	const std::vector<Sandbox::IconDemoEntry> cubes =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Cube, 64);
+	const std::vector<Sandbox::IconDemoEntry> flat =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 64);
+	const std::vector<Sandbox::IconDemoEntry> mini =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Mini, 24);
+	const std::vector<Sandbox::IconDemoEntry> grok = Sandbox::grokCatalogue(payloads);
+
+	// claude's sheets were 20, 20 and 120 icons; grok's demo wrote seven.
+	REQUIRE(cubes.size() == 20);
+	REQUIRE(flat.size() == 20);
+	REQUIRE(mini.size() == 120);
+	REQUIRE(grok.size() == 7);
+
+	// Every name is distinct, which is what the sheets and the report are keyed by.
+	std::vector<std::string> names;
+	for (const auto* set : { &cubes, &flat, &mini, &grok })
+		for (const Sandbox::IconDemoEntry& entry : *set) names.push_back(entry.name);
+	std::sort(names.begin(), names.end());
+	REQUIRE(std::adjacent_find(names.begin(), names.end()) == names.end());
+
+	// Every icon of every set draws something, at the size it asked for.
+	for (const auto* set : { &cubes, &flat, &mini, &grok }) {
+		for (const Sandbox::IconDemoEntry& entry : *set) {
+			CAPTURE(entry.name, entry.reference);
+			const Lotte::Gfx::Rgba8Image icon = Sandbox::renderEntry(entry);
+			REQUIRE(icon.getDimensions().width == entry.settings.size);
+			REQUIRE(icon.getDimensions().height == entry.settings.size);
+			REQUIRE(coveredFraction(icon) > 0.1);
+		}
+	}
+
+	// claude's special kinds really used the payload API: the striped wedge carries a `Cut`
+	// layer and the bust is an analytic rasterisation rather than a stock glyph. (A sheet may
+	// name the same kind twice - claude's star did - so the entries are found by kind.)
+	const auto findLike = [](const std::vector<Sandbox::IconDemoEntry>& set,
+							 std::string_view fragment) {
+		for (const Sandbox::IconDemoEntry& entry : set) {
+			if (entry.name.find(fragment) != std::string::npos) return &entry;
+		}
+		return static_cast<const Sandbox::IconDemoEntry*>(nullptr);
+	};
+	const Sandbox::IconDemoEntry* stripes = findLike(flat, "wedge_stripes");
+	REQUIRE(stripes != nullptr);
+	// plate, glyph and the carved stripes.
+	REQUIRE(stripes->spec.layers.size() == 3);
+	REQUIRE(stripes->spec.layers.back().role == IconLayerRole::Cut);
+	// claude's bust kind only appears on the mini sheet, which is where its demo used it.
+	const Sandbox::IconDemoEntry* bust = findLike(mini, "bust");
+	REQUIRE(bust != nullptr);
+	REQUIRE_FALSE(bust->spec.layers.empty());
+
+	// The sheets: a grid of the requested cell size, and the mini sheet's x3 enlargement.
+	const Lotte::Gfx::Rgba8Image sheet = Sandbox::composeSheet(flat, 4, 64, glm::fvec4(0.0f));
+	REQUIRE(sheet.getDimensions().width == 4 * 64);
+	REQUIRE(sheet.getDimensions().height == 5 * 64);
+	REQUIRE(coveredFraction(sheet) > 0.1);
+	// Every cell carries its icon: a placement bug would leave one of them empty.
+	for (std::uint32_t row = 0; row < 5; ++row) {
+		for (std::uint32_t column = 0; column < 4; ++column) {
+			std::size_t covered = 0;
+			for (std::uint32_t y = 0; y < 64; ++y) {
+				for (std::uint32_t x = 0; x < 64; ++x) {
+					const std::size_t index =
+						std::size_t(row * 64 + y) * sheet.getDimensions().width + column * 64 + x;
+					if (sheet.getPixels()[index].a > 8) ++covered;
+				}
+			}
+			CAPTURE(row, column);
+			REQUIRE(covered > std::size_t(64 * 64 / 10));
+		}
+	}
+	const Lotte::Gfx::Rgba8Image enlarged = Sandbox::upscaleNearest(
+		Sandbox::composeSheet(mini, 20, 32, glm::fvec4(0.0f)), 3);
+	REQUIRE(enlarged.getDimensions().width == 20 * 32 * 3);
+	REQUIRE(enlarged.getDimensions().height == 6 * 32 * 3);
+	REQUIRE(Sandbox::composeSheet({}, 4, 64, glm::fvec4(0.0f)).getDimensions().width == 0);
 }
 

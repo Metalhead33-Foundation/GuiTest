@@ -80,6 +80,10 @@ SOURCES += ../Sandbox/GuiScene.cpp
 # The demonstration level reader is a parser like the theme and localization loaders: it is
 # compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
 SOURCES += ../Sandbox/BspLevel.cpp
+# The icon catalogue behind `Sandbox --icons`: rendering claude's and grok's sheets is a
+# smoke test of the icon port, and compiling the real catalogue here means
+# "[procedural][icon][catalogue]" exercises the demo's own data instead of a copy of it.
+SOURCES += ../Sandbox/IconDemo.cpp
 # The SPIR-V node graph serializer is JSON, so it lives in the Sandbox by the same rule;
 # the round-trip test compiles the real codec instead of a copy of it.
 SOURCES += ../Sandbox/SpirvGraphJson.cpp

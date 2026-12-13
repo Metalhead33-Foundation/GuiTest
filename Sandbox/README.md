@@ -477,6 +477,50 @@ the plain structs of `Lotte/Gui/Core/LteThemeDefinition.hpp`, and every fixed vo
 name tables instead of a string map. The rules are recorded in
 [`../docs/PROCEDURAL.md`](../docs/PROCEDURAL.md).
 
+## The icon demo (`--icons`)
+
+```sh
+cd build/Desktop-Debug/Sandbox
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons
+LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --icons /tmp/icon_out
+```
+
+The icon port's smoke test, and the same kind of terminal-only path as `--theme`: it reads
+nothing, needs no window, GPU or audio device, and writes PNGs into `icon_out` (or the directory
+named after the flag). It rebuilds the sheets the two reference generators shipped, so the port
+can be compared against `AI_Archives/forceicons2/claude` and `.../grok` by eye:
+
+| Sheet | What it is | Reference |
+|---|---|---|
+| `claude_cubes.png` | 20 ray-cast stone cubes with a glowing inlay, 128 px | `claude/cubes.png` |
+| `claude_flat.png` | the same 20 icons as patterned badges, 128 px | `claude/flat.png` |
+| `claude_mini.png` | 120 status icons at 32 px, six rows of twenty | `claude/mini.png` |
+| `claude_mini_x3.png` | the mini sheet at three times the size | `claude/mini_x3.png` |
+| `claude_atlas.png` | the three sheets stacked on one white 1024x832 sheet | `claude/atlas.png` |
+| `grok_sheet.png` | the plate-and-glow set, the flat bolt and the tech diamond | `grok/icon_*.tga` |
+
+The catalogue is claude's sixteen glyph kinds (`pinwheel`, `claw`, `flower`, `bolt`,
+`bolt_claw`, `spire`, `cross`, `cross_spikes`, `ring`, `eye`, `star`, `gear`, `wedge`,
+`chevrons`, `wedge_stripes`, `bust`) on its four themes, and grok's seven looks. Three kinds
+exercise the payload API instead of a new glyph: the pinwheel is the stock flower, the striped
+wedge is a stock wedge with a contour-built `Cut` layer, and the bust is an `LteSdf` union
+rasterised through `rasteriseIconSdf`.
+
+```text
+claude flat: 20 icon(s)
+  flat_00_pinwheel_crimson   claude 128 px   83.4% covered
+  flat_01_claw_crimson       claude 128 px   89.2% covered
+  ...
+claude_flat.png         512x640  -> icon_out/claude_flat.png
+claude_atlas.png       1024x832  -> icon_out/claude_atlas.png
+icon demo: every icon rendered
+```
+
+The per-icon coverage line is the smoke test's own gate: a style that draws nothing reports a
+low fraction and makes the run exit non-zero. The same catalogue is compiled into `UnitTests`
+(`[procedural][icon][catalogue]`), which renders every entry of both sets, so the sheets are a
+manual comparison and the data path is an automated one.
+
 ### The theme drives the sandbox, not only the CLI
 
 `GameSystem::startTheme()` runs the same load path before the script starts: it reads
