@@ -626,6 +626,18 @@ bool js_gui_list_box_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		rect.size.y = static_cast<float>(numberProperty(cx, options, "height", 160.0));
 		host->gui->setCanvasRect(*listBox, rect);
 		listBox->setHidden(boolProperty(cx, options, "hidden", false));
+		JS::RootedValue overflowValue(cx);
+		if (JS_GetProperty(cx, options, "overflow", &overflowValue)
+			&& overflowValue.isString()) {
+			const std::string policy = JsToNativeString(cx, overflowValue.toString());
+			if (policy == "truncate") {
+				listBox->setOverflowPolicy(Lotte::Gui::ListOverflow::Truncate);
+			} else if (policy == "expand") {
+				listBox->setOverflowPolicy(Lotte::Gui::ListOverflow::Expand);
+			} else {
+				listBox->setOverflowPolicy(Lotte::Gui::ListOverflow::Scroll);
+			}
+		}
 		if (host->theme != nullptr) {
 			listBox->setTheme(host->theme);
 		}
@@ -685,6 +697,44 @@ bool js_gui_list_box_set_hidden(JSContext* cx, unsigned argc, JS::Value* vp)
 		(void)cx;
 		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 		listBoxFromThis(args)->setHidden(args.get(0).toBoolean());
+		args.rval().set(args.get(0));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief The script name of an overflow policy.
+const char* overflowName(Lotte::Gui::ListOverflow policy) noexcept
+{
+	switch (policy) {
+		case Lotte::Gui::ListOverflow::Truncate: return "truncate";
+		case Lotte::Gui::ListOverflow::Expand: return "expand";
+		case Lotte::Gui::ListOverflow::Scroll:
+		default: return "scroll";
+	}
+}
+
+/// @brief `box.overflow`.
+bool js_gui_list_box_get_overflow(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		const char* name = overflowName(listBoxFromThis(args)->overflowPolicy());
+		args.rval().setString(JS_NewStringCopyZ(cx, name));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `box.overflow = 'scroll' | 'truncate' | 'expand'`.
+bool js_gui_list_box_set_overflow(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		const std::string policy = args.get(0).isString()
+			? JsToNativeString(cx, args.get(0).toString()) : std::string("scroll");
+		listBoxFromThis(args)->setOverflowPolicy(
+			policy == "truncate" ? Lotte::Gui::ListOverflow::Truncate
+			: policy == "expand" ? Lotte::Gui::ListOverflow::Expand
+			: Lotte::Gui::ListOverflow::Scroll);
 		args.rval().set(args.get(0));
 		return true;
 	}, cx, argc, vp);
@@ -788,6 +838,8 @@ void RegisterGuiListBoxClass(JSContext* cx, const JS::HandleObject& global,
 	ListBoxClass.ps.push_back(JS_PSG("index", js_gui_list_box_get_index, JSPROP_ENUMERATE));
 	ListBoxClass.ps.push_back(JS_PSGS("hidden", js_gui_list_box_get_hidden,
 		js_gui_list_box_set_hidden, JSPROP_ENUMERATE));
+	ListBoxClass.ps.push_back(JS_PSGS("overflow", js_gui_list_box_get_overflow,
+		js_gui_list_box_set_overflow, JSPROP_ENUMERATE));
 	ListBoxClass.ps.push_back(JS_PS_END);
 	ListBoxClass.static_ps.push_back(JS_PS_END);
 	ListBoxClass.fs.push_back(JS_FN("remove", js_gui_list_box_remove, 0, 0));

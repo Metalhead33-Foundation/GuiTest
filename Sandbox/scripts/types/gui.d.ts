@@ -323,6 +323,8 @@ export interface ListBoxOptions extends CanvasRect {
     hidden?: boolean;
     model?: ItemModel;
     selected?: number;
+    /** What to do when the rows are taller than the box; default `'scroll'`. */
+    overflow?: 'scroll' | 'truncate' | 'expand';
 }
 
 /** A vertical list driven by a script-implemented model. */
@@ -330,6 +332,7 @@ export class ListBox implements WidgetHandle {
     model: ItemModel | null;
     readonly index: number;
     hidden: boolean;
+    overflow: 'scroll' | 'truncate' | 'expand';
     constructor(options?: ListBoxOptions);
     remove(): void;
 }

@@ -1,5 +1,5 @@
 {
-    "//": "Drives the two delegation paths: Help > Models opens a script-implemented ListModel in a native ListBox and a composite widget (TextInput + two CheckBoxes), the stepper is clicked twice, then the model's rows are reversed.",
+    "//": "Drives the two delegation paths and the list overflow policies: Help > Models opens a script-implemented ListModel in a native ListBox and a composite widget (TextInput + two CheckBoxes). End scrolls the list, the truncate check box pins it back to the top, the stepper is clicked twice, then the model's rows are reversed.",
     "steps": [
         { "wait": 30 },
         { "state": "01-menu" },
@@ -14,6 +14,23 @@
         { "wait": 8 },
         { "state": "02-models" },
         { "frame": "02-models" },
+
+        { "click": [100, 130] },
+        { "wait": 2 },
+        { "press": "end" },
+        { "wait": 5 },
+        { "state": "02a-scrolled" },
+        { "frame": "02a-scrolled" },
+
+        { "click": [142, 339] },
+        { "wait": 5 },
+        { "state": "02b-truncated" },
+        { "frame": "02b-truncated" },
+
+        { "click": [142, 339] },
+        { "wait": 5 },
+        { "state": "02c-restored" },
+        { "frame": "02c-restored" },
 
         { "click": [208, 296] },
         { "wait": 3 },

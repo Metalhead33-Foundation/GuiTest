@@ -42,4 +42,5 @@ l_english:
  models_title:0 "Models and composites"
  models_hint:0 "The list is a script-implemented model; the stepper is a widget composed of native controls."
  models_reverse:0 "Reverse the rows"
+ models_truncate:0 "Truncate to the viewport"
  credits_thanks:0 "Thank you for playing."

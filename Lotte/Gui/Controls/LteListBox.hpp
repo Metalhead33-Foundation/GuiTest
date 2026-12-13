@@ -31,6 +31,15 @@
  * separate signal from `currentChanged`: a combo box wants "the arrow moved" and "the user
  * committed" to be different events, and so does a dialog that opens on double-click.
  *
+ * @section lte_listbox_overflow Overflow
+ *
+ * Row geometry is always computed in full; @ref Lotte::Gui::ListOverflow decides how much of it
+ * reaches the screen. `Scroll` (the default) clips the rows to the content rectangle and lets the
+ * wheel and keys move the viewport, `Truncate` clips and draws only complete rows while pinning the
+ * viewport to the top, and `Expand` is the legacy unclipped mode for a host that deliberately
+ * overdraws. The clip is what keeps a partially visible last row's glyphs inside the frame; a
+ * renderer without a scissor falls back to skipping that row rather than spilling it.
+ *
  * @section lte_listbox_theme Theme
  *
  * The frame and the rows are drawn from `ThemeElement::TableView`, asked for in three states: idle
@@ -76,6 +85,39 @@ enum class SelectionMode : std::uint8_t {
 	One,          /**< One row at a time, which is what a combo box's drop-down needs. */
 	MultiSimple,  /**< Any number of rows: a press toggles the row under it. */
 	MultiExtended /**< Shift extends a range from the anchor, Control toggles, a plain press picks one. */
+};
+
+/**
+ * @brief What a list does when its rows are taller than its viewport.
+ *
+ * The row geometry always exists in full; the policy only decides how much of it reaches the
+ * screen. Every mode is a property of the list rather than of the caller, so a combo box's
+ * drop-down, a form's list and a debug dump can share one control.
+ */
+enum class ListOverflow : std::uint8_t {
+	/**
+	 * @brief Clip to the content rectangle and let the wheel/keys scroll.
+	 *
+	 * The last row may be partially visible as a clipped highlight, but its content is withheld:
+	 * the text pass has no scissor of its own, so a glyph centred in the sliver would leave the
+	 * list. This is the ordinary list.
+	 */
+	Scroll,
+	/**
+	 * @brief Clip and draw only the rows that fit completely.
+	 *
+	 * The viewport never moves: `topIndex()` stays zero and the wheel is not consumed. A list
+	 * that is a status readout rather than a browser wants this, because it cannot silently
+	 * hide a row behind a scroll position nobody told the user about.
+	 */
+	Truncate,
+	/**
+	 * @brief Legacy behaviour: no clip, so a partial row can paint over its neighbours.
+	 *
+	 * Kept for a host that deliberately overdraws (a marquee, a debug overlay). It is never the
+	 * default, because the text of an ordinary list must not leave the list's rectangle.
+	 */
+	Expand
 };
 
 /** @brief The look a list falls back to when no theme covers it. */
@@ -247,6 +289,15 @@ public:
 	int topIndex() const noexcept { return top; }
 	/** @brief Scrolls so @p index is the first visible row, clamped. */
 	void setTopIndex(int index);
+	/** @brief How the list treats content taller than its viewport. */
+	ListOverflow overflowPolicy() const noexcept { return overflow; }
+	/**
+	 * @brief Replaces the overflow policy.
+	 *
+	 * Switching to @ref ListOverflow::Truncate re-clamps the viewport to its top, because a
+	 * truncated list has no scroll position to preserve. The other two modes keep it.
+	 */
+	void setOverflowPolicy(ListOverflow value);
 	/** @brief True when rows flow top-to-bottom and then into the next column. */
 	bool multiColumn() const noexcept { return multiColumnMode; }
 	/** @brief Enables flowing columns; the viewport keeps its row pitch and uses style.columnWidth. */
@@ -488,6 +539,8 @@ private:
 	int current = -1;
 	/** @brief The first fully visible row. */
 	int top = 0;
+	/** @brief What happens when the rows are taller than the viewport. */
+	ListOverflow overflow = ListOverflow::Scroll;
 	/** @brief True when rows flow into columns instead of one vertical strip. */
 	bool multiColumnMode = false;
 	/** @brief First visible column in MultiColumn mode. */

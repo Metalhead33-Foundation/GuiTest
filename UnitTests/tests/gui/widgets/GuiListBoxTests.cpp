@@ -77,6 +77,100 @@ TEST_CASE("A list box derives its viewport from the rectangle and the row pitch"
 	CHECK(list.topIndex() == 0);
 }
 
+TEST_CASE("A list overflow policy chooses scroll, truncation or legacy overdraw", "[gui][list][overflow]")
+{
+	ListBox list;
+	configure(list);
+	CHECK(list.overflowPolicy() == ListOverflow::Scroll);
+	list.setTopIndex(4);
+	CHECK(list.topIndex() == 4);
+
+	list.setOverflowPolicy(ListOverflow::Truncate);
+	CHECK(list.topIndex() == 0);
+	CHECK(list.maximumTopIndex() == 0);
+	list.setTopIndex(5);
+	CHECK(list.topIndex() == 0);
+	// A truncated list does not consume the wheel: an enclosing scroll area still gets it.
+	CHECK_FALSE(list.onWheel(1.0f, rowPoint(list, 0)));
+
+	list.setOverflowPolicy(ListOverflow::Expand);
+	CHECK(list.maximumTopIndex() == 7);
+	list.setTopIndex(4);
+	CHECK(list.topIndex() == 4);
+	CHECK(list.onWheel(1.0f, rowPoint(list, 0)));
+}
+
+TEST_CASE("A clipped list keeps every row text inside its content rectangle", "[gui][list][overflow]")
+{
+	class ClipRenderer : public GuiRenderer {
+	public:
+		std::vector<Lotte::Gfx::PixelRect> clips;
+		int pops = 0;
+		bool supportsClipping() const noexcept override { return true; }
+		void pushClip(const Lotte::Gfx::PixelRect& rect) override { clips.push_back(rect); }
+		void popClip() override { ++pops; }
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle&) override {}
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad&) override {}
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	class PlainRenderer : public GuiRenderer {
+	public:
+		void render(const ColouredQuad&) override {}
+		void render(const GradientQuad&) override {}
+		void render(const ColouredTriangle&) override {}
+		void render(const GradientTriangle&) override {}
+		void render(const ColouredLine&) override {}
+		void render(const GradientLine&) override {}
+		void render(const TexturedQuad&) override {}
+		void render(const ColouredTexturedQuad&) override {}
+		void render(const GradientTexturedQuad&) override {}
+		void flush() override {}
+	};
+
+	std::vector<TextBlock> blocks;
+	ListBox list;
+	configure(list);
+	list.setTextPainter([&blocks](const TextBlock& block, GuiRenderer&) {
+		blocks.push_back(block);
+	});
+
+	ClipRenderer clipped;
+	list.render(clipped);
+	REQUIRE(clipped.clips.size() == 1);
+	CHECK(clipped.pops == 1);
+	const Lotte::Gfx::PixelRect clip = clipped.clips.front();
+	CHECK(clip.width > 0.0f);
+	CHECK(clip.height > 0.0f);
+	// The partial fourth row gets a clipped background but no text: the text pass has no scissor.
+	CHECK(blocks.size() == 3);
+	for (const TextBlock& block : blocks) {
+		CHECK(block.topLeft.y >= clip.y - 0.01f);
+		CHECK(block.bottomRight.y <= clip.y + clip.height + 0.01f);
+	}
+
+	// A renderer without a scissor must not spill the partially visible fourth row: the policy
+	// falls back to drawing the whole rows only.
+	blocks.clear();
+	PlainRenderer plain;
+	list.render(plain);
+	CHECK(blocks.size() == 3);
+
+	// The legacy mode is explicitly allowed to overdraw, and it is the only one that does.
+	list.setOverflowPolicy(ListOverflow::Expand);
+	blocks.clear();
+	list.render(plain);
+	CHECK(blocks.size() == 4);
+}
+
+
 TEST_CASE("A list box selects on press and drags the selection", "[gui][list]")
 {
 	ListBox list;

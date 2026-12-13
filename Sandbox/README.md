@@ -113,9 +113,12 @@ overrides both. `npm run typecheck` runs the same project with `--noEmit`.
 
 The **Help > Models** screen is the delegation demo. Its list is a `GUI.ListModel`: a native
 `AbstractListModel` whose every virtual call lands in the screen's closures, and whose
-"Reverse the rows" button mutates the array and calls `model.reset()`. Below it is a
-`GUI.Widget` composed of a `TextInput` and two `CheckBox`es created with `attach: false`;
-the scene sees one widget and forwards its clicks to the child under the pointer.
+"Reverse the rows" button mutates the array and calls `model.reset()`. The list's `overflow`
+policy is `scroll` by default (clipped rows, wheel/keys scroll); the "Truncate to the viewport"
+check box switches it to `truncate`, which clips and shows only the complete rows without
+moving the viewport. Below it is a `GUI.Widget` composed of a `TextInput` and two `CheckBox`es
+created with `attach: false`; the scene sees one widget and forwards its clicks to the child
+under the pointer.
 [`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module/build contract;
 [`docs/gui/DELEGATION.md`](../docs/gui/DELEGATION.md) is the model/composite bridge.
 

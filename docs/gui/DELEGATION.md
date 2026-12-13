@@ -74,7 +74,13 @@ model.dataChanged(0, 0, 3, 1, [GUI.ItemRole.Display]);
 
 `GUI.ListBox` is the first consumer. It is a native `Lotte::Gui::ListBox`, so its selection,
 scrolling and key handling are the same as any other list; the model is only the row source.
-The **Help > Models** screen in `ui/models.ts` is the worked example.
+Its `overflow` policy decides what happens when the rows are taller than the box: `scroll`
+(the default) clips to the content rectangle and lets the wheel/keys move the viewport (the
+partially visible last row keeps its clipped highlight, but its text is withheld because the
+text pass has no scissor), `truncate` clips and draws only the rows that fit without moving,
+and `expand` is the legacy unclipped mode. The demo's "Truncate to the viewport" check box switches between the first
+two, and the `02a-scrolled` / `02b-truncated` captures show the difference. The
+**Help > Models** screen in `ui/models.ts` is the worked example.
 
 ## 4. Composite widgets
 

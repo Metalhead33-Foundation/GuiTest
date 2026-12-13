@@ -57,6 +57,17 @@ export function build(): void {
     });
     screen.widgets.push(listBox);
 
+    // The policy is a property of the list, not a second widget: `scroll` clips and scrolls,
+    // `truncate` clips and never moves the viewport, `expand` is the legacy unclipped mode.
+    const truncate = new GUI.CheckBox({
+        x: 48, y: 408, width: 280, height: 32,
+        text: t('models_truncate'), checked: false
+    });
+    truncate.onChange = (checked: boolean) => {
+        listBox.overflow = checked ? 'truncate' : 'scroll';
+    };
+    screen.widgets.push(truncate);
+
     // A numeric stepper built from existing controls. The readout is a `TextInput`
     // (read-only in practice: nothing routes a caret to a composite child yet), and the
     // two steps are check boxes used as captioned buttons.
