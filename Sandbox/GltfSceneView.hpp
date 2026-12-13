@@ -113,16 +113,6 @@ public:
 	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
 	void update(float deltaSeconds);
 
-	/**
-	 * @brief Moves the camera, stopping before solid geometry.
-	 *
-	 * The stock `SceneCamera::move()` walks through anything; Sponza has thin two-triangle
-	 * primitives and hanging cloth, so a camera that crosses one sees a triangle fill the
-	 * screen. This applies the same delta with a small collision radius against the scene's
-	 * primitive bounds, and slides along whichever axis remains free.
-	 */
-	void moveCamera(float forwardDistance, float rightDistance, float upDistance);
-
 	[[nodiscard]] glm::uvec2 size() const noexcept override
 	{
 		return glm::uvec2(target_.width(), target_.height());

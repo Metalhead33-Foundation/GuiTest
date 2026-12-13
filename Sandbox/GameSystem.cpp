@@ -830,7 +830,7 @@ void GameSystem::updateLogic(float deltaSeconds)
 		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
 		const float right = (levelRight ? 1.0f : 0.0f) - (levelLeft ? 1.0f : 0.0f);
 		const float up = (levelUp ? 1.0f : 0.0f) - (levelDown ? 1.0f : 0.0f);
-		sceneView->moveCamera(forward * speed, right * speed, up * speed);
+		sceneView->camera().move(forward * speed, right * speed, up * speed);
 	}
 	// A one-shot voice stops itself when its buffer runs out; somebody has to take it
 	// out of the mixer, and that somebody is the frame thread.
@@ -1567,6 +1567,17 @@ void GameSystem::restoreInterfaceState()
 	Lotte::CommandBuffer& commands = kaldi->resources().commands();
 	commands.push({ Kld::Opcode::BindFramebuffer,
 					{ .opBindFramebuffer = { Kld::DefaultFramebuffer } } });
+	// The scene pass records a material cull mode; a render pass is not a state stack, so the GUI
+	// task must put the fixed-function default back before its own two-triangle quads. Without
+	// this reset the last scene material can cull one half of the root presentation quad, leaving
+	// the window clear colour visible in a diagonal wedge.
+	Kld::OpSetRasterizerState raster {};
+	raster.cullMode = Kld::CullMode::NoCulling;
+	raster.frontFace = kaldi->resources().conventions().frontFace(
+		Kld::FrontFace::CounterClockwise);
+	raster.polygonMode = Kld::PolygonMode::Fill;
+	commands.push({ Kld::Opcode::SetRasterizerState,
+		{ .opSetRasterizerState = raster } });
 	Kld::OpSetDepthStencilState depthOff {};
 	depthOff.depthTestEnabled = false;
 	depthOff.depthWriteEnabled = false;

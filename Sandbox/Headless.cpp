@@ -313,6 +313,18 @@ Sph::KeyEvent sephaKeyEventOf(const Lotte::Gui::KeyEvent& event)
 		case Lotte::Gui::KeyCode::F3: key.code = Sph::KeyCode::F3; break;
 		case Lotte::Gui::KeyCode::Unknown: break;
 	}
+	// The 3D controls bind scancodes, not printable characters (`Scancode::W` is the key under
+	// the finger on AZERTY too). The headless `press` step names a printable key, so translate the
+	// six movement letters here in addition to the GUI key codes above.
+	switch (event.character) {
+		case U'w': key.scancode = Sph::Scancode::W; break;
+		case U'a': key.scancode = Sph::Scancode::A; break;
+		case U's': key.scancode = Sph::Scancode::S; break;
+		case U'd': key.scancode = Sph::Scancode::D; break;
+		case U'q': key.scancode = Sph::Scancode::Q; break;
+		case U'e': key.scancode = Sph::Scancode::E; break;
+		default: break;
+	}
 	// The modifier masks are the same four bits in the same order, so this one *is* a cast.
 	key.modifiers = static_cast<Sph::KeyModifiers>(event.modifiers);
 	key.character = event.character;

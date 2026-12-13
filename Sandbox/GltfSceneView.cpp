@@ -1216,44 +1216,6 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	++revision_;
 }
 
-void GltfSceneView::moveCamera(float forwardDistance, float rightDistance, float upDistance)
-{
-	if (!camera_ || !progress_.ready) {
-		return;
-	}
-	constexpr float kRadius = 0.4f;
-	constexpr float kRadiusSquared = kRadius * kRadius;
-	const glm::fvec3 start = camera_->position;
-	const auto blocked = [&](const glm::fvec3& position) {
-		for (const auto& holder : draws_) {
-			const MaterialDraw& draw = *holder;
-			if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid()) {
-				continue;
-			}
-			for (const DrawItem& item : draw.items) {
-				if (Elv::Util::squaredDistance(item.bounds, position) < kRadiusSquared) {
-					return true;
-				}
-			}
-		}
-		return false;
-	};
-	const glm::fvec3 forward = camera_->forward() * forwardDistance;
-	const glm::fvec3 right = camera_->right() * rightDistance;
-	const glm::fvec3 up(0.0f, upDistance, 0.0f);
-	const glm::fvec3 delta = forward + right + up;
-	if (!blocked(start + delta)) {
-		camera_->position = start + delta;
-		return;
-	}
-	// Slide: try each component on its own so a wall stops one axis instead of the whole move.
-	for (const glm::fvec3& axis : { forward, right, up }) {
-		if (glm::dot(axis, axis) > 0.0f && !blocked(camera_->position + axis)) {
-			camera_->position += axis;
-		}
-	}
-}
-
 void GltfSceneView::render()
 {
 	if (!isValid() || !progress_.ready)
@@ -1474,6 +1436,16 @@ void GltfSceneView::render()
 	// The frame graph's compiled order drives the three renderer-owned passes. The HDR chain's
 	// internal bloom/tonemap/AA order is its own compiled plan; this graph is the outer frame.
 	const auto recordPost = [&] {
+	// The scene pass may have left a material cull mode behind. The post chain's fullscreen
+	// triangle/quad must not be culled, and its targets have no depth attachment: reset both
+	// fixed-function states before the resolve.
+	Kld::OpSetRasterizerState raster {};
+	raster.cullMode = Kld::CullMode::NoCulling;
+	raster.frontFace = context_->resources().conventions().frontFace(
+		Kld::FrontFace::CounterClockwise);
+	raster.polygonMode = Kld::PolygonMode::Fill;
+	commands.push({ Kld::Opcode::SetRasterizerState,
+		{ .opSetRasterizerState = raster } });
 	// The post chain's targets have no depth attachment. The scene pass left depth testing enabled;
 	// a fullscreen resolve with depth test on and no depth buffer draws nothing on several backends.
 	Kld::OpSetDepthStencilState depthOff {};

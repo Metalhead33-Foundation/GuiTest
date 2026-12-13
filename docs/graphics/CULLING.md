@@ -63,6 +63,11 @@ triangles: if N is one or two, the frame is a surviving primitive (often a two-t
 ornament or material-sample quad) filling the near plane, not a wholesale cull; if N is zero,
 the camera is outside every node's bounds.
 
+**State belongs to the render pass, not the scene.** Material state includes `cullMode`; the
+host's `restoreInterfaceState()` resets rasterization to `NoCulling` before the GUI presents
+the scene image. Otherwise the last scene material can cull one triangle of the two-triangle
+root presentation quad, leaving the window clear colour visible in a diagonal wedge.
+
 ### The depth convention is the one thing that changes the matrix
 
 | Convention | `ClipDepthRange` | Near plane | Far plane |
