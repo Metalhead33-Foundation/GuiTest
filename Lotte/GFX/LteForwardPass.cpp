@@ -69,7 +69,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 6> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 7> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -84,6 +84,9 @@ struct ForwardPass::Layout {
 		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		// The CPU-built cluster map: four packed light indices and a count per texel.
+		Kld::SampledTextureBindingLayout { 6, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 6> samplers { {
@@ -353,6 +356,8 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		whiteTexture(textures.occlusion),
 		blackTexture(textures.emissive),
 	};
+	// The cluster map also has a fallback that must be created outside the render pass.
+	const Kld::HandleId cluster = clusterTexture_ != 0 ? clusterTexture_ : blackTexture(0);
 
 	CommandBuffer& commands = factory_->commands();
 	// The palette update is recorded before the pass opens, like the uniform uploads: a buffer
@@ -382,6 +387,10 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		commands.push({ Kld::Opcode::BindSampler,
 			{ .opBindSampler = { slot + 1u, baseSampler_.id() } } });
 	}
+	// Cluster light map. It is sampled with `Load`, so it needs a texture binding but no sampler;
+	// a zero handle uses the black fallback and `clusterGrid.w == 0` keeps the fallback loop.
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 6, cluster, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, frameBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(

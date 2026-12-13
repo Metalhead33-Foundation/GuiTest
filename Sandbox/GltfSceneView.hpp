@@ -29,6 +29,7 @@
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
+#include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
@@ -36,12 +37,15 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteShadowCascades.hpp>
+#include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Euphemy/Asset/EuphAssetRuntime.hpp>
 #include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
 #include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -109,6 +113,16 @@ public:
 	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
 	void update(float deltaSeconds);
 
+	/**
+	 * @brief Moves the camera, stopping before solid geometry.
+	 *
+	 * The stock `SceneCamera::move()` walks through anything; Sponza has thin two-triangle
+	 * primitives and hanging cloth, so a camera that crosses one sees a triangle fill the
+	 * screen. This applies the same delta with a small collision radius against the scene's
+	 * primitive bounds, and slides along whichever axis remains free.
+	 */
+	void moveCamera(float forwardDistance, float rightDistance, float upDistance);
+
 	[[nodiscard]] glm::uvec2 size() const noexcept override
 	{
 		return glm::uvec2(target_.width(), target_.height());
@@ -134,6 +148,19 @@ private:
 	struct MaterialTextures;
 	struct MaterialDraw;
 	struct BuildUnit;
+	/** @brief One runtime scene node: the glTF hierarchy plus the primitives it owns. */
+	struct SceneNode {
+		std::string name;
+		glm::mat4 world { 1.0f };
+		std::uint32_t parent = std::numeric_limits<std::uint32_t>::max();
+		std::vector<std::uint32_t> children;
+		struct Item {
+			std::size_t draw = 0;
+			std::size_t item = 0;
+		};
+		std::vector<Item> items;
+		Elv::Util::Aabb bounds;
+	};
 
 	Lotte::Gfx::KaldiContext* context_ = nullptr;
 	Elv::Io::System* io_ = nullptr;
@@ -145,6 +172,8 @@ private:
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;
+	/// @brief CPU-assigned cluster light map: 16 x (8 x 24) RGBA8 texels.
+	Lotte::Gfx::WriteableTexture2D clusterMap_;
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;
@@ -164,7 +193,14 @@ private:
 	std::unordered_map<std::string, Euph::Asset::AssetId> textureByPath_;
 	std::unordered_map<Euph::Asset::AssetId, std::size_t> textureIndex_;
 	std::vector<std::unique_ptr<MaterialDraw>> draws_;
+	std::vector<SceneNode> sceneNodes_;
+	std::vector<std::uint32_t> sceneRoots_;
 	std::vector<BuildUnit> buildUnits_;
+	/// @brief Last fixed-function state applied this frame; avoids rebinding the same material state.
+	bool stateKnown_ = false;
+	Lotte::Material::RenderState lastState_;
+	/// @brief Coalesces the low-visible-primitive diagnostic to one line per episode.
+	bool lowVisibilityLogged_ = false;
 	std::size_t buildCursor_ = 0;
 	bool geometryUploaded_ = false;
 
@@ -185,6 +221,7 @@ private:
 	void parseSources();
 	void createDrawsAndBuildUnits();
 	void collectLights();
+	void buildClusterMap();
 	void buildFrameGraph();
 	void queueTextures();
 	void buildOneUnit();

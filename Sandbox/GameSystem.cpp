@@ -830,7 +830,7 @@ void GameSystem::updateLogic(float deltaSeconds)
 		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
 		const float right = (levelRight ? 1.0f : 0.0f) - (levelLeft ? 1.0f : 0.0f);
 		const float up = (levelUp ? 1.0f : 0.0f) - (levelDown ? 1.0f : 0.0f);
-		sceneView->camera().move(forward * speed, right * speed, up * speed);
+		sceneView->moveCamera(forward * speed, right * speed, up * speed);
 	}
 	// A one-shot voice stops itself when its buffer runs out; somebody has to take it
 	// out of the mixer, and that somebody is the frame thread.

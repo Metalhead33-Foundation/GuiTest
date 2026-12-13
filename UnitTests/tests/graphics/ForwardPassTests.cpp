@@ -211,7 +211,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
 	// Two sampled units since the material texture step: the shadow map at slot 0 and the optional
 	// base-colour texture at slot 1 (a 1x1 white fallback when the material has none).
-	REQUIRE(op.bindingLayout->sampledTextureCount == 6);
+	REQUIRE(op.bindingLayout->sampledTextureCount == 7);
 	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
@@ -274,8 +274,8 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindPipeline,
 		Kld::Opcode::BindVertexBuffer,
 		Kld::Opcode::BindIndexBuffer,
-		// The six texture units and their samplers, bound before the blocks they are read with:
-		// the shadow map at slot 0, then the five material maps at slots 1..5.
+		// The six shadow/material texture units and their samplers, followed by the cluster map's
+		// texture-only binding (it is sampled with Load).
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
@@ -288,6 +288,7 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,

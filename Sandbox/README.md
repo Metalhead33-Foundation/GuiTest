@@ -339,8 +339,10 @@ not to ship content - there is no map, no asset and no loader in the path.
 | mouse | Look; the pitch stops just short of vertical |
 | `Esc` | Leave the scene and show the menu again (press only - the release does nothing) |
 
-The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
-a demo that pretended to have them would be mistaken for one.
+The camera flies. There is no gravity or step offset. The glTF Sponza view adds a small
+collision radius against its primitive bounds so the camera cannot pass through thin cloth or
+two-triangle decorative geometry; the empty reference-floor scene has no collision because
+there is nothing to collide with.
 
 ### How it is built
 

@@ -30,6 +30,8 @@
     float4 punctualDirectionKind[32];   // xyz spot direction, w 1 for spot
     float4 punctualCone[32];            // x inner cosine, y outer cosine
     uint4 punctualCount;                // x number of valid entries
+    uint4 clusterGrid;                  // x/y/z grid, w capacity (0 disables clustering)
+    float4 clusterViewport;             // x/y target pixel extent
 };
 
 // The directional shadow map (`Gfx::DirectionalShadowMap`): one depth texture and its sampler.
@@ -51,6 +53,7 @@
 [[vk::binding(3, 0)]] Texture2D<float4> normalTexture : register(t3);
 [[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
 [[vk::binding(5, 0)]] Texture2D<float4> emissiveTexture : register(t5);
+[[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
@@ -251,9 +254,30 @@ float4 main(VsOutput input) : SV_Target {
         radiance += (diffuse + specular) * (nDotL * visibility * lightColour.rgb);
     }
 
-    // Point/spot lights. The first forward-lighting path carries a bounded array (32); the
-    // clustered consumer can replace the loop without changing the BRDF below.
-    for (uint index = 0; index < punctualCount.x; ++index) {
+    // Point/spot lights. The CPU cluster map packs up to four light indices and a count into one
+    // RGBA8 texel per cell; when it is absent the bounded array remains the fallback.
+    uint lightCount = punctualCount.x;
+    uint packedIndices[3] = { 0u, 0u, 0u };
+    const bool clustered = clusterGrid.w != 0u && clusterViewport.x > 0.0f
+        && clusterViewport.y > 0.0f;
+    if (clustered) {
+        const uint2 grid = clusterGrid.xy;
+        const uint2 cell = min(uint2(input.position.xy / clusterViewport.xy * float2(grid)),
+                               grid - 1u);
+        const uint depthCell = min(uint(saturate(input.position.z) * float(clusterGrid.z)),
+                                   clusterGrid.z - 1u);
+        const float4 packed = clusterLights.Load(int3(int(cell.x),
+            int(cell.y + depthCell * grid.y), 0));
+        lightCount = min(uint(round(packed.a * 255.0)), 3u);
+        packedIndices[0] = uint(round(packed.r * 255.0));
+        packedIndices[1] = uint(round(packed.g * 255.0));
+        packedIndices[2] = uint(round(packed.b * 255.0));
+    }
+    for (uint slot = 0; slot < lightCount; ++slot) {
+        const uint index = clustered ? packedIndices[slot] : slot;
+        if (index >= punctualCount.x) {
+            continue;
+        }
         const float4 positionRange = punctualPositionRange[index];
         const float4 colourIntensity = punctualColourIntensity[index];
         const float4 directionKind = punctualDirectionKind[index];

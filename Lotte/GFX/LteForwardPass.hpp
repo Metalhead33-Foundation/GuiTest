@@ -132,6 +132,15 @@ struct PunctualLightBlock {
 	std::array<glm::fvec4, MaxPunctualLights> directionKind {};
 	std::array<glm::fvec4, MaxPunctualLights> cone {};
 	glm::uvec4 count { 0u, 0u, 0u, 0u };
+	/**
+	 * @brief Cluster selection: `x/y/z` grid dimensions, `w` lights stored per cell.
+	 *
+	 * `w == 0` disables the cluster lookup and the shader falls back to the bounded array. That is
+	 * what a caller with no cluster map (the reference floor, a unit test) gets.
+	 */
+	glm::uvec4 clusterGrid { 0u, 0u, 0u, 0u };
+	/// @brief The target extent the `SV_Position` cluster coordinate is divided by.
+	glm::fvec4 clusterViewport { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 /**
@@ -233,6 +242,17 @@ public:
 
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+
+	/**
+	 * @brief Selects the cluster light map bound at sampled-texture slot 6.
+	 * @param texture RGBA8 texture whose texels pack four light indices plus a count; `0` binds the
+	 *        pass's black fallback and disables the lookup through `clusterGrid.w == 0`.
+	 *
+	 * The map is sampled with `Load`, because a cluster index is an integer payload and filtering
+	 * it would average neighbouring lists. The pixel format is RGBA8 and the shader decodes the
+	 * bytes, which avoids a second integer texture format on the GL path.
+	 */
+	void setClusterTexture(Kld::HandleId texture) noexcept { clusterTexture_ = texture; }
 
 	/**
 	 * @brief Uploads the punctual-light block used by subsequent draws.
@@ -440,6 +460,8 @@ private:
 	std::optional<Texture> flatNormalFallback_;
 	/// @brief 1x1 black texture for emissive fallback.
 	std::optional<Texture> blackFallback_;
+	/// @brief Cluster light map supplied by the scene, or 0 for the black fallback.
+	Kld::HandleId clusterTexture_ = 0;
 };
 
 } // namespace Gfx

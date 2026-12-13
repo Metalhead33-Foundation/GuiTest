@@ -9,8 +9,9 @@ implemented in `Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][o
 The query-based source is a documented stub: Kaldi exposes the whole query vocabulary, but
 no renderer records or resolves queries yet. The depth image both sources test against comes
 from an ultra-low-poly occluder pass (§4), which is documented and not yet rendered - the plan
-is in [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.11. A scene graph and a BSP/sector
-structure are **not** part of this tree.
+is in [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.11. The glTF view has a runtime node
+tree for world transforms, per-node bounds and primitive leaves; a BSP/sector structure is
+still **not** part of this tree.
 
 ## 1. Start from the question
 
@@ -55,6 +56,12 @@ positive-vertex/negative-vertex test. It is exact for spheres and conservative f
 is rejected only when one plane has its whole positive vertex outside. For a culler the safe
 direction is always "keep it" - a false positive costs a draw, a false negative is a hole in
 the picture.
+
+`GltfSceneView` logs `Cull: only N visible primitive(s), camera x y z` once when a frame keeps
+two or fewer primitives. That is the first thing to read when a picture shows a couple of
+triangles: if N is one or two, the frame is a surviving primitive (often a two-triangle
+ornament or material-sample quad) filling the near plane, not a wholesale cull; if N is zero,
+the camera is outside every node's bounds.
 
 ### The depth convention is the one thing that changes the matrix
 
