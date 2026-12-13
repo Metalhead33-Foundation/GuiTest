@@ -16,6 +16,7 @@
  * automated suite renders it too (`[procedural][icon][catalogue]`), so a broken glyph, style
  * or palette shows up as a failing test rather than as a blank sheet somebody has to notice.
  */
+#include <Elvavena/Io/ElvIoSystem.hpp>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <Lotte/Procedural/LteIconGlyphs.hpp>
 #include <Lotte/Procedural/LteIconRenderer.hpp>
@@ -113,10 +114,33 @@ struct IconDemoEntry {
 };
 
 /**
+ * @brief How a GUI theme dresses the catalogue.
+ *
+ * The default - null palette, zero bevel, unttextured - reproduces the reference sheets
+ * exactly, which is what `--icons` without a theme writes. Each field is independent, so the
+ * three combinations the port supports are three settings of one struct: the reference look
+ * (all defaults), a themed palette on flat gradients (a palette), and a themed palette on the
+ * library's *materials* (a palette plus `textured`), which is the one that sits in a stone-and-
+ * gold interface. A texture without a palette is the fourth: the library's own colours at
+ * `materialTint = (1, 1, 1)`.
+ */
+struct IconCatalogueTheme {
+	/** @brief Palette every entry wears; null keeps each reference's own theme palettes. */
+	const Lotte::Procedural::IconPalette* palette = nullptr;
+	/** @brief Bevel as a fraction of the canvas; `0` keeps the style preset's own. */
+	float bevelFraction = 0.0f;
+	/** @brief Cut the surfaces from `LteGuiMaterials` instead of flat gradients. */
+	bool textured = false;
+	/** @brief Noise seed of the textures; `0` uses the entry's own settings seed. */
+	std::uint32_t materialSeed = 0;
+};
+
+/**
  * @brief Builds claude's catalogue: the sixteen glyph kinds on a themed plate.
  * @param payloads Payload cache that must outlive the returned entries.
  * @param style Which of claude's looks to dress the entries for (`Flat`, `Mini` or `Cube`).
  * @param size Icon side in pixels; the styles are scaled for it.
+ * @param theme Optional GUI theme: its palette and bevel replace the reference ones.
  * @return One entry per theme-and-kind combination of that look.
  *
  * The glyph kinds are claude's own enumeration. Three of them need something the stock library
@@ -126,11 +150,13 @@ struct IconDemoEntry {
  */
 std::vector<IconDemoEntry> claudeCatalogue(IconPayloads& payloads,
 										   Lotte::Procedural::IconStyle style,
-										   std::uint32_t size);
+										   std::uint32_t size,
+										   const IconCatalogueTheme& theme = {});
 
 /**
  * @brief Builds grok's catalogue: the plate-with-glowing-symbol, flat and tech looks.
  * @param payloads Payload cache that must outlive the returned entries.
+ * @param theme Optional GUI theme: its stone, gold and gem replace grok's own plate colours.
  * @return The five variations grok's demo rendered, plus its two single-layer looks.
  *
  * grok's layers were a `baseColor`, a `glowColor`, `glowStrength`, `glowRadius`, `bevelAmount`,
@@ -138,7 +164,8 @@ std::vector<IconDemoEntry> claudeCatalogue(IconPayloads& payloads,
  * `Lotte::Procedural::IconFillMode::MetallicBevel` layer and the symbol an
  * `IconFillMode::EmissiveCore` one, at the same scales.
  */
-std::vector<IconDemoEntry> grokCatalogue(IconPayloads& payloads);
+std::vector<IconDemoEntry> grokCatalogue(IconPayloads& payloads,
+										 const IconCatalogueTheme& theme = {});
 
 /**
  * @brief Renders one catalogue entry at its own settings.
@@ -168,10 +195,19 @@ Lotte::Gfx::Rgba8Image upscaleNearest(const Lotte::Gfx::Rgba8Image& image, std::
 
 /**
  * @brief Runs the icon demonstration and writes its sheets.
+ * @param io Filesystem a theme document is read from, when @p themePath is given.
  * @param outputDirectory Physical directory the PNGs are written to, created if needed.
+ * @param themePath Virtual path of a theme document; empty renders the theme-free set only.
  * @return `0` on success, non-zero when a sheet could not be generated or written.
+ *
+ * Without @p themePath the six reference sheets are written exactly as before. With one, the
+ * theme's generated atlas is sampled into an `IconPalette` (`iconPaletteFromGuiAtlas`) and the
+ * same catalogue is rendered a second time into `<outputDirectory>/themed`, wearing the
+ * interface's stone, gold, ruby and parchment. The two sets sit side by side on purpose: the
+ * reference look is what the port is checked against, the themed one is what ships.
  */
-int runIconDemo(const std::string& outputDirectory);
+int runIconDemo(Elv::Io::System& io, const std::string& outputDirectory,
+				const std::string& themePath = {});
 
 } // namespace Sandbox
 

@@ -148,12 +148,14 @@ int main(int argc, char *argv[])
 		return exitCode;
 	}
 	// The same kind of terminal-only path for the icon port: render claude's and grok's icon
-	// catalogues (`forceicons2`) and write their sheets. Nothing is read, nothing needs a
-	// window or a GPU, so it is equally usable from a terminal and from CI. An optional
-	// argument names the output directory.
+	// catalogues (`forceicons2`) and write their sheets. Nothing needs a window or a GPU, so it
+	// is equally usable from a terminal and from CI. The first argument names the output
+	// directory, the second an optional theme: with one, the catalogue is rendered a second
+	// time wearing that theme's stone, gold and gem.
 	if (argc > 1 && std::string(argv[1]) == "--icons") {
 		const std::string outputDirectory = argc > 2 ? argv[2] : "icon_out";
-		const int exitCode = Sandbox::runIconDemo(outputDirectory);
+		const std::string themePath = argc > 3 ? argv[3] : "";
+		const int exitCode = Sandbox::runIconDemo(physfsSystem, outputDirectory, themePath);
 		JS::Core::shutdownJs();
 		PhysFS::System::deinit();
 		return exitCode;

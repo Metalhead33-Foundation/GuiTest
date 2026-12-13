@@ -49,6 +49,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <Lotte/Procedural/LteIconSdf.hpp>
+#include <Lotte/Procedural/LteSurfaceCanvas.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -150,13 +151,36 @@ MH_LOTTE_API IconPalette iconPalette(IconPaletteName name);
  */
 MH_LOTTE_API IconPalette dimIconPalette(IconPalette palette, float factor);
 
+/** @brief A generated widget atlas, forward-declared so this header stays on the icon side. */
+struct GuiAtlas;
+
+/**
+ * @brief Derives an icon palette from the atlas a theme's widgets already wear.
+ * @param atlas The generated widget atlas (`Lotte::Procedural::buildGuiAtlas`'s result).
+ * @return A palette whose stone, plate, gold, gem and parchment tones are sampled from those
+ *         pixels, so an icon sits *in* the interface instead of next to it.
+ *
+ * The mapping is by role, not by average colour: the panel's darkest and lightest deciles
+ * become the stone (and its darkest tone the recessed dish), the idle button's become the
+ * plate gradient, the checked box's tick becomes the glyph gold, the slider thumb's most
+ * saturated pixel becomes the glow (the ruby), and the parchment's light tone becomes the
+ * detail inlay. A part the atlas does not carry leaves its field at the neutral slate value,
+ * so a partial atlas still yields a usable palette rather than a black icon.
+ *
+ * This is what makes the icon catalogue themeable without a second theme schema: the theme
+ * already decided its stone, gold and gem when it generated its atlas, and an icon reads them
+ * from the result.
+ */
+MH_LOTTE_API IconPalette iconPaletteFromGuiAtlas(const GuiAtlas& atlas);
+
 /** @brief How a layer's interior is coloured. */
 enum class IconFillMode : std::uint8_t {
 	Solid,            /**< One colour. */
 	VerticalGradient, /**< Top-to-bottom ramp between `hi` and `lo`. */
 	RadialGradient,   /**< Centre-to-rim ramp between `hi` and `lo`. */
 	MetallicBevel,    /**< Normal-mapped chrome ramp with a specular sweep. */
-	EmissiveCore      /**< Hot core from the interior depth, `hi` at the centre. */
+	EmissiveCore,     /**< Hot core from the interior depth, `hi` at the centre. */
+	Material          /**< A `SurfaceMaterial` from the material library, micro-height included. */
 };
 
 /** @brief How a layer is combined with what is under it. */
@@ -230,6 +254,33 @@ struct IconLayerStyle {
 	glm::fvec3 hi = glm::fvec3(1.0f);
 	/** @brief Gradient bottom, or the cool rim of an emissive fill. */
 	glm::fvec3 lo = glm::fvec3(0.7f);
+	/**
+	 * @brief Tint applied to a @ref IconFillMode::Material fill.
+	 *
+	 * A material answers its own albedo, so a palette reaches it as a multiplier: `(1, 1, 1)`
+	 * leaves the library's stone/gold alone, and a theme's tone recolours it. The gradient
+	 * fills read @ref hi as a colour instead; this field is the material's spelling of the same
+	 * "which colour is this layer" question, and `iconTexturedLayerStyle` sets both.
+	 */
+	glm::fvec3 materialTint = glm::fvec3(1.0f);
+	/**
+	 * @brief The library material a @ref IconFillMode::Material fill samples.
+	 *
+	 * This is `Lotte::Procedural::SurfaceMaterial`, the same
+	 * `(position, signedDistance) -> MaterialSample` contract `SurfaceCanvas` paints with, so
+	 * the stone, gold, gem and parchment recipes are shared and not re-implemented here. The
+	 * renderer negates its own field before calling it, because an icon's distances grow
+	 * inwards and a GUI element's grow outwards; a material therefore always sees the
+	 * convention it was written against, whichever painter is using it.
+	 */
+	SurfaceMaterial material;
+	/**
+	 * @brief Weight of the material's micro-height in the surface normal; `0` flattens it.
+	 *
+	 * The micro-height is what makes a stone face read as stone: its slope tilts the normal
+	 * per pixel, so the grain catches the light instead of being a colour pattern.
+	 */
+	float materialMicroScale = 2.0f;
 	/** @brief Metallic ramp shadow tone. */
 	glm::fvec3 shadowColour = glm::fvec3(0.16f, 0.18f, 0.22f);
 	/** @brief Outline colour, drawn under the fill. */
@@ -425,6 +476,89 @@ MH_LOTTE_API IconRenderSettings iconRenderSettings(IconStyle style);
 MH_LOTTE_API IconLayerStyle iconLayerStyle(IconLayerRole role, const IconPalette& palette,
 										   const IconRenderSettings& settings);
 
+/**
+ * @brief The library materials an icon layer can be cut from.
+ *
+ * These name recipes that already exist: `stoneMaterial`, `goldMaterial`, `gemMaterial` and
+ * `parchmentMaterial` in [LteGuiMaterials.hpp](LteGuiMaterials.hpp), and `LteMaterialLibrary`
+ * for the world-facing ones. An icon uses them through @ref iconSurfaceMaterial, which is why
+ * a stone badge and a stone panel are the same noise, the same cracks and the same grain.
+ */
+enum class IconMaterial : std::uint8_t {
+	Stone,     /**< Chiselled stone: the GUI panels' recipe, in the palette's stone tones. */
+	Steel,     /**< Dark neutral metal: the same recipe on the grey palette. */
+	Gold,      /**< Tarnished gold, brightened by the palette's gold tone. */
+	Gem,       /**< A faceted gem in the palette's glow colour (the ruby). */
+	Parchment, /**< Torn, tea-stained paper. */
+	Count      /**< Number of materials; not a valid material. */
+};
+
+/** @brief Number of @ref IconMaterial values. */
+inline constexpr std::size_t IconMaterialCount = static_cast<std::size_t>(IconMaterial::Count);
+
+/**
+ * @brief Stable file/JSON name of a material.
+ * @param material Material to name.
+ * @return A lower-case identifier (`"stone"`, ...); never null.
+ */
+MH_LOTTE_API const char* iconMaterialName(IconMaterial material) noexcept;
+
+/**
+ * @brief Resolves a material from its stable name.
+ * @param name Identifier as returned by @ref iconMaterialName.
+ * @param material Receives the material on success; untouched otherwise.
+ * @return True when @p name named a material.
+ */
+MH_LOTTE_API bool parseIconMaterialName(std::string_view name, IconMaterial& material) noexcept;
+
+/**
+ * @brief The material a role is made of by default.
+ * @param role Role to dress.
+ * @return Stone for the plate, gold for the glyph stack, parchment for the detail inlay.
+ */
+MH_LOTTE_API IconMaterial iconMaterialForRole(IconLayerRole role) noexcept;
+
+/**
+ * @brief Builds one library material in an icon palette's colours.
+ * @param material Which recipe.
+ * @param palette Colours to tint it with: the stone tones, the gold, the glow.
+ * @param size Icon side in pixels; the crack mask of the stone is generated at this res.
+ * @param seed Noise seed of the recipe and of its crack mask.
+ * @return The material, as the `SurfaceMaterial` both painters take.
+ *
+ * The recipes are the GUI's own (`LteGuiMaterials`), so the icon's stone is the panel's stone:
+ * chisel streaks, Voronoi-fed fissures and frosted edge wear. The palette reaches them the way
+ * it reaches a gradient - as colour - and everything else (the noise, the embossing, the
+ * cracks) comes from the material.
+ */
+MH_LOTTE_API SurfaceMaterial iconSurfaceMaterial(IconMaterial material, const IconPalette& palette,
+												 std::uint32_t size, std::uint32_t seed);
+
+/**
+ * @brief The textured recipe of a role: a library material instead of a gradient fill.
+ * @param role Role to dress.
+ * @param palette Colours the material is built in.
+ * @param settings Proportions the outline, rim, glow and shadow widths are scaled by.
+ * @param material Which recipe; @ref iconMaterialForRole for the role's default.
+ * @param seed Noise seed; `0` uses `settings.seed`.
+ * @return The style, with the same outline/rim/glow/shadow numbers `iconLayerStyle` gives the
+ *         role but `IconFillMode::Material` underneath them.
+ *
+ * This is the "themed *and* textured" half of the integration: the shape, the chamfer, the
+ * rim, the glow and the reflection are the icon pipeline's, and the surface is the
+ * interface's. A caller that wants the untextured look uses `iconLayerStyle`, and one that
+ * wants the reference look uses neither.
+ *
+ * The two halves are independent, so all four of the looks a caller can want come out of two
+ * functions and one flag: `iconLayerStyle` in a palette (themed, flat), `iconLayerStyle` alone
+ * (the reference sheets), this function in a palette (themed and textured), and this function
+ * with a palette the icon chose for itself (textured, in that icon's own colours). The last is
+ * why `IconPalette*` is a parameter here rather than a lookup: a texture is built *in* a
+ * palette, so "secondary palette" needs no separate mechanism.
+ */
+MH_LOTTE_API IconLayerStyle iconTexturedLayerStyle(IconLayerRole role, const IconPalette& palette,
+												   const IconRenderSettings& settings,
+												   IconMaterial material, std::uint32_t seed = 0);
 /**
  * @brief Renders one icon.
  * @param spec Layer stack and palette.

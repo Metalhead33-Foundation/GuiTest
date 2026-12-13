@@ -55,6 +55,42 @@ Lotte::Procedural::GuiAtlasSettings atlasSettingsFor(const Lotte::Gui::ThemeAtla
 	return settings;
 }
 
+ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
+							  std::vector<std::string>* problems)
+{
+	ThemeAtlasLoad load;
+	const std::string text = readVirtualFile(io, themePath);
+	if (text.empty()) {
+		if (problems != nullptr)
+			problems->push_back("'" + themePath + "' is empty or could not be read");
+		return load;
+	}
+	const ThemeParseResult parsed = parseThemeJson(text);
+	if (problems != nullptr)
+		problems->insert(problems->end(), parsed.problems.begin(), parsed.problems.end());
+	if (!parsed.ok) return load;
+
+	// The first procedural entry is the theme's own face: a document may also name file
+	// atlases (an artist's sheet), and those are not painted by this generator.
+	for (const Lotte::Gui::ThemeAtlasDefinition& entry : parsed.definition.atlases) {
+		if (entry.source != Lotte::Gui::ThemeAtlasSource::Procedural) continue;
+		Lotte::Procedural::GuiAtlasSettings settings = atlasSettingsFor(entry);
+		auto built = std::make_shared<Lotte::Procedural::GuiAtlas>(
+			Lotte::Procedural::buildGuiAtlas(settings));
+		if (built->image.getDimensions().width == 0 ||
+			built->image.getDimensions().height == 0) {
+			if (problems != nullptr)
+				problems->push_back("the atlas '" + entry.alias + "' generated no image");
+			continue;
+		}
+		load.atlas = std::move(built);
+		load.borderWidth = settings.bevelWidth;
+		return load;
+	}
+	if (problems != nullptr) problems->push_back("the document has no generated atlas");
+	return load;
+}
+
 int runThemeDemo(Elv::Io::System& io, const std::string& themePath,
 const std::string& outputDirectory)
 {
@@ -173,6 +209,11 @@ const std::string& outputDirectory)
 					channel(style.colour.g), channel(style.colour.b),
 					style.italic ? " italic" : "", style.underline ? " underlined" : "");
 	}
+
+	// The icon catalogue can wear this same theme: the palette is read out of the atlas the
+	// widgets are about to wear, so the two never drift apart.
+	std::printf("hint: `--icons <dir> %s` renders the icon catalogue in this theme\n",
+				themePath.c_str());
 
 	return 0;
 }

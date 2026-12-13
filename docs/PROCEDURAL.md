@@ -371,6 +371,54 @@ front face be the *flat pipeline's own output* pasted into a stone material. The
 the plate layer's own field, and the emblem is composited additively into the albedo plus an
 emissive bleed - the three-part inlay claude described.
 
+**Icons wear the theme, when asked to.** The two demos stay apart on purpose - the reference
+sheets are the artefact the port is checked against, so `--icons` without a theme is unchanged -
+but `--icons <dir> <theme>` renders the same catalogue a second time out of the *interface's own
+pixels*: `iconPaletteFromGuiAtlas()` samples the generated widget atlas (the panel's lit band
+for the stone and the badge, its idle button for the metal lip and the ornament, the checked
+box's tick for the gold, the slider thumb's most saturated pixel for the ruby, the parchment for
+the detail), and the document's CSS `border-width` becomes the icons' chamfer. One theme, one
+atlas, one palette: nothing to keep in step by hand, and the sky-blue CRPG interface of the
+Sandbox can carry icons that belong to it.
+
+**A themed icon can also be cut from the interface's *materials*.** A palette makes an icon
+*look* like the theme's colours; it does not make it look like the theme's *surface*, and a
+flat badge next to a grained stone panel reads as a different program. So a layer's fill can be
+`IconFillMode::Material`, and `iconSurfaceMaterial()` builds one of five surfaces -
+`IconMaterial::Stone`, `Steel`, `Gold`, `Gem`, `Parchment` - out of the recipes the interface
+already paints with: `stoneMaterial` with its Voronoi-fed fissures, `goldMaterial`'s tarnish,
+`gemMaterial`'s facet ramp, `parchmentMaterial`'s soak. `iconTexturedLayerStyle(role, palette,
+settings, material)` dresses a role with one, keeping the role's own outline, rim, glow, shadow
+and extrusion and handing the gloss, metalness and shine to the material. The micro-height the
+recipes answer is not decoration: `paintField` collects the samples in a first pass over the
+layer's bounds and derives a normal from the *slope* of that micro-height in the second, so the
+grain tilts the key light per pixel, which is what embossing is and what a colour pattern
+cannot fake.
+
+Three details are worth knowing, because each of them was a visible bug first:
+
+- **The sign of the distance.** A material reads the sign - it is how `gemMaterial` knows which
+  end is the centre and how `stoneMaterial` fades its edge wear - and the two pipelines
+  disagreed: an icon field grows inwards, a `SurfaceCanvas` field grows outwards. Passing the
+  icon field straight through frosted the *whole* plate, because every interior pixel looked
+  like the very edge. The renderer negates, so a material always sees the convention it was
+  written against. This is the same seam the analytic rasteriser had, met from the other side.
+- **Which tone is the face.** The recipes centre their tone on the `stoneStyle` mid tone, and the
+  palette's own stone scale is what an interface panel is sampled into: `dish` (the wells)
+  → `stoneDark` → `stoneLight` (the panel's lit face) → `frost`. Mapping the scale onto
+  dark/mid/light lands a plate's face on the panel's own colour, recesses on the well's and the
+  frosted edge wear on the highlight, so the badge and the frame are the same rock.
+- **How big a feature is.** The recipes are authored against a panel of about 128 px, so an
+  icon samples them over that same span instead of over its own smaller size. A 32 px badge then
+  shows the features a 128 px panel would, rather than a quarter of them shrunk into speckle.
+
+The palette reaches a material the way it reaches a gradient - as colour - through
+`IconLayerStyle::materialTint` on top of a recipe built *in* that palette, so "themed palette,
+flat surface", "themed palette, textured surface", "no theme, textured in the icon's own
+colours" and the reference sheets are one code path with two independent switches, and a
+secondary palette needs no separate mechanism. `Sandbox --icons <dir> <theme>` writes both
+themed sets, `themed/` and `textured/`, side by side.
+
 **The sheets the references shipped are reproducible.** `Sandbox --icons` rebuilds claude's
 cube, flat, mini and combined atlas sheets and grok's seven looks with this pipeline and writes
 them as PNG next to the working directory, and `Sandbox/IconDemo` is compiled into the test

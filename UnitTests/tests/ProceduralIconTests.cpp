@@ -59,6 +59,49 @@ glm::dvec3 meanChannels(const Lotte::Gfx::Rgba8Image& image)
 	return count > 0 ? sum / double(count) : glm::dvec3(0.0);
 }
 
+/// @brief Whether two images hold the same pixels.
+bool imagesEqual(const Lotte::Gfx::Rgba8Image& a, const Lotte::Gfx::Rgba8Image& b)
+{
+	const auto left = a.getPixels();
+	const auto right = b.getPixels();
+	if (left.size() != right.size()) return false;
+	return std::equal(left.begin(), left.end(), right.begin(), [](const auto& x, const auto& y) {
+		return x.r == y.r && x.g == y.g && x.b == y.b && x.a == y.a;
+	});
+}
+
+/// @brief Median luminance step between horizontally adjacent opaque pixels.
+///
+/// A fill that is flat or a slow gradient steps by well under one level per pixel; a surface
+/// that carries grain steps by several. The median is what makes the number robust: a handful
+/// of rim and outline pixels step by tens of levels, and a mean would report those instead of
+/// the face. Only opaque neighbours count, so the silhouette's edge is out of it too.
+double medianNeighbourStep(const Lotte::Gfx::Rgba8Image& image)
+{
+	const auto& dimensions = image.getDimensions();
+	const auto pixels = image.getPixels();
+	if (dimensions.width < 2 || pixels.empty()) return 0.0;
+	const auto luminance = [](const Euph::Media::Image::PixelRGBA_U8& pixel) {
+		return 0.2126 * double(pixel.r) + 0.7152 * double(pixel.g) + 0.0722 * double(pixel.b);
+	};
+	std::vector<double> steps;
+	steps.reserve(std::size_t(dimensions.width) * dimensions.height);
+	for (std::uint32_t y = 0; y < dimensions.height; ++y) {
+		for (std::uint32_t x = 0; x + 1 < dimensions.width; ++x) {
+			const Euph::Media::Image::PixelRGBA_U8& left =
+				pixels[std::size_t(y) * dimensions.width + x];
+			const Euph::Media::Image::PixelRGBA_U8& right =
+				pixels[std::size_t(y) * dimensions.width + x + 1];
+			if (left.a <= 200 || right.a <= 200) continue;
+			steps.push_back(std::abs(luminance(left) - luminance(right)));
+		}
+	}
+	if (steps.empty()) return 0.0;
+	const std::size_t middle = steps.size() / 2;
+	std::nth_element(steps.begin(), steps.begin() + std::ptrdiff_t(middle), steps.end());
+	return steps[middle];
+}
+
 /// @brief A glyph payload at a small size, ready to hand to the renderer.
 IconSdfImage makePayload(IconGlyph glyph, std::uint32_t size = 32,
 						 IconSdfFormat format = IconSdfFormat::Grey8)
@@ -623,6 +666,7 @@ TEST_CASE("Icon payload: a placed payload is an analytic distance field",
 {
 	const IconSdfImage field = makePayload(IconGlyph::Cross, 32);
 	const glm::fvec2 origin(10.0f, 6.0f);
+
 	const glm::fvec2 extent(32.0f, 32.0f);
 	const SdfFunction shape = iconSdfFunction(field.view(), origin, extent);
 	// Inside at the payload's centre, outside at a corner of the placed rectangle.
@@ -785,3 +829,317 @@ TEST_CASE("Icon catalogue: both reference sets render every icon and compose int
 	REQUIRE(Sandbox::composeSheet({}, 4, 64, glm::fvec4(0.0f)).getDimensions().width == 0);
 }
 
+
+TEST_CASE("Icon palette: a generated widget atlas yields the interface's colours",
+		  "[procedural][icon][theme]")
+{
+	const GuiAtlas atlas = buildGuiAtlas({});
+	REQUIRE(atlas.image.getDimensions().width > 0);
+	const IconPalette palette = iconPaletteFromGuiAtlas(atlas);
+
+	// The theme's stone is blue: its light tone is blue-dominant, and so is its dark one.
+	REQUIRE(palette.stoneLight.b > palette.stoneLight.r);
+	REQUIRE(palette.stoneDark.b > palette.stoneDark.r);
+	REQUIRE(palette.stoneLight.b > palette.stoneDark.b);
+	// Its gems are rubies and its metal is gold, which is what the glyph and the halo read.
+	REQUIRE(palette.glow.r > palette.glow.b);
+	REQUIRE(palette.glyphHi.r > 0.85f);
+	REQUIRE(palette.glyphHi.b < palette.glyphHi.r);
+	REQUIRE(palette.glyphLo.r > palette.glyphLo.b);
+	// Parchment is warm and lighter than the stone it sits on.
+	REQUIRE(palette.detail.r > palette.detail.b);
+
+	// Deterministic: the same atlas yields the same palette.
+	const IconPalette again = iconPaletteFromGuiAtlas(atlas);
+	REQUIRE(again.stoneLight == palette.stoneLight);
+	REQUIRE(again.glow == palette.glow);
+
+	// An empty atlas falls back to the neutral slate palette instead of a black one.
+	const IconPalette neutral = iconPaletteFromGuiAtlas(GuiAtlas{});
+	REQUIRE(neutral.stoneLight == iconPalette(IconPaletteName::Slate).stoneLight);
+
+	// A warm face tint moves the stone's hue with it, because the palette is sampled.
+	GuiAtlasSettings warm;
+	warm.faceTint = glm::fvec3(1.0f, 0.55f, 0.25f);
+	const IconPalette tinted = iconPaletteFromGuiAtlas(buildGuiAtlas(warm));
+	CAPTURE(tinted.stoneLight.r, tinted.stoneLight.b);
+	REQUIRE(tinted.stoneLight.r > tinted.stoneLight.b);
+}
+
+TEST_CASE("Icon catalogue: a theme dresses every entry and carves its bevel",
+		  "[procedural][icon][theme]")
+{
+	Sandbox::IconPayloads payloads(48, IconSdfFormat::MsdfaRgba8, 1);
+	const IconPalette palette = iconPaletteFromGuiAtlas(buildGuiAtlas({}));
+	Sandbox::IconCatalogueTheme dressing;
+	dressing.palette = &palette;
+	dressing.bevelFraction = 2.0f / 64.0f; // a 2 px CSS border on a 64 px icon
+
+	const std::vector<Sandbox::IconDemoEntry> plain =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 64);
+	const std::vector<Sandbox::IconDemoEntry> themed =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 64, dressing);
+	REQUIRE(plain.size() == themed.size());
+	REQUIRE(plain.front().spec.palette.stoneLight ==
+			iconPalette(IconPaletteName::Crimson).stoneLight);
+
+	for (const Sandbox::IconDemoEntry& entry : themed) {
+		CAPTURE(entry.name);
+		// Every entry wears the theme, and its name says so.
+		REQUIRE(entry.spec.palette.stoneLight == palette.stoneLight);
+		REQUIRE(entry.spec.palette.glow == palette.glow);
+		REQUIRE(entry.name.find("_theme") != std::string::npos);
+		// The CSS border reaches the carved chamfer: 2 px on a 64 px canvas.
+		REQUIRE(entry.settings.bevelWidth > 0.0f);
+		for (const IconLayerSpec& layer : entry.spec.layers) {
+			if (layer.role == IconLayerRole::Cut) continue;
+			REQUIRE(std::fabs(layer.style.bevelWidth - 2.0f) < 1.0e-3f);
+		}
+	}
+
+	// The theme actually changes the pixels, and the icons still draw.
+	const Lotte::Gfx::Rgba8Image reference = Sandbox::renderEntry(plain.front());
+	const Lotte::Gfx::Rgba8Image dressed = Sandbox::renderEntry(themed.front());
+	REQUIRE(coveredFraction(dressed) > 0.1);
+	REQUIRE_FALSE(std::equal(reference.getPixels().begin(), reference.getPixels().end(),
+							 dressed.getPixels().begin(), [](const auto& a, const auto& b) {
+								 return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+							 }));
+
+	// grok's plate is the theme's stone and its halo the theme's ruby.
+	const std::vector<Sandbox::IconDemoEntry> grok = Sandbox::grokCatalogue(payloads, dressing);
+	REQUIRE(grok.size() == 7);
+	const Sandbox::IconDemoEntry& plated = grok.front();
+	REQUIRE(plated.spec.layers.size() == 2);
+	REQUIRE(plated.spec.layers.front().role == IconLayerRole::Plate);
+	REQUIRE(plated.spec.layers.front().style.hi == palette.stoneLight);
+	REQUIRE(plated.spec.layers.back().style.glowColour == palette.glow);
+	for (const Sandbox::IconDemoEntry& entry : grok)
+		REQUIRE(coveredFraction(Sandbox::renderEntry(entry)) > 0.1);
+}
+
+TEST_CASE("Icon materials: every name round-trips and every recipe answers", "[procedural][icon]")
+{
+	REQUIRE(IconMaterialCount == 5);
+	for (std::size_t index = 0; index < IconMaterialCount; ++index) {
+		const IconMaterial material = static_cast<IconMaterial>(index);
+		const char* name = iconMaterialName(material);
+		CAPTURE(index, name);
+		REQUIRE(name != nullptr);
+		REQUIRE(std::string(name).size() > 2);
+		IconMaterial parsed = IconMaterial::Count;
+		REQUIRE(parseIconMaterialName(name, parsed));
+		REQUIRE(parsed == material);
+	}
+	IconMaterial untouched = IconMaterial::Stone;
+	REQUIRE_FALSE(parseIconMaterialName("marble", untouched));
+	REQUIRE(untouched == IconMaterial::Stone);
+	REQUIRE(std::string(iconMaterialName(IconMaterial::Count)).empty());
+
+	// A role names the material it is made of, which is what the catalogue asks it for.
+	REQUIRE(iconMaterialForRole(IconLayerRole::Plate) == IconMaterial::Stone);
+	REQUIRE(iconMaterialForRole(IconLayerRole::Glyph) == IconMaterial::Gold);
+	REQUIRE(iconMaterialForRole(IconLayerRole::Accent) == IconMaterial::Gold);
+	REQUIRE(iconMaterialForRole(IconLayerRole::Detail) == IconMaterial::Parchment);
+
+	const IconPalette palette = iconPaletteFromGuiAtlas(buildGuiAtlas({}));
+	for (std::size_t index = 0; index < IconMaterialCount; ++index) {
+		const IconMaterial material = static_cast<IconMaterial>(index);
+		CAPTURE(iconMaterialName(material));
+		const SurfaceMaterial surface = iconSurfaceMaterial(material, palette, 64, 5u);
+		REQUIRE(static_cast<bool>(surface));
+
+		float lowest = 1.0e9f;
+		float highest = -1.0e9f;
+		for (int step = 0; step < 24; ++step) {
+			const MaterialSample sample =
+				surface(glm::fvec2(6.0f + 2.2f * float(step), 9.0f + 1.7f * float(step)), -12.0f);
+			REQUIRE(std::isfinite(sample.albedo.r));
+			REQUIRE(std::isfinite(sample.albedo.g));
+			REQUIRE(std::isfinite(sample.albedo.b));
+			REQUIRE(std::isfinite(sample.micro));
+			REQUIRE(sample.albedo.r >= 0.0f);
+			REQUIRE(sample.albedo.g >= 0.0f);
+			REQUIRE(sample.albedo.b >= 0.0f);
+			REQUIRE(sample.albedo.r <= 1.0f);
+			REQUIRE(sample.albedo.g <= 1.0f);
+			REQUIRE(sample.albedo.b <= 1.0f);
+			lowest = std::min(lowest, sample.micro);
+			highest = std::max(highest, sample.micro);
+		}
+		// The stone, the steel and the gold emboss, i.e. their micro-height is not a constant;
+		// that is the channel the renderer turns into the normal's grain.
+		if (material == IconMaterial::Stone || material == IconMaterial::Steel ||
+			material == IconMaterial::Gold) {
+			REQUIRE(highest - lowest > 0.01f);
+		}
+	}
+
+	// The same recipe in two palettes is two surfaces: the palette is a colour input, not a
+	// filter over a fixed texture.
+	const SurfaceMaterial blue = iconSurfaceMaterial(IconMaterial::Stone, palette, 64, 5u);
+	const SurfaceMaterial amber = iconSurfaceMaterial(
+		IconMaterial::Stone, iconPalette(IconPaletteName::Gold), 64, 5u);
+	REQUIRE_FALSE(blue(glm::fvec2(20.0f, 20.0f), -10.0f).albedo ==
+				  amber(glm::fvec2(20.0f, 20.0f), -10.0f).albedo);
+	// ... and the same recipe with the same palette is deterministic.
+	REQUIRE(blue(glm::fvec2(20.0f, 20.0f), -10.0f).albedo ==
+			iconSurfaceMaterial(IconMaterial::Stone, palette, 64, 5u)(glm::fvec2(20.0f, 20.0f), -10.0f)
+				.albedo);
+}
+
+TEST_CASE("Icon renderer: a material fill embosses the face and keeps the palette", "[procedural][icon]")
+{
+	// A solid plate, because the measurement below is about the face rather than a thin arm.
+	IconSdfRasterSettings raster;
+	raster.size = 48;
+	raster.padding = 4;
+	raster.supersample = 2;
+	const IconSdfImage payload = rasteriseIconSdf(
+		roundedBox(glm::fvec2(0.12f, 0.12f), glm::fvec2(0.88f, 0.88f), 0.10f), raster);
+	const IconPalette palette = iconPaletteFromGuiAtlas(buildGuiAtlas({}));
+	IconRenderSettings settings = iconRenderSettings(IconStyle::Flat);
+	settings.size = 48;
+	settings.margin = 0.10f;
+	// The untextured recipe stays a gradient: the themed-but-flat set keeps its old look.
+	const IconLayerStyle gradient = iconLayerStyle(IconLayerRole::Plate, palette, settings);
+	REQUIRE(gradient.fill == IconFillMode::VerticalGradient);
+	REQUIRE_FALSE(static_cast<bool>(gradient.material));
+
+	IconLayerSpec embossedLayer =
+		makeLayer(payload.view(), IconLayerRole::Plate, palette, settings);
+	embossedLayer.style =
+		iconTexturedLayerStyle(IconLayerRole::Plate, palette, settings, IconMaterial::Stone, 9u);
+	REQUIRE(embossedLayer.style.fill == IconFillMode::Material);
+	REQUIRE(static_cast<bool>(embossedLayer.style.material));
+	// The shape recipe is the role's, not a fresh one: the chamfer and the rim survive.
+	REQUIRE(embossedLayer.style.bevelWidth == gradient.bevelWidth);
+	REQUIRE(embossedLayer.style.rimWidth == gradient.rimWidth);
+	REQUIRE(embossedLayer.style.outlineWidth == gradient.outlineWidth);
+	REQUIRE(embossedLayer.style.edge == gradient.edge);
+
+	IconSpec flat;
+	flat.layers.push_back(makeLayer(payload.view(), IconLayerRole::Plate, palette, settings));
+	IconSpec stone;
+	stone.layers.push_back(embossedLayer);
+	// The plate ornament is structure, not surface: both sides of the comparison drop it, so
+	// what is left is the fill alone.
+	flat.layers.front().style.pattern = IconPattern::None;
+	stone.layers.front().style.pattern = IconPattern::None;
+	// The baseline is the same shape, the same chamfer and the same rim with a solid face.
+	IconSpec solid = stone;
+	solid.layers.front().style.fill = IconFillMode::Solid;
+	solid.layers.front().style.hi = palette.plateHi;
+	solid.layers.front().style.material = SurfaceMaterial();
+
+	const Lotte::Gfx::Rgba8Image solidImage = renderIcon(solid, settings);
+	const Lotte::Gfx::Rgba8Image stoneImage = renderIcon(stone, settings);
+	REQUIRE(coveredFraction(stoneImage) > 0.2);
+	REQUIRE_FALSE(imagesEqual(renderIcon(flat, settings), stoneImage));
+	REQUIRE_FALSE(imagesEqual(solidImage, stoneImage));
+
+	// The surface carries grain: neighbouring pixels step by more than a flat face ever does.
+	const double solidStep = medianNeighbourStep(solidImage);
+	const double stoneStep = medianNeighbourStep(stoneImage);
+	CAPTURE(solidStep, stoneStep);
+	REQUIRE(stoneStep > 2.0 * solidStep);
+	REQUIRE(stoneStep > 1.0);
+
+	// Deterministic, because the recipe is seeded.
+	REQUIRE(imagesEqual(stoneImage, renderIcon(stone, settings)));
+
+	// The palette reaches the surface as a tint, which is how a theme recolours a texture.
+	IconSpec tinted = stone;
+	tinted.layers.front().style.materialTint = glm::fvec3(1.0f, 0.25f, 0.25f);
+	const Lotte::Gfx::Rgba8Image tintedImage = renderIcon(tinted, settings);
+	REQUIRE(meanChannels(tintedImage).g < meanChannels(stoneImage).g - 0.02);
+	REQUIRE(meanChannels(tintedImage).r > meanChannels(tintedImage).g);
+
+	// The micro-height is a real input: flattening it changes the shading, so the grain of the
+	// albedo alone is a different picture.
+	IconSpec smooth = stone;
+	smooth.layers.front().style.materialMicroScale = 0.0f;
+	REQUIRE_FALSE(imagesEqual(renderIcon(smooth, settings), stoneImage));
+
+	// A style that asks for a material fill but carries no material still paints its colour
+	// instead of leaving the plate empty.
+	IconSpec empty = stone;
+	empty.layers.front().style.material = SurfaceMaterial();
+	REQUIRE(coveredFraction(renderIcon(empty, settings)) > 0.2);
+}
+
+TEST_CASE("Icon catalogue: a textured theme cuts every entry from the library's materials",
+		  "[procedural][icon][theme]")
+{
+	Sandbox::IconPayloads payloads(48, IconSdfFormat::MsdfaRgba8, 1);
+	const IconPalette palette = iconPaletteFromGuiAtlas(buildGuiAtlas({}));
+
+	Sandbox::IconCatalogueTheme flatTheme;
+	flatTheme.palette = &palette;
+	Sandbox::IconCatalogueTheme texturedTheme;
+	texturedTheme.palette = &palette;
+	texturedTheme.textured = true;
+
+	const std::vector<Sandbox::IconDemoEntry> plain =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 48);
+	const std::vector<Sandbox::IconDemoEntry> themed =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 48, flatTheme);
+	const std::vector<Sandbox::IconDemoEntry> textured =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 48, texturedTheme);
+	REQUIRE(textured.size() == themed.size());
+
+	for (const Sandbox::IconDemoEntry& entry : textured) {
+		CAPTURE(entry.name);
+		// The palette is still the theme's: the texture is the *other* half of the dressing.
+		REQUIRE(entry.spec.palette.stoneLight == palette.stoneLight);
+		REQUIRE(entry.name.find("_theme") != std::string::npos);
+		for (const IconLayerSpec& layer : entry.spec.layers) {
+			if (layer.role == IconLayerRole::Cut) {
+				// A cut layer is geometry; there is no surface to texture.
+				REQUIRE(layer.style.fill != IconFillMode::Material);
+				continue;
+			}
+			REQUIRE(layer.style.fill == IconFillMode::Material);
+			REQUIRE(static_cast<bool>(layer.style.material));
+			REQUIRE(layer.style.materialTint == glm::fvec3(1.0f));
+			REQUIRE(layer.style.materialMicroScale > 0.0f);
+		}
+		REQUIRE(coveredFraction(Sandbox::renderEntry(entry)) > 0.1);
+	}
+	for (const Sandbox::IconDemoEntry& entry : themed) {
+		for (const IconLayerSpec& layer : entry.spec.layers)
+			REQUIRE(layer.style.fill != IconFillMode::Material);
+	}
+
+	// Texturing changes the pixels, and it is a surface rather than a recolour of the same
+	// gradient: the detail below the ornament is grain rather than a slow ramp.
+	const Lotte::Gfx::Rgba8Image plainImage = Sandbox::renderEntry(plain.front());
+	const Lotte::Gfx::Rgba8Image themedImage = Sandbox::renderEntry(themed.front());
+	const Lotte::Gfx::Rgba8Image texturedImage = Sandbox::renderEntry(textured.front());
+	REQUIRE_FALSE(imagesEqual(themedImage, texturedImage));
+	REQUIRE_FALSE(imagesEqual(plainImage, texturedImage));
+
+	// Two entries are two pieces of stone, because their seeds differ.
+	REQUIRE_FALSE(imagesEqual(Sandbox::renderEntry(textured[0]),
+							  Sandbox::renderEntry(textured[1])));
+
+	// grok's plates are steel and its symbols gems, and every entry still draws.
+	const std::vector<Sandbox::IconDemoEntry> grok = Sandbox::grokCatalogue(payloads, texturedTheme);
+	REQUIRE(grok.size() == 7);
+	REQUIRE(grok.front().spec.layers.front().role == IconLayerRole::Plate);
+	REQUIRE(grok.front().spec.layers.front().style.fill == IconFillMode::Material);
+	REQUIRE(grok.front().spec.layers.back().style.fill == IconFillMode::Material);
+	REQUIRE(grok.front().spec.layers.back().style.glowColour == palette.glow);
+	for (const Sandbox::IconDemoEntry& entry : grok)
+		REQUIRE(coveredFraction(Sandbox::renderEntry(entry)) > 0.1);
+
+	// A texture with no palette at all is the fourth combination: the library's own colours.
+	Sandbox::IconCatalogueTheme bare;
+	bare.textured = true;
+	const std::vector<Sandbox::IconDemoEntry> bareEntries =
+		Sandbox::claudeCatalogue(payloads, IconStyle::Flat, 48, bare);
+	REQUIRE(bareEntries.size() == plain.size());
+	REQUIRE(bareEntries.front().spec.palette.stoneLight ==
+			iconPalette(IconPaletteName::Crimson).stoneLight);
+	REQUIRE(coveredFraction(Sandbox::renderEntry(bareEntries.front())) > 0.1);
+}

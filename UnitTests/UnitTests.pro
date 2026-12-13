@@ -84,6 +84,9 @@ SOURCES += ../Sandbox/BspLevel.cpp
 # smoke test of the icon port, and compiling the real catalogue here means
 # "[procedural][icon][catalogue]" exercises the demo's own data instead of a copy of it.
 SOURCES += ../Sandbox/IconDemo.cpp
+# The theme demo owns `loadThemeAtlas()`, which the themed icon catalogue reads its palette
+# from, so the loader and the generator come along with it.
+SOURCES += ../Sandbox/ThemeDemo.cpp
 # The SPIR-V node graph serializer is JSON, so it lives in the Sandbox by the same rule;
 # the round-trip test compiles the real codec instead of a copy of it.
 SOURCES += ../Sandbox/SpirvGraphJson.cpp

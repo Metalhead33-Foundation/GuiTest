@@ -121,7 +121,7 @@ The suite exits non-zero when a check fails, so it can be used as a gate. Useful
 ./UnitTests/UnitTests "[docs]"             # the note tree, its tables, the module pages and their images
 ./UnitTests/UnitTests "[noise]"            # Euphemy noise: determinism, ranges, degenerate inputs
 ./UnitTests/UnitTests "[voronoi]"          # tile Voronoi: distances and cell indices vs brute force
-./UnitTests/UnitTests "[procedural]"       # GUI atlas: manifest, determinism, shading
+./UnitTests/UnitTests "[procedural]"       # GUI atlas, materials, icon payloads, renderer, sheets
 ./UnitTests/UnitTests "[icon]"             # icon payload, renderer, cube, emblems, WODI in/out
 ./UnitTests/UnitTests "[catalogue]"        # claude's and grok's icon sheets (the --icons set)
 ./UnitTests/UnitTests "[widget]"           # a theme skin drives the rendered widget

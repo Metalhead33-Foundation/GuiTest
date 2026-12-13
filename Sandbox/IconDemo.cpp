@@ -10,6 +10,7 @@
  * what makes it a smoke test rather than a second renderer.
  */
 #include "IconDemo.hpp"
+#include "ThemeDemo.hpp"
 #include <Euphemy/Io/EuphFile.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <algorithm>
@@ -131,17 +132,60 @@ IconLayerStyle grokSymbolStyle(glm::fvec3 base, glm::fvec3 glow, float emission,
 	return style;
 }
 
+/// @brief Scales a colour down, for an outline or a recess.
+glm::fvec3 dimmed(glm::fvec3 colour, float factor = 0.45f)
+{
+	return glm::clamp(colour * factor, glm::fvec3(0.0f), glm::fvec3(1.0f));
+}
+
+/// @brief Mixes a colour towards white, for a rim.
+glm::fvec3 brightened(glm::fvec3 colour)
+{
+	return glm::clamp(glm::mix(colour, glm::fvec3(1.0f), 0.55f), glm::fvec3(0.0f), glm::fvec3(1.0f));
+}
+
+/// @brief grok's plate layer wearing a theme's stone instead of grok's own metal.
+IconLayerStyle grokPlateStyleFromPalette(const Lotte::Procedural::IconPalette& palette,
+										std::uint32_t size)
+{
+	IconLayerStyle style = grokPlateStyle(glm::fvec3(1.0f), size);
+	style.hi = palette.stoneLight;
+	style.lo = palette.stoneDark;
+	style.shadowColour = palette.dish;
+	style.edge = dimmed(palette.stoneDark);
+	style.rim = brightened(palette.stoneLight);
+	return style;
+}
+
 /// @brief One layer of a catalogue entry, dressed by a role's recipe.
+/// @param dressing How the theme dresses it: flat gradients, or a library material.
+/// @param seed Texture seed of the material.
+/// @param grow Distance-field offset in icon-space units.
 IconLayerSpec layerOf(const IconSdfImage& payload, IconLayerRole role, const IconPalette& palette,
-					  const IconRenderSettings& settings, float scale, float grow = 0.0f)
+					  const IconRenderSettings& settings, float scale,
+					  const IconCatalogueTheme& dressing, std::uint32_t seed, float grow = 0.0f)
 {
 	IconLayerSpec layer;
 	layer.field = payload.view();
 	layer.role = role;
 	layer.scale = scale;
 	layer.grow = grow;
-	layer.style = iconLayerStyle(role, palette, settings);
+	layer.style = dressing.textured
+					  ? iconTexturedLayerStyle(role, palette, settings, iconMaterialForRole(role), seed)
+					  : iconLayerStyle(role, palette, settings);
 	return layer;
+}
+
+/// @brief A per-entry texture seed: the theme's, mixed with the entry's name.
+///
+/// Every icon would otherwise be the same chips of stone in the same place, because the
+/// material's noise is a function of the pixel position and the entries share a canvas size.
+std::uint32_t entrySeed(const std::string& name, const IconCatalogueTheme& dressing)
+{
+	std::uint32_t hash = dressing.materialSeed != 0 ? dressing.materialSeed : 2166136261u;
+	for (const char character : name)
+		hash = (hash ^ static_cast<std::uint8_t>(character)) * 16777619u;
+	return hash == 0 ? 1u : hash;
 }
 
 /// @brief Writes one RGBA8 image as PNG next to the working directory.
@@ -292,21 +336,29 @@ const int ClaudeMiniThemes[3] = { 3, 0, 1 };
  * @param size Icon side in pixels.
  * @param withPlate Whether the backing plate layer is drawn.
  * @param glyphScale Symbol scale, claude's per-look number.
- * @param plateTheme Theme whose plate shape is used, or `-1` for @p theme.
+ * @param dressing Optional GUI theme: its palette and bevel replace the reference ones.
+ * @param plateTheme Theme whose plate shape is used, or `-1` for @p colourIndex.
  * @return The entry.
  */
-IconDemoEntry makeClaudeEntry(IconPayloads& payloads, std::string name, int theme, int kind,
+IconDemoEntry makeClaudeEntry(IconPayloads& payloads, std::string name, int colourIndex, int kind,
 							  Lotte::Procedural::IconStyle style, std::uint32_t size, bool withPlate,
-							  float glyphScale, int plateTheme = -1)
+							  float glyphScale, const IconCatalogueTheme& dressing,
+							  int plateTheme = -1)
 {
 	IconDemoEntry entry;
 	entry.name = std::move(name);
 	entry.reference = "claude";
 	entry.settings = Lotte::Procedural::iconRenderSettings(style);
 	entry.settings.size = size;
-	entry.settings.platePattern = claudePattern(theme);
+	entry.settings.platePattern = claudePattern(colourIndex);
 	entry.settings.patternLines = 2;
-	entry.spec.palette = Lotte::Procedural::iconPalette(claudePalette(theme));
+	// A theme's CSS border-width carves the icon's chamfer, exactly as it carves the widget
+	// atlas': the fraction is `borderWidth / size`, so the bevel is that many pixels.
+	if (dressing.bevelFraction > 0.0f) entry.settings.bevelWidth = dressing.bevelFraction;
+	entry.spec.palette = dressing.palette != nullptr
+							 ? *dressing.palette
+							 : Lotte::Procedural::iconPalette(claudePalette(colourIndex));
+	const std::uint32_t textureSeed = entrySeed(entry.name, dressing);
 
 	if (withPlate) {
 		// The mini recipes darken the plate so the glyph stays the bright half of the icon.
@@ -314,10 +366,15 @@ IconDemoEntry makeClaudeEntry(IconPayloads& payloads, std::string name, int them
 		if (style == Lotte::Procedural::IconStyle::Mini)
 			platePalette = Lotte::Procedural::dimIconPalette(platePalette, 0.55f);
 		IconLayerSpec plate;
-		plate.field = claudePlate(payloads, plateTheme < 0 ? theme : plateTheme).view();
+		plate.field = claudePlate(payloads, plateTheme < 0 ? colourIndex : plateTheme).view();
 		plate.role = Lotte::Procedural::IconLayerRole::Plate;
-		plate.style = Lotte::Procedural::iconLayerStyle(Lotte::Procedural::IconLayerRole::Plate,
-													   platePalette, entry.settings);
+		plate.style =
+			dressing.textured
+				? Lotte::Procedural::iconTexturedLayerStyle(
+					  Lotte::Procedural::IconLayerRole::Plate, platePalette, entry.settings,
+					  Lotte::Procedural::IconMaterial::Stone, textureSeed)
+				: Lotte::Procedural::iconLayerStyle(Lotte::Procedural::IconLayerRole::Plate,
+													platePalette, entry.settings);
 		entry.spec.layers.push_back(plate);
 	}
 
@@ -325,22 +382,26 @@ IconDemoEntry makeClaudeEntry(IconPayloads& payloads, std::string name, int them
 	if (info.accent != Lotte::Procedural::IconGlyph::None) {
 		entry.spec.layers.push_back(layerOf(payloads.glyph(info.accent),
 											Lotte::Procedural::IconLayerRole::Accent,
-											entry.spec.palette, entry.settings, glyphScale));
+											entry.spec.palette, entry.settings, glyphScale, dressing,
+											textureSeed + 1u));
 	}
 	if (info.special == 2) {
 		entry.spec.layers.push_back(layerOf(payloads.analytic("bust", bustShape()),
 											Lotte::Procedural::IconLayerRole::Glyph,
-											entry.spec.palette, entry.settings, glyphScale));
+											entry.spec.palette, entry.settings, glyphScale, dressing,
+											textureSeed + 2u));
 	} else {
 		entry.spec.layers.push_back(layerOf(payloads.glyph(info.glyph),
 											Lotte::Procedural::IconLayerRole::Glyph,
-											entry.spec.palette, entry.settings, glyphScale));
+											entry.spec.palette, entry.settings, glyphScale, dressing,
+											textureSeed + 3u));
 	}
 	if (info.special == 1) {
 		// claude's `wedgeStripes`: contour geometry carved out of the wedge by the `Cut` role.
 		entry.spec.layers.push_back(layerOf(payloads.contours("wedge_stripes", stripeShape()),
 											Lotte::Procedural::IconLayerRole::Cut,
-											entry.spec.palette, entry.settings, 1.0f));
+											entry.spec.palette, entry.settings, 1.0f, dressing,
+											textureSeed));
 	}
 	return entry;
 }
@@ -356,12 +417,15 @@ IconDemoEntry makeClaudeEntry(IconPayloads& payloads, std::string name, int them
  * @param emission Self-illumination in `[0, 1]`, grok's `emission`.
  * @param symbolScale Symbol scale, grok's `uvScale`.
  * @param size Icon side in pixels.
+ * @param dressing Optional GUI theme: its stone plates the icon and its bevel carves it.
+ * @param palette Palette the entry wears; the material is built in these colours.
  * @return The entry.
  */
 IconDemoEntry makeGrokEntry(std::string name, const Lotte::Procedural::IconSdfImage& plate,
 							const Lotte::Procedural::IconSdfImage& symbol, glm::fvec3 base,
 							glm::fvec3 glow, float emission, float symbolScale,
-							std::uint32_t size)
+							std::uint32_t size, const IconCatalogueTheme& dressing,
+							const Lotte::Procedural::IconPalette& palette)
 {
 	IconDemoEntry entry;
 	entry.name = std::move(name);
@@ -371,29 +435,63 @@ IconDemoEntry makeGrokEntry(std::string name, const Lotte::Procedural::IconSdfIm
 	entry.settings.margin = 0.03f;
 	entry.settings.lightDirection = glm::normalize(glm::fvec3(0.55f, -0.65f, 0.52f));
 	entry.settings.ambient = 0.18f;
-	entry.spec.palette =
-		Lotte::Procedural::iconPalette(Lotte::Procedural::IconPaletteName::Slate);
+	entry.spec.palette = palette;
+	const std::uint32_t textureSeed = entrySeed(entry.name, dressing);
 
 	if (symbolScale < 1.0f) {
 		IconLayerSpec plateLayer;
 		plateLayer.field = plate.view();
 		plateLayer.role = Lotte::Procedural::IconLayerRole::Plate;
-		plateLayer.style = grokPlateStyle(glm::fvec3(1.0f), size);
+		plateLayer.style = dressing.textured
+							   ? Lotte::Procedural::iconTexturedLayerStyle(
+									 Lotte::Procedural::IconLayerRole::Plate, palette,
+									 entry.settings, Lotte::Procedural::IconMaterial::Steel,
+									 textureSeed)
+							   : (dressing.palette != nullptr
+									  ? grokPlateStyleFromPalette(palette, size)
+									  : grokPlateStyle(glm::fvec3(1.0f), size));
 		entry.spec.layers.push_back(plateLayer);
 	}
 	IconLayerSpec symbolLayer;
 	symbolLayer.field = symbol.view();
 	symbolLayer.role = Lotte::Procedural::IconLayerRole::Glyph;
 	symbolLayer.scale = symbolScale;
-	symbolLayer.style = grokSymbolStyle(base, glow, emission, size);
+	if (dressing.textured) {
+		// grok's symbol is a self-lit inlay; as a material it becomes the gem of the palette's
+		// glow colour, which keeps the entry's own hue when no theme overrides it.
+		IconLayerStyle style = Lotte::Procedural::iconTexturedLayerStyle(
+			Lotte::Procedural::IconLayerRole::Glyph, palette, entry.settings,
+			Lotte::Procedural::IconMaterial::Gem, textureSeed + 7u);
+		style.glowColour = glow;
+		style.glowStrength = std::max(style.glowStrength, 1.1f);
+		style.innerGlowColour = glow;
+		symbolLayer.style = style;
+	} else {
+		symbolLayer.style = grokSymbolStyle(base, glow, emission, size);
+	}
+	if (dressing.bevelFraction > 0.0f) {
+		// The theme's CSS border-width carves the chamfer of whatever this icon has.
+		const float bevel = dressing.bevelFraction * float(size);
+		if (!entry.spec.layers.empty()) entry.spec.layers.back().style.bevelWidth = bevel;
+		symbolLayer.style.bevelWidth = bevel;
+	}
 	entry.spec.layers.push_back(symbolLayer);
 	return entry;
+}
+
+/// @brief The palette suffix of an entry's name: the reference theme, or the GUI theme's.
+const char* dressedPaletteName(int colourIndex, const IconCatalogueTheme& dressing)
+{
+	return dressing.palette != nullptr
+			   ? "theme"
+			   : Lotte::Procedural::iconPaletteName(claudePalette(colourIndex));
 }
 
 } // namespace
 
 std::vector<IconDemoEntry> claudeCatalogue(IconPayloads& payloads,
-										   Lotte::Procedural::IconStyle style, std::uint32_t size)
+										   Lotte::Procedural::IconStyle style, std::uint32_t size,
+										   const IconCatalogueTheme& dressing)
 {
 	using Lotte::Procedural::IconStyle;
 	std::vector<IconDemoEntry> entries;
@@ -404,9 +502,9 @@ std::vector<IconDemoEntry> claudeCatalogue(IconPayloads& payloads,
 			const ClaudeSlot& slot = ClaudeSheet[index];
 			char name[96];
 			std::snprintf(name, sizeof(name), "cube_%02d_%s_%s", index, ClaudeKinds[slot.kind].name,
-						  Lotte::Procedural::iconPaletteName(claudePalette(slot.theme)));
+						  dressedPaletteName(slot.theme, dressing));
 			entries.push_back(makeClaudeEntry(payloads, name, slot.theme, slot.kind, style, size,
-											  true, 0.92f, 2));
+											  true, 0.92f, dressing, 2));
 		}
 		return entries;
 	}
@@ -416,36 +514,43 @@ std::vector<IconDemoEntry> claudeCatalogue(IconPayloads& payloads,
 		for (int row = 0; row < 6; ++row) {
 			for (int column = 0; column < 20; ++column) {
 				const int kind = ClaudeMinis[(column + row * 3) % 16];
-				const int theme = ClaudeMiniThemes[row / 2];
+				const int colourIndex = ClaudeMiniThemes[row / 2];
 				const bool withPlate = (row % 2) == 1;
 				char name[96];
 				std::snprintf(name, sizeof(name), "mini_r%dc%02d_%s", row, column,
 							  ClaudeKinds[kind].name);
-				entries.push_back(makeClaudeEntry(payloads, name, theme, kind, style, size,
-												  withPlate, withPlate ? 0.66f : 0.96f, 2));
+				entries.push_back(makeClaudeEntry(payloads, name, colourIndex, kind, style, size,
+												  withPlate, withPlate ? 0.66f : 0.96f, dressing, 2));
 			}
 		}
 		return entries;
 	}
 
-	// The flat sheet: the same twenty icons, each on the plate its theme asks for.
+	// The flat sheet: the same twenty icons, each on the plate its theme asks for. A GUI theme
+	// has one badge shape (the rounded box its buttons are), so the whole themed sheet uses it
+	// instead of cycling claude's four.
+	const int plateTheme = dressing.palette != nullptr ? 0 : -1;
 	entries.reserve(20);
 	for (int index = 0; index < 20; ++index) {
 		const ClaudeSlot& slot = ClaudeSheet[index];
 		char name[96];
 		std::snprintf(name, sizeof(name), "flat_%02d_%s_%s", index, ClaudeKinds[slot.kind].name,
-					  Lotte::Procedural::iconPaletteName(claudePalette(slot.theme)));
-		entries.push_back(
-			makeClaudeEntry(payloads, name, slot.theme, slot.kind, style, size, true, 0.66f));
+					  dressedPaletteName(slot.theme, dressing));
+		entries.push_back(makeClaudeEntry(payloads, name, slot.theme, slot.kind, style, size, true,
+										  0.66f, dressing, plateTheme));
 	}
 	return entries;
 }
 
 
-std::vector<IconDemoEntry> grokCatalogue(IconPayloads& payloads)
+std::vector<IconDemoEntry> grokCatalogue(IconPayloads& payloads,
+										 const IconCatalogueTheme& dressing)
 {
 	using namespace Lotte::Procedural;
 	std::vector<IconDemoEntry> entries;
+	// A theme turns grok's per-icon colours into the interface's gold on its own stone; the
+	// shapes, scales and emissions stay grok's.
+	const bool themed = dressing.palette != nullptr;
 
 	// grok's plate: a rounded box filling most of the icon (its `boxSdf`, 0.38 half extent).
 	const IconSdfImage& plate =
@@ -474,8 +579,20 @@ std::vector<IconDemoEntry> grokCatalogue(IconPayloads& payloads)
 		  glm::fvec3(0.20f, 0.95f, 0.35f), 0.70f, 0.72f, 96 },
 	};
 	for (const GrokLook& look : plated) {
-		entries.push_back(makeGrokEntry(look.name, plate, payloads.glyph(look.glyph), look.base,
-										look.glow, look.emission, look.scale, look.size));
+		const glm::fvec3 base = themed ? dressing.palette->glyphHi : look.base;
+		const glm::fvec3 glow = themed ? dressing.palette->glow : look.glow;
+		// Without a theme the entry keeps grok's own colour, and a texture is built in it; the
+		// untextured set keeps the neutral Slate palette the reference sheets used, because a
+		// palette also feeds the halo and that must not change under the reference's feet.
+		IconPalette palette = themed ? *dressing.palette : iconPalette(IconPaletteName::Slate);
+		if (!themed && dressing.textured) {
+			palette.glow = look.glow;
+			palette.glyphHi = look.base;
+			palette.glyphLo = glm::mix(look.base, glm::fvec3(0.0f), 0.35f);
+			palette.glyphRim = brightened(look.base);
+		}
+		entries.push_back(makeGrokEntry(look.name, plate, payloads.glyph(look.glyph), base, glow,
+										look.emission, look.scale, look.size, dressing, palette));
 	}
 
 	// The two single-layer looks: a flat magenta glyph and a "tech" one. grok's own numbers -
@@ -491,15 +608,39 @@ std::vector<IconDemoEntry> grokCatalogue(IconPayloads& payloads)
 		entry.settings.size = size;
 		entry.settings.margin = 0.03f;
 		entry.settings.lightDirection = glm::normalize(glm::fvec3(0.55f, -0.65f, 0.52f));
-		entry.spec.palette = iconPalette(IconPaletteName::Slate);
+		IconPalette palette = themed ? *dressing.palette : iconPalette(IconPaletteName::Slate);
+		if (!themed && dressing.textured) {
+			palette.glow = glow;
+			palette.glyphHi = base;
+			palette.glyphLo = glm::mix(base, glm::fvec3(0.0f), 0.35f);
+			palette.glyphRim = brightened(base);
+		}
+		entry.spec.palette = palette;
 		IconLayerSpec symbol;
 		symbol.field = payloads.glyph(glyph).view();
 		symbol.role = IconLayerRole::Glyph;
-		IconLayerStyle style = grokSymbolStyle(base, glow, emission, size);
-		style.bevelStrength = bevelStrength;
-		style.metalness = metalness;
-		style.outlineWidth = 2.0f;
-		symbol.style = style;
+		if (dressing.textured) {
+			IconLayerStyle style = iconTexturedLayerStyle(
+				IconLayerRole::Glyph, palette, entry.settings, IconMaterial::Gem,
+				entrySeed(entry.name, dressing));
+			style.glowColour = glow;
+			style.glowStrength = std::max(style.glowStrength, 1.0f);
+			style.innerGlowColour = glow;
+			if (dressing.bevelFraction > 0.0f)
+				style.bevelWidth = dressing.bevelFraction * float(size);
+			symbol.style = style;
+		} else {
+			// The reference style reads the entry's own colours; a theme replaces them, exactly
+			// as the reference sheets' themed run did.
+			IconLayerStyle style = grokSymbolStyle(themed ? palette.glyphHi : base,
+												   themed ? palette.glow : glow, emission, size);
+			style.bevelStrength = bevelStrength;
+			style.metalness = metalness;
+			style.outlineWidth = 2.0f;
+			if (dressing.bevelFraction > 0.0f)
+				style.bevelWidth = dressing.bevelFraction * float(size);
+			symbol.style = style;
+		}
 		entry.spec.layers.push_back(symbol);
 		entries.push_back(std::move(entry));
 	};
@@ -581,7 +722,32 @@ double cellCoverage(const Lotte::Gfx::Rgba8Image& sheet, std::size_t index, std:
 
 } // namespace
 
-int runIconDemo(const std::string& outputDirectory)
+namespace {
+
+/// @brief Prints one palette, so the theme mapping is visible in the report.
+void reportPalette(const Lotte::Procedural::IconPalette& palette)
+{
+	const auto show = [](const char* label, const glm::fvec3& colour) {
+		std::printf("    %-12s %3u %3u %3u\n", label,
+					unsigned(glm::clamp(colour.r, 0.0f, 1.0f) * 255.0f + 0.5f),
+					unsigned(glm::clamp(colour.g, 0.0f, 1.0f) * 255.0f + 0.5f),
+					unsigned(glm::clamp(colour.b, 0.0f, 1.0f) * 255.0f + 0.5f));
+	};
+	show("glow", palette.glow);
+	show("stone light", palette.stoneLight);
+	show("stone dark", palette.stoneDark);
+	show("dish", palette.dish);
+	show("plate hi", palette.plateHi);
+	show("plate lo", palette.plateLo);
+	show("gold hi", palette.glyphHi);
+	show("gold lo", palette.glyphLo);
+	show("detail", palette.detail);
+}
+
+} // namespace
+
+int runIconDemo(Elv::Io::System& io, const std::string& outputDirectory,
+				const std::string& themePath)
 {
 	std::error_code directoryError;
 	std::filesystem::create_directories(outputDirectory, directoryError);
@@ -593,83 +759,136 @@ int runIconDemo(const std::string& outputDirectory)
 
 	IconPayloads payloads;
 	int exitCode = 0;
-	const auto write = [&](const std::string& fileName,
-						   const Lotte::Gfx::Rgba8Image& image) {
-		const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
-		if (dimensions.width == 0 || dimensions.height == 0) {
-			std::printf("icon demo: '%s' would be empty\n", fileName.c_str());
+
+	// The theme, when one was named: its generated atlas is the palette's source, so the icons
+	// and the interface are cut from the same pixels.
+	Lotte::Procedural::IconPalette themePalette {};
+	IconCatalogueTheme dressing;
+	if (!themePath.empty()) {
+		std::vector<std::string> problems;
+		const ThemeAtlasLoad load = loadThemeAtlas(io, themePath, &problems);
+		for (const std::string& problem : problems)
+			std::printf("theme problem: %s\n", problem.c_str());
+		if (load.atlas == nullptr) {
+			std::printf("icon demo: '%s' yielded no atlas; the themed set is skipped\n",
+						themePath.c_str());
 			exitCode = 1;
-			return;
+		} else {
+			themePalette = Lotte::Procedural::iconPaletteFromGuiAtlas(*load.atlas);
+			dressing.palette = &themePalette;
+			std::printf("icon demo: dressing the catalogue after '%s' (atlas %ux%u)\n",
+						themePath.c_str(), load.atlas->image.getDimensions().width,
+						load.atlas->image.getDimensions().height);
+			reportPalette(themePalette);
 		}
-		const std::string path = outputDirectory + "/" + fileName;
-		if (!writePng(path, image)) {
-			std::printf("icon demo: could not write '%s'\n", path.c_str());
-			exitCode = 1;
-			return;
+	}
+
+	// One set of six sheets, into a directory: the theme-free reference set uses the output
+	// directory itself, the themed one a `themed/` below it.
+	const auto renderSet = [&](const std::string& directory,
+							   const IconCatalogueTheme& dressingUsed) {
+		const auto write = [&](const std::string& fileName,
+							   const Lotte::Gfx::Rgba8Image& image) {
+			const Euph::Media::Image::ImageDimensions& dimensions = image.getDimensions();
+			if (dimensions.width == 0 || dimensions.height == 0) {
+				std::printf("icon demo: '%s' would be empty\n", fileName.c_str());
+				exitCode = 1;
+				return;
+			}
+			const std::string path = directory + "/" + fileName;
+			if (!writePng(path, image)) {
+				std::printf("icon demo: could not write '%s'\n", path.c_str());
+				exitCode = 1;
+				return;
+			}
+			std::printf("%-22s %4ux%-4u -> %s\n", fileName.c_str(), dimensions.width,
+						dimensions.height, path.c_str());
+		};
+		const auto report = [&](const char* title, std::span<const IconDemoEntry> entries,
+								const Lotte::Gfx::Rgba8Image& sheet, std::uint32_t columns,
+								std::uint32_t cell) {
+			std::printf("%s: %zu icon(s)\n", title, entries.size());
+			for (std::size_t index = 0; index < entries.size(); ++index) {
+				const IconDemoEntry& entry = entries[index];
+				const double coverage = cellCoverage(sheet, index, columns, cell);
+				std::printf("  %-26s %-6s %3u px  %5.1f%% covered\n", entry.name.c_str(),
+							entry.reference.c_str(), entry.settings.size, coverage * 100.0);
+				// A style that renders nothing is a bug in the style, not a quiet icon.
+				if (coverage < 0.05) exitCode = 1;
+			}
+		};
+
+		// claude's three looks, at the sizes its demo used.
+		const std::vector<IconDemoEntry> cubes =
+			claudeCatalogue(payloads, Lotte::Procedural::IconStyle::Cube, 128, dressingUsed);
+		const std::vector<IconDemoEntry> flat =
+			claudeCatalogue(payloads, Lotte::Procedural::IconStyle::Flat, 128, dressingUsed);
+		const std::vector<IconDemoEntry> mini =
+			claudeCatalogue(payloads, Lotte::Procedural::IconStyle::Mini, 32, dressingUsed);
+		const std::vector<IconDemoEntry> grok = grokCatalogue(payloads, dressingUsed);
+
+		const Lotte::Gfx::Rgba8Image cubeSheet = composeSheet(cubes, 4, 128, glm::fvec4(0.0f));
+		const Lotte::Gfx::Rgba8Image flatSheet = composeSheet(flat, 4, 128, glm::fvec4(0.0f));
+		const Lotte::Gfx::Rgba8Image miniSheet = composeSheet(mini, 20, 32, glm::fvec4(0.0f));
+		const Lotte::Gfx::Rgba8Image grokSheet = composeSheet(grok, 4, 128, glm::fvec4(0.0f));
+
+		report("claude cubes", cubes, cubeSheet, 4, 128);
+		report("claude flat", flat, flatSheet, 4, 128);
+		report("claude mini", mini, miniSheet, 20, 32);
+		report("grok", grok, grokSheet, 4, 128);
+
+		write("claude_cubes.png", cubeSheet);
+		write("claude_flat.png", flatSheet);
+		write("claude_mini.png", miniSheet);
+		write("claude_mini_x3.png", upscaleNearest(miniSheet, 3));
+		write("grok_sheet.png", grokSheet);
+
+		// claude's `atlas.png`: the three claude sheets stacked on one white sheet.
+		const Euph::Media::Image::ImageDimensions& cubeDimensions = cubeSheet.getDimensions();
+		const Euph::Media::Image::ImageDimensions& flatDimensions = flatSheet.getDimensions();
+		const Euph::Media::Image::ImageDimensions& miniDimensions = miniSheet.getDimensions();
+		if (cubeDimensions.width != 0 && flatDimensions.width != 0 &&
+			miniDimensions.width != 0) {
+			const std::uint32_t atlasWidth =
+				std::max(cubeDimensions.width + flatDimensions.width, miniDimensions.width);
+			const std::uint32_t atlasHeight = cubeDimensions.height + miniDimensions.height;
+			Lotte::Gfx::Rgba8Image atlas(atlasWidth, atlasHeight);
+			for (std::uint32_t y = 0; y < atlasHeight; ++y) {
+				for (std::uint32_t x = 0; x < atlasWidth; ++x)
+					atlas.setPixel(glm::uvec2(x, y), glm::fvec4(1.0f));
+			}
+			Lotte::Gfx::blitOver(atlas, cubeSheet, glm::uvec2(0, 0));
+			Lotte::Gfx::blitOver(atlas, flatSheet, glm::uvec2(cubeDimensions.width, 0));
+			Lotte::Gfx::blitOver(atlas, miniSheet, glm::uvec2(0, cubeDimensions.height));
+			write("claude_atlas.png", atlas);
 		}
-		std::printf("%-22s %4ux%-4u -> %s\n", fileName.c_str(), dimensions.width,
-					dimensions.height, path.c_str());
 	};
-	const auto report = [&](const char* title, std::span<const IconDemoEntry> entries,
-							const Lotte::Gfx::Rgba8Image& sheet, std::uint32_t columns,
-							std::uint32_t cell) {
-		std::printf("%s: %zu icon(s)\n", title, entries.size());
-		for (std::size_t index = 0; index < entries.size(); ++index) {
-			const IconDemoEntry& entry = entries[index];
-			std::printf("  %-26s %-6s %3u px  %5.1f%% covered\n", entry.name.c_str(),
-						entry.reference.c_str(), entry.settings.size,
-						cellCoverage(sheet, index, columns, cell) * 100.0);
-			// A style that renders nothing is a bug in the style, not a quiet icon.
-			if (cellCoverage(sheet, index, columns, cell) < 0.05) exitCode = 1;
-		}
-	};
 
-	// claude's three looks, at the sizes its demo used.
-	const std::vector<IconDemoEntry> cubes =
-		claudeCatalogue(payloads, Lotte::Procedural::IconStyle::Cube, 128);
-	const std::vector<IconDemoEntry> flat =
-		claudeCatalogue(payloads, Lotte::Procedural::IconStyle::Flat, 128);
-	const std::vector<IconDemoEntry> mini =
-		claudeCatalogue(payloads, Lotte::Procedural::IconStyle::Mini, 32);
-	const std::vector<IconDemoEntry> grok = grokCatalogue(payloads);
-
-	const Lotte::Gfx::Rgba8Image cubeSheet =
-		composeSheet(cubes, 4, 128, glm::fvec4(0.0f));
-	const Lotte::Gfx::Rgba8Image flatSheet =
-		composeSheet(flat, 4, 128, glm::fvec4(0.0f));
-	const Lotte::Gfx::Rgba8Image miniSheet =
-		composeSheet(mini, 20, 32, glm::fvec4(0.0f));
-	const Lotte::Gfx::Rgba8Image grokSheet =
-		composeSheet(grok, 4, 128, glm::fvec4(0.0f));
-
-	report("claude cubes", cubes, cubeSheet, 4, 128);
-	report("claude flat", flat, flatSheet, 4, 128);
-	report("claude mini", mini, miniSheet, 20, 32);
-	report("grok", grok, grokSheet, 4, 128);
-
-	write("claude_cubes.png", cubeSheet);
-	write("claude_flat.png", flatSheet);
-	write("claude_mini.png", miniSheet);
-	write("claude_mini_x3.png", upscaleNearest(miniSheet, 3));
-	write("grok_sheet.png", grokSheet);
-
-	// claude's `atlas.png`: the three claude sheets stacked on one white 1024x832 sheet.
-	const Euph::Media::Image::ImageDimensions& cubeDimensions = cubeSheet.getDimensions();
-	const Euph::Media::Image::ImageDimensions& flatDimensions = flatSheet.getDimensions();
-	const Euph::Media::Image::ImageDimensions& miniDimensions = miniSheet.getDimensions();
-	if (cubeDimensions.width != 0 && flatDimensions.width != 0 && miniDimensions.width != 0) {
-		const std::uint32_t atlasWidth =
-			std::max(cubeDimensions.width + flatDimensions.width, miniDimensions.width);
-		const std::uint32_t atlasHeight = cubeDimensions.height + miniDimensions.height;
-		Lotte::Gfx::Rgba8Image atlas(atlasWidth, atlasHeight);
-		for (std::uint32_t y = 0; y < atlasHeight; ++y) {
-			for (std::uint32_t x = 0; x < atlasWidth; ++x)
-				atlas.setPixel(glm::uvec2(x, y), glm::fvec4(1.0f));
-		}
-		Lotte::Gfx::blitOver(atlas, cubeSheet, glm::uvec2(0, 0));
-		Lotte::Gfx::blitOver(atlas, flatSheet, glm::uvec2(cubeDimensions.width, 0));
-		Lotte::Gfx::blitOver(atlas, miniSheet, glm::uvec2(0, cubeDimensions.height));
-		write("claude_atlas.png", atlas);
+	// The reference set first, so `--icons` without a theme keeps its output byte for byte.
+	renderSet(outputDirectory, IconCatalogueTheme());
+	if (dressing.palette != nullptr) {
+		// Two themed sets, because a theme contributes two separable things: a palette and a
+		// set of materials. `themed/` is the flat-gradient recipe in the theme's colours and
+		// `textured/` cuts the same shapes out of the theme's stone and gold, which is the
+		// combination that sits in the interface. Either half is a valid request on its own:
+		// `--icons <dir>` above is the third, and a texture with no palette the fourth.
+		const auto renderUnder = [&](const std::string& name, const IconCatalogueTheme& used) {
+			const std::string directory = outputDirectory + "/" + name;
+			std::error_code error;
+			std::filesystem::create_directories(directory, error);
+			if (error) {
+				std::printf("icon demo: could not create '%s': %s\n", directory.c_str(),
+							error.message().c_str());
+				exitCode = 1;
+				return;
+			}
+			std::printf("icon demo: the %s set, after '%s'\n", name.c_str(), themePath.c_str());
+			renderSet(directory, used);
+		};
+		renderUnder("themed", dressing);
+		IconCatalogueTheme textured = dressing;
+		textured.textured = true;
+		renderUnder("textured", textured);
 	}
 
 	std::printf("icon demo: %s\n", exitCode == 0 ? "every icon rendered"

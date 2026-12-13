@@ -8,6 +8,7 @@
  * the blur, the private noise, the colour type, the image writer, the packer - are the tree's.
  */
 #include "LteIconRenderer.hpp"
+#include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteShelfPack.hpp>
 #include <Elvavena/Util/ElvInterpolation.hpp>
 #include <Elvavena/Util/ElvMathUtil.hpp>
@@ -602,6 +603,302 @@ IconPalette dimIconPalette(IconPalette palette, float factor)
 	return palette;
 }
 
+namespace {
+
+/// @brief Luminance statistics of one atlas part, as means over its visible pixels.
+struct PartTones {
+	/// @brief Mean of the darkest band of the covered pixels.
+	glm::fvec3 dark { 0.0f };
+	/// @brief Mean of the middle band.
+	glm::fvec3 mid { 0.0f };
+	/// @brief Mean of the lightest band.
+	glm::fvec3 light { 0.0f };
+	/// @brief The most saturated covered pixel - the accent a part is *about*.
+	glm::fvec3 vivid { 0.0f };
+	/// @brief `saturation * value` of @ref vivid; negative when the part had no pixels.
+	float vividWeight = -1.0f;
+	/// @brief True when the part carried enough visible pixels to summarise.
+	bool valid = false;
+};
+
+/// @brief Rec. 709 luminance of a linear-ish colour, used only for ordering.
+float luminanceOf(const glm::fvec3& colour)
+{
+	return 0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b;
+}
+
+/**
+ * @brief Summarises one atlas part's visible pixels.
+ * @param image Atlas image.
+ * @param rect Part to read.
+ * @return The part's tones; @ref PartTones::valid is false when it had fewer than 16 pixels.
+ */
+PartTones partTones(const Lotte::Gfx::Rgba8Image& image, const GuiAtlasRect& rect)
+{
+	PartTones tones;
+	std::vector<glm::fvec3> colours;
+	const std::span<const Euph::Media::Image::PixelRGBA_U8> pixels = image.getPixels();
+	const std::uint32_t width = image.getDimensions().width;
+	const std::uint32_t height = image.getDimensions().height;
+	for (std::uint32_t y = rect.y; y < rect.y + rect.height && y < height; ++y) {
+		for (std::uint32_t x = rect.x; x < rect.x + rect.width && x < width; ++x) {
+			const Euph::Media::Image::PixelRGBA_U8& pixel = pixels[std::size_t(y) * width + x];
+			if (pixel.a < 128) continue;
+			glm::fvec4 kernel;
+			pixel.toKernel(kernel);
+			const glm::fvec3 colour(kernel.x, kernel.y, kernel.z);
+			colours.push_back(colour);
+			const float maximum = std::max({ colour.r, colour.g, colour.b });
+			const float minimum = std::min({ colour.r, colour.g, colour.b });
+			const float saturation = maximum > 0.0f ? (maximum - minimum) / maximum : 0.0f;
+			// Weight by both: a bright grey is not an accent, a dark red barely is.
+			const float weight = saturation * maximum;
+			if (weight > tones.vividWeight) {
+				tones.vividWeight = weight;
+				tones.vivid = colour;
+			}
+		}
+	}
+	if (colours.size() < 16) return tones;
+
+	std::sort(colours.begin(), colours.end(), [](const glm::fvec3& first, const glm::fvec3& second) {
+		return luminanceOf(first) < luminanceOf(second);
+	});
+	const auto meanOf = [&colours](std::size_t begin, std::size_t end) {
+		glm::fvec3 sum(0.0f);
+		for (std::size_t index = begin; index < end; ++index) sum += colours[index];
+		return sum / float(std::max<std::size_t>(end - begin, 1));
+	};
+	const std::size_t count = colours.size();
+	const auto at = [count](double fraction) {
+		const std::size_t index = std::size_t(fraction * double(count));
+		return std::min(index, count - 1);
+	};
+	// The bands stop short of the extremes on purpose: the darkest 5 % of a panel is its drop
+	// shadow and the brightest 5 % is a specular pinpoint, neither of which is the stone.
+	tones.dark = meanOf(at(0.05), std::max(at(0.25), at(0.05) + 1));
+	tones.mid = meanOf(at(0.35), std::max(at(0.65), at(0.35) + 1));
+	tones.light = meanOf(at(0.75), std::max(at(0.95), at(0.75) + 1));
+	tones.valid = true;
+	return tones;
+}
+
+/// @brief Mixes a colour towards white, for a rim.
+glm::fvec3 brighten(glm::fvec3 colour)
+{
+	return glm::clamp(glm::mix(colour, glm::fvec3(1.0f), 0.55f), glm::fvec3(0.0f), glm::fvec3(1.0f));
+}
+
+/// @brief Scales a colour down, for an outline or a recess.
+glm::fvec3 dim(glm::fvec3 colour, float factor)
+{
+	return glm::clamp(colour * factor, glm::fvec3(0.0f), glm::fvec3(1.0f));
+}
+
+} // namespace
+
+IconPalette iconPaletteFromGuiAtlas(const GuiAtlas& atlas)
+{
+	// The slate palette is the neutral fallback: a part the atlas lacks leaves its fields
+	// there instead of at a reference theme's crimson.
+	IconPalette palette = iconPalette(IconPaletteName::Slate);
+	if (atlas.image.getDimensions().width == 0) return palette;
+
+	const auto tonesOf = [&atlas](GuiAtlasPart part) {
+		const GuiAtlasRect* rect = atlas.find(part);
+		return rect == nullptr ? PartTones {} : partTones(atlas.image, *rect);
+	};
+
+	// Plate: the panel's stone again, because that is the colour an interface is *made of* -
+	// the buttons are a small part of it. The idle button then supplies the metal lip, the
+	// outline and the ornament tone, which is what separates a badge from a wall.
+	if (const PartTones panel = tonesOf(GuiAtlasPart::Panel); panel.valid) {
+		const glm::fvec3 stone = panel.light;
+		palette.stoneLight = stone;
+		palette.stoneDark = dim(stone, 0.62f);
+		palette.dish = dim(stone, 0.22f);
+		palette.plateHi = stone;
+		palette.plateLo = dim(stone, 0.62f);
+		palette.plateRim = brighten(stone);
+		palette.plateEdge = dim(stone, 0.35f);
+	}
+	if (const PartTones button = tonesOf(GuiAtlasPart::ButtonIdle); button.valid) {
+		palette.plateRim = brighten(button.light);
+		palette.plateEdge = dim(button.dark, 0.55f);
+		palette.platePattern = dim(button.dark, 0.75f);
+	}
+	// Gold: the checked box is mostly its tick and its glow, which is exactly the metal.
+	if (const PartTones gold = tonesOf(GuiAtlasPart::CheckboxChecked); gold.valid) {
+		palette.glyphHi = gold.light;
+		palette.glyphLo = gold.mid;
+		palette.glyphRim = brighten(gold.light);
+		palette.glyphEdge = dim(gold.mid, 0.22f);
+		palette.accentHi = gold.light;
+		palette.accentLo = gold.mid;
+		palette.accentEdge = dim(gold.mid, 0.22f);
+	}
+	// Ruby: the slider thumb's gem. Its most saturated pixel is the gem's body colour, which
+	// is the only honest source for the halo - a mean would be a muddy brick red.
+	if (const PartTones gem = tonesOf(GuiAtlasPart::SliderThumb); gem.valid && gem.vividWeight > 0.0f)
+		palette.glow = gem.vivid;
+	else if (const PartTones tile = tonesOf(GuiAtlasPart::GemTile);
+			 tile.valid && tile.vividWeight > 0.0f)
+		palette.glow = tile.vivid;
+	// Parchment: the light tone of the sheet is the detail inlay.
+	if (const PartTones parchment = tonesOf(GuiAtlasPart::Parchment); parchment.valid)
+		palette.detail = parchment.light;
+	return palette;
+}
+
+
+namespace {
+
+/// @brief A stone style built from an icon palette instead of a named palette.
+///
+/// The three tones are the palette's own stone scale, which the widget atlas yields by sampling
+/// a panel's face (`stoneLight`), its shaded side (`stoneDark`) and the wells it is cut into
+/// (`dish`). Mapping them onto the recipe's dark/mid/light lets an icon's stone be the panel's
+/// stone: `stoneMaterial` centres its tone on the mid tone, so the face lands on the panel's
+/// own colour, the recesses fall to the well's, and the frosted edge wear climbs to the
+/// highlight.
+/// @param steel Cast the same recipe in a desaturated version of the palette, for metal plates.
+Lotte::Procedural::GuiStoneStyle stoneStyleOf(const IconPalette& palette, std::uint32_t seed,
+											  bool steel = false)
+{
+	Lotte::Procedural::GuiStoneStyle style =
+		Lotte::Procedural::stoneStyle(Lotte::Procedural::StonePalette::Blue, seed);
+	style.dark = palette.dish;
+	style.mid = glm::mix(palette.stoneDark, palette.stoneLight, 0.55f);
+	style.light = palette.stoneLight;
+	style.frost = brighten(palette.stoneLight);
+	if (steel) {
+		// A neutral casting of the palette: the plate still belongs to the interface's colour,
+		// but reads as cast metal instead of painted stone.
+		const auto desaturate = [](glm::fvec3 colour, float amount) {
+			return glm::mix(colour, glm::fvec3(luminanceOf(colour)), amount);
+		};
+		style.dark = dim(desaturate(style.dark, 0.80f), 0.70f);
+		style.mid = desaturate(style.mid, 0.70f);
+		style.light = desaturate(style.light, 0.60f);
+		style.frost = desaturate(style.frost, 0.50f);
+	}
+	style.seed = seed;
+	return style;
+}
+
+/// @brief The material names, in the same order as the @ref IconMaterial enumerators.
+constexpr std::array<const char*, IconMaterialCount> MaterialNames = {
+	"stone", "steel", "gold", "gem", "parchment"
+};
+
+} // namespace
+
+const char* iconMaterialName(IconMaterial material) noexcept
+{
+	const auto index = static_cast<std::size_t>(material);
+	return index < MaterialNames.size() ? MaterialNames[index] : "";
+}
+
+bool parseIconMaterialName(std::string_view name, IconMaterial& material) noexcept
+{
+	for (std::size_t index = 0; index < MaterialNames.size(); ++index) {
+		if (name == MaterialNames[index]) {
+			material = static_cast<IconMaterial>(index);
+			return true;
+		}
+	}
+	return false;
+}
+
+IconMaterial iconMaterialForRole(IconLayerRole role) noexcept
+{
+	switch (role) {
+	case IconLayerRole::Plate: return IconMaterial::Stone;
+	case IconLayerRole::Detail: return IconMaterial::Parchment;
+	case IconLayerRole::Accent:
+	case IconLayerRole::Glyph:
+	case IconLayerRole::Overlay: return IconMaterial::Gold;
+	case IconLayerRole::Cut: break;
+	}
+	return IconMaterial::Stone;
+}
+
+SurfaceMaterial iconSurfaceMaterial(IconMaterial material, const IconPalette& palette,
+									std::uint32_t size, std::uint32_t seed)
+{
+	const std::uint32_t side = std::max<std::uint32_t>(size, 16);
+	// The recipes are authored against a GUI panel of roughly this many pixels; an icon samples
+	// them over that same span, so a 32 px badge shows the features a 128 px panel would rather
+	// than a quarter of them shrunk to speckle.
+	constexpr std::uint32_t reference = 128;
+	const float span = float(reference) / float(side);
+	switch (material) {
+	case IconMaterial::Stone:
+	case IconMaterial::Steel: {
+		// The GUI panels' own recipe: chisel streaks, Voronoi-fed fissures and frosted edge
+		// wear. `stoneMaterial` keeps a pointer to the crack field, so the lambda captures the
+		// owning shared pointer - the material cannot outlive its mask.
+		const Lotte::Procedural::GuiStoneStyle style =
+			stoneStyleOf(palette, seed, material == IconMaterial::Steel);
+		auto cracks = std::make_shared<Lotte::Procedural::GuiField>(
+			Lotte::Procedural::makeVoronoiCrackField(reference, reference,
+													std::max<std::uint32_t>(reference / 4, 4), seed));
+		const SurfaceMaterial base = Lotte::Procedural::stoneMaterial(style, cracks.get());
+		return [base, cracks, span](glm::fvec2 position, float distance) {
+			return base(position * span, distance);
+		};
+	}
+	case IconMaterial::Gold: {
+		// The metal's own ramp, at a brightness the palette's gold decides: a theme moves the
+		// tone of its gold without redefining the recipe.
+		const float brightness = clamp01(luminanceOf(palette.glyphLo) * 1.7f);
+		const SurfaceMaterial base =
+			Lotte::Procedural::goldMaterial(seed, std::max(brightness, 0.45f));
+		return [base, span](glm::fvec2 position, float distance) {
+			return base(position * span, distance);
+		};
+	}
+	case IconMaterial::Gem: {
+		// Deep at the rim, bright at the centre, in the palette's glow colour (the ruby). The
+		// facet ramp is already relative to the icon, so it needs no span.
+		return Lotte::Procedural::gemMaterial(dim(palette.glow, 0.45f), brighten(palette.glow),
+											  float(side) * 0.30f);
+	}
+	case IconMaterial::Parchment: {
+		const SurfaceMaterial base = Lotte::Procedural::parchmentMaterial(seed);
+		return [base, span](glm::fvec2 position, float distance) {
+			return base(position * span, distance);
+		};
+	}
+	case IconMaterial::Count:
+		break;
+	}
+	return Lotte::Procedural::flatMaterial(palette.stoneLight);
+}
+
+IconLayerStyle iconTexturedLayerStyle(IconLayerRole role, const IconPalette& palette,
+									  const IconRenderSettings& settings, IconMaterial material,
+									  std::uint32_t seed)
+{
+	IconLayerStyle style = iconLayerStyle(role, palette, settings);
+	if (role == IconLayerRole::Cut) return style; // geometry only, nothing to paint
+	style.fill = IconFillMode::Material;
+	style.material =
+		iconSurfaceMaterial(material, palette, settings.size, seed != 0 ? seed : settings.seed);
+	// A material answers its own albedo, so the palette reaches it as a tint. White keeps a
+	// stone grey and a gold gold; a caller that wants a blue-grey stone passes the tone.
+	style.materialTint = glm::fvec3(1.0f);
+	// The grain is the surface now: the broad gloss ramp and the flat metalness would fight the
+	// material's own shine, so they are handed over to it. Metal then gets a stronger specular
+	// than a gradient needs, because a gold face is a mirror before it is a colour. The chamfer,
+	// rim, glow and shadow keep the role's numbers, which is what makes a textured badge still
+	// read as an icon.
+	style.gloss = 0.0f;
+	style.metalness = 0.0f;
+	if (material == IconMaterial::Gold || material == IconMaterial::Gem) style.specular = 0.75f;
+	return style;
+}
+
 IconRenderSettings iconRenderSettings(IconStyle style)
 {
 	// The numbers are claude's `FlatStyle::Large`/`FlatStyle::Mini` and gemini's compact and
@@ -1068,6 +1365,38 @@ void paintField(IconComposite& composite, const DistanceField& field, const Icon
 	const float centreY = 0.5f * float(context.top + context.bottom);
 	const float opacity = clamp01(style.opacity);
 
+	// A material fill is painted in two passes: one evaluation per pixel over the layer's
+	// bounds, then the lighting loop reading what it wrote. That split is what
+	// `SurfaceCanvas::shade` does with its height field, and it is what lets the material's
+	// micro-height tilt the normal - its *slope* needs neighbours, so the samples cannot be
+	// produced inside the shading loop itself.
+	const bool materialFill =
+		style.fill == IconFillMode::Material && static_cast<bool>(style.material);
+	const std::size_t regionWidth = std::size_t(context.right - context.left);
+	std::vector<MaterialSample> materialSamples;
+	if (materialFill && regionWidth > 0) {
+		materialSamples.resize(regionWidth * std::size_t(context.bottom - context.top));
+		for (std::uint32_t y = context.top; y < context.bottom; ++y) {
+			for (std::uint32_t x = context.left; x < context.right; ++x) {
+				const glm::fvec2 position(float(x) + 0.5f, float(y) + 0.5f);
+				// The two pipelines disagreed on the sign of a distance and this is the seam:
+				// the icon field grows *inwards*, `SurfaceCanvas` feeds its materials a field
+				// that grows *outwards*. A material reads the sign - it is how `gemMaterial`
+				// knows which end is the centre and how `stoneMaterial` fades its edge wear -
+				// so the sample is taken with the icon field negated, and no material has to
+				// care which painter is calling it.
+				materialSamples[std::size_t(y - context.top) * regionWidth + (x - context.left)] =
+					style.material(position, -field.sharp.at(x, y));
+			}
+		}
+	}
+	const auto materialAt = [&](int x, int y) -> const MaterialSample& {
+		const int clampedX = std::clamp(x, int(context.left), int(context.right) - 1);
+		const int clampedY = std::clamp(y, int(context.top), int(context.bottom) - 1);
+		return materialSamples[std::size_t(clampedY - int(context.top)) * regionWidth +
+							   std::size_t(clampedX - int(context.left))];
+	};
+
 	for (std::uint32_t y = context.top; y < context.bottom; ++y) {
 		for (std::uint32_t x = context.left; x < context.right; ++x) {
 			const float distance = field.sharp.at(x, y);
@@ -1112,8 +1441,23 @@ void paintField(IconComposite& composite, const DistanceField& field, const Icon
 				 context.normals.clamped(int(x) - 1, int(y))) * 0.5f,
 				(context.normals.clamped(int(x), int(y) + 1) -
 				 context.normals.clamped(int(x), int(y) - 1)) * 0.5f);
-			// The field grows towards the interior, so the outward normal is its negation.
-			const glm::fvec3 normal = glm::normalize(glm::fvec3(-gradient.x, -gradient.y, 1.0f));
+			// The field grows towards the interior, so the outward normal is its negation. A
+			// material then tilts it by its micro-height's slope, which is what embossing is:
+			// the grain catches the key light per pixel instead of being a colour pattern.
+			glm::fvec3 normal(-gradient.x, -gradient.y, 1.0f);
+			const MaterialSample* surface = nullptr;
+			if (materialFill) {
+				surface = &materialSamples[std::size_t(y - context.top) * regionWidth +
+										   std::size_t(x - context.left)];
+				if (style.materialMicroScale > 0.0f) {
+					const float slopeX = (materialAt(int(x) + 1, int(y)).micro -
+										  materialAt(int(x) - 1, int(y)).micro) * 0.5f;
+					const float slopeY = (materialAt(int(x), int(y) + 1).micro -
+										  materialAt(int(x), int(y) - 1).micro) * 0.5f;
+					normal += glm::fvec3(-slopeX, -slopeY, 0.0f) * style.materialMicroScale;
+				}
+			}
+			normal = glm::normalize(normal);
 			const float lit = glm::dot(normal, context.light);
 
 			glm::fvec3 colour(0.0f);
@@ -1153,6 +1497,10 @@ void paintField(IconComposite& composite, const DistanceField& field, const Icon
 				colour = glm::mix(style.lo, style.hi, core) * (1.0f + 0.45f * core);
 				break;
 			}
+			case IconFillMode::Material:
+				// The material answered its own albedo; the palette reaches it as a tint.
+				colour = surface != nullptr ? surface->albedo * style.materialTint : style.hi;
+				break;
 			}
 
 
@@ -1169,12 +1517,22 @@ void paintField(IconComposite& composite, const DistanceField& field, const Icon
 			const float shade = lit * band * style.bevelStrength;
 			if (shade > 0.0f) colour = glm::mix(colour, white, clamp01(shade));
 			else if (shade < 0.0f) colour = glm::mix(colour, black, clamp01(-shade) * 0.85f);
-			if (style.metalness > 0.0f)
-				colour = glm::mix(colour, colour * (0.55f + 0.9f * clamp01(lit)), style.metalness);
-			if (style.specular > 0.0f) {
+			// A material answers its own metalness, shine and gloss; the style's numbers scale
+			// them, so a gold inlay keeps its sheen without the style having to know the recipe.
+			const float metalness =
+				surface != nullptr ? std::max(style.metalness, surface->metal) : style.metalness;
+			const float shine = surface != nullptr ? surface->shine : 0.0f;
+			const float glossExponent =
+				surface != nullptr ? lerp(style.glossExponent, surface->gloss, 0.5f)
+								   : style.glossExponent;
+			if (metalness > 0.0f)
+				colour = glm::mix(colour, colour * (0.55f + 0.9f * clamp01(lit)), metalness);
+			const float specularAmount =
+				surface != nullptr ? style.specular * (0.45f + 0.9f * shine) : style.specular;
+			if (specularAmount > 0.0f) {
 				const float specular =
-					std::pow(std::max(0.0f, glm::dot(normal, context.half)), style.glossExponent) *
-					style.specular * (0.35f + 0.65f * band);
+					std::pow(std::max(0.0f, glm::dot(normal, context.half)), glossExponent) *
+					specularAmount * (0.35f + 0.65f * band);
 				colour += glm::fvec3(specular);
 			}
 
@@ -1540,7 +1898,9 @@ Gfx::Rgba8Image renderCube(const IconSpec& spec, const IconRenderSettings& setti
 		IconLayerSpec copy = layer;
 		if (copy.role != IconLayerRole::Cut) {
 			copy.role = IconLayerRole::Glyph;
-			copy.style = glowStyle;
+			// A textured layer keeps its own material and only borrows the emblem's glow; a
+			// flat one takes the glow recipe wholesale, which is what the cube always did.
+			copy.style = layer.style.fill == IconFillMode::Material ? layer.style : glowStyle;
 		}
 		emblemSpec.layers.push_back(copy);
 	}
