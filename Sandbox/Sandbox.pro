@@ -65,6 +65,7 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/GUI/JsGuiWidget.cpp \
     JS/Wrappers/GUI/JsGuiLayout.cpp \
     JS/Wrappers/GUI/JsGuiSlider.cpp \
+    JS/Wrappers/GUI/JsGuiDial.cpp \
     JS/Wrappers/GUI/JsGuiWrappers.cpp \
     JS/Wrappers/Io/JsIO.cpp \
     JS/Wrappers/Localization/JsLocalization.cpp \
@@ -100,6 +101,7 @@ HEADERS += sandbox.hpp \
     JS/Wrappers/GUI/JsGuiWidget.hpp \
     JS/Wrappers/GUI/JsGuiLayout.hpp \
     JS/Wrappers/GUI/JsGuiSlider.hpp \
+    JS/Wrappers/GUI/JsGuiDial.hpp \
     JS/Wrappers/GUI/JsGuiWrappers.hpp \
     JS/Wrappers/Io/JsIO.hpp \
     JS/Wrappers/Localization/JsLocalization.hpp \

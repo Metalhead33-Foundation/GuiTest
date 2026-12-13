@@ -146,6 +146,43 @@ TEST_CASE("Slider maps the pointer to a value and keeps the thumb inside",
 	REQUIRE(renderer.quads[1].bottomRight.x == Catch::Approx(240.0f));
 }
 
+TEST_CASE("Slider stops are detents and only permitted values stick", "[gui][slider][stops]")
+{
+	Slider slider;
+	configureSlider(slider);
+	slider.setStops({ 100.0f, 1.0f, 15.0f, 5.0f });
+
+	CHECK(slider.discrete());
+	CHECK(slider.stopCount() == 4u);
+	CHECK(slider.minimum() == Catch::Approx(1.0f));
+	CHECK(slider.maximum() == Catch::Approx(100.0f));
+
+	// Values snap to the nearest stop, not to a linear interval; the tie keeps the lower stop.
+	slider.setValue(6.0f);
+	CHECK(slider.value() == Catch::Approx(5.0f));
+	slider.setValue(11.0f);
+	CHECK(slider.value() == Catch::Approx(15.0f));
+	CHECK(slider.fraction() == Catch::Approx(2.0f / 3.0f));
+	CHECK(slider.valueAtFraction(0.5f) == Catch::Approx(15.0f));
+
+	// The fallback paint draws one detent per stop (and no tick lines, which would duplicate
+	// them), plus the groove and the thumb quads.
+	RecordingRenderer renderer;
+	slider.render(renderer);
+	CHECK(renderer.lines.size() == 4u);
+	CHECK(renderer.quads.size() == 2u);
+	// The end detents sit under the thumb's centre travel, not on the widget's raw edges.
+	CHECK(renderer.lines.front().position[0].x == Catch::Approx(12.8f));
+	CHECK(renderer.lines.back().position[0].x == Catch::Approx(227.2f));
+
+	// A continuous range is still the old behaviour; setRange is the explicit switch back.
+	slider.setRange(0.0f, 1.0f);
+	CHECK_FALSE(slider.discrete());
+	CHECK(slider.stopCount() == 0u);
+	slider.setValue(0.5f);
+	CHECK(slider.value() == Catch::Approx(0.5f));
+}
+
 TEST_CASE("Slider drags between press and release and ignores a disabled state",
 		  "[gui][slider]")
 {

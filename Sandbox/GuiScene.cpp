@@ -1,6 +1,7 @@
 #include "GuiScene.hpp"
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Lotte/Gui/Controls/LteMenu.hpp>
+#include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Core/LteLayoutPass.hpp>
 #include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include <algorithm>
@@ -334,6 +335,8 @@ void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
 			button->setThemeElement(theme, Lotte::Gui::ThemeElement::Button);
 		} else if (auto* slider = dynamic_cast<Lotte::Gui::Slider*>(widget.get())) {
 			slider->setTheme(theme);
+		} else if (auto* dial = dynamic_cast<Lotte::Gui::Dial*>(widget.get())) {
+			dial->setTheme(theme);
 		} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(widget.get())) {
 			bar->setTheme(theme);
 		} else if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(widget.get())) {

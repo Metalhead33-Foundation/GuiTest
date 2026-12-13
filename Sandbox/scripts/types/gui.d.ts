@@ -79,6 +79,10 @@ export interface SliderOptions extends CanvasRect {
     max?: number;
     step?: number;
     value?: number;
+    /** Explicit stops; at least two entries make this the integer/gear-like form. */
+    values?: number[];
+    tickFrequency?: number;
+    tickStyle?: 'none' | 'above' | 'below' | 'both';
     enabled?: boolean;
     hidden?: boolean;
     attach?: boolean;
@@ -88,10 +92,48 @@ export class Slider implements WidgetHandle {
     value: number;
     readonly min: number;
     readonly max: number;
+    /** Explicit stops; assigning an empty list restores the continuous range. */
+    values: number[];
+    readonly discrete: boolean;
+    readonly stopCount: number;
+    tickFrequency: number;
+    tickStyle: 'none' | 'above' | 'below' | 'both';
     enabled: boolean;
     hidden: boolean;
     onChange: ((value: number) => void) | null;
     constructor(options?: SliderOptions);
+    remove(): void;
+}
+
+export interface DialOptions extends CanvasRect {
+    min?: number;
+    max?: number;
+    step?: number;
+    value?: number;
+    /** Explicit stops; at least two entries make this the gear-like form. */
+    values?: number[];
+    ticks?: number;
+    /** Sweep angles in degrees; the default is 135 (7:30) to 405 (4:30). */
+    startAngle?: number;
+    endAngle?: number;
+    enabled?: boolean;
+    hidden?: boolean;
+    attach?: boolean;
+}
+
+export class Dial implements WidgetHandle {
+    value: number;
+    readonly min: number;
+    readonly max: number;
+    /** Explicit stops; assigning an empty list restores the continuous range. */
+    values: number[];
+    readonly discrete: boolean;
+    readonly stopCount: number;
+    ticks: number;
+    enabled: boolean;
+    hidden: boolean;
+    onChange: ((value: number) => void) | null;
+    constructor(options?: DialOptions);
     remove(): void;
 }
 

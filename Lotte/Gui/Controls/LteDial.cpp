@@ -3,6 +3,7 @@
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Lotte {
 namespace Gui {
@@ -40,6 +41,24 @@ void Dial::setRange(float newMinimum, float newMaximum, float newStep)
 void Dial::setValue(float newValue)
 {
 	if (range.setValue(newValue)) {
+		valueChanged(range.value());
+	}
+}
+
+void Dial::setStops(std::vector<float> values)
+{
+	const float before = range.value();
+	range.setStops(std::move(values));
+	if (range.value() != before) {
+		valueChanged(range.value());
+	}
+}
+
+void Dial::clearStops()
+{
+	const float before = range.value();
+	range.clearStops();
+	if (range.value() != before) {
 		valueChanged(range.value());
 	}
 }
@@ -176,19 +195,45 @@ void Dial::render(GuiRenderer& renderer)
 		return;
 	}
 
-	// Ticks: lines along the same arc the value travels on.
-	for (int index = 0; index < style.tickCount; ++index) {
-		const float t = style.tickCount <= 1
-			? 0.0f
-			: static_cast<float>(index) / static_cast<float>(style.tickCount - 1);
-		const glm::fvec2 direction = directionOf(angleForFraction(t));
-		ColouredLine tick;
-		tick.position[0] = centrePoint + direction * (dialRadius * style.tickRadius);
-		tick.position[1] = centrePoint
-			+ direction * (dialRadius * (style.tickRadius - style.tickLength));
-		tick.colour = style.ticks;
-		tick.thickness = style.tickThickness;
-		renderer.render(tick);
+	// A thin ring is the fallback's way of making the control read as round even when the face
+	// skin is a gem or a simple quad. It is painting only; the angle and value logic do not know
+	// whether a gear, a speedometer or a gem is drawn.
+	if (style.ringSegments >= 3 && style.ringThickness > 0.0f) {
+		const float ringRadius = dialRadius * style.ringRadius;
+		for (int index = 0; index < style.ringSegments; ++index) {
+			const float first = kTwoPi * static_cast<float>(index)
+				/ static_cast<float>(style.ringSegments);
+			const float second = kTwoPi * static_cast<float>(index + 1)
+				/ static_cast<float>(style.ringSegments);
+			ColouredLine segment;
+			segment.position[0] = centrePoint + directionOf(first) * ringRadius;
+			segment.position[1] = centrePoint + directionOf(second) * ringRadius;
+			segment.colour = style.ring;
+			segment.thickness = style.ringThickness;
+			renderer.render(segment);
+		}
+	}
+
+	// Ticks: lines along the same arc the value travels on. A discrete dial puts one tick on every
+	// stop, so the gear's teeth and the values it can select are the same list; a continuous dial
+	// uses the evenly spaced `tickCount`.
+	const bool stopped = range.discrete();
+	const int tickCount = stopped ? static_cast<int>(range.stopCount()) : style.tickCount;
+	if (style.tickCount != 0) {
+		for (int index = 0; index < tickCount; ++index) {
+			const float t = stopped
+				? range.stopFraction(static_cast<std::size_t>(index))
+				: (tickCount <= 1 ? 0.0f
+					: static_cast<float>(index) / static_cast<float>(tickCount - 1));
+			const glm::fvec2 direction = directionOf(angleForFraction(t));
+			ColouredLine tick;
+			tick.position[0] = centrePoint + direction * (dialRadius * style.tickRadius);
+			tick.position[1] = centrePoint
+				+ direction * (dialRadius * (style.tickRadius - style.tickLength));
+			tick.colour = style.ticks;
+			tick.thickness = style.tickThickness;
+			renderer.render(tick);
+		}
 	}
 
 	// The needle.

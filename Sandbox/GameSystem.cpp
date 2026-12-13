@@ -7,6 +7,7 @@
 #include <Lotte/Gui/Controls/LteComboBox.hpp>
 #include <Lotte/Gui/Controls/LteScrollBar.hpp>
 #include <Lotte/Gui/Controls/LteSlider.hpp>
+#include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <nlohmann/json.hpp>
 #include <functional>
@@ -46,6 +47,7 @@
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
+#include "JS/Wrappers/GUI/JsGuiDial.hpp"
 #include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
 #include "JS/Wrappers/GUI/JsGuiWidget.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
@@ -746,6 +748,7 @@ void GameSystem::startScript()
 	jsCore->insertModule("GUI", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::RegisterGuiClasses(&ctx, obj, *scriptHost);
 		JS::RegisterGuiSliderClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiDialClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLabelClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLayoutClass(&ctx, obj, *scriptHost);
 		// The first script-visible Lotte control: it exercises the widget renderer, the
@@ -989,6 +992,8 @@ std::string GameSystem::describeGuiState() const
 						entry["type"] = "scrollbar";
 					} else if (dynamic_cast<const Lotte::Gui::Slider*>(&node) != nullptr) {
 						entry["type"] = "slider";
+					} else if (dynamic_cast<const Lotte::Gui::Dial*>(&node) != nullptr) {
+						entry["type"] = "dial";
 					} else if (dynamic_cast<const Lotte::Gui::TextInput*>(&node) != nullptr) {
 						entry["type"] = "textinput";
 					} else if (dynamic_cast<const Lotte::Gui::CheckBox*>(&node) != nullptr) {
@@ -1010,6 +1015,15 @@ std::string GameSystem::describeGuiState() const
 						entry["value"] = slider->value();
 						entry["minimum"] = slider->minimum();
 						entry["maximum"] = slider->maximum();
+						entry["discrete"] = slider->discrete();
+						entry["stopCount"] = static_cast<std::uint32_t>(slider->stopCount());
+					}
+					if (const auto* dial = dynamic_cast<const Lotte::Gui::Dial*>(&node)) {
+						entry["value"] = dial->value();
+						entry["minimum"] = dial->minimum();
+						entry["maximum"] = dial->maximum();
+						entry["discrete"] = dial->discrete();
+						entry["stopCount"] = static_cast<std::uint32_t>(dial->stopCount());
 					}
 					if (const auto* checkBox = dynamic_cast<const Lotte::Gui::CheckBox*>(&node)) {
 						entry["checked"] = checkBox->isChecked();

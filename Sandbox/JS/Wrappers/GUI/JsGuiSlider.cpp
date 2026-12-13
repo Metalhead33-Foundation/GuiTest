@@ -1,10 +1,12 @@
 #include "JsGuiSlider.hpp"
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
+#include <js/Array.h>
 #include <js/Object.h>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace JS {
 
@@ -34,6 +36,64 @@ bool boolProperty(JSContext* cx, JS::HandleObject object, const char* name, bool
 		return fallback;
 	}
 	return value.toBoolean();
+}
+
+/// @brief Reads a numeric value; a non-array or non-numeric entry yields an empty list.
+std::vector<float> numberArrayFromValue(JSContext* cx, JS::HandleValue value)
+{
+	std::vector<float> result;
+	if (!value.isObject()) {
+		return result;
+	}
+	JS::RootedObject array(cx, &value.toObject());
+	bool isArray = false;
+	if (!JS::IsArrayObject(cx, array, &isArray) || !isArray) {
+		return result;
+	}
+	uint32_t length = 0;
+	if (!JS::GetArrayLength(cx, array, &length)) {
+		return result;
+	}
+	result.reserve(length);
+	for (uint32_t index = 0; index < length; ++index) {
+		JS::RootedValue element(cx);
+		if (JS_GetElement(cx, array, index, &element) && element.isNumber()) {
+			result.push_back(static_cast<float>(element.toNumber()));
+		}
+	}
+	return result;
+}
+
+/// @brief Reads a numeric array property; a missing or malformed value yields an empty list.
+std::vector<float> numberArrayProperty(JSContext* cx, JS::HandleObject object, const char* name)
+{
+	JS::RootedValue value(cx);
+	if (!JS_GetProperty(cx, object, name, &value)) {
+		return {};
+	}
+	return numberArrayFromValue(cx, value);
+}
+
+/// @brief The script spelling of a slider tick placement.
+const char* tickStyleName(Lotte::Gui::SliderTickStyle style) noexcept
+{
+	switch (style) {
+		case Lotte::Gui::SliderTickStyle::AboveTick: return "above";
+		case Lotte::Gui::SliderTickStyle::BelowTick: return "below";
+		case Lotte::Gui::SliderTickStyle::BothTicks: return "both";
+		case Lotte::Gui::SliderTickStyle::NoTickMarks: break;
+	}
+	return "none";
+}
+
+/// @brief Parses a slider tick placement.
+Lotte::Gui::SliderTickStyle tickStyleFromString(const std::string& name)
+{
+	if (name == "above") return Lotte::Gui::SliderTickStyle::AboveTick;
+	if (name == "below") return Lotte::Gui::SliderTickStyle::BelowTick;
+	if (name == "both") return Lotte::Gui::SliderTickStyle::BothTicks;
+	if (name == "none") return Lotte::Gui::SliderTickStyle::NoTickMarks;
+	throw std::runtime_error("GUI.Slider: unknown tickStyle '" + name + "'");
 }
 
 /// @brief The slider behind `this`, never null.
@@ -100,7 +160,26 @@ bool js_gui_slider_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		slider->setRange(float(numberProperty(cx, options, "min", 0.0)),
 						 float(numberProperty(cx, options, "max", 1.0)),
 						 float(numberProperty(cx, options, "step", 0.0)));
+		const std::vector<float> values = numberArrayProperty(cx, options, "values");
+		if (values.size() >= 2) {
+			slider->setStops(values);
+		}
 		slider->setValue(float(numberProperty(cx, options, "value", 0.0)));
+		slider->setTickFrequency(float(numberProperty(cx, options, "tickFrequency", 0.0)));
+		std::string tickStyle = "none";
+		JS::RootedValue tickValue(cx);
+		if (JS_GetProperty(cx, options, "tickStyle", &tickValue) && tickValue.isString()) {
+			tickStyle = JsToNativeString(cx, tickValue.toString());
+		}
+		if (tickStyle == "above") {
+			slider->setTickStyle(Lotte::Gui::SliderTickStyle::AboveTick);
+		} else if (tickStyle == "below") {
+			slider->setTickStyle(Lotte::Gui::SliderTickStyle::BelowTick);
+		} else if (tickStyle == "both") {
+			slider->setTickStyle(Lotte::Gui::SliderTickStyle::BothTicks);
+		} else if (tickStyle != "none") {
+			throw std::runtime_error("GUI.Slider: unknown tickStyle '" + tickStyle + "'");
+		}
 		// Canvas units, like every other widget: the viewport turns them into pixels.
 		Sandbox::CanvasRect rect;
 		rect.origin.x = static_cast<float>(numberProperty(cx, options, "x", 0.0));
@@ -180,6 +259,108 @@ bool js_slider_get_max(JSContext* cx, unsigned argc, JS::Value* vp)
 		(void)argc;
 		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 		setReturnValue(cx, args.rval(), sliderFromThis(args)->maximum());
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.values`: the explicit stops, or an empty array for a continuous slider.
+bool js_slider_get_values(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		const auto& range = sliderFromThis(args)->rangeValue();
+		JS::RootedObject array(cx, JS::NewArrayObject(cx, 0));
+		for (std::size_t index = 0; index < range.stopCount(); ++index) {
+			JS::RootedValue element(cx, JS::NumberValue(range.stopValue(index)));
+			if (!JS_SetElement(cx, array, static_cast<uint32_t>(index), element)) {
+				return false;
+			}
+		}
+		args.rval().setObject(*array);
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.values = [...]`: replaces the stops; an empty list restores the range.
+bool js_slider_set_values(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		std::vector<float> values = numberArrayFromValue(cx, args.get(0));
+		sliderFromThis(args)->setStops(std::move(values));
+		args.rval().set(args.get(0));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.discrete`: true while the slider snaps to explicit stops.
+bool js_slider_get_discrete(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		setReturnValue(cx, args.rval(), sliderFromThis(args)->discrete());
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.stopCount`: number of explicit stops.
+bool js_slider_get_stop_count(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		setReturnValue(cx, args.rval(),
+			static_cast<double>(sliderFromThis(args)->stopCount()));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.tickFrequency`.
+bool js_slider_get_tick_frequency(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		setReturnValue(cx, args.rval(), sliderFromThis(args)->tickFrequency());
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.tickFrequency = value`.
+bool js_slider_set_tick_frequency(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext*, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		sliderFromThis(args)->setTickFrequency(static_cast<float>(args.get(0).toNumber()));
+		args.rval().set(args.get(0));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.tickStyle`.
+bool js_slider_get_tick_style(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		args.rval().setString(JS_NewStringCopyZ(cx,
+			tickStyleName(sliderFromThis(args)->tickStyle())));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `slider.tickStyle = value`.
+bool js_slider_set_tick_style(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		if (args.get(0).isString()) {
+			sliderFromThis(args)->setTickStyle(tickStyleFromString(
+				JsToNativeString(cx, args.get(0).toString())));
+		}
+		args.rval().set(args.get(0));
 		return true;
 	}, cx, argc, vp);
 }
@@ -270,6 +451,14 @@ void RegisterGuiSliderClass(JSContext* cx, const JS::HandleObject& global, Sandb
 		JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSG("min", js_slider_get_min, JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSG("max", js_slider_get_max, JSPROP_ENUMERATE));
+	SliderClass.ps.push_back(JS_PSGS("values", js_slider_get_values, js_slider_set_values,
+		JSPROP_ENUMERATE));
+	SliderClass.ps.push_back(JS_PSG("discrete", js_slider_get_discrete, JSPROP_ENUMERATE));
+	SliderClass.ps.push_back(JS_PSG("stopCount", js_slider_get_stop_count, JSPROP_ENUMERATE));
+	SliderClass.ps.push_back(JS_PSGS("tickFrequency", js_slider_get_tick_frequency,
+		js_slider_set_tick_frequency, JSPROP_ENUMERATE));
+	SliderClass.ps.push_back(JS_PSGS("tickStyle", js_slider_get_tick_style,
+		js_slider_set_tick_style, JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSGS("enabled", js_slider_get_enabled, js_slider_set_enabled,
 		JSPROP_ENUMERATE));
 	SliderClass.ps.push_back(JS_PSGS("hidden", js_slider_get_hidden, js_slider_set_hidden,

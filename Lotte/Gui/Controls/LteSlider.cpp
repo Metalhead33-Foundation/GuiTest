@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace Lotte {
 namespace Gui {
@@ -36,6 +37,24 @@ void Slider::setRange(float newMinimum, float newMaximum, float newStep)
 void Slider::setValue(float newValue)
 {
 	if (range.setValue(newValue)) {
+		valueChanged(range.value());
+	}
+}
+
+void Slider::setStops(std::vector<float> values)
+{
+	const float before = range.value();
+	range.setStops(std::move(values));
+	if (range.value() != before) {
+		valueChanged(range.value());
+	}
+}
+
+void Slider::clearStops()
+{
+	const float before = range.value();
+	range.clearStops();
+	if (range.value() != before) {
 		valueChanged(range.value());
 	}
 }
@@ -231,7 +250,7 @@ void Slider::render(GuiRenderer& renderer)
 
 	// Ticks are part of the groove's axis: they are drawn before the fill and the thumb so a live
 	// thumb still covers the tick it sits on.
-	if (tickStep > 0.0f && ticks != SliderTickStyle::NoTickMarks) {
+	if (tickStep > 0.0f && ticks != SliderTickStyle::NoTickMarks && !range.discrete()) {
 		const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
 		const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
 		const float span = std::max(maximum.x - minimum.x, maximum.y - minimum.y);
@@ -298,6 +317,38 @@ void Slider::render(GuiRenderer& renderer)
 				fillQuad.colour *= glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
 			}
 			renderer.render(fillQuad);
+		}
+	}
+
+	// A discrete range's stops are its teeth. They are painted after the fill so the segmentation
+	// stays visible, and before the thumb so the thumb still reads as the selected tooth. The
+	// marker follows the thumb's *centre* travel, not the raw track edges, so the gem sits on the
+	// tooth it selected. This is only the fallback look: a theme owns the art, while the stops
+	// remain a value-model fact.
+	if (range.discrete()) {
+		const glm::fvec2 minimum = glm::min(topLeft(), bottomRight());
+		const glm::fvec2 maximum = glm::max(topLeft(), bottomRight());
+		const glm::fvec2 thumb = thumbSize();
+		const float overhang = std::max(style.detentOverhang, 0.0f)
+			* std::min(maximum.x - minimum.x, maximum.y - minimum.y);
+		ColouredLine tooth;
+		tooth.colour = enabled ? style.detent
+			: style.detent * glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
+		tooth.thickness = std::max(style.detentThickness, 0.0f);
+		for (std::size_t index = 0; index < range.stopCount(); ++index) {
+			const float t = range.stopFraction(index);
+			if (sliderOrientation == SliderOrientation::Horizontal) {
+				const float x = minimum.x + thumb.x * 0.5f
+					+ std::max(maximum.x - minimum.x - thumb.x, 0.0f) * t;
+				tooth.position[0] = glm::fvec2(x, grooveTopLeft.y - overhang);
+				tooth.position[1] = glm::fvec2(x, grooveBottomRight.y + overhang);
+			} else {
+				const float y = minimum.y + thumb.y * 0.5f
+					+ std::max(maximum.y - minimum.y - thumb.y, 0.0f) * (1.0f - t);
+				tooth.position[0] = glm::fvec2(grooveTopLeft.x - overhang, y);
+				tooth.position[1] = glm::fvec2(grooveBottomRight.x + overhang, y);
+			}
+			renderer.render(tooth);
 		}
 	}
 

@@ -83,6 +83,33 @@ TEST_CASE("A dial maps screen angles to its range", "[gui][dial]")
 	CHECK(dial.fraction() == Catch::Approx(0.0f));
 }
 
+TEST_CASE("A dial can use explicit stops as its gear teeth", "[gui][dial][stops]")
+{
+	Dial dial;
+	place(dial, 0.0f, 0.0f, 100.0f, 100.0f);
+	dial.setStops({ 1.0f, 5.0f, 15.0f, 100.0f });
+	CHECK(dial.discrete());
+	CHECK(dial.stopCount() == 4u);
+	CHECK(dial.minimum() == Catch::Approx(1.0f));
+	CHECK(dial.maximum() == Catch::Approx(100.0f));
+
+	dial.setValue(11.0f);
+	CHECK(dial.value() == Catch::Approx(15.0f));
+	CHECK(dial.fraction() == Catch::Approx(2.0f / 3.0f));
+	CHECK(dial.valueAtFraction(0.5f) == Catch::Approx(15.0f));
+
+	// One tick per stop instead of the continuous dial's evenly spaced tickCount, plus the needle.
+	DialRenderer renderer;
+	dial.render(renderer);
+	CHECK(renderer.quads.size() == 1u);
+	CHECK(renderer.lines.size() == 4u + 1u
+		+ static_cast<std::size_t>(dial.dialStyle().ringSegments));
+
+	dial.setRange(0.0f, 100.0f);
+	CHECK_FALSE(dial.discrete());
+	CHECK(dial.stopCount() == 0u);
+}
+
 TEST_CASE("A dial jumps and drags on the pointer angle", "[gui][dial]")
 {
 	Dial dial;
@@ -124,7 +151,8 @@ TEST_CASE("A dial draws its face, its ticks and its needle", "[gui][dial]")
 	// One face quad, one line per tick and one needle.
 	CHECK(renderer.quads.size() == 1);
 	const std::size_t ticks = static_cast<std::size_t>(dial.dialStyle().tickCount);
-	REQUIRE(renderer.lines.size() == ticks + 1);
+	REQUIRE(renderer.lines.size() == ticks + 1u
+		+ static_cast<std::size_t>(dial.dialStyle().ringSegments));
 	CHECK(renderer.lines.back().colour == dial.dialStyle().pointer);
 	// The needle points straight up at half, in screen space that is a negative y offset.
 	CHECK(renderer.lines.back().position[1].x == Catch::Approx(dial.centre().x).margin(0.5f));

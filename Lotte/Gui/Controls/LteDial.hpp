@@ -20,9 +20,9 @@
  *
  * @section lte_dial_geometry What the fallback draws
  *
- * A face quad (the theme's `ThemeElement::Dial` skin is what makes it round), optional tick lines
- * and a needle from the centre. Nothing is invented: ticks and the needle are `ColouredLine`s,
- * which the GUI renderer already batches.
+ * A face quad (the theme's `ThemeElement::Dial` skin is what makes it round), an optional fallback
+ * ring, tick lines and a needle from the centre. Nothing is invented: ticks, ring and needle are
+ * `ColouredLine`s, which the GUI renderer already batches.
  *
  * @section lte_dial_reuse What this is built from
  *
@@ -47,7 +47,9 @@
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -78,10 +80,23 @@ struct DialStyle {
 	float tickRadius = 0.92f;
 	/** @brief Tick length, as a fraction of the radius. */
 	float tickLength = 0.09f;
-	/** @brief Number of tick lines; `0` draws none. */
+	/** @brief Number of tick lines; `0` draws none. With explicit stops, one tick per stop. */
 	int tickCount = 9;
 	/** @brief Tick width in pixels. */
 	float tickThickness = 1.0f;
+	/**
+	 * @brief Fallback ring colour.
+	 *
+	 * The ring is what makes an unthemed or gem-faced dial read as a rotary control; a theme
+	 * still owns the face art. Set @ref ringSegments to `0` to omit it.
+	 */
+	glm::fvec4 ring { 0.55f, 0.58f, 0.62f, 0.55f };
+	/** @brief Ring radius, as a fraction of the dial radius. */
+	float ringRadius = 0.98f;
+	/** @brief Ring line thickness in pixels. */
+	float ringThickness = 1.0f;
+	/** @brief Number of line segments in the fallback ring; `0` omits it. */
+	int ringSegments = 48;
 };
 
 /** @brief A rotary control: the pointer's angle around the centre selects the value. */
@@ -113,6 +128,23 @@ public:
 	}
 	/** @brief The shared model, for a caller that wants it without the widget. */
 	const RangeValue& rangeValue() const noexcept { return range; }
+	/**
+	 * @brief Replaces the continuous range with explicit stops.
+	 * @param values Values in any order; sorted and de-duplicated by @ref RangeValue.
+	 *
+	 * The dial and the slider share this model: a stopped dial is the gear-like form, with its
+	 * needle only on a permitted value and one tick at every stop. A theme can render the teeth,
+	 * but the set of legal values stays in the value model.
+	 */
+	void setStops(std::vector<float> values);
+	/** @brief Removes the explicit stops and returns to the current continuous range. */
+	void clearStops();
+	/** @brief True when the dial snaps to an explicit stop list. */
+	bool discrete() const noexcept { return range.discrete(); }
+	/** @brief Number of explicit stops; zero for a continuous dial. */
+	std::size_t stopCount() const noexcept { return range.stopCount(); }
+	/** @brief The fraction of stop @p index. */
+	float stopFraction(std::size_t index) const noexcept { return range.stopFraction(index); }
 	///@}
 
 	/// @name Geometry

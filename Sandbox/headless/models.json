@@ -1,5 +1,5 @@
 {
-    "//": "Drives the two delegation paths and the list overflow policies: Help > Models opens a script-implemented ListModel in a native ListBox and a composite widget (TextInput + two CheckBoxes). End scrolls the list, the truncate check box pins it back to the top, the stepper is clicked twice, then the model's rows are reversed.",
+    "//": "Drives the delegation demo, the list overflow policies and the range-control gallery: Help > Models opens a script ListModel in a native ListBox, a composite TextInput/CheckBox stepper, floating and toothed sliders in both orientations, and continuous/stopped dials. End scrolls the list, truncate pins it, a toothed slider is clicked, the stepper is clicked twice, the model rows are reversed, and the composite editor is typed into/backspaced.",
     "steps": [
         { "wait": 30 },
         { "state": "01-menu" },
@@ -39,7 +39,17 @@
         { "state": "03-stepper" },
         { "frame": "03-stepper" },
 
-        { "click": [392, 298] },
+        { "click": [200, 264] },
+        { "wait": 4 },
+        { "state": "03a-toothed" },
+        { "frame": "03a-toothed" },
+
+        { "click": [576, 352] },
+        { "wait": 4 },
+        { "state": "03b-dial" },
+        { "frame": "03b-dial" },
+
+        { "click": [140, 360] },
         { "wait": 5 },
         { "state": "04-reversed" },
         { "frame": "04-reversed" },
@@ -65,7 +75,7 @@
         { "state": "05c-text-rejected" },
         { "frame": "05c-text-rejected" },
 
-        { "click": [392, 339] },
+        { "click": [140, 390] },
         { "wait": 5 },
         { "state": "06-child-removed" },
         { "frame": "06-child-removed" },

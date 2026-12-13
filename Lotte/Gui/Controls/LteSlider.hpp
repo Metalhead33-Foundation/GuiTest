@@ -44,6 +44,13 @@
  * image that is shown, not the part that fits in a shrinking box. The fill is drawn only when the
  * theme has one, so an unthemed slider is unchanged, and a fill skin must **not** be nine-sliced
  * (the middle band would be revealed by copying, not by cropping, and a wedge is not a band).
+ *
+ * @section lte_slider_stops Explicit stops
+ *
+ * `setRange()` is the continuous form. `setStops({1, 5, 15, 100})` makes the small-enum form:
+ * the thumb can only land on a stop, a discrete slider suppresses the numeric tick lines, and the
+ * fallback painter draws one detent line per stop. The model stores the stops; the style owns
+ * their appearance, so a theme can change the teeth without knowing the value.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
@@ -52,7 +59,9 @@
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -95,6 +104,17 @@ struct SliderStyle {
 	float tickSize = 4.0f;
 	/** @brief Tick colour. */
 	glm::fvec4 tick { 0.72f, 0.68f, 0.50f, 1.0f };
+	/**
+	 * @brief Detent ("tooth") colour for a discrete range.
+	 *
+	 * The value model knows only that a range has stops; this is the fallback painter's answer
+	 * for making them visible. A themed slider can replace the look without touching the stops.
+	 */
+	glm::fvec4 detent { 0.42f, 0.34f, 0.20f, 1.0f };
+	/** @brief Detent line thickness in pixels. */
+	float detentThickness = 1.5f;
+	/** @brief Detent overhang past the groove, as a fraction of the widget's short side. */
+	float detentOverhang = 0.10f;
 };
 
 /**
@@ -131,6 +151,24 @@ public:
 	float step() const noexcept { return range.step; }
 	/** @brief The shared clamp-and-snap model, for a caller that wants it without the widget. */
 	const RangeValue& rangeValue() const noexcept { return range; }
+	/**
+	 * @brief Replaces the continuous range with explicit stops.
+	 * @param values Values in any order; sorted and de-duplicated by @ref RangeValue.
+	 *
+	 * A slider with stops is the small-enum form: its thumb can only land on one of the values,
+	 * and its fallback painter draws a detent line at every stop. The same stops on a @ref Dial
+	 * put ticks at the same fractions. This is the "toothed" slider; a continuous slider keeps
+	 * calling @ref setRange.
+	 */
+	void setStops(std::vector<float> values);
+	/** @brief Removes the explicit stops and returns to the current continuous range. */
+	void clearStops();
+	/** @brief True when the slider snaps to an explicit stop list. */
+	bool discrete() const noexcept { return range.discrete(); }
+	/** @brief Number of explicit stops; zero for a continuous slider. */
+	std::size_t stopCount() const noexcept { return range.stopCount(); }
+	/** @brief The fraction of stop @p index. */
+	float stopFraction(std::size_t index) const noexcept { return range.stopFraction(index); }
 	/**
 	 * @brief Sets the value, clamped and snapped to @ref step().
 	 * @param newValue Requested value.
