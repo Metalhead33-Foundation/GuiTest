@@ -39,3 +39,4 @@ smaa.resolve        hlsl      fragment   main   smaa.frag.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.frag           hlsl      fragment   main   ssao.frag.hlsl
+skybox.frag         hlsl      fragment   main   skybox.frag.hlsl

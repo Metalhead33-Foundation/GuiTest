@@ -133,7 +133,8 @@ struct ForwardPass::Layout {
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 		Kld::StorageBufferBindingLayout { 4,
-			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u * 3u),
+			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
+						   * MaxPunctualLights),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 	} };
 	/// @brief The layout the pipeline is created with.
@@ -199,14 +200,15 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// Linear and wrapping for the base colour: a level's textures tile and a nearest fetch would
 	// turn a tiled wall into blocks the size of its texels.
 	pass.baseSampler_ =
-		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::REPEAT);
+		factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR, Kld::SamplerWrapping::REPEAT);
 	// One-word storage-buffer descriptors keep the declared cluster/palette bindings valid when
 	// the caller has no compute producer or no skin palette.
 	pass.clusterCountsFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
 		Kld::BUFFER_USAGE_STORAGE);
 	pass.clusterIndicesFallback_ = factory.createBuffer(
-		static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u * 3u),
+		static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
+					   * MaxPunctualLights),
 		Kld::BUFFER_USAGE_STORAGE);
 	pass.paletteFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
@@ -489,7 +491,8 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 											   Kld::StorageAccess::ReadOnly } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 					{ .opBindStorageBuffer = { 4, clusterIndices, 0,
-											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u * 3u),
+											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
+								   * MaxPunctualLights),
 											   Kld::StorageAccess::ReadOnly } } });
 	Lotte::Gfx::recordDraw(commands, mesh, range);
 	// `pass` records `EndRenderPass` here, after the draw and before the caller's next command.

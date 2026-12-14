@@ -206,6 +206,8 @@ private:
 	std::string describeGuiState() const;
 	/** @brief Writes @ref describeGuiState() to `<out>/<name>.json`. */
 	void writeGuiState(const std::string& name) const;
+	/** @brief Writes `config.ini` through the PhysFS-backed I/O system (headless exit path). */
+	void writeConfiguration();
 	/** @brief Captures the window to `<out>/<name>.png` when the backend allows it. */
 	void captureFrame(const std::string& name);
 

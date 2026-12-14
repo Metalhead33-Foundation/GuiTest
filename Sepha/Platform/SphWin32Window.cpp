@@ -491,11 +491,11 @@ Win32Window::Win32Window(const WindowDescriptor& descriptor)
 	}
 
 	setTitle(descriptor.title);
-	if (state_.fullscreen) {
-		setFullscreen(true);
-	}
 	if (state_.visible) {
 		show();
+	}
+	if (state_.fullscreen) {
+		setFullscreen(true);
 	}
 }
 

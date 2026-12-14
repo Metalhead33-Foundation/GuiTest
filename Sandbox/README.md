@@ -99,9 +99,10 @@ localization and canvas helpers, `audio/` owns the click sound, the music and th
 volumes, `ui/` builds the menu, the settings screen, the models screen and the menu bar, and
 `scripts/types/*.d.ts` is the handwritten declaration of the native surface (`GUI`,
 `System`, `Audio`, `CONFIG`, `Localization`, `IO`, `random`, `print`). The menu (New Game,
-Load Game, Settings, Credits, Exit), its localization keys, the settings screen with its
+Load Game, Settings, Credits, Exit, Graphics), its localization keys, the settings screen with its
 three volume sliders, its resolution drop-down, its fullscreen check box and its
-player-name field, the persistent Game/View/Help menu bar with submenus, the tooltip on the
+player-name field, the Graphics screen with its renderer and texture-quality drop-downs, the
+persistent Game/View/Help menu bar with submenus, the tooltip on the
 Settings button and the splitter are declared in those modules; the engine half only
 provides services, and `GameSystem` contains neither a caption nor a demo song path, a
 volume or an MML string.
@@ -112,6 +113,14 @@ copy-the-JavaScript rule left. A local `npm install` in this directory installs 
 overrides both. `npm run typecheck` runs the same project with `--noEmit`. Module imports
 use the CommonJS relative forms (`./screens`, `../lib/layout`); the loader resolves them
 against the importing module and also supplies `__filename`/`__dirname`.
+
+The Graphics screen stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
+logs that it falls back to forward until the G-buffer path lands) and `[Graphics] uTextureSize`
+(512/1024/2048 decoded texture cap). Both are read by `GameSystem` when a scene starts; the
+headless exit path writes `config.ini` before `_Exit`, so scripted captures persist the same
+settings as the interactive run. The Settings fullscreen checkbox is applied live through
+`System.setFullscreen`, stored as a typed `bFullscreen`, and requested after the Sepha window is
+mapped so the window manager honours it on the next launch.
 
 The **Help > Models** screen is the delegation demo and the range-control gallery. Its list is a
 `GUI.ListModel`: a native `AbstractListModel` whose every virtual call lands in the screen's
@@ -326,10 +335,13 @@ player's name - comes from there, so what a session changes is what the next ses
 
 ## The 3D scene ("New Game")
 
-"New Game" opens an **empty 3D scene**: a checkerboard reference floor under a sky clear, with a
-free-fly camera. The menu disappears while it is open and Esc brings it back. It exists to
-demonstrate that the renderer, the depth buffer, the offscreen target and camera movement work,
-not to ship content - there is no map, no asset and no loader in the path.
+"New Game" opens the **New Sponza glTF scene** (the `main_sponza.zip` architecture plus
+`pkg_a_curtains.zip`) through the asset runtime. The glTF's own 72 PBR textures are used - base
+colour, packed metallic/roughness, normal and emissive slots - with decode-target uploads now
+generating a mip chain and trilinear filtering. The older `SponzaPBR_textures.zip` is mounted for
+compatibility but the New Sponza document does not reference it. The scene also mounts the three
+skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
+`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass.
 
 | Control | Effect |
 |---|---|
@@ -752,9 +764,11 @@ hard-codes a vertically mirrored UI on the other backend.
 ; build/Desktop-Debug/config.ini
 [Graphics]
 sBackendLibrary=libKaldiGL.so
-sClearColor=0xFF20A030
-sCursor=cursors/wodmouse.png
+sClearColor=0xFF102030
+sCursor=/gfx/wodmouse.png
 sFont=vinque.wodf
+sRenderer=forward
+uTextureSize=1024
 ```
 
 `sFont`, `sCursor` and `sSongPath` are resolved by the Sandbox's PhysFS
@@ -764,6 +778,11 @@ opened directly by the font loader.
 
 - `sBackendLibrary` is a soname resolved through `LD_LIBRARY_PATH` or an absolute path.
   `libKaldiVK.so`, `libKaldiGL.so` and `libKaldiGLES.so` all work.
+- `sRenderer` is `forward` today; `deferred` is stored and logged as a forward fallback until
+  the G-buffer renderer exists. The Graphics screen edits it without hard-coding the option list
+  in C++.
+- `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
+  raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses
   numbers in base 10, so a hex literal in a numeric key would silently read as `0`.
 - `sCursor` is the first cursor image; `cursors/hourglass2.png` is always loaded second. The

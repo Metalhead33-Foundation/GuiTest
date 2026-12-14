@@ -298,7 +298,22 @@ bool GpuAssetStreamer::recordTextureUpload(GpuCommandBatch& batch, GpuResourceRe
 		return false;
 	}
 
-	auto texture = KldOopDetail::createTexture2DFromDecodeTarget(*batch.commands, target.get(), std::max<std::uint8_t>(1, record.textureOptions.mipLevels), record.textureOptions.generateMipmaps);
+	// The caller asks for a full mip chain (`mipLevels` is an upper bound); clamp it to what
+	// the decoded dimensions can actually hold, otherwise `GL_TEXTURE_MAX_LEVEL` would name
+	// levels that do not exist and a backend might reject the texture.
+	std::uint8_t mipLevels = std::max<std::uint8_t>(1, record.textureOptions.mipLevels);
+	if (!target->getFrames().empty()) {
+		const Euph::Media::Image::Frame& frame = target->getFrames().front();
+		unsigned extent = std::max(frame.width, frame.height);
+		std::uint8_t levels = 1;
+		while (extent > 1 && levels < 32) {
+			extent = std::max(1u, extent / 2u);
+			++levels;
+		}
+		mipLevels = std::min(mipLevels, levels);
+	}
+	auto texture = KldOopDetail::createTexture2DFromDecodeTarget(*batch.commands, target.get(),
+			mipLevels, record.textureOptions.generateMipmaps && mipLevels > 1);
 	record.handle = texture.release();
 	record.gpuBytes = payload.bytes != 0 ? payload.bytes : decodeTargetBytes(*target);
 	record.state = GpuResidencyState::RecordedUpload;

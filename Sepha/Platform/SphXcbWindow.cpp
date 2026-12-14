@@ -450,11 +450,12 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	setSizeHints(impl_->connection, impl_->window, state_);
 
 	setTitle(descriptor.title);
-	if (state_.fullscreen) {
-		setFullscreen(true);
-	}
+	// The window must be mapped before the EWMH request; see the Xlib backend's note.
 	if (state_.visible) {
 		show();
+	}
+	if (state_.fullscreen) {
+		setFullscreen(true);
 	}
 	xcb_flush(impl_->connection);
 }

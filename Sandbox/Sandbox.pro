@@ -191,6 +191,7 @@ DISTFILES += \
     scripts/ui/screens.ts \
     scripts/ui/menu.ts \
     scripts/ui/settings.ts \
+    scripts/ui/graphics.ts \
     scripts/ui/models.ts \
     scripts/ui/menu-bar.ts \
     scripts/types/globals.d.ts \

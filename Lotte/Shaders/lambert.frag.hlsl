@@ -36,8 +36,9 @@
     float4 punctualDirectionKind[32];   // xyz spot direction, w 1 for spot
     float4 punctualCone[32];            // x inner cosine, y outer cosine
     uint4 punctualCount;                // x number of valid entries
-    uint4 clusterGrid;                  // x/y/z grid, w capacity (0 disables clustering)
-    float4 clusterViewport;             // x/y target pixel extent
+    // Cluster selection: mode in w (0 = bounded array, 1 = CPU map, 2 = GPU list).
+    uint4 clusterGrid;                  // x/y/z grid, w mode
+    float4 clusterViewport;             // x/y target pixel extent, z capacity, w y-down flip
 };
 
 // The directional shadow map (`Gfx::DirectionalShadowMap`): one depth texture and its sampler.
@@ -325,18 +326,22 @@ float4 main(VsOutput input) : SV_Target {
     const bool clusterBufferMode = clusterGrid.w == 2u && hasClusterCell;
     const bool clusterMapMode = clusterGrid.w == 1u && hasClusterCell;
     const bool clustered = clusterBufferMode || clusterMapMode;
+    const uint capacity = max(uint(clusterViewport.z), 1u);
+    uint cluster = 0u;
     if (clustered) {
         const uint2 grid = clusterGrid.xy;
-        const uint2 cell = min(uint2(input.position.xy / clusterViewport.xy * float2(grid)),
-                               grid - 1u);
+        // A y-down backend's SV_Position origin is top-left while the CPU/GPU cluster grid is
+        // built in clip space with y up. Flip the pixel row before selecting the cell or the
+        // lists appear in the wrong vertical tile (and lights vanish when looking around).
+        const float fragY = clusterViewport.w > 0.5
+            ? clusterViewport.y - input.position.y : input.position.y;
+        const uint2 cell = min(uint2(float2(input.position.x, fragY) / clusterViewport.xy
+                                     * float2(grid)), grid - 1u);
         const uint depthCell = min(uint(saturate(input.position.z) * float(clusterGrid.z)),
                                    clusterGrid.z - 1u);
-        const uint cluster = (depthCell * grid.y + cell.y) * grid.x + cell.x;
+        cluster = (depthCell * grid.y + cell.y) * grid.x + cell.x;
         if (clusterBufferMode) {
-            lightCount = min(clusterCountBuffer[cluster], 3u);
-            packedIndices[0] = clusterIndexBuffer[cluster * 3u + 0u];
-            packedIndices[1] = clusterIndexBuffer[cluster * 3u + 1u];
-            packedIndices[2] = clusterIndexBuffer[cluster * 3u + 2u];
+            lightCount = min(clusterCountBuffer[cluster], capacity);
         } else {
             const float4 packed = clusterLights.Load(int3(int(cell.x),
                 int(cell.y + depthCell * grid.y), 0));
@@ -347,7 +352,9 @@ float4 main(VsOutput input) : SV_Target {
         }
     }
     for (uint slot = 0; slot < lightCount; ++slot) {
-        const uint index = clustered ? packedIndices[slot] : slot;
+        const uint index = clusterBufferMode
+            ? clusterIndexBuffer[cluster * capacity + slot]
+            : (clusterMapMode ? packedIndices[slot] : slot);
         if (index >= punctualCount.x) {
             continue;
         }

@@ -15,6 +15,7 @@ export interface Screen {
 export const screens: Record<string, Screen> = {
     menu: { widgets: [], labels: [] },
     settings: { widgets: [], labels: [] },
+    graphics: { widgets: [], labels: [] },
     models: { widgets: [], labels: [] }
 };
 

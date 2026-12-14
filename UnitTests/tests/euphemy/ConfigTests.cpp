@@ -72,6 +72,18 @@ TEST_CASE("Configuration caches the supplied default for a missing key", "[confi
 	CHECK(section.getInteger("iKey") == 42);
 }
 
+TEST_CASE("Configuration setBool creates a typed boolean for a missing key", "[config]")
+{
+	Euph::Conf::Configuration config;
+	Euph::Conf::ConfigurationSection& section = config.getSections()["video"];
+	section.setBool("bFullscreen", 1u);
+	const auto found = section.getContainer().find("bFullscreen");
+	REQUIRE(found != section.getContainer().end());
+	CHECK(found->second.type == Euph::Conf::ConfigurationElementType::CONF_BOOL);
+	CHECK(found->second.storage.b);
+	CHECK(section.getBool("bFullscreen"));
+}
+
 TEST_CASE("Configuration parses a hand-written document", "[config]")
 {
 	static const std::string document =

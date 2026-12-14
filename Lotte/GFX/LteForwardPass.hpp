@@ -133,13 +133,14 @@ struct PunctualLightBlock {
 	std::array<glm::fvec4, MaxPunctualLights> cone {};
 	glm::uvec4 count { 0u, 0u, 0u, 0u };
 	/**
-	 * @brief Cluster selection: `x/y/z` grid dimensions, `w` lights stored per cell.
+	 * @brief Cluster selection: `x/y/z` grid dimensions, `w` mode
+	 *        (`0` = bounded array, `1` = CPU RGBA8 map, `2` = GPU compute lists).
 	 *
 	 * `w == 0` disables the cluster lookup and the shader falls back to the bounded array. That is
 	 * what a caller with no cluster map (the reference floor, a unit test) gets.
 	 */
 	glm::uvec4 clusterGrid { 0u, 0u, 0u, 0u };
-	/// @brief The target extent the `SV_Position` cluster coordinate is divided by.
+	/// @brief Target extent (x/y), per-cell capacity (z), y-down flip (w).
 	glm::fvec4 clusterViewport { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 

@@ -395,7 +395,10 @@ void ConfigurationSection::setBool(const std::string_view& key, ConfUint value)
 {
 	auto it = container.find(key);
 	if(it == std::end(container)) {
-		container.emplace(key, value);
+		// Preserve the element type when creating a missing key. Passing the integer `value`
+		// selected the `ConfUint` constructor, so a bool added by a setter became an unsigned
+		// integer in memory (and in `CONFIG`) until the file was parsed again.
+		container.emplace(key, ConfigurationElement(value != 0u));
 	} else {
 		auto& ref = it->second;
 		ref.type = ConfigurationElementType::CONF_BOOL;

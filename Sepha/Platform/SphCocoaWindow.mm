@@ -451,11 +451,11 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	if (state_.position.x >= 0 && state_.position.y >= 0) {
 		move(state_.position);
 	}
-	if (state_.fullscreen) {
-		setFullscreen(true);
-	}
 	if (state_.visible) {
 		show();
+	}
+	if (state_.fullscreen) {
+		setFullscreen(true);
 	}
 }
 

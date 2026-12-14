@@ -211,6 +211,11 @@ GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys
 		// A run with no steps still has to end: an empty list makes the first tick quit, which is
 		// exactly "load the script, prove it booted, exit".
 	}
+	// Declare the renderer and texture-budget settings before the script engine snapshots
+	// `CONFIG`; the TypeScript graphics screen reads them and writes them back through
+	// `System.setConfig`. The defaults are the current forward renderer and 1K texture cap.
+	config.getUInteger("Graphics", "uTextureSize", 1024);
+	config.getString("Graphics", "sRenderer", "forward");
 	auto samplerate = config.getUInteger("Audio","uSamplerate",48000);
 	auto channels = config.getUInteger("Audio","uChannels",2);
 	auto bufferSize = config.getUInteger("Audio","uBufferSize",4096);
@@ -1002,6 +1007,7 @@ void GameSystem::advanceHeadless()
 				return;
 			case Sandbox::HeadlessStep::Kind::Quit:
 				Sandbox::log("Headless: quit requested");
+				writeConfiguration();
 				std::cout.flush();
 				std::_Exit(0);
 				return;
@@ -1023,8 +1029,24 @@ void GameSystem::advanceHeadless()
 	// list`) *after* every artefact has been written - and a harness that reports failure after
 	// doing its job is worse than one that leaves the last destructor to the operating system.
 	Sandbox::log("Headless: %zu step(s) done", headlessSteps.size());
+	writeConfiguration();
 	std::cout.flush();
 	std::_Exit(0);
+}
+
+void GameSystem::writeConfiguration()
+{
+	try {
+		Elv::Io::uDevice file = iosys.openUnique("config.ini", Elv::Io::Mode::WRITE);
+		if (!file || !file->isValid()) {
+			return;
+		}
+		Elv::Io::DeviceStreamBuffer<char> buffer(*file);
+		std::ostream stream(&buffer);
+		stream << config << std::endl;
+	} catch (const std::exception& error) {
+		Sandbox::log("Configuration: could not write config.ini: %s", error.what());
+	}
 }
 
 std::string GameSystem::describeGuiState() const
@@ -1688,8 +1710,14 @@ void GameSystem::startScene()
 		return;
 	}
 	try {
+		const std::string renderer { config.getString("Graphics", "sRenderer", "forward") };
+		if (renderer != "forward") {
+			Sandbox::log("Renderer '%s' requested; deferred shading is not implemented yet, using forward",
+				renderer.c_str());
+		}
+		const std::uint32_t textureLimit = config.getUInteger("Graphics", "uTextureSize", 1024);
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
-			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

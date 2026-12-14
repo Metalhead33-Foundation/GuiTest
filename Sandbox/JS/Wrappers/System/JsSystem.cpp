@@ -259,12 +259,29 @@ bool js_system_set_config(JSContext* cx, unsigned argc, JS::Value* vp)
 		const std::string section = JsToNativeString(cx, args.get(0).toString());
 		const std::string key = JsToNativeString(cx, args.get(1).toString());
 		auto& target = host->config->getSections()[section];
-		if (args.get(2).isString()) {
-			target.setString(key, JsToNativeString(cx, args.get(2).toString()));
-		} else if (args.get(2).isNumber()) {
-			target.setFloat(key, float(args.get(2).toNumber()));
+		const auto value = args.get(2);
+		if (value.isString()) {
+			target.setString(key, JsToNativeString(cx, value.toString()));
+		} else if (value.isBoolean()) {
+			target.setBool(key, value.toBoolean() ? 1u : 0u);
+		} else if (value.isNumber()) {
+			// Keep the ini's key-prefix type: `uWidth`/`iTextureQuality` are integers and
+			// `b*` is a bool. Storing everything as float made the in-memory type differ from
+			// the type the parser recreates on the next launch.
+			const double number = value.toNumber();
+			const char prefix = key.empty() ? '\0' : key.front();
+			if (prefix == 'u' || prefix == 'U') {
+				target.setUint(key, static_cast<Euph::Conf::ConfUint>(number));
+			} else if (prefix == 'i' || prefix == 'I') {
+				target.setInt(key, static_cast<Euph::Conf::ConfInt>(number));
+			} else if (prefix == 'b' || prefix == 'B') {
+				target.setBool(key, number != 0.0 ? 1u : 0u);
+			} else {
+				target.setFloat(key, static_cast<float>(number));
+			}
 		} else {
-			throw std::runtime_error("System.setConfig: the value must be a number or a string");
+			throw std::runtime_error(
+				"System.setConfig: the value must be a number, boolean or string");
 		}
 		args.rval().setUndefined();
 		return true;

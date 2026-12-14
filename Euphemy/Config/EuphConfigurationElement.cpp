@@ -101,9 +101,9 @@ ConfigurationElement::ConfigurationElement(ConfigurationElementType type, const 
 			else if(str == "no") tmp = false;
 			else if(str == "NO") tmp = false;
 			else {
-				int tmpInt;
+				int tmpInt = 0;
 				std::from_chars(str.data(),str.data() + str.size(),tmpInt);
-				tmp = static_cast<bool>(tmpInt);
+				tmp = tmpInt != 0;
 			}
 			storage.b = tmp;
 			break;

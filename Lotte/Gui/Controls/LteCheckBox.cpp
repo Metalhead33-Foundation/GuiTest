@@ -61,7 +61,15 @@ void CheckBox::paintGlyph(GuiRenderer& renderer)
 	if (themedBy() != nullptr) {
 		const ThemeElement element =
 			isChecked() ? ThemeElement::TickBox : ThemeElement::CheckBox;
-		if (const auto skin = themedBy()->skin(element, state());
+		// `AbstractButton::state()` describes the pointer interaction, not the check state:
+		// `Clicked` means "held down". The theme's `tick_box` checked variant is selected by
+		// that same bit, so a checked check box has to project its check state into the skin
+		// state or the theme always resolves the idle (empty) glyph.
+		WidgetState skinState = state();
+		if (isChecked()) {
+			skinState |= static_cast<WidgetState>(WidgetStateFlag::Clicked);
+		}
+		if (const auto skin = themedBy()->skin(element, skinState);
 			skin.has_value() && skin->binding.texture != 0u) {
 			// Nine quads when the part is a framed box: its border keeps its authored width at any
 			// box size, and a part without bands still draws as the single quad it always was.

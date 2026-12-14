@@ -161,6 +161,13 @@ from §1.
   TBN, samples the normal map and uses the *shading* normal for the BRDF while the *geometric*
   normal keeps facing the camera. Sponza ships a normal map for nearly every material and the
   sandbox binds it; the derivative-based fallback is retained for meshes without tangents.
+- **Texture sampling and texture quality** - *Rendered.* Scene textures upload through the
+  decode-target path with a backend-generated full mip chain (`TextureUploadOptions` requests up
+  to 16 levels; `GpuAssetStreamer` clamps to the decoded dimensions; Kaldi GL and Vulkan both
+  generate the chain) and the forward material sampler is `LINEAR_MIPMAP_LINEAR` for trilinear
+  filtering. `[Graphics] uTextureSize` caps the decoded extent (512/1024/2048) before upload and
+  raises the scene CPU/GPU budgets for the 2K tier. This removes the shimmer/aliasing of the
+  former single-level bilinear path without adding any post-process grain or dither.
 - **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
   same TBN with a different source; there is no reason to ship it separately, and the uniform
   "bump" is a normal map that a tool generated.
@@ -528,12 +535,12 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 
 ### 5.9 Sky, water and particles
 
-- **Skybox and cubemaps** - *Ready at tier 4; the diffuse and specular contracts are placed
-  (§10)* as `EnvironmentLight` and `shadeEnvironment`. `TextureCubeFace` is in the HAL, a cubemap
-  sample is one instruction, and the sky is the shader that also produces the IBL input: draw
-  a full-screen triangle (or a cube) with the inverse view-projection and sample an HDR
-  cubemap, then let the same cubemap feed the prefiltered chain. The environment is the
-  cheapest "the scene is lit" win after a single directional light.
+- **Skybox and cubemaps** - *Fullscreen sky pass rendered; IBL contracts remain ready.* The
+  sandbox mounts the skybox packs under `/skybox/{cloudy,planet,seamless}`, decodes
+  `Cubemap_Sky_21-512x512.png` as a 4x3 cross, uploads the six faces and their mip chain, and
+  `Gfx::SkyboxPass` draws a fullscreen triangle before opaque geometry by reconstructing each
+  view ray with the inverse view-projection. The same cubemap can feed the prefiltered IBL
+  chain later; `EnvironmentLight`/`shadeEnvironment` remain the contracts for that step.
 - **Atmosphere** - *Planned (tier 6).* Preetham/Hosek or Bruneton's precomputed scattering;
   both are LUTs, so the offline pipeline can own the expensive part. It pairs with the skybox
   pass and with a directional light, and it is the one place where "physically based" changes
@@ -861,17 +868,18 @@ reason.
 
 | Family (§) | Seam placed | Pinned by | Still open |
 |---|---|---|---|
-| normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | the tangent frame is in the vocabulary and the pass now binds a material texture, so this is a normal-map unit away rather than a pipeline away |
+| normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | the forward shader applies the normal map with a tangent/derivative frame; parallax remains separate |
+| texture mipmaps and quality (§5.1) | `TextureUploadOptions`, backend `GenerateTextureMipmaps`, `[Graphics] uTextureSize` | `[forwardpass]`, headless asset run | texture compression and a streaming policy beyond the decoded-size cap |
 | parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialExtensions.hpp`, `LteMaterialModel.hpp`) | `[extensions][parallax]` | steep-parallax/POM marches, shell layers, and patch topology in `MeshData` for displacement |
 | BSDF beyond metallic-roughness (§5.2) | `MaterialExtensions`, `MaterialFeature`, `ExtendedSample`, `shadeExtended`, `thinFilmTint`, `volumeTransmittance` (`LteMaterialModel.hpp`, `LteMaterialExtensions.hpp`) | `[material][extensions]`, `[extensions][shading]` | anisotropy and dispersion are carried as data but **not shaded** - each is a separate lobe, and the header says so |
 | the descriptor language (§5.2, §5.10) | `SurfaceScript::extensions` and the `clearcoat`/`sheen`/`transmission`/`volume`/`ior`/`iridescence`/`anisotropy`/`dispersion`/`specular`/`parallax` directives, with their writer | `[material][surface]` | nothing: the language round-trips what the model can carry |
 | point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader now has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light |
 | area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance` (`Material/LteLighting.hpp`) | `[lighting][area]` | the LTC matrix tables and the specular half; the diffuse term is the representative-point approximation |
-| IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`) | `[ibl]` | a cubemap-backed implementation and the offline prefilter/irradiance convolution (Euphemy's job) |
+| IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `Gfx::SkyboxPass` (`GFX/LteSkybox.hpp`) | `[ibl]` | a cubemap-backed implementation and the offline prefilter/irradiance convolution (Euphemy's job); the skybox sample itself is rendered |
 | probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`) | `[gi]` | the probe-grid storage and the radiance-cascade compute pass - both need a GPU budget |
 | cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `computeCascades` (`GFX/LteShadowCascades.hpp`) | `[cascades]` | the atlas layout, the per-cascade viewport and the shader's cascade selection |
 | point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`'s PCF and bias reference is the shape a cube or spot map reuses | `[shadow]` | the six-face and dual-paraboloid passes; the quality tiers wait on a measurement |
-| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) | `[screenspace][ssao]` | the normal buffer (a prepass) and the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
+| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) | `[screenspace][ssao]` | the normal buffer (a prepass) and the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
 | reflections (§5.4) | **named, not placed**: the Hi-Z march over `HierarchicalDepthBuffer` | - | the trace's thickness convention has to be decided with the depth-pass owner; a march without it would be the stub §1 refuses. Planar reflections need a mirrored camera and a stencil mask, and both exist |
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`) | `[transparency]` | the passes (a transparent queue run, the accumulation targets); hashed alpha wants TAA before it looks right |
 | HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`) | `[postchain]`, `[bloom]`, `[grading]` | dithering / 10-bit output and TAA - §5.7's "last metre" |

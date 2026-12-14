@@ -56,10 +56,15 @@ public:
 	static constexpr std::uint32_t GridX = 16;
 	static constexpr std::uint32_t GridY = 8;
 	static constexpr std::uint32_t GridZ = 24;
-	/// @brief Indices packed into one cluster texel/list.
-	static constexpr std::uint32_t Capacity = 3;
 	/// @brief The bounded light array the forward pass already supports.
 	static constexpr std::uint32_t MaxLights = 32;
+	/// @brief Indices packed into one cluster list.
+	///
+	/// This equals @ref MaxLights so a cluster can never drop a light: there are at most 32
+	/// punctual lights, and culling must be conservative. A three-entry list overflowed in a
+	/// dense cell and the near light could lose the race for a slot, which read as a light
+	/// switching off when the camera approached it.
+	static constexpr std::uint32_t Capacity = MaxLights;
 	static constexpr std::uint32_t ClusterCount = GridX * GridY * GridZ;
 
 	ClusterPass();

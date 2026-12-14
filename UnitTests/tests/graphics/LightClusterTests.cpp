@@ -191,6 +191,27 @@ TEST_CASE("cluster lights: a full cluster drops lights instead of overwriting th
 	REQUIRE(counted.totalDropped() == 2u);
 }
 
+TEST_CASE("cluster lights: a conservative grid keeps every overlapping light", "[lotte][clusters]")
+{
+	Lotte::Gfx::ClusterGrid grid;
+	grid.x = 1;
+	grid.y = 1;
+	grid.z = 1;
+	grid.depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
+	std::vector<Lotte::Gfx::LightBounds> lights;
+	for (int index = 0; index < 8; ++index) {
+		Lotte::Gfx::LightBounds bounds;
+		bounds.minimum = glm::vec3(-0.5f);
+		bounds.maximum = glm::vec3(0.5f);
+		lights.push_back(bounds);
+	}
+	const Lotte::Gfx::ClusterLightLists lists = Lotte::Gfx::assignLightsToClusters(
+		grid, lights, glm::mat4(1.0f), 32);
+	REQUIRE(lists.clusterCount() == 1u);
+	CHECK(lists.count(0) == 8u);
+	CHECK(lists.totalDropped() == 0u);
+}
+
 TEST_CASE("cluster lights: an empty grid is rejected", "[lotte][clusters]")
 {
 	ClusterGrid grid;

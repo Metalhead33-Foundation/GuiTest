@@ -38,6 +38,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteSkybox.hpp>
 #include <Lotte/GFX/LteShadowCascades.hpp>
 #include <Lotte/GFX/LteWriteableTexture2D.hpp>
 #include <Euphemy/Asset/EuphAssetRuntime.hpp>
@@ -101,10 +102,12 @@ public:
 	 * @param context Kaldi context; must outlive the view.
 	 * @param io PhysFS-backed virtual filesystem; must outlive the view.
 	 * @param width,height Initial target size.
+	 * @param textureLimit Maximum decoded 3D-texture extent; the quality setting caps it.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
-		Elv::Io::System& io, std::uint16_t width, std::uint16_t height);
+		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
+		std::uint32_t textureLimit = 1024u);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -175,6 +178,10 @@ private:
 	Lotte::Gfx::WriteableTexture2D clusterMap_;
 	/// @brief GPU compute cluster assignment; used when the backend creates its pipeline.
 	Lotte::Gfx::ClusterPass clusterPass_;
+	Lotte::Gfx::SkyboxPass skybox_;
+	Lotte::Texture skyCube_;
+	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
+	std::uint32_t textureLimit_ = 1024u;
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;
@@ -222,6 +229,7 @@ private:
 	void parseSources();
 	void createDrawsAndBuildUnits();
 	void collectLights();
+	void loadSkybox();
 	void buildClusterMap();
 	void buildFrameGraph();
 	void queueTextures();

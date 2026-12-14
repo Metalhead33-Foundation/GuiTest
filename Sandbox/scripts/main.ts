@@ -24,6 +24,7 @@ import * as Sound from './audio/sound';
 import * as Screens from './ui/screens';
 import * as Menu from './ui/menu';
 import * as Settings from './ui/settings';
+import * as Graphics from './ui/graphics';
 import * as Models from './ui/models';
 import * as MenuBar from './ui/menu-bar';
 import * as ModulePath from './lib/module-path';
@@ -35,6 +36,7 @@ Sound.initialise();
 
 Menu.build();
 Settings.build();
+Graphics.build();
 Models.build();
 MenuBar.build();
 Settings.buildFooter();

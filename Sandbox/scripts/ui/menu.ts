@@ -24,7 +24,8 @@ const entries: MenuEntry[] = [
         tooltipIcon: 'info', showTooltipAlways: true,
         onClick: () => Screens.showScreen('settings') },
     { key: 'menu_credits', enabled: false },
-    { key: 'menu_exit', enabled: true, onClick: () => System.quit() }
+    { key: 'menu_exit', enabled: true, onClick: () => System.quit() },
+    { key: 'menu_graphics', enabled: true, onClick: () => Screens.showScreen('graphics') }
 ];
 
 export function build(): void {

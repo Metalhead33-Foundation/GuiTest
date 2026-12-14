@@ -10,6 +10,8 @@
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
+#include <Elvavena/Io/ElvIoDevice.hpp>
+#include <Elvavena/Io/ElvIoSystem.hpp>
 #include <Euphemy/Media/Image/EuphImage.hpp>
 #include <Euphemy/Media/Image/EuphImageConvert.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
@@ -199,11 +201,19 @@ bool GltfSceneView::isValid() const noexcept
 }
 
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
-	Elv::Io::System& io, std::uint16_t width, std::uint16_t height)
+	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
+	std::uint32_t textureLimit)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
 	view->io_ = &io;
+	view->textureLimit_ = std::max(64u, textureLimit);
+	if (view->textureLimit_ > 1024u) {
+		// 2K+ textures are 4x the decoded bytes. Raise the scene budgets so the quality setting
+		// actually loads instead of stopping at the 768 MiB default with a missing-texture frame.
+		view->cpuBudget_ = 3072ull << 20;
+		view->gpuBudget_ = 1536ull << 20;
+	}
 
 	Lotte::Gfx::RenderTargetDescription description;
 	description.width = width;
@@ -297,6 +307,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the shadow pass could not be created");
 		return view;
 	}
+	view->skybox_ = Lotte::Gfx::SkyboxPass::create(context.resources(),
+		context.resources().conventions());
 	view->buildFrameGraph();
 
 	view->camera_ = std::make_unique<SceneCamera>();
@@ -336,8 +348,9 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		[filesystem](const Euph::Asset::AssetRecord& record) {
 			return filesystem->openShared(record.path.c_str(), Elv::Io::Mode::READ);
 		};
+	const std::uint32_t textureLimitValue = view->textureLimit_;
 	Euph::Asset::StreamingScheduler::Decoder decoder =
-		[](const Euph::Asset::AssetRecord& record, std::span<const std::byte> bytes) {
+		[textureLimitValue](const Euph::Asset::AssetRecord& record, std::span<const std::byte> bytes) {
 			Euph::Asset::DecodedAsset decoded;
 			if (record.type == "gltf" || record.type == "bin") {
 				std::vector<std::byte> copy(bytes.begin(), bytes.end());
@@ -347,7 +360,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 			}
 			const std::string format = extensionOf(record.path);
 			const Lotte::Gfx::Rgba8Image full = Lotte::Gfx::decodeImagePayload(bytes, format);
-			const Lotte::Gfx::Rgba8Image bounded = downsample(full, 1024u);
+			const Lotte::Gfx::Rgba8Image bounded = downsample(full, textureLimitValue);
 			auto target = std::make_shared<Euph::Media::Image::DecodeTarget>(
 				Euph::Media::Image::fromImageToDecodeTarget(bounded));
 			decoded.payload = Lotte::Asset::makeDecodeTargetPayload(target);
@@ -368,6 +381,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 
 	view->requestSources();
 	view->updateProgress();
+	view->loadSkybox();
 	// The target and the pass record create commands; submit them before the first load poll.
 	const Kld::HalStatus status = context.submit();
 	if (!status.ok()) {
@@ -958,7 +972,7 @@ void GltfSceneView::pumpGpu()
 		if (state != Euph::Asset::ResidencyState::Resident
 			&& state != Euph::Asset::ResidencyState::Evictable)
 			continue;
-		if (gpuStreamer_.requestTexture(texture.id, Lotte::Asset::TextureUploadOptions{ 1, false },
+		if (gpuStreamer_.requestTexture(texture.id, Lotte::Asset::TextureUploadOptions{ 16, true },
 			Euph::Asset::StreamPriority{ 5 }))
 			texture.gpuRequested = true;
 		else
@@ -1137,6 +1151,97 @@ void GltfSceneView::update(float deltaSeconds)
 }
 
 
+void GltfSceneView::loadSkybox()
+{
+	if (!skybox_.isValid() || io_ == nullptr || context_ == nullptr) {
+		return;
+	}
+	const std::string path = "/skybox/cloudy/Cubemap_Sky_21-512x512.png";
+	std::vector<std::byte> encoded;
+	try {
+		Elv::Io::uDevice file = io_->openUnique(path.c_str(), Elv::Io::Mode::READ);
+		if (!file || !file->isValid()) {
+			Sandbox::log("Skybox: %s is not mounted; using the clear colour", path.c_str());
+			return;
+		}
+		encoded = file->readAllAsVector<std::byte>();
+	} catch (const std::exception& error) {
+		Sandbox::log("Skybox: cannot read %s: %s", path.c_str(), error.what());
+		return;
+	}
+	Lotte::Gfx::Rgba8Image image;
+	try {
+		image = Lotte::Gfx::decodeImagePayload(encoded, "png");
+	} catch (const std::exception& error) {
+		Sandbox::log("Skybox: cannot decode %s: %s", path.c_str(), error.what());
+		return;
+	}
+	const Euph::Media::Image::ImageDimensions dimensions = image.getDimensions();
+	// The provided image is a horizontal cube cross on a 4 x 3 grid. The side faces occupy
+	// the middle row and +Y / -Y sit above / below the second side face.
+	if (dimensions.width < 4u || dimensions.height < 3u) {
+		Sandbox::log("Skybox: %s is not a 4x3 cube cross", path.c_str());
+		return;
+	}
+	const std::uint32_t faceSize = std::min(dimensions.width / 4u, dimensions.height / 3u);
+	if (faceSize == 0 || dimensions.width != faceSize * 4u || dimensions.height != faceSize * 3u) {
+		Sandbox::log("Skybox: %s has non-square cross cells (%ux%u)", path.c_str(),
+			dimensions.width, dimensions.height);
+		return;
+	}
+	const std::span<const Euph::Media::Image::PixelRGBA_U8> source = image.getPixels();
+	const std::size_t rowBytes = std::size_t(faceSize) * 4u;
+	auto copyFace = [&](std::size_t slot, std::uint32_t column, std::uint32_t row) {
+		std::vector<std::uint8_t>& destination = skyFaceData_[slot];
+		destination.resize(rowBytes * faceSize);
+		for (std::uint32_t y = 0; y < faceSize; ++y) {
+			for (std::uint32_t x = 0; x < faceSize; ++x) {
+				const std::size_t sourceIndex = std::size_t(row * faceSize + y) * dimensions.width
+					+ (column * faceSize + x);
+				const Euph::Media::Image::PixelRGBA_U8& pixel = source[sourceIndex];
+				const std::size_t destinationIndex = std::size_t(y) * rowBytes + std::size_t(x) * 4u;
+				destination[destinationIndex + 0] = pixel.r;
+				destination[destinationIndex + 1] = pixel.g;
+				destination[destinationIndex + 2] = pixel.b;
+				destination[destinationIndex + 3] = pixel.a;
+			}
+		}
+	};
+	// Standard horizontal-cross layout: -X, +Z, +X, -Z along the middle row; +Y above +Z and
+	// -Y below it.
+	struct FaceSpec {
+		Kld::TextureCubeFace target;
+		std::uint32_t column;
+		std::uint32_t row;
+	};
+	const std::array<FaceSpec, 6> faces { {
+		{ Kld::TextureCubeFace::PositiveX, 2u, 1u },
+		{ Kld::TextureCubeFace::NegativeX, 0u, 1u },
+		{ Kld::TextureCubeFace::PositiveY, 1u, 0u },
+		{ Kld::TextureCubeFace::NegativeY, 1u, 2u },
+		{ Kld::TextureCubeFace::PositiveZ, 1u, 1u },
+		{ Kld::TextureCubeFace::NegativeZ, 3u, 1u },
+	} };
+	for (std::size_t index = 0; index < faces.size(); ++index) {
+		copyFace(index, faces[index].column, faces[index].row);
+	}
+	std::uint8_t mipLevels = 1;
+	for (std::uint32_t extent = faceSize; extent > 1u; extent /= 2u) {
+		++mipLevels;
+	}
+	Lotte::CommandBuffer& commands = context_->resources().commands();
+	skyCube_ = Lotte::KldOopDetail::createTextureCube(commands, Kld::TextureFormat::RGBA8U,
+		mipLevels, false, static_cast<std::uint16_t>(faceSize));
+	for (std::size_t index = 0; index < faces.size(); ++index) {
+		skyCube_.updateCubeFace(faces[index].target, Kld::TextureFormat::RGBA8U, 0,
+			0, 0, static_cast<std::uint16_t>(faceSize), static_cast<std::uint16_t>(faceSize),
+			skyFaceData_[index].data());
+	}
+	skyCube_.generateMipmaps();
+	Sandbox::log("Skybox: loaded %s (%ux%u faces, %u mip level(s))", path.c_str(),
+		faceSize, faceSize, mipLevels);
+}
+
 void GltfSceneView::buildClusterMap()
 {
 	// The GPU compute producer and the CPU reference share the same 16 x 8 x 24 grid. The GPU
@@ -1149,6 +1254,7 @@ void GltfSceneView::buildClusterMap()
 		pass_.setClusterBuffers(0, 0);
 		return;
 	}
+	const float flipY = context_->resources().conventions().yDown() ? 1.0f : 0.0f;
 
 	Lotte::Gfx::ClusterGrid grid;
 	grid.x = 16;
@@ -1161,9 +1267,12 @@ void GltfSceneView::buildClusterMap()
 		const glm::vec4 positionRange = lights_.positionRange[light];
 		const float range = lights_.colourIntensity[light].w > 0.0f
 			? lights_.colourIntensity[light].w : 8.0f;
+		// A small margin makes the cull conservative against floating-point rounding in the
+		// clip-space projection; the shader still applies the exact range falloff.
+		const float extent = range * 1.05f + 0.05f;
 		Lotte::Gfx::LightBounds box;
-		box.minimum = glm::vec3(positionRange) - glm::vec3(range);
-		box.maximum = glm::vec3(positionRange) + glm::vec3(range);
+		box.minimum = glm::vec3(positionRange) - glm::vec3(extent);
+		box.maximum = glm::vec3(positionRange) + glm::vec3(extent);
 		bounds.push_back(box);
 	}
 	if (clusterPass_.isValid() && clusterPass_.countsBuffer() != 0) {
@@ -1183,7 +1292,7 @@ void GltfSceneView::buildClusterMap()
 		clusterPass_.record(context_->resources().commands(), settings, boxes);
 		lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 2u);
 		lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
-			0.0f, 0.0f);
+			float(clusterPass_.capacity()), flipY);
 		pass_.setClusterTexture(0);
 		pass_.setClusterBuffers(clusterPass_.countsBuffer(), clusterPass_.indicesBuffer());
 		return;
@@ -1196,6 +1305,14 @@ void GltfSceneView::buildClusterMap()
 
 	const Lotte::Gfx::ClusterLightLists lists = Lotte::Gfx::assignLightsToClusters(
 		grid, bounds, frame_.viewProjection, 3);
+	if (lists.totalDropped() != 0u) {
+		// The CPU RGBA8 map only stores three indices. If any cell overflowed, drawing with
+		// that truncated list would silently cull a light; fall back to the bounded array,
+		// which evaluates every light and is conservative.
+		pass_.setClusterTexture(0);
+		pass_.setClusterBuffers(0, 0);
+		return;
+	}
 	const std::uint16_t mapWidth = clusterMap_.width();
 	const std::uint16_t mapHeight = clusterMap_.height();
 	std::uint8_t* pixels = clusterMap_.pixels();
@@ -1221,7 +1338,8 @@ void GltfSceneView::buildClusterMap()
 	clusterMap_.markAllDirty();
 	clusterMap_.recordUpdate();
 	lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 1u);
-	lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()), 0.0f, 0.0f);
+	lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
+		3.0f, flipY);
 	pass_.setClusterTexture(clusterMap_.handle());
 	pass_.setClusterBuffers(0, 0);
 }
@@ -1488,6 +1606,18 @@ void GltfSceneView::render()
 		clearOptions.clearColor = true;
 		clearOptions.clearDepth = true;
 		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
+	}
+	// The sky sits between the clear and the opaque geometry. It has no depth test or write, so
+	// the scene's interiors cover it and only openings and the exterior reveal the cube-map.
+	if (skybox_.isValid() && skyCube_.id() != 0) {
+		// The uniform buffer is created/updated before the pass opens: Kaldi, like Vulkan,
+		// forbids resource creation inside a render pass.
+		skybox_.prepare(glm::inverse(frame_.viewProjection));
+		Lotte::Gfx::RenderPassOptions skyOptions;
+		skyOptions.clearColor = false;
+		skyOptions.clearDepth = false;
+		Lotte::Gfx::RenderPassScope skyPass = hdr_->sceneTarget().beginPass(commands, skyOptions);
+		skybox_.record(hdr_->sceneTarget(), skyCube_.id());
 	}
 
 	// Upload the punctual-light block once per frame; the pass binds it for every draw.

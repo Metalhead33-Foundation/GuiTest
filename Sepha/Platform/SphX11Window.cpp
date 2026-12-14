@@ -671,11 +671,14 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	impl_->openInputMethod();
 
 	setTitle(descriptor.title);
-	if (state_.fullscreen) {
-		setFullscreen(true);
-	}
+	// Map first, then ask the window manager for fullscreen. EWMH requests sent while the
+	// window is still unmapped are ignored by several window managers, which made
+	// `bFullscreen=1` open a windowed application on startup.
 	if (state_.visible) {
 		show();
+	}
+	if (state_.fullscreen) {
+		setFullscreen(true);
 	}
 	XFlush(impl_->display);
 }

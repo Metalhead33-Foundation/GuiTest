@@ -18,10 +18,16 @@ export interface GameSection {
     readonly sPlayerName?: string;
 }
 
+export interface GraphicsSection {
+    readonly sRenderer?: string;
+    readonly uTextureSize?: number;
+}
+
 export interface Configuration {
     readonly Audio?: AudioSection;
     readonly Video?: VideoSection;
     readonly Game?: GameSection;
+    readonly Graphics?: GraphicsSection;
 }
 
 declare const CONFIG: Configuration;
