@@ -29,6 +29,7 @@
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
+#include <Lotte/GFX/LteClusterPass.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
@@ -43,6 +44,7 @@
 #include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
 #include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -162,8 +164,17 @@ private:
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;
+	/// @brief Cascade depth targets and their CPU light cameras.
+	std::array<Lotte::Gfx::RenderTarget, 3> shadowTargets_;
+	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
+	/// @brief One spot light shadow map (the first spot light in the scene).
+	Lotte::Gfx::RenderTarget spotShadowTarget_;
+	Lotte::Gfx::SpotShadowMap spotShadowMap_;
+	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
 	/// @brief CPU-assigned cluster light map: 16 x (8 x 24) RGBA8 texels.
 	Lotte::Gfx::WriteableTexture2D clusterMap_;
+	/// @brief GPU compute cluster assignment; used when the backend creates its pipeline.
+	Lotte::Gfx::ClusterPass clusterPass_;
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;

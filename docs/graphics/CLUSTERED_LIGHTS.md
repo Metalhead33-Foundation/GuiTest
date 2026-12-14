@@ -2,13 +2,12 @@
 
 *Projecting light volumes into a cluster grid, on the CPU and on the GPU*
 
-Status: revision 2 — the CPU pass is implemented in `Lotte/GFX/LteLightClusters.hpp` and `.cpp`
-and is covered by `UnitTests '[lotte][clusters]'`. `Sandbox/GltfSceneView` now runs the CPU
-assignment each frame, packs up to three indices and a count into an RGBA8 texel, uploads that
-map, and the forward shader consumes it at sampled-texture slot 6. The bounded 32-light array
-remains the fallback when no cluster map is bound. The WGSL asset
-`UnitTests/shaders/light_cluster.comp.wgsl` is still the offline-compiled compute-shader half;
-moving the assignment itself to that dispatch is the remaining GPU-side step.
+Status: revision 3 — the CPU reference lives in `Lotte/GFX/LteLightClusters.hpp` and `.cpp`, and
+the GPU assignment is now dispatched by `Gfx::ClusterPass` (`GFX/LteClusterPass.hpp`) from the
+embedded `light_cluster.comp` WGSL module. `Sandbox/GltfSceneView` runs the compute pass every
+frame, binds its count/index storage buffers at set 3 slots 2 and 4, and the forward shader reads
+those lists in cluster mode 2. The CPU-packed RGBA8 map remains the fallback for a scene whose
+compute pipeline is unavailable.
 
 ## 1. Start from the question
 

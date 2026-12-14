@@ -15,11 +15,16 @@
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
+    column_major float4x4 lightViewProjection1;
+    column_major float4x4 lightViewProjection2;
     float4 lightDirection; // xyz: direction towards the light, world space
     float4 lightColour;    // rgb: radiance along lightDirection
     float4 ambient;        // rgb: radiance added regardless of orientation
     float4 cameraPosition; // xyz: eye position, world space
     float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
+    float4 shadowCascadeSplits; // x/y first/second far, z count, w unused
+    column_major float4x4 spotViewProjection;
+    float4 spotShadowParameters; // x enabled, y one texel, z normal bias, w light index
 };
 
 // Punctual lights live in their own block because only the fragment stage reads them.
@@ -40,6 +45,9 @@
 // pipeline. `Texture2D<float>` reads the depth attachment as a single channel; a comparison sampler
 // would be a filterable-depth format, which is a later tier (`GFX/LteShadowMap.hpp`).
 [[vk::binding(0, 0)]] Texture2D<float> shadowMap : register(t0);
+[[vk::binding(7, 0)]] Texture2D<float> shadowMap1 : register(t9);
+[[vk::binding(8, 0)]] Texture2D<float> shadowMap2 : register(t10);
+[[vk::binding(9, 0)]] Texture2D<float> spotShadowMap : register(t11);
 [[vk::binding(0, 1)]] SamplerState shadowSampler : register(s0);
 
 // The material's base-colour texture, and its own sampler: a level's textures want linear filtering
@@ -54,6 +62,8 @@
 [[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
 [[vk::binding(5, 0)]] Texture2D<float4> emissiveTexture : register(t5);
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
+[[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
+[[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
 [[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
@@ -136,7 +146,19 @@ float shadowVisibility(float3 world, float nDotL) {
     if (shadowParameters.x < 0.5) {
         return 1.0;
     }
-    const float4 clip = mul(lightViewProjection, float4(world, 1.0));
+    const uint cascade = shadowCascadeSplits.z < 0.5
+        ? 0u
+        : (length(world - cameraPosition.xyz) < shadowCascadeSplits.x
+            ? 0u
+            : (length(world - cameraPosition.xyz) < shadowCascadeSplits.y ? 1u : 2u));
+    float4 clip;
+    if (cascade == 0u) {
+        clip = mul(lightViewProjection, float4(world, 1.0));
+    } else if (cascade == 1u) {
+        clip = mul(lightViewProjection1, float4(world, 1.0));
+    } else {
+        clip = mul(lightViewProjection2, float4(world, 1.0));
+    }
     if (clip.w <= 0.0) {
         return 1.0;
     }
@@ -154,7 +176,45 @@ float shadowVisibility(float3 world, float nDotL) {
     float lit = 0.0;
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {
-            const float stored = shadowMap.SampleLevel(shadowSampler, uv + float2(x, y) * texel, 0);
+            const float2 sampleUv = uv + float2(x, y) * texel;
+            float stored = 1.0;
+            if (cascade == 0u) {
+                stored = shadowMap.SampleLevel(shadowSampler, sampleUv, 0);
+            } else if (cascade == 1u) {
+                stored = shadowMap1.SampleLevel(shadowSampler, sampleUv, 0);
+            } else {
+                stored = shadowMap2.SampleLevel(shadowSampler, sampleUv, 0);
+            }
+            lit += compare <= stored ? 1.0 : 0.0;
+        }
+    }
+    return lit / 9.0;
+}
+
+float spotVisibility(float3 world, float nDotL, uint lightIndex) {
+    if (spotShadowParameters.x < 0.5 || uint(spotShadowParameters.w + 0.5) != lightIndex) {
+        return 1.0;
+    }
+    const float4 clip = mul(spotViewProjection, float4(world, 1.0));
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    const float3 ndc = clip.xyz / clip.w;
+    const float2 uv = ndc.xy * 0.5 + 0.5;
+    const float receiverDepth = ndc.z;
+    if (any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0)) ||
+        receiverDepth < 0.0 || receiverDepth > 1.0) {
+        return 1.0;
+    }
+    const float bias = max(spotShadowParameters.z, 0.0) +
+        max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
+    const float compare = receiverDepth - bias;
+    const float texel = spotShadowParameters.y;
+    float lit = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            const float stored = spotShadowMap.SampleLevel(shadowSampler,
+                uv + float2(x, y) * texel, 0);
             lit += compare <= stored ? 1.0 : 0.0;
         }
     }
@@ -254,24 +314,34 @@ float4 main(VsOutput input) : SV_Target {
         radiance += (diffuse + specular) * (nDotL * visibility * lightColour.rgb);
     }
 
-    // Point/spot lights. The CPU cluster map packs up to four light indices and a count into one
-    // RGBA8 texel per cell; when it is absent the bounded array remains the fallback.
+    // Point/spot lights. Mode 2 reads the GPU compute lists; mode 1 reads the legacy RGBA8 map;
+    // mode 0 keeps the bounded array as the unclustered fallback.
     uint lightCount = punctualCount.x;
     uint packedIndices[3] = { 0u, 0u, 0u };
-    const bool clustered = clusterGrid.w != 0u && clusterViewport.x > 0.0f
-        && clusterViewport.y > 0.0f;
+    const bool hasClusterCell = clusterViewport.x > 0.0f && clusterViewport.y > 0.0f;
+    const bool clusterBufferMode = clusterGrid.w == 2u && hasClusterCell;
+    const bool clusterMapMode = clusterGrid.w == 1u && hasClusterCell;
+    const bool clustered = clusterBufferMode || clusterMapMode;
     if (clustered) {
         const uint2 grid = clusterGrid.xy;
         const uint2 cell = min(uint2(input.position.xy / clusterViewport.xy * float2(grid)),
                                grid - 1u);
         const uint depthCell = min(uint(saturate(input.position.z) * float(clusterGrid.z)),
                                    clusterGrid.z - 1u);
-        const float4 packed = clusterLights.Load(int3(int(cell.x),
-            int(cell.y + depthCell * grid.y), 0));
-        lightCount = min(uint(round(packed.a * 255.0)), 3u);
-        packedIndices[0] = uint(round(packed.r * 255.0));
-        packedIndices[1] = uint(round(packed.g * 255.0));
-        packedIndices[2] = uint(round(packed.b * 255.0));
+        const uint cluster = (depthCell * grid.y + cell.y) * grid.x + cell.x;
+        if (clusterBufferMode) {
+            lightCount = min(clusterCountBuffer[cluster], 3u);
+            packedIndices[0] = clusterIndexBuffer[cluster * 3u + 0u];
+            packedIndices[1] = clusterIndexBuffer[cluster * 3u + 1u];
+            packedIndices[2] = clusterIndexBuffer[cluster * 3u + 2u];
+        } else {
+            const float4 packed = clusterLights.Load(int3(int(cell.x),
+                int(cell.y + depthCell * grid.y), 0));
+            lightCount = min(uint(round(packed.a * 255.0)), 3u);
+            packedIndices[0] = uint(round(packed.r * 255.0));
+            packedIndices[1] = uint(round(packed.g * 255.0));
+            packedIndices[2] = uint(round(packed.b * 255.0));
+        }
     }
     for (uint slot = 0; slot < lightCount; ++slot) {
         const uint index = clustered ? packedIndices[slot] : slot;
@@ -313,6 +383,7 @@ float4 main(VsOutput input) : SV_Target {
                 const float coneT = (cosine - outer) / max(inner - outer, 1e-6);
                 attenuation *= coneT * coneT * (3.0 - 2.0 * coneT);
             }
+            attenuation *= spotVisibility(input.worldPosition, lightNdotL, index);
         }
         const float3 halfVector = normalize(v + lightDirection);
         const float lightNdotV = saturate(dot(shadingN, v));

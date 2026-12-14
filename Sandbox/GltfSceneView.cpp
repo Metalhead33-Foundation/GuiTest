@@ -257,14 +257,28 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	shadowDescription.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	shadowDescription.sampleable = true;
 	shadowDescription.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
-	view->shadowTarget_ = Lotte::Gfx::RenderTarget::create(context.resources(), shadowDescription);
-	if (!view->shadowTarget_.isValid()) {
-		view->fail("the shadow target could not be created");
+	view->shadowTargets_ = {};
+	for (Lotte::Gfx::RenderTarget& target : view->shadowTargets_) {
+		target = Lotte::Gfx::RenderTarget::create(context.resources(), shadowDescription);
+		if (!target.isValid()) {
+			view->fail("a cascade shadow target could not be created");
+			return view;
+		}
+	}
+	view->spotShadowTarget_ = Lotte::Gfx::RenderTarget::create(context.resources(),
+		shadowDescription);
+	if (!view->spotShadowTarget_.isValid()) {
+		view->fail("the spot shadow target could not be created");
 		return view;
 	}
 	view->clusterMap_ = Lotte::Gfx::WriteableTexture2D::create(context.resources(), 16, 8 * 24);
 	if (!view->clusterMap_.isValid()) {
 		view->fail("the cluster light map could not be created");
+		return view;
+	}
+	view->clusterPass_ = Lotte::Gfx::ClusterPass::create(context.resources());
+	if (!view->clusterPass_.isValid()) {
+		view->fail("the cluster compute pipeline could not be created");
 		return view;
 	}
 	const Lotte::Gfx::EmbeddedShader& shadowVertex = Lotte::Gfx::embeddedShader("shadow.vert");
@@ -681,6 +695,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 void GltfSceneView::collectLights()
 {
 	lights_ = Lotte::Gfx::PunctualLightBlock {};
+	spotLightIndex_ = Lotte::Material::NoIndex;
 	std::uint32_t punctual = 0;
 	bool authored = false;
 	for (const Source& source : sources_)
@@ -728,6 +743,17 @@ void GltfSceneView::collectLights()
 					lights_.colourIntensity[punctual] = gpu.colourIntensity;
 					lights_.directionKind[punctual] = gpu.directionKind;
 					lights_.cone[punctual] = gpu.cone;
+					if (light.kind == Lotte::Asset::GltfLightKind::Spot
+						&& spotLightIndex_ == Lotte::Material::NoIndex) {
+						Lotte::Gfx::SpotShadowMapDescription spot;
+						spot.position = position;
+						spot.direction = direction;
+						spot.outerConeCosine = gpu.cone.y;
+						spot.farPlane = light.range > 0.0f ? light.range : 32.0f;
+						spot.resolution = 1024;
+						spotShadowMap_.configure(spot);
+						spotLightIndex_ = punctual;
+					}
 					++punctual;
 				}
 			}
@@ -751,8 +777,10 @@ void GltfSceneView::collectLights()
 	shadowDescription.distance = 48.0f;
 	shadowDescription.nearPlane = 0.1f;
 	shadowDescription.farPlane = 128.0f;
-	shadowMap_.configure(shadowDescription);
-	shadowMap_.applyTo(frame_);
+	for (Lotte::Gfx::DirectionalShadowMap& map : shadowMaps_) {
+		map.configure(shadowDescription);
+		map.applyTo(frame_, 0u);
+	}
 }
 
 void GltfSceneView::queueTextures()
@@ -1085,13 +1113,14 @@ void GltfSceneView::update(float deltaSeconds)
 
 void GltfSceneView::buildClusterMap()
 {
-	// The CPU reference owns the cluster assignment; the GPU half only consumes the packed map.
-	// The grid is fixed to the reference's default 16 x 8 x 24 and each RGBA8 texel stores three
-	// light indices plus a count, so the shader can load one texel and loop at most three lights.
+	// The GPU compute producer and the CPU reference share the same 16 x 8 x 24 grid. The GPU
+	// path is preferred; the packed RGBA8 map remains a fallback for a scene whose compute
+	// pipeline could not be created.
 	lights_.clusterGrid = glm::uvec4(0u);
 	lights_.clusterViewport = glm::fvec4(0.0f);
-	if (!clusterMap_.isValid() || lights_.count.x == 0) {
+	if (lights_.count.x == 0) {
 		pass_.setClusterTexture(0);
+		pass_.setClusterBuffers(0, 0);
 		return;
 	}
 
@@ -1111,6 +1140,34 @@ void GltfSceneView::buildClusterMap()
 		box.maximum = glm::vec3(positionRange) + glm::vec3(range);
 		bounds.push_back(box);
 	}
+	if (clusterPass_.isValid() && clusterPass_.countsBuffer() != 0) {
+		std::vector<Lotte::Gfx::ClusterLightBox> boxes;
+		boxes.reserve(bounds.size());
+		for (const Lotte::Gfx::LightBounds& box : bounds) {
+			Lotte::Gfx::ClusterLightBox gpuBox;
+			gpuBox.minimum = glm::fvec4(box.minimum, 0.0f);
+			gpuBox.maximum = glm::fvec4(box.maximum, 0.0f);
+			boxes.push_back(gpuBox);
+		}
+		Lotte::Gfx::ClusterComputeSettings settings;
+		settings.viewProjection = frame_.viewProjection;
+		settings.grid = glm::uvec4(grid.x, grid.y, grid.z, clusterPass_.capacity());
+		settings.lightCount = lights_.count.x;
+		settings.depthZeroToOne = 1;
+		clusterPass_.record(context_->resources().commands(), settings, boxes);
+		lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 2u);
+		lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
+			0.0f, 0.0f);
+		pass_.setClusterTexture(0);
+		pass_.setClusterBuffers(clusterPass_.countsBuffer(), clusterPass_.indicesBuffer());
+		return;
+	}
+	if (!clusterMap_.isValid()) {
+		pass_.setClusterTexture(0);
+		pass_.setClusterBuffers(0, 0);
+		return;
+	}
+
 	const Lotte::Gfx::ClusterLightLists lists = Lotte::Gfx::assignLightsToClusters(
 		grid, bounds, frame_.viewProjection, 3);
 	const std::uint16_t mapWidth = clusterMap_.width();
@@ -1118,6 +1175,7 @@ void GltfSceneView::buildClusterMap()
 	std::uint8_t* pixels = clusterMap_.pixels();
 	if (pixels == nullptr || mapWidth < grid.x || mapHeight < grid.y * grid.z) {
 		pass_.setClusterTexture(0);
+		pass_.setClusterBuffers(0, 0);
 		return;
 	}
 	std::fill(pixels, pixels + std::size_t(mapWidth) * mapHeight * 4u, std::uint8_t(0));
@@ -1136,9 +1194,10 @@ void GltfSceneView::buildClusterMap()
 	}
 	clusterMap_.markAllDirty();
 	clusterMap_.recordUpdate();
-	lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 3u);
+	lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 1u);
 	lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()), 0.0f, 0.0f);
 	pass_.setClusterTexture(clusterMap_.handle());
+	pass_.setClusterBuffers(0, 0);
 }
 
 void GltfSceneView::buildFrameGraph()
@@ -1150,11 +1209,14 @@ void GltfSceneView::buildFrameGraph()
 	const std::uint32_t outputBytes = width * height * 4u;
 	const std::uint32_t shadowBytes = 1024u * 1024u * 8u;
 
-	Lotte::Gfx::FrameGraphResourceDesc shadow;
-	shadow.name = "shadow-map";
-	shadow.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
-	shadow.bytes = shadowBytes;
-	const auto shadowId = frameGraph_.declareResource(shadow);
+	std::array<std::uint32_t, 3> shadowIds {};
+	for (std::size_t cascade = 0; cascade < shadowIds.size(); ++cascade) {
+		Lotte::Gfx::FrameGraphResourceDesc shadow;
+		shadow.name = "shadow-map-" + std::to_string(cascade);
+		shadow.kind = Lotte::Gfx::FrameGraphResourceKind::RenderTarget;
+		shadow.bytes = shadowBytes;
+		shadowIds[cascade] = frameGraph_.declareResource(shadow);
+	}
 
 	Lotte::Gfx::FrameGraphResourceDesc scene;
 	scene.name = "scene-hdr";
@@ -1171,12 +1233,12 @@ void GltfSceneView::buildFrameGraph()
 
 	Lotte::Gfx::FrameGraphPassDesc shadowPass;
 	shadowPass.name = "shadow";
-	shadowPass.writes = { shadowId };
+	shadowPass.writes = { shadowIds[0], shadowIds[1], shadowIds[2] };
 	frameGraph_.addPass(shadowPass);
 
 	Lotte::Gfx::FrameGraphPassDesc scenePass;
 	scenePass.name = "scene";
-	scenePass.reads = { shadowId };
+	scenePass.reads = { shadowIds[0], shadowIds[1], shadowIds[2] };
 	scenePass.writes = { sceneId };
 	frameGraph_.addPass(scenePass);
 
@@ -1228,9 +1290,8 @@ void GltfSceneView::render()
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
 
-	// The cascade builder supplies the near cascade's camera-following, texel-snapped light box.
-	// A single 1024 map is the currently rendered tier; the same builder produces the additional
-	// splits that the atlas/shader selection tier will consume.
+	// Three camera-following, texel-snapped cascades share separate 1024 depth targets. The shader
+	// selects by view distance; the split distances travel in `shadowCascadeSplits`.
 	Lotte::Gfx::CascadeView cascadeView;
 	cascadeView.view = camera.viewMatrix();
 	cascadeView.fovYRadians = camera_->fovY;
@@ -1238,13 +1299,14 @@ void GltfSceneView::render()
 	cascadeView.nearPlane = 0.1f;
 	cascadeView.farPlane = 80.0f;
 	Lotte::Gfx::CascadeSettings cascadeSettings;
-	cascadeSettings.count = 1;
+	cascadeSettings.count = 3;
 	cascadeSettings.resolution = 1024;
 	const std::vector<Lotte::Gfx::Cascade> cascades =
 		Lotte::Gfx::computeCascades(cascadeView, glm::vec3(frame_.lightDirection),
 			cascadeSettings);
-	if (!cascades.empty()) {
-		const Lotte::Gfx::Cascade& cascade = cascades.front();
+	frame_.shadowCascadeSplits = glm::fvec4(1.0e9f, 1.0e9f, 1.0f, 0.0f);
+	for (std::size_t index = 0; index < shadowMaps_.size() && index < cascades.size(); ++index) {
+		const Lotte::Gfx::Cascade& cascade = cascades[index];
 		Lotte::Gfx::DirectionalShadowMapDescription shadow;
 		shadow.resolution = cascadeSettings.resolution;
 		shadow.lightDirection = glm::vec3(frame_.lightDirection);
@@ -1253,8 +1315,19 @@ void GltfSceneView::render()
 		shadow.distance = shadow.radius * 2.0f;
 		shadow.nearPlane = 0.1f;
 		shadow.farPlane = shadow.radius * 4.0f;
-		shadowMap_.configure(shadow);
-		shadowMap_.applyTo(frame_);
+		shadowMaps_[index].configure(shadow);
+		shadowMaps_[index].applyTo(frame_, static_cast<std::uint32_t>(index));
+		if (index < 2)
+			frame_.shadowCascadeSplits[index] = cascade.farDistance;
+	}
+	frame_.shadowCascadeSplits.z = float(cascades.size());
+	if (spotShadowMap_.isValid() && spotLightIndex_ != Lotte::Material::NoIndex) {
+		spotShadowMap_.applyTo(frame_, spotLightIndex_);
+		pass_.setSpotShadowTexture(spotShadowTarget_.isValid()
+			? spotShadowTarget_.depthImage().id() : Kld::HandleId{ 0 });
+	} else {
+		frame_.spotShadowParameters = glm::fvec4(0.0f);
+		pass_.setSpotShadowTexture(0);
 	}
 
 	// A render pass is a state change, not a stack. The host restores depth/blend for the GUI after
@@ -1296,9 +1369,15 @@ void GltfSceneView::render()
 	// The graph and the drawing both use the camera frustum, so it is computed once.
 	const Elv::Util::Frustum frustum = camera.frustum();
 
-	// The shadow pass clears its own target on the first caster, or explicitly when there is none.
+	// The shadow pass clears each cascade target on its first caster, or explicitly when there is
+	// none. One scene traversal per cascade keeps the culling code in one place.
 	const auto recordShadow = [&] {
-	if (shadowPass_.isValid() && shadowTarget_.isValid()) {
+	if (!shadowPass_.isValid())
+		return;
+	for (std::size_t cascade = 0; cascade < shadowTargets_.size(); ++cascade) {
+		const Lotte::Gfx::RenderTarget& target = shadowTargets_[cascade];
+		if (!target.isValid())
+			continue;
 		bool firstShadow = true;
 		const auto visit = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
 			if (nodeIndex >= sceneNodes_.size())
@@ -1322,7 +1401,7 @@ void GltfSceneView::render()
 				Lotte::Gfx::RenderPassOptions shadowOptions;
 				shadowOptions.clearColor = firstShadow;
 				shadowOptions.clearDepth = firstShadow;
-				shadowPass_.record(shadowTarget_, shadowMap_.lightViewProjection(), mesh,
+				shadowPass_.record(target, shadowMaps_[cascade].lightViewProjection(), mesh,
 					item.range, shadowOptions);
 				firstShadow = false;
 			}
@@ -1335,7 +1414,32 @@ void GltfSceneView::render()
 			Lotte::Gfx::RenderPassOptions clearShadow;
 			clearShadow.clearColor = true;
 			clearShadow.clearDepth = true;
-			Lotte::Gfx::RenderPassScope clearPass = shadowTarget_.beginPass(commands, clearShadow);
+			Lotte::Gfx::RenderPassScope clearPass = target.beginPass(commands, clearShadow);
+			(void)clearPass;
+		}
+	}
+	if (spotShadowMap_.isValid() && spotShadowTarget_.isValid()) {
+		bool firstSpot = true;
+		for (const auto& holder : draws_) {
+			const MaterialDraw& draw = *holder;
+			if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
+				continue;
+			const MeshView mesh = draw.uploaded->view(*draw.mesh);
+			for (const DrawItem& item : draw.items) {
+				Lotte::Gfx::RenderPassOptions shadowOptions;
+				shadowOptions.clearColor = firstSpot;
+				shadowOptions.clearDepth = firstSpot;
+				shadowPass_.record(spotShadowTarget_, spotShadowMap_.lightViewProjection(), mesh,
+					item.range, shadowOptions);
+				firstSpot = false;
+			}
+		}
+		if (firstSpot) {
+			Lotte::Gfx::RenderPassOptions clearShadow;
+			clearShadow.clearColor = true;
+			clearShadow.clearDepth = true;
+			Lotte::Gfx::RenderPassScope clearPass = spotShadowTarget_.beginPass(commands,
+				clearShadow);
 			(void)clearPass;
 		}
 	}
@@ -1393,9 +1497,13 @@ void GltfSceneView::render()
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;
+		std::array<Kld::HandleId, 3> shadowMaps {};
+		for (std::size_t cascade = 0; cascade < shadowTargets_.size(); ++cascade) {
+			shadowMaps[cascade] = shadowTargets_[cascade].isValid()
+				? shadowTargets_[cascade].depthImage().id() : Kld::HandleId{ 0 };
+		}
 		pass_.record(hdr_->sceneTarget(), frame_, draw.surface, mesh, item.range,
-			shadowTarget_.isValid() ? shadowTarget_.depthImage().id() : Kld::HandleId{ 0 },
-			textures, options);
+			shadowMaps, textures, options);
 		++drawnItems;
 	};
 	const auto visitScene = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {

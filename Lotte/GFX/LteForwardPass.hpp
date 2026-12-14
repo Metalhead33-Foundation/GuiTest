@@ -25,10 +25,10 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (208 and 32 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (432 and 64 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
- * alternative is one GPU buffer allocation per frame for a 208-byte payload.
+ * alternative is one GPU buffer allocation per frame for a 432-byte payload.
  *
  * The frame block holds the camera and the lights because those change per frame; the surface block
  * holds the material because that is what changes per draw. Splitting them is what lets a batching
@@ -160,6 +160,9 @@ struct FrameUniforms {
 	/// stage, so the matrix that projects a receiver into it belongs to the frame block rather than
 	/// to a block of its own - every draw in a frame shares one light camera.
 	glm::mat4 lightViewProjection { 1.0f };
+	/// @brief The second and third cascade's light cameras; the first is @ref lightViewProjection.
+	glm::mat4 lightViewProjection1 { 1.0f };
+	glm::mat4 lightViewProjection2 { 1.0f };
 	/// @brief Direction **towards** the light in world space; `w` unused.
 	glm::fvec4 lightDirection { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief Linear radiance of the directional light; `w` unused.
@@ -181,11 +184,17 @@ struct FrameUniforms {
 	 * a complete pipeline.
 	 */
 	glm::fvec4 shadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
+	/// @brief `x`/`y` are the first/second cascade far distances in world units; `z` is count.
+	glm::fvec4 shadowCascadeSplits { 1.0e9f, 1.0e9f, 1.0f, 0.0f };
+	/// @brief The first spot light's perspective shadow camera.
+	glm::mat4 spotViewProjection { 1.0f };
+	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
+	glm::fvec4 spotShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 208-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 208,
-			  "FrameUniforms must stay one 208-byte std140 uniform block");
+/// @brief The frame block must stay one 432-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 432,
+			  "FrameUniforms must stay one 432-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.
@@ -253,6 +262,23 @@ public:
 	 * bytes, which avoids a second integer texture format on the GL path.
 	 */
 	void setClusterTexture(Kld::HandleId texture) noexcept { clusterTexture_ = texture; }
+
+	/**
+	 * @brief Selects the GPU cluster list buffers produced by `ClusterPass`.
+	 * @param countsBuffer  `uint` count per cluster, or `0` for the pass's zero fallback.
+	 * @param indicesBuffer packed indices, count-major, or `0` for the fallback.
+	 *
+	 * Both are storage buffers at set 3 (slots 2 and 4); the fragment shader reads them when
+	 * `clusterGrid.w == 2`. The legacy RGBA8 map at slot 6 remains available for a CPU producer.
+	 */
+	void setClusterBuffers(Kld::HandleId countsBuffer, Kld::HandleId indicesBuffer) noexcept
+	{
+		clusterCounts_ = countsBuffer;
+		clusterIndices_ = indicesBuffer;
+	}
+
+	/** @brief Selects the spot shadow depth image bound at sampled-texture slot 9. */
+	void setSpotShadowTexture(Kld::HandleId texture) noexcept { spotShadowTexture_ = texture; }
 
 	/**
 	 * @brief Uploads the punctual-light block used by subsequent draws.
@@ -336,6 +362,26 @@ public:
 				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one draw with three cascade depth images.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMaps Cascade 0/1/2 depth images; a zero entry binds the fully-lit fallback.
+	 * @param textures Base colour, metallic-roughness, normal, occlusion and emissive handles.
+	 * @param options Clear choices of the pass.
+	 *
+	 * The shader selects a cascade by view distance and reads `lightViewProjection`,
+	 * `lightViewProjection1` or `lightViewProjection2` from the frame block. A caller with one map
+	 * passes it as entry 0 and zeros the other two.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one pass and one draw into a target, without a shadow map.
 	 * @param target Target whose pass brackets the draw.
 	 * @param frame Camera and lights for this frame.
@@ -415,7 +461,8 @@ private:
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
-					Kld::HandleId shadowDepthMap, const MaterialTextureHandles& textures,
+					const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+					const MaterialTextureHandles& textures,
 					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
@@ -462,6 +509,15 @@ private:
 	std::optional<Texture> blackFallback_;
 	/// @brief Cluster light map supplied by the scene, or 0 for the black fallback.
 	Kld::HandleId clusterTexture_ = 0;
+	/// @brief GPU cluster list buffers; 0 selects the pass-owned zero fallbacks.
+	Kld::HandleId clusterCounts_ = 0;
+	Kld::HandleId clusterIndices_ = 0;
+	/// @brief Spot shadow depth image, or 0 for the fully-lit fallback.
+	Kld::HandleId spotShadowTexture_ = 0;
+	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.
+	Buffer clusterCountsFallback_;
+	Buffer clusterIndicesFallback_;
+	Buffer paletteFallback_;
 };
 
 } // namespace Gfx

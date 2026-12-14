@@ -136,6 +136,8 @@ public:
 	 * `Gfx::ForwardPass::record`.
 	 */
 	void applyTo(FrameUniforms& frame) const noexcept;
+	/** @brief Writes this map's matrix into cascade 0, 1 or 2 of @p frame. */
+	void applyTo(FrameUniforms& frame, std::uint32_t cascade) const noexcept;
 
 private:
 	DirectionalShadowMapDescription desc;
@@ -144,7 +146,41 @@ private:
 };
 
 /**
- * @brief Records the depth-only directional shadow pass into a `RenderTarget`.
+ * @brief One spot light's perspective shadow camera.
+ *
+ * The pass is the same `ShadowPass`; only the projection differs (a perspective cone instead of
+ * an orthographic box). The forward shader samples this single map for the first spot light that
+ * carries a valid cone, selected by `spotShadowParameters.w`.
+ */
+struct SpotShadowMapDescription {
+	std::uint16_t resolution = 1024;
+	glm::fvec3 position { 0.0f };
+	/// @brief Direction from the light towards its target.
+	glm::fvec3 direction { 0.0f, -1.0f, 0.0f };
+	/// @brief Cosine of the outer cone half-angle.
+	float outerConeCosine = 0.7071068f;
+	float nearPlane = 0.1f;
+	float farPlane = 40.0f;
+	float normalBias = 0.0015f;
+	float slopeBias = 0.003f;
+};
+
+class MH_LOTTE_API SpotShadowMap {
+public:
+	SpotShadowMap() = default;
+	void configure(const SpotShadowMapDescription& description);
+	[[nodiscard]] bool isValid() const noexcept { return valid_; }
+	[[nodiscard]] const glm::mat4& lightViewProjection() const noexcept { return viewProjection; }
+	/// @brief Writes this map's matrix and lookup constants into @p frame for @p lightIndex.
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+
+private:
+	SpotShadowMapDescription desc;
+	glm::mat4 viewProjection { 1.0f };
+	bool valid_ = false;
+};
+
+/**
  *
  * The target must have a depth attachment. The colour attachment is still required by Kaldi's
  * render-target contract, so it is cleared and receives the shadow fragment's opaque black; only

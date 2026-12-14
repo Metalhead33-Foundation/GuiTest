@@ -469,7 +469,7 @@ int main(int argc, char** argv)
 				// `Gfx::ClipSpaceConventions` maps clip space per backend, so a second flip
 				// inside the compiler draws the GUI upside down.
 				command = shellQuote(options.naga) + " --keep-coordinate-space " +
-						  shellQuote(source.string()) + " -o " + shellQuote(binary.string());
+						  shellQuote(source.string()) + " " + shellQuote(binary.string());
 			} else {
 				throw std::runtime_error("ShaderGen: " + entry.name + ": unknown language '" +
 										 entry.language + "'");

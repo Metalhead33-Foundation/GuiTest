@@ -89,6 +89,28 @@ TEST_CASE("A directional shadow map projects and filters a depth image", "[shado
 	CHECK(map.visibility(glm::fvec3(1000.0f), 1.0f) == Catch::Approx(1.0f));
 }
 
+TEST_CASE("A spot shadow map writes its perspective camera into the frame block", "[shadow][lotte]")
+{
+	SpotShadowMapDescription description;
+	description.resolution = 8;
+	description.position = glm::fvec3(0.0f, 2.0f, 0.0f);
+	description.direction = glm::fvec3(0.0f, -1.0f, 0.0f);
+	description.outerConeCosine = 0.5f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 20.0f;
+	description.normalBias = 0.002f;
+	SpotShadowMap map;
+	map.configure(description);
+	REQUIRE(map.isValid());
+	FrameUniforms frame;
+	map.applyTo(frame, 4u);
+	CHECK(frame.spotViewProjection == map.lightViewProjection());
+	CHECK(frame.spotShadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.spotShadowParameters.y == Catch::Approx(0.125f));
+	CHECK(frame.spotShadowParameters.z == Catch::Approx(0.002f));
+	CHECK(frame.spotShadowParameters.w == Catch::Approx(4.0f));
+}
+
 TEST_CASE("The shadow pass records a depth-only draw", "[shadow][lotte]")
 {
 	CommandBuffer commands;
@@ -140,6 +162,11 @@ TEST_CASE("The frame block carries the map's camera, texel size and biases", "[s
 	CHECK(frame.shadowParameters.y == Catch::Approx(0.25f));
 	CHECK(frame.shadowParameters.z == Catch::Approx(0.0025f));
 	CHECK(frame.shadowParameters.w == Catch::Approx(0.01f));
+	// A cascade index writes the corresponding matrix field, leaving the others alone.
+	const glm::mat4 first = frame.lightViewProjection;
+	map.applyTo(frame, 2u);
+	CHECK(frame.lightViewProjection == first);
+	CHECK(frame.lightViewProjection2 == map.lightViewProjection());
 	// Nothing else in the block moved: the map fills the shadow half of the frame, not the frame.
 	CHECK(frame.lightColour == glm::fvec4(1.0f, 1.0f, 1.0f, 0.0f));
 	CHECK(frame.viewProjection == glm::mat4(1.0f));

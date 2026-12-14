@@ -99,9 +99,45 @@ float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) con
 	return float(lit) / 9.0f;
 }
 
+void SpotShadowMap::configure(const SpotShadowMapDescription& description)
+{
+	desc = description;
+	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
+	desc.nearPlane = std::max(desc.nearPlane, 0.001f);
+	desc.farPlane = std::max(desc.farPlane, desc.nearPlane + 0.001f);
+	const glm::vec3 direction = glm::length(desc.direction) > 1e-6f
+		? glm::normalize(desc.direction) : glm::vec3(0.0f, -1.0f, 0.0f);
+	const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.99f
+		? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+	const float halfAngle = std::acos(std::clamp(desc.outerConeCosine, -1.0f, 1.0f));
+	const float fov = std::max(2.0f * halfAngle, 0.01f);
+	viewProjection = glm::perspectiveRH_ZO(fov, 1.0f, desc.nearPlane, desc.farPlane) *
+		glm::lookAt(desc.position, desc.position + direction, up);
+	valid_ = true;
+}
+
+void SpotShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
+{
+	frame.spotViewProjection = viewProjection;
+	frame.spotShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
+		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
+		std::max(desc.normalBias, 0.0f), float(lightIndex));
+}
+
 void DirectionalShadowMap::applyTo(FrameUniforms& frame) const noexcept
 {
-	frame.lightViewProjection = viewProjection;
+	applyTo(frame, 0u);
+}
+
+void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) const noexcept
+{
+	if (cascade == 1u) {
+		frame.lightViewProjection1 = viewProjection;
+	} else if (cascade == 2u) {
+		frame.lightViewProjection2 = viewProjection;
+	} else {
+		frame.lightViewProjection = viewProjection;
+	}
 	// `x` is the enable flag the fragment shader tests: a map that was never configured (`depth`
 	// empty) is not a lookup, and the shader would otherwise divide by a resolution of zero.
 	const bool enabled = !depth.empty();

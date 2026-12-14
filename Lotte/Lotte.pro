@@ -45,6 +45,7 @@ SOURCES += \
     GFX/LteKaldiContext.cpp \
     GFX/LteOcclusion.cpp \
     GFX/LteLightClusters.cpp \
+    GFX/LteClusterPass.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
@@ -148,6 +149,7 @@ HEADERS += \
     GFX/LteImageConvert.hpp \
     GFX/LteKaldiContext.hpp \
     GFX/LteLightClusters.hpp \
+    GFX/LteClusterPass.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
     GFX/LteMorphTarget.hpp \

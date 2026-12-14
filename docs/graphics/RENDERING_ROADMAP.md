@@ -55,7 +55,7 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `GFX/LteOcclusion.hpp` | A conservative depth pyramid over a previous depth image with the polarity rule for reverse-Z, plus the gate seam a renderer culls through. It is the hierarchy half of §5.11's occlusion method - the low-poly occluder pass that fills it is the part that is still missing - and SSAO, SSR and a depth-aware upsampler want exactly this input. |
 | `GFX/LteFrameGraph.hpp` | Passes, reads/writes, producer binding, hazard reporting, cycle refusal. A post-processing chain is a graph; this is the scheduler that proves it. |
 | `GFX/LtePostChain.hpp` | The tier-2 chain, as passes: an `RGBA16F` scene target plus an `RGBA8U` display intermediate, the bloom mip chain (energy-conserving by construction, with a CPU reference), the tonemap + CLUT composite it reuses from `LteColorGrading`, and a one-pass morphological AA. `HdrChain::buildPlan` hands the four passes to `LinearFrameGraph`, so the post chain is a plan rather than a sequence of calls. |
-| `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the 3x3 PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`, which is the half the forward fragment shader reads. A shadow therefore needs no second pass and no second light matrix. |
+| `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the 3x3 PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`/`applyTo(FrameUniforms&, cascade)`, which are the halves the forward fragment shader reads. The sandbox renders three cascade maps and one perspective spot map. |
 | `GFX/LteShadowCascades.hpp` | Cascades as a seam (§5.3): the practical split scheme, the per-slice frustum corners, and the light box with texel snapping - the three CPU pieces a cascade pass consumes. |
 | `GFX/LteScreenSpace.hpp` | The screen-space seams (§5.4, §5.7): the `DepthNormalSource` contract, the SSAO depth-difference reference, the thin-lens circle of confusion, screen-space motion vectors, the Halton TAA jitter and the grain hash. |
 | `GFX/LteInstancing.hpp` | The geometry seams (§5.8): the per-instance record in its `RGBA32F` texel form, screen-space error and LOD selection, and the floating origin a large world renders relative to. |
@@ -247,8 +247,9 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
    intensity, range, spot angles) - plus `rangeAttenuation` (inverse square with a smooth
    cut-off at the range), `spotConeFactor` and `incidentLight` (direction and radiance towards a
    surface point). `LteLightClusters` assigns *bounds* to cells and stores no colour, so the
-   light record plus the cluster index is what turns the grid into lighting; the shader loop
-   that consumes them is what remains. Nothing about it is backend-specific.
+   light record plus the cluster index is what turns the grid into lighting; `GFX/LteClusterPass`
+   now dispatches that assignment and the forward shader consumes the resulting list. Nothing
+   about it is backend-specific.
 5. **Area lights (LTC)** - tier 4; *the diffuse seam is placed, the specular half is not.*
    `AreaLight`, `rectangleSolidAngle` (the exact solid angle of a rectangle) and
    `areaLightRadiance` (the representative-point diffuse term) are the part every LTC
@@ -292,20 +293,18 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way, reverse-Z the other, and a
   shadow test that silently inverts is the most common way to spend an afternoon. What is **not**
   here: a skinned caster (the shadow pipeline has no palette binding) and cascades (§ below).
-- **Cascaded shadow maps** - *Seam placed (§10).* Three or four splits driven by the camera's
-  frustum, selected by view depth, with texel snapping so the cascade does not shimmer when the
-  camera moves - and the three CPU pieces are `GFX/LteShadowCascades`: `cascadeSplits` (the
-  practical scheme, blending uniform and logarithmic with one lambda), `cascadeCorners` (the
-  slice's eight world-space corners) and `computeCascades` (one box, one light camera and one
-  texel-snapped centre per split). `[cascades]` pins the split endpoints, the coverage and the
-  snapping; the atlas pass and the shader's cascade selection are what remain. The
-  Gribb-Hartmann frustum in `ElvFrustum` already extracts the corners a split needs. A single atlas is the GLES-3.1-safe storage choice; `maxImageArrayLayers`
-  (2048) would also allow an array, and the font atlas precedent chose pages for a different
-  reason.
-- **Point and spot shadows** - *Planned (tier 4); the map types exist, the passes do not.* Six faces (`TextureCubeFace` already
-  exists in the HAL) or a dual-paraboloid fallback; spots are one perspective map. The cost is
-  the light *volume* being large in the cluster grid, so this is where a clustered renderer
-  starts to want per-light budget decisions.
+- **Cascaded shadow maps** - *Rendered.* Three splits driven by the camera's frustum, selected by
+  view distance, with per-cascade texel-snapped light cameras and three separate depth targets.
+  The three CPU pieces are `GFX/LteShadowCascades`: `cascadeSplits` (the practical scheme,
+  blending uniform and logarithmic with one lambda), `cascadeCorners` (the slice's eight
+  world-space corners) and `computeCascades` (one box, one light camera and one texel-snapped
+  centre per split). `[cascades]` pins the split endpoints, the coverage and the snapping; the
+  sandbox renders all three targets and binds them at slots 0/7/8.
+- **Point and spot shadows** - *First spot tier rendered; point-cube shadows planned.* A spot
+  light uses one perspective `SpotShadowMap` and the same depth-only `ShadowPass`; the forward
+  shader samples it for the first spot light, selected by `spotShadowParameters.w`. Point lights
+  still need six cube faces or a dual-paraboloid map, and the light *volume* being large in the
+  cluster grid is where per-light budget decisions begin.
 - **Stencil shadow volumes** - *Deferred, kept for the era table (§6)*. `DEPTH24_STENCIL8`
   exists and `glStencilOpSeparate`-style face ops are in the HAL, so shadow volumes are
   implementable; they lose to shadow maps on fill rate once a scene has more than a couple of
@@ -668,7 +667,7 @@ lands *with its test*, or it does not land.
    pass. `[shading][ggx]` holds the white-furnace check, the normal-map flip on a symmetric
    surface, the distribution's unit normalization, the Fresnel endpoints and the sRGB anchor
    points; the shader is checked for both new constants. The camera position joined the frame
-   block (128 bytes at the time; 208 since step 4 added the light matrix and the shadow
+   block (128 bytes at the time; 432 since the light matrix, cascades, and spot shadow were added)
    parameters) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes; the
    material-map and emissive step grew it to 64).
 4. **One directional shadow map.** **Done.** `DirectionalShadowMap` provides the orthographic
