@@ -327,17 +327,20 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 
 ### 5.4 Ambient occlusion and reflections
 
-- **SSAO family** - *Rendered with G-buffer normals; HBAO/SAO/GTAO remain the quality tiers.*
+- **SSAO family** - *Rendered with MRT normals; HBAO/SAO/GTAO remain the quality tiers.*
   `DepthNormalSource` is the normal source and `computeOcclusion` is the Crytek-style reference;
   `Gfx::SsaoPass` records the post pass before bloom. The forward pass is now an MRT producer:
-  attachment 0 is linear HDR colour and attachment 1 stores the world-space **shading normal**
-  (after normal mapping, encoded `normal * 0.5 + 0.5`). `RenderTarget` supports extra colour
-  attachments, the HDR scene target uses one for the normal, and `SsaoPass` samples it to run a
-  hemisphere-oriented test instead of depth-only reconstruction. The variants - horizon-based
-  (HBAO), scaled-obscurance (SAO) and ground-truth-based (GTAO) - replace that estimate rather
-  than a caller and composite by multiplying **indirect diffuse**, never direct light; the current
-  post pass still attenuates the whole HDR image by 60% of the AO factor, which is the known
-  approximation until the ambient/direct split is available to the resolve.
+  attachment 0 is linear HDR colour and attachment 1 stores the world-space **geometric normal**
+  (encoded `normal * 0.5 + 0.5`; the geometric normal keeps normal maps from self-occluding the
+  pass). `RenderTarget` supports extra colour attachments, the HDR scene target uses one for the
+  normal, and `SsaoPass` samples it to run a hemisphere-oriented test over a 24-tap spiral. The
+  test is in world space - `SsaoSettings::worldRadius` sets the falloff radius and `bias` is a
+  world-space near separation, with the pixel tap radius projected from the centre depth - because
+  a fixed NDC depth bias is unusable against the camera's large near/far ratio. The variants -
+  horizon-based (HBAO), scaled-obscurance (SAO) and ground-truth-based (GTAO) - replace that
+  estimate rather than a caller and composite by multiplying **indirect diffuse**, never direct
+  light; the current post pass still attenuates the whole HDR image by 70% of the AO factor,
+  which is the known approximation until the ambient/direct split is available to the resolve.
 - **The depth pyramid is the multi-resolution one.** `LteOcclusion` builds a mip chain that
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
@@ -358,7 +361,7 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 pass": it already evaluates GGX, normal maps, three cascaded sun maps, one spot map, six-face
 point shadows, clustered point lights and rectangular area lights in the forward shader. The first
 deferred step - a **normal/depth prepass** - has landed as an MRT producer: `RenderTarget` now
-supports multiple colour attachments and the forward pass writes its world-space shading normal
+supports multiple colour attachments and the forward pass writes its world-space geometric normal
 into attachment 1 for SSAO. A full G-buffer is still deferred: albedo plus material flags in one
 target; roughness and metallic in the unused channels; and **depth**, from which the lighting pass
 reconstructs position with the inverse view-projection. Alpha-tested opaque geometry writes the
@@ -460,13 +463,15 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   after the HDR target, so the choice is data (a quality tier) and not a rewrite. The CPU
   reference implements the same curve, which makes "this pixel should be grey 0.5" testable -
   `UnitTests '[grading]'` and `'[postchain]'` pin the curve at fixed inputs.
-- **VDR and quantisation** - *Tier 2, the last metre.* HDR content stored in an 8-bit target
-  bands; the fixes are dithering against the output bit depth and, where the display supports
-  it, a 10-bit swapchain. Lottes' VDR talk treats the whole chain - HDR render, filmic curve,
-  dither, display encoding - as one pipeline, which is why the tonemap, the dither and the
-  output encoding are specified *together* here rather than as three unrelated passes.
-  `Elv::Util::OrderedDither` is the existing 4x4 quantiser; wiring it into the composite is the
-  remaining piece.
+- **VDR and quantisation** - *Ordered dithering wired; 10-bit swapchain remains the last metre.*
+  HDR content stored in an 8-bit target bands; the fixes are dithering against the output bit depth
+  and, where the display supports it, a 10-bit swapchain. Lottes' VDR talk treats the whole chain -
+  HDR render, filmic curve, dither, display encoding - as one pipeline, which is why the tonemap,
+  the dither and the output encoding are specified *together* here rather than as three unrelated
+  passes. `Elv::Util::OrderedDither` is the existing 4x4 quantiser and `ColorGradingPass` now
+  applies its table after the sRGB encode (`GradeSettings::dither`, on by default;
+  `GradeSettings::shade` mirrors it per pixel and `[grading][dither]` pins the arithmetic). A
+  10-bit swapchain format is still a later tier.
 - **Bloom** - *Done (tier 2, cheap and enormous).* `Gfx::BloomPass` records the bright pass into a
   half-resolution `RGBA16F` level and halves from there, then walks back up with a 0.5/0.5
   combine per level. The construction is deliberately energy-conserving - an area average down, a
@@ -811,10 +816,9 @@ comparison is §9's proof 3 and waits for decision 4 above.
 | `Gfx::HdrChain` | The `RGBA16F` scene target, the `RGBA8U` intermediate, and `resolve()` = bloom -> tonemap + CLUT -> AA; `buildPlan()` describes the four passes (`scene`, `bloom`, `tonemap`, `smaa`) to a `LinearFrameGraph` | `UnitTests '[postchain][framegraph]'` |
 
 **What steps 4 and 5 deliberately do not own**: a skinned shadow caster (the palette binding in
-`ShadowPass`), cascades (§5.3), dithering/quantisation at the output (§5.7's "last metre"), MSAA
-(§3.2), and the recording half of the frame graph (`FRAME_GRAPH.md` §5) - `HdrChain::resolve`
-records the three post passes directly, and the plan exists so that a graph-driven recorder can
-replace that method without changing the passes.
+`ShadowPass`), cascades (§5.3), a 10-bit swapchain and MSAA (§3.2), and the recording half of the
+frame graph (`FRAME_GRAPH.md` §5) - `HdrChain::resolve` records the post passes directly, and the
+plan exists so that a graph-driven recorder can replace that method without changing the passes.
 
 ## 8. Refused or deferred, with the reason
 

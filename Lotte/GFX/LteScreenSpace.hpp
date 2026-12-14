@@ -102,10 +102,18 @@ private:
 struct SsaoSettings {
 	/// @brief Sampling radius in pixels; the spiral's outermost ring.
 	float radius = 8.0f;
-	/// @brief Depth difference below which a neighbour is considered the same surface.
+	/**
+	 * @brief Bias against same-surface neighbours.
+	 *
+	 * The CPU reference treats this as a depth difference; the GPU pass treats it as a
+	 * world-space minimum separation, because a normalized-depth bias is unusable with the
+	 * scene's large near/far ratio.
+	 */
 	float bias = 0.002f;
 	/// @brief Strength of the estimate; `1` is the raw average.
 	float intensity = 1.0f;
+	/// @brief World-space radius of the occlusion falloff, in scene units.
+	float worldRadius = 1.5f;
 	/// @brief Number of taps in the spiral; more is smoother and slower.
 	std::uint32_t sampleCount = 8;
 };

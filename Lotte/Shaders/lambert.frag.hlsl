@@ -323,8 +323,9 @@ float3 outputColour(float3 linearRadiance, uint hdr) {
     return linearToSrgb(linearRadiance);
 }
 
-// The forward pass is an MRT producer: colour in attachment 0, the shading normal (world-space,
-// encoded into [0, 1]) in attachment 1 for SSAO and any later screen-space pass.
+// The forward pass is an MRT producer: colour in attachment 0, the geometric world normal
+// (encoded into [0, 1]) in attachment 1 for SSAO. The geometric normal is used rather than the
+// normal-mapped shading normal so brick/ornament maps cannot self-occlude the SSAO pass.
 struct FragmentOutput {
     float4 colour : SV_Target0;
     float4 normal : SV_Target1;
@@ -590,6 +591,6 @@ FragmentOutput main(VsOutput input) {
     const float fogDistance = length(cameraPosition.xyz - input.worldPosition);
     const float fogAmount = saturate((1.0 - exp(-fogDistance * fogParameters.a)) * 0.35);
     radiance = lerp(radiance + emissive, fogParameters.rgb, fogAmount);
-    return makeOutput(radiance, shadingN, surface.flags.w, opacity);
+    return makeOutput(radiance, n, surface.flags.w, opacity);
 }
 

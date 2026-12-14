@@ -61,16 +61,20 @@ struct GradeSettings {
 	bool lutEnabled = false;
 	/** @brief Apply the sRGB output transform after the LUT (the linear pipeline's last step). */
 	bool outputSrgb = true;
+	/** @brief Add the 4x4 ordered-dither threshold before the RGBA8 write (on by default). */
+	bool dither = true;
 
 	/**
 	 * @brief The CPU reference of the fragment shader.
 	 * @param hdr Linear HDR colour from the scene target.
 	 * @param lut Optional table; ignored unless @ref lutEnabled is set.
-	 * @return Display-referred colour in `[0, 1]`.
+	 * @param pixel Pixel coordinate for the ordered-dither fetch; defaults to the top-left.
+	 * @return Display-referred colour in `[0, 1]`, dithered when @ref dither is set.
 	 */
 	[[nodiscard]] MH_LOTTE_API glm::fvec3 shade(
 		const glm::fvec3& hdr,
-		const Euph::Media::Image::Clut* lut = nullptr) const;
+		const Euph::Media::Image::Clut* lut = nullptr,
+		glm::ivec2 pixel = glm::ivec2(0)) const;
 };
 
 /**
@@ -131,8 +135,10 @@ private:
 		float flipV = 0.0f;
 		/// @brief 1 to apply the sRGB curve, 0 to leave linear values.
 		float srgbEncode = 1.0f;
+		/// @brief 1 to apply the 4x4 ordered-dither threshold, 0 to bypass it.
+		float dither = 1.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding[2] { 0.0f, 0.0f };
+		float padding = 0.0f;
 	};
 	static_assert(sizeof(Uniforms) == 32, "the grade block must stay one 32-byte uniform block");
 

@@ -21,10 +21,11 @@ void recordFullscreenDraw(CommandBuffer& commands)
 
 struct SsaoPass::Uniforms {
 	glm::mat4 inverseViewProjection { 1.0f };
-	/// x radius, y strength, z bias, w sample count.
-	glm::fvec4 parameters { 0.45f, 0.35f, 0.0015f, 12.0f };
-	/// x/y one source texel, z y-flip, w unused.
-	glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };
+	glm::mat4 viewProjection { 1.0f };
+	/// x maximum pixel radius, y strength, z world bias, w sample count.
+	glm::fvec4 parameters { 160.0f, 2.0f, 0.02f, 24.0f };
+	/// x/y one source texel, z y-flip, w world-space falloff radius.
+	glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 2.0f };
 };
 
 namespace {
@@ -43,7 +44,7 @@ struct Layout {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 96, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Fragment },
 	} };
 	Kld::VertexDescriptor vertexInput {};
 	Kld::PipelineBindingLayout binding {};
@@ -93,17 +94,20 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
 	const SsaoSettings& settings, std::uint16_t width, std::uint16_t height)
 {
+	static_assert(sizeof(Uniforms) == 160,
+				  "SsaoPass uniforms must stay a 160-byte std140 block");
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SsaoPass: the pass is invalid");
 	}
 	uniformData_ = std::make_shared<Uniforms>();
 	uniformData_->inverseViewProjection = inverseViewProjection;
+	uniformData_->viewProjection = glm::inverse(inverseViewProjection);
 	uniformData_->parameters = glm::fvec4(std::max(settings.radius, 0.001f),
 		std::max(settings.intensity, 0.0f), std::max(settings.bias, 0.0f),
-		float(std::min<std::uint32_t>(settings.sampleCount, 12u)));
+		float(std::min<std::uint32_t>(settings.sampleCount, 24u)));
 	uniformData_->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
 		height > 0 ? 1.0f / float(height) : 0.0f,
-		conventions_.yDown() ? 0.0f : 1.0f, 0.0f);
+		conventions_.yDown() ? 0.0f : 1.0f, std::max(settings.worldRadius, 0.01f));
 	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 	CommandBuffer& commands = factory_->commands();

@@ -393,7 +393,7 @@ struct HdrChainDescription {
 	BloomSettings bloom;
 	/// @brief AA resolve settings.
 	SmaaSettings smaa;
-	/// @brief Optional depth-only AO stage before bloom.
+	/// @brief Optional normal/depth AO stage before bloom.
 	SsaoSettings ao;
 	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
 	bool aoEnabled = false;

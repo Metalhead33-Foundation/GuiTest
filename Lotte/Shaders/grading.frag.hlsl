@@ -17,7 +17,8 @@ cbuffer GradeConstants : register(b0) {
     uint lutEnabled;
     float flipV;          // 16
     float srgbEncode;     // 20: 1 applies the linear -> sRGB transfer curve
-    float2 gradePadding;  // 24
+    float dither;         // 24: 1 applies the 4x4 ordered-dither threshold
+    float gradePadding;   // 28
 };                        // 32 bytes, matching GradeSettings' uniform block
 
 struct VsOutput {
@@ -60,6 +61,20 @@ float3 linearToSrgb(float3 linearValue) {
                   value.z <= 0.0031308 ? value.z * 12.92 : 1.055 * pow(value.z, 1.0 / 2.4) - 0.055);
 }
 
+// The 4x4 ordered-dither table from `Elv::Util::OrderedDither<std::uint8_t>` (scaled by the
+// 1/2047 reciprocal the pixel path uses). The same table is walked by `GradeSettings::shade`,
+// so a CPU test and the composite stay one arithmetic.
+float3 orderedDither(float3 colour, int2 pixel) {
+    static const float table[4][4] = {
+        { 0.0, 8.0, -2.0, 10.0 },
+        { 12.0, -4.0, 14.0, -6.0 },
+        { -3.0, 11.0, -1.0, 9.0 },
+        { 15.0, -7.0, 13.0, -5.0 }
+    };
+    const float threshold = table[pixel.y % 4][pixel.x % 4] / 2047.0;
+    return saturate(colour + threshold);
+}
+
 float4 main(VsOutput input) : SV_Target {
     float2 uv = input.uv;
     if (flipV > 0.0) {
@@ -100,6 +115,9 @@ float4 main(VsOutput input) : SV_Target {
 
     if (srgbEncode > 0.5) {
         colour = linearToSrgb(colour);
+    }
+    if (dither > 0.5) {
+        colour = orderedDither(colour, int2(input.position.xy));
     }
     return float4(colour, 1.0);
 }

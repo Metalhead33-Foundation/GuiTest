@@ -5,7 +5,7 @@
  * @brief A colour (and optional depth) image plus the framebuffer and the scoped pass over it.
  *
  * `RenderTargetDescription::extraColorFormats` adds attachments 1..N for MRT; the HDR scene
- * target uses attachment 1 for its world-space shading normal. This is seam §3.2 of `docs/graphics/RENDERING_ROADMAP.md`: `OpBeginRenderPass` has always
+ * target uses attachment 1 for its world-space geometric normal. This is seam §3.2 of `docs/graphics/RENDERING_ROADMAP.md`: `OpBeginRenderPass` has always
  * existed in the HAL, but nothing in Lotte owned the *resources* a pass renders into, so a 3D
  * renderer had nowhere to begin. A `RenderTarget` is that ownership - the images, the
  * framebuffer that binds them, and the pass that brackets the draws - and a `RenderPassScope`

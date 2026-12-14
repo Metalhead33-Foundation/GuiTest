@@ -162,3 +162,22 @@ TEST_CASE("The composite applies the sRGB output transform by default", "[gradin
 	CHECK(actual.z == Catch::Approx(expected.z).margin(1e-5f));
 	CHECK(actual.x > linear.x); // the transfer curve lifts a midtone
 }
+
+TEST_CASE("Ordered dithering moves the low byte by pixel and can be disabled", "[grading][dither]")
+{
+	GradeSettings settings;
+	settings.outputSrgb = false;
+	settings.toneMap = ToneMap::None;
+	const glm::fvec3 colour(0.25f, 0.5f, 0.75f);
+	// The top-left table entry is zero, so the origin leaves the colour unchanged.
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(0, 0)) == colour);
+	// Row 0 / column 1 is +8/2047; the wrap-around pixel is the same table cell.
+	const glm::fvec3 shifted = settings.shade(colour, nullptr, glm::ivec2(1, 0));
+	CHECK(shifted.x == Catch::Approx(colour.x + 8.0f / 2047.0f));
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(5, 4)) == shifted);
+	// A negative cell lowers the output instead of rounding it up.
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(2, 0)).x < colour.x);
+
+	settings.dither = false;
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(1, 0)) == colour);
+}

@@ -231,9 +231,11 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.width = width;
 	hdrDescription.height = height;
 	hdrDescription.aoEnabled = true;
-	hdrDescription.ao.radius = 12.0f;
-	hdrDescription.ao.intensity = 0.30f;
-	hdrDescription.ao.sampleCount = 12;
+	hdrDescription.ao.radius = 160.0f;
+	hdrDescription.ao.intensity = 2.0f;
+	hdrDescription.ao.bias = 0.02f;
+	hdrDescription.ao.worldRadius = 2.0f;
+	hdrDescription.ao.sampleCount = 24;
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
 	if (!view->hdr_ || !view->hdr_->isValid()) {
@@ -1450,9 +1452,11 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
 	hdrDescription.aoEnabled = true;
-	hdrDescription.ao.radius = 12.0f;
-	hdrDescription.ao.intensity = 0.30f;
-	hdrDescription.ao.sampleCount = 12;
+	hdrDescription.ao.radius = 160.0f;
+	hdrDescription.ao.intensity = 2.0f;
+	hdrDescription.ao.bias = 0.02f;
+	hdrDescription.ao.worldRadius = 2.0f;
+	hdrDescription.ao.sampleCount = 24;
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
 	if (!hdr_ || !hdr_->isValid())
@@ -1578,6 +1582,34 @@ void GltfSceneView::render()
 	const auto recordShadow = [&] {
 	if (!shadowPass_.isValid())
 		return;
+	// Shadow casters are rendered two-sided: a curtain sheet (or any thin double-sided mesh) must
+	// occlude the light whichever face the light camera sees, and the pass must not inherit the
+	// previous frame's material/post raster state. Depth test/write are set explicitly too, so the
+	// pass is self-contained rather than relying on the post chain having left depth off.
+	Kld::OpSetRasterizerState shadowRaster {};
+	shadowRaster.cullMode = Kld::CullMode::NoCulling;
+	shadowRaster.frontFace = context_->resources().conventions().frontFace(
+		Kld::FrontFace::CounterClockwise);
+	shadowRaster.polygonMode = Kld::PolygonMode::Fill;
+	commands.push({ Kld::Opcode::SetRasterizerState,
+		{ .opSetRasterizerState = shadowRaster } });
+	Kld::OpSetDepthStencilState shadowDepth {};
+	shadowDepth.depthTestEnabled = true;
+	shadowDepth.depthWriteEnabled = true;
+	shadowDepth.depthCompare = Kld::CompareOp::LessOrEqual;
+	shadowDepth.stencilTestEnabled = false;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+		{ .opSetDepthStencilState = shadowDepth } });
+	Kld::OpSetBlendState shadowBlend {};
+	shadowBlend.enabled = false;
+	shadowBlend.srcColor = Kld::BlendFactor::One;
+	shadowBlend.dstColor = Kld::BlendFactor::Zero;
+	shadowBlend.colorOp = Kld::BlendOp::Add;
+	shadowBlend.srcAlpha = Kld::BlendFactor::One;
+	shadowBlend.dstAlpha = Kld::BlendFactor::Zero;
+	shadowBlend.alphaOp = Kld::BlendOp::Add;
+	shadowBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
+	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = shadowBlend } });
 	for (std::size_t cascade = 0; cascade < shadowTargets_.size(); ++cascade) {
 		const Lotte::Gfx::RenderTarget& target = shadowTargets_[cascade];
 		if (!target.isValid())

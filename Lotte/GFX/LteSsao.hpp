@@ -5,9 +5,11 @@
  * @brief A deliberately small, normal-oriented screen-space ambient-occlusion pass.
  *
  * The pass reconstructs world positions from the scene's sampleable depth attachment and reads
- * the forward pass's MRT shading-normal attachment, then runs a hemisphere test over a short
- * spiral of neighbours. Using the G-buffer normal removes the depth-only pass's halos on flat
- * surfaces and keeps occlusion where geometry actually covers the tangent plane.
+ * the forward pass's MRT geometric-normal attachment, then runs a hemisphere test over a short
+ * spiral of neighbours. Distance, bias and falloff are world-space values so the contact radius
+ * does not change with the camera's near/far ratio; the normal-oriented test removes the depth-only
+ * pass's halos on flat surfaces and keeps occlusion where geometry actually covers the tangent
+ * plane.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
