@@ -298,6 +298,17 @@ TEST_CASE("A rectangle's solid angle grows with its area and shrinks with distan
 		areaLightRadiance(light, glm::vec3(0.0f, -20.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 	CHECK(irradianceNear.x > 0.0f);
 	CHECK(irradianceFar.x < irradianceNear.x);
+
+	// The specular half shares the same representative point and solid angle; a dielectric at
+	// normal incidence must reflect a non-negative highlight and fade with distance.
+	const glm::vec3 specularNear = areaLightSpecular(light, glm::vec3(0.0f, 0.0f, 0.0f),
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::normalize(glm::vec3(0.0f, 1.0f, 0.2f)),
+		0.0f, 0.3f, glm::vec3(kDielectricF0));
+	const glm::vec3 specularFar = areaLightSpecular(light, glm::vec3(0.0f, -20.0f, 0.0f),
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::normalize(glm::vec3(0.0f, 1.0f, 0.2f)),
+		0.0f, 0.3f, glm::vec3(kDielectricF0));
+	CHECK(specularNear.x > 0.0f);
+	CHECK(specularFar.x < specularNear.x);
 }
 
 TEST_CASE("The split-sum fit is a mirror at zero roughness and loses energy when rough",

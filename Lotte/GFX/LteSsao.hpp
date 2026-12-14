@@ -2,12 +2,12 @@
 #define LTESSAO_HPP
 /**
  * @file LteSsao.hpp
- * @brief A deliberately small, depth-only screen-space ambient-occlusion pass.
+ * @brief A deliberately small, normal-oriented screen-space ambient-occlusion pass.
  *
- * The pass is the cheapest AO tier: it reads the scene's sampleable depth attachment, reconstructs
- * world positions with the inverse view-projection, and compares a short spiral of neighbours. It
- * does not need a normal G-buffer, which is why it can sit in front of the existing forward shading
- * without changing the renderer's architecture.
+ * The pass reconstructs world positions from the scene's sampleable depth attachment and reads
+ * the forward pass's MRT shading-normal attachment, then runs a hemisphere test over a short
+ * spiral of neighbours. Using the G-buffer normal removes the depth-only pass's halos on flat
+ * surfaces and keeps occlusion where geometry actually covers the tangent plane.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -40,12 +40,13 @@ public:
 	 * @brief Records the AO-modulated scene colour.
 	 * @param sceneColor Linear HDR scene colour.
 	 * @param sceneDepth Sampleable depth attachment of the scene.
+	 * @param sceneNormal Sampleable world-normal attachment (encoded `normal * 0.5 + 0.5`).
 	 * @param inverseViewProjection Inverse of the frame's view-projection.
 	 * @param settings AO radius/strength/bias.
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
 	 */
-	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
+	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth, Kld::HandleId sceneNormal,
 		const glm::mat4& inverseViewProjection, const SsaoSettings& settings,
 		std::uint16_t width, std::uint16_t height);
 

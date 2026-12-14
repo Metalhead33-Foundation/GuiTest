@@ -341,7 +341,12 @@ colour, packed metallic/roughness, normal and emissive slots - with decode-targe
 generating a mip chain and trilinear filtering. The older `SponzaPBR_textures.zip` is mounted for
 compatibility but the New Sponza document does not reference it. The scene also mounts the three
 skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
-`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass.
+`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass and the forward
+pass's skybox-driven IBL: the sky tints the diffuse and specular ambient terms, the constant
+ambient fallback is small, and SSAO (now using the MRT shading-normal attachment) darkens the
+ambient where geometry is occluded. The demo also feeds one warm rectangular area light and the
+first point light's six-face cube shadow through the forward pass.  The Graphics menu's
+`uTextureSize` continues to select the decode cap (512/1024/2048).
 
 | Control | Effect |
 |---|---|

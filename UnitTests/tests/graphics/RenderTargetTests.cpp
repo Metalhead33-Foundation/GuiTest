@@ -81,6 +81,43 @@ TEST_CASE("A render target creates two images and a framebuffer", "[rendertarget
 	CHECK((image->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
 }
 
+TEST_CASE("A render target creates a colour and normal framebuffer for MRT",
+		"[rendertarget][gfx][mrt]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(64, 32);
+	description.colorFormat = Kld::TextureFormat::RGBA16F;
+	description.extraColorFormats = { Kld::TextureFormat::RGBA16F };
+	description.extraClearColors = { glm::fvec4(0.5f, 0.5f, 1.0f, 0.0f) };
+	const Lotte::Gfx::RenderTarget target = Lotte::Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.colorAttachmentCount() == 2);
+	CHECK(target.colorImage(1).id() != 0);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateImage2D) == 3);
+	const Kld::GfxOp* framebuffer = findOp(ops, Kld::Opcode::CreateFramebuffer);
+	REQUIRE(framebuffer != nullptr);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachmentCount == 3);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachments[1].role ==
+		Kld::FramebufferAttachmentRole::Color);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachments[1].colorAttachmentIndex == 1u);
+
+	{
+		Lotte::Gfx::RenderPassScope pass = target.beginPass(commands);
+	}
+	const std::vector<Kld::GfxOp> passOps = writeOps(commands);
+	const Kld::GfxOp* begin = findOp(passOps, Kld::Opcode::BeginRenderPass);
+	REQUIRE(begin != nullptr);
+	const Kld::RenderPassDescriptor* descriptor = begin->opt.opBeginRenderPass.descriptor;
+	REQUIRE(descriptor != nullptr);
+	CHECK(descriptor->colorAttachmentCount == 2);
+	CHECK(descriptor->colorAttachments[1].colorAttachmentIndex == 1u);
+	CHECK(descriptor->colorAttachments[1].clearColor[0] == Catch::Approx(0.5f));
+	CHECK(descriptor->colorAttachments[1].clearColor[2] == Catch::Approx(1.0f));
+}
+
 TEST_CASE("A pass brackets its draws and honours the clear choice", "[rendertarget][gfx]")
 {
 	Lotte::CommandBuffer commands;

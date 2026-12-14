@@ -211,12 +211,12 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
 	// Two sampled units since the material texture step: the shadow map at slot 0 and the optional
 	// base-colour texture at slot 1 (a 1x1 white fallback when the material has none).
-	REQUIRE(op.bindingLayout->sampledTextureCount == 10);
+	REQUIRE(op.bindingLayout->sampledTextureCount == 17);
 	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[0].stages == Kld::ShaderStage::Fragment);
-	REQUIRE(op.bindingLayout->samplerCount == 6);
+	REQUIRE(op.bindingLayout->samplerCount == 7);
 	REQUIRE(op.bindingLayout->samplers != nullptr);
 	CHECK(op.bindingLayout->samplers[0].slot == 0);
 	CHECK(op.bindingLayout->samplers[0].stages == Kld::ShaderStage::Fragment);
@@ -228,6 +228,16 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 		CHECK(op.bindingLayout->sampledTextures[slot].type ==
 			Kld::TextureBindingType::Texture2D);
 	}
+	// The environment cube and its sampler, then the first point light's six cube-shadow faces.
+	CHECK(op.bindingLayout->sampledTextures[10].slot == 10);
+	CHECK(op.bindingLayout->sampledTextures[10].type == Kld::TextureBindingType::TextureCube);
+	CHECK(op.bindingLayout->samplers[6].slot == 6);
+	for (std::uint32_t slot = 11; slot < 17; ++slot) {
+		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
+		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+			Kld::TextureBindingType::Texture2D);
+	}
+
 	// The nearest-filter sampler the depth comparison needs.
 	const Kld::GfxOp* sampler = nullptr;
 	for (const Kld::GfxOp& candidate : ops) {
@@ -291,6 +301,15 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
+		// Environment cubemap and sampler, then the six point-shadow faces, then the cluster map.
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,

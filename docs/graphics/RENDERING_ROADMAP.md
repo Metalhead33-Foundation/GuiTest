@@ -256,21 +256,24 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
    light record plus the cluster index is what turns the grid into lighting; `GFX/LteClusterPass`
    now dispatches that assignment and the forward shader consumes the resulting list. Nothing
    about it is backend-specific.
-5. **Area lights (LTC)** - tier 4; *the diffuse seam is placed, the specular half is not.*
-   `AreaLight`, `rectangleSolidAngle` (the exact solid angle of a rectangle) and
-   `areaLightRadiance` (the representative-point diffuse term) are the part every LTC
-   implementation shares. Linearly transformed cosines then need a `64 x 64` table pair
-   (`LTC_M`/magnitude), which is a texture lookup and a form factor - available on every
-   target, including GLES 3.2. The table is *data*, generated offline like the shader modules.
-6. **Image-based lighting** - tier 4; *the seam is placed (§10).* `EnvironmentLight` is the
-   two-lookup contract (irradiance for a normal, prefiltered radiance for a reflection and a
-   roughness), `integrateBrdf` is the split-sum fit, `shadeEnvironment` is the shading term and
-   `ConstantEnvironment` is the tested degenerate case. What the seam now expects is the data:
-   diffuse irradiance (SH L2 or a convolved cubemap) and the
-   specular split-sum (prefiltered mip chain + BRDF integration LUT). Both are **offline
-   products**: the convolution belongs in the asset pipeline (Euphemy), the LUT is a fixed
-   asset. At run time it is one cubemap fetch and a LUT fetch, so this is a content/plumbing
-   feature, not a shader research one.
+5. **Area lights (LTC)** - tier 4; *representative-point diffuse + specular rendered; the 64x64
+   LTC table pair is still open.* `AreaLight`, `rectangleSolidAngle` (the exact solid angle of a
+   rectangle), `areaLightRadiance` (diffuse) and `areaLightSpecular` (GGX at the closest emitter
+   point) are the CPU reference; the forward shader consumes up to eight rectangular lights from
+   `PunctualLightBlock` and evaluates the same closest point, solid-angle and GGX terms. Linearly
+   transformed cosines then need a `64 x 64` table pair (`LTC_M`/magnitude), which is a texture
+   lookup and a form factor - available on every target, including GLES 3.2. The table is *data*,
+   generated offline like the shader modules and can replace the representative point without
+   changing the block or callers.
+6. **Image-based lighting** - tier 4; *skybox-backed runtime IBL rendered.* `EnvironmentLight` is
+   the two-lookup contract (irradiance, prefiltered radiance), `integrateBrdf` is the split-sum
+   fit and `ConstantEnvironment` is the tested degenerate case. The forward pass binds the scene's
+   skybox cubemap (`environmentParameters.x`), samples a high mip along the shading normal as the
+   diffuse irradiance proxy and the reflection vector at a roughness-selected mip with the
+   split-sum fit for specular; the constant ambient term is only the no-sky fallback. What remains
+   is the **offline** product: a clamped-cosine irradiance convolution (SH L2 or convolved cubemap)
+   and a GGX-prefiltered mip chain plus BRDF integration LUT owned by the asset pipeline
+   (Euphemy).
 7. **BSDF beyond metallic-roughness** - *seam placed (§10).* Transmission, sheen, clearcoat,
    iridescence, volume, IOR, anisotropy, dispersion and specular are Khronos glTF *extensions*,
    and they change the material model's shape (layers, an extra lobe, a second roughness) -
@@ -306,11 +309,13 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   world-space corners) and `computeCascades` (one box, one light camera and one texel-snapped
   centre per split). `[cascades]` pins the split endpoints, the coverage and the snapping; the
   sandbox renders all three targets and binds them at slots 0/7/8.
-- **Point and spot shadows** - *First spot tier rendered; point-cube shadows planned.* A spot
-  light uses one perspective `SpotShadowMap` and the same depth-only `ShadowPass`; the forward
-  shader samples it for the first spot light, selected by `spotShadowParameters.w`. Point lights
-  still need six cube faces or a dual-paraboloid map, and the light *volume* being large in the
-  cluster grid is where per-light budget decisions begin.
+- **Point and spot shadows** - *First spot and six-face point shadows rendered.* A spot light uses
+  one perspective `SpotShadowMap` and the same depth-only `ShadowPass`; the forward shader samples
+  it for the first spot light, selected by `spotShadowParameters.w`. `PointShadowMap` now builds
+  the six 90-degree face cameras, the sandbox renders the first point light's faces into six 512
+  depth targets, and the shader picks the face by the largest component of `world - lightPosition`,
+  binding the faces at slots 11..16. Remaining: per-light spot arrays (beyond the first spot),
+  cube arrays, culling the face passes by the light volume, and the quality tiers below.
 - **Stencil shadow volumes** - *Deferred, kept for the era table (§6)*. `DEPTH24_STENCIL8`
   exists and `glStencilOpSeparate`-style face ops are in the HAL, so shadow volumes are
   implementable; they lose to shadow maps on fill rate once a scene has more than a couple of
@@ -322,15 +327,17 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 
 ### 5.4 Ambient occlusion and reflections
 
-- **SSAO family** - *Depth-only pass rendered; G-buffer normals are the next quality tier.*
-  `DepthNormalSource` is the normal source and `computeOcclusion` is the Crytek-style depth-only
-  reference; `Gfx::SsaoPass` now records that reference as a depth-only post pass and the sandbox
-  enables it before bloom. The variants - Crytek-style depth-only, horizon-based (HBAO),
-  scaled-obscurance (SAO) and ground-truth-based (GTAO) - all replace that estimate rather than a
-  caller; they are all "sample the neighbourhood, estimate occlusion" fragment passes with a
-  noise texture and a blur, and all composite by multiplying **indirect diffuse**, never direct
-  light. The current pass has no normal prepass, so its normals come from the depth field; a
-  cheap normal G-buffer is the next step.
+- **SSAO family** - *Rendered with G-buffer normals; HBAO/SAO/GTAO remain the quality tiers.*
+  `DepthNormalSource` is the normal source and `computeOcclusion` is the Crytek-style reference;
+  `Gfx::SsaoPass` records the post pass before bloom. The forward pass is now an MRT producer:
+  attachment 0 is linear HDR colour and attachment 1 stores the world-space **shading normal**
+  (after normal mapping, encoded `normal * 0.5 + 0.5`). `RenderTarget` supports extra colour
+  attachments, the HDR scene target uses one for the normal, and `SsaoPass` samples it to run a
+  hemisphere-oriented test instead of depth-only reconstruction. The variants - horizon-based
+  (HBAO), scaled-obscurance (SAO) and ground-truth-based (GTAO) - replace that estimate rather
+  than a caller and composite by multiplying **indirect diffuse**, never direct light; the current
+  post pass still attenuates the whole HDR image by 60% of the AO factor, which is the known
+  approximation until the ambient/direct split is available to the resolve.
 - **The depth pyramid is the multi-resolution one.** `LteOcclusion` builds a mip chain that
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
@@ -348,17 +355,15 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 ### 5.5 Global illumination
 
 **Deferred shading is deliberately after forward+.** The current renderer is not "a texture
-pass": it already evaluates GGX, normal maps, three cascaded sun maps, one spot map and clustered
-point lights in the forward shader. A G-buffer would not by itself add ambient light; it would
-add a second opaque representation and an MRT requirement before there is a second consumer that
-needs it. The first deferred step should therefore be a *normal/depth prepass for SSAO and SSR*,
-not a full switch. When the full G-buffer lands it needs: `RenderTarget` multi-attachment support
-(Kaldi currently exposes one colour attachment); albedo plus material flags in one target; an
-octahedral **world-space normal after the normal map is applied** (vertex normal when a material
-has no map, and the tangent frame supplied per vertex or derived from derivatives); roughness and
-metallic in the unused channels; and **depth**, from which the lighting pass reconstructs position
-with the inverse view-projection. Alpha-tested opaque geometry writes the G-buffer, and blended
-transparency stays in the forward path because a G-buffer has one value per pixel.
+pass": it already evaluates GGX, normal maps, three cascaded sun maps, one spot map, six-face
+point shadows, clustered point lights and rectangular area lights in the forward shader. The first
+deferred step - a **normal/depth prepass** - has landed as an MRT producer: `RenderTarget` now
+supports multiple colour attachments and the forward pass writes its world-space shading normal
+into attachment 1 for SSAO. A full G-buffer is still deferred: albedo plus material flags in one
+target; roughness and metallic in the unused channels; and **depth**, from which the lighting pass
+reconstructs position with the inverse view-projection. Alpha-tested opaque geometry writes the
+G-buffer, and blended transparency stays in the forward path because a G-buffer has one value per
+pixel.
 
 - **Radiance cascades** - *Planned (tier 6), the flagship experiment; the consumer contract is
   placed (§10)* as `IrradianceField`, so a cascade implementation has a caller to satisfy
@@ -535,12 +540,14 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 
 ### 5.9 Sky, water and particles
 
-- **Skybox and cubemaps** - *Fullscreen sky pass rendered; IBL contracts remain ready.* The
+- **Skybox and cubemaps** - *Sky pass and skybox-driven IBL rendered.* The
   sandbox mounts the skybox packs under `/skybox/{cloudy,planet,seamless}`, decodes
   `Cubemap_Sky_21-512x512.png` as a 4x3 cross, uploads the six faces and their mip chain, and
   `Gfx::SkyboxPass` draws a fullscreen triangle before opaque geometry by reconstructing each
-  view ray with the inverse view-projection. The same cubemap can feed the prefiltered IBL
-  chain later; `EnvironmentLight`/`shadeEnvironment` remain the contracts for that step.
+  view ray with the inverse view-projection. The same cubemap feeds the forward pass's runtime
+  IBL at texture slot 10: the diffuse term samples a high mip along the shading normal and the
+  specular term samples the reflection vector at a roughness-selected mip with `integrateBrdf`.
+  The offline clamped-cosine convolution and GGX prefilter remain the asset pipeline's job.
 - **Atmosphere** - *Planned (tier 6).* Preetham/Hosek or Bruneton's precomputed scattering;
   both are LUTs, so the offline pipeline can own the expensive part. It pairs with the skybox
   pass and with a directional light, and it is the one place where "physically based" changes
@@ -874,12 +881,12 @@ reason.
 | BSDF beyond metallic-roughness (§5.2) | `MaterialExtensions`, `MaterialFeature`, `ExtendedSample`, `shadeExtended`, `thinFilmTint`, `volumeTransmittance` (`LteMaterialModel.hpp`, `LteMaterialExtensions.hpp`) | `[material][extensions]`, `[extensions][shading]` | anisotropy and dispersion are carried as data but **not shaded** - each is a separate lobe, and the header says so |
 | the descriptor language (§5.2, §5.10) | `SurfaceScript::extensions` and the `clearcoat`/`sheen`/`transmission`/`volume`/`ior`/`iridescence`/`anisotropy`/`dispersion`/`specular`/`parallax` directives, with their writer | `[material][surface]` | nothing: the language round-trips what the model can carry |
 | point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader now has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light |
-| area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance` (`Material/LteLighting.hpp`) | `[lighting][area]` | the LTC matrix tables and the specular half; the diffuse term is the representative-point approximation |
-| IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `Gfx::SkyboxPass` (`GFX/LteSkybox.hpp`) | `[ibl]` | a cubemap-backed implementation and the offline prefilter/irradiance convolution (Euphemy's job); the skybox sample itself is rendered |
+| area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` (`Material/LteLighting.hpp`) + forward area loop | `[lighting][area]` | the 64x64 LTC matrix tables (offline data); the rendered specular half is the representative-point approximation |
+| IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `Gfx::SkyboxPass`, forward environment cube binding | `[ibl]` | the offline prefilter/irradiance convolution and BRDF LUT (Euphemy's job); runtime sampling of the skybox mips is rendered |
 | probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`) | `[gi]` | the probe-grid storage and the radiance-cascade compute pass - both need a GPU budget |
 | cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `computeCascades` (`GFX/LteShadowCascades.hpp`) | `[cascades]` | the atlas layout, the per-cascade viewport and the shader's cascade selection |
-| point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`'s PCF and bias reference is the shape a cube or spot map reuses | `[shadow]` | the six-face and dual-paraboloid passes; the quality tiers wait on a measurement |
-| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) | `[screenspace][ssao]` | the normal buffer (a prepass) and the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
+| point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers wait on a measurement |
+| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal attachment | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller; AO currently attenuates the whole HDR image |
 | reflections (§5.4) | **named, not placed**: the Hi-Z march over `HierarchicalDepthBuffer` | - | the trace's thickness convention has to be decided with the depth-pass owner; a march without it would be the stub §1 refuses. Planar reflections need a mirrored camera and a stencil mask, and both exist |
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`) | `[transparency]` | the passes (a transparent queue run, the accumulation targets); hashed alpha wants TAA before it looks right |
 | HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`) | `[postchain]`, `[bloom]`, `[grading]` | dithering / 10-bit output and TAA - §5.7's "last metre" |

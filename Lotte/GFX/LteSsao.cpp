@@ -31,11 +31,13 @@ namespace {
 
 struct Layout {
 	std::shared_ptr<Lotte::Gfx::Pipeline> shader;
-	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 3> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+									   Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+									   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
+									   Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
@@ -88,8 +90,8 @@ SsaoPass SsaoPass::create(ResourceFactory& factory, ClipSpaceConventions convent
 }
 
 void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
-	const glm::mat4& inverseViewProjection, const SsaoSettings& settings,
-	std::uint16_t width, std::uint16_t height)
+	Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
+	const SsaoSettings& settings, std::uint16_t width, std::uint16_t height)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SsaoPass: the pass is invalid");
@@ -110,6 +112,8 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 		{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 1, sceneDepth, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 2, sceneNormal, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

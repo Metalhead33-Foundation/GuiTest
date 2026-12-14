@@ -19,8 +19,8 @@
  *
  * @section lte_shadow_map_scope What is not in this file
  *
- * Cascades, point/spot maps and filterable shadow formats are later tiers. The 3x3 filter here is
- * the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
+ * Cascades and spot/point maps live below this header's directional reference; shadow-volume
+ * and soft-shadow quality tiers are later work. The 3x3 filter here is the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
  * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
  * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
  * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
@@ -43,6 +43,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -177,6 +178,48 @@ public:
 private:
 	SpotShadowMapDescription desc;
 	glm::mat4 viewProjection { 1.0f };
+	bool valid_ = false;
+};
+
+/**
+ * @brief One point light's six-face cube shadow.
+ *
+ * Each face is a 90-degree perspective camera looking along +X/-X/+Y/-Y/+Z/-Z. The forward shader
+ * picks the face by the largest component of `world - lightPosition` and samples the matching
+ * depth image; `applyTo` writes all six matrices and the light index into the frame block.
+ */
+struct PointShadowMapDescription {
+	std::uint16_t resolution = 512;
+	glm::fvec3 position { 0.0f };
+	float range = 12.0f;
+	float nearPlane = 0.1f;
+	float normalBias = 0.0015f;
+	float slopeBias = 0.003f;
+};
+
+class MH_LOTTE_API PointShadowMap {
+public:
+	PointShadowMap() = default;
+	void configure(const PointShadowMapDescription& description);
+	[[nodiscard]] bool isValid() const noexcept { return valid_; }
+	/// @brief World-to-clip matrix for face @p face (+X,-X,+Y,-Y,+Z,-Z order).
+	[[nodiscard]] const glm::mat4& viewProjection(std::size_t face) const noexcept
+	{
+		return viewProjections[face];
+	}
+	[[nodiscard]] const std::array<glm::mat4, 6>& allViewProjections() const noexcept
+	{
+		return viewProjections;
+	}
+	/// @brief Writes the six matrices and lookup constants into @p frame for @p lightIndex.
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+
+private:
+	PointShadowMapDescription desc;
+	std::array<glm::mat4, 6> viewProjections {
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f)
+	};
 	bool valid_ = false;
 };
 

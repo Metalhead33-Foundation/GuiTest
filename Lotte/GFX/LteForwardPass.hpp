@@ -25,10 +25,10 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (448 and 64 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (464 and 64 bytes; 864 with point-shadow matrices) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
- * alternative is one GPU buffer allocation per frame for a 448-byte payload.
+ * alternative is one GPU buffer allocation per frame for a 464-byte payload.
  *
  * The frame block holds the camera and the lights because those change per frame; the surface block
  * holds the material because that is what changes per draw. Splitting them is what lets a batching
@@ -119,19 +119,21 @@ struct GpuPunctualLight {
 /** @brief Maximum number of punctual lights one frame carries. */
 inline constexpr std::size_t MaxPunctualLights = 32;
 
-/**
- * @brief The punctual-light uniform block, kept separate from the frame block.
- *
- * The vertex shader never reads the lights. Keeping them in their own `b2` block avoids forcing
- * the vertex and fragment programs to agree on an otherwise unused array layout, which is exactly
- * the kind of link-time mismatch the two-stage shader pipeline would otherwise report.
- */
+/// @brief Maximum number of rectangular area lights one frame carries.
+inline constexpr std::size_t MaxAreaLights = 8;
+
+/** @brief The punctual-light uniform block, kept separate from the frame block. */
 struct PunctualLightBlock {
 	std::array<glm::fvec4, MaxPunctualLights> positionRange {};
 	std::array<glm::fvec4, MaxPunctualLights> colourIntensity {};
 	std::array<glm::fvec4, MaxPunctualLights> directionKind {};
 	std::array<glm::fvec4, MaxPunctualLights> cone {};
+	std::array<glm::fvec4, MaxAreaLights> areaPositionWidth {};
+	std::array<glm::fvec4, MaxAreaLights> areaRightHeight {};
+	std::array<glm::fvec4, MaxAreaLights> areaUp {};
+	std::array<glm::fvec4, MaxAreaLights> areaColour {};
 	glm::uvec4 count { 0u, 0u, 0u, 0u };
+	glm::uvec4 areaCount { 0u, 0u, 0u, 0u };
 	/**
 	 * @brief Cluster selection: `x/y/z` grid dimensions, `w` mode
 	 *        (`0` = bounded array, `1` = CPU RGBA8 map, `2` = GPU compute lists).
@@ -193,11 +195,20 @@ struct FrameUniforms {
 	glm::fvec4 spotShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief `rgb` fog colour, `a` density (1/world unit); zero disables it.
 	glm::fvec4 fogParameters { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief `x` environment cube enabled, `y` intensity, `z` diffuse mip, `w` max specular mip.
+	glm::fvec4 environmentParameters { 0.0f, 1.0f, 6.0f, 9.0f };
+	/// @brief The six face cameras of the first point light's cube shadow.
+	std::array<glm::mat4, 6> pointViewProjection {
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f)
+	};
+	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
+	glm::fvec4 pointShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 448-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 448,
-			  "FrameUniforms must stay one 448-byte std140 uniform block");
+/// @brief The frame block must stay one 864-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 864,
+			  "FrameUniforms must stay one 864-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.
@@ -282,6 +293,25 @@ public:
 
 	/** @brief Selects the spot shadow depth image bound at sampled-texture slot 9. */
 	void setSpotShadowTexture(Kld::HandleId texture) noexcept { spotShadowTexture_ = texture; }
+
+	/**
+	 * @brief Selects the environment cubemap bound at sampled-texture slot 10.
+	 *
+	 * `0` binds the pass's black 1x1 cube; the shader also checks `FrameUniforms::environmentParameters.x`
+	 * so a frame without a sky falls back to the constant ambient term.
+	 */
+	void setEnvironmentTexture(Kld::HandleId texture) noexcept { environmentTexture_ = texture; }
+
+	/**
+	 * @brief Selects the six depth images of the first point light's cube shadow.
+	 *
+	 * Faces are in +X, -X, +Y, -Y, +Z, -Z order and bind at sampled-texture slots 11..16.
+	 * Zero entries bind the pass's fully-lit fallback.
+	 */
+	void setPointShadowTextures(const std::array<Kld::HandleId, 6>& textures) noexcept
+	{
+		pointShadowTextures_ = textures;
+	}
 
 	/**
 	 * @brief Uploads the punctual-light block used by subsequent draws.
@@ -517,6 +547,12 @@ private:
 	Kld::HandleId clusterIndices_ = 0;
 	/// @brief Spot shadow depth image, or 0 for the fully-lit fallback.
 	Kld::HandleId spotShadowTexture_ = 0;
+	/// @brief Environment cubemap for sky IBL, or 0 for the black fallback cube.
+	Kld::HandleId environmentTexture_ = 0;
+	/// @brief Six point-shadow depth images; zero entries use the fully-lit fallback.
+	std::array<Kld::HandleId, 6> pointShadowTextures_ {};
+	Sampler environmentSampler_;
+	Texture environmentFallback_;
 	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.
 	Buffer clusterCountsFallback_;
 	Buffer clusterIndicesFallback_;

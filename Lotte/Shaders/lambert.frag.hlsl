@@ -26,6 +26,9 @@
     column_major float4x4 spotViewProjection;
     float4 spotShadowParameters; // x enabled, y one texel, z normal bias, w light index
     float4 fogParameters; // rgb fog colour, a density
+    float4 environmentParameters; // x enabled, y intensity, z diffuse mip, w max specular mip
+    column_major float4x4 pointViewProjection[6];
+    float4 pointShadowParameters; // x enabled, y one texel, z normal bias, w light index
 };
 
 // Punctual lights live in their own block because only the fragment stage reads them.
@@ -35,7 +38,12 @@
     float4 punctualColourIntensity[32]; // rgb colour, w range
     float4 punctualDirectionKind[32];   // xyz spot direction, w 1 for spot
     float4 punctualCone[32];            // x inner cosine, y outer cosine
+    float4 areaPositionWidth[8];        // xyz centre, w width
+    float4 areaRightHeight[8];          // xyz right axis, w height
+    float4 areaUp[8];                   // xyz up axis
+    float4 areaColour[8];               // rgb colour
     uint4 punctualCount;                // x number of valid entries
+    uint4 areaCount;                    // x number of area lights
     // Cluster selection: mode in w (0 = bounded array, 1 = CPU map, 2 = GPU list).
     uint4 clusterGrid;                  // x/y/z grid, w mode
     float4 clusterViewport;             // x/y target pixel extent, z capacity, w y-down flip
@@ -50,7 +58,15 @@
 [[vk::binding(7, 0)]] Texture2D<float> shadowMap1 : register(t9);
 [[vk::binding(8, 0)]] Texture2D<float> shadowMap2 : register(t10);
 [[vk::binding(9, 0)]] Texture2D<float> spotShadowMap : register(t11);
+[[vk::binding(10, 0)]] TextureCube<float4> environmentCube : register(t12);
+[[vk::binding(11, 0)]] Texture2D<float> pointShadowMap0 : register(t13);
+[[vk::binding(12, 0)]] Texture2D<float> pointShadowMap1 : register(t14);
+[[vk::binding(13, 0)]] Texture2D<float> pointShadowMap2 : register(t15);
+[[vk::binding(14, 0)]] Texture2D<float> pointShadowMap3 : register(t16);
+[[vk::binding(15, 0)]] Texture2D<float> pointShadowMap4 : register(t17);
+[[vk::binding(16, 0)]] Texture2D<float> pointShadowMap5 : register(t18);
 [[vk::binding(0, 1)]] SamplerState shadowSampler : register(s0);
+[[vk::binding(6, 1)]] SamplerState environmentSampler : register(s3);
 
 // The material's base-colour texture, and its own sampler: a level's textures want linear filtering
 // and wrapping, the shadow lookup wants nearest and clamping, so one sampler cannot serve both.
@@ -223,6 +239,70 @@ float spotVisibility(float3 world, float nDotL, uint lightIndex) {
     return lit / 9.0;
 }
 
+float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint lightIndex) {
+    if (pointShadowParameters.x < 0.5 || uint(pointShadowParameters.w + 0.5) != lightIndex) {
+        return 1.0;
+    }
+    const float3 delta = world - lightPosition;
+    const float3 absolute = abs(delta);
+    uint face = 0u;
+    if (absolute.x >= absolute.y && absolute.x >= absolute.z) {
+        face = delta.x >= 0.0 ? 0u : 1u;
+    } else if (absolute.y >= absolute.z) {
+        face = delta.y >= 0.0 ? 2u : 3u;
+    } else {
+        face = delta.z >= 0.0 ? 4u : 5u;
+    }
+    const float4 clip = mul(pointViewProjection[face], float4(world, 1.0));
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    const float3 ndc = clip.xyz / clip.w;
+    const float2 uv = ndc.xy * 0.5 + 0.5;
+    const float receiverDepth = ndc.z;
+    if (any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0)) ||
+        receiverDepth < 0.0 || receiverDepth > 1.0) {
+        return 1.0;
+    }
+    const float bias = max(pointShadowParameters.z, 0.0) +
+        max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
+    const float compare = receiverDepth - bias;
+    const float texel = pointShadowParameters.y;
+    float lit = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            const float2 sampleUv = uv + float2(x, y) * texel;
+            float stored = 1.0;
+            if (face == 0u) {
+                stored = pointShadowMap0.SampleLevel(shadowSampler, sampleUv, 0);
+            } else if (face == 1u) {
+                stored = pointShadowMap1.SampleLevel(shadowSampler, sampleUv, 0);
+            } else if (face == 2u) {
+                stored = pointShadowMap2.SampleLevel(shadowSampler, sampleUv, 0);
+            } else if (face == 3u) {
+                stored = pointShadowMap3.SampleLevel(shadowSampler, sampleUv, 0);
+            } else if (face == 4u) {
+                stored = pointShadowMap4.SampleLevel(shadowSampler, sampleUv, 0);
+            } else {
+                stored = pointShadowMap5.SampleLevel(shadowSampler, sampleUv, 0);
+            }
+            lit += compare <= stored ? 1.0 : 0.0;
+        }
+    }
+    return lit / 9.0;
+}
+
+// Split-sum BRDF integration fit, matching `Material::integrateBrdf` (Karis/UE4 §4).
+float2 integrateBrdf(float nDotV, float roughness) {
+    const float clampedV = clamp(nDotV, 0.0, 1.0);
+    const float clampedRoughness = clamp(roughness, 0.0, 1.0);
+    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+    const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+    const float4 r = clampedRoughness * c0 + c1;
+    const float a004 = min(r.x * r.x, exp2(-9.28 * clampedV)) * r.x + r.y;
+    return float2(-1.04, 1.04) * a004 + float2(r.z, r.w);
+}
+
 float3 srgbToLinear(float3 value) {
     // Base colour and emission are authored in sRGB; the lighting math is linear.
     return pow(saturate(value), 2.2);
@@ -243,7 +323,22 @@ float3 outputColour(float3 linearRadiance, uint hdr) {
     return linearToSrgb(linearRadiance);
 }
 
-float4 main(VsOutput input) : SV_Target {
+// The forward pass is an MRT producer: colour in attachment 0, the shading normal (world-space,
+// encoded into [0, 1]) in attachment 1 for SSAO and any later screen-space pass.
+struct FragmentOutput {
+    float4 colour : SV_Target0;
+    float4 normal : SV_Target1;
+};
+
+FragmentOutput makeOutput(float3 linearRadiance, float3 normal, uint hdr, float opacity) {
+    FragmentOutput output;
+    output.colour = float4(outputColour(linearRadiance, hdr), opacity);
+    const float3 encoded = normalize(normal) * 0.5 + 0.5;
+    output.normal = float4(encoded, 1.0);
+    return output;
+}
+
+FragmentOutput main(VsOutput input) {
     const float3 baseSample = srgbToLinear(baseColourTexture.Sample(baseSampler, input.uv).rgb);
     const float3 albedo = saturate(surface.baseColour.rgb * baseSample * input.colour.rgb);
     const float opacity = saturate(surface.baseColour.a * input.colour.a);
@@ -264,7 +359,7 @@ float4 main(VsOutput input) : SV_Target {
     if (surface.flags.x != 0) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
-        return float4(outputColour(albedo + emissive, surface.flags.w), opacity);
+        return makeOutput(albedo + emissive, normalize(input.normal), surface.flags.w, opacity);
     }
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
@@ -301,12 +396,30 @@ float4 main(VsOutput input) : SV_Target {
     // environment, which a single directional map does not describe - `Material::shade` says the
     // same, and `[shading]` pins both sides.
     const float visibility = shadowVisibility(input.worldPosition, nDotL);
+    const float lambert = pow(nDotL, kLambertExponent);
 
-    // A small upward bias in the ambient term. A constant ambient value is what makes an interior
-    // look like a flat texture: ceilings and floors receive the same fill as walls, so the normal
-    // map has nothing to modulate. This is still one uniform term, just shaped by the world normal.
-    const float3 ambientLighting = ambient.rgb * (0.75 + 0.35 * shadingN.y);
-    float3 radiance = albedo * (1.0 - metallic) * ambientLighting * occlusion;
+    // Skybox-driven IBL: the diffuse term samples a high mip of the sky cube along the normal
+    // (an inexpensive irradiance approximation), and the specular term samples the reflection
+    // vector at a roughness-selected mip with the split-sum BRDF fit. When no sky cube is bound
+    // (`environmentParameters.x == 0`) the legacy constant-ambient fallback remains.
+    float3 ambientRadiance;
+    if (environmentParameters.x > 0.5) {
+        const float3 skyIrradiance = environmentCube.SampleLevel(
+            environmentSampler, shadingN, environmentParameters.z).rgb;
+        const float3 reflection = reflect(-v, shadingN);
+        const float3 prefiltered = environmentCube.SampleLevel(
+            environmentSampler, reflection, roughness * environmentParameters.w).rgb;
+        const float2 brdf = integrateBrdf(nDotV, roughness);
+        const float3 diffuseIbl = albedo * (1.0 - metallic) * skyIrradiance *
+            environmentParameters.y;
+        const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) *
+            environmentParameters.y;
+        ambientRadiance = diffuseIbl + specularIbl;
+    } else {
+        ambientRadiance = albedo * (1.0 - metallic) *
+            ambient.rgb * (0.75 + 0.35 * shadingN.y);
+    }
+    float3 radiance = ambientRadiance * occlusion;
     if (nDotL > 0.0 && nDotV > 0.0) {
         const float d = distributionGgx(nDotH, alpha);
         const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
@@ -314,8 +427,9 @@ float4 main(VsOutput input) : SV_Target {
         const float3 specular = f * (d * vis);
         // (1 - F) is the energy split: what the specular lobe reflects is not re-emitted diffusely.
         const float3 diffuse =
-            (1.0 - f) * (1.0 - metallic) * albedo * (kPiInverse * pow(nDotL, kLambertExponent));
-        radiance += (diffuse + specular) * (nDotL * visibility * lightColour.rgb);
+            (1.0 - f) * (1.0 - metallic) * albedo * kPiInverse;
+        radiance += diffuse * (lambert * visibility * lightColour.rgb) +
+            specular * (nDotL * visibility * lightColour.rgb);
     }
 
     // Point/spot lights. Mode 2 reads the GPU compute lists; mode 1 reads the legacy RGBA8 map;
@@ -394,6 +508,9 @@ float4 main(VsOutput input) : SV_Target {
                 attenuation *= coneT * coneT * (3.0 - 2.0 * coneT);
             }
             attenuation *= spotVisibility(input.worldPosition, lightNdotL, index);
+        } else {
+            attenuation *= pointVisibility(input.worldPosition, positionRange.xyz,
+                lightNdotL, index);
         }
         const float3 halfVector = normalize(v + lightDirection);
         const float lightNdotV = saturate(dot(shadingN, v));
@@ -404,16 +521,75 @@ float4 main(VsOutput input) : SV_Target {
         const float3 lightFresnel = fresnelSchlick(lightVdotH, f0);
         const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility);
         const float3 lightDiffuse = (1.0 - lightFresnel) * (1.0 - metallic) * albedo *
-            (kPiInverse * lightNdotL);
+            kPiInverse;
         const float3 intensity = colourIntensity.rgb * positionRange.w;
-        radiance += (lightDiffuse + lightSpecular) *
-            (lightNdotL * attenuation * intensity);
+        const float lightLambert = pow(lightNdotL, kLambertExponent);
+        radiance += lightDiffuse * (lightLambert * attenuation * intensity) +
+            lightSpecular * (lightNdotL * attenuation * intensity);
+    }
+    // Rectangular area lights: representative-point diffuse plus the same GGX specular lobe
+    // evaluated at the closest emitter point, weighted by the exact rectangle solid angle.
+    // This is the shader-consumable half of `Material::AreaLight`; a full 64x64 LTC table can
+    // replace the representative point without changing the block or callers.
+    for (uint areaIndex = 0; areaIndex < areaCount.x; ++areaIndex) {
+        const float4 positionWidth = areaPositionWidth[areaIndex];
+        const float4 rightHeight = areaRightHeight[areaIndex];
+        const float4 upValue = areaUp[areaIndex];
+        const float4 colourValue = areaColour[areaIndex];
+        const float3 centre = positionWidth.xyz;
+        const float3 right = normalize(rightHeight.xyz);
+        const float3 up = normalize(upValue.xyz);
+        const float halfWidth = 0.5 * positionWidth.w;
+        const float halfHeight = 0.5 * rightHeight.w;
+        const float3 offset = input.worldPosition - centre;
+        const float s = clamp(dot(offset, right), -halfWidth, halfWidth);
+        const float t = clamp(dot(offset, up), -halfHeight, halfHeight);
+        const float3 closest = centre + right * s + up * t;
+        const float3 toLight = closest - input.worldPosition;
+        const float areaDistance = length(toLight);
+        if (areaDistance <= 1e-6) {
+            continue;
+        }
+        const float3 areaDirection = toLight / areaDistance;
+        const float areaNdotL = saturate(dot(shadingN, areaDirection));
+        if (areaNdotL <= 0.0) {
+            continue;
+        }
+        // Van Oosterom-Strackee solid angle of the four corners.
+        const float3 c0 = centre - right * halfWidth - up * halfHeight - input.worldPosition;
+        const float3 c1 = centre + right * halfWidth - up * halfHeight - input.worldPosition;
+        const float3 c2 = centre + right * halfWidth + up * halfHeight - input.worldPosition;
+        const float3 c3 = centre - right * halfWidth + up * halfHeight - input.worldPosition;
+        float solidAngle = 0.0;
+        const float3 corners[4] = { c0, c1, c2, c3 };
+        [unroll] for (int edge = 0; edge < 4; ++edge) {
+            const float3 a = corners[edge];
+            const float3 b = corners[(edge + 1) % 4];
+            const float denominator = max(length(a) * length(b), 1e-6);
+            solidAngle += acos(clamp(dot(a, b) / denominator, -1.0, 1.0));
+        }
+        solidAngle = abs(solidAngle);
+        if (solidAngle <= 1e-6) {
+            continue;
+        }
+        const float3 areaHalf = normalize(v + areaDirection);
+        const float areaNdotV = saturate(dot(shadingN, v));
+        const float areaNdotH = saturate(dot(shadingN, areaHalf));
+        const float areaVdotH = saturate(dot(v, areaHalf));
+        const float areaDistribution = distributionGgx(areaNdotH, alpha);
+        const float areaVisibility = visibilitySmithGgx(areaNdotV, areaNdotL, alpha);
+        const float3 areaFresnel = fresnelSchlick(areaVdotH, f0);
+        const float3 areaSpecular = areaFresnel * (areaDistribution * areaVisibility);
+        const float3 areaDiffuse = (1.0 - areaFresnel) * (1.0 - metallic) * albedo *
+            kPiInverse;
+        radiance += (areaDiffuse + areaSpecular) *
+            (areaNdotL * solidAngle * colourValue.rgb);
     }
     // A very soft distance haze. It is deliberately weaker than a full fog model: the authored
     // Sponza is an interior, and the point is to separate receding bays, not to hide geometry.
     const float fogDistance = length(cameraPosition.xyz - input.worldPosition);
     const float fogAmount = saturate((1.0 - exp(-fogDistance * fogParameters.a)) * 0.35);
     radiance = lerp(radiance + emissive, fogParameters.rgb, fogAmount);
-    return float4(outputColour(radiance, surface.flags.w), opacity);
+    return makeOutput(radiance, shadingN, surface.flags.w, opacity);
 }
 

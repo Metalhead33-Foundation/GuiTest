@@ -89,6 +89,37 @@ TEST_CASE("A directional shadow map projects and filters a depth image", "[shado
 	CHECK(map.visibility(glm::fvec3(1000.0f), 1.0f) == Catch::Approx(1.0f));
 }
 
+TEST_CASE("A point shadow map writes six face cameras into the frame block",
+		"[shadow][point]")
+{
+	PointShadowMap map;
+	CHECK_FALSE(map.isValid());
+	PointShadowMapDescription description;
+	description.resolution = 512;
+	description.position = glm::vec3(1.0f, 2.0f, 3.0f);
+	description.range = 10.0f;
+	map.configure(description);
+	REQUIRE(map.isValid());
+
+	FrameUniforms frame;
+	map.applyTo(frame, 4u);
+	CHECK(frame.pointShadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.pointShadowParameters.y == Catch::Approx(1.0f / 512.0f));
+	CHECK(frame.pointShadowParameters.w == Catch::Approx(4.0f));
+	for (std::size_t face = 0; face < 6; ++face) {
+		CHECK(frame.pointViewProjection[face] == map.viewProjection(face));
+		CHECK(frame.pointViewProjection[face] != glm::mat4(1.0f));
+	}
+	// Opposite faces look in opposite directions: a point in front of +X must project in front of
+	// the +X camera and behind the -X camera.
+	const glm::vec4 world(description.position.x + 4.0f, description.position.y,
+		description.position.z, 1.0f);
+	const glm::vec4 positive = frame.pointViewProjection[0] * world;
+	const glm::vec4 negative = frame.pointViewProjection[1] * world;
+	CHECK(positive.w > 0.0f);
+	CHECK(negative.w < 0.0f);
+}
+
 TEST_CASE("A spot shadow map writes its perspective camera into the frame block", "[shadow][lotte]")
 {
 	SpotShadowMapDescription description;

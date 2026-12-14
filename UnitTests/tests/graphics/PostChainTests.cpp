@@ -234,6 +234,9 @@ TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passe
 	// The scene keeps radiance, so the target is half-float and has somewhere to write depth.
 	CHECK(chain.sceneTarget().description().colorFormat == Kld::TextureFormat::RGBA16F);
 	CHECK(chain.sceneTarget().description().depth);
+	// The forward pass writes colour (0) and shading normal (1) into the scene target.
+	CHECK(chain.sceneTarget().colorAttachmentCount() == 2);
+	CHECK(chain.sceneTarget().colorImage(1).id() != 0);
 	CHECK(chain.ldrTarget().description().colorFormat == Kld::TextureFormat::RGBA8U);
 	CHECK_FALSE(chain.ldrTarget().description().depth);
 

@@ -3,6 +3,7 @@
 // without changing the shading architecture. The output is the AO-modulated linear scene colour.
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
+[[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
 [[vk::binding(0, 1)]] SamplerState aoSampler : register(s0);
 
 [[vk::binding(0, 0)]] cbuffer AoConstants : register(b0) {
@@ -31,6 +32,10 @@ float4 main(VsOutput input) : SV_Target {
         return float4(sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb, 1.0);
     }
     const float3 centreWorld = worldAt(input.uv, centreDepth);
+    const float4 normalSample = sceneNormal.SampleLevel(aoSampler, sampleUv, 0);
+    const float3 rawNormal = normalSample.rgb * 2.0 - 1.0;
+    const float3 centreNormal = dot(rawNormal, rawNormal) > 1e-6
+        ? normalize(rawNormal) : float3(0.0, 1.0, 0.0);
 
     // A low-discrepancy spiral in screen space. Twelve taps is the cheapest setting that does not
     // turn a straight wall into a visible grid of bands.
@@ -56,8 +61,16 @@ float4 main(VsOutput input) : SV_Target {
             continue;
         }
         const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
-        const float distance = length(neighbourWorld - centreWorld);
-        occlusion += saturate(1.0 - distance / max(radius * 0.02, 0.01));
+        const float3 toNeighbour = neighbourWorld - centreWorld;
+        const float distance = length(toNeighbour);
+        // Normal-oriented hemisphere test: an occluder has to sit in front of the tangent plane
+        // (the same side as the surface normal). Depth-only AO darkened flat walls and columns
+        // where a grazing neighbour was on the wrong side of the plane; the G-buffer normal
+        // removes that halo and keeps the contact shadow only where geometry actually covers it.
+        const float hemisphere = saturate(dot(centreNormal,
+            toNeighbour / max(distance, 1e-5)));
+        const float falloff = saturate(1.0 - distance / max(radius * 0.035, 0.01));
+        occlusion += hemisphere * falloff;
     }
     const float ao = saturate(1.0 - parameters.y * occlusion / float(sampleCount));
     const float3 colour = sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb;

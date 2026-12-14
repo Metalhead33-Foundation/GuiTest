@@ -285,6 +285,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the spot shadow target could not be created");
 		return view;
 	}
+	Lotte::Gfx::RenderTargetDescription pointShadowDescription = shadowDescription;
+	pointShadowDescription.width = 512;
+	pointShadowDescription.height = 512;
+	for (Lotte::Gfx::RenderTarget& target : view->pointShadowTargets_) {
+		target = Lotte::Gfx::RenderTarget::create(context.resources(), pointShadowDescription);
+		if (!target.isValid()) {
+			view->fail("a point shadow target could not be created");
+			return view;
+		}
+	}
 	view->clusterMap_ = Lotte::Gfx::WriteableTexture2D::create(context.resources(), 16, 8 * 24);
 	if (!view->clusterMap_.isValid()) {
 		view->fail("the cluster light map could not be created");
@@ -318,7 +328,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->camera_->pitch = 0.1956f;
 	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.4f, 0.85f, 0.3f, 0.0f));
 	view->frame_.lightColour = glm::fvec4(2.5f, 2.4f, 2.2f, 0.0f);
-	view->frame_.ambient = glm::fvec4(0.50f, 0.54f, 0.62f, 0.0f);
+	view->frame_.ambient = glm::fvec4(0.04f, 0.05f, 0.07f, 0.0f);
 	view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0035f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
 
@@ -715,6 +725,7 @@ void GltfSceneView::collectLights()
 {
 	lights_ = Lotte::Gfx::PunctualLightBlock {};
 	spotLightIndex_ = Lotte::Material::NoIndex;
+	pointLightIndex_ = Lotte::Material::NoIndex;
 	std::uint32_t punctual = 0;
 	bool authored = false;
 	for (const Source& source : sources_)
@@ -803,8 +814,32 @@ void GltfSceneView::collectLights()
 				visit(root, glm::mat4(1.0f), visit);
 	}
 	lights_.count.x = punctual;
-	Sandbox::log("Scene: %u punctual light(s), %s", punctual,
-		authored ? "authored" : "fixture fallback");
+	// Snapshot the first point light for the six-face cube shadow pass. The shader selects it by
+	// `pointShadowParameters.w` and picks the face from the direction to the receiver.
+	for (std::uint32_t index = 0; index < punctual; ++index) {
+		if (lights_.directionKind[index].w <= 0.5f) {
+			Lotte::Gfx::PointShadowMapDescription point;
+			point.resolution = 512;
+			point.position = glm::vec3(lights_.positionRange[index]);
+			point.range = lights_.colourIntensity[index].w > 0.0f
+				? lights_.colourIntensity[index].w : 8.0f;
+			pointShadowMap_.configure(point);
+			pointLightIndex_ = index;
+			break;
+		}
+	}
+	// One authored rectangular area light keeps the LTC/representative-point path live in the
+	// demo scene: a warm ceiling panel over the central bay. It is deliberately modest so the
+	// sun and the skybox remain the primary lighting.
+	if (Lotte::Gfx::MaxAreaLights > 0u) {
+		lights_.areaPositionWidth[0] = glm::fvec4(0.0f, 5.5f, 0.0f, 3.0f);
+		lights_.areaRightHeight[0] = glm::fvec4(1.0f, 0.0f, 0.0f, 3.0f);
+		lights_.areaUp[0] = glm::fvec4(0.0f, 0.0f, 1.0f, 0.0f);
+		lights_.areaColour[0] = glm::fvec4(0.70f, 0.42f, 0.20f, 0.0f);
+		lights_.areaCount.x = 1u;
+	}
+	Sandbox::log("Scene: %u punctual light(s), %u area light(s), %s", punctual,
+		lights_.areaCount.x, authored ? "authored" : "fixture fallback");
 
 	// A SUN is always available: the hand-authored fallback above guarantees a direction, and the
 	// shadow target is already created. The map's centre covers Sponza's playable interior; the
@@ -1437,6 +1472,15 @@ void GltfSceneView::render()
 	camera.setPerspective(camera_->fovY, aspect, 0.1f, 16384.0f);
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+	if (skyCube_.id() != 0) {
+		pass_.setEnvironmentTexture(skyCube_.id());
+		// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
+		// specular samples the same chain at roughness * 9.
+		frame_.environmentParameters = glm::fvec4(1.0f, 0.65f, 6.0f, 9.0f);
+	} else {
+		pass_.setEnvironmentTexture(0);
+		frame_.environmentParameters = glm::fvec4(0.0f, 1.0f, 6.0f, 9.0f);
+	}
 
 	// Three camera-following, texel-snapped cascades share separate 1024 depth targets. The shader
 	// selects by view distance; the split distances travel in `shadowCascadeSplits`.
@@ -1476,6 +1520,18 @@ void GltfSceneView::render()
 	} else {
 		frame_.spotShadowParameters = glm::fvec4(0.0f);
 		pass_.setSpotShadowTexture(0);
+	}
+	if (pointShadowMap_.isValid() && pointLightIndex_ != Lotte::Material::NoIndex) {
+		pointShadowMap_.applyTo(frame_, pointLightIndex_);
+		std::array<Kld::HandleId, 6> pointMaps {};
+		for (std::size_t face = 0; face < pointShadowTargets_.size(); ++face) {
+			pointMaps[face] = pointShadowTargets_[face].isValid()
+				? pointShadowTargets_[face].depthImage().id() : Kld::HandleId{ 0 };
+		}
+		pass_.setPointShadowTextures(pointMaps);
+	} else {
+		frame_.pointShadowParameters = glm::fvec4(0.0f);
+		pass_.setPointShadowTextures({});
 	}
 
 	// A render pass is a state change, not a stack. The host restores depth/blend for the GUI after
@@ -1589,6 +1645,36 @@ void GltfSceneView::render()
 			Lotte::Gfx::RenderPassScope clearPass = spotShadowTarget_.beginPass(commands,
 				clearShadow);
 			(void)clearPass;
+		}
+	}
+	if (pointShadowMap_.isValid()) {
+		for (std::size_t face = 0; face < pointShadowTargets_.size(); ++face) {
+			const Lotte::Gfx::RenderTarget& target = pointShadowTargets_[face];
+			if (!target.isValid())
+				continue;
+			bool firstFace = true;
+			for (const auto& holder : draws_) {
+				const MaterialDraw& draw = *holder;
+				if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
+					continue;
+				const MeshView mesh = draw.uploaded->view(*draw.mesh);
+				for (const DrawItem& item : draw.items) {
+					Lotte::Gfx::RenderPassOptions shadowOptions;
+					shadowOptions.clearColor = firstFace;
+					shadowOptions.clearDepth = firstFace;
+					shadowPass_.record(target, pointShadowMap_.viewProjection(face), mesh,
+						item.range, shadowOptions);
+					firstFace = false;
+				}
+			}
+			if (firstFace) {
+				Lotte::Gfx::RenderPassOptions clearShadow;
+				clearShadow.clearColor = true;
+				clearShadow.clearDepth = true;
+				Lotte::Gfx::RenderPassScope clearPass = target.beginPass(commands,
+					clearShadow);
+				(void)clearPass;
+			}
 		}
 	}
 	};

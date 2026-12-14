@@ -27,6 +27,9 @@
     column_major float4x4 spotViewProjection;
     float4 spotShadowParameters;
     float4 fogParameters;
+    float4 environmentParameters;
+    column_major float4x4 pointViewProjection[6];
+    float4 pointShadowParameters;
 };
 
 struct VsInput {

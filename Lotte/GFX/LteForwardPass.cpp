@@ -23,7 +23,10 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.shadowCascadeSplits == right.shadowCascadeSplits &&
 		left.spotViewProjection == right.spotViewProjection &&
 		left.spotShadowParameters == right.spotShadowParameters &&
-		left.fogParameters == right.fogParameters;
+		left.fogParameters == right.fogParameters &&
+		left.environmentParameters == right.environmentParameters &&
+		left.pointViewProjection == right.pointViewProjection &&
+		left.pointShadowParameters == right.pointShadowParameters;
 }
 
 /// @brief True when two surface blocks carry the same values.
@@ -75,7 +78,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 10> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 17> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -102,14 +105,31 @@ struct ForwardPass::Layout {
 		// First spot light's depth image.
 		Kld::SampledTextureBindingLayout { 9, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
+		// Environment cubemap for sky IBL.
+		Kld::SampledTextureBindingLayout { 10, Kld::TextureBindingType::TextureCube, 1,
+										   Kld::ShaderStage::Fragment },
+		// First point light's six cube-shadow faces.
+		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 15, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 16, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
 	} };
-	std::array<Kld::SamplerBindingLayout, 6> samplers { {
+	std::array<Kld::SamplerBindingLayout, 7> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 2, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 3, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 4, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 5, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 6, 1, Kld::ShaderStage::Fragment },
 	} };
 	/**
 	 * @brief The optional joint-palette storage block: one `mat4` per joint, read by the vertex
@@ -201,6 +221,25 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// turn a tiled wall into blocks the size of its texels.
 	pass.baseSampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR, Kld::SamplerWrapping::REPEAT);
+	pass.environmentSampler_ =
+		factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
+				      Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	// One black 1x1 cube keeps the environment binding valid even when the caller has no sky.
+	{
+		static const std::array<std::uint8_t, 4> blackFace { 0u, 0u, 0u, 255u };
+		Lotte::Texture cube = Lotte::KldOopDetail::createTextureCube(
+			factory.commands(), Kld::TextureFormat::RGBA8U, 1, false, 1);
+		const std::array<Kld::TextureCubeFace, 6> faces {
+			Kld::TextureCubeFace::PositiveX, Kld::TextureCubeFace::NegativeX,
+			Kld::TextureCubeFace::PositiveY, Kld::TextureCubeFace::NegativeY,
+			Kld::TextureCubeFace::PositiveZ, Kld::TextureCubeFace::NegativeZ,
+		};
+		for (const Kld::TextureCubeFace face : faces) {
+			cube.updateCubeFace(face, Kld::TextureFormat::RGBA8U, 0, 0, 0, 1, 1,
+					    blackFace.data());
+		}
+		pass.environmentFallback_ = std::move(cube);
+	}
 	// One-word storage-buffer descriptors keep the declared cluster/palette bindings valid when
 	// the caller has no compute producer or no skin palette.
 	pass.clusterCountsFallback_ = factory.createBuffer(
@@ -408,6 +447,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	for (std::size_t index = 0; index < shadows.size(); ++index) {
 		shadows[index] = shadowTexture(shadowDepthMaps[index]);
 	}
+	// Materialise the shared fully-lit fallback before the pass opens: creating a texture inside
+	// a render pass is invalid, and a frame with no spot/point maps still needs a descriptor.
+	const Kld::HandleId depthFallback = shadowTexture(0);
 	const std::array<Kld::HandleId, 5> maps {
 		baseTexture(textures.baseColour),
 		whiteTexture(textures.metallicRoughness),
@@ -444,7 +486,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 8, shadows[2], Kld::TextureBindingType::Texture2D } } });
 	const Kld::HandleId spotShadow = spotShadowTexture_ != 0
-		? spotShadowTexture_ : shadowTexture(0);
+		? spotShadowTexture_ : depthFallback;
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 9, spotShadow, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, shadowSampler_.id() } } });
@@ -453,6 +495,20 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 			{ .opBindTexture = { slot + 1u, maps[slot], Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindSampler,
 			{ .opBindSampler = { slot + 1u, baseSampler_.id() } } });
+	}
+	// Environment cubemap (slot 10) and its sampler (slot 6). A zero handle binds the pass's
+	// black cube; `environmentParameters.x` selects the fallback term, so the fetch is still valid.
+	const Kld::HandleId environment = environmentTexture_ != 0
+		? environmentTexture_ : environmentFallback_.id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 10, environment, Kld::TextureBindingType::TextureCube } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6, environmentSampler_.id() } } });
+	// Six point-shadow depth faces. Each missing face gets the pass's 1.0 depth fallback.
+	for (std::uint32_t face = 0; face < pointShadowTextures_.size(); ++face) {
+		const Kld::HandleId faceShadow = pointShadowTextures_[face] != 0
+			? pointShadowTextures_[face] : depthFallback;
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 11u + face, faceShadow, Kld::TextureBindingType::Texture2D } } });
 	}
 	// Cluster light map. It is sampled with `Load`, so it needs a texture binding but no sampler;
 	// a zero handle uses the black fallback and `clusterGrid.w == 0` keeps the fallback loop.

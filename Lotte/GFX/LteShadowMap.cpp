@@ -2,6 +2,7 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -120,6 +121,39 @@ void SpotShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) cons
 {
 	frame.spotViewProjection = viewProjection;
 	frame.spotShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
+		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
+		std::max(desc.normalBias, 0.0f), float(lightIndex));
+}
+
+void PointShadowMap::configure(const PointShadowMapDescription& description)
+{
+	desc = description;
+	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
+	desc.range = std::max(desc.range, 0.01f);
+	desc.nearPlane = std::max(desc.nearPlane, 0.001f);
+	const std::array<glm::fvec3, 6> directions {
+		glm::fvec3(1.0f, 0.0f, 0.0f), glm::fvec3(-1.0f, 0.0f, 0.0f),
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, -1.0f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 1.0f), glm::fvec3(0.0f, 0.0f, -1.0f),
+	};
+	const std::array<glm::fvec3, 6> ups {
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, 1.0f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, -1.0f), glm::fvec3(0.0f, 0.0f, 1.0f),
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, 1.0f, 0.0f),
+	};
+	const glm::mat4 projection = glm::perspectiveRH_ZO(
+		glm::radians(90.0f), 1.0f, desc.nearPlane, desc.range);
+	for (std::size_t face = 0; face < 6; ++face) {
+		viewProjections[face] = projection *
+			glm::lookAt(desc.position, desc.position + directions[face], ups[face]);
+	}
+	valid_ = true;
+}
+
+void PointShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
+{
+	frame.pointViewProjection = viewProjections;
+	frame.pointShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
 		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
 		std::max(desc.normalBias, 0.0f), float(lightIndex));
 }

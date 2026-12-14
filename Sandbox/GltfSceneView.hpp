@@ -174,6 +174,10 @@ private:
 	Lotte::Gfx::RenderTarget spotShadowTarget_;
 	Lotte::Gfx::SpotShadowMap spotShadowMap_;
 	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
+	/// @brief First point light's six cube-shadow faces.
+	std::array<Lotte::Gfx::RenderTarget, 6> pointShadowTargets_;
+	Lotte::Gfx::PointShadowMap pointShadowMap_;
+	std::uint32_t pointLightIndex_ = Lotte::Material::NoIndex;
 	/// @brief CPU-assigned cluster light map: 16 x (8 x 24) RGBA8 texels.
 	Lotte::Gfx::WriteableTexture2D clusterMap_;
 	/// @brief GPU compute cluster assignment; used when the backend creates its pipeline.
