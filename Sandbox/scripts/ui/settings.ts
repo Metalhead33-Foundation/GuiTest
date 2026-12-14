@@ -48,8 +48,43 @@ export function toggleFullscreen(): void {
     setFullscreen(!fullscreen);
 }
 
-export function build(): void {
+/** Builds the Settings hub: Game and Graphics lead to their own pages, Back returns to the menu. */
+export function buildMenu(): void {
     const screen = Screens.screens.settings;
+    Screens.addLabel(screen, {
+        key: 'settings_title',
+        role: 'heading',
+        align: 'centre',
+        x: Layout.COLUMN_X,
+        y: 56,
+        width: Layout.BUTTON_WIDTH,
+        height: 64
+    });
+    Screens.addLabel(screen, {
+        key: 'settings_hint',
+        role: 'placeholder',
+        align: 'centre',
+        x: Layout.COLUMN_X,
+        y: 124,
+        width: Layout.BUTTON_WIDTH,
+        height: 32
+    });
+    const entries: { key: string; screen: string }[] = [
+        { key: 'menu_game', screen: 'settingsGame' },
+        { key: 'menu_graphics', screen: 'graphics' },
+        { key: 'menu_back', screen: 'menu' }
+    ];
+    let y = 182;
+    for (const entry of entries) {
+        Screens.addButton(screen, entry.key,
+            { x: Layout.COLUMN_X, y, width: Layout.BUTTON_WIDTH, height: Layout.BUTTON_HEIGHT },
+            { enabled: true, onClick: () => Screens.showScreen(entry.screen) });
+        y += Layout.ROW_PITCH;
+    }
+}
+
+export function build(): void {
+    const screen = Screens.screens.settingsGame;
     const rows: { label: string; field: Sound.VolumeField; look: 'wedge' | 'gold' | 'plain' }[] = [
         { label: 'settings_volume_master', field: 'master', look: 'wedge' },
         { label: 'settings_volume_music', field: 'music', look: 'gold' },
@@ -223,7 +258,7 @@ export function build(): void {
 // splitter. Keeping that order keeps the scene's widget list - and therefore a
 // headless `state` capture - identical.
 export function buildFooter(): void {
-    const screen = Screens.screens.settings;
+    const screen = Screens.screens.settingsGame;
     const nameY = Layout.FIRST_SETTINGS_ROW + 3 * Layout.SETTINGS_ROW_PITCH + COMBO_TALL + 56;
 
 
@@ -239,7 +274,7 @@ export function buildFooter(): void {
     });
     Screens.addButton(screen, 'menu_back',
         { x: Layout.COLUMN_X, y: nameY + 78, width: Layout.BUTTON_WIDTH, height: Layout.BUTTON_HEIGHT },
-        { enabled: true, onClick: () => Screens.showScreen('menu') });
+        { enabled: true, onClick: () => Screens.showScreen('settings') });
 
     // The splitter demo: two labelled panes and a draggable divider, filling the bottom
     // strip the rest of the layout leaves free. `tabStop: false` keeps the focus chain

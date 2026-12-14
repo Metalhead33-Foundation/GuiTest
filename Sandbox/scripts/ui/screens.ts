@@ -15,6 +15,7 @@ export interface Screen {
 export const screens: Record<string, Screen> = {
     menu: { widgets: [], labels: [] },
     settings: { widgets: [], labels: [] },
+    settingsGame: { widgets: [], labels: [] },
     graphics: { widgets: [], labels: [] },
     models: { widgets: [], labels: [] }
 };
@@ -35,8 +36,15 @@ export interface ButtonEntry {
     onClick?: () => void;
 }
 
+export interface ScreenButton {
+    button: GUI.Button;
+    caption: GUI.Label;
+    /** Enables or disables the button and switches its caption between active and muted. */
+    setEnabled(enabled: boolean): void;
+}
+
 export function addButton(screen: Screen, captionKey: string, rect: Rect,
-                          options: ButtonEntry = {}): GUI.Button {
+                          options: ButtonEntry = {}): ScreenButton {
     const enabled = options.enabled ?? true;
     const button = new GUI.Button({
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, enabled,
@@ -63,7 +71,14 @@ export function addButton(screen: Screen, captionKey: string, rect: Rect,
     };
     screen.widgets.push(button);
     screen.labels.push(caption);
-    return button;
+    return {
+        button,
+        caption,
+        setEnabled(value: boolean) {
+            button.enabled = value;
+            caption.setRole(value ? 'label' : 'placeholder');
+        }
+    };
 }
 
 export function addLabel(screen: Screen, options: GUI.LabelOptions): GUI.Label {

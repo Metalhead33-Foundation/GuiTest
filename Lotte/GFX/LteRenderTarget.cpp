@@ -140,6 +140,11 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 		factory_->retain(colorAttachments);
 		factory_->retain(descriptor);
 	}
+	// A render pass owns its clip rectangle. The GUI renderer and text pass leave the GL scissor
+	// test enabled with their last clip rectangle, so a target of another size (the 1024 shadow
+	// maps) would otherwise clear and draw only inside that unrelated rectangle. Reset it before
+	// the pass begins, so its clear is unclipped too; a pass that wants clipping sets it afterwards.
+	KldOopDetail::setScissor(commands, 0, 0, description_.width, description_.height);
 	KldOopDetail::beginRenderPass(commands, descriptor.get());
 	return RenderPassScope(commands);
 }

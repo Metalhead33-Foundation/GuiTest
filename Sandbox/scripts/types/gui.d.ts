@@ -40,6 +40,7 @@ export class Label {
     hidden: boolean;
     constructor(options: LabelOptions);
     box(x: number, y: number, width: number, height: number): void;
+    setRole(role: string): void;
     remove(): void;
 }
 

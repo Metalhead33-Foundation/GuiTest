@@ -323,6 +323,11 @@ std::optional<Lotte::Gui::ThemeAtlasBinding> GuiScene::resolveAtlas(std::string_
 	return binding;
 }
 
+void GuiScene::setBackgroundAtlas(std::string alias)
+{
+	backgroundAtlas_ = std::move(alias);
+}
+
 void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
 {
 	activeTheme = theme;
@@ -1146,6 +1151,36 @@ void GuiScene::update(float deltaSeconds)
 
 void GuiScene::render(Lotte::Gui::GuiRenderer& renderer)
 {
+	// The page background is the theme's stone tile, repeated at its native pixel size. It is
+	// drawn before every widget and skipped under a modal cover (the loading screen paints its
+	// own opaque backdrop, and the 3D scene does not render the interface at all).
+	if (!backgroundAtlas_.empty() && loadingOverlay == nullptr) {
+		const auto found = atlases.find(backgroundAtlas_);
+		if (found != atlases.end() && found->second.texture && found->second.texture->isValid()) {
+			const glm::fvec2 window = canvasViewport ? canvasViewport->resolution()
+				: glm::fvec2(1.0f);
+			const glm::fvec2 tile = glm::max(found->second.pixelSize, glm::fvec2(1.0f));
+			Lotte::Gui::GuiTextureBinding binding;
+			binding.texture = found->second.texture->handle();
+			for (float y = 0.0f; y < window.y; y += tile.y) {
+				for (float x = 0.0f; x < window.x; x += tile.x) {
+					const float width = std::min(tile.x, window.x - x);
+					const float height = std::min(tile.y, window.y - y);
+					if (width <= 0.0f || height <= 0.0f)
+						continue;
+					Lotte::Gui::ColouredTexturedQuad quad;
+					quad.topLeft = glm::fvec2(x, y);
+					quad.bottomRight = glm::fvec2(x + width, y + height);
+					quad.uv[0] = glm::fvec2(0.0f);
+					quad.uv[1] = glm::fvec2(width / tile.x, height / tile.y);
+					quad.binding = binding;
+					// Darken the tile so the gold captions and stone buttons keep their contrast.
+					quad.colour = glm::fvec4(0.52f, 0.56f, 0.64f, 1.0f);
+					renderer.render(quad);
+				}
+			}
+		}
+	}
 	Lotte::Gui::RenderList list;
 	// The root itself is part of the list; its `render()` is a no-op by design.
 	bool ringDrawn = false;

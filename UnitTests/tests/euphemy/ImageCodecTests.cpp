@@ -8,6 +8,7 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
+#include <Euphemy/Media/Image/EuphImageConvert.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
 #include <Euphemy/Media/Image/EuphTGA.hpp>
@@ -100,6 +101,31 @@ TEST_CASE("TGA survives an encode/decode round-trip", "[image][tga][roundtrip]")
 	REQUIRE(frame.height == testHeight);
 	REQUIRE(frame.data.size() == expected.size());
 	CHECK(std::vector<std::byte>(frame.data.begin(), frame.data.end()) == expected);
+}
+
+TEST_CASE("An indexed image expands through its palette to RGBA8", "[image][indexed]")
+{
+	using namespace Euph::Media::Image;
+	DecodeTarget target;
+	target.setFormat(Format::INDEXED);
+	Frame& frame = target.addFrame(2, 2);
+	frame.asDataSpan<std::uint8_t>()[0] = 0;
+	frame.asDataSpan<std::uint8_t>()[1] = 1;
+	frame.asDataSpan<std::uint8_t>()[2] = 1;
+	frame.asDataSpan<std::uint8_t>()[3] = 2;
+	Palette& palette = target.createPalette(Format::RGB8U, 3, -1);
+	std::span<std::uint8_t> colours(reinterpret_cast<std::uint8_t*>(palette.data.data()),
+		palette.data.size());
+	colours[0] = 255; colours[1] = 0; colours[2] = 0;
+	colours[3] = 0; colours[4] = 255; colours[5] = 0;
+	colours[6] = 0; colours[7] = 0; colours[8] = 255;
+
+	const std::optional<Image2D<PixelRGBA_U8>> converted = toRgba8(target);
+	REQUIRE(converted.has_value());
+	const std::span<const PixelRGBA_U8> pixels = converted->getPixels();
+	CHECK(pixels[0].r == 255); CHECK(pixels[0].g == 0); CHECK(pixels[0].a == 255);
+	CHECK(pixels[1].g == 255);
+	CHECK(pixels[3].b == 255);
 }
 
 TEST_CASE("Encoded images are stable across repeated round-trips", "[image][png][tga][roundtrip]")

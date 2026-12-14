@@ -16,6 +16,7 @@ export interface GameSection {
     readonly fModVolume?: number;
     readonly sSongPath?: string;
     readonly sPlayerName?: string;
+    readonly sScene?: string;
 }
 
 export interface GraphicsSection {

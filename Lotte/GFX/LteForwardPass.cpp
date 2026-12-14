@@ -374,10 +374,11 @@ Kld::HandleId ForwardPass::baseTexture(Kld::HandleId baseColourTexture)
 		// exactly what it did before this binding existed.
 		// `RGBA8U` rather than a float format: this is a colour, it is 4 bytes, and every backend
 		// in this tree has an 8-bit RGBA path - a float fallback would be a format question asked
-		// of the device for no benefit.
-		baseFallbackData_ = std::make_shared<glm::fvec4>(1.0f, 1.0f, 1.0f, 1.0f);
-		std::uint8_t white[4] { 255u, 255u, 255u, 255u };
-		baseFallback_.emplace(factory_->createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1, white));
+		// of the device for no benefit. The pixels are static storage because the create command
+		// keeps the pointer until the frame submits.
+		static const std::array<std::uint8_t, 4> white { 255u, 255u, 255u, 255u };
+		baseFallback_.emplace(factory_->createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1,
+			white.data()));
 	}
 	return baseFallback_->id();
 }

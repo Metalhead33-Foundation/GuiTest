@@ -73,6 +73,36 @@ struct SceneCamera;
 /** @brief A glTF scene rendered into an offscreen colour/depth target. */
 class GltfSceneView : public Lotte::Gfx::RenderSurface {
 public:
+	/** @brief One glTF document and the sidecar buffers it needs, aligned by glTF buffer index. */
+	struct SceneSource {
+		/** @brief Human label used in logs and errors. */
+		std::string label;
+		/** @brief Virtual directory the document and its image URIs resolve against (trailing slash). */
+		std::string directory;
+		/** @brief Virtual path of the `.gltf` document. */
+		std::string document;
+		/** @brief Virtual path per glTF buffer; an empty entry means an embedded/data-URI buffer. */
+		std::vector<std::string> buffers;
+	};
+	/** @brief One selectable scene: Sponza (two sources) or one glTF-Sample-Assets model. */
+	struct SceneDescription {
+		/** @brief Name shown in the scene selector. */
+		std::string name;
+		/** @brief Documents to load together. */
+		std::vector<SceneSource> sources;
+		/** @brief True for the hand-tuned Sponza demo (camera, sun balance, area-light fixture). */
+		bool sponza = false;
+	};
+
+	/**
+	 * @brief Enumerates the selectable scenes, with Sponza first.
+	 * @param io Mounted virtual filesystem.
+	 * @param root Virtual directory holding the glTF-Sample-Assets `Models` tree.
+	 * @return The Sponza demo followed by every model directory that carries a `glTF/*.gltf`.
+	 */
+	[[nodiscard]] static std::vector<SceneDescription> discoverScenes(Elv::Io::System& io,
+		const std::string& root = "/gltf_samples/Models");
+
 	/** @brief One loading-screen snapshot. */
 	struct Progress {
 		float fraction = 0.0f;
@@ -103,11 +133,12 @@ public:
 	 * @param io PhysFS-backed virtual filesystem; must outlive the view.
 	 * @param width,height Initial target size.
 	 * @param textureLimit Maximum decoded 3D-texture extent; the quality setting caps it.
+	 * @param scene Scene description from @ref discoverScenes.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
-		std::uint32_t textureLimit = 1024u);
+		std::uint32_t textureLimit, const SceneDescription& scene);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -134,6 +165,10 @@ public:
 	[[nodiscard]] const SceneCamera& camera() const noexcept { return *camera_; }
 	[[nodiscard]] std::uint32_t triangles() const noexcept { return triangles_; }
 	[[nodiscard]] std::size_t drawCount() const noexcept { return draws_.size(); }
+	/** @brief Name of the loaded scene, for the loading cover and status line. */
+	[[nodiscard]] const std::string& sceneName() const noexcept { return sceneName_; }
+	/** @brief Suggested walk speed in world units per second for this scene's scale. */
+	[[nodiscard]] float moveSpeed() const noexcept { return moveSpeed_; }
 
 
 private:
@@ -194,6 +229,15 @@ private:
 	std::string error_;
 	std::uint64_t revision_ = 1u;
 	std::uint32_t triangles_ = 0;
+	std::string sceneName_ = "Sponza Demo";
+	bool sponza_ = true;
+	float moveSpeed_ = 16.0f;
+	float nearPlane_ = 0.1f;
+	float farPlane_ = 16384.0f;
+	float cascadeFarPlane_ = 80.0f;
+	float environmentIntensity_ = 0.3f;
+	float aoWorldRadius_ = 2.5f;
+	float aoBias_ = 0.02f;
 
 	Euph::Asset::AssetCatalog catalog_;
 	Euph::Asset::ResourceRegistry cpuRegistry_;
@@ -230,7 +274,8 @@ private:
 	Euph::Asset::AssetId nextAssetId_ = 1;
 
 	void addSource(const std::string& label, const std::string& directory,
-		const std::string& document, const std::string& binary);
+		const std::string& document, const std::vector<std::string>& buffers);
+	void frameScene();
 	void requestSources();
 	void parseSources();
 	void createDrawsAndBuildUnits();

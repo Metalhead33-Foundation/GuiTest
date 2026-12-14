@@ -233,11 +233,17 @@ private:
 	int pendingCaptureDelay = 0;
 
 	/** @brief What the demonstration level view is doing. */
-	enum class SceneState : std::uint8_t { None, Loading, Playing };
-	/// @brief The state of the demonstration view. */
+	enum class SceneState : std::uint8_t { None, Loading, Playing, Paused };
+	/// @brief The state of the demonstration view.
 	SceneState sceneState = SceneState::None;
-	/// @brief The status line shown while the scene is open. */
+	/// @brief The status line shown while the scene is open.
 	std::string sceneStatus;
+	/// @brief The scene list discovered from the mounted glTF-Sample-Assets tree, Sponza first.
+	std::vector<Sandbox::GltfSceneView::SceneDescription> scenes_;
+	/// @brief Names mirrored into `ScriptHost::sceneNames` for the selector.
+	std::vector<std::string> sceneNames_;
+	/// @brief Display name of the currently selected/loading scene.
+	std::string sceneTitle_ = "Sponza Demo";
 	/// @brief A small offscreen scene used by the F3 nested-surface demo.
 	std::shared_ptr<Sandbox::SceneView> nestedScene;
 	/// @brief The GUI view that presents @ref nestedScene.
@@ -264,10 +270,27 @@ private:
 	/// @brief Shift held: the camera moves faster. */
 	bool levelFast = false;
 
-	/** @brief Opens the empty 3D scene and hands it the camera controls. */
-	void startScene();
+	/** @brief FPS accumulator: time and frames since the last display update. */
+	float fpsWindowSeconds_ = 0.0f;
+	/// @brief Last displayed frames per second; starts at zero before the first window closes.
+	float fpsDisplay_ = 0.0f;
+	/// @brief Laid-out HUD text, rendered alongside @ref sampleLayout.
+	Lotte::Text::TextLayout fpsLayout_;
+	/// @brief Window pixel size @ref fpsLayout_ was positioned for.
+	glm::uvec2 fpsLayoutPixels_ = glm::uvec2(0u);
+	/// @brief True when the FPS caption or its position must be laid out again.
+	bool fpsLayoutDirty_ = true;
+
+	/** @brief Opens the selected scene and hands it the camera controls. */
+	bool startScene(const std::string& sceneName);
 	/** @brief Leaves the scene and clears its status text. */
 	void stopScene();
+	/** @brief Parks the running scene behind the menu; Continue resumes it. */
+	void pauseScene();
+	/** @brief Returns from the menu to the parked scene. */
+	bool resumeScene();
+	/** @brief Rebuilds the top-right FPS text layout. */
+	void rebuildFpsLayout();
 	/** @brief Creates and installs the modal loading cover. */
 	void showLoadingScreen();
 	/** @brief Removes and drops the loading cover. */

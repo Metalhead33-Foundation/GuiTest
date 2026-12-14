@@ -279,6 +279,7 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 	REQUIRE(ops.size() > before);
 
 	const std::vector<Kld::Opcode> expected {
+		Kld::Opcode::SetScissor,
 		Kld::Opcode::BeginRenderPass,
 		Kld::Opcode::SetViewport,
 		Kld::Opcode::BindPipeline,

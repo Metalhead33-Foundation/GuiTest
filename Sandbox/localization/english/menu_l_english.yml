@@ -7,6 +7,8 @@
 l_english:
  menu_title:0 "Sandbox"
  menu_new_game:0 "New Game"
+ menu_continue_game:0 "Continue Game"
+ menu_scene:0 "Scene"
  menu_load_game:0 "Load Game"
  menu_settings:0 "Settings"
  menu_settings_tooltip:0 "Open the settings screen."
@@ -56,3 +58,4 @@ l_english:
  models_truncate:0 "Truncate to the viewport"
  models_remove_step:0 "Remove the + step"
  credits_thanks:0 "Thank you for playing."
+ hud_fps:0 "$fps$ FPS"

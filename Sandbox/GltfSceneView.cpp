@@ -16,6 +16,7 @@
 #include <Euphemy/Media/Image/EuphImageConvert.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
 #include <Kaldi/KldCommandBuffer.hpp>
+#include <nlohmann/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cctype>
@@ -62,6 +63,47 @@ std::string extensionOf(const std::string& path)
 	std::transform(extension.begin(), extension.end(), extension.begin(),
 		[](unsigned char character) { return static_cast<char>(std::tolower(character)); });
 	return extension;
+}
+
+/** @brief Reads a whole virtual file as UTF-8 text, or an empty string when unreadable. */
+std::string readVirtualText(Elv::Io::System& io, const std::string& path)
+{
+	try {
+		Elv::Io::uDevice file = io.openUnique(path.c_str(), Elv::Io::Mode::READ);
+		if (!file || !file->isValid())
+			return {};
+		const std::vector<char> bytes = file->readAllAsVector<char>();
+		return std::string(bytes.begin(), bytes.end());
+	} catch (const std::exception&) {
+		return {};
+	}
+}
+
+/** @brief Resolves a glTF relative URI against a directory that ends with a separator. */
+std::string resolveRelativeUri(const std::string& directory, const std::string& uri)
+{
+	if (uri.empty() || uri.rfind("data:", 0) == 0 || uri.rfind("http:", 0) == 0
+		|| uri.rfind("https:", 0) == 0)
+		return {};
+	std::string path = uri;
+	std::replace(path.begin(), path.end(), '\\', '/');
+	while (path.rfind("./", 0) == 0)
+		path.erase(0, 2);
+	if (!path.empty() && path.front() == '/')
+		return path;
+	return directory + path;
+}
+
+/** @brief Names of the virtual directory @p path, sorted; empty when it does not exist. */
+std::vector<std::string> listDirectory(Elv::Io::System& io, const std::string& path)
+{
+	std::vector<std::string> names;
+	if (!io.isDirectory(path.c_str()))
+		return names;
+	io.enumerate(path.c_str(), false,
+		[&names](const char* name) { names.emplace_back(name); });
+	std::sort(names.begin(), names.end());
+	return names;
 }
 
 /** @brief A bounded RGBA8 image, used for the first-load texture policy. */
@@ -200,14 +242,90 @@ bool GltfSceneView::isValid() const noexcept
 		&& !progress_.failed;
 }
 
+std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::Io::System& io,
+	const std::string& root)
+{
+	std::vector<SceneDescription> scenes;
+	SceneDescription sponza;
+	sponza.name = "Sponza Demo";
+	sponza.sponza = true;
+	sponza.sources.push_back(SceneSource{ "New Sponza", "/main_sponza/",
+		"/main_sponza/NewSponza_Main_glTF_003.gltf",
+		{ "/main_sponza/NewSponza_Main_glTF_003.bin" } });
+	sponza.sources.push_back(SceneSource{ "Sponza Curtains", "/pkg_a_curtains/",
+		"/pkg_a_curtains/NewSponza_Curtains_glTF.gltf",
+		{ "/pkg_a_curtains/NewSponza_Curtains_glTF.bin" } });
+	scenes.push_back(std::move(sponza));
+
+	std::string base = root;
+	while (base.size() > 1u && base.back() == '/')
+		base.pop_back();
+	for (const std::string& name : listDirectory(io, base)) {
+		const std::string modelDirectory = base + "/" + name;
+		if (!io.isDirectory(modelDirectory.c_str()))
+			continue;
+		std::string gltfDirectory = modelDirectory + "/glTF";
+		if (!io.isDirectory(gltfDirectory.c_str()))
+			gltfDirectory = modelDirectory;
+		std::string documentName;
+		for (const std::string& file : listDirectory(io, gltfDirectory)) {
+			if (extensionOf(file) == "gltf") {
+				documentName = file;
+				break;
+			}
+		}
+		if (documentName.empty())
+			continue;
+		const std::string directory = gltfDirectory + "/";
+		const std::string document = directory + documentName;
+
+		std::vector<std::string> buffers;
+		const std::string text = readVirtualText(io, document);
+		bool parsed = false;
+		if (!text.empty()) {
+			try {
+				const nlohmann::json documentJson = nlohmann::json::parse(text);
+				const auto buffersJson = documentJson.find("buffers");
+				if (buffersJson != documentJson.end() && buffersJson->is_array()) {
+					for (const nlohmann::json& buffer : *buffersJson) {
+						std::string path;
+						if (buffer.contains("uri") && buffer["uri"].is_string()) {
+							path = resolveRelativeUri(directory, buffer["uri"].get<std::string>());
+						}
+						buffers.push_back(std::move(path));
+					}
+					parsed = true;
+				}
+			} catch (const std::exception&) {
+				parsed = false;
+			}
+		}
+		if (!parsed) {
+			for (const std::string& file : listDirectory(io, gltfDirectory)) {
+				if (extensionOf(file) == "bin") {
+					buffers.push_back(directory + file);
+					break;
+				}
+			}
+		}
+		SceneDescription scene;
+		scene.name = name;
+		scene.sources.push_back(SceneSource{ name, directory, document, std::move(buffers) });
+		scenes.push_back(std::move(scene));
+	}
+	return scenes;
+}
+
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
-	std::uint32_t textureLimit)
+	std::uint32_t textureLimit, const SceneDescription& scene)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
+	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
+	view->sponza_ = scene.sponza;
 	if (view->textureLimit_ > 1024u) {
 		// 2K+ textures are 4x the decoded bytes. Raise the scene budgets so the quality setting
 		// actually loads instead of stopping at the 768 MiB default with a missing-texture frame.
@@ -233,8 +351,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.aoEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
-	hdrDescription.ao.bias = 0.02f;
-	hdrDescription.ao.worldRadius = 2.5f;
+	hdrDescription.ao.bias = view->aoBias_;
+	hdrDescription.ao.worldRadius = view->aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
@@ -325,10 +443,12 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->buildFrameGraph();
 
 	view->camera_ = std::make_unique<SceneCamera>();
-	view->camera_->position = glm::fvec3(-8.80743f, 1.592219f, -0.858258f);
-	view->camera_->fovY = 1.021226f;
-	view->camera_->yaw = 1.7574f;
-	view->camera_->pitch = 0.1956f;
+	if (view->sponza_) {
+		view->camera_->position = glm::fvec3(-8.80743f, 1.592219f, -0.858258f);
+		view->camera_->fovY = 1.021226f;
+		view->camera_->yaw = 1.7574f;
+		view->camera_->pitch = 0.1956f;
+	}
 	// Sky-to-floor fallback sun: the glTF SUN node has intensity zero, so it must not overwrite
 	// this fallback, and its stored rotation corresponds to roughly this high sky direction once
 	// converted from glTF's emission convention to "towards the light".
@@ -341,6 +461,17 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->frame_.ambient = glm::fvec4(0.04f, 0.05f, 0.07f, 0.85f);
 	view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0035f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
+	if (!view->sponza_) {
+		// The Sample Assets are isolated, usually white-ish PBR objects, not a dark stone
+		// interior: a moderate sun against a full-strength sky keeps their materials readable
+		// without the Sponza-only exposure and shadowed-ambient balance.
+		view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.45f, 0.80f, -0.35f, 0.0f));
+		view->frame_.lightColour = glm::fvec4(3.2f, 3.1f, 2.9f, 0.0f);
+		view->frame_.ambient = glm::fvec4(0.05f, 0.06f, 0.08f, 0.0f);
+		view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0f);
+		view->environmentIntensity_ = 0.65f;
+		view->grade_.exposure = 1.0f;
+	}
 
 	view->residency_.setBudget(Euph::Asset::BudgetKind::CpuBytes, view->cpuBudget_);
 	view->residency_.setBudget(Euph::Asset::BudgetKind::IoInflightBytes, 512ull << 20);
@@ -349,12 +480,9 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 
 	// The source paths are the ones `main.cpp` mounts. Keeping them here rather than in the
 	// windowing layer makes the scene self-describing and keeps the shell unaware of PhysFS.
-	view->addSource("New Sponza", "/main_sponza/",
-		"/main_sponza/NewSponza_Main_glTF_003.gltf",
-		"/main_sponza/NewSponza_Main_glTF_003.bin");
-	view->addSource("Sponza Curtains", "/pkg_a_curtains/",
-		"/pkg_a_curtains/NewSponza_Curtains_glTF.gltf",
-		"/pkg_a_curtains/NewSponza_Curtains_glTF.bin");
+	for (const SceneSource& source : scene.sources) {
+		view->addSource(source.label, source.directory, source.document, source.buffers);
+	}
 
 	Euph::Asset::StreamingSchedulerOptions options;
 	options.maxIoJobs = 2;
@@ -416,9 +544,10 @@ struct GltfSceneView::Source {
 	std::string label;
 	std::string directory;
 	std::string documentPath;
-	std::string binaryPath;
+	/// @brief One entry per glTF buffer; empty path/id means an embedded or data-URI buffer.
+	std::vector<std::string> binaryPaths;
+	std::vector<Euph::Asset::AssetId> binaryIds;
 	Euph::Asset::AssetId documentId = 0;
-	Euph::Asset::AssetId binaryId = 0;
 	Lotte::Asset::GltfAsset asset;
 	bool parsed = false;
 };
@@ -469,7 +598,10 @@ void GltfSceneView::requestSources()
 {
 	for (const Source& source : sources_) {
 		scheduler_->request(source.documentId, Euph::Asset::StreamPriority { 10 });
-		scheduler_->request(source.binaryId, Euph::Asset::StreamPriority { 10 });
+		for (Euph::Asset::AssetId binaryId : source.binaryIds) {
+			if (binaryId != 0)
+				scheduler_->request(binaryId, Euph::Asset::StreamPriority { 10 });
+		}
 	}
 }
 
@@ -484,15 +616,13 @@ void GltfSceneView::fail(std::string message)
 }
 
 void GltfSceneView::addSource(const std::string& label, const std::string& directory,
-	const std::string& document, const std::string& binary)
+	const std::string& document, const std::vector<std::string>& buffers)
 {
 	Source source;
 	source.label = label;
 	source.directory = directory;
 	source.documentPath = document;
-	source.binaryPath = binary;
 	source.documentId = nextAssetId_++;
-	source.binaryId = nextAssetId_++;
 
 	Euph::Asset::AssetRecord documentRecord;
 	documentRecord.id = source.documentId;
@@ -500,11 +630,19 @@ void GltfSceneView::addSource(const std::string& label, const std::string& direc
 	documentRecord.type = "gltf";
 	catalog_.addRecord(std::move(documentRecord));
 
-	Euph::Asset::AssetRecord binaryRecord;
-	binaryRecord.id = source.binaryId;
-	binaryRecord.path = binary;
-	binaryRecord.type = "bin";
-	catalog_.addRecord(std::move(binaryRecord));
+	source.binaryPaths = buffers;
+	source.binaryIds.resize(buffers.size(), 0);
+	for (std::size_t index = 0; index < buffers.size(); ++index) {
+		if (buffers[index].empty())
+			continue;
+		const Euph::Asset::AssetId id = nextAssetId_++;
+		source.binaryIds[index] = id;
+		Euph::Asset::AssetRecord binaryRecord;
+		binaryRecord.id = id;
+		binaryRecord.path = buffers[index];
+		binaryRecord.type = "bin";
+		catalog_.addRecord(std::move(binaryRecord));
+	}
 
 	sources_.push_back(std::move(source));
 }
@@ -571,23 +709,31 @@ void GltfSceneView::parseSources()
 {
 	for (Source& source : sources_) {
 		const Euph::Asset::ResidencyState documentState = cpuRegistry_.state(source.documentId);
-		const Euph::Asset::ResidencyState binaryState = cpuRegistry_.state(source.binaryId);
-		if (documentState == Euph::Asset::ResidencyState::Failed
-			|| binaryState == Euph::Asset::ResidencyState::Failed) {
+		if (documentState == Euph::Asset::ResidencyState::Failed) {
 			fail(source.label + ": a source file failed to load");
 			return;
 		}
-		if (documentState != Euph::Asset::ResidencyState::Resident
-			|| binaryState != Euph::Asset::ResidencyState::Resident) {
+		if (documentState != Euph::Asset::ResidencyState::Resident) {
 			fail(source.label + ": source files are not resident");
 			return;
+		}
+		for (Euph::Asset::AssetId binaryId : source.binaryIds) {
+			if (binaryId == 0)
+				continue;
+			const Euph::Asset::ResidencyState binaryState = cpuRegistry_.state(binaryId);
+			if (binaryState == Euph::Asset::ResidencyState::Failed) {
+				fail(source.label + ": a source file failed to load");
+				return;
+			}
+			if (binaryState != Euph::Asset::ResidencyState::Resident) {
+				fail(source.label + ": source files are not resident");
+				return;
+			}
 		}
 
 		const Euph::Asset::ResidentPayload* documentPayload =
 			cpuRegistry_.payload(source.documentId);
-		const Euph::Asset::ResidentPayload* binaryPayload =
-			cpuRegistry_.payload(source.binaryId);
-		if (!documentPayload || !binaryPayload || !documentPayload->data || !binaryPayload->data) {
+		if (!documentPayload || !documentPayload->data) {
 			fail(source.label + ": a retained source payload disappeared");
 			return;
 		}
@@ -607,18 +753,29 @@ void GltfSceneView::parseSources()
 		source.asset = std::move(imported.asset);
 
 		// The JSON importer deliberately does not fetch an external .bin through a virtual
-		// filesystem it does not own. The runtime already fetched it, so move the bytes into the
-		// asset and release the registry's copy.
-		const auto binaryBytes =
-			std::static_pointer_cast<std::vector<std::byte>>(binaryPayload->data);
-		if (!binaryBytes) {
-			fail(source.label + ": the .bin is not a byte payload");
-			return;
+		// filesystem it does not own. The runtime already fetched every sidecar; move each
+		// payload into its buffer slot and release the registry's copy.
+		if (source.asset.buffers.size() < source.binaryIds.size())
+			source.asset.buffers.resize(source.binaryIds.size());
+		for (std::size_t index = 0; index < source.binaryIds.size(); ++index) {
+			const Euph::Asset::AssetId binaryId = source.binaryIds[index];
+			if (binaryId == 0)
+				continue;
+			const Euph::Asset::ResidentPayload* binaryPayload = cpuRegistry_.payload(binaryId);
+			if (!binaryPayload || !binaryPayload->data) {
+				fail(source.label + ": a .bin payload disappeared");
+				return;
+			}
+			const auto binaryBytes =
+				std::static_pointer_cast<std::vector<std::byte>>(binaryPayload->data);
+			if (!binaryBytes) {
+				fail(source.label + ": the .bin is not a byte payload");
+				return;
+			}
+			source.asset.buffers[index] = std::move(*binaryBytes);
+			cpuRegistry_.clearPayload(binaryId);
 		}
-		source.asset.buffers.resize(1);
-		source.asset.buffers[0] = std::move(*binaryBytes);
 		cpuRegistry_.clearPayload(source.documentId);
-		cpuRegistry_.clearPayload(source.binaryId);
 		source.parsed = true;
 		Sandbox::log("glTF: '%s' %zu mesh(es), %zu material(s), %zu texture(s)", source.label.c_str(),
 			source.asset.meshes.size(), source.asset.materials.size(),
@@ -842,9 +999,10 @@ void GltfSceneView::collectLights()
 		}
 	}
 	// One authored rectangular area light keeps the LTC/representative-point path live in the
-	// demo scene: a warm ceiling panel over the central bay. It is deliberately modest so the
-	// sun and the skybox remain the primary lighting.
-	if (Lotte::Gfx::MaxAreaLights > 0u) {
+	// Sponza demo: a warm ceiling panel over the central bay. It is deliberately modest so the
+	// sun and the skybox remain the primary lighting. Other models must not inherit a fixture
+	// floating at Sponza's coordinates.
+	if (sponza_ && Lotte::Gfx::MaxAreaLights > 0u) {
 		lights_.areaPositionWidth[0] = glm::fvec4(0.0f, 5.5f, 0.0f, 3.0f);
 		lights_.areaRightHeight[0] = glm::fvec4(1.0f, 0.0f, 0.0f, 3.0f);
 		lights_.areaUp[0] = glm::fvec4(0.0f, 0.0f, 1.0f, 0.0f);
@@ -860,11 +1018,11 @@ void GltfSceneView::collectLights()
 	Lotte::Gfx::DirectionalShadowMapDescription shadowDescription;
 	shadowDescription.resolution = 1024;
 	shadowDescription.lightDirection = glm::vec3(frame_.lightDirection);
-	shadowDescription.centre = glm::vec3(0.0f, 4.0f, 0.0f);
-	shadowDescription.radius = 24.0f;
-	shadowDescription.distance = 48.0f;
+	shadowDescription.centre = sponza_ ? glm::vec3(0.0f, 4.0f, 0.0f) : glm::vec3(0.0f);
+	shadowDescription.radius = sponza_ ? 24.0f : 10.0f;
+	shadowDescription.distance = shadowDescription.radius * 2.0f;
 	shadowDescription.nearPlane = 0.1f;
-	shadowDescription.farPlane = 128.0f;
+	shadowDescription.farPlane = shadowDescription.radius * 5.0f + 8.0f;
 	for (Lotte::Gfx::DirectionalShadowMap& map : shadowMaps_) {
 		map.configure(shadowDescription);
 		map.applyTo(frame_, 0u);
@@ -971,6 +1129,58 @@ void GltfSceneView::buildOneUnit()
 	}
 }
 
+void GltfSceneView::frameScene()
+{
+	if (sponza_ || !camera_)
+		return;
+	Elv::Util::Aabb bounds;
+	for (const auto& holder : draws_) {
+		if (!holder)
+			continue;
+		for (const DrawItem& item : holder->items) {
+			if (!item.bounds.isEmpty())
+				bounds.unionWith(item.bounds);
+		}
+	}
+	if (bounds.isEmpty()) {
+		Sandbox::log("Scene '%s': no bounds; keeping the fallback camera", sceneName_.c_str());
+		return;
+	}
+	const glm::vec3 centre = bounds.centre();
+	const float radius = std::max(glm::length(bounds.halfExtent()), 0.001f);
+	// Three-quarter front view, slightly above: the conventional product-viewer angle.
+	const glm::vec3 viewDirection = glm::normalize(glm::vec3(0.42f, 0.32f, 1.0f));
+	const glm::vec3 forward = -viewDirection;
+	const float aspect = target_.height() > 0
+		? float(target_.width()) / float(target_.height()) : 1.0f;
+	camera_->fovY = 1.0f;
+	const float halfFovY = camera_->fovY * 0.5f;
+	const float halfFovX = std::atan(std::tan(halfFovY) * aspect);
+	const float halfFov = std::min(halfFovY, halfFovX);
+	const float distance = radius / std::max(std::sin(halfFov), 0.05f) * 1.15f;
+	camera_->pitch = std::clamp(std::asin(forward.y), -kPitchLimit, kPitchLimit);
+	camera_->yaw = std::atan2(forward.x, -forward.z);
+	camera_->position = centre - forward * distance;
+	nearPlane_ = std::max(radius * 0.005f, 0.005f);
+	farPlane_ = std::max(radius * 200.0f, 100.0f);
+	moveSpeed_ = std::max(radius * 0.5f, 0.2f);
+	cascadeFarPlane_ = distance + radius * 2.0f;
+	// SSAO's world-space falloff and bias are scene-scale measurements. Sponza's 2.5-unit
+	// contact radius would cover a whole Sample Asset cube and darken all indirect light to
+	// black; scale both with the bounds radius instead.
+	aoWorldRadius_ = std::clamp(radius * 0.12f, 0.02f, 2.5f);
+	aoBias_ = aoWorldRadius_ * 0.008f;
+	if (hdr_) {
+		Lotte::Gfx::SsaoSettings ao = hdr_->description().ao;
+		ao.worldRadius = aoWorldRadius_;
+		ao.bias = aoBias_;
+		hdr_->setSsaoSettings(ao);
+	}
+	Sandbox::log("Scene '%s': bounds radius %.3f, camera %.3f units away, near %.3f far %.1f",
+		sceneName_.c_str(), double(radius), double(distance), double(nearPlane_),
+		double(farPlane_));
+}
+
 void GltfSceneView::uploadGeometry()
 {
 	if (geometryUploaded_)
@@ -1014,7 +1224,11 @@ void GltfSceneView::pumpGpu()
 			continue;
 		const Euph::Asset::ResidencyState state = cpuRegistry_.state(texture.id);
 		if (state == Euph::Asset::ResidencyState::Failed) {
-			texture.failed = true;
+			if (!texture.failed) {
+				Sandbox::log("glTF texture failed (pump): %s (%s)", texture.path.c_str(),
+					cpuRegistry_.failureMessage(texture.id).c_str());
+				texture.failed = true;
+			}
 			continue;
 		}
 		if (state != Euph::Asset::ResidencyState::Resident
@@ -1047,8 +1261,13 @@ void GltfSceneView::updateProgress()
 {
 	std::size_t sourcesDone = 0;
 	for (const Source& source : sources_) {
-		if (cpuRegistry_.state(source.documentId) == Euph::Asset::ResidencyState::Resident
-			&& cpuRegistry_.state(source.binaryId) == Euph::Asset::ResidencyState::Resident)
+		bool resident = cpuRegistry_.state(source.documentId) == Euph::Asset::ResidencyState::Resident;
+		for (Euph::Asset::AssetId binaryId : source.binaryIds) {
+			if (binaryId != 0
+				&& cpuRegistry_.state(binaryId) != Euph::Asset::ResidencyState::Resident)
+				resident = false;
+		}
+		if (resident)
 			++sourcesDone;
 	}
 	std::size_t residentTextures = 0;
@@ -1090,7 +1309,7 @@ void GltfSceneView::updateProgress()
 	progress_.gpuBudget = gpuBudget_;
 	switch (phase_) {
 	case Phase::Reading:
-		progress_.stage = "Reading Sponza documents";
+		progress_.stage = "Reading " + sceneName_ + " documents";
 		break;
 	case Phase::Parsing:
 		progress_.stage = "Parsing glTF";
@@ -1132,14 +1351,22 @@ void GltfSceneView::update(float deltaSeconds)
 	if (phase_ == Phase::Reading) {
 		bool ready = true;
 		for (const Source& source : sources_) {
-			if (cpuRegistry_.state(source.documentId) == Euph::Asset::ResidencyState::Failed
-				|| cpuRegistry_.state(source.binaryId) == Euph::Asset::ResidencyState::Failed) {
+			if (cpuRegistry_.state(source.documentId) == Euph::Asset::ResidencyState::Failed) {
 				fail(source.label + ": source loading failed");
 				return;
 			}
-			if (cpuRegistry_.state(source.documentId) != Euph::Asset::ResidencyState::Resident
-				|| cpuRegistry_.state(source.binaryId) != Euph::Asset::ResidencyState::Resident)
+			if (cpuRegistry_.state(source.documentId) != Euph::Asset::ResidencyState::Resident)
 				ready = false;
+			for (Euph::Asset::AssetId binaryId : source.binaryIds) {
+				if (binaryId == 0)
+					continue;
+				if (cpuRegistry_.state(binaryId) == Euph::Asset::ResidencyState::Failed) {
+					fail(source.label + ": source loading failed");
+					return;
+				}
+				if (cpuRegistry_.state(binaryId) != Euph::Asset::ResidencyState::Resident)
+					ready = false;
+			}
 		}
 		if (ready)
 			phase_ = Phase::Parsing;
@@ -1167,6 +1394,15 @@ void GltfSceneView::update(float deltaSeconds)
 				if (holder->mesh && holder->mesh->hasOpenSubmesh())
 					holder->mesh->closeSubmesh();
 			}
+			// `buildOneUnit` fills each node's own item bounds; the parent fold in
+			// `createDrawsAndBuildUnits` runs before any geometry exists, so fold again now that
+			// the bounds are real. This is what lets subtree culling and the auto-framed camera
+			// see a whole hierarchy's extent.
+			for (auto node = sceneNodes_.rbegin(); node != sceneNodes_.rend(); ++node) {
+				if (node->parent < sceneNodes_.size() && !node->bounds.isEmpty())
+					sceneNodes_[node->parent].bounds.unionWith(node->bounds);
+			}
+			frameScene();
 			phase_ = Phase::Uploading;
 		}
 		updateProgress();
@@ -1465,8 +1701,8 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.aoEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
-	hdrDescription.ao.bias = 0.02f;
-	hdrDescription.ao.worldRadius = 2.5f;
+	hdrDescription.ao.bias = aoBias_;
+	hdrDescription.ao.worldRadius = aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
@@ -1484,7 +1720,7 @@ void GltfSceneView::render()
 	const glm::fvec3 eye = camera_->position;
 	camera.lookAt(eye, eye + camera_->forward(), camera_->up());
 	const float aspect = float(target_.width()) / float(target_.height() > 0 ? target_.height() : 1);
-	camera.setPerspective(camera_->fovY, aspect, 0.1f, 16384.0f);
+	camera.setPerspective(camera_->fovY, aspect, nearPlane_, farPlane_);
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
 	grade_.grainFrame = animFrame_++;
@@ -1493,7 +1729,7 @@ void GltfSceneView::render()
 		// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
 		// specular samples the same chain at roughness * 9. The intensity (0.3) keeps the sky
 		// ambient well below the direct sun so the shadowed side aisles read as shade.
-		frame_.environmentParameters = glm::fvec4(1.0f, 0.3f, 6.0f, 9.0f);
+		frame_.environmentParameters = glm::fvec4(1.0f, environmentIntensity_, 6.0f, 9.0f);
 	} else {
 		pass_.setEnvironmentTexture(0);
 		frame_.environmentParameters = glm::fvec4(0.0f, 1.0f, 6.0f, 9.0f);
@@ -1505,10 +1741,12 @@ void GltfSceneView::render()
 	cascadeView.view = camera.viewMatrix();
 	cascadeView.fovYRadians = camera_->fovY;
 	cascadeView.aspect = aspect;
-	cascadeView.nearPlane = 0.1f;
-	cascadeView.farPlane = 80.0f;
+	cascadeView.nearPlane = nearPlane_;
+	cascadeView.farPlane = cascadeFarPlane_;
 	Lotte::Gfx::CascadeSettings cascadeSettings;
-	cascadeSettings.count = 3;
+	// Sponza needs three camera-following cascades for its long corridor; an isolated Sample
+	// Asset fits comfortably in one box covering the whole auto-framed view.
+	cascadeSettings.count = sponza_ ? 3 : 1;
 	cascadeSettings.resolution = 1024;
 	const std::vector<Lotte::Gfx::Cascade> cascades =
 		Lotte::Gfx::computeCascades(cascadeView, glm::vec3(frame_.lightDirection),

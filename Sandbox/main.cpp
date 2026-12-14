@@ -114,6 +114,7 @@ int main(int argc, char *argv[])
 			{ "/home/legacy/blenda/pkg_a_curtains.zip",              "/"      },
 			{ "/home/legacy/blenda/pkg_f_flood1.zip",                "/"      },
 			{ "/home/legacy/blenda/buddha.zip",                      "/"      },
+			{ "/home/legacy/blenda/glTF-Sample-Assets",              "/gltf_samples" },
 			{ "/home/legacy/blenda/SBS - Cloudy Skyboxes - Cubemap/Cubemap", "/skybox/cloudy" },
 			{ "/home/legacy/blenda/SBS - Planet Surface Skyboxes - Cubemap/Cubemap", "/skybox/planet" },
 			{ "/home/legacy/blenda/SBS - Seamless Sky Backgrounds - 512x512/512x512", "/skybox/seamless" },

@@ -141,5 +141,5 @@ export function build(): void {
     Screens.addButton(screen, 'menu_back',
         { x: Layout.COLUMN_X, y: textureY + 132, width: Layout.BUTTON_WIDTH,
           height: Layout.BUTTON_HEIGHT },
-        { enabled: true, onClick: () => Screens.showScreen('menu') });
+        { enabled: true, onClick: () => Screens.showScreen('settings') });
 }

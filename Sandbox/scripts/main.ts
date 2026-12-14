@@ -20,6 +20,7 @@
 // against the resource root (`audio/sound` is `scripts/audio/sound.js`).
 
 import Localization = require('Localization');
+import System = require('System');
 import * as Sound from './audio/sound';
 import * as Screens from './ui/screens';
 import * as Menu from './ui/menu';
@@ -34,7 +35,12 @@ print(`Module paths: ${ModulePath.describeModulePath()}`);
 
 Sound.initialise();
 
+// The theme's stone tile is the menu background; the shell suppresses it while the 3D
+// scene is playing and under the loading cover.
+System.setBackground('BACKGROUND');
+
 Menu.build();
+Settings.buildMenu();
 Settings.build();
 Graphics.build();
 Models.build();

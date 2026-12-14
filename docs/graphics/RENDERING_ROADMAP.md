@@ -2,16 +2,18 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 6 — 2026-12-09). **Documentation only.** It plans the feature
+Status: roadmap note (revision 7 — 2026-12-14). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
 waits for (§3), and says which of the five shader targets constrains it. Revision 4 recorded the
 skinned draw, the shadow map's CPU/pass half, the frame graph's barrier/alias/cull plan and the
 sRGB/alpha-test surface work; revision 5 recorded the forward shader's shadow binding and the
-tier-2 HDR chain (bloom, tonemap + CLUT, one-pass AA) as built; **revision 6 is the seam sweep**:
+tier-2 HDR chain (bloom, tonemap + CLUT, one-pass AA) as built; revision 6 was the seam sweep:
 every non-rejected family in §5 now has a named home in the tree, placed as a header with a CPU
 reference and a test or - where a seam would be a promise nobody can keep yet - written down as
-"named, not placed" with the reason. §10 is the inventory.
+"named, not placed" with the reason. Revision 7 records the render-pass scissor reset that keeps
+shadow-map clears whole when the GUI/text pass leaves a window-sized clip rectangle behind, plus
+the Sandbox's scene picker across the mounted glTF sample assets. §10 is the inventory.
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
 The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
@@ -96,6 +98,12 @@ for exactly that description. The same seam owns antialiasing: Kaldi already has
 image creation op and `OpResolveImage2D`, but no Lotte pass records either, so "does the scene
 target resolve to a texture or straight to the swapchain?" is a `RenderTarget` decision rather
 than a shader one (§5.7).
+
+The pass also owns its clip rectangle: `RenderTarget::beginPass` records a scissor covering the
+whole framebuffer before the render pass begins. The GUI renderer and text pass leave the GL
+scissor test enabled with their last clip rectangle, so a shadow-map target of another size would
+otherwise clear and draw only inside that window-sized rectangle; `[rendertarget][gfx]` pins the
+ordering (scissor before `BeginRenderPass`).
 
 ### 3.3 A surface function
 

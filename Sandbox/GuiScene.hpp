@@ -404,6 +404,18 @@ public:
 	std::optional<Lotte::Gui::ThemeAtlasBinding> resolveAtlas(std::string_view alias) const;
 
 	/**
+	 * @brief Tiles one of the scene's theme atlases behind every widget.
+	 * @param alias Theme atlas alias (for example `BACKGROUND`), or empty to disable.
+	 *
+	 * The menu uses this for the theme's stone tile. The background is painted only while the
+	 * interface is drawn and is suppressed under a modal loading overlay, so it never appears
+	 * over the 3D scene.
+	 */
+	void setBackgroundAtlas(std::string alias);
+	/** @brief Alias of the background atlas, or empty when none is set. */
+	const std::string& backgroundAtlas() const noexcept { return backgroundAtlas_; }
+
+	/**
 	 * @brief Selects the theme new and existing widgets are drawn through.
 	 * @param theme Theme to adopt; null clears it. The caller keeps ownership.
 	 */
@@ -738,6 +750,8 @@ private:
 	std::map<std::string, AtlasEntry> atlases;
 	/** @brief Theme widgets are drawn through, or null. */
 	const Lotte::Gui::Theme* activeTheme = nullptr;
+	/** @brief Theme atlas alias tiled behind the page, or empty for a flat background. */
+	std::string backgroundAtlas_;
 	/** @brief Canvas-to-window mapping; never null. */
 	std::shared_ptr<Lotte::Gui::GuiViewport> canvasViewport;
 	/** @brief A widget and the canvas rectangle it was placed with. */

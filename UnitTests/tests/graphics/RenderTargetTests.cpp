@@ -195,6 +195,35 @@ TEST_CASE("A depth attachment is enabled and cleared when asked", "[rendertarget
 	CHECK(descriptor->depthStencilAttachment.clearDepth == Catch::Approx(0.0f));
 }
 
+TEST_CASE("A render pass resets the scissor to its own framebuffer", "[rendertarget][gfx]")
+{
+	// The GUI and text passes leave the GL scissor test enabled with their last clip rectangle.
+	// A later target with other dimensions (a 1024 shadow map, for example) must not inherit it:
+	// every pass starts with a scissor covering the whole framebuffer, recorded before the clear.
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	const Lotte::Gfx::RenderTarget target =
+		Lotte::Gfx::RenderTarget::create(factory, descriptionFor(320, 200));
+	REQUIRE(target.isValid());
+	{
+		Lotte::Gfx::RenderPassScope pass = target.beginPass(commands);
+	}
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const auto scissor = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::SetScissor;
+	});
+	const auto begin = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::BeginRenderPass;
+	});
+	REQUIRE(scissor != ops.end());
+	REQUIRE(begin != ops.end());
+	CHECK(scissor < begin);
+	CHECK(scissor->opt.opSetScissor.x == 0);
+	CHECK(scissor->opt.opSetScissor.y == 0);
+	CHECK(scissor->opt.opSetScissor.width == 320u);
+	CHECK(scissor->opt.opSetScissor.height == 200u);
+}
+
 TEST_CASE("A render target refuses an empty description", "[rendertarget][gfx]")
 {
 	Lotte::CommandBuffer commands;

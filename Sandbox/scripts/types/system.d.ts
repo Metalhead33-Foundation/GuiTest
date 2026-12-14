@@ -33,7 +33,14 @@ declare const System: {
     loadTexture(path: string): Texture;
     setRichText(mml: string, options?: RichTextOptions): void;
     textStyle(options: TextStyleOptions): TextStyle;
-    newGame(): void;
+    /** Selectable scene names, with the Sponza demo first. */
+    scenes(): string[];
+    /** Starts a scene by name; returns false when it could not be created. */
+    newGame(scene?: string): boolean;
+    /** Resumes the paused 3D scene; returns false when there is no game to continue. */
+    continueGame(): boolean;
+    /** Tiles a theme atlas behind the menu; an empty string clears it. */
+    setBackground(alias: string): void;
     quit(): void;
     setConfig(section: string, key: string, value: string | number | boolean): void;
     setFullscreen(value: boolean): void;

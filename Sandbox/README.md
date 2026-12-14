@@ -98,14 +98,27 @@ The script sources are **TypeScript**, compiled offline into the CommonJS module
 localization and canvas helpers, `audio/` owns the click sound, the music and the three
 volumes, `ui/` builds the menu, the settings screen, the models screen and the menu bar, and
 `scripts/types/*.d.ts` is the handwritten declaration of the native surface (`GUI`,
-`System`, `Audio`, `CONFIG`, `Localization`, `IO`, `random`, `print`). The menu (New Game,
-Load Game, Settings, Credits, Exit, Graphics), its localization keys, the settings screen with its
-three volume sliders, its resolution drop-down, its fullscreen check box and its
-player-name field, the Graphics screen with its renderer and texture-quality drop-downs, the
-persistent Game/View/Help menu bar with submenus, the tooltip on the
-Settings button and the splitter are declared in those modules; the engine half only
-provides services, and `GameSystem` contains neither a caption nor a demo song path, a
-volume or an MML string.
+`System`, `Audio`, `CONFIG`, `Localization`, `IO`, `random`, `print`). The main menu (a scene
+picker, New Game, Continue Game, Load Game, Settings, Credits, Exit), its localization keys, the
+Settings hub (Game, Graphics, Back) with the Game page's three volume sliders, its resolution
+drop-down, its fullscreen check box and its player-name field, the Graphics page with its
+renderer and texture-quality drop-downs, the persistent Game/View/Help menu bar with submenus,
+the tooltip on the Settings button and the splitter are declared in those modules; the engine
+half only provides services, and `GameSystem` contains neither a caption nor a demo song path, a
+volume or an MML string. The main menu and the paused menu sit on the tiled theme stone
+background (`System.setBackground('BACKGROUND')`, drawn behind the widgets and skipped under the
+loading cover), and the live scene overlays a smoothed frames-per-second readout top-right
+(`hud_fps`), so the picker and the demo controls have a visible home without adding another
+screen.
+
+`Game > sScene` stores the scene chosen from the picker. The list comes from `System.scenes()`:
+`GltfSceneView::discoverScenes` puts **Sponza Demo** first and then every mounted
+`glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or directly in the model
+folder), parsing each document's buffer list so multi-buffer and data-URI models load as well as
+single-buffer ones. `Continue Game` starts disabled and becomes enabled only after New Game
+actually creates a scene; Esc pauses the running scene instead of destroying it, the menu comes
+back with Continue enabled, and Esc again or Continue resumes it. `New Game` from the paused
+menu replaces the parked scene with the newly selected one.
 
 `Sandbox.pro` runs `tsc` into the shadow build's `scripts/` directory; there is no
 copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
@@ -114,13 +127,14 @@ overrides both. `npm run typecheck` runs the same project with `--noEmit`. Modul
 use the CommonJS relative forms (`./screens`, `../lib/layout`); the loader resolves them
 against the importing module and also supplies `__filename`/`__dirname`.
 
-The Graphics screen stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
+The **Graphics** page stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
 logs that it falls back to forward until the G-buffer path lands) and `[Graphics] uTextureSize`
 (512/1024/2048 decoded texture cap). Both are read by `GameSystem` when a scene starts; the
 headless exit path writes `config.ini` before `_Exit`, so scripted captures persist the same
 settings as the interactive run. The Settings fullscreen checkbox is applied live through
 `System.setFullscreen`, stored as a typed `bFullscreen`, and requested after the Sepha window is
-mapped so the window manager honours it on the next launch.
+mapped so the window manager honours it on the next launch. Both pages return to the Settings
+hub, whose Back button returns to the main menu.
 
 The **Help > Models** screen is the delegation demo and the range-control gallery. Its list is a
 `GUI.ListModel`: a native `AbstractListModel` whose every virtual call lands in the screen's
@@ -340,7 +354,8 @@ player's name - comes from there, so what a session changes is what the next ses
 
 ## The 3D scene ("New Game")
 
-"New Game" opens the **New Sponza glTF scene** (the `main_sponza.zip` architecture plus
+"New Game" opens the scene selected in the picker. Its default first entry is the **New Sponza
+glTF scene** (the `main_sponza.zip` architecture plus
 `pkg_a_curtains.zip`) through the asset runtime. The glTF's own 72 PBR textures are used - base
 colour, packed metallic/roughness, normal and emissive slots - with decode-target uploads now
 generating a mip chain and trilinear filtering. The older `SponzaPBR_textures.zip` is mounted for
@@ -355,8 +370,10 @@ geometry is occluded. The sky intensity is held at 0.3 against a 13.75/13.2/12.1
 `ambient.w` strength (0.85) so the side aisles and arch recesses darken while sunlit floor and
 upper-arch patches stay bright. The composite applies luminance-scaled animated film grain and the 4x4
 ordered-dither table before the RGBA8 write. The demo also feeds one warm rectangular area light and
-the first point light's six-face cube shadow through the forward pass. The Graphics menu's
-`uTextureSize` continues to select the decode cap (512/1024/2048).
+the first point light's six-face cube shadow through the forward pass. Every other sample-asset
+scene is auto-framed from its bounds, scales the SSAO world radius/bias to its size, uses the
+generic sun/sky/exposure balance and one directional shadow cascade instead of Sponza's three.
+The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048).
 
 | Control | Effect |
 |---|---|
@@ -364,7 +381,7 @@ the first point light's six-face cube shadow through the forward pass. The Graph
 | `Q` / `E` | Down / up |
 | `Shift` | Move faster |
 | mouse | Look; the pitch stops just short of vertical |
-| `Esc` | Leave the scene and show the menu again (press only - the release does nothing) |
+| `Esc` | Pause the scene and show the menu (press only - the release does nothing). Press Esc again or click Continue Game to resume |
 
 The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
 a demo that pretended to have them would be mistaken for one.
@@ -383,7 +400,10 @@ The shell presents the scene by drawing that colour image as a single quad and t
 interface on top - the level pass, the quad and the draw order are the whole of it. Because a
 render pass in Kaldi is a state change rather than a stack, the shell rebinds the window and turns
 the depth test off again before the interface draws; a leftover scissor from the interface's own
-flush would otherwise clip a level pass to the last widget's rectangle.
+flush would otherwise clip a level pass to the last widget's rectangle. `RenderTarget::beginPass`
+now records a scissor covering the whole framebuffer before every render pass, the clear included,
+so the 1024x1024 shadow maps stay whole even when the menu's last clip rectangle was sized for the
+640x480 window.
 
 ### Nested surface demo (`F3`)
 
@@ -454,9 +474,10 @@ unconsumed list still exits after the frame capture is written. The Sponza examp
 `headless/sponza.json`:
 A chord names its printable key: `ctrl+a`, `ctrl+c`, `ctrl+x`, `ctrl+v` are the text field's
 select-all / copy / cut / paste, and `shift+left` (and the other arrows, Home and End) extend the
-selection. `headless/focus.json` is the example: it opens Settings, walks the chain, activates a
-combo box with Space and then leaves it with Shift+Tab. `headless/settings.json` also hovers the
-Settings button long enough for its tooltip, opens the Game menu, switches to View, opens its
+selection. `headless/focus.json` is the example: it opens the Settings hub, walks the chain with
+Tab and captures what Space activates, then walks it back with Shift+Tab.
+`headless/settings.json` also hovers the Settings button long enough for its tooltip, opens the
+Settings hub and its Game page, opens the Game menu bar, switches to View, opens its
 Resolution submenu and picks 1280 x 720, and drags the splitter divider - the captures show the
 hint, the pop-up stack and a live layout change. `headless/nested.json` exercises the C++-only nested surface: F3 shows the panel, F3 again hides it.
 

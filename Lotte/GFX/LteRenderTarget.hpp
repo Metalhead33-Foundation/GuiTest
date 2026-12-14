@@ -176,6 +176,10 @@ public:
 	 * @param options Per-pass clear choices; the values come from the description.
 	 * @return A scope that records `EndRenderPass` when destroyed.
 	 * @throws std::logic_error When the target is invalid.
+	 *
+	 * The pass begins with a scissor covering the whole framebuffer, so a clip rectangle left
+	 * over from another pass (the GUI renderer's widgets, the text pass) cannot clip this
+	 * target's clear or its draws.
 	 */
 	[[nodiscard]] RenderPassScope beginPass(CommandBuffer& commands,
 											const RenderPassOptions& options = {}) const;

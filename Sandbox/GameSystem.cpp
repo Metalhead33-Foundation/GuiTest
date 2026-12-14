@@ -18,11 +18,14 @@
 #include <Euphemy/Localization/EuphLocalization.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
+#include <Lotte/GFX/LteImageConvert.hpp>
 #include <Lotte/Text/LteMml.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Text/LteUtf.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -216,6 +219,7 @@ GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys
 	// `System.setConfig`. The defaults are the current forward renderer and 1K texture cap.
 	config.getUInteger("Graphics", "uTextureSize", 1024);
 	config.getString("Graphics", "sRenderer", "forward");
+	config.getString("Game", "sScene", "Sponza Demo");
 	auto samplerate = config.getUInteger("Audio","uSamplerate",48000);
 	auto channels = config.getUInteger("Audio","uChannels",2);
 	auto bufferSize = config.getUInteger("Audio","uBufferSize",4096);
@@ -628,6 +632,13 @@ void GameSystem::initialize()
 	// The captions come first: the script reads them the moment it runs, and they need
 	// neither a GPU nor a font.
 	loadLocalization();
+	// The scene selector is filled from the mounted glTF-Sample-Assets tree, with Sponza first.
+	scenes_ = Sandbox::GltfSceneView::discoverScenes(iosys);
+	sceneNames_.clear();
+	for (const Sandbox::GltfSceneView::SceneDescription& scene : scenes_)
+		sceneNames_.push_back(scene.name);
+	Sandbox::log("Scenes: %zu available (%s first)",
+		sceneNames_.size(), sceneNames_.empty() ? "none" : sceneNames_.front().c_str());
 	// The theme comes next: the script's `GUI.Button`s are dressed through it, and the
 	// scene has to know the atlases before the first widget asks for a skin.
 	startTheme();
@@ -655,10 +666,26 @@ void GameSystem::startTheme()
 	std::size_t uploaded = 0;
 	for (const Lotte::Gui::ThemeAtlasDefinition& atlas : parsed.definition.atlases) {
 		if (atlas.source != Lotte::Gui::ThemeAtlasSource::Procedural) {
-			// File atlases need an upload path of their own; the demo document only uses
-			// the generated one, so this is a log line rather than a failure.
-			Sandbox::log("Theme atlas '%s': file source '%s' is not uploaded yet",
-					atlas.alias.c_str(), atlas.path.c_str());
+			try {
+				Elv::Io::uDevice file = iosys.openUnique(atlas.path.c_str(), Elv::Io::Mode::READ);
+				if (!file || !file->isValid())
+					throw std::runtime_error("the image could not be opened");
+				Euph::Media::Image::DecodeTarget decoded;
+				Euph::Media::Image::PNG::decode(*file, decoded);
+				const Lotte::Gfx::Rgba8Image image = Lotte::Gfx::toRgba8(decoded);
+				if (!guiScene->addAtlas(atlas.alias, image)) {
+					Sandbox::log("Theme atlas '%s': upload failed for '%s'",
+						atlas.alias.c_str(), atlas.path.c_str());
+					continue;
+				}
+				++uploaded;
+				Sandbox::log("Theme atlas '%s': %ux%u from %s", atlas.alias.c_str(),
+					image.getDimensions().width, image.getDimensions().height,
+					atlas.path.c_str());
+			} catch (const std::exception& error) {
+				Sandbox::log("Theme atlas '%s': cannot decode '%s': %s", atlas.alias.c_str(),
+					atlas.path.c_str(), error.what());
+			}
 			continue;
 		}
 		const Lotte::Procedural::GuiAtlas built =
@@ -691,7 +718,9 @@ void GameSystem::startScript()
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [this] { requestQuit(); };
 	// The demonstration level: the menu asks, the application loads and presents.
-	scriptHost->requestNewGame = [this] { startScene(); };
+	scriptHost->requestNewGame = [this](const std::string& scene) { return startScene(scene); };
+	scriptHost->requestContinueGame = [this] { return resumeScene(); };
+	scriptHost->sceneNames = &sceneNames_;
 	// The window is the application's, not the script's: the host gets the one operation a
 	// settings screen needs and nothing else. The window manager answers a mode switch by resizing
 	// the drawable, and `handleWindowEvent()` turns that `Resized` event into a new GUI resolution
@@ -822,20 +851,37 @@ void GameSystem::updateLogic(float deltaSeconds)
 			}
 			Sandbox::log("Scene: %u triangles, %zu material draw(s)",
 				sceneView->triangles(), sceneView->drawCount());
-			sceneStatus = "New Sponza - WASD move, Q/E down/up, mouse looks, Esc menu";
+			sceneStatus = sceneTitle_ + " - WASD move, Q/E down/up, mouse looks, Esc menu";
 			showSceneStatus();
 		}
 	}
 	if (sceneState == SceneState::Playing && sceneView) {
-		// Sponza is roughly 30 world units across; the old 420/1400 values crossed it in a
-		// fraction of a second. These are deliberately walk/run speeds, not fly-through speeds.
-		constexpr float kWalkSpeed = 16.0f;
-		constexpr float kSprintSpeed = 64.0f;
-		const float speed = (levelFast ? kSprintSpeed : kWalkSpeed) * deltaSeconds;
+		// Walk/run speeds scale with the loaded scene: Sponza is roughly 30 world units across,
+		// while a Sample Asset is typically a couple of units.
+		const float walkSpeed = sceneView->moveSpeed();
+		const float sprintSpeed = walkSpeed * 4.0f;
+		const float speed = (levelFast ? sprintSpeed : walkSpeed) * deltaSeconds;
 		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
 		const float right = (levelRight ? 1.0f : 0.0f) - (levelLeft ? 1.0f : 0.0f);
 		const float up = (levelUp ? 1.0f : 0.0f) - (levelDown ? 1.0f : 0.0f);
 		sceneView->camera().move(forward * speed, right * speed, up * speed);
+	}
+	// FPS: exponential smoothing over frame time, with the caption rebuilt at most four times a
+	// second so the readout stays readable instead of flickering. The first frame seeds the
+	// value immediately, so the overlay never shows a placeholder while the window is fresh.
+	if (deltaSeconds > 0.0f) {
+		const float instant = 1.0f / deltaSeconds;
+		if (fpsDisplay_ <= 0.0f) {
+			fpsDisplay_ = instant;
+			fpsLayoutDirty_ = true;
+		} else {
+			fpsDisplay_ += (instant - fpsDisplay_) * std::min(1.0f, deltaSeconds * 4.0f);
+		}
+		fpsWindowSeconds_ += deltaSeconds;
+		if (fpsWindowSeconds_ >= 0.25f) {
+			fpsWindowSeconds_ = 0.0f;
+			fpsLayoutDirty_ = true;
+		}
 	}
 	// A one-shot voice stops itself when its buffer runs out; somebody has to take it
 	// out of the mixer, and that somebody is the frame thread.
@@ -1220,7 +1266,10 @@ void GameSystem::render(float deltaSeconds)
 			if (guiScene) {
 				guiScene->beginTextFrame();
 			}
+			if (fpsLayoutDirty_ || fpsLayoutPixels_ != windowPixels)
+				rebuildFpsLayout();
 			bool recorded = textRenderer->prepare(sampleLayout);
+			recorded = textRenderer->prepare(fpsLayout_) || recorded;
 			if (guiScene) {
 				// Labels are prepared with the sample layout's pass: their glyphs have to
 				// exist and be uploaded before the frame opens.
@@ -1238,6 +1287,7 @@ void GameSystem::render(float deltaSeconds)
 					fontRepository.reset();
 					fontReady = false;
 					sampleLayout.clear();
+					fpsLayout_.clear();
 				}
 			}
 		} catch (const std::exception& error) {
@@ -1246,6 +1296,7 @@ void GameSystem::render(float deltaSeconds)
 			fontRepository.reset();
 			fontReady = false;
 			sampleLayout.clear();
+			fpsLayout_.clear();
 		}
 	}
 	// A resize or a mode switch asked for a new swapchain; build it before this frame records into
@@ -1299,7 +1350,8 @@ void GameSystem::render(float deltaSeconds)
 			if (guiScene && drawInterface) {
 				guiScene->renderText(*textRenderer);
 			}
-			const std::size_t glyphs = textRenderer->render(sampleLayout);
+			const std::size_t glyphs = textRenderer->render(sampleLayout)
+				+ textRenderer->render(fpsLayout_);
 			const std::size_t runs = textRenderer->queuedRunCount();
 			textRenderer->flush();
 			if (!textRendered && glyphs > 0) {
@@ -1316,6 +1368,7 @@ void GameSystem::render(float deltaSeconds)
 			fontRepository.reset();
 			fontReady = false;
 			sampleLayout.clear();
+			fpsLayout_.clear();
 		}
 	}
 	if (!cursors.empty() && drawInterface) {
@@ -1400,8 +1453,9 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 		if (event.code == Sph::KeyCode::Escape && held) {
 			// Press only. The *release* of the same key used to fall through to the quit branch
 			// below, so leaving a level closed the application a frame later - which is exactly what
-			// it looked like: the menu, for a moment, then nothing.
-			stopScene();
+			// it looked like: the menu, for a moment, then nothing. The scene stays alive behind
+			// the menu so Continue can return to it.
+			pauseScene();
 		}
 		// A level swallows everything else: the interface is not on screen to receive it.
 		return;
@@ -1442,6 +1496,13 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 		if (guiScene->focusedTextInput() != nullptr) {
 			return;
 		}
+	}
+	// While paused the menu is up, but Escape is still the pause toggle: the second press
+	// resumes instead of falling through to the playground's quit shortcut.
+	if (sceneState == SceneState::Paused && event.code == Sph::KeyCode::Escape) {
+		if (event.pressed && !event.repeat)
+			resumeScene();
+		return;
 	}
 	// Escape is the "abort" of a playground session; it goes through the same path as the Exit
 	// menu entry so the configuration still gets written.
@@ -1700,15 +1761,28 @@ void GameSystem::renderRootSurface()
 	guiRenderer->flush();
 }
 
-void GameSystem::startScene()
+bool GameSystem::startScene(const std::string& sceneName)
 {
-	if (sceneState != SceneState::None)
-		return;
+	if (sceneState == SceneState::Loading || sceneState == SceneState::Playing)
+		return false;
 	if (!kaldi) {
 		sceneStatus = "No graphics context; the 3D scene cannot be created.";
 		showSceneStatus();
-		return;
+		return false;
 	}
+	const auto chosen = std::find_if(scenes_.begin(), scenes_.end(),
+		[&sceneName](const Sandbox::GltfSceneView::SceneDescription& scene) {
+			return scene.name == sceneName;
+		});
+	if (chosen == scenes_.end()) {
+		Sandbox::log("Scene: unknown scene '%s'", sceneName.c_str());
+		return false;
+	}
+	const Sandbox::GltfSceneView::SceneDescription scene = *chosen;
+	// Starting another scene from the paused menu replaces the parked one.
+	if (sceneState == SceneState::Paused)
+		stopScene();
+	sceneTitle_ = scene.name;
 	try {
 		const std::string renderer { config.getString("Graphics", "sRenderer", "forward") };
 		if (renderer != "forward") {
@@ -1717,12 +1791,12 @@ void GameSystem::startScene()
 		}
 		const std::uint32_t textureLimit = config.getUInteger("Graphics", "uTextureSize", 1024);
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
-			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit);
+			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();
 		showSceneStatus();
-		return;
+		return false;
 	}
 	if (!sceneView || !sceneView->isValid()) {
 		const std::string reason = sceneView ? sceneView->error() : "the scene view is null";
@@ -1730,16 +1804,51 @@ void GameSystem::startScene()
 		showSceneStatus();
 		Sandbox::log("Scene: %s", reason.c_str());
 		sceneView.reset();
-		return;
+		return false;
 	}
 	sceneState = SceneState::Loading;
 	if (window)
 		window->setCursorVisible(false);
 	showLoadingScreen();
-	if (nestedPanel) {
+	if (nestedPanel)
 		nestedPanel->setHidden(true);
+	Sandbox::log("Scene: loading '%s' through the asset runtime", sceneTitle_.c_str());
+	return true;
+}
+
+void GameSystem::pauseScene()
+{
+	if (sceneState != SceneState::Playing || !sceneView)
+		return;
+	sceneState = SceneState::Paused;
+	if (window) {
+		window->setRelativePointerMode(false);
+		window->setCursorVisible(true);
 	}
-	Sandbox::log("Scene: loading New Sponza and curtains through the asset runtime");
+	levelForward = levelBack = levelLeft = levelRight = levelUp = levelDown = levelFast = false;
+	// The status line belongs to the game view; hide it while the menu is up.
+	sampleLayout.clear();
+	textRendered = false;
+	Sandbox::log("Scene: paused (Esc)");
+}
+
+bool GameSystem::resumeScene()
+{
+	if (sceneState == SceneState::Playing && sceneView)
+		return true;
+	if (sceneState != SceneState::Paused || !sceneView || !sceneView->isValid())
+		return false;
+	sceneState = SceneState::Playing;
+	if (window) {
+		window->setRelativePointerMode(true);
+		window->setCursorVisible(false);
+	}
+	if (nestedPanel)
+		nestedPanel->setHidden(true);
+	sceneStatus = sceneTitle_ + " - WASD move, Q/E down/up, mouse looks, Esc menu";
+	showSceneStatus();
+	Sandbox::log("Scene: resumed '%s'", sceneTitle_.c_str());
+	return true;
 }
 
 void GameSystem::showLoadingScreen()
@@ -1747,7 +1856,7 @@ void GameSystem::showLoadingScreen()
 	if (!guiScene || loadingScreen)
 		return;
 	loadingScreen = std::make_shared<Lotte::Gui::LoadingScreen>();
-	loadingScreen->setTitle("New Sponza");
+	loadingScreen->setTitle(sceneTitle_);
 	loadingScreen->setStatus("Opening asset archives...");
 	loadingScreen->setDetail("CPU and GPU budgets are being accounted");
 	loadingScreen->setTheme(theme.get());
@@ -1791,7 +1900,38 @@ void GameSystem::stopScene()
 	levelForward = levelBack = levelLeft = levelRight = levelUp = levelDown = levelFast = false;
 	// The rich text block the status line used is the shell's, so clearing it is too.
 	sampleLayout.clear();
+	fpsLayout_.clear();
 	textRendered = false;
+}
+
+void GameSystem::rebuildFpsLayout()
+{
+	fpsLayoutPixels_ = windowPixels;
+	fpsLayoutDirty_ = false;
+	if (!textRenderer || !fontRepository || !fontReady)
+		return;
+	const std::string number = std::to_string(
+		static_cast<int>(std::lround(std::max(fpsDisplay_, 0.0f))));
+	const std::string text = localization.contains("hud_fps")
+		? localization.format("hud_fps", { { "fps", number } })
+		: number + " FPS";
+	Lotte::Text::TextRun run;
+	run.text = Lotte::Text::decodeUtf8(text);
+	run.attributes.familyName = "Vinque";
+	run.attributes.size = 18.0f;
+	run.attributes.colour = Lotte::Text::Colour(1.0f, 0.86f, 0.42f, 1.0f);
+	Lotte::Text::TextLayoutOptions options;
+	fpsLayout_ = Lotte::Text::layoutRuns({ run },
+		[this](const std::string& family, Lotte::Text::FontWeight weight) {
+			return fontRepository->faceFor(family, weight);
+		},
+		options);
+	const Lotte::Text::TextBounds bounds = fpsLayout_.bounds();
+	if (bounds.empty)
+		return;
+	const float margin = 16.0f;
+	fpsLayout_.translate(glm::fvec2(float(windowPixels.x) - margin - bounds.max.x,
+		margin - bounds.min.y));
 }
 
 void GameSystem::showSceneStatus()

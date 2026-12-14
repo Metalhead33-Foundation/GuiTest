@@ -447,6 +447,12 @@ public:
 	[[nodiscard]] const BloomPass& bloom() const noexcept { return bloom_; }
 	/** @brief The chain's description. */
 	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
+	/**
+	 * @brief Replaces the AO stage's scene-scale settings for subsequent resolves.
+	 * @param settings Radius/strength/bias/world-radius; the default Sponza-scale values are
+	 *        only meaningful for a scene measured in tens of units.
+	 */
+	void setSsaoSettings(const SsaoSettings& settings) noexcept { description_.ao = settings; }
 
 	/**
 	 * @brief Records bloom, the tonemap composite and the AA resolve.
