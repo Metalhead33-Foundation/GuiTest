@@ -32,9 +32,14 @@ void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& desc
 	// `lightDirection` points towards the light, so the camera sits on the light side looking back
 	// through the centre. Putting it on the opposite side reverses the depth axis and makes a
 	// caster between the light and a receiver look like it is behind the receiver.
+	// Canonical Lotte depth is `[0, 1]` (`RH_ZO`): the GL backend rewrites clip Z to OpenGL's
+	// `[-1, 1]` inside the vertex shader (`GlSpirvShader` fixupClipspace), while the depth
+	// attachment hardware and the fragment lookup both use `[0, 1]`. A `glm::ortho` matrix is
+	// already `[-1, 1]` and is therefore rewritten twice, making most of the interior compare as
+	// shadowed on OpenGL.
 	const glm::fvec3 eye = desc.centre + direction * desc.distance;
-	viewProjection = glm::ortho(-desc.radius, desc.radius, -desc.radius, desc.radius,
-								desc.nearPlane, desc.farPlane) *
+	viewProjection = glm::orthoRH_ZO(-desc.radius, desc.radius, -desc.radius, desc.radius,
+								  desc.nearPlane, desc.farPlane) *
 					 glm::lookAt(eye, desc.centre, up);
 }
 
@@ -70,7 +75,8 @@ glm::fvec4 DirectionalShadowMap::shadowCoordinate(const glm::fvec3& world) const
 		return glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f);
 	}
 	const glm::fvec3 ndc = glm::fvec3(clip) / clip.w;
-	return glm::fvec4(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f, ndc.z * 0.5f + 0.5f, clip.w);
+	// `-ZO` projection: ndc.z is already the normalized `[0, 1]` depth the attachment stores.
+	return glm::fvec4(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f, ndc.z, clip.w);
 }
 
 float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) const noexcept

@@ -109,6 +109,17 @@ TEST_CASE("A directional shadow camera sits on the light side of its centre", "[
 	// A caster towards the light is nearer the light camera, so its normalized depth is smaller.
 	CHECK(towardsLight.z < centre.z);
 	CHECK(awayFromLight.z > centre.z);
+	// The map's depth is the canonical Lotte `[0, 1]` (`RH_ZO`) form, not OpenGL's `[-1, 1]`:
+	// the GL backend rewrites clip Z in the vertex stage, so a `glm::ortho` matrix would be
+	// double-rewritten and make the interior read as shadowed.
+	const glm::fvec4 nearPlane = map.shadowCoordinate(glm::fvec3(0.0f, 19.9f, 0.0f));
+	const glm::fvec4 farPlane = map.shadowCoordinate(glm::fvec3(0.0f, -20.0f, 0.0f));
+	CHECK(centre.z >= 0.0f);
+	CHECK(centre.z <= 1.0f);
+	CHECK(nearPlane.z >= 0.0f);
+	CHECK(nearPlane.z < 0.01f);
+	CHECK(farPlane.z > 0.99f);
+	CHECK(farPlane.z <= 1.0f);
 
 	// Fill the map with that caster depth: the centre receiver must be shadowed.
 	for (std::uint32_t y = 0; y < description.resolution; ++y) {

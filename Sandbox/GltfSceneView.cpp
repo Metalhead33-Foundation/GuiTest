@@ -245,7 +245,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	// ACES compresses the highlight shoulder instead of letting the sRGB encode clip it, which is
 	// what turned the first HDR-less pass into a nearly uniform white wall. Exposure stays below
 	// one so the authored albedo and the lamp falloff still read as contrast rather than haze.
-	view->grade_.exposure = 0.95f;
+	view->grade_.exposure = 0.9f;
 	view->grade_.toneMap = Lotte::Gfx::ToneMap::Aces;
 	view->grade_.outputSrgb = true;
 	view->grade_.lutEnabled = false;
@@ -333,8 +333,12 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	// this fallback, and its stored rotation corresponds to roughly this high sky direction once
 	// converted from glTF's emission convention to "towards the light".
 	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.55f, 0.83f, -0.11f, 0.0f));
-	view->frame_.lightColour = glm::fvec4(2.5f, 2.4f, 2.2f, 0.0f);
-	view->frame_.ambient = glm::fvec4(0.04f, 0.05f, 0.07f, 0.0f);
+	// Direct sun is held far above the sky term so the courtyard pool and upper arches stay
+	// readable instead of being flattened by IBL; ACES compresses the highlights at `exposure 0.9`.
+	// `ambient.w` (0.85) lets the main-light visibility darken the sky term in roof-shadowed
+	// aisles and arch recesses while the sunlit patches keep theirs.
+	view->frame_.lightColour = glm::fvec4(13.75f, 13.2f, 12.1f, 0.0f);
+	view->frame_.ambient = glm::fvec4(0.04f, 0.05f, 0.07f, 0.85f);
 	view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0035f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
 
@@ -1487,8 +1491,9 @@ void GltfSceneView::render()
 	if (skyCube_.id() != 0) {
 		pass_.setEnvironmentTexture(skyCube_.id());
 		// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
-		// specular samples the same chain at roughness * 9.
-		frame_.environmentParameters = glm::fvec4(1.0f, 0.65f, 6.0f, 9.0f);
+		// specular samples the same chain at roughness * 9. The intensity (0.3) keeps the sky
+		// ambient well below the direct sun so the shadowed side aisles read as shade.
+		frame_.environmentParameters = glm::fvec4(1.0f, 0.3f, 6.0f, 9.0f);
 	} else {
 		pass_.setEnvironmentTexture(0);
 		frame_.environmentParameters = glm::fvec4(0.0f, 1.0f, 6.0f, 9.0f);
@@ -1624,10 +1629,10 @@ void GltfSceneView::render()
 			continue;
 		// Cull casters against the cascade's **light** frustum, not the camera frustum: a roof or
 		// upper arch that is outside what the camera sees can still be between the sun and a
-		// visible wall. `DirectionalShadowMap` builds its orthographic matrix with the OpenGL
-		// `[-1, 1]` depth form.
+		// visible wall. `DirectionalShadowMap` and `computeCascades` use the canonical `[0, 1]`
+		// (`RH_ZO`) depth form.
 		const Elv::Util::Frustum lightFrustum = Elv::Util::Frustum::fromViewProjection(
-			shadowMaps_[cascade].lightViewProjection(), Elv::Util::ClipDepthRange::MinusOneToOne);
+			shadowMaps_[cascade].lightViewProjection(), Elv::Util::ClipDepthRange::ZeroToOne);
 		bool firstShadow = true;
 		const auto visit = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
 			if (nodeIndex >= sceneNodes_.size())

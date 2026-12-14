@@ -350,8 +350,10 @@ skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
 pass's skybox-driven IBL: the sky tints the diffuse and specular ambient terms, the constant
 ambient fallback is small, and SSAO (using the MRT geometric-normal and ambient-only attachments,
 a world-space falloff radius and a projected tap radius) darkens only the ambient term where
-geometry is occluded. The main-light shadow visibility also attenuates sky ambient by the frame's
-`ambient.w` strength. The composite applies luminance-scaled animated film grain and the 4x4
+geometry is occluded. The sky intensity is held at 0.3 against a 13.75/13.2/12.1 sun with
+`exposure = 0.9`, and the main-light shadow visibility attenuates sky ambient by the frame's
+`ambient.w` strength (0.85) so the side aisles and arch recesses darken while sunlit floor and
+upper-arch patches stay bright. The composite applies luminance-scaled animated film grain and the 4x4
 ordered-dither table before the RGBA8 write. The demo also feeds one warm rectangular area light and
 the first point light's six-face cube shadow through the forward pass. The Graphics menu's
 `uTextureSize` continues to select the decode cap (512/1024/2048).

@@ -182,7 +182,9 @@ float shadowVisibility(float3 world, float nDotL) {
     }
     const float3 ndc = clip.xyz / clip.w;
     const float2 uv = ndc.xy * 0.5 + 0.5;
-    const float receiverDepth = ndc.z * 0.5 + 0.5;
+    // Canonical `[0, 1]` depth: the attachment stores ndc.z directly (the GL backend rewrites
+    // clip Z for `[-1, 1]` in the vertex stage, matching `orthoRH_ZO`).
+    const float receiverDepth = ndc.z;
     if (any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0)) || receiverDepth < 0.0 ||
         receiverDepth > 1.0) {
         return 1.0;

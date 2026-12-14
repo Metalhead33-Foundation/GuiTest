@@ -159,6 +159,12 @@ TEST_CASE("The cascade splits cover the view and snap the light camera to texels
 		CAPTURE(index);
 		CHECK(cascades[index].farDistance > cascades[index].nearDistance);
 		CHECK(cascades[index].texelWorldSize > 0.0f);
+		// The cascade matrix uses the canonical `[0, 1]` depth used by the shadow attachment.
+		const glm::vec4 centre =
+			cascades[index].lightViewProjection * glm::vec4(cascades[index].lightSpaceOrigin, 1.0f);
+		REQUIRE(centre.w > 0.0f);
+		CHECK(centre.z / centre.w >= 0.0f);
+		CHECK(centre.z / centre.w <= 1.0f);
 		if (index + 1 < cascades.size()) {
 			CHECK(cascades[index].farDistance == Catch::Approx(cascades[index + 1].nearDistance));
 			CHECK(cascades[index].texelWorldSize < cascades[index + 1].texelWorldSize);

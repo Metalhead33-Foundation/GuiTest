@@ -115,7 +115,7 @@ std::vector<Cascade> computeCascades(const CascadeView& view, const glm::vec3& l
 		const float extent = radius + 0.5f * texel;
 		const float depth = radius + std::max(settings.depthPadding, 0.0f);
 		const glm::mat4 projection =
-			glm::ortho(-extent, extent, -extent, extent, 0.0f, 2.0f * depth);
+			glm::orthoRH_ZO(-extent, extent, -extent, extent, 0.0f, 2.0f * depth);
 
 		Cascade cascade;
 		cascade.nearDistance = start;

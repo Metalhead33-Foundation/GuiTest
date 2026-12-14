@@ -300,8 +300,12 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   matrix and the biases from the frame block, so `lambert.frag.hlsl` performs the same lookup the
   CPU reference does. The polarity rule is already written down for the occlusion pyramid
   ([`CULLING.md`](CULLING.md)): y-up `[0,1]` depth compares one way, reverse-Z the other, and a
-  shadow test that silently inverts is the most common way to spend an afternoon. What is **not**
-  here: a skinned caster (the shadow pipeline has no palette binding) and cascades (§ below).
+  shadow test that silently inverts is the most common way to spend an afternoon. The light
+  projection is `orthoRH_ZO` (`[0, 1]`) for the same reason: the GL backend rewrites clip Z to
+  `[-1, 1]` inside the vertex shader, so a `glm::ortho` matrix would be rewritten twice while the
+  fragment lookup still decoded `[0, 1]`; `[0, 1]` is the one form that works on every backend.
+  What is **not** here: a skinned caster (the shadow pipeline has no palette binding) and cascades
+  (§ below).
 - **Cascaded shadow maps** - *Rendered.* Three splits driven by the camera's frustum, selected by
   view distance, with per-cascade texel-snapped light cameras and three separate depth targets.
   The three CPU pieces are `GFX/LteShadowCascades`: `cascadeSplits` (the practical scheme,
