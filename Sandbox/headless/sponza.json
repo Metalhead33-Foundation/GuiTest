@@ -1,7 +1,7 @@
 {
     "//": "Sponza: click the menu's start action, block on the real scene-ready transition, capture the presented scene, then quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/sponza.json --out /tmp/sponza",
     "steps": [
-        { "wait": 2 },
+        { "wait": 10 },
         { "move": [320, 150] },
         { "click": [320, 150] },
         { "waitScene": true },

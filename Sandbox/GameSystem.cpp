@@ -1687,8 +1687,15 @@ void GameSystem::startScene()
 		showSceneStatus();
 		return;
 	}
-	sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys, std::uint16_t(windowPixels.x),
-		std::uint16_t(windowPixels.y));
+	try {
+		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
+			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
+	} catch (const std::exception& error) {
+		Sandbox::log("Scene creation threw: %s", error.what());
+		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();
+		showSceneStatus();
+		return;
+	}
 	if (!sceneView || !sceneView->isValid()) {
 		const std::string reason = sceneView ? sceneView->error() : "the scene view is null";
 		sceneStatus = "Cannot create the 3D scene: " + reason;

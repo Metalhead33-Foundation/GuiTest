@@ -155,13 +155,12 @@ from §1.
 
 ### 5.1 Surface detail: bump, normal, parallax, shells, displacement
 
-- **Normal mapping** - *Ready (tier 1)*. Tangents are already in the vertex vocabulary
+- **Normal mapping** - *Rendered (tier 1).* Tangents are already in the vertex vocabulary
   (`VertexChannel::Tangent`/`Bitangent`; glTF's `TANGENT` and Assimp's tangent/bitangent sets
-  both land there), and `normalScale` is already in the material model. The only work is in
-  the surface function (§3.3): build the TBN, sample, and use the *shading* normal for the
-  BRDF while the *geometric* normal keeps facing the camera. glTF makes `TANGENT` optional, so
-  the same code needs the derivative-based fallback (`dFdx`/`dFdy` of position and UV) - a
-  branch on a vertex-layout bit, not a second pipeline.
+  both land there), and `normalScale` is already in the material model. `lambert.frag` builds the
+  TBN, samples the normal map and uses the *shading* normal for the BRDF while the *geometric*
+  normal keeps facing the camera. Sponza ships a normal map for nearly every material and the
+  sandbox binds it; the derivative-based fallback is retained for meshes without tangents.
 - **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
   same TBN with a different source; there is no reason to ship it separately, and the uniform
   "bump" is a normal map that a tool generated.
@@ -316,13 +315,15 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 
 ### 5.4 Ambient occlusion and reflections
 
-- **SSAO family** - *Planned (tier 5); the seam is placed (§10).* `DepthNormalSource` is the
-  normal source and `computeOcclusion` is the Crytek-style depth-only reference. The variants -
-  Crytek-style depth-only, horizon-based (HBAO), scaled-obscurance (SAO) and
-  ground-truth-based (GTAO) - all replace that estimate rather than a caller; they are all
-  "sample the neighbourhood, estimate occlusion" fragment passes with a noise texture and a
-  blur, and all composite by multiplying **indirect diffuse**, never direct light. A forward renderer can supply normals with a cheap normal
-  prepass, so SSAO does not require deferred shading - only a depth+normal pair.
+- **SSAO family** - *Depth-only pass rendered; G-buffer normals are the next quality tier.*
+  `DepthNormalSource` is the normal source and `computeOcclusion` is the Crytek-style depth-only
+  reference; `Gfx::SsaoPass` now records that reference as a depth-only post pass and the sandbox
+  enables it before bloom. The variants - Crytek-style depth-only, horizon-based (HBAO),
+  scaled-obscurance (SAO) and ground-truth-based (GTAO) - all replace that estimate rather than a
+  caller; they are all "sample the neighbourhood, estimate occlusion" fragment passes with a
+  noise texture and a blur, and all composite by multiplying **indirect diffuse**, never direct
+  light. The current pass has no normal prepass, so its normals come from the depth field; a
+  cheap normal G-buffer is the next step.
 - **The depth pyramid is the multi-resolution one.** `LteOcclusion` builds a mip chain that
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
@@ -338,6 +339,19 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   and it cannot reflect what is off screen, so it never replaces probes.
 
 ### 5.5 Global illumination
+
+**Deferred shading is deliberately after forward+.** The current renderer is not "a texture
+pass": it already evaluates GGX, normal maps, three cascaded sun maps, one spot map and clustered
+point lights in the forward shader. A G-buffer would not by itself add ambient light; it would
+add a second opaque representation and an MRT requirement before there is a second consumer that
+needs it. The first deferred step should therefore be a *normal/depth prepass for SSAO and SSR*,
+not a full switch. When the full G-buffer lands it needs: `RenderTarget` multi-attachment support
+(Kaldi currently exposes one colour attachment); albedo plus material flags in one target; an
+octahedral **world-space normal after the normal map is applied** (vertex normal when a material
+has no map, and the tangent frame supplied per vertex or derived from derivatives); roughness and
+metallic in the unused channels; and **depth**, from which the lighting pass reconstructs position
+with the inverse view-projection. Alpha-tested opaque geometry writes the G-buffer, and blended
+transparency stays in the forward path because a G-buffer has one value per pixel.
 
 - **Radiance cascades** - *Planned (tier 6), the flagship experiment; the consumer contract is
   placed (§10)* as `IrradianceField`, so a cascade implementation has a caller to satisfy
@@ -667,7 +681,7 @@ lands *with its test*, or it does not land.
    pass. `[shading][ggx]` holds the white-furnace check, the normal-map flip on a symmetric
    surface, the distribution's unit normalization, the Fresnel endpoints and the sRGB anchor
    points; the shader is checked for both new constants. The camera position joined the frame
-   block (128 bytes at the time; 432 since the light matrix, cascades, and spot shadow were added)
+   block (128 bytes at the time; 448 since the light matrix, cascades, spot shadow and fog were added)
    parameters) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes; the
    material-map and emissive step grew it to 64).
 4. **One directional shadow map.** **Done.** `DirectionalShadowMap` provides the orthographic

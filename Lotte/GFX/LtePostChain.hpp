@@ -70,6 +70,7 @@
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteSsao.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -392,6 +393,10 @@ struct HdrChainDescription {
 	BloomSettings bloom;
 	/// @brief AA resolve settings.
 	SmaaSettings smaa;
+	/// @brief Optional depth-only AO stage before bloom.
+	SsaoSettings ao;
+	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
+	bool aoEnabled = false;
 };
 
 /**
@@ -448,12 +453,15 @@ public:
 	 * @param grade Exposure, curve and CLUT strength (`GradeSettings`, §5.10).
 	 * @param output Final target; receives display-referred, AA-resolved colour.
 	 * @param lut Optional 3D colour table; `0` binds the grading pass's identity cube.
+	 * @param inverseViewProjection Inverse of the frame's view-projection, used by the optional
+	 *        depth-only AO stage. The identity disables AO even when the description enabled it.
 	 * @throws std::logic_error When the chain or @p output is invalid.
 	 *
 	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
 	 * not open a pass on it, so a caller may record the scene and the resolve into one submission.
 	 */
-	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0);
+	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
+		const glm::mat4& inverseViewProjection = glm::mat4(1.0f));
 
 	/**
 	 * @brief Fills @p graph with the four-pass plan this chain records.
@@ -472,9 +480,12 @@ private:
 	RenderTarget scene_;
 	/// @brief The `RGBA8U` display-referred intermediate the tonemap writes.
 	RenderTarget ldr_;
+	/// @brief Optional AO-modulated scene colour.
+	RenderTarget ssaoTarget_;
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;
+	SsaoPass ssao_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};
 };

@@ -38,3 +38,4 @@ bloom.combine       hlsl      fragment   main   bloom_combine.frag.hlsl
 smaa.resolve        hlsl      fragment   main   smaa.frag.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
+ssao.frag           hlsl      fragment   main   ssao.frag.hlsl

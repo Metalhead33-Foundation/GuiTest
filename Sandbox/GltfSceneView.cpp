@@ -220,6 +220,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = width;
 	hdrDescription.height = height;
+	hdrDescription.aoEnabled = true;
+	hdrDescription.ao.radius = 12.0f;
+	hdrDescription.ao.intensity = 0.30f;
+	hdrDescription.ao.sampleCount = 12;
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
 	if (!view->hdr_ || !view->hdr_->isValid()) {
@@ -302,7 +306,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->camera_->pitch = 0.1956f;
 	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.4f, 0.85f, 0.3f, 0.0f));
 	view->frame_.lightColour = glm::fvec4(2.5f, 2.4f, 2.2f, 0.0f);
-	view->frame_.ambient = glm::fvec4(0.75f, 0.79f, 0.88f, 0.0f);
+	view->frame_.ambient = glm::fvec4(0.50f, 0.54f, 0.62f, 0.0f);
+	view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0035f);
 	view->frame_.shadowParameters = glm::fvec4(0.0f);
 
 	view->residency_.setBudget(Euph::Asset::BudgetKind::CpuBytes, view->cpuBudget_);
@@ -757,6 +762,25 @@ void GltfSceneView::collectLights()
 					++punctual;
 				}
 			}
+			// Some glTF exports carry lamp fixtures as empty nodes but omit the punctual-light
+			// references (the shipped Sponza is one: every KHR light intensity is zero and no node
+			// points at one). Treat a `lamp_light*` fixture as a warm point light only when the
+			// document supplied no active light at all, so authored lights always win.
+			if (!authored && node.light == Lotte::Material::NoIndex
+				&& node.name.find("lamp_light") != std::string::npos
+				&& punctual < Lotte::Gfx::MaxPunctualLights) {
+				Lotte::Gfx::GpuPunctualLight gpu;
+				const glm::vec3 position = glm::vec3(world[3]);
+				gpu.positionRange = glm::fvec4(position, 6.0f);
+				gpu.colourIntensity = glm::fvec4(1.0f, 0.46f, 0.15f, 9.0f);
+				gpu.directionKind = glm::fvec4(0.0f, -1.0f, 0.0f, 0.0f);
+				gpu.cone = glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f);
+				lights_.positionRange[punctual] = gpu.positionRange;
+				lights_.colourIntensity[punctual] = gpu.colourIntensity;
+				lights_.directionKind[punctual] = gpu.directionKind;
+				lights_.cone[punctual] = gpu.cone;
+				++punctual;
+			}
 			for (std::uint32_t child : node.children)
 				recurse(child, world, recurse);
 		};
@@ -765,6 +789,8 @@ void GltfSceneView::collectLights()
 				visit(root, glm::mat4(1.0f), visit);
 	}
 	lights_.count.x = punctual;
+	Sandbox::log("Scene: %u punctual light(s), %s", punctual,
+		authored ? "authored" : "fixture fallback");
 
 	// A SUN is always available: the hand-authored fallback above guarantees a direction, and the
 	// shadow target is already created. The map's centre covers Sponza's playable interior; the
@@ -1270,6 +1296,10 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
+	hdrDescription.aoEnabled = true;
+	hdrDescription.ao.radius = 12.0f;
+	hdrDescription.ao.intensity = 0.30f;
+	hdrDescription.ao.sampleCount = 12;
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
 	if (!hdr_ || !hdr_->isValid())
@@ -1578,7 +1608,7 @@ void GltfSceneView::render()
 
 	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
 	// root presents. This is the single place the linear pipeline becomes display-referred.
-	hdr_->resolve(grade_, target_);
+	hdr_->resolve(grade_, target_, 0, glm::inverse(frame_.viewProjection));
 	};
 
 	const std::span<const std::uint32_t> order = frameGraph_.executionOrder();

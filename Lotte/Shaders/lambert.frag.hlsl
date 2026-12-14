@@ -25,6 +25,7 @@
     float4 shadowCascadeSplits; // x/y first/second far, z count, w unused
     column_major float4x4 spotViewProjection;
     float4 spotShadowParameters; // x enabled, y one texel, z normal bias, w light index
+    float4 fogParameters; // rgb fog colour, a density
 };
 
 // Punctual lights live in their own block because only the fragment stage reads them.
@@ -300,9 +301,11 @@ float4 main(VsOutput input) : SV_Target {
     // same, and `[shading]` pins both sides.
     const float visibility = shadowVisibility(input.worldPosition, nDotL);
 
-    // The ambient term is albedo * ambient without a 1/pi: it stands in for the integral over a
-    // uniform environment, which is what makes a white surface in a white room return white.
-    float3 radiance = albedo * (1.0 - metallic) * ambient.rgb * occlusion;
+    // A small upward bias in the ambient term. A constant ambient value is what makes an interior
+    // look like a flat texture: ceilings and floors receive the same fill as walls, so the normal
+    // map has nothing to modulate. This is still one uniform term, just shaped by the world normal.
+    const float3 ambientLighting = ambient.rgb * (0.75 + 0.35 * shadingN.y);
+    float3 radiance = albedo * (1.0 - metallic) * ambientLighting * occlusion;
     if (nDotL > 0.0 && nDotV > 0.0) {
         const float d = distributionGgx(nDotH, alpha);
         const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
@@ -399,6 +402,11 @@ float4 main(VsOutput input) : SV_Target {
         radiance += (lightDiffuse + lightSpecular) *
             (lightNdotL * attenuation * intensity);
     }
-    return float4(outputColour(radiance + emissive, surface.flags.w), opacity);
+    // A very soft distance haze. It is deliberately weaker than a full fog model: the authored
+    // Sponza is an interior, and the point is to separate receding bays, not to hide geometry.
+    const float fogDistance = length(cameraPosition.xyz - input.worldPosition);
+    const float fogAmount = saturate((1.0 - exp(-fogDistance * fogParameters.a)) * 0.35);
+    radiance = lerp(radiance + emissive, fogParameters.rgb, fogAmount);
+    return float4(outputColour(radiance, surface.flags.w), opacity);
 }
 

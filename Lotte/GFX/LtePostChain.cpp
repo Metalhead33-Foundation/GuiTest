@@ -599,6 +599,19 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
 	chain.scene_ = RenderTarget::create(factory, scene);
 
+	// The AO stage is optional and deliberately has no depth attachment: it reads the scene depth
+	// and writes an HDR colour image for bloom to consume.
+	if (description.aoEnabled) {
+		RenderTargetDescription ao;
+		ao.width = description.width;
+		ao.height = description.height;
+		ao.colorFormat = Kld::TextureFormat::RGBA16F;
+		ao.depth = false;
+		ao.sampleable = true;
+		chain.ssaoTarget_ = RenderTarget::create(factory, ao);
+		chain.ssao_ = SsaoPass::create(factory, chain.conventions_);
+	}
+
 	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
 	// to read: the tonemap writes it, the resolve samples it, and nothing else touches it.
 	RenderTargetDescription ldr;
@@ -617,7 +630,8 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	return chain;
 }
 
-void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut)
+void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
+	const glm::mat4& inverseViewProjection)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -627,9 +641,25 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	}
 	CommandBuffer& commands = factory_->commands();
 
-	// 1. Bloom, from the scene's colour image. Every level is its own pass, so the chain is a graph
-	//    of passes rather than one shader - which is what `buildPlan` describes.
-	const Kld::HandleId bloom = bloom_.record(scene_.colorImage().id());
+	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
+	// scene target itself stays untouched because a pass may not sample the image it writes.
+	Kld::HandleId sceneColour = scene_.colorImage().id();
+	if (description_.aoEnabled && ssao_.isValid() && ssaoTarget_.isValid()
+		&& inverseViewProjection != glm::mat4(1.0f)) {
+		{
+			RenderPassScope pass = ssaoTarget_.beginPass(commands);
+			setTargetViewport(commands, ssaoTarget_, conventions_);
+			ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+				inverseViewProjection, description_.ao, ssaoTarget_.width(),
+				ssaoTarget_.height());
+		}
+		sceneColour = ssaoTarget_.colorImage().id();
+	}
+
+	// 1. Bloom, from the (possibly AO-modulated) scene colour image. Every level is its own pass,
+	//    so the chain is a graph of passes rather than one shader - which is what `buildPlan`
+	//    describes.
+	const Kld::HandleId bloom = bloom_.record(sceneColour);
 
 	// 2. Tonemap + exposure + the CLUT, into the LDR intermediate. The grading pass records no pass
 	//    bracket of its own (`GFX/LteColorGrading.hpp`), so the chain opens it.

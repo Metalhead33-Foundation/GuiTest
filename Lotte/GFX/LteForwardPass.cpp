@@ -22,7 +22,8 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.shadowParameters == right.shadowParameters &&
 		left.shadowCascadeSplits == right.shadowCascadeSplits &&
 		left.spotViewProjection == right.spotViewProjection &&
-		left.spotShadowParameters == right.spotShadowParameters;
+		left.spotShadowParameters == right.spotShadowParameters &&
+		left.fogParameters == right.fogParameters;
 }
 
 /// @brief True when two surface blocks carry the same values.

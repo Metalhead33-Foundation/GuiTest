@@ -25,10 +25,10 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (432 and 64 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (448 and 64 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
- * alternative is one GPU buffer allocation per frame for a 432-byte payload.
+ * alternative is one GPU buffer allocation per frame for a 448-byte payload.
  *
  * The frame block holds the camera and the lights because those change per frame; the surface block
  * holds the material because that is what changes per draw. Splitting them is what lets a batching
@@ -190,11 +190,13 @@ struct FrameUniforms {
 	glm::mat4 spotViewProjection { 1.0f };
 	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
 	glm::fvec4 spotShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
+	/// @brief `rgb` fog colour, `a` density (1/world unit); zero disables it.
+	glm::fvec4 fogParameters { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 432-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 432,
-			  "FrameUniforms must stay one 432-byte std140 uniform block");
+/// @brief The frame block must stay one 448-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 448,
+			  "FrameUniforms must stay one 448-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.

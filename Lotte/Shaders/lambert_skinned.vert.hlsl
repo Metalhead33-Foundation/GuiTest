@@ -26,6 +26,7 @@
     float4 shadowCascadeSplits;
     column_major float4x4 spotViewProjection;
     float4 spotShadowParameters;
+    float4 fogParameters;
 };
 
 struct VsInput {
