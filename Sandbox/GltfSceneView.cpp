@@ -231,10 +231,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.width = width;
 	hdrDescription.height = height;
 	hdrDescription.aoEnabled = true;
-	hdrDescription.ao.radius = 160.0f;
-	hdrDescription.ao.intensity = 2.0f;
+	hdrDescription.ao.radius = 180.0f;
+	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = 0.02f;
-	hdrDescription.ao.worldRadius = 2.0f;
+	hdrDescription.ao.worldRadius = 2.5f;
 	hdrDescription.ao.sampleCount = 24;
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
@@ -249,6 +249,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->grade_.toneMap = Lotte::Gfx::ToneMap::Aces;
 	view->grade_.outputSrgb = true;
 	view->grade_.lutEnabled = false;
+	view->grade_.grain = 0.02f;
 
 	const Lotte::Gfx::VertexLayout layout = sceneLayout();
 	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
@@ -328,7 +329,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->camera_->fovY = 1.021226f;
 	view->camera_->yaw = 1.7574f;
 	view->camera_->pitch = 0.1956f;
-	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.4f, 0.85f, 0.3f, 0.0f));
+	// Sky-to-floor fallback sun: the glTF SUN node has intensity zero, so it must not overwrite
+	// this fallback, and its stored rotation corresponds to roughly this high sky direction once
+	// converted from glTF's emission convention to "towards the light".
+	view->frame_.lightDirection = glm::normalize(glm::fvec4(-0.55f, 0.83f, -0.11f, 0.0f));
 	view->frame_.lightColour = glm::fvec4(2.5f, 2.4f, 2.2f, 0.0f);
 	view->frame_.ambient = glm::fvec4(0.04f, 0.05f, 0.07f, 0.0f);
 	view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0035f);
@@ -751,10 +755,13 @@ void GltfSceneView::collectLights()
 				const float fallback = authored ? 0.0f : 2.5f;
 				const float intensity = light.intensity > 0.0f ? light.intensity : fallback;
 				if (light.kind == Lotte::Asset::GltfLightKind::Directional) {
-					if (intensity > 0.0f) {
-						const glm::vec3 direction = glm::normalize(
+					if (light.intensity > 0.0f) {
+						// glTF's local `-Z` is the direction the light emits *towards* the scene.
+						// `FrameUniforms::lightDirection` is the opposite convention: the direction
+						// from the surface towards the light.
+						const glm::vec3 emitDirection = glm::normalize(
 							glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f));
-						frame_.lightDirection = glm::fvec4(direction, 0.0f);
+						frame_.lightDirection = glm::fvec4(-emitDirection, 0.0f);
 						frame_.lightColour = glm::fvec4(light.colour * intensity, 0.0f);
 					}
 				} else if (intensity > 0.0f && light.name != "HDRI_SKY"
@@ -1452,10 +1459,10 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
 	hdrDescription.aoEnabled = true;
-	hdrDescription.ao.radius = 160.0f;
-	hdrDescription.ao.intensity = 2.0f;
+	hdrDescription.ao.radius = 180.0f;
+	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = 0.02f;
-	hdrDescription.ao.worldRadius = 2.0f;
+	hdrDescription.ao.worldRadius = 2.5f;
 	hdrDescription.ao.sampleCount = 24;
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
@@ -1476,6 +1483,7 @@ void GltfSceneView::render()
 	camera.setPerspective(camera_->fovY, aspect, 0.1f, 16384.0f);
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {
 		pass_.setEnvironmentTexture(skyCube_.id());
 		// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
@@ -1614,13 +1622,19 @@ void GltfSceneView::render()
 		const Lotte::Gfx::RenderTarget& target = shadowTargets_[cascade];
 		if (!target.isValid())
 			continue;
+		// Cull casters against the cascade's **light** frustum, not the camera frustum: a roof or
+		// upper arch that is outside what the camera sees can still be between the sun and a
+		// visible wall. `DirectionalShadowMap` builds its orthographic matrix with the OpenGL
+		// `[-1, 1]` depth form.
+		const Elv::Util::Frustum lightFrustum = Elv::Util::Frustum::fromViewProjection(
+			shadowMaps_[cascade].lightViewProjection(), Elv::Util::ClipDepthRange::MinusOneToOne);
 		bool firstShadow = true;
 		const auto visit = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
 			if (nodeIndex >= sceneNodes_.size())
 				return;
 			const SceneNode& node = sceneNodes_[nodeIndex];
 			if (!node.bounds.isEmpty()
-				&& Elv::Util::classify(frustum, node.bounds) == Elv::Util::Visibility::Outside)
+				&& Elv::Util::classify(lightFrustum, node.bounds) == Elv::Util::Visibility::Outside)
 				return;
 			for (const SceneNode::Item& reference : node.items) {
 				if (reference.draw >= draws_.size())
@@ -1631,7 +1645,7 @@ void GltfSceneView::render()
 				if (reference.item >= draw.items.size())
 					continue;
 				const DrawItem& item = draw.items[reference.item];
-				if (Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
+				if (Elv::Util::classify(lightFrustum, item.bounds) == Elv::Util::Visibility::Outside)
 					continue;
 				const MeshView mesh = draw.uploaded->view(*draw.mesh);
 				Lotte::Gfx::RenderPassOptions shadowOptions;

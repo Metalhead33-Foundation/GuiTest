@@ -348,11 +348,13 @@ compatibility but the New Sponza document does not reference it. The scene also 
 skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
 `Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass and the forward
 pass's skybox-driven IBL: the sky tints the diffuse and specular ambient terms, the constant
-ambient fallback is small, and SSAO (now using the MRT geometric-normal attachment, a world-space
-falloff radius and a projected tap radius) darkens the ambient where geometry is occluded. The
-composite applies the 4x4 ordered-dither table before the RGBA8 write. The demo also feeds one warm
-rectangular area light and the first point light's six-face cube shadow through the forward pass.
-The Graphics menu's `uTextureSize` continues to select the decode cap (512/1024/2048).
+ambient fallback is small, and SSAO (using the MRT geometric-normal and ambient-only attachments,
+a world-space falloff radius and a projected tap radius) darkens only the ambient term where
+geometry is occluded. The main-light shadow visibility also attenuates sky ambient by the frame's
+`ambient.w` strength. The composite applies luminance-scaled animated film grain and the 4x4
+ordered-dither table before the RGBA8 write. The demo also feeds one warm rectangular area light and
+the first point light's six-face cube shadow through the forward pass. The Graphics menu's
+`uTextureSize` continues to select the decode cap (512/1024/2048).
 
 | Control | Effect |
 |---|---|

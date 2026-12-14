@@ -181,3 +181,24 @@ TEST_CASE("Ordered dithering moves the low byte by pixel and can be disabled", "
 	settings.dither = false;
 	CHECK(settings.shade(colour, nullptr, glm::ivec2(1, 0)) == colour);
 }
+
+TEST_CASE("Film grain is luminance-scaled, animated and disabled at zero", "[grading][grain]")
+{
+	GradeSettings settings;
+	settings.outputSrgb = false;
+	settings.toneMap = ToneMap::None;
+	settings.dither = false;
+	settings.grain = 0.08f;
+	const glm::fvec3 dark(0.1f);
+	const glm::fvec3 white(1.0f);
+	// Highlights get no grain; dark pixels get the full amplitude.
+	CHECK(settings.shade(white, nullptr, glm::ivec2(7, 3), 0) == white);
+	const glm::fvec3 first = settings.shade(dark, nullptr, glm::ivec2(7, 3), 0);
+	const glm::fvec3 next = settings.shade(dark, nullptr, glm::ivec2(7, 3), 1);
+	CHECK(first != next);
+	const glm::fvec3 delta = first - dark;
+	CHECK(std::max(std::abs(delta.x), std::max(std::abs(delta.y), std::abs(delta.z)))
+		  <= settings.grain + 1e-5f);
+	settings.grain = 0.0f;
+	CHECK(settings.shade(dark, nullptr, glm::ivec2(7, 3), 0) == dark);
+}

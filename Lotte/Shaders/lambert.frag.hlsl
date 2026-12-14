@@ -323,19 +323,24 @@ float3 outputColour(float3 linearRadiance, uint hdr) {
     return linearToSrgb(linearRadiance);
 }
 
-// The forward pass is an MRT producer: colour in attachment 0, the geometric world normal
-// (encoded into [0, 1]) in attachment 1 for SSAO. The geometric normal is used rather than the
-// normal-mapped shading normal so brick/ornament maps cannot self-occlude the SSAO pass.
+// The forward pass is an MRT producer: attachment 0 is the composite HDR colour, attachment 1 is
+// the geometric world normal (encoded into [0, 1]) for SSAO, and attachment 2 is the ambient /
+// indirect contribution alone so the AO post pass can darken indirect light without touching
+// sunlit direct radiance. The geometric normal is used rather than the normal-mapped shading
+// normal so brick/ornament maps cannot self-occlude the SSAO pass.
 struct FragmentOutput {
     float4 colour : SV_Target0;
     float4 normal : SV_Target1;
+    float4 ambient : SV_Target2;
 };
 
-FragmentOutput makeOutput(float3 linearRadiance, float3 normal, uint hdr, float opacity) {
+FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 normal,
+                          uint hdr, float opacity) {
     FragmentOutput output;
     output.colour = float4(outputColour(linearRadiance, hdr), opacity);
     const float3 encoded = normalize(normal) * 0.5 + 0.5;
     output.normal = float4(encoded, 1.0);
+    output.ambient = float4(ambientRadiance, 1.0);
     return output;
 }
 
@@ -360,7 +365,8 @@ FragmentOutput main(VsOutput input) {
     if (surface.flags.x != 0) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
-        return makeOutput(albedo + emissive, normalize(input.normal), surface.flags.w, opacity);
+        return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
+                          surface.flags.w, opacity);
     }
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
@@ -393,9 +399,10 @@ FragmentOutput main(VsOutput input) {
     const float vDotH = saturate(dot(v, h));
     const float alpha = ggxAlpha(roughness);
     const float3 f0 = lerp(kDielectricF0.xxx, albedo, metallic);
-    // The direct term's visibility (step 4). The ambient term is *not* scaled: it stands in for the
-    // environment, which a single directional map does not describe - `Material::shade` says the
-    // same, and `[shading]` pins both sides.
+    // The direct term's visibility (step 4). The main-light shadow map can also attenuate the
+    // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
+    // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls
+    // out of the sky term while their sunlit columns stay bright.
     const float visibility = shadowVisibility(input.worldPosition, nDotL);
     const float lambert = pow(nDotL, kLambertExponent);
 
@@ -420,7 +427,12 @@ FragmentOutput main(VsOutput input) {
         ambientRadiance = albedo * (1.0 - metallic) *
             ambient.rgb * (0.75 + 0.35 * shadingN.y);
     }
+    const float ambientShadowStrength = saturate(ambient.a);
+    if (ambientShadowStrength > 0.0) {
+        ambientRadiance *= lerp(1.0, visibility, ambientShadowStrength);
+    }
     float3 radiance = ambientRadiance * occlusion;
+    const float3 ambientContribution = radiance;
     if (nDotL > 0.0 && nDotV > 0.0) {
         const float d = distributionGgx(nDotH, alpha);
         const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
@@ -591,6 +603,10 @@ FragmentOutput main(VsOutput input) {
     const float fogDistance = length(cameraPosition.xyz - input.worldPosition);
     const float fogAmount = saturate((1.0 - exp(-fogDistance * fogParameters.a)) * 0.35);
     radiance = lerp(radiance + emissive, fogParameters.rgb, fogAmount);
-    return makeOutput(radiance, n, surface.flags.w, opacity);
+    // The SSAO pass subtracts the ambient attachment from the colour, applies AO only to this
+    // part, and adds it back. Scale the ambient attachment by the fog transmittance so the sum
+    // still equals the fogged scene colour.
+    return makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
+                      surface.flags.w, opacity);
 }
 

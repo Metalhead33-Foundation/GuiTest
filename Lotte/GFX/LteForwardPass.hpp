@@ -170,7 +170,7 @@ struct FrameUniforms {
 	glm::fvec4 lightDirection { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief Linear radiance of the directional light; `w` unused.
 	glm::fvec4 lightColour { 1.0f, 1.0f, 1.0f, 0.0f };
-	/// @brief Ambient radiance; `w` unused.
+	/// @brief Ambient radiance; `w` is the main-light shadow weight applied to the ambient term.
 	glm::fvec4 ambient { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief World-space camera position; `w` unused.
 	///

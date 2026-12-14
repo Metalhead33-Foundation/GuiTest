@@ -29,7 +29,10 @@ void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& desc
 	const glm::fvec3 up = std::abs(glm::dot(direction, glm::fvec3(0.0f, 1.0f, 0.0f))) > 0.99f
 		? glm::fvec3(0.0f, 0.0f, 1.0f)
 		: glm::fvec3(0.0f, 1.0f, 0.0f);
-	const glm::fvec3 eye = desc.centre - direction * desc.distance;
+	// `lightDirection` points towards the light, so the camera sits on the light side looking back
+	// through the centre. Putting it on the opposite side reverses the depth axis and makes a
+	// caster between the light and a receiver look like it is behind the receiver.
+	const glm::fvec3 eye = desc.centre + direction * desc.distance;
 	viewProjection = glm::ortho(-desc.radius, desc.radius, -desc.radius, desc.radius,
 								desc.nearPlane, desc.farPlane) *
 					 glm::lookAt(eye, desc.centre, up);

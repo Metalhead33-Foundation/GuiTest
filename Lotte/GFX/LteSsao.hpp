@@ -43,14 +43,15 @@ public:
 	 * @param sceneColor Linear HDR scene colour.
 	 * @param sceneDepth Sampleable depth attachment of the scene.
 	 * @param sceneNormal Sampleable world-normal attachment (encoded `normal * 0.5 + 0.5`).
+	 * @param sceneAmbient Sampleable ambient/indirect-only attachment; AO scales only this term.
 	 * @param inverseViewProjection Inverse of the frame's view-projection.
 	 * @param settings AO radius/strength/bias.
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth, Kld::HandleId sceneNormal,
-		const glm::mat4& inverseViewProjection, const SsaoSettings& settings,
-		std::uint16_t width, std::uint16_t height);
+		Kld::HandleId sceneAmbient, const glm::mat4& inverseViewProjection,
+		const SsaoSettings& settings, std::uint16_t width, std::uint16_t height);
 
 private:
 	struct Uniforms;

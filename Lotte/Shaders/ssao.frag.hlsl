@@ -9,6 +9,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
+[[vk::binding(3, 0)]] Texture2D<float4> sceneAmbient : register(t3);
 [[vk::binding(0, 1)]] SamplerState aoSampler : register(s0);
 
 [[vk::binding(0, 0)]] cbuffer AoConstants : register(b0) {
@@ -100,7 +101,9 @@ float4 main(VsOutput input) : SV_Target {
     }
     const float ao = saturate(1.0 - parameters.y * occlusion / float(sampleCount));
     const float3 colour = sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb;
-    // AO mostly attenuates the indirect term; applying 70% of it to the whole radiance keeps the
-    // contact shadows readable without painting dark halos under direct light.
-    return float4(colour * lerp(1.0, ao, 0.70), 1.0);
+    const float3 ambient = sceneAmbient.SampleLevel(aoSampler, sampleUv, 0).rgb;
+    const float3 direct = max(colour - ambient, 0.0);
+    // AO scales indirect/ambient radiance only: sunlit surfaces keep their direct highlight
+    // contrast while walls, crevices and recesses under the arches darken properly.
+    return float4(direct + ambient * ao, 1.0);
 }

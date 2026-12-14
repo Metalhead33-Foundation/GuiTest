@@ -596,10 +596,10 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.depth = true;
 	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	scene.sampleable = true;
-	// The AO stage is optional and deliberately has no depth attachment: it reads the scene depth
-	// and normal attachments and writes an HDR colour image for bloom to consume.
-	scene.extraColorFormats = { Kld::TextureFormat::RGBA16F };
-	scene.extraClearColors = { glm::fvec4(0.0f) };
+	// The AO stage is optional and deliberately has no depth attachment: it reads the scene depth,
+	// normal and ambient attachments and writes an HDR colour image for bloom to consume.
+	scene.extraColorFormats = { Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F };
+	scene.extraClearColors = { glm::fvec4(0.0f), glm::fvec4(0.0f) };
 	chain.scene_ = RenderTarget::create(factory, scene);
 	if (description.aoEnabled) {
 		RenderTargetDescription ao;
@@ -650,8 +650,8 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 			RenderPassScope pass = ssaoTarget_.beginPass(commands);
 			setTargetViewport(commands, ssaoTarget_, conventions_);
 			ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
-				scene_.colorImage(1).id(), inverseViewProjection, description_.ao,
-				ssaoTarget_.width(), ssaoTarget_.height());
+				scene_.colorImage(1).id(), scene_.colorImage(2).id(), inverseViewProjection,
+				description_.ao, ssaoTarget_.width(), ssaoTarget_.height());
 		}
 		sceneColour = ssaoTarget_.colorImage().id();
 	}

@@ -18,8 +18,12 @@ cbuffer GradeConstants : register(b0) {
     float flipV;          // 16
     float srgbEncode;     // 20: 1 applies the linear -> sRGB transfer curve
     float dither;         // 24: 1 applies the 4x4 ordered-dither threshold
-    float gradePadding;   // 28
-};                        // 32 bytes, matching GradeSettings' uniform block
+    float grain;          // 28: film-grain amplitude, 0 disables
+    float grainFrame;     // 32: frame seed for the interleaved-gradient grain
+    float gradePadding0;  // 36
+    float gradePadding1;  // 40
+    float gradePadding2;  // 44
+};                        // 48 bytes, matching GradeSettings' uniform block
 
 struct VsOutput {
     float4 position : SV_Position;
@@ -75,6 +79,26 @@ float3 orderedDither(float3 colour, int2 pixel) {
     return saturate(colour + threshold);
 }
 
+// Mirrors `Material::interleavedGradientNoise`: a deterministic animated [0, 1) hash.
+float interleavedGradientNoise(float2 screenPosition, uint frame) {
+    const float frameOffset = float(frame % 64u) * 0.61803398875;
+    const float inner = 0.06711056 * screenPosition.x +
+                        0.00583715 * screenPosition.y + frameOffset;
+    const float wrapped = inner - floor(inner);
+    const float value = 52.9829189 * wrapped;
+    return value - floor(value);
+}
+
+float3 filmGrain(float3 colour, int2 pixel, uint frame, float strength) {
+    const float luminance = saturate(dot(colour, float3(0.2126, 0.7152, 0.0722)));
+    const float amount = max(strength, 0.0) * (1.0 - luminance);
+    if (amount <= 0.0) {
+        return colour;
+    }
+    const float noise = interleavedGradientNoise(float2(pixel), frame);
+    return saturate(colour + (noise - 0.5) * 2.0 * amount);
+}
+
 float4 main(VsOutput input) : SV_Target {
     float2 uv = input.uv;
     if (flipV > 0.0) {
@@ -115,6 +139,9 @@ float4 main(VsOutput input) : SV_Target {
 
     if (srgbEncode > 0.5) {
         colour = linearToSrgb(colour);
+    }
+    if (grain > 0.0) {
+        colour = filmGrain(colour, int2(input.position.xy), uint(grainFrame + 0.5), grain);
     }
     if (dither > 0.5) {
         colour = orderedDither(colour, int2(input.position.xy));

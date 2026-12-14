@@ -89,6 +89,36 @@ TEST_CASE("A directional shadow map projects and filters a depth image", "[shado
 	CHECK(map.visibility(glm::fvec3(1000.0f), 1.0f) == Catch::Approx(1.0f));
 }
 
+TEST_CASE("A directional shadow camera sits on the light side of its centre", "[shadow][direction]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.lightDirection = glm::fvec3(0.0f, 1.0f, 0.0f);
+	description.centre = glm::fvec3(0.0f);
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+	DirectionalShadowMap map(description);
+
+	const glm::fvec4 centre = map.shadowCoordinate(glm::fvec3(0.0f));
+	const glm::fvec4 towardsLight = map.shadowCoordinate(glm::fvec3(0.0f, 5.0f, 0.0f));
+	const glm::fvec4 awayFromLight = map.shadowCoordinate(glm::fvec3(0.0f, -5.0f, 0.0f));
+	// A caster towards the light is nearer the light camera, so its normalized depth is smaller.
+	CHECK(towardsLight.z < centre.z);
+	CHECK(awayFromLight.z > centre.z);
+
+	// Fill the map with that caster depth: the centre receiver must be shadowed.
+	for (std::uint32_t y = 0; y < description.resolution; ++y) {
+		for (std::uint32_t x = 0; x < description.resolution; ++x) {
+			map.setDepth(x, y, towardsLight.z);
+		}
+	}
+	CHECK(map.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(0.0f));
+}
+
 TEST_CASE("A point shadow map writes six face cameras into the frame block",
 		"[shadow][point]")
 {

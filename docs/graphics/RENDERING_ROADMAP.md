@@ -329,18 +329,19 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 
 - **SSAO family** - *Rendered with MRT normals; HBAO/SAO/GTAO remain the quality tiers.*
   `DepthNormalSource` is the normal source and `computeOcclusion` is the Crytek-style reference;
-  `Gfx::SsaoPass` records the post pass before bloom. The forward pass is now an MRT producer:
-  attachment 0 is linear HDR colour and attachment 1 stores the world-space **geometric normal**
+  `Gfx::SsaoPass` records the post pass before bloom. The forward pass is an MRT producer:
+  attachment 0 is linear HDR colour, attachment 1 stores the world-space **geometric normal**
   (encoded `normal * 0.5 + 0.5`; the geometric normal keeps normal maps from self-occluding the
-  pass). `RenderTarget` supports extra colour attachments, the HDR scene target uses one for the
-  normal, and `SsaoPass` samples it to run a hemisphere-oriented test over a 24-tap spiral. The
-  test is in world space - `SsaoSettings::worldRadius` sets the falloff radius and `bias` is a
-  world-space near separation, with the pixel tap radius projected from the centre depth - because
-  a fixed NDC depth bias is unusable against the camera's large near/far ratio. The variants -
-  horizon-based (HBAO), scaled-obscurance (SAO) and ground-truth-based (GTAO) - replace that
-  estimate rather than a caller and composite by multiplying **indirect diffuse**, never direct
-  light; the current post pass still attenuates the whole HDR image by 70% of the AO factor,
-  which is the known approximation until the ambient/direct split is available to the resolve.
+  pass), and attachment 2 stores the **ambient/indirect contribution only**. `RenderTarget`
+  supports extra colour attachments, `SsaoPass` reads depth, normal and ambient, and multiplies
+  AO into attachment 2 before adding the direct remainder back; direct sunlight is never scaled by
+  AO. The hemisphere test runs over a 24-tap spiral in world space - `SsaoSettings::worldRadius`
+  sets the falloff radius and `bias` is a world-space near separation, with the pixel tap radius
+  projected from the centre depth - because a fixed NDC depth bias is unusable against the
+  camera's large near/far ratio. The forward pass can additionally scale the ambient term by the
+  main-light shadow visibility (`FrameUniforms::ambient.w`) so roof-shadowed recesses lose sky
+  fill. The variants - horizon-based (HBAO), scaled-obscurance (SAO) and ground-truth-based
+  (GTAO) - replace that estimate rather than a caller.
 - **The depth pyramid is the multi-resolution one.** `LteOcclusion` builds a mip chain that
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
@@ -362,7 +363,7 @@ pass": it already evaluates GGX, normal maps, three cascaded sun maps, one spot 
 point shadows, clustered point lights and rectangular area lights in the forward shader. The first
 deferred step - a **normal/depth prepass** - has landed as an MRT producer: `RenderTarget` now
 supports multiple colour attachments and the forward pass writes its world-space geometric normal
-into attachment 1 for SSAO. A full G-buffer is still deferred: albedo plus material flags in one
+into attachment 1 for SSAO and the ambient/indirect contribution into attachment 2. A full G-buffer is still deferred: albedo plus material flags in one
 target; roughness and metallic in the unused channels; and **depth**, from which the lighting pass
 reconstructs position with the inverse view-projection. Alpha-tested opaque geometry writes the
 G-buffer, and blended transparency stays in the forward path because a G-buffer has one value per
@@ -489,11 +490,12 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 - **Motion blur** - *Planned (tier 3); the reprojection is placed (§10)* as `velocityOf`.
   Camera-only is a one-line start (reproject and filter along the velocity); per-object blur needs a velocity buffer, i.e. depth plus the previous
   view-projection, which means the camera keeps one frame of history.
-- **Film grain** - *Tier 2, trivial; the hash is placed (§10)* as `filmGrain`. A per-pixel
-  hash against a blue-noise or grain texture,
-  applied after the tonemap and scaled by luminance so shadows get more grain than highlights.
-  It is also the cheapest way to hide 8-bit banding and hashed-alpha noise, and `EuphNoise`
-  already generates the pattern on the CPU side for parity tests.
+- **Film grain** - *Rendered in the composite.* The hash is `Gfx::filmGrain` over
+  `Material::interleavedGradientNoise`, and `GradeSettings::grain` / `grainFrame` feed it through
+  `ColorGradingPass` after the sRGB curve and before the ordered dither. It is luminance-scaled
+  (`1 - luma`) so shadows get more grain than highlights, and it is the cheapest way to hide
+  8-bit banding and hashed-alpha noise. `GradeSettings::shade` is the per-pixel CPU reference and
+  `[grading][grain]` pins the amplitude, animation and zero-strength bypass.
 - **Anti-aliasing** - *Tier 2, and a prerequisite for two other items.* Kaldi has both halves of
   MSAA - a multisampled image creation op and `OpResolveImage2D` - but no Lotte pass records
   either, so deciding whether the scene renders multisampled and resolves into the post chain
@@ -890,7 +892,7 @@ reason.
 | probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`) | `[gi]` | the probe-grid storage and the radiance-cascade compute pass - both need a GPU budget |
 | cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `computeCascades` (`GFX/LteShadowCascades.hpp`) | `[cascades]` | the atlas layout, the per-cascade viewport and the shader's cascade selection |
 | point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers wait on a measurement |
-| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal attachment | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller; AO currently attenuates the whole HDR image |
+| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
 | reflections (§5.4) | **named, not placed**: the Hi-Z march over `HierarchicalDepthBuffer` | - | the trace's thickness convention has to be decided with the depth-pass owner; a march without it would be the stub §1 refuses. Planar reflections need a mirrored camera and a stencil mask, and both exist |
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`) | `[transparency]` | the passes (a transparent queue run, the accumulation targets); hashed alpha wants TAA before it looks right |
 | HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`) | `[postchain]`, `[bloom]`, `[grading]` | dithering / 10-bit output and TAA - §5.7's "last metre" |

@@ -162,6 +162,8 @@ private:
 	Lotte::Gfx::RenderTarget target_;
 	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
 	Lotte::Gfx::GradeSettings grade_ {};
+	/// @brief Monotonic frame counter driving the animated film-grain seed.
+	std::uint32_t animFrame_ = 0u;
 	Lotte::Gfx::LinearFrameGraph frameGraph_;
 	Lotte::Gfx::ForwardPass pass_;
 	Lotte::Gfx::RenderTarget shadowTarget_;

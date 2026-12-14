@@ -63,18 +63,24 @@ struct GradeSettings {
 	bool outputSrgb = true;
 	/** @brief Add the 4x4 ordered-dither threshold before the RGBA8 write (on by default). */
 	bool dither = true;
+	/** @brief Film-grain amplitude in display-referred units; `0` disables it. */
+	float grain = 0.0f;
+	/** @brief Frame seed for the animated interleaved-gradient grain. */
+	std::uint32_t grainFrame = 0;
 
 	/**
 	 * @brief The CPU reference of the fragment shader.
 	 * @param hdr Linear HDR colour from the scene target.
 	 * @param lut Optional table; ignored unless @ref lutEnabled is set.
-	 * @param pixel Pixel coordinate for the ordered-dither fetch; defaults to the top-left.
-	 * @return Display-referred colour in `[0, 1]`, dithered when @ref dither is set.
+	 * @param pixel Pixel coordinate for the ordered-dither and film-grain fetches.
+	 * @param frame Animation frame for the film-grain hash.
+	 * @return Display-referred colour in `[0, 1]`, dithered/grainy when enabled.
 	 */
 	[[nodiscard]] MH_LOTTE_API glm::fvec3 shade(
 		const glm::fvec3& hdr,
 		const Euph::Media::Image::Clut* lut = nullptr,
-		glm::ivec2 pixel = glm::ivec2(0)) const;
+		glm::ivec2 pixel = glm::ivec2(0),
+		std::uint32_t frame = 0) const;
 };
 
 /**
@@ -137,10 +143,14 @@ private:
 		float srgbEncode = 1.0f;
 		/// @brief 1 to apply the 4x4 ordered-dither threshold, 0 to bypass it.
 		float dither = 1.0f;
+		/// @brief Film-grain amplitude; 0 disables the grain.
+		float grain = 0.0f;
+		/// @brief Animation frame for the interleaved-gradient grain hash.
+		float grainFrame = 0.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding = 0.0f;
+		float padding[3] { 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 32, "the grade block must stay one 32-byte uniform block");
+	static_assert(sizeof(Uniforms) == 48, "the grade block must stay one 48-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
 	Lotte::Pipeline pipeline_;
