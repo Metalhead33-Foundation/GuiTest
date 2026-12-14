@@ -623,30 +623,38 @@ bool GuiScene::prepareText(Lotte::Text::TextRenderer& renderer)
 
 void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 {
-	// Text is a second pass, so a pop-up cannot occlude a caption by painting over it: the words are
-	// submitted after every quad. A script label that sits under any open pop-up level is therefore
-	// skipped for that frame, which is the only place the ordering can be corrected.
+	// Text is a second pass, so a pop-up or tooltip cannot occlude a caption by painting over it:
+	// the words are submitted after every quad. A caption whose *glyphs* sit under the overlay is
+	// therefore skipped for that frame, which is the only place the ordering can be corrected.
+	//
+	// The overlap test deliberately uses the laid-out glyph bounds, not the label's box: menu
+	// captions use the whole button rectangle as their layout box and centre the text inside it,
+	// so testing the box would drop a perfectly visible caption whenever a tooltip grazed the
+	// button's edge (which is exactly what made "New Game" vanish while the Settings hint showed).
 	const glm::fvec4 overlay = popupOverlay();
-	const auto underPopup = [&](const glm::fvec2& boxTopLeft, const glm::fvec2& boxBottomRight) {
-		if (overlay.z <= overlay.x || overlay.w <= overlay.y) {
+	const auto underOverlay = [&](const Lotte::Text::TextBounds& bounds) {
+		if (bounds.empty || overlay.z <= overlay.x || overlay.w <= overlay.y) {
 			return false;
 		}
-		const glm::fvec2 blockMin = glm::min(boxTopLeft, boxBottomRight);
-		const glm::fvec2 blockMax = glm::max(boxTopLeft, boxBottomRight);
-		return blockMax.x > overlay.x && blockMin.x < overlay.z && blockMax.y > overlay.y &&
-			blockMin.y < overlay.w;
+		return bounds.max.x > overlay.x && bounds.min.x < overlay.z &&
+			bounds.max.y > overlay.y && bounds.min.y < overlay.w;
 	};
 	for (const LabelPtr& label : labels) {
 		if (!label || label->hidden() || label->layout().glyphs.empty() ||
-			underPopup(label->topLeft(), label->bottomRight())) {
+			underOverlay(label->layout().bounds())) {
 			continue;
 		}
 		renderer.render(label->layout());
 	}
-	// The transient labels are the pop-up's own rows as well as the page's captions; the page's were
-	// already dropped when they were built (`beginTextFrame`), so this list is drawn as it is.
-	for (const LabelPtr& label : transientLabels) {
+	// The transient labels are the pop-up's/tooltip's own rows as well as the page's captions.
+	// The page's (the prefix before `transientOverlayStart`) are filtered by glyph bounds here;
+	// the overlay's own tail is drawn unconditionally.
+	for (std::size_t index = 0; index < transientLabels.size(); ++index) {
+		const LabelPtr& label = transientLabels[index];
 		if (!label || label->hidden() || label->layout().glyphs.empty()) {
+			continue;
+		}
+		if (index < transientOverlayStart && underOverlay(label->layout().bounds())) {
 			continue;
 		}
 		renderer.render(label->layout());
@@ -985,30 +993,13 @@ void GuiScene::beginTextFrame()
 	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
 	transientLabels.reserve(paintedText.size());
 
-	// Two details decide what a drop-down looks like:
-	//
-	// - the popup's own captions are the *tail* of the block list (the popup is drawn last), so they
-	//   are built after the page's and therefore painted over it;
-	// - a page caption that falls under any open popup level has to be dropped. Text is a second
-	//   pass, so without this a field label a drop-down (or its submenu) covers would be painted
-	//   through the plates.
-	const glm::fvec4 overlay = popupOverlay();
-	const auto overlapsPopup = [&](const PaintedText& painted) {
-		if (overlay.z <= overlay.x || overlay.w <= overlay.y) {
-			return false;
-		}
-		const glm::fvec2 blockMin = glm::min(painted.topLeft, painted.bottomRight);
-		const glm::fvec2 blockMax = glm::max(painted.topLeft, painted.bottomRight);
-		return blockMax.x > overlay.x && blockMin.x < overlay.z && blockMax.y > overlay.y &&
-			blockMin.y < overlay.w;
-	};
-
+	// The popup's own captions are the *tail* of the block list (the popup is drawn last), so they
+	// are built after the page's and therefore painted over it. The page prefix is kept here and
+	// filtered against the overlay by actual glyph bounds in `renderText`, after layout.
 	const std::size_t split = std::min(overlayTextStart, paintedText.size());
+	transientOverlayStart = split;
 	for (std::size_t index = 0; index < paintedText.size(); ++index) {
 		const PaintedText& painted = paintedText[index];
-		if (index < split && overlapsPopup(painted)) {
-			continue;
-		}
 		auto label = std::make_shared<ScriptLabel>(painted.text, painted.attributes);
 		label->setBox(painted.topLeft, painted.bottomRight);
 		label->setAlign(painted.align);

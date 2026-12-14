@@ -810,6 +810,8 @@ private:
 	std::vector<PaintedTextInfo> paintedLastFrame;
 	/** @brief Labels built from the previous frame's blocks, drawn by this frame's text pass. */
 	std::vector<LabelPtr> transientLabels;
+	/** @brief Number of leading transient labels owned by the page, filtered against overlays. */
+	std::size_t transientOverlayStart = 0;
 };
 
 } // namespace Sandbox

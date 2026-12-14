@@ -249,6 +249,11 @@ The sandbox implements that seam in `GuiScene`:
    the same font repository the label layout uses). A text field uses it for click-to-caret; the
    scene uses it to turn a selection's byte range into a plate. One callback, two consumers.
 
+When a popup or tooltip is open, the text pass drops page captions whose **laid-out glyph bounds**
+intersect the overlay, not captions whose layout box does. Menu captions use the whole button
+rectangle as their box with the text centred inside it, so box-overlap testing made a tooltip
+grazing the button edge hide a visibly unobstructed caption (the New Game/Settings-tooltip bug).
+
 The one-frame delay is the price of that ordering, and it is written down where it happens: a
 static caption does not care, a caret does. The alternative - creating glyph atlases inside a
 render pass - is invalid on Vulkan, so the delay is the correct trade.
