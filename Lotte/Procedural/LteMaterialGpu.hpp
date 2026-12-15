@@ -18,6 +18,7 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -107,6 +108,75 @@ static_assert(sizeof(ProceduralSample) == 32,
 /** @brief Generates the CPU reference image for the block's width and height. */
 [[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> generateProceduralSamples(
 		const ProceduralMaterialParams& params);
+
+/** @brief One terrain layer: a packed material and its upper elevation edge. */
+struct TerrainGpuLayer {
+	ProceduralMaterialParams material;
+	float maximumElevation = 0.0f;
+};
+
+/** @brief Terrain composition request with up to @ref MaxTerrainLayers layers. */
+struct TerrainGpuParams {
+	static constexpr std::uint32_t MaxTerrainLayers = 8u;
+	std::vector<TerrainGpuLayer> layers;
+	float blendWidth = 0.1f;
+	float signedDistance = 0.0f;
+};
+
+/** @brief CPU reference for one terrain pixel; matches the compute blend rule. */
+[[nodiscard]] MH_LOTTE_API ProceduralSample evaluateTerrainPixel(const TerrainGpuParams& params,
+		float height, glm::fvec2 position);
+
+/** @brief Generates a terrain sample image from a caller-owned elevation field. */
+[[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> generateTerrainSamples(
+		const TerrainGpuParams& params, std::span<const float> elevation,
+		std::uint32_t width, std::uint32_t height);
+
+/** @brief Records the GPU terrain layer composition into a sample buffer. */
+class MH_LOTTE_API TerrainMaterialPass {
+public:
+	TerrainMaterialPass();
+	~TerrainMaterialPass();
+	TerrainMaterialPass(const TerrainMaterialPass&) = delete;
+	TerrainMaterialPass& operator=(const TerrainMaterialPass&) = delete;
+	TerrainMaterialPass(TerrainMaterialPass&&) noexcept;
+	TerrainMaterialPass& operator=(TerrainMaterialPass&&) noexcept;
+
+	[[nodiscard]] static TerrainMaterialPass create(Lotte::Gfx::ResourceFactory& factory,
+			std::uint32_t width, std::uint32_t height,
+			std::uint32_t maxLayers = TerrainGpuParams::MaxTerrainLayers);
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	[[nodiscard]] std::uint32_t outputBytes() const noexcept { return outputBytes_; }
+	[[nodiscard]] Kld::HandleId outputBuffer() const noexcept { return output_.id(); }
+
+	/** @brief Uploads elevation/layers/edges and records one composition dispatch. */
+	void record(CommandBuffer& commands, const TerrainGpuParams& params,
+			std::span<const float> elevation);
+
+private:
+	struct TerrainSettings {
+		glm::uvec4 parameters { 0u };
+		glm::fvec4 blend { 0.0f };
+	};
+	static_assert(sizeof(TerrainSettings) == 32,
+			"the terrain settings block must stay 32 bytes");
+
+	Lotte::Gfx::ResourceFactory* factory_ = nullptr;
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
+	std::uint32_t maxLayers_ = 0;
+	std::uint32_t outputBytes_ = 0;
+	Lotte::ComputePipeline pipeline_;
+	Buffer output_;
+	Buffer elevation_;
+	Buffer layerBlocks_;
+	Buffer layerEdges_;
+	Buffer settings_;
+	std::vector<ProceduralMaterialParams> layerData_;
+	std::vector<float> edgeData_;
+	std::vector<float> elevationData_;
+	TerrainSettings settingsData_ {};
+};
 
 /** @brief Name of a recipe id; `"unknown"` outside the enum. */
 [[nodiscard]] MH_LOTTE_API std::string_view proceduralRecipeName(ProceduralRecipe recipe) noexcept;

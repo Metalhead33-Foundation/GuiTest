@@ -22,6 +22,7 @@
 #include <Lotte/Text/LteMml.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
+#include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
@@ -1830,9 +1831,32 @@ bool GameSystem::startScene(const std::string& sceneName)
 		} else if (antialiasName != "off" && antialiasName != "none")
 			Sandbox::log("Unknown [Graphics] sAntiAliasing '%s'; using off", antialiasName.c_str());
 		const bool hashedAlpha = config.getBool("Graphics", "bHashedAlpha", false);
+		const bool proceduralMaterial = config.getBool("Graphics", "bProceduralMaterial", false);
+		const std::uint32_t proceduralSize = config.getUInteger("Graphics", "uProceduralSize", 128);
+		const std::string proceduralRecipe { config.getString("Graphics", "sProceduralRecipe",
+			"wood") };
+		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
+		if (proceduralRecipe == "brick")
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::brickStyle(7u));
+		else if (proceduralRecipe == "marble")
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::marbleStyle(Lotte::Procedural::MarbleKind::White, 11u));
+		else if (proceduralRecipe == "granite")
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::graniteStyle(Lotte::Procedural::GraniteKind::Grey, 5u));
+		else if (proceduralRecipe == "sand")
+			proceduralParams = Lotte::Procedural::proceduralParamsForSand(3u);
+		else if (proceduralRecipe == "snow")
+			proceduralParams = Lotte::Procedural::proceduralParamsForSnow(4u);
+		else if (proceduralRecipe == "water")
+			proceduralParams = Lotte::Procedural::proceduralParamsForWater(6u);
+		else
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::woodStyle(Lotte::Procedural::WoodSpecies::Oak, 7u));
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
-			antialias, hashedAlpha, taa);
+			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

@@ -462,9 +462,19 @@ perceptual roughness), so generated world textures and glTF materials share the 
 The GUI/theme side keeps using `SurfaceMaterial` through `SurfaceCanvas`/`GuiAtlas`; it is the
 same contract, not a second material model (`docs/graphics/MATERIALS.md` §9).
 
-**Still open:** uploading the compute sample buffer into the forward material texture slots,
-GPU composition of `terrainMaterial` (whose elevation field is caller-owned), the SDF/icon
-painter compute port, and Sandbox config keys/headless captures for the new compute pass.
+**Texture upload, terrain and icon compute.** `Lotte/GFX/LteProceduralMaterialTextures.hpp`
+reads the compute sample buffer with `procedural_material_pack.comp.hlsl` and writes five
+`RGBA16F` storage images (sRGB base colour, glTF metallic-roughness, micro-height normal, white
+occlusion, black emissive); `handles()` feeds `ForwardPass::record`. `terrain_material.comp.hlsl`
+composes up to eight packed procedural layers against a caller-owned elevation buffer
+(`TerrainMaterialPass` / `evaluateTerrainPixel`), and `icon_sdf_raster.comp.hlsl` +
+`icon_paint.comp.hlsl` port the SDF rasteriser and the bounded face painter
+(`LteIconGpu.hpp/.cpp`, `IconComputePass`). Sandbox exposes `[Graphics] bProceduralMaterial`,
+`sProceduralRecipe` and `uProceduralSize`, with `Sandbox/headless/procedural_material.json`.
+
+**Still open:** the full icon compositor (whole-stack shadow/glow blur, extrusion, material-fill
+sampling and the ray-cast cube) is still CPU-side; there are no Sandbox toggles/captures for the
+terrain and icon compute passes yet.
 
 ## 9. References
 

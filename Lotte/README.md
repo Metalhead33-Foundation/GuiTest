@@ -314,6 +314,8 @@ context.endFrame();
 | `Procedural/LteMaterialLibrary.hpp` / `.cpp` | The world-material recipes: wood (five species), marble and granite (four families each), brushed metal with edge corrosion, running-bond brick, sand, snow, dirt, water, clouds and a galaxy, plus `terrainMaterial`, which blends ground bands by a caller-supplied elevation field. Each is a `SurfaceMaterial`, i.e. a pure per-pixel function, composed from the noise/pattern primitives plus `Elv::Util::lerp`/`smoothStep` |
 | `Procedural/LteMaterialGpu.hpp` / `.cpp` | Compute translation of the material library: `ProceduralMaterialParams` (144-byte packed block), per-recipe `proceduralParams`, CPU reconstruction/evaluation, `ProceduralSample` packing, `generateProceduralSamples`, and `ProceduralMaterialPass` dispatching `Shaders/procedural_material.comp.hlsl` (which includes `procedural_noise.hlsl`); pinned by `[procedural][materials][gpu]` |
 | `Material/LteProceduralMaterial.hpp` / `.cpp` | 2D-to-3D bridge: `glossToRoughness`, `applyProceduralSample`, `materialDescriptionFromProcedural`; pinned by `[procedural][materials][bridge]` |
+| `GFX/LteProceduralMaterialTextures.hpp` / `.cpp` | Packs the compute sample buffer through `Shaders/procedural_material_pack.comp.hlsl` into five `RGBA16F` storage images and exposes `MaterialTextureHandles` (`[procedural][materials][gpu]`) |
+| `Procedural/LteIconGpu.hpp` / `.cpp` | `IconComputePass`: SDF/MSDFA rasteriser (`icon_sdf_raster.comp.hlsl`) and bounded face painter (`icon_paint.comp.hlsl`) with CPU twins and `[procedural][icon][gpu]`; terrain composition lives beside it in `LteMaterialGpu` (`terrain_material.comp.hlsl`, `[procedural][materials][terrain]`) |
 
 ### FontPacker binary formats
 
@@ -559,9 +561,11 @@ box, a combo box and a dialog will all agree on typography without knowing what 
 - [~] The material library has a CPU reference and a compute-shader translation: each recipe is
       a per-pixel pure function, packed into `ProceduralMaterialParams` and evaluated by
       `Shaders/procedural_material.comp.hlsl` with the shared `procedural_noise.hlsl` include;
-      `LteProceduralMaterial` maps samples to the 3D `MaterialDescription`. Still open: uploading
-      the compute sample buffer into forward material texture slots, GPU terrain composition, the
-      GUI/icon SDF compute port and Sandbox config/captures (`docs/PROCEDURAL.md` §8,
+      `LteProceduralMaterial` maps samples to the 3D `MaterialDescription`, and
+      `ProceduralMaterialTextures` packs the sample buffer into forward material images. Terrain
+      layer composition and the icon SDF rasteriser/face painter have compute passes too
+      (`terrain_material.comp`, `icon_sdf_raster.comp`, `icon_paint.comp`); the full icon
+      compositor and Sandbox captures for terrain/icon remain (`docs/PROCEDURAL.md` §8,
       `docs/graphics/RENDERING_ROADMAP.md` §11).
 - [x] The procedural **icon** generator exists: the union of the five `forceicons2`
       references - padded SDF/MSDFA payloads (`Procedural/LteIconSdf`), the stock glyph

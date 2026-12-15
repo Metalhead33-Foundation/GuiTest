@@ -410,7 +410,9 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 	std::uint32_t textureLimit, const SceneDescription& scene,
-	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa)
+	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa,
+	bool proceduralMaterial, std::uint32_t proceduralSize,
+	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -419,6 +421,23 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->antialias_ = antialias;
 	view->hashedAlpha_ = hashedAlpha;
 	view->taa_ = taa;
+	view->proceduralMaterial_ = proceduralMaterial;
+	view->proceduralSize_ = std::max(16u, proceduralSize);
+	view->proceduralParams_ = proceduralParams;
+	view->proceduralParams_.recipeAndSize.y = view->proceduralSize_;
+	view->proceduralParams_.recipeAndSize.z = view->proceduralSize_;
+	if (view->proceduralMaterial_) {
+		view->proceduralPass_ = Lotte::Procedural::ProceduralMaterialPass::create(context.resources(),
+			view->proceduralSize_, view->proceduralSize_);
+		view->proceduralTextures_ = Lotte::Gfx::ProceduralMaterialTextures::create(
+			context.resources(), std::uint16_t(view->proceduralSize_),
+			std::uint16_t(view->proceduralSize_));
+		view->proceduralReady_ = view->proceduralPass_.isValid()
+			&& view->proceduralTextures_.isValid();
+		Sandbox::log("Procedural material: %s at %u px%s",
+			view->proceduralReady_ ? "compute pack enabled" : "pass creation failed",
+			view->proceduralSize_, view->proceduralReady_ ? "" : " (using scene textures)");
+	}
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
 	if (view->textureLimit_ > 1024u) {
@@ -2321,6 +2340,11 @@ void GltfSceneView::render()
 {
 	if (!isValid() || !progress_.ready)
 		return;
+	if (proceduralReady_) {
+		Lotte::CommandBuffer& commands = context_->resources().commands();
+		proceduralPass_.record(commands, proceduralParams_);
+		proceduralTextures_.recordPack(commands, proceduralPass_.outputBuffer());
+	}
 	Lotte::Gfx::Camera camera(context_->resources().conventions());
 	const glm::fvec3 eye = camera_->position;
 	camera.lookAt(eye, eye + camera_->forward(), camera_->up());
@@ -2669,6 +2693,19 @@ void GltfSceneView::render()
 		textures.specular = handleFor(draw.textures.specular);
 		textures.specularColour = handleFor(draw.textures.specularColour);
 		textures.multiscatterColour = handleFor(draw.textures.multiscatterColour);
+		Lotte::Material::SurfaceConstants surface = draw.surface;
+		if (proceduralReady_) {
+			const Lotte::Gfx::MaterialTextureHandles procedural = proceduralTextures_.handles();
+			textures.baseColour = procedural.baseColour;
+			textures.metallicRoughness = procedural.metallicRoughness;
+			textures.normal = procedural.normal;
+			textures.occlusion = procedural.occlusion;
+			textures.emissive = procedural.emissive;
+			surface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, surface.baseColour.a);
+			surface.surfaceParameters.x = 1.0f;
+			surface.surfaceParameters.y = 1.0f;
+			surface.surfaceParameters.z = 1.0f;
+		}
 		pass_.setMaterialSurface(draw.materialSurface);
 			if (!stateKnown_ || !(lastState_ == draw.state)) {
 				applyMaterialState(commands, draw.state,
@@ -2688,7 +2725,7 @@ void GltfSceneView::render()
 		const Lotte::Gfx::RenderTarget& drawTarget = draw.transmissive
 			&& hdr_->transmissionSurfaceTarget().isValid()
 			? hdr_->transmissionSurfaceTarget() : hdr_->sceneTarget();
-		pass_.record(drawTarget, frame_, draw.surface, mesh, item.range,
+		pass_.record(drawTarget, frame_, surface, mesh, item.range,
 			shadowMaps, textures, options);
 		++drawnItems;
 	};

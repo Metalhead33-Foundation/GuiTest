@@ -590,10 +590,16 @@ records the bounded 8x8 compute dispatch into a two-`float4` sample buffer. `ter
 stays a caller-supplied elevation composition on the CPU (the elevation field is application
 data, not a shader constant).
 
-**What is still a gap:** the compute sample buffer is not yet uploaded into the forward
-material's base-colour/metal-roughness texture slots; `terrainMaterial` and the GUI/icon SDF
-painter are not ported to compute; and there is no Sandbox capture/config toggle for this
-pass yet. Those are recorded in `docs/graphics/RENDERING_ROADMAP.md` §11.
+**Texture and compute consumers.** `ProceduralMaterialTextures` runs `procedural_material_pack.comp.hlsl`
+over the sample buffer and produces the five `MaterialTextureHandles` images; `TerrainMaterialPass`
+composes packed layers against a caller-owned elevation buffer; `IconComputePass` records the SDF
+rasteriser and the bounded icon face painter; and the Sandbox enables the material texture override
+through `[Graphics] bProceduralMaterial` / `sProceduralRecipe` / `uProceduralSize` with a
+`Sandbox/headless/procedural_material.json` capture script.
+
+**What is still a gap:** the full icon compositor (whole-stack blur/shadow/glow, extrusion, material
+fill and ray-cast cube) is still CPU-side; terrain/icon compute passes still lack Sandbox toggles and
+captures. Those are recorded in `docs/graphics/RENDERING_ROADMAP.md` §11.
 
 ## 10. What is tested
 

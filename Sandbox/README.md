@@ -848,6 +848,14 @@ opened directly by the font loader.
 - `sAntiAliasing` selects `off` (default), `fxaa`, `smaa`, or `taa` (pre-bloom temporal resolve with
   Halton camera jitter and history reset on scene/resize); the
   setting is opt-in and applies when a scene is created.
+- `bProceduralMaterial` (default `false`) runs the procedural material compute pass and its
+  texture-pack pass each frame, then binds the generated base-colour, metallic-roughness, normal,
+  occlusion and emissive textures to the scene's forward draws. `sProceduralRecipe` selects
+  `wood` (default), `brick`, `marble`, `granite`, `sand`, `snow` or `water`, and `uProceduralSize`
+  sets the generated texture edge (default 128, minimum 16). The passes are recorded before the
+  scene render pass; the compute sample buffer is packed into `RGBA16F` storage images. Capture
+  with `Sandbox/headless/procedural_material.json` after setting those keys in
+  `overwrite/config.ini`.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses

@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
 #include <Lotte/Material/LteProceduralMaterial.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/Procedural/LteMaterialLibrary.hpp>
@@ -121,4 +122,81 @@ TEST_CASE("The procedural material compute pass records a bounded dispatch",
 	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 2u);
 	const auto& shader = Lotte::Gfx::embeddedShader("procedural_material.comp");
 	CHECK(shader.stage == Kld::ShaderStage::Compute);
+}
+
+TEST_CASE("The procedural sample buffer packs into forward material textures",
+		  "[procedural][materials][gpu]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::ProceduralMaterialTextures::create(factory, 0, 16));
+	Lotte::Gfx::ProceduralMaterialTextures textures =
+		Lotte::Gfx::ProceduralMaterialTextures::create(factory, 16, 8);
+	REQUIRE(textures.isValid());
+	const Lotte::Gfx::MaterialTextureHandles handles = textures.handles();
+	CHECK(handles.baseColour != 0);
+	CHECK(handles.metallicRoughness != 0);
+	CHECK(handles.normal != 0);
+	CHECK(handles.occlusion != 0);
+	CHECK(handles.emissive != 0);
+	CHECK(handles.baseColour != handles.metallicRoughness);
+	textures.recordPack(commands, 4242, 1.5f);
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 5u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 2u);
+}
+
+TEST_CASE("GPU terrain layers reproduce the CPU terrain blend", "[procedural][materials][terrain]")
+{
+	TerrainGpuParams params;
+	params.blendWidth = 0.5f;
+	params.layers.push_back({ proceduralParamsForSand(1u), 1.0f });
+	params.layers.push_back({ proceduralParamsForDirt(2u), 10.0f });
+	params.layers.push_back({ proceduralParamsForSnow(3u), 100.0f });
+	const SurfaceMaterial sand = sandMaterial(1u);
+	const SurfaceMaterial dirt = dirtMaterial(2u);
+	const SurfaceMaterial snow = snowMaterial(3u);
+	const std::vector<TerrainLayer> layers {
+		{ 1.0f, sand }, { 10.0f, dirt }, { 100.0f, snow }
+	};
+	float height = 0.5f;
+	const TerrainHeight elevation = [&height](glm::fvec2) { return height; };
+	const SurfaceMaterial direct = terrainMaterial(elevation, layers, 0.5f);
+	const glm::fvec2 position(12.5f, 7.5f);
+	for (const float probe : { 0.5f, 1.25f, 5.0f, 50.0f, 1000.0f }) {
+		height = probe;
+		const MaterialSample expected = direct(position, 0.0f);
+		const MaterialSample actual = unpackProceduralSample(
+			evaluateTerrainPixel(params, probe, position));
+		CHECK(actual.albedo == expected.albedo);
+		CHECK(actual.micro == expected.micro);
+		CHECK(actual.metal == expected.metal);
+		CHECK(actual.shine == expected.shine);
+		CHECK(actual.gloss == expected.gloss);
+	}
+	std::vector<float> elevationField { 0.5f, 1.25f, 5.0f, 50.0f };
+	const std::vector<ProceduralSample> generated =
+		generateTerrainSamples(params, elevationField, 2u, 2u);
+	REQUIRE(generated.size() == 4u);
+	CHECK(generated[1].albedoMicro ==
+		evaluateTerrainPixel(params, 1.25f, glm::fvec2(1.5f, 0.5f)).albedoMicro);
+	CHECK(generateTerrainSamples(params, elevationField, 8u, 1u).empty());
+
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(TerrainMaterialPass::create(factory, 0, 8, 4));
+	TerrainMaterialPass pass = TerrainMaterialPass::create(factory, 8, 4, 4);
+	REQUIRE(pass.isValid());
+	CHECK(pass.outputBytes() == 8u * 4u * 32u);
+	const std::vector<float> passElevation(8u * 4u, 5.0f);
+	pass.record(commands, params, passElevation);
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 5u);
+	CHECK_THROWS(pass.record(commands, params, std::span<const float>(elevationField.data(), 2)));
 }

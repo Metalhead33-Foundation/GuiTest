@@ -34,7 +34,9 @@
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
+#include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
@@ -138,13 +140,18 @@ public:
 	 * @param antialias Anti-aliasing mode selected for the HDR chain.
 	 * @param hashedAlpha Enable stochastic alpha coverage for alpha-tested materials.
 	 * @param taa Enable the pre-bloom temporal anti-aliasing resolve and camera jitter.
+	 * @param proceduralMaterial Run the procedural material compute and texture-pack passes.
+	 * @param proceduralSize Procedural texture edge in pixels; clamped to at least 16.
+	 * @param proceduralParams Packed procedural recipe/style used when @p proceduralMaterial is set.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 		std::uint32_t textureLimit, const SceneDescription& scene,
 		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa,
-		bool hashedAlpha = false, bool taa = false);
+		bool hashedAlpha = false, bool taa = false, bool proceduralMaterial = false,
+		std::uint32_t proceduralSize = 128u,
+		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {});
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -253,6 +260,12 @@ private:
 	/// @brief GPU compute cluster assignment; used when the backend creates its pipeline.
 	Lotte::Gfx::ClusterPass clusterPass_;
 	Lotte::Gfx::SkyboxPass skybox_;
+	Lotte::Procedural::ProceduralMaterialPass proceduralPass_;
+	Lotte::Gfx::ProceduralMaterialTextures proceduralTextures_;
+	Lotte::Procedural::ProceduralMaterialParams proceduralParams_ {};
+	bool proceduralMaterial_ = false;
+	bool proceduralReady_ = false;
+	std::uint32_t proceduralSize_ = 128u;
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
 	std::uint32_t textureLimit_ = 1024u;
