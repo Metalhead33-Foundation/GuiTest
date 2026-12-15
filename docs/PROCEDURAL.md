@@ -104,29 +104,37 @@ one thumb, and a theme tints them. The vertical track is a separate part rather 
 horizontal one because its long axis, groove and nine-slice bands differ; the nine-slice margins a
 theme already stores are what stretch a tab or a border.
 
-### Slice metadata and export parity
+### Generation recipes, export parity and deduplication
 
-Every `GuiAtlasRect` also carries a `GuiAtlasSlice` hint (`left, top, right, bottom` in source
-pixels, all-zero for a plain quad). The builder records one hint per part, `validateGuiAtlas()`
-rejects bands that do not fit the rectangle, and the JSON manifest writes `"slice"` beside the
-rectangle; the manifest parser reads it back with the same bounds check.
+`theme_000.json` is a generation recipe, not an atlas placement map. Each element names
+a recipe family, a material and optional state variants (`recipe`, `material`, `variant`,
+`slice`, `tint`, `states`); it never names `part`, `rect` or an atlas pixel. The C++
+default (`defaultGuiThemeRecipe()`) covers every non-excluded `ThemeElement` and can be
+overridden element-by-element by the document. The five menu/progress elements
+(`menu_bar`, `menu`, `menu_item`, `progress_track`, `progress_fill`) are intentionally
+excluded until a future pass textures them; the other 39 elements (including
+`window_corner_*` and `tab_widget`) are present in the recipe. Export-only assets such as
+`slot`, `parchment`, `button_disabled` and `arrow_down` are declared in the asset table.
 
-That hint is **metadata for tooling and human-authored sheets**; it is not a new renderer
-rule. The authoritative nine-slice margins are still the per-skin `slice` values in the theme
-JSON (`ThemeSkinDefinition::slice`). One atlas part can be sliced differently by different
-elements - `panel` is 22 in `panel`, 12 in `tab_page` and 16 in `window_background`; `bar` is
-10 in `tool_tip`/`spin_box` and 13 in `combo_box`; `title_plate` is 30/14 in
-`window_title_bar` and 10 in `table_header`. Keeping those overrides in the theme is what
-makes a cached export byte-for-byte and pixel-for-pixel identical to the generated atlas:
-the recipes stay full-size, and `theme_000.json` keeps its original slice table. A `slice` in
-the manifest is a default hint for new editors, not a replacement for the theme's table.
+The recipe is materialised into the existing runtime `ThemeDefinition` (part, slice,
+tint, metrics and text) so `DefinitionTheme` and every widget keep their current drawing
+path. For the current document that materialisation reproduces the old per-element parts,
+state masks, slices and tints; the previous generated atlas pixels and rectangles for the
+existing 37 parts are unchanged.
 
-Likewise, the export does not invent new textures for elements that rendered through their
-flat fallback: `menu_bar`, `menu`, `menu_item`, `progress_track` and `progress_fill` remain
-unmapped in `theme_000.json`; adding textured skins for them is a visual change, not an export
-change. The manifest exports the parts the generator already produced, including currently
-unused parts such as `button_disabled` and `arrow_down`, so the cache round-trips the whole
-sheet unchanged.
+Every `GuiAtlasRect` carries a `GuiAtlasSlice` hint plus optional `exportOnly`, `flip`,
+`tile` and `sliceMirror` metadata. The exporter emits those fields in the JSON manifest;
+the parser validates them. The manifest records the complete sheet honestly: used parts,
+export-only assets, mirror/tile transforms and the source symmetry of a nine-slice.
+
+Deduplication has two levels. Whole parts that are byte-exact horizontal/vertical mirrors
+are packed once; the duplicate manifest entry shares the canonical rectangle and carries
+the flip, and `drawSkin` mirrors the sampled UVs. Within a nine-slice, an exact symmetric
+source can store only left+middle and top+middle bands (`sliceMirror`), with the renderer
+mirroring the right/bottom bands; tiled edges/middle are supported by the tile flag.
+All of this is opt-in: the default still stretches, and deduplication happens only when the
+pixel comparison is exact. The current seeded stone art is not exactly symmetric, so it is
+exported in full rather than silently changing the menu.
 
 ## 4. The two Voronoi outputs
 
@@ -261,14 +269,13 @@ edits; `DefinitionTheme` converts it to normalized UVs using the atlas size the
 resolver reports. State variants are resolved by "most specific mask fully contained in
 the requested state", so a theme that ignores hover costs one entry, not eight.
 
-A generated atlas is packed by the builder, so its rectangles are only known after it
-ran. A theme therefore names the **part** (`"part": "button_hover"`) instead of a
-rectangle: the loader resolves the name through `parseGuiAtlasPart`, and the atlas
-answers "where did this part land?" through `ThemeAtlasBinding::partRect`, which the
-scene builds from the manifest it kept when it uploaded the atlas. The skin's `slice`
-remains an explicit theme field (the manifest's slice is a hint for tools/artists), so
-`theme_000.json` keeps the exact per-element margins it rendered with. A hand-authored
-atlas keeps working with an explicit `rect`, so the same schema covers both.
+The recipe loader resolves each element/state recipe through the C++ catalogue to a
+`GuiAtlasPart`; the atlas manifest still answers "where did this part land?" through
+`ThemeAtlasBinding::partRect` (plus the optional mirror/tile transform), which the scene
+builds from the manifest it kept when it uploaded the atlas. `theme_000.json` carries the
+recipe's per-element slice margins, not atlas coordinates; a hand-authored manifest can
+ship the same layout fields for an artist sheet. The old `skins` JSON form remains accepted
+by the loader for older files, but the shipped theme and exporter use recipes.
 
 The scene is what makes this live: `GuiScene::addAtlas()` uploads a generated image
 and remembers its manifest, `GuiScene::resolveAtlas()` is the resolver the theme is
@@ -292,7 +299,10 @@ A GUI atlas leaves the generator as a PNG plus a versioned JSON manifest
   "seed": 4242,
   "scale": 100,
   "css": "border-width: 5px; background-color: #dfe4ff",
-  "parts": [ { "part": "panel", "rect": [0, 274, 272, 144], "slice": [22, 22, 22, 22] } ]
+  "parts": [
+    { "part": "panel", "rect": [0, 274, 272, 144], "slice": [22, 22, 22, 22] },
+    { "part": "slot", "rect": [646, 0, 80, 80], "exportOnly": true }
+  ]
 }
 ```
 
@@ -311,8 +321,9 @@ enum-keyed rectangles and their slice hints. Loading it back takes either of two
 
 `validateGuiAtlas()` rejects empty/out-of-bounds/duplicate parts and nine-slice hints larger
 than their rectangle on export; the manifest parser applies the same bounds check to artist
-sheets. Unknown part names are tolerated (with a warning) so a newer artist sheet or
-a future `GuiAtlasPart` does not make an older runtime reject the whole document.
+sheets and reads `exportOnly`, `flip`, `tile` and `sliceMirror`. Unknown part names are
+tolerated (with a warning) so a newer artist sheet or a future `GuiAtlasPart` does not make
+an older runtime reject the whole document.
 
 ### CSS is the theme's second language
 

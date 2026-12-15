@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -55,7 +56,7 @@ bool readSlice(const json& value, Lotte::Procedural::GuiAtlasSlice& slice)
 
 std::string guiAtlasManifestJson(const Lotte::Procedural::GuiAtlas& atlas,
 		const Lotte::Gui::ThemeAtlasDefinition& definition,
-		std::vector<std::string>* problems)
+		std::vector<std::string>* problems, const Lotte::Gui::GuiThemeRecipe* recipe)
 {
 	if (problems != nullptr) {
 		const std::vector<std::string> validation = Lotte::Procedural::validateGuiAtlas(atlas);
@@ -74,6 +75,28 @@ std::string guiAtlasManifestJson(const Lotte::Procedural::GuiAtlas& atlas,
 		document["scale"] = definition.proceduralScalePercent;
 	}
 	if (!definition.css.empty()) document["css"] = definition.css;
+	std::set<Lotte::Procedural::GuiAtlasPart> usedParts;
+	if (recipe != nullptr) {
+		for (std::size_t index = 0; index < recipe->elements.size(); ++index) {
+			const auto& element = recipe->elements[index];
+			if (!element.has_value()) continue;
+			for (const Lotte::Gui::GuiRecipeVariant& variant : element->variants) {
+				Lotte::Procedural::GuiAtlasPart part = Lotte::Procedural::GuiAtlasPart::Panel;
+				std::string problem;
+				if (!Lotte::Gui::resolveGuiRecipe(variant, part, &problem)) {
+					if (problems != nullptr) problems->push_back("theme recipe '"
+						+ std::string(Lotte::Gui::themeElementName(static_cast<Lotte::Gui::ThemeElement>(index)))
+						+ "': " + problem);
+					continue;
+				}
+				usedParts.insert(part);
+				if (atlas.find(part) == nullptr && problems != nullptr) {
+					problems->push_back("gui atlas: recipe needs part '"
+						+ std::string(Lotte::Procedural::guiAtlasPartName(part)) + "' which was not generated");
+				}
+			}
+		}
+	}
 	json parts = json::array();
 	for (const Lotte::Procedural::GuiAtlasRect& rectangle : atlas.parts) {
 		json entry;
@@ -83,6 +106,20 @@ std::string guiAtlasManifestJson(const Lotte::Procedural::GuiAtlas& atlas,
 		if (!rectangle.slice.isEmpty()) {
 			entry["slice"] = json::array({ rectangle.slice.left, rectangle.slice.top,
 				rectangle.slice.right, rectangle.slice.bottom });
+		}
+		const bool exportOnly = recipe != nullptr ? usedParts.count(rectangle.part) == 0 : rectangle.exportOnly;
+		if (exportOnly) entry["exportOnly"] = true;
+		if (rectangle.flipHorizontal || rectangle.flipVertical) {
+			entry["flip"] = rectangle.flipHorizontal && rectangle.flipVertical ? "both"
+				: (rectangle.flipHorizontal ? "horizontal" : "vertical");
+		}
+		if (rectangle.tileHorizontal || rectangle.tileVertical) {
+			entry["tile"] = rectangle.tileHorizontal && rectangle.tileVertical ? "both"
+				: (rectangle.tileHorizontal ? "horizontal" : "vertical");
+		}
+		if (rectangle.sliceMirrorHorizontal || rectangle.sliceMirrorVertical) {
+			entry["sliceMirror"] = rectangle.sliceMirrorHorizontal && rectangle.sliceMirrorVertical ? "both"
+				: (rectangle.sliceMirrorHorizontal ? "horizontal" : "vertical");
 		}
 		parts.push_back(std::move(entry));
 	}
@@ -203,6 +240,22 @@ GuiAtlasManifestParseResult parseGuiAtlasManifest(std::string_view source)
 				fatal = true;
 				continue;
 			}
+		}
+		if (entry.contains("exportOnly")) rect.exportOnly = entry["exportOnly"].is_boolean() && entry["exportOnly"].get<bool>();
+		if (entry.contains("flip") && entry["flip"].is_string()) {
+			const std::string flip = entry["flip"].get<std::string>();
+			if (flip == "horizontal" || flip == "both") rect.flipHorizontal = true;
+			if (flip == "vertical" || flip == "both") rect.flipVertical = true;
+		}
+		if (entry.contains("tile") && entry["tile"].is_string()) {
+			const std::string tile = entry["tile"].get<std::string>();
+			if (tile == "horizontal" || tile == "both") rect.tileHorizontal = true;
+			if (tile == "vertical" || tile == "both") rect.tileVertical = true;
+		}
+		if (entry.contains("sliceMirror") && entry["sliceMirror"].is_string()) {
+			const std::string mirror = entry["sliceMirror"].get<std::string>();
+			if (mirror == "horizontal" || mirror == "both") rect.sliceMirrorHorizontal = true;
+			if (mirror == "vertical" || mirror == "both") rect.sliceMirrorVertical = true;
 		}
 		if (std::find(seen.begin(), seen.end(), part) != seen.end()) {
 			result.problems.push_back("gui atlas manifest: duplicate part '" + partName + "'");

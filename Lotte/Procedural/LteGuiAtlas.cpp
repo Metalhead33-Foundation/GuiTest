@@ -22,7 +22,7 @@ constexpr std::array<const char*, GuiAtlasPartCount> PartNames = {
 	"tab_inactive",   "frame_text",   "slot_group",   "border_strip",
 	"gem_tile",       "slider_track_vertical", "slider_track_vertical_plain",
 	"slider_detent_horizontal", "slider_detent_vertical", "dial_face",
-	"dial_tick",      "dial_needle"
+	"dial_tick",      "dial_needle",   "window_corner"
 };
 
 /// @brief Pointer to a rectangle's top-left corner.
@@ -820,12 +820,53 @@ paintGem(canvas, corner(margin + size * 0.5f, margin + size * 0.5f), size * 0.20
 return canvas;
 }
 
+/// @brief Window-corner ornament: a compact raised stone square with a gold inner rule.
+SurfaceCanvas paintWindowCorner(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float size = static_cast<float>(std::max(settings.tileSize, 16u));
+SurfaceCanvas canvas(static_cast<std::uint32_t>(size) + settings.margin * 2,
+ static_cast<std::uint32_t>(size) + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 10, seed);
+const SdfFunction body = roundedBox(corner(margin, margin), corner(margin + size, margin + size), 3.0f);
+paintRaised(canvas, body, tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint), &cracks, 2.6f, 0.8f);
+paintSunken(canvas, inset(body, 8.0f), dimStone(tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), 0.65f),
+&cracks, 2.0f, 0.8f);
+paintGold(canvas, outline(inset(body, 4.0f), 1.6f, 0.0f), seed + 2u, false);
+return canvas;
+}
+
 /// @brief One generated element waiting to be packed.
 struct PendingElement {
 GuiAtlasPart part = GuiAtlasPart::Panel;
 GuiAtlasSlice slice;
 Gfx::Rgba8Image image;
+int mirrorOf = -1;
+bool flipHorizontal = false;
+bool flipVertical = false;
 };
+
+/// @brief True when one image is an exact mirror of another on the requested axes.
+bool isExactMirror(const Gfx::Rgba8Image& source, const Gfx::Rgba8Image& candidate,
+		bool horizontal, bool vertical)
+{
+	const auto sourceDim = source.getDimensions();
+	const auto candidateDim = candidate.getDimensions();
+	if (sourceDim.width != candidateDim.width || sourceDim.height != candidateDim.height) return false;
+	const auto a = source.getPixels();
+	const auto b = candidate.getPixels();
+	for (std::uint32_t y = 0; y < sourceDim.height; ++y) {
+		const std::uint32_t cy = vertical ? sourceDim.height - 1u - y : y;
+		for (std::uint32_t x = 0; x < sourceDim.width; ++x) {
+			const std::uint32_t cx = horizontal ? sourceDim.width - 1u - x : x;
+			const auto& left = a[std::size_t(y) * sourceDim.width + x];
+			const auto& right = b[std::size_t(cy) * candidateDim.width + cx];
+			if (left.r != right.r || left.g != right.g || left.b != right.b || left.a != right.a) return false;
+		}
+	}
+	return true;
+}
+
 
 /// @brief Alpha-composites a shaded element into the atlas.
 void blitImage(Gfx::Rgba8Image& atlas, const Gfx::Rgba8Image& source, std::uint32_t x, std::uint32_t y)
@@ -952,6 +993,7 @@ add(GuiAtlasPart::FrameText, paintFrameText(settings, seed + 22u), GuiAtlasSlice
 add(GuiAtlasPart::SlotGroup, paintSlotGroup(settings, seed + 23u), GuiAtlasSlice{16,16,16,16});
 add(GuiAtlasPart::BorderStrip, paintBorderStrip(settings, seed + 24u), GuiAtlasSlice{16,16,16,16});
 add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,10,10,10});
+	add(GuiAtlasPart::WindowCorner, paintWindowCorner(settings, seed + 41u));
 
 	// Shelf packing: tallest first keeps the rows tight, and the builder grows the
 	// height instead of requiring a hand-tuned sheet size. The layout rule itself is
@@ -960,28 +1002,63 @@ add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,
 					 [](const PendingElement& left, const PendingElement& right) {
 						 return left.image.getDimensions().height > right.image.getDimensions().height;
 					 });
-	std::vector<glm::uvec2> sizes(elements.size());
+	// Deduplicate parts that are exact mirrors of an earlier part; the manifest entry keeps
+	// its own name/rect and carries the flip, so only the canonical pixels are packed.
 	for (std::size_t index = 0; index < elements.size(); ++index) {
-		const Euph::Media::Image::ImageDimensions& dimensions = elements[index].image.getDimensions();
-		sizes[index] = glm::uvec2(dimensions.width, dimensions.height);
+		if (elements[index].mirrorOf >= 0) continue;
+		for (std::size_t later = index + 1; later < elements.size(); ++later) {
+			if (elements[later].mirrorOf >= 0) continue;
+			if (isExactMirror(elements[index].image, elements[later].image, true, false)) {
+				elements[later].mirrorOf = static_cast<int>(index);
+				elements[later].flipHorizontal = true;
+			} else if (isExactMirror(elements[index].image, elements[later].image, false, true)) {
+				elements[later].mirrorOf = static_cast<int>(index);
+				elements[later].flipVertical = true;
+			} else if (isExactMirror(elements[index].image, elements[later].image, true, true)) {
+				elements[later].mirrorOf = static_cast<int>(index);
+				elements[later].flipHorizontal = true;
+				elements[later].flipVertical = true;
+			}
+		}
+	}
+	std::vector<std::size_t> packedElements;
+	for (std::size_t index = 0; index < elements.size(); ++index) {
+		if (elements[index].mirrorOf < 0) packedElements.push_back(index);
+	}
+	std::vector<glm::uvec2> sizes(packedElements.size());
+	for (std::size_t slot = 0; slot < packedElements.size(); ++slot) {
+		const Euph::Media::Image::ImageDimensions& dimensions =
+			elements[packedElements[slot]].image.getDimensions();
+		sizes[slot] = glm::uvec2(dimensions.width, dimensions.height);
 	}
 	const ShelfPack packed = shelfPack(sizes, settings.atlasWidth, settings.gap);
 	const std::uint32_t atlasHeight = packed.height;
 	if (atlasHeight == 0 || atlasHeight > 0xFFFFu) return atlas;
 
 	std::vector<GuiAtlasRect> rectangles(elements.size());
-	for (std::size_t index = 0; index < elements.size(); ++index) {
+	for (std::size_t slot = 0; slot < packedElements.size(); ++slot) {
+		const std::size_t index = packedElements[slot];
 		GuiAtlasRect& rectangle = rectangles[index];
 		rectangle.part = elements[index].part;
-		rectangle.x = packed.placements[index].x;
-		rectangle.y = packed.placements[index].y;
-		rectangle.width = packed.placements[index].width;
-		rectangle.height = packed.placements[index].height;
+		rectangle.x = packed.placements[slot].x;
+		rectangle.y = packed.placements[slot].y;
+		rectangle.width = packed.placements[slot].width;
+		rectangle.height = packed.placements[slot].height;
 		rectangle.slice = elements[index].slice;
+	}
+	for (std::size_t index = 0; index < elements.size(); ++index) {
+		if (elements[index].mirrorOf < 0) continue;
+		const GuiAtlasRect& canonical = rectangles[static_cast<std::size_t>(elements[index].mirrorOf)];
+		GuiAtlasRect& rectangle = rectangles[index];
+		rectangle = canonical;
+		rectangle.part = elements[index].part;
+		rectangle.slice = elements[index].slice;
+		rectangle.flipHorizontal = elements[index].flipHorizontal;
+		rectangle.flipVertical = elements[index].flipVertical;
 	}
 
 	atlas.image = Gfx::Rgba8Image(packed.width, atlasHeight);
-	for (std::size_t index = 0; index < elements.size(); ++index) {
+	for (const std::size_t index : packedElements) {
 		blitImage(atlas.image, elements[index].image, rectangles[index].x, rectangles[index].y);
 	}
 	atlas.parts = std::move(rectangles);

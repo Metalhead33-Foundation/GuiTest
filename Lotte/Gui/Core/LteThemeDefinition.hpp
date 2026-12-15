@@ -270,6 +270,13 @@ struct ThemeAtlasBinding {
 	 * anything that was not produced by @ref Lotte::Procedural::buildGuiAtlas.
 	 */
 	std::function<std::optional<ThemeRect>(Procedural::GuiAtlasPart)> partRect;
+	/**
+	 * @brief Optional mirror/tile transform the manifest recorded for a part.
+	 *
+	 * A cached/artist manifest can map a duplicate part to a canonical rect with a
+	 * flip, or request tiling for stretchable slices. Absent leaves the old behaviour.
+	 */
+	std::function<std::optional<ThemePartTransform>(Procedural::GuiAtlasPart)> partTransform;
 };
 
 /**

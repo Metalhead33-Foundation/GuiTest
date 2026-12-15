@@ -30,6 +30,7 @@
  * slice bands larger than the part's rectangle) are reported.
  */
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeRecipe.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <cstdint>
 #include <string>
@@ -72,11 +73,14 @@ struct GuiAtlasManifestParseResult {
  * @param atlas Image+parts to describe.
  * @param definition Theme atlas definition supplying alias/recipe/seed/scale/css metadata.
  * @param problems Optional validation problems from Lotte::Procedural::validateGuiAtlas.
+ * @param recipe Optional merged recipe; when given, parts it never references are marked
+ *        `exportOnly` and missing recipe parts are reported as problems.
  * @return JSON text (pretty-printed, trailing newline).
  */
 [[nodiscard]] std::string guiAtlasManifestJson(const Lotte::Procedural::GuiAtlas& atlas,
 		const Lotte::Gui::ThemeAtlasDefinition& definition,
-		std::vector<std::string>* problems = nullptr);
+		std::vector<std::string>* problems = nullptr,
+		const Lotte::Gui::GuiThemeRecipe* recipe = nullptr);
 
 /** @brief Parses a manifest document. */
 [[nodiscard]] GuiAtlasManifestParseResult parseGuiAtlasManifest(std::string_view json);

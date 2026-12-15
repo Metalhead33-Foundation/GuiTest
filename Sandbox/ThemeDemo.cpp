@@ -162,7 +162,8 @@ const std::string& outputDirectory)
 			outputPath.c_str());
 		}
 		std::vector<std::string> manifestProblems;
-		const std::string manifestJson = guiAtlasManifestJson(*built, atlas, &manifestProblems);
+		const std::string manifestJson = guiAtlasManifestJson(*built, atlas, &manifestProblems,
+			parsed.hasRecipe ? &parsed.recipe : nullptr);
 		const std::string manifestPath = outputDirectory + "/" + atlas.alias + ".json";
 		std::string manifestError;
 		if (writeGuiAtlasManifestFile(manifestPath, manifestJson, manifestError)) {
@@ -220,6 +221,19 @@ const std::string& outputDirectory)
 			result.width = rect->width;
 			result.height = rect->height;
 			return result;
+		};
+		binding.partTransform = [manifest](Lotte::Procedural::GuiAtlasPart part)
+			-> std::optional<Lotte::Gui::ThemePartTransform> {
+			const Lotte::Procedural::GuiAtlasRect* rect = manifest->find(part);
+			if (rect == nullptr) return std::nullopt;
+			Lotte::Gui::ThemePartTransform transform;
+			transform.flipHorizontal = rect->flipHorizontal;
+			transform.flipVertical = rect->flipVertical;
+			transform.tileHorizontal = rect->tileHorizontal;
+			transform.tileVertical = rect->tileVertical;
+			transform.sliceMirrorHorizontal = rect->sliceMirrorHorizontal;
+			transform.sliceMirrorVertical = rect->sliceMirrorVertical;
+			return transform;
 		};
 		return binding;
 	});

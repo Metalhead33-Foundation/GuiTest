@@ -275,3 +275,58 @@ TEST_CASE("The content rectangle clamps its bands to the destination", "[gui][sk
 	CHECK(innerTopLeft == glm::fvec2(10.0f, 10.0f));
 	CHECK(innerBottomRight == glm::fvec2(10.0f, 10.0f));
 }
+
+TEST_CASE("Mirror transforms reverse the sampled UVs without changing coverage", "[gui][skin][mirror]")
+{
+	ThemeSkin skin = framedSkin();
+	skin.flipHorizontal = true;
+	skin.flipVertical = true;
+	RecordingRenderer renderer;
+	drawSkin(renderer, skin, glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 120.0f));
+	REQUIRE(renderer.texturedQuads.size() == 9);
+	CHECK(coveredArea(renderer) == Catch::Approx(200.0f * 120.0f));
+	for (const ColouredTexturedQuad& quad : renderer.texturedQuads) {
+		CHECK(quad.uv[0].x > quad.uv[1].x);
+		CHECK(quad.uv[0].y > quad.uv[1].y);
+	}
+}
+
+TEST_CASE("Tiled edges and middle repeat in source-sized pieces and still cover once", "[gui][skin][tile]")
+{
+	ThemeSkin skin = framedSkin();
+	skin.tileHorizontal = true;
+	skin.tileVertical = true;
+	RecordingRenderer renderer;
+	drawSkin(renderer, skin, glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 120.0f));
+	REQUIRE(renderer.texturedQuads.size() > 9);
+	CHECK(coveredArea(renderer) == Catch::Approx(200.0f * 120.0f));
+	for (const ColouredTexturedQuad& quad : renderer.texturedQuads) {
+		CHECK(quad.topLeft.x >= 0.0f);
+		CHECK(quad.topLeft.y >= 0.0f);
+		CHECK(quad.bottomRight.x <= 200.0f + 1.0e-4f);
+		CHECK(quad.bottomRight.y <= 120.0f + 1.0e-4f);
+	}
+}
+
+TEST_CASE("Compact symmetric slice sources mirror their right/bottom bands", "[gui][skin][mirror]")
+{
+	ThemeSkin skin;
+	skin.binding.texture = 7u;
+	skin.sourceSize = glm::fvec2(32.0f, 48.0f); // left 16 + middle 16, top 16 + middle 32
+	skin.uv[0] = glm::fvec2(0.0f, 0.0f);
+	skin.uv[1] = glm::fvec2(1.0f, 1.0f);
+	skin.slice.left = 16.0f;
+	skin.slice.top = 16.0f;
+	skin.slice.right = 16.0f;
+	skin.slice.bottom = 16.0f;
+	skin.sliceMirrorHorizontal = true;
+	skin.sliceMirrorVertical = true;
+	RecordingRenderer renderer;
+	drawSkin(renderer, skin, glm::fvec2(0.0f, 0.0f), glm::fvec2(200.0f, 120.0f));
+	REQUIRE(renderer.texturedQuads.size() == 9);
+	CHECK(coveredArea(renderer) == Catch::Approx(200.0f * 120.0f));
+	// The right-side top corner samples the compact left band with reversed U.
+	const auto& topRight = renderer.texturedQuads[1];
+	CHECK(topRight.uv[0].x > topRight.uv[1].x);
+	CHECK(topRight.uv[1].x == Catch::Approx(0.0f));
+}

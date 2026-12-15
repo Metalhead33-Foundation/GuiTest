@@ -56,6 +56,7 @@ enum class GuiAtlasPart : std::uint8_t {
 	DialFace,         /**< Stone rotary face, embossed and shadowed. */
 	DialTick,         /**< Stone/gold tick sprite for a dial. */
 	DialNeedle,       /**< Tapered gold needle sprite for a dial. */
+	WindowCorner,     /**< Window-corner ornament, exported for the corner ThemeElements. */
 	Count             /**< Number of parts; not a valid part. */
 };
 
@@ -123,6 +124,20 @@ struct GuiAtlasRect {
 	std::uint32_t height = 0;
 	/** @brief Manifest nine-slice hint; zero means a plain quad. */
 	GuiAtlasSlice slice;
+	/** @brief True when this part exists only as an unused/exportable asset. */
+	bool exportOnly = false;
+	/** @brief Mirror the source horizontally when sampling this entry. */
+	bool flipHorizontal = false;
+	/** @brief Mirror the source vertically when sampling this entry. */
+	bool flipVertical = false;
+	/** @brief Repeat the non-corner horizontal slices instead of stretching. */
+	bool tileHorizontal = false;
+	/** @brief Repeat the non-corner vertical slices instead of stretching. */
+	bool tileVertical = false;
+	/** @brief Source stores only left band + middle; right band mirrors the left. */
+	bool sliceMirrorHorizontal = false;
+	/** @brief Source stores only top band + middle; bottom band mirrors the top. */
+	bool sliceMirrorVertical = false;
 	/** @brief True when the rectangle covers at least one pixel. */
 	bool isValid() const noexcept { return width > 0 && height > 0; }
 };

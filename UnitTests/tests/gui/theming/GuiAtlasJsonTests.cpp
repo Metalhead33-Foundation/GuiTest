@@ -27,6 +27,10 @@ Lotte::Procedural::GuiAtlas sampleAtlas()
 	button.x = 16;
 	button.width = 24;
 	button.height = 12;
+	button.exportOnly = true;
+	button.flipHorizontal = true;
+	button.tileVertical = true;
+	button.sliceMirrorHorizontal = true;
 	atlas.parts = { panel, button };
 	return atlas;
 }
@@ -72,6 +76,13 @@ TEST_CASE("GUI atlas manifest round-trips every part and metadata", "[theme][atl
 	CHECK(parsed.parts[1].width == 24u);
 	CHECK(parsed.parts[1].height == 12u);
 	CHECK(parsed.parts[1].slice.isEmpty());
+	CHECK(parsed.parts[1].exportOnly);
+	CHECK(parsed.parts[1].flipHorizontal);
+	CHECK_FALSE(parsed.parts[1].flipVertical);
+	CHECK_FALSE(parsed.parts[1].tileHorizontal);
+	CHECK(parsed.parts[1].tileVertical);
+	CHECK(parsed.parts[1].sliceMirrorHorizontal);
+	CHECK_FALSE(parsed.parts[1].sliceMirrorVertical);
 	CHECK(Sandbox::guiAtlasSidecarManifestPath("/gfx/PROC.png") == "/gfx/PROC.json");
 }
 
@@ -208,4 +219,71 @@ CHECK(combo->skins[0].skin.slice.left == 13.0f);
 CHECK(combo->skins[0].skin.slice.top == 13.0f);
 CHECK(combo->skins[0].skin.slice.right == 13.0f);
 CHECK(combo->skins[0].skin.slice.bottom == 13.0f);
+}
+
+TEST_CASE("GUI atlas manifest marks recipe-unused parts as export-only", "[theme][atlas][recipe]")
+{
+Lotte::Procedural::GuiAtlasSettings settings;
+settings.seed = 4242;
+settings.atlasWidth = 512;
+const Lotte::Procedural::GuiAtlas atlas = Lotte::Procedural::buildGuiAtlas(settings);
+const Lotte::Gui::GuiThemeRecipe recipe = Lotte::Gui::defaultGuiThemeRecipe();
+std::vector<std::string> problems;
+const std::string json = Sandbox::guiAtlasManifestJson(atlas, sampleDefinition(), &problems, &recipe);
+REQUIRE(problems.empty());
+const Sandbox::GuiAtlasManifestParseResult parsed = Sandbox::parseGuiAtlasManifest(json);
+REQUIRE(parsed.ok);
+for (const Lotte::Procedural::GuiAtlasRect& rect : parsed.parts) {
+CAPTURE(Lotte::Procedural::guiAtlasPartName(rect.part));
+if (rect.part == Lotte::Procedural::GuiAtlasPart::Slot
+|| rect.part == Lotte::Procedural::GuiAtlasPart::Parchment
+|| rect.part == Lotte::Procedural::GuiAtlasPart::ButtonDisabled
+|| rect.part == Lotte::Procedural::GuiAtlasPart::ArrowDown) {
+CHECK(rect.exportOnly);
+} else {
+CHECK_FALSE(rect.exportOnly);
+}
+}
+}
+
+
+TEST_CASE("Part transform metadata reaches the resolved ThemeSkin", "[theme][atlas][skin]")
+{
+Lotte::Gui::ThemeDefinition definition;
+Lotte::Gui::ThemeAtlasDefinition atlas;
+atlas.alias = "PROC";
+definition.atlases.push_back(atlas);
+Lotte::Gui::ThemeElementDefinition panel;
+Lotte::Gui::ThemeSkinVariant variant;
+variant.skin.atlas = "PROC";
+variant.skin.part = Lotte::Procedural::GuiAtlasPart::Panel;
+panel.skins.push_back(variant);
+definition.elements[static_cast<std::size_t>(Lotte::Gui::ThemeElement::Panel)] = panel;
+const auto resolver = [](std::string_view) -> std::optional<Lotte::Gui::ThemeAtlasBinding> {
+Lotte::Gui::ThemeAtlasBinding binding;
+binding.pixelSize = glm::fvec2(64.0f, 32.0f);
+binding.partRect = [](Lotte::Procedural::GuiAtlasPart) -> std::optional<Lotte::Gui::ThemeRect> {
+Lotte::Gui::ThemeRect rect;
+rect.width = 16;
+rect.height = 16;
+return rect;
+};
+binding.partTransform = [](Lotte::Procedural::GuiAtlasPart) -> std::optional<Lotte::Gui::ThemePartTransform> {
+Lotte::Gui::ThemePartTransform transform;
+transform.flipHorizontal = true;
+transform.tileVertical = true;
+transform.sliceMirrorHorizontal = true;
+return transform;
+};
+return binding;
+};
+const Lotte::Gui::DefinitionTheme theme(definition, resolver);
+const auto skin = theme.skin(Lotte::Gui::ThemeElement::Panel, 0);
+REQUIRE(skin.has_value());
+CHECK(skin->flipHorizontal);
+CHECK_FALSE(skin->flipVertical);
+CHECK_FALSE(skin->tileHorizontal);
+CHECK(skin->tileVertical);
+CHECK(skin->sliceMirrorHorizontal);
+CHECK_FALSE(skin->sliceMirrorVertical);
 }

@@ -96,6 +96,7 @@ SOURCES += \
     Gui/Controls/LteTextureView.cpp \
     Gui/Core/LteKaldiGuiRenderer.cpp \
     Gui/Core/LteThemeDefinition.cpp \
+    Gui/Core/LteThemeRecipe.cpp \
     Gui/Controls/LteSlider.cpp \
     Gui/Controls/LteAbstractSlider.cpp \
     Gui/Core/LteGuiViewport.cpp \
@@ -234,6 +235,7 @@ HEADERS += \
     Gui/Core/LteGuiVertex.hpp \
     Gui/Core/LteKaldiGuiRenderer.hpp \
     Gui/Core/LteThemeDefinition.hpp \
+    Gui/Core/LteThemeRecipe.hpp \
     Gui/Controls/LteSlider.hpp \
     Gui/Controls/LteAbstractSlider.hpp \
     Gui/Core/LteGuiViewport.hpp \

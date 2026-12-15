@@ -583,19 +583,20 @@ into `Lotte::Gui::ThemeDefinition`, generates the atlas the document asks for
 `DefinitionTheme`.
 
 ```text
-theme 'legacy_crpg': 4 atlas(es), 34 element(s)
-atlas 'PROC': 1024x592, 37 part(s) -> theme_out/PROC.png
+theme 'legacy_crpg': 4 atlas(es), 39 element(s)
+atlas 'PROC': 1024x592, 38 part(s) -> theme_out/PROC.png
   parchment           0    0  208  272
   panel               0  274  272  144
   ...
   manifest -> theme_out/PROC.json
-DefinitionTheme 'legacy_crpg': 68 skin query(s) resolved
+DefinitionTheme 'legacy_crpg': 78 skin query(s) resolved
 ```
 
 The manifest has `format: "lotte.gui-atlas"`, `version: 1`, image dimensions, generator
 metadata (`recipe`, `seed`, `scale`, `css`) and a `parts` array of `{ "part": ..., "rect":
-[x, y, w, h], "slice": [l, t, r, b] }`; `slice` is a manifest hint (omitted for plain
-sprites), while the theme's per-skin `slice` remains authoritative. Two load paths consume it:
+[x, y, w, h], "slice": [l, t, r, b] }` plus optional `exportOnly`, `flip`, `tile` and
+`sliceMirror` fields. `slice` is the generated recipe's nine-slice hint; the theme recipe
+still owns the per-element recipe margins. Two load paths consume it:
 
 - **Cache a generated theme:** add `"cache": "theme_out/PROC"` to the procedural atlas entry
   in `gfx/theme_000.json` (the exported files must be on the PhysFS mount, for example
@@ -762,23 +763,24 @@ generator's bevel and face tint, so one vocabulary styles the words and the ston
 on. The demo document uses it for the `heading`/`placeholder` roles and for `PROC`
 (`border-width: 5px; background-color: #dfe4ff`).
 
-The theme document names **parts** (`"part": "button_idle"`), not rectangles: the packer
-decides where a part lands, and the atlas answers through `partRect` in its manifest. The
-skin's `"slice"` is still the authoritative nine-slice margin, because one generated part
-can be sliced differently by different elements (for example `bar` is 10 for tool tips and
-13 for combo boxes). The manifest's `"slice"` entry is metadata for tools and human-authored
-sheets, not a replacement for the theme's table. The manifest this command prints is still
-useful for a hand-authored document or for a visual check.
+The theme document is a **generation recipe**: `"recipe"` picks the shape, `"material"` the
+palette, and `"variant"`/`"states"` the state-specific recipe; `"slice"` is the recipe's
+owned margin (it is still per element, e.g. `bar` is 10 for tool tips and 13 for combo
+boxes). It contains no atlas `rect`/pixel placement. The C++ defaults cover every
+non-excluded element and the document overrides them; `menu_bar`, `menu`, `menu_item`,
+`progress_track` and `progress_fill` are deliberately left out until a future textured
+pass. The manifest this command prints is the atlas side of the contract and remains useful
+for a hand-authored document or for a visual check.
 
 ```text
-theme 'legacy_crpg': 4 atlas(es), 34 element(s)
-atlas 'PROC': 1024x592, 37 part(s) -> theme_out/PROC.png
+theme 'legacy_crpg': 4 atlas(es), 39 element(s)
+atlas 'PROC': 1024x592, 38 part(s) -> theme_out/PROC.png
   parchment           0    0  208  272
   panel               0  274  272  144
   ...
 Theme 'legacy_crpg': 1 atlas(es) uploaded        <- the game loop
 Script ready: 1 button(s)                         <- the themed button
-DefinitionTheme 'legacy_crpg': 68 skin query(s) resolved   <- the CLI
+DefinitionTheme 'legacy_crpg': 78 skin query(s) resolved   <- the CLI
 ```
 
 ## `GameSystem`: audio, a window and a cursor

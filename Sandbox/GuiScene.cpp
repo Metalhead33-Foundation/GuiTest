@@ -319,6 +319,19 @@ std::optional<Lotte::Gui::ThemeAtlasBinding> GuiScene::resolveAtlas(std::string_
 			result.height = rect->height;
 			return result;
 		};
+		binding.partTransform = [manifest](Lotte::Procedural::GuiAtlasPart part)
+			-> std::optional<Lotte::Gui::ThemePartTransform> {
+			const Lotte::Procedural::GuiAtlasRect* rect = manifest->find(part);
+			if (rect == nullptr) return std::nullopt;
+			Lotte::Gui::ThemePartTransform transform;
+			transform.flipHorizontal = rect->flipHorizontal;
+			transform.flipVertical = rect->flipVertical;
+			transform.tileHorizontal = rect->tileHorizontal;
+			transform.tileVertical = rect->tileVertical;
+			transform.sliceMirrorHorizontal = rect->sliceMirrorHorizontal;
+			transform.sliceMirrorVertical = rect->sliceMirrorVertical;
+			return transform;
+		};
 	}
 	return binding;
 }

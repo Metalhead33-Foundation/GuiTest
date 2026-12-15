@@ -224,7 +224,18 @@ std::optional<ThemeSkin> DefinitionTheme::skin(ThemeElement element, WidgetState
 		if (!rect.has_value()) return std::nullopt;
 		resolved.rect = *rect;
 	}
-	return makeSkin(resolved, *atlas);
+	std::optional<ThemeSkin> skin = makeSkin(resolved, *atlas);
+	if (skin.has_value() && resolved.part.has_value() && atlas->partTransform) {
+		if (const std::optional<ThemePartTransform> transform = atlas->partTransform(*resolved.part)) {
+			skin->flipHorizontal = transform->flipHorizontal;
+			skin->flipVertical = transform->flipVertical;
+			skin->tileHorizontal = transform->tileHorizontal;
+			skin->tileVertical = transform->tileVertical;
+			skin->sliceMirrorHorizontal = transform->sliceMirrorHorizontal;
+			skin->sliceMirrorVertical = transform->sliceMirrorVertical;
+		}
+	}
+	return skin;
 }
 
 Text::TextAttributes DefinitionTheme::textStyle(ThemeTextRole role, WidgetState state) const

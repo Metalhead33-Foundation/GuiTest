@@ -1,5 +1,6 @@
 #include "Lotte/Gui/Core/LteSkinDraw.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace Lotte {
 namespace Gui {
@@ -75,66 +76,115 @@ namespace {
 void drawSliced(GuiRenderer& renderer, const ThemeSkin& skin, const glm::fvec2& minimum,
 				const glm::fvec2& maximum, const glm::fvec4& border, const glm::fvec4& tint)
 {
-	const auto quad = [&renderer, &skin, &tint](const SliceQuad& slice) {
-		if (slice.bottomRight.x <= slice.topLeft.x || slice.bottomRight.y <= slice.topLeft.y) {
-			return;
-		}
+	const auto quad = [&renderer, &skin, &tint](const SliceQuad& slice, bool flipU, bool flipV) {
+		if (slice.bottomRight.x <= slice.topLeft.x || slice.bottomRight.y <= slice.topLeft.y) return;
 		ColouredTexturedQuad drawn;
 		drawn.topLeft = slice.topLeft;
 		drawn.bottomRight = slice.bottomRight;
 		drawn.uv[0] = slice.uv0;
 		drawn.uv[1] = slice.uv1;
+		if (flipU) std::swap(drawn.uv[0].x, drawn.uv[1].x);
+		if (flipV) std::swap(drawn.uv[0].y, drawn.uv[1].y);
 		drawn.binding = skin.binding;
 		drawn.colour = skin.tint * tint;
 		renderer.render(drawn);
 	};
 
+	const glm::fvec2 source = glm::max(skin.sourceSize, glm::fvec2(1.0f));
+	const glm::fvec2 uvMin(glm::min(skin.uv[0].x, skin.uv[1].x), glm::min(skin.uv[0].y, skin.uv[1].y));
+	const glm::fvec2 uvMax(glm::max(skin.uv[0].x, skin.uv[1].x), glm::max(skin.uv[0].y, skin.uv[1].y));
+
+	// Emits one destination region, stretched or tiled at the source tile's native pixel size.
+	const auto region = [&quad, source](const glm::fvec2& destMin, const glm::fvec2& destMax,
+							 const glm::fvec2& regionUvMin, const glm::fvec2& regionUvMax,
+							 bool tileX, bool tileY, bool flipU, bool flipV) {
+		const glm::fvec2 destSpan = destMax - destMin;
+		if (destSpan.x <= 0.0f || destSpan.y <= 0.0f) return;
+		const glm::fvec2 uvSpan = regionUvMax - regionUvMin;
+		const float tileW = std::max(uvSpan.x * source.x, 1.0f);
+		const float tileH = std::max(uvSpan.y * source.y, 1.0f);
+		const int cols = tileX ? std::max(1, static_cast<int>(std::ceil(destSpan.x / tileW))) : 1;
+		const int rows = tileY ? std::max(1, static_cast<int>(std::ceil(destSpan.y / tileH))) : 1;
+		for (int row = 0; row < rows; ++row) {
+			const float y0 = destMin.y + (row == 0 ? 0.0f : static_cast<float>(row) * tileH);
+			const float y1 = std::min(destMax.y, row + 1 == rows ? destMax.y : y0 + tileH);
+			if (y1 <= y0) continue;
+			const float fracY1 = tileY ? std::min(1.0f, (y1 - y0) / tileH) : 1.0f;
+			for (int col = 0; col < cols; ++col) {
+				const float x0 = destMin.x + (col == 0 ? 0.0f : static_cast<float>(col) * tileW);
+				const float x1 = std::min(destMax.x, col + 1 == cols ? destMax.x : x0 + tileW);
+				if (x1 <= x0) continue;
+				const float fracX1 = tileX ? std::min(1.0f, (x1 - x0) / tileW) : 1.0f;
+				quad({ glm::fvec2(x0, y0), glm::fvec2(x1, y1),
+					   glm::fvec2(regionUvMin.x, regionUvMin.y),
+					   glm::fvec2(regionUvMin.x + uvSpan.x * fracX1, regionUvMin.y + uvSpan.y * fracY1) },
+					 flipU, flipV);
+			}
+		}
+	};
+
 	const bool sliced = border.x + border.y + border.z + border.w > 0.0f;
 	if (!sliced) {
-		quad({ minimum, maximum, skin.uv[0], skin.uv[1] });
+		region(minimum, maximum, uvMin, uvMax, skin.tileHorizontal, skin.tileVertical,
+			 skin.flipHorizontal, skin.flipVertical);
 		return;
 	}
 
-	// Source fractions of the bands. The slice is in source pixels, so it is the *source* size that
-	// turns it into UV space - independent of how far the destination stretches the middle, and
-	// independent of how far the destination bands were fitted down for the content.
-	const glm::fvec2 source = glm::max(skin.sourceSize, glm::fvec2(1.0f));
 	const float uLeft = std::min(skin.slice.left / source.x, 1.0f);
 	const float vTop = std::min(skin.slice.top / source.y, 1.0f);
-	const float uRight = std::min(skin.slice.right / source.x, std::max(1.0f - uLeft, 0.0f));
-	const float vBottom = std::min(skin.slice.bottom / source.y, std::max(1.0f - vTop, 0.0f));
-
-	const glm::fvec2 u = skin.uv[0];
-	const glm::fvec2 v = skin.uv[1];
-	const float uMid0 = u.x + (v.x - u.x) * uLeft;
-	const float uMid1 = v.x - (v.x - u.x) * uRight;
-	const float vMid0 = u.y + (v.y - u.y) * vTop;
-	const float vMid1 = v.y - (v.y - u.y) * vBottom;
+	glm::fvec2 uBands[3];
+	glm::fvec2 vBands[3];
+	if (skin.sliceMirrorHorizontal) {
+		const float uMid = uvMin.x + (uvMax.x - uvMin.x) * uLeft;
+		uBands[0] = glm::fvec2(uvMin.x, uMid);
+		uBands[1] = glm::fvec2(uMid, uvMax.x);
+		uBands[2] = uBands[0];
+	} else {
+		const float uRight = std::min(skin.slice.right / source.x, std::max(1.0f - uLeft, 0.0f));
+		const float uMid0 = uvMin.x + (uvMax.x - uvMin.x) * uLeft;
+		const float uMid1 = uvMax.x - (uvMax.x - uvMin.x) * uRight;
+		uBands[0] = glm::fvec2(uvMin.x, uMid0);
+		uBands[1] = glm::fvec2(uMid0, uMid1);
+		uBands[2] = glm::fvec2(uMid1, uvMax.x);
+	}
+	if (skin.sliceMirrorVertical) {
+		const float vMid = uvMin.y + (uvMax.y - uvMin.y) * vTop;
+		vBands[0] = glm::fvec2(uvMin.y, vMid);
+		vBands[1] = glm::fvec2(vMid, uvMax.y);
+		vBands[2] = vBands[0];
+	} else {
+		const float vBottom = std::min(skin.slice.bottom / source.y, std::max(1.0f - vTop, 0.0f));
+		const float vMid0 = uvMin.y + (uvMax.y - uvMin.y) * vTop;
+		const float vMid1 = uvMax.y - (uvMax.y - uvMin.y) * vBottom;
+		vBands[0] = glm::fvec2(uvMin.y, vMid0);
+		vBands[1] = glm::fvec2(vMid0, vMid1);
+		vBands[2] = glm::fvec2(vMid1, uvMax.y);
+	}
 
 	const float xLeft = minimum.x + border.x;
 	const float xRight = maximum.x - border.z;
 	const float yTop = minimum.y + border.y;
 	const float yBottom = maximum.y - border.w;
-
-	// Corners: fixed size, fixed UVs.
-	quad({ minimum, glm::fvec2(xLeft, yTop), glm::fvec2(u.x, u.y), glm::fvec2(uMid0, vMid0) });
-	quad({ glm::fvec2(xRight, minimum.y), glm::fvec2(maximum.x, yTop),
-		   glm::fvec2(uMid1, u.y), glm::fvec2(v.x, vMid0) });
-	quad({ glm::fvec2(minimum.x, yBottom), glm::fvec2(xLeft, maximum.y),
-		   glm::fvec2(u.x, vMid1), glm::fvec2(uMid0, v.y) });
-	quad({ glm::fvec2(xRight, yBottom), maximum, glm::fvec2(uMid1, vMid1), v });
-	// Edges: stretched along one axis, never into the corners.
-	quad({ glm::fvec2(xLeft, minimum.y), glm::fvec2(xRight, yTop),
-		   glm::fvec2(uMid0, u.y), glm::fvec2(uMid1, vMid0) });
-	quad({ glm::fvec2(xLeft, yBottom), glm::fvec2(xRight, maximum.y),
-		   glm::fvec2(uMid0, vMid1), glm::fvec2(uMid1, v.y) });
-	quad({ glm::fvec2(minimum.x, yTop), glm::fvec2(xLeft, yBottom), glm::fvec2(u.x, vMid0),
-		   glm::fvec2(uMid0, vMid1) });
-	quad({ glm::fvec2(xRight, yTop), glm::fvec2(maximum.x, yBottom), glm::fvec2(uMid1, vMid0),
-		   glm::fvec2(v.x, vMid1) });
-	// Middle: stretched both ways.
-	quad({ glm::fvec2(xLeft, yTop), glm::fvec2(xRight, yBottom), glm::fvec2(uMid0, vMid0),
-		   glm::fvec2(uMid1, vMid1) });
+	const auto cell = [&](int row, int column) {
+		const float y0 = row == 0 ? minimum.y : (row == 1 ? yTop : yBottom);
+		const float y1 = row == 0 ? yTop : (row == 1 ? yBottom : maximum.y);
+		const int srcRow = skin.flipVertical ? 2 - row : row;
+		const bool flipV = skin.flipVertical != (skin.sliceMirrorVertical && srcRow == 2);
+		const float x0 = column == 0 ? minimum.x : (column == 1 ? xLeft : xRight);
+		const float x1 = column == 0 ? xLeft : (column == 1 ? xRight : maximum.x);
+		const int srcCol = skin.flipHorizontal ? 2 - column : column;
+		const bool flipU = skin.flipHorizontal != (skin.sliceMirrorHorizontal && srcCol == 2);
+		const bool tileX = skin.tileHorizontal && row == 1;
+		const bool tileY = skin.tileVertical && column == 1;
+		region(glm::fvec2(x0, y0), glm::fvec2(x1, y1),
+			glm::fvec2(uBands[srcCol].x, vBands[srcRow].x),
+			glm::fvec2(uBands[srcCol].y, vBands[srcRow].y),
+			tileX, tileY, flipU, flipV);
+	};
+	// Preserve the historical draw order so overlapping/tinted draws stay byte-identical.
+	cell(0, 0); cell(0, 2); cell(2, 0); cell(2, 2);
+	cell(0, 1); cell(2, 1); cell(1, 0); cell(1, 2);
+	cell(1, 1);
 }
 
 } // namespace

@@ -115,6 +115,22 @@ struct ThemeSlice {
 	float bottom = 0.0f;
 };
 
+/** @brief Atlas-region mirror/tile transform resolved from a manifest part. */
+struct ThemePartTransform {
+	/** @brief Mirror the source horizontally. */
+	bool flipHorizontal = false;
+	/** @brief Mirror the source vertically. */
+	bool flipVertical = false;
+	/** @brief Tile the stretchable horizontal regions instead of stretching them. */
+	bool tileHorizontal = false;
+	/** @brief Tile the stretchable vertical regions instead of stretching them. */
+	bool tileVertical = false;
+	/** @brief Source stores left+middle only; right band mirrors left. */
+	bool sliceMirrorHorizontal = false;
+	/** @brief Source stores top+middle only; bottom band mirrors top. */
+	bool sliceMirrorVertical = false;
+};
+
 /** @brief One texture region a widget can draw, optionally nine-sliced. */
 struct ThemeSkin {
 	/** @brief Texture and sampler containing the region. */
@@ -127,6 +143,18 @@ struct ThemeSkin {
 	ThemeSlice slice {};
 	/** @brief Full source-region size in pixels; zero disables nine-slice math. */
 	glm::fvec2 sourceSize = glm::fvec2(0.0f);
+	/** @brief Mirror the sampled source horizontally. */
+	bool flipHorizontal = false;
+	/** @brief Mirror the sampled source vertically. */
+	bool flipVertical = false;
+	/** @brief Repeat edges/middle along X instead of stretching them. */
+	bool tileHorizontal = false;
+	/** @brief Repeat edges/middle along Y instead of stretching them. */
+	bool tileVertical = false;
+	/** @brief Source is horizontally compact: right band mirrors left. */
+	bool sliceMirrorHorizontal = false;
+	/** @brief Source is vertically compact: bottom band mirrors top. */
+	bool sliceMirrorVertical = false;
 
 	/**
 	 * @brief The four border widths this skin occupies at a destination size, in pixels.

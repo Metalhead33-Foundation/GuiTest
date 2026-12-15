@@ -13,6 +13,7 @@
 #include <Lotte/Gui/Core/LteThemeCss.hpp>
 #include <glm/glm.hpp>
 #include <array>
+#include <fstream>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -286,4 +287,107 @@ TEST_CASE("Theme definition: CSS roles are resolved when the theme is built", "[
 	REQUIRE(heading.size == 40.0f);
 	REQUIRE(heading.underline);
 	REQUIRE(heading.effectiveWeight() == Lotte::Text::FontWeight::Bold);
+}
+
+
+TEST_CASE("Theme recipe: C++ defaults cover every non-excluded element", "[theme][recipe]")
+{
+const GuiThemeRecipe defaults = defaultGuiThemeRecipe();
+std::size_t present = 0;
+for (std::size_t index = 0; index < ThemeElementCount; ++index) {
+const ThemeElement element = static_cast<ThemeElement>(index);
+if (guiThemeElementIsRecipeExcluded(element)) {
+CHECK_FALSE(defaults.elements[index].has_value());
+continue;
+}
+REQUIRE(defaults.elements[index].has_value());
+++present;
+for (const GuiRecipeVariant& variant : defaults.elements[index]->variants) {
+Lotte::Procedural::GuiAtlasPart part = Lotte::Procedural::GuiAtlasPart::Panel;
+CAPTURE(themeElementName(element));
+REQUIRE(resolveGuiRecipe(variant, part));
+}
+}
+CHECK(present == 39u);
+}
+
+TEST_CASE("Theme recipe: theme_000 is a complete recipe with the old skins'", "[theme][recipe]")
+{
+std::ifstream file(std::string(UNITTESTS_SOURCE_ROOT) + "/Sandbox/gfx/theme_000.json");
+REQUIRE(file.good());
+const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+CHECK(text.find("\"skins\"") == std::string::npos);
+CHECK(text.find("\"rect\"") == std::string::npos);
+CHECK(text.find("\"part\"") == std::string::npos);
+const Sandbox::ThemeParseResult parsed = Sandbox::parseThemeJson(text);
+CAPTURE(parsed.problems);
+REQUIRE(parsed.ok);
+REQUIRE(parsed.hasRecipe);
+std::size_t recipes = 0;
+for (std::size_t index = 0; index < ThemeElementCount; ++index) {
+if (parsed.recipe.elements[index].has_value()) ++recipes;
+}
+CHECK(recipes == 39u);
+for (ThemeElement excluded : { ThemeElement::MenuBar, ThemeElement::Menu, ThemeElement::MenuItem,
+ThemeElement::ProgressTrack, ThemeElement::ProgressFill }) {
+CHECK_FALSE(parsed.recipe.elements[static_cast<std::size_t>(excluded)].has_value());
+}
+const DefinitionTheme theme(parsed.definition, [](std::string_view) -> std::optional<ThemeAtlasBinding> {
+ThemeAtlasBinding binding;
+return binding;
+});
+// The old rendered skins remain keyed to the same parts and slices.
+const auto combo = parsed.definition.findElement(ThemeElement::ComboBox);
+REQUIRE(combo != nullptr);
+REQUIRE(combo->skins.size() == 1u);
+CHECK(combo->skins[0].skin.part == Lotte::Procedural::GuiAtlasPart::Bar);
+CHECK(combo->skins[0].skin.slice.left == 13.0f);
+const auto panel = parsed.definition.findElement(ThemeElement::Panel);
+REQUIRE(panel != nullptr);
+CHECK(panel->skins[0].skin.slice.left == 22.0f);
+const auto tabPage = parsed.definition.findElement(ThemeElement::TabPage);
+REQUIRE(tabPage != nullptr);
+CHECK(tabPage->skins[0].skin.slice.left == 12.0f);
+const auto spin = parsed.definition.findElement(ThemeElement::SpinBox);
+REQUIRE(spin != nullptr);
+REQUIRE(spin->skins.size() >= 2u);
+bool hoverArrow = false;
+for (const auto& variant : spin->skins) {
+if (variant.skin.part == Lotte::Procedural::GuiAtlasPart::ArrowUp) {
+hoverArrow = true;
+CHECK(variant.skin.slice.left == 0.0f);
+}
+}
+CHECK(hoverArrow);
+}
+
+TEST_CASE("Theme recipe: partial recipe overrides merge with C++ defaults", "[theme][recipe]")
+{
+const auto result = Sandbox::parseThemeJson(R"JSON({
+  "name": "override_test",
+  "texture_atlas": [ { "alias": "PROC", "proc": "crpg_stone" } ],
+  "elements": {
+    "panel": { "slice": [4, 5, 6, 7] }
+  }
+})JSON");
+CAPTURE(result.problems);
+REQUIRE(result.ok);
+REQUIRE(result.hasRecipe);
+const auto element = result.definition.findElement(ThemeElement::Panel);
+REQUIRE(element != nullptr);
+REQUIRE(element->skins.size() == 1u);
+CHECK(element->skins[0].skin.part == Lotte::Procedural::GuiAtlasPart::Panel);
+CHECK(element->skins[0].skin.slice.left == 4.0f);
+CHECK(element->skins[0].skin.slice.bottom == 7.0f);
+// Elements not overridden keep their C++ default recipe.
+CHECK(result.recipe.elements[static_cast<std::size_t>(ThemeElement::Button)].has_value());
+}
+
+TEST_CASE("Theme recipe: excluded menu/progress elements are refused", "[theme][recipe]")
+{
+const auto result = Sandbox::parseThemeJson(R"JSON({
+  "texture_atlas": [ { "alias": "PROC", "proc": "crpg_stone" } ],
+  "elements": { "menu": { "recipe": "panel" } }
+})JSON");
+CHECK_FALSE(result.ok);
 }
