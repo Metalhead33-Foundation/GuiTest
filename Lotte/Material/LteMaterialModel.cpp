@@ -128,7 +128,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 9> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 10> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -137,10 +137,11 @@ constexpr std::array<NameEntry<MaterialFeature>, 9> kMaterialFeatures { {
 	{ "anisotropy", MaterialFeature::Anisotropy },
 	{ "dispersion", MaterialFeature::Dispersion },
 	{ "specular", MaterialFeature::Specular },
-	{ "ior", MaterialFeature::Ior }
+	{ "ior", MaterialFeature::Ior },
+	{ "scatter", MaterialFeature::Scatter }
 } };
 
-constexpr std::array<NameEntry<TextureSlot>, 18> kTextureSlots { {
+constexpr std::array<NameEntry<TextureSlot>, 19> kTextureSlots { {
 	{ "baseColour", TextureSlot::BaseColour },
 	{ "metallicRoughness", TextureSlot::MetallicRoughness },
 	{ "normal", TextureSlot::Normal },
@@ -158,10 +159,11 @@ constexpr std::array<NameEntry<TextureSlot>, 18> kTextureSlots { {
 	{ "iridescenceThickness", TextureSlot::IridescenceThickness },
 	{ "anisotropy", TextureSlot::Anisotropy },
 	{ "specular", TextureSlot::Specular },
-	{ "specularColour", TextureSlot::SpecularColour }
+	{ "specularColour", TextureSlot::SpecularColour },
+	{ "multiscatterColour", TextureSlot::MultiscatterColour }
 } };
 
-constexpr std::array<std::string_view, 18> kTextureSlotContracts { {
+constexpr std::array<std::string_view, 19> kTextureSlotContracts { {
 	"RGBA sRGB base colour (R,G,B colour, A opacity)",
 	"G roughness, B metallic (R/A unused)",
 	"RGB tangent-space normal",
@@ -179,7 +181,8 @@ constexpr std::array<std::string_view, 18> kTextureSlotContracts { {
 	"G iridescence thickness in [0, 1] across the specified range",
 	"RG anisotropy direction in [-1, 1], B strength",
 	"A specular factor",
-	"RGB sRGB specular colour"
+	"RGB sRGB specular colour",
+	"RGB sRGB scattered transmission colour"
 } };
 
 constexpr std::array<NameEntry<RenderQueue>, 6> kRenderQueues { {

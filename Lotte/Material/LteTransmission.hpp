@@ -129,17 +129,16 @@ struct RefractionFrame {
 		if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
 			break;
 		const float depth = frame.depthAt(uv);
-		if (depth >= 0.999999f)
-			continue;
-		if (depth > entryDepth + std::max(settings.hitTolerance, 0.0f)) {
+		if (depth >= 0.999999f
+			|| depth > entryDepth + std::max(settings.hitTolerance, 0.0f)) {
 			result.hit = true;
 			result.uv = uv;
 			result.travelled = distance / travel;
 			result.colour = frame.colourAt(uv);
-			return result;
 		}
 	}
-	result.colour = frame.colourAt(result.uv);
+	if (!result.hit)
+		result.colour = frame.colourAt(result.uv);
 	return result;
 }
 

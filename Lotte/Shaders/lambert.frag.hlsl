@@ -92,6 +92,7 @@
 [[vk::binding(26, 0)]] Texture2D<float4> anisotropyTexture : register(t26);
 [[vk::binding(27, 0)]] Texture2D<float4> specularTexture : register(t27);
 [[vk::binding(28, 0)]] Texture2D<float4> specularColourTexture : register(t28);
+[[vk::binding(29, 0)]] Texture2D<float4> multiscatterColourTexture : register(t29);
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
@@ -106,7 +107,10 @@ struct MaterialSurfaceConstants {
     float4 anisotropy;    // x strength, y rotation
     float4 specular;      // x factor, yzw colour
     float4 surface;       // x ior, y dispersion
+    float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
+    float4 uvRow0[19];    // per slot: a, b, offset x, texCoord set
+    float4 uvRow1[19];    // per slot: c, d, offset y, unused
 };
 [[vk::binding(3, 0)]] cbuffer MaterialSurface : register(b3) { MaterialSurfaceConstants materialSurface; };
 
@@ -128,7 +132,18 @@ struct VsOutput {
     float3 worldPosition : TEXCOORD2;
     float2 uv : TEXCOORD3;
     float4 tangent : TEXCOORD4;
+    float2 uv1 : TEXCOORD5;
 };
+
+// Applies the per-slot TEXCOORD set and KHR_texture_transform affine map. Row0 carries
+// (a, b, offsetX, texCoordSet), row1 (c, d, offsetY, 0), with an identity default.
+float2 uvFor(uint slot, float2 uv0, float2 uv1) {
+    const float4 row0 = materialSurface.uvRow0[slot];
+    const float4 row1 = materialSurface.uvRow1[slot];
+    const float2 uv = row0.w > 0.5 ? uv1 : uv0;
+    return float2(row0.x * uv.x + row0.y * uv.y + row0.z,
+                  row1.x * uv.x + row1.y * uv.y + row1.z);
+}
 
 // 1/pi: a Lambertian BRDF is albedo/pi, which is what makes a white surface under a uniform white
 // environment return the environment's radiance instead of pi times it.
@@ -470,22 +485,27 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
 }
 
 FragmentOutput main(VsOutput input) {
-    const float3 baseSample = srgbToLinear(baseColourTexture.Sample(baseSampler, input.uv).rgb);
-    float3 albedo = saturate(surface.baseColour.rgb * baseSample * input.colour.rgb);
-    const float opacity = saturate(surface.baseColour.a * input.colour.a);
+    const float4 baseSample = baseColourTexture.Sample(baseSampler,
+        uvFor(0u, input.uv, input.uv1));
+    const float3 baseAlbedo = srgbToLinear(baseSample.rgb);
+    float3 albedo = saturate(surface.baseColour.rgb * baseAlbedo * input.colour.rgb);
+    const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
     if (surface.flags.y != 0 && opacity < surface.surfaceParameters.w) {
         discard;
     }
-    const float4 metallicRoughness = metallicRoughnessTexture.Sample(materialSampler, input.uv);
+    const float4 metallicRoughness = metallicRoughnessTexture.Sample(materialSampler,
+        uvFor(1u, input.uv, input.uv1));
     const float metallic = saturate(surface.surfaceParameters.x * metallicRoughness.b);
     const float roughness = saturate(surface.surfaceParameters.y * metallicRoughness.g);
     const float normalScale = surface.surfaceParameters.z;
-    const float occlusion = lerp(1.0, occlusionTexture.Sample(materialSampler, input.uv).r,
+    const float occlusion = lerp(1.0,
+        occlusionTexture.Sample(materialSampler, uvFor(3u, input.uv, input.uv1)).r,
         saturate(surface.flags.z));
     const float3 emissive = surface.emissive.rgb * surface.emissive.a *
-        srgbToLinear(emissiveTexture.Sample(materialSampler, input.uv).rgb);
+        srgbToLinear(emissiveTexture.Sample(materialSampler,
+            uvFor(4u, input.uv, input.uv1)).rgb);
 
     if (surface.flags.x != 0) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
@@ -496,38 +516,45 @@ FragmentOutput main(VsOutput input) {
 
     // Named material surface slots: each map is sampled directly with its channel contract.
     const float clearcoatFactor = saturate(materialSurface.clearcoat.x *
-        clearcoatTexture.Sample(materialSampler, input.uv).r);
+        clearcoatTexture.Sample(materialSampler, uvFor(6u, input.uv, input.uv1)).r);
     const float clearcoatRoughness = saturate(materialSurface.clearcoat.y *
-        clearcoatRoughnessTexture.Sample(materialSampler, input.uv).g);
+        clearcoatRoughnessTexture.Sample(materialSampler,
+            uvFor(7u, input.uv, input.uv1)).g);
     const float3 clearcoatNormalEncoded =
-        clearcoatNormalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
+        clearcoatNormalTexture.Sample(materialSampler, uvFor(8u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
     const float3 clearcoatNormalSample =
         dot(clearcoatNormalEncoded, clearcoatNormalEncoded) < 1e-8
         ? float3(0.0, 0.0, 1.0) : clearcoatNormalEncoded;
     const float3 sheenColour = srgbToLinear(
-        sheenColourTexture.Sample(materialSampler, input.uv).rgb) * materialSurface.sheen.rgb;
+        sheenColourTexture.Sample(materialSampler, uvFor(9u, input.uv, input.uv1)).rgb)
+        * materialSurface.sheen.rgb;
     const float sheenRoughness = saturate(materialSurface.sheen.a *
-        sheenRoughnessTexture.Sample(materialSampler, input.uv).a);
+        sheenRoughnessTexture.Sample(materialSampler, uvFor(10u, input.uv, input.uv1)).a);
     const float transmissionFactor = saturate(materialSurface.transmission.x *
-        transmissionTexture.Sample(materialSampler, input.uv).r);
+        transmissionTexture.Sample(materialSampler, uvFor(11u, input.uv, input.uv1)).r);
     const float volumeThickness = max(materialSurface.transmission.y *
-        thicknessTexture.Sample(materialSampler, input.uv).g, 0.0);
+        thicknessTexture.Sample(materialSampler, uvFor(12u, input.uv, input.uv1)).g, 0.0);
     const float iridescenceFactor = saturate(materialSurface.transmission.w *
-        iridescenceTexture.Sample(materialSampler, input.uv).r);
+        iridescenceTexture.Sample(materialSampler, uvFor(13u, input.uv, input.uv1)).r);
     const float iridescenceThickness = lerp(materialSurface.iridescence.y, materialSurface.iridescence.z,
-        saturate(iridescenceThicknessTexture.Sample(materialSampler, input.uv).g));
+        saturate(iridescenceThicknessTexture.Sample(materialSampler,
+            uvFor(14u, input.uv, input.uv1)).g));
     const float anisotropyStrength = saturate(materialSurface.anisotropy.x *
-        anisotropyTexture.Sample(materialSampler, input.uv).b);
+        anisotropyTexture.Sample(materialSampler, uvFor(15u, input.uv, input.uv1)).b);
     const float2 anisotropyDirection =
-        anisotropyTexture.Sample(materialSampler, input.uv).rg * 2.0 - 1.0;
+        anisotropyTexture.Sample(materialSampler, uvFor(15u, input.uv, input.uv1)).rg * 2.0 - 1.0;
     const float anisotropyRotation = materialSurface.anisotropy.y +
         (dot(anisotropyDirection, anisotropyDirection) > 1e-8
         ? atan2(anisotropyDirection.y, anisotropyDirection.x) : 0.0);
     const float specularFactor = saturate(materialSurface.specular.x *
-        specularTexture.Sample(materialSampler, input.uv).a);
+        specularTexture.Sample(materialSampler, uvFor(16u, input.uv, input.uv1)).a);
     const float3 specularColour = srgbToLinear(
-        specularColourTexture.Sample(materialSampler, input.uv).rgb) *
+        specularColourTexture.Sample(materialSampler, uvFor(17u, input.uv, input.uv1)).rgb) *
         float3(materialSurface.specular.y, materialSurface.specular.z, materialSurface.specular.w);
+    const float3 multiscatterColour = srgbToLinear(
+        multiscatterColourTexture.Sample(materialSampler, uvFor(18u, input.uv, input.uv1)).rgb) *
+        materialSurface.scatter.rgb;
+    const float scatterStrength = saturate(materialSurface.scatter.a);
     albedo *= (1.0 - transmissionFactor);
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
@@ -544,7 +571,8 @@ FragmentOutput main(VsOutput input) {
     }
     tangent = normalize(tangent);
     const float3 bitangent = cross(n, tangent) * input.tangent.w;
-    const float3 sampledNormalRaw = normalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
+    const float3 sampledNormalRaw = normalTexture.Sample(materialSampler,
+        uvFor(2u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
     const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
         ? float3(0.0, 0.0, 1.0) : sampledNormalRaw;
     const float2 tilt = sampledNormal.xy * normalScale;
@@ -563,10 +591,27 @@ FragmentOutput main(VsOutput input) {
     const float iorRatio = (safeIor - 1.0) / (safeIor + 1.0);
     const float baseDielectricF0 = iorRatio * iorRatio;
     const float3 specularDielectric = min(baseDielectricF0 * specularFactor, 1.0) * specularColour;
+    const float3 baseF0 = lerp(specularDielectric, albedo, metallic);
+    // Thin-film interference tints the final F0, including a conductor's. The dielectric floor
+    // keeps a black metal from swallowing the film tint entirely.
     const float3 thinFilm = lerp(float3(1.0, 1.0, 1.0),
         thinFilmTint(iridescenceThickness, materialSurface.iridescence.x), iridescenceFactor);
-    const float3 dielectricF0 = specularDielectric * thinFilm;
-    const float3 f0 = lerp(dielectricF0, albedo, metallic);
+    const float3 filmFloor = lerp(float3(baseDielectricF0, baseDielectricF0, baseDielectricF0),
+        float3(0.35, 0.35, 0.35), saturate(metallic));
+    const float3 iridescentF0 = min(max(baseF0, filmFloor) * thinFilm,
+        float3(1.0, 1.0, 1.0));
+    const float3 f0 = lerp(baseF0, iridescentF0, iridescenceFactor);
+
+    // Anisotropic GGX frame: tangent/bitangent rotated by the material rotation. With zero
+    // anisotropy these are the isotropic tangent frame and alpha pair, so the blend below is the
+    // standard GGX lobe.
+    const float anisoRotation = anisotropyRotation;
+    const float anisoCosine = cos(anisoRotation);
+    const float anisoSine = sin(anisoRotation);
+    const float3 anisoT = tangent * anisoCosine + bitangent * anisoSine;
+    const float3 anisoB = -tangent * anisoSine + bitangent * anisoCosine;
+    const float alphaT = max(alpha * (1.0 - 0.75 * anisotropyStrength), 1e-3);
+    const float alphaB = max(alpha * (1.0 + 0.75 * anisotropyStrength), 1e-3);
     // The direct term's visibility (step 4). The main-light shadow map can also attenuate the
     // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
     // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls
@@ -579,6 +624,8 @@ FragmentOutput main(VsOutput input) {
     // vector at a roughness-selected mip with the split-sum BRDF fit. When no sky cube is bound
     // (`environmentParameters.x == 0`) the legacy constant-ambient fallback remains.
     float3 ambientRadiance;
+    float3 sheenAmbientLight;
+    float3 scatterAmbientLight;
     if (environmentParameters.x > 0.5) {
         const float3 skyIrradiance = environmentCube.SampleLevel(
             environmentSampler, shadingN, environmentParameters.z).rgb;
@@ -591,10 +638,17 @@ FragmentOutput main(VsOutput input) {
         const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) *
             environmentParameters.y;
         ambientRadiance = diffuseIbl + specularIbl;
+        sheenAmbientLight = max(skyIrradiance * environmentParameters.y,
+            float3(0.25, 0.25, 0.25)) * 0.35;
+        scatterAmbientLight = skyIrradiance * environmentParameters.y;
     } else {
         ambientRadiance = albedo * (1.0 - metallic) *
             ambient.rgb * (0.75 + 0.35 * shadingN.y);
+        sheenAmbientLight = max(ambient.rgb, float3(0.25, 0.25, 0.25)) * 0.35;
+        scatterAmbientLight = ambient.rgb;
     }
+    const float sheenRim = pow(1.0 - nDotV, 5.0) * (0.5 + 0.5 * sheenRoughness);
+    ambientRadiance += sheenColour * sheenRim * sheenAmbientLight;
     const float ambientShadowStrength = saturate(ambient.a);
     if (ambientShadowStrength > 0.0) {
         ambientRadiance *= lerp(1.0, visibility, ambientShadowStrength);
@@ -602,8 +656,12 @@ FragmentOutput main(VsOutput input) {
     float3 radiance = ambientRadiance * occlusion;
     const float3 ambientContribution = radiance;
     if (nDotL > 0.0 && nDotV > 0.0) {
-        const float d = distributionGgx(nDotH, alpha);
-        const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
+        const float isotropicD = distributionGgx(nDotH, alpha);
+        const float anisotropicD = distributionGgxAnisotropic(nDotH, dot(h, anisoT),
+            dot(h, anisoB), alphaT, alphaB);
+        const float d = lerp(isotropicD, anisotropicD, anisotropyStrength);
+        const float visAlpha = lerp(alpha, max(alphaT, alphaB), anisotropyStrength);
+        const float vis = visibilitySmithGgx(nDotV, nDotL, visAlpha);
         const float3 f = fresnelSchlick(vDotH, f0);
         const float3 specular = f * (d * vis);
         // (1 - F) is the energy split: what the specular lobe reflects is not re-emitted diffusely.
@@ -782,25 +840,9 @@ FragmentOutput main(VsOutput input) {
             lightColour.rgb);
     }
     if (nDotL > 0.0 && dot(sheenColour, sheenColour) > 0.0) {
-        const float rim = pow(1.0 - nDotL, 5.0);
+        const float rim = pow(1.0 - nDotV, 5.0);
         radiance += sheenColour * (rim * nDotL * visibility * (0.5 + 0.5 * sheenRoughness)) *
             lightColour.rgb;
-    }
-    if (nDotL > 0.0 && anisotropyStrength > 0.0) {
-        const float rotation = anisotropyRotation;
-        const float c = cos(rotation);
-        const float s = sin(rotation);
-        const float3 anisoT = tangent * c + bitangent * s;
-        const float3 anisoB = -tangent * s + bitangent * c;
-        const float anisoAlpha = ggxAlpha(roughness);
-        const float alphaT = max(anisoAlpha * (1.0 - 0.75 * anisotropyStrength), 1e-3);
-        const float alphaB = max(anisoAlpha * (1.0 + 0.75 * anisotropyStrength), 1e-3);
-        const float anisoD = distributionGgxAnisotropic(nDotH, dot(h, anisoT), dot(h, anisoB),
-            alphaT, alphaB);
-        const float anisoVis = visibilitySmithGgx(nDotV, nDotL, max(alphaT, alphaB));
-        const float3 anisoF = fresnelSchlick(vDotH, dielectricF0);
-        radiance += anisotropyStrength * anisoD * anisoVis * anisoF *
-            (nDotL * visibility) * lightColour.rgb;
     }
     // Beer-Lambert volume absorption.
     const float attenuationDistance = materialSurface.transmission.z;
@@ -810,6 +852,13 @@ FragmentOutput main(VsOutput input) {
             float3(volumeThickness / attenuationDistance, volumeThickness / attenuationDistance,
                    volumeThickness / attenuationDistance));
         radiance *= transmittance;
+    }
+    if (scatterStrength > 0.0 && transmissionFactor > 0.0) {
+        // Thin-surface scattered transmission: the multiscatter tint receives direct and ambient
+        // light independently of the volume absorption applied above.
+        const float3 scatterTint = multiscatterColour * (scatterStrength * transmissionFactor);
+        radiance += scatterTint * (lightColour.rgb * (nDotL * lambert * visibility)
+            + scatterAmbientLight);
     }
     // A very soft distance haze. It is deliberately weaker than a full fog model: the authored
     // Sponza is an interior, and the point is to separate receding bays, not to hide geometry.

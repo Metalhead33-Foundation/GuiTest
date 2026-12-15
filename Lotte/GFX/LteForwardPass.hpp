@@ -113,6 +113,7 @@ struct MaterialTextureHandles {
 	Kld::HandleId anisotropy = 0;
 	Kld::HandleId specular = 0;
 	Kld::HandleId specularColour = 0;
+	Kld::HandleId multiscatterColour = 0;
 };
 
 /**
@@ -131,10 +132,15 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 anisotropy { 0.0f, 0.0f, 0.0f, 0.0f };     ///< strength, rotation, unused, unused
 	glm::fvec4 specular { 1.0f, 1.0f, 1.0f, 1.0f };       ///< factor, colour rgb
 	glm::fvec4 surface { 1.5f, 0.0f, 0.0f, 0.0f };        ///< ior, dispersion, unused, unused
+	glm::fvec4 scatter { 1.0f, 1.0f, 1.0f, 0.0f };        ///< multiscatter colour rgb, strength
 	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
+	/// Per-slot affine UV rows: row0 = (a, b, offsetX, texCoordSet), row1 = (c, d, offsetY, 0).
+	/// Slots are indexed by `TextureSlot`; `HeightMap` (5) carries the identity.
+	glm::fvec4 uvRow0[19] {};
+	glm::fvec4 uvRow1[19] {};
 };
-static_assert(sizeof(MaterialSurfaceUniforms) == 144,
-			  "MaterialSurfaceUniforms must stay one 144-byte std140 uniform block");
+static_assert(sizeof(MaterialSurfaceUniforms) == 768,
+			  "MaterialSurfaceUniforms must stay one 768-byte std140 uniform block");
 
 /**
  * @brief Packs a material's core surface fields into the forward shader's factor block.

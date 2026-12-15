@@ -40,6 +40,7 @@ struct VsInput {
     // The surface's texture coordinates. The material maps all use set 0 today; the per-map
     // transform remains a material uniform so a single layout serves every map.
     [[vk::location(4)]] float2 uv : TEXCOORD0;
+    [[vk::location(5)]] float2 uv1 : TEXCOORD1;
 };
 
 struct VsOutput {
@@ -49,6 +50,7 @@ struct VsOutput {
     [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
     [[vk::location(3)]] float2 uv : TEXCOORD0;
     [[vk::location(4)]] float4 tangent : TANGENT;
+    [[vk::location(5)]] float2 uv1 : TEXCOORD1;
 };
 
 VsOutput main(VsInput input) {
@@ -60,6 +62,7 @@ VsOutput main(VsInput input) {
     output.colour = input.colour;
     output.worldPosition = input.position;
     output.uv = input.uv;
+    output.uv1 = input.uv1;
     output.tangent = input.tangent;
     return output;
 }

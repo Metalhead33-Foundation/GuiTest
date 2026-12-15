@@ -178,6 +178,13 @@ struct MaterialSample {
 	 * tint it - a scalar would force a lossy collapse at the one place that has the information.
 	 */
 	glm::fvec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };
+	/// @brief Final base F0 when a surface feature (iridescence) has already combined it; `< 0` uses
+	/// the default `mix(dielectricF0, albedo, metallic)`.
+	glm::fvec3 surfaceF0 { -1.0f, -1.0f, -1.0f };
+	/// @brief Anisotropic GGX strength, `[0, 1]`; `0` leaves the isotropic lobe unchanged.
+	float anisotropyStrength = 0.0f;
+	/// @brief Rotation of the anisotropic tangent frame in radians.
+	float anisotropyRotation = 0.0f;
 };
 
 /**
@@ -300,6 +307,25 @@ inline constexpr float kMinRoughness = 0.045f;
 	const float a2 = alpha * alpha;
 	const float d = nDotH * nDotH * (a2 - 1.0f) + 1.0f;
 	return a2 / (kPi * d * d);
+}
+
+/**
+ * @brief Anisotropic GGX distribution, the stretched-highlight lobe.
+ * @param nDotH Cosine between the shading normal and the half-vector.
+ * @param hDotT Half-vector component along the anisotropic tangent.
+ * @param hDotB Half-vector component along the anisotropic bitangent.
+ * @param alphaT Tangent-direction roughness (GGX alpha).
+ * @param alphaB Bitangent-direction roughness (GGX alpha).
+ * @return The distribution value.
+ */
+[[nodiscard]] inline float distributionGgxAnisotropic(float nDotH, float hDotT, float hDotB,
+													   float alphaT, float alphaB) noexcept
+{
+	const float at = std::max(alphaT, 1e-4f);
+	const float ab = std::max(alphaB, 1e-4f);
+	const float denominator = (hDotT * hDotT) / (at * at) + (hDotB * hDotB) / (ab * ab)
+		+ nDotH * nDotH;
+	return 1.0f / (kPi * at * ab * denominator * denominator);
 }
 
 /**
@@ -438,9 +464,11 @@ inline constexpr float kMinRoughness = 0.045f;
 	const float metallic = Elv::Util::clamp01(material.metallic);
 	const glm::fvec3 albedo = glm::max(surface.albedo, glm::fvec3(0.0f));
 	// `kDielectricF0` unless the material's extensions moved it (`KHR_materials_specular`, and the
-	// thin-film tint of `KHR_materials_iridescence`); a metal ignores it entirely.
-	const glm::fvec3 f0 = glm::mix(glm::clamp(material.dielectricF0, glm::fvec3(0.0f), glm::fvec3(1.0f)),
-								   albedo, metallic);
+	// thin-film tint of `KHR_materials_iridescence`); a metal ignores it entirely unless
+	// `surfaceF0` already carries the feature-modified result.
+	const glm::fvec3 computedF0 = glm::mix(
+		glm::clamp(material.dielectricF0, glm::fvec3(0.0f), glm::fvec3(1.0f)), albedo, metallic);
+	const glm::fvec3 f0 = material.surfaceF0.x >= 0.0f ? material.surfaceF0 : computedF0;
 
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
@@ -458,8 +486,32 @@ inline constexpr float kMinRoughness = 0.045f;
 		return albedo * (1.0f - metallic) * lights.ambient;
 	}
 
-	const float d = distributionGgx(nDotH, alpha);
-	const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
+	const float isotropicD = distributionGgx(nDotH, alpha);
+	float anisotropicD = isotropicD;
+	float visibilityAlpha = alpha;
+	const float anisotropyStrength = Elv::Util::clamp01(material.anisotropyStrength);
+	if (anisotropyStrength > 0.0f) {
+		glm::fvec3 axis = surface.tangent - n * glm::dot(n, surface.tangent);
+		if (glm::dot(axis, axis) < 1e-8f) {
+			const glm::fvec3 helper = std::abs(n.y) < 0.999f
+				? glm::fvec3(0.0f, 1.0f, 0.0f) : glm::fvec3(1.0f, 0.0f, 0.0f);
+			axis = glm::cross(helper, n);
+		}
+		axis = glm::normalize(axis);
+		const glm::fvec3 bitangent = glm::normalize(glm::cross(n, axis));
+		const float rotation = material.anisotropyRotation;
+		const float cosine = std::cos(rotation);
+		const float sine = std::sin(rotation);
+		const glm::fvec3 anisoT = axis * cosine + bitangent * sine;
+		const glm::fvec3 anisoB = -axis * sine + bitangent * cosine;
+		const float alphaT = std::max(alpha * (1.0f - 0.75f * anisotropyStrength), 1e-3f);
+		const float alphaB = std::max(alpha * (1.0f + 0.75f * anisotropyStrength), 1e-3f);
+		anisotropicD = distributionGgxAnisotropic(nDotH, glm::dot(h, anisoT),
+			glm::dot(h, anisoB), alphaT, alphaB);
+		visibilityAlpha = glm::mix(alpha, std::max(alphaT, alphaB), anisotropyStrength);
+	}
+	const float d = glm::mix(isotropicD, anisotropicD, anisotropyStrength);
+	const float vis = visibilitySmithGgx(nDotV, nDotL, visibilityAlpha);
 	const glm::fvec3 f = glm::fvec3(fresnelSchlick(vDotH, f0.x), fresnelSchlick(vDotH, f0.y),
 									fresnelSchlick(vDotH, f0.z));
 	const glm::fvec3 specular = f * (d * vis);

@@ -231,7 +231,7 @@ form yet.
 
 | Extension / property | Authoring fields and texture channels | Status in Lotte | Required work |
 |---|---|---|---|
-| `KHR_materials_anisotropy` | `anisotropyStrength` default `0`, `anisotropyRotation` radians default `0`, `anisotropyTexture` RG tangent/bitangent direction (`[-1,1]`) and B strength | Core fields and `Anisotropy` texture slot imported; `MaterialSurfaceSample` carries direction/rotation/strength; `.lss` directive and slot; anisotropic GGX lobe in reference and forward shader | Texture-map channel decoding is wired; screen-space/IBL parity remains a quality tier |
+| `KHR_materials_anisotropy` | `anisotropyStrength` default `0`, `anisotropyRotation` radians default `0`, `anisotropyTexture` RG tangent/bitangent direction (`[-1,1]`) and B strength | Core fields and `Anisotropy` texture slot imported; `MaterialSurfaceSample` carries direction/rotation/strength; `.lss` directive and slot; anisotropic GGX lobe replaces the isotropic distribution in reference and forward shader | Complete within the directional/IBL approximation |
 | `KHR_materials_clearcoat` | `clearcoatFactor` default `0`, `clearcoatTexture` R intensity, `clearcoatRoughnessFactor` default `0`, `clearcoatRoughnessTexture` G, `clearcoatNormalTexture` (RGB + scale) | Factors in `MaterialDescription`; `shadeMaterial` and the forward shader have the second GGX lobe with its own normal frame/scale; importer, `Clearcoat`/`ClearcoatRoughness`/`ClearcoatNormal` slots and `.lss` authoring are wired | Energy-attenuation tuning remains a quality tier |
 | `KHR_materials_dispersion` | `dispersion` default `0` (`20 / Abbe number`), no texture; builds on volume + IOR | Core field, `.lss` directive, `dispersionIor` reference and the three-channel IOR path in `Material::marchScreenSpaceRefraction` / `Gfx::TransmissionPass` | Complete within the bounded screen-space march; no hardware ray tracing |
 | `KHR_materials_emissive_strength` | `emissiveStrength` default `1`, no texture | Imported (`LteGltfIO`), carried in `emissive.a`, shader multiplies emission | Done for core emissive path |
@@ -239,13 +239,16 @@ form yet.
 | `KHR_materials_iridescence` | `iridescenceFactor` default `0`, `iridescenceTexture` R, `iridescenceIor` default `1.3`, `iridescenceThicknessMinimum` default `100`, `iridescenceThicknessMaximum` default `400`, thickness texture G | Factors + range in `MaterialDescription`; `Iridescence`/`IridescenceThickness` slots imported; `thinFilmTint`, `shadeMaterial` and the forward shader evaluate the range/texture variation and tint F0; `.lss` authoring wired | Full Airy/Fresnel energy handling remains a quality tier |
 | `KHR_materials_sheen` | `sheenColorFactor` default `[0,0,0]`, `sheenColorTexture` sRGB RGB, `sheenRoughnessFactor` default `0`, `sheenRoughnessTexture` A | Factors in `MaterialDescription`; `SheenColour`/`SheenRoughness` slots imported; reference and forward shader evaluate the documented retroreflective rim; `.lss` factors and slots wired | A Charlie distribution remains a possible refinement |
 | `KHR_materials_specular` | `specularFactor` default `1`, `specularTexture` A, `specularColorFactor` default `[1,1,1]`, `specularColorTexture` sRGB RGB | Factors in `MaterialDescription`, `dielectricF0()` implements the factor/colour formula; `Specular`/`SpecularColour` slots imported; reference and forward shader evaluate A/RGB with IOR; `.lss` factors/slots wired | Complete |
-| `KHR_materials_transmission` | `transmissionFactor` default `0`, `transmissionTexture` R; mutually exclusive with alpha coverage | Core factor and `MaterialSurfaceSample`; `Transmission` slot imported; `shadeMaterial`/forward shader scale reflected albedo by `1 - transmission`; `Gfx::TransmissionPass` resolves a bounded screen-space refraction and adds `transmission * refracted * transmittance`; `.lss` factor/slot wired | Complete within the bounded screen-space policy; off-screen geometry falls back to the entry colour; no ray tracing |
+| `KHR_materials_transmission` | `transmissionFactor` default `0`, `transmissionTexture` R; mutually exclusive with alpha coverage | Core factor and `MaterialSurfaceSample`; `Transmission` slot imported; `shadeMaterial`/forward shader scale reflected albedo by `1 - transmission`; transmissive draws render into a separate MRT surface target while `Gfx::TransmissionPass` refracts against the opaque scene colour/depth and adds `transmission * refracted * transmittance`; `.lss` factor/slot wired | Complete within the bounded screen-space policy; off-screen geometry falls back to the opaque entry colour; no ray tracing |
+| `KHR_materials_scatter` | `scatterStrengthFactor` default `1`, `multiscatterColorFactor` default `[1,1,1]`, `multiscatterColorTexture` sRGB RGB, `scatterAnisotropy` default `0` (draft extension, parsed from raw JSON) | Core `scatterStrength`/`multiscatterColourFactor`/`scatterAnisotropy` fields, `Scatter` feature bit and `MultiscatterColour` texture slot; reference and forward shader add the lit multiscatter lobe for thin-surface transmission | Approximation for frosted/thin transmission; no path-traced multiple scattering |
 | `KHR_materials_volume` | `thicknessFactor` default `0`, `thicknessTexture` G, `attenuationDistance` default infinity, `attenuationColor` default white; requires transmission | Core thickness/attenuation fields, `.lss` `volume`/slot and `volumeTransmittance` reference; forward shader writes the attenuation record and `TransmissionPass` applies Beer-Lambert along the screen-space path | Complete with the material-provided thickness estimate; geometric thickness estimation remains a quality tier |
 
 `KHR_materials_unlit`, `KHR_texture_transform` and the archived
 `KHR_materials_pbrSpecularGlossiness` are also imported; they are outside the Khronos PBR
-property table. `KHR_materials_diffuse_transmission`, `KHR_materials_retroreflection`,
-`KHR_materials_subsurface` and other newer extensions are not part of this matrix.
+property table. `KHR_materials_scatter` is a draft extension read from the raw JSON because the
+installed fastgltf does not know it. `KHR_materials_diffuse_transmission`,
+`KHR_materials_retroreflection`, `KHR_materials_subsurface` and other newer extensions are not
+part of this matrix.
 
 **Layering and constraints.** glTF's extension rules are part of the contract: clearcoat is a
 layer over the base material, sheen is layered under clearcoat, iridescence modifies the
@@ -260,9 +263,11 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
 
 1. **Named texture slots.** `TextureSlot` has one entry per glTF extension map and channel
    contract (clearcoat intensity/roughness/normal, sheen colour/roughness, transmission,
-   thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour), with
-   `TextureSlotCount = 18`, name tables and `textureSlotChannelContract()`, kept in sync with the
-   forward-pass binding slots.
+   thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour,
+   multiscatter colour), with `TextureSlotCount = 19`, name tables and
+   `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
+   `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
+   `MaterialSurfaceUniforms`.
 2. **Texture authoring directives.** `textureSlot <slot> { texture ...; sampler ...; texCoord n;
    uvTransform offsetX offsetY scaleX scaleY rotation; factor f; }` binds a path, sampler, UV
    transform, coordinate set and factor to a named slot; `resolveTexturePaths()` resolves slot
@@ -272,13 +277,14 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    `clearcoat` normal scale, transmission/volume/IOR/iridescence/anisotropy/dispersion/specular)
    parse and write canonically.
 4. **Feature policy.** `MaterialFeature::Ior` is a bit alongside clearcoat, sheen, transmission,
-   volume, iridescence, anisotropy, dispersion and specular, so a renderer keys on actual use;
+   scatter, volume, iridescence, anisotropy, dispersion and specular, so a renderer keys on actual use;
    `MaterialDescription::dielectricF0()` derives its base from IOR and then applies the specular
    factor and tint.
 5. **Channel layout.** `MaterialTextureSamples` names one sample per slot with the shared channel
    contract; `MaterialSurfaceSample::from(material, samples)` consumes that layout and the forward
    shader samples each named slot directly (no packed RGBA texel assumption).
-   `MaterialSurfaceUniforms` carries the factors and feature mask in a separate std140 block.
+   `MaterialSurfaceUniforms` carries the factors, feature mask and per-slot UV transform rows in
+   a separate std140 block.
 
 **First-class in the engine.** The surface fields live directly on `MaterialDescription` and
 `SurfaceScript` (no `MaterialExtensions` member): only `LteGltfIO` knows the `KHR_materials_*`
@@ -290,8 +296,9 @@ spellings, while Lotte, `.lss` and the renderer use the same core fields, featur
 **Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
 `VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in
 `RENDERING_ROADMAP.md` §8. Reflections and refractions of any kind stay **screen-space**:
-transmission and volume use the scene colour/depth buffer, a thickness estimate and a bounded
-screen-space ray march; SSR/SSPR is the reflection/refraction mechanism. Bounded raymarching
+transmission and volume refract against the opaque scene colour/depth buffer from a separately
+rendered transmissive-surface MRT target, with a thickness estimate and a bounded screen-space
+ray march; SSR/SSPR is the reflection/refraction mechanism. Bounded raymarching
 in compute or fragment shaders is allowed where a technique genuinely needs it (parallax/POM,
 SSR, local volume/thickness integration, screen-space refraction), and must not turn into a
 general scene ray tracer, BVH traversal, secondary visibility or a hardware ray-tracing

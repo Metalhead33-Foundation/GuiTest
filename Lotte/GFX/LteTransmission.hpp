@@ -46,9 +46,11 @@ public:
 
 	/**
 	 * @brief Records the fullscreen transmission resolve.
-	 * @param sceneColor Linear scene colour (reflection/diffuse already shaded).
-	 * @param sceneDepth Scene depth attachment (`[0, 1]`).
-	 * @param sceneNormal Encoded world-normal attachment.
+	 * @param opaqueColor Linear opaque scene colour (background for refraction/misses).
+	 * @param opaqueDepth Opaque scene depth attachment (`[0, 1]`).
+	 * @param surfaceColor Forward colour of the transmissive surface itself.
+	 * @param surfaceDepth Depth of the transmissive surface.
+	 * @param surfaceNormal Encoded world normal of the transmissive surface.
 	 * @param transmissionData `r` transmission, `g` IOR, `b` thickness, `a` dispersion.
 	 * @param volumeData `rgb` attenuation colour, `a` attenuation distance (`<= 0`/huge disables).
 	 * @param inverseViewProjection Inverse of the frame's view-projection.
@@ -57,8 +59,10 @@ public:
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
 	 */
-	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth, Kld::HandleId sceneNormal,
-		Kld::HandleId transmissionData, Kld::HandleId volumeData,
+	void record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDepth,
+		Kld::HandleId surfaceColor, Kld::HandleId surfaceDepth,
+		Kld::HandleId surfaceNormal, Kld::HandleId transmissionData,
+		Kld::HandleId volumeData,
 		const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
 		const TransmissionSettings& settings, std::uint16_t width, std::uint16_t height);
 

@@ -2,6 +2,7 @@
 #include <fastgltf/core.hpp>
 #include <fastgltf/parser.hpp>
 #include <fastgltf/types.hpp>
+#include <nlohmann/json.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <array>
 #include <charconv>
@@ -972,6 +973,82 @@ constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_t
 	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
 
 /**
+ * @brief Reads `KHR_materials_scatter` fields, which fastgltf does not know yet.
+ *
+ * The draft extension lives only in the raw JSON, so this small second pass fills the scatter
+ * fields on the materials `buildAsset` produced. Unknown or malformed JSON leaves the material
+ * unchanged rather than failing the whole import.
+ */
+void applyScatterExtensions(GltfAsset& asset, std::span<const std::byte> bytes)
+{
+	std::string_view json = glbJsonChunk(bytes);
+	if (json.empty())
+		json = { reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	const nlohmann::json document = nlohmann::json::parse(json.begin(), json.end(), nullptr, false);
+	if (document.is_discarded() || !document.is_object())
+		return;
+	const auto materials = document.find("materials");
+	if (materials == document.end() || !materials->is_array())
+		return;
+	const std::size_t count = std::min(asset.materials.size(), materials->size());
+	for (std::size_t i = 0; i < count; ++i) {
+		const nlohmann::json& materialJson = (*materials)[i];
+		if (!materialJson.is_object())
+			continue;
+		const auto extensions = materialJson.find("extensions");
+		if (extensions == materialJson.end() || !extensions->is_object())
+			continue;
+		const auto scatter = extensions->find("KHR_materials_scatter");
+		if (scatter == extensions->end() || !scatter->is_object())
+			continue;
+		Material::MaterialDescription& material = asset.materials[i];
+		material.scatterStrength = scatter->value("scatterStrengthFactor", 1.0f);
+		material.scatterAnisotropy = scatter->value("scatterAnisotropy", 0.0f);
+		if (const auto colour = scatter->find("multiscatterColorFactor");
+			colour != scatter->end() && colour->is_array() && colour->size() >= 3) {
+			material.multiscatterColourFactor = glm::vec3(
+				(*colour)[0].get<float>(), (*colour)[1].get<float>(), (*colour)[2].get<float>());
+		}
+		if (const auto texture = scatter->find("multiscatterColorTexture");
+			texture != scatter->end() && texture->is_object()) {
+			const auto index = texture->find("index");
+			if (index != texture->end() && index->is_number_unsigned()) {
+				Material::TextureBinding& binding = material.textures[
+					static_cast<std::size_t>(Material::TextureSlot::MultiscatterColour)];
+				binding.texture = index->get<std::uint32_t>();
+				if (const auto texCoord = texture->find("texCoord");
+					texCoord != texture->end() && texCoord->is_number_unsigned()) {
+					binding.texCoord = texCoord->get<std::uint32_t>();
+				}
+				if (const auto texExtensions = texture->find("extensions");
+					texExtensions != texture->end() && texExtensions->is_object()) {
+					const auto transform = texExtensions->find("KHR_texture_transform");
+					if (transform != texExtensions->end() && transform->is_object()) {
+						binding.transform.enabled = true;
+						if (const auto offset = transform->find("offset");
+							offset != transform->end() && offset->is_array() && offset->size() >= 2) {
+							binding.transform.offset = glm::vec2((*offset)[0].get<float>(),
+								(*offset)[1].get<float>());
+						}
+						if (const auto scale = transform->find("scale");
+							scale != transform->end() && scale->is_array() && scale->size() >= 2) {
+							binding.transform.scale = glm::vec2((*scale)[0].get<float>(),
+								(*scale)[1].get<float>());
+						}
+						binding.transform.rotation =
+							transform->value("rotation", 0.0f);
+						if (const auto texCoord = transform->find("texCoord");
+							texCoord != transform->end() && texCoord->is_number_unsigned()) {
+							binding.texCoord = texCoord->get<std::uint32_t>();
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+/**
  * @brief The one import path the public functions share.
  * @param bytes Document bytes.
  * @param directory Directory external buffers and images resolve against.
@@ -1013,6 +1090,7 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 		return result;
 	}
 	result.asset = buildAsset(*document, nameHint);
+	applyScatterExtensions(result.asset, bytes);
 	if (result.version.major == 0)
 		result.version = GltfVersion { 2, 0 };
 	return result;

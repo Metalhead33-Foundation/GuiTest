@@ -177,6 +177,12 @@ struct SurfaceScript {
 	float specularFactor = 1.0f;
 	/// @brief Dielectric F0 colour.
 	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Scattered transmission strength (`KHR_materials_scatter`).
+	float scatterStrength = 0.0f;
+	/// @brief Scattered transmission tint (linear RGB).
+	glm::vec3 multiscatterColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Scattered transmission anisotropy.
+	float scatterAnisotropy = 0.0f;
 	/// @brief Parallax/displacement height scale; `0` is flat.
 	float heightScale = 0.0f;
 

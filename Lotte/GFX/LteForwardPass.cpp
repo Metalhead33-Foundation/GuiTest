@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -40,11 +41,19 @@ bool sameSurface(const Material::SurfaceConstants& left,
 bool sameMaterialSurface(const MaterialSurfaceUniforms& left,
 					const MaterialSurfaceUniforms& right) noexcept
 {
-	return left.clearcoat == right.clearcoat && left.sheen == right.sheen &&
-		   left.transmission == right.transmission && left.attenuation == right.attenuation &&
-		   left.iridescence == right.iridescence && left.anisotropy == right.anisotropy &&
-		   left.specular == right.specular && left.surface == right.surface &&
-		   left.features == right.features;
+	if (!(left.clearcoat == right.clearcoat && left.sheen == right.sheen &&
+		  left.transmission == right.transmission && left.attenuation == right.attenuation &&
+		  left.iridescence == right.iridescence && left.anisotropy == right.anisotropy &&
+		  left.specular == right.specular && left.surface == right.surface &&
+		  left.scatter == right.scatter && left.features == right.features)) {
+		return false;
+	}
+	for (std::size_t slot = 0; slot < 19; ++slot) {
+		if (!(left.uvRow0[slot] == right.uvRow0[slot]
+			  && left.uvRow1[slot] == right.uvRow1[slot]))
+			return false;
+	}
+	return true;
 }
 
 } // namespace
@@ -90,7 +99,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 29> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 30> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -146,6 +155,7 @@ struct ForwardPass::Layout {
 		Kld::SampledTextureBindingLayout { 26, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 27, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 28, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 29, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 7> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
@@ -203,7 +213,28 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 								   0.0f, 0.0f);
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
 	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, 0.0f);
+	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
+	for (std::size_t slot = 0; slot < material.textures.size(); ++slot) {
+		const Material::TextureBinding& binding = material.textures[slot];
+		float scaleX = 1.0f;
+		float scaleY = 1.0f;
+		float offsetX = 0.0f;
+		float offsetY = 0.0f;
+		float cosine = 1.0f;
+		float sine = 0.0f;
+		if (binding.transform.enabled) {
+			scaleX = binding.transform.scale.x;
+			scaleY = binding.transform.scale.y;
+			offsetX = binding.transform.offset.x;
+			offsetY = binding.transform.offset.y;
+			cosine = std::cos(binding.transform.rotation);
+			sine = std::sin(binding.transform.rotation);
+		}
+		values.uvRow0[slot] = glm::fvec4(cosine * scaleX, -sine * scaleY, offsetX,
+			float(binding.texCoord));
+		values.uvRow1[slot] = glm::fvec4(sine * scaleX, cosine * scaleY, offsetY, 0.0f);
+	}
 	return values;
 }
 
@@ -520,7 +551,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		whiteTexture(textures.metallicRoughness),
 		flatNormalTexture(textures.normal),
 		whiteTexture(textures.occlusion),
-		blackTexture(textures.emissive),
+		whiteTexture(textures.emissive),
 	};
 	const auto halfGrayTexture = [&](Kld::HandleId texture) {
 		if (texture != 0)
@@ -542,7 +573,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		}
 		return anisotropyFallback_->id();
 	};
-	const std::array<Kld::HandleId, 12> extensionMaps {
+	const std::array<Kld::HandleId, 13> extensionMaps {
 		whiteTexture(textures.clearcoat),
 		whiteTexture(textures.clearcoatRoughness),
 		flatNormalTexture(textures.clearcoatNormal),
@@ -555,6 +586,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		anisotropyTexture(textures.anisotropy),
 		whiteTexture(textures.specular),
 		whiteTexture(textures.specularColour),
+		whiteTexture(textures.multiscatterColour),
 	};
 	// The cluster map also has a fallback that must be created outside the render pass.
 	const Kld::HandleId cluster = clusterTexture_ != 0 ? clusterTexture_ : blackTexture(0);

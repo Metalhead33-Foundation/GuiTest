@@ -81,7 +81,7 @@ TEST_CASE("The transmission pass records its five inputs and one fullscreen draw
 	Lotte::Gfx::ResourceFactory factory(commands);
 	Lotte::Gfx::TransmissionPass pass = Lotte::Gfx::TransmissionPass::create(factory);
 	REQUIRE(pass.isValid());
-	pass.record(1, 2, 3, 4, 5, glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 2.0f),
+	pass.record(1, 2, 3, 4, 5, 6, 7, glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 2.0f),
 		Lotte::Gfx::TransmissionSettings {}, 64, 32);
 	std::vector<Kld::GfxOp> ops;
 	commands.getCommandBuffer().onWriteBuffer(
@@ -101,7 +101,7 @@ TEST_CASE("The transmission pass records its five inputs and one fullscreen draw
 		} else if (op.opcode == Kld::Opcode::DrawTriangles)
 			++draws;
 	}
-	CHECK(textures == 5u);
+	CHECK(textures == 7u);
 	CHECK(samplers == 1u);
 	CHECK(uniforms == 1u);
 	CHECK(draws == 1u);

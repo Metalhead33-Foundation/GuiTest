@@ -106,11 +106,12 @@ enum class TextureSlot : std::uint8_t {
 	IridescenceThickness, ///< `KHR_materials_iridescence` thickness texture; G interpolates range.
 	Anisotropy,         ///< `KHR_materials_anisotropy` `anisotropyTexture`; RG direction, B strength.
 	Specular,           ///< `KHR_materials_specular` `specularTexture`; A factor.
-	SpecularColour      ///< `KHR_materials_specular` `specularColorTexture`; sRGB RGB.
+	SpecularColour,     ///< `KHR_materials_specular` `specularColorTexture`; sRGB RGB.
+	MultiscatterColour  ///< `KHR_materials_scatter` `multiscatterColorTexture`; sRGB RGB.
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 18;
+inline constexpr std::size_t TextureSlotCount = 19;
 
 /** @brief Name of one @ref TextureSlot; the inverse of @ref parseTextureSlot. */
 MH_LOTTE_API std::string_view textureSlotName(TextureSlot slot);
@@ -155,7 +156,8 @@ enum class MaterialFeature : std::uint32_t {
 	Anisotropy = 1u << 5,   ///< `KHR_materials_anisotropy`: a stretched highlight.
 	Dispersion = 1u << 6,   ///< `KHR_materials_dispersion`: per-wavelength IOR, so refraction separates.
 	Specular = 1u << 7,     ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
-	Ior = 1u << 8           ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
+	Ior = 1u << 8,          ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
+	Scatter = 1u << 9       ///< `KHR_materials_scatter`: thin-surface multiscatter transmission tint.
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -171,7 +173,8 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Anisotropy) |
 	static_cast<MaterialFeatures>(MaterialFeature::Dispersion) |
 	static_cast<MaterialFeatures>(MaterialFeature::Specular) |
-	static_cast<MaterialFeatures>(MaterialFeature::Ior);
+	static_cast<MaterialFeatures>(MaterialFeature::Ior) |
+	static_cast<MaterialFeatures>(MaterialFeature::Scatter);
 
 /// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
 MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
@@ -626,6 +629,12 @@ struct MaterialDescription {
 	float sheenRoughness = 0.0f;
 	/// @brief Fraction of light transmitted through the surface, `[0, 1]`.
 	float transmissionFactor = 0.0f;
+	/// @brief `KHR_materials_scatter` strength multiplier; `0` disables the scattered lobe.
+	float scatterStrength = 0.0f;
+	/// @brief Scattered transmission tint (linear RGB).
+	glm::vec3 multiscatterColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Scattered transmission anisotropy carried by `KHR_materials_scatter`.
+	float scatterAnisotropy = 0.0f;
 	/// @brief Volume thickness in metres; `0` disables volume absorption.
 	float thicknessFactor = 0.0f;
 	/// @brief Distance at which the volume's transmittance reaches @ref attenuationColour.
@@ -666,6 +675,8 @@ struct MaterialDescription {
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Sheen);
 		if (transmissionFactor > 0.0f)
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Transmission);
+		if (scatterStrength > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Scatter);
 		if (thicknessFactor > 0.0f)
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Volume);
 		if (iridescenceFactor > 0.0f)

@@ -51,6 +51,7 @@ VertexLayout sceneLayout()
 		.with(VertexChannel::Tangent)
 		.with(VertexChannel::Colour0)
 		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
 		.build();
 }
 
@@ -683,6 +684,7 @@ struct GltfSceneView::MaterialTextures {
 	Euph::Asset::AssetId anisotropy = 0;
 	Euph::Asset::AssetId specular = 0;
 	Euph::Asset::AssetId specularColour = 0;
+	Euph::Asset::AssetId multiscatterColour = 0;
 };
 
 struct GltfSceneView::MaterialDraw {
@@ -695,6 +697,8 @@ struct GltfSceneView::MaterialDraw {
 	MaterialTextures textures;
 	std::vector<DrawItem> items;
 	bool drawable = true;
+	/// @brief True when the forward draw belongs in the transmissive-surface G-buffer.
+	bool transmissive = false;
 	std::uint64_t geometryBytes = 0;
 };
 
@@ -1040,6 +1044,9 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				draw->state = material.state;
 				// Blended materials are drawn after the opaque queue; they are not dropped anymore.
 				draw->drawable = true;
+				draw->transmissive = material.transmissionFactor > 0.0f
+					|| material.thicknessFactor > 0.0f
+					|| material.has(Lotte::Material::MaterialFeature::Transmission);
 				draw->textures.baseColour = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::BaseColour);
 				draw->textures.metallicRoughness = textureForMaterial(source, materialIndex,
@@ -1074,6 +1081,8 @@ void GltfSceneView::createDrawsAndBuildUnits()
 					Lotte::Material::TextureSlot::Specular);
 				draw->textures.specularColour = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::SpecularColour);
+				draw->textures.multiscatterColour = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::MultiscatterColour);
 				draw->materialSurface = Lotte::Gfx::materialSurfaceUniforms(material);
 			}
 			slot = draws_.size();
@@ -1339,17 +1348,20 @@ void GltfSceneView::buildOneUnit()
 	float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
 	float colour[4] { 1.0f, 1.0f, 1.0f, 1.0f };
 	float uv[2] { 0.0f, 0.0f };
+	float uv1[2] { 0.0f, 0.0f };
 	for (std::uint32_t vertex = 0; vertex < built->vertexCount(); ++vertex) {
 		position[0] = position[1] = position[2] = 0.0f;
 		normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
 		tangent[0] = 1.0f; tangent[1] = 0.0f; tangent[2] = 0.0f; tangent[3] = 1.0f;
 		colour[0] = colour[1] = colour[2] = colour[3] = 1.0f;
 		uv[0] = uv[1] = 0.0f;
+		uv1[0] = uv1[1] = 0.0f;
 		built->vertexChannel(vertex, VertexChannel::Position, std::span<float>(position, 3));
 		built->vertexChannel(vertex, VertexChannel::Normal, std::span<float>(normal, 3));
 		built->vertexChannel(vertex, VertexChannel::Tangent, std::span<float>(tangent, 4));
 		built->vertexChannel(vertex, VertexChannel::Colour0, std::span<float>(colour, 4));
 		built->vertexChannel(vertex, VertexChannel::TexCoord0, std::span<float>(uv, 2));
+		built->vertexChannel(vertex, VertexChannel::TexCoord1, std::span<float>(uv1, 2));
 		const glm::fvec4 worldPosition = unit.world * glm::fvec4(position[0], position[1],
 			position[2], 1.0f);
 		bounds.minimum = glm::min(bounds.minimum, glm::vec3(worldPosition));
@@ -1373,6 +1385,8 @@ void GltfSceneView::buildOneUnit()
 			std::span<const float>(colour, 4));
 		draw.mesh->setVertexChannel(index, VertexChannel::TexCoord0,
 			std::span<const float>(uv, 2));
+		draw.mesh->setVertexChannel(index, VertexChannel::TexCoord1,
+			std::span<const float>(uv1, 2));
 	}
 	const std::uint32_t material = source.asset.meshes[unit.mesh].primitives[unit.primitive].material;
 	draw.mesh->openSubmesh(material);
@@ -1615,17 +1629,20 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 	float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
 	float colour[4] { 1.0f, 1.0f, 1.0f, 1.0f };
 	float uv[2] { 0.0f, 0.0f };
+	float uv1[2] { 0.0f, 0.0f };
 	for (std::uint32_t vertex = 0; vertex < built->vertexCount(); ++vertex) {
 		position[0] = position[1] = position[2] = 0.0f;
 		normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
 		tangent[0] = 1.0f; tangent[1] = 0.0f; tangent[2] = 0.0f; tangent[3] = 1.0f;
 		colour[0] = colour[1] = colour[2] = colour[3] = 1.0f;
 		uv[0] = uv[1] = 0.0f;
+		uv1[0] = uv1[1] = 0.0f;
 		built->vertexChannel(vertex, VertexChannel::Position, std::span<float>(position, 3));
 		built->vertexChannel(vertex, VertexChannel::Normal, std::span<float>(normal, 3));
 		built->vertexChannel(vertex, VertexChannel::Tangent, std::span<float>(tangent, 4));
 		built->vertexChannel(vertex, VertexChannel::Colour0, std::span<float>(colour, 4));
 		built->vertexChannel(vertex, VertexChannel::TexCoord0, std::span<float>(uv, 2));
+		built->vertexChannel(vertex, VertexChannel::TexCoord1, std::span<float>(uv1, 2));
 		const glm::fvec4 worldPosition = unit.world * glm::fvec4(position[0], position[1],
 			position[2], 1.0f);
 		const glm::fvec3 worldNormal = glm::normalize(normalMatrix * glm::fvec3(normal[0],
@@ -1647,6 +1664,8 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 			std::span<const float>(colour, 4));
 		draw.mesh->setVertexChannel(index, VertexChannel::TexCoord0,
 			std::span<const float>(uv, 2));
+		draw.mesh->setVertexChannel(index, VertexChannel::TexCoord1,
+			std::span<const float>(uv1, 2));
 	}
 }
 
@@ -2521,12 +2540,27 @@ void GltfSceneView::render()
 	// Clear explicitly instead of making the first material's pass do it. If every material draw
 	// is skipped (a partially resident batch, a zero-index mesh) the target would otherwise keep
 	// its uninitialised black contents, and the root presentation would show a black window with
-	// no indication that the clear itself is the part that failed.
+	// no indication that the clear itself is the part that failed. Depth clears respect the
+	// current depth write mask, and the post chain disabled it last frame, so re-enable it first.
+	Kld::OpSetDepthStencilState clearDepthState {};
+	clearDepthState.depthTestEnabled = true;
+	clearDepthState.depthWriteEnabled = true;
+	clearDepthState.depthCompare = Kld::CompareOp::AlwaysPass;
+	clearDepthState.stencilTestEnabled = false;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+		{ .opSetDepthStencilState = clearDepthState } });
 	{
 		Lotte::Gfx::RenderPassOptions clearOptions;
 		clearOptions.clearColor = true;
 		clearOptions.clearDepth = true;
 		Lotte::Gfx::RenderPassScope clearPass = hdr_->sceneTarget().beginPass(commands, clearOptions);
+	}
+	if (hdr_->transmissionSurfaceTarget().isValid()) {
+		Lotte::Gfx::RenderPassOptions clearOptions;
+		clearOptions.clearColor = true;
+		clearOptions.clearDepth = true;
+		Lotte::Gfx::RenderPassScope clearPass =
+			hdr_->transmissionSurfaceTarget().beginPass(commands, clearOptions);
 	}
 	// The sky sits between the clear and the opaque geometry. It has no depth test or write, so
 	// the scene's interiors cover it and only openings and the exterior reveal the cube-map.
@@ -2580,6 +2614,7 @@ void GltfSceneView::render()
 		textures.anisotropy = handleFor(draw.textures.anisotropy);
 		textures.specular = handleFor(draw.textures.specular);
 		textures.specularColour = handleFor(draw.textures.specularColour);
+		textures.multiscatterColour = handleFor(draw.textures.multiscatterColour);
 		pass_.setMaterialSurface(draw.materialSurface);
 			if (!stateKnown_ || !(lastState_ == draw.state)) {
 				applyMaterialState(commands, draw.state,
@@ -2596,7 +2631,10 @@ void GltfSceneView::render()
 			shadowMaps[cascade] = shadowTargets_[cascade].isValid()
 				? shadowTargets_[cascade].depthImage().id() : Kld::HandleId{ 0 };
 		}
-		pass_.record(hdr_->sceneTarget(), frame_, draw.surface, mesh, item.range,
+		const Lotte::Gfx::RenderTarget& drawTarget = draw.transmissive
+			&& hdr_->transmissionSurfaceTarget().isValid()
+			? hdr_->transmissionSurfaceTarget() : hdr_->sceneTarget();
+		pass_.record(drawTarget, frame_, draw.surface, mesh, item.range,
 			shadowMaps, textures, options);
 		++drawnItems;
 	};

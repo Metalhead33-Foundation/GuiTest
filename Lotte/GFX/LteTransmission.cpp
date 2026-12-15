@@ -27,12 +27,14 @@ namespace {
 
 struct Layout {
 	std::shared_ptr<Lotte::Gfx::Pipeline> shader;
-	std::array<Kld::SampledTextureBindingLayout, 5> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 7> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 6, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
@@ -85,8 +87,9 @@ TransmissionPass TransmissionPass::create(ResourceFactory& factory,
 	return pass;
 }
 
-void TransmissionPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
-							  Kld::HandleId sceneNormal, Kld::HandleId transmissionData,
+void TransmissionPass::record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDepth,
+							  Kld::HandleId surfaceColor, Kld::HandleId surfaceDepth,
+							  Kld::HandleId surfaceNormal, Kld::HandleId transmissionData,
 							  Kld::HandleId volumeData, const glm::mat4& inverseViewProjection,
 							  const glm::vec3& cameraPosition, const TransmissionSettings& settings,
 							  std::uint16_t width, std::uint16_t height)
@@ -108,15 +111,19 @@ void TransmissionPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth
 	CommandBuffer& commands = factory_->commands();
 	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 0, opaqueColor, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 1, sceneDepth, Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 1, opaqueDepth, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 2, sceneNormal, Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 2, surfaceColor, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 3, transmissionData, Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 3, surfaceDepth, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 4, volumeData, Kld::TextureBindingType::Texture2D } } });
+		{ .opBindTexture = { 4, surfaceNormal, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 5, transmissionData, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 6, volumeData, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

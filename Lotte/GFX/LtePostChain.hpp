@@ -550,10 +550,16 @@ public:
 		return scene_.isValid() && bloom_.isValid() && grade_.isValid() && smaa_.isValid()
 			&& fxaa_.isValid()
 			&& (!description_.transmissionEnabled
-				|| (transmission_.isValid() && transmissionTarget_.isValid()));
+				|| (transmission_.isValid() && transmissionTarget_.isValid()
+					&& transmissionSurface_.isValid()));
 	}
-	/** @brief The `RGBA16F` target the scene pass renders into. */
+	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
+	/** @brief The transmissive-surface G-buffer target (same MRT layout plus depth). */
+	[[nodiscard]] const RenderTarget& transmissionSurfaceTarget() const noexcept
+	{
+		return transmissionSurface_;
+	}
 	/** @brief The `RGBA8U` intermediate the tonemap writes and the AA pass reads. */
 	[[nodiscard]] const RenderTarget& ldrTarget() const noexcept { return ldr_; }
 	/** @brief The composited bloom image recorded by the last @ref resolve, or `0`. */
@@ -606,6 +612,8 @@ private:
 	RenderTarget ldr_;
 	/// @brief Optional AO-modulated scene colour.
 	RenderTarget ssaoTarget_;
+	/// @brief Optional transmissive-surface G-buffer (colour, normal, ambient, transmission, volume, depth).
+	RenderTarget transmissionSurface_;
 	/// @brief Optional transmission-resolved scene colour.
 	RenderTarget transmissionTarget_;
 	BloomPass bloom_;

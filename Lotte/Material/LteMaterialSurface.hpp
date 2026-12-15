@@ -60,6 +60,7 @@ struct MaterialTextureSamples {
 	glm::vec3 sheenColour { 1.0f, 1.0f, 1.0f };   ///< `TextureSlot::SheenColour` raw sRGB RGB.
 	float sheenRoughness = 1.0f;            ///< `TextureSlot::SheenRoughness` A roughness.
 	float transmission = 1.0f;              ///< `TextureSlot::Transmission` R fraction.
+	float scatterStrength = 1.0f;           ///< `KHR_materials_scatter` strength multiplier.
 	float thickness = 1.0f;                 ///< `TextureSlot::Thickness` G thickness.
 	float iridescence = 1.0f;               ///< `TextureSlot::Iridescence` R factor.
 	float iridescenceThickness = 0.5f;      ///< `TextureSlot::IridescenceThickness` G in `[0, 1]`.
@@ -67,6 +68,7 @@ struct MaterialTextureSamples {
 	float anisotropyStrength = 1.0f;        ///< `TextureSlot::Anisotropy` B strength.
 	float specular = 1.0f;                  ///< `TextureSlot::Specular` A factor.
 	glm::vec3 specularColour { 1.0f, 1.0f, 1.0f }; ///< `TextureSlot::SpecularColour` raw sRGB RGB.
+	glm::vec3 multiscatterColour { 1.0f, 1.0f, 1.0f }; ///< `TextureSlot::MultiscatterColour` raw sRGB RGB.
 };
 
 struct MaterialSurfaceSample {
@@ -80,6 +82,10 @@ struct MaterialSurfaceSample {
 	float sheenRoughness = 0.0f;
 	/// @brief Transmission fraction after its texture.
 	float transmission = 0.0f;
+	/// @brief Scattered transmission strength after its texture (`KHR_materials_scatter`).
+	float scatterStrength = 0.0f;
+	/// @brief Scattered transmission tint after its texture (linear RGB).
+	glm::vec3 multiscatterColour { 1.0f, 1.0f, 1.0f };
 	/// @brief Volume thickness in metres.
 	float thickness = 0.0f;
 	/// @brief Per-channel transmittance at @ref attenuationDistance.
@@ -116,6 +122,8 @@ struct MaterialSurfaceSample {
 		sample.sheenColour = material.sheenColourFactor;
 		sample.sheenRoughness = material.sheenRoughness;
 		sample.transmission = material.transmissionFactor;
+		sample.scatterStrength = material.scatterStrength;
+		sample.multiscatterColour = material.multiscatterColourFactor;
 		sample.thickness = material.thicknessFactor;
 		sample.attenuationColour = material.attenuationColour;
 		sample.attenuationDistance = material.attenuationDistance;
@@ -147,6 +155,9 @@ struct MaterialSurfaceSample {
 		sample.sheenColour *= srgbToLinear(glm::max(samples.sheenColour, glm::vec3(0.0f)));
 		sample.sheenRoughness *= Elv::Util::clamp01(samples.sheenRoughness);
 		sample.transmission *= Elv::Util::clamp01(samples.transmission);
+		sample.scatterStrength *= Elv::Util::clamp01(samples.scatterStrength);
+		sample.multiscatterColour *= srgbToLinear(glm::max(samples.multiscatterColour,
+			glm::vec3(0.0f)));
 		sample.thickness *= std::max(samples.thickness, 0.0f);
 		sample.iridescence *= Elv::Util::clamp01(samples.iridescence);
 		sample.iridescenceThickness =
@@ -273,25 +284,6 @@ struct DispersionSample {
 }
 
 /**
- * @brief Anisotropic GGX distribution, the stretched-highlight lobe.
- * @param nDotH Cosine between the shading normal and the half-vector.
- * @param hDotT Half-vector component along the anisotropic tangent.
- * @param hDotB Half-vector component along the anisotropic bitangent.
- * @param alphaT Tangent-direction roughness (GGX alpha).
- * @param alphaB Bitangent-direction roughness (GGX alpha).
- * @return The distribution value.
- */
-[[nodiscard]] inline float distributionGgxAnisotropic(float nDotH, float hDotT, float hDotB,
-													   float alphaT, float alphaB) noexcept
-{
-	const float at = std::max(alphaT, 1e-4f);
-	const float ab = std::max(alphaB, 1e-4f);
-	const float denominator = (hDotT * hDotT) / (at * at) + (hDotB * hDotB) / (ab * ab) +
-							  nDotH * nDotH;
-	return 1.0f / (kPi * at * ab * denominator * denominator);
-}
-
-/**
  * @brief The core surface function: `shadePbr` plus the material surface lobes.
  * @param surface The fragment's inputs (albedo already includes the base-colour product).
  * @param lights The directional light and ambient term.
@@ -325,14 +317,25 @@ struct DispersionSample {
 	SurfaceInputs base = surface;
 	base.albedo = glm::max(surface.albedo * (1.0f - transmission), glm::vec3(0.0f));
 
-	// 2. The dielectric F0 the surface features ask for: the specular factor and the thin-film tint.
+	// 2. The final F0 the surface features ask for: specular/IOR, then the thin-film tint applied
+	// to the combined F0 (including metals), with a dielectric floor so a black metal keeps colour.
 	MaterialSample sample = material;
-	const glm::vec3 film =
-		glm::mix(glm::vec3(1.0f),
-				 thinFilmTint(materialSurface.iridescenceThickness, materialSurface.iridescenceIor),
-				 Elv::Util::clamp01(materialSurface.iridescence));
-	sample.dielectricF0 =
-		glm::clamp(materialSurface.dielectricF0 * film, glm::vec3(0.0f), glm::vec3(1.0f));
+	const float iridescence = Elv::Util::clamp01(materialSurface.iridescence);
+	const glm::vec3 film = glm::mix(glm::vec3(1.0f),
+		thinFilmTint(materialSurface.iridescenceThickness, materialSurface.iridescenceIor),
+		iridescence);
+	const glm::vec3 baseF0 = glm::mix(
+		glm::clamp(materialSurface.dielectricF0, glm::vec3(0.0f), glm::vec3(1.0f)),
+		base.albedo, Elv::Util::clamp01(material.metallic));
+	const float metallic = Elv::Util::clamp01(material.metallic);
+	const glm::vec3 filmFloor = glm::mix(glm::vec3(kDielectricF0), glm::vec3(0.35f), metallic);
+	const glm::vec3 iridescentF0 = glm::min(
+		glm::max(baseF0, filmFloor) * film, glm::vec3(1.0f));
+	sample.surfaceF0 = glm::mix(baseF0, iridescentF0, iridescence);
+	sample.dielectricF0 = glm::clamp(materialSurface.dielectricF0 * film,
+		glm::vec3(0.0f), glm::vec3(1.0f));
+	sample.anisotropyStrength = Elv::Util::clamp01(materialSurface.anisotropy);
+	sample.anisotropyRotation = materialSurface.anisotropyRotation;
 
 	glm::vec3 radiance = shadePbr(base, lights, sample);
 
@@ -358,48 +361,27 @@ struct DispersionSample {
 		radiance += glm::vec3(materialSurface.clearcoat * d * vis * f * nDotL * shadow)
 					* lights.directional.colour;
 	}
-	if (nDotL > 0.0f && materialSurface.sheenColour != glm::vec3(0.0f)) {
-		// Retroreflection: no sheen head-on, all of it at grazing.
-		const float rim = std::pow(1.0f - nDotL, 5.0f);
+	const glm::fvec3 view = glm::normalize(surface.viewDirection);
+	const float nDotV = Elv::Util::clamp01(glm::dot(n, view));
+	const float sheenRim = std::pow(1.0f - nDotV, 5.0f) * (0.5f + 0.5f * materialSurface.sheenRoughness);
+	if (materialSurface.sheenColour != glm::vec3(0.0f)) {
 		const float shadow = Elv::Util::clamp01(surface.shadow);
-		radiance += materialSurface.sheenColour * (rim * nDotL * shadow) * lights.directional.colour;
+		radiance += materialSurface.sheenColour * (sheenRim * nDotL * shadow)
+			* lights.directional.colour;
+		radiance += materialSurface.sheenColour * sheenRim
+			* glm::max(lights.ambient, glm::vec3(0.25f)) * 0.35f;
 	}
-	const float anisotropyStrength = Elv::Util::clamp01(materialSurface.anisotropy);
-	if (nDotL > 0.0f && anisotropyStrength > 0.0f) {
-		// The stretched-highlight lobe: anisotropic GGX on a rotated tangent frame. It is added
-		// beside the isotropic base lobe in the reference so the two stay independently testable.
-		glm::fvec3 tangent = surface.tangent - n * glm::dot(n, surface.tangent);
-		if (glm::dot(tangent, tangent) < 1e-8f) {
-			const glm::fvec3 helper = std::abs(n.y) < 0.999f
-				? glm::fvec3(0.0f, 1.0f, 0.0f) : glm::fvec3(1.0f, 0.0f, 0.0f);
-			tangent = glm::cross(helper, n);
-		}
-		tangent = glm::normalize(tangent);
-		const glm::fvec3 bitangent = glm::normalize(glm::cross(n, tangent));
-		const float rotation = materialSurface.anisotropyRotation;
-		const float c = std::cos(rotation);
-		const float s = std::sin(rotation);
-		const glm::fvec3 t = tangent * c + bitangent * s;
-		const glm::fvec3 b = -tangent * s + bitangent * c;
-		const glm::fvec3 v = glm::normalize(surface.viewDirection);
-		const glm::fvec3 h = glm::normalize(v + l);
-		const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
-		const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
-		const float vDotH = Elv::Util::clamp01(glm::dot(v, h));
-		const float alpha = ggxAlpha(material.roughness);
-		const float alphaT = std::max(alpha * (1.0f - 0.75f * anisotropyStrength), 1e-3f);
-		const float alphaB = std::max(alpha * (1.0f + 0.75f * anisotropyStrength), 1e-3f);
-		const float d = distributionGgxAnisotropic(nDotH, glm::dot(h, t), glm::dot(h, b),
-													alphaT, alphaB);
-		const float vis = visibilitySmithGgx(nDotV, nDotL, std::max(alphaT, alphaB));
-		const float fresnelPower = std::pow(1.0f - vDotH, 5.0f);
-		const glm::fvec3 f =
-			sample.dielectricF0 + (glm::fvec3(1.0f) - sample.dielectricF0) * fresnelPower;
+	radiance *= volumeTransmittance(materialSurface);
+	if (materialSurface.scatterStrength > 0.0f && transmission > 0.0f) {
+		// Thin-surface scattered transmission: lit by the directional and ambient terms through
+		// the multiscatter tint, independent of the volume absorption applied to the base lobe.
 		const float shadow = Elv::Util::clamp01(surface.shadow);
-		radiance += anisotropyStrength * d * vis * f * (nDotL * shadow)
-					* lights.directional.colour;
+		const glm::vec3 scatterTint = materialSurface.multiscatterColour
+			* (materialSurface.scatterStrength * transmission);
+		radiance += scatterTint * (lights.directional.colour * (nDotL * shadow)
+			+ lights.ambient);
 	}
-	return radiance * volumeTransmittance(materialSurface);
+	return radiance;
 }
 
 } // namespace Material

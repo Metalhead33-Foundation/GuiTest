@@ -738,6 +738,19 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		chain.ssao_ = SsaoPass::create(factory, chain.conventions_);
 	}
 	if (description.transmissionEnabled) {
+		RenderTargetDescription transmissionSurface;
+		transmissionSurface.width = description.width;
+		transmissionSurface.height = description.height;
+		transmissionSurface.colorFormat = Kld::TextureFormat::RGBA16F;
+		transmissionSurface.depth = true;
+		transmissionSurface.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+		transmissionSurface.sampleable = true;
+		transmissionSurface.extraColorFormats = { Kld::TextureFormat::RGBA16F,
+			Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F,
+			Kld::TextureFormat::RGBA16F };
+		transmissionSurface.extraClearColors = { glm::fvec4(0.0f), glm::fvec4(0.0f),
+			glm::fvec4(0.0f), glm::fvec4(0.0f) };
+		chain.transmissionSurface_ = RenderTarget::create(factory, transmissionSurface);
 		RenderTargetDescription transmission;
 		transmission.width = description.width;
 		transmission.height = description.height;
@@ -801,9 +814,13 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		{
 			RenderPassScope pass = transmissionTarget_.beginPass(commands);
 			setTargetViewport(commands, transmissionTarget_, conventions_);
-			transmission_.record(sceneColour, scene_.depthImage().id(),
-				scene_.colorImage(1).id(), scene_.colorImage(3).id(),
-				scene_.colorImage(4).id(), inverseViewProjection, cameraPosition,
+			transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+				transmissionSurface_.colorImage().id(),
+				transmissionSurface_.depthImage().id(),
+				transmissionSurface_.colorImage(1).id(),
+				transmissionSurface_.colorImage(3).id(),
+				transmissionSurface_.colorImage(4).id(),
+				inverseViewProjection, cameraPosition,
 				description_.transmission, transmissionTarget_.width(),
 				transmissionTarget_.height());
 		}

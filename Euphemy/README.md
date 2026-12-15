@@ -88,7 +88,7 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphImageConvert.hpp` / `.cpp` | `toRgba8(DecodeTarget) -> Image2D<PixelRGBA_U8>` and `isRgba8Convertible` - the one owner of the "decoded image becomes RGBA8" conversion (R8/RG/RGB/BGR/RGBA/BGRA in), which used to live in Lotte as a second image type |
 | `EuphClut.hpp` / `.cpp` | `Clut` - a 3D colour lookup table (colour grading) as a blue-major `PixelRGBA_U8` cube: the 2D tile-atlas → volume mapping (`fromAtlas`), the inverse (`toAtlas`), and a trilinear `sample()` that reuses `Elv::Util::TrilinearWeights` so the CPU reference matches the shader |
 | `EuphStandardColour.hpp` | `StandardColourEnum` and the name-to-colour map |
-| `EuphPNG.hpp` / `.cpp` | PNG decode **and** encode (libpng) |
+| `EuphPNG.hpp` / `.cpp` | PNG decode **and** encode (libpng); indexed images keep `tRNS` palette alpha |
 | `EuphJPEG.hpp` / `.cpp` | JPEG decode **and** encode (turbojpeg, buffer and device overloads) |
 | `EuphTGA.hpp` / `.cpp` | TGA decode **and** encode, including extension information |
 | `EuphWEBP.hpp` / `.cpp` | WebP decode **and** encode (buffer and device overloads) |

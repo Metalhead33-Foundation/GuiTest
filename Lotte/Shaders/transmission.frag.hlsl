@@ -1,16 +1,16 @@
 // Bounded screen-space transmission, refraction and dispersion resolve.
 //
-// Mirrors `Material::marchScreenSpaceRefraction` and `Material::compositeTransmission`: reconstruct
-// world positions from depth, refine the normal from the forward pass's geometric attachment,
-// march the refracted ray a bounded number of screen-space steps, sample the scene colour at the
-// hit (or fall back to the entry colour) and composite the transmitted term over the reflected
-// colour already written by the forward pass. No ray tracing is involved.
+// The opaque scene (colour + depth) is the refraction source; transmissive surfaces live in a
+// separate forward MRT target so they cannot hide the background they refract. Mirrors
+// `Material::marchScreenSpaceRefraction` and `Material::compositeTransmission`; no ray tracing.
 
-[[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
-[[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
-[[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
-[[vk::binding(3, 0)]] Texture2D<float4> transmissionData : register(t3);
-[[vk::binding(4, 0)]] Texture2D<float4> volumeData : register(t4);
+[[vk::binding(0, 0)]] Texture2D<float4> opaqueColor : register(t0);
+[[vk::binding(1, 0)]] Texture2D<float> opaqueDepth : register(t1);
+[[vk::binding(2, 0)]] Texture2D<float4> surfaceColor : register(t2);
+[[vk::binding(3, 0)]] Texture2D<float> surfaceDepth : register(t3);
+[[vk::binding(4, 0)]] Texture2D<float4> surfaceNormal : register(t4);
+[[vk::binding(5, 0)]] Texture2D<float4> transmissionData : register(t5);
+[[vk::binding(6, 0)]] Texture2D<float4> volumeData : register(t6);
 [[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
 
 [[vk::binding(0, 0)]] cbuffer TransmissionConstants : register(b0) {
@@ -57,7 +57,7 @@ float3 refractOrReflect(float3 incident, float3 normal, float ior) {
 TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld,
                             float3 worldDirection, float thickness) {
     TraceResult result;
-    result.colour = sceneColour.SampleLevel(resolveSampler, sampleUvOf(entryUv), 0).rgb;
+    result.colour = opaqueColor.SampleLevel(resolveSampler, sampleUvOf(entryUv), 0).rgb;
     result.travelled = 0.0;
     const float stepLength = max(parameters.x, 1e-4);
     const float2 projectedAtEntry = projectTopLeft(centreWorld);
@@ -74,15 +74,14 @@ TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld
         if (any(sampleTopLeft < float2(0.0, 0.0)) || any(sampleTopLeft > float2(1.0, 1.0))) {
             break;
         }
-        const float depth = sceneDepth.SampleLevel(resolveSampler, sampleUvOf(sampleTopLeft), 0);
-        if (depth >= 0.999999) {
+        const float depth = opaqueDepth.SampleLevel(resolveSampler, sampleUvOf(sampleTopLeft), 0);
+        if (depth < entryDepth) {
             continue;
         }
-        if (depth > entryDepth + hitTolerance) {
-            result.colour = sceneColour.SampleLevel(resolveSampler,
+        if (depth >= 0.999999 || depth > entryDepth + hitTolerance) {
+            result.colour = opaqueColor.SampleLevel(resolveSampler,
                 sampleUvOf(sampleTopLeft), 0).rgb;
             result.travelled = distance / max(thickness, 1e-4);
-            return result;
         }
     }
     return result;
@@ -91,19 +90,27 @@ TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld
 float4 main(VsOutput input) : SV_Target {
     const float2 entryUv = input.uv;
     const float2 entrySampleUv = sampleUvOf(entryUv);
-    const float4 reflected = sceneColour.SampleLevel(resolveSampler, entrySampleUv, 0);
-    const float entryDepth = sceneDepth.SampleLevel(resolveSampler, entrySampleUv, 0);
+    const float4 opaqueAtEntry = opaqueColor.SampleLevel(resolveSampler, entrySampleUv, 0);
+    const float entrySurfaceDepth = surfaceDepth.SampleLevel(resolveSampler, entrySampleUv, 0);
+    if (entrySurfaceDepth >= 0.999999) {
+        return float4(opaqueAtEntry.rgb, 1.0);
+    }
+    const float opaqueDepthEntry = opaqueDepth.SampleLevel(resolveSampler, entrySampleUv, 0);
+    if (opaqueDepthEntry < entrySurfaceDepth) {
+        // An opaque surface is in front of this transmissive fragment.
+        return float4(opaqueAtEntry.rgb, 1.0);
+    }
+    const float4 reflected = surfaceColor.SampleLevel(resolveSampler, entrySampleUv, 0);
     const float4 transmissionInfo = transmissionData.SampleLevel(resolveSampler, entrySampleUv, 0);
     const float transmission = saturate(transmissionInfo.r);
-    if (entryDepth >= 0.999999 || transmission <= 0.001) {
+    if (transmission <= 0.001) {
         return float4(reflected.rgb, 1.0);
     }
 
-    const float3 centreWorld = worldAt(entryUv, entryDepth);
-    const float3 truth = normalize(cameraPosition.xyz - centreWorld);
-    const float3 incident = -truth;
+    const float3 centreWorld = worldAt(entryUv, entrySurfaceDepth);
+    const float3 incident = normalize(centreWorld - cameraPosition.xyz);
     const float3 rawNormal =
-        sceneNormal.SampleLevel(resolveSampler, entrySampleUv, 0).rgb * 2.0 - 1.0;
+        surfaceNormal.SampleLevel(resolveSampler, entrySampleUv, 0).rgb * 2.0 - 1.0;
     float3 normal = dot(rawNormal, rawNormal) > 1e-6
         ? normalize(rawNormal) : float3(0.0, 1.0, 0.0);
     if (dot(normal, incident) > 0.0) {
@@ -115,16 +122,16 @@ float4 main(VsOutput input) : SV_Target {
     const float materialThickness = max(transmissionInfo.b * max(parameters.z, 0.0), 0.0);
     const float traceThickness = max(materialThickness, 0.05);
     const float3 centralDirection = refractOrReflect(incident, normal, ior);
-    TraceResult trace = traceRefraction(entryUv, entryDepth, centreWorld, centralDirection,
-        traceThickness);
+    TraceResult trace = traceRefraction(entryUv, entrySurfaceDepth, centreWorld,
+        centralDirection, traceThickness);
     float3 refracted = trace.colour;
     if (dispersion > 1e-6) {
         const float abbe = 20.0 / dispersion;
         const float spread = (ior - 1.0) / max(abbe, 1.0);
         const float3 channelIor = float3(ior - 0.5 * spread, ior, ior + 0.5 * spread);
-        const TraceResult red = traceRefraction(entryUv, entryDepth, centreWorld,
+        const TraceResult red = traceRefraction(entryUv, entrySurfaceDepth, centreWorld,
             refractOrReflect(incident, normal, channelIor.x), traceThickness);
-        const TraceResult blue = traceRefraction(entryUv, entryDepth, centreWorld,
+        const TraceResult blue = traceRefraction(entryUv, entrySurfaceDepth, centreWorld,
             refractOrReflect(incident, normal, channelIor.z), traceThickness);
         refracted = float3(red.colour.r, trace.colour.g, blue.colour.b);
     }
