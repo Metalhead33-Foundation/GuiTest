@@ -1,0 +1,66 @@
+// Temporal anti-aliasing: clamp the reprojected previous colour to the current 3x3 neighbourhood
+// and blend it with the current HDR colour. The CPU twin is `Lotte::Gfx::resolveTemporal`.
+[[vk::binding(0, 0)]] Texture2D<float4> currentColor : register(t0);
+[[vk::binding(1, 0)]] Texture2D<float4> historyColor : register(t1);
+[[vk::binding(2, 0)]] Texture2D<float> sceneDepth : register(t2);
+[[vk::binding(0, 1)]] SamplerState taaSampler : register(s0);
+
+[[vk::binding(0, 0)]] cbuffer TaaConstants : register(b0) {
+    column_major float4x4 inverseViewProjection;
+    column_major float4x4 previousViewProjection;
+    float4 parameters; // x history weight, y reset
+    float4 texelSize;  // x/y one texel, z y-flip flag
+};
+
+struct VsOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+float2 sampleUvOf(float2 topLeftUv) {
+    return texelSize.z > 0.5 ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
+}
+
+float3 worldAt(float2 topLeftUv, float depth) {
+    const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
+    const float4 clip = float4(ndc, depth, 1.0);
+    const float4 world = mul(inverseViewProjection, clip);
+    return world.xyz / max(world.w, 1e-6);
+}
+
+float4 main(VsOutput input) : SV_Target {
+    const float2 sampleUv = sampleUvOf(input.uv);
+    const float3 current = currentColor.SampleLevel(taaSampler, sampleUv, 0).rgb;
+    if (parameters.y > 0.5) {
+        return float4(current, 1.0);
+    }
+
+    float3 minimum = current;
+    float3 maximum = current;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const float3 sample = currentColor.SampleLevel(taaSampler,
+                sampleUv + float2(float(x), float(y)) * texelSize.xy, 0).rgb;
+            minimum = min(minimum, sample);
+            maximum = max(maximum, sample);
+        }
+    }
+
+    const float depth = sceneDepth.SampleLevel(taaSampler, sampleUv, 0);
+    float3 history = current;
+    if (depth < 1.0) {
+        const float3 world = worldAt(input.uv, depth);
+        const float4 previousClip = mul(previousViewProjection, float4(world, 1.0));
+        if (previousClip.w > 1e-5) {
+            const float3 ndc = previousClip.xyz / previousClip.w;
+            const float2 previousUv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+            if (all(previousUv >= float2(0.0, 0.0)) && all(previousUv <= float2(1.0, 1.0))) {
+                history = historyColor.SampleLevel(taaSampler, sampleUvOf(previousUv), 0).rgb;
+            }
+        }
+    }
+
+    const float3 clamped = clamp(history, minimum, maximum);
+    const float weight = clamp(parameters.x, 0.0, 0.98);
+    return float4(lerp(current, clamped, weight), 1.0);
+}

@@ -56,6 +56,9 @@ SOURCES += \
     GFX/LteShadowMap.cpp \
     GFX/LteShadowCascades.cpp \
     GFX/LtePostChain.cpp \
+    GFX/LteReflection.cpp \
+    GFX/LteFroxelFog.cpp \
+    GFX/LteTaa.cpp \
     GFX/LteBlur.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
@@ -169,6 +172,9 @@ HEADERS += \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \
     GFX/LtePostChain.hpp \
+    GFX/LteReflection.hpp \
+    GFX/LteFroxelFog.hpp \
+    GFX/LteTaa.hpp \
     GFX/LteBlur.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteRenderSurface.hpp \

@@ -291,6 +291,51 @@ TEST_CASE("The HDR chain selects FXAA or no anti-aliasing", "[fxaa][postchain]")
 	CHECK(countOps(plainOps, Kld::Opcode::DrawTriangles) == 7u);
 }
 
+TEST_CASE("The HDR chain inserts the temporal resolve before bloom", "[taa][postchain]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.bloom.mipCount = 3;
+	description.taa.enabled = true;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+	LinearFrameGraph graph;
+	chain.buildPlan(graph);
+	REQUIRE(graph.passes().size() == 5);
+	CHECK(graph.passes()[0].name == "scene");
+	CHECK(graph.passes()[1].name == "taa");
+	CHECK(graph.passes()[2].name == "bloom");
+	CHECK(graph.passes()[3].name == "tonemap");
+	CHECK(graph.passes()[4].name == "smaa");
+
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+	const std::size_t before = writeOps(commands).size();
+	GradeSettings grade;
+	const glm::mat4 viewProjection = glm::mat4(1.0f);
+	chain.resolve(grade, output, 0, glm::inverse(viewProjection), glm::vec3(0.0f),
+		viewProjection);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+	// One more fullscreen resolve than the default chain with the same bloom and AA settings.
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 9u);
+
+	// A second resolve swaps the history side and still records one full-screen pass.
+	const std::size_t secondBefore = writeOps(commands).size();
+	chain.resolve(grade, output, 0, glm::inverse(viewProjection), glm::vec3(0.0f),
+		viewProjection);
+	const std::vector<Kld::GfxOp> allSecond = writeOps(commands);
+	const std::vector<Kld::GfxOp> secondOps(
+		allSecond.begin() + static_cast<std::ptrdiff_t>(secondBefore), allSecond.end());
+	CHECK(countOps(secondOps, Kld::Opcode::DrawTriangles) == 9u);
+}
+
 TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
 		  "[transmission][postchain]")
 {

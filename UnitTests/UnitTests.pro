@@ -451,6 +451,8 @@ SOURCES += \
     tests/elvavena/BitStreamTests.cpp \
     tests/graphics/PingPongTests.cpp \
     tests/graphics/BlurTests.cpp \
+    tests/graphics/ReflectionTests.cpp \
+    tests/graphics/FogTests.cpp \
     tests/kaldi/BufferDeviceTests.cpp \
     tests/graphics/CompressedTextureTests.cpp \
     tests/graphics/Ktx2Tests.cpp \

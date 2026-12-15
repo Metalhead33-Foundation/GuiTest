@@ -771,6 +771,20 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	ldr.sampleable = true;
 	chain.ldr_ = RenderTarget::create(factory, ldr);
 
+	if (description.fog.enabled) {
+		RenderTargetDescription fog;
+		fog.width = description.width;
+		fog.height = description.height;
+		fog.colorFormat = Kld::TextureFormat::RGBA16F;
+		fog.depth = false;
+		fog.sampleable = true;
+		chain.fogTarget_ = RenderTarget::create(factory, fog);
+		chain.fog_ = FroxelFogPass::create(factory, chain.conventions_);
+	}
+	if (description.taa.enabled) {
+		chain.taa_ = TaaPass::create(factory, description.width, description.height,
+			description.taa, chain.conventions_);
+	}
 	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
 									 description.bloom);
 	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
@@ -782,7 +796,8 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 }
 
 void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
-	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition)
+	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
+	const glm::mat4& previousViewProjection)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -827,7 +842,28 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		sceneColour = transmissionTarget_.colorImage().id();
 	}
 
-	// 1. Bloom, from the (possibly AO-modulated and transmission-resolved) scene colour image.
+	// 0b2. Optional bounded fog composite. It writes a separate scene target so the pass never
+	// samples the image it writes; the fogged colour feeds TAA and bloom.
+	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid()) {
+		{
+			RenderPassScope pass = fogTarget_.beginPass(commands);
+			setTargetViewport(commands, fogTarget_, conventions_);
+			fog_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
+				cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height());
+		}
+		sceneColour = fogTarget_.colorImage().id();
+	}
+
+	// 0c. Optional temporal resolve. It sits before bloom so hashed-alpha and stochastic
+	// screen-space noise are filtered before the bright pass sees them.
+	if (description_.taa.enabled && taa_.isValid()) {
+		taa_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
+			previousViewProjection);
+		sceneColour = taa_.resultImage();
+	}
+
+	// 1. Bloom, from the (possibly AO-modulated, transmission-resolved and temporally resolved)
+	//    scene colour image.
 	//    Every level is its own pass, so the chain is a graph of passes rather than one shader -
 	//    which is what `buildPlan` describes.
 	const Kld::HandleId bloom = bloom_.record(sceneColour);
@@ -919,9 +955,39 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		graph.addPass(transmissionPass);
 	}
 
+	FrameGraphResourceId sceneColourId = transmissionId;
+	if (description_.fog.enabled) {
+		FrameGraphResourceDesc fog;
+		fog.name = "fog";
+		fog.kind = FrameGraphResourceKind::RenderTarget;
+		fog.bytes = sceneBytes;
+		const FrameGraphResourceId fogId = graph.declareResource(fog);
+		FrameGraphPassDesc fogPass;
+		fogPass.name = "fog";
+		fogPass.reads = { transmissionId };
+		fogPass.writes = { fogId };
+		graph.addPass(fogPass);
+		sceneColourId = fogId;
+	}
+
+	FrameGraphResourceId bloomInputId = sceneColourId;
+	if (description_.taa.enabled) {
+		FrameGraphResourceDesc taa;
+		taa.name = "taa";
+		taa.kind = FrameGraphResourceKind::RenderTarget;
+		taa.bytes = sceneBytes;
+		const FrameGraphResourceId taaId = graph.declareResource(taa);
+		FrameGraphPassDesc taaPass;
+		taaPass.name = "taa";
+		taaPass.reads = { sceneColourId };
+		taaPass.writes = { taaId };
+		graph.addPass(taaPass);
+		bloomInputId = taaId;
+	}
+
 	FrameGraphPassDesc bloomPass;
 	bloomPass.name = "bloom";
-	bloomPass.reads = { transmissionId };
+	bloomPass.reads = { bloomInputId };
 	bloomPass.writes = { bloomId };
 	graph.addPass(bloomPass);
 

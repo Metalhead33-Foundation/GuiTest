@@ -9,8 +9,10 @@
  */
 #include "LteOcclusion.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -221,6 +223,118 @@ OcclusionVerdict QueryOcclusionGate::test(const Elv::Util::Aabb& bounds) const
 {
 	(void)bounds;
 	return OcclusionVerdict::Unknown;
+}
+
+namespace {
+
+float farPlaneDepth(DepthPolarity polarity) noexcept
+{
+	return polarity == DepthPolarity::ZeroIsNear ? 1.0f : 0.0f;
+}
+
+float nearPlaneDistance(const glm::vec4& clip, Elv::Util::ClipDepthRange range) noexcept
+{
+	return range == Elv::Util::ClipDepthRange::ZeroToOne ? clip.z : clip.z + clip.w;
+}
+
+/// @brief Sutherland-Hodgman clip of a triangle against the near plane in homogeneous clip space.
+std::vector<glm::vec4> clipNearPlane(std::span<const glm::vec4, 3> triangle,
+									 Elv::Util::ClipDepthRange range)
+{
+	std::vector<glm::vec4> clipped;
+	clipped.reserve(4);
+	for (std::size_t index = 0; index < 3; ++index) {
+		const glm::vec4& current = triangle[index];
+		const glm::vec4& next = triangle[(index + 1) % 3];
+		const float currentDistance = nearPlaneDistance(current, range);
+		const float nextDistance = nearPlaneDistance(next, range);
+		const bool currentInside = currentDistance >= 0.0f;
+		const bool nextInside = nextDistance >= 0.0f;
+		if (currentInside)
+			clipped.push_back(current);
+		if (currentInside != nextInside) {
+			const float denominator = currentDistance - nextDistance;
+			const float t = std::abs(denominator) > 1e-20f ? currentDistance / denominator : 0.0f;
+			clipped.push_back(current + (next - current) * std::clamp(t, 0.0f, 1.0f));
+		}
+	}
+	return clipped;
+}
+
+} // namespace
+
+std::vector<float> rasterizeOccluderDepth(std::span<const OccluderTriangle> triangles,
+		std::uint32_t width, std::uint32_t height, const glm::mat4& viewProjection,
+		DepthPolarity polarity, Elv::Util::ClipDepthRange clipDepth)
+{
+	if (width == 0 || height == 0)
+		return {};
+	const float farValue = farPlaneDepth(polarity);
+	std::vector<float> depth(std::size_t(width) * height, farValue);
+	const auto rasterize = [&](const glm::vec4& a, const glm::vec4& b, const glm::vec4& c) {
+		if (a.w <= 1e-6f || b.w <= 1e-6f || c.w <= 1e-6f)
+			return;
+		const glm::vec3 ndcA = glm::vec3(a) / a.w;
+		const glm::vec3 ndcB = glm::vec3(b) / b.w;
+		const glm::vec3 ndcC = glm::vec3(c) / c.w;
+		const auto windowDepth = [clipDepth](float ndcDepth) {
+			return clipDepth == Elv::Util::ClipDepthRange::ZeroToOne
+				? ndcDepth : ndcDepth * 0.5f + 0.5f;
+		};
+		const auto toScreen = [width, height](const glm::vec3& ndc) {
+			return glm::fvec3((ndc.x * 0.5f + 0.5f) * float(width),
+				(0.5f - ndc.y * 0.5f) * float(height), 0.0f);
+		};
+		glm::fvec3 p0 = toScreen(ndcA);
+		glm::fvec3 p1 = toScreen(ndcB);
+		glm::fvec3 p2 = toScreen(ndcC);
+		p0.z = windowDepth(ndcA.z);
+		p1.z = windowDepth(ndcB.z);
+		p2.z = windowDepth(ndcC.z);
+		const float area = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+		if (std::abs(area) <= 1e-10f)
+			return;
+		const int minX = std::max(0, static_cast<int>(std::floor(std::min(p0.x, std::min(p1.x, p2.x)))));
+		const int maxX = std::min(static_cast<int>(width) - 1,
+			static_cast<int>(std::ceil(std::max(p0.x, std::max(p1.x, p2.x)))));
+		const int minY = std::max(0, static_cast<int>(std::floor(std::min(p0.y, std::min(p1.y, p2.y)))));
+		const int maxY = std::min(static_cast<int>(height) - 1,
+			static_cast<int>(std::ceil(std::max(p0.y, std::max(p1.y, p2.y)))));
+		const float inverseArea = 1.0f / area;
+		for (int y = minY; y <= maxY; ++y) {
+			for (int x = minX; x <= maxX; ++x) {
+				const float px = float(x) + 0.5f;
+				const float py = float(y) + 0.5f;
+				const float w0 = ((p1.x - px) * (p2.y - py) - (p1.y - py) * (p2.x - px)) * inverseArea;
+				const float w1 = ((p2.x - px) * (p0.y - py) - (p2.y - py) * (p0.x - px)) * inverseArea;
+				const float w2 = 1.0f - w0 - w1;
+				if (w0 < -1e-5f || w1 < -1e-5f || w2 < -1e-5f)
+					continue;
+				const float pixelDepth = w0 * p0.z + w1 * p1.z + w2 * p2.z;
+				if (pixelDepth < 0.0f || pixelDepth > 1.0f)
+					continue;
+				float& destination = depth[std::size_t(y) * width + std::size_t(x)];
+				if (polarity == DepthPolarity::ZeroIsNear) {
+					destination = std::min(destination, pixelDepth);
+				} else {
+					destination = std::max(destination, pixelDepth);
+				}
+			}
+		}
+	};
+
+	for (const OccluderTriangle& triangle : triangles) {
+		const glm::vec4 clipA = viewProjection * glm::vec4(triangle.a, 1.0f);
+		const glm::vec4 clipB = viewProjection * glm::vec4(triangle.b, 1.0f);
+		const glm::vec4 clipC = viewProjection * glm::vec4(triangle.c, 1.0f);
+		const std::array<glm::vec4, 3> input { clipA, clipB, clipC };
+		const std::vector<glm::vec4> polygon = clipNearPlane(input, clipDepth);
+		if (polygon.size() < 3)
+			continue;
+		for (std::size_t index = 1; index + 1 < polygon.size(); ++index)
+			rasterize(polygon[0], polygon[index], polygon[index + 1]);
+	}
+	return depth;
 }
 
 std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* gate,

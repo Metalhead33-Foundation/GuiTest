@@ -312,6 +312,34 @@ public:
 	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds) const override;
 };
 
+/** @brief One world-space triangle of the low-poly occluder set. */
+struct OccluderTriangle {
+	glm::vec3 a { 0.0f };
+	glm::vec3 b { 0.0f };
+	glm::vec3 c { 0.0f };
+};
+
+/**
+ * @brief Rasterises a low-poly occluder set into the documented window-space depth image.
+ * @param triangles World-space occluder triangles.
+ * @param width Image width in pixels.
+ * @param height Image height in pixels.
+ * @param viewProjection Camera view-projection that produces the occluder image.
+ * @param polarity Depth direction of the image; defaults to conventional `[0, 1]` depth.
+ * @param clipDepth Clip-space depth range of @p viewProjection.
+ * @return Row-major depths, row 0 at NDC `y = +1`, initialised to the far plane.
+ *
+ * This is the bounded software rasteriser §5.11 allows instead of a GPU depth pass. It clips
+ * triangles against the near plane, fills pixel centres with linearly interpolated window depth
+ * and writes the far-plane value where nothing was drawn, so undrawn pixels occlude nothing.
+ * The output can be fed straight into @ref HierarchicalDepthBuffer::build.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<float> rasterizeOccluderDepth(
+		std::span<const OccluderTriangle> triangles, std::uint32_t width, std::uint32_t height,
+		const glm::mat4& viewProjection,
+		DepthPolarity polarity = DepthPolarity::ZeroIsNear,
+		Elv::Util::ClipDepthRange clipDepth = Elv::Util::ClipDepthRange::ZeroToOne);
+
 /**
  * @brief Culls a list of boxes: frustum first, then the occlusion gate.
  * @param frustum Frustum to reject against.

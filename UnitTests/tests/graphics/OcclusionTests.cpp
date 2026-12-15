@@ -169,6 +169,48 @@ TEST_CASE("occlusion: an unbuilt or unwired gate answers unknown", "[lotte][occl
 	REQUIRE(queries.test(probe) == OcclusionVerdict::Unknown);
 }
 
+TEST_CASE("occlusion: software rasteriser fills the depth image and feeds the pyramid",
+		  "[lotte][occlusion]")
+{
+	const glm::mat4 camera = orthographicCamera();
+	const float wallZ = worldZForDepth(0.5f);
+	// Two triangles covering the whole viewport at depth 0.5.
+	const std::vector<Lotte::Gfx::OccluderTriangle> wall {
+		{ glm::vec3(-1.0f, -1.0f, wallZ), glm::vec3(1.0f, -1.0f, wallZ),
+		  glm::vec3(1.0f, 1.0f, wallZ) },
+		{ glm::vec3(-1.0f, -1.0f, wallZ), glm::vec3(1.0f, 1.0f, wallZ),
+		  glm::vec3(-1.0f, 1.0f, wallZ) },
+	};
+	const std::vector<float> depth =
+		Lotte::Gfx::rasterizeOccluderDepth(wall, 16, 16, camera, DepthPolarity::ZeroIsNear);
+	REQUIRE(depth.size() == 16u * 16u);
+	for (const float value : depth)
+		CHECK(value == Catch::Approx(0.5f).margin(1e-3f));
+
+	HierarchicalDepthBuffer buffer(16, 16, DepthPolarity::ZeroIsNear);
+	REQUIRE(buffer.build(depth));
+	// Like the hand-built wall image: a box behind it is hidden, one in front is kept.
+	const Elv::Util::Aabb behind = boxAt(-0.5f, -0.5f, 0.5f, 0.5f, 0.7f, 0.75f);
+	const Elv::Util::Aabb inFront = boxAt(-0.5f, -0.5f, 0.5f, 0.5f, 0.2f, 0.25f);
+	REQUIRE(buffer.test(behind, camera) == OcclusionVerdict::Occluded);
+	REQUIRE(buffer.test(inFront, camera) == OcclusionVerdict::Visible);
+
+	// A triangle entirely in front of the near plane is clipped, leaving the far-plane image.
+	const std::vector<Lotte::Gfx::OccluderTriangle> clipped {
+		{ glm::vec3(-1.0f, -1.0f, 5.0f), glm::vec3(1.0f, -1.0f, 5.0f),
+		  glm::vec3(0.0f, 1.0f, 5.0f) },
+	};
+	const std::vector<float> empty =
+		Lotte::Gfx::rasterizeOccluderDepth(clipped, 4, 4, camera, DepthPolarity::ZeroIsNear);
+	for (const float value : empty)
+		CHECK(value == Catch::Approx(1.0f));
+	// Reverse-Z starts at the far plane (0) and writes the nearest depth.
+	const std::vector<float> reverse =
+		Lotte::Gfx::rasterizeOccluderDepth(wall, 4, 4, camera, DepthPolarity::ZeroIsFar);
+	CHECK(reverse[0] == Catch::Approx(0.5f).margin(1e-3f));
+	CHECK(Lotte::Gfx::rasterizeOccluderDepth(wall, 0, 4, camera).empty());
+}
+
 TEST_CASE("occlusion: cullBoxes runs the frustum test before the gate", "[lotte][occlusion]")
 {
 	const glm::mat4 camera = orthographicCamera();

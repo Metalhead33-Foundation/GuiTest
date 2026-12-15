@@ -433,8 +433,10 @@ and any further filter/bias selection remain measured work, not assumptions.
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
   the pyramid built for culling gets reused rather than duplicated.
 - **Reflections and refractions** - *Policy: screen-space only; bounded transmission/refraction
-  is placed (`GFX/LteTransmission.hpp/.cpp`, `Shaders/transmission.frag.hlsl`), while the Hi-Z
-  SSR/SSPR march remains named, not placed (§10).* Reflection and
+  is placed (`GFX/LteTransmission.hpp/.cpp`, `Shaders/transmission.frag.hlsl`), planar-reflection
+  math and a bounded screen-space reflection reference/pass are placed
+  (`GFX/LteReflection.hpp/.cpp`, `Shaders/ssr.frag.hlsl`), while the Hi-Z GPU march and a mirror
+  material consumer remain open (§10).* Reflection and
   refraction of any kind use the opaque scene colour and depth buffer; hardware ray tracing
   and full path tracing are forbidden (§8). **SSR/SSPR** marches a ray against the opaque depth
   buffer with a hit test in screen space, uses dithered starts and temporal accumulation, and
@@ -502,12 +504,12 @@ transparent fragments find an order.
 - **Alpha testing** - *Ready (state exists)*. `AlphaTestState` with a reference value is
   already resolved from `alphaCutoff`; it writes depth, needs no order, and aliases badly on
   thin detail because a binary accept/reject destroys sub-pixel coverage.
-- **Hashed alpha testing** - *Seam placed and opt-in forward path wired (§10).* `hashedAlpha` and
-  `interleavedGradientNoise` are the reference, with coverage equal to alpha; the pass is what
-  remains. Replace the binary test with a hash of the fragment's screen position (and
-  optionally a per-object seed) compared against alpha: coverage becomes stable, the aliasing becomes noise, and a temporal AA cleans it.
-  It is a handful of shader lines, and the reason it appears here at all is that it *requires*
-  the tier-2 resolve to look right.
+- **Hashed alpha testing** - *Hashed forward path and temporal resolve landed (§10).*
+  `hashedAlpha` and `interleavedGradientNoise` are the reference, with coverage equal to alpha;
+  the forward shader opts into the hash behind `[Graphics] bHashedAlpha`, and `TaaPass`
+  (`GFX/LteTaa.hpp/.cpp`, `Shaders/taa.frag.hlsl`) provides the pre-bloom history/jitter resolve
+  with a 3x3 neighbourhood clamp. The weighted-blended OIT pass remains open; hashed alpha still
+  wants a temporal quality tier in its caller (not every pipeline enables TAA).
 - **Weighted blended OIT** - *Seam placed (§10), and the default answer.*
   `WeightedBlendedBuffer` with its `accumulateWeightedBlended`/`resolveWeightedBlended` pair is
   the reference the pass transcribes, asserted order-independent. Two extra targets: one
@@ -597,11 +599,13 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   its four cardinal neighbours, classifies the edge axis from the second difference and blends
   toward the stronger neighbour by `clamp01(difference / range) * maxBlend`; flat or sub-threshold
   neighbourhoods are preserved bit for bit. It is selectable from the Sandbox Graphics page as
-  `[Graphics] sAntiAliasing` (`off`/`fxaa`, default `off` as an opt-in) and is applied when a
-  scene starts. MSAA/SSAA/TAA remain deferred: Kaldi has the multisample image and resolve ops,
-  but Lotte has no multisampled `RenderTarget` pass yet (§3.2). TAA is still the prerequisite for
-  hashed alpha/SSR; its jitter sequence is `Gfx::haltonJitter` (§10), and the history buffer is
-  missing.
+  `[Graphics] sAntiAliasing` (`off`/`fxaa`/`smaa`/`taa`; `taa` enables the pre-bloom temporal
+  resolve with Halton camera jitter and history reset). TAA has landed as `Gfx::TaaPass` in
+  `HdrChain`: ping-pong `RGBA16F` history targets, reprojection through the previous unjittered
+  view-projection, 3x3 neighbourhood clamping and `resolveTemporal`/`haltonJitter` references
+  (`[screenspace][taa]`, `[postchain][taa]`). MSAA/SSAA remain deferred: Kaldi has the
+  multisample image and resolve ops, but Lotte has no multisampled `RenderTarget` pass yet
+  (§3.2); 10-bit output remains unvalidated on an 8-bit device.
 
 ### 5.8 Geometry, scale and picking
 
@@ -697,10 +701,13 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   a sorted or unsorted draw (additive blending is inherently order-independent; alpha-blended
   smoke is exactly what WBOIT's weight function exists for), and a soft-particle fade against
   the depth buffer.
-- **Volumetric fog and light shafts** - *Planned (tier 6), after shadows.* A froxel volume (a
-  cluster grid again) with a scattering integral per cell, or a screen-space radial-blur
-  approximation. The clustered-light code is the direct ancestor: same grid, same cell range
-  structure, different payload.
+- **Volumetric fog and light shafts** - *Bounded fullscreen composite and CPU froxel seam landed;
+  cluster-grid compute remains open.* `Gfx::FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`,
+  `Shaders/fog.frag.hlsl`) integrates extinction and the Henyey-Greenstein directional phase along
+  each bounded view ray; `integrateFogSegment`, `fogTransmittance`, `henyeyGreenstein` and the
+  trilinearly sampled `FroxelVolume` are the CPU reference (`[fog]`). The fog stage is optional
+  and ordered before TAA in `HdrChain`. The cluster-grid compute volume that fills per-cell
+  froxels remains the next step; the clustered-light code is the direct ancestor for it.
 
 ### 5.10 Colour grading (the CLUT, and why 3D textures are already fine)
 
@@ -759,13 +766,11 @@ replaces.
 |---|---|
 | The pyramid, its polarity rule and the reduction | **Done** - `GFX/LteOcclusion.hpp`, `UnitTests '[lotte][occlusion]'` |
 | The gate seam and frustum-then-gate composition | **Done** - `OcclusionGate`, `cullBoxes` |
-| Rendering the low-poly depth image (GPU pass or software rasteriser) | **Documented, not implemented**: no renderer records the pass and no readback feeds `HierarchicalDepthBuffer::build` |
+| Rendering the low-poly depth image (GPU pass or software rasteriser) | **CPU software rasteriser landed** - `rasterizeOccluderDepth` clips near-plane triangles, fills pixel centres and initialises the far plane, feeding `HierarchicalDepthBuffer::build` (`[lotte][occlusion]`). A GPU depth-pass/readback path is still open |
 | The query-pool half (`QueryOcclusionGate`) | A documented stub that answers `Unknown`, which means "draw" |
 
-Nothing here is wireable before step 1 of §7 exists: the pass needs a `RenderTarget` with a depth
-attachment, and the readback needs the same target's image contract (row 0 at NDC `y = +1`). Once
-the forward pass lands, the occluder depth is a second, cheaper pass over a different mesh list -
-which is why it is written down now and scheduled after the first visible frame rather than
+The software path needs no readback and is testable headless; a GPU occluder pass can replace it
+through the same image contract (row 0 at NDC `y = +1`) once a renderer owns the depth pass. Once
 before it.
 
 ## 6. The era checklist
@@ -779,16 +784,16 @@ replaced it, and where it lives in this note.
 | Software transform and lighting, fixed-function pipeline | Vertex shaders driven by a vertex descriptor and a material | **Done** (`LteMeshData`, `Kld::VertexDescriptor`, `MaterialDescription`) |
 | Vertex-coloured lightmaps baked per level | **Not replaced by a bake**: open worlds cannot pay a per-level pre-bake, so the ambient term moves to radiance cascades or probes | §5.5 |
 | BSP tree with a precomputed PVS | Frustum culling plus a hierarchical occlusion gate | **Done** ([`CULLING.md`](CULLING.md)) |
-| Portals and mirrors | Occlusion queries and Hi-Z against a low-poly occluder depth (§5.11); planar reflections for a floor | §5.11 (occlusion), §5.4 (reflections) |
+| Portals and mirrors | Occlusion queries and Hi-Z against a low-poly occluder depth (§5.11); planar reflections for a floor | **Partial**: software occluder rasterizer, planar-reflection math and bounded SSR reference/pass landed; GPU Hi-Z trace, mirror material consumer and GPU occluder/query path open (§5.11, §5.4) |
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
 | Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 |
-| 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 |
-| Fixed-function fog | Froxel volumetrics and light shafts | §5.9 |
+| 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 (ordered dither landed; blue-noise/10-bit open) |
+| Fixed-function fog | Froxel volumetrics and light shafts | **Partial**: bounded fullscreen volumetric fog + CPU froxel seam landed; cluster-grid compute open (§5.9) |
 | Multitexture (D3D7 era) | A material graph with a surface script dialect | **Done** ([`MATERIALS.md`](MATERIALS.md)) |
 | Sprite billboards and CPU particle updates | GPU particles with a compute update | §5.9 |
-| Alpha-tested foliage and fences | Hashed alpha testing with a temporal resolve | §5.6 |
-| Quake 2/3 model LOD | Screen-space-error LOD chains | §5.8 |
-| `.md3` vertex animation and `boneless` hacks | A joint palette in an SSBO | **Done** (`Gfx::SkinPalette`), shader pending |
+| Alpha-tested foliage and fences | Hashed alpha testing with a temporal resolve | **Partial**: hashed forward opt-in + TAA history/jitter landed; sorted transparent pass/open caller tiers remain (§5.6) |
+| Quake 2/3 model LOD | Screen-space-error LOD chains | §5.8 (selection seam exists; chain interface open) |
+| `.md3` vertex animation and `boneless` hacks | A joint palette in an SSBO | **Done** (`Gfx::SkinPalette`, `lambert_skinned.vert`, skinned forward draw); skinned shadow caster remains open |
 | Glide and software-raster clip-space quirks | One clip-space convention, adapted per backend | **Done** ([`LteClipSpaceConventions`](../../Lotte/GFX/LteClipSpaceConventions.hpp)) |
 | Per-frame `glBegin/glEnd` calls | Batched opcode streams with persistent buffers | **Done** (`GfxOp`, `GuiGeometryBatch`) |
 
@@ -1016,9 +1021,9 @@ reason.
 | cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `selectCascade`, `computeCascades` (`GFX/LteShadowCascades.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`) | `[cascades]`, `[shadow][stability]` | atlas layout; numeric capture baseline/selection of further bias/filter tiers (§5.3) |
 | point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers and the camera-motion shadow-stability study (§5.3) wait on a measurement |
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
-| reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass` (`GFX/LteTransmission.hpp`) with a separate transmissive-surface MRT target and the forward transmission/volume records; Hi-Z SSR/SSPR march still named, not placed | `[transmission]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer`; transmission uses material thickness and falls back on a screen-space miss, with no hardware ray tracing |
-| transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[forwardpass]` | the weighted-blended OIT passes (a transparent queue run and accumulation targets); hashed alpha wants TAA before it looks right |
-| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered dither and film grain (`GradeSettings`), FXAA/SMAA passes | `[postchain]`, `[bloom]`, `[grading]` | 10-bit output and TAA - §5.7's "last metre" |
+| reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass`, `Gfx::PlanarReflection`/`marchScreenSpaceReflection`/`ScreenSpaceReflectionPass` (`LteReflection.hpp`); a separate transmissive-surface MRT target and forward transmission/volume records | `[transmission]`, `[reflection]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer` and a mirror material consumer; the pass uses a bounded screen-space march with entry-colour fallback, with no hardware ray tracing |
+| transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended`, `Gfx::TaaPass` (`LteTaa.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[forwardpass]`, `[taa]` | the weighted-blended OIT passes (a transparent queue run and accumulation targets); caller temporal quality tiers |
+| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered dither and film grain (`GradeSettings`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]` | 10-bit output (unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`) | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]` | the passes themselves (grain is wired in `ColorGradingPass`); TAA needs the history buffer and the jitter plumbed into the projection |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
 | LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`) | `[instancing][lod]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides, transition/hysteresis policy and shadow LOD bias (§5.8) |
@@ -1028,7 +1033,8 @@ reason.
 | sky and environment (§5.9) | the `EnvironmentLight` seam above, with `LightSet::ambient` as the sky's diffuse stand-in | `[ibl]` | the cubemap capture/prefilter passes and an atmospheric model |
 | water (§5.9) | **named, not placed**: `Euph::Util::Noise` is the CPU reference an FFT ocean is compared against | - | the FFT belongs on the GPU; a CPU twin would be a second ocean implementation |
 | particles (§5.9) | **named, not placed** | - | a compute update and an indirect draw; a CPU reference without the GPU side proves nothing a game uses |
-| occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`) | `[culling]`, `[occlusion]` | the low-poly occluder pass and the readback that fills the pyramid |
+| occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `OccluderTriangle`/`rasterizeOccluderDepth`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`) | `[lotte][occlusion]` | GPU occluder depth pass/readback; the query-pool gate |
+| volumetric fog (§5.9) | `FogSettings`, `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.frag.hlsl`) | `[fog]` | cluster-grid compute froxel fill; the current composite integrates bounded view rays |
 
 **Not on this list, on purpose.** Hardware ray tracing, mesh shaders and tessellation-as-a-feature
 are refused or deferred in §8 with the reason, and §6 records the rest of the era table. A rejected

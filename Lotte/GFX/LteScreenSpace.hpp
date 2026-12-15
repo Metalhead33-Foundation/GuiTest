@@ -201,6 +201,52 @@ struct DofSettings {
 }
 
 
+/** @brief Temporal anti-aliasing parameters and the CPU reference's blend rule. */
+struct TaaSettings {
+	/// @brief Enables the temporal history stage in `HdrChain`.
+	bool enabled = false;
+	/// @brief Weight of the clamped history colour, in `[0, 0.98]`; `0` is current-only.
+	float historyWeight = 0.9f;
+	/// @brief Length of the Halton jitter sequence used by callers.
+	std::uint32_t sequenceLength = 8;
+};
+
+/**
+ * @brief Clamps history colour to the current frame's neighbourhood bounds.
+ * @param history Previous resolved colour.
+ * @param minimum Neighbourhood minimum colour (from the current frame).
+ * @param maximum Neighbourhood maximum colour (from the current frame).
+ * @return The history colour boxed into the (ordered) bounds.
+ */
+[[nodiscard]] inline glm::fvec3 clampTemporalHistory(const glm::fvec3& history,
+		const glm::fvec3& minimum, const glm::fvec3& maximum) noexcept
+{
+	const glm::fvec3 lower = glm::min(minimum, maximum);
+	const glm::fvec3 upper = glm::max(minimum, maximum);
+	return glm::min(glm::max(history, lower), upper);
+}
+
+/**
+ * @brief The CPU twin of `taa.frag`: clamp history, then blend it with the current colour.
+ * @param current Current frame colour.
+ * @param history Previous resolved colour.
+ * @param minimum Current 3x3 neighbourhood minimum.
+ * @param maximum Current 3x3 neighbourhood maximum.
+ * @param settings Blend weight and sequence settings.
+ * @return `mix(current, clampedHistory, historyWeight)`; `current` when weight is zero.
+ */
+[[nodiscard]] inline glm::fvec3 resolveTemporal(const glm::fvec3& current,
+		const glm::fvec3& history, const glm::fvec3& minimum, const glm::fvec3& maximum,
+		const TaaSettings& settings) noexcept
+{
+	const float weight = std::clamp(settings.historyWeight, 0.0f, 0.98f);
+	if (weight <= 0.0f) {
+		return current;
+	}
+	const glm::fvec3 clamped = clampTemporalHistory(history, minimum, maximum);
+	return glm::mix(current, clamped, weight);
+}
+
 /**
  * @brief A world point's motion in normalized screen space.
  * @param previousViewProjection Last frame's `projection * view`.

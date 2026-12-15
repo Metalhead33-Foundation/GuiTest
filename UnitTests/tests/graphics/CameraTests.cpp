@@ -212,6 +212,39 @@ TEST_CASE("The depth remap agrees with the OpenGL builder", "[camera][gfx]")
 			CHECK(after[column][row] == Catch::Approx(before[column][row]).margin(1e-6f));
 }
 
+TEST_CASE("Projection jitter moves the drawing matrix but not rays or culling", "[camera][taa]")
+{
+	Camera camera;
+	camera.lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+	camera.setPerspective(1.0f, 2.0f, 0.1f, 100.0f);
+	const glm::mat4 base = camera.viewProjection();
+	const glm::mat4 baseUnjittered = camera.unjitteredViewProjection();
+	const Ray baseRay = camera.rayThroughPixel(glm::fvec2(20.0f, 10.0f),
+		glm::fvec2(64.0f, 32.0f));
+	const glm::vec4 point(0.0f, 0.0f, -5.0f, 1.0f);
+	const glm::vec4 baseClip = base * point;
+
+	camera.setProjectionJitterPixels(glm::fvec2(4.0f, 0.0f), glm::fvec2(800.0f, 600.0f));
+	CHECK(camera.projectionJitter().x == Catch::Approx(0.01f));
+	CHECK(camera.projectionJitter().y == Catch::Approx(0.0f));
+	const glm::vec4 jitteredClip = camera.viewProjection() * point;
+	CHECK(jitteredClip.x / jitteredClip.w
+		== Catch::Approx(baseClip.x / baseClip.w + 0.01f).margin(1e-5f));
+	CHECK(jitteredClip.y / jitteredClip.w
+		== Catch::Approx(baseClip.y / baseClip.w).margin(1e-5f));
+
+	// Frustum, picking ray and unjittered view-projection are geometry and stay put.
+	CHECK(camera.unjitteredViewProjection() == baseUnjittered);
+	const Ray jitteredRay = camera.rayThroughPixel(glm::fvec2(20.0f, 10.0f),
+		glm::fvec2(64.0f, 32.0f));
+	CHECK(jitteredRay.origin == baseRay.origin);
+	CHECK(glm::length(jitteredRay.direction - baseRay.direction) < 1e-6f);
+
+	// A non-positive viewport clears jitter rather than dividing by zero.
+	camera.setProjectionJitterPixels(glm::fvec2(2.0f, 2.0f), glm::fvec2(0.0f, 16.0f));
+	CHECK(camera.projectionJitter() == glm::fvec2(0.0f));
+}
+
 TEST_CASE("A degenerate projection is clamped instead of becoming NaN", "[camera][gfx]")
 {
 	Camera camera;

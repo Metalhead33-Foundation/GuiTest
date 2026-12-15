@@ -129,7 +129,7 @@ against the importing module and also supplies `__filename`/`__dirname`.
 
 The **Graphics** page stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
 logs that it falls back to forward until the G-buffer path lands), `[Graphics] uTextureSize`
-(512/1024/2048 decoded texture cap) and `[Graphics] sAntiAliasing` (`off` default, or `fxaa`).
+(512/1024/2048 decoded texture cap) and `[Graphics] sAntiAliasing` (`off` default, `fxaa`, `smaa`, or `taa`).
 All three are read by `GameSystem` when a scene starts; the
 headless exit path writes `config.ini` before `_Exit`, so scripted captures persist the same
 settings as the interactive run. The Settings fullscreen checkbox is applied live through
@@ -845,7 +845,8 @@ opened directly by the font loader.
 - `sRenderer` is `forward` today; `deferred` is stored and logged as a forward fallback until
   the G-buffer renderer exists. The Graphics screen edits it without hard-coding the option list
   in C++.
-- `sAntiAliasing` selects `off` (default) or `fxaa` for the HDR chain's final resolve; the
+- `sAntiAliasing` selects `off` (default), `fxaa`, `smaa`, or `taa` (pre-bloom temporal resolve with
+  Halton camera jitter and history reset on scene/resize); the
   setting is opt-in and applies when a scene is created.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.

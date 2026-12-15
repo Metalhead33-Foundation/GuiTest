@@ -137,13 +137,14 @@ public:
 	 * @param scene Scene description from @ref discoverScenes.
 	 * @param antialias Anti-aliasing mode selected for the HDR chain.
 	 * @param hashedAlpha Enable stochastic alpha coverage for alpha-tested materials.
+	 * @param taa Enable the pre-bloom temporal anti-aliasing resolve and camera jitter.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 		std::uint32_t textureLimit, const SceneDescription& scene,
 		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa,
-		bool hashedAlpha = false);
+		bool hashedAlpha = false, bool taa = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -257,6 +258,8 @@ private:
 	std::uint32_t textureLimit_ = 1024u;
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	bool hashedAlpha_ = false;
+	bool taa_ = false;
+	glm::mat4 previousViewProjection_ { 1.0f };
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;

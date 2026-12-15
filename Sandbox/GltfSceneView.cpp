@@ -4,6 +4,7 @@
 
 #include <Lotte/Asset/LteGltfMesh.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Elvavena/Util/Math/ElvRay.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteImageDecode.hpp>
@@ -409,7 +410,7 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 	std::uint32_t textureLimit, const SceneDescription& scene,
-	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha)
+	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -417,6 +418,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->textureLimit_ = std::max(64u, textureLimit);
 	view->antialias_ = antialias;
 	view->hashedAlpha_ = hashedAlpha;
+	view->taa_ = taa;
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
 	if (view->textureLimit_ > 1024u) {
@@ -442,6 +444,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.width = width;
 	hdrDescription.height = height;
 	hdrDescription.antialias = view->antialias_;
+	hdrDescription.taa.enabled = view->taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
@@ -2263,6 +2266,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
 	hdrDescription.antialias = antialias_;
+	hdrDescription.taa.enabled = taa_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.transmissionEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
@@ -2322,6 +2326,12 @@ void GltfSceneView::render()
 	camera.lookAt(eye, eye + camera_->forward(), camera_->up());
 	const float aspect = float(target_.width()) / float(target_.height() > 0 ? target_.height() : 1);
 	camera.setPerspective(camera_->fovY, aspect, nearPlane_, farPlane_);
+	const glm::mat4 unjitteredViewProjection = camera.viewProjection();
+	if (taa_) {
+		const glm::fvec2 jitter = Lotte::Gfx::haltonJitter(animFrame_, 8u);
+		camera.setProjectionJitterPixels(jitter,
+			glm::fvec2(float(target_.width()), float(target_.height())));
+	}
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
 	frame_.alphaTestParameters = hashedAlpha_
@@ -2791,7 +2801,8 @@ void GltfSceneView::render()
 	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
 	// root presents. This is the single place the linear pipeline becomes display-referred.
 	hdr_->resolve(grade_, target_, 0, glm::inverse(frame_.viewProjection),
-		glm::vec3(frame_.cameraPosition));
+		glm::vec3(frame_.cameraPosition), previousViewProjection_);
+	previousViewProjection_ = unjitteredViewProjection;
 	};
 
 	const std::span<const std::uint32_t> order = frameGraph_.executionOrder();

@@ -71,6 +71,8 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSsao.hpp>
+#include <Lotte/GFX/LteFroxelFog.hpp>
+#include <Lotte/GFX/LteTaa.hpp>
 #include <Lotte/GFX/LteTransmission.hpp>
 #include <glm/glm.hpp>
 #include <array>
@@ -499,6 +501,10 @@ struct HdrChainDescription {
 	SmaaSettings smaa;
 	/// @brief AA resolve settings for the FXAA pass.
 	FxaaSettings fxaa;
+	/// @brief Optional pre-TAA bounded fog composite; disabled by default.
+	FogSettings fog;
+	/// @brief Optional pre-bloom temporal resolve; disabled by default.
+	TaaSettings taa;
 	/// @brief Which AA resolve to record; defaults to the existing morphological pass.
 	AntialiasMode antialias = AntialiasMode::Smaa;
 	/// @brief Optional normal/depth AO stage before bloom.
@@ -549,6 +555,8 @@ public:
 	{
 		return scene_.isValid() && bloom_.isValid() && grade_.isValid() && smaa_.isValid()
 			&& fxaa_.isValid()
+			&& (!description_.fog.enabled || (fog_.isValid() && fogTarget_.isValid()))
+			&& (!description_.taa.enabled || taa_.isValid())
 			&& (!description_.transmissionEnabled
 				|| (transmission_.isValid() && transmissionTarget_.isValid()
 					&& transmissionSurface_.isValid()));
@@ -575,6 +583,9 @@ public:
 	 */
 	void setSsaoSettings(const SsaoSettings& settings) noexcept { description_.ao = settings; }
 
+	/** @brief Clears temporal history on the next resolve (resize, teleport, scene change). */
+	void resetHistory() noexcept { taa_.resetHistory(); }
+
 	/**
 	 * @brief Records bloom, the tonemap composite and the AA resolve.
 	 * @param grade Exposure, curve and CLUT strength (`GradeSettings`, §5.10).
@@ -584,6 +595,7 @@ public:
 	 *        depth-only AO stage and by the transmission resolve. The identity disables AO even
 	 *        when the description enabled it.
 	 * @param cameraPosition World-space camera position for the screen-space transmission pass.
+	 * @param previousViewProjection Previous frame's unjittered view-projection for temporal AA.
 	 * @throws std::logic_error When the chain or @p output is invalid.
 	 *
 	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
@@ -591,7 +603,8 @@ public:
 	 */
 	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
 		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
-		const glm::vec3& cameraPosition = glm::vec3(0.0f));
+		const glm::vec3& cameraPosition = glm::vec3(0.0f),
+		const glm::mat4& previousViewProjection = glm::mat4(1.0f));
 
 	/**
 	 * @brief Fills @p graph with the four-pass plan this chain records.
@@ -612,6 +625,8 @@ private:
 	RenderTarget ldr_;
 	/// @brief Optional AO-modulated scene colour.
 	RenderTarget ssaoTarget_;
+	/// @brief Optional fog-composited scene colour.
+	RenderTarget fogTarget_;
 	/// @brief Optional transmissive-surface G-buffer (colour, normal, ambient, transmission, volume, depth).
 	RenderTarget transmissionSurface_;
 	/// @brief Optional transmission-resolved scene colour.
@@ -621,6 +636,8 @@ private:
 	SmaaPass smaa_;
 	FxaaPass fxaa_;
 	SsaoPass ssao_;
+	FroxelFogPass fog_;
+	TaaPass taa_;
 	TransmissionPass transmission_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};

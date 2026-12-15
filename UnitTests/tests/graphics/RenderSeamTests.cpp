@@ -306,6 +306,38 @@ TEST_CASE("Motion vectors are zero for a static frame and point along the motion
 	CHECK(haltonJitter(0, 1) == glm::fvec2(0.0f));
 }
 
+TEST_CASE("Temporal resolve clamps history and converges on a static frame",
+		  "[screenspace][taa]")
+{
+	TaaSettings settings;
+	settings.enabled = true;
+	settings.historyWeight = 0.9f;
+	const glm::fvec3 current(1.0f);
+	const glm::fvec3 minimum(0.5f);
+	const glm::fvec3 maximum(1.5f);
+
+	// History outside the neighbourhood is clamped before blending.
+	CHECK(resolveTemporal(current, glm::fvec3(100.0f), minimum, maximum, settings).x
+		== Catch::Approx(1.45f));
+	CHECK(resolveTemporal(current, glm::fvec3(0.0f), minimum, maximum, settings).x
+		== Catch::Approx(0.55f));
+	CHECK(resolveTemporal(current, glm::fvec3(1.2f), minimum, maximum, settings).x
+		== Catch::Approx(1.18f));
+	// Zero history weight is current-only; invalid weights are clamped, not accepted.
+	settings.historyWeight = 0.0f;
+	CHECK(resolveTemporal(current, glm::fvec3(0.5f), minimum, maximum, settings) == current);
+	settings.historyWeight = 2.0f;
+	CHECK(resolveTemporal(current, glm::fvec3(0.5f), minimum, maximum, settings).x
+		== Catch::Approx(0.51f));
+
+	// Repeating the blend with a constant current colour converges towards it.
+	settings.historyWeight = 0.5f;
+	glm::fvec3 history(0.0f);
+	for (int frame = 0; frame < 32; ++frame)
+		history = resolveTemporal(current, history, glm::fvec3(0.0f), glm::fvec3(1.0f), settings);
+	CHECK(history.x == Catch::Approx(1.0f).margin(1e-5f));
+}
+
 TEST_CASE("Film grain stays inside its strength and animates", "[screenspace][grain]")
 {
 	CHECK(filmGrain(glm::fvec2(1.0f, 2.0f), 0, 0.0f) == Catch::Approx(0.0f));
