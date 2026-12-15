@@ -56,6 +56,7 @@ SOURCES += \
     GFX/LteShadowMap.cpp \
     GFX/LteShadowCascades.cpp \
     GFX/LtePostChain.cpp \
+    GFX/LteBlur.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -168,6 +169,7 @@ HEADERS += \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \
     GFX/LtePostChain.hpp \
+    GFX/LteBlur.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteRenderSurface.hpp \
     GFX/LteCamera.hpp \
@@ -310,11 +312,15 @@ win32: SHADERGEN = $$SHADERGEN.exe
 NAGA_CLI = naga
 !isEmpty(NAGA): NAGA_CLI = $$NAGA
 SHADER_STAMP = $$OUT_PWD/LotteShaders.cpp
+SHADERGEN_DEBUG_FLAG =
+!isEmpty(SHADER_DEBUG):!equals(SHADER_DEBUG, 0) {
+    SHADERGEN_DEBUG_FLAG = --debug-info
+}
 
 shadergen.target = $$SHADER_STAMP
 shadergen.commands = $$shell_quote($$SHADERGEN) \
     $$shell_quote($$PWD/Shaders/shaders.manifest) $$shell_quote($$OUT_PWD) \
-    --naga $$shell_quote($$NAGA_CLI)
+    --naga $$shell_quote($$NAGA_CLI) $$SHADERGEN_DEBUG_FLAG
 shadergen.depends = $$SHADERGEN $$PWD/Shaders/shaders.manifest \
     $$files($$PWD/Shaders/*.hlsl) $$files($$PWD/Shaders/*.wgsl)
 QMAKE_EXTRA_TARGETS += shadergen

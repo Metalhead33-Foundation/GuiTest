@@ -69,11 +69,12 @@ namespace Asset {
 
 /** @brief How far an import got. */
 enum class GltfImportStatus : std::uint8_t {
-	Ok,                 ///< The document was imported.
-	EmptyInput,         ///< The byte span was empty.
-	InvalidContainer,   ///< Neither JSON glTF nor a GLB container.
-	UnsupportedVersion, ///< The document is not glTF 2.0.
-	ParseError          ///< fastgltf refused the document; see the message.
+	Ok,                  ///< The document was imported.
+	EmptyInput,          ///< The byte span was empty.
+	InvalidContainer,    ///< Neither JSON glTF nor a GLB container.
+	UnsupportedVersion,  ///< The document is not glTF 2.0.
+	UnsupportedExtension,///< A required extension has no implementation in this build.
+	ParseError           ///< fastgltf refused the document; see the message.
 };
 
 /** @brief A version number as written in `asset.version`. */
@@ -412,6 +413,8 @@ struct GltfAsset {
 	std::string generator;
 	/// @brief Every extension the document lists under `extensionsUsed`.
 	std::vector<std::string> extensionsUsed;
+	/// @brief Every extension the document lists under `extensionsRequired`.
+	std::vector<std::string> extensionsRequired;
 	/// @brief Materials, in the unified model.
 	std::vector<Material::MaterialDescription> materials;
 	/// @brief Punctual lights declared by `KHR_lights_punctual`.

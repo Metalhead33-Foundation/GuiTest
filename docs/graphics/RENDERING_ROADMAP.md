@@ -502,7 +502,7 @@ transparent fragments find an order.
 - **Alpha testing** - *Ready (state exists)*. `AlphaTestState` with a reference value is
   already resolved from `alphaCutoff`; it writes depth, needs no order, and aliases badly on
   thin detail because a binary accept/reject destroys sub-pixel coverage.
-- **Hashed alpha testing** - *Seam placed (§10).* `hashedAlpha` and
+- **Hashed alpha testing** - *Seam placed and opt-in forward path wired (§10).* `hashedAlpha` and
   `interleavedGradientNoise` are the reference, with coverage equal to alpha; the pass is what
   remains. Replace the binary test with a hash of the fragment's screen position (and
   optionally a per-object seed) compared against alpha: coverage becomes stable, the aliasing becomes noise, and a temporal AA cleans it.
@@ -657,10 +657,11 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   volumes with an ADL `classify` rather than assuming a hierarchy. A scene graph is an
   *application* layer (transforms, parent-child, dirty flags) - useful, well understood, and
   not something the renderer should own before there is a renderer.
-- **3D picking** - *Seam placed (§10).* `Elv::Util::Ray` and `intersect` (against `Aabb`
+- **3D picking** - *Seam placed and Sandbox hookup landed (§10).* `Elv::Util::Ray` and `intersect` (against `Aabb`
   and `Sphere`) live in `Elvavena/Util/Math/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
   world-space ray from a screen point, and `[ray][picking]` pins the slab test and the
-  inside-the-volume cases. A pick is now `rayThroughPixel` followed by `intersect`.
+  inside-the-volume cases. `GltfSceneView::pick` now maps a pixel ray to the nearest primitive
+  bound and reports its node/material; no selection outline is rendered.
 - **Large worlds** - *Planned (tier 6); the origin is placed (§10)* as `FloatingOrigin`.
   Camera-relative rendering (subtract the camera
   translation on the CPU, add it back in the shader) and a floating origin for anything past a
@@ -1016,12 +1017,12 @@ reason.
 | point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers and the camera-motion shadow-stability study (§5.3) wait on a measurement |
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
 | reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass` (`GFX/LteTransmission.hpp`) with a separate transmissive-surface MRT target and the forward transmission/volume records; Hi-Z SSR/SSPR march still named, not placed | `[transmission]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer`; transmission uses material thickness and falls back on a screen-space miss, with no hardware ray tracing |
-| transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`) | `[transparency]` | the passes (a transparent queue run, the accumulation targets); hashed alpha wants TAA before it looks right |
-| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`) | `[postchain]`, `[bloom]`, `[grading]` | dithering / 10-bit output and TAA - §5.7's "last metre" |
-| depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`) | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]` | the passes themselves; TAA needs the history buffer and the jitter plumbed into the projection |
+| transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[forwardpass]` | the weighted-blended OIT passes (a transparent queue run and accumulation targets); hashed alpha wants TAA before it looks right |
+| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered dither and film grain (`GradeSettings`), FXAA/SMAA passes | `[postchain]`, `[bloom]`, `[grading]` | 10-bit output and TAA - §5.7's "last metre" |
+| depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`) | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]` | the passes themselves (grain is wired in `ColorGradingPass`); TAA needs the history buffer and the jitter plumbed into the projection |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
 | LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`) | `[instancing][lod]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides, transition/hysteresis policy and shadow LOD bias (§5.8) |
-| 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`) | `[ray][picking]` | none: `Camera::rayThroughPixel` already produces the ray |
+| 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`); Sandbox `GltfSceneView::pick` reports the nearest primitive bound hit | `[ray][picking]` | no selection outline; the pick seam is complete |
 | large worlds (§5.8) | `FloatingOrigin`, `floatingOrigin` (`GFX/LteInstancing.hpp`) | `[instancing][largeworld]` | uploading local-space vertices and re-adding the origin in the shader |
 | GPU-driven draws (§5.8) | **named, not placed**: the culler's CPU output and `OpDrawIndexedIndirect` are both in the tree | - | the compute pass that writes the argument buffer needs tier 5's buffers to exist first |
 | sky and environment (§5.9) | the `EnvironmentLight` seam above, with `LightSet::ambient` as the sky's diffuse stand-in | `[ibl]` | the cubemap capture/prefilter passes and an atmospheric model |

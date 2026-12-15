@@ -4,6 +4,7 @@
 
 #include <Lotte/Asset/LteGltfMesh.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
+#include <Elvavena/Util/Math/ElvRay.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteImageDecode.hpp>
 #include <Lotte/GFX/LteKaldiContext.hpp>
@@ -408,13 +409,14 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 	std::uint32_t textureLimit, const SceneDescription& scene,
-	Lotte::Gfx::AntialiasMode antialias)
+	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
 	view->antialias_ = antialias;
+	view->hashedAlpha_ = hashedAlpha;
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
 	if (view->textureLimit_ > 1024u) {
@@ -664,6 +666,7 @@ struct GltfSceneView::TextureRecord {
 struct GltfSceneView::DrawItem {
 	Lotte::Gfx::MeshDrawRange range;
 	Elv::Util::Aabb bounds;
+	std::uint32_t primitive = 0;
 };
 
 struct GltfSceneView::MaterialTextures {
@@ -688,6 +691,7 @@ struct GltfSceneView::MaterialTextures {
 };
 
 struct GltfSceneView::MaterialDraw {
+	std::string name;
 	std::unique_ptr<MeshData> mesh;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> uploaded;
 	Lotte::Material::SurfaceConstants surface;
@@ -1039,6 +1043,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 			if (hasMaterial) {
 				const Lotte::Material::MaterialDescription& material =
 					source.asset.materials[materialIndex];
+				draw->name = material.name;
 				draw->surface = surfaceOf(material);
 				draw->baseColour = draw->surface.baseColour;
 				draw->state = material.state;
@@ -1399,6 +1404,7 @@ void GltfSceneView::buildOneUnit()
 		item.range.indexOffset = submesh.indexOffset;
 		item.range.indexCount = submesh.indexCount;
 		item.bounds = bounds;
+		item.primitive = unit.primitive;
 		draw.items.push_back(item);
 		if (unit.node < sceneNodes_.size()) {
 			SceneNode& node = sceneNodes_[unit.node];
@@ -2272,6 +2278,41 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	++revision_;
 }
 
+GltfSceneView::PickResult GltfSceneView::pick(glm::fvec2 pixel, glm::fvec2 viewport) const
+{
+	PickResult result;
+	if (!context_ || !camera_ || !progress_.ready || viewport.x <= 0.0f || viewport.y <= 0.0f)
+		return result;
+	Lotte::Gfx::Camera camera(context_->resources().conventions());
+	const glm::fvec3 eye = camera_->position;
+	camera.lookAt(eye, eye + camera_->forward(), camera_->up());
+	camera.setPerspective(camera_->fovY, viewport.x / viewport.y, nearPlane_, farPlane_);
+	const Lotte::Gfx::Ray cameraRay = camera.rayThroughPixel(pixel, viewport);
+	const Elv::Util::Ray ray { cameraRay.origin, cameraRay.direction };
+	float nearest = std::numeric_limits<float>::infinity();
+	for (const SceneNode& node : sceneNodes_) {
+		for (const SceneNode::Item& reference : node.items) {
+			if (reference.draw >= draws_.size())
+				continue;
+			const MaterialDraw& draw = *draws_[reference.draw];
+			if (reference.item >= draw.items.size())
+				continue;
+			const DrawItem& item = draw.items[reference.item];
+			const Elv::Util::RayHit hit = Elv::Util::intersect(ray, item.bounds, nearest);
+			if (!hit.hit || hit.distance >= nearest)
+				continue;
+			nearest = hit.distance;
+			result.hit = true;
+			result.node = node.name;
+			result.material = draw.name;
+			result.primitive = item.primitive;
+			result.point = hit.point;
+			result.distance = hit.distance;
+		}
+	}
+	return result;
+}
+
 void GltfSceneView::render()
 {
 	if (!isValid() || !progress_.ready)
@@ -2283,6 +2324,9 @@ void GltfSceneView::render()
 	camera.setPerspective(camera_->fovY, aspect, nearPlane_, farPlane_);
 	frame_.viewProjection = camera.viewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
+	frame_.alphaTestParameters = hashedAlpha_
+		? glm::fvec4(1.0f, float(animFrame_ % 64u), 0.0f, 0.0f)
+		: glm::fvec4(0.0f);
 	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {
 		pass_.setEnvironmentTexture(skyCube_.id());

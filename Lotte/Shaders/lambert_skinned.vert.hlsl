@@ -30,6 +30,7 @@
     float4 environmentParameters;
     column_major float4x4 pointViewProjection[6];
     float4 pointShadowParameters;
+    float4 alphaTestParameters;
 };
 
 struct VsInput {

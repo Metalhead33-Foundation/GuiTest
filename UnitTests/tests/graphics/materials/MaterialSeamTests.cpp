@@ -119,6 +119,15 @@ TEST_CASE("An extended material without extensions is the base model", "[extensi
 	CHECK(unlitRadiance == unlit.albedo);
 }
 
+TEST_CASE("Charlie sheen helpers follow the KHR_materials_sheen distribution",
+		  "[extensions][shading]")
+{
+	CHECK(charlieSheen(0.5f, 0.8f) > charlieSheen(0.2f, 0.8f));
+	CHECK(charlieSheen(0.5f, 0.8f) > 0.0f);
+	CHECK(sheenVisibility(1.0f, 1.0f) == Catch::Approx(0.25f));
+	CHECK(sheenVisibility(0.2f, 0.2f) > sheenVisibility(1.0f, 1.0f));
+}
+
 TEST_CASE("Clearcoat adds a second lobe and sheen only shows at grazing angles",
 		  "[extensions][shading]")
 {

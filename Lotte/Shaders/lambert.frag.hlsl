@@ -29,6 +29,7 @@
     float4 environmentParameters; // x enabled, y intensity, z diffuse mip, w max specular mip
     column_major float4x4 pointViewProjection[6];
     float4 pointShadowParameters; // x enabled, y one texel, z normal bias, w light index
+    float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed
 };
 
 // Punctual lights live in their own block because only the fragment stage reads them.
@@ -493,6 +494,26 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
     return output;
 }
 
+float charlieSheen(float roughness, float nDotH) {
+    const float alpha = max(roughness * roughness, 1e-6);
+    const float inverse = 1.0 / alpha;
+    const float cos2 = saturate(nDotH * nDotH);
+    const float sin2 = max(1.0 - cos2, 0.0078125);
+    return (2.0 + inverse) * pow(sin2, inverse * 0.5) / (2.0 * 3.141592653589793);
+}
+
+float sheenVisibility(float nDotL, float nDotV) {
+    return 1.0 / max(4.0 * (nDotL + nDotV - nDotL * nDotV), 0.001);
+}
+
+float interleavedGradientNoise(float2 screenPosition, uint frame) {
+    const float frameOffset = float(frame % 64u) * 0.61803398875;
+    const float inner = 0.06711056 * screenPosition.x + 0.00583715 * screenPosition.y + frameOffset;
+    const float wrapped = inner - floor(inner);
+    const float value = 52.9829189 * wrapped;
+    return value - floor(value);
+}
+
 FragmentOutput main(VsOutput input) {
     const float4 baseSample = baseColourTexture.Sample(baseSampler,
         uvFor(0u, input.uv, input.uv1));
@@ -501,8 +522,18 @@ FragmentOutput main(VsOutput input) {
     const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
-    if (surface.flags.y != 0 && opacity < surface.surfaceParameters.w) {
-        discard;
+    // The optional hashed path turns the hard cutoff into stochastic coverage above it.
+    if (surface.flags.y != 0) {
+        if (alphaTestParameters.x > 0.5) {
+            const float cutoff = saturate(surface.surfaceParameters.w);
+            const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
+            if (coverage <= 0.0 || interleavedGradientNoise(input.position.xy,
+                    uint(alphaTestParameters.y + 0.5)) >= coverage) {
+                discard;
+            }
+        } else if (opacity < surface.surfaceParameters.w) {
+            discard;
+        }
     }
     const float4 metallicRoughness = metallicRoughnessTexture.Sample(materialSampler,
         uvFor(1u, input.uv, input.uv1));
@@ -914,24 +945,33 @@ FragmentOutput main(VsOutput input) {
             (areaNdotL * solidAngle * colourValue.rgb);
     }
     // Material surface lobes on the main directional light, mirroring `Material::shadeMaterial`.
-    if (nDotL > 0.0 && clearcoatFactor > 0.0) {
+    // Sheen sits under clearcoat: add its direct Charlie lobe first, then attenuate the combined
+    // base by the clearcoat Fresnel weight and add the coat layer.
+    if (nDotL > 0.0 && dot(sheenColour, sheenColour) > 0.0) {
+        const float sheenD = charlieSheen(sheenRoughness, nDotH);
+        const float sheenV = sheenVisibility(nDotL, nDotV);
+        radiance += sheenColour * (sheenD * sheenV * nDotL * visibility) * lightColour.rgb;
+    }
+    float emissionScale = 1.0;
+    if (clearcoatFactor > 0.0) {
         const float2 coatTilt = clearcoatNormalSample.xy * materialSurface.clearcoat.z;
         const float3 coatN = normalize(tangent * coatTilt.x + bitangent * coatTilt.y +
             n * clearcoatNormalSample.z);
         const float coatNdotL = saturate(dot(coatN, l));
         const float coatNdotH = saturate(dot(coatN, h));
         const float coatNdotV = saturate(dot(coatN, v));
-        const float coatAlpha = ggxAlpha(clearcoatRoughness);
-        const float coatD = distributionGgx(coatNdotH, coatAlpha);
-        const float coatVis = visibilitySmithGgx(coatNdotV, coatNdotL, coatAlpha);
-        const float3 coatF = fresnelSchlick(vDotH, kDielectricF0.xxx);
-        radiance += (clearcoatFactor * coatD * coatVis * coatF * coatNdotL * visibility *
-            lightColour.rgb);
-    }
-    if (nDotL > 0.0 && dot(sheenColour, sheenColour) > 0.0) {
-        const float rim = pow(1.0 - nDotV, 5.0);
-        radiance += sheenColour * (rim * nDotL * visibility * (0.5 + 0.5 * sheenRoughness)) *
-            lightColour.rgb;
+        const float coatFresnel = kDielectricF0 + (1.0 - kDielectricF0) *
+            pow(1.0 - coatNdotV, 5.0);
+        const float coatWeight = saturate(clearcoatFactor * coatFresnel);
+        radiance *= (1.0 - coatWeight);
+        emissionScale = 1.0 - coatWeight;
+        if (nDotL > 0.0 && coatNdotL > 0.0) {
+            const float coatAlpha = ggxAlpha(clearcoatRoughness);
+            const float coatD = distributionGgx(coatNdotH, coatAlpha);
+            const float coatVis = visibilitySmithGgx(coatNdotV, coatNdotL, coatAlpha);
+            radiance += (coatWeight * coatD * coatVis * coatNdotL * visibility) *
+                lightColour.rgb;
+        }
     }
     // Beer-Lambert volume absorption.
     const float attenuationDistance = materialSurface.transmission.z;
@@ -953,7 +993,7 @@ FragmentOutput main(VsOutput input) {
     // Sponza is an interior, and the point is to separate receding bays, not to hide geometry.
     const float fogDistance = length(cameraPosition.xyz - input.worldPosition);
     const float fogAmount = saturate((1.0 - exp(-fogDistance * fogParameters.a)) * 0.35);
-    radiance = lerp(radiance + emissive, fogParameters.rgb, fogAmount);
+    radiance = lerp(radiance + emissive * emissionScale, fogParameters.rgb, fogAmount);
     // The SSAO pass subtracts the ambient attachment from the colour, applies AO only to this
     // part, and adds it back. Scale the ambient attachment by the fog transmittance so the sum
     // still equals the fogged scene colour.

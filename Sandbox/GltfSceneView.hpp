@@ -136,12 +136,14 @@ public:
 	 * @param textureLimit Maximum decoded 3D-texture extent; the quality setting caps it.
 	 * @param scene Scene description from @ref discoverScenes.
 	 * @param antialias Anti-aliasing mode selected for the HDR chain.
+	 * @param hashedAlpha Enable stochastic alpha coverage for alpha-tested materials.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
 		std::uint32_t textureLimit, const SceneDescription& scene,
-		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa);
+		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa,
+		bool hashedAlpha = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -168,6 +170,22 @@ public:
 	[[nodiscard]] const SceneCamera& camera() const noexcept { return *camera_; }
 	[[nodiscard]] std::uint32_t triangles() const noexcept { return triangles_; }
 	[[nodiscard]] std::size_t drawCount() const noexcept { return draws_.size(); }
+	/** @brief The result of one screen-space pick through the scene camera. */
+	struct PickResult {
+		bool hit = false;
+		std::string node;
+		std::string material;
+		std::uint32_t primitive = 0;
+		glm::vec3 point { 0.0f };
+		float distance = 0.0f;
+	};
+	/**
+	 * @brief Casts the camera ray through a pixel and returns the nearest primitive bound hit.
+	 * @param pixel Pixel position, origin at the target's top-left corner.
+	 * @param viewport Target size in pixels.
+	 * @return The nearest hit, or a result with @ref PickResult::hit false.
+	 */
+	[[nodiscard]] PickResult pick(glm::fvec2 pixel, glm::fvec2 viewport) const;
 	/** @brief Name of the loaded scene, for the loading cover and status line. */
 	[[nodiscard]] const std::string& sceneName() const noexcept { return sceneName_; }
 	/** @brief Suggested walk speed in world units per second for this scene's scale. */
@@ -238,6 +256,7 @@ private:
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
 	std::uint32_t textureLimit_ = 1024u;
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
+	bool hashedAlpha_ = false;
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;

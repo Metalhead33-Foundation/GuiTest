@@ -193,8 +193,8 @@ The order is deliberate: each row stands on something that exists by the time it
 | Step | Uses | Status |
 |---|---|---|
 | Ping-pong buffers | `GFX/LtePingPong` | **implemented**, with `[pingpong]` tests |
-| Box blur, separable, fixed radius | ping-pong, `RenderTarget`, a fullscreen pass | not written; the CPU reference comes first |
-| Gaussian blur, fixed tap count | the same, plus kernel weights in a uniform block | not written |
+| Box blur, separable, fixed radius | ping-pong, `RenderTarget`, a fullscreen pass | **implemented** (`Gfx::blurImage`, `Gfx::BlurPass`, `[blur]`); reusable pass, no post-chain consumer yet |
+| Gaussian blur, fixed tap count | the same, plus kernel weights in a uniform block | **implemented** (`Gfx::BlurPass` box/Gaussian modes, `[blur]`) |
 | Kawase downsample/upsample | ping-pong at several sizes; sampled render targets | **the 2x2 area downsample** is what `GFX/LtePostChain`'s bloom chain records (`Shaders/bloom_downsample.frag.hlsl`), with `[bloom]` pinning the integral it preserves |
 | Bloom | Kawase plus the grade pass's tonemap chain | **implemented** (`Gfx::BloomPass`, `Gfx::BloomPyramid`, `UnitTests '[bloom]'`) - bright pass, half-res level 0, halving downsamples, 0.5/0.5 combine walk |
 | Bokeh depth of field | depth-aware gather, tiling, temporal resolve | deferred (§6) |

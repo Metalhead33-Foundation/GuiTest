@@ -1562,6 +1562,16 @@ void GameSystem::handleMouseMotionEvent(const Sph::MouseMoveEvent& event)
 void GameSystem::handleMouseButtonEvent(const Sph::MouseButtonEvent& event)
 {
 	cursorPosition = glm::fvec2(float(event.x), float(event.y));
+	if (event.pressed && event.button == Sph::MouseButton::Left && sceneState == SceneState::Playing
+		&& sceneView && sceneView->isReady()) {
+		const Sandbox::GltfSceneView::PickResult hit =
+			sceneView->pick(cursorPosition, glm::fvec2(sceneView->size()));
+		if (hit.hit) {
+			Sandbox::log("Pick: node '%s' material '%s' primitive %u distance %.2f at %.2f %.2f %.2f",
+				hit.node.c_str(), hit.material.c_str(), hit.primitive, double(hit.distance),
+				double(hit.point.x), double(hit.point.y), double(hit.point.z));
+		}
+	}
 	// Only the primary button activates a widget; the scene stays backend-neutral and receives the
 	// button index for the widget that wants to know. Sepha numbers them Left=0, Middle=1,
 	// Right=2 - the order the scene's own parameter documents - so this is a cast now, and no
@@ -1815,9 +1825,10 @@ bool GameSystem::startScene(const std::string& sceneName)
 			antialias = Lotte::Gfx::AntialiasMode::Smaa;
 		else if (antialiasName != "off" && antialiasName != "none")
 			Sandbox::log("Unknown [Graphics] sAntiAliasing '%s'; using off", antialiasName.c_str());
+		const bool hashedAlpha = config.getBool("Graphics", "bHashedAlpha", false);
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
-			antialias);
+			antialias, hashedAlpha);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

@@ -145,18 +145,21 @@ mips, arrays and cubemaps. The rest of the universal-texture path is still absen
 - `Euph::Media::Image::Format` / `Kld::TextureFormat` has no ETC1S or UASTC intermediate format,
   and no Basis transcode-target representation;
 - `Lotte/Asset/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
-  `"image/ktx2"`, but does not enable fastgltf's `KHR_texture_basisu` extension flag, does not
-  read `textures[].extensions.KHR_texture_basisu.source`, and does not retain a Basis image as a
-  usable texture source;
+  `"image/ktx2"`; it now gates `KHR_texture_basisu` explicitly (a required extension, or a
+  texture whose only source is Basis, returns `GltfImportStatus::UnsupportedExtension`), while
+  a document that lists the extension as used and retains a core `texture.source` fallback still
+  imports. It still does not enable fastgltf's `KHR_texture_basisu` extension flag or retain a
+  Basis image as a usable texture source;
 - the Sandbox decoder calls `decodeImagePayload` for PNG/JPEG/TGA and has no KTX2 path;
 - there is no Basis Universal transcoder (ETC1S/UASTC/BasisLZ) in the tree; those KTX2 files are
   refused by name.
 
-Consequently a `.ktx2` image in a glTF document is currently skipped or fails at decode. If the
-document lists `KHR_texture_basisu` in `extensionsRequired`, a fully conformant loader must fail
-the document rather than silently substitute a different image; if it appears only in
-`extensionsUsed` and the core `texture.source` carries a PNG/JPEG fallback, a conformant loader
-may use that fallback. Our importer does neither yet because it never inspects the extension.
+Consequently a `.ktx2` image in a glTF document still cannot be decoded through the direct
+Basis path. The extension contract is enforced, however: if the document lists
+`KHR_texture_basisu` in `extensionsRequired`, the importer returns
+`GltfImportStatus::UnsupportedExtension` naming the missing transcoder; if it appears only in
+`extensionsUsed` and the core `texture.source` carries a PNG/JPEG fallback, the fallback is used.
+A texture whose only source is Basis is refused by name rather than silently skipped.
 
 ### 4.2 What KTX 2.0 actually is
 

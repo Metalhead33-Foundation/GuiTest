@@ -450,6 +450,7 @@ SOURCES += \
     tests/kaldi/BackendConfigTests.cpp \
     tests/elvavena/BitStreamTests.cpp \
     tests/graphics/PingPongTests.cpp \
+    tests/graphics/BlurTests.cpp \
     tests/kaldi/BufferDeviceTests.cpp \
     tests/graphics/CompressedTextureTests.cpp \
     tests/graphics/Ktx2Tests.cpp \

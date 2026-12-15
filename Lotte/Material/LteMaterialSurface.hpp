@@ -12,8 +12,8 @@
  *
  * | Feature | The reference's term | Honest limit |
  * |---|---|---|
- * | clearcoat | a second GGX lobe with its own normal frame and roughness, added on top of the base | energy attenuation is not subtracted from the base lobe |
- * | sheen | a retroreflective rim: `sheenColour * (1 - N.L)^5`, vanishing head-on | an approximation, not the Charlie distribution |
+ * | clearcoat | a second GGX lobe with its own normal frame and roughness, layered over the base | attenuated by `clearcoat * clearcoatFresnel` |
+ * | sheen | the Charlie distribution and `V_Sheen`, with the ambient rim as an IBL approximation | no prefiltered sheen environment |
  * | transmission | reflected albedo is scaled by `(1 - transmission)`; the bounded screen-space refraction pass adds the transmitted light | refraction itself lives in the screen-space pass |
  * | volume | Beer-Lambert per channel: `attenuationColour ^ (thickness / attenuationDistance)` | the caller supplies thickness/path length |
  * | iridescence | a thin-film tint mixed into the dielectric F0 | a two-wave approximation, no Fresnel amplitude or multiple internal reflections |
@@ -284,6 +284,29 @@ struct DispersionSample {
 }
 
 /**
+ * @brief The Charlie sheen distribution from `KHR_materials_sheen`.
+ * @param roughness Sheen roughness in `[0, 1]`.
+ * @param nDotH `N·H`, clamped to `[0, 1]`.
+ */
+[[nodiscard]] inline float charlieSheen(float roughness, float nDotH) noexcept
+{
+	const float alpha = std::max(roughness * roughness, 1e-6f);
+	const float inverse = 1.0f / alpha;
+	const float cos2 = Elv::Util::clamp01(nDotH * nDotH);
+	const float sin2 = std::max(1.0f - cos2, 0.0078125f);
+	return (2.0f + inverse) * std::pow(sin2, inverse * 0.5f) / (2.0f * kPi);
+}
+
+/**
+ * @brief The Charlie sheen visibility term.
+ * @param nDotL `N·L`, @param nDotV `N·V`.
+ */
+[[nodiscard]] inline float sheenVisibility(float nDotL, float nDotV) noexcept
+{
+	return 1.0f / std::max(4.0f * (nDotL + nDotV - nDotL * nDotV), 0.001f);
+}
+
+/**
  * @brief The core surface function: `shadePbr` plus the material surface lobes.
  * @param surface The fragment's inputs (albedo already includes the base-colour product).
  * @param lights The directional light and ambient term.
@@ -342,40 +365,50 @@ struct DispersionSample {
 	// 3, 4 and 5 need a lit fragment; a back-facing light contributes nothing to a lobe.
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
+	const glm::fvec3 view = glm::normalize(surface.viewDirection);
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
-	if (nDotL > 0.0f && materialSurface.clearcoat > 0.0f) {
+	const float nDotV = Elv::Util::clamp01(glm::dot(n, view));
+	const float shadow = Elv::Util::clamp01(surface.shadow);
+	// Sheen sits under clearcoat: add its direct Charlie lobe and the ambient rim before the coat.
+	const float sheenRim = std::pow(1.0f - nDotV, 5.0f) * (0.5f + 0.5f * materialSurface.sheenRoughness);
+	if (materialSurface.sheenColour != glm::vec3(0.0f)) {
+		if (nDotL > 0.0f) {
+			const glm::fvec3 h = glm::normalize(view + l);
+			const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
+			const float d = charlieSheen(materialSurface.sheenRoughness, nDotH);
+			const float vis = sheenVisibility(nDotL, nDotV);
+			radiance += materialSurface.sheenColour * (d * vis * nDotL * shadow)
+				* lights.directional.colour;
+		}
+		radiance += materialSurface.sheenColour * sheenRim
+			* glm::max(lights.ambient, glm::vec3(0.25f)) * 0.35f;
+	}
+	// Clearcoat layers over the base and sheen using the dielectric Fresnel at N·V.
+	if (materialSurface.clearcoat > 0.0f) {
 		SurfaceInputs coatSurface = surface;
 		coatSurface.normalSample = materialSurface.clearcoatNormal;
 		coatSurface.normalScale = surface.normalScale * materialSurface.clearcoatNormalScale;
 		const glm::fvec3 coatN = shadingNormal(coatSurface);
-		const glm::fvec3 v = glm::normalize(surface.viewDirection);
-		const glm::fvec3 h = glm::normalize(v + l);
-		const float nDotH = Elv::Util::clamp01(glm::dot(coatN, h));
-		const float nDotV = Elv::Util::clamp01(glm::dot(coatN, v));
-		const float vDotH = Elv::Util::clamp01(glm::dot(v, h));
-		const float alpha = ggxAlpha(materialSurface.clearcoatRoughness);
-		const float d = distributionGgx(nDotH, alpha);
-		const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
-		const float f = fresnelSchlick(vDotH, kDielectricF0);
-		const float shadow = Elv::Util::clamp01(surface.shadow);
-		radiance += glm::vec3(materialSurface.clearcoat * d * vis * f * nDotL * shadow)
-					* lights.directional.colour;
-	}
-	const glm::fvec3 view = glm::normalize(surface.viewDirection);
-	const float nDotV = Elv::Util::clamp01(glm::dot(n, view));
-	const float sheenRim = std::pow(1.0f - nDotV, 5.0f) * (0.5f + 0.5f * materialSurface.sheenRoughness);
-	if (materialSurface.sheenColour != glm::vec3(0.0f)) {
-		const float shadow = Elv::Util::clamp01(surface.shadow);
-		radiance += materialSurface.sheenColour * (sheenRim * nDotL * shadow)
-			* lights.directional.colour;
-		radiance += materialSurface.sheenColour * sheenRim
-			* glm::max(lights.ambient, glm::vec3(0.25f)) * 0.35f;
+		const glm::fvec3 h = glm::normalize(view + l);
+		const float coatNdotL = Elv::Util::clamp01(glm::dot(coatN, l));
+		const float coatNdotH = Elv::Util::clamp01(glm::dot(coatN, h));
+		const float coatNdotV = Elv::Util::clamp01(glm::dot(coatN, view));
+		const float coatFresnel = kDielectricF0
+			+ (1.0f - kDielectricF0) * std::pow(1.0f - coatNdotV, 5.0f);
+		const float coatWeight = Elv::Util::clamp01(materialSurface.clearcoat * coatFresnel);
+		radiance *= (1.0f - coatWeight);
+		if (nDotL > 0.0f && coatNdotL > 0.0f) {
+			const float alpha = ggxAlpha(materialSurface.clearcoatRoughness);
+			const float d = distributionGgx(coatNdotH, alpha);
+			const float vis = visibilitySmithGgx(coatNdotV, coatNdotL, alpha);
+			radiance += glm::vec3(coatWeight * d * vis * coatNdotL * shadow)
+						* lights.directional.colour;
+		}
 	}
 	radiance *= volumeTransmittance(materialSurface);
 	if (materialSurface.scatterStrength > 0.0f && transmission > 0.0f) {
 		// Thin-surface scattered transmission: lit by the directional and ambient terms through
 		// the multiscatter tint, independent of the volume absorption applied to the base lobe.
-		const float shadow = Elv::Util::clamp01(surface.shadow);
 		const glm::vec3 scatterTint = materialSurface.multiscatterColour
 			* (materialSurface.scatterStrength * transmission);
 		radiance += scatterTint * (lights.directional.colour * (nDotL * shadow)

@@ -405,6 +405,47 @@ TEST_CASE("glTF 1.0 is detected and refused by name", "[gltf][version]")
 	CHECK(Lotte::Asset::detectGltfVersion(R"json({"asset":{"version":"1.0"}})json").major == 1);
 }
 
+TEST_CASE("KHR_texture_basisu is gated by name without a transcoder", "[gltf][extensions]")
+{
+	const std::string required = R"json({
+  "asset": { "version": "2.0" },
+  "extensionsUsed": [ "KHR_texture_basisu" ],
+  "extensionsRequired": [ "KHR_texture_basisu" ],
+  "images": [ { "mimeType": "image/ktx2", "uri": "a.ktx2" } ],
+  "textures": [ { "source": 0 } ]
+})json";
+	const auto requiredResult = Lotte::Asset::importGltfText(required);
+	CHECK_FALSE(requiredResult.ok());
+	CHECK(requiredResult.status == GltfImportStatus::UnsupportedExtension);
+	CHECK(requiredResult.message.find("KHR_texture_basisu") != std::string::npos);
+	CHECK(requiredResult.message.find("Basis Universal") != std::string::npos);
+
+	const std::string fallback = R"json({
+  "asset": { "version": "2.0" },
+  "extensionsUsed": [ "KHR_texture_basisu" ],
+  "images": [ { "mimeType": "image/png", "uri": "a.png" },
+              { "mimeType": "image/ktx2", "uri": "a.ktx2" } ],
+  "textures": [ { "source": 0,
+                  "extensions": { "KHR_texture_basisu": { "source": 1 } } } ]
+})json";
+	const auto fallbackResult = Lotte::Asset::importGltfText(fallback);
+	CHECK(fallbackResult.ok());
+	CHECK(std::find(fallbackResult.asset.extensionsUsed.begin(),
+			  fallbackResult.asset.extensionsUsed.end(), "KHR_texture_basisu")
+		!= fallbackResult.asset.extensionsUsed.end());
+
+	const std::string noFallback = R"json({
+  "asset": { "version": "2.0" },
+  "extensionsUsed": [ "KHR_texture_basisu" ],
+  "images": [ { "mimeType": "image/ktx2", "uri": "a.ktx2" } ],
+  "textures": [ { "extensions": { "KHR_texture_basisu": { "source": 0 } } } ]
+})json";
+	const auto noFallbackResult = Lotte::Asset::importGltfText(noFallback);
+	CHECK_FALSE(noFallbackResult.ok());
+	CHECK(noFallbackResult.status == GltfImportStatus::UnsupportedExtension);
+	CHECK(noFallbackResult.message.find("texture 0") != std::string::npos);
+}
+
 TEST_CASE("An empty or malformed document is reported, not thrown", "[gltf][version]")
 {
 	const auto empty = Lotte::Asset::importGltfText("");

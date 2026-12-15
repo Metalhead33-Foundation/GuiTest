@@ -973,6 +973,76 @@ constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_t
 	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
 
 /**
+ * @brief Reads the raw JSON document for extension metadata and unsupported-extension gates.
+ *
+ * `KHR_texture_basisu` can only be honoured when every texture it wraps still carries a core
+ * `source` fallback; a required Basis extension, or a texture whose only source is Basis, is
+ * refused by name because the tree has no Basis Universal transcoder. The helper also mirrors
+ * `extensionsRequired` into the asset for diagnostics.
+ */
+bool checkUnsupportedExtensions(GltfAsset& asset, std::span<const std::byte> bytes,
+								GltfImportResult& result)
+{
+	std::string_view json = glbJsonChunk(bytes);
+	if (json.empty())
+		json = { reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	const nlohmann::json document = nlohmann::json::parse(json.begin(), json.end(), nullptr, false);
+	if (document.is_discarded() || !document.is_object())
+		return true;
+
+	const auto readNames = [&](const char* key, std::vector<std::string>& destination) {
+		const auto entry = document.find(key);
+		if (entry == document.end() || !entry->is_array())
+			return false;
+		destination.clear();
+		for (const nlohmann::json& value : *entry)
+			if (value.is_string())
+				destination.push_back(value.get<std::string>());
+		return true;
+	};
+	readNames("extensionsUsed", asset.extensionsUsed);
+	readNames("extensionsRequired", asset.extensionsRequired);
+
+	const auto hasName = [](const std::vector<std::string>& names, const char* wanted) {
+		return std::find(names.begin(), names.end(), wanted) != names.end();
+	};
+	if (hasName(asset.extensionsRequired, "KHR_texture_basisu")) {
+		result.status = GltfImportStatus::UnsupportedExtension;
+		result.message = "KHR_texture_basisu is required, but this build has no Basis Universal "
+						 "transcoder; see docs/graphics/TEXTURE_COMPRESSION.md section 4.";
+		return false;
+	}
+	if (!hasName(asset.extensionsUsed, "KHR_texture_basisu"))
+		return true;
+
+	const auto textures = document.find("textures");
+	if (textures != document.end() && textures->is_array()) {
+		for (std::size_t index = 0; index < textures->size(); ++index) {
+			const nlohmann::json& texture = (*textures)[index];
+			if (!texture.is_object())
+				continue;
+			const auto extensions = texture.find("extensions");
+			if (extensions == texture.end() || !extensions->is_object())
+				continue;
+			const auto basisu = extensions->find("KHR_texture_basisu");
+			if (basisu == extensions->end() || !basisu->is_object())
+				continue;
+			const auto source = texture.find("source");
+			const bool hasCoreFallback = source != texture.end() && source->is_number_integer()
+				&& source->get<long long>() >= 0;
+			if (!hasCoreFallback) {
+				result.status = GltfImportStatus::UnsupportedExtension;
+				result.message = "texture " + std::to_string(index)
+					+ " is only supplied through KHR_texture_basisu, which needs a Basis Universal "
+					  "transcoder; see docs/graphics/TEXTURE_COMPRESSION.md section 4.";
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/**
  * @brief Reads `KHR_materials_scatter` fields, which fastgltf does not know yet.
  *
  * The draft extension lives only in the raw JSON, so this small second pass fills the scatter
@@ -1075,6 +1145,8 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 			  "docs/graphics/MATERIALS.md section 6.";
 		return result;
 	}
+	if (!checkUnsupportedExtensions(result.asset, bytes, result))
+		return result;
 
 	auto data = fastgltf::GltfDataBuffer::FromBytes(bytes.data(), bytes.size());
 	if (!data) {
@@ -1089,7 +1161,13 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 		result.message = fastgltf::getErrorMessage(document.error());
 		return result;
 	}
+	const std::vector<std::string> rawExtensionsUsed = result.asset.extensionsUsed;
+	const std::vector<std::string> rawExtensionsRequired = result.asset.extensionsRequired;
 	result.asset = buildAsset(*document, nameHint);
+	if (!rawExtensionsUsed.empty())
+		result.asset.extensionsUsed = rawExtensionsUsed;
+	if (!rawExtensionsRequired.empty())
+		result.asset.extensionsRequired = rawExtensionsRequired;
 	applyScatterExtensions(result.asset, bytes);
 	if (result.version.major == 0)
 		result.version = GltfVersion { 2, 0 };
