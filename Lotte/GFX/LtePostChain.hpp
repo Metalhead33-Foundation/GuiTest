@@ -383,6 +383,109 @@ private:
 };
 
 
+/** @brief FXAA constants, in the layout the shader's uniform block expects. */
+struct FxaaSettings {
+	/// @brief Relative luma-contrast threshold below which a neighbourhood is left untouched.
+	float threshold = 0.1f;
+	/// @brief Absolute luma-contrast floor, so a dark region is not treated as an edge.
+	float thresholdMin = 0.0312f;
+	/// @brief Largest blend applied towards the chosen neighbour, in `[0, 0.5]`.
+	float maxBlend = 0.5f;
+};
+
+/**
+ * @brief The FXAA CPU reference: one display-referred pixel from its four cardinal neighbours.
+ * @param ldr Row-major display-referred texels, `width * height` entries.
+ * @param width Image width in texels.
+ * @param height Image height in texels.
+ * @param x Column of the pixel to resolve; coordinates outside the image are clamped.
+ * @param y Row of the pixel to resolve.
+ * @param settings Thresholds and maximum blend.
+ * @return The resolved colour; the input pixel itself when the neighbourhood is flat or sub-threshold.
+ *
+ * The rule is the one `fxaa.frag.hlsl` implements: compare the centre with its four cardinal
+ * neighbours, take their Rec. 709 luma range, classify the edge axis from the second difference,
+ * choose the neighbour with the larger luma difference, and blend towards it by
+ * `clamp01(difference / range) * clamp01(maxBlend)`. It is the cheap luma-edge FXAA family, not a
+ * temporal or subpixel-coverage filter.
+ */
+[[nodiscard]] MH_LOTTE_API glm::fvec3 fxaaResolve(std::span<const glm::fvec3> ldr,
+												  std::uint32_t width, std::uint32_t height,
+												  std::uint32_t x, std::uint32_t y,
+												  const FxaaSettings& settings) noexcept;
+
+/**
+ * @brief Records the one-pass FXAA resolve from a display-referred image into the open pass.
+ *
+ * Same contract as @ref SmaaPass - `record` draws three vertices and the caller brackets it with its
+ * output target's pass.
+ */
+class MH_LOTTE_API FxaaPass {
+public:
+	/** @brief Creates an empty, invalid pass. */
+	FxaaPass();
+	~FxaaPass();
+	FxaaPass(const FxaaPass&) = delete;
+	FxaaPass& operator=(const FxaaPass&) = delete;
+	FxaaPass(FxaaPass&&) noexcept;
+	FxaaPass& operator=(FxaaPass&&) noexcept;
+
+	/**
+	 * @brief Records the pipeline, the sampler and the FXAA block.
+	 * @param factory Factory that records the create/destroy commands.
+	 * @param width Width of the display-referred source in pixels; must be non-zero.
+	 * @param height Height of the display-referred source in pixels; must be non-zero.
+	 * @param settings Thresholds and maximum blend.
+	 * @param conventions Clip-space conventions of the target; the vertex stage needs the y sign.
+	 * @return The pass.
+	 * @throws std::invalid_argument When an extent is zero.
+	 */
+	static FxaaPass create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+						   const FxaaSettings& settings = {},
+						   ClipSpaceConventions conventions = {});
+
+	/** @brief True when the pipeline exists. */
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/** @brief The graphics pipeline handle the pass binds. */
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
+	/** @brief The settings the block was built from. */
+	[[nodiscard]] const FxaaSettings& settings() const noexcept { return settings_; }
+
+	/**
+	 * @brief Records one fullscreen FXAA resolve.
+	 * @param source Display-referred colour image to resolve (a render target's colour image).
+	 * @throws std::logic_error When the pass is invalid.
+	 */
+	void record(Kld::HandleId source);
+
+private:
+	/// @brief The block the shader reads, std140-aligned to 32 bytes.
+	struct Uniforms {
+		glm::fvec2 texelSize { 1.0f, 1.0f };   ///< One texel of the source.
+		float threshold = 0.1f;                ///< Relative luma threshold.
+		float thresholdMin = 0.0312f;          ///< Absolute luma floor.
+		float maxBlend = 0.5f;                 ///< Largest blend applied.
+		float flipV = 0.0f;                    ///< 1 on a y-down backend.
+		float padding[2] { 0.0f, 0.0f };       ///< Keeps the block 32 bytes.
+	};
+	static_assert(sizeof(Uniforms) == 32, "the FXAA block must stay one 32-byte uniform block");
+
+	ResourceFactory* factory_ = nullptr;
+	Lotte::Pipeline pipeline_;
+	Sampler sampler_;
+	Buffer uniforms_;
+	std::shared_ptr<Uniforms> uniformData_;
+	FxaaSettings settings_ {};
+	ClipSpaceConventions conventions_;
+};
+
+/** @brief Which anti-aliasing resolve the chain records after the tonemap. */
+enum class AntialiasMode : std::uint8_t {
+	None,  ///< No AA pass; the tonemap writes straight into the output target.
+	Smaa,  ///< The existing one-pass morphological resolve (`SmaaPass`).
+	Fxaa   ///< Luma-edge FXAA (`FxaaPass`).
+};
+
 /** @brief The chain's shape: the scene extents and the two stage settings. */
 struct HdrChainDescription {
 	/// @brief Scene width in pixels; must be non-zero.
@@ -391,8 +494,12 @@ struct HdrChainDescription {
 	std::uint16_t height = 0;
 	/// @brief Bright-pass and mip-chain settings.
 	BloomSettings bloom;
-	/// @brief AA resolve settings.
+	/// @brief AA resolve settings for the morphological pass.
 	SmaaSettings smaa;
+	/// @brief AA resolve settings for the FXAA pass.
+	FxaaSettings fxaa;
+	/// @brief Which AA resolve to record; defaults to the existing morphological pass.
+	AntialiasMode antialias = AntialiasMode::Smaa;
 	/// @brief Optional normal/depth AO stage before bloom.
 	SsaoSettings ao;
 	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
@@ -435,7 +542,8 @@ public:
 	/** @brief True when the scene target and every pass exist. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
-		return scene_.isValid() && bloom_.isValid() && grade_.isValid() && smaa_.isValid();
+		return scene_.isValid() && bloom_.isValid() && grade_.isValid() && smaa_.isValid()
+			&& fxaa_.isValid();
 	}
 	/** @brief The `RGBA16F` target the scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -491,6 +599,7 @@ private:
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;
+	FxaaPass fxaa_;
 	SsaoPass ssao_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};

@@ -272,6 +272,65 @@ glm::fvec3 smaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std
 	return glm::mix(centre, partner, weight);
 }
 
+glm::fvec3 fxaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
+					   std::uint32_t x, std::uint32_t y, const FxaaSettings& settings) noexcept
+{
+	if (width == 0 || height == 0 || ldr.size() < std::size_t(width) * height) {
+		return glm::fvec3(0.0f);
+	}
+	const auto at = [&](int dx, int dy) {
+		const int cx = std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(width) - 1);
+		const int cy = std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(height) - 1);
+		return ldr[std::size_t(cy) * width + std::size_t(cx)];
+	};
+	const glm::fvec3 centre = at(0, 0);
+	const glm::fvec3 north = at(0, -1);
+	const glm::fvec3 south = at(0, 1);
+	const glm::fvec3 east = at(1, 0);
+	const glm::fvec3 west = at(-1, 0);
+	const float lumaCentre = luminance(centre);
+	const float lumaNorth = luminance(north);
+	const float lumaSouth = luminance(south);
+	const float lumaEast = luminance(east);
+	const float lumaWest = luminance(west);
+	const float minimum =
+		std::min(lumaCentre, std::min(std::min(lumaNorth, lumaSouth), std::min(lumaEast, lumaWest)));
+	const float maximum =
+		std::max(lumaCentre, std::max(std::max(lumaNorth, lumaSouth), std::max(lumaEast, lumaWest)));
+	const float range = maximum - minimum;
+	if (range <= std::max(settings.thresholdMin, maximum * settings.threshold)) {
+		return centre;
+	}
+	const float horizontalGradient = std::abs(lumaWest + lumaEast - 2.0f * lumaCentre);
+	const float verticalGradient = std::abs(lumaNorth + lumaSouth - 2.0f * lumaCentre);
+	glm::fvec3 partner = centre;
+	float difference = 0.0f;
+	if (horizontalGradient >= verticalGradient) {
+		const float westDifference = std::abs(lumaWest - lumaCentre);
+		const float eastDifference = std::abs(lumaEast - lumaCentre);
+		if (westDifference >= eastDifference) {
+			partner = west;
+			difference = westDifference;
+		} else {
+			partner = east;
+			difference = eastDifference;
+		}
+	} else {
+		const float northDifference = std::abs(lumaNorth - lumaCentre);
+		const float southDifference = std::abs(lumaSouth - lumaCentre);
+		if (northDifference >= southDifference) {
+			partner = north;
+			difference = northDifference;
+		} else {
+			partner = south;
+			difference = southDifference;
+		}
+	}
+	const float weight = std::clamp(difference / range, 0.0f, 1.0f) *
+						 std::clamp(settings.maxBlend, 0.0f, 0.5f);
+	return glm::mix(centre, partner, weight);
+}
+
 
 /**
  * @brief The heap block the three create commands keep pointers into until submission.
@@ -488,7 +547,7 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 namespace {
 
 /// @brief The heap block `SmaaPass`'s create command keeps pointers into until submission.
-struct SmaaLayout {
+struct AntiAliasLayout {
 	std::array<Kld::SampledTextureBindingLayout, 1> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
@@ -523,7 +582,7 @@ SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.width_ = width;
 	pass.height_ = height;
 
-	auto layout = std::make_shared<SmaaLayout>();
+	auto layout = std::make_shared<AntiAliasLayout>();
 	layout->binding.sampledTextures = layout->textures.data();
 	layout->binding.sampledTextureCount = 1;
 	layout->binding.samplers = layout->samplers.data();
@@ -571,6 +630,70 @@ void SmaaPass::record(Kld::HandleId source)
 	recordFullscreenDraw(commands);
 }
 
+FxaaPass::FxaaPass() = default;
+FxaaPass::~FxaaPass() = default;
+FxaaPass::FxaaPass(FxaaPass&&) noexcept = default;
+FxaaPass& FxaaPass::operator=(FxaaPass&&) noexcept = default;
+
+FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+						  const FxaaSettings& settings, ClipSpaceConventions conventions)
+{
+	if (width == 0 || height == 0) {
+		throw std::invalid_argument("FxaaPass: the source extent is zero");
+	}
+	FxaaPass pass;
+	pass.factory_ = &factory;
+	pass.settings_ = settings;
+	pass.conventions_ = conventions;
+
+	auto layout = std::make_shared<AntiAliasLayout>();
+	layout->binding.sampledTextures = layout->textures.data();
+	layout->binding.sampledTextureCount = 1;
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = 1;
+	layout->binding.uniformBuffers = layout->uniforms.data();
+	layout->binding.uniformBufferCount = 1;
+
+	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
+	const EmbeddedShader& fragment = embeddedShader("fxaa.resolve");
+	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
+	layout->binaries[1] =
+		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	factory.retain(layout);
+
+	pass.pipeline_ = factory.createPipeline("LotteFxaaResolve", layout->binaries.data(), 2, nullptr,
+											&layout->binding);
+	pass.sampler_ =
+		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
+
+	pass.uniformData_ = std::make_shared<Uniforms>();
+	pass.uniformData_->texelSize =
+		glm::fvec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
+	pass.uniformData_->threshold = settings.threshold;
+	pass.uniformData_->thresholdMin = settings.thresholdMin;
+	pass.uniformData_->maxBlend = std::clamp(settings.maxBlend, 0.0f, 0.5f);
+	pass.uniformData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
+										  pass.uniformData_);
+	return pass;
+}
+
+void FxaaPass::record(Kld::HandleId source)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("FxaaPass: the pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	recordFullscreenDraw(commands);
+}
 
 HdrChain::HdrChain() = default;
 HdrChain::~HdrChain() = default;
@@ -627,6 +750,8 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
 	chain.smaa_ = SmaaPass::create(factory, description.width, description.height,
 								   description.smaa, chain.conventions_);
+	chain.fxaa_ = FxaaPass::create(factory, description.width, description.height,
+								   description.fxaa, chain.conventions_);
 	return chain;
 }
 
@@ -661,19 +786,29 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//    describes.
 	const Kld::HandleId bloom = bloom_.record(sceneColour);
 
-	// 2. Tonemap + exposure + the CLUT, into the LDR intermediate. The grading pass records no pass
-	//    bracket of its own (`GFX/LteColorGrading.hpp`), so the chain opens it.
+	// 2. Tonemap + exposure + the CLUT. The grading pass records no pass bracket of its own
+	//    (`GFX/LteColorGrading.hpp`), so the chain opens it. With no AA selected the composite
+	//    writes the caller's target directly; otherwise it writes the LDR intermediate.
+	if (description_.antialias == AntialiasMode::None) {
+		RenderPassScope pass = output.beginPass(commands);
+		setTargetViewport(commands, output, conventions_);
+		grade_.record(bloom, grade, lut);
+		return;
+	}
 	{
 		RenderPassScope pass = ldr_.beginPass(commands);
 		setTargetViewport(commands, ldr_, conventions_);
 		grade_.record(bloom, grade, lut);
 	}
 
-	// 3. The AA resolve, into the caller's target.
+	// 3. The selected AA resolve, into the caller's target.
 	{
 		RenderPassScope pass = output.beginPass(commands);
 		setTargetViewport(commands, output, conventions_);
-		smaa_.record(ldr_.colorImage().id());
+		if (description_.antialias == AntialiasMode::Fxaa)
+			fxaa_.record(ldr_.colorImage().id());
+		else
+			smaa_.record(ldr_.colorImage().id());
 	}
 }
 
@@ -702,11 +837,15 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	bloomResource.bytes = levelBytes;
 	const FrameGraphResourceId bloomId = graph.declareResource(bloomResource);
 
-	FrameGraphResourceDesc ldr;
-	ldr.name = "ldr";
-	ldr.kind = FrameGraphResourceKind::RenderTarget;
-	ldr.bytes = ldrBytes;
-	const FrameGraphResourceId ldrId = graph.declareResource(ldr);
+	const bool hasAntialias = description_.antialias != AntialiasMode::None;
+	FrameGraphResourceId ldrId {};
+	if (hasAntialias) {
+		FrameGraphResourceDesc ldr;
+		ldr.name = "ldr";
+		ldr.kind = FrameGraphResourceKind::RenderTarget;
+		ldr.bytes = ldrBytes;
+		ldrId = graph.declareResource(ldr);
+	}
 
 	FrameGraphResourceDesc output;
 	output.name = "output";
@@ -729,17 +868,21 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	FrameGraphPassDesc tonemapPass;
 	tonemapPass.name = "tonemap";
 	tonemapPass.reads = { bloomId };
-	tonemapPass.writes = { ldrId };
+	tonemapPass.writes = { hasAntialias ? ldrId : outputId };
+	if (!hasAntialias)
+		tonemapPass.sideEffects = true;
 	graph.addPass(tonemapPass);
 
-	FrameGraphPassDesc smaaPass;
-	smaaPass.name = "smaa";
-	smaaPass.reads = { ldrId };
-	smaaPass.writes = { outputId };
-	// The resolve writes what is presented, so it is a cull root even before the caller names an
-	// external resource it does not own.
-	smaaPass.sideEffects = true;
-	graph.addPass(smaaPass);
+	if (hasAntialias) {
+		FrameGraphPassDesc aaPass;
+		aaPass.name = description_.antialias == AntialiasMode::Fxaa ? "fxaa" : "smaa";
+		aaPass.reads = { ldrId };
+		aaPass.writes = { outputId };
+		// The resolve writes what is presented, so it is a cull root even before the caller names
+		// an external resource it does not own.
+		aaPass.sideEffects = true;
+		graph.addPass(aaPass);
+	}
 
 	graph.compile();
 }

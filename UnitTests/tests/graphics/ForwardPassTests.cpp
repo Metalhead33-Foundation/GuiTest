@@ -194,7 +194,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	// The frame block is declared for both stages (two rows, one slot), the surface block only for
 	// the fragment stage - which is what the shaders read.
 	REQUIRE(op.bindingLayout != nullptr);
-	REQUIRE(op.bindingLayout->uniformBufferCount == 4);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 5);
 	CHECK(op.bindingLayout->uniformBuffers[0].slot == 0);
 	CHECK(op.bindingLayout->uniformBuffers[0].size == sizeof(FrameUniforms));
 	CHECK(op.bindingLayout->uniformBuffers[0].stages == Kld::ShaderStage::Vertex);
@@ -206,12 +206,16 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->uniformBuffers[3].slot == 2);
 	CHECK(op.bindingLayout->uniformBuffers[3].size == sizeof(Lotte::Gfx::PunctualLightBlock));
 	CHECK(op.bindingLayout->uniformBuffers[3].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[4].slot == 3);
+	CHECK(op.bindingLayout->uniformBuffers[4].size
+		  == sizeof(Lotte::Gfx::MaterialExtensionUniforms));
+	CHECK(op.bindingLayout->uniformBuffers[4].stages == Kld::ShaderStage::Fragment);
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
 	// Two sampled units since the material texture step: the shadow map at slot 0 and the optional
 	// base-colour texture at slot 1 (a 1x1 white fallback when the material has none).
-	REQUIRE(op.bindingLayout->sampledTextureCount == 17);
+	REQUIRE(op.bindingLayout->sampledTextureCount == 29);
 	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
@@ -236,6 +240,13 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
 		CHECK(op.bindingLayout->sampledTextures[slot].type ==
 			Kld::TextureBindingType::Texture2D);
+	}
+	// The named glTF extension texture slots occupy 17..28.
+	for (std::uint32_t slot = 17; slot < 29; ++slot) {
+		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
+		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+			Kld::TextureBindingType::Texture2D);
+		CHECK(op.bindingLayout->sampledTextures[slot].stages == Kld::ShaderStage::Fragment);
 	}
 
 	// The nearest-filter sampler the depth comparison needs.
@@ -302,6 +313,19 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
+		// The twelve named extension texture slots, sampled directly with materialSampler.
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
 		// Environment cubemap and sampler, then the six point-shadow faces, then the cluster map.
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
@@ -312,6 +336,7 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,

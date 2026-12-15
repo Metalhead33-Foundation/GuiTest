@@ -79,10 +79,36 @@
 [[vk::binding(3, 0)]] Texture2D<float4> normalTexture : register(t3);
 [[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
 [[vk::binding(5, 0)]] Texture2D<float4> emissiveTexture : register(t5);
+// Named glTF extension texture slots; every one is sampled directly with its channel contract.
+[[vk::binding(17, 0)]] Texture2D<float4> clearcoatTexture : register(t17);
+[[vk::binding(18, 0)]] Texture2D<float4> clearcoatRoughnessTexture : register(t18);
+[[vk::binding(19, 0)]] Texture2D<float4> clearcoatNormalTexture : register(t19);
+[[vk::binding(20, 0)]] Texture2D<float4> sheenColourTexture : register(t20);
+[[vk::binding(21, 0)]] Texture2D<float4> sheenRoughnessTexture : register(t21);
+[[vk::binding(22, 0)]] Texture2D<float4> transmissionTexture : register(t22);
+[[vk::binding(23, 0)]] Texture2D<float4> thicknessTexture : register(t23);
+[[vk::binding(24, 0)]] Texture2D<float4> iridescenceTexture : register(t24);
+[[vk::binding(25, 0)]] Texture2D<float4> iridescenceThicknessTexture : register(t25);
+[[vk::binding(26, 0)]] Texture2D<float4> anisotropyTexture : register(t26);
+[[vk::binding(27, 0)]] Texture2D<float4> specularTexture : register(t27);
+[[vk::binding(28, 0)]] Texture2D<float4> specularColourTexture : register(t28);
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
 [[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
+
+struct ExtensionConstants {
+    float4 clearcoat;     // x factor, y roughness, z normal scale
+    float4 sheen;         // rgb colour, a roughness
+    float4 transmission;  // x transmission, y thickness, z attenuation distance, w iridescence
+    float4 attenuation;   // rgb attenuation colour
+    float4 iridescence;   // x thin-film ior, y min thickness, z max thickness
+    float4 anisotropy;    // x strength, y rotation
+    float4 specular;      // x factor, yzw colour
+    float4 surface;       // x ior, y dispersion
+    uint4 features;       // MaterialFeature mask
+};
+[[vk::binding(3, 0)]] cbuffer Extension : register(b3) { ExtensionConstants extension; };
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
 // (a), a flag word whose `x` is "unlit", then the surface parameters - `x` metallic, `y` perceptual
@@ -330,6 +356,28 @@ float3 srgbToLinear(float3 value) {
     return pow(saturate(value), 2.2);
 }
 
+// Two-wave thin-film tint, matching `Material::thinFilmTint`.
+float3 thinFilmTint(float thicknessNanometres, float ior) {
+    const float thickness = max(thicknessNanometres, 0.0);
+    const float index = max(ior, 1.0);
+    if (thickness <= 0.0) {
+        return float3(1.0, 1.0, 1.0);
+    }
+    return float3(
+        0.5 + 0.5 * cos(4.0 * 3.141592653589793 * index * thickness / 650.0),
+        0.5 + 0.5 * cos(4.0 * 3.141592653589793 * index * thickness / 550.0),
+        0.5 + 0.5 * cos(4.0 * 3.141592653589793 * index * thickness / 450.0));
+}
+
+// Anisotropic GGX distribution, matching `Material::distributionGgxAnisotropic`.
+float distributionGgxAnisotropic(float nDotH, float hDotT, float hDotB, float alphaT, float alphaB) {
+    const float at = max(alphaT, 1e-4);
+    const float ab = max(alphaB, 1e-4);
+    const float denominator = (hDotT * hDotT) / (at * at) + (hDotB * hDotB) / (ab * ab) +
+        nDotH * nDotH;
+    return 1.0 / (3.141592653589793 * at * ab * denominator * denominator);
+}
+
 float3 linearToSrgb(float3 value) {
     // The target is RGBA8 and has no post/tonemap pass yet; encode the linear radiance once at the
     // end so the displayed image has the gamma the textures were authored in.
@@ -368,7 +416,7 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
 
 FragmentOutput main(VsOutput input) {
     const float3 baseSample = srgbToLinear(baseColourTexture.Sample(baseSampler, input.uv).rgb);
-    const float3 albedo = saturate(surface.baseColour.rgb * baseSample * input.colour.rgb);
+    float3 albedo = saturate(surface.baseColour.rgb * baseSample * input.colour.rgb);
     const float opacity = saturate(surface.baseColour.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.
@@ -390,6 +438,42 @@ FragmentOutput main(VsOutput input) {
         return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
                           surface.flags.w, opacity);
     }
+
+    // Named extension slots: each map is sampled directly with glTF's channel contract.
+    const float clearcoatFactor = saturate(extension.clearcoat.x *
+        clearcoatTexture.Sample(materialSampler, input.uv).r);
+    const float clearcoatRoughness = saturate(extension.clearcoat.y *
+        clearcoatRoughnessTexture.Sample(materialSampler, input.uv).g);
+    const float3 clearcoatNormalEncoded =
+        clearcoatNormalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
+    const float3 clearcoatNormalSample =
+        dot(clearcoatNormalEncoded, clearcoatNormalEncoded) < 1e-8
+        ? float3(0.0, 0.0, 1.0) : clearcoatNormalEncoded;
+    const float3 sheenColour = srgbToLinear(
+        sheenColourTexture.Sample(materialSampler, input.uv).rgb) * extension.sheen.rgb;
+    const float sheenRoughness = saturate(extension.sheen.a *
+        sheenRoughnessTexture.Sample(materialSampler, input.uv).a);
+    const float transmissionFactor = saturate(extension.transmission.x *
+        transmissionTexture.Sample(materialSampler, input.uv).r);
+    const float volumeThickness = max(extension.transmission.y *
+        thicknessTexture.Sample(materialSampler, input.uv).g, 0.0);
+    const float iridescenceFactor = saturate(extension.transmission.w *
+        iridescenceTexture.Sample(materialSampler, input.uv).r);
+    const float iridescenceThickness = lerp(extension.iridescence.y, extension.iridescence.z,
+        saturate(iridescenceThicknessTexture.Sample(materialSampler, input.uv).g));
+    const float anisotropyStrength = saturate(extension.anisotropy.x *
+        anisotropyTexture.Sample(materialSampler, input.uv).b);
+    const float2 anisotropyDirection =
+        anisotropyTexture.Sample(materialSampler, input.uv).rg * 2.0 - 1.0;
+    const float anisotropyRotation = extension.anisotropy.y +
+        (dot(anisotropyDirection, anisotropyDirection) > 1e-8
+        ? atan2(anisotropyDirection.y, anisotropyDirection.x) : 0.0);
+    const float specularFactor = saturate(extension.specular.x *
+        specularTexture.Sample(materialSampler, input.uv).a);
+    const float3 specularColour = srgbToLinear(
+        specularColourTexture.Sample(materialSampler, input.uv).rgb) *
+        float3(extension.specular.y, extension.specular.z, extension.specular.w);
+    albedo *= (1.0 - transmissionFactor);
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
     // supplied by the mesh; when it is absent the frame falls back to the derivative-free frame
@@ -420,7 +504,14 @@ FragmentOutput main(VsOutput input) {
     const float nDotH = saturate(dot(shadingN, h));
     const float vDotH = saturate(dot(v, h));
     const float alpha = ggxAlpha(roughness);
-    const float3 f0 = lerp(kDielectricF0.xxx, albedo, metallic);
+    const float safeIor = max(extension.surface.x, 1.0);
+    const float iorRatio = (safeIor - 1.0) / (safeIor + 1.0);
+    const float baseDielectricF0 = iorRatio * iorRatio;
+    const float3 specularDielectric = min(baseDielectricF0 * specularFactor, 1.0) * specularColour;
+    const float3 thinFilm = lerp(float3(1.0, 1.0, 1.0),
+        thinFilmTint(iridescenceThickness, extension.iridescence.x), iridescenceFactor);
+    const float3 dielectricF0 = specularDielectric * thinFilm;
+    const float3 f0 = lerp(dielectricF0, albedo, metallic);
     // The direct term's visibility (step 4). The main-light shadow map can also attenuate the
     // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
     // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls
@@ -619,6 +710,51 @@ FragmentOutput main(VsOutput input) {
             kPiInverse;
         radiance += (areaDiffuse + areaSpecular) *
             (areaNdotL * solidAngle * colourValue.rgb);
+    }
+    // Extension lobes on the main directional light, mirroring `Material::shadeExtended`.
+    if (nDotL > 0.0 && clearcoatFactor > 0.0) {
+        const float2 coatTilt = clearcoatNormalSample.xy * extension.clearcoat.z;
+        const float3 coatN = normalize(tangent * coatTilt.x + bitangent * coatTilt.y +
+            n * clearcoatNormalSample.z);
+        const float coatNdotL = saturate(dot(coatN, l));
+        const float coatNdotH = saturate(dot(coatN, h));
+        const float coatNdotV = saturate(dot(coatN, v));
+        const float coatAlpha = ggxAlpha(clearcoatRoughness);
+        const float coatD = distributionGgx(coatNdotH, coatAlpha);
+        const float coatVis = visibilitySmithGgx(coatNdotV, coatNdotL, coatAlpha);
+        const float3 coatF = fresnelSchlick(vDotH, kDielectricF0.xxx);
+        radiance += (clearcoatFactor * coatD * coatVis * coatF * coatNdotL * visibility *
+            lightColour.rgb);
+    }
+    if (nDotL > 0.0 && dot(sheenColour, sheenColour) > 0.0) {
+        const float rim = pow(1.0 - nDotL, 5.0);
+        radiance += sheenColour * (rim * nDotL * visibility * (0.5 + 0.5 * sheenRoughness)) *
+            lightColour.rgb;
+    }
+    if (nDotL > 0.0 && anisotropyStrength > 0.0) {
+        const float rotation = anisotropyRotation;
+        const float c = cos(rotation);
+        const float s = sin(rotation);
+        const float3 anisoT = tangent * c + bitangent * s;
+        const float3 anisoB = -tangent * s + bitangent * c;
+        const float anisoAlpha = ggxAlpha(roughness);
+        const float alphaT = max(anisoAlpha * (1.0 - 0.75 * anisotropyStrength), 1e-3);
+        const float alphaB = max(anisoAlpha * (1.0 + 0.75 * anisotropyStrength), 1e-3);
+        const float anisoD = distributionGgxAnisotropic(nDotH, dot(h, anisoT), dot(h, anisoB),
+            alphaT, alphaB);
+        const float anisoVis = visibilitySmithGgx(nDotV, nDotL, max(alphaT, alphaB));
+        const float3 anisoF = fresnelSchlick(vDotH, dielectricF0);
+        radiance += anisotropyStrength * anisoD * anisoVis * anisoF *
+            (nDotL * visibility) * lightColour.rgb;
+    }
+    // Beer-Lambert volume absorption.
+    const float attenuationDistance = extension.transmission.z;
+    if (volumeThickness > 0.0 && attenuationDistance > 0.0 && attenuationDistance < 1e30) {
+        const float3 attenuationColour = saturate(extension.attenuation.rgb);
+        const float3 transmittance = pow(attenuationColour,
+            float3(volumeThickness / attenuationDistance, volumeThickness / attenuationDistance,
+                   volumeThickness / attenuationDistance));
+        radiance *= transmittance;
     }
     // A very soft distance haze. It is deliberately weaker than a full fog model: the authored
     // Sponza is an interior, and the point is to separate receding bays, not to hide geometry.

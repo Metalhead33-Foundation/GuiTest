@@ -348,6 +348,92 @@ Material::MaterialDescription convertMaterial(const fastgltf::Material& source)
 		fillBinding(material.textures[slotIndex(Material::TextureSlot::Emissive)],
 					*source.emissiveTexture);
 
+	material.extensions.ior = static_cast<float>(source.ior);
+	material.extensions.dispersion = static_cast<float>(source.dispersion);
+	if (source.clearcoat) {
+		material.extensions.clearcoatFactor = static_cast<float>(source.clearcoat->clearcoatFactor);
+		material.extensions.clearcoatRoughness =
+			static_cast<float>(source.clearcoat->clearcoatRoughnessFactor);
+		if (source.clearcoat->clearcoatTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Clearcoat)],
+						*source.clearcoat->clearcoatTexture);
+		if (source.clearcoat->clearcoatRoughnessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::ClearcoatRoughness)],
+						*source.clearcoat->clearcoatRoughnessTexture);
+		if (source.clearcoat->clearcoatNormalTexture) {
+			auto& binding = material.textures[slotIndex(Material::TextureSlot::ClearcoatNormal)];
+			fillBinding(binding, *source.clearcoat->clearcoatNormalTexture);
+			binding.factor = static_cast<float>(source.clearcoat->clearcoatNormalTexture->scale);
+			material.extensions.clearcoatNormalScale = binding.factor;
+		}
+	}
+	if (source.sheen) {
+		const auto sheen = componentsOf<3>(source.sheen->sheenColorFactor);
+		material.extensions.sheenColourFactor = glm::vec3(sheen[0], sheen[1], sheen[2]);
+		material.extensions.sheenRoughness = static_cast<float>(source.sheen->sheenRoughnessFactor);
+		if (source.sheen->sheenColorTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::SheenColour)],
+						*source.sheen->sheenColorTexture);
+		if (source.sheen->sheenRoughnessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::SheenRoughness)],
+						*source.sheen->sheenRoughnessTexture);
+	}
+	if (source.transmission) {
+		material.extensions.transmissionFactor =
+			static_cast<float>(source.transmission->transmissionFactor);
+		if (source.transmission->transmissionTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Transmission)],
+						*source.transmission->transmissionTexture);
+	}
+	if (source.volume) {
+		material.extensions.thicknessFactor = static_cast<float>(source.volume->thicknessFactor);
+		material.extensions.attenuationDistance =
+			static_cast<float>(source.volume->attenuationDistance);
+		const auto attenuation = componentsOf<3>(source.volume->attenuationColor);
+		material.extensions.attenuationColour =
+			glm::vec3(attenuation[0], attenuation[1], attenuation[2]);
+		if (source.volume->thicknessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Thickness)],
+						*source.volume->thicknessTexture);
+	}
+	if (source.iridescence) {
+		material.extensions.iridescenceFactor =
+			static_cast<float>(source.iridescence->iridescenceFactor);
+		material.extensions.iridescenceIor =
+			static_cast<float>(source.iridescence->iridescenceIor);
+		material.extensions.iridescenceThicknessMinimum =
+			static_cast<float>(source.iridescence->iridescenceThicknessMinimum);
+		material.extensions.iridescenceThicknessMaximum =
+			static_cast<float>(source.iridescence->iridescenceThicknessMaximum);
+		if (source.iridescence->iridescenceTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Iridescence)],
+						*source.iridescence->iridescenceTexture);
+		if (source.iridescence->iridescenceThicknessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::IridescenceThickness)],
+						*source.iridescence->iridescenceThicknessTexture);
+	}
+	if (source.anisotropy) {
+		material.extensions.anisotropyStrength =
+			static_cast<float>(source.anisotropy->anisotropyStrength);
+		material.extensions.anisotropyRotation =
+			static_cast<float>(source.anisotropy->anisotropyRotation);
+		if (source.anisotropy->anisotropyTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Anisotropy)],
+						*source.anisotropy->anisotropyTexture);
+	}
+	if (source.specular) {
+		material.extensions.specularFactor =
+			static_cast<float>(source.specular->specularFactor);
+		const auto colour = componentsOf<3>(source.specular->specularColorFactor);
+		material.extensions.specularColourFactor = glm::vec3(colour[0], colour[1], colour[2]);
+		if (source.specular->specularTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Specular)],
+						*source.specular->specularTexture);
+		if (source.specular->specularColorTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::SpecularColour)],
+						*source.specular->specularColorTexture);
+	}
+
 	if (source.specularGlossiness) {
 		const auto diffuse = componentsOf<4>(source.specularGlossiness->diffuseFactor);
 		material.baseColourFactor
@@ -875,6 +961,13 @@ constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_t
 	| fastgltf::Extensions::KHR_materials_pbrSpecularGlossiness
 	| fastgltf::Extensions::KHR_materials_specular
 	| fastgltf::Extensions::KHR_materials_ior
+	| fastgltf::Extensions::KHR_materials_clearcoat
+	| fastgltf::Extensions::KHR_materials_sheen
+	| fastgltf::Extensions::KHR_materials_transmission
+	| fastgltf::Extensions::KHR_materials_volume
+	| fastgltf::Extensions::KHR_materials_iridescence
+	| fastgltf::Extensions::KHR_materials_anisotropy
+	| fastgltf::Extensions::KHR_materials_dispersion
 	| fastgltf::Extensions::KHR_lights_punctual
 	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
 

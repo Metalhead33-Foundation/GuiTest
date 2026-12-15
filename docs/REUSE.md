@@ -375,6 +375,7 @@ failure this section exists to catch.
 | [`EuphImageDecodeTarget.hpp`](../Euphemy/Media/Image/EuphImageDecodeTarget.hpp) | `DecodeTarget`, `Frame`, `Palette` | what does an image decoder hand back? |
 | [`EuphImageType.hpp`](../Euphemy/Media/Image/EuphImageType.hpp) | `Format`, `ImageView`, `BlockCompressionLayout`, `TextureFiltering`, `AlphaBlending`, `Wrap` | what are the format ids, views and sampling enums? |
 | [`EuphJPEG.hpp`](../Euphemy/Media/Image/EuphJPEG.hpp) | `SubsamplingMethod` | how do I encode/decode JPEG, and choose subsampling? |
+| [`EuphKTX2.hpp`](../Euphemy/Media/Image/EuphKTX2.hpp) | `KTX2::inspect`, `KTX2::decode`, `KTX2::formatFromVkFormat`, `KTX2::ImageInfo` | how do I read a KTX 2.0 container, and which schemes/formats are refused? |
 | [`EuphPKM.hpp`](../Euphemy/Media/Image/EuphPKM.hpp) | `read` | how do I read a PKM (ETC1/ETC2/EAC) container? |
 | [`EuphPNG.hpp`](../Euphemy/Media/Image/EuphPNG.hpp) | `PNG::decode`, `PNG::encode` | how do I encode/decode PNG? |
 | [`EuphPixelFormat.hpp`](../Euphemy/Media/Image/EuphPixelFormat.hpp) | `PixelGreyscale`, `PixelRG`, `PixelRGB`, `PixelRGBA`, `PixelBGRA`, `PixelARGB`, `PixelRGB565`, ... | which pixel layout is this, and how does it convert to/from a kernel? |

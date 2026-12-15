@@ -135,11 +135,13 @@ public:
 	 * @param width,height Initial target size.
 	 * @param textureLimit Maximum decoded 3D-texture extent; the quality setting caps it.
 	 * @param scene Scene description from @ref discoverScenes.
+	 * @param antialias Anti-aliasing mode selected for the HDR chain.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
 		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
-		std::uint32_t textureLimit, const SceneDescription& scene);
+		std::uint32_t textureLimit, const SceneDescription& scene,
+		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -235,6 +237,7 @@ private:
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
 	std::uint32_t textureLimit_ = 1024u;
+	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;

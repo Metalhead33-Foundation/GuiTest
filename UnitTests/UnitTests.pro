@@ -452,6 +452,7 @@ SOURCES += \
     tests/graphics/PingPongTests.cpp \
     tests/kaldi/BufferDeviceTests.cpp \
     tests/graphics/CompressedTextureTests.cpp \
+    tests/graphics/Ktx2Tests.cpp \
     tests/game/BspLevelTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/materials/MaterialSeamTests.cpp \

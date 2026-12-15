@@ -478,6 +478,51 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.editorImage = arguments[0].text;
 		return;
 	}
+	if (matches(tokens[0], options, "baseColour")) {
+		if (!need(3))
+			return;
+		if (!number(0, script.baseColourFactor.r) || !number(1, script.baseColourFactor.g) ||
+			!number(2, script.baseColourFactor.b))
+			return;
+		if (arguments.size() > 3 && !number(3, script.baseColourFactor.a))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "metallic")) {
+		if (!need(1) || !number(0, script.metallicFactor))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "roughness")) {
+		if (!need(1) || !number(0, script.roughnessFactor))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "emissive")) {
+		if (!need(3))
+			return;
+		if (!number(0, script.emissiveFactor.r) || !number(1, script.emissiveFactor.g) ||
+			!number(2, script.emissiveFactor.b))
+			return;
+		if (arguments.size() > 3 && !number(3, script.emissiveStrength))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "emissiveStrength")) {
+		if (!need(1) || !number(0, script.emissiveStrength))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "normalScale")) {
+		if (!need(1) || !number(0, script.normalScale))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "occlusionStrength")) {
+		if (!need(1) || !number(0, script.occlusionStrength))
+			return;
+		return;
+	}
 	// The glTF extension parameters (§5.2). One directive per family, positional arguments, and
 	// only the ones the extension actually has - a script that says nothing about clearcoat writes
 	// a material without one, exactly like an asset that never mentioned it.
@@ -485,6 +530,8 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		if (!need(1) || !number(0, script.extensions.clearcoatFactor))
 			return;
 		if (arguments.size() > 1 && !number(1, script.extensions.clearcoatRoughness))
+			return;
+		if (arguments.size() > 2 && !number(2, script.extensions.clearcoatNormalScale))
 			return;
 		return;
 	}
@@ -813,14 +860,89 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 }
 
 /**
+ * @brief Applies one named-slot texture directive.
+ * @param script Surface that owns the path table.
+ * @param binding Binding being filled.
+ * @param tokens Whole line, keyword first.
+ * @param line One-based line number.
+ * @param options Accept/diagnose policy.
+ * @param sink Where problems go.
+ */
+void parseTextureSlotDirective(SurfaceScript& script, TextureBinding& binding,
+							   const std::vector<Token>& tokens, std::size_t line,
+							   const ScriptParseOptions& options, DiagnosticSink& sink)
+{
+	const std::vector<Token> arguments(tokens.begin() + 1, tokens.end());
+	const auto fail = [&](std::string message) { sink.report(line, std::move(message)); };
+	const auto need = [&](std::size_t count) {
+		if (arguments.size() >= count)
+			return true;
+		fail("'" + tokens[0].text + "' needs " + std::to_string(count) + " argument(s)");
+		return false;
+	};
+	const auto number = [&](std::size_t index, float& value) {
+		if (!parseFloat(arguments[index].text, value)) {
+			fail("expected a number, found '" + arguments[index].text + "'");
+			return false;
+		}
+		return true;
+	};
+	if (matches(tokens[0], options, "texture", "map")
+		|| matches(tokens[0], options, "texture", "clampmap")) {
+		if (!need(1))
+			return;
+		binding.texture = script.addTexturePath(arguments[0].text);
+		return;
+	}
+	if (matches(tokens[0], options, "sampler")) {
+		std::string problem;
+		SamplerDescription sampler;
+		if (!samplerFrom(arguments, sampler, problem)) {
+			fail(problem);
+			return;
+		}
+		binding.sampler = sampler;
+		return;
+	}
+	if (matches(tokens[0], options, "texCoord")) {
+		if (!need(1))
+			return;
+		int value = 0;
+		if (!parseInt(arguments[0].text, value) || value < 0) {
+			fail("texCoord needs a non-negative integer");
+			return;
+		}
+		binding.texCoord = static_cast<std::uint32_t>(value);
+		return;
+	}
+	if (matches(tokens[0], options, "uvTransform")) {
+		if (!need(5))
+			return;
+		if (!number(0, binding.transform.offset.x) || !number(1, binding.transform.offset.y)
+			|| !number(2, binding.transform.scale.x) || !number(3, binding.transform.scale.y)
+			|| !number(4, binding.transform.rotation))
+			return;
+		binding.transform.enabled = true;
+		return;
+	}
+	if (matches(tokens[0], options, "factor")) {
+		if (!need(1) || !number(0, binding.factor))
+			return;
+		return;
+	}
+	sink.report(line, "unknown texture slot directive '" + tokens[0].text + "'");
+}
+
+/**
  * @brief One scope of the block structure.
  *
  * `{`/`}` are the only structural tokens, so a three-case enum is the whole grammar.
  */
 enum class Scope : std::uint8_t {
-	Top,     ///< Between surfaces.
-	Surface, ///< Inside a surface block.
-	Stage    ///< Inside a stage block.
+	Top,         ///< Between surfaces.
+	Surface,     ///< Inside a surface block.
+	Stage,       ///< Inside a stage block.
+	TextureSlot  ///< Inside a named texture-slot block.
 };
 
 } // namespace
@@ -856,9 +978,10 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 	Scope scope = Scope::Top;
 	std::uint32_t currentSurface = NoIndex;
 	std::uint32_t currentStage = NoIndex;
+	std::uint32_t currentSlot = NoIndex;
 
 	/// A block keyword seen on its own line, waiting for the `{` on the next one.
-	enum class Pending : std::uint8_t { None, Surface, Stage };
+	enum class Pending : std::uint8_t { None, Surface, Stage, TextureSlot };
 	Pending pending = Pending::None;
 	std::string pendingName;
 	std::size_t pendingLine = 0;
@@ -881,6 +1004,20 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 		currentStage = static_cast<std::uint32_t>(surfaces[currentSurface].stages.size() - 1);
 		scope = Scope::Stage;
 	};
+	const auto openSlot = [&](const std::string& slotName, std::size_t atLine) {
+		if (scope != Scope::Surface) {
+			sink.report(atLine, "a textureSlot may only appear inside a surface");
+			return;
+		}
+		TextureSlot slot {};
+		if (!parseTextureSlot(slotName, slot)) {
+			sink.report(atLine, "unknown texture slot '" + slotName + "'");
+			currentSlot = NoIndex;
+		} else {
+			currentSlot = static_cast<std::uint32_t>(slot);
+		}
+		scope = Scope::TextureSlot;
+	};
 
 	std::string raw;
 	std::size_t line = 0;
@@ -894,8 +1031,10 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 			if (tokens.size() == 1 && tokens[0].text == "{") {
 				if (pending == Pending::Surface)
 					openSurface(std::move(pendingName), pendingLine);
-				else
+				else if (pending == Pending::Stage)
 					openStage(pendingLine);
+				else
+					openSlot(pendingName, pendingLine);
 				pending = Pending::None;
 				pendingName.clear();
 				continue;
@@ -909,6 +1048,9 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 			if (scope == Scope::Stage) {
 				scope = Scope::Surface;
 				currentStage = NoIndex;
+			} else if (scope == Scope::TextureSlot) {
+				scope = Scope::Surface;
+				currentSlot = NoIndex;
 			} else if (scope == Scope::Surface) {
 				scope = Scope::Top;
 				currentSurface = NoIndex;
@@ -934,12 +1076,22 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 			} else if (scope == Scope::Surface && tokens.size() == 1
 					   && matches(tokens[0], options, "stage")) {
 				openStage(line);
+			} else if (scope == Scope::Surface && tokens.size() == 2
+					   && matches(tokens[0], options, "textureSlot")) {
+				openSlot(tokens[1].text, line);
 			} else {
 				sink.report(line, "unexpected block opener '" + tokens[0].text + "'");
 			}
 			continue;
 		}
 
+		if (scope == Scope::Surface && tokens.size() == 2
+			&& matches(tokens[0], options, "textureSlot")) {
+			pending = Pending::TextureSlot;
+			pendingName = tokens[1].text;
+			pendingLine = line;
+			continue;
+		}
 		if (tokens.size() == 1 && scope != Scope::Stage) {
 			if (scope == Scope::Top) {
 				pending = Pending::Surface;
@@ -951,6 +1103,10 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 				pending = Pending::Stage;
 				pendingName = tokens[0].text;
 				pendingLine = line;
+				continue;
+			}
+			if (scope == Scope::Surface && matches(tokens[0], options, "textureSlot")) {
+				sink.report(line, "textureSlot needs a slot name");
 				continue;
 			}
 		}
@@ -967,6 +1123,14 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 								surfaces[currentSurface].stages[currentStage], tokens, line,
 								options, sink);
 			break;
+		case Scope::TextureSlot: {
+			TextureBinding ignored;
+			TextureBinding& binding = currentSlot != NoIndex
+				? surfaces[currentSurface].textures[currentSlot] : ignored;
+			parseTextureSlotDirective(surfaces[currentSurface], binding, tokens, line, options,
+									  sink);
+			break;
+		}
 		}
 
 		if (options.strict && !messages.empty())
@@ -1010,6 +1174,8 @@ SurfaceScript resolveTexturePaths(const SurfaceScript& script,
 		else
 			index = lookup(script.texturePaths[index]);
 	};
+	for (TextureBinding& binding : resolved.textures)
+		resolve(binding.texture);
 	for (MaterialStage& stage : resolved.stages) {
 		resolve(stage.texture.texture);
 		for (std::uint32_t& frame : stage.animationFrames)
@@ -1041,11 +1207,15 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	material.doubleSided = script.state.cull == Kld::CullMode::NoCulling;
 	material.alphaCutoff = script.state.alphaTest.reference;
 	// A script describes a legacy surface rather than a metal-rough material, so the PBR
-	// factors stay at "dielectric, fully rough" unless a script says otherwise through its
-	// stages. That is also what makes an imported Quake surface look like painted stone
-	// rather than polished chrome.
-	material.metallicFactor = 0.0f;
-	material.roughnessFactor = 1.0f;
+	// factors stay at "dielectric, fully rough" unless a script says otherwise. That is also what
+	// makes an imported Quake surface look like painted stone rather than polished chrome.
+	material.baseColourFactor = script.baseColourFactor;
+	material.metallicFactor = script.metallicFactor;
+	material.roughnessFactor = script.roughnessFactor;
+	material.emissiveFactor = script.emissiveFactor;
+	material.emissiveStrength = script.emissiveStrength;
+	material.normalScale = script.normalScale;
+	material.occlusionStrength = script.occlusionStrength;
 	material.samplerOverride = script.sampler;
 	material.state = script.state;
 	// The extension parameters travel with the material, because they are part of the description
@@ -1053,9 +1223,16 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	material.extensions = script.extensions;
 	material.heightScale = script.heightScale;
 	material.stages = script.stages;
-	if (!material.stages.empty())
-		material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)]
-			= material.stages.front().texture;
+	material.textures = script.textures;
+	const auto baseColourSlot = static_cast<std::size_t>(TextureSlot::BaseColour);
+	if (!material.stages.empty() && material.textures[baseColourSlot].texture == NoIndex)
+		material.textures[baseColourSlot] = material.stages.front().texture;
+	const auto normalSlot = static_cast<std::size_t>(TextureSlot::Normal);
+	if (material.textures[normalSlot].isBound())
+		material.normalScale = material.textures[normalSlot].factor;
+	const auto occlusionSlot = static_cast<std::size_t>(TextureSlot::Occlusion);
+	if (material.textures[occlusionSlot].isBound())
+		material.occlusionStrength = material.textures[occlusionSlot].factor;
 	return material;
 }
 
@@ -1140,6 +1317,46 @@ void writeSampler(std::ostream& output, std::string_view indent,
 	output << indent << "sampler " << samplerFilteringName(sampler.filtering) << ' '
 		   << samplerWrappingName(sampler.wrapS) << ' ' << samplerWrappingName(sampler.wrapT)
 		   << '\n';
+}
+
+/**
+ * @brief Writes one named-slot texture block.
+ * @param output Stream to write to.
+ * @param script Script that owns the binding's path.
+ * @param slot Slot this block describes.
+ * @param binding Binding to write.
+ */
+void writeTextureSlot(std::ostream& output, const SurfaceScript& script, TextureSlot slot,
+					  const TextureBinding& binding)
+{
+	output << "\ttextureSlot " << textureSlotName(slot) << "\n\t{\n";
+	if (binding.isBound())
+		output << "\t\ttexture \"" << pathOf(script, binding.texture) << "\"\n";
+	if (binding.sampler)
+		writeSampler(output, "\t\t", *binding.sampler);
+	if (binding.texCoord != 0)
+		output << "\t\ttexCoord " << binding.texCoord << '\n';
+	if (binding.transform.enabled) {
+		output << "\t\tuvTransform " << formatFloat(binding.transform.offset.x) << ' '
+			   << formatFloat(binding.transform.offset.y) << ' '
+			   << formatFloat(binding.transform.scale.x) << ' '
+			   << formatFloat(binding.transform.scale.y) << ' '
+			   << formatFloat(binding.transform.rotation) << '\n';
+	}
+	if (binding.factor != 1.0f)
+		output << "\t\tfactor " << formatFloat(binding.factor) << '\n';
+	output << "\t}\n";
+}
+
+/**
+ * @brief True when a named-slot binding carries anything worth writing.
+ * @param binding Binding to inspect.
+ * @return True when a path, sampler, transform, texCoord or non-unit factor is set.
+ */
+bool slotBindingHasContent(const TextureBinding& binding) noexcept
+{
+	return binding.isBound() || binding.sampler.has_value() || binding.texCoord != 0 ||
+		   binding.transform.enabled || binding.factor != 1.0f;
 }
 
 /**
@@ -1288,12 +1505,38 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (script.state.fog != defaults.fog)
 		output << "\tfog " << (script.state.fog ? "on" : "off") << '\n';
+	if (script.baseColourFactor != glm::vec4(1.0f)) {
+		output << "\tbaseColour " << formatFloat(script.baseColourFactor.r) << ' '
+			   << formatFloat(script.baseColourFactor.g) << ' '
+			   << formatFloat(script.baseColourFactor.b);
+		if (script.baseColourFactor.a != 1.0f)
+			output << ' ' << formatFloat(script.baseColourFactor.a);
+		output << '\n';
+	}
+	if (script.metallicFactor != 0.0f)
+		output << "\tmetallic " << formatFloat(script.metallicFactor) << '\n';
+	if (script.roughnessFactor != 1.0f)
+		output << "\troughness " << formatFloat(script.roughnessFactor) << '\n';
+	if (script.emissiveFactor != glm::vec3(0.0f)) {
+		output << "\temissive " << formatFloat(script.emissiveFactor.r) << ' '
+			   << formatFloat(script.emissiveFactor.g) << ' '
+			   << formatFloat(script.emissiveFactor.b) << '\n';
+	}
+	if (script.emissiveStrength != 1.0f)
+		output << "\temissiveStrength " << formatFloat(script.emissiveStrength) << '\n';
+	if (script.normalScale != 1.0f)
+		output << "\tnormalScale " << formatFloat(script.normalScale) << '\n';
+	if (script.occlusionStrength != 1.0f)
+		output << "\tocclusionStrength " << formatFloat(script.occlusionStrength) << '\n';
 	// The extension parameters (§5.2), written only when they differ from the inert default, so a
 	// script without them round-trips byte for byte.
 	const MaterialExtensions& extensions = script.extensions;
 	if (extensions.clearcoatFactor > 0.0f) {
 		output << "\tclearcoat " << formatFloat(extensions.clearcoatFactor) << ' '
-			   << formatFloat(extensions.clearcoatRoughness) << '\n';
+			   << formatFloat(extensions.clearcoatRoughness);
+		if (extensions.clearcoatNormalScale != 1.0f)
+			output << ' ' << formatFloat(extensions.clearcoatNormalScale);
+		output << '\n';
 	}
 	if (extensions.sheenColourFactor != glm::vec3(0.0f)) {
 		output << "\tsheen " << formatFloat(extensions.sheenColourFactor.r) << ' '
@@ -1338,6 +1581,11 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (script.heightScale > 0.0f)
 		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
+	for (std::size_t index = 0; index < script.textures.size(); ++index) {
+		const auto slot = static_cast<TextureSlot>(index);
+		if (slotBindingHasContent(script.textures[index]))
+			writeTextureSlot(output, script, slot, script.textures[index]);
+	}
 	for (const MaterialStage& stage : script.stages)
 		writeStage(output, script, stage);
 	output << "}\n\n";

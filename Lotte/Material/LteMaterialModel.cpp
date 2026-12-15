@@ -128,7 +128,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 8> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 9> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -136,7 +136,50 @@ constexpr std::array<NameEntry<MaterialFeature>, 8> kMaterialFeatures { {
 	{ "iridescence", MaterialFeature::Iridescence },
 	{ "anisotropy", MaterialFeature::Anisotropy },
 	{ "dispersion", MaterialFeature::Dispersion },
-	{ "specular", MaterialFeature::Specular }
+	{ "specular", MaterialFeature::Specular },
+	{ "ior", MaterialFeature::Ior }
+} };
+
+constexpr std::array<NameEntry<TextureSlot>, 18> kTextureSlots { {
+	{ "baseColour", TextureSlot::BaseColour },
+	{ "metallicRoughness", TextureSlot::MetallicRoughness },
+	{ "normal", TextureSlot::Normal },
+	{ "occlusion", TextureSlot::Occlusion },
+	{ "emissive", TextureSlot::Emissive },
+	{ "heightMap", TextureSlot::HeightMap },
+	{ "clearcoat", TextureSlot::Clearcoat },
+	{ "clearcoatRoughness", TextureSlot::ClearcoatRoughness },
+	{ "clearcoatNormal", TextureSlot::ClearcoatNormal },
+	{ "sheenColour", TextureSlot::SheenColour },
+	{ "sheenRoughness", TextureSlot::SheenRoughness },
+	{ "transmission", TextureSlot::Transmission },
+	{ "thickness", TextureSlot::Thickness },
+	{ "iridescence", TextureSlot::Iridescence },
+	{ "iridescenceThickness", TextureSlot::IridescenceThickness },
+	{ "anisotropy", TextureSlot::Anisotropy },
+	{ "specular", TextureSlot::Specular },
+	{ "specularColour", TextureSlot::SpecularColour }
+} };
+
+constexpr std::array<std::string_view, 18> kTextureSlotContracts { {
+	"RGBA sRGB base colour (R,G,B colour, A opacity)",
+	"G roughness, B metallic (R/A unused)",
+	"RGB tangent-space normal",
+	"R occlusion",
+	"RGB sRGB emissive",
+	"R height field",
+	"R clearcoat intensity",
+	"G clearcoat roughness",
+	"RGB clearcoat tangent-space normal, scaled by the binding factor",
+	"RGB sRGB sheen colour",
+	"A sheen roughness",
+	"R transmission fraction",
+	"G thickness",
+	"R iridescence factor",
+	"G iridescence thickness in [0, 1] across the specified range",
+	"RG anisotropy direction in [-1, 1], B strength",
+	"A specular factor",
+	"RGB sRGB specular colour"
 } };
 
 constexpr std::array<NameEntry<RenderQueue>, 6> kRenderQueues { {
@@ -403,6 +446,23 @@ bool parseAlphaMode(std::string_view name, AlphaMode& mode)
 std::string_view materialFeatureName(MaterialFeature feature)
 {
 	return nameFrom(kMaterialFeatures, feature, kUnknown);
+}
+
+std::string_view textureSlotName(TextureSlot slot)
+{
+	return nameFrom(kTextureSlots, slot, kUnknown);
+}
+
+bool parseTextureSlot(std::string_view name, TextureSlot& slot)
+{
+	return valueFrom(kTextureSlots, name, slot);
+}
+
+std::string_view textureSlotChannelContract(TextureSlot slot)
+{
+	const auto index = static_cast<std::size_t>(slot);
+	return index < kTextureSlotContracts.size() ? kTextureSlotContracts[index]
+											   : std::string_view("unknown");
 }
 
 bool parseMaterialFeature(std::string_view name, MaterialFeature& feature)

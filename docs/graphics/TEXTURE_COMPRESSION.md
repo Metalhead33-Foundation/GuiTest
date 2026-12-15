@@ -2,11 +2,11 @@
 
 *S3TC/BCn, ETC, ASTC, KTX2: one format table, containers, four backends*
 
-Status: note (revision 2 — 2026-12-15). It documents the block-compression surface as it now
-exists: which formats Euphemy names, how DDS/PKM/ASTC are read into them, what each graphics API
-can actually do with the result, and where KTX 2.0 / `KHR_texture_basisu` sit before they are
-implemented. Audience: whoever loads a compressed texture, and whoever wonders why a format that
-"obviously" exists is still `0` in one backend.
+Status: note (revision 3 — 2026-12-15). It documents the block-compression surface as it now
+exists: which formats Euphemy names, how DDS/PKM/ASTC/KTX 2.0 are read into them, what each
+graphics API can actually do with the result, and where the Basis Universal half of KTX 2.0 /
+`KHR_texture_basisu` still stops. Audience: whoever loads a compressed texture, and whoever
+wonders why a format that "obviously" exists is still `0` in one backend.
 
 ## 1. The format table is the contract
 
@@ -80,6 +80,27 @@ width, height), then blocks. Version 2 adds a per-level `width/height` table, wh
 to carry a mip chain. The fixed part is twelve bytes and not sixteen - treating it as sixteen makes
 every version 2 file look as though its first level is a pair of zero-sized extents.
 
+### KTX 2.0 (`EuphKTX2.hpp`)
+
+KTX 2.0 is a binary container rather than one compression format. The reader validates the
+12-byte identifier and 80-byte little-endian header, the per-mip level index, the Data Format
+Descriptor (DFD) and optional Key/Value Data (KVD), then resolves levels through the same format
+table the other readers use. Supported supercompression schemes are `0` (none), `2` (Zstandard
+through `Euph::Io::ZstdDecompressor`) and `3` (ZLIB); the reader emits one `DecodeTarget` frame
+per array slice/face/mip (`((slice * faceCount + face) * mipCount + mip)`, with uncompressed
+volume slices mip-major) and preserves the block payload unchanged.
+
+The container half is deliberately separated from the universal-texture half:
+
+- scheme `1` (BasisLZ) and `vkFormat == VK_FORMAT_UNDEFINED` with an `ETC1S` or `UASTC` DFD model
+  are refused with a message naming the missing Basis Universal transcoder;
+- 3D block-compressed textures are refused (3D block formats remain out of scope);
+- `KTXorientation` other than `rd`, `KTXswizzle` other than `rgba`, malformed DFD/KVD tables and
+  truncated levels are refused rather than guessed at.
+
+The existing per-API coverage table below therefore applies unchanged to a direct-format KTX2
+level; a Basis Universal KTX2 file is recognised and refused, not misread.
+
 ### ASTC (`EuphASTC.hpp`)
 
 Sixteen bytes (magic `0x5CA1AB13`, block dimensions, three 24-bit little-endian extents), then
@@ -114,12 +135,12 @@ is precise where the capability flag is only indicative.
 
 ## 4. KTX 2.0, `KHR_texture_basisu` and KTX-frag
 
-### 4.1 Current support: none
+### 4.1 Current support: container reader, no transcoder
 
-The loader does **not** support KTX, KTX 2.0, Basis Universal or `KHR_texture_basisu` today. The
-existing surface stops at DDS, PKM and ASTC:
+The container reader is implemented in `Euphemy/Media/Image/EuphKTX2.hpp/.cpp`: header, level
+index, DFD/KVD validation and schemes `0`/`2`/`3` for direct GPU or uncompressed formats, with
+mips, arrays and cubemaps. The rest of the universal-texture path is still absent:
 
-- `Euphemy/Media/Image` has no KTX2 reader;
 - `Euph::Media::Image::Format` / `Kld::TextureFormat` has no ETC1S or UASTC intermediate format,
   and no Basis transcode-target representation;
 - `Lotte/Asset/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
@@ -127,8 +148,8 @@ existing surface stops at DDS, PKM and ASTC:
   read `textures[].extensions.KHR_texture_basisu.source`, and does not retain a Basis image as a
   usable texture source;
 - the Sandbox decoder calls `decodeImagePayload` for PNG/JPEG/TGA and has no KTX2 path;
-- there is no Basis Universal transcoder and no KTX2 supercompression decoder (neither Zstd/Zlib
-  nor BasisLZ) in the tree.
+- there is no Basis Universal transcoder (ETC1S/UASTC/BasisLZ) in the tree; those KTX2 files are
+  refused by name.
 
 Consequently a `.ktx2` image in a glTF document is currently skipped or fails at decode. If the
 document lists `KHR_texture_basisu` in `extensionsRequired`, a fully conformant loader must fail
@@ -229,8 +250,9 @@ Before KTX2 can be claimed as supported, the minimum work is:
 - **No transcoding.** An ETC2 file on a desktop that only has S3TC is refused, not converted. A
   transcode is a different, much larger piece of work than a container reader; this is also why
   `KHR_texture_basisu` is still only documented in §4.
-- **No KTX2 reader.** No KTX2 container, DFD, supercompression or Basis Universal transcoder is
-  implemented; `assets` carrying `KHR_texture_basisu` must not be reported as supported.
+- **No Basis Universal transcoder.** The KTX2 container, DFD and Zstd/ZLIB supercompression are
+  implemented, but scheme `1` (BasisLZ) and ETC1S/UASTC DFD models need a transcoder and are
+  refused by name; `assets` carrying `KHR_texture_basisu` must not be reported as supported.
 - **No 3D block formats.** ASTC 3D footprints are out of scope; the DDS reader does handle
   uncompressed volumes by emitting one frame per depth slice.
 

@@ -89,16 +89,46 @@ enum class RenderQueue : std::uint8_t {
 
 /** @brief The texture bindings a material can carry. */
 enum class TextureSlot : std::uint8_t {
-	BaseColour,        ///< glTF `baseColorTexture`; Quake's `map`.
-	MetallicRoughness, ///< glTF `metallicRoughnessTexture`.
-	Normal,            ///< glTF `normalTexture`.
-	Occlusion,         ///< glTF `occlusionTexture`.
-	Emissive,          ///< glTF `emissiveTexture`.
-	HeightMap          ///< Our extension, not glTF: the height field parallax and displacement read.
+	BaseColour,         ///< glTF `baseColorTexture`; Quake's `map`.
+	MetallicRoughness,  ///< glTF `metallicRoughnessTexture`; G roughness, B metallic.
+	Normal,             ///< glTF `normalTexture`.
+	Occlusion,          ///< glTF `occlusionTexture`; R occlusion.
+	Emissive,           ///< glTF `emissiveTexture`.
+	HeightMap,          ///< Our extension, not glTF: the height field parallax and displacement read.
+	Clearcoat,          ///< `KHR_materials_clearcoat` `clearcoatTexture`; R intensity.
+	ClearcoatRoughness, ///< `KHR_materials_clearcoat` `clearcoatRoughnessTexture`; G roughness.
+	ClearcoatNormal,    ///< `KHR_materials_clearcoat` `clearcoatNormalTexture`; RGB normal + scale.
+	SheenColour,        ///< `KHR_materials_sheen` `sheenColorTexture`; sRGB RGB.
+	SheenRoughness,     ///< `KHR_materials_sheen` `sheenRoughnessTexture`; A roughness.
+	Transmission,       ///< `KHR_materials_transmission` `transmissionTexture`; R fraction.
+	Thickness,          ///< `KHR_materials_volume` `thicknessTexture`; G thickness.
+	Iridescence,        ///< `KHR_materials_iridescence` `iridescenceTexture`; R factor.
+	IridescenceThickness, ///< `KHR_materials_iridescence` thickness texture; G interpolates range.
+	Anisotropy,         ///< `KHR_materials_anisotropy` `anisotropyTexture`; RG direction, B strength.
+	Specular,           ///< `KHR_materials_specular` `specularTexture`; A factor.
+	SpecularColour      ///< `KHR_materials_specular` `specularColorTexture`; sRGB RGB.
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 6;
+inline constexpr std::size_t TextureSlotCount = 18;
+
+/** @brief Name of one @ref TextureSlot; the inverse of @ref parseTextureSlot. */
+MH_LOTTE_API std::string_view textureSlotName(TextureSlot slot);
+
+/**
+ * @brief Parses one @ref TextureSlot name.
+ * @param name Spelling to parse, for example `clearcoat` or `specularColour`.
+ * @param slot Receives the slot on success.
+ * @return True when @p name named a slot.
+ */
+MH_LOTTE_API bool parseTextureSlot(std::string_view name, TextureSlot& slot);
+
+/**
+ * @brief Number of channels one slot's texture map carries, and which channel carries the scalar.
+ * @param slot Slot to describe.
+ * @return A human-readable channel contract for the slot.
+ */
+MH_LOTTE_API std::string_view textureSlotChannelContract(TextureSlot slot);
 
 /**
  * @brief The dielectric reflectance at normal incidence, glTF's 4 % default.
@@ -127,7 +157,8 @@ enum class MaterialFeature : std::uint32_t {
 	Iridescence = 1u << 4,  ///< `KHR_materials_iridescence`: a thin-film tint on the dielectric F0.
 	Anisotropy = 1u << 5,   ///< `KHR_materials_anisotropy`: a stretched highlight.
 	Dispersion = 1u << 6,   ///< `KHR_materials_dispersion`: per-wavelength IOR, so refraction separates.
-	Specular = 1u << 7      ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
+	Specular = 1u << 7,     ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
+	Ior = 1u << 8           ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -142,7 +173,8 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Iridescence) |
 	static_cast<MaterialFeatures>(MaterialFeature::Anisotropy) |
 	static_cast<MaterialFeatures>(MaterialFeature::Dispersion) |
-	static_cast<MaterialFeatures>(MaterialFeature::Specular);
+	static_cast<MaterialFeatures>(MaterialFeature::Specular) |
+	static_cast<MaterialFeatures>(MaterialFeature::Ior);
 
 /**
  * @brief The glTF extensions' parameters, as data in the one material description.
@@ -157,6 +189,8 @@ struct MaterialExtensions {
 	float clearcoatFactor = 0.0f;
 	/// @brief Perceptual roughness of the clearcoat layer; `0` is the smoothest allowed.
 	float clearcoatRoughness = 0.0f;
+	/// @brief Clearcoat normal map scale (`clearcoatNormalTexture.scale`); `1` is unscaled.
+	float clearcoatNormalScale = 1.0f;
 	/// @brief Sheen colour (linear); all zero is no sheen.
 	glm::vec3 sheenColourFactor { 0.0f, 0.0f, 0.0f };
 	/// @brief Perceptual roughness of the sheen lobe.
@@ -216,6 +250,8 @@ struct MaterialExtensions {
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Dispersion);
 		if (specularFactor != 1.0f || specularColourFactor != glm::vec3(1.0f))
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Specular);
+		if (ior != 1.5f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Ior);
 		return mask;
 	}
 
@@ -235,7 +271,10 @@ struct MaterialExtensions {
 	 */
 	[[nodiscard]] glm::vec3 dielectricF0() const noexcept
 	{
-		const float scaled = std::min(kDefaultDielectricF0 * specularFactor, 1.0f);
+		const float safeIor = std::max(ior, 1.0f);
+		const float ratio = (safeIor - 1.0f) / (safeIor + 1.0f);
+		const float base = ratio * ratio;
+		const float scaled = std::min(base * specularFactor, 1.0f);
 		return glm::fvec3(scaled) * glm::max(specularColourFactor, glm::fvec3(0.0f));
 	}
 };

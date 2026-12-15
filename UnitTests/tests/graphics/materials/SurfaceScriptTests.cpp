@@ -371,3 +371,112 @@ TEST_CASE("Every enum name table round-trips", "[material][model]")
 }
 
 
+
+TEST_CASE("Core properties and named extension texture slots round-trip through .lss",
+		  "[material][script]")
+{
+	const std::string text = R"lss(
+textures/pbr
+{
+    baseColour 0.5 0.6 0.7 0.8
+    metallic 0.9
+    roughness 0.2
+    emissive 1 0.5 0.25
+    emissiveStrength 2
+    normalScale 1.5
+    occlusionStrength 0.5
+    clearcoat 0.8 0.1 0.7
+    sheen 0.2 0.1 0.05 0.3
+    transmission 0.4
+    volume 2 5 0.9 0.8 0.7
+    ior 1.33
+    iridescence 0.5 1.4 100 300
+    anisotropy 0.6 0.25
+    dispersion 0.1
+    specular 0.8 0.9 0.8 0.7
+    parallax 0.05
+    textureSlot clearcoat
+    {
+        texture "cc.png"
+        sampler nearest clamp
+        texCoord 1
+        uvTransform 0.1 0.2 2 3 0.5
+        factor 0.5
+    }
+    textureSlot clearcoatNormal
+    {
+        texture "ccn.png"
+        factor 0.8
+    }
+    textureSlot iridescenceThickness
+    {
+        texture "ith.png"
+    }
+}
+)lss";
+	std::istringstream input(text);
+	std::vector<SurfaceScript> scripts;
+	std::vector<ScriptDiagnostic> diagnostics;
+	REQUIRE(parseSurfaceScripts(input, scripts, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(scripts.size() == 1);
+	const SurfaceScript& script = scripts.front();
+	CHECK(script.baseColourFactor == glm::vec4(0.5f, 0.6f, 0.7f, 0.8f));
+	CHECK(script.metallicFactor == Catch::Approx(0.9f));
+	CHECK(script.roughnessFactor == Catch::Approx(0.2f));
+	CHECK(script.emissiveFactor == glm::vec3(1.0f, 0.5f, 0.25f));
+	CHECK(script.emissiveStrength == Catch::Approx(2.0f));
+	CHECK(script.normalScale == Catch::Approx(1.5f));
+	CHECK(script.occlusionStrength == Catch::Approx(0.5f));
+	CHECK(script.extensions.clearcoatNormalScale == Catch::Approx(0.7f));
+	CHECK(script.extensions.ior == Catch::Approx(1.33f));
+	CHECK(script.extensions.dispersion == Catch::Approx(0.1f));
+
+	const auto clearcoatSlot = static_cast<std::size_t>(TextureSlot::Clearcoat);
+	const TextureBinding& clearcoat = script.textures[clearcoatSlot];
+	CHECK(clearcoat.isBound());
+	CHECK(script.texturePaths[clearcoat.texture] == "cc.png");
+	REQUIRE(clearcoat.sampler.has_value());
+	CHECK(clearcoat.sampler->filtering == Kld::SamplerFiltering::NEAREST);
+	CHECK(clearcoat.sampler->wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	CHECK(clearcoat.texCoord == 1);
+	CHECK(clearcoat.transform.enabled);
+	CHECK(clearcoat.transform.offset.x == Catch::Approx(0.1f));
+	CHECK(clearcoat.transform.scale.y == Catch::Approx(3.0f));
+	CHECK(clearcoat.factor == Catch::Approx(0.5f));
+	const auto normalSlot = static_cast<std::size_t>(TextureSlot::ClearcoatNormal);
+	CHECK(script.textures[normalSlot].factor == Catch::Approx(0.8f));
+	const auto thicknessSlot = static_cast<std::size_t>(TextureSlot::IridescenceThickness);
+	CHECK(script.textures[thicknessSlot].isBound());
+
+	// Writer round-trips the same authored values.
+	std::ostringstream written;
+	writeSurfaceScripts(written, std::span<const SurfaceScript>(&script, 1));
+	std::istringstream reparsed(written.str());
+	std::vector<SurfaceScript> again;
+	REQUIRE(parseSurfaceScripts(reparsed, again));
+	REQUIRE(again.size() == 1);
+	CHECK(again.front().baseColourFactor == script.baseColourFactor);
+	CHECK(again.front().metallicFactor == Catch::Approx(script.metallicFactor));
+	CHECK(again.front().extensions.clearcoatNormalScale
+		  == Catch::Approx(script.extensions.clearcoatNormalScale));
+	CHECK(again.front().textures[clearcoatSlot].texture == script.textures[clearcoatSlot].texture);
+	CHECK(again.front().textures[clearcoatSlot].factor == Catch::Approx(clearcoat.factor));
+	CHECK(again.front().textures[clearcoatSlot].transform.enabled);
+	CHECK(again.front().textures[normalSlot].factor == Catch::Approx(0.8f));
+
+	const MaterialDescription material = toMaterial(script, NoIndex);
+	CHECK(material.metallicFactor == Catch::Approx(0.9f));
+	CHECK(material.roughnessFactor == Catch::Approx(0.2f));
+	CHECK(material.extensions.clearcoatNormalScale == Catch::Approx(0.7f));
+	CHECK(textureAt(material, TextureSlot::Clearcoat).factor == Catch::Approx(0.5f));
+	CHECK(textureAt(material, TextureSlot::Clearcoat).sampler.has_value());
+
+	const SurfaceScript resolved = resolveTexturePaths(
+		script, [](std::string_view path) -> std::uint32_t {
+			return path == "cc.png" ? 42u : NoIndex;
+		});
+	CHECK(resolved.textures[clearcoatSlot].texture == 42u);
+	CHECK(resolved.textures[normalSlot].texture == NoIndex);
+}
+

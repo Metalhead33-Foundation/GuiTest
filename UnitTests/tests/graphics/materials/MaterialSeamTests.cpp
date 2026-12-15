@@ -522,3 +522,91 @@ textures/metal/iridescent
 	CHECK(plainScripts.front().extensions.features() == 0u);
 }
 
+
+TEST_CASE("IOR changes dielectric F0 and is a feature bit", "[extensions][material]")
+{
+	MaterialExtensions neutral;
+	CHECK_FALSE(neutral.has(MaterialFeature::Ior));
+	CHECK(neutral.dielectricF0().x == Catch::Approx(kDielectricF0));
+
+	MaterialExtensions glass;
+	glass.ior = 1.3f;
+	CHECK(glass.has(MaterialFeature::Ior));
+	const float expected = (0.3f / 2.3f) * (0.3f / 2.3f);
+	CHECK(glass.dielectricF0().x == Catch::Approx(expected));
+	// Specular still scales and tints the IOR-derived F0.
+	glass.specularFactor = 0.5f;
+	glass.specularColourFactor = glm::vec3(1.0f, 0.5f, 0.25f);
+	CHECK(glass.dielectricF0().x == Catch::Approx(expected * 0.5f));
+	CHECK(glass.dielectricF0().y == Catch::Approx(expected * 0.25f));
+
+	MaterialFeature parsed {};
+	REQUIRE(parseMaterialFeature("ior", parsed));
+	CHECK(parsed == MaterialFeature::Ior);
+	CHECK(materialFeatureName(MaterialFeature::Ior) == "ior");
+}
+
+TEST_CASE("Named extension maps modulate factors through their channel layout",
+		  "[extensions][texture]")
+{
+	MaterialExtensions extensions;
+	extensions.clearcoatFactor = 0.8f;
+	extensions.clearcoatRoughness = 0.4f;
+	extensions.iridescenceFactor = 0.5f;
+	extensions.iridescenceThicknessMinimum = 100.0f;
+	extensions.iridescenceThicknessMaximum = 300.0f;
+	extensions.specularFactor = 0.5f;
+	extensions.sheenColourFactor = glm::vec3(1.0f);
+	ExtensionTextureSamples samples;
+	samples.clearcoat = 0.5f;
+	samples.clearcoatRoughness = 0.25f;
+	samples.iridescenceThickness = 0.75f;
+	samples.sheenColour = glm::vec3(0.5f, 0.5f, 0.5f);
+	samples.specular = 0.5f;
+	samples.specularColour = glm::vec3(1.0f, 0.5f, 0.25f);
+
+	const ExtendedSample sampled = ExtendedSample::from(extensions, samples);
+	CHECK(sampled.clearcoat == Catch::Approx(0.4f));
+	CHECK(sampled.clearcoatRoughness == Catch::Approx(0.1f));
+	CHECK(sampled.iridescence == Catch::Approx(0.5f));
+	CHECK(sampled.iridescenceThickness == Catch::Approx(250.0f));
+	CHECK(sampled.sheenColour.x == Catch::Approx(srgbToLinear(0.5f)));
+	CHECK(sampled.dielectricF0.x == Catch::Approx(0.01f));
+	CHECK(sampled.dielectricF0.y == Catch::Approx(0.01f * srgbToLinear(0.5f)));
+
+	// An anisotropy texture's RG direction rotates the authored rotation.
+	MaterialExtensions anisotropic;
+	anisotropic.anisotropyStrength = 0.8f;
+	anisotropic.anisotropyRotation = 0.25f;
+	ExtensionTextureSamples direction;
+	direction.anisotropyDirection = glm::vec2(0.0f, 1.0f);
+	direction.anisotropyStrength = 0.5f;
+	const ExtendedSample rotated = ExtendedSample::from(anisotropic, direction);
+	CHECK(rotated.anisotropy == Catch::Approx(0.4f));
+	CHECK(rotated.anisotropyRotation == Catch::Approx(0.25f + 1.5707963f).margin(1e-5f));
+}
+
+TEST_CASE("Anisotropy and dispersion have reference models", "[extensions][shading]")
+{
+	const DispersionSample none = dispersionIor(1.5f, 0.0f);
+	CHECK(none.red == Catch::Approx(1.5f));
+	CHECK(none.green == Catch::Approx(1.5f));
+	CHECK(none.blue == Catch::Approx(1.5f));
+	const DispersionSample dispersed = dispersionIor(1.5f, 2.5f);
+	CHECK(dispersed.red < dispersed.green);
+	CHECK(dispersed.green < dispersed.blue);
+
+	const SurfaceInputs surface = whiteSurface();
+	LightSet lights = whiteLight();
+	lights.directional.direction = glm::normalize(glm::vec3(0.4f, 0.7f, 0.2f));
+	const MaterialSample sample;
+	MaterialExtensions anisotropic;
+	anisotropic.anisotropyStrength = 1.0f;
+	const glm::vec3 isotropic =
+		shadeExtended(surface, lights, sample, ExtendedSample::from(anisotropic));
+	anisotropic.anisotropyRotation = 0.5f;
+	const glm::vec3 rotated =
+		shadeExtended(surface, lights, sample, ExtendedSample::from(anisotropic));
+	CHECK(std::abs(rotated.x - isotropic.x) > 1e-6f);
+}
+

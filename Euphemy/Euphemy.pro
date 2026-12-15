@@ -7,7 +7,7 @@ DEFINES += MH_EUPH_EXPORT
 
 # External Dependencies
 LIBS += -fopenmp -ldl -lpng16 -lgif -lturbojpeg -lsndfile -lsamplerate -lopenmpt \
-        -lwebp -lwebpdecoder -lwebpdemux -lwebpmux -lzstd -lsnappy -lphysfs -lssl -lcrypto
+        -lwebp -lwebpdecoder -lwebpdemux -lwebpmux -lzstd -lsnappy -lphysfs -lssl -lcrypto -lz
 
 # io_uring is optional. When liburing is present the wrapper is compiled and
 # linked; otherwise EuphIoUring.cpp provides runtime-unavailable stubs.
@@ -55,6 +55,7 @@ SOURCES += \
  Media/Image/EuphASTC.cpp \
  Media/Image/EuphDDS.cpp \
  Media/Image/EuphGIF.cpp \
+ Media/Image/EuphKTX2.cpp \
  Media/Image/EuphPKM.cpp \
  Media/Image/EuphImage.cpp \
  Media/Image/EuphImageDecodeTarget.cpp \
@@ -117,6 +118,7 @@ HEADERS += \
  Media/Image/EuphASTC.hpp \
  Media/Image/EuphDDS.hpp \
  Media/Image/EuphGIF.hpp \
+ Media/Image/EuphKTX2.hpp \
  Media/Image/EuphPKM.hpp \
  Media/Image/EuphImage.hpp \
  Media/Image/EuphImageDecodeTarget.hpp \

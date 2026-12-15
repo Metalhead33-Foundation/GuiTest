@@ -71,6 +71,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -116,8 +117,28 @@ struct SurfaceScript {
 	/// texture gets the default sampler. Writing `sampler` once at surface level is the
 	/// opt-in for a multi-stage material whose passes share one sampler.
 	std::optional<SamplerDescription> sampler;
-	/// @brief Script-local texture name table; stage indices index into this.
+	/// @brief Script-local texture name table; stage and slot indices index into this.
 	std::vector<std::string> texturePaths;
+	/// @brief Named per-slot texture bindings (`textureSlot <slot> { ... }` blocks).
+	///
+	/// Each binding owns its path index, sampler, texCoord set, UV transform and factor, which is
+	/// what lets a script author clearcoat normals, sheen roughness or transmission masks without
+	/// faking them as extra stages.
+	std::array<TextureBinding, TextureSlotCount> textures {};
+	/// @brief Core base-colour factor; white means "the texture's own colour".
+	glm::vec4 baseColourFactor { 1.0f, 1.0f, 1.0f, 1.0f };
+	/// @brief Core metallic factor; a legacy script surface stays dielectric unless it says otherwise.
+	float metallicFactor = 0.0f;
+	/// @brief Core perceptual roughness factor; a legacy script surface is fully rough by default.
+	float roughnessFactor = 1.0f;
+	/// @brief Core emissive factor.
+	glm::vec3 emissiveFactor { 0.0f, 0.0f, 0.0f };
+	/// @brief Core emissive multiplier.
+	float emissiveStrength = 1.0f;
+	/// @brief Core normal-map scale.
+	float normalScale = 1.0f;
+	/// @brief Core occlusion strength.
+	float occlusionStrength = 1.0f;
 	/// @brief The glTF extension parameters the script sets, if any.
 	///
 	/// The descriptor language carries the *same* `MaterialExtensions` struct the glTF importer

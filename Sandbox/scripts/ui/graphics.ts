@@ -23,6 +23,16 @@ interface TextureChoice {
     key: string;
 }
 
+interface AntialiasChoice {
+    value: string;
+    key: string;
+}
+
+const ANTIALIAS_CHOICES: AntialiasChoice[] = [
+    { value: 'off', key: 'graphics_antialias_off' },
+    { value: 'fxaa', key: 'graphics_antialias_fxaa' }
+];
+
 const RENDERERS: RendererChoice[] = [
     { value: 'forward', key: 'graphics_renderer_forward' },
     { value: 'deferred', key: 'graphics_renderer_deferred' }
@@ -44,6 +54,12 @@ function textureIndex(): number {
     const current = CONFIG.Graphics?.uTextureSize ?? 1024;
     const index = TEXTURE_CHOICES.findIndex(choice => choice.size === current);
     return index >= 0 ? index : 1;
+}
+
+function antialiasIndex(): number {
+    const current = CONFIG.Graphics?.sAntiAliasing ?? 'off';
+    const index = ANTIALIAS_CHOICES.findIndex(choice => choice.value === current);
+    return index >= 0 ? index : 0;
 }
 
 export function build(): void {
@@ -130,16 +146,48 @@ export function build(): void {
         print(`Texture quality picker unavailable: ${error}`);
     }
 
+    const antialiasY = textureY + 70;
+    Screens.addLabel(screen, {
+        key: 'graphics_antialiasing',
+        role: 'label',
+        align: 'right',
+        x: Layout.MARGIN,
+        y: antialiasY,
+        width: Math.max(Layout.SLIDER_X - 2 * Layout.MARGIN, 120),
+        height: Layout.ROW_HEIGHT
+    });
+    try {
+        const antialias = new GUI.ComboBox({
+            x: Layout.SLIDER_X,
+            y: antialiasY,
+            width: Layout.SLIDER_WIDTH,
+            items: ANTIALIAS_CHOICES.map(choice => Localization.t(choice.key)),
+            selected: antialiasIndex()
+        });
+        antialias.onChange = function (index: number) {
+            const choice = ANTIALIAS_CHOICES[index];
+            if (choice === undefined) return;
+            try {
+                System.setConfig('Graphics', 'sAntiAliasing', choice.value);
+            } catch (error) {
+                print(`Could not store the anti-aliasing mode: ${error}`);
+            }
+        };
+        screen.widgets.push(antialias);
+    } catch (error) {
+        print(`Anti-aliasing picker unavailable: ${error}`);
+    }
+
     Screens.addLabel(screen, {
         key: 'graphics_note',
         role: 'placeholder',
         x: Layout.MARGIN,
-        y: textureY + 62,
+        y: antialiasY + 62,
         width: Layout.UI.width - 2 * Layout.MARGIN,
         height: 48
     });
     Screens.addButton(screen, 'menu_back',
-        { x: Layout.COLUMN_X, y: textureY + 132, width: Layout.BUTTON_WIDTH,
+        { x: Layout.COLUMN_X, y: antialiasY + 132, width: Layout.BUTTON_WIDTH,
           height: Layout.BUTTON_HEIGHT },
         { enabled: true, onClick: () => Screens.showScreen('settings') });
 }

@@ -128,8 +128,9 @@ use the CommonJS relative forms (`./screens`, `../lib/layout`); the loader resol
 against the importing module and also supplies `__filename`/`__dirname`.
 
 The **Graphics** page stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
-logs that it falls back to forward until the G-buffer path lands) and `[Graphics] uTextureSize`
-(512/1024/2048 decoded texture cap). Both are read by `GameSystem` when a scene starts; the
+logs that it falls back to forward until the G-buffer path lands), `[Graphics] uTextureSize`
+(512/1024/2048 decoded texture cap) and `[Graphics] sAntiAliasing` (`off` default, or `fxaa`).
+All three are read by `GameSystem` when a scene starts; the
 headless exit path writes `config.ini` before `_Exit`, so scripted captures persist the same
 settings as the interactive run. The Settings fullscreen checkbox is applied live through
 `System.setFullscreen`, stored as a typed `bFullscreen`, and requested after the Sepha window is
@@ -817,6 +818,7 @@ sCursor=/gfx/wodmouse.png
 sFont=vinque.wodf
 sRenderer=forward
 uTextureSize=1024
+sAntiAliasing=off
 ```
 
 `sFont`, `sCursor` and `sSongPath` are resolved by the Sandbox's PhysFS
@@ -829,6 +831,8 @@ opened directly by the font loader.
 - `sRenderer` is `forward` today; `deferred` is stored and logged as a forward fallback until
   the G-buffer renderer exists. The Graphics screen edits it without hard-coding the option list
   in C++.
+- `sAntiAliasing` selects `off` (default) or `fxaa` for the HDR chain's final resolve; the
+  setting is opt-in and applies when a scene is created.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses

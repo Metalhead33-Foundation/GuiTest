@@ -55,6 +55,33 @@ namespace Material {
  * two is what lets the reference take a texel-free sample (`from(extensions)`, the factors alone)
  * and a textured one (`from(extensions, texel)`) without a second code path.
  */
+/**
+ * @brief One sample from each named extension texture slot, with glTF's channel contract.
+ *
+ * The glTF extension maps are **separate textures with their own channels and samplers**, not one
+ * packed RGBA texel. This struct is the resolved per-slot sampling record: each member is the
+ * component (or components) read from the named `TextureSlot`, already normalised to the range
+ * documented on the member. Neutral defaults are `1` (or `(1, 1, 1)` / `(0, 0, 1)`), so a caller
+ * with an unbound slot passes the identity and a material with no maps gets its factors unchanged.
+ * sRGB colour maps arrive as **raw encoded values**; `ExtendedSample::from` linearises them, which
+ * is the same contract `baseColourTexture` follows.
+ */
+struct ExtensionTextureSamples {
+	float clearcoat = 1.0f;                 ///< `TextureSlot::Clearcoat` R intensity.
+	float clearcoatRoughness = 1.0f;        ///< `TextureSlot::ClearcoatRoughness` G roughness.
+	glm::vec3 clearcoatNormal { 0.0f, 0.0f, 1.0f }; ///< `TextureSlot::ClearcoatNormal` decoded RGB normal.
+	glm::vec3 sheenColour { 1.0f, 1.0f, 1.0f };   ///< `TextureSlot::SheenColour` raw sRGB RGB.
+	float sheenRoughness = 1.0f;            ///< `TextureSlot::SheenRoughness` A roughness.
+	float transmission = 1.0f;              ///< `TextureSlot::Transmission` R fraction.
+	float thickness = 1.0f;                 ///< `TextureSlot::Thickness` G thickness.
+	float iridescence = 1.0f;               ///< `TextureSlot::Iridescence` R factor.
+	float iridescenceThickness = 0.5f;      ///< `TextureSlot::IridescenceThickness` G in `[0, 1]`.
+	glm::vec2 anisotropyDirection { 1.0f, 0.0f }; ///< `TextureSlot::Anisotropy` RG direction.
+	float anisotropyStrength = 1.0f;        ///< `TextureSlot::Anisotropy` B strength.
+	float specular = 1.0f;                  ///< `TextureSlot::Specular` A factor.
+	glm::vec3 specularColour { 1.0f, 1.0f, 1.0f }; ///< `TextureSlot::SpecularColour` raw sRGB RGB.
+};
+
 struct ExtendedSample {
 	/// @brief Clearcoat layer weight after its texture; `0` is no layer.
 	float clearcoat = 0.0f;
@@ -82,6 +109,10 @@ struct ExtendedSample {
 	float anisotropy = 0.0f;
 	/// @brief Anisotropy direction in radians.
 	float anisotropyRotation = 0.0f;
+	/// @brief Clearcoat tangent-space normal sample (decoded, `+z` out).
+	glm::vec3 clearcoatNormal { 0.0f, 0.0f, 1.0f };
+	/// @brief Clearcoat normal-map scale from `KHR_materials_clearcoat`.
+	float clearcoatNormalScale = 1.0f;
 	/// @brief The dielectric F0 the base lobe should use.
 	glm::vec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };
 
@@ -107,28 +138,45 @@ struct ExtendedSample {
 		sample.iridescenceIor = extensions.iridescenceIor;
 		sample.anisotropy = extensions.anisotropyStrength;
 		sample.anisotropyRotation = extensions.anisotropyRotation;
+		sample.clearcoatNormal = glm::vec3(0.0f, 0.0f, 1.0f);
+		sample.clearcoatNormalScale = extensions.clearcoatNormalScale;
 		sample.dielectricF0 = extensions.dielectricF0();
 		return sample;
 	}
 
 	/**
-	 * @brief Builds the sample from the factors and one packed extension texel.
+	 * @brief Builds the sample from the factors and one sample per named extension texture slot.
 	 * @param extensions The material's extension block.
-	 * @param texel `r` clearcoat, `g` clearcoat roughness, `b` transmission, `a` thickness.
+	 * @param samples The per-slot samples, in @ref ExtensionTextureSamples' channel contract.
 	 * @return The modulated sample.
-	 *
-	 * The packing is this tree's convention, stated here because it is the one thing a texture
-	 * cannot describe about itself: the four factors that have a map ride in one RGBA texel, the way
-	 * glTF's own extension textures are laid out.
 	 */
 	[[nodiscard]] static ExtendedSample from(const MaterialExtensions& extensions,
-											 const glm::fvec4& texel) noexcept
+											 const ExtensionTextureSamples& samples) noexcept
 	{
 		ExtendedSample sample = from(extensions);
-		sample.clearcoat *= Elv::Util::clamp01(texel.r);
-		sample.clearcoatRoughness *= Elv::Util::clamp01(texel.g);
-		sample.transmission *= Elv::Util::clamp01(texel.b);
-		sample.thickness *= std::max(texel.a, 0.0f);
+		sample.clearcoat *= Elv::Util::clamp01(samples.clearcoat);
+		sample.clearcoatRoughness *= Elv::Util::clamp01(samples.clearcoatRoughness);
+		sample.clearcoatNormal = samples.clearcoatNormal;
+		sample.sheenColour *= srgbToLinear(glm::max(samples.sheenColour, glm::vec3(0.0f)));
+		sample.sheenRoughness *= Elv::Util::clamp01(samples.sheenRoughness);
+		sample.transmission *= Elv::Util::clamp01(samples.transmission);
+		sample.thickness *= std::max(samples.thickness, 0.0f);
+		sample.iridescence *= Elv::Util::clamp01(samples.iridescence);
+		sample.iridescenceThickness =
+			glm::mix(extensions.iridescenceThicknessMinimum,
+					 extensions.iridescenceThicknessMaximum,
+					 Elv::Util::clamp01(samples.iridescenceThickness));
+		sample.anisotropy *= Elv::Util::clamp01(samples.anisotropyStrength);
+		if (glm::dot(samples.anisotropyDirection, samples.anisotropyDirection) > 1e-8f) {
+			sample.anisotropyRotation +=
+				std::atan2(samples.anisotropyDirection.y, samples.anisotropyDirection.x);
+		}
+		const float specularFactor = Elv::Util::clamp01(samples.specular);
+		const glm::vec3 specularColour =
+			glm::max(srgbToLinear(glm::max(samples.specularColour, glm::vec3(0.0f))),
+					 glm::vec3(0.0f));
+		sample.dielectricF0 = glm::min(
+			extensions.dielectricF0() * specularFactor * specularColour, glm::vec3(1.0f));
 		return sample;
 	}
 };
@@ -208,6 +256,54 @@ struct ExtendedSample {
 }
 
 
+/** @brief Per-channel IORs produced by `KHR_materials_dispersion`. */
+struct DispersionSample {
+	float red = 1.5f;   ///< Long wavelength (red) IOR.
+	float green = 1.5f; ///< Reference wavelength (green) IOR.
+	float blue = 1.5f;  ///< Short wavelength (blue) IOR.
+};
+
+/**
+ * @brief The per-wavelength IOR split a dispersion value asks for.
+ * @param ior The material's base IOR.
+ * @param dispersion `KHR_materials_dispersion` value (`20 / Abbe number`).
+ * @return Red/green/blue IORs around @p ior.
+ *
+ * The reference uses the Abbe definition `(n_D - 1) / V_d` as the F-to-C spread and distributes
+ * it symmetrically around the reference IOR: red below, blue above. That is the local
+ * approximation the screen-space refraction march offsets by; it is not a spectral path tracer.
+ */
+[[nodiscard]] inline DispersionSample dispersionIor(float ior, float dispersion) noexcept
+{
+	const float safeIor = std::max(ior, 1.0f);
+	const float safeDispersion = std::max(dispersion, 0.0f);
+	if (safeDispersion <= 0.0f) {
+		return DispersionSample { safeIor, safeIor, safeIor };
+	}
+	const float abbe = 20.0f / safeDispersion;
+	const float spread = (safeIor - 1.0f) / std::max(abbe, 1.0f);
+	return DispersionSample { safeIor - 0.5f * spread, safeIor, safeIor + 0.5f * spread };
+}
+
+/**
+ * @brief Anisotropic GGX distribution, the stretched-highlight lobe.
+ * @param nDotH Cosine between the shading normal and the half-vector.
+ * @param hDotT Half-vector component along the anisotropic tangent.
+ * @param hDotB Half-vector component along the anisotropic bitangent.
+ * @param alphaT Tangent-direction roughness (GGX alpha).
+ * @param alphaB Bitangent-direction roughness (GGX alpha).
+ * @return The distribution value.
+ */
+[[nodiscard]] inline float distributionGgxAnisotropic(float nDotH, float hDotT, float hDotB,
+													   float alphaT, float alphaB) noexcept
+{
+	const float at = std::max(alphaT, 1e-4f);
+	const float ab = std::max(alphaB, 1e-4f);
+	const float denominator = (hDotT * hDotT) / (at * at) + (hDotB * hDotB) / (ab * ab) +
+							  nDotH * nDotH;
+	return 1.0f / (kPi * at * ab * denominator * denominator);
+}
+
 /**
  * @brief The extended surface function: `shadePbr` plus the extension lobes.
  * @param surface The fragment's inputs (albedo already includes the base-colour product).
@@ -252,15 +348,19 @@ struct ExtendedSample {
 
 	glm::vec3 radiance = shadePbr(base, lights, sample);
 
-	// 3 and 4 need a lit fragment; a back-facing light contributes nothing to either lobe.
+	// 3, 4 and 5 need a lit fragment; a back-facing light contributes nothing to a lobe.
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
 	if (nDotL > 0.0f && extended.clearcoat > 0.0f) {
+		SurfaceInputs coatSurface = surface;
+		coatSurface.normalSample = extended.clearcoatNormal;
+		coatSurface.normalScale = surface.normalScale * extended.clearcoatNormalScale;
+		const glm::fvec3 coatN = shadingNormal(coatSurface);
 		const glm::fvec3 v = glm::normalize(surface.viewDirection);
 		const glm::fvec3 h = glm::normalize(v + l);
-		const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
-		const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
+		const float nDotH = Elv::Util::clamp01(glm::dot(coatN, h));
+		const float nDotV = Elv::Util::clamp01(glm::dot(coatN, v));
 		const float vDotH = Elv::Util::clamp01(glm::dot(v, h));
 		const float alpha = ggxAlpha(extended.clearcoatRoughness);
 		const float d = distributionGgx(nDotH, alpha);
@@ -275,6 +375,41 @@ struct ExtendedSample {
 		const float rim = std::pow(1.0f - nDotL, 5.0f);
 		const float shadow = Elv::Util::clamp01(surface.shadow);
 		radiance += extended.sheenColour * (rim * nDotL * shadow) * lights.directional.colour;
+	}
+	const float anisotropyStrength = Elv::Util::clamp01(extended.anisotropy);
+	if (nDotL > 0.0f && anisotropyStrength > 0.0f) {
+		// The stretched-highlight lobe: anisotropic GGX on a rotated tangent frame. It is added
+		// beside the isotropic base lobe in the reference so the two stay independently testable.
+		glm::fvec3 tangent = surface.tangent - n * glm::dot(n, surface.tangent);
+		if (glm::dot(tangent, tangent) < 1e-8f) {
+			const glm::fvec3 helper = std::abs(n.y) < 0.999f
+				? glm::fvec3(0.0f, 1.0f, 0.0f) : glm::fvec3(1.0f, 0.0f, 0.0f);
+			tangent = glm::cross(helper, n);
+		}
+		tangent = glm::normalize(tangent);
+		const glm::fvec3 bitangent = glm::normalize(glm::cross(n, tangent));
+		const float rotation = extended.anisotropyRotation;
+		const float c = std::cos(rotation);
+		const float s = std::sin(rotation);
+		const glm::fvec3 t = tangent * c + bitangent * s;
+		const glm::fvec3 b = -tangent * s + bitangent * c;
+		const glm::fvec3 v = glm::normalize(surface.viewDirection);
+		const glm::fvec3 h = glm::normalize(v + l);
+		const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
+		const float nDotV = Elv::Util::clamp01(glm::dot(n, v));
+		const float vDotH = Elv::Util::clamp01(glm::dot(v, h));
+		const float alpha = ggxAlpha(material.roughness);
+		const float alphaT = std::max(alpha * (1.0f - 0.75f * anisotropyStrength), 1e-3f);
+		const float alphaB = std::max(alpha * (1.0f + 0.75f * anisotropyStrength), 1e-3f);
+		const float d = distributionGgxAnisotropic(nDotH, glm::dot(h, t), glm::dot(h, b),
+													alphaT, alphaB);
+		const float vis = visibilitySmithGgx(nDotV, nDotL, std::max(alphaT, alphaB));
+		const float fresnelPower = std::pow(1.0f - vDotH, 5.0f);
+		const glm::fvec3 f =
+			sample.dielectricF0 + (glm::fvec3(1.0f) - sample.dielectricF0) * fresnelPower;
+		const float shadow = Elv::Util::clamp01(surface.shadow);
+		radiance += anisotropyStrength * d * vis * f * (nDotL * shadow)
+					* lights.directional.colour;
 	}
 	return radiance * volumeTransmittance(extended);
 }

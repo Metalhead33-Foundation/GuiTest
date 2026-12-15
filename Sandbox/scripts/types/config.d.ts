@@ -22,6 +22,7 @@ export interface GameSection {
 export interface GraphicsSection {
     readonly sRenderer?: string;
     readonly uTextureSize?: number;
+    readonly sAntiAliasing?: string;
 }
 
 export interface Configuration {

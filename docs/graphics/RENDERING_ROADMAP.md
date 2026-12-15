@@ -304,9 +304,10 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
      hand-written file describe one material with one set of fields.
    - The complete core and extension matrix (fields, texture channels, current import/reference/
      shader status, descriptor slots still missing, and the no-ray-tracing policy) is in
-     [`MATERIALS.md`](MATERIALS.md) §5.1. In short: factors and a CPU reference exist for the
-     extension families, while glTF import, named extension texture slots, the forward shader
-     and the screen-space transmission/refraction passes are still open.
+     [`MATERIALS.md`](MATERIALS.md) §5.1. In short: factors, named extension texture slots
+     (`TextureSlotCount = 18`), `textureSlot` `.lss` authoring, glTF import, the `Ior` feature bit
+     and the reference/forward shading lobes have landed; the bounded screen-space
+     transmission/refraction/dispersion march remains the next pass.
 
 ### 5.3 Shadows
 
@@ -404,8 +405,11 @@ shadow filter.
 **What must be measured before choosing:** a static-camera vs translating-camera vs
 rotating-camera capture set on `ABeautifulGame`/a small Sample Asset and Sponza, with shadow
 edge flicker area, min/max coverage over time, and frame time; the result should select the
-combination of resolution, bias, filter and optional temporal accumulation. Nothing in this
-paragraph changes the current implementation.
+combination of resolution, bias, filter and optional temporal accumulation. The CPU metric half
+is placed as `Gfx::measureShadowStability` (`GFX/LteShadowStability.hpp`, `[shadow][stability]`):
+it turns a luma frame sequence into edge flicker pixels/area, min/max/mean shadow coverage and
+mean temporal range, so the capture comparison has one checked definition. The current sampling
+implementation is unchanged until those numbers select a combination.
 
 ### 5.4 Ambient occlusion and reflections
 
@@ -584,17 +588,19 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   (`1 - luma`) so shadows get more grain than highlights, and it is the cheapest way to hide
   8-bit banding and hashed-alpha noise. `GradeSettings::shade` is the per-pixel CPU reference and
   `[grading][grain]` pins the amplitude, animation and zero-strength bypass.
-- **Anti-aliasing** - *Tier 2, and a prerequisite for two other items.* Kaldi has both halves of
-  MSAA - a multisampled image creation op and `OpResolveImage2D` - but no Lotte pass records
-  either, so deciding whether the scene renders multisampled and resolves into the post chain
-  is part of the `RenderTarget` seam (§3.2), not a separate feature. Without MSAA the chain ends
-  in a **one-pass morphological resolve** (`Gfx::SmaaPass`, `Shaders/smaa.frag.hlsl`): it finds
-  the largest luma contrast in a 3x3 neighbourhood and blends towards that neighbour by at most
-  `maxBlend`, and a flat neighbourhood is left bit for bit alone. That is MLAA's single-pass form,
-  not full SMAA - SMAA's precomputed area/search textures are three passes and a quality tier -
-  and the CPU reference (`Gfx::smaaResolve`) pins both properties. TAA is what makes hashed alpha
-  and SSR presentable, so it remains the price of entry for the two techniques above; its jitter
-  sequence is placed as `Gfx::haltonJitter` (§10), and the history buffer is what is missing.
+- **Anti-aliasing** - *FXAA opt-in, plus the existing one-pass morphological resolve.* The chain
+  can record `AntialiasMode::None`, `AntialiasMode::Smaa` (the original morphological pass:
+  `Gfx::SmaaPass`, `Shaders/smaa.frag.hlsl`, CPU reference `Gfx::smaaResolve`) or
+  `AntialiasMode::Fxaa` (`Gfx::FxaaPass`, `Shaders/fxaa.frag.hlsl`, CPU reference
+  `Gfx::fxaaResolve`). FXAA is the requested cheap luma-edge filter: it compares the centre with
+  its four cardinal neighbours, classifies the edge axis from the second difference and blends
+  toward the stronger neighbour by `clamp01(difference / range) * maxBlend`; flat or sub-threshold
+  neighbourhoods are preserved bit for bit. It is selectable from the Sandbox Graphics page as
+  `[Graphics] sAntiAliasing` (`off`/`fxaa`, default `off` as an opt-in) and is applied when a
+  scene starts. MSAA/SSAA/TAA remain deferred: Kaldi has the multisample image and resolve ops,
+  but Lotte has no multisampled `RenderTarget` pass yet (§3.2). TAA is still the prerequisite for
+  hashed alpha/SSR; its jitter sequence is `Gfx::haltonJitter` (§10), and the history buffer is
+  missing.
 
 ### 5.8 Geometry, scale and picking
 
@@ -999,8 +1005,8 @@ reason.
 | normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | the forward shader applies the normal map with a tangent/derivative frame; parallax remains separate |
 | texture mipmaps and quality (§5.1) | `TextureUploadOptions`, backend `GenerateTextureMipmaps`, `[Graphics] uTextureSize` | `[forwardpass]`, headless asset run | texture compression and a streaming policy beyond the decoded-size cap |
 | parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialExtensions.hpp`, `LteMaterialModel.hpp`) | `[extensions][parallax]` | steep-parallax/POM marches, shell layers, and patch topology in `MeshData` for displacement |
-| BSDF beyond metallic-roughness (§5.2) | `MaterialExtensions`, `MaterialFeature`, `ExtendedSample`, `shadeExtended`, `thinFilmTint`, `volumeTransmittance` (`LteMaterialModel.hpp`, `LteMaterialExtensions.hpp`) | `[material][extensions]`, `[extensions][shading]` | anisotropy and dispersion are carried as data but **not shaded** - each is a separate lobe, and the header says so |
-| the descriptor language (§5.2, §5.10) | `SurfaceScript::extensions` and the `clearcoat`/`sheen`/`transmission`/`volume`/`ior`/`iridescence`/`anisotropy`/`dispersion`/`specular`/`parallax` directives, with their writer | `[material][surface]` | nothing: the language round-trips what the model can carry |
+| BSDF beyond metallic-roughness (§5.2) | `MaterialExtensions`, `MaterialFeature` (including `Ior`), `ExtensionTextureSamples`, `shadeExtended`, `thinFilmTint`, `volumeTransmittance`, `dispersionIor`, `distributionGgxAnisotropic` (`LteMaterialModel.hpp`, `LteMaterialExtensions.hpp`) | `[material][extensions]`, `[extensions][shading]` | the bounded screen-space transmission/refraction/dispersion march is the next pass; anisotropy, clearcoat normal, sheen, transmission, volume and iridescence lobes are shaded in the reference and forward shader |
+| the descriptor language (§5.2, §5.10) | `SurfaceScript::extensions`, `SurfaceScript::textures` (18 named slots), core factor directives and the `textureSlot <slot> { ... }` authoring blocks, with their canonical writer | `[material][script]` | per-binding GPU sampler selection is model-complete; the forward shader currently binds the shared material sampler for the extension slots |
 | point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader now has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light |
 | area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` (`Material/LteLighting.hpp`) + forward area loop | `[lighting][area]` | the 64x64 LTC matrix tables (offline data); the rendered specular half is the representative-point approximation |
 | IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `Gfx::SkyboxPass`, forward environment cube binding | `[ibl]` | the offline prefilter/irradiance convolution and BRDF LUT (Euphemy's job); runtime sampling of the skybox mips is rendered |

@@ -95,11 +95,12 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphDDS.hpp` / `.cpp` | DDS **decode only**: legacy and DX10 headers, BC1-BC7 including the sRGB variants, arrays, cubemaps, volumes; `inspect()` reports the layout before a byte of payload is read |
 | `EuphPKM.hpp` / `.cpp` | PKM reader for ETC1/ETC2/EAC: twelve-byte big-endian header, and the version 2 level table that carries a mip chain |
 | `EuphASTC.hpp` / `.cpp` | Stand-alone `.astc` reader: the header names its own block footprint (fourteen legal 2D shapes); sRGB is a decode parameter because the container does not record it |
+| `EuphKTX2.hpp` / `.cpp` | KTX 2.0 container reader: validated header/level index/DFD/KVD, schemes 0/2/3 (none/Zstd/ZLIB), direct GPU and uncompressed formats, mips/arrays/cubemaps; BasisLZ and ETC1S/UASTC are refused by name |
 | `EuphImageType.hpp` | The format enum **and** the block table: BCn/ETC/EAC/ASTC ids, `blockCompressionLayout()`, `compressedLevelByteSize()`, `isBlockCompressed()`, `isSrgbFormat()` - one source of truth for the readers, the backends and the tests |
 
-KTX 2.0 and `KHR_texture_basisu` are **not implemented**: there is no KTX2 reader, no DFD or
-Basis Universal transcoder in Euphemy, and no Basis format in `EuphImageType.hpp`; see
-`docs/graphics/TEXTURE_COMPRESSION.md` §4 for the container/transcode gap.
+KTX 2.0's **container** is implemented (`EuphKTX2.hpp`); the Basis Universal **transcoder**
+(ETC1S/UASTC/BasisLZ) and `KHR_texture_basisu` are not: there is no Basis format in
+`EuphImageType.hpp`. See `docs/graphics/TEXTURE_COMPRESSION.md` §4 for the split.
 
 ### `Media/Audio/` - audio codecs and DSP primitives
 

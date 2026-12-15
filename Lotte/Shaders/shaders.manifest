@@ -36,6 +36,7 @@ bloom.prefilter     hlsl      fragment   main   bloom_prefilter.frag.hlsl
 bloom.downsample    hlsl      fragment   main   bloom_downsample.frag.hlsl
 bloom.combine       hlsl      fragment   main   bloom_combine.frag.hlsl
 smaa.resolve        hlsl      fragment   main   smaa.frag.hlsl
+fxaa.resolve        hlsl      fragment   main   fxaa.frag.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.frag           hlsl      fragment   main   ssao.frag.hlsl

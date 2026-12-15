@@ -502,3 +502,96 @@ TEST_CASE("A GLB container imports like its JSON", "[gltf][glb]")
 }
 
 
+
+TEST_CASE("glTF material extensions import factors, textures and defaults", "[gltf][material]")
+{
+	const std::string document = R"json({
+  "asset": { "version": "2.0" },
+  "extensionsUsed": [
+    "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission",
+    "KHR_materials_volume", "KHR_materials_iridescence", "KHR_materials_anisotropy",
+    "KHR_materials_dispersion", "KHR_materials_ior", "KHR_materials_specular"
+  ],
+  "images": [ { "uri": "t.png" } ],
+  "textures": [ { "source": 0 } ],
+  "materials": [ {
+    "name": "Extended",
+    "extensions": {
+      "KHR_materials_clearcoat": {
+        "clearcoatFactor": 0.8, "clearcoatTexture": { "index": 0 },
+        "clearcoatRoughnessFactor": 0.2, "clearcoatRoughnessTexture": { "index": 0 },
+        "clearcoatNormalTexture": { "index": 0, "scale": 0.6 }
+      },
+      "KHR_materials_sheen": {
+        "sheenColorFactor": [0.2, 0.1, 0.05], "sheenColorTexture": { "index": 0 },
+        "sheenRoughnessFactor": 0.4, "sheenRoughnessTexture": { "index": 0 }
+      },
+      "KHR_materials_transmission": {
+        "transmissionFactor": 0.9, "transmissionTexture": { "index": 0 }
+      },
+      "KHR_materials_volume": {
+        "thicknessFactor": 2.0, "thicknessTexture": { "index": 0 },
+        "attenuationDistance": 5.0, "attenuationColor": [0.9, 0.8, 0.7]
+      },
+      "KHR_materials_ior": { "ior": 1.33 },
+      "KHR_materials_iridescence": {
+        "iridescenceFactor": 0.5, "iridescenceTexture": { "index": 0 },
+        "iridescenceIor": 1.4, "iridescenceThicknessMinimum": 120,
+        "iridescenceThicknessMaximum": 320, "iridescenceThicknessTexture": { "index": 0 }
+      },
+      "KHR_materials_anisotropy": {
+        "anisotropyStrength": 0.7, "anisotropyRotation": 0.4,
+        "anisotropyTexture": { "index": 0 }
+      },
+      "KHR_materials_dispersion": { "dispersion": 0.15 },
+      "KHR_materials_specular": {
+        "specularFactor": 0.5, "specularTexture": { "index": 0 },
+        "specularColorFactor": [0.9, 0.8, 0.7], "specularColorTexture": { "index": 0 }
+      }
+    }
+  } ]
+})json";
+	const auto result = Lotte::Asset::importGltfText(document, "extensions");
+	REQUIRE(result.ok());
+	REQUIRE(result.asset.materials.size() == 1);
+	const auto& material = result.asset.materials.front();
+	const auto& ext = material.extensions;
+	CHECK(ext.clearcoatFactor == Catch::Approx(0.8f));
+	CHECK(ext.clearcoatRoughness == Catch::Approx(0.2f));
+	CHECK(ext.clearcoatNormalScale == Catch::Approx(0.6f));
+	CHECK(ext.sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
+	CHECK(ext.sheenRoughness == Catch::Approx(0.4f));
+	CHECK(ext.transmissionFactor == Catch::Approx(0.9f));
+	CHECK(ext.thicknessFactor == Catch::Approx(2.0f));
+	CHECK(ext.attenuationDistance == Catch::Approx(5.0f));
+	CHECK(ext.attenuationColour == glm::vec3(0.9f, 0.8f, 0.7f));
+	CHECK(ext.ior == Catch::Approx(1.33f));
+	CHECK(ext.iridescenceFactor == Catch::Approx(0.5f));
+	CHECK(ext.iridescenceIor == Catch::Approx(1.4f));
+	CHECK(ext.iridescenceThicknessMinimum == Catch::Approx(120.0f));
+	CHECK(ext.iridescenceThicknessMaximum == Catch::Approx(320.0f));
+	CHECK(ext.anisotropyStrength == Catch::Approx(0.7f));
+	CHECK(ext.anisotropyRotation == Catch::Approx(0.4f));
+	CHECK(ext.dispersion == Catch::Approx(0.15f));
+	CHECK(ext.specularFactor == Catch::Approx(0.5f));
+	CHECK(ext.specularColourFactor == glm::vec3(0.9f, 0.8f, 0.7f));
+	CHECK(ext.has(Lotte::Material::MaterialFeature::Clearcoat));
+	CHECK(ext.has(Lotte::Material::MaterialFeature::Ior));
+
+	const auto bound = [&material](Lotte::Material::TextureSlot slot) {
+		return Lotte::Material::textureAt(material, slot).isBound();
+	};
+	CHECK(bound(Lotte::Material::TextureSlot::Clearcoat));
+	CHECK(bound(Lotte::Material::TextureSlot::ClearcoatRoughness));
+	CHECK(bound(Lotte::Material::TextureSlot::ClearcoatNormal));
+	CHECK(bound(Lotte::Material::TextureSlot::SheenColour));
+	CHECK(bound(Lotte::Material::TextureSlot::SheenRoughness));
+	CHECK(bound(Lotte::Material::TextureSlot::Transmission));
+	CHECK(bound(Lotte::Material::TextureSlot::Thickness));
+	CHECK(bound(Lotte::Material::TextureSlot::Iridescence));
+	CHECK(bound(Lotte::Material::TextureSlot::IridescenceThickness));
+	CHECK(bound(Lotte::Material::TextureSlot::Anisotropy));
+	CHECK(bound(Lotte::Material::TextureSlot::Specular));
+	CHECK(bound(Lotte::Material::TextureSlot::SpecularColour));
+}
+

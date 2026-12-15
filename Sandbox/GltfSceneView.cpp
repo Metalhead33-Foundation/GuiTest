@@ -406,12 +406,14 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 
 std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& context,
 	Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
-	std::uint32_t textureLimit, const SceneDescription& scene)
+	std::uint32_t textureLimit, const SceneDescription& scene,
+	Lotte::Gfx::AntialiasMode antialias)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
+	view->antialias_ = antialias;
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
 	if (view->textureLimit_ > 1024u) {
@@ -436,6 +438,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = width;
 	hdrDescription.height = height;
+	hdrDescription.antialias = view->antialias_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
@@ -667,12 +670,25 @@ struct GltfSceneView::MaterialTextures {
 	Euph::Asset::AssetId normal = 0;
 	Euph::Asset::AssetId occlusion = 0;
 	Euph::Asset::AssetId emissive = 0;
+	Euph::Asset::AssetId clearcoat = 0;
+	Euph::Asset::AssetId clearcoatRoughness = 0;
+	Euph::Asset::AssetId clearcoatNormal = 0;
+	Euph::Asset::AssetId sheenColour = 0;
+	Euph::Asset::AssetId sheenRoughness = 0;
+	Euph::Asset::AssetId transmission = 0;
+	Euph::Asset::AssetId thickness = 0;
+	Euph::Asset::AssetId iridescence = 0;
+	Euph::Asset::AssetId iridescenceThickness = 0;
+	Euph::Asset::AssetId anisotropy = 0;
+	Euph::Asset::AssetId specular = 0;
+	Euph::Asset::AssetId specularColour = 0;
 };
 
 struct GltfSceneView::MaterialDraw {
 	std::unique_ptr<MeshData> mesh;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> uploaded;
 	Lotte::Material::SurfaceConstants surface;
+	Lotte::Gfx::MaterialExtensionUniforms extensions;
 	glm::fvec4 baseColour { 1.0f, 1.0f, 1.0f, 1.0f };
 	Lotte::Material::RenderState state;
 	MaterialTextures textures;
@@ -1033,6 +1049,31 @@ void GltfSceneView::createDrawsAndBuildUnits()
 					Lotte::Material::TextureSlot::Occlusion);
 				draw->textures.emissive = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::Emissive);
+				draw->textures.clearcoat = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::Clearcoat);
+				draw->textures.clearcoatRoughness = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::ClearcoatRoughness);
+				draw->textures.clearcoatNormal = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::ClearcoatNormal);
+				draw->textures.sheenColour = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::SheenColour);
+				draw->textures.sheenRoughness = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::SheenRoughness);
+				draw->textures.transmission = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::Transmission);
+				draw->textures.thickness = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::Thickness);
+				draw->textures.iridescence = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::Iridescence);
+				draw->textures.iridescenceThickness = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::IridescenceThickness);
+				draw->textures.anisotropy = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::Anisotropy);
+				draw->textures.specular = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::Specular);
+				draw->textures.specularColour = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::SpecularColour);
+				draw->extensions = Lotte::Gfx::materialExtensionUniforms(material.extensions);
 			}
 			slot = draws_.size();
 			draws_.push_back(std::move(draw));
@@ -2195,6 +2236,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = static_cast<std::uint16_t>(targetSize.x);
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
+	hdrDescription.antialias = antialias_;
 	hdrDescription.aoEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
@@ -2523,6 +2565,19 @@ void GltfSceneView::render()
 		textures.normal = handleFor(draw.textures.normal);
 		textures.occlusion = handleFor(draw.textures.occlusion);
 		textures.emissive = handleFor(draw.textures.emissive);
+		textures.clearcoat = handleFor(draw.textures.clearcoat);
+		textures.clearcoatRoughness = handleFor(draw.textures.clearcoatRoughness);
+		textures.clearcoatNormal = handleFor(draw.textures.clearcoatNormal);
+		textures.sheenColour = handleFor(draw.textures.sheenColour);
+		textures.sheenRoughness = handleFor(draw.textures.sheenRoughness);
+		textures.transmission = handleFor(draw.textures.transmission);
+		textures.thickness = handleFor(draw.textures.thickness);
+		textures.iridescence = handleFor(draw.textures.iridescence);
+		textures.iridescenceThickness = handleFor(draw.textures.iridescenceThickness);
+		textures.anisotropy = handleFor(draw.textures.anisotropy);
+		textures.specular = handleFor(draw.textures.specular);
+		textures.specularColour = handleFor(draw.textures.specularColour);
+		pass_.setExtensions(draw.extensions);
 			if (!stateKnown_ || !(lastState_ == draw.state)) {
 				applyMaterialState(commands, draw.state,
 					context_->resources().conventions().frontFace(

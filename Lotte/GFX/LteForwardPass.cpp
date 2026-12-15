@@ -37,6 +37,16 @@ bool sameSurface(const Material::SurfaceConstants& left,
 		   left.surfaceParameters == right.surfaceParameters && left.emissive == right.emissive;
 }
 
+bool sameExtensions(const MaterialExtensionUniforms& left,
+					const MaterialExtensionUniforms& right) noexcept
+{
+	return left.clearcoat == right.clearcoat && left.sheen == right.sheen &&
+		   left.transmission == right.transmission && left.attenuation == right.attenuation &&
+		   left.iridescence == right.iridescence && left.anisotropy == right.anisotropy &&
+		   left.specular == right.specular && left.surface == right.surface &&
+		   left.features == right.features;
+}
+
 } // namespace
 
 /**
@@ -59,7 +69,7 @@ struct ForwardPass::Layout {
 	 * same slot into one binding whose stage mask is the union - so "vertex and fragment" is spelled
 	 * as two rows, not as a mask the vocabulary does not have.
 	 */
-	std::array<Kld::UniformBufferBindingLayout, 4> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 5> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 										  Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
@@ -68,6 +78,8 @@ struct ForwardPass::Layout {
 			1, static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 2, static_cast<std::uint32_t>(sizeof(PunctualLightBlock)),
+										  Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(MaterialExtensionUniforms)),
 										  Kld::ShaderStage::Fragment },
 	} };
 	/**
@@ -78,7 +90,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 17> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 29> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -121,6 +133,19 @@ struct ForwardPass::Layout {
 										   Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 16, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
+		// Named extension texture slots: one binding per TextureSlot beyond the core five.
+		Kld::SampledTextureBindingLayout { 17, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 18, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 19, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 20, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 21, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 22, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 23, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 24, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 25, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 26, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 27, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 28, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 7> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
@@ -160,6 +185,28 @@ struct ForwardPass::Layout {
 	/// @brief The layout the pipeline is created with.
 	Kld::PipelineBindingLayout binding {};
 };
+
+MaterialExtensionUniforms materialExtensionUniforms(
+	const Material::MaterialExtensions& extensions) noexcept
+{
+	MaterialExtensionUniforms values;
+	values.clearcoat = glm::fvec4(extensions.clearcoatFactor, extensions.clearcoatRoughness,
+								  extensions.clearcoatNormalScale, 0.0f);
+	values.sheen = glm::fvec4(extensions.sheenColourFactor, extensions.sheenRoughness);
+	values.transmission = glm::fvec4(extensions.transmissionFactor, extensions.thicknessFactor,
+									 extensions.attenuationDistance,
+									 extensions.iridescenceFactor);
+	values.attenuation = glm::fvec4(extensions.attenuationColour, 0.0f);
+	values.iridescence = glm::fvec4(extensions.iridescenceIor,
+									extensions.iridescenceThicknessMinimum,
+									extensions.iridescenceThicknessMaximum, 0.0f);
+	values.anisotropy = glm::fvec4(extensions.anisotropyStrength, extensions.anisotropyRotation,
+								   0.0f, 0.0f);
+	values.specular = glm::fvec4(extensions.specularFactor, extensions.specularColourFactor);
+	values.surface = glm::fvec4(extensions.ior, extensions.dispersion, 0.0f, 0.0f);
+	values.features = glm::uvec4(extensions.features(), 0u, 0u, 0u);
+	return values;
+}
 
 FrameUniforms frameUniformsOf(const Camera& camera, const Material::LightSet& lights) noexcept
 {
@@ -254,6 +301,7 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// A zero-light block is the steady-state default for callers that never set one (the floor
 	// scene), and it gives every draw a valid `b2` binding.
 	pass.uploadLights(PunctualLightBlock {});
+	pass.uploadExtensions(MaterialExtensionUniforms {});
 	return pass;
 }
 
@@ -287,6 +335,23 @@ void ForwardPass::uploadSurface(const Material::SurfaceConstants& surface)
 void ForwardPass::setLights(const PunctualLightBlock& lights)
 {
 	uploadLights(lights);
+}
+
+void ForwardPass::setExtensions(const MaterialExtensionUniforms& extensions)
+{
+	uploadExtensions(extensions);
+}
+
+void ForwardPass::uploadExtensions(const MaterialExtensionUniforms& extensions)
+{
+	if (hasExtensions_ && sameExtensions(lastExtensions_, extensions))
+		return;
+	extensionsData_ = std::make_shared<MaterialExtensionUniforms>(extensions);
+	extensionsBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(MaterialExtensionUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, extensionsData_.get(), extensionsData_);
+	lastExtensions_ = extensions;
+	hasExtensions_ = true;
 }
 
 void ForwardPass::uploadLights(const PunctualLightBlock& lights)
@@ -458,6 +523,40 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		whiteTexture(textures.occlusion),
 		blackTexture(textures.emissive),
 	};
+	const auto halfGrayTexture = [&](Kld::HandleId texture) {
+		if (texture != 0)
+			return texture;
+		if (!halfGrayFallback_) {
+			static const std::array<std::uint8_t, 4> gray { 128u, 128u, 128u, 255u };
+			halfGrayFallback_.emplace(factory_->createTexture2D(
+				Kld::TextureFormat::RGBA8U, 1, 1, gray.data()));
+		}
+		return halfGrayFallback_->id();
+	};
+	const auto anisotropyTexture = [&](Kld::HandleId texture) {
+		if (texture != 0)
+			return texture;
+		if (!anisotropyFallback_) {
+			static const std::array<std::uint8_t, 4> direction { 255u, 128u, 255u, 255u };
+			anisotropyFallback_.emplace(factory_->createTexture2D(
+				Kld::TextureFormat::RGBA8U, 1, 1, direction.data()));
+		}
+		return anisotropyFallback_->id();
+	};
+	const std::array<Kld::HandleId, 12> extensionMaps {
+		whiteTexture(textures.clearcoat),
+		whiteTexture(textures.clearcoatRoughness),
+		flatNormalTexture(textures.clearcoatNormal),
+		whiteTexture(textures.sheenColour),
+		whiteTexture(textures.sheenRoughness),
+		whiteTexture(textures.transmission),
+		whiteTexture(textures.thickness),
+		whiteTexture(textures.iridescence),
+		halfGrayTexture(textures.iridescenceThickness),
+		anisotropyTexture(textures.anisotropy),
+		whiteTexture(textures.specular),
+		whiteTexture(textures.specularColour),
+	};
 	// The cluster map also has a fallback that must be created outside the render pass.
 	const Kld::HandleId cluster = clusterTexture_ != 0 ? clusterTexture_ : blackTexture(0);
 
@@ -497,6 +596,11 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		commands.push({ Kld::Opcode::BindSampler,
 			{ .opBindSampler = { slot + 1u, baseSampler_.id() } } });
 	}
+	for (std::uint32_t slot = 0; slot < extensionMaps.size(); ++slot) {
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 17u + slot, extensionMaps[slot],
+								 Kld::TextureBindingType::Texture2D } } });
+	}
 	// Environment cubemap (slot 10) and its sampler (slot 6). A zero handle binds the pass's
 	// black cube; `environmentParameters.x` selects the fallback term, so the fetch is still valid.
 	const Kld::HandleId environment = environmentTexture_ != 0
@@ -527,6 +631,10 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 					{ .opBindUniformBuffer = { 2, lightsBuffer_.id(), 0,
 									   static_cast<std::uint32_t>(
 										   sizeof(PunctualLightBlock)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 3, extensionsBuffer_.id(), 0,
+									   static_cast<std::uint32_t>(
+										   sizeof(MaterialExtensionUniforms)) } } });
 	if (palette != nullptr) {
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 						{ .opBindStorageBuffer = { 0, palette->bufferHandle(), 0,

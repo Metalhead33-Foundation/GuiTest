@@ -78,6 +78,7 @@
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -100,7 +101,48 @@ struct MaterialTextureHandles {
 	Kld::HandleId normal = 0;
 	Kld::HandleId occlusion = 0;
 	Kld::HandleId emissive = 0;
+	Kld::HandleId clearcoat = 0;
+	Kld::HandleId clearcoatRoughness = 0;
+	Kld::HandleId clearcoatNormal = 0;
+	Kld::HandleId sheenColour = 0;
+	Kld::HandleId sheenRoughness = 0;
+	Kld::HandleId transmission = 0;
+	Kld::HandleId thickness = 0;
+	Kld::HandleId iridescence = 0;
+	Kld::HandleId iridescenceThickness = 0;
+	Kld::HandleId anisotropy = 0;
+	Kld::HandleId specular = 0;
+	Kld::HandleId specularColour = 0;
 };
+
+/**
+ * @brief The extension factors the forward fragment shader reads, in its `b3` block layout.
+ *
+ * The factors travel separately from `Material::SurfaceConstants` so the base block stays the
+ * pinned 64-byte layout. The texture *channels* are sampled from the named slots directly; these
+ * values are the factors and ranges that modulate them.
+ */
+struct MaterialExtensionUniforms {
+	glm::fvec4 clearcoat { 0.0f, 0.0f, 1.0f, 0.0f };      ///< factor, roughness, normal scale, unused
+	glm::fvec4 sheen { 0.0f, 0.0f, 0.0f, 0.0f };          ///< colour rgb, roughness
+	glm::fvec4 transmission { 0.0f, 0.0f, 0.0f, 0.0f };   ///< transmission, thickness, attenuationDistance, iridescence
+	glm::fvec4 attenuation { 1.0f, 1.0f, 1.0f, 0.0f };    ///< attenuation colour rgb, unused
+	glm::fvec4 iridescence { 1.3f, 100.0f, 400.0f, 0.0f };///< ior, thickness min, thickness max, unused
+	glm::fvec4 anisotropy { 0.0f, 0.0f, 0.0f, 0.0f };     ///< strength, rotation, unused, unused
+	glm::fvec4 specular { 1.0f, 1.0f, 1.0f, 1.0f };       ///< factor, colour rgb
+	glm::fvec4 surface { 1.5f, 0.0f, 0.0f, 0.0f };        ///< ior, dispersion, unused, unused
+	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
+};
+static_assert(sizeof(MaterialExtensionUniforms) == 144,
+			  "MaterialExtensionUniforms must stay one 144-byte std140 uniform block");
+
+/**
+ * @brief Packs a material's extension block into the forward shader's factor block.
+ * @param extensions Extension block to pack.
+ * @return The uniform values, including the derived feature mask.
+ */
+[[nodiscard]] MH_LOTTE_API MaterialExtensionUniforms materialExtensionUniforms(
+	const Material::MaterialExtensions& extensions) noexcept;
 
 /**
  * @brief One punctual light as the fragment shader consumes it.
@@ -321,6 +363,14 @@ public:
 	 * keeps the vertex and fragment `FrameConstants` layouts identical.
 	 */
 	void setLights(const PunctualLightBlock& lights);
+	/**
+	 * @brief Selects the extension factor block used by subsequent draws.
+	 * @param extensions Factors and feature mask for the next material.
+	 *
+	 * The block is uploaded only when its values change, the same policy as the frame and surface
+	 * blocks, and a zero block leaves every extension inert.
+	 */
+	void setExtensions(const MaterialExtensionUniforms& extensions);
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipelineHandle_.id(); }
 	/** @brief The per-frame uniform buffer bound at slot 0. */
@@ -480,6 +530,8 @@ private:
 	void uploadSurface(const Material::SurfaceConstants& surface);
 	/// @brief Rebuilds the punctual-light buffer when @p lights differs from the last upload.
 	void uploadLights(const PunctualLightBlock& lights);
+	/// @brief Rebuilds the extension-factor buffer when it changed.
+	void uploadExtensions(const MaterialExtensionUniforms& extensions);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
 	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
@@ -514,6 +566,14 @@ private:
 	std::shared_ptr<PunctualLightBlock> lightsData_;
 	bool hasLights_ = false;
 	PunctualLightBlock lastLights_ {};
+	/// @brief The separate extension-factor block at binding 3.
+	Buffer extensionsBuffer_;
+	std::shared_ptr<MaterialExtensionUniforms> extensionsData_;
+	bool hasExtensions_ = false;
+	MaterialExtensionUniforms lastExtensions_ {};
+	/// @brief Neutral fallbacks for the iridescence-thickness and anisotropy slots.
+	std::optional<Texture> halfGrayFallback_;
+	std::optional<Texture> anisotropyFallback_;
 	bool hasFrame_ = false;
 	bool hasSurface_ = false;
 	FrameUniforms lastFrame_ {};

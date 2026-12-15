@@ -9,6 +9,7 @@
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteShadowStability.hpp>
 #include <algorithm>
 #include <vector>
 
@@ -289,3 +290,50 @@ TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][l
 	CHECK(coverage < 1.0f);
 	CHECK(coverage == Catch::Approx(0.75f));
 }
+
+TEST_CASE("Shadow stability measures coverage and edge flicker over time", "[shadow][stability]")
+{
+	constexpr std::uint32_t width = 8;
+	constexpr std::uint32_t height = 4;
+	const std::size_t pixelCount = width * height;
+	std::vector<float> staticFrame(pixelCount, 0.8f);
+	for (std::uint32_t y = 0; y < height; ++y) {
+		for (std::uint32_t x = 0; x < width / 2; ++x)
+			staticFrame[std::size_t(y) * width + x] = 0.1f;
+	}
+	const std::vector<float> staticFrames[] { staticFrame, staticFrame, staticFrame };
+	const std::vector<std::span<const float>> staticSpans {
+		staticFrames[0], staticFrames[1], staticFrames[2]
+	};
+	const ShadowStabilityMetrics still =
+		measureShadowStability(staticSpans, width, height);
+	CHECK(still.frameCount == 3);
+	CHECK(still.minCoverage == Catch::Approx(0.5));
+	CHECK(still.maxCoverage == Catch::Approx(0.5));
+	CHECK(still.meanCoverage == Catch::Approx(0.5));
+	CHECK(still.edgeFlickerPixels == 0);
+	CHECK(still.meanTemporalRange == Catch::Approx(0.0));
+
+	// A boundary pixel that toggles between lit and shadowed while its neighbour is lit is a
+	// flickering edge pixel; the total coverage changes with it.
+	std::vector<float> frameA = staticFrame;
+	std::vector<float> frameB = staticFrame;
+	const std::size_t boundary = std::size_t(1) * width + (width / 2 - 1);
+	frameA[boundary] = 0.1f;
+	frameB[boundary] = 0.8f;
+	const std::vector<float> flickerFrames[] { frameA, frameB, frameA, frameB };
+	const std::vector<std::span<const float>> flickerSpans {
+		flickerFrames[0], flickerFrames[1], flickerFrames[2], flickerFrames[3]
+	};
+	const ShadowStabilityMetrics flickering =
+		measureShadowStability(flickerSpans, width, height);
+	CHECK(flickering.edgeFlickerPixels >= 1);
+	CHECK(flickering.edgeFlickerArea > 0.0);
+	CHECK(flickering.maxCoverage > flickering.minCoverage);
+	CHECK(flickering.meanTemporalRange > 0.0);
+
+	// Unusable input is reported as zero rather than read past the frame.
+	const std::vector<std::span<const float>> truncated { std::span<const float>(frameA.data(), 4) };
+	CHECK(measureShadowStability(truncated, width, height).frameCount == 0);
+}
+

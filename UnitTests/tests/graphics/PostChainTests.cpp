@@ -219,6 +219,78 @@ TEST_CASE("The AA resolve leaves flat areas and softens a hard step", "[smaa][po
 	CHECK(smaaResolve(soft, kSize, kSize, 20, 20, settings).x == Catch::Approx(0.51f));
 }
 
+TEST_CASE("FXAA leaves flat areas and softens a hard step", "[fxaa][postchain]")
+{
+	std::vector<glm::fvec3> image(std::size_t(kSize) * kSize);
+	for (std::uint32_t y = 0; y < kSize; ++y) {
+		for (std::uint32_t x = 0; x < kSize; ++x) {
+			image[std::size_t(y) * kSize + x] = glm::fvec3(x < kSize / 2 ? 0.0f : 1.0f);
+		}
+	}
+	FxaaSettings settings;
+	CHECK(fxaaResolve(image, kSize, kSize, 10, 10, settings).x == Catch::Approx(0.0f));
+	CHECK(fxaaResolve(image, kSize, kSize, 50, 10, settings).x == Catch::Approx(1.0f));
+	const glm::fvec3 darkSide = fxaaResolve(image, kSize, kSize, kSize / 2 - 1, 20, settings);
+	const glm::fvec3 lightSide = fxaaResolve(image, kSize, kSize, kSize / 2, 20, settings);
+	CHECK(darkSide.x > 0.0f);
+	CHECK(darkSide.x <= settings.maxBlend + 1e-5f);
+	CHECK(lightSide.x < 1.0f);
+	CHECK(lightSide.x >= 1.0f - settings.maxBlend - 1e-5f);
+	CHECK(darkSide.x + lightSide.x == Catch::Approx(1.0f));
+	// A neighbourhood below the luma thresholds is not an edge.
+	std::vector<glm::fvec3> soft(std::size_t(kSize) * kSize, glm::fvec3(0.5f));
+	soft[std::size_t(20) * kSize + 20] = glm::fvec3(0.51f);
+	CHECK(fxaaResolve(soft, kSize, kSize, 20, 20, settings).x == Catch::Approx(0.51f));
+	// A zero maximum blend is the identity.
+	FxaaSettings disabled = settings;
+	disabled.maxBlend = 0.0f;
+	CHECK(fxaaResolve(image, kSize, kSize, kSize / 2 - 1, 20, disabled).x == Catch::Approx(0.0f));
+}
+
+TEST_CASE("The HDR chain selects FXAA or no anti-aliasing", "[fxaa][postchain]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.bloom.mipCount = 3;
+	description.antialias = AntialiasMode::Fxaa;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+	LinearFrameGraph graph;
+	chain.buildPlan(graph);
+	REQUIRE(graph.passes().size() == 4);
+	CHECK(graph.passes()[3].name == "fxaa");
+
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+	const std::size_t before = writeOps(commands).size();
+	GradeSettings grade;
+	chain.resolve(grade, output);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 8u);
+
+	HdrChainDescription plain = description;
+	plain.antialias = AntialiasMode::None;
+	HdrChain noAa = HdrChain::create(factory, plain);
+	REQUIRE(noAa.isValid());
+	LinearFrameGraph noAaGraph;
+	noAa.buildPlan(noAaGraph);
+	REQUIRE(noAaGraph.passes().size() == 3);
+	CHECK(noAaGraph.passes()[2].name == "tonemap");
+	const std::size_t plainBefore = writeOps(commands).size();
+	noAa.resolve(grade, output);
+	const std::vector<Kld::GfxOp> allPlain = writeOps(commands);
+	const std::vector<Kld::GfxOp> plainOps(
+		allPlain.begin() + static_cast<std::ptrdiff_t>(plainBefore), allPlain.end());
+	CHECK(countOps(plainOps, Kld::Opcode::DrawTriangles) == 7u);
+}
+
 TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passes",
 		  "[postchain][lotte]")
 {

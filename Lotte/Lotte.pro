@@ -158,6 +158,7 @@ HEADERS += \
     GFX/LteMeshData.hpp \
     GFX/LteMorphTarget.hpp \
     GFX/LteShadowMap.hpp \
+    GFX/LteShadowStability.hpp \
     GFX/LteShadowCascades.hpp \
     GFX/LteScreenSpace.hpp \
     GFX/LteInstancing.hpp \

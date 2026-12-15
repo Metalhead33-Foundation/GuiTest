@@ -1791,8 +1791,17 @@ bool GameSystem::startScene(const std::string& sceneName)
 				renderer.c_str());
 		}
 		const std::uint32_t textureLimit = config.getUInteger("Graphics", "uTextureSize", 1024);
+		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::None;
+		const std::string antialiasName { config.getString("Graphics", "sAntiAliasing", "off") };
+		if (antialiasName == "fxaa")
+			antialias = Lotte::Gfx::AntialiasMode::Fxaa;
+		else if (antialiasName == "smaa")
+			antialias = Lotte::Gfx::AntialiasMode::Smaa;
+		else if (antialiasName != "off" && antialiasName != "none")
+			Sandbox::log("Unknown [Graphics] sAntiAliasing '%s'; using off", antialiasName.c_str());
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
-			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene);
+			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
+			antialias);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();
