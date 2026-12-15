@@ -113,6 +113,24 @@ TEST_CASE("An empty mesh records nothing", "[mesh][upload]")
 	CHECK(readOps(commands).empty());
 }
 
+TEST_CASE("recordVertexUpdate records a full vertex-buffer update", "[mesh][upload]")
+{
+	CommandBuffer commands;
+	const MeshData mesh = triangle();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<Kld::GfxOp> creates = readOps(commands);
+	REQUIRE(creates.size() == 2);
+
+	uploaded.recordVertexUpdate(commands, mesh);
+	const std::vector<Kld::GfxOp> ops = readOps(commands);
+	REQUIRE(ops.size() == 1);
+	CHECK(ops[0].opcode == Kld::Opcode::UpdateBufferObject);
+	CHECK(ops[0].opt.opUpdateBufferObject.id == creates[0].opt.opCreateBufferObject.id);
+	CHECK(ops[0].opt.opUpdateBufferObject.offset == 0);
+	CHECK(ops[0].opt.opUpdateBufferObject.size == mesh.vertexBytes().size());
+	CHECK(ops[0].opt.opUpdateBufferObject.data == mesh.vertexBytes().data());
+}
+
 TEST_CASE("recordBind records the vertex and index bindings", "[mesh][upload]")
 {
 	CommandBuffer commands;

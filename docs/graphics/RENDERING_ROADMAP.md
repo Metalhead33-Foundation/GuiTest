@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 7 — 2026-12-14). **Documentation only.** It plans the feature
+Status: roadmap note (revision 8 — 2026-12-15). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
 waits for (§3), and says which of the five shader targets constrains it. Revision 4 recorded the
@@ -11,9 +11,11 @@ sRGB/alpha-test surface work; revision 5 recorded the forward shader's shadow bi
 tier-2 HDR chain (bloom, tonemap + CLUT, one-pass AA) as built; revision 6 was the seam sweep:
 every non-rejected family in §5 now has a named home in the tree, placed as a header with a CPU
 reference and a test or - where a seam would be a promise nobody can keep yet - written down as
-"named, not placed" with the reason. Revision 7 records the render-pass scissor reset that keeps
+"named, not placed" with the reason. Revision 7 recorded the render-pass scissor reset that keeps
 shadow-map clears whole when the GUI/text pass leaves a window-sized clip rectangle behind, plus
-the Sandbox's scene picker across the mounted glTF sample assets. §10 is the inventory.
+the Sandbox's scene picker across the mounted glTF sample assets. Revision 8 records the
+bilinear-weighted PCF shift, transparent render-queue ordering, sampled node/material animation
+and the CPU/GPU budget eviction path. §10 is the inventory.
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
 The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
@@ -57,7 +59,7 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `GFX/LteOcclusion.hpp` | A conservative depth pyramid over a previous depth image with the polarity rule for reverse-Z, plus the gate seam a renderer culls through. It is the hierarchy half of §5.11's occlusion method - the low-poly occluder pass that fills it is the part that is still missing - and SSAO, SSR and a depth-aware upsampler want exactly this input. |
 | `GFX/LteFrameGraph.hpp` | Passes, reads/writes, producer binding, hazard reporting, cycle refusal. A post-processing chain is a graph; this is the scheduler that proves it. |
 | `GFX/LtePostChain.hpp` | The tier-2 chain, as passes: an `RGBA16F` scene target plus an `RGBA8U` display intermediate, the bloom mip chain (energy-conserving by construction, with a CPU reference), the tonemap + CLUT composite it reuses from `LteColorGrading`, and a one-pass morphological AA. `HdrChain::buildPlan` hands the four passes to `LinearFrameGraph`, so the post chain is a plan rather than a sequence of calls. |
-| `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the 3x3 PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`/`applyTo(FrameUniforms&, cascade)`, which are the halves the forward fragment shader reads. The sandbox renders three cascade maps and one perspective spot map. |
+| `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the bilinear-weighted PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`/`applyTo(FrameUniforms&, cascade)`, which are the halves the forward fragment shader reads. The sandbox renders three cascade maps and one perspective spot map. |
 | `GFX/LteShadowCascades.hpp` | Cascades as a seam (§5.3): the practical split scheme, the per-slice frustum corners, and the light box with texel snapping - the three CPU pieces a cascade pass consumes. |
 | `GFX/LteScreenSpace.hpp` | The screen-space seams (§5.4, §5.7): the `DepthNormalSource` contract, the SSAO depth-difference reference, the thin-lens circle of confusion, screen-space motion vectors, the Halton TAA jitter and the grain hash. |
 | `GFX/LteInstancing.hpp` | The geometry seams (§5.8): the per-instance record in its `RGBA32F` texel form, screen-space error and LOD selection, and the floating origin a large world renders relative to. |
@@ -302,7 +304,7 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 ### 5.3 Shadows
 
 - **One directional shadow map** - *Done.* `GFX/LteShadowMap` owns the light orthographic camera,
-  world-to-shadow projection, normal/slope bias and the 3x3 PCF tap, and `ShadowPass` records the
+  world-to-shadow projection, normal/slope bias and the bilinear-weighted PCF tap, and `ShadowPass` records the
   depth-only draw into a `DEPTH_COMPONENT24`/`32F` target. The forward pass binds that depth image
   at texture slot 0 (with a 1x1 "fully lit" fallback when a frame has no map) and reads the light
   matrix and the biases from the frame block, so `lambert.frag.hlsl` performs the same lookup the
@@ -718,7 +720,7 @@ lands *with its test*, or it does not land.
    parameters) and metallic/roughness/normalScale joined `SurfaceConstants` (48 bytes; the
    material-map and emissive step grew it to 64).
 4. **One directional shadow map.** **Done.** `DirectionalShadowMap` provides the orthographic
-   light camera, world-to-shadow coordinates, normal/slope bias and the 3x3 PCF reference;
+   light camera, world-to-shadow coordinates, normal/slope bias and the bilinear-weighted PCF reference;
    `ShadowPass` records the depth-only pipeline/uniform/draw; and the forward pass now binds that
    depth image at texture slot 0 and carries the light matrix and the biases in its frame block
    (`DirectionalShadowMap::applyTo`), so `lambert.frag.hlsl` performs the reference lookup. A frame
@@ -949,7 +951,7 @@ Notes in this tree that this one depends on, and the code it names:
   `Lotte/GFX/LteSkinPalette.hpp`, `Lotte/Material/LteMaterialModel.hpp` — the inventory of §2.
 - `Lotte/GFX/LtePostChain.hpp` — the tier-2 chain (§5.7, §7.5): bloom, the tonemap composite it
   reuses from `LteColorGrading`, the AA resolve and the four-pass plan.
-- `Lotte/GFX/LteShadowMap.hpp` — the directional shadow map (§5.3): the light camera, the 3x3 PCF
+- `Lotte/GFX/LteShadowMap.hpp` — the directional shadow map (§5.3): the light camera, the bilinear-weighted PCF
   reference, the depth-only pass and the frame-block half the forward shader samples.
 - `UnitTests/tests/graphics/PostChainTests.cpp`, `UnitTests/tests/graphics/ShadowMapTests.cpp` — the executable
   specifications of the two above.

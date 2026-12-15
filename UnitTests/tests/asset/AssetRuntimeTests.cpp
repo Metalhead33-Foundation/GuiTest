@@ -10,7 +10,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Euphemy/Asset/EuphAssetRuntime.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
+#include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
+#include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <map>
@@ -317,4 +320,59 @@ TEST_CASE("StreamingScheduler enforces the queued-request limit", "[asset][sched
 	CHECK_FALSE(scheduler.request(2));
 	CHECK(registry.state(2) == ResidencyState::Failed);
 	CHECK(registry.failureReason(2) == FailureReason::BudgetExceeded);
+}
+
+TEST_CASE("GpuAssetStreamer evicts an evictable texture to fit a new upload",
+	"[asset][gpu][budget]")
+{
+	using namespace Lotte::Asset;
+	ResourceRegistry registry;
+	const auto makeTarget = [] {
+		auto target = std::make_shared<Euph::Media::Image::DecodeTarget>();
+		target->setFormat(Euph::Media::Image::Format::RGBA8U);
+		Euph::Media::Image::Frame& frame = target->addFrame(2, 2);
+		std::fill(frame.data.begin(), frame.data.end(), std::byte { 0x7F });
+		return target;
+	};
+	for (AssetId id : { AssetId(1), AssetId(2) }) {
+		registry.createHandle<ImageResource>(id);
+		registry.setState(id, ResidencyState::Requested);
+		registry.setState(id, ResidencyState::LoadingIO);
+		registry.setState(id, ResidencyState::Decoding);
+		registry.setPayload(id, makeDecodeTargetPayload(makeTarget(), 16));
+		registry.setState(id, ResidencyState::Resident);
+	}
+	GpuAssetStreamer streamer(registry, 10000);
+	streamer.setBudget(24);
+
+	REQUIRE(streamer.requestTexture(1));
+	GpuCommandBatch first = streamer.recordUploads();
+	REQUIRE(first.uploads.size() == 1);
+	REQUIRE(first.destroys.empty());
+	streamer.commitUploads(first);
+	REQUIRE(streamer.state(1) == GpuResidencyState::Resident);
+	REQUIRE(streamer.handle(1).has_value());
+
+	// The caller marks the old texture unused; the next upload needs the room.
+	REQUIRE(streamer.makeEvictable(1));
+	REQUIRE(streamer.requestTexture(2));
+	GpuCommandBatch second = streamer.recordUploads();
+	CHECK(second.destroys.size() == 1);
+	CHECK(second.destroys.front().assetId == 1);
+	CHECK(second.uploads.size() == 1);
+	CHECK(second.uploads.front().assetId == 2);
+	streamer.commitUploads(second);
+	streamer.commitEvictions(second);
+	CHECK(streamer.state(1) == GpuResidencyState::Missing);
+	CHECK_FALSE(streamer.handle(1).has_value());
+	CHECK(streamer.state(2) == GpuResidencyState::Resident);
+	CHECK(streamer.handle(2).has_value());
+
+	// Explicit teardown takes every remaining handle, even one that is still resident.
+	CHECK(streamer.requestDestroyAll() == 1);
+	GpuCommandBatch teardown = streamer.recordEvictions();
+	REQUIRE(teardown.destroys.size() == 1);
+	streamer.commitEvictions(teardown);
+	CHECK(streamer.state(2) == GpuResidencyState::Missing);
+	CHECK_FALSE(streamer.handle(2).has_value());
 }

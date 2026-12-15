@@ -374,6 +374,18 @@ the first point light's six-face cube shadow through the forward pass. Every oth
 scene is auto-framed from its bounds, scales the SSAO world radius/bias to its size, uses the
 generic sun/sky/exposure balance and one directional shadow cascade instead of Sponza's three.
 The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048).
+Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
+back-to-front, so they blend over what is already drawn instead of being overwritten by the
+opaque bed behind them. Shadow visibility uses a bilinear-weighted 2x2 PCF footprint (direction
+and the first spot/point maps), so shadow edges vary continuously across texel boundaries rather
+than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
+as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
+`KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph
+weights and skinning remain unimplemented). On teardown the scene destroys every
+`GpuAssetStreamer` handle it owns, and uploaded CPU texture payloads become `Evictable`; the CPU
+scheduler evicts under budget pressure, while a GPU upload that runs out of budget automatically
+destroys unpinned `Evictable` resources first and reports `BudgetExceeded` only when no candidate
+can make room.
 
 | Control | Effect |
 |---|---|
@@ -839,7 +851,7 @@ LIBGL_ALWAYS_SOFTWARE=1 ./Sandbox/Sandbox
 | Function | Covers |
 |---|---|
 | `testAssetRuntime()` | Euphemy `AssetCatalog`, `DependencyGraph`, `ResourceRegistry`, residency transitions, generation-checked handles, placeholders |
-| `testGpuAssetStreamer()` | Lotte `GpuAssetStreamer`: request/record/commit/fail, handle visibility, budget accounting, eviction and refcounts |
+| `testGpuAssetStreamer()` | Lotte `GpuAssetStreamer`: request/record/commit/fail, handle visibility, budget accounting, eviction and refcounts; the unit suite's `[asset][gpu][budget]` case pins automatic eviction during upload and `requestDestroyAll` teardown |
 | `testAsyncIo()` | Elvavena `Async<ThreadPool>`: read/write/seek/size/flush, `*Then` callbacks, cancellation, error propagation |
 | `testTGA()` / `testPNG()` | Euphemy encoders: write a 256x256 test image to `/tmp/testImg.{tga,png}` for visual inspection (no verification) |
 | `testMemoryArenas()` | Euphemy `MemoryManager` arenas |

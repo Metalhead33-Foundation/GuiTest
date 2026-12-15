@@ -856,6 +856,7 @@ void GameSystem::updateLogic(float deltaSeconds)
 		}
 	}
 	if (sceneState == SceneState::Playing && sceneView) {
+		sceneView->update(deltaSeconds);
 		// Walk/run speeds scale with the loaded scene: Sponza is roughly 30 world units across,
 		// while a Sample Asset is typically a couple of units.
 		const float walkSpeed = sceneView->moveSpeed();

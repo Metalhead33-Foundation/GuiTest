@@ -5,7 +5,7 @@
  * @brief One directional shadow map: its CPU projection/PCF reference and the depth-only pass.
  *
  * The map is a light-space orthographic camera plus a depth image. `DirectionalShadowMap` is the
- * CPU half - world-to-shadow projection, the 3x3 tap and the bias - and `ShadowPass` records the
+ * CPU half - world-to-shadow projection, the bilinear-weighted PCF tap and the bias - and `ShadowPass` records the
  * depth-only draw that fills the same image. Keeping the two halves named apart is deliberate: a
  * renderer can test the projection and tap without a device, the way `[shading]` tests `shade()`.
  *
@@ -20,7 +20,7 @@
  * @section lte_shadow_map_scope What is not in this file
  *
  * Cascades and spot/point maps live below this header's directional reference; shadow-volume
- * and soft-shadow quality tiers are later work. The 3x3 filter here is the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
+ * and soft-shadow quality tiers are later work. The bilinear-weighted 2x2 filter here is the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
  * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
  * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
  * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
@@ -118,7 +118,7 @@ public:
 	[[nodiscard]] glm::fvec4 shadowCoordinate(const glm::fvec3& world) const noexcept;
 
 	/**
-	 * @brief One receiver's visibility from a 3x3 PCF tap.
+	 * @brief One receiver's visibility from a bilinear-weighted 2x2 PCF tap.
 	 * @param world Receiver position.
 	 * @param nDotL Clamped cosine between the receiver normal and the light direction.
 	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.

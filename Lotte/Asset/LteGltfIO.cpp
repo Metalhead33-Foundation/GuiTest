@@ -819,6 +819,47 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 		asset.animations.push_back({ animation.name,
 									 static_cast<std::uint32_t>(animation.channels.size()),
 									 static_cast<std::uint32_t>(animation.samplers.size()) });
+		GltfAnimationClip clip;
+		clip.name = animation.name;
+		for (const fastgltf::AnimationChannel& channel : animation.channels) {
+			if (!channel.nodeIndex || channel.samplerIndex >= animation.samplers.size())
+				continue;
+			GltfAnimationChannel converted;
+			converted.node = static_cast<std::uint32_t>(*channel.nodeIndex);
+			switch (channel.path) {
+			case fastgltf::AnimationPath::Rotation:
+				converted.path = GltfAnimationPath::Rotation;
+				break;
+			case fastgltf::AnimationPath::Scale:
+				converted.path = GltfAnimationPath::Scale;
+				break;
+			case fastgltf::AnimationPath::Weights:
+				converted.path = GltfAnimationPath::Weights;
+				break;
+			case fastgltf::AnimationPath::Translation:
+			default:
+				converted.path = GltfAnimationPath::Translation;
+				break;
+			}
+			const fastgltf::AnimationSampler& sampler = animation.samplers[channel.samplerIndex];
+			converted.inputAccessor = static_cast<std::uint32_t>(sampler.inputAccessor);
+			converted.outputAccessor = static_cast<std::uint32_t>(sampler.outputAccessor);
+			switch (sampler.interpolation) {
+			case fastgltf::AnimationInterpolation::Step:
+				converted.interpolation = GltfAnimationInterpolation::Step;
+				break;
+			case fastgltf::AnimationInterpolation::CubicSpline:
+				converted.interpolation = GltfAnimationInterpolation::CubicSpline;
+				break;
+			case fastgltf::AnimationInterpolation::Linear:
+			default:
+				converted.interpolation = GltfAnimationInterpolation::Linear;
+				break;
+			}
+			clip.channels.push_back(converted);
+		}
+		if (!clip.channels.empty())
+			asset.animationClips.push_back(std::move(clip));
 	}
 	return asset;
 }

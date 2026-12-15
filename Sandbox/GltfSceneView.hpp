@@ -45,6 +45,7 @@
 #include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
 #include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -178,10 +179,21 @@ private:
 	struct MaterialTextures;
 	struct MaterialDraw;
 	struct BuildUnit;
+	struct AnimationChannelRuntime;
+	struct AnimationClipRuntime;
+	struct MaterialAnimationRuntime;
 	/** @brief One runtime scene node: the glTF hierarchy plus the primitives it owns. */
 	struct SceneNode {
 		std::string name;
 		glm::mat4 world { 1.0f };
+		glm::vec3 baseTranslation { 0.0f };
+		glm::quat baseRotation { 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 baseScale { 1.0f };
+		glm::vec3 localTranslation { 0.0f };
+		glm::quat localRotation { 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 localScale { 1.0f };
+		std::size_t sourceIndex = 0;
+		std::uint32_t documentNode = std::numeric_limits<std::uint32_t>::max();
 		std::uint32_t parent = std::numeric_limits<std::uint32_t>::max();
 		std::vector<std::uint32_t> children;
 		struct Item {
@@ -254,6 +266,10 @@ private:
 	std::vector<SceneNode> sceneNodes_;
 	std::vector<std::uint32_t> sceneRoots_;
 	std::vector<BuildUnit> buildUnits_;
+	/// @brief Imported node/material keyframe tracks, built once the scene nodes exist.
+	std::vector<std::unique_ptr<AnimationClipRuntime>> animationClips_;
+	std::vector<std::unique_ptr<MaterialAnimationRuntime>> materialAnimations_;
+	bool animationsInitialized_ = false;
 	/// @brief Last fixed-function state applied this frame; avoids rebinding the same material state.
 	bool stateKnown_ = false;
 	Lotte::Material::RenderState lastState_;
@@ -285,6 +301,9 @@ private:
 	void buildFrameGraph();
 	void queueTextures();
 	void buildOneUnit();
+	void initializeAnimations();
+	void updateAnimations(float deltaSeconds);
+	void rebuildUnitVertices(Source& source, MaterialDraw& draw, BuildUnit& unit);
 	void pumpGpu();
 	void uploadGeometry();
 	void updateProgress();

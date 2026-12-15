@@ -262,7 +262,7 @@ TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][l
 	description.slopeBias = 0.0f;
 
 	// A caster in front of the receiver: every texel at 0.2 is nearer the light than the centre's
-	// depth, so the whole 3x3 tap is occluded and the answer is exactly zero.
+	// depth, so the whole bilinear tap is occluded and the answer is exactly zero.
 	DirectionalShadowMap occluded(description);
 	for (std::uint32_t y = 0; y < description.resolution; ++y) {
 		for (std::uint32_t x = 0; x < description.resolution; ++x) {
@@ -279,12 +279,13 @@ TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][l
 	}
 	CHECK(clear.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(1.0f));
 
-	// A single occluded texel is one tap of nine, which is what makes the filter a fraction rather
-	// than a switch - the property the shader's 3x3 loop reproduces. Texel (1, 1) is the one the
-	// centre receiver's tap grid actually starts at (`uv - texel`), so it is the one to occlude.
+	// A single occluded texel takes only its bilinear weight, which is what makes the filter a
+	// fraction rather than a switch - the property the shader's bilinear 2x2 loop reproduces.
+	// Texel (1, 1) is one of the four texels around the origin receiver's half-texel position
+	// (weight 1/4), so it is the one to occlude.
 	DirectionalShadowMap single(description);
 	single.setDepth(1, 1, 0.1f);
 	const float coverage = single.visibility(glm::fvec3(0.0f), 1.0f);
 	CHECK(coverage < 1.0f);
-	CHECK(coverage == Catch::Approx(8.0f / 9.0f));
+	CHECK(coverage == Catch::Approx(0.75f));
 }

@@ -96,17 +96,28 @@ float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) con
 					   std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
 	const float receiver = coordinate.z - bias;
 	const float texel = 1.0f / float(desc.resolution);
-	unsigned lit = 0;
-	for (int y = -1; y <= 1; ++y) {
-		for (int x = -1; x <= 1; ++x) {
-			const float sample = depthAt(coordinate.x + float(x) * texel,
-										 coordinate.y + float(y) * texel);
-			if (receiver <= sample) {
-				++lit;
-			}
+	// Bilinear-weighted 2x2 PCF: weight the four nearest texels by the receiver's sub-texel
+	// position, matching the fragment shader so visibility varies continuously across texel
+	// boundaries instead of stepping through the 3x3 nearest grid's discrete taps.
+	const float maxIndex = float(desc.resolution) - 1.0f;
+	const float positionX = std::clamp(coordinate.x / texel - 0.5f, 0.0f, maxIndex);
+	const float positionY = std::clamp(coordinate.y / texel - 0.5f, 0.0f, maxIndex);
+	const int baseX = static_cast<int>(std::floor(positionX));
+	const int baseY = static_cast<int>(std::floor(positionY));
+	const float blendX = positionX - float(baseX);
+	const float blendY = positionY - float(baseY);
+	float lit = 0.0f;
+	for (int y = 0; y < 2; ++y) {
+		for (int x = 0; x < 2; ++x) {
+			const float sample = depthAt((float(baseX + x) + 0.5f) * texel,
+				(float(baseY + y) + 0.5f) * texel);
+			const float weightX = x == 0 ? 1.0f - blendX : blendX;
+			const float weightY = y == 0 ? 1.0f - blendY : blendY;
+			if (receiver <= sample)
+				lit += weightX * weightY;
 		}
 	}
-	return float(lit) / 9.0f;
+	return lit;
 }
 
 void SpotShadowMap::configure(const SpotShadowMapDescription& description)

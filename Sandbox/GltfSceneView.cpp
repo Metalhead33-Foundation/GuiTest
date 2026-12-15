@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -92,6 +93,93 @@ std::string resolveRelativeUri(const std::string& directory, const std::string& 
 	if (!path.empty() && path.front() == '/')
 		return path;
 	return directory + path;
+}
+
+/**
+ * @brief Reads one float accessor into vec4 elements (unused components zero).
+ * @param asset Document whose buffers were attached.
+ * @param accessorIndex Index into @ref Lotte::Asset::GltfAsset::accessors.
+ * @return The decoded elements; empty when the accessor is not a readable float view.
+ *
+ * glTF animation inputs and outputs are FLOAT accessors; vec3 translation/scale values get a
+ * zero fourth component and scalar input times live in `.x`.
+ */
+std::vector<glm::vec4> readFloatAccessor(const Lotte::Asset::GltfAsset& asset,
+										std::uint32_t accessorIndex)
+{
+	std::vector<glm::vec4> values;
+	if (accessorIndex >= asset.accessors.size())
+		return values;
+	const Lotte::Asset::GltfAccessor& accessor = asset.accessors[accessorIndex];
+	if (accessor.component != Lotte::Asset::AccessorComponent::Float
+		|| accessor.bufferView == Lotte::Material::NoIndex
+		|| accessor.bufferView >= asset.bufferViews.size())
+		return values;
+	std::size_t components = 0;
+	switch (accessor.shape) {
+		case Lotte::Asset::AccessorShape::Scalar: components = 1; break;
+		case Lotte::Asset::AccessorShape::Vec2: components = 2; break;
+		case Lotte::Asset::AccessorShape::Vec3: components = 3; break;
+		case Lotte::Asset::AccessorShape::Vec4: components = 4; break;
+		default: return values;
+	}
+	const Lotte::Asset::GltfBufferView& view = asset.bufferViews[accessor.bufferView];
+	if (view.buffer >= asset.buffers.size())
+		return values;
+	const std::vector<std::byte>& bytes = asset.buffers[view.buffer];
+	const std::size_t elementBytes = components * sizeof(float);
+	const std::size_t stride = view.hasByteStride ? std::size_t(view.byteStride) : elementBytes;
+	if (stride < elementBytes || view.byteLength < elementBytes || accessor.count == 0)
+		return values;
+	const std::size_t begin = std::size_t(view.byteOffset) + std::size_t(accessor.byteOffset);
+	const std::size_t needed = begin + (std::size_t(accessor.count) - 1) * stride + elementBytes;
+	if (begin > bytes.size() || needed > bytes.size()
+		|| needed > std::size_t(view.byteOffset) + std::size_t(view.byteLength))
+		return values;
+	values.resize(accessor.count, glm::vec4(0.0f));
+	for (std::uint32_t index = 0; index < accessor.count; ++index) {
+		float componentsValue[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+		std::memcpy(componentsValue, bytes.data() + begin + std::size_t(index) * stride,
+			elementBytes);
+		values[index] = glm::vec4(componentsValue[0], componentsValue[1],
+			componentsValue[2], componentsValue[3]);
+	}
+	return values;
+}
+
+/** @brief Samples a keyframe track at @p time; rotations slerp, others lerp or hold. */
+glm::vec4 sampleAnimationTrack(const std::vector<float>& times,
+	const std::vector<glm::vec4>& values, float time,
+	Lotte::Asset::GltfAnimationInterpolation interpolation, bool rotation)
+{
+	if (times.empty() || values.empty())
+		return glm::vec4(0.0f);
+	if (values.size() < times.size())
+		return values.back();
+	if (time <= times.front())
+		return values.front();
+	if (time >= times.back())
+		return values.back();
+	const std::size_t next = static_cast<std::size_t>(
+		std::upper_bound(times.begin(), times.end(), time) - times.begin());
+	const std::size_t previous = next > 0 ? next - 1u : 0u;
+	if (previous >= values.size())
+		return values.back();
+	const std::size_t current = std::min(next, values.size() - 1u);
+	if (interpolation == Lotte::Asset::GltfAnimationInterpolation::Step)
+		return values[previous];
+	const float span = times[current] - times[previous];
+	const float alpha = span > 0.0f
+		? std::clamp((time - times[previous]) / span, 0.0f, 1.0f) : 0.0f;
+	if (rotation) {
+		const glm::quat first = glm::normalize(glm::quat(values[previous].w,
+			values[previous].x, values[previous].y, values[previous].z));
+		const glm::quat second = glm::normalize(glm::quat(values[current].w,
+			values[current].x, values[current].y, values[current].z));
+		const glm::quat blended = glm::normalize(glm::slerp(first, second, alpha));
+		return glm::vec4(blended.x, blended.y, blended.z, blended.w);
+	}
+	return glm::mix(values[previous], values[current], alpha);
 }
 
 /** @brief Names of the virtual directory @p path, sorted; empty when it does not exist. */
@@ -541,6 +629,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 
 
 struct GltfSceneView::Source {
+	struct PointerAnimation {
+		std::uint32_t material = 0;
+		std::uint32_t inputAccessor = Lotte::Material::NoIndex;
+		std::uint32_t outputAccessor = Lotte::Material::NoIndex;
+		Lotte::Asset::GltfAnimationInterpolation interpolation
+			= Lotte::Asset::GltfAnimationInterpolation::Linear;
+	};
 	std::string label;
 	std::string directory;
 	std::string documentPath;
@@ -549,6 +644,8 @@ struct GltfSceneView::Source {
 	std::vector<Euph::Asset::AssetId> binaryIds;
 	Euph::Asset::AssetId documentId = 0;
 	Lotte::Asset::GltfAsset asset;
+	std::vector<PointerAnimation> pointerAnimations;
+	std::vector<std::size_t> materialDraws;
 	bool parsed = false;
 };
 
@@ -576,6 +673,7 @@ struct GltfSceneView::MaterialDraw {
 	std::unique_ptr<MeshData> mesh;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> uploaded;
 	Lotte::Material::SurfaceConstants surface;
+	glm::fvec4 baseColour { 1.0f, 1.0f, 1.0f, 1.0f };
 	Lotte::Material::RenderState state;
 	MaterialTextures textures;
 	std::vector<DrawItem> items;
@@ -590,9 +688,51 @@ struct GltfSceneView::BuildUnit {
 	std::uint32_t primitive = 0;
 	glm::mat4 world { 1.0f };
 	std::uint32_t node = 0;
+	std::uint32_t vertexStart = 0;
+	std::uint32_t vertexCount = 0;
 };
 
-GltfSceneView::~GltfSceneView() = default;
+struct GltfSceneView::AnimationChannelRuntime {
+	std::uint32_t sceneNode = std::numeric_limits<std::uint32_t>::max();
+	Lotte::Asset::GltfAnimationPath path = Lotte::Asset::GltfAnimationPath::Translation;
+	Lotte::Asset::GltfAnimationInterpolation interpolation
+		= Lotte::Asset::GltfAnimationInterpolation::Linear;
+	std::vector<float> times;
+	std::vector<glm::vec4> values;
+};
+
+struct GltfSceneView::AnimationClipRuntime {
+	std::string name;
+	std::vector<AnimationChannelRuntime> channels;
+	float duration = 0.0f;
+	float time = 0.0f;
+};
+
+struct GltfSceneView::MaterialAnimationRuntime {
+	std::size_t draw = std::numeric_limits<std::size_t>::max();
+	std::vector<float> times;
+	std::vector<glm::vec4> values;
+	float duration = 0.0f;
+	float time = 0.0f;
+};
+
+GltfSceneView::~GltfSceneView()
+{
+	if (context_ == nullptr || context_->device() == nullptr)
+		return;
+	// The streamer's handles live in a reserved high range and are owned by a private dispatcher,
+	// so they do not disappear with the view. Destroy them explicitly before the next scene creates
+	// its own streamer with the same handle range; another scene would otherwise collide with the
+	// still-live Kaldi texture handles and fail every upload.
+	gpuStreamer_.requestDestroyAll();
+	Lotte::Asset::GpuCommandBatch batch = gpuStreamer_.recordEvictions();
+	if (batch.empty())
+		return;
+	batch.commands->getCommandBuffer().swapBuffers();
+	const Kld::HalStatus status = batch.commands->submit(*context_->device());
+	if (status.ok())
+		gpuStreamer_.commitEvictions(batch);
+}
 
 void GltfSceneView::requestSources()
 {
@@ -752,6 +892,75 @@ void GltfSceneView::parseSources()
 		}
 		source.asset = std::move(imported.asset);
 
+		// `KHR_animation_pointer` is not parsed by fastgltf's channel table, so the material
+		// base-colour pointer used by AnimatedColorsCube is read from the JSON text here.
+		source.pointerAnimations.clear();
+		try {
+			const std::string text(reinterpret_cast<const char*>(documentBytes->data()),
+				documentBytes->size());
+			const nlohmann::json document = nlohmann::json::parse(text);
+			const auto anims = document.find("animations");
+			if (anims != document.end() && anims->is_array()) {
+				for (const nlohmann::json& animation : *anims) {
+					const auto channels = animation.find("channels");
+					const auto samplers = animation.find("samplers");
+					if (channels == animation.end() || samplers == animation.end()
+						|| !channels->is_array() || !samplers->is_array())
+						continue;
+					for (const nlohmann::json& channel : *channels) {
+						const auto target = channel.find("target");
+						if (target == channel.end() || !target->is_object())
+							continue;
+						if (target->value("path", std::string()) != "pointer")
+							continue;
+						const auto extensions = target->find("extensions");
+						if (extensions == target->end() || !extensions->is_object())
+							continue;
+						const auto pointerExt = extensions->find("KHR_animation_pointer");
+						if (pointerExt == extensions->end() || !pointerExt->is_object())
+							continue;
+						const std::string pointer = pointerExt->value("pointer", std::string());
+						const std::string prefix = "/materials/";
+						if (pointer.rfind(prefix, 0) != 0)
+							continue;
+						const std::size_t slash = pointer.find('/', prefix.size());
+						if (slash == std::string::npos)
+							continue;
+						std::uint32_t material = 0;
+						try {
+							material = static_cast<std::uint32_t>(
+								std::stoul(pointer.substr(prefix.size(), slash - prefix.size())));
+						} catch (const std::exception&) {
+							continue;
+						}
+						if (pointer.substr(slash) != "/pbrMetallicRoughness/baseColorFactor")
+							continue;
+						const std::size_t samplerIndex = channel.value("sampler",
+							std::numeric_limits<std::size_t>::max());
+						if (samplerIndex >= samplers->size())
+							continue;
+						const nlohmann::json& sampler = (*samplers)[samplerIndex];
+						Source::PointerAnimation converted;
+						converted.material = material;
+						converted.inputAccessor = sampler.value("input", Lotte::Material::NoIndex);
+						converted.outputAccessor = sampler.value("output", Lotte::Material::NoIndex);
+						const std::string interpolation = sampler.value("interpolation",
+							std::string("LINEAR"));
+						if (interpolation == "STEP")
+							converted.interpolation
+								= Lotte::Asset::GltfAnimationInterpolation::Step;
+						else if (interpolation == "CUBICSPLINE")
+							converted.interpolation
+								= Lotte::Asset::GltfAnimationInterpolation::CubicSpline;
+						source.pointerAnimations.push_back(converted);
+					}
+				}
+			}
+		} catch (const std::exception&) {
+			// GLB binaries or malformed JSON: the importer already either rejected them or they
+			// carry no JSON pointer channels to read.
+		}
+
 		// The JSON importer deliberately does not fetch an external .bin through a virtual
 		// filesystem it does not own. The runtime already fetched every sidecar; move each
 		// payload into its buffer slot and release the registry's copy.
@@ -795,6 +1004,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 		Source& source = sources_[sourceIndex];
 		const std::size_t materialCount = source.asset.materials.size();
 		std::vector<std::size_t> drawForMaterial(materialCount, std::numeric_limits<std::size_t>::max());
+		source.materialDraws.assign(materialCount, std::numeric_limits<std::size_t>::max());
 		std::size_t fallbackDraw = std::numeric_limits<std::size_t>::max();
 
 		const auto ensureDraw = [&](std::uint32_t materialIndex) -> std::size_t {
@@ -809,6 +1019,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				const Lotte::Material::MaterialDescription& material =
 					source.asset.materials[materialIndex];
 				draw->surface = surfaceOf(material);
+				draw->baseColour = draw->surface.baseColour;
 				draw->state = material.state;
 				// Blended materials are drawn after the opaque queue; they are not dropped anymore.
 				draw->drawable = true;
@@ -825,6 +1036,8 @@ void GltfSceneView::createDrawsAndBuildUnits()
 			}
 			slot = draws_.size();
 			draws_.push_back(std::move(draw));
+			if (hasMaterial)
+				source.materialDraws[materialIndex] = slot;
 			return slot;
 		};
 
@@ -839,6 +1052,14 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				sceneNodes_.push_back(SceneNode{});
 				sceneNodes_.back().name = node.name;
 				sceneNodes_.back().world = world;
+				sceneNodes_.back().baseTranslation = node.translation;
+				sceneNodes_.back().baseRotation = node.rotation;
+				sceneNodes_.back().baseScale = node.scale;
+				sceneNodes_.back().localTranslation = node.translation;
+				sceneNodes_.back().localRotation = node.rotation;
+				sceneNodes_.back().localScale = node.scale;
+				sceneNodes_.back().sourceIndex = sourceIndex;
+				sceneNodes_.back().documentNode = index;
 				sceneNodes_.back().parent = parentNode;
 				if (node.mesh != Lotte::Material::NoIndex
 					&& node.mesh < source.asset.meshes.size()) {
@@ -1050,7 +1271,7 @@ void GltfSceneView::buildOneUnit()
 {
 	if (buildCursor_ >= buildUnits_.size())
 		return;
-	const BuildUnit unit = buildUnits_[buildCursor_++];
+	BuildUnit& unit = buildUnits_[buildCursor_++];
 	if (unit.source >= sources_.size() || unit.draw >= draws_.size())
 		return;
 	Source& source = sources_[unit.source];
@@ -1068,6 +1289,8 @@ void GltfSceneView::buildOneUnit()
 	}
 	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
 	const std::uint32_t base = static_cast<std::uint32_t>(draw.mesh->vertexCount());
+	unit.vertexStart = base;
+	unit.vertexCount = built->vertexCount();
 	Elv::Util::Aabb bounds;
 	float position[3] { 0.0f, 0.0f, 0.0f };
 	float normal[3] { 0.0f, 1.0f, 0.0f };
@@ -1126,6 +1349,262 @@ void GltfSceneView::buildOneUnit()
 			node.items.push_back(SceneNode::Item{ unit.draw, draw.items.size() - 1u });
 			node.bounds.unionWith(bounds);
 		}
+	}
+}
+
+void GltfSceneView::initializeAnimations()
+{
+	animationsInitialized_ = true;
+	animationClips_.clear();
+	materialAnimations_.clear();
+	for (std::size_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
+		const Source& source = sources_[sourceIndex];
+		for (const Lotte::Asset::GltfAnimationClip& clip : source.asset.animationClips) {
+			auto runtime = std::make_unique<AnimationClipRuntime>();
+			runtime->name = clip.name;
+			for (const Lotte::Asset::GltfAnimationChannel& channel : clip.channels) {
+				if (channel.node == Lotte::Material::NoIndex
+					|| channel.path == Lotte::Asset::GltfAnimationPath::Weights)
+					continue;
+				std::uint32_t sceneNode = std::numeric_limits<std::uint32_t>::max();
+				for (std::size_t index = 0; index < sceneNodes_.size(); ++index) {
+					if (sceneNodes_[index].sourceIndex == sourceIndex
+						&& sceneNodes_[index].documentNode == channel.node) {
+						sceneNode = static_cast<std::uint32_t>(index);
+						break;
+					}
+				}
+				if (sceneNode == std::numeric_limits<std::uint32_t>::max())
+					continue;
+				const std::vector<glm::vec4> rawTimes =
+					readFloatAccessor(source.asset, channel.inputAccessor);
+				std::vector<glm::vec4> rawValues =
+					readFloatAccessor(source.asset, channel.outputAccessor);
+				if (rawTimes.empty() || rawValues.empty())
+					continue;
+				AnimationChannelRuntime track;
+				track.sceneNode = sceneNode;
+				track.path = channel.path;
+				track.interpolation = channel.interpolation;
+				track.times.reserve(rawTimes.size());
+				for (const glm::vec4& value : rawTimes)
+					track.times.push_back(value.x);
+				if (channel.interpolation == Lotte::Asset::GltfAnimationInterpolation::CubicSpline) {
+					if (rawValues.size() < rawTimes.size() * 3u)
+						continue;
+					track.values.reserve(rawTimes.size());
+					for (std::size_t key = 0; key < rawTimes.size(); ++key)
+						track.values.push_back(rawValues[key * 3u + 1u]);
+					track.interpolation = Lotte::Asset::GltfAnimationInterpolation::Linear;
+				} else {
+					if (rawValues.size() < rawTimes.size())
+						continue;
+					track.values.assign(rawValues.begin(),
+						rawValues.begin() + static_cast<std::ptrdiff_t>(rawTimes.size()));
+				}
+				runtime->duration = std::max(runtime->duration, track.times.back());
+				runtime->channels.push_back(std::move(track));
+			}
+			if (!runtime->channels.empty())
+				animationClips_.push_back(std::move(runtime));
+		}
+		for (const Source::PointerAnimation& pointer : source.pointerAnimations) {
+			if (pointer.material >= source.materialDraws.size())
+				continue;
+			const std::size_t draw = source.materialDraws[pointer.material];
+			if (draw >= draws_.size())
+				continue;
+			const std::vector<glm::vec4> rawTimes = readFloatAccessor(source.asset,
+				pointer.inputAccessor);
+			std::vector<glm::vec4> rawValues = readFloatAccessor(source.asset,
+				pointer.outputAccessor);
+			if (rawTimes.empty() || rawValues.empty())
+				continue;
+			auto runtime = std::make_unique<MaterialAnimationRuntime>();
+			runtime->draw = draw;
+			runtime->times.reserve(rawTimes.size());
+			for (const glm::vec4& value : rawTimes)
+				runtime->times.push_back(value.x);
+			if (pointer.interpolation == Lotte::Asset::GltfAnimationInterpolation::CubicSpline) {
+				if (rawValues.size() < rawTimes.size() * 3u)
+					continue;
+				runtime->values.reserve(rawTimes.size());
+				for (std::size_t key = 0; key < rawTimes.size(); ++key)
+					runtime->values.push_back(rawValues[key * 3u + 1u]);
+			} else {
+				if (rawValues.size() < rawTimes.size())
+					continue;
+				runtime->values.assign(rawValues.begin(),
+					rawValues.begin() + static_cast<std::ptrdiff_t>(rawTimes.size()));
+			}
+			runtime->duration = runtime->times.back();
+			materialAnimations_.push_back(std::move(runtime));
+		}
+	}
+}
+
+void GltfSceneView::updateAnimations(float deltaSeconds)
+{
+	if (!animationsInitialized_ || deltaSeconds <= 0.0f)
+		return;
+	if (materialAnimations_.empty() && animationClips_.empty())
+		return;
+	for (const auto& holder : materialAnimations_) {
+		if (!holder)
+			continue;
+		holder->time += deltaSeconds;
+		if (holder->duration > 0.0f)
+			holder->time = std::fmod(holder->time, holder->duration);
+	}
+	for (const auto& holder : draws_) {
+		if (holder)
+			holder->surface.baseColour = holder->baseColour;
+	}
+	for (const auto& animation : materialAnimations_) {
+		if (!animation || animation->draw >= draws_.size() || !draws_[animation->draw])
+			continue;
+		draws_[animation->draw]->surface.baseColour = sampleAnimationTrack(animation->times,
+			animation->values, animation->time, Lotte::Asset::GltfAnimationInterpolation::Linear,
+			false);
+	}
+	if (animationClips_.empty())
+		return;
+	for (const auto& holder : animationClips_) {
+		if (!holder)
+			continue;
+		holder->time += deltaSeconds;
+		if (holder->duration > 0.0f)
+			holder->time = std::fmod(holder->time, holder->duration);
+	}
+	for (SceneNode& node : sceneNodes_) {
+		node.localTranslation = node.baseTranslation;
+		node.localRotation = node.baseRotation;
+		node.localScale = node.baseScale;
+	}
+	for (const auto& clip : animationClips_) {
+		for (const AnimationChannelRuntime& channel : clip->channels) {
+			if (channel.sceneNode >= sceneNodes_.size())
+				continue;
+			SceneNode& node = sceneNodes_[channel.sceneNode];
+			const bool rotation = channel.path == Lotte::Asset::GltfAnimationPath::Rotation;
+			const glm::vec4 sampled = sampleAnimationTrack(channel.times, channel.values,
+				clip->time, channel.interpolation, rotation);
+			switch (channel.path) {
+			case Lotte::Asset::GltfAnimationPath::Translation:
+				node.localTranslation = glm::vec3(sampled);
+				break;
+			case Lotte::Asset::GltfAnimationPath::Rotation:
+				node.localRotation = glm::normalize(glm::quat(sampled.w, sampled.x,
+					sampled.y, sampled.z));
+				break;
+			case Lotte::Asset::GltfAnimationPath::Scale:
+				node.localScale = glm::vec3(sampled);
+				break;
+			case Lotte::Asset::GltfAnimationPath::Weights:
+				break;
+			}
+		}
+	}
+	std::vector<glm::mat4> newWorld(sceneNodes_.size(), glm::mat4(1.0f));
+	const auto computeWorld = [&](const auto& self, std::uint32_t index,
+		const glm::mat4& parent) -> void {
+		if (index >= sceneNodes_.size())
+			return;
+		SceneNode& node = sceneNodes_[index];
+		const glm::mat4 local = glm::translate(glm::mat4(1.0f), node.localTranslation)
+			* glm::mat4_cast(node.localRotation)
+			* glm::scale(glm::mat4(1.0f), node.localScale);
+		newWorld[index] = parent * local;
+		for (std::uint32_t child : node.children)
+			self(self, child, newWorld[index]);
+	};
+	if (sceneRoots_.empty()) {
+		for (std::uint32_t index = 0; index < sceneNodes_.size(); ++index) {
+			if (sceneNodes_[index].parent == std::numeric_limits<std::uint32_t>::max())
+				computeWorld(computeWorld, index, glm::mat4(1.0f));
+		}
+	} else {
+		for (std::uint32_t root : sceneRoots_)
+			computeWorld(computeWorld, root, glm::mat4(1.0f));
+	}
+	bool changed = false;
+	for (std::size_t index = 0; index < sceneNodes_.size(); ++index) {
+		if (newWorld[index] != sceneNodes_[index].world) {
+			sceneNodes_[index].world = newWorld[index];
+			changed = true;
+		}
+	}
+	if (!changed)
+		return;
+	std::vector<bool> dirtyDraws(draws_.size(), false);
+	for (BuildUnit& unit : buildUnits_) {
+		if (unit.source >= sources_.size() || unit.draw >= draws_.size()
+			|| unit.node >= sceneNodes_.size() || !draws_[unit.draw]
+			|| !draws_[unit.draw]->drawable)
+			continue;
+		if (unit.world == sceneNodes_[unit.node].world)
+			continue;
+		unit.world = sceneNodes_[unit.node].world;
+		rebuildUnitVertices(sources_[unit.source], *draws_[unit.draw], unit);
+		dirtyDraws[unit.draw] = true;
+	}
+	if (!context_)
+		return;
+	Lotte::CommandBuffer& commands = context_->resources().commands();
+	for (std::size_t index = 0; index < dirtyDraws.size(); ++index) {
+		if (!dirtyDraws[index] || !draws_[index] || !draws_[index]->uploaded)
+			continue;
+		draws_[index]->uploaded->recordVertexUpdate(commands, *draws_[index]->mesh);
+	}
+}
+
+void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, BuildUnit& unit)
+{
+	if (unit.source >= sources_.size() || unit.draw >= draws_.size() || unit.vertexCount == 0)
+		return;
+	std::string problem;
+	const std::optional<MeshData> built = Lotte::Asset::buildPrimitive(source.asset, unit.mesh,
+		unit.primitive, {}, &problem);
+	if (!built || built->vertexCount() != unit.vertexCount)
+		return;
+	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
+	float position[3] { 0.0f, 0.0f, 0.0f };
+	float normal[3] { 0.0f, 1.0f, 0.0f };
+	float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+	float colour[4] { 1.0f, 1.0f, 1.0f, 1.0f };
+	float uv[2] { 0.0f, 0.0f };
+	for (std::uint32_t vertex = 0; vertex < built->vertexCount(); ++vertex) {
+		position[0] = position[1] = position[2] = 0.0f;
+		normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
+		tangent[0] = 1.0f; tangent[1] = 0.0f; tangent[2] = 0.0f; tangent[3] = 1.0f;
+		colour[0] = colour[1] = colour[2] = colour[3] = 1.0f;
+		uv[0] = uv[1] = 0.0f;
+		built->vertexChannel(vertex, VertexChannel::Position, std::span<float>(position, 3));
+		built->vertexChannel(vertex, VertexChannel::Normal, std::span<float>(normal, 3));
+		built->vertexChannel(vertex, VertexChannel::Tangent, std::span<float>(tangent, 4));
+		built->vertexChannel(vertex, VertexChannel::Colour0, std::span<float>(colour, 4));
+		built->vertexChannel(vertex, VertexChannel::TexCoord0, std::span<float>(uv, 2));
+		const glm::fvec4 worldPosition = unit.world * glm::fvec4(position[0], position[1],
+			position[2], 1.0f);
+		const glm::fvec3 worldNormal = glm::normalize(normalMatrix * glm::fvec3(normal[0],
+			normal[1], normal[2]));
+		const glm::fvec4 worldTangent(normalMatrix * glm::fvec3(tangent[0], tangent[1],
+			tangent[2]), tangent[3]);
+		const float transformed[3] { worldPosition.x, worldPosition.y, worldPosition.z };
+		const float normalValues[3] { worldNormal.x, worldNormal.y, worldNormal.z };
+		const float tangentValues[4] { worldTangent.x, worldTangent.y, worldTangent.z,
+			worldTangent.w };
+		const std::uint32_t index = unit.vertexStart + vertex;
+		draw.mesh->setVertexChannel(index, VertexChannel::Position,
+			std::span<const float>(transformed, 3));
+		draw.mesh->setVertexChannel(index, VertexChannel::Normal,
+			std::span<const float>(normalValues, 3));
+		draw.mesh->setVertexChannel(index, VertexChannel::Tangent,
+			std::span<const float>(tangentValues, 4));
+		draw.mesh->setVertexChannel(index, VertexChannel::Colour0,
+			std::span<const float>(colour, 4));
+		draw.mesh->setVertexChannel(index, VertexChannel::TexCoord0,
+			std::span<const float>(uv, 2));
 	}
 }
 
@@ -1248,12 +1727,20 @@ void GltfSceneView::pumpGpu()
 	const Kld::HalStatus status = batch.commands->submit(*context_->device());
 	if (status.ok()) {
 		gpuStreamer_.commitUploads(batch);
+		gpuStreamer_.commitEvictions(batch);
+		for (const auto& upload : batch.uploads)
+			residency_.makeEvictable(upload.assetId);
 	} else {
 		gpuStreamer_.failUploads(batch, Lotte::Asset::GpuFailureReason::BackendRejected,
+			status.message != nullptr ? status.message : "texture upload submission failed");
+		gpuStreamer_.failEvictions(batch,
 			status.message != nullptr ? status.message : "texture upload submission failed");
 		Sandbox::log("glTF: texture upload failed: %s",
 			status.message != nullptr ? status.message : "no message");
 	}
+	// The CPU decode payload is no longer the only copy once the GPU owns it, so mark it
+	// evictable and let the runtime reclaim it under CPU budget pressure.
+	residency_.evictUntilWithinBudget();
 }
 
 
@@ -1339,9 +1826,12 @@ void GltfSceneView::updateProgress()
 
 void GltfSceneView::update(float deltaSeconds)
 {
-	(void)deltaSeconds;
-	if (phase_ == Phase::Failed || phase_ == Phase::Ready)
+	if (phase_ == Phase::Failed)
 		return;
+	if (phase_ == Phase::Ready) {
+		updateAnimations(deltaSeconds);
+		return;
+	}
 	if (!scheduler_ || !context_) {
 		fail("the scene has no streaming runtime");
 		return;
@@ -1402,6 +1892,7 @@ void GltfSceneView::update(float deltaSeconds)
 				if (node->parent < sceneNodes_.size() && !node->bounds.isEmpty())
 					sceneNodes_[node->parent].bounds.unionWith(node->bounds);
 			}
+			initializeAnimations();
 			frameScene();
 			phase_ = Phase::Uploading;
 		}
@@ -1420,6 +1911,12 @@ void GltfSceneView::update(float deltaSeconds)
 			if (texture.failed)
 				continue;
 			const Lotte::Asset::GpuResidencyState gpuState = gpuStreamer_.state(texture.id);
+			if (gpuState == Lotte::Asset::GpuResidencyState::Failed) {
+				Sandbox::log("glTF texture upload failed: %s (%s)", texture.path.c_str(),
+					gpuStreamer_.failureMessage(texture.id).c_str());
+				texture.failed = true;
+				continue;
+			}
 			if (gpuState != Lotte::Asset::GpuResidencyState::Resident
 				&& gpuState != Lotte::Asset::GpuResidencyState::Evictable)
 				texturesDone = false;
@@ -1827,6 +2324,9 @@ void GltfSceneView::render()
 
 	// The graph and the drawing both use the camera frustum, so it is computed once.
 	const Elv::Util::Frustum frustum = camera.frustum();
+	// Animated nodes move their baked vertices, so the bounds captured at build time no longer
+	// describe them; skip culling for those scenes rather than risk dropping an animated object.
+	const bool animationsActive = !animationClips_.empty() || !materialAnimations_.empty();
 
 	// The shadow pass clears each cascade target on its first caster, or explicitly when there is
 	// none. One scene traversal per cascade keeps the culling code in one place.
@@ -1876,7 +2376,7 @@ void GltfSceneView::render()
 			if (nodeIndex >= sceneNodes_.size())
 				return;
 			const SceneNode& node = sceneNodes_[nodeIndex];
-			if (!node.bounds.isEmpty()
+			if (!animationsActive && !node.bounds.isEmpty()
 				&& Elv::Util::classify(lightFrustum, node.bounds) == Elv::Util::Visibility::Outside)
 				return;
 			for (const SceneNode::Item& reference : node.items) {
@@ -1888,7 +2388,8 @@ void GltfSceneView::render()
 				if (reference.item >= draw.items.size())
 					continue;
 				const DrawItem& item = draw.items[reference.item];
-				if (Elv::Util::classify(lightFrustum, item.bounds) == Elv::Util::Visibility::Outside)
+				if (!animationsActive
+					&& Elv::Util::classify(lightFrustum, item.bounds) == Elv::Util::Visibility::Outside)
 					continue;
 				const MeshView mesh = draw.uploaded->view(*draw.mesh);
 				Lotte::Gfx::RenderPassOptions shadowOptions;
@@ -2007,7 +2508,7 @@ void GltfSceneView::render()
 			|| itemIndex >= draw.items.size())
 			return;
 		const DrawItem& item = draw.items[itemIndex];
-		if (Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
+		if (!animationsActive && Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
 			return;
 		const MeshView mesh = draw.uploaded->view(*draw.mesh);
 		Lotte::Gfx::MaterialTextureHandles textures;
@@ -2041,26 +2542,62 @@ void GltfSceneView::render()
 			shadowMaps, textures, options);
 		++drawnItems;
 	};
+	struct VisibleRef {
+		std::size_t draw = 0;
+		std::size_t item = 0;
+	};
+	std::vector<VisibleRef> opaqueRefs;
+	std::vector<VisibleRef> transparentRefs;
+	const auto collectReference = [&](std::size_t drawIndex, std::size_t itemIndex) {
+		if (drawIndex >= draws_.size())
+			return;
+		const MaterialDraw& draw = *draws_[drawIndex];
+		if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid()
+			|| itemIndex >= draw.items.size())
+			return;
+		const DrawItem& item = draw.items[itemIndex];
+		if (!animationsActive && Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
+			return;
+		if (draw.state.blend.enabled || draw.state.queue == Lotte::Material::RenderQueue::Transparent)
+			transparentRefs.push_back(VisibleRef { drawIndex, itemIndex });
+		else
+			opaqueRefs.push_back(VisibleRef { drawIndex, itemIndex });
+	};
 	const auto visitScene = [&](std::uint32_t nodeIndex, auto&& recurse) -> void {
 		if (nodeIndex >= sceneNodes_.size())
 			return;
 		const SceneNode& node = sceneNodes_[nodeIndex];
-		if (!node.bounds.isEmpty()
+		if (!animationsActive && !node.bounds.isEmpty()
 			&& Elv::Util::classify(frustum, node.bounds) == Elv::Util::Visibility::Outside)
 			return;
 		for (const SceneNode::Item& reference : node.items)
-			drawReference(reference.draw, reference.item);
+			collectReference(reference.draw, reference.item);
 		for (std::uint32_t child : node.children)
 			recurse(child, recurse);
 	};
 	if (sceneRoots_.empty()) {
 		for (std::size_t draw = 0; draw < draws_.size(); ++draw)
 			for (std::size_t item = 0; item < draws_[draw]->items.size(); ++item)
-				drawReference(draw, item);
+				collectReference(draw, item);
 	} else {
 		for (std::uint32_t root : sceneRoots_)
 			visitScene(root, visitScene);
 	}
+	// Transparent materials blend over whatever is already in the target, so they have to come
+	// after the opaque and alpha-tested queues (which write their colour and depth). Back-to-front
+	// order among them keeps overlapping panes looking right.
+	std::sort(transparentRefs.begin(), transparentRefs.end(),
+		[&](const VisibleRef& left, const VisibleRef& right) {
+			const float leftDistance = glm::length(glm::vec3(
+				draws_[left.draw]->items[left.item].bounds.centre()) - eye);
+			const float rightDistance = glm::length(glm::vec3(
+				draws_[right.draw]->items[right.item].bounds.centre()) - eye);
+			return leftDistance > rightDistance;
+		});
+	for (const VisibleRef& reference : opaqueRefs)
+		drawReference(reference.draw, reference.item);
+	for (const VisibleRef& reference : transparentRefs)
+		drawReference(reference.draw, reference.item);
 	// A low visible count is the signature of either a near-plane fill or a culling error.
 	// Report it once per episode with the camera position so the log can distinguish them.
 	if (drawnItems <= 2) {

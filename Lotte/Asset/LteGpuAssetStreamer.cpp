@@ -434,6 +434,25 @@ bool GpuAssetStreamer::requestTexture(Euph::Asset::AssetId id, TextureUploadOpti
 	return queued;
 }
 
+std::size_t GpuAssetStreamer::requestDestroyAll()
+{
+	std::size_t queued = 0;
+	for (auto& [id, record] : records) {
+		(void)id;
+		if (record.handle == 0)
+			continue;
+		if (record.state == GpuResidencyState::QueuedDestroy
+			|| record.state == GpuResidencyState::RecordedDestroy)
+			continue;
+		record.pinned = false;
+		record.strongRefs = 0;
+		record.state = GpuResidencyState::QueuedDestroy;
+		if (queueDestroy(record.assetId))
+			++queued;
+	}
+	return queued;
+}
+
 bool GpuAssetStreamer::cancelUpload(Euph::Asset::AssetId id)
 {
 	GpuResourceRecord* record = lookup(id);
@@ -562,8 +581,27 @@ GpuCommandBatch GpuAssetStreamer::recordUploads(std::uint64_t maxUploadBytes, st
 			failRecord(*record, GpuFailureReason::BudgetExceeded, "GPU resource is larger than the configured budget");
 			continue;
 		}
-		if (recordedBytes + estimatedBytes > maxUploadBytes || projectedUsage + estimatedBytes > gpuBudgetBytes)
+		if (recordedBytes + estimatedBytes > maxUploadBytes)
 			continue;
+		// Make room before recording the create command: evicting first keeps the batch's command
+		// order (destroy old, create new) legal and lets the budget govern replacements instead of
+		// silently postponing an upload forever. Only `Evictable`, unpinned, unreferenced handles
+		// are candidates; the caller marks resources unused through `makeEvictable`.
+		if (projectedUsage + estimatedBytes > gpuBudgetBytes) {
+			for (GpuResourceRecord* candidate : evictionCandidates()) {
+				if (projectedUsage + estimatedBytes <= gpuBudgetBytes)
+					break;
+				const std::uint64_t candidateBytes = candidate->gpuBytes;
+				if (recordDestroy(batch, *candidate))
+					projectedUsage = projectedUsage > candidateBytes
+						? projectedUsage - candidateBytes : 0;
+			}
+		}
+		if (projectedUsage + estimatedBytes > gpuBudgetBytes) {
+			failRecord(*record, GpuFailureReason::BudgetExceeded,
+				"no evictable GPU resource can make room for this upload");
+			continue;
+		}
 
 		bool recorded = false;
 		switch (record->kind) {

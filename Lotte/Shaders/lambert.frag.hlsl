@@ -157,8 +157,10 @@ void tangentFrame(float3 n, out float3 tangent, out float3 bitangent) {
 
 // Direct-light visibility from the shadow map: the transcription of
 // `DirectionalShadowMap::visibility`, term for term. The receiver is projected with the light
-// camera, the bias is subtracted in light-space depth units (`z` normal, `w` slope-scaled), and
-// nine taps are compared - the same 3x3 PCF the CPU reference walks. Outside the map, behind the
+// camera, the bias is subtracted in light-space depth units (`z` normal, `w` slope-scaled), and a
+// 2x2 bilinear-weighted PCF footprint is compared. The four nearest depth texels are weighted by
+// their sub-texel distance, so the result varies continuously across texel boundaries instead of
+// changing in visible steps (which is what a nearest 3x3 grid did). Outside the map, behind the
 // light, or with no map bound, the answer is 1: "not proven shadowed" is lit.
 float shadowVisibility(float3 world, float nDotL) {
     if (shadowParameters.x < 0.5) {
@@ -193,10 +195,14 @@ float shadowVisibility(float3 world, float nDotL) {
                        max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
     const float compare = receiverDepth - bias;
     const float texel = shadowParameters.y;
+    const float2 texelMax = float2(1.0, 1.0) / texel - 1.0;
+    const float2 texelPosition = clamp(uv / texel - 0.5, float2(0.0, 0.0), texelMax);
+    const float2 base = floor(texelPosition);
+    const float2 blend = texelPosition - base;
     float lit = 0.0;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            const float2 sampleUv = uv + float2(x, y) * texel;
+    [unroll] for (int y = 0; y < 2; ++y) {
+        [unroll] for (int x = 0; x < 2; ++x) {
+            const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
             float stored = 1.0;
             if (cascade == 0u) {
                 stored = shadowMap.SampleLevel(shadowSampler, sampleUv, 0);
@@ -205,10 +211,12 @@ float shadowVisibility(float3 world, float nDotL) {
             } else {
                 stored = shadowMap2.SampleLevel(shadowSampler, sampleUv, 0);
             }
-            lit += compare <= stored ? 1.0 : 0.0;
+            const float wx = x == 0 ? 1.0 - blend.x : blend.x;
+            const float wy = y == 0 ? 1.0 - blend.y : blend.y;
+            lit += wx * wy * (compare <= stored ? 1.0 : 0.0);
         }
     }
-    return lit / 9.0;
+    return lit;
 }
 
 float spotVisibility(float3 world, float nDotL, uint lightIndex) {
@@ -230,15 +238,21 @@ float spotVisibility(float3 world, float nDotL, uint lightIndex) {
         max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
     const float compare = receiverDepth - bias;
     const float texel = spotShadowParameters.y;
+    const float2 texelMax = float2(1.0, 1.0) / texel - 1.0;
+    const float2 texelPosition = clamp(uv / texel - 0.5, float2(0.0, 0.0), texelMax);
+    const float2 base = floor(texelPosition);
+    const float2 blend = texelPosition - base;
     float lit = 0.0;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            const float stored = spotShadowMap.SampleLevel(shadowSampler,
-                uv + float2(x, y) * texel, 0);
-            lit += compare <= stored ? 1.0 : 0.0;
+    [unroll] for (int y = 0; y < 2; ++y) {
+        [unroll] for (int x = 0; x < 2; ++x) {
+            const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
+            const float stored = spotShadowMap.SampleLevel(shadowSampler, sampleUv, 0);
+            const float wx = x == 0 ? 1.0 - blend.x : blend.x;
+            const float wy = y == 0 ? 1.0 - blend.y : blend.y;
+            lit += wx * wy * (compare <= stored ? 1.0 : 0.0);
         }
     }
-    return lit / 9.0;
+    return lit;
 }
 
 float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint lightIndex) {
@@ -270,10 +284,14 @@ float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint ligh
         max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
     const float compare = receiverDepth - bias;
     const float texel = pointShadowParameters.y;
+    const float2 texelMax = float2(1.0, 1.0) / texel - 1.0;
+    const float2 texelPosition = clamp(uv / texel - 0.5, float2(0.0, 0.0), texelMax);
+    const float2 base = floor(texelPosition);
+    const float2 blend = texelPosition - base;
     float lit = 0.0;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            const float2 sampleUv = uv + float2(x, y) * texel;
+    [unroll] for (int y = 0; y < 2; ++y) {
+        [unroll] for (int x = 0; x < 2; ++x) {
+            const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
             float stored = 1.0;
             if (face == 0u) {
                 stored = pointShadowMap0.SampleLevel(shadowSampler, sampleUv, 0);
@@ -288,10 +306,12 @@ float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint ligh
             } else {
                 stored = pointShadowMap5.SampleLevel(shadowSampler, sampleUv, 0);
             }
-            lit += compare <= stored ? 1.0 : 0.0;
+            const float wx = x == 0 ? 1.0 - blend.x : blend.x;
+            const float wy = y == 0 ? 1.0 - blend.y : blend.y;
+            lit += wx * wy * (compare <= stored ? 1.0 : 0.0);
         }
     }
-    return lit / 9.0;
+    return lit;
 }
 
 // Split-sum BRDF integration fit, matching `Material::integrateBrdf` (Karis/UE4 §4).

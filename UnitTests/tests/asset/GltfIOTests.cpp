@@ -373,12 +373,20 @@ TEST_CASE("glTF cameras, nodes, skins, scenes and animations arrive", "[gltf][sc
 	CHECK(result.asset.scenes.front().roots.front() == 0);
 	CHECK(result.asset.defaultScene == 0);
 
-	// Animations are counted, not imported: their data is deferred on purpose.
+	// Animations keep their keyframes in the buffers; the importer gives the channel table.
 	CHECK(result.asset.hasAnimations());
 	REQUIRE(result.asset.animations.size() == 1);
 	CHECK(result.asset.animations.front().name == "Spin");
 	CHECK(result.asset.animations.front().channelCount == 1);
 	CHECK(result.asset.animations.front().samplerCount == 1);
+	REQUIRE(result.asset.animationClips.size() == 1);
+	REQUIRE(result.asset.animationClips.front().channels.size() == 1);
+	const auto& channel = result.asset.animationClips.front().channels.front();
+	CHECK(channel.node == 1);
+	CHECK(channel.path == Lotte::Asset::GltfAnimationPath::Rotation);
+	CHECK(channel.interpolation == Lotte::Asset::GltfAnimationInterpolation::Linear);
+	CHECK(channel.inputAccessor == 4);
+	CHECK(channel.outputAccessor == 5);
 }
 
 TEST_CASE("glTF 1.0 is detected and refused by name", "[gltf][version]")

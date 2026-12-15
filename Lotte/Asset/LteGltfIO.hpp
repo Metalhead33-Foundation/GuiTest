@@ -35,12 +35,14 @@
  * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §6, together with the
  * reason no JSON reader lives in this library.
  *
- * @section lte_gltf_animations Animations are summarised, not imported
+ * @section lte_gltf_animations Animations: channel metadata, keyframes by accessor
  *
- * A glTF animation and a skin are geometry concerns and are deliberately deferred: this
- * layer records how many animations an asset has, their names and their channel counts, so
- * a caller can *report* what an asset contains, and stops there. The plan for keyframe and
- * hard-skin data (SSBO or a frequently updated float texture, never soft skinning) is in
+ * A glTF animation's channel table is imported - target node, path, interpolation mode and the
+ * input/output accessor indices - while the keyframe bytes stay in the document's buffers. That
+ * split is deliberate: external `.bin` files are attached by the caller after the JSON parse, so
+ * this layer could not read the bytes at conversion time even if it wanted to. A consumer samples
+ * the accessors through `GltfAsset::accessors` and `GltfAsset::buffers`. Skinning is still
+ * deferred; the plan for hard-skin data is in
  * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §7.
  *
  * @section lte_gltf_instancing Instancing
@@ -358,6 +360,43 @@ struct GltfAnimationSummary {
 	std::uint32_t samplerCount = 0;
 };
 
+/** @brief Node property an animation channel drives. */
+enum class GltfAnimationPath : std::uint8_t {
+	Translation, ///< Local translation (`VEC3` output).
+	Rotation,    ///< Local rotation quaternion (`VEC4` output, xyzw).
+	Scale,       ///< Local scale (`VEC3` output).
+	Weights      ///< Morph target weights (`SCALAR` outputs).
+};
+
+/** @brief How keyframes between two samples are combined. */
+enum class GltfAnimationInterpolation : std::uint8_t {
+	Linear,      ///< Linear (slerp for rotation).
+	Step,        ///< Hold the previous sample.
+	CubicSpline  ///< Cubic Hermite with in/out tangents (three outputs per input).
+};
+
+/** @brief One imported animation channel: what it drives and where its keyframes live. */
+struct GltfAnimationChannel {
+	/// @brief Target node index, or @ref Material::NoIndex for an unrecognised target.
+	std::uint32_t node = Material::NoIndex;
+	/// @brief Property of the node this channel writes.
+	GltfAnimationPath path = GltfAnimationPath::Translation;
+	/// @brief Interpolation between the keyframes.
+	GltfAnimationInterpolation interpolation = GltfAnimationInterpolation::Linear;
+	/// @brief Accessor holding the keyframe times (float scalars).
+	std::uint32_t inputAccessor = Material::NoIndex;
+	/// @brief Accessor holding the output values.
+	std::uint32_t outputAccessor = Material::NoIndex;
+};
+
+/** @brief One imported animation clip; keyframe bytes remain in `GltfAsset::buffers`. */
+struct GltfAnimationClip {
+	/// @brief Name from the document, empty when absent.
+	std::string name;
+	/// @brief Channels this clip plays together.
+	std::vector<GltfAnimationChannel> channels;
+};
+
 /**
  * @brief Everything one glTF 2.0 document gives Lotte.
  *
@@ -405,8 +444,10 @@ struct GltfAsset {
 	std::vector<GltfScene> scenes;
 	/// @brief Index of the default scene, or @ref Material::NoIndex.
 	std::uint32_t defaultScene = Material::NoIndex;
-	/// @brief Animation summaries; the keyframe data itself is not imported yet.
+	/// @brief Animation summaries for reporting.
 	std::vector<GltfAnimationSummary> animations;
+	/// @brief Imported animation channel tables; keyframe bytes stay in @ref buffers.
+	std::vector<GltfAnimationClip> animationClips;
 
 	/**
 	 * @brief Says whether the asset contains geometry that needs skinning.

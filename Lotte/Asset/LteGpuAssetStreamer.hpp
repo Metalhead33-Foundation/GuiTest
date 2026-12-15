@@ -268,6 +268,17 @@ public:
 	bool makeEvictable(Euph::Asset::AssetId id);
 	/** @brief Queues explicit destruction for an unpinned, unreferenced resource. */
 	bool requestEvict(Euph::Asset::AssetId id);
+	/**
+	 * @brief Queues destruction for every tracked resource that holds a Kaldi handle.
+	 * @return The number of resources queued.
+	 *
+	 * This is the teardown path for a streamer that is about to be destroyed. It ignores pins and
+	 * strong references because the owner is going away, and leaves the records in `QueuedDestroy`
+	 * for @ref recordEvictions and @ref commitEvictions. Callers must still submit the batch:
+	 * Kaldi's handle namespace is shared, so a new streamer reusing the same handle range would be
+	 * rejected by the backend if the old textures were never destroyed.
+	 */
+	std::size_t requestDestroyAll();
 	/** @brief Pins a resource so eviction will skip it. */
 	void pin(Euph::Asset::AssetId id);
 	/** @brief Clears a resource pin. */
