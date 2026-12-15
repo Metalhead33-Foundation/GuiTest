@@ -97,6 +97,10 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphASTC.hpp` / `.cpp` | Stand-alone `.astc` reader: the header names its own block footprint (fourteen legal 2D shapes); sRGB is a decode parameter because the container does not record it |
 | `EuphImageType.hpp` | The format enum **and** the block table: BCn/ETC/EAC/ASTC ids, `blockCompressionLayout()`, `compressedLevelByteSize()`, `isBlockCompressed()`, `isSrgbFormat()` - one source of truth for the readers, the backends and the tests |
 
+KTX 2.0 and `KHR_texture_basisu` are **not implemented**: there is no KTX2 reader, no DFD or
+Basis Universal transcoder in Euphemy, and no Basis format in `EuphImageType.hpp`; see
+`docs/graphics/TEXTURE_COMPRESSION.md` §4 for the container/transcode gap.
+
 ### `Media/Audio/` - audio codecs and DSP primitives
 
 | Header | Contents |

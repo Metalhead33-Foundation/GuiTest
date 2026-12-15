@@ -1,11 +1,12 @@
 # Texture compression {#doc_texture_compression}
 
-*S3TC/BCn, ETC, ASTC: one format table, three containers, four backends*
+*S3TC/BCn, ETC, ASTC, KTX2: one format table, containers, four backends*
 
-Status: note (revision 1 — 2026-12-01). It documents the block-compression surface as it now
-exists: which formats Euphemy names, how a container is read into them, and what each graphics API
-can actually do with the result. Audience: whoever loads a compressed texture, and whoever wonders
-why a format that "obviously" exists is still `0` in one backend.
+Status: note (revision 2 — 2026-12-15). It documents the block-compression surface as it now
+exists: which formats Euphemy names, how DDS/PKM/ASTC are read into them, what each graphics API
+can actually do with the result, and where KTX 2.0 / `KHR_texture_basisu` sit before they are
+implemented. Audience: whoever loads a compressed texture, and whoever wonders why a format that
+"obviously" exists is still `0` in one backend.
 
 ## 1. The format table is the contract
 
@@ -41,8 +42,9 @@ answers that question without a second table.
 
 ## 2. Containers
 
-Three readers produce these formats. None of them decompresses: the block payload is handed to the
-caller unchanged, because a GPU that supports the format should never be shown RGBA8 in between.
+Three implemented readers produce these formats. None of them decompresses: the block payload is
+handed to the caller unchanged, because a GPU that supports the format should never be shown RGBA8
+in between. KTX 2.0 is a fourth, much broader container and is documented as a gap in §4.
 
 ### DDS (`EuphDDS.hpp`)
 
@@ -110,12 +112,125 @@ regenerate the loader for constants that have not changed since the extension wa
 caller with a specific format in hand asks `translateToInternalFormat` whether it is non-zero, which
 is precise where the capability flag is only indicative.
 
-## 4. What is deliberately absent
+## 4. KTX 2.0, `KHR_texture_basisu` and KTX-frag
+
+### 4.1 Current support: none
+
+The loader does **not** support KTX, KTX 2.0, Basis Universal or `KHR_texture_basisu` today. The
+existing surface stops at DDS, PKM and ASTC:
+
+- `Euphemy/Media/Image` has no KTX2 reader;
+- `Euph::Media::Image::Format` / `Kld::TextureFormat` has no ETC1S or UASTC intermediate format,
+  and no Basis transcode-target representation;
+- `Lotte/Asset/LteGltfIO.cpp` maps the fastgltf MIME enum `image/ktx2` to the string
+  `"image/ktx2"`, but does not enable fastgltf's `KHR_texture_basisu` extension flag, does not
+  read `textures[].extensions.KHR_texture_basisu.source`, and does not retain a Basis image as a
+  usable texture source;
+- the Sandbox decoder calls `decodeImagePayload` for PNG/JPEG/TGA and has no KTX2 path;
+- there is no Basis Universal transcoder and no KTX2 supercompression decoder (neither Zstd/Zlib
+  nor BasisLZ) in the tree.
+
+Consequently a `.ktx2` image in a glTF document is currently skipped or fails at decode. If the
+document lists `KHR_texture_basisu` in `extensionsRequired`, a fully conformant loader must fail
+the document rather than silently substitute a different image; if it appears only in
+`extensionsUsed` and the core `texture.source` carries a PNG/JPEG fallback, a conformant loader
+may use that fallback. Our importer does neither yet because it never inspects the extension.
+
+### 4.2 What KTX 2.0 actually is
+
+KTX 2.0 is a binary container, not one compression format. Its 12-byte identifier is the ASCII
+`KTX 20` signature followed by `0x0D 0x0A 0x1A 0x0A`; all fields are little-endian. The header
+carries `vkFormat`, `typeSize`, `pixelWidth`, `pixelHeight`, `pixelDepth`, `layerCount`,
+`faceCount`, `levelCount`, `supercompressionScheme`, and the byte offsets/lengths of the Data
+Format Descriptor (DFD), Key/Value Data (KVD) and Supercompression Global Data (SGD). After the
+header comes a level index with one `(byteOffset, byteLength, uncompressedByteLength)` triple per
+mip level, then the DFD blocks, sorted KVD pairs, optional SGD, and the mip images. A single file
+can therefore carry mip chains, 2D arrays, cubemaps and 3D textures; `levelCount == 0` means one
+level. The DFD is authoritative for format/channel/colour-space interpretation and
+`KTXorientation` / `KTXswizzle` metadata may request flipping or channel swizzling on upload.
+The current backend translators have no entry point for this header or DFD; adding KTX2 means a
+new reader plus a mapping from DFD/vkFormat to the existing `Format` table, not a new GPU format
+for every KTX file.
+
+`supercompressionScheme` is applied independently to each mip level and has these defined ids:
+
+| Id | Scheme | Payload |
+|---|---|---|
+| `0` | None | Raw or GPU block-compressed level bytes |
+| `1` | BasisLZ | ETC1S slice data plus BasisLZ global data |
+| `2` | Zstandard | Zstd-compressed level bytes (RFC 8478) |
+| `3` | ZLIB | Deflate/Zlib-compressed level bytes (RFC 1950) |
+
+The other ranges are reserved. Scheme `0` and `2`/`3` can carry ordinary GPU-compressed or
+uncompressed texels; schemes `1` and UASTC-with-Basis features are intermediate universal
+formats and must be transcoded before sampling. Supporting KTX2 is therefore two separate
+projects: a container/DFD reader (`0`/`2`/`3`, direct GPU formats) and a Basis Universal
+transcoder (`1` ETC1S and UASTC, with target selection per backend).
+
+### 4.3 `KHR_texture_basisu`
+
+`KHR_texture_basisu` (ratified, glTF 2.0) adds a `source` property on the `textures` object:
+
+```text
+textures[i].source                              -> core PNG/JPEG image, optional fallback
+textures[i].extensions.KHR_texture_basisu.source -> image index of a KTX v2 image
+```
+
+For GLB the KTX2 image uses `images[].mimeType = "image/ktx2"`; for `.gltf` it is a URI to a
+`.ktx2` file. The image must be a **2D KTX v2** image with Basis Universal supercompression. The
+normative restrictions that matter to an importer are:
+
+- ETC1S uses `supercompressionScheme = 1` (BasisLZ) and a DFD with `KHR_DF_MODEL_ETC1S` channels;
+  UASTC uses scheme `0` (None) or `2` (Zstandard) and `KHR_DF_MODEL_UASTC` channels;
+- dimensions must be multiples of 4;
+- colour data must declare BT.709 primaries and sRGB transfer, while non-colour data must declare
+  unspecified primaries and linear transfer in the DFD;
+- `KTXswizzle` must be `rgba` or absent, and `KTXorientation` must be `rd` or absent;
+- premultiplied alpha must not be flagged unless the material requires it;
+- if the sampler uses mipmap minification (or no sampler is defined) the KTX2 file should contain
+  a full mip pyramid, otherwise the engine may have to generate the missing levels at runtime.
+
+At runtime the engine transcodes ETC1S/UASTC into a platform-supported block format (BC, ETC2,
+ASTC or BC7 depending on the backend), or to uncompressed RGBA8 when no acceptable transcode
+target exists. The extension recommends ETC1S for colour and UASTC for non-colour data, and says
+UASTC non-colour should fall back to RGBA8 rather than a low-quality block target when BC7/ASTC
+are unavailable. Notice that this is precisely the "no transcoding" absence in §5: KTX2 support
+requires a transcoder whose output format is chosen from the backend's per-API coverage table.
+
+### 4.4 KTX-frag is not a texture format
+
+The KTX Fragment URI specification (`KTX-frag` 1.0.1) is an HTTP/URI addressing scheme, not a
+container or a compression codec. Query or fragment parameters select ranges of a KTX resource:
+`m` for mip levels, `a` for array layers (and temporal frames via KTXanimData), `f` for cube
+faces, and `xyzwhd` for spatial rectangles, in both queries and fragments. It exists so a Web
+client can request subparts of a KTX2 resource without downloading the whole file. It does not
+change the offline upload path above; a future HTTP streaming reader would parse those
+parameters into range requests, while the GPU still receives KTX2 payloads through §4.2/§4.3.
+
+### 4.5 What implementation would need
+
+Before KTX2 can be claimed as supported, the minimum work is:
+
+1. a strict KTX2 reader for the header, level index, DFD/KVD/SGD validation and bounds checks;
+2. mapping of supported `vkFormat`/DFD values to `Euph::Media::Image::Format` (and rejecting the
+   formats no backend can upload);
+3. decompression for Zstandard/ZLIB and, if universal textures are in scope, BasisLZ global-data
+   parsing plus UASTC/ETC1S block decoding/transcoding to the backend's target formats;
+4. honouring `KTXorientation`, `KTXswizzle`, sRGB/linear DFD transfer and mip presence;
+5. glTF `KHR_texture_basisu` import (including fallback versus `extensionsRequired` failure) and
+   texture-source resolution in `GltfTexture`/`LteGltfIO`;
+6. backend tests, including a KTX2 fixture with mips/arrays/cubemaps and a transcoded
+   non-colour normal/roughness map.
+
+## 5. What is deliberately absent
 
 - **No encoder.** DDS, PKM and ASTC are read, not written; the tree has no BC7 or ASTC compressor
   and does not pretend to. External tools produce the files.
 - **No transcoding.** An ETC2 file on a desktop that only has S3TC is refused, not converted. A
-  transcode is a different, much larger piece of work than a container reader.
+  transcode is a different, much larger piece of work than a container reader; this is also why
+  `KHR_texture_basisu` is still only documented in §4.
+- **No KTX2 reader.** No KTX2 container, DFD, supercompression or Basis Universal transcoder is
+  implemented; `assets` carrying `KHR_texture_basisu` must not be reported as supported.
 - **No 3D block formats.** ASTC 3D footprints are out of scope; the DDS reader does handle
   uncompressed volumes by emitting one frame per depth slice.
 
@@ -126,7 +241,8 @@ is precise where the capability flag is only indicative.
   work).
 - [`MATERIALS.md`](MATERIALS.md) - the samplers that read these textures.
 - `Euphemy/Media/Image/EuphImageType.hpp` - the format enum, the block table and the family tests.
-- `Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three container readers.
+- `Euphemy/Media/Image/EuphDDS.hpp`, `EuphPKM.hpp`, `EuphASTC.hpp` - the three implemented container readers.
+- `Lotte/Asset/LteGltfIO.cpp` - the glTF MIME table and the current absence of `KHR_texture_basisu` handling.
 - `KaldiGLCommon/GlVendorFormats.hpp` - the ASTC constants glad does not carry.
 - `UnitTests/tests/graphics/CompressedTextureTests.cpp` and `UnitTests/tests/kaldi/FormatTranslationTests.cpp` - the tables
   and the rejection paths, executable.
@@ -139,3 +255,9 @@ is precise where the capability flag is only indicative.
   <https://en.wikipedia.org/wiki/Adaptive_scalable_texture_compression>
 - Khronos, *KHR_texture_compression_astc_ldr* -
   <https://registry.khronos.org/OpenGL/extensions/KHR/KHR_texture_compression_astc_ldr.txt>
+- Khronos, *KTX File Format Specification, version 2.0* -
+  <https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html>
+- Khronos, *KTX Fragment URI specification 1.0.1* -
+  <https://registry.khronos.org/KTX/specs/2.0/ktx-frag.html>
+- Khronos, *KHR_texture_basisu* -
+  <https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md>

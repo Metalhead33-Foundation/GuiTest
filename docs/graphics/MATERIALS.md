@@ -2,10 +2,11 @@
 
 *One material model, two border dialects, and the divergences each of them records*
 
-Status: design note (revision 1 - 2026-11-29). It owns the unified material description,
+Status: design note (revision 2 — 2026-12-15). It owns the unified material description,
 the Lotte surface script dialect and its divergence from Quake, the glTF 2.0 import and
 the dependency decision that currently keeps it switched off, the glTF 1.0 up-conversion
-plan, and the animation/skin plan. The API reference is the headers
+plan, the full glTF PBR core/extension coverage matrix, and the animation/skin plan. The API
+reference is the headers
 ([`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp),
 [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
 [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp)); the module page
@@ -185,11 +186,12 @@ The mapping is the definition, and it lives next to the conversion
 | `KHR_materials_unlit` | `unlit` |
 | `KHR_texture_transform` | `UvTransform` on the binding |
 | `KHR_materials_pbrSpecularGlossiness` | approximated: diffuse becomes base colour, glossiness becomes `1 - roughness`, metalness `0`. The extension is archived and the approximation is recorded, not hidden |
+| `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_transmission`, `KHR_materials_volume`, `KHR_materials_ior`, `KHR_materials_iridescence`, `KHR_materials_anisotropy`, `KHR_materials_dispersion`, `KHR_materials_specular` | **not imported yet**; the model/reference fields exist, the glTF conversion does not fill them and their textures have no `TextureSlot` entries - see §5.1 |
 | accessors, buffer views | `GltfAccessor`: shape, component, count, normalisation, buffer view, offset, and the declared bounds |
 | primitive attributes | `VertexStream` with `VertexSemantic` and a set index; an unknown name keeps its spelling in `VertexStream::name` |
 | nodes, cameras, skins, scenes | `GltfNode` (TRS, children, mesh/camera/skin), `GltfCamera`, `GltfSkin`, `GltfScene` |
-| images and textures | `GltfImage` (buffer view, file, or an embedded URI that is not retained) and `GltfTexture`; **bytes are never decoded here** |
-| animations | `GltfAnimationSummary` only - see §7 |
+| images and textures | `GltfImage` (buffer view, file, or an embedded URI that is not retained) and `GltfTexture`; **bytes are never decoded here**; `KHR_texture_basisu` is not handled (§4 of `TEXTURE_COMPRESSION.md`) |
+| animations | `GltfAnimationSummary` plus accessor-backed `GltfAnimationClip` channel tables - see §7 |
 
 **Samplers resolve in three steps**, and the first step is glTF's own model: a
 `TextureBinding` may carry its own sampler (one sampler per *texture*, the glTF rule and the
@@ -202,6 +204,94 @@ a stage for that stage's texture.
 
 Document indices are preserved everywhere: a message that names material 7 still names
 material 7 after the import, which matters when the log line and the file are compared.
+
+### 5.1 glTF PBR coverage: core properties and Khronos extensions
+
+The reference list is Khronos' *Physically Based Rendering in glTF* page. "Coverage" below
+means the path from the document to the model, the CPU reference, the renderer and the tests;
+a factor in `MaterialExtensions` without importer and shader wiring is not coverage.
+
+**Core metallic-roughness properties**
+
+| Property | glTF authoring | Model and reference | Renderer today |
+|---|---|---|---|
+| Alpha Coverage | Core `alphaMode` (`OPAQUE`/`MASK`/`BLEND`), `alphaCutoff` default `0.5`, base-colour alpha and `COLOR_0.a` | `AlphaMode`, `alphaCutoff`, `resolveRenderState`; alpha test compares `opacity >= cutoff` | Rendered: OPAQUE/MASK/BLEND, discard alpha test, sorted transparent queue; alpha-to-coverage/coverage masks are not wired |
+| Ambient Occlusion | Core `occlusionTexture` red channel, `occlusionTexture.strength` | `TextureSlot::Occlusion`, `MaterialDescription::occlusionStrength`, `TextureBinding::factor` | Rendered: multiplies indirect diffuse, combined with screen-space AO |
+| Base Color | Core `pbrMetallicRoughness.baseColorFactor` RGBA, `baseColorTexture` sRGB, `COLOR_0` | `baseColourFactor`, `TextureSlot::BaseColour`, vertex colour product | Rendered: sRGB texture decode, factor and vertex colour product |
+| Emissive | Core `emissiveFactor` RGB and `emissiveTexture` sRGB | `emissiveFactor`, `TextureSlot::Emissive`, HDR emission | Rendered; `KHR_materials_emissive_strength` implemented below |
+| Metallic | Core `pbrMetallicRoughness.metallicFactor`, metallic/roughness texture blue channel | `metallicFactor` and `TextureSlot::MetallicRoughness` | Rendered: F0 mix and metal workflow |
+| Normal | Core `normalTexture` RGB tangent-space, `normalTexture.scale` | `normalScale`, `TextureSlot::Normal`, tangent/bitangent frame with derivative fallback | Rendered: shading normal over geometric normal |
+| Roughness | Core `pbrMetallicRoughness.roughnessFactor`, metallic/roughness texture green channel | `roughnessFactor`, `TextureSlot::MetallicRoughness` | Rendered: GGX `alpha = roughness²` and Smith visibility |
+
+Core secondary maps are imported by `LteGltfIO`; `.lss` currently writes only the base-colour
+texture (stage 0) and factors, so the script dialect is not a complete secondary-map authoring
+form yet.
+
+**Extension properties** (ratified glTF 2.0 extensions)
+
+| Extension / property | Authoring fields and texture channels | Status in Lotte | Required work |
+|---|---|---|---|
+| `KHR_materials_anisotropy` | `anisotropyStrength` default `0`, `anisotropyRotation` radians default `0`, `anisotropyTexture` RG tangent/bitangent direction (`[-1,1]`) and B strength | Factors in `MaterialExtensions`; extended sample carries them; `.lss` directive exists; **not shaded** | Add texture slot(s), import, anisotropic GGX lobe with tangent/bitangent direction and rotation, IBL/BRDF reference |
+| `KHR_materials_clearcoat` | `clearcoatFactor` default `0`, `clearcoatTexture` R intensity, `clearcoatRoughnessFactor` default `0`, `clearcoatRoughnessTexture` G, `clearcoatNormalTexture` (RGB + scale) | Factors in `MaterialExtensions`; `shadeExtended` has a second GGX lobe; `.lss` factors; importer/textures missing; no separate clearcoat normal | Add texture slots, importer, shader variant/pass, normal frame and energy/attenuation policy |
+| `KHR_materials_dispersion` | `dispersion` default `0` (`20 / Abbe number`), no texture; builds on volume + IOR | Field and `.lss` directive only; **not shaded** | Add per-wavelength IOR/refraction model; requires transmission/volume; limited local raymarch or spectral screen-space approximation, no hardware ray tracing |
+| `KHR_materials_emissive_strength` | `emissiveStrength` default `1`, no texture | Imported (`LteGltfIO`), carried in `emissive.a`, shader multiplies emission | Done for core emissive path |
+| `KHR_materials_ior` | `ior` default `1.5`, no texture; affects dielectric F0 | Field in `MaterialExtensions` and `.lss`; `dielectricF0()` still uses the fixed 4 % plus specular, so IOR is not yet folded into F0 | Wire IOR into dielectric Fresnel; add feature/test coverage; tie to transmission/refraction |
+| `KHR_materials_iridescence` | `iridescenceFactor` default `0`, `iridescenceTexture` R, `iridescenceIor` default `1.3`, `iridescenceThicknessMinimum` default `100`, `iridescenceThicknessMaximum` default `400`, thickness texture G | Factors + range in `MaterialExtensions`; `thinFilmTint` and `shadeExtended` F0 tint; `.lss` factors; texture/importer/shader missing | Add texture slots/channels, import, shader thin-film evaluation, range/texture variation, energy handling |
+| `KHR_materials_sheen` | `sheenColorFactor` default `[0,0,0]`, `sheenColorTexture` sRGB RGB, `sheenRoughnessFactor` default `0`, `sheenRoughnessTexture` A | Factors in `MaterialExtensions`; reference retroreflective rim; `.lss` factors; texture/importer/shader missing | Add slots/channels, import, Charlie/retroreflective lobe or documented approximate lobe, layering under clearcoat |
+| `KHR_materials_specular` | `specularFactor` default `1`, `specularTexture` A, `specularColorFactor` default `[1,1,1]`, `specularColorTexture` sRGB RGB | Factors in `MaterialExtensions`, `dielectricF0()` implements the factor/colour formula; `.lss` factors; **not imported** and texture/shader path missing | Add slots/channels, import, shader dielectric F0 path, tests |
+| `KHR_materials_transmission` | `transmissionFactor` default `0`, `transmissionTexture` R; mutually exclusive with alpha coverage | Factor and `ExtendedSample`; `shadeExtended` scales reflected albedo by `1 - transmission`; `.lss` factor; no refraction pass | Add slot/channel, import, transmission target and screen-space refraction/scene-colour sampling; blend/order rules; no ray tracing |
+| `KHR_materials_volume` | `thicknessFactor` default `0`, `thicknessTexture` G, `attenuationDistance` default infinity, `attenuationColor` default white; requires transmission | Thickness/attenuation fields, `volumeTransmittance` Beer-Lambert reference; `.lss` `volume`; no thickness texture/importer/refractive pass | Add slot/channel, import, thickness source (texture or geometric estimate), absorption/refraction integration; limited local raymarch where needed |
+
+`KHR_materials_unlit`, `KHR_texture_transform` and the archived
+`KHR_materials_pbrSpecularGlossiness` are also imported; they are outside the Khronos PBR
+property table. `KHR_materials_diffuse_transmission`, `KHR_materials_retroreflection`,
+`KHR_materials_subsurface` and other newer extensions are not part of this matrix.
+
+**Layering and constraints.** glTF's extension rules are part of the contract: clearcoat is a
+layer over the base material, sheen is layered under clearcoat, iridescence modifies the
+dielectric F0 (and sits under clearcoat), specular modifies dielectric F0, and transmission,
+volume, IOR and dispersion describe light leaving/entering a surface rather than alpha
+coverage. Clearcoat, sheen, transmission, volume, iridescence, anisotropy, dispersion and
+specular are forbidden on `KHR_materials_unlit` and `KHR_materials_pbrSpecularGlossiness`
+materials. Dispersion builds on volume/IOR; volume requires a transmitting extension such as
+`KHR_materials_transmission`.
+
+**Descriptor-language additions required.** The current `.lss` dialect already parses and
+writes `clearcoat`, `sheen`, `transmission`, `volume`, `ior`, `iridescence`, `anisotropy`,
+`dispersion` and `specular`, but only as scalar/colour factors. Before the matrix above can be
+authored in `.lss` as well as imported from glTF, the descriptor needs:
+
+1. **Named texture slots**, one per glTF extension map and its channel contract:
+   clearcoat intensity/roughness/normal; sheen colour/roughness; transmission; thickness;
+   iridescence intensity/thickness; anisotropy direction+strength; specular intensity/colour.
+   The current `TextureSlot` enum has only base colour, metallic-roughness, normal, occlusion,
+   emissive and the private height map; adding slots must keep `TextureSlotCount` and the
+   forward-pass binding slots in sync.
+2. **Texture authoring directives** in `.lss` that bind a path, sampler and UV transform to a
+   named slot (not just a stage's base-colour texture), so a script can express clearcoat
+   normals, sheen roughness or transmission masks without inventing a multi-pass fake.
+3. **Per-extension texture factors and defaults**, including clearcoat normal scale and the
+   iridescence thickness map, with the same canonical writer round-trip the factor directives
+   already have.
+4. **A feature bit/policy for every field that changes the BRDF shape**, including IOR, so a
+   renderer can key variants on actual use rather than on a non-default sentinel. The current
+   `MaterialFeature` bits cover clearcoat, sheen, transmission, volume, iridescence, anisotropy,
+   dispersion and specular.
+5. **A channel layout in `ExtendedSample`**: the current single RGBA packed texel covers only
+   four factors and is a tree-local convention; glTF's maps are separate textures with their
+   own channels and samplers, so the final shader must sample the named slots directly rather
+   than assume that pack.
+
+**Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
+`VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in
+`RENDERING_ROADMAP.md` §8. Reflections and refractions of any kind stay **screen-space**:
+transmission and volume use the scene colour/depth buffer, a thickness estimate and a bounded
+screen-space ray march; SSR/SSPR is the reflection/refraction mechanism. Bounded raymarching
+in compute or fragment shaders is allowed where a technique genuinely needs it (parallax/POM,
+SSR, local volume/thickness integration, screen-space refraction), and must not turn into a
+general scene ray tracer, BVH traversal, secondary visibility or a hardware ray-tracing
+pipeline. Dispersion is a wavelength-dependent extension of the screen-space refraction/volume
+march, not a spectral path tracer.
 
 ## 6. The dependency, and glTF 1.0
 
@@ -264,12 +354,15 @@ into this library to serve one legacy version is the reinvention the tree avoids
 dependency question is answered, 1.0 stays a named refusal plus this table - which is better
 than a half-converter that silently drops a technique.
 
-## 7. Animations and skins: skinning landed, animation playback deferred
+## 7. Animations and skins: clips imported, sandbox playback, skinning landed
 
-The importer records that an asset *has* animations (`GltfAnimationSummary`: name, channel
-count, sampler count) and stops. The reason is scope, not doubt: keyframe playback still needs a
-sampler/update layer, while the skinning draw now exists. The plan, so that the deferral stays a
-decision:
+The importer records both the reportable summary (`GltfAnimationSummary`: name, channel count,
+sampler count) and the channel table (`GltfAnimationClip`: target node, translation/rotation/
+scale path, interpolation mode, input/output accessor indices). The keyframe bytes stay in the
+asset buffers, because external `.bin` payloads are attached after JSON import. The Sandbox
+reads those accessors, loops node TRS clips and `KHR_animation_pointer` `baseColorFactor`
+channels, and uploads updated baked vertex ranges; skin keyframes and morph weights are still
+deferred, so the plan below keeps the boundary honest:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
   skinning is not a feature this engine will carry: it buys nothing a rigid palette does not,
@@ -316,8 +409,11 @@ decision:
   `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
   fallback needs), `Shaders/lambert_skinned.vert.hlsl` blends four influences from the SSBO, and
   `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
-  calls `recordUpdate()` before every draw. The texture-fallback shader variant and keyframe
-  playback remain the next pieces; this is a pipeline variant decision, not a missing mesh path.
+  calls `recordUpdate()` before every draw. The Sandbox plays node TRS and material base-colour
+  pointer clips by refreshing baked world-space vertex ranges (`UploadedMesh::recordVertexUpdate`)
+  and the material surface; a skin-keyframe playback layer, a texture-fallback shader variant and
+  morph-weight evaluation remain the next pieces. This is a pipeline variant decision, not a
+  missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -458,8 +554,8 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 | `MeshUploadTests.cpp` | the two buffer creations (sizes, usages, and payloads that point at the mesh's own bytes), the view borrowing the mesh's layout, submesh→draw-range conversion, and the empty-mesh no-op |
 | `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
 | `MorphTargetTests.cpp` | delta-length validation, default/clamped weights, the weighted position/normal sums and an out-of-range vertex |
-| `ShadowMapTests.cpp` | the light orthographic projection, the 3x3 PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
-| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
+| `ShadowMapTests.cpp` | the light orthographic projection, the bilinear-weighted PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
+| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries and channel clips, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
 
 The glTF cases compile only with `GLTF=1`, because their symbols live in an opt-in
 translation unit; the surface-script cases always run, because the dialect has no dependency.
@@ -486,6 +582,19 @@ translation unit; the surface-script cases always run, because the dialect has n
   [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) - the two dialects' APIs.
 - [`PROCEDURAL.md`](../PROCEDURAL.md) §1 - the "structs and enums, not JSON" rule the
   importers obey.
+- [Khronos glTF PBR properties](https://www.khronos.org/gltf/pbr/) - the core and extension
+  property list covered by §5.1.
+- Khronos glTF PBR extension specifications, used for channel and default tables in §5.1:
+  [anisotropy](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy),
+  [clearcoat](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_clearcoat),
+  [dispersion](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_dispersion),
+  [emissive strength](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_emissive_strength),
+  [IOR](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior),
+  [iridescence](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_iridescence),
+  [sheen](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_sheen),
+  [specular](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_specular),
+  [transmission](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_transmission),
+  [volume](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_volume).
 - [`SHADERS.md`](SHADERS.md) - why the word "shader" is taken.
 
 

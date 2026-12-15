@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 8 — 2026-12-15). **Documentation only.** It plans the feature
+Status: roadmap note (revision 9 — 2026-12-15). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
 waits for (§3), and says which of the five shader targets constrains it. Revision 4 recorded the
@@ -15,7 +15,9 @@ reference and a test or - where a seam would be a promise nobody can keep yet - 
 shadow-map clears whole when the GUI/text pass leaves a window-sized clip rectangle behind, plus
 the Sandbox's scene picker across the mounted glTF sample assets. Revision 8 records the
 bilinear-weighted PCF shift, transparent render-queue ordering, sampled node/material animation
-and the CPU/GPU budget eviction path. §10 is the inventory.
+and the CPU/GPU budget eviction path. Revision 9 documents the shadow-stability candidates, the
+automatic-LOD direction, the full glTF PBR extension coverage matrix and the KTX2 /
+`KHR_texture_basisu` gate. §10 is the inventory.
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
 The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
@@ -300,6 +302,11 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
      `volume`, `ior`, `iridescence`, `anisotropy`, `dispersion`, `specular` and `parallax`
      parse into `SurfaceScript::extensions` and write back canonically, so an asset and a
      hand-written file describe one material with one set of fields.
+   - The complete core and extension matrix (fields, texture channels, current import/reference/
+     shader status, descriptor slots still missing, and the no-ray-tracing policy) is in
+     [`MATERIALS.md`](MATERIALS.md) §5.1. In short: factors and a CPU reference exist for the
+     extension families, while glTF import, named extension texture slots, the forward shader
+     and the screen-space transmission/refraction passes are still open.
 
 ### 5.3 Shadows
 
@@ -339,6 +346,67 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   extra taps and extra targets over the same geometry; they are a resolution/bias discussion,
   not a new pass, and they wait until tier 1's shadow map exists to be measured against.
 
+**Stability: the observed fizzing.** The current shadows are stable for a still camera but
+*visibly turbulent* while the camera moves: edges crawl, sparkle and break into flickering
+pixels. That is a presentation property of the existing sampler, not a failed matrix or depth
+range; it needs a measured fix later, not a guess now.
+
+What changes when the camera moves:
+
+- **The lookup lattice moves under the receiver.** Each frame's view-projection changes the
+  receiver's projected UV; the bilinear PCF weights and the depth comparison switch between
+  texels at texel boundaries. Bilinear weighting makes the transition continuous *within* a
+  texel, but the depth values themselves are point samples of moving geometry, so a one-texel
+  silhouette still toggles coverage as the projection sweeps across it.
+- **The light camera follows the view.** Cascades are recomputed from the camera frustum with
+  texel snapping, but camera rotation and split changes alter the cascade footprint and can
+  change which texels are compared even when the world is static. The cascade boundary is also
+  a hard switch in the far-distance selection; no blend exists yet.
+- **Fixed resolution over a variable footprint.** One 1024 cascade covers an auto-framed sample
+  scene; as the camera pulls back, the world-space texel grows and the silhouette becomes a
+  staircase. No anisotropic resampling, no hierarchical coverage and no temporal history
+  compensate for the changing texel footprint.
+- **Bias is fixed in depth units.** Normal/slope bias is tuned for the current geometry; at
+  grazing angles, moving normals and sub-texel cranking, a receiver can cross the bias threshold
+  and pop between lit and shadowed.
+- **Moving casters change the map.** Animated nodes update their baked vertex buffers, so the
+  shadow-map content changes every frame as well. A dynamic caster needs the same stability work
+  as a moving camera, and a shadow LOD/bias policy eventually has to agree with §5.8.
+
+**Directions to evaluate, not selected yet:**
+
+- **Lookup stability:** snap/quantize receiver lookup to a stable texel lattice, or keep a
+  consistent texel origin across frames; evaluate whether this trades shimmer for crawl.
+- **Cascade stability:** blend the last cascade, widen or tighten the single generic cascade,
+  split the fixed 1024 target into a tighter region, and test a higher-resolution target for
+  small scenes; measure fizzing against memory cost.
+- **Filtering:** a wider Poisson/rotated PCF kernel, hardware comparison sampling where the
+  backend supports it, variance/moment shadow maps (VSM/ESM) or a min/max depth hierarchy for
+  coarse rejection; each changes bias, bleed and storage requirements.
+- **Bias and geometry:** normal-offset shadow bias, slope-scaled bias tied to texel footprint,
+  receiver-plane depth, and caster silhouette/depth bias; measure popping and peter-panning
+  together.
+- **Temporal/spatial amortisation:** dithered PCF taps accumulated through TAA with motion
+  vectors, screen-space contact shadows, or reprojected shadow history. **Dithering alone is
+  not a fix** - it converts stable staircase into per-frame noise; it only helps if a temporal
+  filter or a sufficiently dense sample pattern follows it.
+- **Contact/visibility alternatives:** screen-space contact shadows or ray-marched local
+  contact darkening can cover the sub-texel near field where a shadow map has no resolution;
+  they are bounded screen-space raymarches (§5.4), not ray tracing.
+
+A **mipmapped/hierarchical shadow map** is not an automatic answer. Box-filtering depth mixes
+neighbouring depths across a silhouette (an occluder blended with a receiver) and produces
+light leaks; a mip hierarchy of *minimum* or *maximum* depth is useful for culling and for a
+coarse conservative first test, while variance/moment maps are a different representation
+altogether. Any hierarchy needs a defined filter and bias contract before it can be called a
+shadow filter.
+
+**What must be measured before choosing:** a static-camera vs translating-camera vs
+rotating-camera capture set on `ABeautifulGame`/a small Sample Asset and Sponza, with shadow
+edge flicker area, min/max coverage over time, and frame time; the result should select the
+combination of resolution, bias, filter and optional temporal accumulation. Nothing in this
+paragraph changes the current implementation.
+
 ### 5.4 Ambient occlusion and reflections
 
 - **SSAO family** - *Rendered with MRT normals; HBAO/SAO/GTAO remain the quality tiers.*
@@ -360,15 +428,21 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
   the pyramid built for culling gets reused rather than duplicated.
-- **Reflections** - *three options, in cost order; the SSR march is named, not placed (§10),
-  because its thickness convention is an open decision.* (1) Planar reflections: a mirrored
-  camera pass into a target, masked by a stencil or a clip plane - the era-correct
-  stencil-and-mirror-camera trick, still the right answer for a floor. (2) Reflection probes:
-  a box-projected cubemap, which is content, not rendering. (3) **Stochastic SSR**: a ray
-  march against the opaque depth buffer with a hit test in screen space, dithered starts and
-  a temporal accumulation. SSR's constraints are the reason it is tier 5: it needs the depth
-  buffer *after* the opaque pass, a Hi-Z trace (the pyramid again) and TAA to hide the noise;
-  and it cannot reflect what is off screen, so it never replaces probes.
+- **Reflections and refractions** - *Policy: screen-space only; the SSR march is named, not
+  placed (§10), because its thickness convention is an open decision.* Reflection and
+  refraction of any kind use the opaque scene colour and depth buffer; hardware ray tracing
+  and full path tracing are forbidden (§8). **SSR/SSPR** marches a ray against the opaque depth
+  buffer with a hit test in screen space, uses dithered starts and temporal accumulation, and
+  samples the scene colour for reflection (or a screen-space offset/refracted colour for
+  transmission and volume). A Hi-Z trace reuses the depth pyramid and TAA hides the stochastic
+  noise; both are prerequisites, which is why this stays tier 5. Screen-space effects cannot
+  see off-screen geometry or the back of an occluder: the static sky/IBL environment is the
+  fallback for the missing background, not a claim of a dynamic reflection probe or a
+  ray-traced image. Bounded raymarching in compute/fragment shaders is allowed for the
+  screen-space trace, local thickness/volume integration, refraction and parallax/POM; it is
+  not a general scene ray tracer, a BVH traversal, secondary visibility or a hardware ray
+  pipeline. See [`MATERIALS.md`](MATERIALS.md) §5.1 for the glTF transmission/volume/dispersion
+  mapping onto this policy.
 
 ### 5.5 Global illumination
 
@@ -539,11 +613,38 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   (`OpDrawIndexedIndirect`) and the culler already produces per-object decisions on the CPU.
   The GPU-driven version is a compute pass that writes the argument buffer, so it waits for
   tier 5's buffers to exist and for the culler's output to be uploaded rather than consumed.
-- **LOD** - *Planned (tier 6); the selection is placed (§10)* as `screenSpaceError` and
-  `selectLod`, both keyed on the projected size of a mesh's bounding sphere. That error comes
-  from the mesh's bounds and the camera; the `.lmesh` format and
-  `MeshData` make LOD chains a producer-side concern (several meshes, one node), and the
-  culler's volume is the natural owner of the selection.
+- **LOD** - *Planned (tier 6); the selection seam is placed (§10) as `screenSpaceError` and
+  `selectLod`, both keyed on the projected size of a mesh's bounding sphere, and the chain
+  producer is still open.* The visible problem is the same one mipmapping solved for textures:
+  as the camera recedes (especially at a small window), subpixel triangles, normal and
+  specular detail break into fizzing geometry instead of resolving to a stable silhouette. MSAA
+  only affects edge coverage and TAA only temporally reuses shading; neither replaces a lower
+  geometric complexity.
+
+  The intended producer is a multiple-mesh LOD chain in `MeshData`/`.lmesh` (several meshes
+  sharing one node/material source, each with its own error/triangle metadata), selected per
+  instance with hysteresis so the threshold does not oscillate while the camera jitters.
+  Transitions need a policy: dithered/stipple crossfade or geomorphing hide the swap, and the
+  shadow pass uses its own LOD bias so a distant caster does not pop from the shadow map before
+  it pops on screen.
+
+  **Artist-authored vs automatic.** Hero assets may supply hand-authored LODs as overrides, but
+  level geometry should not require an artist to author three copies of every wall. The planned
+  path is automatic LOD generation with optional artist overrides: an offline build/import step
+  (or equivalent import-side simplifier) generates chains with a content-aware simplifier -
+  quadric error metric / edge collapse and/or vertex clustering - preserving open boundaries,
+  UV seams, normals/tangents, material and submesh boundaries, alpha-test/cutout silhouettes,
+  vertex colours, skin weights and morph-target boundaries, with a geometric error bound per
+  level. Level geometry generated from brushes/BSP-style sources is the primary target because
+  it is numerous and procedural; hero characters and props can author explicit chains where
+  automatic simplification damages their silhouette. The generator runs offline first so its
+  output is deterministic and testable; a runtime generator is a later option only if the
+  cache/build step cannot cover dynamic geometry.
+
+  The CPU proof for this family is a simplifier invariant/error test and a selection test
+  feeding `selectLod`; the GPU proof is a capture comparing near/far silhouettes and shadow
+  stability. Nothing here changes the current renderer: today one mesh is drawn with one
+  bounds-based culling test and no LOD swap.
 - **Scene graph** - *Deferred on purpose.* [`FRAME_GRAPH.md`](FRAME_GRAPH.md) states the
   distinction already: a frame graph is not a scene graph, and the culler takes a span of
   volumes with an ADL `classify` rather than assuming a hierarchy. A scene graph is an
@@ -845,7 +946,7 @@ tracing - rather than from taste.
 
 | Not planned | Why | What replaces it |
 |---|---|---|
-| Hardware ray tracing (DXR/VK_KHR_ray_tracing) | **Rejected outright**, and not for lack of hardware: no hardware ray tracing as an alternative to rasterisation, and no full path tracing at all. Ray-*adjacent* techniques are welcome when they are software or compute work with a bounded cost per pixel and are not a second renderer. | Screen-space effects (SSR, SSAO), radiance cascades (§5.5) and compute probes. Offline tracing only in tooling, and never as a per-level bake. |
+| Hardware ray tracing (DXR/VK_KHR_ray_tracing) | **Rejected outright**, and not for lack of hardware: no hardware ray tracing, no full path tracing, and no software scene ray tracer or BVH secondary-ray system. Ray-*adjacent* techniques are welcome only when they are bounded screen-space or local compute/fragment work (SSR/SSPR reflection and refraction, SSAO, parallax/POM, local volume/thickness marching, radiance cascades and compute probes); they are not a second renderer. | Screen-space reflection/refraction, SSAO, radiance cascades (§5.5) and compute probes. Offline tracing only in tooling, and never as a per-level bake. |
 | Mesh shaders | No GLES 3.2 or D3D11 SM 5.0 counterpart, and the geometry they replace is not our bottleneck. | Compute-based culling and `OpDrawIndexedIndirect`. |
 | Bindless / descriptor indexing | Kaldi's design is an explicit pipeline layout with a fixed binding model; bindless would change the HAL contract for every backend, not add a Lotte feature. | Explicit bindings, batched by pipeline (already the convention). |
 | Variable-rate shading, work graphs, sparse resources | Backend- or extension-specific; a feature that three backends cannot express is a portability trap. | Stable per-target quality tiers. |
@@ -904,15 +1005,15 @@ reason.
 | area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` (`Material/LteLighting.hpp`) + forward area loop | `[lighting][area]` | the 64x64 LTC matrix tables (offline data); the rendered specular half is the representative-point approximation |
 | IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `Gfx::SkyboxPass`, forward environment cube binding | `[ibl]` | the offline prefilter/irradiance convolution and BRDF LUT (Euphemy's job); runtime sampling of the skybox mips is rendered |
 | probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`) | `[gi]` | the probe-grid storage and the radiance-cascade compute pass - both need a GPU budget |
-| cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `computeCascades` (`GFX/LteShadowCascades.hpp`) | `[cascades]` | the atlas layout, the per-cascade viewport and the shader's cascade selection |
-| point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers wait on a measurement |
+| cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `computeCascades` (`GFX/LteShadowCascades.hpp`) | `[cascades]` | the atlas layout, the per-cascade viewport and the shader's cascade selection; camera-motion shadow stability/fizzing study (§5.3) and bias/filter policy |
+| point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers and the camera-motion shadow-stability study (§5.3) wait on a measurement |
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
-| reflections (§5.4) | **named, not placed**: the Hi-Z march over `HierarchicalDepthBuffer` | - | the trace's thickness convention has to be decided with the depth-pass owner; a march without it would be the stub §1 refuses. Planar reflections need a mirrored camera and a stencil mask, and both exist |
+| reflections and refractions (§5.4) | **named, not placed**: the Hi-Z march over `HierarchicalDepthBuffer` | - | screen-space only policy (§5.4, §8); the trace's thickness convention has to be decided with the depth-pass owner; a march without it would be the stub §1 refuses; refraction shares the same screen-space buffer
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`) | `[transparency]` | the passes (a transparent queue run, the accumulation targets); hashed alpha wants TAA before it looks right |
 | HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`) | `[postchain]`, `[bloom]`, `[grading]` | dithering / 10-bit output and TAA - §5.7's "last metre" |
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`) | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]` | the passes themselves; TAA needs the history buffer and the jitter plumbed into the projection |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
-| LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`) | `[instancing][lod]` | the `.lmesh` producer side (several meshes per node) |
+| LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`) | `[instancing][lod]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides, transition/hysteresis policy and shadow LOD bias (§5.8) |
 | 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`) | `[ray][picking]` | none: `Camera::rayThroughPixel` already produces the ray |
 | large worlds (§5.8) | `FloatingOrigin`, `floatingOrigin` (`GFX/LteInstancing.hpp`) | `[instancing][largeworld]` | uploading local-space vertices and re-adding the origin in the shader |
 | GPU-driven draws (§5.8) | **named, not placed**: the culler's CPU output and `OpDrawIndexedIndirect` are both in the tree | - | the compute pass that writes the argument buffer needs tier 5's buffers to exist first |
@@ -936,8 +1037,10 @@ every "named" row names what is missing instead of shipping an interface nobody 
 Notes in this tree that this one depends on, and the code it names:
 
 - [`index.md`](index.md) — the graphics node this page belongs to.
+- Khronos, *Physically Based Rendering in glTF* - <https://www.khronos.org/gltf/pbr/> - the
+  core/extension list and policy behind §5.2 and `MATERIALS.md` §5.1.
 - [`MATERIALS.md`](MATERIALS.md) — the one material model, the `.lss` dialect, the mesh
-  pipeline and the deferred animation/skin/instancing plan this note builds on.
+  pipeline and the animation/skin/instancing plan this note builds on.
 - [`CLUSTERED_LIGHTS.md`](CLUSTERED_LIGHTS.md) — the light-to-cell assignment a clustered
   forward or deferred renderer consumes (§5.2, §5.9).
 - [`CULLING.md`](CULLING.md) — the frustum and occlusion gate, and the depth-pyramid polarity
