@@ -434,6 +434,15 @@ float3 thinFilmTint(float thicknessNanometres, float ior) {
         0.5 + 0.5 * cos(4.0 * 3.141592653589793 * index * thickness / 450.0));
 }
 
+// Anisotropic GGX visibility, matching the KHR_materials_anisotropy sample implementation and
+// `Material::visibilitySmithGgxAnisotropic`.
+float visibilitySmithGgxAnisotropic(float nDotV, float nDotL, float tDotV, float bDotV,
+                                    float tDotL, float bDotL, float alphaT, float alphaB) {
+    const float ggxV = nDotL * length(float3(alphaT * tDotV, alphaB * bDotV, nDotV));
+    const float ggxL = nDotV * length(float3(alphaT * tDotL, alphaB * bDotL, nDotL));
+    return clamp(0.5 / max(ggxV + ggxL, 1e-8), 0.0, 1.0);
+}
+
 // Anisotropic GGX distribution, matching `Material::distributionGgxAnisotropic`.
 float distributionGgxAnisotropic(float nDotH, float hDotT, float hDotB, float alphaT, float alphaB) {
     const float at = max(alphaT, 1e-4);
@@ -557,20 +566,37 @@ FragmentOutput main(VsOutput input) {
     const float scatterStrength = saturate(materialSurface.scatter.a);
     albedo *= (1.0 - transmissionFactor);
 
-    // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
-    // supplied by the mesh; when it is absent the frame falls back to the derivative-free frame
-    // below, which is exactly what an unmapped surface needs.
+    // The shading normal: the geometric normal tilted by a tangent-space sample. A mesh tangent
+    // is used when supplied; otherwise build the tangent frame from the UV derivatives so normal
+    // maps and anisotropy directions share the texture's tangent space (MikkTSpace-like).
     const float3 n = normalize(input.normal);
     float3 tangent = input.tangent.xyz;
+    float tangentSign = input.tangent.w >= 0.0 ? 1.0 : -1.0;
     tangent = tangent - n * dot(n, tangent);
     if (dot(tangent, tangent) < 1e-8) {
-        float3 fallback;
-        float3 unused;
-        tangentFrame(n, fallback, unused);
-        tangent = fallback;
+        const float3 dp1 = ddx(input.worldPosition);
+        const float3 dp2 = ddy(input.worldPosition);
+        const float2 duv1 = ddx(input.uv);
+        const float2 duv2 = ddy(input.uv);
+        const float3 dp2perp = cross(dp2, n);
+        const float3 dp1perp = cross(n, dp1);
+        const float3 uvT = dp2perp * duv1.x + dp1perp * duv2.x;
+        const float3 uvB = dp2perp * duv1.y + dp1perp * duv2.y;
+        const float uvMax = max(dot(uvT, uvT), dot(uvB, uvB));
+        if (uvMax > 1e-12) {
+            const float invMax = 1.0 / sqrt(uvMax);
+            tangent = uvT * invMax;
+            tangentSign = dot(cross(n, tangent), uvB) >= 0.0 ? 1.0 : -1.0;
+        } else {
+            float3 fallback;
+            float3 unused;
+            tangentFrame(n, fallback, unused);
+            tangent = fallback;
+            tangentSign = 1.0;
+        }
     }
     tangent = normalize(tangent);
-    const float3 bitangent = cross(n, tangent) * input.tangent.w;
+    const float3 bitangent = cross(n, tangent) * tangentSign;
     const float3 sampledNormalRaw = normalTexture.Sample(materialSampler,
         uvFor(2u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
     const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
@@ -602,16 +628,16 @@ FragmentOutput main(VsOutput input) {
         float3(1.0, 1.0, 1.0));
     const float3 f0 = lerp(baseF0, iridescentF0, iridescenceFactor);
 
-    // Anisotropic GGX frame: tangent/bitangent rotated by the material rotation. With zero
-    // anisotropy these are the isotropic tangent frame and alpha pair, so the blend below is the
-    // standard GGX lobe.
+    // KHR_materials_anisotropy: the anisotropy direction is the direction of increased roughness.
+    // at = mix(materialAlphaRoughness, 1, strength^2), ab = materialAlphaRoughness; the
+    // bitangent is rebuilt as cross(N, T) after the tangent-space direction rotation.
     const float anisoRotation = anisotropyRotation;
     const float anisoCosine = cos(anisoRotation);
     const float anisoSine = sin(anisoRotation);
-    const float3 anisoT = tangent * anisoCosine + bitangent * anisoSine;
-    const float3 anisoB = -tangent * anisoSine + bitangent * anisoCosine;
-    const float alphaT = max(alpha * (1.0 - 0.75 * anisotropyStrength), 1e-3);
-    const float alphaB = max(alpha * (1.0 + 0.75 * anisotropyStrength), 1e-3);
+    const float3 anisoT = normalize(tangent * anisoCosine + bitangent * anisoSine);
+    const float3 anisoB = normalize(cross(n, anisoT));
+    const float alphaT = max(lerp(alpha, 1.0, anisotropyStrength * anisotropyStrength), 1e-4);
+    const float alphaB = max(alpha, 1e-4);
     // The direct term's visibility (step 4). The main-light shadow map can also attenuate the
     // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
     // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls
@@ -629,9 +655,48 @@ FragmentOutput main(VsOutput input) {
     if (environmentParameters.x > 0.5) {
         const float3 skyIrradiance = environmentCube.SampleLevel(
             environmentSampler, shadingN, environmentParameters.z).rgb;
-        const float3 reflection = reflect(-v, shadingN);
-        const float3 prefiltered = environmentCube.SampleLevel(
-            environmentSampler, reflection, roughness * environmentParameters.w).rgb;
+        const float mip = roughness * environmentParameters.w;
+        float3 prefiltered;
+        if (anisotropyStrength > 0.001 && alphaT > alphaB + 1e-4) {
+            // KHR_materials_anisotropy IBL: bend the reflection normal away from the anisotropic
+            // tangent and spread samples along the high-roughness axis so the environment
+            // reflection elongates instead of sampling a single isotropic PMREM direction.
+            float3 bentNormal = cross(anisoB, v);
+            const float bentLength = length(bentNormal);
+            bentNormal = bentLength > 1e-6 ? normalize(cross(bentNormal / bentLength, anisoB))
+                : shadingN;
+            const float bend = pow(1.0 - anisotropyStrength * (1.0 - roughness), 4.0);
+            bentNormal = normalize(lerp(bentNormal, shadingN, bend));
+            float3 reflection = normalize(lerp(reflect(-v, bentNormal), bentNormal,
+                roughness * roughness));
+            float3 axis = anisoT - reflection * dot(anisoT, reflection);
+            const float axisLength = length(axis);
+            if (axisLength > 1e-4) {
+                axis /= axisLength;
+                // Seven Gaussian-weighted taps along the anisotropic tangent approximate the
+                // elongated PMREM footprint; alpha_t sets the angular spread.
+                const float spread = sqrt(max(alphaT, 0.0)) * 0.8;
+                prefiltered = environmentCube.SampleLevel(environmentSampler, reflection, mip).rgb
+                    * 0.22;
+                prefiltered += environmentCube.SampleLevel(environmentSampler,
+                    normalize(reflection + axis * (spread * 0.5)), mip).rgb * 0.16;
+                prefiltered += environmentCube.SampleLevel(environmentSampler,
+                    normalize(reflection - axis * (spread * 0.5)), mip).rgb * 0.16;
+                prefiltered += environmentCube.SampleLevel(environmentSampler,
+                    normalize(reflection + axis * spread), mip).rgb * 0.09;
+                prefiltered += environmentCube.SampleLevel(environmentSampler,
+                    normalize(reflection - axis * spread), mip).rgb * 0.09;
+                prefiltered += environmentCube.SampleLevel(environmentSampler,
+                    normalize(reflection + axis * (spread * 1.5)), mip).rgb * 0.04;
+                prefiltered += environmentCube.SampleLevel(environmentSampler,
+                    normalize(reflection - axis * (spread * 1.5)), mip).rgb * 0.04;
+            } else {
+                prefiltered = environmentCube.SampleLevel(environmentSampler, reflection, mip).rgb;
+            }
+        } else {
+            const float3 reflection = reflect(-v, shadingN);
+            prefiltered = environmentCube.SampleLevel(environmentSampler, reflection, mip).rgb;
+        }
         const float2 brdf = integrateBrdf(nDotV, roughness);
         const float3 diffuseIbl = albedo * (1.0 - metallic) * skyIrradiance *
             environmentParameters.y;
@@ -656,12 +721,16 @@ FragmentOutput main(VsOutput input) {
     float3 radiance = ambientRadiance * occlusion;
     const float3 ambientContribution = radiance;
     if (nDotL > 0.0 && nDotV > 0.0) {
-        const float isotropicD = distributionGgx(nDotH, alpha);
-        const float anisotropicD = distributionGgxAnisotropic(nDotH, dot(h, anisoT),
-            dot(h, anisoB), alphaT, alphaB);
-        const float d = lerp(isotropicD, anisotropicD, anisotropyStrength);
-        const float visAlpha = lerp(alpha, max(alphaT, alphaB), anisotropyStrength);
-        const float vis = visibilitySmithGgx(nDotV, nDotL, visAlpha);
+        float d;
+        float vis;
+        if (anisotropyStrength > 0.0) {
+            d = distributionGgxAnisotropic(nDotH, dot(h, anisoT), dot(h, anisoB), alphaT, alphaB);
+            vis = visibilitySmithGgxAnisotropic(nDotV, nDotL, dot(anisoT, v), dot(anisoB, v),
+                dot(anisoT, l), dot(anisoB, l), alphaT, alphaB);
+        } else {
+            d = distributionGgx(nDotH, alpha);
+            vis = visibilitySmithGgx(nDotV, nDotL, alpha);
+        }
         const float3 f = fresnelSchlick(vDotH, f0);
         const float3 specular = f * (d * vis);
         // (1 - F) is the energy split: what the specular lobe reflects is not re-emitted diffusely.
@@ -755,8 +824,18 @@ FragmentOutput main(VsOutput input) {
         const float lightNdotV = saturate(dot(shadingN, v));
         const float lightNdotH = saturate(dot(shadingN, halfVector));
         const float lightVdotH = saturate(dot(v, halfVector));
-        const float lightDistribution = distributionGgx(lightNdotH, alpha);
-        const float lightVisibility = visibilitySmithGgx(lightNdotV, lightNdotL, alpha);
+        float lightDistribution;
+        float lightVisibility;
+        if (anisotropyStrength > 0.0) {
+            lightDistribution = distributionGgxAnisotropic(lightNdotH, dot(halfVector, anisoT),
+                dot(halfVector, anisoB), alphaT, alphaB);
+            lightVisibility = visibilitySmithGgxAnisotropic(lightNdotV, lightNdotL,
+                dot(anisoT, v), dot(anisoB, v), dot(anisoT, lightDirection),
+                dot(anisoB, lightDirection), alphaT, alphaB);
+        } else {
+            lightDistribution = distributionGgx(lightNdotH, alpha);
+            lightVisibility = visibilitySmithGgx(lightNdotV, lightNdotL, alpha);
+        }
         const float3 lightFresnel = fresnelSchlick(lightVdotH, f0);
         const float3 lightSpecular = lightFresnel * (lightDistribution * lightVisibility);
         const float3 lightDiffuse = (1.0 - lightFresnel) * (1.0 - metallic) * albedo *
@@ -815,8 +894,18 @@ FragmentOutput main(VsOutput input) {
         const float areaNdotV = saturate(dot(shadingN, v));
         const float areaNdotH = saturate(dot(shadingN, areaHalf));
         const float areaVdotH = saturate(dot(v, areaHalf));
-        const float areaDistribution = distributionGgx(areaNdotH, alpha);
-        const float areaVisibility = visibilitySmithGgx(areaNdotV, areaNdotL, alpha);
+        float areaDistribution;
+        float areaVisibility;
+        if (anisotropyStrength > 0.0) {
+            areaDistribution = distributionGgxAnisotropic(areaNdotH, dot(areaHalf, anisoT),
+                dot(areaHalf, anisoB), alphaT, alphaB);
+            areaVisibility = visibilitySmithGgxAnisotropic(areaNdotV, areaNdotL,
+                dot(anisoT, v), dot(anisoB, v), dot(anisoT, areaDirection),
+                dot(anisoB, areaDirection), alphaT, alphaB);
+        } else {
+            areaDistribution = distributionGgx(areaNdotH, alpha);
+            areaVisibility = visibilitySmithGgx(areaNdotV, areaNdotL, alpha);
+        }
         const float3 areaFresnel = fresnelSchlick(areaVdotH, f0);
         const float3 areaSpecular = areaFresnel * (areaDistribution * areaVisibility);
         const float3 areaDiffuse = (1.0 - areaFresnel) * (1.0 - metallic) * albedo *

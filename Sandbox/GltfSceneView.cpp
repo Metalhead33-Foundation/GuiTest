@@ -1345,14 +1345,14 @@ void GltfSceneView::buildOneUnit()
 	Elv::Util::Aabb bounds;
 	float position[3] { 0.0f, 0.0f, 0.0f };
 	float normal[3] { 0.0f, 1.0f, 0.0f };
-	float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+	float tangent[4] { 0.0f, 0.0f, 0.0f, 0.0f };
 	float colour[4] { 1.0f, 1.0f, 1.0f, 1.0f };
 	float uv[2] { 0.0f, 0.0f };
 	float uv1[2] { 0.0f, 0.0f };
 	for (std::uint32_t vertex = 0; vertex < built->vertexCount(); ++vertex) {
 		position[0] = position[1] = position[2] = 0.0f;
 		normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
-		tangent[0] = 1.0f; tangent[1] = 0.0f; tangent[2] = 0.0f; tangent[3] = 1.0f;
+		tangent[0] = tangent[1] = tangent[2] = tangent[3] = 0.0f;
 		colour[0] = colour[1] = colour[2] = colour[3] = 1.0f;
 		uv[0] = uv[1] = 0.0f;
 		uv1[0] = uv1[1] = 0.0f;
@@ -1626,14 +1626,14 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 	const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(unit.world)));
 	float position[3] { 0.0f, 0.0f, 0.0f };
 	float normal[3] { 0.0f, 1.0f, 0.0f };
-	float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
+	float tangent[4] { 0.0f, 0.0f, 0.0f, 0.0f };
 	float colour[4] { 1.0f, 1.0f, 1.0f, 1.0f };
 	float uv[2] { 0.0f, 0.0f };
 	float uv1[2] { 0.0f, 0.0f };
 	for (std::uint32_t vertex = 0; vertex < built->vertexCount(); ++vertex) {
 		position[0] = position[1] = position[2] = 0.0f;
 		normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
-		tangent[0] = 1.0f; tangent[1] = 0.0f; tangent[2] = 0.0f; tangent[3] = 1.0f;
+		tangent[0] = tangent[1] = tangent[2] = tangent[3] = 0.0f;
 		colour[0] = colour[1] = colour[2] = colour[3] = 1.0f;
 		uv[0] = uv[1] = 0.0f;
 		uv1[0] = uv1[1] = 0.0f;
