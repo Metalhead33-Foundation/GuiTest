@@ -223,6 +223,34 @@ TEST_CASE("Procedural atlas: the manifest names round-trip", "[procedural]")
 	REQUIRE_FALSE(parseGuiAtlasPart("", unused));
 }
 
+TEST_CASE("Procedural atlas: manifest carries valid nine-slice hints for existing parts", "[procedural]")
+{
+GuiAtlasSettings settings;
+settings.seed = 4242;
+settings.atlasWidth = 512;
+const GuiAtlas atlas = buildGuiAtlas(settings);
+for (const GuiAtlasRect& rect : atlas.parts) {
+CAPTURE(guiAtlasPartName(rect.part));
+REQUIRE(rect.slice.fits(rect.width, rect.height));
+}
+const GuiAtlasRect* panel = atlas.find(GuiAtlasPart::Panel);
+REQUIRE(panel != nullptr);
+CHECK(panel->slice.left == 22u);
+CHECK(panel->slice.top == 22u);
+CHECK(panel->slice.right == 22u);
+CHECK(panel->slice.bottom == 22u);
+const GuiAtlasRect* bar = atlas.find(GuiAtlasPart::Bar);
+REQUIRE(bar != nullptr);
+CHECK(bar->slice.left == 10u);
+const GuiAtlasRect* comboBar = atlas.find(GuiAtlasPart::Bar);
+REQUIRE(comboBar != nullptr);
+// The manifest records the hint; the theme's per-skin 13px override for combo_box stays authoritative.
+	CHECK(comboBar->slice.left != 13u);
+	const GuiAtlasRect* pointer = atlas.find(GuiAtlasPart::DialNeedle);
+	REQUIRE(pointer != nullptr);
+	CHECK(pointer->slice.isEmpty());
+}
+
 TEST_CASE("Procedural atlas: the dropdown marker fills its tile and points both ways", "[procedural]")
 {
 	GuiAtlasSettings settings;

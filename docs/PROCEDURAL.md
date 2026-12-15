@@ -56,7 +56,7 @@ container.
 GuiAtlasSettings (seed, sizes)
   -> element recipes        paint(shape, material) per layer       (SurfaceCanvas)
   -> shade()                height -> normal -> diffuse/AO/spec/shadow
-  -> shelf packing          image + enum-keyed rect manifest       (GuiAtlas)
+  -> shelf packing          image + enum-keyed rect+slice manifest (GuiAtlas)
   -> ThemeDefinition        atlas alias + pixel rect per element/state
   -> DefinitionTheme        skin lookup by element + state mask      (Theme)
   -> GuiScene + ScriptButton  theme skin -> textured quad every frame
@@ -103,6 +103,30 @@ shades, which are *instances* of one recipe - the atlas ships the four button st
 one thumb, and a theme tints them. The vertical track is a separate part rather than a rotated
 horizontal one because its long axis, groove and nine-slice bands differ; the nine-slice margins a
 theme already stores are what stretch a tab or a border.
+
+### Slice metadata and export parity
+
+Every `GuiAtlasRect` also carries a `GuiAtlasSlice` hint (`left, top, right, bottom` in source
+pixels, all-zero for a plain quad). The builder records one hint per part, `validateGuiAtlas()`
+rejects bands that do not fit the rectangle, and the JSON manifest writes `"slice"` beside the
+rectangle; the manifest parser reads it back with the same bounds check.
+
+That hint is **metadata for tooling and human-authored sheets**; it is not a new renderer
+rule. The authoritative nine-slice margins are still the per-skin `slice` values in the theme
+JSON (`ThemeSkinDefinition::slice`). One atlas part can be sliced differently by different
+elements - `panel` is 22 in `panel`, 12 in `tab_page` and 16 in `window_background`; `bar` is
+10 in `tool_tip`/`spin_box` and 13 in `combo_box`; `title_plate` is 30/14 in
+`window_title_bar` and 10 in `table_header`. Keeping those overrides in the theme is what
+makes a cached export byte-for-byte and pixel-for-pixel identical to the generated atlas:
+the recipes stay full-size, and `theme_000.json` keeps its original slice table. A `slice` in
+the manifest is a default hint for new editors, not a replacement for the theme's table.
+
+Likewise, the export does not invent new textures for elements that rendered through their
+flat fallback: `menu_bar`, `menu`, `menu_item`, `progress_track` and `progress_fill` remain
+unmapped in `theme_000.json`; adding textured skins for them is a visual change, not an export
+change. The manifest exports the parts the generator already produced, including currently
+unused parts such as `button_disabled` and `arrow_down`, so the cache round-trips the whole
+sheet unchanged.
 
 ## 4. The two Voronoi outputs
 
@@ -241,7 +265,9 @@ A generated atlas is packed by the builder, so its rectangles are only known aft
 ran. A theme therefore names the **part** (`"part": "button_hover"`) instead of a
 rectangle: the loader resolves the name through `parseGuiAtlasPart`, and the atlas
 answers "where did this part land?" through `ThemeAtlasBinding::partRect`, which the
-scene builds from the manifest it kept when it uploaded the atlas. A hand-authored
+scene builds from the manifest it kept when it uploaded the atlas. The skin's `slice`
+remains an explicit theme field (the manifest's slice is a hint for tools/artists), so
+`theme_000.json` keeps the exact per-element margins it rendered with. A hand-authored
 atlas keeps working with an explicit `rect`, so the same schema covers both.
 
 The scene is what makes this live: `GuiScene::addAtlas()` uploads a generated image
@@ -249,6 +275,44 @@ and remembers its manifest, `GuiScene::resolveAtlas()` is the resolver the theme
 constructed with, and `ScriptButton` queries `Theme::skin()` for its *current* state
 every frame. A theme installed after the script created its widgets still dresses
 them, and clearing it puts them back on their own colours.
+
+### Atlas manifests, caching and artist sheets
+
+A GUI atlas leaves the generator as a PNG plus a versioned JSON manifest
+(`Sandbox/GuiAtlasJson.*`):
+
+```json
+{
+  "format": "lotte.gui-atlas",
+  "version": 1,
+  "alias": "PROC",
+  "width": 1024,
+  "height": 592,
+  "recipe": "crpg_stone",
+  "seed": 4242,
+  "scale": 100,
+  "css": "border-width: 5px; background-color: #dfe4ff",
+  "parts": [ { "part": "panel", "rect": [0, 274, 272, 144], "slice": [22, 22, 22, 22] } ]
+}
+```
+
+`Sandbox --theme [themePath] [outputDir]` exports every procedural atlas as
+`<alias>.png` + `<alias>.json`; the manifest carries size, generator metadata, the
+enum-keyed rectangles and their slice hints. Loading it back takes either of two forms:
+
+- **Procedural cache:** add `"cache": "theme_out/PROC"` to a procedural atlas entry. The
+  loader tries `<cache>.png` + `<cache>.json` first and only builds the atlas on a cache
+  miss; the cache is read-only at runtime, so the exporter is the single writer.
+- **Artist-authored sheet:** give a file atlas `"filename": "gfx/art/PROC.png"` and either
+  `"manifest": "gfx/art/PROC.json"` or the implicit `.json` sidecar. `GuiScene` stores the
+  parsed parts, so part-based skins resolve for hand-painted sheets just like generated ones;
+  explicit `rect` skins still work without a manifest, and the theme's `slice` values stay
+  authoritative.
+
+`validateGuiAtlas()` rejects empty/out-of-bounds/duplicate parts and nine-slice hints larger
+than their rectangle on export; the manifest parser applies the same bounds check to artist
+sheets. Unknown part names are tolerated (with a warning) so a newer artist sheet or
+a future `GuiAtlasPart` does not make an older runtime reject the whole document.
 
 ### CSS is the theme's second language
 

@@ -575,19 +575,42 @@ LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --theme
 ```
 
 This path needs no window, no GPU and no audio device, which is what makes it usable from a
-terminal or CI. It reads `gfx/theme_000.json` through the PhysFS mount, parses it into
-`Lotte::Gui::ThemeDefinition`, generates the atlas the document asks for
-(`Lotte::Procedural::buildGuiAtlas`), writes it to `theme_out/<alias>.png` with Euphemy's PNG
-encoder, prints the manifest and finally resolves skins through a `DefinitionTheme`.
+terminal or CI. It reads `gfx/theme_000.json` through the PhysFS mount (or an optional virtual
+theme path and host output directory: `--theme /gfx/theme_000.json /tmp/theme_out`), parses it
+into `Lotte::Gui::ThemeDefinition`, generates the atlas the document asks for
+(`Lotte::Procedural::buildGuiAtlas`), writes `theme_out/<alias>.png` and the versioned
+`theme_out/<alias>.json` manifest, prints the manifest and finally resolves skins through a
+`DefinitionTheme`.
 
 ```text
-theme 'legacy_crpg': 4 atlas(es), 24 element(s)
-atlas 'PROC': 1024x534, 26 part(s) -> theme_out/PROC.png
+theme 'legacy_crpg': 4 atlas(es), 34 element(s)
+atlas 'PROC': 1024x592, 37 part(s) -> theme_out/PROC.png
   parchment           0    0  208  272
-  panel             210    0  272  144
+  panel               0  274  272  144
   ...
-DefinitionTheme 'legacy_crpg': 48 skin query(s) resolved
+  manifest -> theme_out/PROC.json
+DefinitionTheme 'legacy_crpg': 68 skin query(s) resolved
 ```
+
+The manifest has `format: "lotte.gui-atlas"`, `version: 1`, image dimensions, generator
+metadata (`recipe`, `seed`, `scale`, `css`) and a `parts` array of `{ "part": ..., "rect":
+[x, y, w, h], "slice": [l, t, r, b] }`; `slice` is a manifest hint (omitted for plain
+sprites), while the theme's per-skin `slice` remains authoritative. Two load paths consume it:
+
+- **Cache a generated theme:** add `"cache": "theme_out/PROC"` to the procedural atlas entry
+  in `gfx/theme_000.json` (the exported files must be on the PhysFS mount, for example
+  `gfx/theme_out/PROC.png` + `.json`). On startup the loader tries the cache first; on a miss
+  it falls back to `buildGuiAtlas` and logs the reason.
+- **Author a replacement sheet:** use a normal file atlas entry with
+  `"filename": "gfx/art/PROC.png"` and `"manifest": "gfx/art/PROC.json"` (or place
+  `PROC.json` beside `PROC.png` as a sidecar). The loader decodes the PNG, parses the parts
+  and hands both to `GuiScene::addAtlas`, so `part`-based skins resolve for hand-authored art
+  exactly like generated sheets; explicit `rect` skins work with or without a manifest.
+
+Unknown part names are reported but ignored, so a sheet can gain elements before the
+runtime knows them. `validateGuiAtlas()` rejects empty, duplicate, out-of-bounds or
+nine-slice-overflowing parts when exporting, and the manifest parser validates bands
+against each rectangle.
 
 **Localization files are YAML, and only this directory links libyaml.** `LocalizationYaml.cpp`
 reads a document into the plain `Euph::Loc::Localization` table, exactly like `ThemeJson.cpp` reads a
@@ -740,19 +763,22 @@ on. The demo document uses it for the `heading`/`placeholder` roles and for `PRO
 (`border-width: 5px; background-color: #dfe4ff`).
 
 The theme document names **parts** (`"part": "button_idle"`), not rectangles: the packer
-decides where a part lands, and the atlas answers the question through its manifest. A
-file atlas would use an explicit `"rect"` instead; the schema accepts both. The manifest
-this command prints is still useful for a hand-authored document or for a visual check.
+decides where a part lands, and the atlas answers through `partRect` in its manifest. The
+skin's `"slice"` is still the authoritative nine-slice margin, because one generated part
+can be sliced differently by different elements (for example `bar` is 10 for tool tips and
+13 for combo boxes). The manifest's `"slice"` entry is metadata for tools and human-authored
+sheets, not a replacement for the theme's table. The manifest this command prints is still
+useful for a hand-authored document or for a visual check.
 
 ```text
-theme 'legacy_crpg': 4 atlas(es), 24 element(s)
-atlas 'PROC': 1024x534, 26 part(s) -> theme_out/PROC.png
+theme 'legacy_crpg': 4 atlas(es), 34 element(s)
+atlas 'PROC': 1024x592, 37 part(s) -> theme_out/PROC.png
   parchment           0    0  208  272
-  panel             210    0  272  144
+  panel               0  274  272  144
   ...
 Theme 'legacy_crpg': 1 atlas(es) uploaded        <- the game loop
 Script ready: 1 button(s)                         <- the themed button
-DefinitionTheme 'legacy_crpg': 48 skin query(s) resolved   <- the CLI
+DefinitionTheme 'legacy_crpg': 68 skin query(s) resolved   <- the CLI
 ```
 
 ## `GameSystem`: audio, a window and a cursor

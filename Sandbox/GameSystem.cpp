@@ -39,6 +39,7 @@
 #include "ScriptHost.hpp"
 #include "ThemeDemo.hpp"
 #include "ThemeJson.hpp"
+#include "GuiAtlasJson.hpp"
 #include "JS/JsCore.hpp"
 #include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
 #include "JS/Wrappers/Audio/JsSound.hpp"
@@ -668,27 +669,51 @@ void GameSystem::startTheme()
 	std::size_t uploaded = 0;
 	for (const Lotte::Gui::ThemeAtlasDefinition& atlas : parsed.definition.atlases) {
 		if (atlas.source != Lotte::Gui::ThemeAtlasSource::Procedural) {
-			try {
-				Elv::Io::uDevice file = iosys.openUnique(atlas.path.c_str(), Elv::Io::Mode::READ);
-				if (!file || !file->isValid())
-					throw std::runtime_error("the image could not be opened");
-				Euph::Media::Image::DecodeTarget decoded;
-				Euph::Media::Image::PNG::decode(*file, decoded);
-				const Lotte::Gfx::Rgba8Image image = Lotte::Gfx::toRgba8(decoded);
-				if (!guiScene->addAtlas(atlas.alias, image)) {
-					Sandbox::log("Theme atlas '%s': upload failed for '%s'",
-						atlas.alias.c_str(), atlas.path.c_str());
+			std::string manifestPath = atlas.manifestPath;
+			if (manifestPath.empty()) {
+				const std::string sidecar = Sandbox::guiAtlasSidecarManifestPath(atlas.path);
+				std::string probe;
+				if (Sandbox::readVirtualTextQuiet(iosys, sidecar, probe))
+					manifestPath = sidecar;
+			}
+			const Sandbox::LoadedGuiAtlas loaded = Sandbox::loadGuiAtlasFiles(iosys, atlas.path,
+				manifestPath);
+			for (const std::string& problem : loaded.problems)
+				Sandbox::log("Theme atlas '%s': %s", atlas.alias.c_str(), problem.c_str());
+			if (!loaded.ok) continue;
+			const Lotte::Procedural::GuiAtlas* manifest =
+				loaded.manifestLoaded ? &loaded.atlas : nullptr;
+			if (!guiScene->addAtlas(atlas.alias, loaded.atlas.image, manifest)) {
+				Sandbox::log("Theme atlas '%s': upload failed for '%s'", atlas.alias.c_str(),
+					atlas.path.c_str());
+				continue;
+			}
+			++uploaded;
+			Sandbox::log("Theme atlas '%s': %ux%u from %s (%s)", atlas.alias.c_str(),
+				loaded.atlas.image.getDimensions().width,
+				loaded.atlas.image.getDimensions().height, atlas.path.c_str(),
+				loaded.manifestLoaded ? "manifest loaded" : "no manifest");
+			continue;
+		}
+		if (!atlas.cachePath.empty()) {
+			const Sandbox::LoadedGuiAtlas cached = Sandbox::loadGuiAtlasFiles(iosys,
+				atlas.cachePath + ".png", atlas.cachePath + ".json");
+			if (cached.ok && cached.manifestLoaded) {
+				if (guiScene->addAtlas(atlas.alias, cached.atlas.image, &cached.atlas)) {
+					++uploaded;
+					Sandbox::log("Theme atlas '%s': %ux%u from cache %s",
+						atlas.alias.c_str(), cached.atlas.image.getDimensions().width,
+						cached.atlas.image.getDimensions().height, atlas.cachePath.c_str());
 					continue;
 				}
-				++uploaded;
-				Sandbox::log("Theme atlas '%s': %ux%u from %s", atlas.alias.c_str(),
-					image.getDimensions().width, image.getDimensions().height,
-					atlas.path.c_str());
-			} catch (const std::exception& error) {
-				Sandbox::log("Theme atlas '%s': cannot decode '%s': %s", atlas.alias.c_str(),
-					atlas.path.c_str(), error.what());
+				Sandbox::log("Theme atlas '%s': cache upload failed for %s",
+					atlas.alias.c_str(), atlas.cachePath.c_str());
+			} else {
+				Sandbox::log("Theme atlas '%s': cache miss at %s", atlas.alias.c_str(),
+					atlas.cachePath.c_str());
+				for (const std::string& problem : cached.problems)
+					Sandbox::log("Theme atlas '%s': %s", atlas.alias.c_str(), problem.c_str());
 			}
-			continue;
 		}
 		const Lotte::Procedural::GuiAtlas built =
 			Lotte::Procedural::buildGuiAtlas(Sandbox::atlasSettingsFor(atlas));

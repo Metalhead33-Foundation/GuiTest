@@ -176,7 +176,9 @@ int main(int argc, char *argv[])
 	// dump the PNG next to the working directory and exit. It needs no window, no GPU
 	// and no audio device, which is what makes it usable from CI.
 	if (argc > 1 && std::string(argv[1]) == "--theme") {
-		const int exitCode = Sandbox::runThemeDemo(physfsSystem, "/gfx/theme_000.json", "theme_out");
+		const std::string themePath = argc > 2 ? argv[2] : "/gfx/theme_000.json";
+		const std::string outputDirectory = argc > 3 ? argv[3] : "theme_out";
+		const int exitCode = Sandbox::runThemeDemo(physfsSystem, themePath, outputDirectory);
 		JS::Core::shutdownJs();
 		PhysFS::System::deinit();
 		return exitCode;

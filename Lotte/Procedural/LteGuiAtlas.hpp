@@ -37,6 +37,7 @@
 #include <Lotte/Procedural/LteGuiMaterials.hpp>
 #include <Lotte/Procedural/LteIconSdf.hpp>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -212,6 +213,17 @@ struct GuiAtlasSettings {
  * @return The atlas image and its manifest; empty when the settings have zero sizes.
  */
 MH_LOTTE_API GuiAtlas buildGuiAtlas(const GuiAtlasSettings& settings = {});
+
+/**
+ * @brief Verifies an atlas image and manifest in the same vocabulary the builder uses.
+ * @param atlas Image and parts to check.
+ * @return Problems in document order; empty when the manifest is consistent.
+ *
+ * Used by export/import and artist-authored manifests: every rectangle must be non-empty,
+ * inside the image, unique by @ref GuiAtlasPart, the image must have pixels, and every
+ * non-zero GUI-atlas slice hint must fit its rectangle.
+ */
+MH_LOTTE_API std::vector<std::string> validateGuiAtlas(const GuiAtlas& atlas);
 
 } // namespace Procedural
 } // namespace Lotte

@@ -1,5 +1,6 @@
 #include "ThemeDemo.hpp"
 #include <Lotte/Gui/Core/LteThemeCss.hpp>
+#include "GuiAtlasJson.hpp"
 #include "ThemeJson.hpp"
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteSurfaceCanvas.hpp>
@@ -75,6 +76,21 @@ ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
 	for (const Lotte::Gui::ThemeAtlasDefinition& entry : parsed.definition.atlases) {
 		if (entry.source != Lotte::Gui::ThemeAtlasSource::Procedural) continue;
 		Lotte::Procedural::GuiAtlasSettings settings = atlasSettingsFor(entry);
+		if (!entry.cachePath.empty()) {
+			LoadedGuiAtlas cached = loadGuiAtlasFiles(io, entry.cachePath + ".png",
+				entry.cachePath + ".json");
+			if (cached.ok && cached.manifestLoaded) {
+				load.atlas = std::make_shared<Lotte::Procedural::GuiAtlas>(
+					std::move(cached.atlas));
+				load.borderWidth = settings.bevelWidth;
+				return load;
+			}
+			if (problems != nullptr) {
+				problems->push_back("atlas '" + entry.alias + "' cache miss at '" +
+					entry.cachePath + "'");
+				problems->insert(problems->end(), cached.problems.begin(), cached.problems.end());
+			}
+		}
 		auto built = std::make_shared<Lotte::Procedural::GuiAtlas>(
 			Lotte::Procedural::buildGuiAtlas(settings));
 		if (built->image.getDimensions().width == 0 ||
@@ -144,6 +160,32 @@ const std::string& outputDirectory)
 		} else {
 			std::printf("atlas '%s': could not open '%s' for writing\n", atlas.alias.c_str(),
 			outputPath.c_str());
+		}
+		std::vector<std::string> manifestProblems;
+		const std::string manifestJson = guiAtlasManifestJson(*built, atlas, &manifestProblems);
+		const std::string manifestPath = outputDirectory + "/" + atlas.alias + ".json";
+		std::string manifestError;
+		if (writeGuiAtlasManifestFile(manifestPath, manifestJson, manifestError)) {
+			std::printf("  manifest -> %s\n", manifestPath.c_str());
+		} else {
+			std::printf("  manifest: %s\n", manifestError.c_str());
+		}
+		for (const std::string& problem : manifestProblems) {
+			std::printf("  manifest problem: %s\n", problem.c_str());
+		}
+		const GuiAtlasManifestParseResult roundTrip = parseGuiAtlasManifest(manifestJson);
+		bool roundTripOk = roundTrip.ok && roundTrip.parts.size() == built->parts.size();
+		for (std::size_t index = 0; roundTripOk && index < built->parts.size(); ++index) {
+			const Lotte::Procedural::GuiAtlasRect& before = built->parts[index];
+			const Lotte::Procedural::GuiAtlasRect& after = roundTrip.parts[index];
+			roundTripOk = after.part == before.part && after.x == before.x && after.y == before.y
+				&& after.width == before.width && after.height == before.height
+				&& after.slice.left == before.slice.left && after.slice.top == before.slice.top
+				&& after.slice.right == before.slice.right && after.slice.bottom == before.slice.bottom;
+		}
+		if (!roundTripOk) {
+			std::printf("  manifest round-trip failed (%zu/%zu part(s))\n",
+				roundTrip.parts.size(), built->parts.size());
 		}
 		for (const Lotte::Procedural::GuiAtlasRect& rect : built->parts) {
 			std::printf("  %-16s %4u %4u %4u %4u\n",

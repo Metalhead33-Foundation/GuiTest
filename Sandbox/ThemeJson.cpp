@@ -190,6 +190,12 @@ ThemeParseResult parseThemeJson(std::string_view source)
 				if (entry.contains("css") && entry["css"].is_string()) {
 					atlas.css = entry["css"].get<std::string>();
 				}
+				if (entry.contains("manifest") && entry["manifest"].is_string()) {
+					atlas.manifestPath = entry["manifest"].get<std::string>();
+				}
+				if (entry.contains("cache") && entry["cache"].is_string()) {
+					atlas.cachePath = entry["cache"].get<std::string>();
+				}
 				if (atlas.alias.empty()) {
 					// The legacy file had no alias: the filename is a good enough name.
 					const std::size_t slash = atlas.path.find_last_of("/\\");

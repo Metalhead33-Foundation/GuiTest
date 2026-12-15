@@ -47,6 +47,26 @@ float bevelWidth(const GuiAtlasSettings& settings, float fallback)
 	return settings.bevelWidth > 0.0f ? settings.bevelWidth : fallback;
 }
 
+// Clamps a manifest slice hint to the actual source rectangle so tiny custom sizes remain valid.
+void fitSliceAxis(std::uint32_t& nearBand, std::uint32_t& farBand, std::uint32_t extent) noexcept
+{
+if (nearBand > extent) nearBand = extent;
+if (farBand > extent) farBand = extent;
+if (nearBand + farBand > extent) {
+if (extent == 0) { nearBand = 0; farBand = 0; return; }
+const std::uint64_t sum = static_cast<std::uint64_t>(nearBand) + farBand;
+farBand = static_cast<std::uint32_t>(static_cast<std::uint64_t>(farBand) * extent / sum);
+nearBand = extent - farBand;
+}
+}
+
+GuiAtlasSlice fittedSlice(GuiAtlasSlice slice, std::uint32_t width, std::uint32_t height) noexcept
+{
+fitSliceAxis(slice.left, slice.right, width);
+fitSliceAxis(slice.top, slice.bottom, height);
+return slice;
+}
+
 /// @brief Paints a raised chamfered body with a stone face.
 void paintRaised(SurfaceCanvas& canvas, const SdfFunction& shape, const GuiStoneStyle& style,
 				 const GuiField* cracks, float bevel = 3.0f, float slope = 0.85f)
@@ -803,6 +823,7 @@ return canvas;
 /// @brief One generated element waiting to be packed.
 struct PendingElement {
 GuiAtlasPart part = GuiAtlasPart::Panel;
+GuiAtlasSlice slice;
 Gfx::Rgba8Image image;
 };
 
@@ -841,6 +862,37 @@ if (rectangle.part == part) return &rectangle;
 return nullptr;
 }
 
+std::vector<std::string> validateGuiAtlas(const GuiAtlas& atlas)
+{
+std::vector<std::string> problems;
+const Euph::Media::Image::ImageDimensions dimensions = atlas.image.getDimensions();
+if (dimensions.width == 0 || dimensions.height == 0) {
+problems.push_back("gui atlas: the image is empty");
+return problems;
+}
+std::vector<GuiAtlasPart> seen;
+for (const GuiAtlasRect& rectangle : atlas.parts) {
+const std::string name = guiAtlasPartName(rectangle.part);
+if (!rectangle.isValid()) {
+problems.push_back("gui atlas: part '" + name + "' has an empty rectangle");
+}
+if (rectangle.x > dimensions.width || rectangle.y > dimensions.height
+|| rectangle.width > dimensions.width - rectangle.x
+|| rectangle.height > dimensions.height - rectangle.y) {
+problems.push_back("gui atlas: part '" + name + "' lies outside the image");
+}
+if (!rectangle.slice.fits(rectangle.width, rectangle.height)) {
+problems.push_back("gui atlas: part '" + name
++ "' has nine-slice bands larger than its rectangle");
+}
+if (std::find(seen.begin(), seen.end(), rectangle.part) != seen.end()) {
+problems.push_back("gui atlas: duplicate part '" + name + "'");
+}
+seen.push_back(rectangle.part);
+}
+return problems;
+}
+
 GuiAtlas buildGuiAtlas(const GuiAtlasSettings& settings)
 {
 GuiAtlas atlas;
@@ -848,56 +900,58 @@ if (settings.atlasWidth == 0) return atlas;
 
 std::vector<PendingElement> elements;
 elements.reserve(GuiAtlasPartCount);
-const auto add = [&elements, &settings](GuiAtlasPart part, SurfaceCanvas&& canvas) {
+const auto add = [&elements, &settings](GuiAtlasPart part, SurfaceCanvas&& canvas,
+ GuiAtlasSlice slice = {}) {
 // Emblems are part of the element: they are chased in before the canvas is shaded, so the
 // inlay shares the element's bevel, gloss and drop shadow.
 paintEmblems(canvas, part, settings);
 PendingElement element;
 element.part = part;
+element.slice = fittedSlice(slice, canvas.width(), canvas.height());
 element.image = canvas.shade();
 elements.push_back(std::move(element));
 };
 
 // Every recipe seeds itself from the caller's seed plus a fixed offset, so the
-	// same @ref GuiAtlasSettings always produces the same atlas byte for byte.
-	const std::uint32_t seed = settings.seed;
-	add(GuiAtlasPart::Panel, paintPanel(settings, seed));
-	add(GuiAtlasPart::ButtonIdle, paintButton(settings, seed + 1u, 0));
-	add(GuiAtlasPart::ButtonHover, paintButton(settings, seed + 2u, 1));
-	add(GuiAtlasPart::ButtonPressed, paintButton(settings, seed + 3u, 2));
-	add(GuiAtlasPart::ButtonDisabled, paintButton(settings, seed + 4u, 3));
-	add(GuiAtlasPart::Slot, paintSlot(settings, seed + 5u));
-	add(GuiAtlasPart::TitlePlate, paintTitlePlate(settings, seed + 6u));
-	add(GuiAtlasPart::CheckboxEmpty, paintCheckbox(settings, seed + 7u, false));
-	add(GuiAtlasPart::CheckboxChecked, paintCheckbox(settings, seed + 8u, true));
-	add(GuiAtlasPart::SliderTrack, paintSliderTrack(settings, seed + 9u));
-	add(GuiAtlasPart::SliderThumb, paintSliderThumb(settings, seed + 10u));
-	add(GuiAtlasPart::SliderTrackPlain, paintSliderTrackPlain(settings, seed + 9u));
-	add(GuiAtlasPart::SliderTrackVertical, paintSliderTrackVertical(settings, seed + 29u));
-	add(GuiAtlasPart::SliderTrackVerticalPlain, paintSliderTrackVerticalPlain(settings, seed + 30u));
-	add(GuiAtlasPart::SliderDetentHorizontal, paintSliderDetent(settings, seed + 31u, false));
-	add(GuiAtlasPart::SliderDetentVertical, paintSliderDetent(settings, seed + 32u, true));
-	add(GuiAtlasPart::DialFace, paintDialFace(settings, seed + 33u));
-	add(GuiAtlasPart::DialTick, paintDialTick(settings, seed + 34u));
-	add(GuiAtlasPart::DialNeedle, paintDialNeedle(settings, seed + 35u));
-	add(GuiAtlasPart::SliderWedgeTrack, paintWedgeTrack(settings, seed + 26u));
-	add(GuiAtlasPart::SliderWedgeFill, paintWedgeFill(settings, seed + 27u));
-	add(GuiAtlasPart::Parchment, paintParchment(settings, seed + 11u));
-	add(GuiAtlasPart::Bar, paintBar(settings, seed + 12u));
-	add(GuiAtlasPart::RadioEmpty, paintRadio(settings, seed + 13u, false));
-	add(GuiAtlasPart::RadioChecked, paintRadio(settings, seed + 14u, true));
-	add(GuiAtlasPart::ArrowUp, paintArrow(settings, seed + 15u, true));
-	add(GuiAtlasPart::ArrowDown, paintArrow(settings, seed + 16u, false));
-	add(GuiAtlasPart::TriDown, paintTriangle(settings, seed + 17u, false));
-	add(GuiAtlasPart::TriUp, paintTriangle(settings, seed + 28u, true));
-	add(GuiAtlasPart::ScrollTrack, paintScrollTrack(settings, seed + 18u));
-	add(GuiAtlasPart::ScrollThumb, paintScrollThumb(settings, seed + 19u));
-	add(GuiAtlasPart::TabActive, paintTab(settings, seed + 20u, true));
-	add(GuiAtlasPart::TabInactive, paintTab(settings, seed + 21u, false));
-	add(GuiAtlasPart::FrameText, paintFrameText(settings, seed + 22u));
-	add(GuiAtlasPart::SlotGroup, paintSlotGroup(settings, seed + 23u));
-	add(GuiAtlasPart::BorderStrip, paintBorderStrip(settings, seed + 24u));
-	add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u));
+// same @ref GuiAtlasSettings always produces the same atlas byte for byte.
+const std::uint32_t seed = settings.seed;
+add(GuiAtlasPart::Panel, paintPanel(settings, seed), GuiAtlasSlice{22,22,22,22});
+add(GuiAtlasPart::ButtonIdle, paintButton(settings, seed + 1u, 0), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::ButtonHover, paintButton(settings, seed + 2u, 1), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::ButtonPressed, paintButton(settings, seed + 3u, 2), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::ButtonDisabled, paintButton(settings, seed + 4u, 3), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::Slot, paintSlot(settings, seed + 5u));
+add(GuiAtlasPart::TitlePlate, paintTitlePlate(settings, seed + 6u), GuiAtlasSlice{30,14,30,14});
+add(GuiAtlasPart::CheckboxEmpty, paintCheckbox(settings, seed + 7u, false));
+add(GuiAtlasPart::CheckboxChecked, paintCheckbox(settings, seed + 8u, true));
+add(GuiAtlasPart::SliderTrack, paintSliderTrack(settings, seed + 9u), GuiAtlasSlice{16,12,16,12});
+add(GuiAtlasPart::SliderThumb, paintSliderThumb(settings, seed + 10u));
+add(GuiAtlasPart::SliderTrackPlain, paintSliderTrackPlain(settings, seed + 9u), GuiAtlasSlice{16,12,16,12});
+add(GuiAtlasPart::SliderTrackVertical, paintSliderTrackVertical(settings, seed + 29u), GuiAtlasSlice{12,16,12,16});
+add(GuiAtlasPart::SliderTrackVerticalPlain, paintSliderTrackVerticalPlain(settings, seed + 30u), GuiAtlasSlice{12,16,12,16});
+add(GuiAtlasPart::SliderDetentHorizontal, paintSliderDetent(settings, seed + 31u, false));
+add(GuiAtlasPart::SliderDetentVertical, paintSliderDetent(settings, seed + 32u, true));
+add(GuiAtlasPart::DialFace, paintDialFace(settings, seed + 33u));
+add(GuiAtlasPart::DialTick, paintDialTick(settings, seed + 34u));
+add(GuiAtlasPart::DialNeedle, paintDialNeedle(settings, seed + 35u));
+add(GuiAtlasPart::SliderWedgeTrack, paintWedgeTrack(settings, seed + 26u));
+add(GuiAtlasPart::SliderWedgeFill, paintWedgeFill(settings, seed + 27u));
+add(GuiAtlasPart::Parchment, paintParchment(settings, seed + 11u));
+add(GuiAtlasPart::Bar, paintBar(settings, seed + 12u), GuiAtlasSlice{10,10,10,10});
+add(GuiAtlasPart::RadioEmpty, paintRadio(settings, seed + 13u, false));
+add(GuiAtlasPart::RadioChecked, paintRadio(settings, seed + 14u, true));
+add(GuiAtlasPart::ArrowUp, paintArrow(settings, seed + 15u, true));
+add(GuiAtlasPart::ArrowDown, paintArrow(settings, seed + 16u, false));
+add(GuiAtlasPart::TriDown, paintTriangle(settings, seed + 17u, false));
+add(GuiAtlasPart::TriUp, paintTriangle(settings, seed + 28u, true));
+add(GuiAtlasPart::ScrollTrack, paintScrollTrack(settings, seed + 18u), GuiAtlasSlice{8,8,8,8});
+add(GuiAtlasPart::ScrollThumb, paintScrollThumb(settings, seed + 19u));
+add(GuiAtlasPart::TabActive, paintTab(settings, seed + 20u, true));
+add(GuiAtlasPart::TabInactive, paintTab(settings, seed + 21u, false));
+add(GuiAtlasPart::FrameText, paintFrameText(settings, seed + 22u), GuiAtlasSlice{14,14,14,14});
+add(GuiAtlasPart::SlotGroup, paintSlotGroup(settings, seed + 23u), GuiAtlasSlice{16,16,16,16});
+add(GuiAtlasPart::BorderStrip, paintBorderStrip(settings, seed + 24u), GuiAtlasSlice{16,16,16,16});
+add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,10,10,10});
 
 	// Shelf packing: tallest first keeps the rows tight, and the builder grows the
 	// height instead of requiring a hand-tuned sheet size. The layout rule itself is
@@ -923,6 +977,7 @@ elements.push_back(std::move(element));
 		rectangle.y = packed.placements[index].y;
 		rectangle.width = packed.placements[index].width;
 		rectangle.height = packed.placements[index].height;
+		rectangle.slice = elements[index].slice;
 	}
 
 	atlas.image = Gfx::Rgba8Image(packed.width, atlasHeight);

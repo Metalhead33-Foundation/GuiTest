@@ -129,6 +129,21 @@ struct ThemeAtlasDefinition {
 	 * uses for text. Resolved by `Lotte::Gui::resolveThemeCss` before the build.
 	 */
 	std::string css;
+	/**
+	 * @brief Virtual path of the atlas manifest JSON, when the atlas has one.
+	 *
+	 * A manifest carries the enum-keyed part rectangles a generated or artist-authored atlas
+	 * exposes. A file atlas without an explicit manifest may use a `.json` sidecar beside its
+	 * image; a human artist can therefore ship the same PNG+JSON pair the exporter writes.
+	 */
+	std::string manifestPath;
+	/**
+	 * @brief Virtual cache base path for a procedural atlas.
+	 *
+	 * When set, `<cache>.png` and `<cache>.json` are loaded instead of running
+	 * `buildGuiAtlas`; a missing or invalid cache falls back to procedural generation.
+	 */
+	std::string cachePath;
 };
 
 /**
