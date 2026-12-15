@@ -440,9 +440,31 @@ What the port deliberately does not do:
 
 Every algorithmic piece is written as "per-pixel pure function of position": SDFs,
 materials, the lighting pass. Those are exactly what a compute shader evaluates, so the
-CPU implementations are the reference images the shaders will be checked against, and
-the tests are the fixture. What does *not* move to the GPU is the packing and the theme
+CPU implementations are the reference images the shaders are checked against, and the
+tests are the fixture. What does *not* move to the GPU is the packing and the theme
 resolution: those are layout decisions that run once per theme.
+
+**Landed for the natural-material library.** `Lotte/Procedural/LteMaterialGpu.hpp` packs
+each recipe into the 144-byte `ProceduralMaterialParams` block and
+`Lotte/Shaders/procedural_material.comp.hlsl` evaluates the same eleven recipes per pixel,
+writing two `float4`s per sample (`albedo.rgb + micro`, `metal + shine + gloss + pad`). The
+HLSL file shares `Lotte/Shaders/procedural_noise.hlsl` through the compiler's `#include`
+(`ShaderGen` passes `-I Lotte/Shaders`), so the noise arithmetic has one shader transcription
+rather than one copy per shader. `evaluateProceduralMaterial` reconstructs the CPU recipe from
+the same packed block, so every packed path is checked against the existing `SurfaceMaterial`
+reference by `[procedural][materials][gpu]`. `ProceduralMaterialPass` records the bounded
+compute dispatch into a storage buffer.
+
+The 2D-to-3D bridge is `Lotte/Material/LteProceduralMaterial.hpp`: `glossToRoughness`,
+`applyProceduralSample` and `materialDescriptionFromProcedural` map a procedural sample onto
+`Lotte::Material::MaterialDescription` (albedo -> base colour, metal -> metalness, gloss ->
+perceptual roughness), so generated world textures and glTF materials share the 3D pipeline.
+The GUI/theme side keeps using `SurfaceMaterial` through `SurfaceCanvas`/`GuiAtlas`; it is the
+same contract, not a second material model (`docs/graphics/MATERIALS.md` §9).
+
+**Still open:** uploading the compute sample buffer into the forward material texture slots,
+GPU composition of `terrainMaterial` (whose elevation field is caller-owned), the SDF/icon
+painter compute port, and Sandbox config keys/headless captures for the new compute pass.
 
 ## 9. References
 
@@ -452,6 +474,11 @@ resolution: those are layout decisions that run once per theme.
   the painter and the lighting pass.
 - [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
+- [`Lotte/Procedural/LteMaterialGpu.hpp`](../Lotte/Procedural/LteMaterialGpu.hpp) - the packed
+  compute params, CPU reconstruction and `ProceduralMaterialPass`; `Shaders/procedural_noise.hlsl`
+  is the shared HLSL transcription included by `procedural_material.comp.hlsl`.
+- [`Lotte/Material/LteProceduralMaterial.hpp`](../Lotte/Material/LteProceduralMaterial.hpp) - the
+  sample-to-`MaterialDescription` bridge between the 2D and 3D material vocabularies.
 - [`Lotte/Procedural/LteIconSdf.hpp`](../Lotte/Procedural/LteIconSdf.hpp) - the icon
   payload, its padding block, the two rasterisers and the `WODI` export.
 - [`Lotte/Procedural/LteIconRenderer.hpp`](../Lotte/Procedural/LteIconRenderer.hpp) - the

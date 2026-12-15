@@ -69,6 +69,7 @@ SOURCES += \
     GFX/LteProbeUpdate.cpp \
     GFX/LteDecals.cpp \
     GFX/LteBezier.cpp \
+    Procedural/LteMaterialGpu.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -135,6 +136,7 @@ SOURCES += \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
     Material/LteAtmosphere.cpp \
+    Material/LteProceduralMaterial.cpp \
     Material/LteEnvironment.cpp \
     Material/LteProbeGrid.cpp \
     Material/LteMaterialModel.cpp \
@@ -198,6 +200,7 @@ HEADERS += \
     GFX/LteProbeUpdate.hpp \
     GFX/LteDecals.hpp \
     GFX/LteBezier.hpp \
+    Procedural/LteMaterialGpu.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteRenderSurface.hpp \
     GFX/LteCamera.hpp \
@@ -277,6 +280,7 @@ HEADERS += \
     Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
     Material/LteAtmosphere.hpp \
+    Material/LteProceduralMaterial.hpp \
     Material/LteDetail.hpp \
     Material/LteEnvironment.hpp \
     Material/LteProbeGrid.hpp \

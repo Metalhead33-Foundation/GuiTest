@@ -553,7 +553,49 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 
 
 
-## 9. What is tested
+## 9. Procedural materials: one contract across 2D and 3D
+
+The 2D and 3D sides of the tree already share one material contract:
+
+```text
+Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
+Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
+                 \                    /
+                  -> SurfaceMaterial = (position, signedDistance) -> MaterialSample
+                 /                    \
+SurfaceCanvas::shade -> GuiAtlas -> Theme   LteMaterialGpu / LteProceduralMaterial -> 3D forward material
+```
+
+`MaterialSample` carries linear albedo, grain height (`micro`), metalness, broad specular
+(`shine`) and a Blinn-Phong gloss. `Lotte/Procedural` evaluates it on the CPU for the GUI
+atlas, icons and generated textures; `Lotte/Material/LteProceduralMaterial.hpp` is the bridge
+that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
+
+| Procedural channel | 3D material field | Rule |
+|---|---|---|
+| `albedo` | `baseColourFactor.rgb` | clamped linear RGB; alpha keeps the description's value |
+| `metal` | `metallicFactor` | clamped to `[0, 1]` |
+| `gloss` | `roughnessFactor` | `sqrt(2 / (gloss + 2))`, clamped; the Blinn-Phong to perceptual-roughness approximation |
+| `micro` | height/normal input | retained in the packed sample for normal/parallax work; not a raw `MaterialDescription` factor |
+| `shine` | GUI shading / future specular scale | not a direct glTF factor |
+
+**Compute translation.** `Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
+`ProceduralMaterialParams` (144 bytes: recipe id, extent, seed, four colours, four parameter
+vectors) and `Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
+the device. It includes `Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
+the `EuphNoise` primitives, via DXC's preprocessor include path. The CPU functions
+`proceduralParams(...)`, `makeProceduralMaterial(...)` and `evaluateProceduralMaterial(...)`
+are the reference image the compute translation is checked against; `ProceduralMaterialPass`
+records the bounded 8x8 compute dispatch into a two-`float4` sample buffer. `terrainMaterial`
+stays a caller-supplied elevation composition on the CPU (the elevation field is application
+data, not a shader constant).
+
+**What is still a gap:** the compute sample buffer is not yet uploaded into the forward
+material's base-colour/metal-roughness texture slots; `terrainMaterial` and the GUI/icon SDF
+painter are not ported to compute; and there is no Sandbox capture/config toggle for this
+pass yet. Those are recorded in `docs/graphics/RENDERING_ROADMAP.md` §11.
+
+## 10. What is tested
 
 | Suite | Covers |
 |---|---|
@@ -588,6 +630,9 @@ translation unit; the surface-script cases always run, because the dialect has n
 - [`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
   the layout builder.
 - [`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp) - the model these notes
+- [`LteProceduralMaterial.hpp`](../../Lotte/Material/LteProceduralMaterial.hpp) and
+  [`LteMaterialGpu.hpp`](../../Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
+  `MaterialDescription` bridge and the compute-shader material generator (§9).
   describe.
 - [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp) and
   [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) - the two dialects' APIs.

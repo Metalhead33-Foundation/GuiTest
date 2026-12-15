@@ -1060,7 +1060,25 @@ technique gets no seam, because a seam is a promise that someone will implement 
 test sees it. Every "placed" row above names the test tag that would fail if the contract changed;
 every "named" row names what is missing instead of shipping an interface nobody can call.
 
+## 11. Remaining integration gaps (pickup list)
 
+These seams exist and are tested, but their production integration is deliberately open. Each
+row names what is missing and the owner to pick it up in.
+
+| Gap | What is missing | Pickup owner |
+|---|---|---|
+| IBL GPU upload and forward fetch | upload the generated cubemap mips/BRDF LUT to Kaldi resources and bind them in the forward shader instead of the CPU seam | `Lotte/Material/LteEnvironment.*`, `Shaders/lambert.frag.hlsl` |
+| Probe-grid forward binding | the compute fill exists (`ProbeUpdatePass`); the forward shader still reads the constant ambient term rather than a probe storage/texture binding | `Lotte/Material/LteProbeGrid.*`, `GFX/LteProbeUpdate.*`, `Shaders/lambert.frag.hlsl` |
+| Radiance-cascade multi-bounce quality | single-pass probe fill is bounded; cascaded/occlusion-aware update and GPU budget are open | `GFX/LteProbeUpdate.*` |
+| Production ocean | a radix FFT and ocean material integration on top of the small DFT compute seam | `GFX/LteOcean.*`, `Shaders/ocean.comp.hlsl` |
+| Decal batching and material binding | `DecalPass` resolves one fullscreen decal; multi-decal batching, depth-tested mesh draws and texture-slot integration are open | `GFX/LteDecals.*`, `Shaders/decal.frag.hlsl` |
+| Detail-map shader integration | `blendDetail` is a CPU seam; the forward surface shader has no detail texture slot yet | `Material/LteDetail.hpp`, `Shaders/lambert.frag.hlsl` |
+| Tessellation modules | `recordBezierDraw` records `OpDrawPatches`; HLSL hull/domain modules, patch topology in `MeshData` and a `TessellationPass` are open | `GFX/LteBezier.*`, `GFX/LteMeshData.*` |
+| Procedural material GPU texture upload | `ProceduralMaterialPass` writes a sample storage buffer; uploading/packing it into base-colour and metal-roughness/micro textures and binding it to the forward material is open | `Procedural/LteMaterialGpu.*`, `Material/LteProceduralMaterial.*` |
+| Procedural terrain and GUI compute | `terrainMaterial` stays caller-elevation CPU composition; the GUI/icon SDF painter is still CPU-only | `Procedural/LteMaterialGpu.*`, `Procedural/LteIconRenderer.*` |
+| Sandbox config/captures | the new pass and compute seams have library/op-stream tests but no Sandbox config toggle or headless capture | `Sandbox/README.md`, `Sandbox/GltfSceneView.*` |
+| 10-bit output | `TextureFormat` has no 10-bit HDR enumerator; unvalidated on the 8-bit device | Kaldi HAL |
+| GPU Hi-Z SSR and occluder depth | the CPU references and pass seams exist; GPU trace/readback and a mirror material consumer are open | `GFX/LteReflection.*`, `GFX/LteOcclusion.*` |
 
 ## References
 

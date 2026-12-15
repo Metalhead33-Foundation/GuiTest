@@ -465,6 +465,7 @@ SOURCES += \
     tests/graphics/TransmissionTests.cpp \
     tests/graphics/Wave3Tests.cpp \
     tests/graphics/Wave4Tests.cpp \
+    tests/graphics/materials/ProceduralMaterialGpuTests.cpp \
     tests/graphics/RenderTargetTests.cpp \
     tests/graphics/ShadowMapTests.cpp \
     tests/graphics/CameraTests.cpp \

@@ -312,6 +312,8 @@ context.endFrame();
 | `GFX/LteFroxelFog.hpp` / `.cpp` | `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, the `FroxelVolume` CPU grid with trilinear sampling and `FroxelFogPass` (`fog.frag`, bounded fullscreen composite); pinned by `[fog]` |
 | `GFX/LteFrameGraph.hpp` / `.cpp` | The frame-graph seam: `FrameGraph` (reset, declare, add pass, compile, order), `FrameGraphPassDesc`/`FrameGraphResourceDesc`/`FrameGraphHazard`, and `LinearFrameGraph` - producer binding in either declaration order, `ReadAfterWrite`/`WriteAfterRead`/`WriteAfterWrite` hazards, cycle refusal and undeclared-resource validation. The compile also emits a barrier plan, transient alias slots, a queue filter and optional dead-pass culling; `Kld::GfxOp` recording remains the renderer's step |
 | `Procedural/LteMaterialLibrary.hpp` / `.cpp` | The world-material recipes: wood (five species), marble and granite (four families each), brushed metal with edge corrosion, running-bond brick, sand, snow, dirt, water, clouds and a galaxy, plus `terrainMaterial`, which blends ground bands by a caller-supplied elevation field. Each is a `SurfaceMaterial`, i.e. a pure per-pixel function, composed from the noise/pattern primitives plus `Elv::Util::lerp`/`smoothStep` |
+| `Procedural/LteMaterialGpu.hpp` / `.cpp` | Compute translation of the material library: `ProceduralMaterialParams` (144-byte packed block), per-recipe `proceduralParams`, CPU reconstruction/evaluation, `ProceduralSample` packing, `generateProceduralSamples`, and `ProceduralMaterialPass` dispatching `Shaders/procedural_material.comp.hlsl` (which includes `procedural_noise.hlsl`); pinned by `[procedural][materials][gpu]` |
+| `Material/LteProceduralMaterial.hpp` / `.cpp` | 2D-to-3D bridge: `glossToRoughness`, `applyProceduralSample`, `materialDescriptionFromProcedural`; pinned by `[procedural][materials][bridge]` |
 
 ### FontPacker binary formats
 
@@ -554,9 +556,13 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         D3D11 SM 5.0, D3D12) is what refuses them, not taste (§8). Two things that *used* to be
         on this list - per-sample shading and hardware tessellation - turned out to be available
         on every target and moved to "planned", which is why the note keeps the two lists apart.
-- [ ] The material library is CPU-only and 2D. Each recipe is a per-pixel pure function,
-      which is what makes a compute/fragment port a translation rather than a rewrite; that
-      port, time animation and any volumetric use are deferred (`docs/PROCEDURAL.md` 5.2).
+- [~] The material library has a CPU reference and a compute-shader translation: each recipe is
+      a per-pixel pure function, packed into `ProceduralMaterialParams` and evaluated by
+      `Shaders/procedural_material.comp.hlsl` with the shared `procedural_noise.hlsl` include;
+      `LteProceduralMaterial` maps samples to the 3D `MaterialDescription`. Still open: uploading
+      the compute sample buffer into forward material texture slots, GPU terrain composition, the
+      GUI/icon SDF compute port and Sandbox config/captures (`docs/PROCEDURAL.md` §8,
+      `docs/graphics/RENDERING_ROADMAP.md` §11).
 - [x] The procedural **icon** generator exists: the union of the five `forceicons2`
       references - padded SDF/MSDFA payloads (`Procedural/LteIconSdf`), the stock glyph
       library (`LteIconGlyphs`), per-layer materials, five style presets, the ray-cast stone

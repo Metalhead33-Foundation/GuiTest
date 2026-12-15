@@ -53,6 +53,7 @@ gpu_cull.comp       hlsl      compute    main   gpu_cull.comp.hlsl
 ocean.comp          hlsl      compute    main   ocean.comp.hlsl
 probe_update.comp   hlsl      compute    main   probe_update.comp.hlsl
 decal.frag          hlsl      fragment   main   decal.frag.hlsl
+procedural_material.comp hlsl compute    main   procedural_material.comp.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.frag           hlsl      fragment   main   ssao.frag.hlsl
