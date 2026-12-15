@@ -555,7 +555,7 @@ TEST_CASE("glTF material extensions import factors, textures and defaults", "[gl
 	REQUIRE(result.ok());
 	REQUIRE(result.asset.materials.size() == 1);
 	const auto& material = result.asset.materials.front();
-	const auto& ext = material.extensions;
+	const auto& ext = material;
 	CHECK(ext.clearcoatFactor == Catch::Approx(0.8f));
 	CHECK(ext.clearcoatRoughness == Catch::Approx(0.2f));
 	CHECK(ext.clearcoatNormalScale == Catch::Approx(0.6f));

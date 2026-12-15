@@ -14,6 +14,7 @@
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Lotte/GFX/LteShadowCascades.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -186,6 +187,54 @@ TEST_CASE("The cascade splits cover the view and snap the light camera to texels
 	CascadeSettings none;
 	none.count = 0;
 	CHECK(computeCascades(broken, glm::vec3(0.0f, 1.0f, 0.0f), none).empty());
+}
+
+TEST_CASE("Cascade selection blends across splits and quantises the box radius",
+		  "[cascades][stability]")
+{
+	const CascadeSelection insideBand =
+		selectCascade(95.0f, 100.0f, 200.0f, 3u, 0.1f);
+	CHECK(insideBand.primary == 0u);
+	CHECK(insideBand.secondary == 1u);
+	CHECK(insideBand.blend > 0.0f);
+	CHECK(insideBand.blend < 0.5f);
+	const CascadeSelection onSplit = selectCascade(100.0f, 100.0f, 200.0f, 3u, 0.1f);
+	CHECK(onSplit.primary == 1u);
+	CHECK(onSplit.secondary == 0u);
+	CHECK(onSplit.blend == Catch::Approx(0.5f));
+	const CascadeSelection outside = selectCascade(300.0f, 100.0f, 200.0f, 3u, 0.1f);
+	CHECK(outside.primary == 2u);
+	CHECK(outside.blend == Catch::Approx(0.0f));
+	const CascadeSelection disabled = selectCascade(95.0f, 100.0f, 200.0f, 3u, 0.0f);
+	CHECK(disabled.blend == Catch::Approx(0.0f));
+
+	CascadeView view;
+	view.fovYRadians = 1.0f;
+	view.aspect = 16.0f / 9.0f;
+	view.nearPlane = 1.0f;
+	view.farPlane = 101.0f;
+	view.view = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -10.0f),
+							glm::vec3(0.0f, 1.0f, 0.0f));
+	CascadeSettings settings;
+	settings.count = 3;
+	settings.resolution = 1024;
+	const glm::vec3 light(0.3f, 1.0f, 0.2f);
+	const std::vector<Cascade> first = computeCascades(view, light, settings);
+	CascadeView shifted = view;
+	shifted.view = glm::lookAt(glm::vec3(0.0001f, 0.0f, 0.0f),
+		glm::vec3(0.0001f, 0.0f, -10.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const std::vector<Cascade> second = computeCascades(shifted, light, settings);
+	REQUIRE(first.size() == second.size());
+	for (std::size_t index = 0; index < first.size(); ++index) {
+		CAPTURE(index);
+		CHECK(first[index].texelWorldSize == Catch::Approx(second[index].texelWorldSize));
+		CHECK(second[index].lightSpaceOrigin.x
+			  == Catch::Approx(first[index].lightSpaceOrigin.x).margin(1e-5f));
+		CHECK(second[index].lightSpaceOrigin.y
+			  == Catch::Approx(first[index].lightSpaceOrigin.y).margin(1e-5f));
+		CHECK(second[index].lightSpaceOrigin.z
+			  == Catch::Approx(first[index].lightSpaceOrigin.z).margin(1e-5f));
+	}
 }
 
 TEST_CASE("SSAO is one on a flat plane and darker next to a step", "[screenspace][ssao]")

@@ -719,10 +719,13 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.depth = true;
 	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	scene.sampleable = true;
-	// The AO stage is optional and deliberately has no depth attachment: it reads the scene depth,
-	// normal and ambient attachments and writes an HDR colour image for bloom to consume.
-	scene.extraColorFormats = { Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F };
-	scene.extraClearColors = { glm::fvec4(0.0f), glm::fvec4(0.0f) };
+	// Attachment 0 is colour, 1 geometric normal, 2 ambient-only, 3 the transmission record and 4
+	// the volume attenuation record. The AO and transmission stages are optional but the MRT layout
+	// is fixed so the forward shader has one variant.
+	scene.extraColorFormats = { Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F };
+	scene.extraClearColors = { glm::fvec4(0.0f), glm::fvec4(0.0f), glm::fvec4(0.0f),
+		glm::fvec4(0.0f) };
 	chain.scene_ = RenderTarget::create(factory, scene);
 	if (description.aoEnabled) {
 		RenderTargetDescription ao;
@@ -733,6 +736,16 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		ao.sampleable = true;
 		chain.ssaoTarget_ = RenderTarget::create(factory, ao);
 		chain.ssao_ = SsaoPass::create(factory, chain.conventions_);
+	}
+	if (description.transmissionEnabled) {
+		RenderTargetDescription transmission;
+		transmission.width = description.width;
+		transmission.height = description.height;
+		transmission.colorFormat = Kld::TextureFormat::RGBA16F;
+		transmission.depth = false;
+		transmission.sampleable = true;
+		chain.transmissionTarget_ = RenderTarget::create(factory, transmission);
+		chain.transmission_ = TransmissionPass::create(factory, chain.conventions_);
 	}
 
 	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
@@ -756,7 +769,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 }
 
 void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
-	const glm::mat4& inverseViewProjection)
+	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -781,9 +794,25 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		sceneColour = ssaoTarget_.colorImage().id();
 	}
 
-	// 1. Bloom, from the (possibly AO-modulated) scene colour image. Every level is its own pass,
-	//    so the chain is a graph of passes rather than one shader - which is what `buildPlan`
-	//    describes.
+	// 0b. Optional bounded screen-space transmission/refraction resolve. It reads the scene
+	// colour, depth, geometric normal and the two forward MRT records and writes a separate
+	// resolved scene-colour target (a pass may not sample the image it writes).
+	if (description_.transmissionEnabled && transmission_.isValid() && transmissionTarget_.isValid()) {
+		{
+			RenderPassScope pass = transmissionTarget_.beginPass(commands);
+			setTargetViewport(commands, transmissionTarget_, conventions_);
+			transmission_.record(sceneColour, scene_.depthImage().id(),
+				scene_.colorImage(1).id(), scene_.colorImage(3).id(),
+				scene_.colorImage(4).id(), inverseViewProjection, cameraPosition,
+				description_.transmission, transmissionTarget_.width(),
+				transmissionTarget_.height());
+		}
+		sceneColour = transmissionTarget_.colorImage().id();
+	}
+
+	// 1. Bloom, from the (possibly AO-modulated and transmission-resolved) scene colour image.
+	//    Every level is its own pass, so the chain is a graph of passes rather than one shader -
+	//    which is what `buildPlan` describes.
 	const Kld::HandleId bloom = bloom_.record(sceneColour);
 
 	// 2. Tonemap + exposure + the CLUT. The grading pass records no pass bracket of its own
@@ -859,9 +888,23 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	scenePass.writes = { sceneId };
 	graph.addPass(scenePass);
 
+	FrameGraphResourceId transmissionId = sceneId;
+	if (description_.transmissionEnabled) {
+		FrameGraphResourceDesc transmission;
+		transmission.name = "transmission";
+		transmission.kind = FrameGraphResourceKind::RenderTarget;
+		transmission.bytes = sceneBytes;
+		transmissionId = graph.declareResource(transmission);
+		FrameGraphPassDesc transmissionPass;
+		transmissionPass.name = "transmission";
+		transmissionPass.reads = { sceneId };
+		transmissionPass.writes = { transmissionId };
+		graph.addPass(transmissionPass);
+	}
+
 	FrameGraphPassDesc bloomPass;
 	bloomPass.name = "bloom";
-	bloomPass.reads = { sceneId };
+	bloomPass.reads = { transmissionId };
 	bloomPass.writes = { bloomId };
 	graph.addPass(bloomPass);
 

@@ -139,12 +139,44 @@ struct SurfaceScript {
 	float normalScale = 1.0f;
 	/// @brief Core occlusion strength.
 	float occlusionStrength = 1.0f;
-	/// @brief The glTF extension parameters the script sets, if any.
-	///
-	/// The descriptor language carries the *same* `MaterialExtensions` struct the glTF importer
-	/// fills, which is what §5.2's "an extension must extend the description, not fork it" means in
-	/// practice: one struct, two producers (an asset and a hand-written file), one material.
-	MaterialExtensions extensions;
+	/// @brief Clearcoat layer weight; `0` is no layer.
+	float clearcoatFactor = 0.0f;
+	/// @brief Clearcoat layer roughness.
+	float clearcoatRoughness = 0.0f;
+	/// @brief Clearcoat normal-map scale.
+	float clearcoatNormalScale = 1.0f;
+	/// @brief Sheen colour (linear).
+	glm::vec3 sheenColourFactor { 0.0f, 0.0f, 0.0f };
+	/// @brief Sheen roughness.
+	float sheenRoughness = 0.0f;
+	/// @brief Transmission fraction.
+	float transmissionFactor = 0.0f;
+	/// @brief Volume thickness in metres.
+	float thicknessFactor = 0.0f;
+	/// @brief Volume attenuation distance.
+	float attenuationDistance = std::numeric_limits<float>::infinity();
+	/// @brief Volume attenuation colour.
+	glm::vec3 attenuationColour { 1.0f, 1.0f, 1.0f };
+	/// @brief Index of refraction.
+	float ior = 1.5f;
+	/// @brief Iridescence layer weight.
+	float iridescenceFactor = 0.0f;
+	/// @brief Thin-film IOR.
+	float iridescenceIor = 1.3f;
+	/// @brief Lower thin-film thickness bound, nanometres.
+	float iridescenceThicknessMinimum = 100.0f;
+	/// @brief Upper thin-film thickness bound, nanometres.
+	float iridescenceThicknessMaximum = 400.0f;
+	/// @brief Anisotropy strength.
+	float anisotropyStrength = 0.0f;
+	/// @brief Anisotropy rotation in radians.
+	float anisotropyRotation = 0.0f;
+	/// @brief Dispersion strength.
+	float dispersion = 0.0f;
+	/// @brief Dielectric F0 multiplier.
+	float specularFactor = 1.0f;
+	/// @brief Dielectric F0 colour.
+	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
 	/// @brief Parallax/displacement height scale; `0` is flat.
 	float heightScale = 0.0f;
 

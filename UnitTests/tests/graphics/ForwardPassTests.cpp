@@ -208,7 +208,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->uniformBuffers[3].stages == Kld::ShaderStage::Fragment);
 	CHECK(op.bindingLayout->uniformBuffers[4].slot == 3);
 	CHECK(op.bindingLayout->uniformBuffers[4].size
-		  == sizeof(Lotte::Gfx::MaterialExtensionUniforms));
+		  == sizeof(Lotte::Gfx::MaterialSurfaceUniforms));
 	CHECK(op.bindingLayout->uniformBuffers[4].stages == Kld::ShaderStage::Fragment);
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are

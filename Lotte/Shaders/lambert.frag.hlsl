@@ -22,7 +22,7 @@
     float4 ambient;        // rgb: radiance added regardless of orientation
     float4 cameraPosition; // xyz: eye position, world space
     float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
-    float4 shadowCascadeSplits; // x/y first/second far, z count, w unused
+    float4 shadowCascadeSplits; // x/y first/second far, z count, w blend band fraction
     column_major float4x4 spotViewProjection;
     float4 spotShadowParameters; // x enabled, y one texel, z normal bias, w light index
     float4 fogParameters; // rgb fog colour, a density
@@ -79,7 +79,7 @@
 [[vk::binding(3, 0)]] Texture2D<float4> normalTexture : register(t3);
 [[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
 [[vk::binding(5, 0)]] Texture2D<float4> emissiveTexture : register(t5);
-// Named glTF extension texture slots; every one is sampled directly with its channel contract.
+// Named material surface texture slots; every one is sampled directly with its channel contract.
 [[vk::binding(17, 0)]] Texture2D<float4> clearcoatTexture : register(t17);
 [[vk::binding(18, 0)]] Texture2D<float4> clearcoatRoughnessTexture : register(t18);
 [[vk::binding(19, 0)]] Texture2D<float4> clearcoatNormalTexture : register(t19);
@@ -97,7 +97,7 @@
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
 [[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
 
-struct ExtensionConstants {
+struct MaterialSurfaceConstants {
     float4 clearcoat;     // x factor, y roughness, z normal scale
     float4 sheen;         // rgb colour, a roughness
     float4 transmission;  // x transmission, y thickness, z attenuation distance, w iridescence
@@ -108,7 +108,7 @@ struct ExtensionConstants {
     float4 surface;       // x ior, y dispersion
     uint4 features;       // MaterialFeature mask
 };
-[[vk::binding(3, 0)]] cbuffer Extension : register(b3) { ExtensionConstants extension; };
+[[vk::binding(3, 0)]] cbuffer MaterialSurface : register(b3) { MaterialSurfaceConstants materialSurface; };
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
 // (a), a flag word whose `x` is "unlit", then the surface parameters - `x` metallic, `y` perceptual
@@ -181,22 +181,12 @@ void tangentFrame(float3 n, out float3 tangent, out float3 bitangent) {
     bitangent = cross(n, tangent);
 }
 
-// Direct-light visibility from the shadow map: the transcription of
+// Direct-light visibility from one cascade: the transcription of
 // `DirectionalShadowMap::visibility`, term for term. The receiver is projected with the light
 // camera, the bias is subtracted in light-space depth units (`z` normal, `w` slope-scaled), and a
-// 2x2 bilinear-weighted PCF footprint is compared. The four nearest depth texels are weighted by
-// their sub-texel distance, so the result varies continuously across texel boundaries instead of
-// changing in visible steps (which is what a nearest 3x3 grid did). Outside the map, behind the
-// light, or with no map bound, the answer is 1: "not proven shadowed" is lit.
-float shadowVisibility(float3 world, float nDotL) {
-    if (shadowParameters.x < 0.5) {
-        return 1.0;
-    }
-    const uint cascade = shadowCascadeSplits.z < 0.5
-        ? 0u
-        : (length(world - cameraPosition.xyz) < shadowCascadeSplits.x
-            ? 0u
-            : (length(world - cameraPosition.xyz) < shadowCascadeSplits.y ? 1u : 2u));
+// 2x2 bilinear-weighted PCF footprint is compared. Outside the map, behind the light, or with no
+// map bound, the answer is 1: "not proven shadowed" is lit.
+float cascadeVisibility(float3 world, float nDotL, uint cascade) {
     float4 clip;
     if (cascade == 0u) {
         clip = mul(lightViewProjection, float4(world, 1.0));
@@ -243,6 +233,66 @@ float shadowVisibility(float3 world, float nDotL) {
         }
     }
     return lit;
+}
+
+void considerCascadeBlend(float distanceToBoundary, float split, float fraction, uint other,
+                          inout float blend, inout uint secondary) {
+    const float band = split * fraction;
+    if (!(band > 1e-6) || distanceToBoundary >= band || distanceToBoundary < 0.0) {
+        return;
+    }
+    const float t = clamp(distanceToBoundary / band, 0.0, 1.0);
+    const float smooth = t * t * (3.0 - 2.0 * t);
+    const float weight = 0.5 * (1.0 - smooth);
+    if (weight > blend) {
+        blend = weight;
+        secondary = other;
+    }
+}
+
+// Direct-light visibility across cascades (`Lotte::Gfx::selectCascade`): the primary cascade is
+// selected by distance, and near a split boundary the adjacent cascade is blended in over a
+// `shadowCascadeSplits.w` fraction band so crossing a boundary does not pop.
+float shadowVisibility(float3 world, float nDotL) {
+    if (shadowParameters.x < 0.5) {
+        return 1.0;
+    }
+    const uint cascadeCount = shadowCascadeSplits.z < 1.5 ? 1u
+        : (shadowCascadeSplits.z < 2.5 ? 2u : 3u);
+    if (cascadeCount <= 1u) {
+        return cascadeVisibility(world, nDotL, 0u);
+    }
+    const float distance = length(world - cameraPosition.xyz);
+    const float split0 = shadowCascadeSplits.x;
+    const float split1 = shadowCascadeSplits.y;
+    uint primary;
+    if (distance < split0) {
+        primary = 0u;
+    } else if (cascadeCount > 2u && distance < split1) {
+        primary = 1u;
+    } else {
+        primary = cascadeCount > 2u ? 2u : 1u;
+    }
+    uint secondary = primary;
+    float blend = 0.0;
+    const float fraction = clamp(shadowCascadeSplits.w, 0.0, 0.5);
+    if (fraction > 0.0) {
+        if (primary == 0u) {
+            considerCascadeBlend(split0 - distance, split0, fraction, 1u, blend, secondary);
+        } else if (primary == 1u) {
+            considerCascadeBlend(distance - split0, split0, fraction, 0u, blend, secondary);
+            if (cascadeCount > 2u) {
+                considerCascadeBlend(split1 - distance, split1, fraction, 2u, blend, secondary);
+            }
+        } else {
+            considerCascadeBlend(distance - split1, split1, fraction, 1u, blend, secondary);
+        }
+    }
+    const float primaryVisibility = cascadeVisibility(world, nDotL, primary);
+    if (blend <= 0.0) {
+        return primaryVisibility;
+    }
+    return lerp(primaryVisibility, cascadeVisibility(world, nDotL, secondary), blend);
 }
 
 float spotVisibility(float3 world, float nDotL, uint lightIndex) {
@@ -394,23 +444,28 @@ float3 outputColour(float3 linearRadiance, uint hdr) {
 }
 
 // The forward pass is an MRT producer: attachment 0 is the composite HDR colour, attachment 1 is
-// the geometric world normal (encoded into [0, 1]) for SSAO, and attachment 2 is the ambient /
+// the geometric world normal (encoded into [0, 1]) for SSAO, attachment 2 is the ambient /
 // indirect contribution alone so the AO post pass can darken indirect light without touching
-// sunlit direct radiance. The geometric normal is used rather than the normal-mapped shading
-// normal so brick/ornament maps cannot self-occlude the SSAO pass.
+// sunlit direct radiance, attachment 3 is the transmission record and attachment 4 is the volume
+// attenuation record. The geometric normal is used rather than the normal-mapped shading normal so
+// brick/ornament maps cannot self-occlude the SSAO pass.
 struct FragmentOutput {
     float4 colour : SV_Target0;
     float4 normal : SV_Target1;
     float4 ambient : SV_Target2;
+    float4 surfaceData : SV_Target3;
+    float4 volumeData : SV_Target4;
 };
 
 FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 normal,
-                          uint hdr, float opacity) {
+                          uint hdr, float opacity, float4 transmissionInfo, float4 volumeInfo) {
     FragmentOutput output;
     output.colour = float4(outputColour(linearRadiance, hdr), opacity);
     const float3 encoded = normalize(normal) * 0.5 + 0.5;
     output.normal = float4(encoded, 1.0);
     output.ambient = float4(ambientRadiance, 1.0);
+    output.surfaceData = transmissionInfo;
+    output.volumeData = volumeInfo;
     return output;
 }
 
@@ -436,13 +491,13 @@ FragmentOutput main(VsOutput input) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
         return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
-                          surface.flags.w, opacity);
+                          surface.flags.w, opacity, float4(0.0, 1.5, 0.0, 0.0), float4(1.0, 1.0, 1.0, 0.0));
     }
 
-    // Named extension slots: each map is sampled directly with glTF's channel contract.
-    const float clearcoatFactor = saturate(extension.clearcoat.x *
+    // Named material surface slots: each map is sampled directly with its channel contract.
+    const float clearcoatFactor = saturate(materialSurface.clearcoat.x *
         clearcoatTexture.Sample(materialSampler, input.uv).r);
-    const float clearcoatRoughness = saturate(extension.clearcoat.y *
+    const float clearcoatRoughness = saturate(materialSurface.clearcoat.y *
         clearcoatRoughnessTexture.Sample(materialSampler, input.uv).g);
     const float3 clearcoatNormalEncoded =
         clearcoatNormalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
@@ -450,29 +505,29 @@ FragmentOutput main(VsOutput input) {
         dot(clearcoatNormalEncoded, clearcoatNormalEncoded) < 1e-8
         ? float3(0.0, 0.0, 1.0) : clearcoatNormalEncoded;
     const float3 sheenColour = srgbToLinear(
-        sheenColourTexture.Sample(materialSampler, input.uv).rgb) * extension.sheen.rgb;
-    const float sheenRoughness = saturate(extension.sheen.a *
+        sheenColourTexture.Sample(materialSampler, input.uv).rgb) * materialSurface.sheen.rgb;
+    const float sheenRoughness = saturate(materialSurface.sheen.a *
         sheenRoughnessTexture.Sample(materialSampler, input.uv).a);
-    const float transmissionFactor = saturate(extension.transmission.x *
+    const float transmissionFactor = saturate(materialSurface.transmission.x *
         transmissionTexture.Sample(materialSampler, input.uv).r);
-    const float volumeThickness = max(extension.transmission.y *
+    const float volumeThickness = max(materialSurface.transmission.y *
         thicknessTexture.Sample(materialSampler, input.uv).g, 0.0);
-    const float iridescenceFactor = saturate(extension.transmission.w *
+    const float iridescenceFactor = saturate(materialSurface.transmission.w *
         iridescenceTexture.Sample(materialSampler, input.uv).r);
-    const float iridescenceThickness = lerp(extension.iridescence.y, extension.iridescence.z,
+    const float iridescenceThickness = lerp(materialSurface.iridescence.y, materialSurface.iridescence.z,
         saturate(iridescenceThicknessTexture.Sample(materialSampler, input.uv).g));
-    const float anisotropyStrength = saturate(extension.anisotropy.x *
+    const float anisotropyStrength = saturate(materialSurface.anisotropy.x *
         anisotropyTexture.Sample(materialSampler, input.uv).b);
     const float2 anisotropyDirection =
         anisotropyTexture.Sample(materialSampler, input.uv).rg * 2.0 - 1.0;
-    const float anisotropyRotation = extension.anisotropy.y +
+    const float anisotropyRotation = materialSurface.anisotropy.y +
         (dot(anisotropyDirection, anisotropyDirection) > 1e-8
         ? atan2(anisotropyDirection.y, anisotropyDirection.x) : 0.0);
-    const float specularFactor = saturate(extension.specular.x *
+    const float specularFactor = saturate(materialSurface.specular.x *
         specularTexture.Sample(materialSampler, input.uv).a);
     const float3 specularColour = srgbToLinear(
         specularColourTexture.Sample(materialSampler, input.uv).rgb) *
-        float3(extension.specular.y, extension.specular.z, extension.specular.w);
+        float3(materialSurface.specular.y, materialSurface.specular.z, materialSurface.specular.w);
     albedo *= (1.0 - transmissionFactor);
 
     // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent is
@@ -504,12 +559,12 @@ FragmentOutput main(VsOutput input) {
     const float nDotH = saturate(dot(shadingN, h));
     const float vDotH = saturate(dot(v, h));
     const float alpha = ggxAlpha(roughness);
-    const float safeIor = max(extension.surface.x, 1.0);
+    const float safeIor = max(materialSurface.surface.x, 1.0);
     const float iorRatio = (safeIor - 1.0) / (safeIor + 1.0);
     const float baseDielectricF0 = iorRatio * iorRatio;
     const float3 specularDielectric = min(baseDielectricF0 * specularFactor, 1.0) * specularColour;
     const float3 thinFilm = lerp(float3(1.0, 1.0, 1.0),
-        thinFilmTint(iridescenceThickness, extension.iridescence.x), iridescenceFactor);
+        thinFilmTint(iridescenceThickness, materialSurface.iridescence.x), iridescenceFactor);
     const float3 dielectricF0 = specularDielectric * thinFilm;
     const float3 f0 = lerp(dielectricF0, albedo, metallic);
     // The direct term's visibility (step 4). The main-light shadow map can also attenuate the
@@ -711,9 +766,9 @@ FragmentOutput main(VsOutput input) {
         radiance += (areaDiffuse + areaSpecular) *
             (areaNdotL * solidAngle * colourValue.rgb);
     }
-    // Extension lobes on the main directional light, mirroring `Material::shadeExtended`.
+    // Material surface lobes on the main directional light, mirroring `Material::shadeMaterial`.
     if (nDotL > 0.0 && clearcoatFactor > 0.0) {
-        const float2 coatTilt = clearcoatNormalSample.xy * extension.clearcoat.z;
+        const float2 coatTilt = clearcoatNormalSample.xy * materialSurface.clearcoat.z;
         const float3 coatN = normalize(tangent * coatTilt.x + bitangent * coatTilt.y +
             n * clearcoatNormalSample.z);
         const float coatNdotL = saturate(dot(coatN, l));
@@ -748,9 +803,9 @@ FragmentOutput main(VsOutput input) {
             (nDotL * visibility) * lightColour.rgb;
     }
     // Beer-Lambert volume absorption.
-    const float attenuationDistance = extension.transmission.z;
+    const float attenuationDistance = materialSurface.transmission.z;
     if (volumeThickness > 0.0 && attenuationDistance > 0.0 && attenuationDistance < 1e30) {
-        const float3 attenuationColour = saturate(extension.attenuation.rgb);
+        const float3 attenuationColour = saturate(materialSurface.attenuation.rgb);
         const float3 transmittance = pow(attenuationColour,
             float3(volumeThickness / attenuationDistance, volumeThickness / attenuationDistance,
                    volumeThickness / attenuationDistance));
@@ -764,7 +819,13 @@ FragmentOutput main(VsOutput input) {
     // The SSAO pass subtracts the ambient attachment from the colour, applies AO only to this
     // part, and adds it back. Scale the ambient attachment by the fog transmittance so the sum
     // still equals the fogged scene colour.
+    const float4 transmissionInfo = float4(transmissionFactor, max(safeIor, 1.0),
+        volumeThickness, max(materialSurface.surface.y, 0.0));
+    const float attenuationDistanceValue =
+        materialSurface.transmission.z < 1e30 ? materialSurface.transmission.z : 0.0;
+    const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
+        attenuationDistanceValue);
     return makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
-                      surface.flags.w, opacity);
+                      surface.flags.w, opacity, transmissionInfo, volumeInfo);
 }
 

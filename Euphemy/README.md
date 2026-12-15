@@ -38,6 +38,7 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphTempFile.hpp` | Temporary-file creation (`mkstemp`, `O_TMPFILE`, ...) and RAII cleanup |
 | `EuphSocket.hpp` | Sockets as `Elv::Io::Device`: address families, TCP/UDP, connect/bind/listen/accept, opaque `Elv::Net::Endpoint` conversion, non-blocking datagram send/receive. Owns WinSock lifetime and frees `addrinfo` |
 | `EuphZstd.hpp` / `.cpp` | `ZstdCompressor` (write proxy) and `ZstdDecompressor` (read proxy) |
+| `EuphZlib.hpp` / `.cpp` | `ZlibCompressor` (write proxy) and `ZlibDecompressor` (read proxy) over a standard zlib stream (header + DEFLATE + Adler-32); used by KTX2 scheme 3 |
 | `EuphSnappy.hpp` / `.cpp` | `SnappyCompressor` (write proxy) and `SnappyDecompressor` (read proxy) over a small chunked container (`"SNPY"` magic, per-chunk compressed/uncompressed sizes) |
 | `EuphCryptoProxyDevice.hpp` | `CryptoWriteDeviceProxy` / `CryptoReadDeviceProxy` plus the `CipherType` enum (OpenSSL-backed) |
 | `PhysFS.hpp` | `PhysFS` namespace wrapper around the PhysFS virtual filesystem |
@@ -95,7 +96,7 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphDDS.hpp` / `.cpp` | DDS **decode only**: legacy and DX10 headers, BC1-BC7 including the sRGB variants, arrays, cubemaps, volumes; `inspect()` reports the layout before a byte of payload is read |
 | `EuphPKM.hpp` / `.cpp` | PKM reader for ETC1/ETC2/EAC: twelve-byte big-endian header, and the version 2 level table that carries a mip chain |
 | `EuphASTC.hpp` / `.cpp` | Stand-alone `.astc` reader: the header names its own block footprint (fourteen legal 2D shapes); sRGB is a decode parameter because the container does not record it |
-| `EuphKTX2.hpp` / `.cpp` | KTX 2.0 container reader: validated header/level index/DFD/KVD, schemes 0/2/3 (none/Zstd/ZLIB), direct GPU and uncompressed formats, mips/arrays/cubemaps; BasisLZ and ETC1S/UASTC are refused by name |
+| `EuphKTX2.hpp` / `.cpp` | KTX 2.0 container reader: validated header/level index/DFD/KVD, schemes 0/2/3 (none/Zstd/ZLIB via `EuphZstd`/`EuphZlib`), direct GPU and uncompressed formats, mips/arrays/cubemaps; BasisLZ and ETC1S/UASTC are refused by name |
 | `EuphImageType.hpp` | The format enum **and** the block table: BCn/ETC/EAC/ASTC ids, `blockCompressionLayout()`, `compressedLevelByteSize()`, `isBlockCompressed()`, `isSrgbFormat()` - one source of truth for the readers, the backends and the tests |
 
 KTX 2.0's **container** is implemented (`EuphKTX2.hpp`); the Basis Universal **transcoder**

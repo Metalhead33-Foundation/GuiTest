@@ -829,6 +829,8 @@ void GameSystem::startScript()
 
 void GameSystem::updateLogic(float deltaSeconds)
 {
+	if (headless.enabled && headless.fixedDelta > 0.0f)
+		deltaSeconds = headless.fixedDelta;
 	if (sceneState == SceneState::Loading && sceneView) {
 		sceneView->update(deltaSeconds);
 		updateLoadingScreen();
@@ -1069,6 +1071,20 @@ void GameSystem::advanceHeadless()
 				pendingCapture = step.text;
 				pendingCaptureDelay = 2;
 				return;
+			case Sandbox::HeadlessStep::Kind::Camera: {
+				if (sceneView && sceneView->isValid()) {
+					Sandbox::SceneCamera& camera = sceneView->camera();
+					if (step.hasCameraPosition)
+						camera.position = step.cameraPosition;
+					if (step.hasCameraYaw)
+						camera.yaw = step.cameraYaw;
+					if (step.hasCameraPitch)
+						camera.pitch = step.cameraPitch;
+					if (step.hasCameraFov)
+						camera.fovY = step.cameraFov;
+				}
+				return;
+			}
 		}
 	}
 	// Out of steps: the run is over. `_Exit` rather than `postQuitEvent()` because the teardown of

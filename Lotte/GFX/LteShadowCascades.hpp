@@ -71,7 +71,36 @@ struct CascadeSettings {
 	std::uint16_t resolution = 1024;
 	/// @brief Extra light-space depth on both sides of each cascade's box.
 	float depthPadding = 1.0f;
+	/// @brief World-unit quantum the cascade radius is rounded up to; `0` disables quantisation.
+	///
+	/// Quantising the box's half-extent keeps the texel size and projection stable while the camera
+	/// moves sub-texel distances; without it the radius changes every frame and the whole shadow
+	/// grid swims even when the origin is snapped.
+	float radiusQuantum = 0.25f;
 };
+
+/** @brief Two-cascade blend weights for one receiver distance. */
+struct CascadeSelection {
+	/// @brief Cascade whose visibility is sampled first.
+	std::uint32_t primary = 0;
+	/// @brief Cascade blended towards near a split; equal to `primary` when there is no blend.
+	std::uint32_t secondary = 0;
+	/// @brief Blend weight towards @ref secondary in `[0, 0.5]`.
+	float blend = 0.0f;
+};
+
+/**
+ * @brief Selects the primary/secondary cascade and blend weight for a view distance.
+ * @param viewDistance Distance from the camera in world units.
+ * @param split0 First cascade far distance.
+ * @param split1 Second cascade far distance.
+ * @param count Number of active cascades (1..3).
+ * @param blendFraction Transition half-band as a fraction of the split distance; `0` disables it.
+ * @return The selection; the shader's cascade selector transcribes the same rule.
+ */
+[[nodiscard]] MH_LOTTE_API CascadeSelection selectCascade(float viewDistance, float split0,
+														  float split1, std::uint32_t count,
+														  float blendFraction) noexcept;
 
 /** @brief One cascade: its slice of the view frustum and the light camera that covers it. */
 struct Cascade {

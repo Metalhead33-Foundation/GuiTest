@@ -73,6 +73,12 @@ struct HeadlessOptions {
 	std::string outDir = "headless-out";
 	/** @brief Steps document; empty means "no steps, just load and idle". */
 	std::string stepsPath;
+	/** @brief Fixed frame delta in seconds for deterministic captures; `0` uses wall time. */
+	float fixedDelta = 0.0f;
+	/** @brief Directory of captured PNG frames to analyse; empty disables report mode. */
+	std::string shadowReportDir;
+	/** @brief Destination JSON for the shadow stability report. */
+	std::string shadowReportPath = "shadow-report.json";
 };
 
 /**
@@ -130,7 +136,8 @@ struct HeadlessStep {
 		WaitScene, /**< Block until the 3D scene reaches `Playing`, then continue. */
 		Quit,  /**< End the headless run immediately. */
 		State, /**< Write the widget tree to `<out>/<name>.json`. */
-		Frame  /**< Capture the window to `<out>/<name>.png`. */
+		Frame, /**< Capture the window to `<out>/<name>.png`. */
+		Camera /**< Set the active scene camera pose before the next frame. */
 	};
 
 	/** @brief What to do. */
@@ -143,6 +150,15 @@ struct HeadlessStep {
 	std::string text;
 	/** @brief Frames to skip for @ref Kind::Wait. */
 	int frames = 1;
+	/** @brief Camera pose supplied by a `camera` step. */
+	glm::fvec3 cameraPosition { 0.0f };
+	float cameraYaw = 0.0f;
+	float cameraPitch = 0.0f;
+	float cameraFov = 1.0f;
+	bool hasCameraPosition = false;
+	bool hasCameraYaw = false;
+	bool hasCameraPitch = false;
+	bool hasCameraFov = false;
 };
 
 /**
@@ -174,6 +190,20 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
  * short-lived Xlib connection to the same display for the one call that needs one.
  */
 bool captureWindowPng(Sph::Window& window, const std::string& path, std::string& error);
+
+/**
+ * @brief Analyses a directory of captured luma frames for shadow stability.
+ * @param frameDirectory Host directory containing PNG captures, sorted by filename.
+ * @param outputPath Destination JSON report path.
+ * @param error Receives a message on failure.
+ * @return True when the report was written.
+ *
+ * Frames are decoded through Euphemy's PNG reader, converted to Rec. 709 luma and passed to
+ * `Lotte::Gfx::measureShadowStability`; this is the measurement half of the camera-motion shadow
+ * study in `docs/graphics/RENDERING_ROADMAP.md` §5.3.
+ */
+bool writeShadowReport(const std::string& frameDirectory, const std::string& outputPath,
+					   std::string& error);
 
 /**
  * @brief Restates a GUI key event in Sepha's vocabulary, so it can be injected into a window.

@@ -174,7 +174,7 @@ struct MaterialSample {
 	 *
 	 * `kDielectricF0` is the default, and every row frozen before step 3 measures 4 %. The field
 	 * exists because `KHR_materials_specular` and `KHR_materials_iridescence` make F0 a material
-	 * parameter (`MaterialExtensions::dielectricF0`), and it is per channel because both extensions
+	 * parameter (`MaterialDescription::dielectricF0`), and it is per channel because the surface features
 	 * tint it - a scalar would force a lossy collapse at the one place that has the information.
 	 */
 	glm::fvec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };

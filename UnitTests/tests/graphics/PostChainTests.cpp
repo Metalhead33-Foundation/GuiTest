@@ -291,6 +291,41 @@ TEST_CASE("The HDR chain selects FXAA or no anti-aliasing", "[fxaa][postchain]")
 	CHECK(countOps(plainOps, Kld::Opcode::DrawTriangles) == 7u);
 }
 
+TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
+		  "[transmission][postchain]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.bloom.mipCount = 3;
+	description.transmissionEnabled = true;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+	CHECK(chain.sceneTarget().colorAttachmentCount() == 5);
+	LinearFrameGraph graph;
+	chain.buildPlan(graph);
+	REQUIRE(graph.passes().size() == 5);
+	CHECK(graph.passes()[0].name == "scene");
+	CHECK(graph.passes()[1].name == "transmission");
+	CHECK(graph.passes()[2].name == "bloom");
+	CHECK(graph.passes()[3].name == "tonemap");
+	CHECK(graph.passes()[4].name == "smaa");
+
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+	const std::size_t before = writeOps(commands).size();
+	GradeSettings grade;
+	chain.resolve(grade, output);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 9u);
+}
+
 TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passes",
 		  "[postchain][lotte]")
 {
@@ -306,11 +341,13 @@ TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passe
 	// The scene keeps radiance, so the target is half-float and has somewhere to write depth.
 	CHECK(chain.sceneTarget().description().colorFormat == Kld::TextureFormat::RGBA16F);
 	CHECK(chain.sceneTarget().description().depth);
-	// The forward pass writes colour (0), the geometric normal (1) and ambient-only (2) into the
-	// scene target; SSAO scales attachment 2 only.
-	CHECK(chain.sceneTarget().colorAttachmentCount() == 3);
+	// The forward pass writes colour (0), geometric normal (1), ambient-only (2), the transmission
+	// record (3) and the volume attenuation record (4) into the scene target.
+	CHECK(chain.sceneTarget().colorAttachmentCount() == 5);
 	CHECK(chain.sceneTarget().colorImage(1).id() != 0);
 	CHECK(chain.sceneTarget().colorImage(2).id() != 0);
+	CHECK(chain.sceneTarget().colorImage(3).id() != 0);
+	CHECK(chain.sceneTarget().colorImage(4).id() != 0);
 	CHECK(chain.ldrTarget().description().colorFormat == Kld::TextureFormat::RGBA8U);
 	CHECK_FALSE(chain.ldrTarget().description().depth);
 

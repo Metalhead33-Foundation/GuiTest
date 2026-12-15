@@ -48,6 +48,7 @@ SOURCES += \
     GFX/LteClusterPass.cpp \
     GFX/LteSsao.cpp \
     GFX/LteSkybox.cpp \
+    GFX/LteTransmission.cpp \
     GFX/LtePipeline.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
@@ -154,6 +155,7 @@ HEADERS += \
     GFX/LteClusterPass.hpp \
     GFX/LteSsao.hpp \
     GFX/LteSkybox.hpp \
+    GFX/LteTransmission.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
     GFX/LteMorphTarget.hpp \
@@ -241,7 +243,8 @@ HEADERS += \
     Gui/Controls/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \
     Material/LteShading.hpp \
-    Material/LteMaterialExtensions.hpp \
+    Material/LteMaterialSurface.hpp \
+    Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
     Material/LteTransparency.hpp \
     Material/LteSurfaceScript.hpp \

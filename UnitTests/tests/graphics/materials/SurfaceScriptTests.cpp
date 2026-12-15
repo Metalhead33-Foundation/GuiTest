@@ -428,9 +428,9 @@ textures/pbr
 	CHECK(script.emissiveStrength == Catch::Approx(2.0f));
 	CHECK(script.normalScale == Catch::Approx(1.5f));
 	CHECK(script.occlusionStrength == Catch::Approx(0.5f));
-	CHECK(script.extensions.clearcoatNormalScale == Catch::Approx(0.7f));
-	CHECK(script.extensions.ior == Catch::Approx(1.33f));
-	CHECK(script.extensions.dispersion == Catch::Approx(0.1f));
+	CHECK(script.clearcoatNormalScale == Catch::Approx(0.7f));
+	CHECK(script.ior == Catch::Approx(1.33f));
+	CHECK(script.dispersion == Catch::Approx(0.1f));
 
 	const auto clearcoatSlot = static_cast<std::size_t>(TextureSlot::Clearcoat);
 	const TextureBinding& clearcoat = script.textures[clearcoatSlot];
@@ -458,8 +458,7 @@ textures/pbr
 	REQUIRE(again.size() == 1);
 	CHECK(again.front().baseColourFactor == script.baseColourFactor);
 	CHECK(again.front().metallicFactor == Catch::Approx(script.metallicFactor));
-	CHECK(again.front().extensions.clearcoatNormalScale
-		  == Catch::Approx(script.extensions.clearcoatNormalScale));
+	CHECK(again.front().clearcoatNormalScale == Catch::Approx(script.clearcoatNormalScale));
 	CHECK(again.front().textures[clearcoatSlot].texture == script.textures[clearcoatSlot].texture);
 	CHECK(again.front().textures[clearcoatSlot].factor == Catch::Approx(clearcoat.factor));
 	CHECK(again.front().textures[clearcoatSlot].transform.enabled);
@@ -468,7 +467,7 @@ textures/pbr
 	const MaterialDescription material = toMaterial(script, NoIndex);
 	CHECK(material.metallicFactor == Catch::Approx(0.9f));
 	CHECK(material.roughnessFactor == Catch::Approx(0.2f));
-	CHECK(material.extensions.clearcoatNormalScale == Catch::Approx(0.7f));
+	CHECK(material.clearcoatNormalScale == Catch::Approx(0.7f));
 	CHECK(textureAt(material, TextureSlot::Clearcoat).factor == Catch::Approx(0.5f));
 	CHECK(textureAt(material, TextureSlot::Clearcoat).sampler.has_value());
 

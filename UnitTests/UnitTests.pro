@@ -458,6 +458,7 @@ SOURCES += \
     tests/graphics/materials/MaterialSeamTests.cpp \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \
+    tests/graphics/TransmissionTests.cpp \
     tests/graphics/RenderTargetTests.cpp \
     tests/graphics/ShadowMapTests.cpp \
     tests/graphics/CameraTests.cpp \

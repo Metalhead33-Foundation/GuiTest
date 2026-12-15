@@ -28,6 +28,15 @@ int main(int argc, char *argv[])
 	// command-line arguments at all, so this is now only politeness - but it is the kind that keeps
 	// a `--steps` path from reaching a backend that might grow one.
 	Sandbox::HeadlessOptions headless = Sandbox::parseHeadlessArguments(argc, argv);
+	// Terminal-only shadow report mode: analyse captured frames without creating a display.
+	if (!headless.shadowReportDir.empty()) {
+		std::string error;
+		const bool ok = Sandbox::writeShadowReport(headless.shadowReportDir,
+			headless.shadowReportPath, error);
+		if (!ok)
+			std::cerr << "Shadow report: " << error << std::endl;
+		return ok ? 0 : 1;
+	}
 	// A hard cap on this process address space. A playground that loads a handful of shared
 	// libraries has no business reserving memory until the machine swaps itself to death: crossing
 	// this line fails one allocation here, with a message, instead of taking the desktop with it.

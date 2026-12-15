@@ -440,6 +440,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.height = height;
 	hdrDescription.antialias = view->antialias_;
 	hdrDescription.aoEnabled = true;
+	hdrDescription.transmissionEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = view->aoBias_;
@@ -688,7 +689,7 @@ struct GltfSceneView::MaterialDraw {
 	std::unique_ptr<MeshData> mesh;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> uploaded;
 	Lotte::Material::SurfaceConstants surface;
-	Lotte::Gfx::MaterialExtensionUniforms extensions;
+	Lotte::Gfx::MaterialSurfaceUniforms materialSurface;
 	glm::fvec4 baseColour { 1.0f, 1.0f, 1.0f, 1.0f };
 	Lotte::Material::RenderState state;
 	MaterialTextures textures;
@@ -1073,7 +1074,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 					Lotte::Material::TextureSlot::Specular);
 				draw->textures.specularColour = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::SpecularColour);
-				draw->extensions = Lotte::Gfx::materialExtensionUniforms(material.extensions);
+				draw->materialSurface = Lotte::Gfx::materialSurfaceUniforms(material);
 			}
 			slot = draws_.size();
 			draws_.push_back(std::move(draw));
@@ -2238,6 +2239,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.height = static_cast<std::uint16_t>(targetSize.y);
 	hdrDescription.antialias = antialias_;
 	hdrDescription.aoEnabled = true;
+	hdrDescription.transmissionEnabled = true;
 	hdrDescription.ao.radius = 180.0f;
 	hdrDescription.ao.intensity = 2.5f;
 	hdrDescription.ao.bias = aoBias_;
@@ -2307,6 +2309,7 @@ void GltfSceneView::render()
 			frame_.shadowCascadeSplits[index] = cascade.farDistance;
 	}
 	frame_.shadowCascadeSplits.z = float(cascades.size());
+	frame_.shadowCascadeSplits.w = cascades.size() > 1 ? 0.1f : 0.0f;
 	if (spotShadowMap_.isValid() && spotLightIndex_ != Lotte::Material::NoIndex) {
 		spotShadowMap_.applyTo(frame_, spotLightIndex_);
 		pass_.setSpotShadowTexture(spotShadowTarget_.isValid()
@@ -2577,7 +2580,7 @@ void GltfSceneView::render()
 		textures.anisotropy = handleFor(draw.textures.anisotropy);
 		textures.specular = handleFor(draw.textures.specular);
 		textures.specularColour = handleFor(draw.textures.specularColour);
-		pass_.setExtensions(draw.extensions);
+		pass_.setMaterialSurface(draw.materialSurface);
 			if (!stateKnown_ || !(lastState_ == draw.state)) {
 				applyMaterialState(commands, draw.state,
 					context_->resources().conventions().frontFace(
@@ -2705,7 +2708,8 @@ void GltfSceneView::render()
 
 	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
 	// root presents. This is the single place the linear pipeline becomes display-referred.
-	hdr_->resolve(grade_, target_, 0, glm::inverse(frame_.viewProjection));
+	hdr_->resolve(grade_, target_, 0, glm::inverse(frame_.viewProjection),
+		glm::vec3(frame_.cameraPosition));
 	};
 
 	const std::span<const std::uint32_t> order = frameGraph_.executionOrder();

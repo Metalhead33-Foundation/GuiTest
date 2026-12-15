@@ -1,8 +1,8 @@
 #include "EuphKTX2.hpp"
 #include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphBufferDevice.hpp>
+#include <Euphemy/Io/EuphZlib.hpp>
 #include <Euphemy/Io/EuphZstd.hpp>
-#include <zlib.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -424,13 +424,21 @@ std::vector<std::byte> decompressZstd(const std::vector<std::byte>& compressed,
 std::vector<std::byte> decompressZlib(const std::vector<std::byte>& compressed,
 									  std::size_t expected)
 {
+	Euph::Io::ReadOnlyBufferWrapper source(compressed.data(), compressed.size());
+	Euph::Io::ZlibDecompressor decompressor(&source);
 	std::vector<std::byte> output(expected);
-	uLongf destinationLength = static_cast<uLongf>(expected);
-	const int result = uncompress(reinterpret_cast<Bytef*>(output.data()), &destinationLength,
-								  reinterpret_cast<const Bytef*>(compressed.data()),
-								  static_cast<uLong>(compressed.size()));
-	if (result != Z_OK || destinationLength != expected)
+	std::size_t filled = 0;
+	while (filled < expected) {
+		const std::size_t got = decompressor.read(output.data() + filled, 1, expected - filled);
+		if (got == 0)
+			break;
+		filled += got;
+	}
+	if (filled != expected)
 		throw std::runtime_error("KTX2: ZLIB level failed to decompress to its declared length");
+	std::byte extra {};
+	if (decompressor.read(&extra, 1, 1) != 0)
+		throw std::runtime_error("KTX2: ZLIB level decompressed to more than declared");
 	return output;
 }
 

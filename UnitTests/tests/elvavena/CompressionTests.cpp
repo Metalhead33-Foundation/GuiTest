@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Io/EuphSnappy.hpp>
+#include <Euphemy/Io/EuphZlib.hpp>
 #include <Euphemy/Io/EuphZstd.hpp>
 #include "support/TestSupport.hpp"
 #include <cstddef>
@@ -163,3 +164,61 @@ TEST_CASE("Compression layers nest without losing bytes", "[compression][zstd][s
 	Euph::Io::SnappyDecompressor snappyDecompressor(&snappyRead);
 	REQUIRE(readToEnd(snappyDecompressor) == original);
 }
+
+TEST_CASE("Zlib proxy devices round-trip arbitrary payloads", "[compression][zlib]")
+{
+	for (const size_t size : roundTripSizes) {
+		CAPTURE(size);
+		const std::vector<std::byte> original = makePattern(size);
+		Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
+		{
+			Euph::Io::ZlibCompressor compressor(&device);
+			if (!original.empty())
+				REQUIRE(compressor.write(original.data(), 1, original.size()) == original.size());
+		}
+		REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+
+		Euph::Io::ZlibDecompressor decompressor(&device);
+		REQUIRE(readToEnd(decompressor) == original);
+	}
+}
+
+TEST_CASE("Zlib compression levels and small output buffers preserve payloads",
+		  "[compression][zlib]")
+{
+	const std::vector<std::byte> original = makeCompressible(20000);
+	for (const int level : { 0, 1, 6, 9 }) {
+		CAPTURE(level);
+		Euph::Io::MemoryDevice device(Elv::Io::Mode::READ_WRITE);
+		{
+			Euph::Io::ZlibCompressor compressor(&device, level);
+			REQUIRE(compressor.write(original.data(), original.size(), 1) == 1);
+		}
+		REQUIRE(device.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+		Euph::Io::ZlibDecompressor decompressor(&device, 17);
+		REQUIRE(readToEnd(decompressor) == original);
+	}
+}
+
+TEST_CASE("Zlib decompressor rejects data it did not produce", "[compression][zlib]")
+{
+	const std::vector<std::byte> garbage { std::byte { 0 }, std::byte { 0 }, std::byte { 0 },
+										   std::byte { 0 } };
+	Euph::Io::MemoryDevice device(Elv::Io::Mode::READ, std::vector<std::byte>(garbage));
+	Euph::Io::ZlibDecompressor decompressor(&device);
+	REQUIRE_THROWS(readToEnd(decompressor));
+
+	const std::vector<std::byte> original = makeCompressible(4096);
+	Euph::Io::MemoryDevice compressed(Elv::Io::Mode::READ_WRITE);
+	{
+		Euph::Io::ZlibCompressor compressor(&compressed);
+		REQUIRE(compressor.write(original.data(), original.size(), 1) == 1);
+	}
+	std::vector<std::byte> truncated(compressed.size() / 2);
+	REQUIRE(compressed.seek(0, Elv::Io::SeekOrigin::SET) == 0);
+	REQUIRE(compressed.read(truncated.data(), 1, truncated.size()) == truncated.size());
+	Euph::Io::MemoryDevice cut(Elv::Io::Mode::READ, std::move(truncated));
+	Euph::Io::ZlibDecompressor cutDecompressor(&cut);
+	REQUIRE_THROWS(readToEnd(cutDecompressor));
+}
+

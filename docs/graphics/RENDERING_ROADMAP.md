@@ -62,10 +62,10 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `GFX/LteFrameGraph.hpp` | Passes, reads/writes, producer binding, hazard reporting, cycle refusal. A post-processing chain is a graph; this is the scheduler that proves it. |
 | `GFX/LtePostChain.hpp` | The tier-2 chain, as passes: an `RGBA16F` scene target plus an `RGBA8U` display intermediate, the bloom mip chain (energy-conserving by construction, with a CPU reference), the tonemap + CLUT composite it reuses from `LteColorGrading`, and a one-pass morphological AA. `HdrChain::buildPlan` hands the four passes to `LinearFrameGraph`, so the post chain is a plan rather than a sequence of calls. |
 | `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the bilinear-weighted PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`/`applyTo(FrameUniforms&, cascade)`, which are the halves the forward fragment shader reads. The sandbox renders three cascade maps and one perspective spot map. |
-| `GFX/LteShadowCascades.hpp` | Cascades as a seam (§5.3): the practical split scheme, the per-slice frustum corners, and the light box with texel snapping - the three CPU pieces a cascade pass consumes. |
+| `GFX/LteShadowCascades.hpp` | Cascades as a seam (§5.3): the practical split scheme, the per-slice frustum corners, the light box with fixed-grid texel snapping, radius quantisation and split-band selection/blending, plus `LteShadowStability.hpp` for camera-motion metrics. |
 | `GFX/LteScreenSpace.hpp` | The screen-space seams (§5.4, §5.7): the `DepthNormalSource` contract, the SSAO depth-difference reference, the thin-lens circle of confusion, screen-space motion vectors, the Halton TAA jitter and the grain hash. |
 | `GFX/LteInstancing.hpp` | The geometry seams (§5.8): the per-instance record in its `RGBA32F` texel form, screen-space error and LOD selection, and the floating origin a large world renders relative to. |
-| `Material/LteMaterialExtensions.hpp` | The glTF extension *lobes* (§5.2): `shadeExtended` (clearcoat, sheen, transmission, volume, iridescence, specular), the thin-film tint, Beer-Lambert transmittance and the parallax offset - with `MaterialExtensions` as the data in the one description. |
+| `Material/LteMaterialSurface.hpp` | The core material surface reference (§5.2): `shadeMaterial`, `MaterialSurfaceSample`, `MaterialTextureSamples`, clearcoat/sheen/transmission/volume/iridescence/specular/anisotropy lobes, thin-film tint and Beer-Lambert transmittance; `Material/LteTransmission.hpp` holds the bounded screen-space refraction reference. |
 | `Material/LteLighting.hpp` | The lighting seams (§5.2, §5.5, §5.9): punctual lights with a range window and a spot cone, a rectangle light's solid angle and representative-point radiance, the split-sum BRDF fit, and the `EnvironmentLight`/`IrradianceField` contracts with their constant implementations. |
 | `Material/LteTransparency.hpp` | The transparency seams (§5.6): the back-to-front queue, hashed alpha with coverage equal to alpha, and the weight-blended OIT accumulate/resolve pair. |
 | `GFX/LteClipSpaceConventions.hpp` | Projection builders for y-up `[0,1]` depth, adapted per backend, plus winding compensation and the top-left pixel rectangle. A camera is a small class on top, not new portability work. |
@@ -286,28 +286,23 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
    is the **offline** product: a clamped-cosine irradiance convolution (SH L2 or convolved cubemap)
    and a GGX-prefiltered mip chain plus BRDF integration LUT owned by the asset pipeline
    (Euphemy).
-7. **BSDF beyond metallic-roughness** - *seam placed (§10).* Transmission, sheen, clearcoat,
-   iridescence, volume, IOR, anisotropy, dispersion and specular are Khronos glTF *extensions*,
-   and they change the material model's shape (layers, an extra lobe, a second roughness) -
-   which is exactly why `docs/graphics/MATERIALS.md`'s rule, "an extension must extend the
-   description, not fork it", decided the implementation:
+7. **BSDF beyond metallic-roughness** - *core material surface, plus bounded screen-space
+   transmission.* Transmission, sheen, clearcoat, iridescence, volume, IOR, anisotropy,
+   dispersion and specular are glTF *extensions* only at the importer boundary; in Lotte they
+   are core fields of `MaterialDescription`/`SurfaceScript`:
 
-   - `MaterialExtensions`, one struct inside the one `MaterialDescription`, with a
-     `MaterialFeature` bit per family so a renderer can key a variant on what a material uses.
-   - `Material::shadeExtended` - the base `shadePbr` plus the clearcoat lobe, the sheen rim, the
-     transmission reduction, the Beer-Lambert volume tint and the thin-film tint on
-     `MaterialSample::dielectricF0`. Anisotropy and dispersion are carried as data and not
-     shaded yet, and the header says so rather than implying otherwise.
-   - The descriptor language carries the same struct: `clearcoat`, `sheen`, `transmission`,
-     `volume`, `ior`, `iridescence`, `anisotropy`, `dispersion`, `specular` and `parallax`
-     parse into `SurfaceScript::extensions` and write back canonically, so an asset and a
-     hand-written file describe one material with one set of fields.
-   - The complete core and extension matrix (fields, texture channels, current import/reference/
-     shader status, descriptor slots still missing, and the no-ray-tracing policy) is in
-     [`MATERIALS.md`](MATERIALS.md) §5.1. In short: factors, named extension texture slots
-     (`TextureSlotCount = 18`), `textureSlot` `.lss` authoring, glTF import, the `Ior` feature bit
-     and the reference/forward shading lobes have landed; the bounded screen-space
-     transmission/refraction/dispersion march remains the next pass.
+   - `MaterialDescription` carries the fields directly (no `MaterialExtensions` member), with a
+     `MaterialFeature` bit per family derived from the values so a renderer can key variants.
+   - `Material::shadeMaterial` is the single material surface reference: base `shadePbr` plus
+     clearcoat (with its normal frame), sheen, transmission reduction, volume tint, iridescence,
+     specular/IOR F0, anisotropic GGX and dispersion IOR helpers.
+   - `.lss` carries the same core directives plus `textureSlot` blocks; `LteGltfIO` is the only
+     place that reads `KHR_materials_*` names into those fields.
+   - `GFX::TransmissionPass` and `Shaders/transmission.frag.hlsl` perform the bounded
+     screen-space refraction/dispersion/volume resolve over scene colour, depth, normal and two
+     forward MRT records; the CPU contract is `Material/LteTransmission.hpp`.
+   - The complete core and extension matrix (fields, texture channels, import/reference/shader
+     status, and the no-ray-tracing policy) is in [`MATERIALS.md`](MATERIALS.md) §5.1.
 
 ### 5.3 Shadows
 
@@ -408,8 +403,13 @@ edge flicker area, min/max coverage over time, and frame time; the result should
 combination of resolution, bias, filter and optional temporal accumulation. The CPU metric half
 is placed as `Gfx::measureShadowStability` (`GFX/LteShadowStability.hpp`, `[shadow][stability]`):
 it turns a luma frame sequence into edge flicker pixels/area, min/max/mean shadow coverage and
-mean temporal range, so the capture comparison has one checked definition. The current sampling
-implementation is unchanged until those numbers select a combination.
+mean temporal range, so the capture comparison has one checked definition. `Sandbox --headless`
+now supports deterministic `--fixed-dt`, a `camera` step and `--shadow-report <frame-dir>`
+writes the JSON report; the capture scripts are in `Sandbox/headless/shadow_{static,translate,
+rotate}.json`. The first mitigations are also in the tree: `computeCascades` snaps the light box
+on a fixed light-space grid and quantises its radius, and the shader blends adjacent cascades
+across a split band (`selectCascade`, `shadowCascadeSplits.w`). The numeric capture comparison
+and any further filter/bias selection remain measured work, not assumptions.
 
 ### 5.4 Ambient occlusion and reflections
 
@@ -432,8 +432,9 @@ implementation is unchanged until those numbers select a combination.
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
   the pyramid built for culling gets reused rather than duplicated.
-- **Reflections and refractions** - *Policy: screen-space only; the SSR march is named, not
-  placed (§10), because its thickness convention is an open decision.* Reflection and
+- **Reflections and refractions** - *Policy: screen-space only; bounded transmission/refraction
+  is placed (`GFX/LteTransmission.hpp/.cpp`, `Shaders/transmission.frag.hlsl`), while the Hi-Z
+  SSR/SSPR march remains named, not placed (§10).* Reflection and
   refraction of any kind use the opaque scene colour and depth buffer; hardware ray tracing
   and full path tracing are forbidden (§8). **SSR/SSPR** marches a ray against the opaque depth
   buffer with a hit test in screen space, uses dithered starts and temporal accumulation, and
@@ -1004,17 +1005,17 @@ reason.
 |---|---|---|---|
 | normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | the forward shader applies the normal map with a tangent/derivative frame; parallax remains separate |
 | texture mipmaps and quality (§5.1) | `TextureUploadOptions`, backend `GenerateTextureMipmaps`, `[Graphics] uTextureSize` | `[forwardpass]`, headless asset run | texture compression and a streaming policy beyond the decoded-size cap |
-| parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialExtensions.hpp`, `LteMaterialModel.hpp`) | `[extensions][parallax]` | steep-parallax/POM marches, shell layers, and patch topology in `MeshData` for displacement |
-| BSDF beyond metallic-roughness (§5.2) | `MaterialExtensions`, `MaterialFeature` (including `Ior`), `ExtensionTextureSamples`, `shadeExtended`, `thinFilmTint`, `volumeTransmittance`, `dispersionIor`, `distributionGgxAnisotropic` (`LteMaterialModel.hpp`, `LteMaterialExtensions.hpp`) | `[material][extensions]`, `[extensions][shading]` | the bounded screen-space transmission/refraction/dispersion march is the next pass; anisotropy, clearcoat normal, sheen, transmission, volume and iridescence lobes are shaded in the reference and forward shader |
-| the descriptor language (§5.2, §5.10) | `SurfaceScript::extensions`, `SurfaceScript::textures` (18 named slots), core factor directives and the `textureSlot <slot> { ... }` authoring blocks, with their canonical writer | `[material][script]` | per-binding GPU sampler selection is model-complete; the forward shader currently binds the shared material sampler for the extension slots |
+| parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialSurface.hpp`, `LteMaterialModel.hpp`) | `[extensions][parallax]` | steep-parallax/POM marches, shell layers, and patch topology in `MeshData` for displacement |
+| BSDF beyond metallic-roughness (§5.2) | Core `MaterialDescription` fields, `MaterialFeature` (including `Ior`), `MaterialTextureSamples`, `MaterialSurfaceSample`, `shadeMaterial`, `thinFilmTint`, `volumeTransmittance`, `dispersionIor`, `distributionGgxAnisotropic` (`LteMaterialModel.hpp`, `LteMaterialSurface.hpp`), `Gfx::TransmissionPass` + `Material::marchScreenSpaceRefraction` (`LteTransmission.hpp`) | `[material][extensions]`, `[extensions][shading]`, `[transmission]` | further energy/quality tuning; the screen-space march is bounded and falls back on misses |
+| the descriptor language (§5.2, §5.10) | `SurfaceScript` core surface fields, `SurfaceScript::textures` (18 named slots), core factor directives and the `textureSlot <slot> { ... }` authoring blocks, with their canonical writer | `[material][script]` | per-binding GPU sampler selection is model-complete; the forward shader currently binds the shared material sampler for the extra slots |
 | point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader now has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light |
 | area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` (`Material/LteLighting.hpp`) + forward area loop | `[lighting][area]` | the 64x64 LTC matrix tables (offline data); the rendered specular half is the representative-point approximation |
 | IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `Gfx::SkyboxPass`, forward environment cube binding | `[ibl]` | the offline prefilter/irradiance convolution and BRDF LUT (Euphemy's job); runtime sampling of the skybox mips is rendered |
 | probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`) | `[gi]` | the probe-grid storage and the radiance-cascade compute pass - both need a GPU budget |
-| cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `computeCascades` (`GFX/LteShadowCascades.hpp`) | `[cascades]` | the atlas layout, the per-cascade viewport and the shader's cascade selection; camera-motion shadow stability/fizzing study (§5.3) and bias/filter policy |
+| cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `selectCascade`, `computeCascades` (`GFX/LteShadowCascades.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`) | `[cascades]`, `[shadow][stability]` | atlas layout; numeric capture baseline/selection of further bias/filter tiers (§5.3) |
 | point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers and the camera-motion shadow-stability study (§5.3) wait on a measurement |
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
-| reflections and refractions (§5.4) | **named, not placed**: the Hi-Z march over `HierarchicalDepthBuffer` | - | screen-space only policy (§5.4, §8); the trace's thickness convention has to be decided with the depth-pass owner; a march without it would be the stub §1 refuses; refraction shares the same screen-space buffer
+| reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass` (`GFX/LteTransmission.hpp`) and the forward transmission/volume MRT records; Hi-Z SSR/SSPR march still named, not placed | `[transmission]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer`; transmission uses material thickness and falls back on a screen-space miss, with no hardware ray tracing
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended` (`Material/LteTransparency.hpp`) | `[transparency]` | the passes (a transparent queue run, the accumulation targets); hashed alpha wants TAA before it looks right |
 | HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`) | `[postchain]`, `[bloom]`, `[grading]` | dithering / 10-bit output and TAA - §5.7's "last metre" |
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`) | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]` | the passes themselves; TAA needs the history buffer and the jitter plumbed into the projection |

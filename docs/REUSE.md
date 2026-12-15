@@ -360,6 +360,7 @@ failure this section exists to catch.
 | [`EuphStdfileWrapper.hpp`](../Euphemy/Io/EuphStdfileWrapper.hpp) | `StdfileWrapper` | how do I treat stdin/stdout/stderr as devices? |
 | [`EuphTempFile.hpp`](../Euphemy/Io/EuphTempFile.hpp) | `TempFile`, `MemoryMappedTempFile` | how do I get a temporary file (or a mapped one) that cleans itself up? |
 | [`EuphZstd.hpp`](../Euphemy/Io/EuphZstd.hpp) | `ZstdCompressor`, `ZstdDecompressor` | how do I wrap a stream in Zstd compression? |
+| [`EuphZlib.hpp`](../Euphemy/Io/EuphZlib.hpp) | `ZlibCompressor`, `ZlibDecompressor` | how do I wrap a stream in standard zlib compression/decompression? |
 | [`PhysFS.hpp`](../Euphemy/Io/PhysFS.hpp) | `Device`, `System` | how do I read from a PhysFS archive as a device? |
 
 ### 7.6 Euphemy/Media/Image

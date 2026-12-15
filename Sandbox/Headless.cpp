@@ -2,14 +2,19 @@
 #include "Log.hpp"
 #include <array>
 #include <Lotte/GFX/LteImageConvert.hpp>
+#include <Lotte/GFX/LteShadowStability.hpp>
+#include <Euphemy/Media/Image/EuphImageConvert.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Euphemy/Io/EuphStdfileWrapper.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -90,6 +95,12 @@ HeadlessOptions parseHeadlessArguments(int& argc, char** argv)
 			options.outDir = argv[++read];
 		} else if (argument == "--steps" && read + 1 < argc) {
 			options.stepsPath = argv[++read];
+		} else if (argument == "--fixed-dt" && read + 1 < argc) {
+			options.fixedDelta = std::max(0.0f, std::strtof(argv[++read], nullptr));
+		} else if (argument == "--shadow-report" && read + 1 < argc) {
+			options.shadowReportDir = argv[++read];
+		} else if (argument == "--report" && read + 1 < argc) {
+			options.shadowReportPath = argv[++read];
 		} else {
 			// Everything else is kept: `--theme` still works, and so does whatever a future mode
 			// adds. Only the options this function owns are removed from the vector.
@@ -218,6 +229,36 @@ std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string
 		} else if (entry.contains("press")) {
 			step.kind = HeadlessStep::Kind::Press;
 			step.text = stringOf(entry, "press", std::string());
+		} else if (entry.contains("camera")) {
+			const auto& camera = entry.at("camera");
+			if (!camera.is_object()) {
+				continue;
+			}
+			step.kind = HeadlessStep::Kind::Camera;
+			const auto position = camera.find("position");
+			if (position != camera.end() && position->is_array() && position->size() == 3u
+				&& (*position)[0].is_number() && (*position)[1].is_number()
+				&& (*position)[2].is_number()) {
+				step.cameraPosition = glm::fvec3((*position)[0].get<float>(),
+					(*position)[1].get<float>(), (*position)[2].get<float>());
+				step.hasCameraPosition = true;
+			}
+			if (camera.contains("yaw") && camera["yaw"].is_number()) {
+				step.cameraYaw = camera["yaw"].get<float>();
+				step.hasCameraYaw = true;
+			}
+			if (camera.contains("pitch") && camera["pitch"].is_number()) {
+				step.cameraPitch = camera["pitch"].get<float>();
+				step.hasCameraPitch = true;
+			}
+			if (camera.contains("fov") && camera["fov"].is_number()) {
+				step.cameraFov = camera["fov"].get<float>();
+				step.hasCameraFov = true;
+			}
+			if (!step.hasCameraPosition && !step.hasCameraYaw && !step.hasCameraPitch
+				&& !step.hasCameraFov) {
+				continue;
+			}
 		} else if (entry.contains("wait")) {
 			step.kind = HeadlessStep::Kind::Wait;
 			step.frames = std::max(1, entry.value("wait", 1));
@@ -452,6 +493,106 @@ bool captureWindowPng(Sph::Window& window, const std::string& path, std::string&
 	error = "window capture is only implemented for X11";
 	return false;
 #endif
+}
+
+bool writeShadowReport(const std::string& frameDirectory, const std::string& outputPath,
+					   std::string& error)
+{
+	std::vector<std::filesystem::path> files;
+	std::error_code directoryError;
+	for (const auto& entry :
+		 std::filesystem::directory_iterator(frameDirectory, directoryError)) {
+		if (directoryError)
+			break;
+		const std::filesystem::path& path = entry.path();
+		if (path.extension() == ".png")
+			files.push_back(path);
+	}
+	if (directoryError) {
+		error = "cannot read frame directory '" + frameDirectory + "': "
+			+ directoryError.message();
+		return false;
+	}
+	std::sort(files.begin(), files.end());
+	if (files.empty()) {
+		error = "no PNG frames in '" + frameDirectory + "'";
+		return false;
+	}
+
+	std::uint32_t width = 0;
+	std::uint32_t height = 0;
+	std::vector<std::vector<float>> lumaFrames;
+	lumaFrames.reserve(files.size());
+	for (const std::filesystem::path& path : files) {
+		FILE* file = std::fopen(path.string().c_str(), "rb");
+		if (file == nullptr) {
+			error = "cannot open '" + path.string() + "'";
+			return false;
+		}
+		Euph::Media::Image::DecodeTarget decoded;
+		try {
+			Euph::Io::StdfileWrapper device(file, Elv::Io::Mode::READ);
+			Euph::Media::Image::PNG::decode(device, decoded);
+		} catch (const std::exception& exception) {
+			std::fclose(file);
+			error = std::string("cannot decode '") + path.string() + "': " + exception.what();
+			return false;
+		}
+		std::fclose(file);
+		const auto rgba = Euph::Media::Image::toRgba8(decoded);
+		if (!rgba) {
+			error = "frame '" + path.string() + "' is not a usable RGBA8 image";
+			return false;
+		}
+		const Euph::Media::Image::ImageView view = rgba->toImageView();
+		if (view.width == 0 || view.height == 0) {
+			error = "frame '" + path.string() + "' has zero extents";
+			return false;
+		}
+		if (width == 0) {
+			width = view.width;
+			height = view.height;
+		} else if (view.width != width || view.height != height) {
+			error = "frame sizes do not match across '" + frameDirectory + "'";
+			return false;
+		}
+		const auto pixels = rgba->getPixels();
+		std::vector<float> luma(pixels.size());
+		for (std::size_t index = 0; index < pixels.size(); ++index) {
+			luma[index] = (0.2126f * float(pixels[index].r)
+				+ 0.7152f * float(pixels[index].g)
+				+ 0.0722f * float(pixels[index].b)) / 255.0f;
+		}
+		lumaFrames.push_back(std::move(luma));
+	}
+	std::vector<std::span<const float>> spans;
+	spans.reserve(lumaFrames.size());
+	for (const std::vector<float>& frame : lumaFrames)
+		spans.emplace_back(frame);
+	const Lotte::Gfx::ShadowStabilityMetrics metrics =
+		Lotte::Gfx::measureShadowStability(spans, width, height);
+	const nlohmann::json report {
+		{ "frames", metrics.frameCount },
+		{ "width", metrics.width },
+		{ "height", metrics.height },
+		{ "edgeFlickerPixels", metrics.edgeFlickerPixels },
+		{ "edgeFlickerArea", metrics.edgeFlickerArea },
+		{ "minCoverage", metrics.minCoverage },
+		{ "maxCoverage", metrics.maxCoverage },
+		{ "meanCoverage", metrics.meanCoverage },
+		{ "meanTemporalRange", metrics.meanTemporalRange },
+	};
+	std::ofstream output(outputPath, std::ios::binary);
+	if (!output.is_open()) {
+		error = "cannot open '" + outputPath + "' for writing";
+		return false;
+	}
+	output << report.dump(2) << '\n';
+	if (!output.good()) {
+		error = "failed writing '" + outputPath + "'";
+		return false;
+	}
+	return true;
 }
 
 } // namespace Sandbox

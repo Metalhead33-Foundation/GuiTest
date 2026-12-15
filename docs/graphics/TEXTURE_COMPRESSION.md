@@ -86,7 +86,8 @@ KTX 2.0 is a binary container rather than one compression format. The reader val
 12-byte identifier and 80-byte little-endian header, the per-mip level index, the Data Format
 Descriptor (DFD) and optional Key/Value Data (KVD), then resolves levels through the same format
 table the other readers use. Supported supercompression schemes are `0` (none), `2` (Zstandard
-through `Euph::Io::ZstdDecompressor`) and `3` (ZLIB); the reader emits one `DecodeTarget` frame
+through `Euph::Io::ZstdDecompressor`) and `3` (ZLIB through `Euph::Io::ZlibDecompressor`); the
+reader emits one `DecodeTarget` frame
 per array slice/face/mip (`((slice * faceCount + face) * mipCount + mip)`, with uncompressed
 volume slices mip-major) and preserves the block payload unchanged.
 

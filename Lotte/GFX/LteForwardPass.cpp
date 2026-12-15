@@ -37,8 +37,8 @@ bool sameSurface(const Material::SurfaceConstants& left,
 		   left.surfaceParameters == right.surfaceParameters && left.emissive == right.emissive;
 }
 
-bool sameExtensions(const MaterialExtensionUniforms& left,
-					const MaterialExtensionUniforms& right) noexcept
+bool sameMaterialSurface(const MaterialSurfaceUniforms& left,
+					const MaterialSurfaceUniforms& right) noexcept
 {
 	return left.clearcoat == right.clearcoat && left.sheen == right.sheen &&
 		   left.transmission == right.transmission && left.attenuation == right.attenuation &&
@@ -79,7 +79,7 @@ struct ForwardPass::Layout {
 			Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 2, static_cast<std::uint32_t>(sizeof(PunctualLightBlock)),
 										  Kld::ShaderStage::Fragment },
-		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(MaterialExtensionUniforms)),
+		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)),
 										  Kld::ShaderStage::Fragment },
 	} };
 	/**
@@ -186,25 +186,24 @@ struct ForwardPass::Layout {
 	Kld::PipelineBindingLayout binding {};
 };
 
-MaterialExtensionUniforms materialExtensionUniforms(
-	const Material::MaterialExtensions& extensions) noexcept
+MaterialSurfaceUniforms materialSurfaceUniforms(
+	const Material::MaterialDescription& material) noexcept
 {
-	MaterialExtensionUniforms values;
-	values.clearcoat = glm::fvec4(extensions.clearcoatFactor, extensions.clearcoatRoughness,
-								  extensions.clearcoatNormalScale, 0.0f);
-	values.sheen = glm::fvec4(extensions.sheenColourFactor, extensions.sheenRoughness);
-	values.transmission = glm::fvec4(extensions.transmissionFactor, extensions.thicknessFactor,
-									 extensions.attenuationDistance,
-									 extensions.iridescenceFactor);
-	values.attenuation = glm::fvec4(extensions.attenuationColour, 0.0f);
-	values.iridescence = glm::fvec4(extensions.iridescenceIor,
-									extensions.iridescenceThicknessMinimum,
-									extensions.iridescenceThicknessMaximum, 0.0f);
-	values.anisotropy = glm::fvec4(extensions.anisotropyStrength, extensions.anisotropyRotation,
+	MaterialSurfaceUniforms values;
+	values.clearcoat = glm::fvec4(material.clearcoatFactor, material.clearcoatRoughness,
+								  material.clearcoatNormalScale, 0.0f);
+	values.sheen = glm::fvec4(material.sheenColourFactor, material.sheenRoughness);
+	values.transmission = glm::fvec4(material.transmissionFactor, material.thicknessFactor,
+									 material.attenuationDistance, material.iridescenceFactor);
+	values.attenuation = glm::fvec4(material.attenuationColour, 0.0f);
+	values.iridescence = glm::fvec4(material.iridescenceIor,
+									material.iridescenceThicknessMinimum,
+									material.iridescenceThicknessMaximum, 0.0f);
+	values.anisotropy = glm::fvec4(material.anisotropyStrength, material.anisotropyRotation,
 								   0.0f, 0.0f);
-	values.specular = glm::fvec4(extensions.specularFactor, extensions.specularColourFactor);
-	values.surface = glm::fvec4(extensions.ior, extensions.dispersion, 0.0f, 0.0f);
-	values.features = glm::uvec4(extensions.features(), 0u, 0u, 0u);
+	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
+	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, 0.0f);
+	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
 	return values;
 }
 
@@ -301,7 +300,7 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	// A zero-light block is the steady-state default for callers that never set one (the floor
 	// scene), and it gives every draw a valid `b2` binding.
 	pass.uploadLights(PunctualLightBlock {});
-	pass.uploadExtensions(MaterialExtensionUniforms {});
+	pass.uploadMaterialSurface(MaterialSurfaceUniforms {});
 	return pass;
 }
 
@@ -337,21 +336,21 @@ void ForwardPass::setLights(const PunctualLightBlock& lights)
 	uploadLights(lights);
 }
 
-void ForwardPass::setExtensions(const MaterialExtensionUniforms& extensions)
+void ForwardPass::setMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
 {
-	uploadExtensions(extensions);
+	uploadMaterialSurface(materialSurface);
 }
 
-void ForwardPass::uploadExtensions(const MaterialExtensionUniforms& extensions)
+void ForwardPass::uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
 {
-	if (hasExtensions_ && sameExtensions(lastExtensions_, extensions))
+	if (hasMaterialSurface_ && sameMaterialSurface(lastMaterialSurface_, materialSurface))
 		return;
-	extensionsData_ = std::make_shared<MaterialExtensionUniforms>(extensions);
-	extensionsBuffer_ = factory_->createBuffer(
-		static_cast<std::uint32_t>(sizeof(MaterialExtensionUniforms)),
-		Kld::BUFFER_USAGE_UNIFORM, extensionsData_.get(), extensionsData_);
-	lastExtensions_ = extensions;
-	hasExtensions_ = true;
+	materialSurfaceData_ = std::make_shared<MaterialSurfaceUniforms>(materialSurface);
+	materialSurfaceBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, materialSurfaceData_.get(), materialSurfaceData_);
+	lastMaterialSurface_ = materialSurface;
+	hasMaterialSurface_ = true;
 }
 
 void ForwardPass::uploadLights(const PunctualLightBlock& lights)
@@ -632,9 +631,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 									   static_cast<std::uint32_t>(
 										   sizeof(PunctualLightBlock)) } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
-					{ .opBindUniformBuffer = { 3, extensionsBuffer_.id(), 0,
+					{ .opBindUniformBuffer = { 3, materialSurfaceBuffer_.id(), 0,
 									   static_cast<std::uint32_t>(
-										   sizeof(MaterialExtensionUniforms)) } } });
+										   sizeof(MaterialSurfaceUniforms)) } } });
 	if (palette != nullptr) {
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 						{ .opBindStorageBuffer = { 0, palette->bufferHandle(), 0,

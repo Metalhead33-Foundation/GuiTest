@@ -71,6 +71,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSsao.hpp>
+#include <Lotte/GFX/LteTransmission.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -504,6 +505,10 @@ struct HdrChainDescription {
 	SsaoSettings ao;
 	/// @brief Enables @ref ao; kept separate because `SsaoSettings` is the shared reference shape.
 	bool aoEnabled = false;
+	/// @brief Optional bounded screen-space transmission/refraction resolve before bloom.
+	TransmissionSettings transmission;
+	/// @brief Enables @ref transmission and its resolved scene-colour target.
+	bool transmissionEnabled = false;
 };
 
 /**
@@ -543,7 +548,9 @@ public:
 	[[nodiscard]] bool isValid() const noexcept
 	{
 		return scene_.isValid() && bloom_.isValid() && grade_.isValid() && smaa_.isValid()
-			&& fxaa_.isValid();
+			&& fxaa_.isValid()
+			&& (!description_.transmissionEnabled
+				|| (transmission_.isValid() && transmissionTarget_.isValid()));
 	}
 	/** @brief The `RGBA16F` target the scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -568,14 +575,17 @@ public:
 	 * @param output Final target; receives display-referred, AA-resolved colour.
 	 * @param lut Optional 3D colour table; `0` binds the grading pass's identity cube.
 	 * @param inverseViewProjection Inverse of the frame's view-projection, used by the optional
-	 *        depth-only AO stage. The identity disables AO even when the description enabled it.
+	 *        depth-only AO stage and by the transmission resolve. The identity disables AO even
+	 *        when the description enabled it.
+	 * @param cameraPosition World-space camera position for the screen-space transmission pass.
 	 * @throws std::logic_error When the chain or @p output is invalid.
 	 *
 	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
 	 * not open a pass on it, so a caller may record the scene and the resolve into one submission.
 	 */
 	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
-		const glm::mat4& inverseViewProjection = glm::mat4(1.0f));
+		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
+		const glm::vec3& cameraPosition = glm::vec3(0.0f));
 
 	/**
 	 * @brief Fills @p graph with the four-pass plan this chain records.
@@ -596,11 +606,14 @@ private:
 	RenderTarget ldr_;
 	/// @brief Optional AO-modulated scene colour.
 	RenderTarget ssaoTarget_;
+	/// @brief Optional transmission-resolved scene colour.
+	RenderTarget transmissionTarget_;
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;
 	FxaaPass fxaa_;
 	SsaoPass ssao_;
+	TransmissionPass transmission_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};
 };

@@ -11,7 +11,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Material/LteLighting.hpp>
-#include <Lotte/Material/LteMaterialExtensions.hpp>
+#include <Lotte/Material/LteMaterialSurface.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
@@ -50,14 +50,14 @@ TEST_CASE("The extensions are data inside the one material description", "[mater
 {
 	MaterialDescription material;
 	// Inert by default: a description that says nothing about an extension is the base model.
-	CHECK(material.extensions.features() == 0u);
+	CHECK(material.features() == 0u);
 	CHECK(material.heightScale == 0.0f);
 
-	material.extensions.clearcoatFactor = 1.0f;
-	material.extensions.sheenColourFactor = glm::vec3(0.2f);
-	CHECK(material.extensions.has(MaterialFeature::Clearcoat));
-	CHECK(material.extensions.has(MaterialFeature::Sheen));
-	CHECK_FALSE(material.extensions.has(MaterialFeature::Transmission));
+	material.clearcoatFactor = 1.0f;
+	material.sheenColourFactor = glm::vec3(0.2f);
+	CHECK(material.has(MaterialFeature::Clearcoat));
+	CHECK(material.has(MaterialFeature::Sheen));
+	CHECK_FALSE(material.has(MaterialFeature::Transmission));
 
 	// Every bit has a spelling, and the table round-trips.
 	const MaterialFeature features[] { MaterialFeature::Clearcoat, MaterialFeature::Sheen,
@@ -78,19 +78,19 @@ TEST_CASE("The extensions are data inside the one material description", "[mater
 
 TEST_CASE("KHR_materials_specular scales and clamps the dielectric F0", "[extensions][material]")
 {
-	MaterialExtensions neutral;
+	MaterialDescription neutral;
 	CHECK(neutral.dielectricF0().x == Catch::Approx(kDielectricF0));
 
-	MaterialExtensions scaled;
+	MaterialDescription scaled;
 	scaled.specularFactor = 0.5f;
 	CHECK(scaled.dielectricF0().x == Catch::Approx(0.02f));
 
 	// glTF clamps the scaled value before tinting: 30 is 25, and the result cannot exceed white.
-	MaterialExtensions hot;
+	MaterialDescription hot;
 	hot.specularFactor = 30.0f;
 	CHECK(hot.dielectricF0().x == Catch::Approx(1.0f));
 
-	MaterialExtensions tinted;
+	MaterialDescription tinted;
 	tinted.specularColourFactor = glm::vec3(0.5f, 1.0f, 2.0f);
 	CHECK(tinted.dielectricF0().x == Catch::Approx(0.02f));
 	CHECK(tinted.dielectricF0().y == Catch::Approx(0.04f));
@@ -103,7 +103,7 @@ TEST_CASE("An extended material without extensions is the base model", "[extensi
 	const LightSet lights = whiteLight();
 	const MaterialSample sample;
 	const glm::vec3 base = shadePbr(surface, lights, sample);
-	const glm::vec3 extended = shadeExtended(surface, lights, sample, ExtendedSample {});
+	const glm::vec3 extended = shadeMaterial(surface, lights, sample, MaterialSurfaceSample {});
 	CHECK(extended.x == Catch::Approx(base.x));
 	CHECK(extended.y == Catch::Approx(base.y));
 	CHECK(extended.z == Catch::Approx(base.z));
@@ -112,10 +112,10 @@ TEST_CASE("An extended material without extensions is the base model", "[extensi
 	SurfaceInputs unlit = surface;
 	unlit.unlit = true;
 	unlit.albedo = glm::vec3(0.25f, 0.5f, 0.75f);
-	MaterialExtensions extensions;
+	MaterialDescription extensions;
 	extensions.clearcoatFactor = 1.0f;
 	const glm::vec3 unlitRadiance =
-		shadeExtended(unlit, lights, sample, ExtendedSample::from(extensions));
+		shadeMaterial(unlit, lights, sample, MaterialSurfaceSample::from(extensions));
 	CHECK(unlitRadiance == unlit.albedo);
 }
 
@@ -127,22 +127,22 @@ TEST_CASE("Clearcoat adds a second lobe and sheen only shows at grazing angles",
 	const MaterialSample sample;
 	const glm::vec3 base = shadePbr(surface, lights, sample);
 
-	MaterialExtensions coat;
+	MaterialDescription coat;
 	coat.clearcoatFactor = 1.0f;
 	coat.clearcoatRoughness = 0.2f;
-	const glm::vec3 coated = shadeExtended(surface, lights, sample, ExtendedSample::from(coat));
+	const glm::vec3 coated = shadeMaterial(surface, lights, sample, MaterialSurfaceSample::from(coat));
 	CHECK(coated.x > base.x);
 
 	// Sheen is retroreflective: nothing head-on, a rim at grazing incidence.
-	MaterialExtensions sheen;
+	MaterialDescription sheen;
 	sheen.sheenColourFactor = glm::vec3(0.5f);
-	const ExtendedSample sheenSample = ExtendedSample::from(sheen);
-	const glm::vec3 headOn = shadeExtended(surface, lights, sample, sheenSample);
+	const MaterialSurfaceSample sheenSample = MaterialSurfaceSample::from(sheen);
+	const glm::vec3 headOn = shadeMaterial(surface, lights, sample, sheenSample);
 	CHECK(headOn.x == Catch::Approx(base.x));
 
 	SurfaceInputs grazing = surface;
 	grazing.geometricNormal = glm::normalize(glm::vec3(0.0f, 0.2f, 0.98f));
-	const glm::vec3 rim = shadeExtended(grazing, lights, sample, sheenSample);
+	const glm::vec3 rim = shadeMaterial(grazing, lights, sample, sheenSample);
 	const glm::vec3 grazingBase = shadePbr(grazing, lights, sample);
 	CHECK(rim.x > grazingBase.x);
 }
@@ -155,15 +155,15 @@ TEST_CASE("Transmission removes the reflected diffuse and the volume tints it",
 	const MaterialSample sample;
 	const glm::vec3 base = shadePbr(surface, lights, sample);
 
-	MaterialExtensions glass;
+	MaterialDescription glass;
 	glass.transmissionFactor = 1.0f;
 	const glm::vec3 transmissive =
-		shadeExtended(surface, lights, sample, ExtendedSample::from(glass));
+		shadeMaterial(surface, lights, sample, MaterialSurfaceSample::from(glass));
 	CHECK(transmissive.x < base.x);
 
 	// Beer-Lambert: no thickness is no tint, and the attenuation distance is exactly the thickness
 	// at which the authored colour is reached.
-	ExtendedSample volume;
+	MaterialSurfaceSample volume;
 	volume.thickness = 0.0f;
 	volume.attenuationColour = glm::vec3(0.5f, 0.25f, 0.125f);
 	volume.attenuationDistance = 2.0f;
@@ -192,16 +192,16 @@ TEST_CASE("Iridescence tints the dielectric F0 and is white at zero thickness",
 	const glm::vec3 other = thinFilmTint(420.0f, 1.3f);
 	CHECK((other.x != film.x || other.y != film.y || other.z != film.z));
 
-	MaterialExtensions iridescent;
+	MaterialDescription iridescent;
 	iridescent.iridescenceFactor = 1.0f;
 	iridescent.iridescenceThicknessMinimum = 300.0f;
 	iridescent.iridescenceThicknessMaximum = 300.0f;
 	const SurfaceInputs surface = whiteSurface();
 	const LightSet lights = whiteLight();
 	const MaterialSample sample;
-	const glm::vec3 plain = shadeExtended(surface, lights, sample, ExtendedSample {});
+	const glm::vec3 plain = shadeMaterial(surface, lights, sample, MaterialSurfaceSample {});
 	const glm::vec3 tinted =
-		shadeExtended(surface, lights, sample, ExtendedSample::from(iridescent));
+		shadeMaterial(surface, lights, sample, MaterialSurfaceSample::from(iridescent));
 	CHECK((tinted.x != plain.x || tinted.y != plain.y || tinted.z != plain.z));
 }
 
@@ -482,24 +482,24 @@ textures/metal/iridescent
 	REQUIRE(parseSurfaceScripts(text, scripts));
 	REQUIRE(scripts.size() == 1);
 	const SurfaceScript& script = scripts.front();
-	CHECK(script.extensions.clearcoatFactor == Catch::Approx(1.0f));
-	CHECK(script.extensions.clearcoatRoughness == Catch::Approx(0.15f));
-	CHECK(script.extensions.sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
-	CHECK(script.extensions.transmissionFactor == Catch::Approx(0.75f));
-	CHECK(script.extensions.thicknessFactor == Catch::Approx(0.5f));
-	CHECK(script.extensions.attenuationDistance == Catch::Approx(2.0f));
-	CHECK(script.extensions.ior == Catch::Approx(1.45f));
-	CHECK(script.extensions.iridescenceFactor == Catch::Approx(0.8f));
-	CHECK(script.extensions.iridescenceThicknessMaximum == Catch::Approx(500.0f));
-	CHECK(script.extensions.anisotropyStrength == Catch::Approx(0.4f));
-	CHECK(script.extensions.dispersion == Catch::Approx(0.3f));
-	CHECK(script.extensions.specularFactor == Catch::Approx(0.5f));
+	CHECK(script.clearcoatFactor == Catch::Approx(1.0f));
+	CHECK(script.clearcoatRoughness == Catch::Approx(0.15f));
+	CHECK(script.sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
+	CHECK(script.transmissionFactor == Catch::Approx(0.75f));
+	CHECK(script.thicknessFactor == Catch::Approx(0.5f));
+	CHECK(script.attenuationDistance == Catch::Approx(2.0f));
+	CHECK(script.ior == Catch::Approx(1.45f));
+	CHECK(script.iridescenceFactor == Catch::Approx(0.8f));
+	CHECK(script.iridescenceThicknessMaximum == Catch::Approx(500.0f));
+	CHECK(script.anisotropyStrength == Catch::Approx(0.4f));
+	CHECK(script.dispersion == Catch::Approx(0.3f));
+	CHECK(script.specularFactor == Catch::Approx(0.5f));
 	CHECK(script.heightScale == Catch::Approx(0.05f));
-	CHECK(script.extensions.has(MaterialFeature::Volume));
+	CHECK(toMaterial(script, NoIndex).has(MaterialFeature::Volume));
 
 	// `toMaterial` carries them, because they are part of the description rather than a stage.
 	const MaterialDescription material = toMaterial(script, 0);
-	CHECK(material.extensions.clearcoatFactor == Catch::Approx(1.0f));
+	CHECK(material.clearcoatFactor == Catch::Approx(1.0f));
 	CHECK(material.heightScale == Catch::Approx(0.05f));
 
 	// And the writer round-trips them.
@@ -509,9 +509,9 @@ textures/metal/iridescent
 	std::vector<SurfaceScript> again;
 	REQUIRE(parseSurfaceScripts(reparsed, again));
 	REQUIRE(again.size() == 1);
-	CHECK(again.front().extensions.clearcoatFactor == Catch::Approx(1.0f));
-	CHECK(again.front().extensions.sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
-	CHECK(again.front().extensions.iridescenceThicknessMaximum == Catch::Approx(500.0f));
+	CHECK(again.front().clearcoatFactor == Catch::Approx(1.0f));
+	CHECK(again.front().sheenColourFactor == glm::vec3(0.2f, 0.1f, 0.05f));
+	CHECK(again.front().iridescenceThicknessMaximum == Catch::Approx(500.0f));
 	CHECK(again.front().heightScale == Catch::Approx(0.05f));
 
 	// A script that says nothing about the extensions parses to the inert description.
@@ -519,17 +519,17 @@ textures/metal/iridescent
 	std::vector<SurfaceScript> plainScripts;
 	REQUIRE(parseSurfaceScripts(plain, plainScripts));
 	REQUIRE(plainScripts.size() == 1);
-	CHECK(plainScripts.front().extensions.features() == 0u);
+	CHECK(toMaterial(plainScripts.front(), NoIndex).features() == 0u);
 }
 
 
 TEST_CASE("IOR changes dielectric F0 and is a feature bit", "[extensions][material]")
 {
-	MaterialExtensions neutral;
+	MaterialDescription neutral;
 	CHECK_FALSE(neutral.has(MaterialFeature::Ior));
 	CHECK(neutral.dielectricF0().x == Catch::Approx(kDielectricF0));
 
-	MaterialExtensions glass;
+	MaterialDescription glass;
 	glass.ior = 1.3f;
 	CHECK(glass.has(MaterialFeature::Ior));
 	const float expected = (0.3f / 2.3f) * (0.3f / 2.3f);
@@ -549,7 +549,7 @@ TEST_CASE("IOR changes dielectric F0 and is a feature bit", "[extensions][materi
 TEST_CASE("Named extension maps modulate factors through their channel layout",
 		  "[extensions][texture]")
 {
-	MaterialExtensions extensions;
+	MaterialDescription extensions;
 	extensions.clearcoatFactor = 0.8f;
 	extensions.clearcoatRoughness = 0.4f;
 	extensions.iridescenceFactor = 0.5f;
@@ -557,7 +557,7 @@ TEST_CASE("Named extension maps modulate factors through their channel layout",
 	extensions.iridescenceThicknessMaximum = 300.0f;
 	extensions.specularFactor = 0.5f;
 	extensions.sheenColourFactor = glm::vec3(1.0f);
-	ExtensionTextureSamples samples;
+	MaterialTextureSamples samples;
 	samples.clearcoat = 0.5f;
 	samples.clearcoatRoughness = 0.25f;
 	samples.iridescenceThickness = 0.75f;
@@ -565,7 +565,7 @@ TEST_CASE("Named extension maps modulate factors through their channel layout",
 	samples.specular = 0.5f;
 	samples.specularColour = glm::vec3(1.0f, 0.5f, 0.25f);
 
-	const ExtendedSample sampled = ExtendedSample::from(extensions, samples);
+	const MaterialSurfaceSample sampled = MaterialSurfaceSample::from(extensions, samples);
 	CHECK(sampled.clearcoat == Catch::Approx(0.4f));
 	CHECK(sampled.clearcoatRoughness == Catch::Approx(0.1f));
 	CHECK(sampled.iridescence == Catch::Approx(0.5f));
@@ -575,13 +575,13 @@ TEST_CASE("Named extension maps modulate factors through their channel layout",
 	CHECK(sampled.dielectricF0.y == Catch::Approx(0.01f * srgbToLinear(0.5f)));
 
 	// An anisotropy texture's RG direction rotates the authored rotation.
-	MaterialExtensions anisotropic;
+	MaterialDescription anisotropic;
 	anisotropic.anisotropyStrength = 0.8f;
 	anisotropic.anisotropyRotation = 0.25f;
-	ExtensionTextureSamples direction;
+	MaterialTextureSamples direction;
 	direction.anisotropyDirection = glm::vec2(0.0f, 1.0f);
 	direction.anisotropyStrength = 0.5f;
-	const ExtendedSample rotated = ExtendedSample::from(anisotropic, direction);
+	const MaterialSurfaceSample rotated = MaterialSurfaceSample::from(anisotropic, direction);
 	CHECK(rotated.anisotropy == Catch::Approx(0.4f));
 	CHECK(rotated.anisotropyRotation == Catch::Approx(0.25f + 1.5707963f).margin(1e-5f));
 }
@@ -600,13 +600,13 @@ TEST_CASE("Anisotropy and dispersion have reference models", "[extensions][shadi
 	LightSet lights = whiteLight();
 	lights.directional.direction = glm::normalize(glm::vec3(0.4f, 0.7f, 0.2f));
 	const MaterialSample sample;
-	MaterialExtensions anisotropic;
+	MaterialDescription anisotropic;
 	anisotropic.anisotropyStrength = 1.0f;
 	const glm::vec3 isotropic =
-		shadeExtended(surface, lights, sample, ExtendedSample::from(anisotropic));
+		shadeMaterial(surface, lights, sample, MaterialSurfaceSample::from(anisotropic));
 	anisotropic.anisotropyRotation = 0.5f;
 	const glm::vec3 rotated =
-		shadeExtended(surface, lights, sample, ExtendedSample::from(anisotropic));
+		shadeMaterial(surface, lights, sample, MaterialSurfaceSample::from(anisotropic));
 	CHECK(std::abs(rotated.x - isotropic.x) > 1e-6f);
 }
 

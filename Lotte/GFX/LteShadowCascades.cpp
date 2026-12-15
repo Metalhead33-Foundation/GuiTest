@@ -47,6 +47,49 @@ glm::vec3 snapToTexel(const glm::vec3& lightSpacePoint, float texelWorldSize) no
 	return glm::floor(lightSpacePoint / texelWorldSize) * texelWorldSize;
 }
 
+CascadeSelection selectCascade(float viewDistance, float split0, float split1, std::uint32_t count,
+							   float blendFraction) noexcept
+{
+	CascadeSelection selection;
+	if (count == 0u)
+		return selection;
+	if (count == 1u)
+		return selection;
+	const std::uint32_t clampedCount = std::min<std::uint32_t>(count, 3u);
+	if (viewDistance < split0)
+		selection.primary = 0u;
+	else if (clampedCount > 2u && viewDistance < split1)
+		selection.primary = 1u;
+	else
+		selection.primary = clampedCount > 2u ? 2u : 1u;
+	selection.secondary = selection.primary;
+	const float fraction = std::clamp(blendFraction, 0.0f, 0.5f);
+	if (fraction <= 0.0f)
+		return selection;
+	const auto consider = [&](std::uint32_t other, float distanceToBoundary, float split) {
+		const float band = split * fraction;
+		if (!(band > 1e-6f) || distanceToBoundary >= band || distanceToBoundary < 0.0f)
+			return;
+		const float t = std::clamp(distanceToBoundary / band, 0.0f, 1.0f);
+		const float smooth = t * t * (3.0f - 2.0f * t);
+		const float weight = 0.5f * (1.0f - smooth);
+		if (weight > selection.blend) {
+			selection.blend = weight;
+			selection.secondary = other;
+		}
+	};
+	if (selection.primary == 0u) {
+		consider(1u, split0 - viewDistance, split0);
+	} else if (selection.primary == 1u) {
+		consider(0u, viewDistance - split0, split0);
+		if (clampedCount > 2u)
+			consider(2u, split1 - viewDistance, split1);
+	} else if (selection.primary == 2u) {
+		consider(1u, viewDistance - split1, split1);
+	}
+	return selection;
+}
+
 std::vector<float> cascadeSplits(const CascadeView& view, const CascadeSettings& settings)
 {
 	std::vector<float> splits;
@@ -101,12 +144,20 @@ std::vector<Cascade> computeCascades(const CascadeView& view, const glm::vec3& l
 			radius = std::max(radius, glm::length(corner - centre));
 		}
 		radius = std::max(radius, 1e-3f);
+		const float quantum = settings.radiusQuantum;
+		if (quantum > 0.0f)
+			radius = std::ceil(radius / quantum) * quantum;
 
-		const glm::mat4 lightView = glm::lookAt(centre + direction * radius, centre, up);
 		const float texel = 2.0f * radius / float(settings.resolution);
-		const glm::vec3 lightCentre = glm::vec3(lightView * glm::vec4(centre, 1.0f));
+		// Snap the box centre on a light-space grid that is independent of the camera's position.
+		// Building the light view around `centre` first makes the centre always project to the same
+		// light-space point, which silently turns snapping into a no-op and lets the grid swim as
+		// the camera moves.
+		const glm::mat4 lightRotation = glm::lookAt(direction, glm::vec3(0.0f), up);
+		const glm::vec3 lightCentre = glm::vec3(lightRotation * glm::vec4(centre, 1.0f));
 		const glm::vec3 snapped = snapToTexel(lightCentre, texel);
-		const glm::vec3 snappedWorld = glm::vec3(glm::inverse(lightView) * glm::vec4(snapped, 1.0f));
+		const glm::vec3 snappedWorld = glm::vec3(glm::inverse(lightRotation)
+			* glm::vec4(snapped, 1.0f));
 		const glm::mat4 snappedView =
 			glm::lookAt(snappedWorld + direction * radius, snappedWorld, up);
 

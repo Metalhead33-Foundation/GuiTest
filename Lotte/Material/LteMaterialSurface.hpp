@@ -1,41 +1,38 @@
-#ifndef LTEMATERIALEXTENSIONS_HPP
-#define LTEMATERIALEXTENSIONS_HPP
+#ifndef LTEMATERIALSURFACE_HPP
+#define LTEMATERIALSURFACE_HPP
 /**
- * @file LteMaterialExtensions.hpp
- * @brief The glTF extension *lobes*: the reference shading for the data `MaterialExtensions` carries.
+ * @file LteMaterialSurface.hpp
+ * @brief The core material surface shading reference: layers, transmission, volume and anisotropy.
  *
- * `docs/graphics/RENDERING_ROADMAP.md` §5.2's rule is that an extension "must extend the
- * description, not fork it". `LteMaterialModel.hpp` holds the data (`MaterialExtensions`, a
- * `MaterialFeature` bit per family, inside the one `MaterialDescription`); this header is the other
- * half - the CPU reference that says what those numbers *do*, so the shader that eventually reads
- * them has a definition to transcribe instead of an invention to guess at.
+ * The material fields live directly on `MaterialDescription`; glTF's `KHR_materials_*` names stop
+ * at the importer boundary. This header is the CPU reference that defines what those core fields
+ * do, and the forward shader transcribes the same formulas.
  *
- * @section lte_material_extensions_model What each lobe is, and what it is not
+ * @section lte_material_surface_model What each lobe is, and what it is not
  *
- * | Extension | The reference's term | Honest limit |
+ * | Feature | The reference's term | Honest limit |
  * |---|---|---|
- * | clearcoat | a second GGX lobe with `F0 = 0.04` and the layer's own roughness, added on top of the base | no separate layer normal, no energy taken from the base lobe |
- * | sheen | a retroreflective rim: `sheenColour * (1 - N.L)^5`, so it vanishes head-on and grows to grazing | not the Charlie distribution; it is the cheap directional lobe, and it never adds more than `sheenColourFactor` |
- * | transmission | the reflected albedo is scaled by `(1 - transmission)`: a transmissive surface scatters less light *back* | refraction itself is a transmission target and a later pass; what lands here is the reduction of the reflected lobe |
- * | volume | Beer-Lambert per channel: `attenuationColour ^ (thickness / attenuationDistance)` | no ray-marched thickness; the caller supplies it |
- * | iridescence | a thin-film tint mixed into the **dielectric F0** - exactly what the extension says it does | a two-wave interference approximation, no Fresnel amplitude, no multiple internal reflections |
- * | specular | the dielectric F0 becomes `min(0.04 * factor, 1) * colour` | none: this one is exact |
- * | anisotropy, dispersion | carried as data and reported by `MaterialExtensions::features()` | not in the reference - a second distribution and a per-wavelength IOR are separate lobes, and inventing half of them here would be worse than naming the gap |
+ * | clearcoat | a second GGX lobe with its own normal frame and roughness, added on top of the base | energy attenuation is not subtracted from the base lobe |
+ * | sheen | a retroreflective rim: `sheenColour * (1 - N.L)^5`, vanishing head-on | an approximation, not the Charlie distribution |
+ * | transmission | reflected albedo is scaled by `(1 - transmission)`; the bounded screen-space refraction pass adds the transmitted light | refraction itself lives in the screen-space pass |
+ * | volume | Beer-Lambert per channel: `attenuationColour ^ (thickness / attenuationDistance)` | the caller supplies thickness/path length |
+ * | iridescence | a thin-film tint mixed into the dielectric F0 | a two-wave approximation, no Fresnel amplitude or multiple internal reflections |
+ * | specular | the dielectric F0 from IOR, scaled by the specular factor and tinted by its colour | complete for the direct/IBL lobes |
+ * | anisotropy | anisotropic GGX on a rotated tangent frame | a reference lobe layered beside the isotropic one |
+ * | dispersion | per-channel IORs from `20 / Abbe` | consumed by the screen-space refraction march; not a spectral ray tracer |
  *
- * @section lte_material_extensions_reuse What this is built from
+ * @section lte_material_surface_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
- * | the parameters | `MaterialExtensions`, `MaterialFeature` (`LteMaterialModel.hpp`) | a second extension struct |
- * | the base BRDF | `shadePbr`, `MaterialSample`, `SurfaceInputs`, `LightSet` (`LteShading.hpp`) | a second shading entry point for extended materials |
+ * | the parameters | `MaterialDescription`, `MaterialFeature` (`LteMaterialModel.hpp`) | a second material property struct |
+ * | the base BRDF | `shadePbr`, `MaterialSample`, `SurfaceInputs`, `LightSet` (`LteShading.hpp`) | a second shading entry point |
  * | the lobes' building blocks | `ggxAlpha`, `distributionGgx`, `visibilitySmithGgx`, `fresnelSchlick`, `shadingNormal` | a second GGX |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  * | vectors | `glm` | a hand-rolled vector type |
  *
- * `shadeExtended` is the *only* extended entry point: a material without extensions goes through
- * `shadePbr` unchanged, and one with extensions goes through the same function plus the terms below.
- * A per-extension `shadeClearcoat`/`shadeSheen`/... set would be the forked shading model §5.2 warns
- * about.
+ * `shadeMaterial` is the single material shading entry point; `Material::shadePbr` remains the
+ * base-only wrapper for tests and callers that do not need the extra layers.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
@@ -48,25 +45,15 @@ namespace Lotte {
 namespace Material {
 
 /**
- * @brief The per-fragment values the extension textures produce, as the reference reads them.
+ * @brief One sample from each named material texture slot, with the shared channel contract.
  *
- * The description holds *factors*; the textures multiply them. This struct is the product, which is
- * what a fragment actually has: one number per layer, already modulated by its map. Splitting the
- * two is what lets the reference take a texel-free sample (`from(extensions)`, the factors alone)
- * and a textured one (`from(extensions, texel)`) without a second code path.
+ * The maps are **separate textures with their own channels and samplers**, not one packed RGBA
+ * texel. Each member is the component (or components) read from the named `TextureSlot`, already
+ * normalised to the range documented on the member. Neutral defaults are `1` (or `(1, 1, 1)` /
+ * `(0, 0, 1)`). sRGB colour maps arrive as raw encoded values; `MaterialSurfaceSample::from`
+ * linearises them, matching `baseColourTexture`.
  */
-/**
- * @brief One sample from each named extension texture slot, with glTF's channel contract.
- *
- * The glTF extension maps are **separate textures with their own channels and samplers**, not one
- * packed RGBA texel. This struct is the resolved per-slot sampling record: each member is the
- * component (or components) read from the named `TextureSlot`, already normalised to the range
- * documented on the member. Neutral defaults are `1` (or `(1, 1, 1)` / `(0, 0, 1)`), so a caller
- * with an unbound slot passes the identity and a material with no maps gets its factors unchanged.
- * sRGB colour maps arrive as **raw encoded values**; `ExtendedSample::from` linearises them, which
- * is the same contract `baseColourTexture` follows.
- */
-struct ExtensionTextureSamples {
+struct MaterialTextureSamples {
 	float clearcoat = 1.0f;                 ///< `TextureSlot::Clearcoat` R intensity.
 	float clearcoatRoughness = 1.0f;        ///< `TextureSlot::ClearcoatRoughness` G roughness.
 	glm::vec3 clearcoatNormal { 0.0f, 0.0f, 1.0f }; ///< `TextureSlot::ClearcoatNormal` decoded RGB normal.
@@ -82,7 +69,7 @@ struct ExtensionTextureSamples {
 	glm::vec3 specularColour { 1.0f, 1.0f, 1.0f }; ///< `TextureSlot::SpecularColour` raw sRGB RGB.
 };
 
-struct ExtendedSample {
+struct MaterialSurfaceSample {
 	/// @brief Clearcoat layer weight after its texture; `0` is no layer.
 	float clearcoat = 0.0f;
 	/// @brief Clearcoat layer roughness after its texture.
@@ -111,49 +98,49 @@ struct ExtendedSample {
 	float anisotropyRotation = 0.0f;
 	/// @brief Clearcoat tangent-space normal sample (decoded, `+z` out).
 	glm::vec3 clearcoatNormal { 0.0f, 0.0f, 1.0f };
-	/// @brief Clearcoat normal-map scale from `KHR_materials_clearcoat`.
+	/// @brief Clearcoat normal-map scale.
 	float clearcoatNormalScale = 1.0f;
 	/// @brief The dielectric F0 the base lobe should use.
 	glm::vec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };
 
 	/**
-	 * @brief Builds the sample from the description's factors, with no texture modulation.
-	 * @param extensions The material's extension block.
-	 * @return A sample whose thin-film thickness is the middle of the description's range.
+	 * @brief Builds the sample from the material's fields, with no texture modulation.
+	 * @param material The material description.
+	 * @return A sample whose thin-film thickness is the middle of the material's range.
 	 */
-	[[nodiscard]] static ExtendedSample from(const MaterialExtensions& extensions) noexcept
+	[[nodiscard]] static MaterialSurfaceSample from(const MaterialDescription& material) noexcept
 	{
-		ExtendedSample sample;
-		sample.clearcoat = extensions.clearcoatFactor;
-		sample.clearcoatRoughness = extensions.clearcoatRoughness;
-		sample.sheenColour = extensions.sheenColourFactor;
-		sample.sheenRoughness = extensions.sheenRoughness;
-		sample.transmission = extensions.transmissionFactor;
-		sample.thickness = extensions.thicknessFactor;
-		sample.attenuationColour = extensions.attenuationColour;
-		sample.attenuationDistance = extensions.attenuationDistance;
-		sample.iridescence = extensions.iridescenceFactor;
+		MaterialSurfaceSample sample;
+		sample.clearcoat = material.clearcoatFactor;
+		sample.clearcoatRoughness = material.clearcoatRoughness;
+		sample.sheenColour = material.sheenColourFactor;
+		sample.sheenRoughness = material.sheenRoughness;
+		sample.transmission = material.transmissionFactor;
+		sample.thickness = material.thicknessFactor;
+		sample.attenuationColour = material.attenuationColour;
+		sample.attenuationDistance = material.attenuationDistance;
+		sample.iridescence = material.iridescenceFactor;
 		sample.iridescenceThickness =
-			0.5f * (extensions.iridescenceThicknessMinimum + extensions.iridescenceThicknessMaximum);
-		sample.iridescenceIor = extensions.iridescenceIor;
-		sample.anisotropy = extensions.anisotropyStrength;
-		sample.anisotropyRotation = extensions.anisotropyRotation;
+			0.5f * (material.iridescenceThicknessMinimum + material.iridescenceThicknessMaximum);
+		sample.iridescenceIor = material.iridescenceIor;
+		sample.anisotropy = material.anisotropyStrength;
+		sample.anisotropyRotation = material.anisotropyRotation;
 		sample.clearcoatNormal = glm::vec3(0.0f, 0.0f, 1.0f);
-		sample.clearcoatNormalScale = extensions.clearcoatNormalScale;
-		sample.dielectricF0 = extensions.dielectricF0();
+		sample.clearcoatNormalScale = material.clearcoatNormalScale;
+		sample.dielectricF0 = material.dielectricF0();
 		return sample;
 	}
 
 	/**
-	 * @brief Builds the sample from the factors and one sample per named extension texture slot.
-	 * @param extensions The material's extension block.
-	 * @param samples The per-slot samples, in @ref ExtensionTextureSamples' channel contract.
+	 * @brief Builds the sample from the fields and one sample per named material texture slot.
+	 * @param material The material description.
+	 * @param samples The per-slot samples, in @ref MaterialTextureSamples' channel contract.
 	 * @return The modulated sample.
 	 */
-	[[nodiscard]] static ExtendedSample from(const MaterialExtensions& extensions,
-											 const ExtensionTextureSamples& samples) noexcept
+	[[nodiscard]] static MaterialSurfaceSample from(
+		const MaterialDescription& material, const MaterialTextureSamples& samples) noexcept
 	{
-		ExtendedSample sample = from(extensions);
+		MaterialSurfaceSample sample = from(material);
 		sample.clearcoat *= Elv::Util::clamp01(samples.clearcoat);
 		sample.clearcoatRoughness *= Elv::Util::clamp01(samples.clearcoatRoughness);
 		sample.clearcoatNormal = samples.clearcoatNormal;
@@ -163,8 +150,8 @@ struct ExtendedSample {
 		sample.thickness *= std::max(samples.thickness, 0.0f);
 		sample.iridescence *= Elv::Util::clamp01(samples.iridescence);
 		sample.iridescenceThickness =
-			glm::mix(extensions.iridescenceThicknessMinimum,
-					 extensions.iridescenceThicknessMaximum,
+			glm::mix(material.iridescenceThicknessMinimum,
+					 material.iridescenceThicknessMaximum,
 					 Elv::Util::clamp01(samples.iridescenceThickness));
 		sample.anisotropy *= Elv::Util::clamp01(samples.anisotropyStrength);
 		if (glm::dot(samples.anisotropyDirection, samples.anisotropyDirection) > 1e-8f) {
@@ -176,7 +163,7 @@ struct ExtendedSample {
 			glm::max(srgbToLinear(glm::max(samples.specularColour, glm::vec3(0.0f))),
 					 glm::vec3(0.0f));
 		sample.dielectricF0 = glm::min(
-			extensions.dielectricF0() * specularFactor * specularColour, glm::vec3(1.0f));
+			material.dielectricF0() * specularFactor * specularColour, glm::vec3(1.0f));
 		return sample;
 	}
 };
@@ -220,7 +207,7 @@ struct ExtendedSample {
  * coloured volume: at zero thickness nothing is absorbed, and at `attenuationDistance` the
  * transmittance is exactly the authored colour.
  */
-[[nodiscard]] inline glm::vec3 volumeTransmittance(const ExtendedSample& sample,
+[[nodiscard]] inline glm::vec3 volumeTransmittance(const MaterialSurfaceSample& sample,
 												   float thickness = -1.0f) noexcept
 {
 	const float distance = thickness >= 0.0f ? thickness : sample.thickness;
@@ -256,7 +243,7 @@ struct ExtendedSample {
 }
 
 
-/** @brief Per-channel IORs produced by `KHR_materials_dispersion`. */
+/** @brief Per-channel IORs produced by the dispersion parameter. */
 struct DispersionSample {
 	float red = 1.5f;   ///< Long wavelength (red) IOR.
 	float green = 1.5f; ///< Reference wavelength (green) IOR.
@@ -266,7 +253,7 @@ struct DispersionSample {
 /**
  * @brief The per-wavelength IOR split a dispersion value asks for.
  * @param ior The material's base IOR.
- * @param dispersion `KHR_materials_dispersion` value (`20 / Abbe number`).
+ * @param dispersion Dispersion value (`20 / Abbe number`).
  * @return Red/green/blue IORs around @p ior.
  *
  * The reference uses the Abbe definition `(n_D - 1) / V_d` as the F-to-C spread and distributes
@@ -305,11 +292,11 @@ struct DispersionSample {
 }
 
 /**
- * @brief The extended surface function: `shadePbr` plus the extension lobes.
+ * @brief The core surface function: `shadePbr` plus the material surface lobes.
  * @param surface The fragment's inputs (albedo already includes the base-colour product).
  * @param lights The directional light and ambient term.
  * @param material The base metallic-roughness pair.
- * @param extended The extension values for this fragment (`ExtendedSample::from`).
+ * @param materialSurface The material surface values for this fragment (`MaterialSurfaceSample::from`).
  * @return Linear outgoing radiance, ready for the tonemap and the output transform.
  *
  * The order is the one the parameters imply, and each step is stated rather than implied:
@@ -325,26 +312,27 @@ struct DispersionSample {
  * An `unlit` surface returns its albedo and *nothing else*, exactly like `shadePbr`: a decal is not
  * iridescent because its material carries extension parameters.
  */
-[[nodiscard]] inline glm::vec3 shadeExtended(const SurfaceInputs& surface, const LightSet& lights,
+[[nodiscard]] inline glm::vec3 shadeMaterial(const SurfaceInputs& surface, const LightSet& lights,
 											 const MaterialSample& material,
-											 const ExtendedSample& extended) noexcept
+											 const MaterialSurfaceSample& materialSurface) noexcept
 {
 	if (surface.unlit) {
 		return surface.albedo;
 	}
 
 	// 1. What leaves through the surface is not reflected by it.
-	const float transmission = Elv::Util::clamp01(extended.transmission);
+	const float transmission = Elv::Util::clamp01(materialSurface.transmission);
 	SurfaceInputs base = surface;
 	base.albedo = glm::max(surface.albedo * (1.0f - transmission), glm::vec3(0.0f));
 
-	// 2. The dielectric F0 the extensions ask for: the specular factor and the thin-film tint.
+	// 2. The dielectric F0 the surface features ask for: the specular factor and the thin-film tint.
 	MaterialSample sample = material;
 	const glm::vec3 film =
-		glm::mix(glm::vec3(1.0f), thinFilmTint(extended.iridescenceThickness, extended.iridescenceIor),
-				 Elv::Util::clamp01(extended.iridescence));
+		glm::mix(glm::vec3(1.0f),
+				 thinFilmTint(materialSurface.iridescenceThickness, materialSurface.iridescenceIor),
+				 Elv::Util::clamp01(materialSurface.iridescence));
 	sample.dielectricF0 =
-		glm::clamp(extended.dielectricF0 * film, glm::vec3(0.0f), glm::vec3(1.0f));
+		glm::clamp(materialSurface.dielectricF0 * film, glm::vec3(0.0f), glm::vec3(1.0f));
 
 	glm::vec3 radiance = shadePbr(base, lights, sample);
 
@@ -352,31 +340,31 @@ struct DispersionSample {
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
 	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
-	if (nDotL > 0.0f && extended.clearcoat > 0.0f) {
+	if (nDotL > 0.0f && materialSurface.clearcoat > 0.0f) {
 		SurfaceInputs coatSurface = surface;
-		coatSurface.normalSample = extended.clearcoatNormal;
-		coatSurface.normalScale = surface.normalScale * extended.clearcoatNormalScale;
+		coatSurface.normalSample = materialSurface.clearcoatNormal;
+		coatSurface.normalScale = surface.normalScale * materialSurface.clearcoatNormalScale;
 		const glm::fvec3 coatN = shadingNormal(coatSurface);
 		const glm::fvec3 v = glm::normalize(surface.viewDirection);
 		const glm::fvec3 h = glm::normalize(v + l);
 		const float nDotH = Elv::Util::clamp01(glm::dot(coatN, h));
 		const float nDotV = Elv::Util::clamp01(glm::dot(coatN, v));
 		const float vDotH = Elv::Util::clamp01(glm::dot(v, h));
-		const float alpha = ggxAlpha(extended.clearcoatRoughness);
+		const float alpha = ggxAlpha(materialSurface.clearcoatRoughness);
 		const float d = distributionGgx(nDotH, alpha);
 		const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
 		const float f = fresnelSchlick(vDotH, kDielectricF0);
 		const float shadow = Elv::Util::clamp01(surface.shadow);
-		radiance += glm::vec3(extended.clearcoat * d * vis * f * nDotL * shadow)
+		radiance += glm::vec3(materialSurface.clearcoat * d * vis * f * nDotL * shadow)
 					* lights.directional.colour;
 	}
-	if (nDotL > 0.0f && extended.sheenColour != glm::vec3(0.0f)) {
+	if (nDotL > 0.0f && materialSurface.sheenColour != glm::vec3(0.0f)) {
 		// Retroreflection: no sheen head-on, all of it at grazing.
 		const float rim = std::pow(1.0f - nDotL, 5.0f);
 		const float shadow = Elv::Util::clamp01(surface.shadow);
-		radiance += extended.sheenColour * (rim * nDotL * shadow) * lights.directional.colour;
+		radiance += materialSurface.sheenColour * (rim * nDotL * shadow) * lights.directional.colour;
 	}
-	const float anisotropyStrength = Elv::Util::clamp01(extended.anisotropy);
+	const float anisotropyStrength = Elv::Util::clamp01(materialSurface.anisotropy);
 	if (nDotL > 0.0f && anisotropyStrength > 0.0f) {
 		// The stretched-highlight lobe: anisotropic GGX on a rotated tangent frame. It is added
 		// beside the isotropic base lobe in the reference so the two stay independently testable.
@@ -388,7 +376,7 @@ struct DispersionSample {
 		}
 		tangent = glm::normalize(tangent);
 		const glm::fvec3 bitangent = glm::normalize(glm::cross(n, tangent));
-		const float rotation = extended.anisotropyRotation;
+		const float rotation = materialSurface.anisotropyRotation;
 		const float c = std::cos(rotation);
 		const float s = std::sin(rotation);
 		const glm::fvec3 t = tangent * c + bitangent * s;
@@ -411,11 +399,11 @@ struct DispersionSample {
 		radiance += anisotropyStrength * d * vis * f * (nDotL * shadow)
 					* lights.directional.colour;
 	}
-	return radiance * volumeTransmittance(extended);
+	return radiance * volumeTransmittance(materialSurface);
 }
 
 } // namespace Material
 } // namespace Lotte
 
-#endif // LTEMATERIALEXTENSIONS_HPP
+#endif // LTEMATERIALSURFACE_HPP
 

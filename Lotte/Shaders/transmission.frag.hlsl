@@ -1,0 +1,142 @@
+// Bounded screen-space transmission, refraction and dispersion resolve.
+//
+// Mirrors `Material::marchScreenSpaceRefraction` and `Material::compositeTransmission`: reconstruct
+// world positions from depth, refine the normal from the forward pass's geometric attachment,
+// march the refracted ray a bounded number of screen-space steps, sample the scene colour at the
+// hit (or fall back to the entry colour) and composite the transmitted term over the reflected
+// colour already written by the forward pass. No ray tracing is involved.
+
+[[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
+[[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
+[[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
+[[vk::binding(3, 0)]] Texture2D<float4> transmissionData : register(t3);
+[[vk::binding(4, 0)]] Texture2D<float4> volumeData : register(t4);
+[[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
+
+[[vk::binding(0, 0)]] cbuffer TransmissionConstants : register(b0) {
+    column_major float4x4 inverseViewProjection;
+    column_major float4x4 viewProjection;
+    float4 cameraPosition;
+    float4 parameters; // x step length, y hit tolerance, z thickness scale, w max steps
+    float4 texelSize;  // x/y one texel, z y-flip, w unused
+};
+
+struct VsOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+struct TraceResult {
+    float3 colour;
+    float travelled;
+};
+
+float2 sampleUvOf(float2 topLeftUv) {
+    return texelSize.z > 0.5 ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
+}
+
+float3 worldAt(float2 topLeftUv, float depth) {
+    const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
+    const float4 clip = float4(ndc, depth, 1.0);
+    const float4 world = mul(inverseViewProjection, clip);
+    return world.xyz / max(world.w, 1e-6);
+}
+
+float2 projectTopLeft(float3 world) {
+    const float4 clip = mul(viewProjection, float4(world, 1.0));
+    const float w = max(abs(clip.w), 1e-5);
+    const float3 ndc = clip.xyz / w;
+    return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+float3 refractOrReflect(float3 incident, float3 normal, float ior) {
+    const float3 refracted = refract(incident, normal, 1.0 / max(ior, 1.0));
+    return dot(refracted, refracted) < 1e-8 ? reflect(incident, normal) : refracted;
+}
+
+TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld,
+                            float3 worldDirection, float thickness) {
+    TraceResult result;
+    result.colour = sceneColour.SampleLevel(resolveSampler, sampleUvOf(entryUv), 0).rgb;
+    result.travelled = 0.0;
+    const float stepLength = max(parameters.x, 1e-4);
+    const float2 projectedAtEntry = projectTopLeft(centreWorld);
+    const float2 projectedStep = projectTopLeft(centreWorld + worldDirection * stepLength);
+    const float2 directionPerUnit = (projectedStep - projectedAtEntry) / stepLength;
+    const uint steps = uint(clamp(parameters.w, 1.0, 64.0));
+    const float hitTolerance = max(parameters.y, 0.0);
+    [loop] for (uint step = 1; step <= steps; ++step) {
+        if (step > 1 && stepLength * float(step - 1) >= thickness) {
+            break;
+        }
+        const float distance = min(stepLength * float(step), thickness);
+        const float2 sampleTopLeft = entryUv + directionPerUnit * distance;
+        if (any(sampleTopLeft < float2(0.0, 0.0)) || any(sampleTopLeft > float2(1.0, 1.0))) {
+            break;
+        }
+        const float depth = sceneDepth.SampleLevel(resolveSampler, sampleUvOf(sampleTopLeft), 0);
+        if (depth >= 0.999999) {
+            continue;
+        }
+        if (depth > entryDepth + hitTolerance) {
+            result.colour = sceneColour.SampleLevel(resolveSampler,
+                sampleUvOf(sampleTopLeft), 0).rgb;
+            result.travelled = distance / max(thickness, 1e-4);
+            return result;
+        }
+    }
+    return result;
+}
+
+float4 main(VsOutput input) : SV_Target {
+    const float2 entryUv = input.uv;
+    const float2 entrySampleUv = sampleUvOf(entryUv);
+    const float4 reflected = sceneColour.SampleLevel(resolveSampler, entrySampleUv, 0);
+    const float entryDepth = sceneDepth.SampleLevel(resolveSampler, entrySampleUv, 0);
+    const float4 transmissionInfo = transmissionData.SampleLevel(resolveSampler, entrySampleUv, 0);
+    const float transmission = saturate(transmissionInfo.r);
+    if (entryDepth >= 0.999999 || transmission <= 0.001) {
+        return float4(reflected.rgb, 1.0);
+    }
+
+    const float3 centreWorld = worldAt(entryUv, entryDepth);
+    const float3 truth = normalize(cameraPosition.xyz - centreWorld);
+    const float3 incident = -truth;
+    const float3 rawNormal =
+        sceneNormal.SampleLevel(resolveSampler, entrySampleUv, 0).rgb * 2.0 - 1.0;
+    float3 normal = dot(rawNormal, rawNormal) > 1e-6
+        ? normalize(rawNormal) : float3(0.0, 1.0, 0.0);
+    if (dot(normal, incident) > 0.0) {
+        normal = -normal;
+    }
+
+    const float ior = max(transmissionInfo.g, 1.0);
+    const float dispersion = max(transmissionInfo.a, 0.0);
+    const float materialThickness = max(transmissionInfo.b * max(parameters.z, 0.0), 0.0);
+    const float traceThickness = max(materialThickness, 0.05);
+    const float3 centralDirection = refractOrReflect(incident, normal, ior);
+    TraceResult trace = traceRefraction(entryUv, entryDepth, centreWorld, centralDirection,
+        traceThickness);
+    float3 refracted = trace.colour;
+    if (dispersion > 1e-6) {
+        const float abbe = 20.0 / dispersion;
+        const float spread = (ior - 1.0) / max(abbe, 1.0);
+        const float3 channelIor = float3(ior - 0.5 * spread, ior, ior + 0.5 * spread);
+        const TraceResult red = traceRefraction(entryUv, entryDepth, centreWorld,
+            refractOrReflect(incident, normal, channelIor.x), traceThickness);
+        const TraceResult blue = traceRefraction(entryUv, entryDepth, centreWorld,
+            refractOrReflect(incident, normal, channelIor.z), traceThickness);
+        refracted = float3(red.colour.r, trace.colour.g, blue.colour.b);
+    }
+
+    const float4 volumeInfo = volumeData.SampleLevel(resolveSampler, entrySampleUv, 0);
+    float3 transmittance = float3(1.0, 1.0, 1.0);
+    const float attenuationDistance = volumeInfo.a;
+    if (materialThickness > 0.0 && attenuationDistance > 0.0 && attenuationDistance < 1e30) {
+        const float ratio = materialThickness / attenuationDistance;
+        const float3 attenuationColour = saturate(volumeInfo.rgb);
+        transmittance = pow(attenuationColour, float3(ratio, ratio, ratio));
+    }
+    const float3 resolved = reflected.rgb + transmission * refracted * transmittance;
+    return float4(resolved, 1.0);
+}

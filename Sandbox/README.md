@@ -494,6 +494,20 @@ Settings hub and its Game page, opens the Game menu bar, switches to View, opens
 Resolution submenu and picks 1280 x 720, and drags the splitter divider - the captures show the
 hint, the pop-up stack and a live layout change. `headless/nested.json` exercises the C++-only nested surface: F3 shows the panel, F3 again hides it.
 
+A `camera` step sets the active scene camera (`position`, `yaw`, `pitch`, `fov` are all optional),
+and `--fixed-dt <seconds>` replaces the wall-clock frame delta for deterministic animations. The
+shadow stability capture sets live in `headless/shadow_static.json`,
+`headless/shadow_translate.json` and `headless/shadow_rotate.json`; run them with `--headless
+--fixed-dt 0.0166667`, then analyse their PNG directory without creating a display:
+
+```bash
+./Sandbox --shadow-report /tmp/shadow-translate --report /tmp/shadow-translate.json
+```
+
+That terminal-only mode decodes the PNG frames through Euphemy and writes
+`Gfx::measureShadowStability`'s edge flicker pixels/area, coverage range and mean temporal range as
+JSON. The captures themselves stay in `/tmp`, never in the source tree.
+
 The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
 (`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` plus
 `selectionStart`/`selectionLength` for text fields, `index`/`open` for combo boxes,

@@ -527,78 +527,78 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 	// only the ones the extension actually has - a script that says nothing about clearcoat writes
 	// a material without one, exactly like an asset that never mentioned it.
 	if (matches(tokens[0], options, "clearcoat")) {
-		if (!need(1) || !number(0, script.extensions.clearcoatFactor))
+		if (!need(1) || !number(0, script.clearcoatFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.clearcoatRoughness))
+		if (arguments.size() > 1 && !number(1, script.clearcoatRoughness))
 			return;
-		if (arguments.size() > 2 && !number(2, script.extensions.clearcoatNormalScale))
+		if (arguments.size() > 2 && !number(2, script.clearcoatNormalScale))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "sheen")) {
 		if (!need(3))
 			return;
-		if (!number(0, script.extensions.sheenColourFactor.r) ||
-			!number(1, script.extensions.sheenColourFactor.g) ||
-			!number(2, script.extensions.sheenColourFactor.b))
+		if (!number(0, script.sheenColourFactor.r) ||
+			!number(1, script.sheenColourFactor.g) ||
+			!number(2, script.sheenColourFactor.b))
 			return;
-		if (arguments.size() > 3 && !number(3, script.extensions.sheenRoughness))
+		if (arguments.size() > 3 && !number(3, script.sheenRoughness))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "transmission")) {
-		if (!need(1) || !number(0, script.extensions.transmissionFactor))
+		if (!need(1) || !number(0, script.transmissionFactor))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "volume")) {
-		if (!need(1) || !number(0, script.extensions.thicknessFactor))
+		if (!need(1) || !number(0, script.thicknessFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.attenuationDistance))
+		if (arguments.size() > 1 && !number(1, script.attenuationDistance))
 			return;
 		if (arguments.size() > 4) {
-			if (!number(2, script.extensions.attenuationColour.r) ||
-				!number(3, script.extensions.attenuationColour.g) ||
-				!number(4, script.extensions.attenuationColour.b))
+			if (!number(2, script.attenuationColour.r) ||
+				!number(3, script.attenuationColour.g) ||
+				!number(4, script.attenuationColour.b))
 				return;
 		}
 		return;
 	}
 	if (matches(tokens[0], options, "ior")) {
-		if (!need(1) || !number(0, script.extensions.ior))
+		if (!need(1) || !number(0, script.ior))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "iridescence")) {
-		if (!need(1) || !number(0, script.extensions.iridescenceFactor))
+		if (!need(1) || !number(0, script.iridescenceFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.iridescenceIor))
+		if (arguments.size() > 1 && !number(1, script.iridescenceIor))
 			return;
-		if (arguments.size() > 2 && !number(2, script.extensions.iridescenceThicknessMinimum))
+		if (arguments.size() > 2 && !number(2, script.iridescenceThicknessMinimum))
 			return;
-		if (arguments.size() > 3 && !number(3, script.extensions.iridescenceThicknessMaximum))
+		if (arguments.size() > 3 && !number(3, script.iridescenceThicknessMaximum))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "anisotropy")) {
-		if (!need(1) || !number(0, script.extensions.anisotropyStrength))
+		if (!need(1) || !number(0, script.anisotropyStrength))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.anisotropyRotation))
+		if (arguments.size() > 1 && !number(1, script.anisotropyRotation))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "dispersion")) {
-		if (!need(1) || !number(0, script.extensions.dispersion))
+		if (!need(1) || !number(0, script.dispersion))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "specular")) {
-		if (!need(1) || !number(0, script.extensions.specularFactor))
+		if (!need(1) || !number(0, script.specularFactor))
 			return;
 		if (arguments.size() > 3) {
-			if (!number(1, script.extensions.specularColourFactor.r) ||
-				!number(2, script.extensions.specularColourFactor.g) ||
-				!number(3, script.extensions.specularColourFactor.b))
+			if (!number(1, script.specularColourFactor.r) ||
+				!number(2, script.specularColourFactor.g) ||
+				!number(3, script.specularColourFactor.b))
 				return;
 		}
 		return;
@@ -1220,7 +1220,25 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	material.state = script.state;
 	// The extension parameters travel with the material, because they are part of the description
 	// rather than a per-stage decoration (§5.2).
-	material.extensions = script.extensions;
+	material.clearcoatFactor = script.clearcoatFactor;
+material.clearcoatRoughness = script.clearcoatRoughness;
+material.clearcoatNormalScale = script.clearcoatNormalScale;
+material.sheenColourFactor = script.sheenColourFactor;
+material.sheenRoughness = script.sheenRoughness;
+material.transmissionFactor = script.transmissionFactor;
+material.thicknessFactor = script.thicknessFactor;
+material.attenuationDistance = script.attenuationDistance;
+material.attenuationColour = script.attenuationColour;
+material.ior = script.ior;
+material.iridescenceFactor = script.iridescenceFactor;
+material.iridescenceIor = script.iridescenceIor;
+material.iridescenceThicknessMinimum = script.iridescenceThicknessMinimum;
+material.iridescenceThicknessMaximum = script.iridescenceThicknessMaximum;
+material.anisotropyStrength = script.anisotropyStrength;
+material.anisotropyRotation = script.anisotropyRotation;
+material.dispersion = script.dispersion;
+material.specularFactor = script.specularFactor;
+material.specularColourFactor = script.specularColourFactor;
 	material.heightScale = script.heightScale;
 	material.stages = script.stages;
 	material.textures = script.textures;
@@ -1530,54 +1548,54 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		output << "\tocclusionStrength " << formatFloat(script.occlusionStrength) << '\n';
 	// The extension parameters (§5.2), written only when they differ from the inert default, so a
 	// script without them round-trips byte for byte.
-	const MaterialExtensions& extensions = script.extensions;
-	if (extensions.clearcoatFactor > 0.0f) {
-		output << "\tclearcoat " << formatFloat(extensions.clearcoatFactor) << ' '
-			   << formatFloat(extensions.clearcoatRoughness);
-		if (extensions.clearcoatNormalScale != 1.0f)
-			output << ' ' << formatFloat(extensions.clearcoatNormalScale);
+	const SurfaceScript& fields = script;
+	if (fields.clearcoatFactor > 0.0f) {
+		output << "\tclearcoat " << formatFloat(fields.clearcoatFactor) << ' '
+			   << formatFloat(fields.clearcoatRoughness);
+		if (fields.clearcoatNormalScale != 1.0f)
+			output << ' ' << formatFloat(fields.clearcoatNormalScale);
 		output << '\n';
 	}
-	if (extensions.sheenColourFactor != glm::vec3(0.0f)) {
-		output << "\tsheen " << formatFloat(extensions.sheenColourFactor.r) << ' '
-			   << formatFloat(extensions.sheenColourFactor.g) << ' '
-			   << formatFloat(extensions.sheenColourFactor.b) << ' '
-			   << formatFloat(extensions.sheenRoughness) << '\n';
+	if (fields.sheenColourFactor != glm::vec3(0.0f)) {
+		output << "\tsheen " << formatFloat(fields.sheenColourFactor.r) << ' '
+			   << formatFloat(fields.sheenColourFactor.g) << ' '
+			   << formatFloat(fields.sheenColourFactor.b) << ' '
+			   << formatFloat(fields.sheenRoughness) << '\n';
 	}
-	if (extensions.transmissionFactor > 0.0f)
-		output << "\ttransmission " << formatFloat(extensions.transmissionFactor) << '\n';
-	if (extensions.thicknessFactor > 0.0f) {
-		if (std::isfinite(extensions.attenuationDistance)) {
-			output << "\tvolume " << formatFloat(extensions.thicknessFactor) << ' '
-				   << formatFloat(extensions.attenuationDistance) << ' '
-				   << formatFloat(extensions.attenuationColour.r) << ' '
-				   << formatFloat(extensions.attenuationColour.g) << ' '
-				   << formatFloat(extensions.attenuationColour.b) << '\n';
+	if (fields.transmissionFactor > 0.0f)
+		output << "\ttransmission " << formatFloat(fields.transmissionFactor) << '\n';
+	if (fields.thicknessFactor > 0.0f) {
+		if (std::isfinite(fields.attenuationDistance)) {
+			output << "\tvolume " << formatFloat(fields.thicknessFactor) << ' '
+				   << formatFloat(fields.attenuationDistance) << ' '
+				   << formatFloat(fields.attenuationColour.r) << ' '
+				   << formatFloat(fields.attenuationColour.g) << ' '
+				   << formatFloat(fields.attenuationColour.b) << '\n';
 		} else {
 			// An infinite distance is the inert default, so only the thickness is written and the
 			// parsed material gets the same "no tint" volume back.
-			output << "\tvolume " << formatFloat(extensions.thicknessFactor) << '\n';
+			output << "\tvolume " << formatFloat(fields.thicknessFactor) << '\n';
 		}
 	}
-	if (extensions.ior != 1.5f)
-		output << "\tior " << formatFloat(extensions.ior) << '\n';
-	if (extensions.iridescenceFactor > 0.0f) {
-		output << "\tiridescence " << formatFloat(extensions.iridescenceFactor) << ' '
-			   << formatFloat(extensions.iridescenceIor) << ' '
-			   << formatFloat(extensions.iridescenceThicknessMinimum) << ' '
-			   << formatFloat(extensions.iridescenceThicknessMaximum) << '\n';
+	if (fields.ior != 1.5f)
+		output << "\tior " << formatFloat(fields.ior) << '\n';
+	if (fields.iridescenceFactor > 0.0f) {
+		output << "\tiridescence " << formatFloat(fields.iridescenceFactor) << ' '
+			   << formatFloat(fields.iridescenceIor) << ' '
+			   << formatFloat(fields.iridescenceThicknessMinimum) << ' '
+			   << formatFloat(fields.iridescenceThicknessMaximum) << '\n';
 	}
-	if (extensions.anisotropyStrength > 0.0f) {
-		output << "\tanisotropy " << formatFloat(extensions.anisotropyStrength) << ' '
-			   << formatFloat(extensions.anisotropyRotation) << '\n';
+	if (fields.anisotropyStrength > 0.0f) {
+		output << "\tanisotropy " << formatFloat(fields.anisotropyStrength) << ' '
+			   << formatFloat(fields.anisotropyRotation) << '\n';
 	}
-	if (extensions.dispersion > 0.0f)
-		output << "\tdispersion " << formatFloat(extensions.dispersion) << '\n';
-	if (extensions.specularFactor != 1.0f || extensions.specularColourFactor != glm::vec3(1.0f)) {
-		output << "\tspecular " << formatFloat(extensions.specularFactor) << ' '
-			   << formatFloat(extensions.specularColourFactor.r) << ' '
-			   << formatFloat(extensions.specularColourFactor.g) << ' '
-			   << formatFloat(extensions.specularColourFactor.b) << '\n';
+	if (fields.dispersion > 0.0f)
+		output << "\tdispersion " << formatFloat(fields.dispersion) << '\n';
+	if (fields.specularFactor != 1.0f || fields.specularColourFactor != glm::vec3(1.0f)) {
+		output << "\tspecular " << formatFloat(fields.specularFactor) << ' '
+			   << formatFloat(fields.specularColourFactor.r) << ' '
+			   << formatFloat(fields.specularColourFactor.g) << ' '
+			   << formatFloat(fields.specularColourFactor.b) << '\n';
 	}
 	if (script.heightScale > 0.0f)
 		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
