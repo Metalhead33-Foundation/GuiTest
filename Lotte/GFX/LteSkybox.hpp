@@ -17,6 +17,7 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace Lotte {
 namespace Gfx {
@@ -27,8 +28,10 @@ namespace Gfx {
 struct SkyboxUniforms {
 	glm::mat4 inverseViewProjection { 1.0f };
 	glm::fvec4 skyParameters { 1.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief `x` atmosphere enabled, `yz` sun direction (world space), `w` reserved.
+	glm::fvec4 atmosphereParameters { 0.0f, 0.0f, 1.0f, 0.0f };
 };
-static_assert(sizeof(SkyboxUniforms) == 80, "SkyboxUniforms must match the std140 block");
+static_assert(sizeof(SkyboxUniforms) == 96, "SkyboxUniforms must match the std140 block");
 
 /** @brief Records the fullscreen cube-map skybox draw. Move-only. */
 class MH_LOTTE_API SkyboxPass {
@@ -53,6 +56,8 @@ public:
 
 	/** @brief Prepares the per-frame uniform buffer; must be called outside a render pass. */
 	void prepare(const glm::mat4& inverseViewProjection, float intensity = 1.0f);
+	/** @brief Enables the precomputed atmosphere LUT term and stores the sun direction. */
+	void prepareAtmosphere(const glm::vec3& sunDirection, bool enabled = true) noexcept;
 	/**
 	 * @brief Records one skybox draw into the currently open render pass.
 	 * @param target Scene target whose viewport is set.
@@ -60,11 +65,16 @@ public:
 	 * @throws std::logic_error When the pass is invalid.
 	 */
 	void record(const RenderTarget& target, Kld::HandleId cube);
+	/** @brief Records one skybox draw with an optional atmosphere LUT texture at slot 1. */
+	void record(const RenderTarget& target, Kld::HandleId cube, Kld::HandleId atmosphereLut);
 
 private:
 	ResourceFactory* factory_ = nullptr;
 	Lotte::Pipeline pipeline_;
 	Lotte::Sampler sampler_;
+	Lotte::Sampler atmosphereSampler_;
+	std::optional<Texture> atmosphereFallback_;
+	glm::fvec4 atmosphereState { 0.0f, 0.0f, 1.0f, 0.0f };
 	std::shared_ptr<SkyboxUniforms> uniformData_;
 	Lotte::Buffer uniforms_;
 	ClipSpaceConventions conventions_;

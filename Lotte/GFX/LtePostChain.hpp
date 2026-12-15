@@ -74,6 +74,9 @@
 #include <Lotte/GFX/LteFroxelFog.hpp>
 #include <Lotte/GFX/LteTaa.hpp>
 #include <Lotte/GFX/LteTransmission.hpp>
+#include <Lotte/GFX/LteWboitPass.hpp>
+#include <Lotte/GFX/LteDofPass.hpp>
+#include <Lotte/GFX/LteMotionBlurPass.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -515,6 +518,16 @@ struct HdrChainDescription {
 	TransmissionSettings transmission;
 	/// @brief Enables @ref transmission and its resolved scene-colour target.
 	bool transmissionEnabled = false;
+	/// @brief Optional weighted-blended OIT resolve before fog/TAA; disabled by default.
+	bool wboitEnabled = false;
+	/// @brief Optional bounded depth-of-field after TAA; disabled by default.
+	DofSettings dof;
+	/// @brief Enables @ref dof.
+	bool dofEnabled = false;
+	/// @brief Optional per-pixel motion blur after TAA/DOF; disabled by default.
+	MotionBlurSettings motionBlur;
+	/// @brief Enables @ref motionBlur when a velocity texture is supplied to @ref HdrChain::resolve.
+	bool motionBlurEnabled = false;
 };
 
 /**
@@ -559,7 +572,10 @@ public:
 			&& (!description_.taa.enabled || taa_.isValid())
 			&& (!description_.transmissionEnabled
 				|| (transmission_.isValid() && transmissionTarget_.isValid()
-					&& transmissionSurface_.isValid()));
+					&& transmissionSurface_.isValid()))
+		&& (!description_.wboitEnabled || wboit_.isValid())
+		&& (!description_.dofEnabled || dof_.isValid())
+		&& (!description_.motionBlurEnabled || motionBlur_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -596,6 +612,8 @@ public:
 	 *        when the description enabled it.
 	 * @param cameraPosition World-space camera position for the screen-space transmission pass.
 	 * @param previousViewProjection Previous frame's unjittered view-projection for temporal AA.
+	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage; `0`
+	 *        skips motion blur and falls back to the previous stage's colour.
 	 * @throws std::logic_error When the chain or @p output is invalid.
 	 *
 	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
@@ -604,7 +622,19 @@ public:
 	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
 		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
 		const glm::vec3& cameraPosition = glm::vec3(0.0f),
-		const glm::mat4& previousViewProjection = glm::mat4(1.0f));
+		const glm::mat4& previousViewProjection = glm::mat4(1.0f),
+		Kld::HandleId velocityTexture = 0);
+
+	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
+	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
+	{
+		return wboit_.accumulationTarget();
+	}
+	/** @brief The WBOIT revealage target when enabled; invalid otherwise. */
+	[[nodiscard]] const RenderTarget& wboitRevealageTarget() const noexcept
+	{
+		return wboit_.revealageTarget();
+	}
 
 	/**
 	 * @brief Fills @p graph with the four-pass plan this chain records.
@@ -639,6 +669,9 @@ private:
 	FroxelFogPass fog_;
 	TaaPass taa_;
 	TransmissionPass transmission_;
+	WboitPass wboit_;
+	DofPass dof_;
+	MotionBlurPass motionBlur_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};
 };

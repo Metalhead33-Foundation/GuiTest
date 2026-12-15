@@ -182,6 +182,23 @@ TEST_CASE("Ordered dithering moves the low byte by pixel and can be disabled", "
 	CHECK(settings.shade(colour, nullptr, glm::ivec2(1, 0)) == colour);
 }
 
+TEST_CASE("Blue-noise dither is deterministic and can be selected independently",
+		  "[grading][dither]")
+{
+	GradeSettings settings;
+	settings.outputSrgb = false;
+	settings.toneMap = ToneMap::None;
+	settings.ditherMode = Lotte::Gfx::DitherMode::BlueNoise;
+	const glm::fvec3 colour(0.25f, 0.5f, 0.75f);
+	const glm::fvec3 first = settings.shade(colour, nullptr, glm::ivec2(3, 7));
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(3, 7)) == first);
+	CHECK(first.x == Catch::Approx(colour.x).margin(0.5f / 255.0f + 1e-6f));
+	// Another pixel gets another threshold, and Off overrides the master switch.
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(4, 7)) != first);
+	settings.ditherMode = Lotte::Gfx::DitherMode::Off;
+	CHECK(settings.shade(colour, nullptr, glm::ivec2(3, 7)) == colour);
+}
+
 TEST_CASE("Film grain is luminance-scaled, animated and disabled at zero", "[grading][grain]")
 {
 	GradeSettings settings;

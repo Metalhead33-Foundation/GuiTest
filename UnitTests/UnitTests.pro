@@ -453,6 +453,7 @@ SOURCES += \
     tests/graphics/BlurTests.cpp \
     tests/graphics/ReflectionTests.cpp \
     tests/graphics/FogTests.cpp \
+    tests/graphics/EnvironmentTests.cpp \
     tests/kaldi/BufferDeviceTests.cpp \
     tests/graphics/CompressedTextureTests.cpp \
     tests/graphics/Ktx2Tests.cpp \
@@ -462,6 +463,8 @@ SOURCES += \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \
     tests/graphics/TransmissionTests.cpp \
+    tests/graphics/Wave3Tests.cpp \
+    tests/graphics/Wave4Tests.cpp \
     tests/graphics/RenderTargetTests.cpp \
     tests/graphics/ShadowMapTests.cpp \
     tests/graphics/CameraTests.cpp \

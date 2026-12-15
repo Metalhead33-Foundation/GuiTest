@@ -30,6 +30,7 @@
     column_major float4x4 pointViewProjection[6];
     float4 pointShadowParameters; // x enabled, y one texel, z normal bias, w light index
     float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed
+    float4 worldOrigin; // xyz floating-origin translation (matches the vertex stage block)
 };
 
 // Punctual lights live in their own block because only the fragment stage reads them.

@@ -4,11 +4,14 @@
 // tonemapping and AA instead of being a display-referred clear colour.
 
 [[vk::binding(0, 0)]] TextureCube<float4> skyTexture : register(t0);
+[[vk::binding(1, 0)]] Texture2D<float4> atmosphereLut : register(t1);
 [[vk::binding(0, 1)]] SamplerState skySampler : register(s0);
+[[vk::binding(1, 1)]] SamplerState atmosphereSampler : register(s1);
 
 cbuffer SkyConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
-    float4 skyParameters; // x intensity, yzw padding
+    float4 skyParameters;        // x intensity, yzw padding
+    float4 atmosphereParameters; // x enabled, yzw sun direction
 };
 
 struct VsOutput {
@@ -31,6 +34,13 @@ float4 main(VsOutput input) : SV_Target {
     const float4 nearPoint = mul(inverseViewProjection, float4(ndc, 0.0, 1.0));
     const float4 farPoint = mul(inverseViewProjection, float4(ndc, 1.0, 1.0));
     const float3 direction = normalize(farPoint.xyz / farPoint.w - nearPoint.xyz / nearPoint.w);
-    const float3 colour = srgbToLinear(skyTexture.Sample(skySampler, direction).rgb);
-    return float4(colour * skyParameters.x, 1.0);
+    float3 colour = srgbToLinear(skyTexture.Sample(skySampler, direction).rgb) * skyParameters.x;
+    if (atmosphereParameters.x > 0.5) {
+        const float viewZenith = acos(clamp(direction.y, -1.0, 1.0)) / 3.141592653589793;
+        const float sunZenith = acos(clamp(atmosphereParameters.z, -1.0, 1.0)) / 3.141592653589793;
+        const float3 atmosphere = atmosphereLut.SampleLevel(atmosphereSampler,
+            float2(viewZenith, sunZenith), 0).rgb;
+        colour += atmosphere;
+    }
+    return float4(colour, 1.0);
 }

@@ -254,11 +254,13 @@ struct FrameUniforms {
 	glm::fvec4 pointShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief `x` hashed-alpha coverage enabled, `y` frame seed; `z/w` reserved.
 	glm::fvec4 alphaTestParameters { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Floating-origin translation added back to local-space vertex positions.
+	glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 880-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 880,
-			  "FrameUniforms must stay one 880-byte std140 uniform block");
+/// @brief The frame block must stay one 896-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 896,
+			  "FrameUniforms must stay one 896-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.

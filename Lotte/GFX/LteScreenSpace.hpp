@@ -175,6 +175,8 @@ struct DofSettings {
 	float focalLength = 0.05f;
 	/// @brief Largest circle of confusion, in pixels; the shader's kernel bound.
 	float maxCircleOfConfusion = 8.0f;
+	/// @brief Bound on disc samples per pixel in the bounded DOF pass.
+	std::uint32_t maxSamples = 16;
 };
 
 /**

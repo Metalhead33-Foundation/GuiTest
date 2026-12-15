@@ -49,6 +49,13 @@ enum class ToneMap : std::uint32_t {
 	Hable = 3     ///< Hable's Uncharted 2 curve, white-normalised.
 };
 
+/** @brief Which dither pattern the composite applies after the output transform. */
+enum class DitherMode : std::uint32_t {
+	Off = 0,      ///< No dither; the legacy `dither` flag also disables it.
+	Ordered = 1,  ///< The 4x4 ordered table.
+	BlueNoise = 2 ///< Deterministic interleaved-gradient blue-noise threshold.
+};
+
 /** @brief The grade constants, in the layout the shader's uniform block expects. */
 struct GradeSettings {
 	/** @brief Multiplier applied to the HDR colour before the curve. */
@@ -61,8 +68,10 @@ struct GradeSettings {
 	bool lutEnabled = false;
 	/** @brief Apply the sRGB output transform after the LUT (the linear pipeline's last step). */
 	bool outputSrgb = true;
-	/** @brief Add the 4x4 ordered-dither threshold before the RGBA8 write (on by default). */
+	/** @brief Master switch for dithering; `false` disables it regardless of @ref ditherMode. */
 	bool dither = true;
+	/** @brief Dither pattern: ordered table (default) or deterministic blue-noise threshold. */
+	DitherMode ditherMode = DitherMode::Ordered;
 	/** @brief Film-grain amplitude in display-referred units; `0` disables it. */
 	float grain = 0.0f;
 	/** @brief Frame seed for the animated interleaved-gradient grain. */
@@ -147,8 +156,10 @@ private:
 		float grain = 0.0f;
 		/// @brief Animation frame for the interleaved-gradient grain hash.
 		float grainFrame = 0.0f;
+		/// @brief 0 ordered, 1 blue-noise threshold.
+		float ditherMode = 0.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding[3] { 0.0f, 0.0f, 0.0f };
+		float padding[2] { 0.0f, 0.0f };
 	};
 	static_assert(sizeof(Uniforms) == 48, "the grade block must stay one 48-byte uniform block");
 

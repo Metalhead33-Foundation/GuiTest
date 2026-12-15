@@ -24,8 +24,9 @@
  * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
  * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
  * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
- * comment. A skinned caster is also not here: `ShadowPass` draws a static mesh, and the palette
- * binding belongs to that pass's next step.
+ * comment. `ShadowPass` accepts a `skinned` flag and a palette overload for a hard-skinned
+ * caster; the shader module is `shadow_skinned.vert.hlsl`, which mirrors the forward skinned
+ * vertex path's palette binding at slot 0 of set 3.
  *
  * @section lte_shadow_map_reuse What this is built from
  *
@@ -53,6 +54,7 @@ namespace Lotte {
 namespace Gfx {
 
 struct FrameUniforms;
+class UploadedSkinPalette;
 
 /** @brief The light camera and depth map's shape. */
 struct DirectionalShadowMapDescription {
@@ -244,12 +246,16 @@ public:
 	 * @brief Records the pipeline and its uniform block.
 	 * @param factory Factory that records every create/destroy command.
 	 * @param pipeline Shader modules plus the caster's vertex layout.
+	 * @param skinned Declare the joint-palette storage buffer at slot 0 of set 3.
 	 * @return The pass.
 	 */
-	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline);
+	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline,
+			bool skinned = false);
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+	/** @brief Sets the floating-origin translation added back to local caster positions. */
+	void setWorldOrigin(const glm::vec3& origin) noexcept { worldOrigin_ = origin; }
 
 	/**
 	 * @brief Records one depth-only pass.
@@ -263,15 +269,43 @@ public:
 				const MeshView& mesh, const MeshDrawRange& range,
 				const RenderPassOptions& options = {});
 
+	/**
+	 * @brief Records one depth-only pass with a hard-skinned palette.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix.
+	 * @param mesh Skinned caster mesh (position, joints and weights).
+	 * @param range Submesh range to draw.
+	 * @param palette Uploaded joint palette; updated before the draw.
+	 * @param options Clear choices.
+	 * @throws std::logic_error When the pass is invalid or not created as skinned.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				UploadedSkinPalette& palette, const RenderPassOptions& options = {});
+
 private:
+	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
+			const MeshView& mesh, const MeshDrawRange& range,
+			UploadedSkinPalette* palette, const RenderPassOptions& options);
+
+	struct ShadowUniforms {
+		glm::mat4 lightViewProjection { 1.0f };
+		glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
+	};
+	static_assert(sizeof(ShadowUniforms) == 80,
+			"the shadow block must stay one 80-byte uniform block");
 	struct Layout;
 	ResourceFactory* factory_ = nullptr;
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
 	Buffer uniformBuffer_;
-	std::shared_ptr<glm::mat4> uniformData_;
+	std::shared_ptr<ShadowUniforms> uniformData_;
 	glm::mat4 lastViewProjection_ { 1.0f };
+	glm::vec3 worldOrigin_ { 0.0f };
+	glm::vec3 lastWorldOrigin_ { 0.0f };
 	bool hasUniform_ = false;
+	bool skinning_ = false;
+	Buffer paletteFallback_;
 };
 
 } // namespace Gfx

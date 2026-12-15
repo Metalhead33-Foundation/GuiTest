@@ -28,7 +28,8 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.environmentParameters == right.environmentParameters &&
 		left.pointViewProjection == right.pointViewProjection &&
 		left.pointShadowParameters == right.pointShadowParameters &&
-		left.alphaTestParameters == right.alphaTestParameters;
+		left.alphaTestParameters == right.alphaTestParameters &&
+		left.worldOrigin == right.worldOrigin;
 }
 
 /// @brief True when two surface blocks carry the same values.

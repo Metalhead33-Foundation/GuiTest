@@ -785,6 +785,18 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		chain.taa_ = TaaPass::create(factory, description.width, description.height,
 			description.taa, chain.conventions_);
 	}
+	if (description.wboitEnabled) {
+		chain.wboit_ = WboitPass::create(factory, description.width, description.height,
+			chain.conventions_);
+	}
+	if (description.dofEnabled) {
+		chain.dof_ = DofPass::create(factory, description.width, description.height,
+			description.dof, chain.conventions_);
+	}
+	if (description.motionBlurEnabled) {
+		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
+			description.motionBlur, chain.conventions_);
+	}
 	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
 									 description.bloom);
 	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
@@ -797,7 +809,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 
 void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
 	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
-	const glm::mat4& previousViewProjection)
+	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -842,6 +854,13 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		sceneColour = transmissionTarget_.colorImage().id();
 	}
 
+	// 0b1. Optional weighted-blended OIT resolve. The caller fills the pass-owned accumulation
+	// and revealage targets with transparent draws; this composites them over the opaque scene.
+	if (description_.wboitEnabled && wboit_.isValid()) {
+		wboit_.record(sceneColour);
+		sceneColour = wboit_.resultImage();
+	}
+
 	// 0b2. Optional bounded fog composite. It writes a separate scene target so the pass never
 	// samples the image it writes; the fogged colour feeds TAA and bloom.
 	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid()) {
@@ -860,6 +879,14 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		taa_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
 			previousViewProjection);
 		sceneColour = taa_.resultImage();
+	}
+	if (description_.dofEnabled && dof_.isValid()) {
+		dof_.record(sceneColour, scene_.depthImage().id());
+		sceneColour = dof_.resultImage();
+	}
+	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityTexture != 0) {
+		motionBlur_.record(sceneColour, velocityTexture);
+		sceneColour = motionBlur_.resultImage();
 	}
 
 	// 1. Bloom, from the (possibly AO-modulated, transmission-resolved and temporally resolved)
@@ -956,6 +983,19 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	}
 
 	FrameGraphResourceId sceneColourId = transmissionId;
+	if (description_.wboitEnabled) {
+		FrameGraphResourceDesc wboit;
+		wboit.name = "wboit";
+		wboit.kind = FrameGraphResourceKind::RenderTarget;
+		wboit.bytes = sceneBytes;
+		const FrameGraphResourceId wboitId = graph.declareResource(wboit);
+		FrameGraphPassDesc wboitPass;
+		wboitPass.name = "wboit";
+		wboitPass.reads = { sceneColourId };
+		wboitPass.writes = { wboitId };
+		graph.addPass(wboitPass);
+		sceneColourId = wboitId;
+	}
 	if (description_.fog.enabled) {
 		FrameGraphResourceDesc fog;
 		fog.name = "fog";
@@ -964,7 +1004,7 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		const FrameGraphResourceId fogId = graph.declareResource(fog);
 		FrameGraphPassDesc fogPass;
 		fogPass.name = "fog";
-		fogPass.reads = { transmissionId };
+		fogPass.reads = { sceneColourId };
 		fogPass.writes = { fogId };
 		graph.addPass(fogPass);
 		sceneColourId = fogId;
@@ -983,6 +1023,32 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		taaPass.writes = { taaId };
 		graph.addPass(taaPass);
 		bloomInputId = taaId;
+	}
+	if (description_.dofEnabled) {
+		FrameGraphResourceDesc dof;
+		dof.name = "dof";
+		dof.kind = FrameGraphResourceKind::RenderTarget;
+		dof.bytes = sceneBytes;
+		const FrameGraphResourceId dofId = graph.declareResource(dof);
+		FrameGraphPassDesc dofPass;
+		dofPass.name = "dof";
+		dofPass.reads = { bloomInputId };
+		dofPass.writes = { dofId };
+		graph.addPass(dofPass);
+		bloomInputId = dofId;
+	}
+	if (description_.motionBlurEnabled) {
+		FrameGraphResourceDesc motionBlur;
+		motionBlur.name = "motionblur";
+		motionBlur.kind = FrameGraphResourceKind::RenderTarget;
+		motionBlur.bytes = sceneBytes;
+		const FrameGraphResourceId motionBlurId = graph.declareResource(motionBlur);
+		FrameGraphPassDesc motionBlurPass;
+		motionBlurPass.name = "motionblur";
+		motionBlurPass.reads = { bloomInputId };
+		motionBlurPass.writes = { motionBlurId };
+		graph.addPass(motionBlurPass);
+		bloomInputId = motionBlurId;
 	}
 
 	FrameGraphPassDesc bloomPass;

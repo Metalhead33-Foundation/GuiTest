@@ -1,0 +1,78 @@
+#ifndef LTEDECALS_HPP
+#define LTEDECALS_HPP
+/**
+ * @file LteDecals.hpp
+ * @brief Projected decal seam: CPU local-space projection and the bounded decal pass.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief A projected decal's local-space frame. */
+struct DecalProjection {
+	bool valid = false;
+	glm::mat4 worldToDecal { 1.0f };
+	glm::vec3 centre { 0.0f };
+	glm::vec3 normal { 0.0f, 1.0f, 0.0f };
+	glm::vec2 halfExtent { 0.5f };
+	float depth = 0.5f;
+};
+
+/** @brief Builds a bounded box projection oriented to @p normal. */
+[[nodiscard]] MH_LOTTE_API DecalProjection projectDecal(const glm::vec3& centre,
+		const glm::vec3& normal, glm::vec2 halfExtent, float depth = 0.5f) noexcept;
+
+/** @brief World point to decal local coordinates; valid decals return `[-1, 1]` inside the box. */
+[[nodiscard]] MH_LOTTE_API glm::vec3 decalLocal(const DecalProjection& projection,
+		const glm::vec3& world) noexcept;
+
+/** @brief Records one fullscreen projected decal resolve into an `RGBA16F` target. */
+class MH_LOTTE_API DecalPass {
+public:
+	DecalPass();
+	~DecalPass();
+	DecalPass(const DecalPass&) = delete;
+	DecalPass& operator=(const DecalPass&) = delete;
+	DecalPass(DecalPass&&) noexcept;
+	DecalPass& operator=(DecalPass&&) noexcept;
+
+	[[nodiscard]] static DecalPass create(ResourceFactory& factory, std::uint16_t width,
+			std::uint16_t height, ClipSpaceConventions conventions = {});
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0 && result_.isValid(); }
+	[[nodiscard]] Kld::HandleId resultImage() const noexcept { return result_.colorImage().id(); }
+
+	/** @brief Records one projected decal over the scene colour into @ref resultImage. */
+	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
+			Kld::HandleId decalTexture, const glm::mat4& inverseViewProjection,
+			const DecalProjection& projection, float opacity = 1.0f, float fade = 0.1f);
+
+private:
+	struct Uniforms {
+		glm::mat4 inverseViewProjection { 1.0f };
+		glm::mat4 worldToDecal { 1.0f };
+		glm::fvec4 parameters { 1.0f, 0.1f, 0.0f, 0.0f };
+	};
+	static_assert(sizeof(Uniforms) == 144,
+			"the decal block must stay one 144-byte uniform block");
+
+	ResourceFactory* factory_ = nullptr;
+	Lotte::Pipeline pipeline_;
+	Sampler sampler_;
+	RenderTarget result_;
+	Buffer uniforms_;
+	std::shared_ptr<Uniforms> uniformData_;
+	ClipSpaceConventions conventions_;
+};
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTEDECALS_HPP

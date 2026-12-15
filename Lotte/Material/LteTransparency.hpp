@@ -201,6 +201,26 @@ inline void accumulateWeightedBlended(WeightedBlendedBuffer& buffer, const glm::
 	return glm::fvec4(colour, 1.0f - Elv::Util::clamp01(buffer.revealage));
 }
 
+/**
+ * @brief Composites a resolved WBOIT pixel over an opaque background.
+ * @param background Linear opaque scene colour.
+ * @param buffer The pixel's accumulated buffer.
+ * @return `mix(background, weightedColour, 1 - revealage)`; unchanged when empty.
+ *
+ * The resolve shader transcribes this same expression; keeping it here gives the tests an exact
+ * reference for the final blend rather than only for the divided colour.
+ */
+[[nodiscard]] inline glm::vec3 compositeWeightedBlended(const glm::vec3& background,
+		const WeightedBlendedBuffer& buffer) noexcept
+{
+	if (buffer.accumulation.a <= 1e-5f) {
+		return background;
+	}
+	const float alpha = 1.0f - Elv::Util::clamp01(buffer.revealage);
+	const glm::vec3 weighted = glm::fvec3(buffer.accumulation) / buffer.accumulation.a;
+	return glm::mix(background, weighted, alpha);
+}
+
 } // namespace Material
 } // namespace Lotte
 

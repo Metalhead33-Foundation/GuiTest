@@ -3,6 +3,7 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Elvavena/Util/Math/ElvDither.hpp>
+#include <Elvavena/Util/Math/ElvBlueNoise.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -109,10 +110,14 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 			colour = saturate(colour + glm::fvec3(offset));
 		}
 	}
-	if (dither) {
-		// The shader transcribes the same 4x4 table; `uint8_t` selects the 2047-denominator
-		// scaling the pixel path expects (`ElvDither.hpp`).
-		colour = Elv::Util::OrderedDither<std::uint8_t>::ditherUp(colour, pixel);
+	if (dither && ditherMode != DitherMode::Off) {
+		if (ditherMode == DitherMode::BlueNoise) {
+			colour = Elv::Util::BlueNoiseDither::ditherUp(colour, pixel);
+		} else {
+			// The shader transcribes the same 4x4 table; `uint8_t` selects the 2047-denominator
+			// scaling the pixel path expects (`ElvDither.hpp`).
+			colour = Elv::Util::OrderedDither<std::uint8_t>::ditherUp(colour, pixel);
+		}
 	}
 	return colour;
 }
@@ -169,6 +174,7 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 						 lastSettings_.lutEnabled != settings.lutEnabled ||
 						 lastSettings_.outputSrgb != settings.outputSrgb ||
 						 lastSettings_.dither != settings.dither ||
+						 lastSettings_.ditherMode != settings.ditherMode ||
 						 lastSettings_.grain != settings.grain ||
 						 lastSettings_.grainFrame != settings.grainFrame;
 	if (changed) {
@@ -179,7 +185,8 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->lutEnabled = settings.lutEnabled ? 1u : 0u;
 		uniformData_->flipV = conventions_.yDown() ? 0.0f : 1.0f;
 		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
-		uniformData_->dither = settings.dither ? 1.0f : 0.0f;
+		uniformData_->dither = (settings.dither && settings.ditherMode != DitherMode::Off) ? 1.0f : 0.0f;
+		uniformData_->ditherMode = settings.ditherMode == DitherMode::BlueNoise ? 1.0f : 0.0f;
 		uniformData_->grain = std::max(settings.grain, 0.0f);
 		uniformData_->grainFrame = float(settings.grainFrame);
 		// The block's bytes must outlive submission; createBuffer retains the payload for exactly

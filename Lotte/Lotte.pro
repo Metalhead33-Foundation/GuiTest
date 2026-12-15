@@ -60,6 +60,15 @@ SOURCES += \
     GFX/LteFroxelFog.cpp \
     GFX/LteTaa.cpp \
     GFX/LteBlur.cpp \
+    GFX/LteWboitPass.cpp \
+    GFX/LteDofPass.cpp \
+    GFX/LteMotionBlurPass.cpp \
+    GFX/LteParticles.cpp \
+    GFX/LteGpuCulling.cpp \
+    GFX/LteOcean.cpp \
+    GFX/LteProbeUpdate.cpp \
+    GFX/LteDecals.cpp \
+    GFX/LteBezier.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -125,6 +134,9 @@ SOURCES += \
     Gui/Controls/LteGroupBox.cpp \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
+    Material/LteAtmosphere.cpp \
+    Material/LteEnvironment.cpp \
+    Material/LteProbeGrid.cpp \
     Material/LteMaterialModel.cpp \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
@@ -176,6 +188,16 @@ HEADERS += \
     GFX/LteFroxelFog.hpp \
     GFX/LteTaa.hpp \
     GFX/LteBlur.hpp \
+    GFX/LteWboitPass.hpp \
+    GFX/LteDofPass.hpp \
+    GFX/LteMotionBlurPass.hpp \
+    GFX/LteParticles.hpp \
+    GFX/LteLod.hpp \
+    GFX/LteGpuCulling.hpp \
+    GFX/LteOcean.hpp \
+    GFX/LteProbeUpdate.hpp \
+    GFX/LteDecals.hpp \
+    GFX/LteBezier.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteRenderSurface.hpp \
     GFX/LteCamera.hpp \
@@ -254,6 +276,10 @@ HEADERS += \
     Material/LteMaterialSurface.hpp \
     Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
+    Material/LteAtmosphere.hpp \
+    Material/LteDetail.hpp \
+    Material/LteEnvironment.hpp \
+    Material/LteProbeGrid.hpp \
     Material/LteTransparency.hpp \
     Material/LteSurfaceScript.hpp \
     Procedural/LteGuiAtlas.hpp \

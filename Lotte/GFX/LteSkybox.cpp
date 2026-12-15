@@ -9,12 +9,15 @@ namespace Gfx {
 namespace {
 
 struct Layout {
-	std::array<Kld::SampledTextureBindingLayout, 1> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::TextureCube, 1,
 						   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+						   Kld::ShaderStage::Fragment },
 	} };
-	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+	std::array<Kld::SamplerBindingLayout, 2> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
@@ -55,6 +58,11 @@ SkyboxPass SkyboxPass::create(ResourceFactory& factory, ClipSpaceConventions con
 						2, nullptr, &layout->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
 					      Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.atmosphereSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+					      Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	static const std::array<std::uint8_t, 4> black { 0u, 0u, 0u, 255u };
+	pass.atmosphereFallback_.emplace(factory.createTexture2D(Kld::TextureFormat::RGBA8U,
+		1, 1, black.data()));
 	return pass;
 }
 
@@ -66,6 +74,7 @@ void SkyboxPass::prepare(const glm::mat4& inverseViewProjection, float intensity
 	uniformData_ = std::make_shared<SkyboxUniforms>();
 	uniformData_->inverseViewProjection = inverseViewProjection;
 	uniformData_->skyParameters.x = intensity;
+	uniformData_->atmosphereParameters = atmosphereState;
 	if (uniforms_.id() == 0) {
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
 						   Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
@@ -76,7 +85,27 @@ void SkyboxPass::prepare(const glm::mat4& inverseViewProjection, float intensity
 	}
 }
 
+void SkyboxPass::prepareAtmosphere(const glm::vec3& sunDirection, bool enabled) noexcept
+{
+	const glm::vec3 sun = glm::length(sunDirection) > 1e-6f
+		? glm::normalize(sunDirection) : glm::vec3(0.0f, 1.0f, 0.0f);
+	atmosphereState = glm::fvec4(enabled ? 1.0f : 0.0f, sun.x, sun.y, sun.z);
+	if (!uniformData_) {
+		return;
+	}
+	uniformData_->atmosphereParameters = atmosphereState;
+	if (uniforms_.id() != 0 && factory_ != nullptr) {
+		uniforms_.update(0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
+			uniformData_.get());
+	}
+}
+
 void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube)
+{
+	record(target, cube, 0);
+}
+
+void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::HandleId atmosphereLut)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SkyboxPass: the pass is invalid");
@@ -113,6 +142,12 @@ void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube)
 	commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { 0, cube, Kld::TextureBindingType::TextureCube } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	const Kld::HandleId atmosphere = atmosphereLut != 0
+		? atmosphereLut : atmosphereFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 1, atmosphere, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler,
+			{ .opBindSampler = { 1, atmosphereSampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 						   static_cast<std::uint32_t>(sizeof(SkyboxUniforms)) } } });

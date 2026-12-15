@@ -31,6 +31,7 @@
     column_major float4x4 pointViewProjection[6];
     float4 pointShadowParameters;
     float4 alphaTestParameters;
+    float4 worldOrigin; // xyz floating-origin translation added back to local positions
 };
 
 struct VsInput {
@@ -58,10 +59,11 @@ VsOutput main(VsInput input) {
     VsOutput output;
     // The camera's projection is already adapted to the backend's clip space and depth range
     // (`Gfx::Camera`), so clip space is `viewProjection * position` and nothing else.
-    output.position = mul(viewProjection, float4(input.position, 1.0));
+    const float3 world = input.position + worldOrigin.xyz;
+    output.position = mul(viewProjection, float4(world, 1.0));
     output.normal = input.normal;
     output.colour = input.colour;
-    output.worldPosition = input.position;
+    output.worldPosition = world;
     output.uv = input.uv;
     output.uv1 = input.uv1;
     output.tangent = input.tangent;

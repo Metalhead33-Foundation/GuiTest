@@ -366,6 +366,17 @@ public:
 	 */
 	[[nodiscard]] virtual glm::vec3 prefiltered(const glm::vec3& reflection,
 												float roughness) const = 0;
+	/**
+	 * @brief The split-sum BRDF pair for one `N·V` and roughness.
+	 * @param nDotV `clamp(N·V, 0, 1)`.
+	 * @param roughness Perceptual roughness in `[0, 1]`.
+	 * @return `(scale, bias)`; default uses the analytic fit from @ref integrateBrdf.
+	 */
+	[[nodiscard]] virtual glm::fvec2 brdf(float nDotV, float roughness) const noexcept
+	{
+		return integrateBrdf(nDotV, roughness);
+	}
+
 };
 
 /**
@@ -439,7 +450,7 @@ private:
 				 metallic);
 
 	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n);
-	const glm::fvec2 brdf = integrateBrdf(Elv::Util::clamp01(glm::dot(n, v)), material.roughness);
+	const glm::fvec2 brdf = environment.brdf(Elv::Util::clamp01(glm::dot(n, v)), material.roughness);
 	const glm::vec3 reflection = glm::reflect(-v, n);
 	const glm::vec3 specular =
 		environment.prefiltered(reflection, material.roughness) * (f0 * brdf.x + glm::vec3(brdf.y));

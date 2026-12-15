@@ -1,0 +1,159 @@
+#include <Lotte/GFX/LteMotionBlurPass.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+
+namespace Lotte {
+namespace Gfx {
+namespace {
+
+void setTargetViewport(CommandBuffer& commands, const RenderTarget& target,
+		const ClipSpaceConventions& conventions)
+{
+	const float height = static_cast<float>(target.height());
+	const PixelRect viewport = conventions.halRect(
+		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
+	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
+		0.0f, 1.0f);
+}
+
+glm::fvec3 sampleBilinear(std::span<const glm::fvec3> colour, std::uint32_t width,
+		std::uint32_t height, glm::fvec2 uv)
+{
+	const float x = std::clamp(uv.x, 0.0f, 1.0f) * float(width) - 0.5f;
+	const float y = std::clamp(uv.y, 0.0f, 1.0f) * float(height) - 0.5f;
+	const int x0 = std::clamp(static_cast<int>(std::floor(x)), 0, int(width) - 1);
+	const int y0 = std::clamp(static_cast<int>(std::floor(y)), 0, int(height) - 1);
+	const int x1 = std::min(x0 + 1, int(width) - 1);
+	const int y1 = std::min(y0 + 1, int(height) - 1);
+	const float fx = std::clamp(x - float(x0), 0.0f, 1.0f);
+	const float fy = std::clamp(y - float(y0), 0.0f, 1.0f);
+	const auto at = [&](int px, int py) {
+		return colour[std::size_t(py) * width + std::size_t(px)];
+	};
+	return glm::mix(glm::mix(at(x0, y0), at(x1, y0), fx),
+		glm::mix(at(x0, y1), at(x1, y1), fx), fy);
+}
+
+struct Layout {
+	std::array<Kld::SampledTextureBindingLayout, 2> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+	} };
+	Kld::PipelineBindingLayout binding {};
+	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
+};
+
+} // namespace
+
+glm::fvec3 motionBlurPixel(std::span<const glm::fvec3> colour,
+		std::span<const glm::fvec2> velocity, std::uint32_t width, std::uint32_t height,
+		std::uint32_t x, std::uint32_t y, const MotionBlurSettings& settings)
+{
+	if (width == 0 || height == 0 || colour.size() < std::size_t(width) * height
+		|| velocity.size() < std::size_t(width) * height)
+		return glm::fvec3(0.0f);
+	const std::uint32_t cx = std::min(x, width - 1u);
+	const std::uint32_t cy = std::min(y, height - 1u);
+	const std::size_t index = std::size_t(cy) * width + cx;
+	glm::fvec2 pixelVelocity = velocity[index] * settings.scale * glm::fvec2(width, height);
+	const float maxPixels = std::max(settings.maxVelocityPixels, 0.0f);
+	const float length = glm::length(pixelVelocity);
+	if (length > maxPixels && length > 1e-6f)
+		pixelVelocity *= maxPixels / length;
+	if (glm::dot(pixelVelocity, pixelVelocity) <= 1e-10f)
+		return colour[index];
+	const int taps = std::clamp(static_cast<int>(settings.samples), 1, 32);
+	const glm::fvec2 origin = glm::fvec2(float(cx) + 0.5f, float(cy) + 0.5f)
+		/ glm::fvec2(width, height);
+	const glm::fvec2 delta = pixelVelocity / glm::fvec2(width, height);
+	glm::fvec3 sum(0.0f);
+	for (int tap = 0; tap < taps; ++tap) {
+		const float t = taps > 1 ? float(tap) / float(taps - 1) : 0.5f;
+		sum += sampleBilinear(colour, width, height, origin + delta * (t - 0.5f));
+	}
+	return sum / float(taps);
+}
+
+MotionBlurPass::MotionBlurPass() = default;
+MotionBlurPass::~MotionBlurPass() = default;
+MotionBlurPass::MotionBlurPass(MotionBlurPass&&) noexcept = default;
+MotionBlurPass& MotionBlurPass::operator=(MotionBlurPass&&) noexcept = default;
+
+MotionBlurPass MotionBlurPass::create(ResourceFactory& factory, std::uint16_t width,
+		std::uint16_t height, const MotionBlurSettings& settings,
+		ClipSpaceConventions conventions)
+{
+	if (width == 0 || height == 0)
+		throw std::invalid_argument("MotionBlurPass: the target extent is zero");
+	MotionBlurPass pass;
+	pass.factory_ = &factory;
+	pass.settings_ = settings;
+	pass.conventions_ = conventions;
+	auto layout = std::make_shared<Layout>();
+	layout->binding.sampledTextures = layout->textures.data();
+	layout->binding.sampledTextureCount = static_cast<std::uint32_t>(layout->textures.size());
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
+	layout->binding.uniformBuffers = layout->uniforms.data();
+	layout->binding.uniformBufferCount = static_cast<std::uint32_t>(layout->uniforms.size());
+	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
+	const EmbeddedShader& fragment = embeddedShader("motion_blur.frag");
+	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
+	layout->binaries[1] = Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words,
+		fragment.wordCount };
+	factory.retain(layout);
+	pass.pipeline_ = factory.createPipeline("LotteMotionBlur", layout->binaries.data(), 2, nullptr,
+		&layout->binding);
+	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+		Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	RenderTargetDescription description;
+	description.width = width;
+	description.height = height;
+	description.colorFormat = Kld::TextureFormat::RGBA16F;
+	description.depth = false;
+	description.mipLevels = 1;
+	description.sampleable = true;
+	pass.result_ = RenderTarget::create(factory, description);
+	pass.uniformData_ = std::make_shared<Uniforms>();
+	pass.uniformData_->parameters = glm::fvec4(settings.scale, settings.maxVelocityPixels,
+		float(std::min<std::uint32_t>(settings.samples, 32u)),
+		conventions.yDown() ? 1.0f : 0.0f);
+	pass.uniformData_->texelSize = glm::fvec4(1.0f / float(width), 1.0f / float(height),
+		0.0f, 0.0f);
+	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
+	return pass;
+}
+
+void MotionBlurPass::record(Kld::HandleId sceneColor, Kld::HandleId velocityTexture)
+{
+	if (!isValid() || factory_ == nullptr)
+		throw std::logic_error("MotionBlurPass: the pass is invalid");
+	CommandBuffer& commands = factory_->commands();
+	RenderPassScope scope = result_.beginPass(commands);
+	setTargetViewport(commands, result_, conventions_);
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 1, velocityTexture, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+			static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
+}
+
+} // namespace Gfx
+} // namespace Lotte

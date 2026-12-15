@@ -68,6 +68,7 @@ HEADERS += \
     Util/Containers/ElvContinuousIterator.hpp \
     Util/Core/ElvDeferStack.hpp \
     Util/Math/ElvDither.hpp \
+    Util/Math/ElvBlueNoise.hpp \
     Util/Containers/ElvDoubleBufferedVector.hpp \
     Util/Core/ElvDynamicLib.hpp \
     Util/Math/ElvEdgeFunction.hpp \

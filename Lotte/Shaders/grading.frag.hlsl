@@ -20,9 +20,9 @@ cbuffer GradeConstants : register(b0) {
     float dither;         // 24: 1 applies the 4x4 ordered-dither threshold
     float grain;          // 28: film-grain amplitude, 0 disables
     float grainFrame;     // 32: frame seed for the interleaved-gradient grain
-    float gradePadding0;  // 36
-    float gradePadding1;  // 40
-    float gradePadding2;  // 44
+    float ditherMode;     // 36: 0 ordered table, 1 blue-noise threshold
+    float gradePadding0;  // 40
+    float gradePadding1;  // 44
 };                        // 48 bytes, matching GradeSettings' uniform block
 
 struct VsOutput {
@@ -77,6 +77,19 @@ float3 orderedDither(float3 colour, int2 pixel) {
     };
     const float threshold = table[pixel.y % 4][pixel.x % 4] / 2047.0;
     return saturate(colour + threshold);
+}
+
+// Blue-noise-style threshold, mirroring `Elv::Util::BlueNoiseDither`.
+float blueNoiseThreshold(int2 pixel) {
+    const float inner = 0.06711056 * float(pixel.x) + 0.00583715 * float(pixel.y);
+    const float wrapped = inner - floor(inner);
+    const float value = 52.9829189 * wrapped;
+    return value - floor(value);
+}
+
+float3 blueNoiseDither(float3 colour, int2 pixel) {
+    const float offset = (blueNoiseThreshold(pixel) - 0.5) / 255.0;
+    return saturate(colour + offset);
 }
 
 // Mirrors `Material::interleavedGradientNoise`: a deterministic animated [0, 1) hash.
@@ -144,7 +157,11 @@ float4 main(VsOutput input) : SV_Target {
         colour = filmGrain(colour, int2(input.position.xy), uint(grainFrame + 0.5), grain);
     }
     if (dither > 0.5) {
-        colour = orderedDither(colour, int2(input.position.xy));
+        if (ditherMode > 0.5) {
+            colour = blueNoiseDither(colour, int2(input.position.xy));
+        } else {
+            colour = orderedDither(colour, int2(input.position.xy));
+        }
     }
     return float4(colour, 1.0);
 }

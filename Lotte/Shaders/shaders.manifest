@@ -31,6 +31,7 @@ lambert.vert        hlsl      vertex     main   lambert.vert.hlsl
 lambert_skinned.vert hlsl     vertex     main   lambert_skinned.vert.hlsl
 lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
 shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
+shadow_skinned.vert hlsl      vertex     main   shadow_skinned.vert.hlsl
 shadow.frag         hlsl      fragment   main   shadow.frag.hlsl
 bloom.prefilter     hlsl      fragment   main   bloom_prefilter.frag.hlsl
 bloom.downsample    hlsl      fragment   main   bloom_downsample.frag.hlsl
@@ -42,6 +43,16 @@ blur.frag           hlsl      fragment   main   blur.frag.hlsl
 ssr.frag            hlsl      fragment   main   ssr.frag.hlsl
 fog.frag            hlsl      fragment   main   fog.frag.hlsl
 transmission.resolve hlsl     fragment   main   transmission.frag.hlsl
+wboit.resolve       hlsl      fragment   main   wboit_resolve.frag.hlsl
+dof.frag            hlsl      fragment   main   dof.frag.hlsl
+motion_blur.frag    hlsl      fragment   main   motion_blur.frag.hlsl
+particles.comp      hlsl      compute    main   particles.comp.hlsl
+particles.vert      hlsl      vertex     main   particles.vert.hlsl
+particles.frag      hlsl      fragment   main   particles.frag.hlsl
+gpu_cull.comp       hlsl      compute    main   gpu_cull.comp.hlsl
+ocean.comp          hlsl      compute    main   ocean.comp.hlsl
+probe_update.comp   hlsl      compute    main   probe_update.comp.hlsl
+decal.frag          hlsl      fragment   main   decal.frag.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.frag           hlsl      fragment   main   ssao.frag.hlsl

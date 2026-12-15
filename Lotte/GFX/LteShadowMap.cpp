@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
@@ -204,8 +205,12 @@ struct ShadowPass::Layout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
 	Kld::UniformBufferBindingLayout uniformBuffers[1] {
-		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(ShadowPass::ShadowUniforms)),
 										  Kld::ShaderStage::Vertex }
+	};
+	Kld::StorageBufferBindingLayout palette {
+		0, static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::StorageAccess::ReadOnly,
+		Kld::ShaderStage::Vertex
 	};
 	Kld::PipelineBindingLayout binding {};
 };
@@ -215,7 +220,7 @@ ShadowPass::~ShadowPass() = default;
 ShadowPass::ShadowPass(ShadowPass&&) noexcept = default;
 ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 
-ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline)
+ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
@@ -223,16 +228,25 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 	ShadowPass pass;
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
+	pass.skinning_ = skinned;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers;
 	layout->binding.uniformBufferCount = 1;
+	if (skinned) {
+		layout->binding.storageBuffers = &layout->palette;
+		layout->binding.storageBufferCount = 1;
+	}
 	factory.retain(layout);
 	pass.pipelineHandle_ = factory.createPipeline("LotteShadowPass", layout->binaries.data(),
 		static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
 		&layout->binding);
+	if (skinned) {
+		pass.paletteFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
+	}
 	return pass;
 }
 
@@ -240,8 +254,28 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 						const MeshView& mesh, const MeshDrawRange& range,
 						const RenderPassOptions& options)
 {
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options);
+}
+
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						UploadedSkinPalette& palette, const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, &palette, options);
+}
+
+void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						UploadedSkinPalette* palette, const RenderPassOptions& options)
+{
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ShadowPass: the pass is invalid");
+	}
+	if (palette != nullptr && !skinning_) {
+		throw std::logic_error("ShadowPass: the pipeline was not created for skinning");
+	}
+	if (palette != nullptr && !palette->isValid()) {
+		throw std::logic_error("ShadowPass: the skin palette has no storage buffer");
 	}
 	if (!mesh.isValid() || range.indexCount == 0) {
 		return;
@@ -250,12 +284,20 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 		throw std::invalid_argument("ShadowPass: the target has no depth attachment");
 	}
 	CommandBuffer& commands = factory_->commands();
-	if (!hasUniform_ || lastViewProjection_ != lightViewProjection) {
-		uniformData_ = std::make_shared<glm::mat4>(lightViewProjection);
-		uniformBuffer_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(glm::mat4)),
+	if (!hasUniform_ || lastViewProjection_ != lightViewProjection
+		|| lastWorldOrigin_ != worldOrigin_) {
+		uniformData_ = std::make_shared<ShadowUniforms>();
+		uniformData_->lightViewProjection = lightViewProjection;
+		uniformData_->worldOrigin = glm::fvec4(worldOrigin_, 0.0f);
+		uniformBuffer_ = factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(ShadowUniforms)),
 			Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 		lastViewProjection_ = lightViewProjection;
+		lastWorldOrigin_ = worldOrigin_;
 		hasUniform_ = true;
+	}
+	if (palette != nullptr) {
+		palette->recordUpdate(commands);
 	}
 
 	RenderPassScope pass = target.beginPass(commands, options);
@@ -269,7 +311,16 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniformBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(
-												   sizeof(glm::mat4)) } } });
+												   sizeof(ShadowUniforms)) } } });
+	if (skinning_) {
+		const Kld::HandleId paletteBuffer = palette != nullptr
+			? palette->bufferHandle() : paletteFallback_.id();
+		const std::uint32_t paletteBytes = palette != nullptr
+			? palette->sizeBytes() : static_cast<std::uint32_t>(sizeof(glm::mat4));
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+						{ .opBindStorageBuffer = { 0, paletteBuffer, 0, paletteBytes,
+												   Kld::StorageAccess::ReadOnly } } });
+	}
 	Lotte::Gfx::recordDraw(commands, mesh, range);
 }
 
