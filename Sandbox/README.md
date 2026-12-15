@@ -851,11 +851,19 @@ opened directly by the font loader.
 - `bProceduralMaterial` (default `false`) runs the procedural material compute pass and its
   texture-pack pass each frame, then binds the generated base-colour, metallic-roughness, normal,
   occlusion and emissive textures to the scene's forward draws. `sProceduralRecipe` selects
-  `wood` (default), `brick`, `marble`, `granite`, `sand`, `snow` or `water`, and `uProceduralSize`
-  sets the generated texture edge (default 128, minimum 16). The passes are recorded before the
-  scene render pass; the compute sample buffer is packed into `RGBA16F` storage images. Capture
-  with `Sandbox/headless/procedural_material.json` after setting those keys in
-  `overwrite/config.ini`.
+  `wood` (default), `brick`, `marble`, `granite`, `sand`, `snow`, `water` or `terrain`, and
+  `uProceduralSize` sets the generated texture edge (default 128, minimum 16). The `terrain`
+  recipe uses `TerrainMaterialPass`, a synthetic elevation field and sand/dirt/snow layers.
+  Captures: `Sandbox/headless/procedural_material.json` and `procedural_terrain.json`.
+- `bIconCompute` (default `false`) makes the F3 nested panel present the full compute icon
+  compositor (`IconGpuRenderer`): flat/material fills, whole-stack shadows/glow, patterns,
+  extrusion and the ray-cast stone cube. `sIconStyle` selects `cube` (default) or `flat`, and
+  `uIconSize` sets the icon canvas edge (default 128). Capture with
+  `Sandbox/headless/icon_compute.json`.
+- `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
+  depth-of-field stages in `HdrChainDescription`; capture with
+  `Sandbox/headless/post_effects.json`. Motion blur still needs a Sandbox velocity-texture
+  producer, and the fog stage has a separate runtime issue so it is not exposed from Sandbox yet.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses

@@ -29,9 +29,10 @@ struct IconGpuRasterParams {
 	glm::fvec4 parameters { 0.0f, 0.0f, 1.0f, 0.0f }; // texelW, texelH, scale, grow
 	glm::fvec4 extra { 0.25f, 0.0f, 0.0f, 1.0f }; // msdfTrust, outW, outH, distanceRange
 	glm::uvec4 flags { 0u, 0u, 0u, 0u }; // invert, format, payloadW, payloadH
+	glm::uvec4 payloadOffset { 0u, 0u, 0u, 0u }; // texel offset into the shared payload
 };
-static_assert(sizeof(IconGpuRasterParams) == 80,
-		"IconGpuRasterParams must match the 80-byte HLSL block");
+static_assert(sizeof(IconGpuRasterParams) == 96,
+		"IconGpuRasterParams must match the 96-byte HLSL block");
 
 /** @brief Painter parameters, matching `IconPaintParams` (224 bytes). */
 struct IconGpuPaintParams {

@@ -591,15 +591,17 @@ stays a caller-supplied elevation composition on the CPU (the elevation field is
 data, not a shader constant).
 
 **Texture and compute consumers.** `ProceduralMaterialTextures` runs `procedural_material_pack.comp.hlsl`
-over the sample buffer and produces the five `MaterialTextureHandles` images; `TerrainMaterialPass`
-composes packed layers against a caller-owned elevation buffer; `IconComputePass` records the SDF
-rasteriser and the bounded icon face painter; and the Sandbox enables the material texture override
-through `[Graphics] bProceduralMaterial` / `sProceduralRecipe` / `uProceduralSize` with a
-`Sandbox/headless/procedural_material.json` capture script.
+over the sample buffer and produces the five `MaterialTextureHandles` images, while
+`ProceduralMaterialCache` reuses identical sets; `TerrainMaterialPass` composes packed layers against
+a caller-owned elevation buffer; `IconGpuRenderer` (`LteIconGpuRenderer.*`) runs the full compute icon
+compositor and ray-cast stone cube, with `IconComputePass` kept as the bounded seam; and Sandbox
+exposes `bProceduralMaterial` / `sProceduralRecipe` / `uProceduralSize`, `bIconCompute` / `sIconStyle`
+/ `uIconSize`, and the existing `bWboit` / `bDof` post toggles with headless captures.
 
-**What is still a gap:** the full icon compositor (whole-stack blur/shadow/glow, extrusion, material
-fill and ray-cast cube) is still CPU-side; terrain/icon compute passes still lack Sandbox toggles and
-captures. Those are recorded in `docs/graphics/RENDERING_ROADMAP.md` §11.
+**What is still a gap:** a custom `SurfaceMaterial` callback has no GPU recipe (built-in
+`IconMaterial` recipes are GPU-evaluated; custom callbacks need pre-baking or the CPU path); motion
+blur still needs a Sandbox velocity-texture producer. Those are recorded in
+`docs/graphics/RENDERING_ROADMAP.md` §11.
 
 ## 10. What is tested
 

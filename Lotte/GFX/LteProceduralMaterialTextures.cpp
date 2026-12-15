@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <array>
+#include <cstring>
 #include <stdexcept>
 
 namespace Lotte {
@@ -80,6 +81,26 @@ MaterialTextureHandles ProceduralMaterialTextures::handles() const noexcept
 	result.normal = normal_.id();
 	result.occlusion = occlusion_.id();
 	result.emissive = emissive_.id();
+	return result;
+}
+
+ProceduralMaterialTextures& ProceduralMaterialCache::acquire(ResourceFactory& factory,
+		const Lotte::Procedural::ProceduralMaterialParams& params)
+{
+	const std::uint32_t width = params.recipeAndSize.y;
+	const std::uint32_t height = params.recipeAndSize.z;
+	if (width == 0 || height == 0 || width > 0xFFFFu || height > 0xFFFFu)
+		throw std::invalid_argument("ProceduralMaterialCache: invalid texture extent");
+	for (std::unique_ptr<Entry>& entry : entries_) {
+		if (std::memcmp(&entry->params, &params, sizeof(params)) == 0)
+			return entry->textures;
+	}
+	auto entry = std::make_unique<Entry>();
+	entry->params = params;
+	entry->textures = ProceduralMaterialTextures::create(factory,
+		static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height));
+	ProceduralMaterialTextures& result = entry->textures;
+	entries_.push_back(std::move(entry));
 	return result;
 }
 

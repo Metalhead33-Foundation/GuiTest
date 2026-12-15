@@ -1,4 +1,5 @@
 #include "GameSystem.hpp"
+#include "IconGpuView.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include "Headless.hpp"
 #include "Log.hpp"
@@ -1703,13 +1704,31 @@ void GameSystem::ensureNestedPreview()
 	if (nestedPanel || !kaldi || !guiScene || !guiRenderer) {
 		return;
 	}
-	Sandbox::SceneView scene = Sandbox::SceneView::create(*kaldi, 320u, 200u);
-	if (!scene.isValid()) {
-		Sandbox::log("Nested surface: %s", scene.error().c_str());
-		return;
+	const bool iconCompute = config.getBool("Graphics", "bIconCompute", false);
+	if (iconCompute) {
+		const std::uint32_t iconSize = config.getUInteger("Graphics", "uIconSize", 128);
+		const std::string styleName { config.getString("Graphics", "sIconStyle", "cube") };
+		const Lotte::Procedural::IconStyle style = styleName == "flat"
+			? Lotte::Procedural::IconStyle::Flat : Lotte::Procedural::IconStyle::Cube;
+		std::shared_ptr<Sandbox::IconGpuView> icon = Sandbox::IconGpuView::create(*kaldi,
+			iconSize, style);
+		if (!icon || !icon->isValid()) {
+			Sandbox::log("Nested icon surface: %s", icon ? icon->error().c_str()
+				: "creation failed");
+			return;
+		}
+		nestedScene = icon;
+	} else {
+		Sandbox::SceneView scene = Sandbox::SceneView::create(*kaldi, 320u, 200u);
+		if (!scene.isValid()) {
+			Sandbox::log("Nested surface: %s", scene.error().c_str());
+			return;
+		}
+		nestedScene = std::make_shared<Sandbox::SceneView>(std::move(scene));
 	}
-	nestedScene = std::make_shared<Sandbox::SceneView>(std::move(scene));
 	nestedView = std::make_shared<Sandbox::RenderSurfaceView>(nestedScene);
+	if (iconCompute)
+		nestedView->setAutoResize(false);
 	nestedPanel = std::make_shared<Lotte::Gui::GroupBox>();
 	nestedPanel->setTheme(theme.get());
 	nestedPanel->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(true);
@@ -1727,7 +1746,8 @@ void GameSystem::ensureNestedPreview()
 	guiScene->setCanvasRect(*nestedView, inner);
 	guiScene->addWidget(nestedPanel);
 	nestedPanel->setHidden(true);
-	Sandbox::log("Nested surface ready: F3 shows the offscreen floor panel");
+	Sandbox::log("Nested surface ready: F3 shows the %s panel",
+		iconCompute ? "GPU icon compute" : "offscreen floor");
 }
 
 void GameSystem::toggleNestedPreview()
@@ -1831,10 +1851,14 @@ bool GameSystem::startScene(const std::string& sceneName)
 		} else if (antialiasName != "off" && antialiasName != "none")
 			Sandbox::log("Unknown [Graphics] sAntiAliasing '%s'; using off", antialiasName.c_str());
 		const bool hashedAlpha = config.getBool("Graphics", "bHashedAlpha", false);
-		const bool proceduralMaterial = config.getBool("Graphics", "bProceduralMaterial", false);
+		const bool proceduralEnabled = config.getBool("Graphics", "bProceduralMaterial", false);
 		const std::uint32_t proceduralSize = config.getUInteger("Graphics", "uProceduralSize", 128);
 		const std::string proceduralRecipe { config.getString("Graphics", "sProceduralRecipe",
 			"wood") };
+		const bool proceduralTerrain = proceduralEnabled && proceduralRecipe == "terrain";
+		const bool proceduralMaterial = proceduralEnabled || proceduralTerrain;
+		const bool wboit = config.getBool("Graphics", "bWboit", false);
+		const bool dof = config.getBool("Graphics", "bDof", false);
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -1856,7 +1880,8 @@ bool GameSystem::startScene(const std::string& sceneName)
 				Lotte::Procedural::woodStyle(Lotte::Procedural::WoodSpecies::Oak, 7u));
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
-			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams);
+			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
+			proceduralTerrain, wboit, dof);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

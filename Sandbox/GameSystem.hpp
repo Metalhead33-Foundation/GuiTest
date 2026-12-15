@@ -245,7 +245,7 @@ private:
 	/// @brief Display name of the currently selected/loading scene.
 	std::string sceneTitle_ = "Sponza Demo";
 	/// @brief A small offscreen scene used by the F3 nested-surface demo.
-	std::shared_ptr<Sandbox::SceneView> nestedScene;
+	std::shared_ptr<Lotte::Gfx::RenderSurface> nestedScene;
 	/// @brief The GUI view that presents @ref nestedScene.
 	std::shared_ptr<Sandbox::RenderSurfaceView> nestedView;
 	/// @brief The panel that frames @ref nestedView; hiding it hides the whole demo.

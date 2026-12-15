@@ -149,6 +149,28 @@ TEST_CASE("The procedural sample buffer packs into forward material textures",
 	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 2u);
 }
 
+TEST_CASE("The procedural material cache reuses identical texture sets",
+		  "[procedural][materials][gpu]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::ProceduralMaterialCache cache;
+	const ProceduralMaterialParams first = withExtent(proceduralParamsForSand(7u), 16u, 16u);
+	Lotte::Gfx::ProceduralMaterialTextures& a = cache.acquire(factory, first);
+	const Lotte::Gfx::MaterialTextureHandles handlesA = a.handles();
+	Lotte::Gfx::ProceduralMaterialTextures& b = cache.acquire(factory, first);
+	CHECK(&a == &b);
+	CHECK(cache.size() == 1u);
+	CHECK(b.handles().baseColour == handlesA.baseColour);
+	const ProceduralMaterialParams second = withExtent(proceduralParamsForSand(8u), 16u, 16u);
+	cache.acquire(factory, second);
+	CHECK(cache.size() == 2u);
+	const ProceduralMaterialParams invalid = withExtent(proceduralParamsForSand(9u), 0u, 16u);
+	CHECK_THROWS(cache.acquire(factory, invalid));
+	cache.clear();
+	CHECK(cache.size() == 0u);
+}
+
 TEST_CASE("GPU terrain layers reproduce the CPU terrain blend", "[procedural][materials][terrain]")
 {
 	TerrainGpuParams params;

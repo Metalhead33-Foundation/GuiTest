@@ -72,6 +72,7 @@ SOURCES += \
     GFX/LteProceduralMaterialTextures.cpp \
     Procedural/LteMaterialGpu.cpp \
     Procedural/LteIconGpu.cpp \
+    Procedural/LteIconGpuRenderer.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -205,6 +206,7 @@ HEADERS += \
     GFX/LteProceduralMaterialTextures.hpp \
     Procedural/LteMaterialGpu.hpp \
     Procedural/LteIconGpu.hpp \
+    Procedural/LteIconGpuRenderer.hpp \
     GFX/LteRenderTarget.hpp \
     GFX/LteRenderSurface.hpp \
     GFX/LteCamera.hpp \

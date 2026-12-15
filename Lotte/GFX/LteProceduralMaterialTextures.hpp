@@ -14,10 +14,12 @@
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -60,6 +62,29 @@ private:
 	Image emissive_;
 	Buffer settings_;
 	std::shared_ptr<glm::fvec4> settingsData_;
+};
+
+/** @brief Keyed cache of packed procedural material texture sets. */
+class MH_LOTTE_API ProceduralMaterialCache {
+public:
+	ProceduralMaterialCache() = default;
+	ProceduralMaterialCache(const ProceduralMaterialCache&) = delete;
+	ProceduralMaterialCache& operator=(const ProceduralMaterialCache&) = delete;
+	ProceduralMaterialCache(ProceduralMaterialCache&&) noexcept = default;
+	ProceduralMaterialCache& operator=(ProceduralMaterialCache&&) noexcept = default;
+
+	/** @brief Returns the existing texture set for @p params or creates it once. */
+	ProceduralMaterialTextures& acquire(ResourceFactory& factory,
+			const Lotte::Procedural::ProceduralMaterialParams& params);
+	[[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+	void clear() noexcept { entries_.clear(); }
+
+private:
+	struct Entry {
+		Lotte::Procedural::ProceduralMaterialParams params;
+		ProceduralMaterialTextures textures;
+	};
+	std::vector<std::unique_ptr<Entry>> entries_;
 };
 
 } // namespace Gfx

@@ -58,6 +58,26 @@ procedural_material_pack.comp hlsl compute main procedural_material_pack.comp.hl
 terrain_material.comp hlsl compute main terrain_material.comp.hlsl
 icon_sdf_raster.comp hlsl compute main icon_sdf_raster.comp.hlsl
 icon_paint.comp hlsl compute main icon_paint.comp.hlsl
+icon_field_ops.comp hlsl compute main icon_field_ops.comp.hlsl
+icon_context.comp hlsl compute main icon_context.comp.hlsl
+icon_blur.comp hlsl compute main icon_blur.comp.hlsl
+icon_coverage.comp hlsl compute main icon_coverage.comp.hlsl
+icon_shift.comp hlsl compute main icon_shift.comp.hlsl
+icon_edt.comp hlsl compute main icon_edt.comp.hlsl
+icon_composite.comp hlsl compute main icon_composite.comp.hlsl
+icon_material_eval.comp hlsl compute main icon_material_eval.comp.hlsl
+icon_layer_paint.comp hlsl compute main icon_layer_paint.comp.hlsl
+icon_resolve.comp hlsl compute main icon_resolve.comp.hlsl
+icon_resolve_linear.comp hlsl compute main icon_resolve_linear.comp.hlsl
+icon_cube_face.comp hlsl compute main icon_cube_face.comp.hlsl
+icon_cube_dish_merge.comp hlsl compute main icon_cube_dish_merge.comp.hlsl
+icon_cube_emblem.comp hlsl compute main icon_cube_emblem.comp.hlsl
+icon_cube_emblem_glow.comp hlsl compute main icon_cube_emblem_glow.comp.hlsl
+icon_cube_raycast.comp hlsl compute main icon_cube_raycast.comp.hlsl
+icon_cube_halo.comp hlsl compute main icon_cube_halo.comp.hlsl
+icon_clear.comp hlsl compute main icon_clear.comp.hlsl
+icon_normals_prep.comp hlsl compute main icon_normals_prep.comp.hlsl
+icon_clear4.comp hlsl compute main icon_clear4.comp.hlsl
 
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.frag           hlsl      fragment   main   ssao.frag.hlsl

@@ -12,13 +12,13 @@ float iconChannel(float4 texel, uint channel) {
     return texel.w;
 }
 
-float4 iconFetch(int x, int y, int width, int height) {
+float4 iconFetch(int x, int y, int width, int height, uint offset) {
     const uint cx = uint(clamp(x, 0, width - 1));
     const uint cy = uint(clamp(y, 0, height - 1));
-    return payload[cy * uint(width) + cx];
+    return payload[offset + cy * uint(width) + cx];
 }
 
-float iconBilinear(uint channel, float2 texel, int width, int height) {
+float iconBilinear(uint channel, float2 texel, int width, int height, uint offset) {
     const float x = clamp(texel.x, 0.0, float(width));
     const float y = clamp(texel.y, 0.0, float(height));
     const float localX = x - 0.5;
@@ -27,10 +27,10 @@ float iconBilinear(uint channel, float2 texel, int width, int height) {
     const int y0 = int(floor(localY));
     const float weightX = localX - float(x0);
     const float weightY = localY - float(y0);
-    const float v00 = iconChannel(iconFetch(x0, y0, width, height), channel);
-    const float v10 = iconChannel(iconFetch(x0 + 1, y0, width, height), channel);
-    const float v01 = iconChannel(iconFetch(x0, y0 + 1, width, height), channel);
-    const float v11 = iconChannel(iconFetch(x0 + 1, y0 + 1, width, height), channel);
+    const float v00 = iconChannel(iconFetch(x0, y0, width, height, offset), channel);
+    const float v10 = iconChannel(iconFetch(x0 + 1, y0, width, height, offset), channel);
+    const float v01 = iconChannel(iconFetch(x0, y0 + 1, width, height, offset), channel);
+    const float v11 = iconChannel(iconFetch(x0 + 1, y0 + 1, width, height, offset), channel);
     return lerp(lerp(v00, v10, weightX), lerp(v01, v11, weightX), weightY);
 }
 
@@ -45,15 +45,16 @@ float2 iconSample(float2 texel, IconRasterParams params) {
     const float outY = max(max(-texel.y, texel.y - float(height)), 0.0);
     const float range = max(params.extra.w, 1.0e-6);
     const float outside = sqrt(outX * outX + outY * outY) / range;
+    const uint offset = params.payloadOffset.x;
     if (params.flags.y == 0u) {
-        const float value = iconBilinear(0u, texel, width, height);
+        const float value = iconBilinear(0u, texel, width, height, offset);
         result = float2(value, value);
     } else {
-        const float red = iconBilinear(0u, texel, width, height);
-        const float green = iconBilinear(1u, texel, width, height);
-        const float blue = iconBilinear(2u, texel, width, height);
+        const float red = iconBilinear(0u, texel, width, height, offset);
+        const float green = iconBilinear(1u, texel, width, height, offset);
+        const float blue = iconBilinear(2u, texel, width, height, offset);
         const float median = max(min(red, green), min(max(red, green), blue));
-        const float alpha = iconBilinear(3u, texel, width, height);
+        const float alpha = iconBilinear(3u, texel, width, height, offset);
         result.y = alpha;
         result.x = abs(median - alpha) > params.extra.x ? alpha : median;
     }

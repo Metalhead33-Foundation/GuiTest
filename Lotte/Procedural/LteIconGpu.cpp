@@ -80,6 +80,7 @@ IconGpuRasterParams makeIconRasterParams(const IconLayerSpec& layer,
 	params.flags = glm::uvec4(layer.style.invert ? 1u : 0u,
 		layer.field.format == IconSdfFormat::MsdfaRgba8 ? 1u : 0u,
 		layer.field.width, layer.field.height);
+	params.payloadOffset = glm::uvec4(0u);
 	return params;
 }
 
@@ -283,7 +284,7 @@ struct RasterLayout {
 	std::array<Kld::StorageBufferBindingLayout, 3> storage { {
 		Kld::StorageBufferBindingLayout { 0, 16, Kld::StorageAccess::ReadOnly,
 			Kld::ShaderStage::Compute },
-		Kld::StorageBufferBindingLayout { 1, 80, Kld::StorageAccess::ReadOnly,
+		Kld::StorageBufferBindingLayout { 1, 96, Kld::StorageAccess::ReadOnly,
 			Kld::ShaderStage::Compute },
 		Kld::StorageBufferBindingLayout { 2, 8, Kld::StorageAccess::ReadWrite,
 			Kld::ShaderStage::Compute },

@@ -7,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/Procedural/LteIconGpu.hpp>
+#include <Lotte/Procedural/LteIconGpuRenderer.hpp>
+#include <Lotte/Procedural/LteIconGlyphs.hpp>
 #include <algorithm>
 #include <vector>
 
@@ -139,4 +141,66 @@ TEST_CASE("The icon compute pass records raster and paint dispatches",
 	CHECK(Lotte::Gfx::embeddedShader("icon_paint.comp").stage == Kld::ShaderStage::Compute);
 	IconComputePass small = IconComputePass::create(factory, 8, 8, 4);
 	CHECK_THROWS(small.recordRasterise(commands, view, raster));
+}
+
+TEST_CASE("The full icon compositor records flat, material and cube stages",
+		  "[procedural][icon][gpu]")
+{
+	IconSdfRasterSettings rasterSettings;
+	rasterSettings.size = 32;
+	rasterSettings.padding = 4;
+	rasterSettings.supersample = 1;
+	rasterSettings.format = IconSdfFormat::MsdfaRgba8;
+	const IconSdfImage plateImage = rasteriseIconShape(
+		iconGlyphShape(IconGlyph::Octagon, 0.94f), rasterSettings);
+	const IconSdfImage glyphImage = rasteriseIconShape(
+		iconGlyphShape(IconGlyph::Star5, 0.64f), rasterSettings);
+	REQUIRE(plateImage.isValid());
+	REQUIRE(glyphImage.isValid());
+	IconRenderSettings settings = iconRenderSettings(IconStyle::Flat);
+	settings.size = 64;
+	settings.seed = 7;
+	IconSpec spec;
+	spec.palette = iconPalette(IconPaletteName::Crimson);
+	IconLayerSpec plate;
+	plate.field = plateImage.view();
+	plate.role = IconLayerRole::Plate;
+	plate.scale = 1.0f;
+	plate.style = iconTexturedLayerStyle(IconLayerRole::Plate, spec.palette, settings,
+		IconMaterial::Stone, 7u);
+	IconLayerSpec glyph;
+	glyph.field = glyphImage.view();
+	glyph.role = IconLayerRole::Glyph;
+	glyph.scale = 1.0f;
+	glyph.style = iconTexturedLayerStyle(IconLayerRole::Glyph, spec.palette, settings,
+		IconMaterial::Gold, 7u);
+	spec.layers = { plate, glyph };
+
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(IconGpuRenderer::create(factory, 0));
+	IconGpuRenderer renderer = IconGpuRenderer::create(factory, 64, 32, 8, 65536);
+	REQUIRE(renderer.isValid());
+	CHECK(renderer.presentImage() != 0);
+	renderer.record(commands, spec, settings);
+	std::vector<Kld::GfxOp> flatOps;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&flatOps](const auto& vec) { flatOps.assign(vec.begin(), vec.end()); });
+	CHECK(countOps(flatOps, Kld::Opcode::DispatchCompute) > 20u);
+	CHECK(countOps(flatOps, Kld::Opcode::BindStorageImage) >= 1u);
+	CHECK(countOps(flatOps, Kld::Opcode::BindComputePipeline) > 5u);
+
+	Lotte::CommandBuffer cubeCommands;
+	Lotte::Gfx::ResourceFactory cubeFactory(cubeCommands);
+	IconGpuRenderer cubeRenderer = IconGpuRenderer::create(cubeFactory, 64, 32, 8, 65536);
+	settings.style = IconStyle::Cube;
+	settings.faceResolution = 32;
+	cubeRenderer.record(cubeCommands, spec, settings);
+	std::vector<Kld::GfxOp> cubeOps;
+	cubeCommands.getCommandBuffer().onWriteBuffer(
+		[&cubeOps](const auto& vec) { cubeOps.assign(vec.begin(), vec.end()); });
+	CHECK(countOps(cubeOps, Kld::Opcode::DispatchCompute) > 60u);
+	CHECK(countOps(cubeOps, Kld::Opcode::BindStorageImage) >= 1u);
+	CHECK(Lotte::Gfx::embeddedShader("icon_layer_paint.comp").stage == Kld::ShaderStage::Compute);
+	CHECK(Lotte::Gfx::embeddedShader("icon_cube_raycast.comp").stage == Kld::ShaderStage::Compute);
 }

@@ -275,6 +275,15 @@ struct IconLayerStyle {
 	 */
 	SurfaceMaterial material;
 	/**
+	 * @brief Built-in material recipe that produced @ref material, or `-1` for a custom callable.
+	 *
+	 * Compute icon rendering evaluates the built-in recipes directly; a custom `SurfaceMaterial`
+	 * has no GPU recipe and must be pre-baked or rendered through the CPU path.
+	 */
+	int materialRecipe = -1;
+	/** @brief Seed used for @ref materialRecipe; `0` means the settings seed. */
+	std::uint32_t materialSeed = 0;
+	/**
 	 * @brief Weight of the material's micro-height in the surface normal; `0` flattens it.
 	 *
 	 * The micro-height is what makes a stone face read as stone: its slope tilts the normal

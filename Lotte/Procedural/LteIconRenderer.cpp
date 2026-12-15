@@ -885,6 +885,8 @@ IconLayerStyle iconTexturedLayerStyle(IconLayerRole role, const IconPalette& pal
 	style.fill = IconFillMode::Material;
 	style.material =
 		iconSurfaceMaterial(material, palette, settings.size, seed != 0 ? seed : settings.seed);
+	style.materialRecipe = static_cast<int>(material);
+	style.materialSeed = seed != 0 ? seed : settings.seed;
 	// A material answers its own albedo, so the palette reaches it as a tint. White keeps a
 	// stone grey and a gold gold; a caller that wants a blue-grey stone passes the tone.
 	style.materialTint = glm::fvec3(1.0f);

@@ -412,7 +412,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	std::uint32_t textureLimit, const SceneDescription& scene,
 	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa,
 	bool proceduralMaterial, std::uint32_t proceduralSize,
-	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams)
+	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
+	bool proceduralTerrain, bool wboit, bool dof)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -421,21 +422,45 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->antialias_ = antialias;
 	view->hashedAlpha_ = hashedAlpha;
 	view->taa_ = taa;
-	view->proceduralMaterial_ = proceduralMaterial;
+	view->proceduralMaterial_ = proceduralMaterial || proceduralTerrain;
+	view->proceduralTerrain_ = proceduralTerrain;
 	view->proceduralSize_ = std::max(16u, proceduralSize);
 	view->proceduralParams_ = proceduralParams;
 	view->proceduralParams_.recipeAndSize.y = view->proceduralSize_;
 	view->proceduralParams_.recipeAndSize.z = view->proceduralSize_;
 	if (view->proceduralMaterial_) {
-		view->proceduralPass_ = Lotte::Procedural::ProceduralMaterialPass::create(context.resources(),
-			view->proceduralSize_, view->proceduralSize_);
+		if (view->proceduralTerrain_) {
+			view->terrainPass_ = Lotte::Procedural::TerrainMaterialPass::create(
+				context.resources(), view->proceduralSize_, view->proceduralSize_, 4u);
+			view->terrainParams_.blendWidth = 0.35f;
+			view->terrainParams_.layers = {
+				{ Lotte::Procedural::proceduralParamsForSand(3u), 0.35f },
+				{ Lotte::Procedural::proceduralParamsForDirt(5u), 0.68f },
+				{ Lotte::Procedural::proceduralParamsForSnow(9u), 10.0f } };
+			view->terrainElevation_.resize(std::size_t(view->proceduralSize_)
+				* view->proceduralSize_);
+			for (std::uint32_t y = 0; y < view->proceduralSize_; ++y) {
+				for (std::uint32_t x = 0; x < view->proceduralSize_; ++x) {
+					const float u = float(x) / float(std::max(1u, view->proceduralSize_ - 1u));
+					const float v = float(y) / float(std::max(1u, view->proceduralSize_ - 1u));
+					view->terrainElevation_[std::size_t(y) * view->proceduralSize_ + x] =
+						0.58f + 0.28f * std::sin(u * 6.2831853f * 1.5f)
+						* std::cos(v * 6.2831853f * 1.2f) + 0.10f * std::sin((u + v) * 9.0f);
+				}
+			}
+		} else {
+			view->proceduralPass_ = Lotte::Procedural::ProceduralMaterialPass::create(
+				context.resources(), view->proceduralSize_, view->proceduralSize_);
+		}
 		view->proceduralTextures_ = Lotte::Gfx::ProceduralMaterialTextures::create(
 			context.resources(), std::uint16_t(view->proceduralSize_),
 			std::uint16_t(view->proceduralSize_));
-		view->proceduralReady_ = view->proceduralPass_.isValid()
-			&& view->proceduralTextures_.isValid();
+		view->proceduralReady_ = !view->proceduralTerrain_
+			? (view->proceduralPass_.isValid() && view->proceduralTextures_.isValid())
+			: (view->terrainPass_.isValid() && view->proceduralTextures_.isValid());
 		Sandbox::log("Procedural material: %s at %u px%s",
-			view->proceduralReady_ ? "compute pack enabled" : "pass creation failed",
+			view->proceduralReady_ ? (view->proceduralTerrain_
+				? "terrain compute pack enabled" : "compute pack enabled") : "pass creation failed",
 			view->proceduralSize_, view->proceduralReady_ ? "" : " (using scene textures)");
 	}
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
@@ -471,6 +496,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.bias = view->aoBias_;
 	hdrDescription.ao.worldRadius = view->aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
+	hdrDescription.wboitEnabled = wboit;
+	hdrDescription.dofEnabled = dof;
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
 	if (!view->hdr_ || !view->hdr_->isValid()) {
@@ -2293,6 +2320,10 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.ao.bias = aoBias_;
 	hdrDescription.ao.worldRadius = aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
+	if (hdr_) {
+		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
+		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
+	}
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
 	if (!hdr_ || !hdr_->isValid())
@@ -2342,8 +2373,13 @@ void GltfSceneView::render()
 		return;
 	if (proceduralReady_) {
 		Lotte::CommandBuffer& commands = context_->resources().commands();
-		proceduralPass_.record(commands, proceduralParams_);
-		proceduralTextures_.recordPack(commands, proceduralPass_.outputBuffer());
+		if (proceduralTerrain_) {
+			terrainPass_.record(commands, terrainParams_, terrainElevation_);
+			proceduralTextures_.recordPack(commands, terrainPass_.outputBuffer());
+		} else {
+			proceduralPass_.record(commands, proceduralParams_);
+			proceduralTextures_.recordPack(commands, proceduralPass_.outputBuffer());
+		}
 	}
 	Lotte::Gfx::Camera camera(context_->resources().conventions());
 	const glm::fvec3 eye = camera_->position;

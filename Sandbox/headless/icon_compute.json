@@ -1,0 +1,10 @@
+{
+    "//": "GPU icon compute capture: enable [Graphics] bIconCompute=true (and optionally sIconStyle=flat|cube, uIconSize) in overwrite/config.ini, press F3 to open the icon surface, capture and quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/icon_compute.json --out /tmp/icon-compute",
+    "steps": [
+        { "wait": 20 },
+        { "press": "f3" },
+        { "wait": 8 },
+        { "frame": "icon_compute" },
+        { "quit": true }
+    ]
+}

@@ -49,6 +49,7 @@ SOURCES += main.cpp sandbox.cpp \
     GuiScene.cpp \
     Headless.cpp \
     IconDemo.cpp \
+    IconGpuView.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
@@ -84,6 +85,7 @@ HEADERS += sandbox.hpp \
     GuiScene.hpp \
     Headless.hpp \
     IconDemo.hpp \
+    IconGpuView.hpp \
     Log.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \

@@ -143,6 +143,9 @@ public:
 	 * @param proceduralMaterial Run the procedural material compute and texture-pack passes.
 	 * @param proceduralSize Procedural texture edge in pixels; clamped to at least 16.
 	 * @param proceduralParams Packed procedural recipe/style used when @p proceduralMaterial is set.
+	 * @param proceduralTerrain Compose the procedural material from `TerrainMaterialPass` layers.
+	 * @param wboit Enable the weighted-blended OIT resolve stage.
+	 * @param dof Enable the bounded depth-of-field stage.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -151,7 +154,8 @@ public:
 		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa,
 		bool hashedAlpha = false, bool taa = false, bool proceduralMaterial = false,
 		std::uint32_t proceduralSize = 128u,
-		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {});
+		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
+		bool proceduralTerrain = false, bool wboit = false, bool dof = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -263,7 +267,11 @@ private:
 	Lotte::Procedural::ProceduralMaterialPass proceduralPass_;
 	Lotte::Gfx::ProceduralMaterialTextures proceduralTextures_;
 	Lotte::Procedural::ProceduralMaterialParams proceduralParams_ {};
+	Lotte::Procedural::TerrainMaterialPass terrainPass_;
+	Lotte::Procedural::TerrainGpuParams terrainParams_ {};
+	std::vector<float> terrainElevation_;
 	bool proceduralMaterial_ = false;
+	bool proceduralTerrain_ = false;
 	bool proceduralReady_ = false;
 	std::uint32_t proceduralSize_ = 128u;
 	Lotte::Texture skyCube_;
