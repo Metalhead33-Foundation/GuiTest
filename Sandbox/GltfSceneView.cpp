@@ -261,7 +261,7 @@ void applyMaterialState(Lotte::CommandBuffer& commands,
 	Kld::OpSetRasterizerState raster {};
 	raster.cullMode = state.cull;
 	raster.frontFace = frontFace;
-	raster.polygonMode = Kld::PolygonMode::Fill;
+	raster.polygonMode = state.wireframe ? Kld::PolygonMode::Line : Kld::PolygonMode::Fill;
 	commands.push({ Kld::Opcode::SetRasterizerState,
 		{ .opSetRasterizerState = raster } });
 

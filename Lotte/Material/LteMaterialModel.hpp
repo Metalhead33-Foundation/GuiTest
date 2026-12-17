@@ -6,10 +6,11 @@
  *        render state, and the resolved state a pipeline actually needs.
  *
  * Lotte has exactly **one** material model. glTF materials
- * ([`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp)) and Lotte surface scripts
- * ([`LteSurfaceScript.hpp`](LteSurfaceScript.hpp)) are two *border* dialects that both
+ * ([`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp)), Assimp materials
+ * ([`LteAssimpMaterial.hpp`](../Asset/LteAssimpMaterial.hpp)) and Lotte surface scripts
+ * ([`LteSurfaceScript.hpp`](LteSurfaceScript.hpp)) are three *border* dialects that all
  * produce a @ref Lotte::Material::MaterialDescription; nothing downstream ever sees a
- * glTF JSON object or a script line again. That is the rule
+ * glTF JSON object, an Assimp property or a script line again. That is the rule
  * [`docs/PROCEDURAL.md`](../../docs/PROCEDURAL.md) §1 states - a string exists at the file
  * boundary, a struct and an enum exist everywhere else.
  *
@@ -79,6 +80,21 @@ enum class AlphaMode : std::uint8_t {
 	Blend   ///< Alpha is blended; the default state disables depth writes.
 };
 
+/** @brief Shading model a material was authored for (the legacy/glTF bridge vocabulary). */
+enum class ShadingModel : std::uint8_t {
+	Flat,          ///< Faceted diffuse-only shading.
+	Gouraud,       ///< Per-vertex diffuse shading.
+	Phong,         ///< Per-pixel Phong shading.
+	Blinn,         ///< Blinn-Phong shading.
+	Toon,          ///< Quantised / comic shading.
+	OrenNayar,     ///< Rough diffuse shading.
+	Minnaert,      ///< Minnaert rough diffuse shading.
+	CookTorrance,  ///< Cook-Torrance microfacet shading.
+	Unlit,         ///< No lighting (`aiShadingMode_NoShading`).
+	Fresnel,       ///< Fresnel-weighted shading.
+	Pbr            ///< Physically based metallic-roughness shading.
+};
+
 /** @brief Where a material sits in the frame's draw order. */
 enum class RenderQueue : std::uint8_t {
 	Opaque,      ///< Depth-tested, depth-writing geometry.
@@ -107,11 +123,27 @@ enum class TextureSlot : std::uint8_t {
 	Anisotropy,         ///< `KHR_materials_anisotropy` `anisotropyTexture`; RG direction, B strength.
 	Specular,           ///< `KHR_materials_specular` `specularTexture`; A factor.
 	SpecularColour,     ///< `KHR_materials_specular` `specularColorTexture`; sRGB RGB.
-	MultiscatterColour  ///< `KHR_materials_scatter` `multiscatterColorTexture`; sRGB RGB.
+	MultiscatterColour, ///< `KHR_materials_scatter` `multiscatterColorTexture`; sRGB RGB.
+	Ambient,            ///< Legacy ambient texture stack (`aiTextureType_AMBIENT`).
+	Shininess,          ///< Legacy glossiness/specular-exponent texture stack.
+	Opacity,            ///< Legacy opacity texture stack.
+	Displacement,       ///< Legacy displacement texture stack.
+	Lightmap,           ///< Legacy lightmap texture stack.
+	Reflection,         ///< Legacy reflection texture stack.
+	Unknown             ///< An unspecified legacy texture stack (`aiTextureType_UNKNOWN`).
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 19;
+inline constexpr std::size_t TextureSlotCount = 26;
+
+/**
+ * @brief Number of leading @ref TextureSlot entries the forward shader's uniform block carries.
+ *
+ * The first 19 slots (the glTF PBR set) map to the forward-pass uniform rows and bindings; the
+ * seven legacy slots after them are carried by the material model and `.lss`, and a future pass
+ * can bind them without changing the existing layout.
+ */
+inline constexpr std::size_t MaterialUniformSlotCount = 19;
 
 /** @brief Name of one @ref TextureSlot; the inverse of @ref parseTextureSlot. */
 MH_LOTTE_API std::string_view textureSlotName(TextureSlot slot);
@@ -130,6 +162,70 @@ MH_LOTTE_API bool parseTextureSlot(std::string_view name, TextureSlot& slot);
  * @return A human-readable channel contract for the slot.
  */
 MH_LOTTE_API std::string_view textureSlotChannelContract(TextureSlot slot);
+
+/** @brief Legacy texture-stack combination operation (`AI_MATKEY_TEXOP`). */
+enum class TextureOp : std::uint8_t {
+	Multiply,   ///< T = T1 * T2
+	Add,        ///< T = T1 + T2
+	Subtract,   ///< T = T1 - T2
+	Divide,     ///< T = T1 / T2
+	SmoothAdd,  ///< T = (T1 + T2) - (T1 * T2)
+	SignedAdd   ///< T = T1 + (T2 - 0.5)
+};
+
+/** @brief How a texture stack computes its UV coordinates (`AI_MATKEY_MAPPING`). */
+enum class TextureMapping : std::uint8_t {
+	Uv,       ///< Explicit UV channel (`aiTextureMapping_UV`).
+	Sphere,   ///< Spherical projection.
+	Cylinder, ///< Cylindrical projection.
+	Box,      ///< Cubic projection.
+	Plane,    ///< Planar projection.
+	Other     ///< Unspecified mapping.
+};
+
+/** @brief Miscellaneous per-texture flags (`AI_MATKEY_TEXFLAGS`). */
+enum class TextureFlag : std::uint8_t {
+	Invert = 1u << 0,      ///< Invert the texture's components (`1 - c`).
+	UseAlpha = 1u << 1,    ///< The texture's alpha channel is used.
+	IgnoreAlpha = 1u << 2  ///< The texture's alpha channel is ignored.
+};
+
+/// @brief Bitmask of @ref TextureFlag values.
+using TextureFlags = std::uint32_t;
+
+/**
+ * @brief Returns the bit of one texture flag.
+ * @param flag Flag to convert.
+ * @return The mask with exactly that bit set.
+ */
+constexpr TextureFlags textureFlag(TextureFlag flag) noexcept
+{
+	return static_cast<TextureFlags>(flag);
+}
+
+/** @brief Name of one @ref ShadingModel; the inverse of @ref parseShadingModel. */
+MH_LOTTE_API std::string_view shadingModelName(ShadingModel model);
+
+/** @brief Parses one @ref ShadingModel name. */
+MH_LOTTE_API bool parseShadingModel(std::string_view name, ShadingModel& model);
+
+/** @brief Name of one @ref TextureOp; the inverse of @ref parseTextureOp. */
+MH_LOTTE_API std::string_view textureOpName(TextureOp op);
+
+/** @brief Parses one @ref TextureOp name. */
+MH_LOTTE_API bool parseTextureOp(std::string_view name, TextureOp& op);
+
+/** @brief Name of one @ref TextureMapping; the inverse of @ref parseTextureMapping. */
+MH_LOTTE_API std::string_view textureMappingName(TextureMapping mapping);
+
+/** @brief Parses one @ref TextureMapping name. */
+MH_LOTTE_API bool parseTextureMapping(std::string_view name, TextureMapping& mapping);
+
+/** @brief Name of one @ref TextureFlag; the inverse of @ref parseTextureFlag. */
+MH_LOTTE_API std::string_view textureFlagName(TextureFlag flag);
+
+/** @brief Parses one @ref TextureFlag name. */
+MH_LOTTE_API bool parseTextureFlag(std::string_view name, TextureFlag& flag);
 
 /**
  * @brief The dielectric reflectance at normal incidence, glTF's 4 % default.
@@ -360,6 +456,8 @@ struct RenderState {
 	std::int16_t queueOffset = 0;
 	/// @brief Whether fog is applied to this material.
 	bool fog = true;
+	/// @brief Whether the surface is rasterised as wireframe (`AI_MATKEY_ENABLE_WIREFRAME`).
+	bool wireframe = false;
 
 	/// @brief Value-compares every field.
 	bool operator==(const RenderState&) const = default;
@@ -418,8 +516,18 @@ struct TextureBinding {
 	std::uint32_t texture = NoIndex;
 	/// @brief Which `TEXCOORD_n` set the texture samples.
 	std::uint32_t texCoord = 0;
-	/// @brief Normal scale or occlusion strength; `1` for the slots that do not use it.
+	/// @brief Binding strength: normal/occlusion scale, or the legacy `TEXBLEND` factor.
 	float factor = 1.0f;
+	/// @brief Stack index (`AI_MATKEY_TEXTURE(t, n)`); `0` for the primary binding.
+	std::uint32_t stack = 0;
+	/// @brief Legacy stack combination operation (`AI_MATKEY_TEXOP`).
+	TextureOp op = TextureOp::Multiply;
+	/// @brief Legacy UV generation mode (`AI_MATKEY_MAPPING`).
+	TextureMapping mapping = TextureMapping::Uv;
+	/// @brief Axis local-space projection coordinates are built around (`AI_MATKEY_TEXMAP_AXIS`).
+	glm::vec3 mappingAxis { 0.0f, 1.0f, 0.0f };
+	/// @brief Legacy per-texture flags (`AI_MATKEY_TEXFLAGS`).
+	TextureFlags flags = 0;
 	/// @brief Per-binding UV transform.
 	UvTransform transform;
 	/**
@@ -434,6 +542,14 @@ struct TextureBinding {
 
 	/// @brief True when a texture is bound.
 	[[nodiscard]] bool isBound() const noexcept { return texture != NoIndex; }
+};
+
+/** @brief One additional texture-stack layer for a slot (Assimp stack index `n > 0`). */
+struct TextureLayer {
+	/// @brief Slot this layer belongs to.
+	TextureSlot slot = TextureSlot::BaseColour;
+	/// @brief The layer's binding; @ref TextureBinding::stack carries its stack index.
+	TextureBinding binding;
 };
 
 
@@ -610,6 +726,22 @@ struct MaterialDescription {
 	float normalScale = 1.0f;
 	/// @brief Occlusion strength (`occlusionTexture.strength`).
 	float occlusionStrength = 1.0f;
+	/// @brief Legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`).
+	glm::vec3 ambientColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`).
+	glm::vec3 specularColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy transparent colour (`AI_MATKEY_COLOR_TRANSPARENT`).
+	glm::vec3 transparentColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflective colour (`AI_MATKEY_COLOR_REFLECTIVE`).
+	glm::vec3 reflectiveColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflectivity scale (`AI_MATKEY_REFLECTIVITY`).
+	float reflectivity = 0.0f;
+	/// @brief Legacy Phong specular exponent (`AI_MATKEY_SHININESS`).
+	float shininess = 0.0f;
+	/// @brief Legacy specular strength multiplier (`AI_MATKEY_SHININESS_STRENGTH`).
+	float shininessStrength = 1.0f;
+	/// @brief Shading model the asset was authored for.
+	ShadingModel shadingModel = ShadingModel::Pbr;
 	/// @brief Parallax/displacement height scale; `0` is a flat surface.
 	///
 	/// Our own input rather than a glTF one: glTF has no height convention, and the two techniques
@@ -724,6 +856,8 @@ struct MaterialDescription {
 	RenderState state;
 	/// @brief One binding per @ref TextureSlot, indexed by its value.
 	std::array<TextureBinding, TextureSlotCount> textures {};
+	/// @brief Additional texture-stack layers beyond each slot's primary binding.
+	std::vector<TextureLayer> textureLayers;
 	/// @brief Rendering passes, in draw order; a glTF material has exactly one.
 	std::vector<MaterialStage> stages;
 

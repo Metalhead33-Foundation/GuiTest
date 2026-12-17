@@ -472,6 +472,17 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.state.fog = enabled;
 		return;
 	}
+	if (matches(tokens[0], options, "wireframe")) {
+		if (!need(1))
+			return;
+		bool enabled = false;
+		if (!parseBool(arguments[0].text, enabled)) {
+			fail("expected on or off, found '" + arguments[0].text + "'");
+			return;
+		}
+		script.state.wireframe = enabled;
+		return;
+	}
 	if (matches(tokens[0], options, "editorImage", "qer_editorimage")) {
 		if (!need(1))
 			return;
@@ -485,6 +496,11 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			!number(2, script.baseColourFactor.b))
 			return;
 		if (arguments.size() > 3 && !number(3, script.baseColourFactor.a))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "opacity")) {
+		if (!need(1) || !number(0, script.baseColourFactor.a))
 			return;
 		return;
 	}
@@ -523,7 +539,61 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			return;
 		return;
 	}
-	// The glTF extension parameters (§5.2). One directive per family, positional arguments, and
+	// Legacy Phong/Blinn surface fields (the Assimp border, §5.2). They are first-class model
+	// fields rather than importer-only values so `.lss` and the material description carry them.
+	if (matches(tokens[0], options, "ambient")) {
+		if (!need(3) || !number(0, script.ambientColour.r) || !number(1, script.ambientColour.g)
+			|| !number(2, script.ambientColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "specularColour")) {
+		if (!need(3) || !number(0, script.specularColour.r) || !number(1, script.specularColour.g)
+			|| !number(2, script.specularColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "transparent", "transparentColour")) {
+		if (!need(3) || !number(0, script.transparentColour.r)
+			|| !number(1, script.transparentColour.g)
+			|| !number(2, script.transparentColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "reflective", "reflectiveColour")) {
+		if (!need(3) || !number(0, script.reflectiveColour.r)
+			|| !number(1, script.reflectiveColour.g)
+			|| !number(2, script.reflectiveColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "reflectivity")) {
+		if (!need(1) || !number(0, script.reflectivity))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "shininess")) {
+		if (!need(1) || !number(0, script.shininess))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "shininessStrength")) {
+		if (!need(1) || !number(0, script.shininessStrength))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "shadingModel")) {
+		if (!need(1))
+			return;
+		ShadingModel model;
+		if (!parseShadingModel(arguments[0].text, model)) {
+			fail("unknown shading model '" + arguments[0].text + "'");
+			return;
+		}
+		script.shadingModel = model;
+		return;
+	}
+	// The glTF extension parameters (§5.1). One directive per family, positional arguments, and
 	// only the ones the extension actually has - a script that says nothing about clearcoat writes
 	// a material without one, exactly like an asset that never mentioned it.
 	if (matches(tokens[0], options, "clearcoat")) {
@@ -925,9 +995,61 @@ void parseTextureSlotDirective(SurfaceScript& script, TextureBinding& binding,
 		binding.transform.enabled = true;
 		return;
 	}
-	if (matches(tokens[0], options, "factor")) {
+	if (matches(tokens[0], options, "factor") || matches(tokens[0], options, "textureBlend") || matches(tokens[0], options, "texBlend")) {
 		if (!need(1) || !number(0, binding.factor))
 			return;
+		return;
+	}
+	if (matches(tokens[0], options, "textureOp") || matches(tokens[0], options, "texOp")) {
+		if (!need(1))
+			return;
+		TextureOp op;
+		if (!parseTextureOp(arguments[0].text, op)) {
+			fail("unknown texture operation '" + arguments[0].text + "'");
+			return;
+		}
+		binding.op = op;
+		return;
+	}
+	if (matches(tokens[0], options, "textureMapping") || matches(tokens[0], options, "texMapping") || matches(tokens[0], options, "mapping")) {
+		if (!need(1))
+			return;
+		TextureMapping mapping;
+		if (!parseTextureMapping(arguments[0].text, mapping)) {
+			fail("unknown texture mapping '" + arguments[0].text + "'");
+			return;
+		}
+		binding.mapping = mapping;
+		return;
+	}
+	if (matches(tokens[0], options, "mappingAxis") || matches(tokens[0], options, "texMapAxis")) {
+		if (!need(3) || !number(0, binding.mappingAxis.x)
+			|| !number(1, binding.mappingAxis.y) || !number(2, binding.mappingAxis.z))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "texFlags") || matches(tokens[0], options, "textureFlags")) {
+		if (!need(1))
+			return;
+		for (const Token& argument : arguments) {
+			TextureFlag flag;
+			if (!parseTextureFlag(argument.text, flag)) {
+				fail("unknown texture flag '" + argument.text + "'");
+				return;
+			}
+			binding.flags |= textureFlag(flag);
+		}
+		return;
+	}
+	if (matches(tokens[0], options, "stack")) {
+		if (!need(1))
+			return;
+		int value = 0;
+		if (!parseInt(arguments[0].text, value) || value < 0) {
+			fail("stack needs a non-negative integer");
+			return;
+		}
+		binding.stack = static_cast<std::uint32_t>(value);
 		return;
 	}
 	sink.report(line, "unknown texture slot directive '" + tokens[0].text + "'");
@@ -939,10 +1061,11 @@ void parseTextureSlotDirective(SurfaceScript& script, TextureBinding& binding,
  * `{`/`}` are the only structural tokens, so a three-case enum is the whole grammar.
  */
 enum class Scope : std::uint8_t {
-	Top,         ///< Between surfaces.
-	Surface,     ///< Inside a surface block.
-	Stage,       ///< Inside a stage block.
-	TextureSlot  ///< Inside a named texture-slot block.
+	Top,          ///< Between surfaces.
+	Surface,      ///< Inside a surface block.
+	Stage,        ///< Inside a stage block.
+	TextureSlot,  ///< Inside a named texture-slot block.
+	TextureLayer  ///< Inside an additional texture-stack layer block.
 };
 
 } // namespace
@@ -979,11 +1102,14 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 	std::uint32_t currentSurface = NoIndex;
 	std::uint32_t currentStage = NoIndex;
 	std::uint32_t currentSlot = NoIndex;
+	std::uint32_t currentLayer = NoIndex;
 
 	/// A block keyword seen on its own line, waiting for the `{` on the next one.
-	enum class Pending : std::uint8_t { None, Surface, Stage, TextureSlot };
+	enum class Pending : std::uint8_t { None, Surface, Stage, TextureSlot, TextureLayer };
 	Pending pending = Pending::None;
 	std::string pendingName;
+	std::uint32_t pendingStack = 0;
+	bool pendingIsLayer = false;
 	std::size_t pendingLine = 0;
 
 	const auto openSurface = [&](std::string name, std::size_t atLine) {
@@ -1004,19 +1130,32 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 		currentStage = static_cast<std::uint32_t>(surfaces[currentSurface].stages.size() - 1);
 		scope = Scope::Stage;
 	};
-	const auto openSlot = [&](const std::string& slotName, std::size_t atLine) {
+	const auto openSlot = [&](const std::string& slotName, bool isLayer, std::uint32_t stack,
+							  std::size_t atLine) {
 		if (scope != Scope::Surface) {
 			sink.report(atLine, "a textureSlot may only appear inside a surface");
 			return;
 		}
 		TextureSlot slot {};
+		currentSlot = NoIndex;
+		currentLayer = NoIndex;
 		if (!parseTextureSlot(slotName, slot)) {
 			sink.report(atLine, "unknown texture slot '" + slotName + "'");
-			currentSlot = NoIndex;
-		} else {
-			currentSlot = static_cast<std::uint32_t>(slot);
+			scope = isLayer ? Scope::TextureLayer : Scope::TextureSlot;
+			return;
 		}
-		scope = Scope::TextureSlot;
+		currentSlot = static_cast<std::uint32_t>(slot);
+		if (isLayer) {
+			SurfaceScript& surface = surfaces[currentSurface];
+			TextureLayer layer;
+			layer.slot = slot;
+			layer.binding.stack = stack;
+			surface.textureLayers.push_back(layer);
+			currentLayer = static_cast<std::uint32_t>(surface.textureLayers.size() - 1);
+			scope = Scope::TextureLayer;
+		} else {
+			scope = Scope::TextureSlot;
+		}
 	};
 
 	std::string raw;
@@ -1034,23 +1173,28 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 				else if (pending == Pending::Stage)
 					openStage(pendingLine);
 				else
-					openSlot(pendingName, pendingLine);
+					openSlot(pendingName, pendingIsLayer, pendingStack, pendingLine);
 				pending = Pending::None;
 				pendingName.clear();
+				pendingStack = 0;
+				pendingIsLayer = false;
 				continue;
 			}
 			sink.report(pendingLine, "'" + pendingName + "' must be followed by '{'");
 			pending = Pending::None;
 			pendingName.clear();
+			pendingStack = 0;
+			pendingIsLayer = false;
 		}
 
 		if (tokens.size() == 1 && tokens[0].text == "}") {
 			if (scope == Scope::Stage) {
 				scope = Scope::Surface;
 				currentStage = NoIndex;
-			} else if (scope == Scope::TextureSlot) {
+			} else if (scope == Scope::TextureSlot || scope == Scope::TextureLayer) {
 				scope = Scope::Surface;
 				currentSlot = NoIndex;
+				currentLayer = NoIndex;
 			} else if (scope == Scope::Surface) {
 				scope = Scope::Top;
 				currentSurface = NoIndex;
@@ -1078,7 +1222,15 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 				openStage(line);
 			} else if (scope == Scope::Surface && tokens.size() == 2
 					   && matches(tokens[0], options, "textureSlot")) {
-				openSlot(tokens[1].text, line);
+				openSlot(tokens[1].text, false, 0, line);
+			} else if (scope == Scope::Surface && tokens.size() == 3
+					   && matches(tokens[0], options, "textureLayer")) {
+				int stack = 0;
+				if (!parseInt(tokens[2].text, stack) || stack < 0) {
+					sink.report(line, "textureLayer needs a non-negative stack index");
+				} else {
+					openSlot(tokens[1].text, true, static_cast<std::uint32_t>(stack), line);
+				}
 			} else {
 				sink.report(line, "unexpected block opener '" + tokens[0].text + "'");
 			}
@@ -1089,6 +1241,22 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 			&& matches(tokens[0], options, "textureSlot")) {
 			pending = Pending::TextureSlot;
 			pendingName = tokens[1].text;
+			pendingIsLayer = false;
+			pendingStack = 0;
+			pendingLine = line;
+			continue;
+		}
+		if (scope == Scope::Surface && tokens.size() == 3
+			&& matches(tokens[0], options, "textureLayer")) {
+			int stack = 0;
+			if (!parseInt(tokens[2].text, stack) || stack < 0) {
+				sink.report(line, "textureLayer needs a non-negative stack index");
+				continue;
+			}
+			pending = Pending::TextureLayer;
+			pendingName = tokens[1].text;
+			pendingIsLayer = true;
+			pendingStack = static_cast<std::uint32_t>(stack);
 			pendingLine = line;
 			continue;
 		}
@@ -1123,12 +1291,18 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 								surfaces[currentSurface].stages[currentStage], tokens, line,
 								options, sink);
 			break;
-		case Scope::TextureSlot: {
+		case Scope::TextureSlot:
+		case Scope::TextureLayer: {
 			TextureBinding ignored;
-			TextureBinding& binding = currentSlot != NoIndex
-				? surfaces[currentSurface].textures[currentSlot] : ignored;
-			parseTextureSlotDirective(surfaces[currentSurface], binding, tokens, line, options,
-									  sink);
+			TextureBinding* target = &ignored;
+			SurfaceScript& surface = surfaces[currentSurface];
+			if (scope == Scope::TextureLayer) {
+				if (currentLayer != NoIndex && currentLayer < surface.textureLayers.size())
+					target = &surface.textureLayers[currentLayer].binding;
+			} else if (currentSlot != NoIndex) {
+				target = &surface.textures[currentSlot];
+			}
+			parseTextureSlotDirective(surface, *target, tokens, line, options, sink);
 			break;
 		}
 		}
@@ -1176,6 +1350,8 @@ SurfaceScript resolveTexturePaths(const SurfaceScript& script,
 	};
 	for (TextureBinding& binding : resolved.textures)
 		resolve(binding.texture);
+	for (TextureLayer& layer : resolved.textureLayers)
+		resolve(layer.binding.texture);
 	for (MaterialStage& stage : resolved.stages) {
 		resolve(stage.texture.texture);
 		for (std::uint32_t& frame : stage.animationFrames)
@@ -1219,7 +1395,7 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	material.samplerOverride = script.sampler;
 	material.state = script.state;
 	// The extension parameters travel with the material, because they are part of the description
-	// rather than a per-stage decoration (§5.2).
+	// rather than a per-stage decoration (§5.1).
 	material.clearcoatFactor = script.clearcoatFactor;
 material.clearcoatRoughness = script.clearcoatRoughness;
 material.clearcoatNormalScale = script.clearcoatNormalScale;
@@ -1243,8 +1419,17 @@ material.scatterStrength = script.scatterStrength;
 material.multiscatterColourFactor = script.multiscatterColourFactor;
 material.scatterAnisotropy = script.scatterAnisotropy;
 	material.heightScale = script.heightScale;
+	material.ambientColour = script.ambientColour;
+	material.specularColour = script.specularColour;
+	material.transparentColour = script.transparentColour;
+	material.reflectiveColour = script.reflectiveColour;
+	material.reflectivity = script.reflectivity;
+	material.shininess = script.shininess;
+	material.shininessStrength = script.shininessStrength;
+	material.shadingModel = script.shadingModel;
 	material.stages = script.stages;
 	material.textures = script.textures;
+	material.textureLayers = script.textureLayers;
 	const auto baseColourSlot = static_cast<std::size_t>(TextureSlot::BaseColour);
 	if (!material.stages.empty() && material.textures[baseColourSlot].texture == NoIndex)
 		material.textures[baseColourSlot] = material.stages.front().texture;
@@ -1348,9 +1533,14 @@ void writeSampler(std::ostream& output, std::string_view indent,
  * @param binding Binding to write.
  */
 void writeTextureSlot(std::ostream& output, const SurfaceScript& script, TextureSlot slot,
-					  const TextureBinding& binding)
+					  const TextureBinding& binding, bool layer)
 {
-	output << "\ttextureSlot " << textureSlotName(slot) << "\n\t{\n";
+	if (layer)
+		output << "\ttextureLayer " << textureSlotName(slot) << ' ' << binding.stack << "\n\t{\n";
+	else
+		output << "\ttextureSlot " << textureSlotName(slot) << "\n\t{\n";
+	if (!layer && binding.stack != 0)
+		output << "\t\tstack " << binding.stack << '\n';
 	if (binding.isBound())
 		output << "\t\ttexture \"" << pathOf(script, binding.texture) << "\"\n";
 	if (binding.sampler)
@@ -1366,18 +1556,38 @@ void writeTextureSlot(std::ostream& output, const SurfaceScript& script, Texture
 	}
 	if (binding.factor != 1.0f)
 		output << "\t\tfactor " << formatFloat(binding.factor) << '\n';
+	if (binding.op != TextureOp::Multiply)
+		output << "\t\ttextureOp " << textureOpName(binding.op) << '\n';
+	if (binding.mapping != TextureMapping::Uv)
+		output << "\t\ttextureMapping " << textureMappingName(binding.mapping) << '\n';
+	if (binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f)) {
+		output << "\t\tmappingAxis " << formatFloat(binding.mappingAxis.x) << ' '
+			   << formatFloat(binding.mappingAxis.y) << ' '
+			   << formatFloat(binding.mappingAxis.z) << '\n';
+	}
+	if (binding.flags != 0) {
+		output << "\t\ttexFlags";
+		for (const TextureFlag flag : { TextureFlag::Invert, TextureFlag::UseAlpha,
+									   TextureFlag::IgnoreAlpha }) {
+			if ((binding.flags & textureFlag(flag)) != 0)
+				output << ' ' << textureFlagName(flag);
+		}
+		output << '\n';
+	}
 	output << "\t}\n";
 }
 
 /**
  * @brief True when a named-slot binding carries anything worth writing.
  * @param binding Binding to inspect.
- * @return True when a path, sampler, transform, texCoord or non-unit factor is set.
+ * @return True when a path, sampler, transform, texCoord or metadata is set.
  */
 bool slotBindingHasContent(const TextureBinding& binding) noexcept
 {
 	return binding.isBound() || binding.sampler.has_value() || binding.texCoord != 0 ||
-		   binding.transform.enabled || binding.factor != 1.0f;
+		   binding.transform.enabled || binding.factor != 1.0f || binding.stack != 0 ||
+		   binding.op != TextureOp::Multiply || binding.mapping != TextureMapping::Uv ||
+		   binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f) || binding.flags != 0;
 }
 
 /**
@@ -1526,6 +1736,8 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (script.state.fog != defaults.fog)
 		output << "\tfog " << (script.state.fog ? "on" : "off") << '\n';
+	if (script.state.wireframe != defaults.wireframe)
+		output << "\twireframe " << (script.state.wireframe ? "on" : "off") << '\n';
 	if (script.baseColourFactor != glm::vec4(1.0f)) {
 		output << "\tbaseColour " << formatFloat(script.baseColourFactor.r) << ' '
 			   << formatFloat(script.baseColourFactor.g) << ' '
@@ -1549,7 +1761,31 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		output << "\tnormalScale " << formatFloat(script.normalScale) << '\n';
 	if (script.occlusionStrength != 1.0f)
 		output << "\tocclusionStrength " << formatFloat(script.occlusionStrength) << '\n';
-	// The extension parameters (§5.2), written only when they differ from the inert default, so a
+	if (script.ambientColour != glm::vec3(0.0f))
+		output << "\tambient " << formatFloat(script.ambientColour.r) << ' '
+			   << formatFloat(script.ambientColour.g) << ' '
+			   << formatFloat(script.ambientColour.b) << '\n';
+	if (script.specularColour != glm::vec3(0.0f))
+		output << "\tspecularColour " << formatFloat(script.specularColour.r) << ' '
+			   << formatFloat(script.specularColour.g) << ' '
+			   << formatFloat(script.specularColour.b) << '\n';
+	if (script.transparentColour != glm::vec3(0.0f))
+		output << "\ttransparent " << formatFloat(script.transparentColour.r) << ' '
+			   << formatFloat(script.transparentColour.g) << ' '
+			   << formatFloat(script.transparentColour.b) << '\n';
+	if (script.reflectiveColour != glm::vec3(0.0f))
+		output << "\treflective " << formatFloat(script.reflectiveColour.r) << ' '
+			   << formatFloat(script.reflectiveColour.g) << ' '
+			   << formatFloat(script.reflectiveColour.b) << '\n';
+	if (script.reflectivity != 0.0f)
+		output << "\treflectivity " << formatFloat(script.reflectivity) << '\n';
+	if (script.shininess != 0.0f)
+		output << "\tshininess " << formatFloat(script.shininess) << '\n';
+	if (script.shininessStrength != 1.0f)
+		output << "\tshininessStrength " << formatFloat(script.shininessStrength) << '\n';
+	if (script.shadingModel != ShadingModel::Pbr)
+		output << "\tshadingModel " << shadingModelName(script.shadingModel) << '\n';
+	// The extension parameters (§5.1), written only when they differ from the inert default, so a
 	// script without them round-trips byte for byte.
 	const SurfaceScript& fields = script;
 	if (fields.clearcoatFactor > 0.0f) {
@@ -1605,7 +1841,11 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	for (std::size_t index = 0; index < script.textures.size(); ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
 		if (slotBindingHasContent(script.textures[index]))
-			writeTextureSlot(output, script, slot, script.textures[index]);
+			writeTextureSlot(output, script, slot, script.textures[index], false);
+	}
+	for (const TextureLayer& layer : script.textureLayers) {
+		if (slotBindingHasContent(layer.binding))
+			writeTextureSlot(output, script, layer.slot, layer.binding, true);
 	}
 	for (const MaterialStage& stage : script.stages)
 		writeStage(output, script, stage);

@@ -1,6 +1,6 @@
 # Materials, surface scripts and glTF {#doc_materials}
 
-*One material model, two border dialects, and the divergences each of them records*
+*One material model, three border dialects, and the divergences each of them records*
 
 Status: design note (revision 2 — 2026-12-15). It owns the unified material description,
 the Lotte surface script dialect and its divergence from Quake, the glTF 2.0 import and
@@ -12,13 +12,15 @@ reference is the headers
 [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp)); the module page
 ([`mod_lotte`](../modules/index.md)) lists what exists and what is a TODO.
 
-## 1. One model, two dialects
+## 1. One model, three dialects
 
-Lotte has exactly one material description, and both file formats are *border* dialects
-that produce it:
+Lotte has exactly one material description, and all three inputs are *border* dialects that
+produce it:
 
 ```text
 glTF 2.0 JSON/GLB ──► LteGltfIO ──┐
+                                  │
+Assimp aiMaterial ──► LteAssimpMaterial ──┤
                                   ├──► Lotte::Material::MaterialDescription ──► pipeline cache,
 .lss surface script ──► LteSurfaceScript ──┘                                   bindings, draw state
 ```
@@ -33,9 +35,9 @@ The model has three layers, and they are separate because they answer different 
 
 | Layer | Contents | Who fills it |
 |---|---|---|
-| **Appearance** | base colour, metalness, roughness, emissive, normal/occlusion scale | glTF's metallic-roughness model; a script fills what it can and leaves the rest |
-| **Binding** | one `TextureBinding` per `TextureSlot`, one `SamplerDescription` | the importer |
-| **State** | `RenderState`: cull, depth, blend, alpha test, colour write, queue | `resolveRenderState()` derives it from `alphaMode`/`doubleSided`; a script overrides fields |
+| **Appearance** | base colour, metalness, roughness, emissive, normal/occlusion scale, plus the legacy Phong surface fields | glTF's metallic-roughness model; Assimp's legacy colours/shininess; a script fills what it can and leaves the rest |
+| **Binding** | one `TextureBinding` per `TextureSlot`, one `SamplerDescription`, plus stacked layers | the importer or script |
+| **State** | `RenderState`: cull, depth, blend, alpha test, colour write, queue, wireframe | `resolveRenderState()` derives it from `alphaMode`/`doubleSided`; Assimp maps its blend flags; a script overrides fields |
 
 The split is what makes a pipeline cache possible: a shader reads the appearance, the
 resource layer uploads the bindings, and the pipeline cache keys on the state. A material
@@ -104,6 +106,14 @@ Surface directives:
 | `polygonOffset <factor> <units>` | decal and z-fighting surfaces |
 | `fog <on\|off>` | whether fog applies |
 | `sampler <filter> <wrapS> [wrapT]` | the sampler every stage uses unless it states its own |
+| `opacity <a>` | alias for the base-colour alpha (`baseColour ... a`) |
+| `ambient <r> <g> <b>` | legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`) |
+| `specularColour <r> <g> <b>` | legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`) |
+| `transparent <r> <g> <b>` / `reflective <r> <g> <b>` | legacy transparent/reflective colours |
+| `reflectivity <f>` | legacy reflectivity scale |
+| `shininess <f>`, `shininessStrength <f>` | legacy Phong exponent and specular multiplier |
+| `shadingModel <flat\|gouraud\|phong\|blinn\|toon\|orenNayar\|minnaert\|cookTorrance\|unlit\|fresnel\|pbr>` | shading model the surface was authored for |
+| `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -120,6 +130,14 @@ Stage directives:
 | `alphaGen <identity\|vertex\|constant a\|wave ...>` | per-pass alpha |
 | `deform <wave\|normal\|bulge\|move\|autoSprite> <args>` | vertex displacement |
 | `blend ...`, `depthWrite ...` | per-pass overrides of the surface state |
+
+Texture blocks come in two forms. `textureSlot <slot> { ... }` is the primary binding for a slot.
+`textureLayer <slot> <stack> { ... }` stores an additional stack layer (`n > 0`, or a second
+legacy source mapped onto the same slot). Both accept `texture`, `sampler`, `texCoord`,
+`uvTransform`, `factor`/`textureBlend` (TEXBLEND), `textureOp` (TEXOP), `textureMapping`
+(MAPPING), `mappingAxis` (TEXMAP_AXIS), `texFlags` (`invert`, `useAlpha`, `ignoreAlpha`) and
+`stack <n>`. The slot vocabulary is the 19 glTF PBR slots plus seven legacy slots: `ambient`,
+`shininess`, `opacity`, `displacement`, `lightmap`, `reflection`, `unknown`.
 
 A waveform is `<kind> <base> <amplitude> <phase> <frequency>`, with the trailing numbers
 optional, and the literal word `wave` may precede it. The four kinds are Euphemy's
@@ -263,7 +281,9 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
 1. **Named texture slots.** `TextureSlot` has one entry per glTF extension map and channel
    contract (clearcoat intensity/roughness/normal, sheen colour/roughness, transmission,
    thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour,
-   multiscatter colour), with `TextureSlotCount = 19`, name tables and
+   multiscatter colour plus the seven legacy slots `ambient`, `shininess`, `opacity`,
+   `displacement`, `lightmap`, `reflection`, `unknown`), with `TextureSlotCount = 26`
+   (the first `MaterialUniformSlotCount = 19` are the forward-pass uniform slots), name tables and
    `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
    `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
    `MaterialSurfaceUniforms`.
@@ -303,6 +323,56 @@ SSR, local volume/thickness integration, screen-space refraction), and must not 
 general scene ray tracer, BVH traversal, secondary visibility or a hardware ray-tracing
 pipeline. Dispersion is a wavelength-dependent extension of the screen-space refraction/volume
 march, not a spectral path tracer.
+
+### 5.2 Assimp `AI_MATKEY`: temporary bridge, complete property accounting
+
+Assimp's material table predates metallic-roughness: it describes legacy Phong/Blinn colours,
+shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp)
+turns an `aiMaterial` into the same @ref Lotte::Material::MaterialDescription (plus a texture-path
+table), and every missing property is first-class in the model and expressible in `.lss`:
+
+| Assimp `AI_MATKEY` | Unified model | `.lss` |
+|---|---|---|
+| `NAME` | `MaterialDescription::name` | surface name |
+| `COLOR_DIFFUSE` | `baseColourFactor.rgb` | `baseColour` |
+| `COLOR_SPECULAR` | `specularColour` (legacy Phong, separate from glTF dielectric `specularColourFactor`) | `specularColour` |
+| `COLOR_AMBIENT` | `ambientColour` | `ambient` |
+| `COLOR_EMISSIVE` | `emissiveFactor` | `emissive` |
+| `COLOR_TRANSPARENT` | `transparentColour` | `transparent` |
+| `COLOR_REFLECTIVE` | `reflectiveColour` | `reflective` |
+| `REFLECTIVITY` | `reflectivity` | `reflectivity` |
+| `WIREFRAME` | `RenderState::wireframe` | `wireframe` |
+| `TWOSIDED` | `doubleSided` and `RenderState::cull = NoCulling` | `cull none` |
+| `SHADING_MODEL` | `shadingModel` (`flat`, `gouraud`, `phong`, `blinn`, `toon`, `orenNayar`, `minnaert`, `cookTorrance`, `unlit`, `fresnel`, `pbr`); `NoShading` also sets `unlit` / `NoLighting` | `shadingModel`, `noLighting` |
+| `BLEND_FUNC` | `alphaMode` plus `RenderState::blend` (`Default` is alpha blending, `Additive` is additive) | `blend alpha` / `blend additive` |
+| `OPACITY` | `baseColourFactor.a`; below 1 selects `AlphaMode::Blend`, no depth write, transparent queue | `opacity`, or `baseColour ... <a>` |
+| `SHININESS` | `shininess`; derived perceptual roughness when no PBR roughness/glossiness key exists | `shininess` |
+| `SHININESS_STRENGTH` | `shininessStrength` | `shininessStrength` |
+| `REFRACTI` | `ior` | `ior` |
+| `TEXTURE(t,n)` | primary binding for stack 0, `textureLayers` for later stacks or colliding types | `textureSlot <slot>` / `textureLayer <slot> <n>` |
+| `TEXBLEND(t,n)` | `TextureBinding::factor` | `factor` / `textureBlend` |
+| `TEXOP(t,n)` | `TextureBinding::op` (`multiply`, `add`, `subtract`, `divide`, `smoothAdd`, `signedAdd`) | `textureOp` |
+| `MAPPING(t,n)` | `TextureBinding::mapping` (`uv`, `sphere`, `cylinder`, `box`, `plane`, `other`) | `textureMapping` |
+| `UVWSRC(t,n)` | `TextureBinding::texCoord` | `texCoord` |
+| `MAPPINGMODE_U` / `MAPPINGMODE_V` | per-binding `SamplerDescription::wrapS` / `wrapT` (`wrap`→repeat, `clamp`→clamp, `mirror`→mirrored repeat, `decal`→clamp to border) | `sampler` |
+| `TEXMAP_AXIS(t,n)` | `TextureBinding::mappingAxis` | `mappingAxis` |
+| `TEXFLAGS(t,n)` | `TextureBinding::flags` (`invert`, `useAlpha`, `ignoreAlpha`) | `texFlags` |
+
+The texture-type routing covers the whole installed `aiTextureType` range: diffuse/base-colour/maya-base →
+`baseColour`, specular/maya-specular → `specularColour`, ambient → `ambient`, emissive/emission-colour →
+`emissive`, height → `heightMap`, normals/normal-camera → `normal`, shininess → `shininess`, opacity →
+`opacity`, displacement → `displacement`, lightmap → `lightmap`, reflection → `reflection`, metalness /
+diffuse-roughness / glTF metallic-roughness / maya-roughness → `metallicRoughness`, ambient-occlusion →
+`occlusion`, sheen stack 0/1 → `sheenColour`/`sheenRoughness`, clearcoat 0/1/2 →
+`clearcoat`/`clearcoatRoughness`/`clearcoatNormal`, transmission 0/1 → `transmission`/`thickness`,
+anisotropy → `anisotropy`, unknown → `unknown`. The modern Assimp PBR factor keys (`BASE_COLOR`,
+`METALLIC_FACTOR`, `ROUGHNESS_FACTOR`, `GLOSSINESS_FACTOR`, `SPECULAR_FACTOR`, `SHEEN_*`,
+`CLEARCOAT_*`, `TRANSMISSION_*`, `VOLUME_*`, `EMISSIVE_INTENSITY`, `ANISOTROPY_*`) are also read when present.
+The model and `.lss` are complete for all of these; the forward pass still consumes the first 19
+(PBR) slots and the PBR material fields, while the legacy Phong fields and the seven extra slots
+are carried for the legacy shader path and tooling. `LteAssimpMaterial` is the Assimp half of the
+seam that will move to tooling when the run-time Assimp dependency is retired; `.lss` and our own
+mesh format remain the long-term sources.
 
 ## 6. The dependency, and glTF 1.0
 
@@ -612,6 +682,7 @@ blur still needs a Sandbox velocity-texture producer. Those are recorded in
 | `MeshDataTests.cpp` | channel packing round trips (including `F2x16` and `UN8x4` precision), refusal of a channel the layout lacks, submesh index/vertex ranges, stride-invariant vertex appends, half-float conversion |
 | `MeshFormatTests.cpp` | `.lmesh` round trip (layout, bytes, indices, submeshes, name), a foreign stream refused by magic, a layout-less mesh refused on write, and the zstd device composition |
 | `AssimpMeshTests.cpp` | `aiMesh` channel extraction, quad fan-triangulation, and the five-influence case capped to four and renormalised |
+| `AssimpMaterialTests.cpp` | `aiMaterial` legacy colours/Phong values/state and texture stacks with per-layer blend, operation, mapping, axis, flags and wrap modes |
 | `MeshUploadTests.cpp` | the two buffer creations (sizes, usages, and payloads that point at the mesh's own bytes), the view borrowing the mesh's layout, submesh→draw-range conversion, and the empty-mesh no-op |
 | `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
 | `MorphTargetTests.cpp` | delta-length validation, default/clamped weights, the weighted position/normal sums and an out-of-range vertex |
@@ -642,8 +713,9 @@ translation unit; the surface-script cases always run, because the dialect has n
   [`LteMaterialGpu.hpp`](../../Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
   `MaterialDescription` bridge and the compute-shader material generator (§9).
   describe.
-- [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp) and
-  [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) - the two dialects' APIs.
+- [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
+  [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) and
+  [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
 - [`PROCEDURAL.md`](../PROCEDURAL.md) §1 - the "structs and enums, not JSON" rule the
   importers obey.
 - [Khronos glTF PBR properties](https://www.khronos.org/gltf/pbr/) - the core and extension

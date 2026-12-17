@@ -38,6 +38,7 @@ include($$PWD/../extern/netsurf/netsurf.pri)
 
 SOURCES += \
     Asset/LteAssimpIO.cpp \
+    Asset/LteAssimpMaterial.cpp \
     Asset/LteAssimpMesh.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
@@ -167,6 +168,7 @@ SOURCES += \
 
 HEADERS += \
     Asset/LteAssimpIO.hpp \
+    Asset/LteAssimpMaterial.hpp \
     Asset/LteAssimpMesh.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \

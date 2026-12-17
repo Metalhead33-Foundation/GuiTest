@@ -136,8 +136,8 @@ struct MaterialSurfaceUniforms {
 	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
 	/// Per-slot affine UV rows: row0 = (a, b, offsetX, texCoordSet), row1 = (c, d, offsetY, 0).
 	/// Slots are indexed by `TextureSlot`; `HeightMap` (5) carries the identity.
-	glm::fvec4 uvRow0[19] {};
-	glm::fvec4 uvRow1[19] {};
+	glm::fvec4 uvRow0[Material::MaterialUniformSlotCount] {};
+	glm::fvec4 uvRow1[Material::MaterialUniformSlotCount] {};
 };
 static_assert(sizeof(MaterialSurfaceUniforms) == 768,
 			  "MaterialSurfaceUniforms must stay one 768-byte std140 uniform block");

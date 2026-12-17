@@ -50,7 +50,7 @@ bool sameMaterialSurface(const MaterialSurfaceUniforms& left,
 		  left.scatter == right.scatter && left.features == right.features)) {
 		return false;
 	}
-	for (std::size_t slot = 0; slot < 19; ++slot) {
+	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
 		if (!(left.uvRow0[slot] == right.uvRow0[slot]
 			  && left.uvRow1[slot] == right.uvRow1[slot]))
 			return false;
@@ -217,7 +217,7 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, 0.0f);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
-	for (std::size_t slot = 0; slot < material.textures.size(); ++slot) {
+	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
 		const Material::TextureBinding& binding = material.textures[slot];
 		float scaleX = 1.0f;
 		float scaleY = 1.0f;

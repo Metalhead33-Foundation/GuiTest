@@ -368,6 +368,34 @@ TEST_CASE("Every enum name table round-trips", "[material][model]")
 	CHECK(compare == Kld::CompareOp::AlwaysPass);
 	REQUIRE(parseCompareOp("alwaysPass", compare));
 	CHECK(compare == Kld::CompareOp::AlwaysPass);
+	for (const ShadingModel model : { ShadingModel::Flat, ShadingModel::Gouraud,
+										  ShadingModel::Phong, ShadingModel::Blinn, ShadingModel::Toon,
+										  ShadingModel::OrenNayar, ShadingModel::Minnaert,
+										  ShadingModel::CookTorrance, ShadingModel::Unlit,
+										  ShadingModel::Fresnel, ShadingModel::Pbr }) {
+		ShadingModel parsedModel = ShadingModel::Pbr;
+		REQUIRE(parseShadingModel(shadingModelName(model), parsedModel));
+		CHECK(parsedModel == model);
+	}
+	for (const TextureOp op : { TextureOp::Multiply, TextureOp::Add, TextureOp::Subtract,
+								TextureOp::Divide, TextureOp::SmoothAdd, TextureOp::SignedAdd }) {
+		TextureOp parsedOp = TextureOp::Multiply;
+		REQUIRE(parseTextureOp(textureOpName(op), parsedOp));
+		CHECK(parsedOp == op);
+	}
+	for (const TextureMapping mapping : { TextureMapping::Uv, TextureMapping::Sphere,
+									   TextureMapping::Cylinder, TextureMapping::Box,
+									   TextureMapping::Plane, TextureMapping::Other }) {
+		TextureMapping parsedMapping = TextureMapping::Uv;
+		REQUIRE(parseTextureMapping(textureMappingName(mapping), parsedMapping));
+		CHECK(parsedMapping == mapping);
+	}
+	for (const TextureFlag flag : { TextureFlag::Invert, TextureFlag::UseAlpha,
+								   TextureFlag::IgnoreAlpha }) {
+		TextureFlag parsedFlag = TextureFlag::Invert;
+		REQUIRE(parseTextureFlag(textureFlagName(flag), parsedFlag));
+		CHECK(parsedFlag == flag);
+	}
 }
 
 
@@ -477,5 +505,127 @@ textures/pbr
 		});
 	CHECK(resolved.textures[clearcoatSlot].texture == 42u);
 	CHECK(resolved.textures[normalSlot].texture == NoIndex);
+}
+
+
+TEST_CASE("Legacy Phong fields and texture-stack metadata round-trip through .lss",
+		  "[material][script]")
+{
+	const std::string text = R"lss(
+textures/legacy_assimp
+{
+    ambient 0.1 0.2 0.3
+    specularColour 0.9 0.8 0.7
+    transparent 0.7 0.6 0.5
+    reflective 0.3 0.2 0.1
+    reflectivity 0.25
+    shininess 64
+    shininessStrength 0.5
+    shadingModel phong
+    wireframe on
+    opacity 0.35
+    ior 1.33
+    cull none
+    blend additive
+    textureSlot baseColour
+    {
+        texture "diffuse.png"
+        factor 0.8
+        textureOp add
+        textureMapping sphere
+        mappingAxis 0 0 1
+        texFlags invert useAlpha
+        sampler nearest clamp mirror
+        texCoord 1
+    }
+    textureLayer baseColour 1
+    {
+        texture "detail.png"
+        textureOp subtract
+        factor 0.5
+    }
+    textureSlot opacity
+    {
+        texture "opacity.png"
+    }
+}
+)lss";
+	std::istringstream input(text);
+	std::vector<SurfaceScript> scripts;
+	std::vector<ScriptDiagnostic> diagnostics;
+	REQUIRE(parseSurfaceScripts(input, scripts, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(scripts.size() == 1);
+	const SurfaceScript& script = scripts.front();
+	CHECK(script.ambientColour == glm::vec3(0.1f, 0.2f, 0.3f));
+	CHECK(script.specularColour == glm::vec3(0.9f, 0.8f, 0.7f));
+	CHECK(script.transparentColour == glm::vec3(0.7f, 0.6f, 0.5f));
+	CHECK(script.reflectiveColour == glm::vec3(0.3f, 0.2f, 0.1f));
+	CHECK(script.reflectivity == Catch::Approx(0.25f));
+	CHECK(script.shininess == Catch::Approx(64.0f));
+	CHECK(script.shininessStrength == Catch::Approx(0.5f));
+	CHECK(script.shadingModel == ShadingModel::Phong);
+	CHECK(script.state.wireframe);
+	CHECK(script.baseColourFactor.a == Catch::Approx(0.35f));
+	CHECK(script.state.cull == Kld::CullMode::NoCulling);
+	CHECK(script.state.blend.enabled);
+	CHECK(script.state.blend.srcColour == Kld::BlendFactor::One);
+
+	const auto baseIndex = static_cast<std::size_t>(TextureSlot::BaseColour);
+	const TextureBinding& base = script.textures[baseIndex];
+	CHECK(script.texturePaths[base.texture] == "diffuse.png");
+	CHECK(base.factor == Catch::Approx(0.8f));
+	CHECK(base.op == TextureOp::Add);
+	CHECK(base.mapping == TextureMapping::Sphere);
+	CHECK(base.mappingAxis == glm::vec3(0.0f, 0.0f, 1.0f));
+	CHECK(base.flags == (textureFlag(TextureFlag::Invert) | textureFlag(TextureFlag::UseAlpha)));
+	CHECK(base.texCoord == 1);
+	REQUIRE(base.sampler.has_value());
+	CHECK(base.sampler->filtering == Kld::SamplerFiltering::NEAREST);
+	CHECK(base.sampler->wrapS == Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	CHECK(base.sampler->wrapT == Kld::SamplerWrapping::MIRRORED_REPEAT);
+	REQUIRE(script.textureLayers.size() == 1);
+	CHECK(script.textureLayers.front().slot == TextureSlot::BaseColour);
+	CHECK(script.textureLayers.front().binding.stack == 1);
+	CHECK(script.textureLayers.front().binding.op == TextureOp::Subtract);
+	CHECK(script.texturePaths[script.textureLayers.front().binding.texture] == "detail.png");
+	const auto opacityIndex = static_cast<std::size_t>(TextureSlot::Opacity);
+	CHECK(script.textures[opacityIndex].isBound());
+
+	std::ostringstream written;
+	writeSurfaceScripts(written, std::span<const SurfaceScript>(&script, 1));
+	std::istringstream reparsedInput(written.str());
+	std::vector<SurfaceScript> again;
+	REQUIRE(parseSurfaceScripts(reparsedInput, again));
+	REQUIRE(again.size() == 1);
+	const SurfaceScript& after = again.front();
+	CHECK(after.ambientColour == script.ambientColour);
+	CHECK(after.specularColour == script.specularColour);
+	CHECK(after.transparentColour == script.transparentColour);
+	CHECK(after.reflectiveColour == script.reflectiveColour);
+	CHECK(after.reflectivity == Catch::Approx(script.reflectivity));
+	CHECK(after.shininess == Catch::Approx(script.shininess));
+	CHECK(after.shininessStrength == Catch::Approx(script.shininessStrength));
+	CHECK(after.shadingModel == script.shadingModel);
+	CHECK(after.state == script.state);
+	CHECK(after.baseColourFactor == script.baseColourFactor);
+	CHECK(after.textures[baseIndex].op == TextureOp::Add);
+	CHECK(after.textures[baseIndex].mapping == TextureMapping::Sphere);
+	CHECK(after.textures[baseIndex].mappingAxis == script.textures[baseIndex].mappingAxis);
+	CHECK(after.textures[baseIndex].flags == script.textures[baseIndex].flags);
+	REQUIRE(after.textureLayers.size() == 1);
+	CHECK(after.textureLayers.front().slot == TextureSlot::BaseColour);
+	CHECK(after.textureLayers.front().binding.stack == 1);
+	CHECK(after.textureLayers.front().binding.op == TextureOp::Subtract);
+	CHECK(after.textures[opacityIndex].isBound());
+
+	const MaterialDescription material = toMaterial(script, NoIndex);
+	CHECK(material.ambientColour == script.ambientColour);
+	CHECK(material.specularColour == script.specularColour);
+	CHECK(material.shininess == Catch::Approx(64.0f));
+	CHECK(material.shadingModel == ShadingModel::Phong);
+	CHECK(material.state.wireframe);
+	REQUIRE(material.textureLayers.size() == 1);
+	CHECK(material.textureLayers.front().binding.stack == 1);
 }
 

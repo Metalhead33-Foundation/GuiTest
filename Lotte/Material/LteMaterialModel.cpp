@@ -141,7 +141,7 @@ constexpr std::array<NameEntry<MaterialFeature>, 10> kMaterialFeatures { {
 	{ "scatter", MaterialFeature::Scatter }
 } };
 
-constexpr std::array<NameEntry<TextureSlot>, 19> kTextureSlots { {
+constexpr std::array<NameEntry<TextureSlot>, 26> kTextureSlots { {
 	{ "baseColour", TextureSlot::BaseColour },
 	{ "metallicRoughness", TextureSlot::MetallicRoughness },
 	{ "normal", TextureSlot::Normal },
@@ -160,10 +160,17 @@ constexpr std::array<NameEntry<TextureSlot>, 19> kTextureSlots { {
 	{ "anisotropy", TextureSlot::Anisotropy },
 	{ "specular", TextureSlot::Specular },
 	{ "specularColour", TextureSlot::SpecularColour },
-	{ "multiscatterColour", TextureSlot::MultiscatterColour }
+	{ "multiscatterColour", TextureSlot::MultiscatterColour },
+	{ "ambient", TextureSlot::Ambient },
+	{ "shininess", TextureSlot::Shininess },
+	{ "opacity", TextureSlot::Opacity },
+	{ "displacement", TextureSlot::Displacement },
+	{ "lightmap", TextureSlot::Lightmap },
+	{ "reflection", TextureSlot::Reflection },
+	{ "unknown", TextureSlot::Unknown }
 } };
 
-constexpr std::array<std::string_view, 19> kTextureSlotContracts { {
+constexpr std::array<std::string_view, 26> kTextureSlotContracts { {
 	"RGBA sRGB base colour (R,G,B colour, A opacity)",
 	"G roughness, B metallic (R/A unused)",
 	"RGB tangent-space normal",
@@ -182,7 +189,52 @@ constexpr std::array<std::string_view, 19> kTextureSlotContracts { {
 	"RG anisotropy direction in [-1, 1], B strength",
 	"A specular factor",
 	"RGB sRGB specular colour",
-	"RGB sRGB scattered transmission colour"
+	"RGB sRGB scattered transmission colour",
+	"RGB ambient colour (legacy)",
+	"R glossiness / Phong specular exponent (legacy)",
+	"A opacity (legacy)",
+	"R displacement height (legacy)",
+	"RGB lightmap (legacy)",
+	"RGB reflection colour (legacy)",
+	"Unspecified texture stack (legacy)"
+} };
+
+constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {
+	{ "flat", ShadingModel::Flat },
+	{ "gouraud", ShadingModel::Gouraud },
+	{ "phong", ShadingModel::Phong },
+	{ "blinn", ShadingModel::Blinn },
+	{ "toon", ShadingModel::Toon },
+	{ "orenNayar", ShadingModel::OrenNayar },
+	{ "minnaert", ShadingModel::Minnaert },
+	{ "cookTorrance", ShadingModel::CookTorrance },
+	{ "unlit", ShadingModel::Unlit },
+	{ "fresnel", ShadingModel::Fresnel },
+	{ "pbr", ShadingModel::Pbr }
+} };
+
+constexpr std::array<NameEntry<TextureOp>, 6> kTextureOps { {
+	{ "multiply", TextureOp::Multiply },
+	{ "add", TextureOp::Add },
+	{ "subtract", TextureOp::Subtract },
+	{ "divide", TextureOp::Divide },
+	{ "smoothAdd", TextureOp::SmoothAdd },
+	{ "signedAdd", TextureOp::SignedAdd }
+} };
+
+constexpr std::array<NameEntry<TextureMapping>, 6> kTextureMappings { {
+	{ "uv", TextureMapping::Uv },
+	{ "sphere", TextureMapping::Sphere },
+	{ "cylinder", TextureMapping::Cylinder },
+	{ "box", TextureMapping::Box },
+	{ "plane", TextureMapping::Plane },
+	{ "other", TextureMapping::Other }
+} };
+
+constexpr std::array<NameEntry<TextureFlag>, 3> kTextureFlags { {
+	{ "invert", TextureFlag::Invert },
+	{ "useAlpha", TextureFlag::UseAlpha },
+	{ "ignoreAlpha", TextureFlag::IgnoreAlpha }
 } };
 
 constexpr std::array<NameEntry<RenderQueue>, 6> kRenderQueues { {
@@ -459,6 +511,46 @@ std::string_view textureSlotName(TextureSlot slot)
 bool parseTextureSlot(std::string_view name, TextureSlot& slot)
 {
 	return valueFrom(kTextureSlots, name, slot);
+}
+
+std::string_view shadingModelName(ShadingModel model)
+{
+	return nameFrom(kShadingModels, model, kUnknown);
+}
+
+bool parseShadingModel(std::string_view name, ShadingModel& model)
+{
+	return valueFrom(kShadingModels, name, model);
+}
+
+std::string_view textureOpName(TextureOp op)
+{
+	return nameFrom(kTextureOps, op, kUnknown);
+}
+
+bool parseTextureOp(std::string_view name, TextureOp& op)
+{
+	return valueFrom(kTextureOps, name, op);
+}
+
+std::string_view textureMappingName(TextureMapping mapping)
+{
+	return nameFrom(kTextureMappings, mapping, kUnknown);
+}
+
+bool parseTextureMapping(std::string_view name, TextureMapping& mapping)
+{
+	return valueFrom(kTextureMappings, name, mapping);
+}
+
+std::string_view textureFlagName(TextureFlag flag)
+{
+	return nameFrom(kTextureFlags, flag, kUnknown);
+}
+
+bool parseTextureFlag(std::string_view name, TextureFlag& flag)
+{
+	return valueFrom(kTextureFlags, name, flag);
 }
 
 std::string_view textureSlotChannelContract(TextureSlot slot)

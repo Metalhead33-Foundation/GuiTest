@@ -18,7 +18,7 @@
  * the render state a legacy engine attached to a texture name. Physically based rendering
  * does not remove the need for those; it moves them out of the renderer into the tooling.
  * A surface script is the compact text form of the parts glTF leaves to the engine, and it
- * is *unified* with glTF by construction: both produce
+ * is *unified* with glTF and Assimp by construction: all three produce
  * [`MaterialDescription`](LteMaterialModel.hpp).
  *
  * @section lte_surface_script_grammar The grammar
@@ -125,6 +125,8 @@ struct SurfaceScript {
 	/// what lets a script author clearcoat normals, sheen roughness or transmission masks without
 	/// faking them as extra stages.
 	std::array<TextureBinding, TextureSlotCount> textures {};
+	/// @brief Additional texture-stack layers (`textureLayer <slot> <stack> { ... }` blocks).
+	std::vector<TextureLayer> textureLayers;
 	/// @brief Core base-colour factor; white means "the texture's own colour".
 	glm::vec4 baseColourFactor { 1.0f, 1.0f, 1.0f, 1.0f };
 	/// @brief Core metallic factor; a legacy script surface stays dielectric unless it says otherwise.
@@ -139,6 +141,22 @@ struct SurfaceScript {
 	float normalScale = 1.0f;
 	/// @brief Core occlusion strength.
 	float occlusionStrength = 1.0f;
+	/// @brief Legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`).
+	glm::vec3 ambientColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`).
+	glm::vec3 specularColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy transparent colour (`AI_MATKEY_COLOR_TRANSPARENT`).
+	glm::vec3 transparentColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflective colour (`AI_MATKEY_COLOR_REFLECTIVE`).
+	glm::vec3 reflectiveColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflectivity scale (`AI_MATKEY_REFLECTIVITY`).
+	float reflectivity = 0.0f;
+	/// @brief Legacy Phong specular exponent (`AI_MATKEY_SHININESS`).
+	float shininess = 0.0f;
+	/// @brief Legacy specular strength multiplier (`AI_MATKEY_SHININESS_STRENGTH`).
+	float shininessStrength = 1.0f;
+	/// @brief Shading model the surface was authored for.
+	ShadingModel shadingModel = ShadingModel::Pbr;
 	/// @brief Clearcoat layer weight; `0` is no layer.
 	float clearcoatFactor = 0.0f;
 	/// @brief Clearcoat layer roughness.

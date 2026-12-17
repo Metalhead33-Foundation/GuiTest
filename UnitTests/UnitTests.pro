@@ -35,6 +35,8 @@ NAGA_CLI = naga
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
+# AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
+LIBS += -lassimp
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's
@@ -447,6 +449,7 @@ DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 
 SOURCES += \
     tests/asset/AssetRuntimeTests.cpp \
+    tests/asset/AssimpMaterialTests.cpp \
     tests/asset/AssimpMeshTests.cpp \
     tests/kaldi/BackendConfigTests.cpp \
     tests/elvavena/BitStreamTests.cpp \
