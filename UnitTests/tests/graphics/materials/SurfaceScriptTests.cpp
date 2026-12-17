@@ -17,6 +17,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
+#include <cmath>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -629,3 +631,296 @@ textures/legacy_assimp
 	CHECK(material.textureLayers.front().binding.stack == 1);
 }
 
+
+TEST_CASE("A complete SurfaceScript survives the .lss round trip", "[material][script]")
+{
+	SurfaceScript original;
+	original.name = "textures/roundtrip";
+	original.surfaceFlags = surfaceFlag(SurfaceFlag::NoMarks) | surfaceFlag(SurfaceFlag::CastShadow);
+	original.editorImage = "editor image.tga";
+
+	SamplerDescription sampler;
+	sampler.filtering = Kld::SamplerFiltering::LINEAR_MIPMAP_NEAREST;
+	sampler.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	sampler.wrapT = Kld::SamplerWrapping::CLAMP_TO_BORDER;
+	sampler.wrapR = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	sampler.maxAnisotropy = 8.0f;
+	sampler.lodBias = -0.5f;
+	original.sampler = sampler;
+
+	original.state.cull = Kld::CullMode::Front;
+	original.state.depth.testEnabled = false;
+	original.state.depth.compare = Kld::CompareOp::Equal;
+	original.state.depth.writeEnabled = false;
+	original.state.alphaTest.enabled = false;
+	original.state.alphaTest.compare = Kld::CompareOp::Equal;
+	original.state.alphaTest.reference = 0.25f;
+	original.state.blend = blendStateFor(BlendPreset::Additive);
+	original.state.colourWriteMask = 0x05;
+	original.state.polygonOffset = true;
+	original.state.polygonOffsetFactor = -1.5f;
+	original.state.polygonOffsetUnits = -2.5f;
+	original.state.queue = RenderQueue::Overlay;
+	original.state.queueOffset = 3;
+	original.state.fog = false;
+	original.state.wireframe = true;
+
+	original.baseColourFactor = glm::vec4(0.1f, 0.2f, 0.3f, 0.4f);
+	original.metallicFactor = 0.7f;
+	original.roughnessFactor = 0.3f;
+	original.emissiveFactor = glm::vec3(0.4f, 0.5f, 0.6f);
+	original.emissiveStrength = 2.5f;
+	original.normalScale = 1.2f;
+	original.occlusionStrength = 0.6f;
+	original.ambientColour = glm::vec3(0.1f, 0.2f, 0.3f);
+	original.specularColour = glm::vec3(0.9f, 0.8f, 0.7f);
+	original.transparentColour = glm::vec3(0.7f, 0.6f, 0.5f);
+	original.reflectiveColour = glm::vec3(0.3f, 0.2f, 0.1f);
+	original.reflectivity = 0.4f;
+	original.shininess = 42.0f;
+	original.shininessStrength = 0.8f;
+	original.shadingModel = ShadingModel::Blinn;
+	original.clearcoatFactor = 0.0f;
+	original.clearcoatRoughness = 0.6f;
+	original.clearcoatNormalScale = 0.7f;
+	original.sheenColourFactor = glm::vec3(0.0f);
+	original.sheenRoughness = 0.5f;
+	original.transmissionFactor = 0.3f;
+	original.thicknessFactor = 0.0f;
+	original.attenuationDistance = std::numeric_limits<float>::infinity();
+	original.attenuationColour = glm::vec3(0.9f, 0.8f, 0.7f);
+	original.ior = 1.33f;
+	original.iridescenceFactor = 0.0f;
+	original.iridescenceIor = 1.4f;
+	original.iridescenceThicknessMinimum = 50.0f;
+	original.iridescenceThicknessMaximum = 250.0f;
+	original.anisotropyStrength = 0.0f;
+	original.anisotropyRotation = 0.3f;
+	original.dispersion = 0.2f;
+	original.specularFactor = 0.8f;
+	original.specularColourFactor = glm::vec3(0.9f, 0.8f, 0.7f);
+	original.scatterStrength = 0.0f;
+	original.multiscatterColourFactor = glm::vec3(0.5f, 0.6f, 0.7f);
+	original.scatterAnisotropy = 0.2f;
+	original.heightScale = -0.05f;
+
+	for (std::size_t index = 0; index < TextureSlotCount; ++index) {
+		const auto slot = static_cast<TextureSlot>(index);
+		TextureBinding& binding = original.textures[index];
+		binding.texture = original.addTexturePath(
+			std::string("slot_") + std::string(textureSlotName(slot)) + ".png");
+		binding.texCoord = static_cast<std::uint32_t>(index % 3);
+		binding.factor = 0.5f + 0.01f * static_cast<float>(index);
+		binding.stack = static_cast<std::uint32_t>(index % 2);
+		binding.op = static_cast<TextureOp>(index % 6);
+		binding.mapping = static_cast<TextureMapping>(index % 6);
+		binding.mappingAxis = glm::vec3(0.1f * static_cast<float>(index), 1.0f, 0.2f);
+		binding.flags = (index % 2 == 0 ? textureFlag(TextureFlag::Invert) : 0)
+			| (index % 3 == 0 ? textureFlag(TextureFlag::UseAlpha) : 0);
+		if (index % 2 == 0)
+			binding.sampler = sampler;
+	}
+	TextureLayer layer;
+	layer.slot = TextureSlot::BaseColour;
+	layer.binding.texture = original.addTexturePath("detail.png");
+	layer.binding.stack = 2;
+	layer.binding.op = TextureOp::Subtract;
+	layer.binding.factor = 0.25f;
+	layer.binding.flags = textureFlag(TextureFlag::IgnoreAlpha);
+	original.textureLayers.push_back(layer);
+
+	MaterialStage stage;
+	stage.texture.texture = original.addTexturePath("stage.png");
+	stage.texture.sampler = sampler;
+	stage.texture.texCoord = 2;
+	stage.texture.factor = 0.75f;
+	stage.texture.stack = 1;
+	stage.texture.op = TextureOp::Divide;
+	stage.texture.mapping = TextureMapping::Cylinder;
+	stage.texture.mappingAxis = glm::vec3(0.0f, 0.0f, 1.0f);
+	stage.texture.flags = textureFlag(TextureFlag::UseAlpha);
+	stage.texture.transform.enabled = true;
+	stage.texture.transform.offset = glm::vec2(0.25f, 0.5f);
+	stage.texture.transform.scale = glm::vec2(2.0f, 3.0f);
+	stage.texture.transform.rotation = 0.4f;
+	stage.animationFrames = { original.addTexturePath("anim_a.png"),
+							  original.addTexturePath("anim_b.png") };
+	stage.animationFps = 12.5f;
+	stage.uvSource = UvSource::Environment;
+	UvModifier scroll;
+	scroll.kind = UvModifierKind::Scroll;
+	scroll.scroll = glm::vec2(0.05f, 0.1f);
+	stage.uvModifiers.push_back(scroll);
+	UvModifier stretch;
+	stretch.kind = UvModifierKind::Stretch;
+	stretch.stretch = 0.2f;
+	stretch.wave.kind = Euph::Util::Noise::Waveform::Triangle;
+	stretch.wave.frequency = 2.0f;
+	stage.uvModifiers.push_back(stretch);
+	stage.colour.source = ColourSource::Exact;
+	stage.colour.exact = glm::vec3(0.2f, 0.3f, 0.4f);
+	stage.alpha.source = AlphaSource::Constant;
+	stage.alpha.constant = 0.5f;
+	Deform bulge;
+	bulge.kind = DeformKind::Bulge;
+	bulge.spread = 2.0f;
+	stage.deforms.push_back(bulge);
+	Deform move;
+	move.kind = DeformKind::Move;
+	move.move = glm::vec3(1.0f, 2.0f, 3.0f);
+	move.wave.amplitude = 0.5f;
+	stage.deforms.push_back(move);
+	stage.blend = blendStateFor(BlendPreset::Multiply);
+	stage.depthWrite = false;
+	original.stages.push_back(stage);
+
+
+
+	std::ostringstream firstText;
+	writeSurfaceScripts(firstText, std::span<const SurfaceScript>(&original, 1));
+	std::istringstream firstInput(firstText.str());
+	std::vector<SurfaceScript> firstParsed;
+	std::vector<ScriptDiagnostic> diagnostics;
+	REQUIRE(parseSurfaceScripts(firstInput, firstParsed, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(firstParsed.size() == 1);
+	const SurfaceScript& first = firstParsed.front();
+
+	const auto sameBinding = [](const TextureBinding& left, const TextureBinding& right,
+								const std::vector<std::string>& leftPaths,
+								const std::vector<std::string>& rightPaths) {
+		const auto path = [](const std::vector<std::string>& paths, std::uint32_t index) {
+			return index < paths.size() ? paths[index] : std::string {};
+		};
+		return path(leftPaths, left.texture) == path(rightPaths, right.texture)
+			&& left.texCoord == right.texCoord && left.factor == right.factor
+			&& left.stack == right.stack && left.op == right.op
+			&& left.mapping == right.mapping && left.mappingAxis == right.mappingAxis
+			&& left.flags == right.flags && left.transform == right.transform
+			&& left.sampler == right.sampler;
+	};
+
+	CHECK(first.name == original.name);
+	CHECK(first.surfaceFlags == original.surfaceFlags);
+	CHECK(first.editorImage == original.editorImage);
+	CHECK(first.sampler == original.sampler);
+	CHECK(first.state == original.state);
+	CHECK(first.baseColourFactor == original.baseColourFactor);
+	CHECK(first.metallicFactor == original.metallicFactor);
+	CHECK(first.roughnessFactor == original.roughnessFactor);
+	CHECK(first.emissiveFactor == original.emissiveFactor);
+	CHECK(first.emissiveStrength == original.emissiveStrength);
+	CHECK(first.normalScale == original.normalScale);
+	CHECK(first.occlusionStrength == original.occlusionStrength);
+	CHECK(first.ambientColour == original.ambientColour);
+	CHECK(first.specularColour == original.specularColour);
+	CHECK(first.transparentColour == original.transparentColour);
+	CHECK(first.reflectiveColour == original.reflectiveColour);
+	CHECK(first.reflectivity == original.reflectivity);
+	CHECK(first.shininess == original.shininess);
+	CHECK(first.shininessStrength == original.shininessStrength);
+	CHECK(first.shadingModel == original.shadingModel);
+	CHECK(first.clearcoatFactor == original.clearcoatFactor);
+	CHECK(first.clearcoatRoughness == original.clearcoatRoughness);
+	CHECK(first.clearcoatNormalScale == original.clearcoatNormalScale);
+	CHECK(first.sheenColourFactor == original.sheenColourFactor);
+	CHECK(first.sheenRoughness == original.sheenRoughness);
+	CHECK(first.transmissionFactor == original.transmissionFactor);
+	CHECK(first.thicknessFactor == original.thicknessFactor);
+	CHECK(std::isinf(first.attenuationDistance));
+	CHECK(first.attenuationColour == original.attenuationColour);
+	CHECK(first.ior == original.ior);
+	CHECK(first.iridescenceFactor == original.iridescenceFactor);
+	CHECK(first.iridescenceIor == original.iridescenceIor);
+	CHECK(first.iridescenceThicknessMinimum == original.iridescenceThicknessMinimum);
+	CHECK(first.iridescenceThicknessMaximum == original.iridescenceThicknessMaximum);
+	CHECK(first.anisotropyStrength == original.anisotropyStrength);
+	CHECK(first.anisotropyRotation == original.anisotropyRotation);
+	CHECK(first.dispersion == original.dispersion);
+	CHECK(first.specularFactor == original.specularFactor);
+	CHECK(first.specularColourFactor == original.specularColourFactor);
+	CHECK(first.scatterStrength == original.scatterStrength);
+	CHECK(first.multiscatterColourFactor == original.multiscatterColourFactor);
+	CHECK(first.scatterAnisotropy == original.scatterAnisotropy);
+	CHECK(first.heightScale == original.heightScale);
+	CHECK(first.texturePaths == original.texturePaths);
+	for (std::size_t index = 0; index < TextureSlotCount; ++index)
+		CHECK(sameBinding(original.textures[index], first.textures[index], original.texturePaths,
+						  first.texturePaths));
+	REQUIRE(first.textureLayers.size() == original.textureLayers.size());
+	CHECK(first.textureLayers.front().slot == original.textureLayers.front().slot);
+	CHECK(sameBinding(original.textureLayers.front().binding, first.textureLayers.front().binding,
+					  original.texturePaths, first.texturePaths));
+	REQUIRE(first.stages.size() == 1);
+	const MaterialStage& parsedStage = first.stages.front();
+	const MaterialStage& originalStage = original.stages.front();
+	CHECK(sameBinding(originalStage.texture, parsedStage.texture, original.texturePaths,
+					  first.texturePaths));
+	CHECK(parsedStage.animationFrames == originalStage.animationFrames);
+	CHECK(parsedStage.animationFps == originalStage.animationFps);
+	CHECK(parsedStage.uvSource == originalStage.uvSource);
+	CHECK(parsedStage.uvModifiers.size() == originalStage.uvModifiers.size());
+	CHECK(parsedStage.uvModifiers[0].kind == originalStage.uvModifiers[0].kind);
+	CHECK(parsedStage.uvModifiers[1].kind == originalStage.uvModifiers[1].kind);
+	CHECK(parsedStage.colour.source == originalStage.colour.source);
+	CHECK(parsedStage.colour.exact == originalStage.colour.exact);
+	CHECK(parsedStage.alpha.source == originalStage.alpha.source);
+	CHECK(parsedStage.alpha.constant == originalStage.alpha.constant);
+	CHECK(parsedStage.deforms.size() == originalStage.deforms.size());
+	CHECK(parsedStage.deforms[0].kind == originalStage.deforms[0].kind);
+	CHECK(parsedStage.deforms[1].kind == originalStage.deforms[1].kind);
+	CHECK(parsedStage.blend == originalStage.blend);
+	CHECK(parsedStage.depthWrite == originalStage.depthWrite);
+
+	std::ostringstream secondText;
+	writeSurfaceScripts(secondText, std::span<const SurfaceScript>(&first, 1));
+	CHECK(secondText.str() == firstText.str());
+}
+
+TEST_CASE("Texture paths are rebuilt in canonical writer order", "[material][script]")
+{
+	const std::string text = R"lss(
+textures/path_order
+{
+    // comments disappear, and the source orders the slots backwards
+    textureSlot opacity
+    {
+        texture "opacity.png"
+    }
+    textureSlot baseColour
+    {
+        texture "base.png"
+    }
+    textureLayer baseColour 1
+    {
+        texture "detail.png"
+    }
+    stage
+    {
+        texture "stage.png"
+        textureAnimation "frame_a.png" "frame_b.png" 8
+    }
+}
+)lss";
+	std::istringstream input(text);
+	std::vector<SurfaceScript> first;
+	std::vector<ScriptDiagnostic> diagnostics;
+	REQUIRE(parseSurfaceScripts(input, first, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(first.size() == 1);
+	CHECK(first.front().texturePaths == std::vector<std::string> { "base.png", "opacity.png",
+																						 "detail.png", "stage.png",
+																						 "frame_a.png", "frame_b.png" });
+	std::ostringstream written;
+	writeSurfaceScripts(written, first);
+	CHECK(written.str().find("//") == std::string::npos);
+	std::istringstream secondInput(written.str());
+	std::vector<SurfaceScript> second;
+	REQUIRE(parseSurfaceScripts(secondInput, second, &diagnostics));
+	REQUIRE(diagnostics.empty());
+	REQUIRE(second.size() == 1);
+	CHECK(second.front().texturePaths == first.front().texturePaths);
+	std::ostringstream writtenAgain;
+	writeSurfaceScripts(writtenAgain, second);
+	CHECK(writtenAgain.str() == written.str());
+}

@@ -323,6 +323,22 @@ bool samplerFrom(const std::vector<Token>& arguments, SamplerDescription& sample
 		problem = "unknown wrap mode '" + arguments[2].text + "'";
 		return false;
 	}
+	if (arguments.size() > 3 && !parseSamplerWrapping(arguments[3].text, sampler.wrapR)) {
+		problem = "unknown wrap mode '" + arguments[3].text + "'";
+		return false;
+	}
+	if (arguments.size() > 4 && !parseFloat(arguments[4].text, sampler.maxAnisotropy)) {
+		problem = "expected a number, found '" + arguments[4].text + "'";
+		return false;
+	}
+	if (arguments.size() > 5 && !parseFloat(arguments[5].text, sampler.lodBias)) {
+		problem = "expected a number, found '" + arguments[5].text + "'";
+		return false;
+	}
+	if (arguments.size() > 6) {
+		problem = "sampler has too many arguments";
+		return false;
+	}
 	return true;
 }
 
@@ -382,6 +398,14 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		bool enabled = false;
 		if (parseBool(arguments[0].text, enabled)) {
 			script.state.depth.testEnabled = enabled;
+			if (!enabled && arguments.size() > 1) {
+				Kld::CompareOp compare;
+				if (!parseCompareOp(arguments[1].text, compare)) {
+					fail("unknown depth comparison '" + arguments[1].text + "'");
+					return;
+				}
+				script.state.depth.compare = compare;
+			}
 			return;
 		}
 		Kld::CompareOp compare;
@@ -410,6 +434,17 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		bool enabled = false;
 		if (parseBool(arguments[0].text, enabled)) {
 			script.state.alphaTest.enabled = enabled;
+			if (!enabled && arguments.size() > 1) {
+				Kld::CompareOp compare;
+				if (!parseCompareOp(arguments[1].text, compare)) {
+					fail("unknown alpha comparison '" + arguments[1].text + "'");
+					return;
+				}
+				script.state.alphaTest.compare = compare;
+				if (arguments.size() > 2
+					&& !number(2, script.state.alphaTest.reference))
+					return;
+			}
 			return;
 		}
 		Kld::CompareOp compare;
@@ -481,6 +516,17 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			return;
 		}
 		script.state.wireframe = enabled;
+		return;
+	}
+	if (matches(tokens[0], options, "colourWriteMask")) {
+		if (!need(1))
+			return;
+		int mask = 0;
+		if (!parseInt(arguments[0].text, mask) || mask < 0 || mask > 0x0f) {
+		fail("colourWriteMask needs an integer in [0, 15]");
+			return;
+		}
+		script.state.colourWriteMask = static_cast<std::uint8_t>(mask);
 		return;
 	}
 	if (matches(tokens[0], options, "editorImage", "qer_editorimage")) {
@@ -624,8 +670,14 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 	if (matches(tokens[0], options, "volume")) {
 		if (!need(1) || !number(0, script.thicknessFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.attenuationDistance))
-			return;
+		if (arguments.size() > 1) {
+			if (equalsIgnoreCase(arguments[1].text, "inf")
+				|| equalsIgnoreCase(arguments[1].text, "infinity")) {
+				script.attenuationDistance = std::numeric_limits<float>::infinity();
+			} else if (!number(1, script.attenuationDistance)) {
+				return;
+			}
+		}
 		if (arguments.size() > 4) {
 			if (!number(2, script.attenuationColour.r) ||
 				!number(3, script.attenuationColour.g) ||
@@ -678,6 +730,19 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			return;
 		return;
 	}
+	if (matches(tokens[0], options, "scatter")) {
+		if (!need(1) || !number(0, script.scatterStrength))
+			return;
+		if (arguments.size() > 3) {
+			if (!number(1, script.multiscatterColourFactor.r)
+				|| !number(2, script.multiscatterColourFactor.g)
+				|| !number(3, script.multiscatterColourFactor.b))
+				return;
+		}
+		if (arguments.size() > 4 && !number(4, script.scatterAnisotropy))
+			return;
+		return;
+	}
 	if (matches(tokens[0], options, "sampler")) {
 		std::string problem;
 		SamplerDescription sampler;
@@ -704,6 +769,10 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
  * @param options Accept/diagnose policy.
  * @param sink Where problems go.
  */
+void parseTextureSlotDirective(SurfaceScript& script, TextureBinding& binding,
+							   const std::vector<Token>& tokens, std::size_t line,
+							   const ScriptParseOptions& options, DiagnosticSink& sink);
+
 void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 						 const std::vector<Token>& tokens, std::size_t line,
 						 const ScriptParseOptions& options, DiagnosticSink& sink)
@@ -732,6 +801,18 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 			return;
 		}
 		stage.texture.sampler = sampler;
+		return;
+	}
+	if (matches(tokens[0], options, "texCoord")
+		|| matches(tokens[0], options, "uvTransform")
+		|| matches(tokens[0], options, "factor") || matches(tokens[0], options, "textureBlend")
+		|| matches(tokens[0], options, "texBlend") || matches(tokens[0], options, "textureOp")
+		|| matches(tokens[0], options, "texOp") || matches(tokens[0], options, "textureMapping")
+		|| matches(tokens[0], options, "texMapping") || matches(tokens[0], options, "mapping")
+		|| matches(tokens[0], options, "mappingAxis") || matches(tokens[0], options, "texMapAxis")
+		|| matches(tokens[0], options, "texFlags") || matches(tokens[0], options, "textureFlags")
+		|| matches(tokens[0], options, "stack")) {
+		parseTextureSlotDirective(script, stage.texture, tokens, line, options, sink);
 		return;
 	}
 	if (matches(tokens[0], options, "textureAnimation", "animMap")) {
@@ -1088,6 +1169,52 @@ std::uint32_t SurfaceScript::findTexturePath(std::string_view path) const
 	return NoIndex;
 }
 
+/**
+ * @brief Rebuilds a parsed surface's texture table in the canonical writer order.
+ *
+ * The parser discovers paths in source order while the canonical writer emits bindings in
+ * slot order, then layers, then stages. Rebuilding the table in that order after parsing
+ * keeps `parse(write(parse(text)))` equal to `parse(text)`, including path indices; comments
+ * and non-canonical directive order are intentionally normalised away.
+ */
+void normalizeTexturePaths(SurfaceScript& script)
+{
+	const std::vector<std::string> oldPaths = script.texturePaths;
+	std::vector<std::string> paths;
+	const auto remap = [&](std::uint32_t& index) {
+		if (index == NoIndex)
+			return;
+		if (index >= oldPaths.size()) {
+			index = NoIndex;
+			return;
+		}
+		const std::string& path = oldPaths[index];
+		for (std::size_t existing = 0; existing < paths.size(); ++existing) {
+			if (paths[existing] == path) {
+				index = static_cast<std::uint32_t>(existing);
+				return;
+			}
+		}
+		paths.push_back(path);
+		index = static_cast<std::uint32_t>(paths.size() - 1);
+	};
+	for (TextureBinding& binding : script.textures) {
+		if (binding.isBound())
+			remap(binding.texture);
+	}
+	for (TextureLayer& layer : script.textureLayers) {
+		if (layer.binding.isBound())
+			remap(layer.binding.texture);
+	}
+	for (MaterialStage& stage : script.stages) {
+		if (stage.texture.texture != NoIndex)
+			remap(stage.texture.texture);
+		for (std::uint32_t& frame : stage.animationFrames)
+			remap(frame);
+	}
+	script.texturePaths = std::move(paths);
+}
+
 ScriptParser::ScriptParser(ScriptParseOptions parseOptions)
 	: options(parseOptions)
 {
@@ -1097,6 +1224,7 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 {
 	messages.clear();
 	DiagnosticSink sink { messages };
+	const std::size_t firstSurface = surfaces.size();
 
 	Scope scope = Scope::Top;
 	std::uint32_t currentSurface = NoIndex;
@@ -1315,6 +1443,8 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 		sink.report(pendingLine, "'" + pendingName + "' must be followed by '{'");
 	if (scope != Scope::Top)
 		sink.report(line, "unclosed block at the end of the file");
+	for (std::size_t index = firstSurface; index < surfaces.size(); ++index)
+		normalizeTexturePaths(surfaces[index]);
 	return messages.empty();
 }
 
@@ -1521,8 +1651,13 @@ void writeSampler(std::ostream& output, std::string_view indent,
 				  const SamplerDescription& sampler)
 {
 	output << indent << "sampler " << samplerFilteringName(sampler.filtering) << ' '
-		   << samplerWrappingName(sampler.wrapS) << ' ' << samplerWrappingName(sampler.wrapT)
-		   << '\n';
+		   << samplerWrappingName(sampler.wrapS) << ' ' << samplerWrappingName(sampler.wrapT);
+	if (sampler.wrapR != Kld::SamplerWrapping::REPEAT || sampler.maxAnisotropy != 1.0f
+		|| sampler.lodBias != 0.0f) {
+		output << ' ' << samplerWrappingName(sampler.wrapR) << ' '
+			   << formatFloat(sampler.maxAnisotropy) << ' ' << formatFloat(sampler.lodBias);
+	}
+	output << '\n';
 }
 
 /**
@@ -1532,41 +1667,38 @@ void writeSampler(std::ostream& output, std::string_view indent,
  * @param slot Slot this block describes.
  * @param binding Binding to write.
  */
-void writeTextureSlot(std::ostream& output, const SurfaceScript& script, TextureSlot slot,
-					  const TextureBinding& binding, bool layer)
+void writeTextureBindingFields(std::ostream& output, const SurfaceScript& script,
+							  const TextureBinding& binding, std::string_view indent,
+							  bool includePath, bool includeSampler, bool includeStack)
 {
-	if (layer)
-		output << "\ttextureLayer " << textureSlotName(slot) << ' ' << binding.stack << "\n\t{\n";
-	else
-		output << "\ttextureSlot " << textureSlotName(slot) << "\n\t{\n";
-	if (!layer && binding.stack != 0)
-		output << "\t\tstack " << binding.stack << '\n';
-	if (binding.isBound())
-		output << "\t\ttexture \"" << pathOf(script, binding.texture) << "\"\n";
-	if (binding.sampler)
-		writeSampler(output, "\t\t", *binding.sampler);
+	if (includeStack && binding.stack != 0)
+		output << indent << "stack " << binding.stack << '\n';
+	if (includePath && binding.isBound())
+		output << indent << "texture \"" << pathOf(script, binding.texture) << "\"\n";
+	if (includeSampler && binding.sampler)
+		writeSampler(output, indent, *binding.sampler);
 	if (binding.texCoord != 0)
-		output << "\t\ttexCoord " << binding.texCoord << '\n';
+		output << indent << "texCoord " << binding.texCoord << '\n';
 	if (binding.transform.enabled) {
-		output << "\t\tuvTransform " << formatFloat(binding.transform.offset.x) << ' '
+		output << indent << "uvTransform " << formatFloat(binding.transform.offset.x) << ' '
 			   << formatFloat(binding.transform.offset.y) << ' '
 			   << formatFloat(binding.transform.scale.x) << ' '
 			   << formatFloat(binding.transform.scale.y) << ' '
 			   << formatFloat(binding.transform.rotation) << '\n';
 	}
 	if (binding.factor != 1.0f)
-		output << "\t\tfactor " << formatFloat(binding.factor) << '\n';
+		output << indent << "factor " << formatFloat(binding.factor) << '\n';
 	if (binding.op != TextureOp::Multiply)
-		output << "\t\ttextureOp " << textureOpName(binding.op) << '\n';
+		output << indent << "textureOp " << textureOpName(binding.op) << '\n';
 	if (binding.mapping != TextureMapping::Uv)
-		output << "\t\ttextureMapping " << textureMappingName(binding.mapping) << '\n';
+		output << indent << "textureMapping " << textureMappingName(binding.mapping) << '\n';
 	if (binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f)) {
-		output << "\t\tmappingAxis " << formatFloat(binding.mappingAxis.x) << ' '
+		output << indent << "mappingAxis " << formatFloat(binding.mappingAxis.x) << ' '
 			   << formatFloat(binding.mappingAxis.y) << ' '
 			   << formatFloat(binding.mappingAxis.z) << '\n';
 	}
 	if (binding.flags != 0) {
-		output << "\t\ttexFlags";
+		output << indent << "texFlags";
 		for (const TextureFlag flag : { TextureFlag::Invert, TextureFlag::UseAlpha,
 									   TextureFlag::IgnoreAlpha }) {
 			if ((binding.flags & textureFlag(flag)) != 0)
@@ -1574,6 +1706,16 @@ void writeTextureSlot(std::ostream& output, const SurfaceScript& script, Texture
 		}
 		output << '\n';
 	}
+}
+
+void writeTextureSlot(std::ostream& output, const SurfaceScript& script, TextureSlot slot,
+					  const TextureBinding& binding, bool layer)
+{
+	if (layer)
+		output << "\ttextureLayer " << textureSlotName(slot) << ' ' << binding.stack << "\n\t{\n";
+	else
+		output << "\ttextureSlot " << textureSlotName(slot) << "\n\t{\n";
+	writeTextureBindingFields(output, script, binding, "\t\t", true, true, !layer);
 	output << "\t}\n";
 }
 
@@ -1599,10 +1741,7 @@ bool slotBindingHasContent(const TextureBinding& binding) noexcept
 void writeStage(std::ostream& output, const SurfaceScript& script, const MaterialStage& stage)
 {
 	output << "\tstage\n\t{\n";
-	if (stage.texture.texture != NoIndex)
-		output << "\t\ttexture \"" << pathOf(script, stage.texture.texture) << "\"\n";
-	if (stage.texture.sampler)
-		writeSampler(output, "\t\t", *stage.texture.sampler);
+	writeTextureBindingFields(output, script, stage.texture, "\t\t", true, true, true);
 	if (!stage.animationFrames.empty()) {
 		output << "\t\ttextureAnimation";
 		for (const std::uint32_t frame : stage.animationFrames)
@@ -1710,18 +1849,31 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		writeSampler(output, "\t", *script.sampler);
 	if (script.state.cull != defaults.cull)
 		output << "\tcull " << cullModeName(script.state.cull) << '\n';
-	if (!script.state.depth.testEnabled)
-		output << "\tdepthTest off\n";
-	else if (script.state.depth.compare != defaults.depth.compare)
+	if (!script.state.depth.testEnabled) {
+		output << "\tdepthTest off";
+		if (script.state.depth.compare != defaults.depth.compare)
+			output << ' ' << compareOpName(script.state.depth.compare);
+		output << '\n';
+	} else if (script.state.depth.compare != defaults.depth.compare) {
 		output << "\tdepthTest " << compareOpName(script.state.depth.compare) << '\n';
+	}
 	if (script.state.depth.writeEnabled != defaults.depth.writeEnabled)
 		output << "\tdepthWrite " << (script.state.depth.writeEnabled ? "on" : "off") << '\n';
-	if (script.state.alphaTest.enabled != defaults.alphaTest.enabled) {
-		if (!script.state.alphaTest.enabled)
-			output << "\talphaTest off\n";
-		else
+	if (script.state.alphaTest.enabled != defaults.alphaTest.enabled
+		|| script.state.alphaTest.compare != defaults.alphaTest.compare
+		|| script.state.alphaTest.reference != defaults.alphaTest.reference) {
+		if (!script.state.alphaTest.enabled) {
+			output << "\talphaTest off";
+			if (script.state.alphaTest.compare != defaults.alphaTest.compare
+				|| script.state.alphaTest.reference != defaults.alphaTest.reference) {
+				output << ' ' << compareOpName(script.state.alphaTest.compare) << ' '
+					   << formatFloat(script.state.alphaTest.reference);
+			}
+			output << '\n';
+		} else {
 			output << "\talphaTest " << compareOpName(script.state.alphaTest.compare) << ' '
 				   << formatFloat(script.state.alphaTest.reference) << '\n';
+		}
 	}
 	if (script.state.blend.enabled)
 		writeBlend(output, "\t", script.state.blend);
@@ -1738,6 +1890,8 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		output << "\tfog " << (script.state.fog ? "on" : "off") << '\n';
 	if (script.state.wireframe != defaults.wireframe)
 		output << "\twireframe " << (script.state.wireframe ? "on" : "off") << '\n';
+	if (script.state.colourWriteMask != defaults.colourWriteMask)
+		output << "\tcolourWriteMask " << static_cast<int>(script.state.colourWriteMask) << '\n';
 	if (script.baseColourFactor != glm::vec4(1.0f)) {
 		output << "\tbaseColour " << formatFloat(script.baseColourFactor.r) << ' '
 			   << formatFloat(script.baseColourFactor.g) << ' '
@@ -1788,43 +1942,51 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	// The extension parameters (§5.1), written only when they differ from the inert default, so a
 	// script without them round-trips byte for byte.
 	const SurfaceScript& fields = script;
-	if (fields.clearcoatFactor > 0.0f) {
+	if (fields.clearcoatFactor != 0.0f || fields.clearcoatRoughness != 0.0f
+		|| fields.clearcoatNormalScale != 1.0f) {
 		output << "\tclearcoat " << formatFloat(fields.clearcoatFactor) << ' '
 			   << formatFloat(fields.clearcoatRoughness);
 		if (fields.clearcoatNormalScale != 1.0f)
 			output << ' ' << formatFloat(fields.clearcoatNormalScale);
 		output << '\n';
 	}
-	if (fields.sheenColourFactor != glm::vec3(0.0f)) {
+	if (fields.sheenColourFactor != glm::vec3(0.0f) || fields.sheenRoughness != 0.0f) {
 		output << "\tsheen " << formatFloat(fields.sheenColourFactor.r) << ' '
 			   << formatFloat(fields.sheenColourFactor.g) << ' '
 			   << formatFloat(fields.sheenColourFactor.b) << ' '
 			   << formatFloat(fields.sheenRoughness) << '\n';
 	}
-	if (fields.transmissionFactor > 0.0f)
+	if (fields.transmissionFactor != 0.0f)
 		output << "\ttransmission " << formatFloat(fields.transmissionFactor) << '\n';
-	if (fields.thicknessFactor > 0.0f) {
+	if (fields.thicknessFactor != 0.0f
+		|| std::isfinite(fields.attenuationDistance)
+		|| fields.attenuationColour != glm::vec3(1.0f)) {
 		if (std::isfinite(fields.attenuationDistance)) {
 			output << "\tvolume " << formatFloat(fields.thicknessFactor) << ' '
 				   << formatFloat(fields.attenuationDistance) << ' '
 				   << formatFloat(fields.attenuationColour.r) << ' '
 				   << formatFloat(fields.attenuationColour.g) << ' '
 				   << formatFloat(fields.attenuationColour.b) << '\n';
+		} else if (fields.attenuationColour != glm::vec3(1.0f)) {
+			output << "\tvolume " << formatFloat(fields.thicknessFactor) << " inf "
+				   << formatFloat(fields.attenuationColour.r) << ' '
+				   << formatFloat(fields.attenuationColour.g) << ' '
+				   << formatFloat(fields.attenuationColour.b) << '\n';
 		} else {
-			// An infinite distance is the inert default, so only the thickness is written and the
-			// parsed material gets the same "no tint" volume back.
 			output << "\tvolume " << formatFloat(fields.thicknessFactor) << '\n';
 		}
 	}
 	if (fields.ior != 1.5f)
 		output << "\tior " << formatFloat(fields.ior) << '\n';
-	if (fields.iridescenceFactor > 0.0f) {
+	if (fields.iridescenceFactor != 0.0f || fields.iridescenceIor != 1.3f
+		|| fields.iridescenceThicknessMinimum != 100.0f
+		|| fields.iridescenceThicknessMaximum != 400.0f) {
 		output << "\tiridescence " << formatFloat(fields.iridescenceFactor) << ' '
 			   << formatFloat(fields.iridescenceIor) << ' '
 			   << formatFloat(fields.iridescenceThicknessMinimum) << ' '
 			   << formatFloat(fields.iridescenceThicknessMaximum) << '\n';
 	}
-	if (fields.anisotropyStrength > 0.0f) {
+	if (fields.anisotropyStrength != 0.0f || fields.anisotropyRotation != 0.0f) {
 		output << "\tanisotropy " << formatFloat(fields.anisotropyStrength) << ' '
 			   << formatFloat(fields.anisotropyRotation) << '\n';
 	}
@@ -1836,17 +1998,23 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 			   << formatFloat(fields.specularColourFactor.g) << ' '
 			   << formatFloat(fields.specularColourFactor.b) << '\n';
 	}
-	if (script.heightScale > 0.0f)
+	if (script.scatterStrength != 0.0f || script.multiscatterColourFactor != glm::vec3(1.0f)
+		|| script.scatterAnisotropy != 0.0f) {
+		output << "\tscatter " << formatFloat(script.scatterStrength) << ' '
+			   << formatFloat(script.multiscatterColourFactor.r) << ' '
+			   << formatFloat(script.multiscatterColourFactor.g) << ' '
+			   << formatFloat(script.multiscatterColourFactor.b) << ' '
+			   << formatFloat(script.scatterAnisotropy) << '\n';
+	}
+	if (script.heightScale != 0.0f)
 		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
 	for (std::size_t index = 0; index < script.textures.size(); ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
 		if (slotBindingHasContent(script.textures[index]))
 			writeTextureSlot(output, script, slot, script.textures[index], false);
 	}
-	for (const TextureLayer& layer : script.textureLayers) {
-		if (slotBindingHasContent(layer.binding))
-			writeTextureSlot(output, script, layer.slot, layer.binding, true);
-	}
+	for (const TextureLayer& layer : script.textureLayers)
+		writeTextureSlot(output, script, layer.slot, layer.binding, true);
 	for (const MaterialStage& stage : script.stages)
 		writeStage(output, script, stage);
 	output << "}\n\n";

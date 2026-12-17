@@ -99,13 +99,13 @@ Surface directives:
 |---|---|
 | `surfaceParm <flag>` | ORs one `SurfaceFlag` into the surface's flag mask |
 | `cull <back\|front\|none\|both>` | `Kld::CullMode` |
-| `depthTest <op\|on\|off>`, `depthWrite <on\|off>` | depth state |
-| `alphaTest <op> [ref]` | alpha cut-out (`CompareOp` plus reference) |
+| `depthTest <op\|on\|off> [op]`, `depthWrite <on\|off>` | depth state (`depthTest off <op>` preserves the comparison while disabled) |
+| `alphaTest <op> [ref]`, `alphaTest off [op [ref]]` | alpha cut-out (`CompareOp` plus reference; `off` preserves authored values while disabled) |
 | `blend <preset>` / `blendFunc <op>? <src> <dst> [<srcA> <dstA>]` | blend state |
 | `queue <name> [bias]` | `RenderQueue` plus a signed ordering bias |
 | `polygonOffset <factor> <units>` | decal and z-fighting surfaces |
 | `fog <on\|off>` | whether fog applies |
-| `sampler <filter> <wrapS> [wrapT]` | the sampler every stage uses unless it states its own |
+| `sampler <filter> <wrapS> [wrapT] [wrapR [maxAnisotropy [lodBias]]]` | the sampler every stage uses unless it states its own |
 | `opacity <a>` | alias for the base-colour alpha (`baseColour ... a`) |
 | `ambient <r> <g> <b>` | legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`) |
 | `specularColour <r> <g> <b>` | legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`) |
@@ -114,6 +114,8 @@ Surface directives:
 | `shininess <f>`, `shininessStrength <f>` | legacy Phong exponent and specular multiplier |
 | `shadingModel <flat\|gouraud\|phong\|blinn\|toon\|orenNayar\|minnaert\|cookTorrance\|unlit\|fresnel\|pbr>` | shading model the surface was authored for |
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
+| `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
+| `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -122,7 +124,8 @@ Stage directives:
 | Directive | Meaning |
 |---|---|
 | `texture "<path>"` | the pass's texture (a script-local path, see §3.1) |
-| `sampler <filter> <wrapS> [wrapT]` | the sampler *this* texture uses, overriding the surface's |
+| `sampler <filter> <wrapS> [wrapT] [wrapR [maxAnisotropy [lodBias]]]` | the sampler *this* texture uses, overriding the surface's |
+| `texCoord`, `uvTransform`, `factor`, `textureOp`, `textureMapping`, `mappingAxis`, `texFlags`, `stack` | the same binding metadata a `textureSlot` block accepts |
 | `textureAnimation "<a>" "<b>" ... <fps>` | a frame sequence and its rate |
 | `uvSource <base\|lightmap\|environment>` | which coordinates the pass samples |
 | `uvMod <scroll\|scale\|rotate\|stretch\|turbulent> <args>` | ordered UV modifications |
@@ -138,6 +141,13 @@ legacy source mapped onto the same slot). Both accept `texture`, `sampler`, `tex
 (MAPPING), `mappingAxis` (TEXMAP_AXIS), `texFlags` (`invert`, `useAlpha`, `ignoreAlpha`) and
 `stack <n>`. The slot vocabulary is the 19 glTF PBR slots plus seven legacy slots: `ambient`,
 `shininess`, `opacity`, `displacement`, `lightmap`, `reflection`, `unknown`.
+
+**Round trip.** Every `SurfaceScript` field is written by `writeSurfaceScripts()` and read back by
+`parseSurfaceScripts()`: the writer emits the canonical spellings, parser diagnostics are the only
+thing not round-tripped besides comments, and `parse(write(parse(text)))` equals `parse(text)`.
+Comments (`//`) are intentionally dropped, and the writer normalises directive order, spelling,
+number formatting and the `texturePaths` table into canonical writer order - a script authored
+with slots out of order gets a canonical path table and remapped indices on the next parse.
 
 A waveform is `<kind> <base> <amplitude> <phase> <frequency>`, with the trailing numbers
 optional, and the literal word `wave` may precede it. The four kinds are Euphemy's
@@ -677,7 +687,7 @@ blur still needs a Sandbox velocity-texture producer. Those are recorded in
 
 | Suite | Covers |
 |---|---|
-| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler`), the Quake aliases and their switch, diagnostic line numbers, recovery, the writer's round trip, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
+| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler` extras and legacy/Assimp fields), the Quake aliases and their switch, diagnostic line numbers, recovery, a complete all-field `parse(write(parse(text)))` round trip, canonical texture-path ordering with comments dropped, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
 | `VertexFormatTests.cpp` | primitive-type byte sizes against the Kaldi bitfield, offsets and stride for a channel set, packing (`F3x16`/`F2x16`/`UN8x4`), canonical ordering regardless of insertion order, channel override/removal, and that a copied or moved layout keeps its descriptor pointing at its own array |
 | `MeshDataTests.cpp` | channel packing round trips (including `F2x16` and `UN8x4` precision), refusal of a channel the layout lacks, submesh index/vertex ranges, stride-invariant vertex appends, half-float conversion |
 | `MeshFormatTests.cpp` | `.lmesh` round trip (layout, bytes, indices, submeshes, name), a foreign stream refused by magic, a layout-less mesh refused on write, and the zstd device composition |
