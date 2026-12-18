@@ -178,7 +178,19 @@ int main(int argc, char *argv[])
 	if (argc > 1 && std::string(argv[1]) == "--theme") {
 		const std::string themePath = argc > 2 ? argv[2] : "/gfx/theme_000.json";
 		const std::string outputDirectory = argc > 3 ? argv[3] : "theme_out";
-		const int exitCode = Sandbox::runThemeDemo(physfsSystem, themePath, outputDirectory);
+		// Optional appearance: a colour mode name and, after it, `high` for high contrast.
+		Lotte::Gui::ThemeAppearance appearance;
+		if (argc > 4) {
+			Lotte::Gui::ThemeColorMode mode = Lotte::Gui::ThemeColorMode::Classic;
+			if (Lotte::Gui::parseThemeColorMode(argv[4], mode)) {
+				appearance.mode = mode;
+			}
+		}
+		if (argc > 5 && std::string(argv[5]) == "high") {
+			appearance.highContrast = true;
+		}
+		const int exitCode =
+			Sandbox::runThemeDemo(physfsSystem, themePath, outputDirectory, appearance);
 		JS::Core::shutdownJs();
 		PhysFS::System::deinit();
 		return exitCode;

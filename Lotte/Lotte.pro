@@ -101,6 +101,8 @@ SOURCES += \
     Gui/Controls/LteSlider.cpp \
     Gui/Controls/LteAbstractSlider.cpp \
     Gui/Core/LteDpiScale.cpp \
+    Gui/Core/LteThemeContrast.cpp \
+    Gui/Core/LteThemeColorScheme.cpp \
     Gui/Core/LteGuiViewport.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
@@ -230,6 +232,8 @@ HEADERS += \
     Gui/Core/LteGuiRenderable.hpp \
     Gui/Core/LteGuiRootNode.hpp \
     Gui/Core/LteDpiScale.hpp \
+    Gui/Core/LteThemeContrast.hpp \
+    Gui/Core/LteThemeColorScheme.hpp \
     Gui/Core/LteTexturedWidget.hpp \
     Gui/Core/LteTheme.hpp \
     Gui/Core/LteWidget.hpp \

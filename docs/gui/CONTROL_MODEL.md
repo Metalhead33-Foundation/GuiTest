@@ -786,12 +786,47 @@ A host maps one type to the other by copying two floats
 (`DpiScale{ window->scale().device, window->scale().text }`), which is the only decision the split
 asks of it.
 
+## 16. Appearance is a surface assumption, not a repaint
+
+A theme document is an explicit look, and a production application also has to honour a colour
+mode (`Classic`, the system's preference, or `Dark`) and a high-contrast request. The rule this
+tree follows is that appearance selects *the surface the theme is assumed to sit on* and repairs
+only what fails on it:
+
+- `LteThemeColorScheme.hpp` owns `ThemeColorMode`, `SystemThemePreference` and `ThemeAppearance`;
+  `resolveThemeAppearance()` turns `System` into `Dark` or `Classic` and ORs the high-contrast
+  flag with the system's. The host supplies the system preference - an OS query is not wired up.
+- `themeColourTokens()` returns the built-in token set for the resolved appearance (light, dark,
+  or black/white high contrast); every set passes its own contrast floor. `themeMetricTokens()`
+  are logical-pixel tokens (border width, focus ring geometry, minimum control size) and
+  `scaledMetricTokens()` runs them through the DPI rounding rule of §15.
+- `applyThemeAppearance()` (data form) and `AppearanceTheme` (runtime wrapper around a finished
+  theme, so CSS-resolved styles are what gets repaired) measure every role and element caption
+  style against the token surface it sits on (`surface` for labels, placeholders, tooltips and
+  captions; `background` for body, headings and window titles) and replace a colour only when it
+  fails `requiredTextContrast()`. `Classic` asserts no surface and leaves the theme as authored; a
+  light-authored theme gets its dark text lifted under `Dark`, while a theme authored for dark
+  stone is untouched. High contrast raises the floor to WCAG AAA (7:1 normal, 4.5:1 large) and
+  raises each element's border to the high-contrast token. The procedural atlas pixels are **not**
+  re-paletted yet - recorded as a TODO.
+- `LteThemeContrast.hpp` is the measurement and the solver: `contrastRatio()` on display-encoded
+  sRGB, `ensureContrast()` moving a failing foreground the shorter way (hue and alpha kept, pure
+  white/black when the background leaves no room), `disabledForeground()` (blend 45% toward the
+  surface, then repair to a 3:1 project floor - WCAG exempts disabled text, this GUI does not)
+  and `disabledTint()` (the 0.55/0.75 skin dim as a named rule).
+
+A disabled caption is a state no theme can style: a disabled button's `WidgetState` is exactly
+zero, which is also what "give me the base style" means. So the policy belongs in the widget -
+`AbstractButton::captionColour()` starts from the theme's caption colour and runs
+`disabledForeground()` against its disabled face, instead of falling back to a fixed grey.
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
   `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
-  `LteDpiScale.hpp`, `LteGuiViewport.hpp` - the declarations this note describes.
+  `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp` -
+  the declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,

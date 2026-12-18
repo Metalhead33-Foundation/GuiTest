@@ -22,6 +22,7 @@
 #include <Lotte/GFX/LteImageConvert.hpp>
 #include <Lotte/Text/LteMml.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/Text/LteRichText.hpp>
@@ -666,13 +667,29 @@ void GameSystem::startTheme()
 		Sandbox::log("Theme skipped: gfx/theme_000.json is not readable");
 		return;
 	}
-	const Sandbox::ThemeParseResult parsed = Sandbox::parseThemeJson(text);
+	Sandbox::ThemeParseResult parsed = Sandbox::parseThemeJson(text);
 	for (const std::string& problem : parsed.problems) {
 		Sandbox::log("Theme: %s", problem.c_str());
 	}
 	if (!parsed.ok) {
 		return;
 	}
+	// The appearance the theme is resolved for: an explicit mode, or the system's when asked.
+	// The system half comes from the config for now - there is no OS colour-scheme query yet.
+	Lotte::Gui::ThemeColorMode colorMode = Lotte::Gui::ThemeColorMode::Classic;
+	const std::string colorModeText { config.getString("Gui", "sColorMode", "classic") };
+	if (!Lotte::Gui::parseThemeColorMode(colorModeText, colorMode)) {
+		Sandbox::log("Theme: unknown [Gui] sColorMode '%s'; using classic", colorModeText.c_str());
+		colorMode = Lotte::Gui::ThemeColorMode::Classic;
+	}
+	Lotte::Gui::SystemThemePreference systemPreference;
+	systemPreference.prefersDark = config.getBool("Gui", "bSystemPrefersDark", false);
+	systemPreference.highContrast = config.getBool("Gui", "bSystemHighContrast", false);
+	const Lotte::Gui::ThemeAppearance appearance = Lotte::Gui::resolveThemeAppearance(
+		Lotte::Gui::ThemeAppearance { colorMode, config.getBool("Gui", "bHighContrast", false) },
+		systemPreference);
+	Sandbox::log("Theme appearance: %s%s", Lotte::Gui::themeColorModeName(appearance.mode),
+		appearance.highContrast ? ", high contrast" : "");
 	std::size_t uploaded = 0;
 	for (const Lotte::Gui::ThemeAtlasDefinition& atlas : parsed.definition.atlases) {
 		if (atlas.source != Lotte::Gui::ThemeAtlasSource::Procedural) {
@@ -734,9 +751,23 @@ void GameSystem::startTheme()
 	}
 	// The scene owns the atlases and answers the alias/part questions; the theme is a
 	// thin layer over the parsed document that resolves those answers into skins.
-	theme = std::make_unique<Lotte::Gui::DefinitionTheme>(
+	definitionTheme = std::make_unique<Lotte::Gui::DefinitionTheme>(
 		parsed.definition, [this](std::string_view alias) { return guiScene->resolveAtlas(alias); });
+	// The appearance wraps the built theme, so the styles CSS resolved are what gets repaired and
+	// the wrapper always wins regardless of construction order.
+	theme = std::make_unique<Lotte::Gui::AppearanceTheme>(*definitionTheme, appearance);
 	guiScene->setTheme(theme.get());
+	// The focus ring is the one piece of chrome painted in pixels rather than through a theme
+	// skin: its colour and geometry come from the resolved appearance's tokens, scaled by the
+	// window's display scale.
+	if (guiScene->viewport()) {
+		const Lotte::Gui::ThemeColourTokens tokens = Lotte::Gui::themeColourTokens(appearance);
+		const Lotte::Gui::ThemeMetricTokens metrics = Lotte::Gui::scaledMetricTokens(
+			Lotte::Gui::themeMetricTokens(appearance), guiScene->viewport()->displayScale());
+		guiScene->focus().ringColour = tokens.accent;
+		guiScene->focus().ringInset = metrics.focusInset;
+		guiScene->focus().ringDash = metrics.focusDash;
+	}
 	Sandbox::log("Theme '%s': %zu atlas(es) uploaded", std::string(theme->name()).c_str(), uploaded);
 }
 

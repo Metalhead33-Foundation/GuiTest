@@ -568,6 +568,7 @@ SOURCES += \
     tests/graphics/materials/SurfaceScriptTests.cpp \
     tests/text/TextRenderingTests.cpp \
     tests/gui/theming/ThemeDefinitionTests.cpp \
+    tests/gui/theming/ThemeAppearanceTests.cpp \
     tests/gui/theming/GuiAtlasJsonTests.cpp \
     tests/gui/theming/ThemedWidgetTests.cpp \
     tests/net/UdpTransportTests.cpp \

@@ -1,5 +1,6 @@
 #include <Lotte/Gui/Controls/LteButton.hpp>
 #include <Lotte/Gui/Core/LteSkinDraw.hpp>
+#include <Lotte/Gui/Core/LteThemeContrast.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -266,6 +267,17 @@ glm::fvec4 AbstractButton::faceColour() const noexcept
 glm::fvec4 AbstractButton::captionColour() const noexcept
 {
 	if (!isEnabled()) {
+		if (themedTheme != nullptr) {
+			// The theme's caption colour is the starting point; the shared disabled policy keeps
+			// it legible against the face it sits on instead of dropping to a fixed grey that
+			// knows nothing about the theme. The style's disabled face is the best surface this
+			// widget knows, because a themed face is a texture and has no single colour.
+			Text::TextAttributes base = themedTheme->textStyle(ThemeTextRole::Label, state());
+			if (const auto elementStyle = themedTheme->elementTextStyle(themedElement, state())) {
+				base = *elementStyle;
+			}
+			return disabledForeground(base.colour, style.faceDisabled, minimumDisabledTextContrast);
+		}
 		return style.textDisabled;
 	}
 	if (themedTheme != nullptr) {

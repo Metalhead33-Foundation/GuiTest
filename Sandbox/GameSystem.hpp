@@ -119,12 +119,17 @@ private:
 	/** @brief Records GUI geometry into the context's dispatcher. */
 	std::unique_ptr<Lotte::Gui::KaldiGuiRenderer> guiRenderer;
 	/**
-	 * @brief The theme the script's widgets are drawn through, or null.
+	 * @brief The data theme the appearance wrapper delegates to; must outlive @ref theme.
 	 *
 	 * Declared before the scene so it is destroyed *after* the widgets: a widget only
 	 * borrows the theme (it queries it every frame), so the theme must outlive them.
 	 */
-	std::unique_ptr<Lotte::Gui::DefinitionTheme> theme;
+	std::unique_ptr<Lotte::Gui::DefinitionTheme> definitionTheme;
+	/**
+	 * @brief The appearance wrapper the scene and the script ask for text and metrics; must be
+	 * destroyed before @ref definitionTheme, which it references.
+	 */
+	std::unique_ptr<Lotte::Gui::Theme> theme;
 	/**
 	 * @brief Widgets and textures the script created, or null without graphics.
 	 *

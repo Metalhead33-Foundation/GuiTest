@@ -3,6 +3,7 @@
 #include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Core/LteLayoutPass.hpp>
+#include <Lotte/Gui/Core/LteThemeContrast.hpp>
 #include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -144,9 +145,10 @@ void ScriptButton::render(Lotte::Gui::GuiRenderer& renderer)
 			quad.binding = skin->binding;
 			quad.colour = skin->tint;
 			// The state mask cannot express "not enabled", so the disabled look is the
-			// renderer's decision: dim the idle tint instead of inventing a variant.
+			// renderer's decision: the shared policy dims the idle tint instead of inventing
+			// a variant.
 			if (!getFlag(Lotte::Gui::WidgetStateFlag::Enabled)) {
-				quad.colour *= glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
+				quad.colour = Lotte::Gui::disabledTint(quad.colour);
 			}
 			renderer.render(quad);
 			return;

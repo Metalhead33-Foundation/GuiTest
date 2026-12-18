@@ -108,7 +108,7 @@ ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
 }
 
 int runThemeDemo(Elv::Io::System& io, const std::string& themePath,
-const std::string& outputDirectory)
+const std::string& outputDirectory, const Lotte::Gui::ThemeAppearance& appearance)
 {
 	std::error_code directoryError;
 	std::filesystem::create_directories(outputDirectory, directoryError);
@@ -122,7 +122,7 @@ const std::string& outputDirectory)
 		std::printf("theme demo: '%s' is empty or could not be read\n", themePath.c_str());
 		return 1;
 	}
-	const ThemeParseResult parsed = parseThemeJson(text);
+	ThemeParseResult parsed = parseThemeJson(text);
 	std::size_t elementCount = 0;
 	for (const auto& element : parsed.definition.elements) {
 		if (element.has_value()) ++elementCount;
@@ -133,6 +133,13 @@ const std::string& outputDirectory)
 		std::printf("  problem: %s\n", problem.c_str());
 	}
 	if (!parsed.ok) return 1;
+
+	// The appearance wraps the built theme below, so the styles CSS resolved are what gets
+	// repaired; the contrast table printed at the end is the headless acceptance check.
+	const Lotte::Gui::ThemeAppearance resolvedAppearance =
+		Lotte::Gui::resolveThemeAppearance(appearance, Lotte::Gui::SystemThemePreference {});
+	std::printf("appearance: %s%s\n", Lotte::Gui::themeColorModeName(resolvedAppearance.mode),
+		resolvedAppearance.highContrast ? ", high contrast" : "");
 
 	// Generate every procedural atlas and remember what was produced, so the resolver
 	// below can answer alias queries with a size even without a GPU.
@@ -198,7 +205,7 @@ const std::string& outputDirectory)
 
 	// Hand the theme a resolver over the generated atlases. The texture handle is a
 	// stand-in (1): this demo has no Kaldi device, it only proves the data path.
-	Lotte::Gui::DefinitionTheme theme(
+	Lotte::Gui::DefinitionTheme baseTheme(
 	parsed.definition, [&generated](std::string_view alias) -> std::optional<Lotte::Gui::ThemeAtlasBinding> {
 		const auto found = generated.find(std::string(alias));
 		if (found == generated.end()) return std::nullopt;
@@ -237,6 +244,9 @@ const std::string& outputDirectory)
 		};
 		return binding;
 	});
+	// The appearance is applied on top of the finished theme, so the repaired colours are the ones
+	// the queries below (and any widget) see.
+	Lotte::Gui::AppearanceTheme theme(baseTheme, resolvedAppearance);
 
 	// Prove the definition answers the interface questions the renderer will ask.
 	const Lotte::Gui::WidgetState states[2] = { 0, 0x7u };
@@ -257,6 +267,11 @@ const std::string& outputDirectory)
 	};
 	const Lotte::Gui::ThemeTextRole roles[] = { Lotte::Gui::ThemeTextRole::Heading,
 											   Lotte::Gui::ThemeTextRole::Label };
+	const Lotte::Gui::ThemeColourTokens tokens = theme.colourTokens();
+	// Classic asserts no surface, so the ratios against the scheme tokens are only meaningful in
+	// the modes that measure against them.
+	const bool assertedSurface = resolvedAppearance.highContrast
+		|| resolvedAppearance.mode == Lotte::Gui::ThemeColorMode::Dark;
 	for (const Lotte::Gui::ThemeTextRole role : roles) {
 		const Lotte::Text::TextAttributes style = theme.textStyle(role, 0u);
 		std::printf("  text role %-10s: %5.1f px  weight %4u  #%02x%02x%02x%s%s\n",
@@ -264,6 +279,13 @@ const std::string& outputDirectory)
 					unsigned(style.effectiveWeight()), channel(style.colour.r),
 					channel(style.colour.g), channel(style.colour.b),
 					style.italic ? " italic" : "", style.underline ? " underlined" : "");
+		if (assertedSurface) {
+			std::printf("    contrast: %.2f:1 on background, %.2f:1 on surface\n",
+						double(Lotte::Gui::contrastRatio(style.colour, tokens.background)),
+						double(Lotte::Gui::contrastRatio(style.colour, tokens.surface)));
+		} else {
+			std::printf("    contrast: not measured (classic keeps the theme as authored)\n");
+		}
 	}
 
 	// The icon catalogue can wear this same theme: the palette is read out of the atlas the

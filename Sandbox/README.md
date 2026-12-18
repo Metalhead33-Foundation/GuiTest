@@ -899,6 +899,12 @@ opened directly by the font loader.
 - `sCursor` is the first cursor image; `cursors/hourglass2.png` is always loaded second. The
   directory is copied into the build tree by `Sandbox.pro` (`CONFIG += file_copies`), so launching
   from `build/Desktop-Debug/Sandbox` finds it.
+- `[Gui] sColorMode` selects the appearance the theme is resolved for: `classic` (default, the
+  theme as authored), `system` (follows the preference below) or `dark`; `[Gui] bHighContrast`
+  raises the text floor to the WCAG enhanced thresholds and thickens borders and the focus ring.
+  The OS colour-scheme query is not wired up yet, so `system` reads `[Gui] bSystemPrefersDark` and
+  `bSystemHighContrast` (both default `false`). `Sandbox --theme <path> <out> [classic|system|dark]
+  [high]` prints the resolved appearance and a contrast ratio per text role.
 
 Leave `config.ini` out and the defaults apply (`libKaldiGL.so`, `0xFF102030`,
 `cursors/wodmouse.png`, 640x480, 48 kHz). The default is GL because it is the backend that runs on

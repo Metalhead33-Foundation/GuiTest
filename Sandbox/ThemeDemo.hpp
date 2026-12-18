@@ -11,6 +11,7 @@
  * It deliberately runs without a GPU so it can be used from a terminal or CI.
  */
 #include <Elvavena/Io/ElvIoSystem.hpp>
+#include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <memory>
@@ -68,10 +69,13 @@ ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
  * @param io Filesystem the theme file is read from (the sandbox PhysFS mount).
  * @param themePath Virtual path of the theme document.
  * @param outputDirectory Physical directory the generated atlas PNGs are written to.
+ * @param appearance Appearance the definition is resolved for before the theme is built; the
+ *        default is the theme as authored.
  * @return `0` on success, non-zero when the document could not be read or parsed.
  */
 int runThemeDemo(Elv::Io::System& io, const std::string& themePath,
-                 const std::string& outputDirectory);
+                 const std::string& outputDirectory,
+                 const Lotte::Gui::ThemeAppearance& appearance = {});
 
 } // namespace Sandbox
 
