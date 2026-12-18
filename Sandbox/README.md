@@ -975,3 +975,5 @@ dependent (decals, portals, Hi-Z/SSR) only draws when the loaded scene contains 
 capture scripts verify the headless harness and pass wiring rather than every possible effect.
 
 `AtSpiBridge.hpp` maps Lotte's accessible tree onto Sepha's transport-neutral AT-SPI model and routes DoAction back through `AccessibilitySession`; the host is the only layer allowed to include both vocabularies.
+
+Headless capture smoke: all five `scripts/gpu-*.json` templates ran with `--headless` (exit 0, each wrote its named PNG under `/tmp/gpu-smoke-gpu-*`). `waitScene` reported the scene did not reach `Playing` in every run, so these are harness/pass smoke captures rather than scene-content validation.

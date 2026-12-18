@@ -36,6 +36,8 @@
 
 namespace Sph {
 
+class XcbClipboard;
+
 /**
  * @brief An X11 window driven through XCB.
  *
@@ -105,6 +107,8 @@ public:
 	void setModal(bool modal) override;
 	/** @brief True while the window was asked to be modal. */
 	bool isModal() const override;
+	/** @brief The X11/XCB clipboard adapter for this window, created on first use. */
+	Clipboard* clipboard() override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */
@@ -119,6 +123,8 @@ private:
 	struct Impl;
 	/** @brief Connection, atoms, event queues and pointer bookkeeping. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief Clipboard adapter; created lazily by @ref clipboard. */
+	std::unique_ptr<XcbClipboard> clipboard_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

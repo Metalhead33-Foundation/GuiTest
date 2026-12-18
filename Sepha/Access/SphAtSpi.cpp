@@ -159,6 +159,8 @@ AtSpiServer::AtSpiServer(AtSpiTransport& transport) : transport_(&transport)
 void AtSpiServer::setActionHandler(std::function<bool(std::uint64_t, std::string_view)> handler)
 {
 	actionHandler_ = std::move(handler);
+	if (transport_ != nullptr)
+		transport_->setActionHandler(actionHandler_);
 }
 
 bool AtSpiServer::connect(std::string& error)

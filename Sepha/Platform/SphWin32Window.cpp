@@ -6,7 +6,10 @@
  *          scope only, so it is verified by review, like the Direct3D backends.
  */
 #include "SphWin32Window.hpp"
+#include "SphWin32Clipboard.hpp"
 #include <windows.h>
+#include <shellapi.h>
+#include <imm.h>
 #include <windowsx.h>
 #include <cstdint>
 #include <cstring>
@@ -19,6 +22,18 @@ namespace {
 
 /** @brief Window class every Sepha window on this process uses. */
 constexpr wchar_t kWindowClass[] = L"SephaWindowClass";
+
+std::string utf8FromWideIme(const wchar_t* data, int length)
+{
+	if (data == nullptr || length <= 0)
+		return {};
+	const int count = WideCharToMultiByte(CP_UTF8, 0, data, length, nullptr, 0, nullptr, nullptr);
+	if (count <= 0)
+		return {};
+	std::string result(static_cast<std::size_t>(count), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, data, length, result.data(), count, nullptr, nullptr);
+	return result;
+}
 
 /** @brief Reads a window's DPI through `GetDpiForWindow`, or 96 when the API is not there. */
 UINT dpiForWindow(HWND window) noexcept
@@ -204,6 +219,10 @@ struct Win32Window::Impl {
 	bool hasPointer = false;
 	/** @brief High half of a UTF-16 surrogate pair, while waiting for its low half. */
 	char32_t pendingHighSurrogate = 0;
+	/** @brief Owner window handle last installed through `setOwner`. */
+	HWND ownerWindow = nullptr;
+	/** @brief Input context removed while text input is disabled; restored on enable. */
+	HIMC suspendedContext = nullptr;
 
 	/** @brief Static entry point the window class is registered with. */
 	static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
@@ -340,6 +359,66 @@ LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wpara
 		case WM_SYSCHAR:
 			translateChar(wparam);
 			return 0;
+		case WM_DROPFILES: {
+		auto drop = reinterpret_cast<HDROP>(wparam);
+		POINT point { 0, 0 };
+		DragQueryPoint(drop, &point);
+		Event event;
+		event.kind = EventKind::Drop;
+		event.drag.x = point.x;
+		event.drag.y = point.y;
+		event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+		event.drag.proposed = event.drag.allowed;
+		ready.push_back(event);
+		DragFinish(drop);
+		return 0;
+		}
+		case WM_IME_STARTCOMPOSITION:
+			return 0;
+		case WM_IME_ENDCOMPOSITION: {
+			if (state != nullptr && state->textInputEnabled) {
+				Event event;
+				event.kind = EventKind::TextEditing;
+				ready.push_back(event);
+			}
+			return 0;
+		}
+		case WM_IME_COMPOSITION: {
+			if (state == nullptr || !state->textInputEnabled)
+				return 0;
+			HIMC context = ImmGetContext(window);
+			if (context == nullptr)
+				return 0;
+			if ((lparam & GCS_RESULTSTR) != 0) {
+				const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR, nullptr, 0);
+				if (bytes > 0) {
+					std::wstring wide(static_cast<std::size_t>(bytes / 2), L'\0');
+					ImmGetCompositionStringW(context, GCS_RESULTSTR, wide.data(), static_cast<DWORD>(bytes));
+					const std::string utf8 = utf8FromWideIme(wide.data(), static_cast<int>(wide.size()));
+					Event event;
+					event.kind = EventKind::Text;
+					event.text.length = static_cast<std::uint8_t>(std::min<std::size_t>(utf8.size(), sizeof(event.text.text)));
+					std::memcpy(event.text.text, utf8.data(), event.text.length);
+					ready.push_back(event);
+				}
+			}
+			if ((lparam & GCS_COMPSTR) != 0) {
+				const LONG bytes = ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0);
+				Event event;
+				event.kind = EventKind::TextEditing;
+				if (bytes > 0) {
+					std::wstring wide(static_cast<std::size_t>(bytes / 2), L'\0');
+					ImmGetCompositionStringW(context, GCS_COMPSTR, wide.data(), static_cast<DWORD>(bytes));
+					const std::string utf8 = utf8FromWideIme(wide.data(), static_cast<int>(wide.size()));
+					event.textEditing.length = static_cast<std::uint8_t>(std::min<std::size_t>(utf8.size(), sizeof(event.textEditing.text)));
+					std::memcpy(event.textEditing.text, utf8.data(), event.textEditing.length);
+					event.textEditing.cursor = static_cast<std::int32_t>(event.textEditing.length);
+				}
+				ready.push_back(event);
+			}
+			ImmReleaseContext(window, context);
+			return 0;
+		}
 		default:
 			break;
 	}
@@ -568,6 +647,7 @@ Win32Window::Win32Window(const WindowDescriptor& descriptor)
 	}
 	state_.scale = normaliseScale(
 		WindowScale { static_cast<float>(dpiForWindow(impl_->window)) / 96.0f, 1.0f });
+	DragAcceptFiles(impl_->window, TRUE);
 
 	setTitle(descriptor.title);
 	if (state_.visible) {
@@ -742,19 +822,64 @@ void Win32Window::setCursorVisible(bool visible)
 	}
 }
 
+Clipboard* Win32Window::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<Win32Clipboard>();
+	return clipboard_.get();
+}
+
+void Win32Window::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	HWND native = nullptr;
+	if (owner != nullptr) {
+		const Kld::SystemWindowInfo info = owner->nativeWindowInfo();
+		native = static_cast<HWND>(info.window);
+	}
+	if (impl_ != nullptr && impl_->window != nullptr) {
+		SetWindowLongPtrW(impl_->window, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(native));
+		if (impl_->ownerWindow != nullptr && impl_->ownerWindow != native && state_.modal)
+			EnableWindow(impl_->ownerWindow, TRUE);
+		impl_->ownerWindow = native;
+		if (native != nullptr && state_.modal)
+			EnableWindow(native, FALSE);
+	}
+}
+
+Window* Win32Window::owner() const
+{
+	return state_.owner;
+}
+
+void Win32Window::setModal(bool modal)
+{
+	state_.modal = modal;
+	if (impl_ != nullptr && impl_->ownerWindow != nullptr)
+		EnableWindow(impl_->ownerWindow, modal ? FALSE : TRUE);
+}
+
+bool Win32Window::isModal() const
+{
+	return state_.modal;
+}
+
 void Win32Window::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
-	// `WM_CHAR` is always delivered; what changes is whether `translateChar` acts on it. IME
-	// composition would additionally need the input context attached to the window, which is on
-	// the module TODO list.
+	if (impl_ != nullptr && impl_->window != nullptr) {
+		if (!enabled && impl_->suspendedContext == nullptr)
+			impl_->suspendedContext = ImmAssociateContext(impl_->window, nullptr);
+		else if (enabled && impl_->suspendedContext != nullptr) {
+			ImmAssociateContext(impl_->window, impl_->suspendedContext);
+			impl_->suspendedContext = nullptr;
+		}
+	}
 }
 
 bool Win32Window::supportsTextComposition() const
 {
-	// IME composition needs a `WM_IME_*` handler and an input context attached to the
-	// window; `WM_CHAR` alone delivers committed characters only.
-	return false;
+	return true;
 }
 
 void Win32Window::injectEvent(const Event& event)

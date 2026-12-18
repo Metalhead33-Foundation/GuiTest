@@ -735,6 +735,37 @@ void WaylandWindow::setCursorVisible(bool visible)
 	state_.cursorVisible = visible;
 }
 
+void WaylandWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	if (!isValid() || impl_->toplevel == nullptr) {
+		return;
+	}
+	auto* waylandOwner = dynamic_cast<WaylandWindow*>(owner);
+	if (waylandOwner != nullptr && waylandOwner->impl_ != nullptr
+			&& waylandOwner->impl_->toplevel != nullptr) {
+		xdg_toplevel_set_parent(impl_->toplevel, waylandOwner->impl_->toplevel);
+	} else {
+		xdg_toplevel_set_parent(impl_->toplevel, nullptr);
+	}
+	wl_display_flush(impl_->display);
+}
+
+Window* WaylandWindow::owner() const
+{
+	return state_.owner;
+}
+
+void WaylandWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+}
+
+bool WaylandWindow::isModal() const
+{
+	return state_.modal;
+}
+
 void WaylandWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;

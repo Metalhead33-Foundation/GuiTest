@@ -6,6 +6,7 @@
  *          inside an `android` scope only, so it is verified by review.
  */
 #include "SphAndroidWindow.hpp"
+#include "SphAndroidClipboard.hpp"
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/native_window.h>
@@ -412,6 +413,43 @@ void AndroidWindow::setCursorVisible(bool visible)
 {
 	// There is no system pointer to hide on a touch screen.
 	state_.cursorVisible = visible;
+}
+
+void AndroidWindow::setNativeDragFunction(std::function<bool(const ClipboardPayload&, DragDropEffects)> function)
+{
+	dragFunction_ = std::move(function);
+}
+
+bool AndroidWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	return dragFunction_ ? dragFunction_(payload, allowedEffects) : false;
+}
+
+Clipboard* AndroidWindow::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<AndroidClipboard>();
+	return clipboard_.get();
+}
+
+void AndroidWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+}
+
+Window* AndroidWindow::owner() const
+{
+	return state_.owner;
+}
+
+void AndroidWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+}
+
+bool AndroidWindow::isModal() const
+{
+	return state_.modal;
 }
 
 void AndroidWindow::setTextInputEnabled(bool enabled)

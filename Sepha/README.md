@@ -171,3 +171,11 @@ Three input facilities landed together, because each one needs the other two to 
 - Wave 5 adapters: `Platform/SphPlatformAdapters.*` (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list path codecs), `Window::clipboard()` / `Window::beginNativeDrag` seams with `NullWindow` recording implementations, `ClipboardFormatFileList`; `[sepha][platform][adapter]`.
 
 - Native modal/owner adapters on the Linux backends: `X11Window` (`XSetTransientForHint`, `_NET_WM_STATE_MODAL`) and `XcbWindow` (`WM_TRANSIENT_FOR`, `_NET_WM_STATE_MODAL`) implement `setOwner`/`owner`/`setModal`/`isModal`.
+
+- Clipboard adapters: `SphX11Clipboard` and `SphXcbClipboard` (own connection, format<->atom, TARGETS listing, `pump()` serving SelectionRequest), `SphWin32Clipboard` (CF_UNICODETEXT/PNG/registered formats, CF_HDROP paths), `SphCocoaClipboard` (NSPasteboard), and `SphAndroidClipboard` (host JNI bridge callbacks).
+- Drag/drop targets: X11/XCB XDND (XdndEnter/Position/Leave/Drop -> DragEnter/Over/Leave/Drop + XdndStatus/Finished), Win32 `WM_DROPFILES`; Android `beginNativeDrag` host hook.
+- IME: X11 XIM (pre-edit callbacks + `Xutf8LookupString`), Win32 `WM_IME_COMPOSITION`/`Imm*` composition and result strings.
+- Platform services: `SphLinuxPlatformServices` (XRandR monitors, sysfs power, tray bookkeeping, zenity dialog fallback with override handler).
+- Modal/owner: Wayland `xdg_toplevel.set_parent`; Win32 `GWLP_HWNDPARENT` + `EnableWindow`; Cocoa child window/sheet; Android bookkeeping. X11/XCB use `WM_TRANSIENT_FOR` and `_NET_WM_STATE_MODAL`.
+- Accessibility transport: `SphAtSpiDbus` (`DbusAtSpiTransport`, libdbus; safe stub when libdbus is absent) publishes per-node object paths and answers Accessible/Action calls.
+- Remaining native gaps: Wayland clipboard/drag/text-input, XCB XIM, Cocoa NSTextInputClient/drag source, full platform-service backends on Win32/Cocoa/Android, and drag sources (`beginNativeDrag`) outside Android.

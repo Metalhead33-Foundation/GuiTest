@@ -45,6 +45,8 @@
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <Sepha/Access/SphAtSpi.hpp>
+#include <Sepha/Access/SphAtSpiDbus.hpp>
+#include <Sepha/Platform/SphLinuxPlatformServices.hpp>
 #include <Sepha/Platform/SphClipboard.hpp>
 #include <algorithm>
 #include <array>
@@ -931,4 +933,54 @@ TEST_CASE("Mesh decal depth state defaults to test-on write-off", "[decals][mesh
 	CHECK_FALSE(state == other);
 	other.compare = Kld::CompareOp::Less;
 	CHECK_FALSE(state == other);
+}
+
+TEST_CASE("D-Bus AT-SPI transport reports missing bus and exposes paths", "[atspi][dbus]")
+{
+	using namespace Sph;
+	CHECK(atSpiObjectPath(0) == "/org/a11y/atspi/accessible/root");
+	CHECK(atSpiObjectPath(7) == "/org/a11y/atspi/accessible/7");
+	if (dbusAtSpiSupported()) {
+		setenv("AT_SPI_BUS_ADDRESS", "unix:path=/nonexistent/sph-atspi-test", 1);
+		DbusAtSpiTransport transport;
+		std::string error;
+		CHECK_FALSE(transport.connect(error));
+		CHECK_FALSE(transport.isConnected());
+		CHECK_FALSE(error.empty());
+		unsetenv("AT_SPI_BUS_ADDRESS");
+	}
+}
+
+TEST_CASE("Linux platform services report monitors, power, tray and dialogs",
+		  "[platform][linux]")
+{
+	using namespace Sph;
+	LinuxPlatformServices services;
+	const std::vector<MonitorInfo> monitors = services.monitors();
+	CHECK_FALSE(monitors.empty());
+	CHECK(monitors.front().size.width > 0);
+	const PowerStatus power = services.powerStatus();
+	CHECK(power.source != PowerSource::Unknown);
+	TrayItem item;
+	item.id = "sph-test";
+	item.tooltip = "Test";
+	services.updateTrayItem(item);
+	CHECK(services.trayItems().size() == 1u);
+	CHECK(services.removeTrayItem("sph-test"));
+	CHECK_FALSE(services.removeTrayItem("sph-test"));
+	bool called = false;
+	services.setDialogHandler([&called](const NativeDialogRequest&) {
+		called = true;
+		NativeDialogResult result;
+		result.accepted = true;
+		result.paths.push_back("/tmp/file.txt");
+		return result;
+	});
+	NativeDialogRequest request;
+	request.kind = NativeDialogKind::FileOpen;
+	const NativeDialogResult result = services.showNativeDialog(request);
+	CHECK(called);
+	CHECK(result.accepted);
+	REQUIRE(result.paths.size() == 1u);
+	CHECK(result.paths.front() == "/tmp/file.txt");
 }

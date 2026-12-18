@@ -115,6 +115,8 @@ public:
 	virtual bool publish(const AtSpiTree& tree) = 0;
 	/// @brief Emits one event.
 	virtual void emit(const AtSpiEvent& event) = 0;
+	/// @brief Installs the action callback a bus transport invokes on DoAction; no-op by default.
+	virtual void setActionHandler(std::function<bool(std::uint64_t, std::string_view)>) {}
 };
 
 /** @brief Headless transport that records publishes and events. */

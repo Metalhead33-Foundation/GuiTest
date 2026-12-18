@@ -8,6 +8,7 @@
  * the event loop is `xcb_poll_for_event()` instead of Xlib's queue.
  */
 #include "SphXcbWindow.hpp"
+#include "SphXcbClipboard.hpp"
 #include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <xcb/xcb.h>
@@ -155,6 +156,12 @@ struct XcbWindow::Impl {
 	xcb_atom_t netWmStateModal = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_NAME`. */
 	xcb_atom_t netWmName = XCB_ATOM_NONE;
+	/** @brief XDND version advertisement and message atoms. */
+	xcb_atom_t xdndAware = XCB_ATOM_NONE, xdndEnter = XCB_ATOM_NONE, xdndPosition = XCB_ATOM_NONE;
+	xcb_atom_t xdndStatus = XCB_ATOM_NONE, xdndLeave = XCB_ATOM_NONE, xdndDrop = XCB_ATOM_NONE;
+	xcb_atom_t xdndFinished = XCB_ATOM_NONE, xdndActionCopy = XCB_ATOM_NONE;
+	int lastDragX = 0, lastDragY = 0;
+	xcb_window_t dragSource = XCB_WINDOW_NONE;
 	/** @brief `UTF8_STRING`. */
 	xcb_atom_t utf8String = XCB_ATOM_NONE;
 	/** @brief 1x1 blank cursor; created the first time the pointer is hidden. */
@@ -323,6 +330,72 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 				Event event;
 				event.kind = EventKind::Quit;
 				ready.push_back(event);
+			} else if (message.type == xdndEnter) {
+				dragSource = message.data.data32[0];
+				Event event;
+				event.kind = EventKind::DragEnter;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				ready.push_back(event);
+			} else if (message.type == xdndPosition) {
+				dragSource = message.data.data32[0];
+				const int rootX = static_cast<std::int16_t>((message.data.data32[2] >> 16) & 0xffff);
+				const int rootY = static_cast<std::int16_t>(message.data.data32[2] & 0xffff);
+				int localX = rootX, localY = rootY;
+				if (screen != nullptr) {
+					const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(
+						connection, screen->root, window, rootX, rootY);
+					xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(
+						connection, cookie, nullptr);
+					if (reply != nullptr) {
+						localX = reply->dst_x;
+						localY = reply->dst_y;
+						std::free(reply);
+					}
+				}
+				lastDragX = localX;
+				lastDragY = localY;
+				Event event;
+				event.kind = EventKind::DragOver;
+				event.drag.x = localX;
+				event.drag.y = localY;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				event.drag.proposed = event.drag.allowed;
+				ready.push_back(event);
+				xcb_client_message_event_t status {};
+				status.response_type = XCB_CLIENT_MESSAGE;
+				status.format = 32;
+				status.window = static_cast<xcb_window_t>(message.data.data32[0]);
+				status.type = xdndStatus;
+				status.data.data32[0] = window;
+				status.data.data32[1] = 1;
+				status.data.data32[4] = xdndActionCopy;
+				xcb_send_event(connection, 0, static_cast<xcb_window_t>(message.data.data32[0]),
+					XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char*>(&status));
+				xcb_flush(connection);
+			} else if (message.type == xdndLeave) {
+				Event event;
+				event.kind = EventKind::DragLeave;
+				ready.push_back(event);
+			} else if (message.type == xdndDrop) {
+				Event event;
+				event.kind = EventKind::Drop;
+				event.drag.x = lastDragX;
+				event.drag.y = lastDragY;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				event.drag.proposed = event.drag.allowed;
+				ready.push_back(event);
+				if (dragSource != XCB_WINDOW_NONE) {
+					xcb_client_message_event_t finished {};
+					finished.response_type = XCB_CLIENT_MESSAGE;
+					finished.format = 32;
+					finished.window = dragSource;
+					finished.type = xdndFinished;
+					finished.data.data32[0] = window;
+					finished.data.data32[4] = xdndActionCopy;
+					xcb_send_event(connection, 0, dragSource, XCB_EVENT_MASK_NO_EVENT,
+						reinterpret_cast<const char*>(&finished));
+					xcb_flush(connection);
+				}
 			}
 			break;
 		}
@@ -485,10 +558,23 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	impl_->netWmStateModal = internAtom(impl_->connection, "_NET_WM_STATE_MODAL");
 	impl_->netWmName = internAtom(impl_->connection, "_NET_WM_NAME");
 	impl_->utf8String = internAtom(impl_->connection, "UTF8_STRING");
+	impl_->xdndAware = internAtom(impl_->connection, "XdndAware");
+	impl_->xdndEnter = internAtom(impl_->connection, "XdndEnter");
+	impl_->xdndPosition = internAtom(impl_->connection, "XdndPosition");
+	impl_->xdndStatus = internAtom(impl_->connection, "XdndStatus");
+	impl_->xdndLeave = internAtom(impl_->connection, "XdndLeave");
+	impl_->xdndDrop = internAtom(impl_->connection, "XdndDrop");
+	impl_->xdndFinished = internAtom(impl_->connection, "XdndFinished");
+	impl_->xdndActionCopy = internAtom(impl_->connection, "XdndActionCopy");
 	// `WM_PROTOCOLS` carries the close request, so the window manager asks instead of killing us.
 	if (impl_->wmProtocols != XCB_ATOM_NONE && impl_->wmDelete != XCB_ATOM_NONE) {
 		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
 				    impl_->wmProtocols, XCB_ATOM_ATOM, 32, 1, &impl_->wmDelete);
+	}
+	if (impl_->xdndAware != XCB_ATOM_NONE) {
+		const std::uint32_t xdndVersion = 5;
+		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
+			impl_->xdndAware, XCB_ATOM_ATOM, 32, 1, &xdndVersion);
 	}
 	setSizeHints(impl_->connection, impl_->window, state_);
 
@@ -701,6 +787,13 @@ bool XcbWindow::isFullscreen() const
 	return state_.fullscreen;
 }
 
+Clipboard* XcbWindow::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<XcbClipboard>();
+	return clipboard_.get();
+}
+
 void XcbWindow::setOwner(Window* owner)
 {
 	state_.owner = owner;
@@ -833,6 +926,8 @@ void XcbWindow::injectEvent(const Event& event)
 
 bool XcbWindow::pollEvent(Event& event)
 {
+	if (clipboard_)
+		clipboard_->pump();
 	if (!isValid()) {
 		return false;
 	}
@@ -849,6 +944,8 @@ bool XcbWindow::pollEvent(Event& event)
 
 void XcbWindow::waitForEvents(int timeoutMilliseconds)
 {
+	if (clipboard_)
+		clipboard_->pump();
 	if (!isValid()) {
 		return;
 	}

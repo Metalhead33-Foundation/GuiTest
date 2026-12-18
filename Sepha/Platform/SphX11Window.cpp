@@ -23,6 +23,7 @@
  *   which is what it always did.
  */
 #include "SphX11Window.hpp"
+#include "SphX11Clipboard.hpp"
 #include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <X11/XKBlib.h>
@@ -116,6 +117,12 @@ struct X11Window::Impl {
 	Atom netWmStateModal = 0;
 	/** @brief `_NET_WM_NAME`, the UTF-8 title modern window managers read. */
 	Atom netWmName = 0;
+	/** @brief XDND version advertisement and message atoms. */
+	Atom xdndAware = 0, xdndEnter = 0, xdndPosition = 0, xdndStatus = 0, xdndLeave = 0;
+	Atom xdndDrop = 0, xdndFinished = 0, xdndActionCopy = 0;
+	/** @brief Last drag positions and source window. */
+	int lastDragX = 0, lastDragY = 0;
+	::Window dragSource = 0;
 	/** @brief `UTF8_STRING`, the type `_NET_WM_NAME` must have. */
 	Atom utf8String = 0;
 	/** @brief 1x1 transparent cursor used to hide the pointer; 0 until first needed. */
@@ -500,6 +507,61 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 				Event event;
 				event.kind = EventKind::Quit;
 				ready.push_back(event);
+			} else if (xevent.xclient.message_type == xdndEnter) {
+				dragSource = static_cast<::Window>(xevent.xclient.data.l[0]);
+				Event event;
+				event.kind = EventKind::DragEnter;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				ready.push_back(event);
+			} else if (xevent.xclient.message_type == xdndPosition) {
+				dragSource = static_cast<::Window>(xevent.xclient.data.l[0]);
+				const int rootX = static_cast<short>((xevent.xclient.data.l[2] >> 16) & 0xffff);
+				const int rootY = static_cast<short>(xevent.xclient.data.l[2] & 0xffff);
+				int localX = rootX, localY = rootY;
+				::Window child = 0;
+				XTranslateCoordinates(display, DefaultRootWindow(display), window, rootX, rootY,
+					&localX, &localY, &child);
+				lastDragX = localX;
+				lastDragY = localY;
+				Event event;
+				event.kind = EventKind::DragOver;
+				event.drag.x = localX;
+				event.drag.y = localY;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				event.drag.proposed = event.drag.allowed;
+				ready.push_back(event);
+				XEvent status {};
+				status.xclient.type = ClientMessage;
+				status.xclient.window = static_cast<::Window>(xevent.xclient.data.l[0]);
+				status.xclient.message_type = xdndStatus;
+				status.xclient.format = 32;
+				status.xclient.data.l[0] = static_cast<long>(window);
+				status.xclient.data.l[1] = 1;
+				status.xclient.data.l[4] = static_cast<long>(xdndActionCopy);
+				XSendEvent(display, static_cast<::Window>(xevent.xclient.data.l[0]), False, NoEventMask, &status);
+				XFlush(display);
+			} else if (xevent.xclient.message_type == xdndLeave) {
+				Event event;
+				event.kind = EventKind::DragLeave;
+				ready.push_back(event);
+			} else if (xevent.xclient.message_type == xdndDrop) {
+				Event event;
+				event.kind = EventKind::Drop;
+				event.drag.x = lastDragX;
+				event.drag.y = lastDragY;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				event.drag.proposed = event.drag.allowed;
+				ready.push_back(event);
+				XEvent finished {};
+				finished.xclient.type = ClientMessage;
+				finished.xclient.window = dragSource;
+				finished.xclient.message_type = xdndFinished;
+				finished.xclient.format = 32;
+				finished.xclient.data.l[0] = static_cast<long>(window);
+				finished.xclient.data.l[4] = static_cast<long>(xdndActionCopy);
+				if (dragSource != 0)
+					XSendEvent(display, dragSource, False, NoEventMask, &finished);
+				XFlush(display);
 			}
 			break;
 		case ConfigureNotify: {
@@ -663,9 +725,22 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	impl_->netWmStateModal = XInternAtom(impl_->display, "_NET_WM_STATE_MODAL", False);
 	impl_->netWmName = XInternAtom(impl_->display, "_NET_WM_NAME", False);
 	impl_->utf8String = XInternAtom(impl_->display, "UTF8_STRING", False);
+	impl_->xdndAware = XInternAtom(impl_->display, "XdndAware", False);
+	impl_->xdndEnter = XInternAtom(impl_->display, "XdndEnter", False);
+	impl_->xdndPosition = XInternAtom(impl_->display, "XdndPosition", False);
+	impl_->xdndStatus = XInternAtom(impl_->display, "XdndStatus", False);
+	impl_->xdndLeave = XInternAtom(impl_->display, "XdndLeave", False);
+	impl_->xdndDrop = XInternAtom(impl_->display, "XdndDrop", False);
+	impl_->xdndFinished = XInternAtom(impl_->display, "XdndFinished", False);
+	impl_->xdndActionCopy = XInternAtom(impl_->display, "XdndActionCopy", False);
 	// Without this the window manager disconnects us instead of asking, and an application never
 	// gets the chance to save anything.
 	XSetWMProtocols(impl_->display, impl_->window, &impl_->wmDelete, 1);
+	if (impl_->xdndAware != 0) {
+		unsigned long xdndVersion = 5;
+		XChangeProperty(impl_->display, impl_->window, impl_->xdndAware, XA_ATOM, 32,
+			PropModeReplace, reinterpret_cast<const unsigned char*>(&xdndVersion), 1);
+	}
 
 	// A negative position means "the system places it": ICCCM says a window that does *not* claim
 	// USPosition is placed by the window manager's own policy, which is exactly that request.
@@ -868,6 +943,13 @@ bool X11Window::isFullscreen() const
 	return state_.fullscreen;
 }
 
+Clipboard* X11Window::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<X11Clipboard>();
+	return clipboard_.get();
+}
+
 void X11Window::setOwner(Window* owner)
 {
 	state_.owner = owner;
@@ -1011,6 +1093,8 @@ void X11Window::injectEvent(const Event& event)
 
 bool X11Window::pollEvent(Event& event)
 {
+	if (clipboard_)
+		clipboard_->pump();
 	if (!isValid()) {
 		return false;
 	}
@@ -1027,6 +1111,8 @@ bool X11Window::pollEvent(Event& event)
 
 void X11Window::waitForEvents(int timeoutMilliseconds)
 {
+	if (clipboard_)
+		clipboard_->pump();
 	if (!isValid()) {
 		return;
 	}

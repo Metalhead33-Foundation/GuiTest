@@ -92,6 +92,12 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief Sets or clears the parent toplevel (`xdg_toplevel.set_parent`). */
+	void setOwner(Window* owner) override;
+	Window* owner() const override;
+	/** @brief Records modality; xdg-shell has no modal request, so only the flag changes. */
+	void setModal(bool modal) override;
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Dispatches pending protocol events and drains one translated event. */

@@ -53,6 +53,8 @@ public:
 	virtual ClipboardPayload read() = 0;
 	/// @brief Replaces the platform clipboard contents; false when unavailable.
 	virtual bool write(const ClipboardPayload& payload) = 0;
+	/// @brief Pumps pending platform events when ownership needs serving; no-op when unsupported.
+	virtual void pump() {}
 };
 
 /** @brief Recording clipboard adapter for tests and the null backend. */

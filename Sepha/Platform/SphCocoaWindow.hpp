@@ -34,6 +34,8 @@
 
 namespace Sph {
 
+class CocoaClipboard;
+
 /** @brief A window driven by an AppKit event monitor. */
 class MH_SEPHA_API CocoaWindow final : public Window
 {
@@ -97,6 +99,14 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief The Cocoa clipboard adapter, created on first use. */
+	Clipboard* clipboard() override;
+	/** @brief Attaches/detaches this window as a child of @p owner. */
+	void setOwner(Window* owner) override;
+	Window* owner() const override;
+	/** @brief Presents the window as a sheet over its owner, or ends that sheet. */
+	void setModal(bool modal) override;
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains the monitor's queue. */
@@ -111,6 +121,8 @@ private:
 	struct Impl;
 	/** @brief AppKit state that must not appear in this header. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief Clipboard adapter; created lazily by @ref clipboard. */
+	std::unique_ptr<CocoaClipboard> clipboard_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

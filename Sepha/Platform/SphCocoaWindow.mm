@@ -6,6 +6,7 @@
  *          scope only, so it is verified by review.
  */
 #include "SphCocoaWindow.hpp"
+#include "SphCocoaClipboard.hpp"
 #import <Cocoa/Cocoa.h>
 #include <cstdint>
 #include <deque>
@@ -171,6 +172,10 @@ struct CocoaWindow::Impl {
 	int lastPointerY = 0;
 	/** @brief True once a motion event has been seen. */
 	bool hasPointer = false;
+	/** @brief Owner window attached with `addChildWindow:`, or nil. */
+	NSWindow* ownerWindow = nil;
+	/** @brief Window this one is a modal sheet over, or nil. */
+	NSWindow* modalParent = nil;
 
 	/** @brief Translates one `NSEvent` into zero, one or two Sepha events. */
 	void translate(NSEvent* event);
@@ -665,6 +670,69 @@ void CocoaWindow::setCursorVisible(bool visible)
 	} else {
 		[NSCursor hide];
 	}
+}
+
+Clipboard* CocoaWindow::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<CocoaClipboard>();
+	return clipboard_.get();
+}
+
+void CocoaWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	if (impl_ == nullptr || impl_->window == nil)
+		return;
+	if (impl_->ownerWindow != nil) {
+		[impl_->ownerWindow removeChildWindow:impl_->window];
+		impl_->ownerWindow = nil;
+	}
+	if (owner != nullptr) {
+		const Kld::SystemWindowInfo info = owner->nativeWindowInfo();
+		NSWindow* parent = (__bridge NSWindow*)info.window;
+		if (parent != nil) {
+			[parent addChildWindow:impl_->window ordered:NSWindowAbove];
+			impl_->ownerWindow = parent;
+		}
+	}
+}
+
+Window* CocoaWindow::owner() const
+{
+	return state_.owner;
+}
+
+void CocoaWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+	if (impl_ == nullptr || impl_->window == nil)
+		return;
+	if (modal) {
+		NSWindow* parent = impl_->ownerWindow;
+		if (parent == nil && state_.owner != nullptr) {
+			const Kld::SystemWindowInfo info = state_.owner->nativeWindowInfo();
+			parent = (__bridge NSWindow*)info.window;
+		}
+		if (parent != nil && impl_->modalParent == nil) {
+			[parent beginSheet:impl_->window completionHandler:nil];
+			impl_->modalParent = parent;
+		} else if (parent == nil) {
+			[impl_->window setLevel:NSModalPanelWindowLevel];
+		}
+	} else {
+		if (impl_->modalParent != nil) {
+			[impl_->modalParent endSheet:impl_->window];
+			impl_->modalParent = nil;
+		} else {
+			[impl_->window setLevel:NSNormalWindowLevel];
+		}
+	}
+}
+
+bool CocoaWindow::isModal() const
+{
+	return state_.modal;
 }
 
 void CocoaWindow::setTextInputEnabled(bool enabled)
