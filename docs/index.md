@@ -2,8 +2,8 @@
 
 *The long-form notes, the module pages, and the rules they are written under*
 
-Status: index (revision 4 — 2026-12-13). This page is the root of the documentation
-tree: five notes live here, `graphics/`, `text/` and `networking/` hold the topical
+Status: index (revision 5 — 2026-12-18). This page is the root of the documentation
+tree: six notes live here, `graphics/`, `text/` and `networking/` hold the topical
 notes, and `modules/` holds one page per module. The policy behind all of it is
 [`DOCUMENTATION.md`](DOCUMENTATION.md).
 
@@ -33,6 +33,7 @@ folder's index. A note missing from its index builds as a *sibling* and fails
 | touch the networking layer (session, snapshots, RPC, prediction) | \subpage doc_netcode | the Elvavena/Euphemy split, the wire contract, the milestones |
 | change the HTTP parser, client or server | \subpage doc_http | the deliberately minimal HTTP layer and its extension points |
 | add a poller, a completion wrapper or a streaming buffer | \subpage doc_platform | readiness vs completion, the wakeup seam, the two ring-buffer contracts |
+| design a world/streaming pipeline, or decide where a world format belongs | \subpage doc_asset_streaming | the boundary between game world data, renderer payloads and the engine CPU/GPU asset streaming runtime |
 | add or edit a header, a note or a module README | \subpage doc_documentation | the comment policy, the note tree, the checks |
 | add a container, a conversion, a sampler or a geometry helper | \subpage doc_reuse | the reuse-before-invention rule, what to search for by shape, the four exceptions, and the header table that records the finding |
 | find out what a module implements | \subpage docs_modules_index | one page per module: status, implemented surface, TODOs |

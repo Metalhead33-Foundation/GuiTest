@@ -2,7 +2,7 @@
 
 *The Comment Policy in the Headers, the Module Pages, and the Note Tree*
 
-Status: policy note (revision 2 — 2026-12-13). Every header outside `extern/` and
+Status: policy note (revision 3 — 2026-12-18). Every header outside `extern/` and
 `build/` is covered by §4–§7; the Markdown note tree is part of the generated site with
 five index pages (`docs/`, `graphics/`, `text/`, `networking/`, `modules/`), stable page
 ids, and §11 carries the rule that **References is always the last section**. Revision
@@ -340,7 +340,7 @@ what a flat tree is. The hierarchy is therefore built by five index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The five notes in `docs/` (`DOCUMENTATION.md`, `PLATFORM.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) plus the five folder nodes |
+| [`index.md`](index.md) | `docs_index` | The six notes in `docs/` (`ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PLATFORM.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) plus the five folder nodes |
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The Kaldi tutorial and the shader pipeline note |
 | [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
 | [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note, and the platform I/O note (which lives in `docs/`) |
@@ -360,7 +360,7 @@ which produces:
 MhLib                     (README.md, the main page)
 ├── Documentation map, Repository layout, …   (the README's own sections)
 └── docs                   (docs/index.md)
-    ├── Documentation, Platform I/O, Procedural, Reuse, Scripting …  (notes in docs/)
+    ├── Asset streaming, Documentation, Platform I/O, Procedural, Reuse, Scripting …  (notes in docs/)
     ├── graphics           (docs/graphics/index.md)
     │   ├── Using Kaldi
     │   └── Shader pipeline
