@@ -257,6 +257,52 @@ struct AreaLight {
 }
 
 /**
+ * @brief Shades one punctual light using the shipping GGX model.
+ * @param surface Fragment inputs.
+ * @param light Point/spot light.
+ * @param material Metallic-roughness pair.
+ * @return GGX radiance; zero outside the light's range or cone.
+ */
+[[nodiscard]] inline glm::vec3 shadePunctual(const SurfaceInputs& surface,
+					      const PunctualLight& light,
+					      const MaterialSample& material) noexcept
+{
+	const IncidentLight incident = incidentLight(light, surface.worldPosition);
+	if (incident.radiance == glm::vec3(0.0f)) return glm::vec3(0.0f);
+	LightSet set;
+	set.directional.direction = incident.direction;
+	set.directional.colour = incident.radiance;
+	return shadePbr(surface, set, material);
+}
+
+[[nodiscard]] inline glm::vec3 areaLightSpecular(const AreaLight& light,
+		const glm::vec3& worldPosition, const glm::vec3& normal,
+		const glm::vec3& viewDirection, float metallic, float roughness,
+		const glm::vec3& f0) noexcept;
+
+/**
+ * @brief Shades one rectangular area light through `areaLightRadiance`/`areaLightSpecular`.
+ * @param surface Fragment inputs.
+ * @param light Rectangle light.
+ * @param material Metallic-roughness pair.
+ * @return Diffuse plus GGX representative-point specular.
+ */
+[[nodiscard]] inline glm::vec3 shadeArea(const SurfaceInputs& surface,
+					  const AreaLight& light,
+					  const MaterialSample& material) noexcept
+{
+	const glm::vec3 n = shadingNormal(surface);
+	const glm::fvec3 albedo = glm::max(surface.albedo, glm::vec3(0.0f));
+	const glm::vec3 f0 = glm::mix(
+		glm::clamp(material.dielectricF0, glm::vec3(0.0f), glm::vec3(1.0f)),
+		albedo, Elv::Util::clamp01(material.metallic));
+	const glm::vec3 diffuse = albedo * (1.0f - Elv::Util::clamp01(material.metallic))
+		* areaLightRadiance(light, surface.worldPosition, n);
+	return diffuse + areaLightSpecular(light, surface.worldPosition, n,
+		glm::normalize(surface.viewDirection), material.metallic, material.roughness, f0);
+}
+
+/**
  * @brief The specular half of the rectangular-light seam, evaluated at the representative point.
  * @param light The rectangle.
  * @param worldPosition Surface point.

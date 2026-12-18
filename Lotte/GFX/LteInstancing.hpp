@@ -23,10 +23,14 @@
  * | the projection's vertical extent | the caller's `fovY` and viewport height, which `Gfx::Camera` supplies | a camera dependency inside a selection helper |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteMesh.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -73,6 +77,59 @@ inline constexpr std::size_t InstanceTexels = 5;
 		texels.push_back(instance.tint);
 	}
 	return texels;
+}
+
+/**
+ * @brief Owns the per-instance SSBO for an instanced draw.
+ *
+ * The buffer is the `RGBA32F` texel form of @ref instanceTexels supplied as a read-only
+ * storage buffer; the vertex shader indexes it by `SV_InstanceID`. The same buffer can be
+ * bound at another slot for a GPU-driven path.
+ */
+class MH_LOTTE_API InstanceBuffer {
+public:
+	InstanceBuffer() = default;
+	~InstanceBuffer();
+	InstanceBuffer(const InstanceBuffer&) = delete;
+	InstanceBuffer& operator=(const InstanceBuffer&) = delete;
+	InstanceBuffer(InstanceBuffer&&) noexcept;
+	InstanceBuffer& operator=(InstanceBuffer&&) noexcept;
+
+	/** @brief Uploads @p instances into a storage buffer. */
+	[[nodiscard]] static InstanceBuffer create(ResourceFactory& factory,
+						   std::span<const InstanceRecord> instances);
+	/** @brief True when a storage buffer exists. */
+	[[nodiscard]] bool isValid() const noexcept { return buffer_.id() != 0 && count_ != 0; }
+	/** @brief Number of uploaded instances. */
+	[[nodiscard]] std::uint32_t count() const noexcept { return count_; }
+	/** @brief The storage-buffer handle. */
+	[[nodiscard]] Kld::HandleId handle() const noexcept { return buffer_.id(); }
+	/** @brief Records a read-only storage buffer binding at @p slot. */
+	void recordBind(CommandBuffer& commands, std::uint32_t slot = 1) const;
+	/** @brief Byte size of the upload. */
+	[[nodiscard]] std::uint32_t byteSize() const noexcept;
+
+private:
+	Lotte::Buffer buffer_;
+	std::shared_ptr<std::vector<glm::fvec4>> texels_;
+	std::uint32_t count_ = 0;
+};
+
+/** @brief Records a mesh's instanced draw using the already-bound @ref InstanceBuffer. */
+inline void recordInstancedDraw(CommandBuffer& commands, const MeshView& mesh,
+				const MeshDrawRange& range, std::uint32_t firstInstance = 0)
+{
+	recordDrawInstanced(commands, mesh, range, firstInstance);
+}
+
+/** @brief Records an unindexed instanced triangle draw over the bound vertex stream. */
+inline void recordInstancedDraw(CommandBuffer& commands, std::uint32_t vertexOffset,
+				std::uint32_t vertexCount, std::uint32_t instanceCount,
+				std::uint32_t firstInstance = 0)
+{
+	if (vertexCount == 0 || instanceCount == 0) return;
+	KldOopDetail::drawTrianglesInstanced(commands, vertexOffset, vertexCount, instanceCount,
+					     firstInstance);
 }
 
 /**

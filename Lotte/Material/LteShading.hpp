@@ -413,6 +413,42 @@ inline constexpr float kMinRoughness = 0.045f;
 }
 
 /**
+ * @brief Builds a tangent-space normal from a height-field gradient.
+ * @param heightGradient `(dh/du, dh/dv)` in normalized height units per UV unit.
+ * @param strength Bump strength; `0` returns the flat `(0, 0, 1)` normal.
+ * @return A unit tangent-space normal, `+z` out of the surface.
+ *
+ * A bump map is a height field differentiated in the fragment shader and fed through the
+ * same `shadingNormal` TBN path as an authored normal map. `n = normalize(-dh/du, -dh/dv, 1 / strength)`
+ * keeps the relative slope convention of Blinn's formulation.
+ */
+[[nodiscard]] inline glm::fvec3 bumpNormal(const glm::fvec2& heightGradient,
+					   float strength = 1.0f) noexcept
+{
+	if (!(strength > 0.0f)) {
+		return glm::fvec3(0.0f, 0.0f, 1.0f);
+	}
+	return glm::normalize(glm::fvec3(-heightGradient.x * strength,
+					 -heightGradient.y * strength, 1.0f));
+}
+
+/**
+ * @brief Estimates the height gradient from four neighbouring height samples.
+ * @param left,right,down,up Heights at `u-1/u+1/v-1/v+1`, in any consistent unit.
+ * @param texelSize World or UV distance between adjacent samples; clamped positive.
+ * @param strength Bump strength.
+ */
+[[nodiscard]] inline glm::fvec3 bumpNormalFromHeights(float left, float right, float down,
+						       float up, float texelSize = 1.0f,
+						       float strength = 1.0f) noexcept
+{
+	const float step = std::max(texelSize, 1e-6f);
+	const glm::fvec2 gradient((right - left) / (2.0f * step),
+				  (up - down) / (2.0f * step));
+	return bumpNormal(gradient, strength);
+}
+
+/**
  * @brief The surface function: Lambert, in linear space.
  * @param surface The fragment's inputs.
  * @param lights The directional light and the ambient term.
@@ -443,6 +479,44 @@ inline constexpr float kMinRoughness = 0.045f;
 	const float visibility = Elv::Util::clamp01(surface.shadow);
 	return surface.albedo * (kPiInverse * cosine * visibility * lights.directional.colour +
 							 lights.ambient);
+}
+
+/**
+ * @brief Blinn-Phong CPU reference: the legacy compatibility rung of the BRDF ladder.
+ * @param surface Fragment inputs; normally shaded with @ref shadingNormal.
+ * @param lights Directional light and ambient.
+ * @param shininess Specular exponent; clamped to at least `0`.
+ * @param specularStrength Scale of the normalised Blinn-Phong specular lobe.
+ * @return Linear radiance. Unlit surfaces return @p surface.albedo unchanged.
+ *
+ * This is deliberately CPU-only: it exists so a legacy `.lss`/Assimp material can be compared
+ * against the shipping GGX model with the same light set, without adding a shader variant.
+ * The specular lobe is `((shininess + 8) / 8pi) * pow(N·H, shininess) * N·L`, the normalized
+ * Blinn-Phong form, scaled by the light's shadow visibility.
+ */
+[[nodiscard]] inline glm::fvec3 shadeBlinnPhong(const SurfaceInputs& surface,
+						 const LightSet& lights,
+						 float shininess = 32.0f,
+						 float specularStrength = 0.5f) noexcept
+{
+	if (surface.unlit) {
+		return surface.albedo;
+	}
+	const glm::fvec3 n = shadingNormal(surface);
+	const glm::fvec3 l = glm::normalize(lights.directional.direction);
+	const glm::fvec3 v = glm::normalize(surface.viewDirection);
+	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
+	const float visibility = Elv::Util::clamp01(surface.shadow);
+	const glm::fvec3 diffuse =
+		surface.albedo * (kPiInverse * nDotL * visibility * lights.directional.colour);
+	const float exponent = std::max(shininess, 0.0f);
+	const glm::fvec3 h = glm::normalize(v + l);
+	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
+	const float normalization = (exponent + 8.0f) / (8.0f * kPi);
+	const glm::fvec3 specular = lights.directional.colour
+		* (std::max(specularStrength, 0.0f) * normalization
+		   * std::pow(nDotH, exponent) * nDotL * visibility);
+	return diffuse + specular + surface.albedo * lights.ambient;
 }
 
 /**

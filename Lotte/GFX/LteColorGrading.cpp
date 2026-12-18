@@ -92,6 +92,9 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		case ToneMap::Hable:
 			colour = hable(colour);
 			break;
+		case ToneMap::Lottes:
+			colour = colour * (glm::fvec3(1.0f) + colour * 0.5f) / (glm::fvec3(1.0f) + colour);
+			break;
 	}
 	colour = saturate(colour);
 	if (lutEnabled && lut != nullptr && lut->valid() && lut->size() > 1) {

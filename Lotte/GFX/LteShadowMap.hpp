@@ -79,6 +79,26 @@ struct DirectionalShadowMapDescription {
 	float slopeBias = 0.003f;
 };
 
+/** @brief Settings for soft shadow filtering quality tiers. */
+struct PcssSettings {
+	/** @brief Light size in normalized shadow-map units; broadens the penumbra. */
+	float lightSize = 0.02f;
+	/** @brief Blocker-search disc radius in normalized shadow-map units. */
+	float blockerSearchRadius = 0.02f;
+	/** @brief Number of blocker/PFC taps along the spiral; bounded to `[1, 64]`. */
+	std::uint32_t samples = 12;
+	/** @brief Upper bound on the penumbra radius in shadow-map units. */
+	float maxPenumbra = 0.1f;
+};
+
+/** @brief Settings for variance shadow map filtering. */
+struct VsmSettings {
+	/** @brief Minimum variance; prevents light bleeding from a zero-variance map. */
+	float minVariance = 1e-4f;
+	/** @brief Removes a fraction of the light bleeding near depth discontinuities. */
+	float lightBleedReduction = 0.2f;
+};
+
 /**
  * @brief The CPU side of a directional shadow map.
  *
@@ -127,6 +147,26 @@ public:
 	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.
 	 */
 	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL = 1.0f) const noexcept;
+
+	/**
+	 * @brief Percentage-closer soft shadow visibility from a blocker search and variable PCF.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped normal/light cosine for slope bias.
+	 * @param settings Light size, blocker radius and tap bound.
+	 * @return `1` lit, `0` fully shadowed; outside the map is lit.
+	 */
+	[[nodiscard]] float visibilityPcss(const glm::fvec3& world, float nDotL,
+					   const PcssSettings& settings = {}) const noexcept;
+
+	/**
+	 * @brief Variance shadow map visibility using first/second depth moments.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped normal/light cosine for slope bias.
+	 * @param settings Minimum variance and light-bleed reduction.
+	 * @return `1` lit, `0` fully shadowed; outside the map is lit.
+	 */
+	[[nodiscard]] float visibilityVsm(const glm::fvec3& world, float nDotL,
+					  const VsmSettings& settings = {}) const noexcept;
 
 	/**
 	 * @brief Writes this map's light matrix and lookup parameters into a forward frame block.

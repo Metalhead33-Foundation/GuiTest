@@ -99,6 +99,29 @@ struct BezierPatchMesh {
 	std::vector<std::uint32_t> indices;
 };
 
+/** @brief Displacement applied to a Bézier patch lattice before tessellation. */
+struct BezierDisplacementSettings {
+	/** @brief Displacement amplitude in world units; `0` leaves the lattice unchanged. */
+	float amplitude = 0.0f;
+	/** @brief Spatial frequency of the deterministic displacement field. */
+	float frequency = 1.0f;
+	/** @brief Direction the height is applied along; normalized internally. */
+	glm::vec3 direction { 0.0f, 1.0f, 0.0f };
+};
+
+/**
+ * @brief Applies a deterministic height displacement to every lattice control point.
+ * @param topology Lattice to modify in place; invalid topology is left unchanged.
+ * @param settings Amplitude, frequency and direction.
+ * @return Number of control points displaced.
+ *
+ * The field is `amplitude * sin(x * frequency) * cos(z * frequency)`, applied along
+ * @ref BezierDisplacementSettings::direction; it is a deterministic CPU reference for a
+ * displacement/tessellation pre-pass, not a replacement for a shader height map.
+ */
+MH_LOTTE_API std::size_t displaceBezierTopology(BezierTopology& topology,
+						 const BezierDisplacementSettings& settings);
+
 /** @brief The whole tessellated surface. */
 struct BezierTessellation {
 	/** @brief One mesh per patch in topology order (v rows, u columns). */

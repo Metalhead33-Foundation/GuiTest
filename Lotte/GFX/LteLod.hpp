@@ -11,6 +11,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <span>
@@ -115,6 +116,45 @@ private:
 	std::size_t current_ = 0;
 	std::size_t pending_ = 0;
 	std::uint32_t pendingFrames_ = 0;
+};
+
+/**
+ * @brief Owns one mesh per LOD level and selects a level from camera distance.
+ *
+ * This is the producer side of `LodChain`: levels are ordered finest first and each level's
+ * projected sphere size is compared with @ref LodChain::thresholds. It is a runtime
+ * selection seam, not an automatic mesh simplifier; an importer/bake can fill the levels.
+ */
+class LodMeshChain {
+public:
+	LodMeshChain() = default;
+	explicit LodMeshChain(LodChain chain) noexcept : chain_(std::move(chain)) {}
+
+	/** @brief Appends one level, finest first. */
+	void addLevel(MeshData mesh) { levels_.push_back(std::move(mesh)); }
+	/** @brief Number of mesh levels. */
+	[[nodiscard]] std::size_t levelCount() const noexcept { return levels_.size(); }
+	/** @brief The selection thresholds. */
+	[[nodiscard]] const LodChain& chain() const noexcept { return chain_; }
+	/** @brief The mesh at @p level, or null when out of range. */
+	[[nodiscard]] const MeshData* mesh(std::size_t level) const noexcept
+	{
+		return level < levels_.size() ? &levels_[level] : nullptr;
+	}
+	/** @brief Selects a level from the projected bounding sphere of @p radius at @p centre. */
+	[[nodiscard]] std::size_t select(const glm::vec3& cameraPosition, const glm::vec3& centre,
+					 float radius, float fovYRadians,
+					 float viewportHeight) const noexcept
+	{
+		if (levels_.empty()) return 0u;
+		const float error = screenSpaceError(radius,
+			glm::length(centre - cameraPosition), fovYRadians, viewportHeight);
+		return std::min(chain_.select(error), levels_.size() - 1u);
+	}
+
+private:
+	LodChain chain_;
+	std::vector<MeshData> levels_;
 };
 
 } // namespace Gfx

@@ -528,16 +528,31 @@ float interleavedGradientNoise(float2 screenPosition, uint frame) {
 }
 
 FragmentOutput main(VsOutput input) {
-    // Parallax offset: the reference is `Lotte::Material::parallaxOffset`; the height
-    // map is sampled at slot 5 with the material's height scale in surface.w.
+    // Bounded parallax-occlusion march: the CPU reference is
+    // `Lotte::Material::parallaxOcclusion`; the height map is slot 5 and surface.w carries
+    // the height scale. A zero height leaves the base UV untouched.
     float2 surfaceUv = input.uv;
     const float heightScale = materialSurface.surface.w;
     if (heightScale > 0.0) {
-        const float height = heightTexture.Sample(materialSampler,
-            uvFor(5u, input.uv, input.uv1)).r;
         const float3 viewDirection = normalize(cameraPosition.xyz - input.worldPosition);
-        const float depth = max(abs(viewDirection.z), 0.1);
-        surfaceUv = input.uv + viewDirection.xy / depth * (height * heightScale);
+        const float2 slope = viewDirection.xy / max(abs(viewDirection.z), 0.1);
+        float height = saturate(heightTexture.Sample(materialSampler,
+            uvFor(5u, input.uv, input.uv1)).r);
+        if (height > 0.0) {
+            float2 shifted = input.uv + slope * (height * heightScale);
+            [loop] for (uint step = 0u; step < 8u; ++step) {
+                const float sampled = saturate(heightTexture.Sample(materialSampler,
+                    uvFor(5u, shifted, input.uv1)).r);
+                const float next = lerp(height, sampled, 0.5);
+                shifted = input.uv + slope * (next * heightScale);
+                if (abs(next - height) < 1e-4) {
+                    height = next;
+                    break;
+                }
+                height = next;
+            }
+            surfaceUv = shifted;
+        }
     }
     const float4 baseSample = baseColourTexture.Sample(baseSampler,
         uvFor(0u, surfaceUv, input.uv1));

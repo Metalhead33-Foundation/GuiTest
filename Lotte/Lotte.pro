@@ -62,6 +62,7 @@ SOURCES += \
     GFX/LteSsao.cpp \
     GFX/LteSkybox.cpp \
     GFX/LteTransmission.cpp \
+    GFX/LteInstancing.cpp \
     GFX/LtePipeline.cpp \
     GFX/LtePipelineCache.cpp \
     GFX/LteResourceFactory.cpp \
@@ -363,6 +364,7 @@ HEADERS += \
     Material/LteMaterialSurface.hpp \
     Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
+    Material/LteLtc.hpp \
     Material/LteAtmosphere.hpp \
     Material/LteProceduralMaterial.hpp \
     Material/LteDetail.hpp \

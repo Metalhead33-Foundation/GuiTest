@@ -291,6 +291,34 @@ TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][l
 	CHECK(coverage == Catch::Approx(0.75f));
 }
 
+TEST_CASE("PCSS and VSM shadow quality tiers filter a depth map", "[shadow][pcss][vsm]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 16;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+	DirectionalShadowMap map(description);
+	const glm::vec3 receiver(0.0f);
+	const float receiverDepth = map.shadowCoordinate(receiver).z;
+	for (std::uint32_t y = 0; y < description.resolution; ++y)
+		for (std::uint32_t x = 0; x < description.resolution; ++x)
+			map.setDepth(x, y, receiverDepth - 0.1f);
+	CHECK(map.visibility(receiver, 1.0f) < 1.0f);
+	PcssSettings pcss;
+	pcss.blockerSearchRadius = 0.08f;
+	pcss.samples = 16u;
+	CHECK(map.visibilityPcss(receiver, 1.0f, pcss) == Catch::Approx(0.0f).margin(1e-3f));
+	VsmSettings vsm;
+	CHECK(map.visibilityVsm(receiver, 1.0f, vsm) < 0.1f);
+	map.clear();
+	CHECK(map.visibilityPcss(receiver, 1.0f, pcss) == Catch::Approx(1.0f));
+	CHECK(map.visibilityVsm(receiver, 1.0f, vsm) == Catch::Approx(1.0f));
+}
+
 TEST_CASE("Shadow stability measures coverage and edge flicker over time", "[shadow][stability]")
 {
 	constexpr std::uint32_t width = 8;

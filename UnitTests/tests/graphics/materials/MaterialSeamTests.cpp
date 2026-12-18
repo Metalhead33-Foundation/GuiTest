@@ -11,6 +11,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Material/LteLighting.hpp>
+#include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/Material/LteMaterialSurface.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteShading.hpp>
@@ -617,5 +618,89 @@ TEST_CASE("Anisotropy and dispersion have reference models", "[extensions][shadi
 	const glm::vec3 rotated =
 		shadeMaterial(surface, lights, sample, MaterialSurfaceSample::from(anisotropic));
 	CHECK(std::abs(rotated.x - isotropic.x) > 1e-6f);
+}
+
+TEST_CASE("Bump, POM and shell height-field references close surface detail",
+	  "[material][detail][surface]")
+{
+	// Bump normal: a flat height field is the geometric normal; a slope tilts away from it.
+	CHECK(bumpNormal(glm::fvec2(0.0f)) == glm::fvec3(0.0f, 0.0f, 1.0f));
+	const glm::fvec3 tilted = bumpNormal(glm::fvec2(1.0f, 0.0f), 1.0f);
+	CHECK(tilted.x < 0.0f);
+	CHECK(glm::length(tilted) == Catch::Approx(1.0f));
+	CHECK(bumpNormalFromHeights(0.0f, 2.0f, 0.0f, 0.0f, 1.0f).x < 0.0f);
+
+	// POM: zero height leaves the UV untouched; a constant height converges to the single-step
+	// offset; a fully raised grazing edge is clipped when silhouette clipping is enabled.
+	ParallaxSettings parallax;
+	parallax.heightScale = 0.1f;
+	const ParallaxResult flat = parallaxOcclusion(glm::fvec2(0.5f), glm::fvec3(0.5f, 0.0f, 1.0f),
+		[](const glm::fvec2&) { return 0.0f; }, parallax);
+	CHECK(flat.uv == glm::fvec2(0.5f));
+	CHECK(flat.height == Catch::Approx(0.0f));
+	const ParallaxResult constant = parallaxOcclusion(glm::fvec2(0.5f), glm::fvec3(0.5f, 0.0f, 1.0f),
+		[](const glm::fvec2&) { return 0.5f; }, parallax);
+	CHECK(constant.uv.x == Catch::Approx(0.525f).margin(1e-3f));
+	CHECK(constant.height == Catch::Approx(0.5f));
+	ParallaxSettings clippedSettings;
+	clippedSettings.heightScale = 1.0f;
+	clippedSettings.silhouetteClip = true;
+	const ParallaxResult clipped = parallaxOcclusion(glm::fvec2(0.99f, 0.5f),
+		glm::fvec3(1.0f, 0.0f, 1.0f), [](const glm::fvec2&) { return 1.0f; }, clippedSettings);
+	CHECK(clipped.clipped);
+	CHECK(clipped.occlusion == Catch::Approx(0.0f));
+
+	// Shell layers interpolate the normal offset and retain more opacity near the base.
+	const glm::vec3 normal(0.0f, 1.0f, 0.0f);
+	ShellSettings shells;
+	CHECK(shellOffset(normal, 0u, shells.layers, shells.thickness) == glm::vec3(0.0f));
+	CHECK(shellOffset(normal, shells.layers - 1u, shells.layers, shells.thickness).y
+	      == Catch::Approx(shells.thickness));
+	CHECK(shellOpacity(0.8f, 0u, shells.layers, shells) >
+	      shellOpacity(0.8f, shells.layers - 1u, shells.layers, shells));
+}
+
+TEST_CASE("Blinn-Phong, punctual/area shading and the LTC table have references",
+	  "[material][lighting][ltc]")
+{
+	const SurfaceInputs surface = whiteSurface();
+	const LightSet lights = whiteLight();
+	const glm::vec3 blinn = shadeBlinnPhong(surface, lights, 32.0f, 0.5f);
+	CHECK(std::isfinite(blinn.x));
+	CHECK(blinn.x > 0.0f);
+	SurfaceInputs unlit = surface;
+	unlit.unlit = true;
+	CHECK(shadeBlinnPhong(unlit, lights) == unlit.albedo);
+
+	PunctualLight punctual;
+	punctual.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	punctual.colour = glm::vec3(1.0f);
+	punctual.range = 10.0f;
+	const MaterialSample material;
+	const glm::vec3 fromPoint = shadePunctual(surface, punctual, material);
+	CHECK(std::isfinite(fromPoint.x));
+	CHECK(fromPoint.x > 0.0f);
+	punctual.range = 0.1f;
+	CHECK(shadePunctual(surface, punctual, material) == glm::vec3(0.0f));
+
+	AreaLight area;
+	area.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	area.right = glm::vec3(1.0f, 0.0f, 0.0f);
+	area.up = glm::vec3(0.0f, 0.0f, 1.0f);
+	area.width = 2.0f;
+	area.height = 2.0f;
+	const glm::vec3 areaShaded = shadeArea(surface, area, material);
+	CHECK(std::isfinite(areaShaded.x));
+	CHECK(areaShaded.x > 0.0f);
+	const glm::vec3 ltc = areaLightLtc(area, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+		glm::vec3(0.0f, 0.7f, 0.7f), 0.0f, 0.3f, glm::vec3(0.04f));
+	CHECK(std::isfinite(ltc.x));
+	CHECK(ltc.x > 0.0f);
+	// A light entirely below the tangent plane contributes nothing.
+	CHECK(areaLightLtc(area, glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f),
+		glm::vec3(0.0f, -0.7f, 0.7f), 0.0f, 0.3f, glm::vec3(0.04f)) == glm::vec3(0.0f));
+	const LtcMatrix ltcMatrix = LtcTable::defaultTable().lookup(0.5f, 0.5f);
+	CHECK(std::isfinite(ltcMatrix.magnitude.x));
+	CHECK(ltcMatrix.matrix[0][0] > 0.0f);
 }
 

@@ -122,6 +122,91 @@ float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) con
 	return lit;
 }
 
+float DirectionalShadowMap::visibilityPcss(const glm::fvec3& world, float nDotL,
+					   const PcssSettings& settings) const noexcept
+{
+	if (depth.empty()) return 1.0f;
+	const glm::fvec4 coordinate = shadowCoordinate(world);
+	if (coordinate.w <= 0.0f || coordinate.x < 0.0f || coordinate.x > 1.0f
+	    || coordinate.y < 0.0f || coordinate.y > 1.0f || coordinate.z < 0.0f
+	    || coordinate.z > 1.0f) {
+		return 1.0f;
+	}
+	const float bias = std::max(desc.normalBias, 0.0f)
+		+ std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
+	const float receiver = coordinate.z - bias;
+	const std::uint32_t samples = std::clamp<std::uint32_t>(settings.samples, 1u, 64u);
+	const float searchRadius = std::max(settings.blockerSearchRadius, 0.0f);
+	const float maxPenumbra = std::max(settings.maxPenumbra, 0.0f);
+	const float lightSize = std::max(settings.lightSize, 0.0f);
+	float blockerSum = 0.0f;
+	std::uint32_t blockerCount = 0;
+	const auto spiralOffset = [samples](std::uint32_t index, float radius) {
+		const float angle = float(index) * 2.39996323f;
+		const float distance = radius * std::sqrt((float(index) + 0.5f) / float(samples));
+		return glm::fvec2(std::cos(angle), std::sin(angle)) * distance;
+	};
+	for (std::uint32_t i = 0; i < samples; ++i) {
+		const glm::fvec2 offset = spiralOffset(i, searchRadius);
+		const float sample = depthAt(std::clamp(coordinate.x + offset.x, 0.0f, 1.0f),
+					     std::clamp(coordinate.y + offset.y, 0.0f, 1.0f));
+		if (sample < receiver) {
+			blockerSum += sample;
+			++blockerCount;
+		}
+	}
+	if (blockerCount == 0u) return 1.0f;
+	const float averageBlocker = blockerSum / float(blockerCount);
+	const float penumbra = std::min(maxPenumbra,
+		lightSize * std::max(receiver - averageBlocker, 0.0f)
+		/ std::max(averageBlocker, 1e-4f));
+	float lit = 0.0f;
+	for (std::uint32_t i = 0; i < samples; ++i) {
+		const glm::fvec2 offset = spiralOffset(i, penumbra);
+		const float sample = depthAt(std::clamp(coordinate.x + offset.x, 0.0f, 1.0f),
+					     std::clamp(coordinate.y + offset.y, 0.0f, 1.0f));
+		if (receiver <= sample) lit += 1.0f;
+	}
+	return lit / float(samples);
+}
+
+float DirectionalShadowMap::visibilityVsm(const glm::fvec3& world, float nDotL,
+					  const VsmSettings& settings) const noexcept
+{
+	if (depth.empty()) return 1.0f;
+	const glm::fvec4 coordinate = shadowCoordinate(world);
+	if (coordinate.w <= 0.0f || coordinate.x < 0.0f || coordinate.x > 1.0f
+	    || coordinate.y < 0.0f || coordinate.y > 1.0f || coordinate.z < 0.0f
+	    || coordinate.z > 1.0f) {
+		return 1.0f;
+	}
+	const float bias = std::max(desc.normalBias, 0.0f)
+		+ std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
+	const float receiver = coordinate.z - bias;
+	const float texel = 1.0f / float(desc.resolution);
+	float sum = 0.0f;
+	float squareSum = 0.0f;
+	std::uint32_t count = 0;
+	for (int y = -1; y <= 1; ++y) {
+		for (int x = -1; x <= 1; ++x) {
+			const float sample = depthAt(std::clamp(coordinate.x + float(x) * texel, 0.0f, 1.0f),
+						     std::clamp(coordinate.y + float(y) * texel, 0.0f, 1.0f));
+			sum += sample;
+			squareSum += sample * sample;
+			++count;
+		}
+	}
+	const float mean = sum / float(count);
+	const float variance = std::max(squareSum / float(count) - mean * mean,
+					std::max(settings.minVariance, 1e-8f));
+	if (receiver <= mean) return 1.0f;
+	const float delta = receiver - mean;
+	const float pMax = variance / (variance + delta * delta);
+	const float bleed = std::clamp(settings.lightBleedReduction, 0.0f, 0.9f);
+	const float p = (pMax - bleed) / std::max(1.0f - bleed, 1e-4f);
+	return std::clamp(p, 0.0f, 1.0f);
+}
+
 void SpotShadowMap::configure(const SpotShadowMapDescription& description)
 {
 	desc = description;

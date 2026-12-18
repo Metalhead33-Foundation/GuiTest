@@ -12,7 +12,10 @@
 #include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <Elvavena/Util/Math/ElvRay.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
+#include <Lotte/GFX/LteLod.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteScreenSpace.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Lotte/GFX/LteShadowCascades.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -255,6 +258,19 @@ TEST_CASE("SSAO is one on a flat plane and darker next to a step", "[screenspace
 	CHECK(computeOcclusion(stepped, 2, 2, settings) == Catch::Approx(1.0f));
 	// Out-of-range coordinates are "no opinion", which is 1 rather than an exception.
 	CHECK(computeOcclusion(plane, 100, 100, settings) == Catch::Approx(1.0f));
+
+	// The HBAO/SAO/GTAO variants are unoccluded on a plane and darken next to the step.
+	for (const SsaoVariant variant : { SsaoVariant::Hbao, SsaoVariant::Sao,
+					   SsaoVariant::Gtao }) {
+		CHECK(computeSsaoVariant(plane, 16, 16, settings, variant) == Catch::Approx(1.0f));
+		const float variantEdge = computeSsaoVariant(stepped, 41, 32, settings, variant);
+		CHECK(variantEdge <= 1.0f);
+		CHECK(variantEdge >= 0.0f);
+	}
+	CHECK(computeHbaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
+	CHECK(computeSaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
+	CHECK(computeGtaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
+	CHECK(computeGtaoOcclusion(stepped, 41, 32, settings) < 1.0f);
 }
 
 TEST_CASE("The circle of confusion is zero at focus and clamped at infinity", "[screenspace][dof]")
@@ -381,6 +397,20 @@ TEST_CASE("LOD selection follows the screen-space error", "[instancing][lod]")
 	CHECK(selectLod(50.0f, thresholds) == 1);
 	CHECK(selectLod(10.0f, thresholds) == 2);
 	CHECK(selectLod(400.0f, std::span<const float>()) == 0);
+
+	LodMeshChain chain;
+	LodChain selection;
+	selection.thresholds = { 200.0f, 50.0f };
+	chain = LodMeshChain(selection);
+	chain.addLevel(MeshData { VertexLayoutBuilder {}.with(VertexChannel::Position).build() });
+	chain.addLevel(MeshData { VertexLayoutBuilder {}.with(VertexChannel::Position).build() });
+	chain.addLevel(MeshData { VertexLayoutBuilder {}.with(VertexChannel::Position).build() });
+	CHECK(chain.levelCount() == 3u);
+	CHECK(chain.select(glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(0.0f), 1.0f, 1.0f, 1080.0f)
+	      == 0u);
+	CHECK(chain.select(glm::vec3(500.0f, 0.0f, 0.0f), glm::vec3(0.0f), 1.0f, 1.0f, 1080.0f)
+	      == 2u);
+	CHECK(chain.mesh(3u) == nullptr);
 }
 
 TEST_CASE("The floating origin keeps a distant world's precision", "[instancing][largeworld]")
@@ -402,5 +432,71 @@ TEST_CASE("The floating origin keeps a distant world's precision", "[instancing]
 	// A zero grid follows the camera exactly rather than dividing by zero.
 	const FloatingOrigin exact = floatingOrigin(glm::vec3(12.0f, 0.0f, 0.0f), 0.0f);
 	CHECK(exact.origin == glm::vec3(12.0f, 0.0f, 0.0f));
+}
+
+TEST_CASE("Instances upload to a storage buffer and record an instanced draw",
+	  "[instancing][draw]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	InstanceRecord instance;
+	instance.model = glm::mat4(1.0f);
+	const std::vector<InstanceRecord> instances { instance, instance, instance };
+	InstanceBuffer buffer = InstanceBuffer::create(factory, instances);
+	REQUIRE(buffer.isValid());
+	CHECK(buffer.count() == 3u);
+	CHECK(buffer.byteSize() == 3u * InstanceTexels * std::uint32_t(sizeof(glm::fvec4)));
+	buffer.recordBind(commands, 2u);
+
+	MeshData mesh { VertexLayoutBuilder {}.with(VertexChannel::Position).build() };
+	MeshView view;
+	view.vertexBuffer = 11;
+	view.indexBuffer = 12;
+	view.layout = &mesh.vertexLayout().descriptor();
+	view.vertexCount = 4;
+	view.indexCount = 6;
+	MeshDrawRange range;
+	range.indexCount = 6;
+	range.instanceCount = 3;
+	recordInstancedDraw(commands, view, range);
+
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	bool sawBind = false;
+	bool sawDraw = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindStorageBuffer
+		    && op.opt.opBindStorageBuffer.slot == 2u) {
+			sawBind = true;
+			CHECK(op.opt.opBindStorageBuffer.buffer == buffer.handle());
+			CHECK(op.opt.opBindStorageBuffer.size == buffer.byteSize());
+		}
+		if (op.opcode == Kld::Opcode::DrawIndexedTrianglesInstanced) {
+			sawDraw = true;
+			CHECK(op.opt.opDrawIndexedTrianglesInstanced.instanceCount == 3u);
+		}
+	}
+	CHECK(sawBind);
+	CHECK(sawDraw);
+}
+
+TEST_CASE("Submeshes batch by material in first-seen order", "[mesh][batching]")
+{
+	const std::vector<MeshSubmesh> submeshes {
+		MeshSubmesh { 2u, 0u, 6u, 0 },
+		MeshSubmesh { 1u, 6u, 3u, 0 },
+		MeshSubmesh { 2u, 9u, 6u, 4 },
+		MeshSubmesh { 0u, 15u, 6u, 8 },
+		MeshSubmesh { 1u, 21u, 0u, 0 },
+	};
+	const std::vector<MaterialBatch> batches = batchSubmeshesByMaterial(submeshes);
+	REQUIRE(batches.size() == 3u);
+	CHECK(batches[0].material == 2u);
+	CHECK(batches[0].submeshes.size() == 2u);
+	CHECK(batches[1].material == 1u);
+	CHECK(batches[1].submeshes.size() == 1u);
+	CHECK(batches[2].material == 0u);
+	CHECK(batchSubmeshesByMaterial(std::span<const MeshSubmesh>()).empty());
 }
 

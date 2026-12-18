@@ -16,7 +16,7 @@ cbuffer BloomConstants : register(b0) {
     float threshold;
     float softKnee;
     float weight;     // the combine's weight, 0.5
-    float pad0;
+    float physical; // 1 enables the luminance-normalised physical prefilter
     float pad1;
     float pad2; // 32 bytes, matching Gfx::BloomUniforms
 };
@@ -38,6 +38,10 @@ float4 main(VsOutput input) : SV_Target {
         soft = clamp(soft, 0.0, 2.0 * softKnee);
         soft = soft * soft / (4.0 * softKnee + 1e-5);
         contribution = max(soft, contribution);
+    }
+    if (physical > 0.5) {
+        const float luma = max(dot(colour, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+        return float4(colour * (contribution / brightness / sqrt(luma)), 1.0);
     }
     return float4(colour * (contribution / brightness), 1.0);
 }

@@ -165,6 +165,101 @@ struct SsaoSettings {
 	return Elv::Util::clamp01(1.0f - estimate * std::max(settings.intensity, 0.0f));
 }
 
+/** @brief Ambient-occlusion estimator variants in the SSAO family. */
+enum class SsaoVariant : std::uint8_t {
+	DepthDifference, ///< Existing golden-angle depth-difference estimate.
+	Hbao,            ///< Horizon-based ambient occlusion: eight directional horizon samples.
+	Sao,             ///< Scalable ambient obscurance: multi-radius normal-weighted taps.
+	Gtao             ///< Ground-truth ambient occlusion: horizon integration with cosine weights.
+};
+
+namespace SsaoDetail {
+
+[[nodiscard]] inline float horizonEstimate(const DepthNormalSource& source, std::uint32_t x,
+					   std::uint32_t y, const SsaoSettings& settings,
+					   SsaoVariant variant) noexcept
+{
+	const std::uint32_t width = source.width();
+	const std::uint32_t height = source.height();
+	if (width == 0 || height == 0 || x >= width || y >= height) return 1.0f;
+	const float centre = source.depthAt(x, y);
+	const float radius = std::max(settings.radius, 0.0f);
+	const float bias = std::max(settings.bias, 0.0f);
+	if (!(radius > 0.0f)) return 1.0f;
+	const glm::vec3 normal = glm::normalize(source.normalAt(x, y));
+	const std::uint32_t directions = variant == SsaoVariant::Hbao ? 8u : 6u;
+	const std::uint32_t radiiPerDirection =
+		variant == SsaoVariant::Gtao ? 4u : (variant == SsaoVariant::Sao ? 3u : 2u);
+	float occlusion = 0.0f;
+	float weightSum = 0.0f;
+	for (std::uint32_t direction = 0; direction < directions; ++direction) {
+		const float angle = float(direction) * 2.0f * 3.141592653589793f
+			/ float(directions);
+		const glm::fvec2 axis(std::cos(angle), std::sin(angle));
+		for (std::uint32_t ring = 1; ring <= radiiPerDirection; ++ring) {
+			const float t = float(ring) / float(radiiPerDirection);
+			const float distance = radius * t;
+			const int sx = std::clamp(static_cast<int>(x) + static_cast<int>(std::lround(axis.x * distance)),
+						  0, static_cast<int>(width) - 1);
+			const int sy = std::clamp(static_cast<int>(y) + static_cast<int>(std::lround(axis.y * distance)),
+						  0, static_cast<int>(height) - 1);
+			const float neighbour = source.depthAt(std::uint32_t(sx), std::uint32_t(sy));
+			const float delta = (centre - neighbour) - bias;
+			if (!(delta > 0.0f)) continue;
+			float weight = 1.0f;
+			if (variant == SsaoVariant::Hbao) {
+				weight = std::max(0.0f,
+					glm::dot(glm::fvec2(normal.x, normal.y), axis) + 0.5f);
+			} else if (variant == SsaoVariant::Sao) {
+				weight = (1.0f - t) * (1.0f - t);
+			} else if (variant == SsaoVariant::Gtao) {
+				weight = std::max(0.0f, 1.0f - t) * (0.5f + 0.5f * std::abs(axis.x));
+			}
+			occlusion += std::min(delta * radius, 1.0f) * weight;
+			weightSum += weight;
+		}
+	}
+	if (!(weightSum > 0.0f)) return 1.0f;
+	const float estimate = occlusion / std::max(weightSum, 1.0f);
+	return Elv::Util::clamp01(1.0f - estimate * std::max(settings.intensity, 0.0f));
+}
+
+} // namespace SsaoDetail
+
+/** @brief Dispatches one pixel through the requested SSAO-family estimator. */
+[[nodiscard]] inline float computeSsaoVariant(const DepthNormalSource& source, std::uint32_t x,
+					      std::uint32_t y, const SsaoSettings& settings,
+					      SsaoVariant variant) noexcept
+{
+	if (variant == SsaoVariant::DepthDifference)
+		return computeOcclusion(source, x, y, settings);
+	return SsaoDetail::horizonEstimate(source, x, y, settings, variant);
+}
+
+/** @brief HBAO: eight-direction horizon estimate over the depth/normal pair. */
+[[nodiscard]] inline float computeHbaoOcclusion(const DepthNormalSource& source, std::uint32_t x,
+						std::uint32_t y,
+						const SsaoSettings& settings = {}) noexcept
+{
+	return SsaoDetail::horizonEstimate(source, x, y, settings, SsaoVariant::Hbao);
+}
+
+/** @brief SAO: multi-radius normal-weighted obscurance estimate. */
+[[nodiscard]] inline float computeSaoOcclusion(const DepthNormalSource& source, std::uint32_t x,
+					       std::uint32_t y,
+					       const SsaoSettings& settings = {}) noexcept
+{
+	return SsaoDetail::horizonEstimate(source, x, y, settings, SsaoVariant::Sao);
+}
+
+/** @brief GTAO: horizon-integrated ambient occlusion estimate. */
+[[nodiscard]] inline float computeGtaoOcclusion(const DepthNormalSource& source, std::uint32_t x,
+						std::uint32_t y,
+						const SsaoSettings& settings = {}) noexcept
+{
+	return SsaoDetail::horizonEstimate(source, x, y, settings, SsaoVariant::Gtao);
+}
+
 /** @brief Depth of field's shape, in the thin-lens model. */
 struct DofSettings {
 	/// @brief Distance in world units that is in focus.

@@ -208,6 +208,26 @@ BezierTessellation tessellateBezierSurface(const BezierTopology& topology,
 	return result;
 }
 
+std::size_t displaceBezierTopology(BezierTopology& topology,
+				   const BezierDisplacementSettings& settings)
+{
+	if (!topology.isValid() || settings.amplitude == 0.0f)
+		return 0u;
+	glm::vec3 direction = settings.direction;
+	const float lengthSquared = glm::dot(direction, direction);
+	if (lengthSquared <= 1e-12f)
+		direction = glm::vec3(0.0f, 1.0f, 0.0f);
+	else
+		direction /= std::sqrt(lengthSquared);
+	const float frequency = settings.frequency != 0.0f ? settings.frequency : 1.0f;
+	for (glm::vec3& point : topology.controlPoints) {
+		const float height = settings.amplitude
+			* std::sin(point.x * frequency) * std::cos(point.z * frequency);
+		point += direction * height;
+	}
+	return topology.controlPoints.size();
+}
+
 void recordBezierDraw(CommandBuffer& commands, Kld::HandleId pipeline,
 		Kld::HandleId indexBuffer, std::uint32_t firstIndex, std::int32_t baseVertex,
 		std::uint32_t firstPatch, std::uint32_t patchCount, std::uint32_t controlPoints)

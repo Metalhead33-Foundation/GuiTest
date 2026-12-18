@@ -332,6 +332,7 @@ void MeshData::clear() noexcept
 	vertices.clear();
 	indexData.clear();
 	ranges.clear();
+	patches_.clear();
 	open = -1;
 }
 

@@ -106,6 +106,23 @@ std::uint16_t halve(std::uint16_t value) noexcept
 
 glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) noexcept
 {
+	// The physical variant divides by the luminance-weighted exponent so a very bright
+	// source does not dominate the bloom by its raw value; the default keeps the classic
+	// thresholded soft-knee contract pinned by `[bloom]`.
+	if (settings.physical) {
+		const float brightness = std::max({ hdr.x, hdr.y, hdr.z });
+		if (brightness <= settings.threshold) return glm::fvec3(0.0f);
+		const float knee = std::max(settings.softKnee, 0.0f);
+		float contribution = brightness - settings.threshold;
+		if (knee > 0.0f) {
+			float soft = std::clamp(brightness - settings.threshold + knee,
+						0.0f, 2.0f * knee);
+			soft = soft * soft / (4.0f * knee + 1e-5f);
+			contribution = std::max(soft, contribution);
+		}
+		const float luma = std::max(glm::dot(hdr, glm::fvec3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+		return hdr * (contribution / brightness / std::sqrt(luma));
+	}
 	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
 	const float brightness = std::max(colour.r, std::max(colour.g, colour.b));
 	if (brightness <= settings.threshold) {
@@ -436,6 +453,7 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 									  1.0f / static_cast<float>(levelHeight));
 		block->threshold = settings.threshold;
 		block->softKnee = settings.softKnee;
+		block->padding[0] = settings.physical ? 1.0f : 0.0f;
 		block->weight = kCombineWeight;
 		pass.bufferData_[level] = block;
 		pass.buffers_[level] = factory.createBuffer(

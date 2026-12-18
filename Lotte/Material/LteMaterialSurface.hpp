@@ -254,6 +254,134 @@ struct MaterialSurfaceSample {
 }
 
 
+/** @brief Settings for the bounded steep parallax / POM march. */
+struct ParallaxSettings {
+	std::uint32_t steps = 16;      ///< March iterations, clamped to `[1, 64]`.
+	float heightScale = 0.05f;     ///< Height displacement in tangent-space metres.
+	bool silhouetteClip = false;   ///< Clip fragments whose shifted UV leaves `[0, 1]^2`.
+	float selfShadowStrength = 0.0f; ///< Light-side horizon self-shadow strength.
+	float tolerance = 1e-4f;       ///< Convergence tolerance.
+};
+
+/** @brief Result of one bounded parallax march. */
+struct ParallaxResult {
+	glm::fvec2 uv { 0.0f };  ///< Shifted UV, clamped unless @ref clipped is set.
+	float height = 0.0f;     ///< Height sampled at the shifted coordinate.
+	float occlusion = 1.0f;  ///< Occlusion/self-shadow factor in `[0, 1]`.
+	bool clipped = false;    ///< True when silhouette clipping discards the fragment.
+};
+
+/**
+ * @brief Bounded parallax-occlusion march over a height callback.
+ * @tparam HeightAt Callable `(glm::fvec2 uv) -> float` returning a height in `[0, 1]`.
+ * @param uv Base texture coordinate.
+ * @param tangentView View direction in tangent space (`+z` out of the surface).
+ * @param heightAt Height sampler; called at most `settings.steps + 2` times.
+ * @param settings Step bound, displacement and clipping options.
+ * @return Shifted UV, sampled height, occlusion and silhouette flag.
+ *
+ * A zero height returns the base coordinate unchanged, matching @ref parallaxOffset. Otherwise
+ * the coordinate is iterated to `uv' = uv + (view.xy / max(view.z, 0.1)) * h(uv') * heightScale`,
+ * bounded by @ref ParallaxSettings::steps; a short light-side horizon check gives the
+ * self-shadow factor when @ref ParallaxSettings::selfShadowStrength is positive.
+ */
+template <typename HeightAt>
+[[nodiscard]] ParallaxResult parallaxOcclusion(const glm::fvec2& uv,
+						const glm::fvec3& tangentView,
+						HeightAt&& heightAt,
+						const ParallaxSettings& settings = {})
+{
+	ParallaxResult result;
+	result.uv = uv;
+	const float scale = std::max(settings.heightScale, 0.0f);
+	if (!(scale > 0.0f)) {
+		result.height = Elv::Util::clamp01(heightAt(uv));
+		return result;
+	}
+	const float depth = std::max(tangentView.z, 0.1f);
+	const glm::fvec2 slope(tangentView.x / depth, tangentView.y / depth);
+	const std::uint32_t steps = std::clamp<std::uint32_t>(settings.steps, 1u, 64u);
+	float height = Elv::Util::clamp01(heightAt(uv));
+	if (height <= 0.0f) {
+		result.height = 0.0f;
+		return result;
+	}
+	glm::fvec2 shifted = uv + slope * (height * scale);
+	for (std::uint32_t step = 0; step < steps; ++step) {
+		const float sampled = Elv::Util::clamp01(heightAt(shifted));
+		const float next = height + 0.5f * (sampled - height);
+		const glm::fvec2 nextUv = uv + slope * (next * scale);
+		const bool converged = std::abs(next - height) <= settings.tolerance
+			&& glm::length(nextUv - shifted) <= settings.tolerance;
+		height = next;
+		shifted = nextUv;
+		if (converged) break;
+	}
+	result.height = height;
+	result.uv = shifted;
+	const bool outside = shifted.x < 0.0f || shifted.x > 1.0f || shifted.y < 0.0f
+		|| shifted.y > 1.0f;
+	if (outside) {
+		result.uv = glm::clamp(shifted, glm::fvec2(0.0f), glm::fvec2(1.0f));
+		if (settings.silhouetteClip) {
+			result.clipped = true;
+			result.occlusion = 0.0f;
+			return result;
+		}
+	}
+	result.occlusion = 1.0f;
+	if (settings.selfShadowStrength > 0.0f) {
+		const glm::fvec3 light = glm::normalize(glm::fvec3(tangentView.x, tangentView.y, 1.0f));
+		const glm::fvec2 lightSlope(light.x / std::max(light.z, 0.1f),
+					    light.y / std::max(light.z, 0.1f));
+		const std::uint32_t shadowSteps = std::min(steps, 8u);
+		float occluded = 0.0f;
+		for (std::uint32_t step = 1; step <= shadowSteps; ++step) {
+			const float t = float(step) / float(shadowSteps);
+			const glm::fvec2 sampleUv = glm::clamp(result.uv + lightSlope * (t * scale),
+							      glm::fvec2(0.0f), glm::fvec2(1.0f));
+			if (Elv::Util::clamp01(heightAt(sampleUv)) > result.height + t * 0.25f)
+				occluded = std::max(occluded, t);
+		}
+		result.occlusion = Elv::Util::clamp01(1.0f - occluded * settings.selfShadowStrength);
+	}
+	return result;
+}
+
+/** @brief Shell-texture presentation settings for fur/foliage style layers. */
+struct ShellSettings {
+	std::uint32_t layers = 8; ///< Number of shell layers; outermost is `layers - 1`.
+	float thickness = 0.05f;  ///< Total normal-direction thickness of the shell stack.
+	float density = 0.5f;     ///< Density of the shell volume; scales coverage.
+};
+
+/** @brief World-space offset of shell @p layer along @p normal. */
+[[nodiscard]] inline glm::vec3 shellOffset(const glm::vec3& normal, std::uint32_t layer,
+					   std::uint32_t layerCount, float thickness) noexcept
+{
+	if (layerCount <= 1u) return glm::vec3(0.0f);
+	const float t = float(std::min(layer, layerCount - 1u)) / float(layerCount - 1u);
+	return normal * (std::max(thickness, 0.0f) * t);
+}
+
+/**
+ * @brief Shell coverage from a volume-height sample.
+ * @param heightSample Height/volume sample in `[0, 1]`.
+ * @param layer Shell index, @param layerCount Total shell layers.
+ * @param settings Shell density and stack shape.
+ * @return Opacity in `[0, 1]`; lower layers retain more volume than outer tips.
+ */
+[[nodiscard]] inline float shellOpacity(float heightSample, std::uint32_t layer,
+					std::uint32_t layerCount,
+					const ShellSettings& settings = {}) noexcept
+{
+	if (layerCount <= 1u) return 0.0f;
+	const float layerFraction = float(layer) / float(layerCount - 1u);
+	const float volume = Elv::Util::clamp01(heightSample);
+	const float density = std::max(settings.density, 0.0f);
+	return Elv::Util::clamp01((volume * density) - layerFraction * (1.0f - volume));
+}
+
 /** @brief Per-channel IORs produced by the dispersion parameter. */
 struct DispersionSample {
 	float red = 1.5f;   ///< Long wavelength (red) IOR.

@@ -58,6 +58,11 @@ float3 tonemapHable(float3 colour) {
     return curve / whiteCurve;
 }
 
+// Lottes-style filmic shoulder, matching `GradeSettings::shade` (`c * (1 + c/2) / (1 + c)`).
+float3 tonemapLottes(float3 colour) {
+    return colour * (float3(1.0, 1.0, 1.0) + colour * 0.5) / (float3(1.0, 1.0, 1.0) + colour);
+}
+
 float3 linearToSrgb(float3 linearValue) {
     const float3 value = saturate(linearValue);
     return float3(value.x <= 0.0031308 ? value.x * 12.92 : 1.055 * pow(value.x, 1.0 / 2.4) - 0.055,
@@ -128,6 +133,8 @@ float4 main(VsOutput input) : SV_Target {
         colour = tonemapAces(colour);
     } else if (toneMap == 3) {
         colour = tonemapHable(colour);
+    } else if (toneMap == 4) {
+        colour = tonemapLottes(colour);
     }
 
     colour = saturate(colour);

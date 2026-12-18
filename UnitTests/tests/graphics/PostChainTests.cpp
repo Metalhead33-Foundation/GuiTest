@@ -371,6 +371,34 @@ TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
 	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 9u);
 }
 
+TEST_CASE("Lottes tonemapping, VDR quantization and the physical bloom variant have references",
+	  "[postchain][grading][bloom]")
+{
+	GradeSettings grade;
+	grade.outputSrgb = false;
+	grade.dither = false;
+	grade.toneMap = ToneMap::Lottes;
+	const glm::fvec3 mapped = grade.shade(glm::fvec3(1.0f));
+	// c * (1 + c/2) / (1 + c) at c = 1 is 0.75.
+	CHECK(mapped.x == Catch::Approx(0.75f));
+	CHECK(mapped.x == Catch::Approx(mapped.y));
+	const glm::fvec3 quantized = quantizeVdr(glm::fvec3(0.12345f), 8u);
+	CHECK(quantized.x == Catch::Approx(std::round(0.12345f * 255.0f) / 255.0f));
+	CHECK(quantizeVdr(glm::fvec3(0.5f), 0u) == glm::fvec3(0.5f));
+
+	BloomSettings physical;
+	physical.physical = true;
+	physical.intensity = 0.05f;
+	const glm::fvec3 physicalBloom = bloomPrefilter(glm::fvec3(4.0f), physical);
+	BloomSettings classic = physical;
+	classic.physical = false;
+	const glm::fvec3 classicBloom = bloomPrefilter(glm::fvec3(4.0f), classic);
+	CHECK(physicalBloom.x > 0.0f);
+	CHECK(classicBloom.x > 0.0f);
+	CHECK(physicalBloom.x != Catch::Approx(classicBloom.x));
+	CHECK(bloomPrefilter(glm::fvec3(0.0f), physical) == glm::fvec3(0.0f));
+}
+
 TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passes",
 		  "[postchain][lotte]")
 {

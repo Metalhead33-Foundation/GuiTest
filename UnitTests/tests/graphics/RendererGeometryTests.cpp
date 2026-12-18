@@ -9,6 +9,7 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteDecals.hpp>
 #include <Lotte/GFX/LteFlares.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LteWorldData.hpp>
@@ -587,6 +588,39 @@ TEST_CASE("Sky shells blend the scrolling cloud layer over the sky cubemap", "[s
 	const glm::vec3 afterTurn = sampleSkyShell(black, directions, scroll, forward, 1.0f);
 	CHECK(glm::length(atStart - glm::vec3(0.0f, 1.0f, 0.0f)) < 1e-4f);
 	CHECK(glm::length(afterTurn - glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-4f);
+}
+
+TEST_CASE("MeshData carries patch topology and Bézier displacement modifies its lattice",
+	  "[bezier][tessellation][mesh]")
+{
+	MeshData mesh { VertexLayoutBuilder {}.with(VertexChannel::Position).build() };
+	CHECK(mesh.patchCount() == 0u);
+	MeshPatch patch;
+	patch.controlPoints[0] = glm::vec3(1.0f, 0.0f, 0.0f);
+	patch.material = 2u;
+	mesh.addPatch(patch);
+	REQUIRE(mesh.patchCount() == 1u);
+	CHECK(mesh.patches()[0].material == 2u);
+	CHECK(mesh.patches()[0].controlPoints[0] == glm::vec3(1.0f, 0.0f, 0.0f));
+
+	BezierTopology topology;
+	topology.patchesU = 1;
+	topology.patchesV = 1;
+	topology.controlPoints.assign(16, glm::vec3(1.0f, 0.0f, 0.0f));
+	BezierDisplacementSettings displacement;
+	displacement.amplitude = 0.5f;
+	displacement.frequency = 1.0f;
+	displacement.direction = glm::vec3(0.0f, 1.0f, 0.0f);
+	REQUIRE(displaceBezierTopology(topology, displacement) == 16u);
+	CHECK(topology.controlPoints[0].y ==
+	      Catch::Approx(0.5f * std::sin(1.0f) * std::cos(0.0f)).margin(1e-5f));
+	const glm::vec3 displaced = topology.controlPoints[0];
+	BezierDisplacementSettings zero;
+	CHECK(displaceBezierTopology(topology, zero) == 0u);
+	CHECK(topology.controlPoints[0] == displaced);
+
+	mesh.clear();
+	CHECK(mesh.patchCount() == 0u);
 }
 
 

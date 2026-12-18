@@ -106,6 +106,8 @@ struct BloomSettings {
 	glm::fvec3 tint { 1.0f, 1.0f, 1.0f };
 	/// @brief Levels in the chain, 1 to @ref MaximumLevels; level 0 is half resolution.
 	std::uint8_t mipCount = 5;
+	/** @brief Physically-inspired energy-preserving bright pass (normalises by luminance). */
+	bool physical = false;
 
 	/// @brief The largest chain the GPU pass allocates targets for.
 	static constexpr std::uint8_t MaximumLevels = 8;

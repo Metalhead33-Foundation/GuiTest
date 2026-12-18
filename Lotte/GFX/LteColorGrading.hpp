@@ -33,7 +33,10 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Euphemy/Media/Image/EuphClut.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -46,8 +49,25 @@ enum class ToneMap : std::uint32_t {
 	None = 0,     ///< Linear, clamped.
 	Reinhard = 1, ///< `c / (1 + c)`.
 	Aces = 2,     ///< Narkowicz's ACES fit.
-	Hable = 3     ///< Hable's Uncharted 2 curve, white-normalised.
+	Hable = 3,    ///< Hable's Uncharted 2 curve, white-normalised.
+	Lottes = 4    ///< Lottes-style filmic shoulder, `c (1 + c/2) / (1 + c)`.
 };
+
+/**
+ * @brief Quantises one display-referred colour to a VDR channel depth.
+ * @param colour Linear/display values in `[0, 1]` (sRGB-encoded when called after the transform).
+ * @param bits Output channel bits; `0` disables quantisation.
+ * @return Values rounded to `2^bits - 1` levels per channel.
+ */
+[[nodiscard]] inline glm::fvec3 quantizeVdr(const glm::fvec3& colour,
+					    std::uint32_t bits = 10u) noexcept
+{
+	if (bits == 0u) return colour;
+	const float levels = std::min(std::pow(2.0f, float(std::min(bits, 16u))) - 1.0f, 65535.0f);
+	return glm::fvec3(std::round(Elv::Util::clamp01(colour.x) * levels) / levels,
+			  std::round(Elv::Util::clamp01(colour.y) * levels) / levels,
+			  std::round(Elv::Util::clamp01(colour.z) * levels) / levels);
+}
 
 /** @brief Which dither pattern the composite applies after the output transform. */
 enum class DitherMode : std::uint32_t {
