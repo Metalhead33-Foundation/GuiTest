@@ -142,7 +142,7 @@ constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
 	{ "detail", MaterialFeature::Detail }
 } };
 
-constexpr std::array<NameEntry<TextureSlot>, 27> kTextureSlots { {
+constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
 	{ "baseColour", TextureSlot::BaseColour },
 	{ "metallicRoughness", TextureSlot::MetallicRoughness },
 	{ "normal", TextureSlot::Normal },
@@ -169,10 +169,11 @@ constexpr std::array<NameEntry<TextureSlot>, 27> kTextureSlots { {
 	{ "displacement", TextureSlot::Displacement },
 	{ "lightmap", TextureSlot::Lightmap },
 	{ "reflection", TextureSlot::Reflection },
-	{ "unknown", TextureSlot::Unknown }
+	{ "unknown", TextureSlot::Unknown },
+	{ "macro", TextureSlot::Macro }
 } };
 
-constexpr std::array<std::string_view, 27> kTextureSlotContracts { {
+constexpr std::array<std::string_view, 28> kTextureSlotContracts { {
 	"RGBA sRGB base colour (R,G,B colour, A opacity)",
 	"G roughness, B metallic (R/A unused)",
 	"RGB tangent-space normal",
@@ -200,6 +201,8 @@ constexpr std::array<std::string_view, 27> kTextureSlotContracts { {
 	"RGB lightmap (legacy)",
 	"RGB reflection colour (legacy)",
 	"Unspecified texture stack (legacy)"
+,
+	"RGB macro variation multiplier (white identity)"
 } };
 
 constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {
@@ -716,6 +719,45 @@ const MaterialDescription* findMaterial(std::span<const MaterialDescription> mat
 			return &material;
 	}
 	return nullptr;
+}
+
+LegacyPipelineState legacyPipelineStateFor(const MaterialDescription& material) noexcept
+{
+	LegacyPipelineState state;
+	state.clampAnimationTime = material.legacy.clampTime;
+	state.billboard = material.legacy.autoSprite2;
+	state.projectionShadow = material.legacy.projectionShadow;
+	state.mergeEntities = material.legacy.entityMergable;
+	state.noMipmaps = material.legacy.noMipmaps;
+	state.noPicMip = material.legacy.noPicMip;
+	state.tessSize = material.legacy.tessSize;
+	return state;
+}
+
+SamplerDescription legacySampler(const SamplerDescription& sampler,
+		const LegacySurfaceOptions& options) noexcept
+{
+	SamplerDescription result = sampler;
+	if (options.noMipmaps) {
+		result.filtering = sampler.filtering == Kld::SamplerFiltering::NEAREST
+			? Kld::SamplerFiltering::NEAREST : Kld::SamplerFiltering::LINEAR;
+		result.lodBias = 0.0f;
+	} else if (options.noPicMip) {
+		result.lodBias = 0.0f;
+	}
+	return result;
+}
+
+float legacyAnimationTime(float time, const LegacySurfaceOptions& options) noexcept
+{
+	return options.clampTime ? std::clamp(time, 0.0f, 1.0f) : time;
+}
+
+float legacyTessellationLevel(const LegacySurfaceOptions& options, float defaultLevel) noexcept
+{
+	if (options.tessSize == 0u)
+		return defaultLevel;
+	return std::clamp(static_cast<float>(options.tessSize), 1.0f, 64.0f);
 }
 
 } // namespace Material

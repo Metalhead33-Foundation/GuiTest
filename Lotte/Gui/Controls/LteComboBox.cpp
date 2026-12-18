@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <Lotte/Text/LteUtf.hpp>
 
 namespace Lotte {
 namespace Gui {
@@ -114,8 +115,31 @@ void ComboBox::bindCurrentIndex(std::shared_ptr<BindingValue<int>> value)
 		}));
 }
 
+const std::string& ComboBox::currentText() const noexcept
+{
+	if (editableField && style.mode == ComboBoxMode::DropDown && freeTextActive)
+		return freeText;
+	return itemText(current);
+}
+
+void ComboBox::setEditable(bool value) noexcept
+{
+	editableField = value;
+	if (!value)
+		freeTextActive = false;
+}
+
+void ComboBox::setText(std::string value)
+{
+	if (!editableField || style.mode != ComboBoxMode::DropDown)
+		return;
+	freeText = std::move(value);
+	freeTextActive = true;
+}
+
 void ComboBox::applyCurrent(int index)
 {
+	freeTextActive = false;
 	const int clamped = index >= 0 && index < int(listWidget->itemCount()) ? index : -1;
 	if (clamped == current) {
 		return;
@@ -371,6 +395,33 @@ bool ComboBox::keyPress(const KeyEvent& event)
 		// While the list is open it owns the keys; the popup host offers it the event first and only
 		// falls back to Escape handling, which it does itself.
 		return false;
+	}
+	if (editableField && style.mode == ComboBoxMode::DropDown) {
+		if (event.code == KeyCode::Backspace) {
+			if (!freeTextActive) {
+				freeText = currentText();
+				freeTextActive = true;
+			}
+			if (!freeText.empty())
+				freeText.pop_back();
+			return true;
+		}
+		if (event.code == KeyCode::Enter && freeTextActive) {
+			textCommitted(this, freeText);
+			return true;
+		}
+		if (event.character >= 32 && !hasModifier(event.modifiers, KeyModifier::Control)
+			&& !hasModifier(event.modifiers, KeyModifier::Alt)) {
+			if (!freeTextActive) {
+				freeText = currentText();
+				freeTextActive = true;
+			}
+			if (event.character < 0x80)
+				freeText.push_back(static_cast<char>(event.character));
+			else
+				freeText += Lotte::Text::encodeUtf8(std::u32string(1, event.character));
+			return true;
+		}
 	}
 	if (typeAheadMode != 0 && event.character != 0 && typeAheadKey(event)) {
 		return true;

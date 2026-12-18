@@ -12,6 +12,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -32,6 +33,9 @@ public:
 	[[nodiscard]] static TessellationPass create(ResourceFactory& factory);
 	/// @brief True when the pipeline exists.
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/// @brief Tessellation level for @p material: its legacy `tesssize` override or @p fallback.
+	[[nodiscard]] static float tessellationLevelFor(const Material::MaterialDescription& material,
+		float fallback) noexcept;
 	/**
 	 * @brief Updates the uniform block and records one tessellated draw.
 	 * @param commands Command buffer to append to.

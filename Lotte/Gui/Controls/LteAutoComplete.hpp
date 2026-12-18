@@ -81,6 +81,8 @@ enum class AutoCompleteSource : std::uint8_t {
 	None,         /**< No candidates. */
 	CustomSource, /**< The string list, model column or callback installed on the controller. */
 	ListItems,    /**< The attached combo box's own items (type-ahead). */
+	FileSystem,   /**< Files under a configured root and directory lister. */
+	History,      /**< Recently accepted values recorded by @ref AutoComplete::recordHistory. */
 	Count         /**< Number of sources; not a valid source. */
 };
 
@@ -143,6 +145,24 @@ public:
 	void setItems(std::vector<std::string> items);
 	/** @brief The candidate strings. */
 	const std::vector<std::string>& items() const noexcept { return itemList; }
+	///@}
+
+	///@name History and file-system sources
+	///@{
+	/** @brief Records an accepted value in front of the history, de-duplicated and trimmed to the limit. */
+	void recordHistory(std::string value);
+	/** @brief Recorded history, newest first. */
+	[[nodiscard]] const std::vector<std::string>& history() const noexcept { return historyEntries; }
+	/** @brief Replaces the history size cap and trims the list. */
+	void setHistoryLimit(std::size_t limit);
+	[[nodiscard]] std::size_t historyLimit() const noexcept { return historyLimitValue; }
+	/** @brief Sets the root directory and optional extension filter for @ref AutoCompleteSource::FileSystem. */
+	void setFileSystemSource(std::string root, std::vector<std::string> extensions = {});
+	/// @brief Lists candidates for a directory path (ending with `/`); injectable for tests.
+	using DirectoryLister = std::function<std::vector<std::string>(std::string_view)>;
+	/** @brief Installs the directory lister used by @ref AutoCompleteSource::FileSystem. */
+	void setDirectoryLister(DirectoryLister lister);
+
 	/** @brief Uses a model column as the candidate source; null clears the model source. */
 	void setModel(std::shared_ptr<AbstractItemModel> model, int column = 0);
 	/** @brief The installed model, or null. */
@@ -207,6 +227,8 @@ public:
 	void cancelAppend();
 	/** @brief Recomputes candidates and the appended suffix for the field's current text. */
 	void refresh();
+	/// @brief Candidates offered for @p prefix from the installed source (filtered).
+	[[nodiscard]] MH_LOTTE_API std::vector<std::string> complete(std::string_view prefix) const;
 	///@}
 
 	/** @brief Emitted when a suggestion was accepted: the controller and the resulting text. */
@@ -246,6 +268,16 @@ private:
 	int itemColumn = 0;
 	/** @brief Host candidate callback, empty when not installed. */
 	CompletionProvider provider;
+	/** @brief History entries, newest first. */
+	std::vector<std::string> historyEntries;
+	/** @brief History size limit. */
+	std::size_t historyLimitValue = 20;
+	/** @brief Root prepended to file-system completion paths. */
+	std::string fileRoot;
+	/** @brief Accepted extensions (must end with `.ext`); empty accepts all files. */
+	std::vector<std::string> fileExtensions;
+	/** @brief Directory lister for the file-system source. */
+	DirectoryLister directoryLister;
 	/** @brief Case-sensitive matching switch. */
 	bool caseSensitive = false;
 	/** @brief The scene surface the suggestion list opens on, or null. */

@@ -162,3 +162,8 @@ Three input facilities landed together, because each one needs the other two to 
 ## Wave 4 additions
 
 - `Platform/SphPlatformServices.hpp` / `.cpp`: `PlatformServices` contract (monitors/work areas, power status, tray items, native dialog requests/results), `NullPlatformServices` recording implementation, and placement helpers `monitorForPoint`, `fitsInWorkArea`, `placeInWorkArea`; `[sepha][platform]`.
+
+## Wave 5 additions
+
+- `Access/SphAtSpi.*`: transport-neutral AT-SPI roles/states/object paths, flat `AtSpiTree` validation, `AtSpiTransport` + `RecordingAtSpiTransport`, and `AtSpiServer` (children, roles, interfaces, actions/events); `[sepha][atspi]`.
+- `Platform/SphClipboard.*`: format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder; `[gui][richtext][a3]`.

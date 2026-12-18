@@ -149,7 +149,15 @@ public:
 	/** @brief Selects @p index; out-of-range clears the selection. */
 	void setCurrentIndex(int index);
 	/** @brief The selected item's text, or an empty string. */
-	const std::string& currentText() const noexcept { return itemText(current); }
+	const std::string& currentText() const noexcept;
+	/** @brief The displayed value (free text when active, else the selected item). */
+	const std::string& text() const noexcept { return currentText(); }
+	/** @brief Enables free text in `DropDown` mode; disabling drops free text. */
+	void setEditable(bool value) noexcept;
+	/** @brief True when free text is accepted in `DropDown` mode. */
+	bool isEditable() const noexcept { return editableField; }
+	/** @brief Sets free text (editable `DropDown` mode only). */
+	void setText(std::string value);
 	/**
 	 * @brief Binds @ref currentIndex to an observable integer, in both directions.
 	 *
@@ -267,6 +275,8 @@ public:
 
 	/** @brief Emitted with the new index whenever the selection changes. */
 	Elv::Util::Signal<ComboBox*, int> currentChanged;
+	/** @brief Emitted when Enter commits free text in an editable combo. */
+	Elv::Util::Signal<ComboBox*, const std::string&> textCommitted;
 
 protected:
 	/** @brief No animation; the header and the list repaint on input only. */
@@ -300,6 +310,12 @@ private:
 	bool opened = false;
 	/** @brief Selected index, or `-1`. */
 	int current = -1;
+	/** @brief Whether free text editing is enabled in DropDown mode. */
+	bool editableField = false;
+	/** @brief True while @ref freeText overrides the selected item. */
+	bool freeTextActive = false;
+	/** @brief Free text typed into an editable combo. */
+	std::string freeText;
 	/** @brief Type-ahead mode as its underlying value; zero is `None`. */
 	std::uint8_t typeAheadMode = 0;
 	/** @brief Printable characters typed since the last selection or focus loss. */

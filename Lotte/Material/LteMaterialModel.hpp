@@ -132,11 +132,12 @@ enum class TextureSlot : std::uint8_t {
 	Displacement,       ///< Legacy displacement texture stack.
 	Lightmap,           ///< Legacy lightmap texture stack.
 	Reflection,         ///< Legacy reflection texture stack.
-	Unknown             ///< An unspecified legacy texture stack (`aiTextureType_UNKNOWN`).
+	Unknown,            ///< An unspecified legacy texture stack (`aiTextureType_UNKNOWN`).
+	Macro               ///< Low-frequency macro-variation multiplier; RGB, white identity.
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 27;
+inline constexpr std::size_t TextureSlotCount = 28;
 
 /**
  * @brief Number of leading @ref TextureSlot entries the forward shader's uniform block carries.
@@ -818,6 +819,8 @@ struct MaterialDescription {
 	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
 	/// @brief Detail layer strength and tiling multiplier; the texture is @ref TextureSlot::Detail.
 	DetailSettings detail {};
+	/// @brief Low-frequency macro-variation layer (`TextureSlot::Macro`).
+	MacroSettings macro {};
 
 	/**
 	 * @brief Every surface feature whose parameters are actually in play.
@@ -924,6 +927,31 @@ MH_LOTTE_API const SamplerDescription& samplerFor(const MaterialDescription& mat
 MH_LOTTE_API const SamplerDescription& samplerFor(const MaterialDescription& material,
 												  const TextureBinding& binding);
 
+
+/** @brief Pipeline-facing view of a material's legacy switches. */
+struct LegacyPipelineState {
+	bool clampAnimationTime = false; ///< Clamp animation time to `[0, 1]`.
+	bool billboard = false;          ///< Cylindrical camera-facing billboard (`autosprite2`).
+	bool projectionShadow = false;   ///< Legacy projected-shadow request.
+	bool mergeEntities = false;      ///< Static geometry may be merged (`entityMergable`).
+	bool noMipmaps = false;          ///< Sample level 0 only (`nomipmaps`).
+	bool noPicMip = false;           ///< Do not apply picmip reduction (`nopicmip`).
+	std::uint32_t tessSize = 0;      ///< Patch tessellation target, `0` when unset.
+	bool operator==(const LegacyPipelineState&) const noexcept = default;
+};
+
+/// @brief Converts @p material's legacy options into @ref LegacyPipelineState.
+[[nodiscard]] MH_LOTTE_API LegacyPipelineState legacyPipelineStateFor(
+		const MaterialDescription& material) noexcept;
+/// @brief Applies `noMipmaps` (non-mip filter) and `noPicMip` (zero LOD bias) to @p sampler.
+[[nodiscard]] MH_LOTTE_API SamplerDescription legacySampler(const SamplerDescription& sampler,
+		const LegacySurfaceOptions& options) noexcept;
+/// @brief Clamps @p time to `[0, 1]` when `clampTime` is set.
+[[nodiscard]] MH_LOTTE_API float legacyAnimationTime(float time,
+		const LegacySurfaceOptions& options) noexcept;
+/// @brief `clamp(tessSize, 1, 64)` when set, otherwise @p defaultLevel.
+[[nodiscard]] MH_LOTTE_API float legacyTessellationLevel(const LegacySurfaceOptions& options,
+		float defaultLevel) noexcept;
 
 /**
  * @brief Derives the render state glTF's material description implies.

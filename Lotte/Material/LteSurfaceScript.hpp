@@ -209,6 +209,12 @@ struct SurfaceScript {
 	float detailStrength = 0.5f;
 	/// @brief Detail layer tiling multiplier, relative to the base UVs; positive.
 	float detailScale = 8.0f;
+	/// @brief Detail quality policy (`off`, `cheap`, `full`).
+	DetailQuality detailQuality = DetailQuality::Full;
+	/// @brief Macro-variation strength in `[0, 1]`.
+	float macroStrength = 0.5f;
+	/// @brief Macro-variation tiling multiplier.
+	float macroScale = 1.0f;
 
 	/**
 	 * @brief Returns the index of a texture path, appending it when it is new.

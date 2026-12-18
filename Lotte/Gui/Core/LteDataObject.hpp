@@ -180,6 +180,34 @@ struct Clipboard {
 	bool canWrite() const noexcept { return static_cast<bool>(write); }
 };
 
+/** @brief Platform-neutral clipboard storage: read/write whole @ref DataObject values. */
+class MH_LOTTE_API ClipboardBackend {
+public:
+	virtual ~ClipboardBackend() = default;
+	/// @brief Reads the current clipboard contents; may be empty.
+	virtual DataObject read() = 0;
+	/// @brief Replaces the clipboard contents.
+	virtual void write(const DataObject& object) = 0;
+};
+
+/** @brief In-memory clipboard backend for tests and headless hosts. */
+class MH_LOTTE_API MemoryClipboardBackend final : public ClipboardBackend {
+public:
+	DataObject read() override { ++readCount; return stored; }
+	void write(const DataObject& object) override { stored = object; ++writeCount; }
+	/// @brief Last written object.
+	[[nodiscard]] const DataObject& contents() const noexcept { return stored; }
+	[[nodiscard]] int reads() const noexcept { return readCount; }
+	[[nodiscard]] int writes() const noexcept { return writeCount; }
+private:
+	DataObject stored;
+	int readCount = 0;
+	int writeCount = 0;
+};
+
+/// @brief Wraps @p backend in the callback pair widgets consume.
+[[nodiscard]] MH_LOTTE_API Clipboard clipboardFor(ClipboardBackend& backend);
+
 } // namespace Gui
 } // namespace Lotte
 

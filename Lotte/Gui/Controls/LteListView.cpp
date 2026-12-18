@@ -3,6 +3,26 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+
+bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) noexcept
+{
+	if (text.size() < prefix.size())
+		return false;
+	for (std::size_t index = 0; index < prefix.size(); ++index) {
+		const unsigned char left = static_cast<unsigned char>(text[index]);
+		const unsigned char right = static_cast<unsigned char>(prefix[index]);
+		const auto lower = [](unsigned char value) {
+			return value >= 'A' && value <= 'Z' ? static_cast<unsigned char>(value - 'A' + 'a') : value;
+		};
+		if (lower(left) != lower(right))
+			return false;
+	}
+	return true;
+}
+
+} // namespace
+
 namespace Lotte {
 namespace Gui {
 
@@ -480,6 +500,13 @@ bool ListView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 	// The header belongs to the columns, not to the rows: a press there sorts or drags a column in a
 	// fuller implementation, and here it announces itself and selects nothing. The release is
 	// swallowed too, or the base class would try to complete a press it never saw.
+	if (button == 0 && clicks >= 2 && labelEditable && !virtualMode) {
+		const int row = indexAt(offset);
+		if (row >= 0 && row == currentIndex() && !isGroupRow(row)) {
+			beginLabelEdit();
+			return true;
+		}
+	}
 	const float inset = contentTopInset();
 	if (inset > 0.0f && offset.y < inset) {
 		if (state != 0) {
@@ -630,7 +657,7 @@ bool ListView::typeAhead(std::string_view text)
 			if (isGroupRow(index))
 				continue;
 			const std::string& textOfRow = rowText(index);
-			if (textOfRow.size() >= prefix.size() && textOfRow.compare(0, prefix.size(), prefix) == 0)
+			if (startsWithIgnoreCase(textOfRow, prefix))
 				return index;
 		}
 		return -1;

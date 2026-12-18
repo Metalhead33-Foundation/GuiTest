@@ -4,6 +4,26 @@
 #include <algorithm>
 #include <utility>
 
+namespace {
+
+bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) noexcept
+{
+	if (text.size() < prefix.size())
+		return false;
+	for (std::size_t index = 0; index < prefix.size(); ++index) {
+		const unsigned char left = static_cast<unsigned char>(text[index]);
+		const unsigned char right = static_cast<unsigned char>(prefix[index]);
+		const auto lower = [](unsigned char value) {
+			return value >= 'A' && value <= 'Z' ? static_cast<unsigned char>(value - 'A' + 'a') : value;
+		};
+		if (lower(left) != lower(right))
+			return false;
+	}
+	return true;
+}
+
+} // namespace
+
 namespace Lotte {
 namespace Gui {
 
@@ -537,8 +557,7 @@ bool TreeView::typeAhead(std::string_view text)
 			return nullptr;
 		}
 		for (const VisibleRow& row : visibleRows) {
-			if (row.node != nullptr && row.node->text.size() >= prefix.size()
-				&& row.node->text.compare(0, prefix.size(), prefix) == 0) {
+			if (row.node != nullptr && startsWithIgnoreCase(row.node->text, prefix)) {
 				return row.node;
 			}
 		}
@@ -620,6 +639,13 @@ bool TreeView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 {
 	if (!getFlag(WidgetStateFlag::Enabled)) {
 		return true;
+	}
+	if (button == 0 && clicks >= 2 && labelEditable) {
+		const int row = indexAt(offset);
+		if (row >= 0 && row == currentIndex() && nodeAt(row) != nullptr) {
+			beginLabelEdit();
+			return true;
+		}
 	}
 	if (state == 0 && dragSourceNode != nullptr) {
 		const bool moved = drop();

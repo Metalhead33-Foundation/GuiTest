@@ -70,5 +70,11 @@ void TessellationPass::record(CommandBuffer& commands, const glm::mat4& viewProj
 indexBuffer, firstIndex, baseVertex, firstPatch, patchCount, 16u } } });
 }
 
+float TessellationPass::tessellationLevelFor(const Material::MaterialDescription& material,
+		float fallback) noexcept
+{
+	return Material::legacyTessellationLevel(material.legacy, fallback);
+}
+
 } // namespace Gfx
 } // namespace Lotte

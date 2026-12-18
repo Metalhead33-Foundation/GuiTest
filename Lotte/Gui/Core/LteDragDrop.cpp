@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Core/LteDragDrop.hpp>
+#include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <utility>
 
 namespace Lotte {
@@ -17,7 +18,25 @@ bool DragDropManager::beginDrag(Widget& source, DataObject payload, DropEffects 
 	hover_ = 0;
 	target_ = nullptr;
 	hotspot_ = glm::fvec2(0.0f);
+	image_ = DragImage {};
 	return true;
+}
+
+void DragDropManager::setDragImage(DragImage image)
+{
+	image_ = image.valid() ? std::move(image) : DragImage {};
+}
+
+void DragDropManager::paintDragImage(GuiRenderer& renderer, const glm::fvec2& pointerPosition) const
+{
+	if (!hasDragImage())
+		return;
+	const glm::fvec2 corner = pointerPosition - hotspot_;
+	ColouredQuad quad;
+	quad.topLeft = corner;
+	quad.bottomRight = corner + image_.size;
+	quad.colour = image_.tint;
+	renderer.render(quad);
 }
 
 void DragDropManager::leaveTarget()

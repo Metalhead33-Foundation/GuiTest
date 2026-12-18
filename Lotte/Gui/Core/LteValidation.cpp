@@ -1,4 +1,6 @@
 #include <Lotte/Gui/Core/LteValidation.hpp>
+#include <algorithm>
+#include <regex>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -127,6 +129,74 @@ ValidationRule allOfRules(std::vector<ValidationRule> rules)
 		}
 		return ValidationResult::ok();
 	};
+}
+
+bool ValidationRuleRegistry::registerRule(std::string id, ValidationRule rule)
+{
+	if (id.empty() || !rule || find(id) != nullptr)
+		return false;
+	entries.push_back(Entry { std::move(id), std::move(rule) });
+	return true;
+}
+
+bool ValidationRuleRegistry::removeRule(std::string_view id)
+{
+	const auto found = std::find_if(entries.begin(), entries.end(),
+		[id](const Entry& entry) { return entry.id == id; });
+	if (found == entries.end())
+		return false;
+	entries.erase(found);
+	return true;
+}
+
+const ValidationRule* ValidationRuleRegistry::find(std::string_view id) const noexcept
+{
+	for (const Entry& entry : entries)
+		if (entry.id == id)
+			return &entry.rule;
+	return nullptr;
+}
+
+std::vector<std::string> ValidationRuleRegistry::ruleIds() const
+{
+	std::vector<std::string> ids;
+	for (const Entry& entry : entries)
+		ids.push_back(entry.id);
+	std::sort(ids.begin(), ids.end());
+	return ids;
+}
+
+std::optional<ValidationRule> regexRule(std::string_view pattern, std::string message,
+		bool allowEmpty, std::string* error)
+{
+	try {
+		const std::regex compiled(std::string(pattern), std::regex::ECMAScript);
+		return ValidationRule([compiled, message = std::move(message), allowEmpty](
+							std::string_view text) -> ValidationResult {
+			if (allowEmpty && text.empty())
+				return ValidationResult::ok();
+			return std::regex_match(std::string(text), compiled) ? ValidationResult::ok()
+				: ValidationResult::failed(message);
+		});
+	} catch (const std::regex_error& exception) {
+		if (error != nullptr)
+			*error = exception.what();
+		return std::nullopt;
+	}
+}
+
+ValidationRule scriptRule(std::string id, const ValidationRuleRegistry& registry, std::string message)
+{
+	return ValidationRule([id = std::move(id), &registry, message = std::move(message)](
+							std::string_view text) -> ValidationResult {
+		const ValidationRule* rule = registry.find(id);
+		if (rule == nullptr)
+			return ValidationResult::failed(message.empty() ? "unknown rule: " + id : message);
+		ValidationResult result = (*rule)(text);
+		if (!result.valid && result.message.empty())
+			result.message = message;
+		return result;
+	});
 }
 
 } // namespace Gui

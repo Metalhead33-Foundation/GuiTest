@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Controls/LteErrorProvider.hpp>
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -145,7 +146,7 @@ void ErrorProvider::render(GuiRenderer& renderer) const
 			renderer.render(underline);
 		}
 		const float size = style.badgeSize;
-		if (size <= 0.0f) {
+		if (size <= 0.0f || !iconVisible()) {
 			continue;
 		}
 		const glm::fvec2 badge = badgeTopLeft(*field);
@@ -169,6 +170,25 @@ void ErrorProvider::render(GuiRenderer& renderer) const
 		dot.colour = style.mark;
 		renderer.render(dot);
 	}
+}
+
+void ErrorProvider::setBlinkInterval(double seconds) noexcept
+{
+	blinkSeconds = seconds > 0.0 ? seconds : 0.0;
+}
+
+void ErrorProvider::advance(double seconds) noexcept
+{
+	if (seconds > 0.0)
+		blinkElapsed += seconds;
+}
+
+bool ErrorProvider::iconVisible() const noexcept
+{
+	if (blinkSeconds <= 0.0)
+		return true;
+	const double phase = std::fmod(blinkElapsed, blinkSeconds * 2.0);
+	return phase < blinkSeconds;
 }
 
 } // namespace Gui

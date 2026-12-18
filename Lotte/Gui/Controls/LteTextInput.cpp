@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
+#include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Gui/Core/LteSkinDraw.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <Lotte/Text/LteWordBreak.hpp>
@@ -846,6 +847,11 @@ void TextInput::copySelection() const
 	if (clipboardService.canWrite() && hasSelection()) {
 		DataObject object;
 		object.setText(selectedText());
+		if (richTextMode) {
+			Lotte::Text::RichTextDocument document;
+			document.append(Lotte::Text::decodeUtf8(selectedText()), richTextAttributes);
+			object.addText(DataFormats::Mml, document.toMml());
+		}
 		clipboardService.write(object);
 	}
 }
@@ -861,6 +867,11 @@ void TextInput::cutSelection()
 	}
 	DataObject object;
 	object.setText(selectedText());
+	if (richTextMode) {
+		Lotte::Text::RichTextDocument document;
+		document.append(Lotte::Text::decodeUtf8(selectedText()), richTextAttributes);
+		object.addText(DataFormats::Mml, document.toMml());
+	}
 	clipboardService.write(object);
 	if (!readOnly) {
 		deleteSelection();
@@ -873,6 +884,17 @@ void TextInput::pasteFromClipboard()
 		return;
 	}
 	const DataObject object = clipboardService.read();
+	if (richTextMode && object.hasFormat(DataFormats::Mml)) {
+		std::string mml;
+		if (object.text(DataFormats::Mml, &mml)) {
+			Lotte::Text::RichTextDocument document;
+			document.setMml(mml);
+			const std::string text = document.plainText();
+			if (!text.empty())
+				replaceSelection(text);
+			return;
+		}
+	}
 	// Plain text is the one format this field can render: a clipboard that also offers MML or an
 	// image still pastes its text.
 	const std::optional<std::string> format = object.bestFormat({ DataFormats::Text });

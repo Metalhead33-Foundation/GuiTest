@@ -85,6 +85,9 @@ enum class AccessibleRole : std::uint8_t {
 	Slider,      /**< A continuous value control. */
 	ProgressBar, /**< A display-only completion bar. */
 	ToolTip,     /**< A transient hint. */
+	ScrollBar,   /**< A scroll bar with a value and a range. */
+	Splitter,    /**< A draggable divider between two panes. */
+	TabList,     /**< A tab strip and its pages. */
 	Count        /**< Number of roles; not a role. */
 };
 

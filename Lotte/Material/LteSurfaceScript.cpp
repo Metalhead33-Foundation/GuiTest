@@ -783,10 +783,35 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		float strength = script.detailStrength;
 		if (arguments.size() >= 3 && !number(2, strength))
 			return;
+		DetailQuality quality = script.detailQuality;
+		if (arguments.size() >= 4 && !parseDetailQuality(arguments[3].text, quality)) {
+			fail("unknown detail quality '" + arguments[3].text + "'");
+			return;
+		}
 		script.textures[static_cast<std::size_t>(TextureSlot::Detail)].texture =
 			script.addTexturePath(arguments[0].text);
 		script.detailScale = scale;
 		script.detailStrength = std::clamp(strength, 0.0f, 1.0f);
+		script.detailQuality = quality;
+		return;
+	}
+	if (matches(tokens[0], options, "macro")) {
+		if (!need(2))
+			return;
+		float scale = script.macroScale;
+		if (!number(1, scale))
+			return;
+		if (scale <= 0.0f) {
+			fail("macro scale must be positive");
+			return;
+		}
+		float strength = script.macroStrength;
+		if (arguments.size() >= 3 && !number(2, strength))
+			return;
+		script.textures[static_cast<std::size_t>(TextureSlot::Macro)].texture =
+			script.addTexturePath(arguments[0].text);
+		script.macroScale = scale;
+		script.macroStrength = std::clamp(strength, 0.0f, 1.0f);
 		return;
 	}
 	if (matches(tokens[0], options, "scatter")) {
@@ -1629,6 +1654,9 @@ material.scatterAnisotropy = script.scatterAnisotropy;
 	material.heightScale = script.heightScale;
 	material.detail.strength = script.detailStrength;
 	material.detail.scale = script.detailScale;
+	material.detail.quality = script.detailQuality;
+	material.macro.strength = script.macroStrength;
+	material.macro.scale = script.macroScale;
 	material.ambientColour = script.ambientColour;
 	material.specularColour = script.specularColour;
 	material.transparentColour = script.transparentColour;
@@ -2123,15 +2151,23 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	if (detailBinding.isBound()) {
 		output << "\tdetail \"" << pathOf(script, detailBinding.texture) << "\" "
 			   << formatFloat(script.detailScale);
-		if (script.detailStrength != 0.5f)
+		if (script.detailStrength != 0.5f || script.detailQuality != DetailQuality::Full)
 			output << ' ' << formatFloat(script.detailStrength);
+		if (script.detailQuality != DetailQuality::Full)
+			output << ' ' << detailQualityName(script.detailQuality);
 		output << '\n';
+	}
+	const std::size_t macroSlot = static_cast<std::size_t>(TextureSlot::Macro);
+	if (script.textures[macroSlot].isBound()) {
+		output << "\tmacro \"" << pathOf(script, script.textures[macroSlot].texture) << "\" "
+			   << formatFloat(script.macroScale) << ' ' << formatFloat(script.macroStrength) << '\n';
 	}
 	for (std::size_t index = 0; index < script.textures.size(); ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
-		if (slot == TextureSlot::Detail && script.textures[index].isBound()
+		if ((slot == TextureSlot::Detail || slot == TextureSlot::Macro)
+			&& script.textures[index].isBound()
 			&& !slotBindingHasMetadata(script.textures[index]))
-			continue; // the `detail` line above already carries the path
+			continue; // the `detail`/`macro` line above already carries the path and factors
 		if (slotBindingHasContent(script.textures[index]))
 			writeTextureSlot(output, script, slot, script.textures[index], false);
 	}

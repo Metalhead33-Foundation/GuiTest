@@ -15,7 +15,7 @@ constexpr std::array<const char*, static_cast<std::size_t>(AutoCompleteMode::Cou
 
 /// @brief Names in the same order as the @ref AutoCompleteSource enumerators.
 constexpr std::array<const char*, static_cast<std::size_t>(AutoCompleteSource::Count)> SourceNames = {
-	"none", "custom-source", "list-items"
+	"none", "custom-source", "list-items", "file-system", "history"
 };
 
 /// @brief ASCII-only lower-case fold; the range the project uses without a Unicode table.
@@ -174,8 +174,62 @@ std::string AutoComplete::prefix() const
 	return target->text().substr(0, end);
 }
 
+void AutoComplete::recordHistory(std::string value)
+{
+	if (value.empty())
+		return;
+	historyEntries.erase(std::remove(historyEntries.begin(), historyEntries.end(), value),
+		historyEntries.end());
+	historyEntries.insert(historyEntries.begin(), std::move(value));
+	if (historyEntries.size() > historyLimitValue)
+		historyEntries.resize(historyLimitValue);
+}
+
+void AutoComplete::setHistoryLimit(std::size_t limit)
+{
+	historyLimitValue = limit;
+	if (historyEntries.size() > historyLimitValue)
+		historyEntries.resize(historyLimitValue);
+}
+
+void AutoComplete::setFileSystemSource(std::string root, std::vector<std::string> extensions)
+{
+	fileRoot = std::move(root);
+	fileExtensions = std::move(extensions);
+}
+
+void AutoComplete::setDirectoryLister(DirectoryLister lister)
+{
+	directoryLister = std::move(lister);
+}
+
 std::vector<std::string> AutoComplete::sourceCandidates(std::string_view prefix) const
 {
+	if (source_ == AutoCompleteSource::History)
+		return historyEntries;
+	if (source_ == AutoCompleteSource::FileSystem) {
+		if (!directoryLister)
+			return {};
+		const std::size_t slash = prefix.find_last_of("/\\");
+		std::string directory = fileRoot;
+		if (slash != std::string_view::npos)
+			directory += prefix.substr(0, slash + 1);
+		std::vector<std::string> candidates = directoryLister(directory);
+		if (!fileExtensions.empty()) {
+			std::vector<std::string> filtered;
+			for (std::string& candidate : candidates) {
+				for (const std::string& extension : fileExtensions) {
+					if (candidate.size() >= extension.size()
+						&& candidate.compare(candidate.size() - extension.size(), extension.size(), extension) == 0) {
+						filtered.push_back(std::move(candidate));
+						break;
+					}
+				}
+			}
+			candidates = std::move(filtered);
+		}
+		return candidates;
+	}
 	std::vector<std::string> raw;
 	if (source_ != AutoCompleteSource::CustomSource) {
 		return raw;
@@ -562,6 +616,11 @@ void AutoComplete::refresh()
 		appendedBase = 0;
 	}
 	onTextChanged();
+}
+
+std::vector<std::string> AutoComplete::complete(std::string_view prefix) const
+{
+	return candidates(prefix);
 }
 
 } // namespace Gui

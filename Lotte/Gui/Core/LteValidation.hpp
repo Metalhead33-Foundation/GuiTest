@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -114,6 +115,37 @@ MH_LOTTE_API ValidationRule numericRangeRule(double minimum, double maximum,
  *        are skipped.
  */
 MH_LOTTE_API ValidationRule allOfRules(std::vector<ValidationRule> rules);
+
+/** @brief Named callback rules a host script or plugin can register for @ref scriptRule. */
+class MH_LOTTE_API ValidationRuleRegistry {
+public:
+	/// @brief Registers @p rule under @p id; false for an empty id, empty rule or duplicate id.
+	bool registerRule(std::string id, ValidationRule rule);
+	/// @brief Removes a rule; false when @p id is unknown.
+	bool removeRule(std::string_view id);
+	/// @brief Rule named @p id, or null.
+	[[nodiscard]] const ValidationRule* find(std::string_view id) const noexcept;
+	/// @brief Registered ids, sorted.
+	[[nodiscard]] std::vector<std::string> ruleIds() const;
+private:
+	struct Entry { std::string id; ValidationRule rule; };
+	std::vector<Entry> entries;
+};
+
+/**
+ * @brief Builds a regular-expression rule (ECMAScript grammar).
+ * @param pattern Pattern that must match the whole value.
+ * @param message Failure text.
+ * @param allowEmpty When true an empty value passes.
+ * @param error Optional compile-error message when the pattern is invalid.
+ * @return The rule, or null when @p pattern does not compile.
+ */
+[[nodiscard]] MH_LOTTE_API std::optional<ValidationRule> regexRule(std::string_view pattern,
+		std::string message = "the value does not match the required pattern",
+		bool allowEmpty = true, std::string* error = nullptr);
+/// @brief Builds a rule that calls the registered rule @p id; unknown ids fail with @p message.
+[[nodiscard]] MH_LOTTE_API ValidationRule scriptRule(std::string id,
+		const ValidationRuleRegistry& registry, std::string message = "invalid value");
 
 } // namespace Gui
 } // namespace Lotte

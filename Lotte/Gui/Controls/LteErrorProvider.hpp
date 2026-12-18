@@ -151,6 +151,16 @@ public:
 	 * underline is `underlineWidth` tall along that rectangle's bottom inside edge.
 	 */
 	void render(GuiRenderer& renderer) const;
+	/** @brief Blink period in seconds; `0` keeps the badge always visible. */
+	void setBlinkInterval(double seconds) noexcept;
+	/// @brief Blink period in seconds.
+	[[nodiscard]] double blinkInterval() const noexcept { return blinkSeconds; }
+	/// @brief Advances the blink clock (host frame tick).
+	void advance(double seconds) noexcept;
+	/// @brief Resets the blink clock to zero.
+	void resetBlink() noexcept { blinkElapsed = 0.0; }
+	/// @brief True while the badge icon is in its visible blink phase.
+	[[nodiscard]] bool iconVisible() const noexcept;
 	/**
 	 * @brief The badge's top-left corner for an invalid @p field, in scene pixels.
 	 *
@@ -172,6 +182,10 @@ private:
 	std::vector<Widget*> tracked;
 	/** @brief Look of the decoration. */
 	ErrorProviderStyle style;
+	/** @brief Blink period in seconds; `<= 0` disables blinking. */
+	double blinkSeconds = 0.0;
+	/** @brief Time accumulated by @ref advance. */
+	double blinkElapsed = 0.0;
 };
 
 } // namespace Gui

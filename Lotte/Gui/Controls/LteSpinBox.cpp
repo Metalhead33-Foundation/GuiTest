@@ -446,5 +446,36 @@ void SpinBox::timedUpdate(float deltaSeconds)
 	editorField.tick(deltaSeconds);
 }
 
+AccessibleRole SpinBox::accessibleRole() const noexcept
+{
+	return AccessibleRole::TextInput;
+}
+
+AccessibleInfo SpinBox::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.value = std::to_string(value());
+	info.states |= editable ? AccessibleStateFlag::Editable : AccessibleStateFlag::ReadOnly;
+	info.actions.push_back(AccessibleAction::Increment);
+	info.actions.push_back(AccessibleAction::Decrement);
+	return info;
+}
+
+bool SpinBox::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)row;
+	(void)column;
+	if (action == AccessibleAction::Increment) {
+		stepUp();
+		return true;
+	}
+	if (action == AccessibleAction::Decrement) {
+		stepDown();
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte

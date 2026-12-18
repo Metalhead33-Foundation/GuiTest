@@ -82,6 +82,7 @@
  * | the frame skin | `Theme::skin(ThemeElement::TextBox)` | a private frame layout |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Text/LteTextAttributes.hpp>
 #include <Lotte/Gui/Models/LteBinding.hpp>
 #include <Lotte/Gui/Core/LteDataObject.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
@@ -328,6 +329,23 @@ public:
 	 * Control+C cannot fall through to the page.
 	 */
 	void setClipboard(Clipboard value) noexcept { clipboardService = std::move(value); }
+	/// @name Rich text
+	///@{
+	/// @brief Enables MML clipboard output/input alongside plain text.
+	void setRichText(bool enabled) noexcept { richTextMode = enabled; }
+	/// @brief True when MML clipboard formats are produced and preferred.
+	[[nodiscard]] bool isRichText() const noexcept { return richTextMode; }
+	/// @brief Attributes used when copying as MML.
+	void setRichTextAttributes(const Lotte::Text::TextAttributes& attributes)
+	{
+		richTextAttributes = attributes;
+	}
+	/// @brief Attributes used when copying as MML.
+	[[nodiscard]] const Lotte::Text::TextAttributes& richTextAttributesValue() const noexcept
+	{
+		return richTextAttributes;
+	}
+	///@}
 	/**
 	 * @brief Installs the text-only clipboard pair (wrapped in a @ref DataFormats::Text object).
 	 * @param read Returns the clipboard's current text; may be empty.
@@ -508,6 +526,8 @@ protected:
 	void timedUpdate(float deltaSeconds) override;
 
 private:
+	bool richTextMode = false;
+	Lotte::Text::TextAttributes richTextAttributes;
 	/** @brief Replaces the buffer, clamps the caret and the anchor, and emits @ref textChanged. */
 	void assign(std::string value);
 	/** @brief Replaces the selection with @p text, or inserts it at the caret. */

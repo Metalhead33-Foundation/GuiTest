@@ -775,3 +775,15 @@ Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro`
 - `Gui/Core/LteLabelEdit.hpp` and view additions: `LabelEditState` plus ListView incremental search/label edit and TreeView label edit (`setLabelEditable`, `beginLabelEdit`, `commitLabelEdit`, `cancelLabelEdit`, `labelEdited`); `[gui][listview][label]`, `[gui][treeview][label]`.
 - `Material/LteLegacyOracle.hpp` / `.cpp`: CPU oracle `legacyFogFactor`/`legacyFogColour`, `legacyVertexLight`, `sampleOracleTexture` and `rasterizeLegacyTriangle` (perspective-correct, nearest fetch, lightmap, `blendDetail`, fog); `[material][oracle]`.
 - `.lss` legacy compatibility: `LegacySurfaceOptions` on `SurfaceScript`/`MaterialDescription`, parser + writer support for `autosprite2`, `projectionShadow`, `nomipmaps`, `nopicmip`, `clampTime`, `tesssize <n>` and `entityMergable`; `[surface][legacy]`.
+
+## Wave 5 additions
+
+- Accessibility roles for Menu/MenuBar/MenuItem, Tabber (`TabList`), Splitter, ScrollBar and catch-up on SpinBox/CheckedListBox/ScrollArea; `[gui][access][roles]`.
+- Validation/AutoComplete: `AutoCompleteSource::{FileSystem,History}`, `AutoComplete::complete`/history/file lister, editable `ComboBox` free text, blinking `ErrorProvider`, `GridDecoration` storage/render/accessibility, `regexRule`, `ValidationRuleRegistry` + `scriptRule`; `[gui][validation][a2]`.
+- Input contracts: `ClipboardBackend`/`MemoryClipboardBackend`/`clipboardFor`, `DragImage` + `DragDropManager::paintDragImage`, `RichTextDocument` with MML round-trip and `TextInput` rich clipboard; `[gui][richtext][a3]`.
+- Dispatch: `UiDispatcher::invokeAsync` futures + `CancellationSource`/`TaskCancelled`, `TimerQueue`, `ApplicationContext` idle/exit/timers, `MessageFilterChain` global hooks; `[gui][async][timer][idle][hooks]`.
+- Property/view polish: `PropertyTransaction` undo/redo/rollback, `PropertyGrid` category rows/custom caption-value paint/transactions, `LabelEditState` UTF-8 caret, double-click label edit, case-insensitive incremental search; `[gui][property][undo]`, `[gui][property][grid]`, `[gui][label][a5]`.
+- Detail: `DetailQuality` switch, `MacroSettings`/`blendMacro`/`macroUv`, `TextureSlot::Macro`, `.lss` `macro` + detail quality round-trip, deferred detail resolve contract (`GFX/LteDeferredDetail.*`); `[detail][macro][deferred]`.
+- `AssetPicker` filterable asset list; `[gui][assetpicker]`.
+- `DecalMeshPass` `DecalDepthState` records `OpSetDepthStencilState` and restores the opaque state; `[decals][mesh][depth]`.
+- Legacy `.lss` switches convert to pipeline state (`LegacyPipelineState`, `legacySampler`, `legacyAnimationTime`, `legacyTessellationLevel`, `TessellationPass::tessellationLevelFor`); `[surface][legacy][pipeline]`.

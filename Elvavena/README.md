@@ -156,3 +156,7 @@ limits of the current implementation:
 
 - `Util/Runtime/ElvLaunchOptions.hpp` / `.cpp`: `LaunchOptions`, `parseUrlOptions`, `parseLaunchOptions`, `formatLaunchOptions`, `urlEncode`/`urlDecode` and `applyLaunchOptions` layered onto `RuntimeSettings`; `[runtime][url]`.
 - `Io/ElvVersionedArchive.hpp` / `.cpp`: `VersionedArchiveWriter`/`VersionedArchiveReader` with magic, format major/minor, package name, interned name table, dependencies (`name` + `version`), framed typed fields and `ArchiveStatus` error reporting; `[runtime][archive]`.
+
+## Wave 5 additions
+
+- `Io/ElvPackageManifest.*` / `Io/ElvPackageLinker.*`: package manifests written inside `VersionedArchive` (`MANI`/`DEP ` fields), semantic version ranges, `PackageResolver` dependency-first order with missing/cycle/version diagnostics, and `PackageLinker` field lookup; `[runtime][manifest]`, `[runtime][packagelink]`.

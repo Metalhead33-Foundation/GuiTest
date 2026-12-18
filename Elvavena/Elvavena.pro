@@ -11,6 +11,8 @@ SOURCES += \
     Io/ElvDataSerializationSchema.cpp \
     Io/ElvIoDeviceProxy.cpp \
     Io/ElvVersionedArchive.cpp \
+    Io/ElvPackageManifest.cpp \
+    Io/ElvPackageLinker.cpp \
     Net/ElvNetReplicationSchema.cpp \
     Net/ElvNetReplicationPolicy.cpp \
     Util/Runtime/ElvLogging.cpp \
@@ -40,6 +42,8 @@ HEADERS += \
     Io/ElvIoDevice.hpp \
     Io/ElvIoDeviceProxy.hpp \
     Io/ElvVersionedArchive.hpp \
+    Io/ElvPackageManifest.hpp \
+    Io/ElvPackageLinker.hpp \
     Io/ElvIoSystem.hpp \
     Net/ElvDatagramTransport.hpp \
     Net/ElvLoopbackTransport.hpp \

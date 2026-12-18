@@ -45,8 +45,11 @@ SOURCES += \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
     GFX/LteHiZTrace.cpp \
+    GFX/LteDeferredDetail.cpp \
+    Gui/Controls/LteAssetPicker.cpp \
     Material/LteLegacyOracle.cpp \
     Gui/Core/LtePropertyModel.cpp \
+    Gui/Core/LtePropertyTransaction.cpp \
     Gui/Controls/LtePropertyGrid.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
@@ -117,6 +120,8 @@ SOURCES += \
     Gui/Core/LteDataObject.cpp \
     Gui/Core/LteDragDrop.cpp \
     Gui/Core/LteUiDispatcher.cpp \
+    Gui/Core/LteTimer.cpp \
+    Gui/Core/LteApplicationContext.cpp \
     Gui/Core/LteMessageFilter.cpp \
     Gui/Core/LteFormHost.cpp \
     Gui/Core/LteGuiViewport.cpp \
@@ -183,6 +188,7 @@ SOURCES += \
     Procedural/LteShelfPack.cpp \
     Procedural/LteSurfaceCanvas.cpp \
     Text/LteCssStyle.cpp \
+    Text/LteRichDocument.cpp \
     Text/LteFontAtlas.cpp \
     Text/LteFontRepository.cpp \
     Text/LteHtmlEntities.cpp \
@@ -203,9 +209,12 @@ HEADERS += \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \
     GFX/LteHiZTrace.hpp \
+    GFX/LteDeferredDetail.hpp \
+    Gui/Controls/LteAssetPicker.hpp \
     Material/LteLegacyOracle.hpp \
     Gui/Core/LteLabelEdit.hpp \
     Gui/Core/LtePropertyModel.hpp \
+    Gui/Core/LtePropertyTransaction.hpp \
     Gui/Controls/LtePropertyGrid.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \
@@ -275,6 +284,8 @@ HEADERS += \
     Gui/Core/LteDataObject.hpp \
     Gui/Core/LteDragDrop.hpp \
     Gui/Core/LteUiDispatcher.hpp \
+    Gui/Core/LteTimer.hpp \
+    Gui/Core/LteApplicationContext.hpp \
     Gui/Core/LteMessageFilter.hpp \
     Gui/Core/LteFormHost.hpp \
     Gui/Core/LteTexturedWidget.hpp \

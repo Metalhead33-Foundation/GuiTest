@@ -280,6 +280,8 @@ public:
 	int currentIndex() const noexcept { return current; }
 	/** @brief Sets the highlighted row; out-of-range clears it. */
 	void setCurrentIndex(int index);
+	/** @brief Activates row @p index: commits a leaf or opens its submenu; separators/disabled rows fail. */
+	bool activateItem(int index);
 	/** @brief First row that is neither a separator nor disabled, or `-1`. */
 	int firstSelectableIndex() const noexcept;
 	/** @brief The row whose caption marks @p character as its mnemonic, or `-1`. */
@@ -335,6 +337,14 @@ public:
 	bool keyPress(const KeyEvent& event) override;
 	/** @brief Draws the body, the rows and the captions. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief A menu reports the menu role; rows are accessible MenuItem children. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Role and states; rows are appended as item children. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Appends one MenuItem node per non-separator row. */
+	void appendAccessibleChildren(std::vector<AccessibleNode>& out) const override;
+	/** @brief Select/Activate/Toggle/Expand/Collapse operate on the addressed row. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
 	/** @brief A menu is a pop-up, not a Tab stop. */
 	bool selectable() const noexcept override { return false; }
 	/** @brief The highlighted row is the visible sign of the keyboard. */
@@ -550,6 +560,14 @@ public:
 	bool keyPress(const KeyEvent& event) override;
 	/** @brief Draws the strip and the titles. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief A menu bar reports the menu-bar role; titles are accessible Menu children. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Role and states; titles are appended as item children. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Appends one Menu node per title. */
+	void appendAccessibleChildren(std::vector<AccessibleNode>& out) const override;
+	/** @brief Activate/Expand/Select open the addressed menu, Collapse closes it. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
 	/** @brief A bar is chrome, not a Tab stop. */
 	bool selectable() const noexcept override { return false; }
 	/** @brief The open title is the visible sign of the active menu. */

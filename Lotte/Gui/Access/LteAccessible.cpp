@@ -16,7 +16,7 @@ constexpr std::array<const char*, static_cast<std::size_t>(AccessibleRole::Count
 	"button",      "check-box",   "radio-button", "text-input", "combo-box",  "list",
 	"list-item",   "grid",        "grid-cell",    "tree",       "tree-item",  "menu-bar",
 	"menu",        "menu-item",   "tab",          "tab-panel",  "slider",     "progress-bar",
-	"tool-tip"
+	"tool-tip",    "scroll-bar",  "splitter",    "tab-list"
 };
 
 /// @brief One state bit and its name; flags are powers of two, so a pair list beats an index.

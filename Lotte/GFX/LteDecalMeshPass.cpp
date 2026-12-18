@@ -73,7 +73,8 @@ Kld::BUFFER_USAGE_INDEX);
 }
 
 std::uint32_t DecalMeshPass::record(CommandBuffer& commands, const glm::mat4& viewProjection,
-		std::span<const DecalBatch> batches, Kld::HandleId decalTexture, float opacity)
+		std::span<const DecalBatch> batches, Kld::HandleId decalTexture, float opacity,
+		const DecalDepthState& depth)
 {
 	if (!isValid())
 		return 0;
@@ -113,6 +114,8 @@ std::uint32_t DecalMeshPass::record(CommandBuffer& commands, const glm::mat4& vi
 	indexBuffer_.update(0, static_cast<std::uint32_t>(indices_.size() * sizeof(std::uint32_t)),
 		indices_.data());
 	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::SetDepthStencilState, { .opSetDepthStencilState = {
+		depth.testEnabled, depth.writeEnabled, depth.compare, false, {}, {} } } });
 	commands.push({ Kld::Opcode::BindVertexBuffer, { .opBindVertexBuffer = {
 0, vertexBuffer_.id(), 0, std::uint32_t(sizeof(DecalMeshVertex)), 0 } } });
 	commands.push({ Kld::Opcode::BindIndexBuffer, { .opBindIndexBuffer = {
@@ -125,6 +128,8 @@ indexBuffer_.id(), 0, Kld::IndexType::Uint32 } } });
 	for (const Range& range : ranges)
 		KldOopDetail::drawIndexedTriangles(commands,
 range.firstIndex * std::uint32_t(sizeof(std::uint32_t)), range.indexCount, 0u);
+	commands.push({ Kld::Opcode::SetDepthStencilState, { .opSetDepthStencilState = {
+		true, true, Kld::CompareOp::LessOrEqual, false, {}, {} } } });
 	return static_cast<std::uint32_t>(ranges.size());
 }
 

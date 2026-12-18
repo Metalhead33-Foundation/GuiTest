@@ -7,7 +7,7 @@
  * A widget tree is not thread-safe, and it is not meant to be: every widget call belongs to the
  * thread that owns the window. Work that starts elsewhere - an asset load finishing, a network
  * callback, a worker pool - hands a closure to `UiDispatcher` instead of touching widgets. The
- * UI thread drains the queue once per frame (or inside a modal loop, @ref Lotte::Gui::FormHost);
+ * UI thread drains the queue once per frame (or inside a modal loop, `Lotte::Gui::FormHost`);
  * `invoke` is the synchronous variant that waits for the queue and rethrows what the task threw.
  *
  * @section lte_ui_dispatcher_threads Threads
@@ -20,17 +20,58 @@
  * and the drain continues: one bad callback must not wedge the rest of the frame.
  */
 #include <Lotte/LotteLib.hpp>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <exception>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <queue>
+#include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <utility>
-
 namespace Lotte {
 namespace Gui {
+
+/** @brief Thrown by an async future whose queued task was cancelled before running. */
+class MH_LOTTE_API TaskCancelled : public std::runtime_error {
+public:
+	TaskCancelled() : std::runtime_error("task cancelled") {}
+};
+
+/** @brief Shared cancellation flag copied into queued work. */
+class CancellationToken {
+public:
+	/// @brief An empty token that is never cancelled.
+	CancellationToken() = default;
+	/// @brief True when the source was cancelled; an empty token is never cancelled.
+	[[nodiscard]] bool isCancelled() const noexcept
+	{
+		return state_ && state_->load(std::memory_order_acquire);
+	}
+private:
+	friend class CancellationSource;
+	explicit CancellationToken(std::shared_ptr<std::atomic_bool> state)
+		: state_(std::move(state)) {}
+	std::shared_ptr<std::atomic_bool> state_;
+};
+
+/** @brief Owns a cancellation flag; cancel() is idempotent and thread-safe. */
+class CancellationSource {
+public:
+	CancellationSource() : state_(std::make_shared<std::atomic_bool>(false)) {}
+	[[nodiscard]] CancellationToken token() const noexcept { return CancellationToken(state_); }
+	void cancel() noexcept { state_->store(true, std::memory_order_release); }
+	[[nodiscard]] bool isCancelled() const noexcept
+	{
+		return state_->load(std::memory_order_acquire);
+	}
+private:
+	std::shared_ptr<std::atomic_bool> state_;
+};
 
 /** @brief Thread-safe queue of callables drained on the UI thread. */
 class MH_LOTTE_API UiDispatcher {
@@ -42,7 +83,7 @@ public:
 
 	///@name Posting and draining
 	///@{
-	/** @brief Queues @p task to run on the next @ref drain; safe from any thread. */
+	/** @brief Queues @p task to run on the next `drain`; safe from any thread. */
 	void post(std::function<void()> task);
 	/** @brief Runs every queued task on the calling thread; returns how many ran. */
 	std::size_t drain();
@@ -54,6 +95,16 @@ public:
 	 * UI thread has run it; whatever it threw is rethrown here.
 	 */
 	void invoke(std::function<void()> task);
+	/**
+	 * @brief Queues @p task and returns a future with its result or exception.
+	 *
+	 * On the owner thread the task runs inline and the future is already ready. From another
+	 * thread it is posted; if @p token is cancelled before the task starts the future holds
+	 * `TaskCancelled` and the task never runs.
+	 */
+	template<class Function>
+	auto invokeAsync(Function&& task, CancellationToken token = {})
+		-> std::future<std::invoke_result_t<Function>>;
 	/** @brief Number of tasks waiting for a drain. */
 	std::size_t pending() const;
 	///@}
@@ -84,6 +135,51 @@ private:
 	/** @brief Sink for posted-task exceptions; may be empty. */
 	std::function<void(std::exception_ptr)> errorHandler;
 };
+
+
+template<class Function>
+auto UiDispatcher::invokeAsync(Function&& task, CancellationToken token)
+	-> std::future<std::invoke_result_t<Function>>
+{
+	using Result = std::invoke_result_t<Function>;
+	auto promise = std::make_shared<std::promise<Result>>();
+	std::future<Result> future = promise->get_future();
+	if (token.isCancelled()) {
+		promise->set_exception(std::make_exception_ptr(TaskCancelled {}));
+		return future;
+	}
+	if (isOwnerThread()) {
+		try {
+			if constexpr (std::is_void_v<Result>) {
+				task();
+				promise->set_value();
+			} else {
+				promise->set_value(task());
+			}
+		} catch (...) {
+			promise->set_exception(std::current_exception());
+		}
+		return future;
+	}
+	auto callable = std::make_shared<std::decay_t<Function>>(std::forward<Function>(task));
+	post([promise, token, callable]() mutable {
+		if (token.isCancelled()) {
+			promise->set_exception(std::make_exception_ptr(TaskCancelled {}));
+			return;
+		}
+		try {
+			if constexpr (std::is_void_v<Result>) {
+				(*callable)();
+				promise->set_value();
+			} else {
+				promise->set_value((*callable)());
+			}
+		} catch (...) {
+			promise->set_exception(std::current_exception());
+		}
+	});
+	return future;
+}
 
 } // namespace Gui
 } // namespace Lotte

@@ -28,7 +28,16 @@ struct DecalMeshVertex {
 };
 static_assert(sizeof(DecalMeshVertex) == 20, "DecalMeshVertex must stay 20 bytes");
 
-/** @brief Records depth-agnostic mesh-decal draws from clipped fragment batches. */
+/** @brief Depth state requested for mesh-decal draws (test on, write off by default). */
+struct DecalDepthState {
+	bool testEnabled = true;                         ///< Depth test enabled.
+	bool writeEnabled = false;                       ///< Depth write enabled (off for decals).
+	Kld::CompareOp compare = Kld::CompareOp::LessOrEqual; ///< Depth comparison.
+	/// @brief Field-wise equality.
+	bool operator==(const DecalDepthState&) const noexcept = default;
+};
+
+/** @brief Records clipped mesh-decal draws with a depth-test state and restores it after. */
 class MH_LOTTE_API DecalMeshPass {
 public:
 	/// @brief Vertex capacity of the dynamic vertex buffer.
@@ -52,10 +61,12 @@ public:
 	 * @param batches Clipped batches from `batchDecalFragments`.
 	 * @param decalTexture Decal atlas/albedo texture bound at slot 0.
 	 * @param opacity Uniform opacity multiplier in `[0, 1]`.
+	 * @param depth Depth state set before the draws and restored to opaque defaults after.
 	 * @return Number of indexed draws recorded (triangles beyond the capacity are dropped).
 	 */
 	std::uint32_t record(CommandBuffer& commands, const glm::mat4& viewProjection,
-			std::span<const DecalBatch> batches, Kld::HandleId decalTexture, float opacity = 1.0f);
+			std::span<const DecalBatch> batches, Kld::HandleId decalTexture, float opacity = 1.0f,
+			const DecalDepthState& depth = {});
 
 private:
 	struct Uniforms {

@@ -1656,5 +1656,138 @@ void MenuBar::iterateOverChildren(const ConstChildIterator& iterator) const
 	(void)iterator;
 }
 
+bool Menu::activateItem(int index)
+{
+	return index >= 0 && index < int(itemList.size()) && activateIndex(index);
+}
+
+AccessibleRole Menu::accessibleRole() const noexcept
+{
+	return AccessibleRole::Menu;
+}
+
+AccessibleInfo Menu::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	return info;
+}
+
+void Menu::appendAccessibleChildren(std::vector<AccessibleNode>& out) const
+{
+	for (int index = 0; index < int(itemList.size()); ++index) {
+		const MenuItem& item = itemList[std::size_t(index)];
+		if (item.separator)
+			continue;
+		AccessibleNode node;
+		node.ref = AccessibleNodeRef { this, index, -1 };
+		node.role = AccessibleRole::MenuItem;
+		node.name = item.text;
+		if (item.enabled)
+			node.states |= AccessibleStateFlag::Enabled;
+		if (item.checkable) {
+			node.states |= AccessibleStateFlag::Checkable;
+			if (item.checked)
+				node.states |= AccessibleStateFlag::Checked;
+		}
+		if (item.submenu) {
+			node.states |= item.submenu->isOpen() ? AccessibleStateFlag::Expanded
+				: AccessibleStateFlag::Collapsed;
+		}
+		node.actions.push_back(AccessibleAction::Select);
+		node.actions.push_back(AccessibleAction::Activate);
+		if (item.checkable)
+			node.actions.push_back(AccessibleAction::Toggle);
+		if (item.submenu) {
+			node.actions.push_back(AccessibleAction::Expand);
+			node.actions.push_back(AccessibleAction::Collapse);
+		}
+		const Gfx::PixelRect rect = itemRect(index);
+		node.topLeft = glm::fvec2(float(rect.x), float(rect.y));
+		node.bottomRight = glm::fvec2(float(rect.x + rect.width), float(rect.y + rect.height));
+		out.push_back(std::move(node));
+	}
+}
+
+bool Menu::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)column;
+	if (row < 0 || row >= int(itemList.size()))
+		return Widget::performAccessibleAction(action, row, column);
+	const MenuItem& item = itemList[std::size_t(row)];
+	if (item.separator || !item.enabled)
+		return false;
+	if (action == AccessibleAction::Select) {
+		setCurrentIndex(row);
+		return true;
+	}
+	if (action == AccessibleAction::Activate)
+		return activateIndex(row);
+	if (action == AccessibleAction::Toggle && item.checkable) {
+		setItemChecked(row, !item.checked);
+		return true;
+	}
+	if (action == AccessibleAction::Expand && item.submenu)
+		return activateIndex(row);
+	if (action == AccessibleAction::Collapse && item.submenu
+		&& openSubmenuIndex == row) {
+		closeSubmenu();
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
+AccessibleRole MenuBar::accessibleRole() const noexcept
+{
+	return AccessibleRole::MenuBar;
+}
+
+AccessibleInfo MenuBar::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	return info;
+}
+
+void MenuBar::appendAccessibleChildren(std::vector<AccessibleNode>& out) const
+{
+	for (int index = 0; index < int(entries.size()); ++index) {
+		const Entry& entry = entries[std::size_t(index)];
+		AccessibleNode node;
+		node.ref = AccessibleNodeRef { this, index, -1 };
+		node.role = AccessibleRole::Menu;
+		node.name = entry.title;
+		if (entry.menu)
+			node.states |= AccessibleStateFlag::Enabled;
+		node.states |= isMenuOpen(index) ? AccessibleStateFlag::Expanded
+			: AccessibleStateFlag::Collapsed;
+		node.actions.push_back(isMenuOpen(index) ? AccessibleAction::Collapse : AccessibleAction::Expand);
+		node.actions.push_back(AccessibleAction::Activate);
+		const Gfx::PixelRect rect = titleRect(index);
+		node.topLeft = glm::fvec2(float(rect.x), float(rect.y));
+		node.bottomRight = glm::fvec2(float(rect.x + rect.width), float(rect.y + rect.height));
+		out.push_back(std::move(node));
+	}
+}
+
+bool MenuBar::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)column;
+	if (row < 0 || row >= int(entries.size()) || !entries[std::size_t(row)].menu)
+		return Widget::performAccessibleAction(action, row, column);
+	if (action == AccessibleAction::Activate || action == AccessibleAction::Expand
+		|| action == AccessibleAction::Select) {
+		openMenu(row);
+		return isMenuOpen(row);
+	}
+	if (action == AccessibleAction::Collapse) {
+		if (!isMenuOpen(row))
+			return false;
+		closeMenu();
+		return !isMenuOpen(row);
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte

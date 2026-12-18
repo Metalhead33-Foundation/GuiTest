@@ -49,6 +49,7 @@
  * | geometry constants | `GridStyle` colours like `ListBoxStyle` | a private colour type |
  */
 #include <Lotte/LotteLib.hpp>
+#include <optional>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
@@ -144,6 +145,19 @@ struct GridStyle {
 	bool gridLines = true;
 };
 
+/** @brief Per-cell visual decoration: background, foreground, error marker and tooltip. */
+struct GridDecoration {
+	bool hasBackground = false;              ///< Whether @ref background is used.
+	glm::fvec4 background { 0.0f };          ///< Cell fill override.
+	bool hasForeground = false;              ///< Whether @ref foreground is used.
+	glm::fvec4 foreground { 0.0f };          ///< Cell text colour override.
+	bool error = false;                      ///< Draws the error marker and sets accessible Invalid.
+	std::string tooltip;                     ///< Accessible error/tooltip text.
+};
+
+/** @brief Callback returning an optional decoration for a cell. */
+using GridDecorationProvider = std::function<std::optional<GridDecoration>(int row, int column)>;
+
 /**
  * @brief A virtual table control over an @ref AbstractItemModel with cell selection and editing.
  */
@@ -171,6 +185,14 @@ public:
 	int columnCount() const;
 	/** @brief The display text of one cell, or an empty string when it does not exist. */
 	std::string cellText(int row, int column) const;
+	/** @brief Stores one cell decoration (overrides the provider for that cell). */
+	void setCellDecoration(int row, int column, GridDecoration decoration);
+	/// @brief Removes every stored cell decoration.
+	void clearCellDecorations();
+	/// @brief Installs the fallback decoration provider.
+	void setDecorationProvider(GridDecorationProvider provider);
+	/// @brief Decoration of a cell from storage or the provider, or null.
+	[[nodiscard]] std::optional<GridDecoration> decorationAt(int row, int column) const;
 	/** @brief The model index of one cell, or an invalid index. */
 	ItemIndex cellIndex(int row, int column) const;
 	/** @brief True when the model marks the cell editable. */
@@ -428,6 +450,10 @@ private:
 	Elv::Util::ScopedConnection<ItemIndex, int, int, ItemIndex, int> movedLink;
 	/** @brief Model layout-change connection. */
 	Elv::Util::ScopedConnection<> layoutLink;
+	/** @brief Stored per-cell decorations keyed by `(row, column)`. */
+	std::unordered_map<std::uint64_t, GridDecoration> decorations;
+	/** @brief Fallback decoration provider. */
+	GridDecorationProvider decorationProvider;
 	/** @brief Fallback look and pitch. */
 	GridStyle style;
 	/** @brief Attributes cell text is drawn with. */

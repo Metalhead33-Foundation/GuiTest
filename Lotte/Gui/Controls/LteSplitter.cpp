@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <cstdio>
 
 namespace Lotte {
 namespace Gui {
@@ -423,6 +424,34 @@ void Splitter::iterateOverChildren(const ConstChildIterator& iterator) const
 	}
 }
 
+AccessibleRole Splitter::accessibleRole() const noexcept
+{
+	return AccessibleRole::Splitter;
+}
+
+AccessibleInfo Splitter::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	char text[32] {};
+	std::snprintf(text, sizeof(text), "%.2f", splitRatio());
+	info.value = text;
+	info.actions.push_back(AccessibleAction::Increment);
+	info.actions.push_back(AccessibleAction::Decrement);
+	return info;
+}
+
+bool Splitter::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)row;
+	(void)column;
+	if (action == AccessibleAction::Increment || action == AccessibleAction::Decrement) {
+		const float delta = style.keyboardStep > 0.0f ? style.keyboardStep : 8.0f;
+		setSplitPosition(splitPosition() + (action == AccessibleAction::Increment ? delta : -delta));
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte
-

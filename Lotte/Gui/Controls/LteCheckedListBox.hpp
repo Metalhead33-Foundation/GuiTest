@@ -49,6 +49,10 @@ public:
 	std::vector<CheckState> checkStates() const;
 	/** @brief Number of rows in the checked state. */
 	int checkedCount() const;
+	/** @brief Item states: ListBox states plus Checkable and Checked when set. */
+	AccessibleStates accessibleItemStates(int index) const override;
+	/** @brief Toggle flips one row's check state; Select/Activate stay the list's. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
 	/** @brief The check box rectangle of a row, in widget-local pixels. */
 	Gfx::PixelRect checkRect(int row) const;
 	///@}

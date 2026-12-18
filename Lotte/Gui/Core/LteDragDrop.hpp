@@ -36,6 +36,22 @@
 namespace Lotte {
 namespace Gui {
 
+/** @brief What the pointer carries while dragging: size, tint, hotspot and optional RGBA pixels. */
+struct DragImage {
+	glm::fvec2 size { 0.0f };    ///< Display size in pixels.
+	glm::fvec4 tint { 1.0f };    ///< Quad tint (solid helper) or image modulation.
+	std::uint32_t width = 0;     ///< Bitmap width, `0` when there is no bitmap.
+	std::uint32_t height = 0;    ///< Bitmap height.
+	std::vector<std::uint8_t> rgba; ///< Row-major RGBA8 pixels, optional.
+	/// @brief True when the image has a positive size.
+	[[nodiscard]] bool valid() const noexcept { return size.x > 0.0f && size.y > 0.0f; }
+	/// @brief True when @ref rgba holds `width * height * 4` bytes.
+	[[nodiscard]] bool hasPixels() const noexcept
+	{
+		return width > 0 && height > 0 && rgba.size() == std::size_t(width) * height * 4u;
+	}
+};
+
 /**
  * @brief Drives one drag-and-drop session from `beginDrag` to `drop` or `cancel`.
  */
@@ -67,6 +83,18 @@ public:
 	const glm::fvec2& hotspot() const noexcept { return hotspot_; }
 	/** @brief Replaces @ref hotspot. */
 	void setHotspot(const glm::fvec2& point) noexcept { hotspot_ = point; }
+	/** @brief Installs the drag image shown under the pointer; invalid clears it. */
+	void setDragImage(DragImage image);
+	/** @brief Removes the drag image. */
+	void clearDragImage() noexcept { image_ = DragImage {}; }
+	/** @brief The installed drag image.
+	 *  @return Image; @ref DragImage::valid is false when none is set.
+	 */
+	[[nodiscard]] const DragImage& dragImage() const noexcept { return image_; }
+	/// @brief True when a valid drag image is installed.
+	[[nodiscard]] bool hasDragImage() const noexcept { return image_.valid(); }
+	/** @brief Paints the drag image centred on @p pointerPosition (hotspot places the pointer). */
+	void paintDragImage(GuiRenderer& renderer, const glm::fvec2& pointerPosition) const;
 	/** @brief The widget currently under the drag, or null. */
 	Widget* hoverTarget() const noexcept { return target_; }
 	/** @brief The effective effect at the current hover position. */
@@ -116,6 +144,7 @@ private:
 	DropEffects hover_ = 0;
 	Widget* target_ = nullptr;
 	glm::fvec2 hotspot_ { 0.0f };
+	DragImage image_;
 };
 
 } // namespace Gui

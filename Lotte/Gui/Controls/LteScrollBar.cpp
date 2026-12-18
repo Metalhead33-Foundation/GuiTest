@@ -70,5 +70,10 @@ bool ScrollBar::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint
 	return Slider::onClick(offset, button, state, clicks);
 }
 
+AccessibleRole ScrollBar::accessibleRole() const noexcept
+{
+	return AccessibleRole::ScrollBar;
+}
+
 } // namespace Gui
 } // namespace Lotte

@@ -89,7 +89,9 @@ SOURCES += \
     SphInputScript.cpp \
     SphWindowFactory.cpp \
     Platform/SphNullWindow.cpp \
-    Platform/SphPlatformServices.cpp
+    Platform/SphPlatformServices.cpp \
+    Access/SphAtSpi.cpp \
+    Platform/SphClipboard.cpp
 
 HEADERS += \
     SephaLib.hpp \
@@ -100,7 +102,9 @@ HEADERS += \
     Platform/SphDisplayScale.hpp \
     Platform/SphX11Keysyms.hpp \
     Platform/SphNullWindow.hpp \
-    Platform/SphPlatformServices.hpp
+    Platform/SphPlatformServices.hpp \
+    Access/SphAtSpi.hpp \
+    Platform/SphClipboard.hpp
 
 DISTFILES += \
     Sepha.pri \

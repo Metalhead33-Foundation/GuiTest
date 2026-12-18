@@ -81,6 +81,8 @@ struct HostMessage {
 
 /** @brief A filter callback: return true to consume the message and stop the chain. */
 using MessageFilter = std::function<bool(const HostMessage&)>;
+/** @brief Observer called after filtering with the final consumed verdict. */
+using MessageHook = std::function<void(const HostMessage&, bool consumed)>;
 
 /** @brief Ordered chain of @ref MessageFilter callbacks with id-based removal. */
 class MH_LOTTE_API MessageFilterChain {
@@ -107,6 +109,15 @@ public:
 	 * call cannot invalidate the iteration; the change takes effect on the next message.
 	 */
 	bool filter(const HostMessage& message) const;
+	/**
+	 * @brief Installs a global observer called for every message after filtering.
+	 * @return Id for @ref removeGlobalHook, or `0` when @p hook is empty.
+	 */
+	std::size_t addGlobalHook(MessageHook hook);
+	/** @brief Removes a hook; false when the id is unknown. */
+	bool removeGlobalHook(std::size_t id);
+	/** @brief Number of installed global hooks. */
+	std::size_t globalHookCount() const noexcept { return hooks.size(); }
 
 private:
 	/** @brief One registered filter. */
@@ -117,10 +128,19 @@ private:
 		MessageFilter filter;
 	};
 
+	/** @brief One global hook entry. */
+	struct HookEntry {
+		std::size_t id = 0;
+		MessageHook hook;
+	};
 	/** @brief Registered filters in order. */
 	std::vector<Entry> entries;
+	/** @brief Registered global hooks in order. */
+	std::vector<HookEntry> hooks;
 	/** @brief Next id to hand out; starts at 1 so 0 can mean "none". */
 	std::size_t nextId = 1;
+	/** @brief Next hook id. */
+	std::size_t nextHookId = 1;
 };
 
 } // namespace Gui

@@ -448,5 +448,19 @@ void Tabber::timedUpdate(float)
 {
 }
 
+AccessibleRole Tabber::accessibleRole() const noexcept
+{
+	return AccessibleRole::TabList;
+}
+
+AccessibleInfo Tabber::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	if (current >= 0)
+		info.value = tabTitle(current);
+	return info;
+}
+
 } // namespace Gui
 } // namespace Lotte

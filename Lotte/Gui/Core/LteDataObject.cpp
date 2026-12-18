@@ -164,5 +164,13 @@ std::optional<std::string> DataObject::bestFormat(std::span<const std::string_vi
 	return std::nullopt;
 }
 
+Clipboard clipboardFor(ClipboardBackend& backend)
+{
+	Clipboard clipboard;
+	clipboard.read = [&backend]() { return backend.read(); };
+	clipboard.write = [&backend](const DataObject& object) { backend.write(object); };
+	return clipboard;
+}
+
 } // namespace Gui
 } // namespace Lotte

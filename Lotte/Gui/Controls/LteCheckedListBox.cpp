@@ -195,5 +195,26 @@ void CheckedListBox::paintRowContent(GuiRenderer& renderer, int index, const glm
 	painter(block, renderer);
 }
 
+AccessibleStates CheckedListBox::accessibleItemStates(int index) const
+{
+	AccessibleStates states = ListBox::accessibleItemStates(index);
+	states |= AccessibleStateFlag::Checkable;
+	if (checkState(index) == CheckState::Checked)
+		states |= AccessibleStateFlag::Checked;
+	return states;
+}
+
+bool CheckedListBox::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)column;
+	if (action == AccessibleAction::Toggle) {
+		if (row < 0 || row >= rowCount())
+			return false;
+		toggleCheck(row);
+		return true;
+	}
+	return ListBox::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte

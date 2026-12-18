@@ -168,6 +168,8 @@ public:
 	 */
 	[[nodiscard]] Gfx::PixelRect viewportRect() const noexcept { return clip; }
 
+	/** @brief A scroll area is a Panel container. */
+	AccessibleRole accessibleRole() const noexcept override { return AccessibleRole::Panel; }
 	/** @brief Repositions the children and the bars; called by @ref render and the setters. */
 	void layout() override;
 

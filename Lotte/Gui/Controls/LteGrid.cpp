@@ -1107,6 +1107,33 @@ void Grid::paintText(GuiRenderer& renderer, const std::string& text,
 	painter(block, renderer);
 }
 
+void Grid::setCellDecoration(int row, int column, GridDecoration decoration)
+{
+	const std::uint64_t key = (std::uint64_t(std::uint32_t(row)) << 32) | std::uint32_t(column);
+	decorations[key] = std::move(decoration);
+}
+
+void Grid::clearCellDecorations()
+{
+	decorations.clear();
+}
+
+void Grid::setDecorationProvider(GridDecorationProvider provider)
+{
+	decorationProvider = std::move(provider);
+}
+
+std::optional<GridDecoration> Grid::decorationAt(int row, int column) const
+{
+	const std::uint64_t key = (std::uint64_t(std::uint32_t(row)) << 32) | std::uint32_t(column);
+	const auto found = decorations.find(key);
+	if (found != decorations.end())
+		return found->second;
+	if (decorationProvider)
+		return decorationProvider(row, column);
+	return std::nullopt;
+}
+
 void Grid::render(GuiRenderer& renderer)
 {
 	if (hidden()) {
@@ -1156,13 +1183,22 @@ void Grid::render(GuiRenderer& renderer)
 			if (selection.contains(row, column)) {
 				fill(renderer, cellTopLeft, cellBottomRight, style.selection);
 			}
+			const std::optional<GridDecoration> decoration = decorationAt(row, column);
+			if (decoration && decoration->hasBackground) {
+				fill(renderer, cellTopLeft, cellBottomRight, decoration->background);
+			}
 			// The editor covers the cell it edits.
 			const bool coveredByEditor = editing && current.row == row && current.column == column;
 			if (!coveredByEditor) {
 				paintText(renderer, cellText(row, column),
 					cellTopLeft + glm::fvec2(style.cellPadding, 0.0f),
 					glm::max(cellBottomRight - glm::fvec2(style.cellPadding, 0.0f), cellTopLeft),
-					style.cellText);
+					decoration && decoration->hasForeground ? decoration->foreground : style.cellText);
+			}
+			if (decoration && decoration->error) {
+				fill(renderer, glm::fvec2(cellBottomRight.x - 6.0f, cellTopLeft.y + 2.0f),
+					glm::fvec2(cellBottomRight.x - 2.0f, cellTopLeft.y + 6.0f),
+					glm::fvec4(0.90f, 0.22f, 0.22f, 1.0f));
 			}
 			if (style.gridLines) {
 				fill(renderer, glm::fvec2(cellBottomRight.x - 1.0f, cellTopLeft.y), cellBottomRight,
@@ -1268,6 +1304,11 @@ void Grid::appendAccessibleChildren(std::vector<AccessibleNode>& out) const
 			node.name = cellText(row, column);
 			node.value = node.name;
 			node.states = AccessibleStateFlag::Selectable | AccessibleStateFlag::Editable;
+			if (const std::optional<GridDecoration> decoration = decorationAt(row, column);
+				decoration && decoration->error) {
+				node.states |= AccessibleStateFlag::Invalid;
+				node.errorText = decoration->tooltip;
+			}
 			if (isCellSelected(row, column)) {
 				node.states |= AccessibleStateFlag::Selected;
 			}

@@ -161,6 +161,13 @@ public:
 	void stepDown();
 	///@}
 
+	/// @name Accessibility
+	///@{
+	AccessibleRole accessibleRole() const noexcept override;
+	AccessibleInfo accessibleInfo() const override;
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Input and digits
 	///@{
 	/** @brief The numeric base used to format and parse the text (`10` or `16`). */
