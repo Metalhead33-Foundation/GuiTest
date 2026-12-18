@@ -33,6 +33,9 @@
  *   !currentlyDoneFrames)` spun forever when the source stopped producing
  *   frames. The pull loop now terminates when the source returns zero frames,
  *   and returns a short block.
+ * - **Smooth console changes.** Each stage has a per-frame `wet` ramp so a
+ *   mixing console can move a fader without zipper noise, plus manual
+ *   `makeupGain` and a smoothed `automaticMakeup` peak-ratio compensator.
  */
 
 #include <Haruka/HarukaLib.hpp>
@@ -65,12 +68,26 @@ DEFINE_CLASS_WITH_POLYMORPHIC_ALLOCATOR(EffectSlot)
 class MH_HARUKA_API EffectSlot : public ProxyPlayable
 {
 public:
-	/** @brief One effect plus its dry/wet mix. */
+	/** @brief One effect plus its dry/wet mix, ramp state and makeup gain state. */
 	struct SlotEntry {
 		/** @brief Effect to run. Null entries are skipped. */
 		Effect* effect = nullptr;
-		/** @brief Mix amount: `0.0` is fully dry, `1.0` is fully wet. */
+		/** @brief Target mix amount: `0.0` is fully dry, `1.0` is fully wet. */
 		float wet = 1.0f;
+		/** @brief Current mix during a ramp; equals @ref wet when not ramping. */
+		float currentWet = 1.0f;
+		/** @brief Ramp duration used by @ref setWet in seconds; 0 means immediate. */
+		float wetRampSeconds = 0.0f;
+		/** @brief Frames left in the active wet ramp. */
+		std::size_t wetRampRemaining = 0;
+		/** @brief Per-frame wet increment while a ramp is active. */
+		float wetRampStep = 0.0f;
+		/** @brief Manual linear gain applied to the processed (wet) signal. */
+		float makeupGain = 1.0f;
+		/** @brief Smoothed automatic makeup gain used when @ref automaticMakeup is true. */
+		float automaticMakeupGain = 1.0f;
+		/** @brief Whether automatic level compensation is enabled for this slot. */
+		bool automaticMakeup = false;
 	};
 
 	/** @brief Index value returned when a lookup fails. */
@@ -104,8 +121,12 @@ public:
 	 * @brief Appends an effect to the end of the chain.
 	 * @param effect Effect to run; must outlive its removal from the chain.
 	 * @param wet Initial dry/wet mix, clamped to `[0,1]`.
+	 * @param makeupGain Manual linear gain applied to the wet signal.
+	 * @param automaticMakeup Enables smoothed automatic level compensation.
+	 * @param wetRampSeconds Ramp duration for subsequent @ref setWet calls.
 	 */
-	void addEffect(Effect* effect, float wet = 1.0f);
+	void addEffect(Effect* effect, float wet = 1.0f, float makeupGain = 1.0f,
+		bool automaticMakeup = false, float wetRampSeconds = 0.0f);
 
 	/**
 	 * @brief Removes the first occurrence of an effect from the chain.
@@ -144,8 +165,40 @@ public:
 	 * @param index Chain index.
 	 * @param wet New mix amount, clamped to `[0,1]`.
 	 * @return `true` when @a index exists.
+	 *
+	 * When the entry has a non-zero @ref SlotEntry::wetRampSeconds, the change is
+	 * interpolated over that duration frame by frame; otherwise it applies immediately.
 	 */
 	bool setWet(std::size_t index, float wet);
+	/**
+	 * @brief Changes the dry/wet mix with an explicit ramp duration.
+	 * @param index Chain index.
+	 * @param wet New mix amount, clamped to `[0,1]`.
+	 * @param rampSeconds Ramp duration in seconds; 0 applies immediately.
+	 * @return `true` when @a index exists.
+	 */
+	bool setWet(std::size_t index, float wet, float rampSeconds);
+	/**
+	 * @brief Sets the ramp duration used by future @ref setWet calls.
+	 * @param index Chain index.
+	 * @param seconds Ramp duration in seconds; negative values are clamped to 0.
+	 * @return `true` when @a index exists.
+	 */
+	bool setWetRampTime(std::size_t index, float seconds);
+	/**
+	 * @brief Sets the manual makeup gain of one chain entry.
+	 * @param index Chain index.
+	 * @param gain Linear gain; negative or non-finite values leave the entry unchanged.
+	 * @return `true` when @a index exists and the gain was accepted.
+	 */
+	bool setMakeupGain(std::size_t index, float gain);
+	/**
+	 * @brief Enables or disables automatic makeup gain for one chain entry.
+	 * @param index Chain index.
+	 * @param enabled True to enable level compensation.
+	 * @return `true` when @a index exists.
+	 */
+	bool setAutomaticMakeup(std::size_t index, bool enabled);
 
 	/**
 	 * @brief Finds the first chain entry holding an effect.

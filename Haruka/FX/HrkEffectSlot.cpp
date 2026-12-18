@@ -2,6 +2,7 @@
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -12,6 +13,7 @@ namespace {
 /** @brief Clamps a dry/wet mix into the supported range. */
 inline float clampWet(float wet) noexcept
 {
+	if (!std::isfinite(wet)) return 0.0f;
 	return std::clamp(wet, 0.0f, 1.0f);
 }
 
@@ -101,7 +103,7 @@ FrameCount EffectSlot::outputTo(Output& output)
 	}
 
 	float* scratch = scratchBuffer.data();
-	for (const SlotEntry& entry : slots) {
+	for (SlotEntry& entry : slots) {
 		if (!entry.effect) continue;
 		ModificationStream stream;
 		stream.src = current;
@@ -112,12 +114,59 @@ FrameCount EffectSlot::outputTo(Output& output)
 		stream.interleaving = planar ? InterleavingType::SEPARATE_CHANNELS : InterleavingType::INTERLEAVED;
 		entry.effect->process(stream);
 
-		const float wet = clampWet(entry.wet);
-		if (wet < 1.0f) {
-			const float dry = 1.0f - wet;
-			const uintptr_t count = uintptr_t(samples.var);
+		const uintptr_t count = uintptr_t(samples.var);
+		if (entry.automaticMakeup) {
+			float dryPeak = 0.0f;
+			float wetPeak = 0.0f;
 			for (uintptr_t i = 0; i < count; ++i) {
-				scratch[i] = current[i] * dry + scratch[i] * wet;
+				dryPeak = std::max(dryPeak, std::abs(current[i]));
+				wetPeak = std::max(wetPeak, std::abs(scratch[i]));
+			}
+			if (dryPeak > 1e-6f && wetPeak > 1e-6f) {
+				const float desired = std::clamp(dryPeak / wetPeak, 0.0625f, 16.0f);
+				const float rate = sampleRate.var > 0 ? float(sampleRate.var) : 48000.0f;
+				const float alpha = 1.0f - std::exp(-float(frames.var) / (rate * 0.05f));
+				entry.automaticMakeupGain += (desired - entry.automaticMakeupGain) * alpha;
+				if (!std::isfinite(entry.automaticMakeupGain) || entry.automaticMakeupGain <= 0.0f) {
+					entry.automaticMakeupGain = 1.0f;
+				}
+			}
+		}
+		const float targetWet = clampWet(entry.wet);
+		if (entry.wetRampRemaining == 0) entry.currentWet = targetWet;
+		const float makeup = std::isfinite(entry.makeupGain)
+			? entry.makeupGain * (entry.automaticMakeup ? entry.automaticMakeupGain : 1.0f) : 1.0f;
+		const bool ramping = entry.wetRampRemaining > 0;
+		const bool needsBlend = ramping || entry.currentWet < 1.0f || makeup != 1.0f;
+		if (needsBlend) {
+			if (planar) {
+				for (uintptr_t frame = 0; frame < frameCount; ++frame) {
+					const float wet = entry.currentWet;
+					if (entry.wetRampRemaining > 0) {
+						entry.currentWet += entry.wetRampStep;
+						if (--entry.wetRampRemaining == 0) entry.currentWet = targetWet;
+					}
+					const float dryGain = 1.0f - wet;
+					const float wetGain = wet * makeup;
+					for (uintptr_t channel = 0; channel < channels; ++channel) {
+						const uintptr_t index = channel * frameCount + frame;
+						scratch[index] = current[index] * dryGain + scratch[index] * wetGain;
+					}
+				}
+			} else {
+				for (uintptr_t frame = 0; frame < frameCount; ++frame) {
+					const float wet = entry.currentWet;
+					if (entry.wetRampRemaining > 0) {
+						entry.currentWet += entry.wetRampStep;
+						if (--entry.wetRampRemaining == 0) entry.currentWet = targetWet;
+					}
+					const float dryGain = 1.0f - wet;
+					const float wetGain = wet * makeup;
+					for (uintptr_t channel = 0; channel < channels; ++channel) {
+						const uintptr_t index = frame * channels + channel;
+						scratch[index] = current[index] * dryGain + scratch[index] * wetGain;
+					}
+				}
 			}
 		}
 		std::swap(current, scratch);
@@ -145,10 +194,19 @@ FrameCount EffectSlot::outputTo(Output& output)
 	return frames;
 }
 
-void EffectSlot::addEffect(Effect* effect, float wet)
+void EffectSlot::addEffect(Effect* effect, float wet, float makeupGain,
+	bool automaticMakeup, float wetRampSeconds)
 {
 	if (!effect) return;
-	slots.push_back(SlotEntry{ effect, clampWet(wet) });
+	SlotEntry entry;
+	entry.effect = effect;
+	entry.wet = clampWet(wet);
+	entry.currentWet = entry.wet;
+	entry.makeupGain = (std::isfinite(makeupGain) && makeupGain >= 0.0f) ? makeupGain : 1.0f;
+	entry.automaticMakeup = automaticMakeup;
+	entry.wetRampSeconds = (std::isfinite(wetRampSeconds) && wetRampSeconds > 0.0f)
+		? wetRampSeconds : 0.0f;
+	slots.push_back(entry);
 	if (effect->requiresDeinterlacing()) ++planarSlotCount;
 }
 
@@ -181,7 +239,56 @@ void EffectSlot::clearEffects()
 bool EffectSlot::setWet(std::size_t index, float wet)
 {
 	if (index >= slots.size()) return false;
-	slots[index].wet = clampWet(wet);
+	SlotEntry& entry = slots[index];
+	const float target = clampWet(wet);
+	entry.wet = target;
+	const float seconds = (std::isfinite(entry.wetRampSeconds) && entry.wetRampSeconds > 0.0f)
+		? entry.wetRampSeconds : 0.0f;
+	if (seconds > 0.0f && sampleRate.var > 0) {
+		const std::size_t rampFrames = std::max<std::size_t>(1,
+			std::size_t(std::llround(double(seconds) * double(sampleRate.var))));
+		if (rampFrames > 1) {
+			entry.wetRampRemaining = rampFrames;
+			entry.wetRampStep = (target - entry.currentWet) / float(rampFrames);
+			return true;
+		}
+	}
+	entry.currentWet = target;
+	entry.wetRampRemaining = 0;
+	entry.wetRampStep = 0.0f;
+	return true;
+}
+
+bool EffectSlot::setWet(std::size_t index, float wet, float rampSeconds)
+{
+	if (index >= slots.size()) return false;
+	slots[index].wetRampSeconds = (std::isfinite(rampSeconds) && rampSeconds > 0.0f)
+		? rampSeconds : 0.0f;
+	return setWet(index, wet);
+}
+
+bool EffectSlot::setWetRampTime(std::size_t index, float seconds)
+{
+	if (index >= slots.size()) return false;
+	slots[index].wetRampSeconds = (std::isfinite(seconds) && seconds > 0.0f) ? seconds : 0.0f;
+	return true;
+}
+
+bool EffectSlot::setMakeupGain(std::size_t index, float gain)
+{
+	if (index >= slots.size()) return false;
+	if (!std::isfinite(gain) || gain < 0.0f) return false;
+	slots[index].makeupGain = gain;
+	return true;
+}
+
+bool EffectSlot::setAutomaticMakeup(std::size_t index, bool enabled)
+{
+	if (index >= slots.size()) return false;
+	if (slots[index].automaticMakeup != enabled) {
+		slots[index].automaticMakeup = enabled;
+		slots[index].automaticMakeupGain = 1.0f;
+	}
 	return true;
 }
 

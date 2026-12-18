@@ -10,7 +10,7 @@
 #include <Elvavena/Util/Runtime/ElvLogging.hpp>
 #include <Elvavena/Util/Runtime/ElvSettings.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
-#include <Haruka/Core/HrAudioScene.hpp>
+#include <Haruka/Advanced/HrAudioScene.hpp>
 #include <Haruka/IO/HrkWaveMetadata.hpp>
 #include <Lotte/Asset/LteAnimationMetadata.hpp>
 #include <Lotte/GFX/LteBezier.hpp>
@@ -363,24 +363,24 @@ TEST_CASE("Audio scene attenuates and pans voices around the listener", "[audio]
 	using namespace Hrk;
 	AudioScene scene;
 	ListenerPose pose;
-	pose.position = AudioVector { 0.0f, 0.0f, 0.0f };
-	pose.forward = AudioVector { 0.0f, 0.0f, -1.0f };
-	pose.up = AudioVector { 0.0f, 1.0f, 0.0f };
+	pose.position = glm::vec3 { 0.0f, 0.0f, 0.0f };
+	pose.forward = glm::vec3 { 0.0f, 0.0f, -1.0f };
+	pose.up = glm::vec3 { 0.0f, 1.0f, 0.0f };
 	scene.setListener(pose);
 	VoiceParameters params;
 	params.gain = 1.0f;
 	params.radius = 10.0f;
-	const std::uint64_t right = scene.playActorVoice(1u, 1u, AudioVector { 5.0f, 0.0f, 0.0f }, params);
+	const std::uint64_t right = scene.playActorVoice(1u, 1u, glm::vec3 { 5.0f, 0.0f, 0.0f }, params);
 	REQUIRE(right != 0u);
 	CHECK(scene.gainOf(right) == Catch::Approx(0.5f));
 	CHECK(scene.panOf(right) == Catch::Approx(1.0f));
-	const std::uint64_t left = scene.playActorVoice(2u, 1u, AudioVector { -5.0f, 0.0f, 0.0f }, params);
+	const std::uint64_t left = scene.playActorVoice(2u, 1u, glm::vec3 { -5.0f, 0.0f, 0.0f }, params);
 	CHECK(scene.panOf(left) == Catch::Approx(-1.0f));
 	CHECK(scene.gainOf(left) == Catch::Approx(0.5f));
-	CHECK(scene.moveActor(1u, AudioVector { 0.0f, 0.0f, 0.0f }));
+	CHECK(scene.moveActor(1u, glm::vec3 { 0.0f, 0.0f, 0.0f }));
 	CHECK(scene.gainOf(right) == Catch::Approx(1.0f));
 	CHECK(scene.panOf(right) == Catch::Approx(0.0f));
-	CHECK_FALSE(scene.moveActor(99u, AudioVector {}));
+	CHECK_FALSE(scene.moveActor(99u, glm::vec3 {}));
 	CHECK(scene.stopActor(1u) == 1u);
 	CHECK(scene.noteActorDestroyed(2u) == 1u);
 	CHECK(scene.voiceCount() == 0u);
@@ -395,28 +395,28 @@ TEST_CASE("Audio scene bounds and steals actor voices", "[audio][voices]")
 	quiet.priority = 0.0f;
 	VoiceParameters loud;
 	loud.priority = 5.0f;
-	CHECK(tiny.playActorVoice(0u, 1u, AudioVector {}) == 0u);
-	CHECK(tiny.playActorVoice(1u, 0u, AudioVector {}) == 0u);
-	const std::uint64_t first = tiny.playActorVoice(1u, 1u, AudioVector {}, quiet);
+	CHECK(tiny.playActorVoice(0u, 1u, glm::vec3 {}) == 0u);
+	CHECK(tiny.playActorVoice(1u, 0u, glm::vec3 {}) == 0u);
+	const std::uint64_t first = tiny.playActorVoice(1u, 1u, glm::vec3 {}, quiet);
 	REQUIRE(first != 0u);
-	const std::uint64_t second = tiny.playActorVoice(2u, 2u, AudioVector {}, loud);
+	const std::uint64_t second = tiny.playActorVoice(2u, 2u, glm::vec3 {}, loud);
 	REQUIRE(second != 0u);
 	CHECK(tiny.voiceCount() == 1u);
 	CHECK(tiny.voices().front().actor == 2u);
 	CHECK(second > first);
 	tiny.setMaxVoices(0u);
 	CHECK(tiny.voiceCount() == 0u);
-	CHECK(tiny.playActorVoice(3u, 3u, AudioVector {}) == 0u);
+	CHECK(tiny.playActorVoice(3u, 3u, glm::vec3 {}) == 0u);
 	AudioScene zero(0);
-	CHECK(zero.playActorVoice(1u, 1u, AudioVector {}) == 0u);
+	CHECK(zero.playActorVoice(1u, 1u, glm::vec3 {}) == 0u);
 	AudioScene scene;
 	VoiceParameters silent = quiet;
 	silent.radius = 0.0f;
-	const std::uint64_t s = scene.playActorVoice(5u, 1u, AudioVector { 1.0f, 0.0f, 0.0f }, silent);
+	const std::uint64_t s = scene.playActorVoice(5u, 1u, glm::vec3 { 1.0f, 0.0f, 0.0f }, silent);
 	CHECK(scene.gainOf(s) == 0.0f);
 	VoiceParameters far = quiet;
 	far.radius = 1.0f;
-	const std::uint64_t f = scene.playActorVoice(6u, 1u, AudioVector { 5.0f, 0.0f, 0.0f }, far);
+	const std::uint64_t f = scene.playActorVoice(6u, 1u, glm::vec3 { 5.0f, 0.0f, 0.0f }, far);
 	CHECK(scene.gainOf(f) == 0.0f);
 }
 

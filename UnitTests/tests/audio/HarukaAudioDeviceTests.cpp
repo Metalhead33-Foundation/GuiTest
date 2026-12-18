@@ -66,6 +66,18 @@ TEST_CASE("The graph API survives a device that has no stream", "[haruka][audio]
 	CHECK_NOTHROW(device.pause(false));
 	CHECK_NOTHROW(device.pause(true));
 	CHECK(device.isPaused());
+	// Reconnection policy is observable and adjustable even when there is no stream.
+	CHECK(device.autoReconnect());
+	device.setAutoReconnect(false);
+	CHECK_FALSE(device.autoReconnect());
+	device.setAutoReconnect(true);
+	CHECK(device.autoReconnect());
+	CHECK(device.stallTimeoutMilliseconds() == 1500u);
+	device.setStallTimeoutMilliseconds(10u);
+	CHECK(device.stallTimeoutMilliseconds() == 50u);
+	device.setStallTimeoutMilliseconds(750u);
+	CHECK(device.stallTimeoutMilliseconds() == 750u);
+	CHECK(device.reconnects() == 0u);
 }
 
 TEST_CASE("A named device is used as asked, or refused with a reason", "[haruka][audio]")
@@ -84,6 +96,10 @@ TEST_CASE("A named device is used as asked, or refused with a reason", "[haruka]
 		Hrk::PortAudioDevice device(48000, 2, 512, 999999);
 		CHECK_FALSE(device.isValid());
 		CHECK(std::strstr(device.errorMessage(), "999999") != nullptr);
+		// An explicit reconnect with nothing to reconnect to is a clean refusal.
+		CHECK_FALSE(device.reconnect());
+		CHECK_FALSE(device.isValid());
+		CHECK(device.reconnects() == 0u);
 	}
 }
 

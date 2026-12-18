@@ -544,6 +544,7 @@ SOURCES += \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \
     tests/audio/HarukaAudioDeviceTests.cpp \
+    tests/audio/HarukaEffectsAndSpatialTests.cpp \
     tests/audio/HarukaStreamerRingTests.cpp \
     tests/net/HttpTests.cpp \
     tests/euphemy/ImageLossyCodecTests.cpp \

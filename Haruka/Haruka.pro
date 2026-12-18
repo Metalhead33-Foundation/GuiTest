@@ -22,6 +22,8 @@ INCLUDEPATH += $$PWD/..
 DEFINES += MH_HARUKA_EXPORT
 # Avoid build errors with no files:
 SOURCES +=  \
+    Advanced/HrAudioScene.cpp \
+    Advanced/HrkDoppler.cpp \
     Core/HrkAmbisonicPanner.cpp \
     Core/HrkAudioError.cpp \
     Core/HrkMatrixPanner.cpp \
@@ -29,11 +31,13 @@ SOURCES +=  \
     Core/HrkProxyPlayable.cpp \
     Core/HrkResampler.cpp \
     Core/HrkSoundPlayer.cpp \
-    Core/HrAudioScene.cpp \
     IO/HrkWaveMetadata.cpp \
+    FX/HrkBiquadFilter.cpp \
     FX/HrkConvolver.cpp \
+    FX/HrkEcho.cpp \
     FX/HrkEffectSlot.cpp \
     FX/HrkImpulseGenerator.cpp \
+    FX/HrkReverb.cpp \
     IO/HrkModuleStreamer.cpp \
     IO/HrkPlaybackState.cpp \
     IO/HrkPlaybackStatePlayable.cpp \
@@ -43,6 +47,8 @@ SOURCES +=  \
     IO/HrkSoundSource.cpp \
     IO/HrkSoundStreamer.cpp
 HEADERS += \
+    Advanced/HrAudioScene.hpp \
+    Advanced/HrkDoppler.hpp \
     Core/HrkAmbisonicPanner.hpp \
     Core/HrkAudioError.hpp \
     Core/HrkAudioPacket.hpp \
@@ -52,16 +58,19 @@ HEADERS += \
     Core/HrkProxyPlayable.hpp \
     Core/HrkResampler.hpp \
     Core/HrkSoundPlayer.hpp \
-    Core/HrAudioScene.hpp \
     IO/HrkWaveMetadata.hpp \
     FX/HrkAudioEffect.hpp \
+    FX/HrkBiquadFilter.hpp \
     FX/HrkClampEffect.hpp \
     FX/HrkConvolver.hpp \
     FX/HrkCrushEffect.hpp \
+    FX/HrkEcho.hpp \
     FX/HrkEffectSlot.hpp \
     FX/HrkImpulseGenerator.hpp \
     FX/HrkImpulseResponse.hpp \
+    FX/HrkReverb.hpp \
     FX/HrkSampleLevelEffect.hpp \
+    Haruka.hpp \
     HarukaLib.hpp \
     IO/HrkModuleStreamer.hpp \
     IO/HrkPlaybackState.hpp \

@@ -72,14 +72,33 @@
  * A caller that knows better names one: `PortAudioDevice`'s `deviceIndex` or its
  * `preferredName` (a case-insensitive substring of the device name, e.g. `"Easy Effects Sink"`
  * or `"pulse"`), and `outputDeviceNames()` lists what there is to choose from.
+ *
+ * @section hrk_portaudio_reconnect Runtime device loss
+ *
+ * A stream can disappear after it was accepted: a USB sink is unplugged, a PipeWire/Pulse
+ * daemon restarts, or a driver simply stops calling back. PortAudio reports no callback for
+ * that, so a supervisor thread watches `Pa_IsStreamActive` and callback progress while the
+ * stream is meant to be running. A stopped stream, or one whose callback count has not
+ * advanced for `stallTimeoutMilliseconds` (default 1500 ms), is treated as lost.
+ *
+ * The supervisor closes the lost stream, rebuilds the same candidate policy without the
+ * lost sink first (auto selection may move to the next candidate; a named index prefers the
+ * same index and a preferred name re-resolves the matching names), verifies the replacement
+ * by waiting for a real callback, and resumes it if the device was running. `reconnects()`
+ * counts successful replacements. If no candidate works, `isValid()` becomes false,
+ * `errorMessage()` says why, and the supervisor keeps retrying while the device is still
+ * wanted; `pause(true)` stops both the stream and the retry loop. This machinery can be
+ * disabled with `setAutoReconnect(false)`; `reconnect()` performs one explicit attempt.
  */
 #include <Haruka/HarukaLib.hpp>
 #include <Haruka/Core/HrkAudioPacket.hpp>
 #include <Haruka/Core/HrkPlayable.hpp>
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 /** @brief PortAudio's own struct tag for the callback time info; forward declared. */
@@ -118,9 +137,29 @@ class MH_HARUKA_API PortAudioDevice
 {
 private:
 	/** @brief Stream handle; @c nullptr when the device is not valid. */
-	void* stream = nullptr;
+	std::atomic<void*> stream { nullptr };
 	/** @brief The graph this device pulls from; may be empty. */
 	sPlayable playable;
+	/** @brief True while a replacement stream is being verified (callbacks stay silent). */
+	std::atomic<bool> probing { false };
+	/** @brief True while the caller wants the stream running, including during reconnect retries. */
+	std::atomic<bool> desiredRunning { false };
+	/** @brief Serializes stream replacement and pause transitions. */
+	std::mutex controlMutex;
+	/** @brief Supervisor thread that notices device loss and reconnects. */
+	std::thread supervisorThread;
+	/** @brief Requests the supervisor thread to leave its loop. */
+	std::atomic<bool> supervisorStop { false };
+	/** @brief Configured index, or -1 for automatic selection. */
+	int requestedDeviceIndex = -1;
+	/** @brief Configured preferred name substring, or empty for automatic selection. */
+	std::string preferredDeviceName;
+	/** @brief Successful automatic/manual device replacements. */
+	std::atomic<unsigned long> reconnectCount { 0 };
+	/** @brief Whether device loss triggers automatic re-selection. */
+	std::atomic<bool> autoReconnectEnabled { true };
+	/** @brief Callback-stall threshold in milliseconds. */
+	std::atomic<unsigned int> stallTimeoutMs { 1500 };
 	/**
 	 * @brief Set while a caller holds the device lock (@ref lock).
 	 *
@@ -149,7 +188,7 @@ private:
 	 * Not necessarily the one that was requested: see the file block's device-selection
 	 * section. `-1` means no device answered, in which case @ref error says why.
 	 */
-	int chosenDevice = -1;
+	std::atomic<int> chosenDevice { -1 };
 	/** @brief `"name (host API)"` of @ref chosenDevice, for a host's start-up log. */
 	std::string deviceLabel;
 	/** @brief Why this device cannot be used; empty when it is valid. */
@@ -159,6 +198,25 @@ private:
 
 	/** @brief Fills @p frames frames of interleaved float samples under the lock. */
 	void pull(float* destination, uintptr_t frames) noexcept;
+	/** @brief Closes the current stream under @ref controlMutex. */
+	void closeStreamLocked() noexcept;
+	/**
+	 * @brief Rebuilds candidates and opens a verified replacement under @ref controlMutex.
+	 * @param startAfterOpen True when the replacement should be left running.
+	 * @param initial True during construction, when the callback counter is reset.
+	 * @return True when a stream was opened and verified.
+	 */
+	bool openReplacementLocked(bool startAfterOpen, bool initial);
+	/**
+	 * @brief Closes the current stream and attempts one replacement under @ref controlMutex.
+	 * @param startAfterOpen True when the replacement should be left running.
+	 * @return True when a replacement stream was opened.
+	 */
+	bool reconnectLocked(bool startAfterOpen);
+	/** @brief Starts the supervisor thread when a valid stream exists and none is running. */
+	void ensureSupervisorStarted() noexcept;
+	/** @brief Background loop that watches the active stream and reconnects on loss. */
+	void supervisorLoop() noexcept;
 
 public:
 	/**
@@ -189,7 +247,19 @@ public:
 	PortAudioDevice& operator=(PortAudioDevice&&) = delete;
 
 	/** @brief True when a stream is open and can be started. */
-	bool isValid() const noexcept { return stream != nullptr; }
+	bool isValid() const noexcept { return stream.load() != nullptr; }
+	/** @brief Whether device loss triggers automatic re-selection. */
+	bool autoReconnect() const noexcept { return autoReconnectEnabled.load(); }
+	/** @brief Enables or disables automatic re-selection after device loss. */
+	void setAutoReconnect(bool enabled) noexcept;
+	/** @brief Callback-stall threshold in milliseconds. */
+	unsigned int stallTimeoutMilliseconds() const noexcept { return stallTimeoutMs.load(); }
+	/** @brief Sets the callback-stall threshold; values below 50 ms are clamped to 50. */
+	void setStallTimeoutMilliseconds(unsigned int milliseconds) noexcept;
+	/** @brief Number of successful device replacements since construction. */
+	unsigned long reconnects() const noexcept { return reconnectCount.load(); }
+	/** @brief Attempts one explicit stream replacement; returns whether a stream is valid afterwards. */
+	bool reconnect();
 
 	/** @brief Why the device is not valid; empty when it is. */
 	const char* errorMessage() const noexcept { return error.c_str(); }
@@ -224,7 +294,7 @@ public:
 	uint16_t getSamples() const noexcept { return framesPerBuffer; }
 
 	/** @brief PortAudio index of the device that was chosen, or `-1` when none was. */
-	int deviceIndex() const noexcept { return chosenDevice; }
+	int deviceIndex() const noexcept { return chosenDevice.load(); }
 
 	/**
 	 * @brief `"name (host API)"` of the device that was chosen; empty when none was.
