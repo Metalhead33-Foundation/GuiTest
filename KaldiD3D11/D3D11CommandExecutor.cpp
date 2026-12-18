@@ -871,6 +871,19 @@ Kld::HalStatus CommandExecutor::resizeSwapchain(const Kld::OpResizeSwapchain& op
 	if (found == swapchains_.end()) {
 		return failInvalidHandle("swapchain", op.id);
 	}
+	for (std::uint32_t index = 0; index < op.imageBindingCount; ++index) {
+		const Kld::SwapchainImageBinding& binding = op.imageBindings[index];
+		if (binding.colorImage != 0 || binding.depthStencilImage != 0
+		    || binding.framebuffer != 0) {
+			return failUnsupported("D3D11 owns its back buffers; leave the swapchain image "
+					       "bindings zero");
+		}
+	}
+	// An explicit D3D11 swapchain is a validated view of the context's own DXGI swap chain, so
+	// resizing it resizes the real drawable and recreates the default target views.
+	if (op.width != 0 && op.height != 0 && !context_.resize(op.width, op.height)) {
+		return fail(Kld::HalStatusCode::SwapchainLost, "IDXGISwapChain::ResizeBuffers failed");
+	}
 	if (op.width != 0) {
 		found->second.width = op.width;
 	}

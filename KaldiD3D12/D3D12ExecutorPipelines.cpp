@@ -76,6 +76,15 @@ D3D12_PRIMITIVE_TOPOLOGY_TYPE topologyTypeFor(bool lines,
 void CommandExecutor::releasePipeline(PipelineObject& object) noexcept
 {
 	for (auto& entry : object.variants) {
+		retire(entry.second);
+	}
+	object.variants.clear();
+	retire(object.computeState);
+}
+
+void CommandExecutor::releasePipelineNow(PipelineObject& object) noexcept
+{
+	for (auto& entry : object.variants) {
 		releaseCom(entry.second);
 	}
 	object.variants.clear();

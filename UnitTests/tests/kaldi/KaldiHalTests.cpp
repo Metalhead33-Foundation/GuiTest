@@ -58,6 +58,28 @@ TEST_CASE("Detached capability snapshots report no usable limits", "[kaldi][capa
 	CHECK_FALSE(capabilities.supportsTessellation);
 }
 
+TEST_CASE("Default-constructed capability snapshots use portable fallbacks", "[kaldi][capabilities]")
+{
+	// Deliberately default-initialized rather than value-initialized: a backend that forgets to
+	// probe a field must still see the zero/false fallback, never indeterminate bytes.
+	Kld::HalCapabilities capabilities;
+	CHECK(capabilities.version.major == 1);
+	CHECK(capabilities.version.minor == 0);
+	CHECK(capabilities.maxTexture2DSize == 0);
+	CHECK(capabilities.maxSamples == 0);
+	CHECK(capabilities.maxFramesInFlight == 0);
+	CHECK(capabilities.compressedFormats == 0);
+	CHECK_FALSE(capabilities.supportsCompute);
+	CHECK_FALSE(capabilities.supportsIndirectDraw);
+	CHECK_FALSE(capabilities.supportsQueries);
+	CHECK_FALSE(capabilities.supportsReadback);
+	CHECK_FALSE(capabilities.supportsStorageResources);
+	CHECK_FALSE(capabilities.supportsMultisampleResolve);
+	CHECK_FALSE(capabilities.supportsExplicitSwapchains);
+	CHECK_FALSE(capabilities.supportsTessellation);
+	CHECK(capabilities.clipSpaceYAxis == Kld::ClipSpaceYAxis::Up);
+}
+
 TEST_CASE("The HAL 1.3 additions are additive only", "[kaldi][capabilities]")
 {
 	CHECK(Kld::KaldiHalVersion1_3.major == 1);

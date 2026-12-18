@@ -9,8 +9,9 @@
  * API surface itself (`D3D11_INPUT_ELEMENT_DESC`, `D3D11_MAP`,
  * `D3D11_SUBRESOURCE_DATA`).
  *
- * @note Windows-only. The consuming `.pro` compiles this translation unit inside
- * a `win32` scope, so Linux/macOS builds of the repository never see it.
+ * @note The consuming `.pro` compiles this translation unit inside a `win32` scope for
+ * shipping; on Linux it is compiled and exercised through DXVK Native as documented in
+ * `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #if __has_include(<d3d11.h>)
 #include <d3d11.h>

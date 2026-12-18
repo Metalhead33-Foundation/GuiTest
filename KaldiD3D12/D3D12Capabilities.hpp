@@ -21,17 +21,17 @@
  * | `supportsDebugLabels` | true (`BeginEvent`/`EndEvent` are core) |
  * | queries, readback, multisample resolve | always true (core D3D12) |
  *
- * @note Windows-only and **unverifiable in this repository** (`win32` scope of
- * `KaldiD3D12.pro`); written against the documented D3D12 API.
+ * @note `KaldiD3D12.pro` compiles the Windows-only translation unit in a `win32` scope;
+ * the probe is compiled and exercised headless on Linux through vkd3d-proton.
  */
 #if __has_include(<d3d12.h>)
 #include <d3d12.h>
-#include <D3DFeatureLevel.hpp>
 #elif __has_include(<directx/d3d12.h>)
 #include <directx/d3d12.h>
 #else
 #error "KaldiD3D12 needs <d3d12.h> from extern/directx-headers (or the Windows SDK)."
 #endif
+#include <D3DFeatureLevel.hpp>
 #include <Kaldi/KldHal.hpp>
 
 namespace D3D12 {
@@ -42,6 +42,12 @@ namespace D3D12 {
  * @return The probed snapshot, or `Kld::halCapabilitiesNone()` when @p device is null.
  */
 Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept;
+
+/**
+ * @brief Probes the Direct3D 12 feature-level report: one row per D3D feature.
+ * @param device Device to probe; null yields a table whose rows all read `NotExpressible`.
+ */
+D3D::FeatureTable probeFeatureReport(ID3D12Device* device) noexcept;
 
 }
 

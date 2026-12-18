@@ -2,13 +2,16 @@
 
 *Running our own D3D11 and D3D12 backends on Linux, through DXVK Native and vkd3d-proton*
 
-Status: measurement (revision 3 — 2026-12-09). Revision 2 adds §6: the Direct3D 11 **command
+Status: measurement (revision 4 — 2026-12-18). Revision 2 adds §6: the Direct3D 11 **command
 executor** runs under DXVK Native and reads its own framebuffer back. Revision 3 adds §7: the
 Direct3D 12 executor runs headless under vkd3d-proton through a PSO built from SPIR-V → HLSL →
 DXIL, and both executors now implement transform feedback, because the HAL grew the varying list
-that `CreateGeometryShaderWithStreamOutput` and `D3D12_STREAM_OUTPUT_DESC` need. Both results are
-reproducible with the commands in §4, and neither changes a line of shipping code — the harness
-lives in `/tmp`.
+that `CreateGeometryShaderWithStreamOutput` and `D3D12_STREAM_OUTPUT_DESC` need. Revision 4
+re-runs both probes with the swapchain and render-pass contract checks: D3D11 acquires, resizes
+and presents the real DXGI swapchain, D3D12 exercises the offscreen clear/load/dont-care path and
+explicit swapchain lifecycle, the D3D12 capability-probe compile error and executor-teardown leak
+were fixed, and D3D12 destroy commands now retire COM objects behind their frame fences. Both
+results are reproducible with the commands in §4, and the harness lives in `/tmp`.
 
 ## 1. Why this exists
 

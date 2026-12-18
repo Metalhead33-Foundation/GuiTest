@@ -8,8 +8,9 @@
  * D3D12 share them; this header contains only the parts that depend on the D3D12
  * API surface itself (`D3D12_INPUT_ELEMENT_DESC`, `D3D12_SUBRESOURCE_DATA`).
  *
- * @note Windows-only. The consuming `.pro` compiles this translation unit inside
- * a `win32` scope, so Linux/macOS builds of the repository never see it.
+ * @note The consuming `.pro` compiles this translation unit inside a `win32` scope for
+ * shipping; on Linux it is compiled and exercised headless through vkd3d-proton as
+ * documented in `docs/graphics/DIRECT3D_NATIVE.md`.
  * For WSL usage, `microsoft/DirectX-Headers` expects `<wsl/winadapter.h>` to be
  * included before `<directx/d3d12.h>`; that is a host-tooling concern of whoever
  * builds the backend, not something this header tries to guess.

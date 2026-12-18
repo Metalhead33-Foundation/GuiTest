@@ -230,8 +230,10 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 	capabilities.supportsReadback = true;
 	capabilities.supportsMultisampleResolve = true;
 	// Hull/domain stages, patch-list topology and `OpDrawPatches` all arrive with feature level
-	// 11_0; below that there is nothing for the tessellator to run on in this API.
-	capabilities.supportsTessellation = level >= D3D_FEATURE_LEVEL_11_0;
+	// 11_0; D3D12 devices are 11_0 or newer by definition, but read the queried level so the
+	// capability still follows the real device answer.
+	const D3D::FeatureLevel level = queryFeatureLevel(device);
+	capabilities.supportsTessellation = level >= D3D::FeatureLevel::Level11_0;
 	// Direct3D clip space matches OpenGL's: NDC +1 is the top of the framebuffer.
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Up;
 	// Explicit swapchains are a validated view of the context's own swap chain, exactly as in

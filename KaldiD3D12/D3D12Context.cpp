@@ -2,7 +2,8 @@
  * @file D3D12Context.cpp
  * @brief Implements D3D12Context.hpp.
  *
- * @warning Windows-only, not built by the Linux CI host.
+ * @note The shipping build gates this unit behind `win32`; the Linux validation harness
+ * compiles and runs it headless through vkd3d-proton.
  */
 #include "D3D12Context.hpp"
 #include "D3D12AbiShim.hpp"

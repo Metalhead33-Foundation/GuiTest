@@ -66,6 +66,30 @@ TEST_CASE("Handles are unique across every resource kind", "[kaldi][facade]")
 	CHECK(dispatcher.acquireId(Kld::ResourceHandleKind::Fence) == texture);
 }
 
+TEST_CASE("Worker dispatchers can share one handle pool", "[kaldi][facade]")
+{
+	Kld::HandleStorage<> shared;
+	Kld::CommandDispatcher<> first(shared);
+	Kld::CommandDispatcher<> second(shared);
+	const Kld::HandleId buffer = first.acquireId(Kld::ResourceHandleKind::Buffer);
+	const Kld::HandleId texture = second.acquireId(Kld::ResourceHandleKind::Texture);
+	CHECK(buffer != 0);
+	CHECK(texture != 0);
+	CHECK(buffer != texture);
+
+	// A proxy created on either worker takes its id from the shared pool, and destroying it
+	// returns that id to the same pool; the next acquisition from the other dispatcher reuses it.
+	Kld::HandleId proxyId = 0;
+	{
+		auto proxy = Kld::OopFacade::createBuffer(second, 16);
+		proxyId = proxy.id();
+		CHECK(proxyId != 0);
+		CHECK(proxyId != buffer);
+		CHECK(proxyId != texture);
+	}
+	CHECK(first.acquireId(Kld::ResourceHandleKind::Image) == proxyId);
+}
+
 TEST_CASE("The dispatcher records into the write buffer only", "[kaldi][facade]")
 {
 	Kld::CommandDispatcher<> dispatcher;
@@ -209,6 +233,59 @@ TEST_CASE("The swapchain proxy records its commands and its destroy", "[kaldi][f
 	CHECK(ops[2].opcode == Kld::Opcode::PresentSwapchain);
 	CHECK(ops[2].opt.opPresentSwapchain.imageIndex == 1);
 	CHECK(ops[3].opcode == Kld::Opcode::DestroySwapchain);
+}
+
+TEST_CASE("Render-pass metadata preserves load and store intent", "[kaldi][facade]")
+{
+	Kld::CommandDispatcher<> dispatcher;
+	Kld::RenderPassColorAttachment colors[2] {};
+	colors[0].colorAttachmentIndex = 0;
+	colors[0].loadOp = Kld::AttachmentLoadOp::Clear;
+	colors[0].storeOp = Kld::AttachmentStoreOp::Store;
+	colors[0].clearColor[0] = 0.25f;
+	colors[0].clearColor[1] = 0.5f;
+	colors[0].clearColor[2] = 0.75f;
+	colors[0].clearColor[3] = 1.0f;
+	colors[1].colorAttachmentIndex = 1;
+	colors[1].loadOp = Kld::AttachmentLoadOp::DontCare;
+	colors[1].storeOp = Kld::AttachmentStoreOp::DontCare;
+
+	Kld::RenderPassDescriptor descriptor {};
+	descriptor.framebuffer = 42;
+	descriptor.colorAttachments = colors;
+	descriptor.colorAttachmentCount = 2;
+	descriptor.depthStencilAttachment.enabled = true;
+	descriptor.depthStencilAttachment.depthLoadOp = Kld::AttachmentLoadOp::Load;
+	descriptor.depthStencilAttachment.depthStoreOp = Kld::AttachmentStoreOp::DontCare;
+	descriptor.depthStencilAttachment.stencilLoadOp = Kld::AttachmentLoadOp::DontCare;
+	descriptor.depthStencilAttachment.stencilStoreOp = Kld::AttachmentStoreOp::Store;
+	descriptor.depthStencilAttachment.clearDepth = 0.5f;
+	descriptor.depthStencilAttachment.clearStencil = 7;
+
+	{
+		auto pass = Kld::OopFacade::beginRenderPassScope(dispatcher, &descriptor);
+		CHECK(pass.isOpen());
+	}
+	dispatcher.getCommandBuffer().swapBuffers();
+	const std::vector<Kld::GfxOp> ops = readBufferOf(dispatcher);
+	REQUIRE(ops.size() == 2);
+	REQUIRE(ops[0].opcode == Kld::Opcode::BeginRenderPass);
+	const Kld::RenderPassDescriptor* recorded = ops[0].opt.opBeginRenderPass.descriptor;
+	REQUIRE(recorded == &descriptor);
+	CHECK(recorded->framebuffer == 42);
+	REQUIRE(recorded->colorAttachmentCount == 2);
+	CHECK(recorded->colorAttachments[0].loadOp == Kld::AttachmentLoadOp::Clear);
+	CHECK(recorded->colorAttachments[0].storeOp == Kld::AttachmentStoreOp::Store);
+	CHECK(recorded->colorAttachments[1].loadOp == Kld::AttachmentLoadOp::DontCare);
+	CHECK(recorded->colorAttachments[1].storeOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(recorded->depthStencilAttachment.enabled);
+	CHECK(recorded->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Load);
+	CHECK(recorded->depthStencilAttachment.depthStoreOp == Kld::AttachmentStoreOp::DontCare);
+	CHECK(recorded->depthStencilAttachment.stencilLoadOp == Kld::AttachmentLoadOp::DontCare);
+	CHECK(recorded->depthStencilAttachment.stencilStoreOp == Kld::AttachmentStoreOp::Store);
+	CHECK(recorded->depthStencilAttachment.clearDepth == 0.5f);
+	CHECK(recorded->depthStencilAttachment.clearStencil == 7u);
+	CHECK(ops[1].opcode == Kld::Opcode::EndRenderPass);
 }
 
 TEST_CASE("The render-pass scope brackets exactly once", "[kaldi][facade]")

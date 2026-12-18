@@ -466,7 +466,21 @@ private:
 	Kld::HalStatus buildComputePipeline(PipelineObject& object,
 					    const Kld::OpCreateComputePipeline& op);
 	void releasePipeline(PipelineObject& object) noexcept;
+	void releasePipelineNow(PipelineObject& object) noexcept;
 	void releaseTexture(TextureObject& object) noexcept;
+	/** @brief Defers a COM pointer until every in-flight frame fence has completed. */
+	template <typename T>
+	void retire(T*& object) noexcept
+	{
+		if (object != nullptr) {
+			retired_.push_back(static_cast<IUnknown*>(object));
+			object = nullptr;
+		}
+	}
+	/** @brief Releases retired COM objects once all submitted frame fences completed. */
+	void drainRetired() noexcept;
+	/** @brief Releases every retired COM object after a full queue drain. */
+	void releaseRetiredAll() noexcept;
 	Kld::HalStatus prepareDraw(PipelineObject*& object, bool lines, std::uint32_t patchControlPoints);
 	/** @brief Creates (and caches) the PSO for one attachment/state tuple. */
 	Kld::HalStatus buildPso(PipelineObject& object, const PipelineKey& key, ID3D12PipelineState*& pso);
@@ -543,6 +557,8 @@ private:
 	std::unordered_map<Kld::HandleId, FenceObject> fences_;
 	std::unordered_map<Kld::HandleId, QueryPoolObject> queryPools_;
 	std::unordered_map<Kld::HandleId, SwapchainObject> swapchains_;
+	/** @brief Destroyed COM objects waiting for the frame fences that may reference them. */
+	std::vector<IUnknown*> retired_;
 
 	struct VertexBindingState {
 		Kld::HandleId buffer = 0;

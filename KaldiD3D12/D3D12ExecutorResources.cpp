@@ -102,7 +102,7 @@ void mapAsReadTrampoline(const void* data, std::uint32_t size, void* userData)
 
 void CommandExecutor::releaseTexture(TextureObject& object) noexcept
 {
-	releaseCom(object.resource);
+	retire(object.resource);
 }
 
 Kld::HalStatus CommandExecutor::createBuffer(const Kld::OpCreateBufferObject& op)
@@ -167,7 +167,7 @@ Kld::HalStatus CommandExecutor::destroyBuffer(const Kld::OpDestroy& op)
 	if (indexBinding_.buffer == op.id) {
 		indexBinding_ = IndexBindingState {};
 	}
-	releaseCom(found->second.resource);
+	retire(found->second.resource);
 	buffers_.erase(found);
 	return Kld::HalOk;
 }
@@ -193,7 +193,7 @@ Kld::HalStatus CommandExecutor::resizeBuffer(const Kld::OpResizeBufferObject& op
 							 IID_PPV_ARGS(&resized)))) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "CreateCommittedResource(resize) failed");
 	}
-	releaseCom(object->resource);
+	retire(object->resource);
 	object->resource = resized;
 	object->size = op.size;
 	object->state = D3D12_RESOURCE_STATE_COMMON;

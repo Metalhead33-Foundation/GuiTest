@@ -50,11 +50,12 @@ one of five statuses:
 | `UnsupportedByDevice` | The level promises it, the live device refuses it | Take the fallback |
 | `NotExpressible` | No HAL command can ask for it, at any level | Never try it |
 
-`BackendPending` is what keeps `Supported` truthful while the executors land one command at a
-time: both Direct3D backends have a real capability probe and a real device, but no command
-executor yet, so every expressible row they *could* run reports `BackendPending` instead of
-claiming support. The level and device checks come first, because "your hardware is too old" is a
-more useful answer than "my translator is missing".
+`BackendPending` is what keeps `Supported` truthful while an executor lacks a command: both
+Direct3D backends now have real capability probes, devices and executors, so the rows they
+translate report `Supported`, while commands that still have no handler (for example D3D11 tile
+mapping or D3D12 mip generation/mesh shaders) stay `BackendPending` instead of claiming support.
+The level and device checks come first, because "your hardware is too old" is a more useful answer
+than "my translator is missing".
 
 The expressibility column is one `inline constexpr` table (`D3D::kFeatures`), so a command that
 lands in `Kaldi/KaldiOperation.hpp` flips a feature's answer in one place instead of four

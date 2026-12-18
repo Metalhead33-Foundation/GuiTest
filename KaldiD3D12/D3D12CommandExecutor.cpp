@@ -303,16 +303,16 @@ void CommandExecutor::releaseAll() noexcept
 		release(entry.second.resource);
 	}
 	for (auto& entry : textures_) {
-		releaseTexture(entry.second);
+		release(entry.second.resource);
 	}
 	for (auto& entry : images_) {
-		releaseTexture(entry.second);
+		release(entry.second.resource);
 	}
 	for (auto& entry : pipelines_) {
-		releasePipeline(entry.second);
+		releasePipelineNow(entry.second);
 	}
 	for (auto& entry : computePipelines_) {
-		releasePipeline(entry.second);
+		releasePipelineNow(entry.second);
 	}
 	for (auto& entry : fences_) {
 		release(entry.second.fence);
@@ -338,6 +338,7 @@ void CommandExecutor::releaseAll() noexcept
 	release(depthStencilHeap_);
 	release(renderTargetHeap_);
 	release(rootSignature_);
+	releaseRetiredAll();
 	buffers_.clear();
 	textures_.clear();
 	images_.clear();
@@ -354,6 +355,34 @@ void CommandExecutor::releaseAll() noexcept
 	boundFramebuffer_ = Kld::DefaultFramebuffer;
 	recording_ = false;
 	frameOpen_ = false;
+}
+
+void CommandExecutor::drainRetired() noexcept
+{
+	if (retired_.empty() || recording_) {
+		return;
+	}
+	for (std::size_t index = 0; index < frames_.size(); ++index) {
+		const FrameSlot& frame = frames_[index];
+		if (frame.fenceValue == 0) {
+			continue;
+		}
+		ID3D12Fence* frameFence = frameFences_[index];
+		if (frameFence != nullptr && frameFence->GetCompletedValue() < frame.fenceValue) {
+			return;
+		}
+	}
+	releaseRetiredAll();
+}
+
+void CommandExecutor::releaseRetiredAll() noexcept
+{
+	for (IUnknown* object : retired_) {
+		if (object != nullptr) {
+			object->Release();
+		}
+	}
+	retired_.clear();
 }
 
 Kld::HalStatus CommandExecutor::fail(Kld::HalStatusCode code, std::string message)
@@ -509,7 +538,11 @@ Kld::HalStatus CommandExecutor::submitCurrent(bool waitForCompletion)
 	if (!waitForCompletion) {
 		return Kld::HalOk;
 	}
-	return waitForSlot(frame);
+	const Kld::HalStatus waited = waitForSlot(frame);
+	if (waited.ok()) {
+		drainRetired();
+	}
+	return waited;
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE CommandExecutor::rangeStart(std::uint32_t frameSlot,
@@ -651,6 +684,7 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	if (context_.device() == nullptr || context_.commandQueue() == nullptr) {
 		return fail(Kld::HalStatusCode::InitializationFailed, "the D3D12 device is not usable");
 	}
+	drainRetired();
 	if (commands.empty()) {
 		return Kld::HalOk;
 	}
@@ -1198,6 +1232,10 @@ Kld::HalStatus CommandExecutor::createSwapchain(const Kld::OpCreateSwapchain& op
 		return fail(Kld::HalStatusCode::InvalidCommand, "swapchain handle is already in use");
 	}
 	const Kld::SwapchainDescriptor& descriptor = *op.descriptor;
+	if (descriptor.colorFormat == Kld::TextureFormat::INVALID) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the swapchain descriptor needs a color format");
+	}
 	if (descriptor.nativeSurface != nullptr) {
 		return failUnsupported("D3D12 presents through the context's own swap chain; pass a null "
 				       "native surface");
@@ -1214,6 +1252,9 @@ Kld::HalStatus CommandExecutor::createSwapchain(const Kld::OpCreateSwapchain& op
 					 : static_cast<std::uint16_t>(context_.width());
 	object.height = descriptor.height != 0 ? descriptor.height
 					  : static_cast<std::uint16_t>(context_.height());
+	if (object.width == 0 || object.height == 0) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "the swapchain extent is zero");
+	}
 	object.presentMode = descriptor.presentMode;
 	swapchains_.emplace(op.id, object);
 	return Kld::HalOk;
@@ -1251,6 +1292,27 @@ Kld::HalStatus CommandExecutor::resizeSwapchain(const Kld::OpResizeSwapchain& op
 	const auto found = swapchains_.find(op.id);
 	if (found == swapchains_.end()) {
 		return failInvalidHandle("swapchain", op.id);
+	}
+	for (std::uint32_t index = 0; index < op.imageBindingCount; ++index) {
+		const Kld::SwapchainImageBinding& binding = op.imageBindings[index];
+		if (binding.colorImage != 0 || binding.depthStencilImage != 0
+		    || binding.framebuffer != 0) {
+			return failUnsupported("D3D12 owns its back buffers; leave the swapchain image "
+					       "bindings zero");
+		}
+	}
+	// An explicit D3D12 swapchain is a validated view of the context's own DXGI swap chain, so
+	// resizing it resizes the real drawable and recreates the back-buffer views.
+	if (op.width != 0 && op.height != 0) {
+		const Kld::HalStatus waited = submitCurrent(true);
+		if (!waited.ok()) {
+			return waited;
+		}
+		if (!context_.resize(op.width, op.height)) {
+			return fail(Kld::HalStatusCode::SwapchainLost,
+				    "IDXGISwapChain::ResizeBuffers failed");
+		}
+		backBufferState_ = D3D12_RESOURCE_STATE_COMMON;
 	}
 	if (op.width != 0) {
 		found->second.width = op.width;
@@ -1425,7 +1487,7 @@ Kld::HalStatus CommandExecutor::destroyFence(const Kld::OpDestroyFence& op)
 	if (found == fences_.end()) {
 		return failInvalidHandle("fence", op.id);
 	}
-	release(found->second.fence);
+	retire(found->second.fence);
 	fences_.erase(found);
 	return Kld::HalOk;
 }
@@ -1527,8 +1589,8 @@ Kld::HalStatus CommandExecutor::destroyQueryPool(const Kld::OpDestroyQueryPool& 
 	if (found == queryPools_.end()) {
 		return failInvalidHandle("query pool", op.id);
 	}
-	release(found->second.readback);
-	release(found->second.heap);
+	retire(found->second.readback);
+	retire(found->second.heap);
 	queryPools_.erase(found);
 	return Kld::HalOk;
 }

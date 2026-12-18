@@ -43,10 +43,12 @@ Device::Device(const Kld::SystemWindowInfo& window)
 Device::~Device()
 {
 #ifdef _WIN32
-	// `Context` is only defined in a Windows translation unit, so the delete has
-	// to live in the platform-specific branch.
+	// The executor holds command lists, heaps and views into the device the context owns, so it
+	// must be destroyed before the context, just like the Direct3D 11 device.
+	delete executor_;
 	delete context_;
 #endif
+	executor_ = nullptr;
 	context_ = nullptr;
 }
 
