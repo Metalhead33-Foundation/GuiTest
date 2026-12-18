@@ -95,6 +95,9 @@
 [[vk::binding(27, 0)]] Texture2D<float4> specularTexture : register(t27);
 [[vk::binding(28, 0)]] Texture2D<float4> specularColourTexture : register(t28);
 [[vk::binding(29, 0)]] Texture2D<float4> multiscatterColourTexture : register(t29);
+// The detail layer: a tiling linear multiplier over the base albedo (slot 19 in the uv rows).
+// The pass binds a 1x1 white fallback when the material has none, so sampling it is always safe.
+[[vk::binding(30, 0)]] Texture2D<float4> detailTexture : register(t30);
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
@@ -111,8 +114,9 @@ struct MaterialSurfaceConstants {
     float4 surface;       // x ior, y dispersion
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
-    float4 uvRow0[19];    // per slot: a, b, offset x, texCoord set
-    float4 uvRow1[19];    // per slot: c, d, offset y, unused
+    float4 detail;        // x strength, y tiling scale, z/w reserved
+    float4 uvRow0[20];    // per slot: a, b, offset x, texCoord set
+    float4 uvRow1[20];    // per slot: c, d, offset y, unused
 };
 [[vk::binding(3, 0)]] cbuffer MaterialSurface : register(b3) { MaterialSurfaceConstants materialSurface; };
 
@@ -520,6 +524,18 @@ FragmentOutput main(VsOutput input) {
         uvFor(0u, input.uv, input.uv1));
     const float3 baseAlbedo = srgbToLinear(baseSample.rgb);
     float3 albedo = saturate(surface.baseColour.rgb * baseAlbedo * input.colour.rgb);
+    // Detail layer: `albedo * mix(1, max(sample, 0), strength)` - the CPU reference is
+    // `Lotte::Material::blendDetail`, and the UVs are the slot-19 transform times the scale
+    // (`detailUv`). The sample is a linear multiplier, never sRGB-decoded; strength 0 skips it
+    // and the white fallback changes nothing, so a material without a detail map is untouched.
+    const float detailStrength = saturate(materialSurface.detail.x);
+    if (detailStrength > 0.0) {
+        const float2 detailCoordinates = uvFor(19u, input.uv, input.uv1)
+            * materialSurface.detail.y;
+        const float3 detailSample = max(detailTexture.Sample(materialSampler,
+            detailCoordinates).rgb, 0.0);
+        albedo *= lerp(float3(1.0, 1.0, 1.0), detailSample, detailStrength);
+    }
     const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment
     // must not shade or write. `w` of surfaceParameters is the cutoff; `flags.y` enables the test.

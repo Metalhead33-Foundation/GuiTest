@@ -128,7 +128,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 10> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -138,10 +138,11 @@ constexpr std::array<NameEntry<MaterialFeature>, 10> kMaterialFeatures { {
 	{ "dispersion", MaterialFeature::Dispersion },
 	{ "specular", MaterialFeature::Specular },
 	{ "ior", MaterialFeature::Ior },
-	{ "scatter", MaterialFeature::Scatter }
+	{ "scatter", MaterialFeature::Scatter },
+	{ "detail", MaterialFeature::Detail }
 } };
 
-constexpr std::array<NameEntry<TextureSlot>, 26> kTextureSlots { {
+constexpr std::array<NameEntry<TextureSlot>, 27> kTextureSlots { {
 	{ "baseColour", TextureSlot::BaseColour },
 	{ "metallicRoughness", TextureSlot::MetallicRoughness },
 	{ "normal", TextureSlot::Normal },
@@ -161,6 +162,7 @@ constexpr std::array<NameEntry<TextureSlot>, 26> kTextureSlots { {
 	{ "specular", TextureSlot::Specular },
 	{ "specularColour", TextureSlot::SpecularColour },
 	{ "multiscatterColour", TextureSlot::MultiscatterColour },
+	{ "detail", TextureSlot::Detail },
 	{ "ambient", TextureSlot::Ambient },
 	{ "shininess", TextureSlot::Shininess },
 	{ "opacity", TextureSlot::Opacity },
@@ -170,7 +172,7 @@ constexpr std::array<NameEntry<TextureSlot>, 26> kTextureSlots { {
 	{ "unknown", TextureSlot::Unknown }
 } };
 
-constexpr std::array<std::string_view, 26> kTextureSlotContracts { {
+constexpr std::array<std::string_view, 27> kTextureSlotContracts { {
 	"RGBA sRGB base colour (R,G,B colour, A opacity)",
 	"G roughness, B metallic (R/A unused)",
 	"RGB tangent-space normal",
@@ -190,6 +192,7 @@ constexpr std::array<std::string_view, 26> kTextureSlotContracts { {
 	"A specular factor",
 	"RGB sRGB specular colour",
 	"RGB sRGB scattered transmission colour",
+	"RGB linear multiplier over the base colour (white is identity)",
 	"RGB ambient colour (legacy)",
 	"R glossiness / Phong specular exponent (legacy)",
 	"A opacity (legacy)",

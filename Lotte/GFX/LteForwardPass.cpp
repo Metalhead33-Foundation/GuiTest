@@ -47,7 +47,8 @@ bool sameMaterialSurface(const MaterialSurfaceUniforms& left,
 		  left.transmission == right.transmission && left.attenuation == right.attenuation &&
 		  left.iridescence == right.iridescence && left.anisotropy == right.anisotropy &&
 		  left.specular == right.specular && left.surface == right.surface &&
-		  left.scatter == right.scatter && left.features == right.features)) {
+		  left.scatter == right.scatter && left.features == right.features &&
+		  left.detail == right.detail)) {
 		return false;
 	}
 	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
@@ -101,7 +102,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 30> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 31> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -158,6 +159,8 @@ struct ForwardPass::Layout {
 		Kld::SampledTextureBindingLayout { 27, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 28, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 29, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
+		// The detail layer's multiplier (`[[vk::binding(30, 0)]]`), sampled with `materialSampler`.
+		Kld::SampledTextureBindingLayout { 30, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 7> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
@@ -217,6 +220,7 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, 0.0f);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
+	values.detail = glm::fvec4(material.detail.strength, material.detail.scale, 0.0f, 0.0f);
 	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
 		const Material::TextureBinding& binding = material.textures[slot];
 		float scaleX = 1.0f;
@@ -634,6 +638,10 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 			{ .opBindTexture = { 17u + slot, extensionMaps[slot],
 								 Kld::TextureBindingType::Texture2D } } });
 	}
+	// Detail layer (slot 30): white when the material has none, which is the blend's identity.
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 30u, whiteTexture(textures.detail),
+							 Kld::TextureBindingType::Texture2D } } });
 	// Environment cubemap (slot 10) and its sampler (slot 6). A zero handle binds the pass's
 	// black cube; `environmentParameters.x` selects the fallback term, so the fetch is still valid.
 	const Kld::HandleId environment = environmentTexture_ != 0

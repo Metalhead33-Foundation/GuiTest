@@ -116,6 +116,7 @@ Surface directives:
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
 | `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
+| `detail "<path>" <scale> [<strength>]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -291,12 +292,15 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
 1. **Named texture slots.** `TextureSlot` has one entry per glTF extension map and channel
    contract (clearcoat intensity/roughness/normal, sheen colour/roughness, transmission,
    thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour,
-   multiscatter colour plus the seven legacy slots `ambient`, `shininess`, `opacity`,
-   `displacement`, `lightmap`, `reflection`, `unknown`), with `TextureSlotCount = 26`
-   (the first `MaterialUniformSlotCount = 19` are the forward-pass uniform slots), name tables and
+   multiscatter colour, `detail` - the tiling linear multiplier over the base colour, white is
+   identity - plus the seven legacy slots `ambient`, `shininess`, `opacity`,
+   `displacement`, `lightmap`, `reflection`, `unknown`), with `TextureSlotCount = 27`
+   (the first `MaterialUniformSlotCount = 20` are the forward-pass uniform slots), name tables and
    `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
    `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
-   `MaterialSurfaceUniforms`.
+   `MaterialSurfaceUniforms`; `detail` (slot 19) is bound at sampled-texture slot 30 and its
+   strength/scale travel in `MaterialSurfaceUniforms::detail` (`x`/`y`), blended by
+   `lambert.frag.hlsl` with the same formula as `Lotte::Material::blendDetail`.
 2. **Texture authoring directives.** `textureSlot <slot> { texture ...; sampler ...; texCoord n;
    uvTransform offsetX offsetY scaleX scaleY rotation; factor f; }` binds a path, sampler, UV
    transform, coordinate set and factor to a named slot; `resolveTexturePaths()` resolves slot

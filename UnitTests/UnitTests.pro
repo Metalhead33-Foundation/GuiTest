@@ -581,6 +581,7 @@ SOURCES += \
     tests/audio/SoundPlaybackTests.cpp \
     tests/elvavena/StreamBufferTests.cpp \
     tests/graphics/materials/SurfaceScriptTests.cpp \
+    tests/graphics/materials/DetailMapTests.cpp \
     tests/text/TextRenderingTests.cpp \
     tests/gui/theming/ThemeDefinitionTests.cpp \
     tests/gui/theming/ThemeAppearanceTests.cpp \

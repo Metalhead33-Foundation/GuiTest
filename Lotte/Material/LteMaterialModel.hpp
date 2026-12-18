@@ -55,6 +55,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
+#include <Lotte/Material/LteDetail.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include <glm/glm.hpp>
 #include <array>
@@ -124,6 +125,7 @@ enum class TextureSlot : std::uint8_t {
 	Specular,           ///< `KHR_materials_specular` `specularTexture`; A factor.
 	SpecularColour,     ///< `KHR_materials_specular` `specularColorTexture`; sRGB RGB.
 	MultiscatterColour, ///< `KHR_materials_scatter` `multiscatterColorTexture`; sRGB RGB.
+	Detail,             ///< Tiling high-frequency multiplier over the base colour; RGB, white identity.
 	Ambient,            ///< Legacy ambient texture stack (`aiTextureType_AMBIENT`).
 	Shininess,          ///< Legacy glossiness/specular-exponent texture stack.
 	Opacity,            ///< Legacy opacity texture stack.
@@ -134,16 +136,16 @@ enum class TextureSlot : std::uint8_t {
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 26;
+inline constexpr std::size_t TextureSlotCount = 27;
 
 /**
  * @brief Number of leading @ref TextureSlot entries the forward shader's uniform block carries.
  *
- * The first 19 slots (the glTF PBR set) map to the forward-pass uniform rows and bindings; the
- * seven legacy slots after them are carried by the material model and `.lss`, and a future pass
- * can bind them without changing the existing layout.
+ * The first 20 slots (the glTF PBR set plus @ref TextureSlot::Detail) map to the forward-pass
+ * uniform rows and bindings; the seven legacy slots after them are carried by the material model
+ * and `.lss`, and a future pass can bind them without changing the existing layout.
  */
-inline constexpr std::size_t MaterialUniformSlotCount = 19;
+inline constexpr std::size_t MaterialUniformSlotCount = 20;
 
 /** @brief Name of one @ref TextureSlot; the inverse of @ref parseTextureSlot. */
 MH_LOTTE_API std::string_view textureSlotName(TextureSlot slot);
@@ -253,7 +255,8 @@ enum class MaterialFeature : std::uint32_t {
 	Dispersion = 1u << 6,   ///< `KHR_materials_dispersion`: per-wavelength IOR, so refraction separates.
 	Specular = 1u << 7,     ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
 	Ior = 1u << 8,          ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
-	Scatter = 1u << 9       ///< `KHR_materials_scatter`: thin-surface multiscatter transmission tint.
+	Scatter = 1u << 9,      ///< `KHR_materials_scatter`: thin-surface multiscatter transmission tint.
+	Detail = 1u << 10       ///< A detail texture is bound over the base colour (`TextureSlot::Detail`).
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -270,7 +273,8 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Dispersion) |
 	static_cast<MaterialFeatures>(MaterialFeature::Specular) |
 	static_cast<MaterialFeatures>(MaterialFeature::Ior) |
-	static_cast<MaterialFeatures>(MaterialFeature::Scatter);
+	static_cast<MaterialFeatures>(MaterialFeature::Scatter) |
+	static_cast<MaterialFeatures>(MaterialFeature::Detail);
 
 /// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
 MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
@@ -793,6 +797,8 @@ struct MaterialDescription {
 	float specularFactor = 1.0f;
 	/// @brief Dielectric F0 colour, white is the IOR-derived default.
 	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Detail layer strength and tiling multiplier; the texture is @ref TextureSlot::Detail.
+	DetailSettings detail {};
 
 	/**
 	 * @brief Every surface feature whose parameters are actually in play.
@@ -821,6 +827,9 @@ struct MaterialDescription {
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Specular);
 		if (ior != 1.5f)
 			mask |= static_cast<MaterialFeatures>(MaterialFeature::Ior);
+		if (detail.strength > 0.0f
+			&& textures[static_cast<std::size_t>(TextureSlot::Detail)].isBound())
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Detail);
 		return mask;
 	}
 

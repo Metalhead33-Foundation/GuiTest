@@ -203,6 +203,10 @@ struct SurfaceScript {
 	float scatterAnisotropy = 0.0f;
 	/// @brief Parallax/displacement height scale; `0` is flat.
 	float heightScale = 0.0f;
+	/// @brief Detail layer strength in `[0, 1]`; `0` disables the layer.
+	float detailStrength = 0.5f;
+	/// @brief Detail layer tiling multiplier, relative to the base UVs; positive.
+	float detailScale = 8.0f;
 
 	/**
 	 * @brief Returns the index of a texture path, appending it when it is new.

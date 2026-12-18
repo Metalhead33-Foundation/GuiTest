@@ -730,6 +730,28 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 			return;
 		return;
 	}
+	if (matches(tokens[0], options, "detail")) {
+		// `detail "<texture>" <scale> [<strength>]`: the detail layer's tiling multiplier and
+		// strength. The texture goes into the named slot so a `textureSlot detail` block can still
+		// carry a sampler, uvTransform or texCoord for the detail UVs.
+		if (!need(2))
+			return;
+		float scale = script.detailScale;
+		if (!number(1, scale))
+			return;
+		if (scale <= 0.0f) {
+			fail("detail scale must be positive");
+			return;
+		}
+		float strength = script.detailStrength;
+		if (arguments.size() >= 3 && !number(2, strength))
+			return;
+		script.textures[static_cast<std::size_t>(TextureSlot::Detail)].texture =
+			script.addTexturePath(arguments[0].text);
+		script.detailScale = scale;
+		script.detailStrength = std::clamp(strength, 0.0f, 1.0f);
+		return;
+	}
 	if (matches(tokens[0], options, "scatter")) {
 		if (!need(1) || !number(0, script.scatterStrength))
 			return;
@@ -1549,6 +1571,8 @@ material.scatterStrength = script.scatterStrength;
 material.multiscatterColourFactor = script.multiscatterColourFactor;
 material.scatterAnisotropy = script.scatterAnisotropy;
 	material.heightScale = script.heightScale;
+	material.detail.strength = script.detailStrength;
+	material.detail.scale = script.detailScale;
 	material.ambientColour = script.ambientColour;
 	material.specularColour = script.specularColour;
 	material.transparentColour = script.transparentColour;
@@ -1727,6 +1751,22 @@ void writeTextureSlot(std::ostream& output, const SurfaceScript& script, Texture
 bool slotBindingHasContent(const TextureBinding& binding) noexcept
 {
 	return binding.isBound() || binding.sampler.has_value() || binding.texCoord != 0 ||
+		   binding.transform.enabled || binding.factor != 1.0f || binding.stack != 0 ||
+		   binding.op != TextureOp::Multiply || binding.mapping != TextureMapping::Uv ||
+		   binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f) || binding.flags != 0;
+}
+
+/**
+ * @brief True when a named-slot binding carries anything besides its texture path.
+ * @param binding Binding to inspect.
+ * @return True when a sampler, texCoord, transform or legacy metadata is set.
+ *
+ * The detail slot's path is written by the `detail` directive; this tells the writer whether a
+ * `textureSlot detail` block is still needed for the rest.
+ */
+bool slotBindingHasMetadata(const TextureBinding& binding) noexcept
+{
+	return binding.sampler.has_value() || binding.texCoord != 0 ||
 		   binding.transform.enabled || binding.factor != 1.0f || binding.stack != 0 ||
 		   binding.op != TextureOp::Multiply || binding.mapping != TextureMapping::Uv ||
 		   binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f) || binding.flags != 0;
@@ -2008,8 +2048,20 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (script.heightScale != 0.0f)
 		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
+	const std::size_t detailSlot = static_cast<std::size_t>(TextureSlot::Detail);
+	const TextureBinding& detailBinding = script.textures[detailSlot];
+	if (detailBinding.isBound()) {
+		output << "\tdetail \"" << pathOf(script, detailBinding.texture) << "\" "
+			   << formatFloat(script.detailScale);
+		if (script.detailStrength != 0.5f)
+			output << ' ' << formatFloat(script.detailStrength);
+		output << '\n';
+	}
 	for (std::size_t index = 0; index < script.textures.size(); ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
+		if (slot == TextureSlot::Detail && script.textures[index].isBound()
+			&& !slotBindingHasMetadata(script.textures[index]))
+			continue; // the `detail` line above already carries the path
 		if (slotBindingHasContent(script.textures[index]))
 			writeTextureSlot(output, script, slot, script.textures[index], false);
 	}

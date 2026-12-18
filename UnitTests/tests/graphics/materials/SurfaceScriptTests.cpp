@@ -703,6 +703,8 @@ TEST_CASE("A complete SurfaceScript survives the .lss round trip", "[material][s
 	original.multiscatterColourFactor = glm::vec3(0.5f, 0.6f, 0.7f);
 	original.scatterAnisotropy = 0.2f;
 	original.heightScale = -0.05f;
+	original.detailStrength = 0.25f;
+	original.detailScale = 4.0f;
 
 	for (std::size_t index = 0; index < TextureSlotCount; ++index) {
 		const auto slot = static_cast<TextureSlot>(index);
@@ -843,6 +845,8 @@ TEST_CASE("A complete SurfaceScript survives the .lss round trip", "[material][s
 	CHECK(first.multiscatterColourFactor == original.multiscatterColourFactor);
 	CHECK(first.scatterAnisotropy == original.scatterAnisotropy);
 	CHECK(first.heightScale == original.heightScale);
+	CHECK(first.detailStrength == original.detailStrength);
+	CHECK(first.detailScale == original.detailScale);
 	CHECK(first.texturePaths == original.texturePaths);
 	for (std::size_t index = 0; index < TextureSlotCount; ++index)
 		CHECK(sameBinding(original.textures[index], first.textures[index], original.texturePaths,
