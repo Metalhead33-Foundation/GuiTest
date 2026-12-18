@@ -495,6 +495,8 @@ SOURCES += \
     tests/gui/input/GuiFocusTests.cpp \
     tests/gui/widgets/GuiListSelectionTests.cpp \
     tests/gui/widgets/GuiListViewTests.cpp \
+    tests/gui/widgets/GuiGridTests.cpp \
+    tests/gui/widgets/GuiGridEditTests.cpp \
     tests/gui/widgets/GuiMenuTests.cpp \
     tests/gui/layout/GuiSplitterTests.cpp \
     tests/gui/widgets/GuiToolTipTests.cpp \

@@ -132,6 +132,7 @@ SOURCES += \
     Gui/Models/LteItemModel.cpp \
     Gui/Models/LteProxyModel.cpp \
     Gui/Controls/LteListView.cpp \
+    Gui/Controls/LteGrid.cpp \
     Gui/Controls/LteMenu.cpp \
     Gui/Controls/LteMenuMergeCoordinator.cpp \
     Gui/Controls/LteMenuCommandRouter.cpp \
@@ -279,6 +280,7 @@ HEADERS += \
     Gui/Core/LteFocusRouter.hpp \
     Gui/Controls/LteListBox.hpp \
     Gui/Controls/LteListView.hpp \
+    Gui/Controls/LteGrid.hpp \
     Gui/Controls/LteMenu.hpp \
     Gui/Controls/LteMenuMergeCoordinator.hpp \
     Gui/Controls/LteMenuCommandRouter.hpp \

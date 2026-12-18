@@ -846,14 +846,57 @@ pass while it does.
   - colour and decorations do not invalidate a measurement. Eviction is FIFO and bounded; capacity
   zero disables it. The Sandbox scene wraps its host measurer in it.
 
+## 18. The grid is a rectangle of cells, not a list of rows
+
+`ListView` is a `ListBox` whose rows happen to have columns: its selection is a row, its editing
+does not exist and its rows are its own. A grid differs in exactly the places that matter to a
+form or an editor - the selection is addressed by `(row, column)`, a cell can be edited, and rows
+or columns can be pinned while the rest scrolls - so `Grid` (`LteGrid.hpp`) is its own control on
+the same `AbstractItemModel` stack rather than a fourth row engine.
+
+The 1.0 subset is deliberately bounded (the study's §6.1(4) scope decision):
+
+- **Virtual by construction.** One model; `rowCount`/`columnCount`/`index`/`data`/`flags`/
+  `headerData` are asked only for the cells and captions in view. There is no vector-backed row
+  setter; `StringTableModel` is that model.
+- **Cell addressing.** `GridCell {row, column}`, `GridRange` (normalised inclusive rectangle),
+  `cellRect`, `headerRect`, `cellAt`, `cellIndex`, `cellText`. These are the hooks an
+  accessibility adapter will map when the accessibility contract (item 4) lands.
+- **Selection.** `SelectionMode` from `ListBox`: `NoSelection`, `One` (the current cell) and
+  `MultiExtended` (a rectangle from the anchor to the current cell; Shift+click, Shift+arrows,
+  drag). `MultiSimple` behaves as `One` in 1.0. With a proxy model the current and anchor cells
+  remember their source indexes, so a sort or filter reset keeps them on the same item while it
+  is visible.
+- **Keyboard and pointer.** Arrows, Home/End (Control goes to the grid corner), PageUp/PageDown
+  by the visible rows, Shift extends, Enter edits/commits, Escape cancels, Control+C/V use the
+  host clipboard; a press selects, a double click edits, the wheel scrolls three non-frozen rows.
+- **Editing and validation.** An owned `TextInput` overlays the cell; `beginEdit()` requires
+  `ItemFlag::Editable`, starts from `ItemRole::Edit` and selects the whole value. `commitEdit()`
+  runs the optional validator, then `setData(..., Edit)`; either refusal keeps editing, stores
+  `lastEditError()` and emits `editRejected`. A model reset cancels an edit. `insertText()` is
+  the host's text route; a scene that only knows `TextInput` forwards typed text to it.
+- **Clipboard.** `copySelection(includeHeaders)` builds TSV (optional header line) and calls the
+  host writer; `pasteText`/`pasteFromClipboard` write from the selection's top-left corner and
+  skip non-editable or out-of-range cells. Tabs/newlines inside a cell are not escaped in 1.0.
+- **Sorting.** `sortByColumn()` toggles and configures an installed `SortFilterProxyModel`; a
+  header press calls it. Without a proxy the state is recorded and announced, not applied.
+- **Geometry.** Header band, uniform `rowHeight`, per-column widths, `autoSizeColumn()` over the
+  header and visible rows through the host `TextMeasurer`, frozen rows/columns with separators,
+  and `topRow`/`leftColumn` scrolling only the unfrozen bands. Cells are clamped to the widget so
+  a partially visible edge cell cannot paint outside it.
+
+Deferred and recorded: variable row heights, column reordering, cell types beyond text,
+Ctrl-toggle disjoint selection, row/column selection modes, styled header sort arrows, themed
+skins (`ThemeElement::TableView`/`TableHeader` already exist), and the accessibility adapter.
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
   `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
   `LteFlowLayout.hpp`, `LteTableLayout.hpp`, `LteLayoutTransaction.hpp`, `LteTextMeasureCache.hpp`,
-  `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp` -
-  the declarations this note describes.
+  `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp`,
+  `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,
