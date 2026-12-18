@@ -20,7 +20,23 @@ struct X11Clipboard::Impl {
 	Atom textPlain = 0;
 	Atom property = 0;
 	ClipboardPayload payload;
+	ClipboardPayload dragPayload;
 	std::unordered_map<std::string, Atom> formatAtoms;
+	Atom xdndSelection = 0, xdndAwareAtom = 0, xdndEnter = 0, xdndPosition = 0;
+	Atom xdndStatus = 0, xdndLeave = 0, xdndDrop = 0, xdndFinished = 0;
+	Atom xdndActionCopy = 0, xdndActionMove = 0, xdndActionLink = 0;
+	Atom utf8Mime = 0;
+	bool dragging = false;
+	bool dragAccepted = false;
+	bool dragPositionSent = false;
+	bool dragDropped = false;
+	::Window dragTarget = 0;
+	int dragRootX = 0;
+	int dragRootY = 0;
+	std::uint8_t dragAllowed = 0;
+	unsigned long dragAction = 0;
+	std::chrono::steady_clock::time_point dragStarted {};
+	std::chrono::steady_clock::time_point dragDropMoment {};
 
 	Atom atom(const char* name) const
 	{
@@ -46,6 +62,7 @@ struct X11Clipboard::Impl {
 	}
 	void serve(XSelectionRequestEvent& request)
 	{
+		const ClipboardPayload& active = request.selection == xdndSelection ? dragPayload : payload;
 		XSelectionEvent notify {};
 		notify.type = SelectionNotify;
 		notify.display = display;
@@ -60,7 +77,7 @@ struct X11Clipboard::Impl {
 			list.push_back(targets);
 			list.push_back(utf8String);
 			list.push_back(textPlain);
-			for (const ClipboardPayload::Entry& entry : payload.entries)
+			for (const ClipboardPayload::Entry& entry : active.entries)
 				list.push_back(formatAtom(entry.format));
 			XChangeProperty(display, request.requestor, notify.property, XA_ATOM, 32,
 PropModeReplace, reinterpret_cast<const unsigned char*>(list.data()),
@@ -72,12 +89,13 @@ PropModeReplace, reinterpret_cast<const unsigned char*>(list.data()),
 			Atom type = request.target;
 			const std::string targetName = atomName(request.target);
 			if (request.target == utf8String || request.target == textPlain
-					|| targetName == "TEXT" || targetName == "STRING") {
-				textBytes = payload.bytes(ClipboardFormatText);
+					|| targetName == "TEXT" || targetName == "STRING"
+					|| targetName == "text/plain;charset=utf-8") {
+				textBytes = active.bytes(ClipboardFormatText);
 				bytes = &textBytes;
 				type = request.target == textPlain ? textPlain : utf8String;
 			} else {
-				for (const ClipboardPayload::Entry& entry : payload.entries) {
+				for (const ClipboardPayload::Entry& entry : active.entries) {
 					if (formatAtom(entry.format) == request.target) {
 						bytes = &entry.data;
 						break;
@@ -95,6 +113,135 @@ PropModeReplace, bytes->data(), static_cast<int>(bytes->size()));
 		XSendEvent(display, request.requestor, False, NoEventMask,
 reinterpret_cast<XEvent*>(&notify));
 		XFlush(display);
+	}
+	bool hasXdndAware(::Window candidate)
+	{
+		Atom actualType = None;
+		int actualFormat = 0;
+		unsigned long count = 0, remaining = 0;
+		unsigned char* data = nullptr;
+		if (XGetWindowProperty(display, candidate, xdndAwareAtom, 0, 1, False, XA_ATOM,
+				&actualType, &actualFormat, &count, &remaining, &data) != Success)
+			return false;
+		const bool aware = actualType != None && actualFormat == 32 && count >= 1 && data != nullptr;
+		if (data != nullptr)
+			XFree(data);
+		return aware;
+	}
+	::Window targetAtPointer(int& rootX, int& rootY, unsigned& mask)
+	{
+		::Window rootReturn = 0, child = 0;
+		int windowX = 0, windowY = 0;
+		unsigned int pointerMask = 0;
+		if (!XQueryPointer(display, DefaultRootWindow(display), &rootReturn, &child,
+				&rootX, &rootY, &windowX, &windowY, &pointerMask))
+			return 0;
+		mask = pointerMask;
+		::Window current = child;
+		while (current != 0) {
+			if (hasXdndAware(current))
+				return current;
+			::Window rootParent = 0, parent = 0;
+			::Window* children = nullptr;
+			unsigned int childCount = 0;
+			if (!XQueryTree(display, current, &rootParent, &parent, &children, &childCount))
+				break;
+			if (children != nullptr)
+				XFree(children);
+			if (parent == 0 || current == DefaultRootWindow(display))
+				break;
+			current = parent;
+		}
+		return 0;
+	}
+	void sendMessage(::Window target, Atom type, long l0, long l1, long l2, long l3, long l4)
+	{
+		XEvent message {};
+		message.xclient.type = ClientMessage;
+		message.xclient.window = target;
+		message.xclient.message_type = type;
+		message.xclient.format = 32;
+		message.xclient.data.l[0] = l0;
+		message.xclient.data.l[1] = l1;
+		message.xclient.data.l[2] = l2;
+		message.xclient.data.l[3] = l3;
+		message.xclient.data.l[4] = l4;
+		XSendEvent(display, target, False, NoEventMask, &message);
+		XFlush(display);
+	}
+	Atom payloadAtomFor(const std::string& format)
+	{
+		if (format == ClipboardFormatText)
+			return utf8Mime;
+		return formatAtom(format);
+	}
+	void endDrag()
+	{
+		if (display != nullptr && window != 0) {
+			if (XGetSelectionOwner(display, xdndSelection) == window)
+				XSetSelectionOwner(display, xdndSelection, None, CurrentTime);
+			XFlush(display);
+		}
+		dragging = false;
+		dragAccepted = false;
+		dragPositionSent = false;
+		dragDropped = false;
+		dragTarget = 0;
+	}
+	void pumpDrag()
+	{
+		if (!dragging)
+			return;
+		const auto now = std::chrono::steady_clock::now();
+		if (dragDropped) {
+			if (now - dragDropMoment > std::chrono::milliseconds(2000))
+				endDrag();
+			return;
+		}
+		if (now - dragStarted > std::chrono::seconds(60)) {
+			endDrag();
+			return;
+		}
+		int rootX = 0, rootY = 0;
+		unsigned mask = 0;
+		::Window target = targetAtPointer(rootX, rootY, mask);
+		if (target != dragTarget) {
+			if (dragTarget != 0)
+				sendMessage(dragTarget, xdndLeave, static_cast<long>(window), 0, 0, 0, 0);
+			dragTarget = target;
+			dragAccepted = false;
+			dragPositionSent = false;
+			if (target != 0) {
+				long packedTypes = (5L << 24);
+				const std::size_t typeCount = dragPayload.entries.size();
+				if (typeCount > 3)
+					packedTypes |= 1L;
+				long typeAtoms[3] = { 0, 0, 0 };
+				for (std::size_t index = 0; index < std::min<std::size_t>(typeCount, 3); ++index)
+					typeAtoms[index] = static_cast<long>(payloadAtomFor(dragPayload.entries[index].format));
+				sendMessage(target, xdndEnter, static_cast<long>(window), packedTypes,
+					typeAtoms[0], typeAtoms[1], typeAtoms[2]);
+			}
+		}
+		if (target == 0) {
+			dragRootX = rootX;
+			dragRootY = rootY;
+			return;
+		}
+		if (!dragPositionSent || rootX != dragRootX || rootY != dragRootY) {
+			dragRootX = rootX;
+			dragRootY = rootY;
+			const long packed = (static_cast<long>(rootX & 0xffff) << 16) | (rootY & 0xffff);
+			sendMessage(target, xdndPosition, static_cast<long>(window), 0, packed,
+				static_cast<long>(CurrentTime), static_cast<long>(dragAction));
+			dragPositionSent = true;
+		}
+		if (dragAccepted && (mask & Button1Mask) == 0) {
+			sendMessage(target, xdndDrop, static_cast<long>(window), 0,
+				static_cast<long>(CurrentTime), 0, 0);
+			dragDropped = true;
+			dragDropMoment = now;
+		}
 	}
 	bool readProperty(Atom propertyAtom, std::vector<std::uint8_t>& out, int& format,
 			Atom& type)
@@ -157,6 +304,18 @@ X11Clipboard::X11Clipboard() : impl_(std::make_unique<Impl>())
 	impl_->utf8String = impl_->atom("UTF8_STRING");
 	impl_->textPlain = impl_->atom("text/plain");
 	impl_->property = impl_->atom("SPH_CLIPBOARD_SELECTION");
+	impl_->xdndSelection = impl_->atom("XdndSelection");
+	impl_->xdndAwareAtom = impl_->atom("XdndAware");
+	impl_->xdndEnter = impl_->atom("XdndEnter");
+	impl_->xdndPosition = impl_->atom("XdndPosition");
+	impl_->xdndStatus = impl_->atom("XdndStatus");
+	impl_->xdndLeave = impl_->atom("XdndLeave");
+	impl_->xdndDrop = impl_->atom("XdndDrop");
+	impl_->xdndFinished = impl_->atom("XdndFinished");
+	impl_->xdndActionCopy = impl_->atom("XdndActionCopy");
+	impl_->xdndActionMove = impl_->atom("XdndActionMove");
+	impl_->xdndActionLink = impl_->atom("XdndActionLink");
+	impl_->utf8Mime = impl_->atom("text/plain;charset=utf-8");
 	impl_->window = XCreateSimpleWindow(impl_->display, DefaultRootWindow(impl_->display),
 		0, 0, 1, 1, 0, 0, 0);
 	if (impl_->window == 0) {
@@ -228,6 +387,40 @@ bool X11Clipboard::write(const ClipboardPayload& payload)
 	return XGetSelectionOwner(impl_->display, impl_->clipboard) == impl_->window;
 }
 
+bool X11Clipboard::beginDrag(const ClipboardPayload& payload, std::uint8_t allowedEffects)
+{
+	if (!isValid() || impl_->dragging)
+		return false;
+	impl_->dragPayload = payload;
+	impl_->dragAllowed = allowedEffects;
+	impl_->dragAction = impl_->xdndActionCopy;
+	if ((allowedEffects & 1u) != 0)
+		impl_->dragAction = impl_->xdndActionCopy;
+	else if ((allowedEffects & 2u) != 0)
+		impl_->dragAction = impl_->xdndActionMove;
+	else if ((allowedEffects & 4u) != 0)
+		impl_->dragAction = impl_->xdndActionLink;
+	for (const ClipboardPayload::Entry& entry : payload.entries)
+		impl_->formatAtom(entry.format);
+	impl_->dragging = true;
+	impl_->dragAccepted = false;
+	impl_->dragPositionSent = false;
+	impl_->dragDropped = false;
+	impl_->dragTarget = 0;
+	impl_->dragStarted = std::chrono::steady_clock::now();
+	XSetSelectionOwner(impl_->display, impl_->xdndSelection, impl_->window, CurrentTime);
+	XFlush(impl_->display);
+	const bool owned = XGetSelectionOwner(impl_->display, impl_->xdndSelection) == impl_->window;
+	if (!owned)
+		impl_->dragging = false;
+	return owned;
+}
+
+bool X11Clipboard::isDragging() const noexcept
+{
+	return impl_ != nullptr && impl_->dragging;
+}
+
 void X11Clipboard::pump()
 {
 	if (!isValid())
@@ -235,9 +428,20 @@ void X11Clipboard::pump()
 	while (XPending(impl_->display) > 0) {
 		XEvent event {};
 		XNextEvent(impl_->display, &event);
-		if (event.type == SelectionRequest)
+		if (event.type == SelectionRequest) {
 			impl_->serve(event.xselectionrequest);
+		} else if (event.type == ClientMessage) {
+			if (event.xclient.message_type == impl_->xdndStatus
+					&& static_cast<::Window>(event.xclient.data.l[0]) == impl_->dragTarget) {
+				impl_->dragAccepted = (event.xclient.data.l[1] & 1L) != 0;
+				if (event.xclient.data.l[4] != 0)
+					impl_->dragAction = static_cast<unsigned long>(event.xclient.data.l[4]);
+			} else if (event.xclient.message_type == impl_->xdndFinished) {
+				impl_->endDrag();
+			}
+		}
 	}
+	impl_->pumpDrag();
 }
 
 } // namespace Sph

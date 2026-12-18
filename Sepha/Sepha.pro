@@ -36,9 +36,9 @@ unix:!macx:system(pkg-config --exists x11) {
 # and VK_KHR_win32_surface take. No extra library: user32 comes with the platform.
 win32 {
     DEFINES += MH_SEPHA_HAS_WIN32
-    SOURCES += Platform/SphWin32Window.cpp Platform/SphWin32Clipboard.cpp
-    HEADERS += Platform/SphWin32Window.hpp Platform/SphWin32Clipboard.hpp
-    LIBS += -limm32 -lshell32
+    SOURCES += Platform/SphWin32Window.cpp Platform/SphWin32Clipboard.cpp Platform/SphWin32Drag.cpp
+    HEADERS += Platform/SphWin32Window.hpp Platform/SphWin32Clipboard.hpp Platform/SphWin32Drag.hpp
+    LIBS += -limm32 -lshell32 -lole32 -luuid
 }
 
 # Cocoa. Objective-C++ (NSWindow and NSEvent), so the file is an `OBJECTIVE_SOURCES` entry and

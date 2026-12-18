@@ -101,6 +101,8 @@ public:
 	bool supportsTextComposition() const override;
 	/** @brief The Cocoa clipboard adapter, created on first use. */
 	Clipboard* clipboard() override;
+	/** @brief Starts an `NSDraggingSession` drag of @p payload from the content view. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
 	/** @brief Attaches/detaches this window as a child of @p owner. */
 	void setOwner(Window* owner) override;
 	Window* owner() const override;

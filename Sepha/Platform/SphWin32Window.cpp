@@ -7,6 +7,7 @@
  */
 #include "SphWin32Window.hpp"
 #include "SphWin32Clipboard.hpp"
+#include "SphWin32Drag.hpp"
 #include <windows.h>
 #include <shellapi.h>
 #include <imm.h>
@@ -827,6 +828,13 @@ Clipboard* Win32Window::clipboard()
 	if (!clipboard_)
 		clipboard_ = std::make_unique<Win32Clipboard>();
 	return clipboard_.get();
+}
+
+bool Win32Window::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!isValid() || impl_ == nullptr)
+		return false;
+	return win32BeginDrag(impl_->window, payload, static_cast<std::uint8_t>(allowedEffects));
 }
 
 void Win32Window::setOwner(Window* owner)

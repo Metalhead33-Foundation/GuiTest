@@ -117,6 +117,8 @@ public:
 	bool isModal() const override;
 	/** @brief The X11/XCB clipboard adapter for this window, created on first use. */
 	Clipboard* clipboard() override;
+	/** @brief Starts an XDND drag through the clipboard adapter. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */

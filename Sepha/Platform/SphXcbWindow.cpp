@@ -794,6 +794,14 @@ Clipboard* XcbWindow::clipboard()
 	return clipboard_.get();
 }
 
+bool XcbWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<XcbClipboard>();
+	return clipboard_->beginDrag(payload, static_cast<std::uint8_t>(allowedEffects));
+}
+
+
 void XcbWindow::setOwner(Window* owner)
 {
 	state_.owner = owner;

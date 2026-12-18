@@ -86,6 +86,8 @@ public:
 	bool supportsTextComposition() const override;
 	/** @brief The Win32 clipboard adapter, created on first use. */
 	Clipboard* clipboard() override;
+	/** @brief Runs an OLE `DoDragDrop` drag of @p payload. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
 	/** @brief Sets or clears `GWLP_HWNDPARENT`. */
 	void setOwner(Window* owner) override;
 	Window* owner() const override;

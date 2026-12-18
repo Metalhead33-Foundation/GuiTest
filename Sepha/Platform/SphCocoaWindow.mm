@@ -13,6 +13,30 @@
 #include <stdexcept>
 #include <string>
 
+
+@interface SephaDraggingSource : NSObject <NSDraggingSource>
+@property (nonatomic, assign) NSDragOperation allowedOperations;
+@end
+@implementation SephaDraggingSource
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context
+{
+	(void)session;
+	(void)context;
+	return self.allowedOperations;
+}
+- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation
+{
+	(void)session;
+	(void)screenPoint;
+	(void)operation;
+}
+- (BOOL)ignoreModifierKeysForDraggingSession:(NSDraggingSession*)session
+{
+	(void)session;
+	return YES;
+}
+@end
+
 namespace Sph {
 namespace {
 
@@ -176,6 +200,8 @@ struct CocoaWindow::Impl {
 	NSWindow* ownerWindow = nil;
 	/** @brief Window this one is a modal sheet over, or nil. */
 	NSWindow* modalParent = nil;
+	/** @brief Active dragging source retained until the session ends. */
+	id draggingSource = nil;
 
 	/** @brief Translates one `NSEvent` into zero, one or two Sepha events. */
 	void translate(NSEvent* event);
@@ -511,6 +537,10 @@ CocoaWindow::~CocoaWindow()
 		[impl_->window release];
 		impl_->window = nil;
 	}
+	if (impl_->draggingSource != nil) {
+		[impl_->draggingSource release];
+		impl_->draggingSource = nil;
+	}
 	if (impl_->delegate != nil) {
 		[impl_->delegate release];
 		impl_->delegate = nil;
@@ -677,6 +707,61 @@ Clipboard* CocoaWindow::clipboard()
 	if (!clipboard_)
 		clipboard_ = std::make_unique<CocoaClipboard>();
 	return clipboard_.get();
+}
+
+bool CocoaWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!isValid() || impl_ == nullptr || impl_->window == nil)
+		return false;
+	NSView* view = [impl_->window contentView];
+	if (view == nil)
+		return false;
+	@autoreleasepool {
+		NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
+		bool wrote = false;
+		for (const ClipboardPayload::Entry& entry : payload.entries) {
+			if (entry.format == ClipboardFormatText) {
+				const std::string text = clipboardStringFromBytes(entry.data);
+				NSString* string = [NSString stringWithUTF8String:text.c_str()];
+				if (string != nil && [item setString:string forType:NSPasteboardTypeString])
+					wrote = true;
+				continue;
+			}
+			NSString* type = entry.format == ClipboardFormatPng ? NSPasteboardTypePNG
+				: [NSString stringWithUTF8String:entry.format.c_str()];
+			if (type == nil)
+				continue;
+			NSData* data = [NSData dataWithBytes:entry.data.data() length:entry.data.size()];
+			if (data != nil && [item setData:data forType:type])
+				wrote = true;
+		}
+		if (!wrote)
+			return false;
+		NSDraggingItem* draggingItem = [[[NSDraggingItem alloc] initWithPasteboardWriter:item] autorelease];
+		[draggingItem setDraggingFrame:NSMakeRect(0.0, 0.0, 1.0, 1.0) contents:nil];
+		NSArray* items = [NSArray arrayWithObject:draggingItem];
+		NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+			location:NSMakePoint(0.0, 0.0) modifierFlags:0
+			timestamp:[[NSProcessInfo processInfo] systemUptime]
+			windowNumber:[impl_->window windowNumber] context:nil eventNumber:0 clickCount:1 pressure:1.0f];
+		SephaDraggingSource* source = [[SephaDraggingSource alloc] init];
+		NSDragOperation operations = 0;
+		if ((allowedEffects & 1u) != 0)
+			operations |= NSDragOperationCopy;
+		if ((allowedEffects & 2u) != 0)
+			operations |= NSDragOperationMove;
+		if ((allowedEffects & 4u) != 0)
+			operations |= NSDragOperationLink;
+		source.allowedOperations = operations != 0 ? operations : NSDragOperationCopy;
+		if (impl_->draggingSource != nil) {
+			[impl_->draggingSource release];
+			impl_->draggingSource = nil;
+		}
+		impl_->draggingSource = [source retain];
+		NSDraggingSession* session = [view beginDraggingSessionWithItems:items event:event source:source];
+		[source release];
+		return session != nil;
+	}
 }
 
 void CocoaWindow::setOwner(Window* owner)

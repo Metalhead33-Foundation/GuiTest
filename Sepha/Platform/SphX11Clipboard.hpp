@@ -9,6 +9,7 @@
  * `read()` serves as it waits for SelectionNotify.
  */
 #include <Sepha/Platform/SphClipboard.hpp>
+#include <cstdint>
 #include <memory>
 
 namespace Sph {
@@ -27,6 +28,10 @@ X11Clipboard& operator=(const X11Clipboard&) = delete;
 ClipboardPayload read() override;
 bool write(const ClipboardPayload& payload) override;
 void pump() override;
+/// @brief Starts an XDND drag of @p payload; @p allowedEffects is DragDropEffects bits.
+bool beginDrag(const ClipboardPayload& payload, std::uint8_t allowedEffects);
+/// @brief True while a started drag has not finished or been cancelled.
+[[nodiscard]] bool isDragging() const noexcept;
 private:
 struct Impl;
 std::unique_ptr<Impl> impl_;

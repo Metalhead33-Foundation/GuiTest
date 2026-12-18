@@ -950,6 +950,14 @@ Clipboard* X11Window::clipboard()
 	return clipboard_.get();
 }
 
+bool X11Window::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<X11Clipboard>();
+	return clipboard_->beginDrag(payload, static_cast<std::uint8_t>(allowedEffects));
+}
+
+
 void X11Window::setOwner(Window* owner)
 {
 	state_.owner = owner;

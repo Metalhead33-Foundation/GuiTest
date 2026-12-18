@@ -92,6 +92,8 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief Starts a Wayland data-device drag of @p payload using the last input serial. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
 	/** @brief Sets or clears the parent toplevel (`xdg_toplevel.set_parent`). */
 	void setOwner(Window* owner) override;
 	Window* owner() const override;

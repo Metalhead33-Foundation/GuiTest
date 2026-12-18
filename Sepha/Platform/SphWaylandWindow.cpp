@@ -6,6 +6,8 @@
  *          machine. `Sepha.pro` compiles it when the Wayland development packages are present.
  */
 #include "SphWaylandWindow.hpp"
+#include <Sepha/Platform/SphClipboard.hpp>
+#include <cerrno>
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <wayland-client.h>
 #include <wayland-egl.h>
@@ -19,6 +21,7 @@
 #include <poll.h>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace Sph {
 namespace {
@@ -97,6 +100,15 @@ struct WaylandWindow::Impl {
 	int lastPointerY = 0;
 	/** @brief True once a pointer motion has been seen. */
 	bool hasPointer = false;
+	/** @brief Data-device manager global and the seat's data device. */
+	wl_data_device_manager* dataDeviceManager = nullptr;
+	wl_data_device* dataDevice = nullptr;
+	/** @brief Active drag source and its payload, while a drag is running. */
+	wl_data_source* dataSource = nullptr;
+	ClipboardPayload dragPayload;
+	bool dragging = false;
+	/** @brief Last serial seen on an input event; `start_drag` needs it. */
+	std::uint32_t lastInputSerial = 0;
 
 	/** @brief Marks the surface configured and emits the new extent. */
 	void applyConfigure(int32_t width, int32_t height);
@@ -117,6 +129,19 @@ struct WaylandWindow::Impl {
 	static void onToplevelConfigure(void*, xdg_toplevel*, std::int32_t, std::int32_t, wl_array*);
 	static void onToplevelClose(void*, xdg_toplevel*);
 	static void onSeatCapabilities(void*, wl_seat*, std::uint32_t);
+	static void onDataSourceTarget(void*, wl_data_source*, const char*);
+	static void onDataSourceSend(void*, wl_data_source*, const char*, std::int32_t);
+	static void onDataSourceCancelled(void*, wl_data_source*);
+	static void onDataSourceDropPerformed(void*, wl_data_source*);
+	static void onDataSourceFinished(void*, wl_data_source*);
+	static void onDataSourceAction(void*, wl_data_source*, std::uint32_t);
+	static void onDataOffer(void*, wl_data_device*, wl_data_offer*);
+	static void onDataEnter(void*, wl_data_device*, std::uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t, wl_data_offer*);
+	static void onDataLeave(void*, wl_data_device*);
+	static void onDataMotion(void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t);
+	static void onDataDrop(void*, wl_data_device*);
+	static void onDataSelection(void*, wl_data_device*, wl_data_offer*);
+	void ensureDataDevice();
 	static void onKeyboardKeymap(void*, wl_keyboard*, std::uint32_t, std::int32_t, std::uint32_t);
 	static void onKeyboardEnter(void*, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*);
 	static void onKeyboardLeave(void*, wl_keyboard*, std::uint32_t, wl_surface*);
@@ -151,6 +176,10 @@ struct WaylandWindow::Impl {
 	static const wl_keyboard_listener keyboardListener;
 	/** @brief The `wl_pointer` listener table. */
 	static const wl_pointer_listener pointerListener;
+	/** @brief The `wl_data_source` listener table (drag source). */
+	static const wl_data_source_listener dataSourceListener;
+	/** @brief The `wl_data_device` listener table (incoming offers are discarded). */
+	static const wl_data_device_listener dataDeviceListener;
 };
 
 const wl_registry_listener WaylandWindow::Impl::registryListener = {
@@ -172,6 +201,14 @@ const wl_pointer_listener WaylandWindow::Impl::pointerListener = {
 	&WaylandWindow::Impl::onPointerEnter, &WaylandWindow::Impl::onPointerLeave,
 	&WaylandWindow::Impl::onPointerMotion, &WaylandWindow::Impl::onPointerButton,
 	&WaylandWindow::Impl::onPointerAxis };
+const wl_data_source_listener WaylandWindow::Impl::dataSourceListener = {
+	&WaylandWindow::Impl::onDataSourceTarget, &WaylandWindow::Impl::onDataSourceSend,
+	&WaylandWindow::Impl::onDataSourceCancelled, &WaylandWindow::Impl::onDataSourceDropPerformed,
+	&WaylandWindow::Impl::onDataSourceFinished, &WaylandWindow::Impl::onDataSourceAction };
+const wl_data_device_listener WaylandWindow::Impl::dataDeviceListener = {
+	&WaylandWindow::Impl::onDataOffer, &WaylandWindow::Impl::onDataEnter,
+	&WaylandWindow::Impl::onDataLeave, &WaylandWindow::Impl::onDataMotion,
+	&WaylandWindow::Impl::onDataDrop, &WaylandWindow::Impl::onDataSelection };
 
 void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, std::uint32_t name,
 					   const char* interface, std::uint32_t version)
@@ -192,6 +229,11 @@ void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, st
 		self->wmBase = static_cast<xdg_wm_base*>(
 			wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
 		xdg_wm_base_add_listener(self->wmBase, &wmBaseListener, self);
+	} else if (std::strcmp(interface, wl_data_device_manager_interface.name) == 0) {
+		const std::uint32_t bindVersion = version < 3 ? version : 3;
+		self->dataDeviceManager = static_cast<wl_data_device_manager*>(wl_registry_bind(
+			registry, name, &wl_data_device_manager_interface, bindVersion));
+		self->ensureDataDevice();
 	} else if (std::strcmp(interface, wl_output_interface.name) == 0) {
 		// Version 2 is where `scale` appears; a higher bind would promise name/description the
 		// backend does not use.
@@ -290,6 +332,7 @@ void WaylandWindow::Impl::onSeatCapabilities(void* data, wl_seat* seat, std::uin
 		wl_pointer_destroy(self->pointer);
 		self->pointer = nullptr;
 	}
+	self->ensureDataDevice();
 }
 
 void WaylandWindow::Impl::onKeyboardKeymap(void* data, wl_keyboard*, std::uint32_t format,
@@ -310,11 +353,10 @@ void WaylandWindow::Impl::onKeyboardKeymap(void* data, wl_keyboard*, std::uint32
 	close(fd);
 }
 
-void WaylandWindow::Impl::onKeyboardEnter(void*, wl_keyboard*, std::uint32_t, wl_surface*,
-					  wl_array*)
+void WaylandWindow::Impl::onKeyboardEnter(void* data, wl_keyboard*, std::uint32_t serial,
+					  wl_surface*, wl_array*)
 {
-	// The compositor tells us which keys are already held; a window that wanted to pre-arm them
-	// would track them here. Nothing in this layer latches state from `enter`.
+	from(data)->lastInputSerial = serial;
 }
 
 void WaylandWindow::Impl::onKeyboardLeave(void*, wl_keyboard*, std::uint32_t, wl_surface*)
@@ -345,10 +387,11 @@ void WaylandWindow::Impl::onKeyboardRepeatInfo(void*, wl_keyboard*, std::int32_t
 	// The compositor reports its repeat rate and delay; `KeyEvent::repeat` comes from the
 	// `wl_keyboard.key` state machine instead, so nothing has to be remembered here.
 }
-void WaylandWindow::Impl::onPointerEnter(void* data, wl_pointer*, std::uint32_t, wl_surface*,
+void WaylandWindow::Impl::onPointerEnter(void* data, wl_pointer*, std::uint32_t serial, wl_surface*,
 					 wl_fixed_t x, wl_fixed_t y)
 {
 	Impl* self = from(data);
+	self->lastInputSerial = serial;
 	// `enter` already carries a position, and reporting it as a motion keeps a host from having to
 	// special-case the first sample of a gesture.
 	self->lastPointerX = wl_fixed_to_int(x);
@@ -381,10 +424,12 @@ void WaylandWindow::Impl::onPointerMotion(void* data, wl_pointer*, std::uint32_t
 	self->ready.push_back(move);
 }
 
-void WaylandWindow::Impl::onPointerButton(void* data, wl_pointer*, std::uint32_t,
+void WaylandWindow::Impl::onPointerButton(void* data, wl_pointer*, std::uint32_t serial,
 					 std::uint32_t, std::uint32_t button, std::uint32_t buttonState)
 {
-	from(data)->handleButton(button, buttonState == WL_POINTER_BUTTON_STATE_PRESSED);
+	Impl* self = from(data);
+	self->lastInputSerial = serial;
+	self->handleButton(button, buttonState == WL_POINTER_BUTTON_STATE_PRESSED);
 }
 
 void WaylandWindow::Impl::onPointerAxis(void* data, wl_pointer*, std::uint32_t,
@@ -405,6 +450,103 @@ void WaylandWindow::Impl::onPointerAxis(void* data, wl_pointer*, std::uint32_t,
 	}
 	wheel.mouseWheel.modifiers = modifiersFromXkb(self->xkbState);
 	self->ready.push_back(wheel);
+}
+
+void WaylandWindow::Impl::ensureDataDevice()
+{
+	if (dataDevice != nullptr || dataDeviceManager == nullptr || seat == nullptr)
+		return;
+	dataDevice = wl_data_device_manager_get_data_device(dataDeviceManager, seat);
+	if (dataDevice != nullptr)
+		wl_data_device_add_listener(dataDevice, &dataDeviceListener, this);
+}
+
+void WaylandWindow::Impl::onDataSourceTarget(void*, wl_data_source*, const char*)
+{
+}
+
+void WaylandWindow::Impl::onDataSourceSend(void* data, wl_data_source*, const char* mimeType,
+		std::int32_t fd)
+{
+	Impl* self = from(data);
+	std::vector<std::uint8_t> bytes;
+	if (mimeType != nullptr) {
+		const std::string mime(mimeType);
+		if (mime == "text/plain;charset=utf-8" || mime == "text/plain" || mime == "UTF8_STRING")
+			bytes = self->dragPayload.bytes(ClipboardFormatText);
+		else
+			bytes = self->dragPayload.bytes(mime);
+	}
+	std::size_t offset = 0;
+	while (offset < bytes.size()) {
+		const ssize_t written = write(fd, bytes.data() + offset, bytes.size() - offset);
+		if (written > 0)
+			offset += static_cast<std::size_t>(written);
+		else if (written < 0 && errno == EINTR)
+			continue;
+		else
+			break;
+	}
+	close(fd);
+}
+
+void WaylandWindow::Impl::onDataSourceCancelled(void* data, wl_data_source* source)
+{
+	Impl* self = from(data);
+	if (source != nullptr)
+		wl_data_source_destroy(source);
+	if (self->dataSource == source)
+		self->dataSource = nullptr;
+	self->dragging = false;
+}
+
+void WaylandWindow::Impl::onDataSourceDropPerformed(void*, wl_data_source*)
+{
+}
+
+void WaylandWindow::Impl::onDataSourceFinished(void* data, wl_data_source* source)
+{
+	Impl* self = from(data);
+	if (source != nullptr)
+		wl_data_source_destroy(source);
+	if (self->dataSource == source)
+		self->dataSource = nullptr;
+	self->dragging = false;
+}
+
+void WaylandWindow::Impl::onDataSourceAction(void*, wl_data_source*, std::uint32_t)
+{
+}
+
+void WaylandWindow::Impl::onDataOffer(void*, wl_data_device*, wl_data_offer* offer)
+{
+	if (offer != nullptr)
+		wl_data_offer_destroy(offer);
+}
+
+void WaylandWindow::Impl::onDataEnter(void*, wl_data_device*, std::uint32_t, wl_surface*,
+			wl_fixed_t, wl_fixed_t, wl_data_offer* offer)
+{
+	if (offer != nullptr)
+		wl_data_offer_destroy(offer);
+}
+
+void WaylandWindow::Impl::onDataLeave(void*, wl_data_device*)
+{
+}
+
+void WaylandWindow::Impl::onDataMotion(void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t)
+{
+}
+
+void WaylandWindow::Impl::onDataDrop(void*, wl_data_device*)
+{
+}
+
+void WaylandWindow::Impl::onDataSelection(void*, wl_data_device*, wl_data_offer* offer)
+{
+	if (offer != nullptr)
+		wl_data_offer_destroy(offer);
 }
 
 void WaylandWindow::Impl::applyConfigure(int32_t width, int32_t height)
@@ -592,8 +734,17 @@ WaylandWindow::~WaylandWindow()
 	if (impl_->pointer != nullptr) {
 		wl_pointer_destroy(impl_->pointer);
 	}
+	if (impl_->dataSource != nullptr) {
+		wl_data_source_destroy(impl_->dataSource);
+	}
+	if (impl_->dataDevice != nullptr) {
+		wl_data_device_release(impl_->dataDevice);
+	}
 	if (impl_->seat != nullptr) {
 		wl_seat_destroy(impl_->seat);
+	}
+	if (impl_->dataDeviceManager != nullptr) {
+		wl_data_device_manager_destroy(impl_->dataDeviceManager);
 	}
 	if (impl_->wmBase != nullptr) {
 		xdg_wm_base_destroy(impl_->wmBase);
@@ -733,6 +884,38 @@ void WaylandWindow::setCursorVisible(bool visible)
 	// The cursor is a surface the *client* sets through wl_pointer; this backend installs none, so
 	// the compositor's own cursor stays. Recorded for the state's sake only.
 	state_.cursorVisible = visible;
+}
+
+bool WaylandWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!isValid() || impl_->dragging || impl_->dataDevice == nullptr
+			|| impl_->dataDeviceManager == nullptr || impl_->surface == nullptr)
+		return false;
+	impl_->dragPayload = payload;
+	impl_->dataSource = wl_data_device_manager_create_data_source(impl_->dataDeviceManager);
+	if (impl_->dataSource == nullptr)
+		return false;
+	wl_data_source_add_listener(impl_->dataSource, &Impl::dataSourceListener, impl_.get());
+	for (const ClipboardPayload::Entry& entry : payload.entries) {
+		const std::string mime = entry.format == ClipboardFormatText
+			? "text/plain;charset=utf-8" : entry.format;
+		wl_data_source_offer(impl_->dataSource, mime.c_str());
+	}
+	if (wl_proxy_get_version(reinterpret_cast<wl_proxy*>(impl_->dataSource)) >= 3) {
+		std::uint32_t actions = 0;
+		if ((allowedEffects & 1u) != 0)
+			actions |= WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+		if ((allowedEffects & 2u) != 0)
+			actions |= WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+		if (actions == 0)
+			actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+		wl_data_source_set_actions(impl_->dataSource, actions);
+	}
+	impl_->dragging = true;
+	wl_data_device_start_drag(impl_->dataDevice, impl_->dataSource, impl_->surface, nullptr,
+			impl_->lastInputSerial);
+	wl_display_flush(impl_->display);
+	return true;
 }
 
 void WaylandWindow::setOwner(Window* owner)
