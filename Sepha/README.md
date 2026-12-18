@@ -169,3 +169,5 @@ Three input facilities landed together, because each one needs the other two to 
 - `Platform/SphClipboard.*`: format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder; `[gui][richtext][a3]`.
 
 - Wave 5 adapters: `Platform/SphPlatformAdapters.*` (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list path codecs), `Window::clipboard()` / `Window::beginNativeDrag` seams with `NullWindow` recording implementations, `ClipboardFormatFileList`; `[sepha][platform][adapter]`.
+
+- Native modal/owner adapters on the Linux backends: `X11Window` (`XSetTransientForHint`, `_NET_WM_STATE_MODAL`) and `XcbWindow` (`WM_TRANSIENT_FOR`, `_NET_WM_STATE_MODAL`) implement `setOwner`/`owner`/`setModal`/`isModal`.

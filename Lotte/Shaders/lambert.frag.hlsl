@@ -100,6 +100,8 @@
 [[vk::binding(30, 0)]] Texture2D<float4> detailTexture : register(t30);
 // The macro-variation layer: a low-frequency linear multiplier over the base albedo.
 [[vk::binding(31, 0)]] Texture2D<float4> macroTexture : register(t31);
+// Portal/mirror view target: sampled in screen space when the surface carries a portal flag.
+[[vk::binding(32, 0)]] Texture2D<float4> portalTexture : register(t32);
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
@@ -118,6 +120,7 @@ struct MaterialSurfaceConstants {
     uint4 features;       // MaterialFeature mask
     float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
     float4 macro;         // x strength, y tiling scale, z/w reserved
+    float4 portal;        // x enabled, y/z reciprocal target size, w reserved
     float4 uvRow0[20];    // per slot: a, b, offset x, texCoord set
     float4 uvRow1[20];    // per slot: c, d, offset y, unused
 };
@@ -1031,7 +1034,12 @@ FragmentOutput main(VsOutput input) {
         materialSurface.transmission.z < 1e30 ? materialSurface.transmission.z : 0.0;
     const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
         attenuationDistanceValue);
-    return makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
+    FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
                       surface.flags.w, opacity, transmissionInfo, volumeInfo);
+    if (materialSurface.portal.x > 0.5) {
+        const float2 screenUv = input.position.xy * materialSurface.portal.yz;
+        result.colour = float4(portalTexture.Sample(materialSampler, screenUv).rgb, opacity);
+    }
+    return result;
 }
 

@@ -792,3 +792,6 @@ Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro`
 - B2: `ReflectionFrame::hierarchy` enables Hi-Z verification of SSR candidate hits in `marchScreenSpaceReflection`; `[reflection][ssr][hiz]`.
 - B3: `QueryOcclusionGate` result table (`reset`/`setQueryResult`/`clearResults`/`testQuery`), `OccluderDepthImage` + `buildOccluderDepthImage` + `readbackOccluderDepthImage`; `[occlusion][query][occluder]`.
 - B4: `bindPortalConsumers` resolves mirror/portal materials to child-view targets and colour handles; `[portal][consumer][forward]`.
+
+- B4 completion: `MaterialTextureHandles::portal` binds slot 32, `MaterialSurfaceUniforms::portal` carries enable/reciprocal-size, and `lambert.frag.hlsl` samples the portal target in screen space for mirror/portal materials; `[detail][forward]`.
+- B3 completion: new `GFX/LteOccluderPass.*` (`OccluderDepthPass`, `occluder.vert.hlsl`/`occluder.frag.hlsl`) records depth-only occluder draws and `recordReadback` for the depth image; `[occlusion][occluder][pass]`.

@@ -37,6 +37,7 @@
 #include <deque>
 #include <poll.h>
 #include <stdexcept>
+#include <vector>
 #include <string>
 
 namespace Sph {
@@ -109,6 +110,10 @@ struct X11Window::Impl {
 	Atom netWmState = 0;
 	/** @brief `_NET_WM_STATE_FULLSCREEN`, the value fullscreen sets. */
 	Atom netWmStateFullscreen = 0;
+	/** @brief `WM_TRANSIENT_FOR`, the owner link property. */
+	Atom wmTransientFor = 0;
+	/** @brief `_NET_WM_STATE_MODAL`, the modal state value. */
+	Atom netWmStateModal = 0;
 	/** @brief `_NET_WM_NAME`, the UTF-8 title modern window managers read. */
 	Atom netWmName = 0;
 	/** @brief `UTF8_STRING`, the type `_NET_WM_NAME` must have. */
@@ -654,6 +659,8 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	impl_->wmDelete = XInternAtom(impl_->display, "WM_DELETE_WINDOW", False);
 	impl_->netWmState = XInternAtom(impl_->display, "_NET_WM_STATE", False);
 	impl_->netWmStateFullscreen = XInternAtom(impl_->display, "_NET_WM_STATE_FULLSCREEN", False);
+	impl_->wmTransientFor = XInternAtom(impl_->display, "WM_TRANSIENT_FOR", False);
+	impl_->netWmStateModal = XInternAtom(impl_->display, "_NET_WM_STATE_MODAL", False);
 	impl_->netWmName = XInternAtom(impl_->display, "_NET_WM_NAME", False);
 	impl_->utf8String = XInternAtom(impl_->display, "UTF8_STRING", False);
 	// Without this the window manager disconnects us instead of asking, and an application never
@@ -859,6 +866,70 @@ void X11Window::setFullscreen(bool fullscreen)
 bool X11Window::isFullscreen() const
 {
 	return state_.fullscreen;
+}
+
+void X11Window::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	if (!isValid()) {
+		return;
+	}
+	::Window transient = 0;
+	if (owner != nullptr) {
+		const Kld::SystemWindowInfo info = owner->nativeWindowInfo();
+		if (info.window != nullptr) {
+			transient = static_cast<::Window>(reinterpret_cast<std::uintptr_t>(info.window));
+		}
+	}
+	if (transient != 0) {
+		XSetTransientForHint(impl_->display, impl_->window, transient);
+	} else if (impl_->wmTransientFor != 0) {
+		XDeleteProperty(impl_->display, impl_->window, impl_->wmTransientFor);
+	}
+	XFlush(impl_->display);
+}
+
+Window* X11Window::owner() const
+{
+	return state_.owner;
+}
+
+void X11Window::setModal(bool modal)
+{
+	state_.modal = modal;
+	if (!isValid() || impl_->netWmState == 0 || impl_->netWmStateModal == 0) {
+		return;
+	}
+	std::vector<Atom> states;
+	Atom actualType = 0;
+	int actualFormat = 0;
+	unsigned long count = 0;
+	unsigned long remaining = 0;
+	unsigned char* data = nullptr;
+	if (XGetWindowProperty(impl_->display, impl_->window, impl_->netWmState, 0, 64, False,
+			XA_ATOM, &actualType, &actualFormat, &count, &remaining, &data) == Success) {
+		const Atom* atoms = reinterpret_cast<const Atom*>(data);
+		for (unsigned long index = 0; atoms != nullptr && index < count; ++index) {
+			if (atoms[index] != impl_->netWmStateModal) {
+				states.push_back(atoms[index]);
+			}
+		}
+		if (data != nullptr) {
+			XFree(data);
+		}
+	}
+	if (modal) {
+		states.push_back(impl_->netWmStateModal);
+	}
+	XChangeProperty(impl_->display, impl_->window, impl_->netWmState, XA_ATOM, 32, PropModeReplace,
+			states.empty() ? nullptr : reinterpret_cast<const unsigned char*>(states.data()),
+			static_cast<int>(states.size()));
+	XFlush(impl_->display);
+}
+
+bool X11Window::isModal() const
+{
+	return state_.modal;
 }
 
 void X11Window::setCursorVisible(bool visible)

@@ -18,6 +18,7 @@
 #include <deque>
 #include <poll.h>
 #include <stdexcept>
+#include <vector>
 #include <string>
 
 namespace Sph {
@@ -148,6 +149,10 @@ struct XcbWindow::Impl {
 	xcb_atom_t netWmState = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_STATE_FULLSCREEN`. */
 	xcb_atom_t netWmStateFullscreen = XCB_ATOM_NONE;
+	/** @brief `WM_TRANSIENT_FOR`. */
+	xcb_atom_t wmTransientFor = XCB_ATOM_NONE;
+	/** @brief `_NET_WM_STATE_MODAL`. */
+	xcb_atom_t netWmStateModal = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_NAME`. */
 	xcb_atom_t netWmName = XCB_ATOM_NONE;
 	/** @brief `UTF8_STRING`. */
@@ -476,6 +481,8 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	impl_->wmDelete = internAtom(impl_->connection, "WM_DELETE_WINDOW");
 	impl_->netWmState = internAtom(impl_->connection, "_NET_WM_STATE");
 	impl_->netWmStateFullscreen = internAtom(impl_->connection, "_NET_WM_STATE_FULLSCREEN");
+	impl_->wmTransientFor = internAtom(impl_->connection, "WM_TRANSIENT_FOR");
+	impl_->netWmStateModal = internAtom(impl_->connection, "_NET_WM_STATE_MODAL");
 	impl_->netWmName = internAtom(impl_->connection, "_NET_WM_NAME");
 	impl_->utf8String = internAtom(impl_->connection, "UTF8_STRING");
 	// `WM_PROTOCOLS` carries the close request, so the window manager asks instead of killing us.
@@ -692,6 +699,68 @@ void XcbWindow::setFullscreen(bool fullscreen)
 bool XcbWindow::isFullscreen() const
 {
 	return state_.fullscreen;
+}
+
+void XcbWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	if (!isValid() || impl_->wmTransientFor == XCB_ATOM_NONE) {
+		return;
+	}
+	xcb_window_t transient = XCB_WINDOW_NONE;
+	if (owner != nullptr) {
+		const Kld::SystemWindowInfo info = owner->nativeWindowInfo();
+		if (info.window != nullptr) {
+			transient = static_cast<xcb_window_t>(reinterpret_cast<std::uintptr_t>(info.window));
+		}
+	}
+	if (transient != XCB_WINDOW_NONE) {
+		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
+			impl_->wmTransientFor, XCB_ATOM_WINDOW, 32, 1, &transient);
+	} else {
+		xcb_delete_property(impl_->connection, impl_->window, impl_->wmTransientFor);
+	}
+	xcb_flush(impl_->connection);
+}
+
+Window* XcbWindow::owner() const
+{
+	return state_.owner;
+}
+
+void XcbWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+	if (!isValid() || impl_->netWmState == XCB_ATOM_NONE || impl_->netWmStateModal == XCB_ATOM_NONE) {
+		return;
+	}
+	std::vector<xcb_atom_t> states;
+	const xcb_get_property_cookie_t cookie = xcb_get_property(impl_->connection, 0,
+		impl_->window, impl_->netWmState, XCB_ATOM_ATOM, 0, 64);
+	xcb_get_property_reply_t* reply = xcb_get_property_reply(impl_->connection, cookie, nullptr);
+	if (reply != nullptr) {
+		const int length = xcb_get_property_value_length(reply);
+		const xcb_atom_t* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
+		const int count = length / static_cast<int>(sizeof(xcb_atom_t));
+		for (int index = 0; atoms != nullptr && index < count; ++index) {
+			if (atoms[index] != impl_->netWmStateModal) {
+				states.push_back(atoms[index]);
+			}
+		}
+		std::free(reply);
+	}
+	if (modal) {
+		states.push_back(impl_->netWmStateModal);
+	}
+	xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window, impl_->netWmState,
+		XCB_ATOM_ATOM, 32, static_cast<std::uint32_t>(states.size()),
+		states.empty() ? nullptr : states.data());
+	xcb_flush(impl_->connection);
+}
+
+bool XcbWindow::isModal() const
+{
+	return state_.modal;
 }
 
 void XcbWindow::setCursorVisible(bool visible)

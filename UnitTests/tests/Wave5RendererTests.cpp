@@ -5,7 +5,10 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteOccluderPass.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
 #include <Lotte/GFX/LtePortalConsumer.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
@@ -20,10 +23,33 @@
 #include <string>
 #include <vector>
 
+namespace {
+
+std::vector<Kld::GfxOp> writeOps(Lotte::CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+std::size_t countOps(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	return static_cast<std::size_t>(std::count_if(ops.begin(), ops.end(),
+		[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; }));
+}
+
+void dummyImageReadback(const void*, std::uint32_t, std::uint16_t, std::uint16_t, std::uint32_t,
+		void*)
+{
+}
+
+} // namespace
+
 TEST_CASE("Forward surface uniforms pack detail quality and macro factors", "[detail][forward]")
 {
 	using namespace Lotte::Material;
-	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 832u);
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 848u);
 	MaterialDescription material;
 	material.detail.strength = 0.7f;
 	material.detail.scale = 5.0f;
@@ -39,6 +65,11 @@ TEST_CASE("Forward surface uniforms pack detail quality and macro factors", "[de
 	material.detail.quality = DetailQuality::Full;
 	uniforms = Lotte::Gfx::materialSurfaceUniforms(material);
 	CHECK(uniforms.detail.z == 2.0f);
+	material.surfaceFlags = static_cast<SurfaceFlags>(SurfaceFlag::Mirror);
+	uniforms = Lotte::Gfx::materialSurfaceUniforms(material);
+	CHECK(uniforms.portal.x == 1.0f);
+	material.surfaceFlags = 0;
+	CHECK(Lotte::Gfx::materialSurfaceUniforms(material).portal.x == 0.0f);
 }
 
 TEST_CASE("Procedural materials derive a tiling detail multiplier", "[detail][procedural]")
@@ -240,4 +271,40 @@ TEST_CASE("Platform adapter helpers clamp work areas, parse power and codec clip
 	CHECK(window.nativeDragActive());
 	CHECK(window.lastDragAllowed() == 1u);
 	CHECK(window.lastDragPayload().text() == payload.text());
+}
+
+TEST_CASE("Occluder depth pass records depth-only draws and image readback",
+		  "[occlusion][occluder][pass]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	OccluderDepthPass pass = OccluderDepthPass::create(factory);
+	REQUIRE(pass.isValid());
+	REQUIRE_NOTHROW(embeddedShader("occluder.vert"));
+	REQUIRE_NOTHROW(embeddedShader("occluder.frag"));
+	RenderTargetDescription description;
+	description.width = 8;
+	description.height = 8;
+	description.depth = true;
+	description.colorFormat = Kld::TextureFormat::RGBA8U;
+	RenderTarget target = RenderTarget::create(factory, description);
+	const std::array<OccluderTriangle, 2> triangles {
+		OccluderTriangle { glm::vec3(-1.0f, -1.0f, 0.5f), glm::vec3(1.0f, -1.0f, 0.5f),
+			glm::vec3(0.0f, 1.0f, 0.5f) },
+		OccluderTriangle { glm::vec3(-1.0f, 0.0f, 0.6f), glm::vec3(0.0f, 0.0f, 0.6f),
+			glm::vec3(0.0f, 1.0f, 0.6f) } };
+	CHECK(pass.record(target, glm::mat4(1.0f), triangles) == 2u);
+	std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindVertexBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 1u);
+	pass.recordReadback(commands, target.depthImage().id(), 8, 8, dummyImageReadback, nullptr);
+	ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::ReadImage2D) == 1u);
+	CHECK(pass.record(target, glm::mat4(1.0f), std::span<const OccluderTriangle>()) == 0u);
 }

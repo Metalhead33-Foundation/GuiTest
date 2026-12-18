@@ -48,7 +48,7 @@ bool sameMaterialSurface(const MaterialSurfaceUniforms& left,
 		  left.iridescence == right.iridescence && left.anisotropy == right.anisotropy &&
 		  left.specular == right.specular && left.surface == right.surface &&
 		  left.scatter == right.scatter && left.features == right.features &&
-		  left.detail == right.detail && left.macro == right.macro)) {
+		  left.detail == right.detail && left.macro == right.macro && left.portal == right.portal)) {
 		return false;
 	}
 	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
@@ -102,7 +102,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 32> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, 33> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -162,6 +162,8 @@ struct ForwardPass::Layout {
 		// The detail layer's multiplier (`[[vk::binding(30, 0)]]`), sampled with `materialSampler`.
 		Kld::SampledTextureBindingLayout { 30, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 31, Kld::TextureBindingType::Texture2D, 1,
+									   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 32, Kld::TextureBindingType::Texture2D, 1,
 									   Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 7> samplers { {
@@ -225,6 +227,10 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.detail = glm::fvec4(material.detail.strength, material.detail.scale,
 		static_cast<float>(material.detail.quality), 0.0f);
 	values.macro = glm::fvec4(material.macro.strength, material.macro.scale, 0.0f, 0.0f);
+	const bool portalSurface = Material::hasSurfaceFlag(material.surfaceFlags,
+													  Material::SurfaceFlag::Mirror)
+		|| Material::hasSurfaceFlag(material.surfaceFlags, Material::SurfaceFlag::Portal);
+	values.portal = glm::fvec4(portalSurface ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
 		const Material::TextureBinding& binding = material.textures[slot];
 		float scaleX = 1.0f;
@@ -553,6 +559,12 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	for (std::size_t index = 0; index < shadows.size(); ++index) {
 		shadows[index] = shadowTexture(shadowDepthMaps[index]);
 	}
+	if (hasMaterialSurface_ && materialSurfaceData_ != nullptr && materialSurfaceData_->portal.x > 0.5f) {
+		MaterialSurfaceUniforms portalSurface = *materialSurfaceData_;
+		portalSurface.portal.y = target.width() > 0 ? 1.0f / float(target.width()) : 0.0f;
+		portalSurface.portal.z = target.height() > 0 ? 1.0f / float(target.height()) : 0.0f;
+		uploadMaterialSurface(portalSurface);
+	}
 	// Materialise the shared fully-lit fallback before the pass opens: creating a texture inside
 	// a render pass is invalid, and a frame with no spot/point maps still needs a descriptor.
 	const Kld::HandleId depthFallback = shadowTexture(0);
@@ -649,6 +661,10 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	// Macro-variation layer (slot 31): white when unbound.
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 31u, whiteTexture(textures.macro),
+							 Kld::TextureBindingType::Texture2D } } });
+	// Portal/mirror target (slot 32): white when no portal target is bound.
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 32u, whiteTexture(textures.portal),
 							 Kld::TextureBindingType::Texture2D } } });
 	// Environment cubemap (slot 10) and its sampler (slot 6). A zero handle binds the pass's
 	// black cube; `environmentParameters.x` selects the fallback term, so the fetch is still valid.

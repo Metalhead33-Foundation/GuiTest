@@ -89,3 +89,5 @@ bezier.hull         hlsl      tess-control main bezier.hull.hlsl
 bezier.domain       hlsl      tess-evaluation main bezier.domain.hlsl
 bezier.frag         hlsl      fragment   main   bezier.frag.hlsl
 hiz_trace.comp      hlsl      compute    main   hiz_trace.comp.hlsl
+occluder.vert       hlsl      vertex     main   occluder.vert.hlsl
+occluder.frag       hlsl      fragment   main   occluder.frag.hlsl

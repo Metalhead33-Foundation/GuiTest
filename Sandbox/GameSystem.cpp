@@ -1,4 +1,5 @@
 #include "GameSystem.hpp"
+#include "AtSpiBridge.hpp"
 #include "IconGpuView.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include "Headless.hpp"

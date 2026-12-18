@@ -105,6 +105,14 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief True when an input method answered `XOpenIM` for this session. */
 	bool supportsTextComposition() const override;
+	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
+	void setOwner(Window* owner) override;
+	/** @brief The owner last set, or null. */
+	Window* owner() const override;
+	/** @brief Records modality and updates `_NET_WM_STATE_MODAL` on the native window. */
+	void setModal(bool modal) override;
+	/** @brief True while the window was asked to be modal. */
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */
