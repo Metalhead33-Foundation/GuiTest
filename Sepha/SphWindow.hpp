@@ -59,9 +59,9 @@
  *
  * @note Input modelled here is what a GUI and a game loop consume: keys, committed text, IME
  *       pre-edit, pointer motion, buttons and the wheel, plus the window events a host must
- *       react to (resize, move, focus, close). Touch, gamepad, drag-and-drop and gesture input
- *       are not modelled yet - see the module TODO list, and note that the application this
- *       replaces has empty handlers for all of them.
+ *       react to (resize, move, focus, close, display scale). Touch, gamepad, drag-and-drop and
+ *       gesture input are not modelled yet - see the module TODO list, and note that the
+ *       application this replaces has empty handlers for all of them.
  */
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Sepha/SephaLib.hpp>
@@ -94,6 +94,110 @@ struct Position {
 	/** @brief Vertical offset in screen pixels. */
 	int y = -1;
 };
+
+/**
+ * @brief How a window's pixels relate to logical pixels and to the user's text size.
+ *
+ * Two independent factors, because a desktop can change one without the other:
+ *
+ * - @ref device is the display scale: physical pixels per logical pixel, where `1.0` is the
+ *   96-dpi baseline every toolkit treats as 100%. A 4K panel at 200% reports `2.0`.
+ * - @ref text is the accessibility text multiplier (`1.0` = 100%, up to @ref maxTextScale). It
+ *   scales font sizes and nothing else, so a user who needs larger text does not lose layout
+ *   space for it.
+ *
+ * Both fields are guarded by @ref normaliseScale on the way in, and a backend that cannot ask
+ * its system answers the default - which is exactly the behaviour of a plain 96-dpi display.
+ *
+ * @note Lotte's GUI has its own `Lotte::Gui::DpiScale` because Sepha sits below it and the
+ *       include cannot go either way (`docs/REUSE.md` §3 case 2). The two carry the same
+ *       arithmetic on purpose; a host converts one to the other with no decisions to make, the
+ *       same way it maps @ref KeyCode into a widget key event.
+ */
+struct WindowScale {
+	/** @brief Physical pixels per logical pixel; `1.0` is 96 dpi. */
+	float device = 1.0f;
+	/** @brief Accessibility text multiplier in `[1.0, @ref maxTextScale]`. */
+	float text = 1.0f;
+};
+
+/** @brief Largest text multiplier accepted (225%), the ceiling desktop accessibility settings use. */
+inline constexpr float maxTextScale = 2.25f;
+/** @brief Smallest device factor accepted; guards against a broken reading. */
+inline constexpr float minDeviceScale = 0.25f;
+/** @brief Largest device factor accepted (1536 dpi); guards against a broken reading. */
+inline constexpr float maxDeviceScale = 16.0f;
+
+/**
+ * @brief Clamps a scale into the valid range.
+ * @param scale Value a backend reported.
+ * @return @p scale with non-finite or non-positive fields replaced by `1.0` and both fields
+ *         clamped to their ranges.
+ */
+inline constexpr WindowScale normaliseScale(WindowScale scale) noexcept
+{
+	// Written as `!(value > 0)` so a NaN fails the test too, and so the function stays usable in
+	// a constant expression without <cmath>.
+	if (!(scale.device > 0.0f)) {
+		scale.device = 1.0f;
+	}
+	if (scale.device > maxDeviceScale) {
+		scale.device = maxDeviceScale;
+	} else if (scale.device < minDeviceScale) {
+		scale.device = minDeviceScale;
+	}
+	if (!(scale.text > 0.0f)) {
+		scale.text = 1.0f;
+	}
+	if (scale.text < 1.0f) {
+		scale.text = 1.0f;
+	} else if (scale.text > maxTextScale) {
+		scale.text = maxTextScale;
+	}
+	return scale;
+}
+
+/**
+ * @brief Converts a logical length to physical pixels for a device factor.
+ * @param length Logical length; zero or negative converts to zero.
+ * @param device Device factor, normally @ref WindowScale::device.
+ * @return Rounded pixel count with halves rounded up; a positive length never rounds below one
+ *         pixel, so a one-unit border does not vanish at a fractional scale.
+ */
+inline constexpr int logicalToPixels(float length, float device = 1.0f) noexcept
+{
+	if (!(length > 0.0f)) {
+		return 0;
+	}
+	const float safeDevice = normaliseScale(WindowScale { device, 1.0f }).device;
+	const float scaled = length * safeDevice;
+	const int pixels = static_cast<int>(scaled + 0.5f);
+	return pixels < 1 ? 1 : pixels;
+}
+
+/**
+ * @brief Converts a physical pixel count back to logical pixels.
+ * @param pixels Pixel count.
+ * @param device Device factor.
+ * @return Fractional logical length; no rounding, so the two directions round-trip.
+ */
+inline constexpr float pixelsToLogical(int pixels, float device = 1.0f) noexcept
+{
+	const float safeDevice = normaliseScale(WindowScale { device, 1.0f }).device;
+	return static_cast<float>(pixels) / safeDevice;
+}
+
+/**
+ * @brief Multiplies a font pixel size by the text factor.
+ * @param size Font size in logical pixels.
+ * @param scale Scale in force.
+ * @return Size in logical pixels the text should be laid out at.
+ */
+inline constexpr float scaledTextSize(float size, WindowScale scale) noexcept
+{
+	const WindowScale safe = normaliseScale(scale);
+	return size > 0.0f ? size * safe.text : 0.0f;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Input vocabulary
@@ -326,7 +430,8 @@ enum class WindowEventKind : std::uint8_t {
 	FocusLost,  /**< The window lost the keyboard focus; hosts release held keys here. */
 	Exposed,    /**< The drawable must be redrawn after being uncovered. */
 	Minimized,  /**< The window was iconified. */
-	Restored    /**< The window came back from the iconified state. */
+	Restored,   /**< The window came back from the iconified state. */
+	ScaleChanged /**< The display or text scale changed; @ref WindowEvent::scale holds the new value. */
 };
 
 /** @brief One window-state change. */
@@ -337,6 +442,8 @@ struct WindowEvent {
 	Extent size {};
 	/** @brief New screen position, valid for @ref WindowEventKind::Moved. */
 	Position position {};
+	/** @brief New display and text scale, valid for @ref WindowEventKind::ScaleChanged. */
+	WindowScale scale {};
 };
 
 /** @brief One key press or release. */
@@ -444,7 +551,7 @@ struct MouseWheelEvent {
 enum class EventKind : std::uint8_t {
 	None,        /**< Nothing, which @ref Window::pollEvent reports as @c false rather than as this. */
 	Quit,        /**< The window asked to be closed; the host should tear it down. */
-	Window,      /**< A @ref WindowEvent - resize, move, focus, expose or iconify. */
+	Window,      /**< A @ref WindowEvent - resize, move, focus, expose, iconify or display scale. */
 	Key,         /**< A @ref KeyEvent. */
 	Text,        /**< A @ref TextEvent - text that has been committed. */
 	TextEditing, /**< A @ref TextEditingEvent - an IME composition in progress. */
@@ -504,9 +611,11 @@ struct WindowDescriptor {
 /**
  * @brief The window contract: one drawable, one event stream, no graphics API.
  *
- * Every method is pure virtual on purpose. The class holds no state and makes no decisions -
- * what a window remembers, and which system call answers each question, is entirely the
- * backend's business - so a new platform is a new subclass in `Sepha/Platform/` and nothing
+ * Every method is pure virtual on purpose, apart from the two whose absence must not stop a
+ * backend from compiling: `setRelativePointerMode()` (best effort by nature) and `scale()`
+ * (whose default is the honest answer of a 96-dpi display). The class holds no state and makes no
+ * decisions - what a window remembers, and which system call answers each question, is entirely
+ * the backend's business - so a new platform is a new subclass in `Sepha/Platform/` and nothing
  * else changes. A host never names a backend type: it asks `Sph::createWindow()` for a
  * @ref Window and drives it through this interface.
  *
@@ -555,6 +664,16 @@ public:
 	 * @return The extent a renderer should be configured with right now.
 	 */
 	virtual Extent clientSize() const = 0;
+
+	/**
+	 * @brief The display and text scale this window is currently under.
+	 *
+	 * The default is `{1.0, 1.0}`, which is what a backend that cannot ask its system knows.
+	 * A backend that can observe a change reports it through
+	 * @ref WindowEventKind::ScaleChanged as well, so a host that keeps a `WindowScale` of its
+	 * own - a GUI viewport, a font cache - has one path to update from.
+	 */
+	virtual WindowScale scale() const { return WindowScale {}; }
 
 	/**
 	 * @brief Asks the system to resize the client area.

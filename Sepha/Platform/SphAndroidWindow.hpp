@@ -89,6 +89,17 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Surface size in pixels. */
 	Extent clientSize() const override;
+	/** @brief The device density the host reported; `1.0` until it does. */
+	WindowScale scale() const override;
+	/**
+	 * @brief Records the device density the activity reported.
+	 * @param scale Density as a window scale; the device factor is normalised like any other.
+	 *
+	 * Android exposes no display density through the NDK surface, so the host passes the value
+	 * from its own configuration and the window reports it from then on and queues a
+	 * @ref Sph::WindowEventKind::ScaleChanged.
+	 */
+	void setScale(WindowScale scale);
 	/** @brief Bookkeeping only: the activity's layout decides the size. */
 	void resize(const Extent& size) override;
 	/** @brief Always `{0, 0}`: the surface fills the activity. */

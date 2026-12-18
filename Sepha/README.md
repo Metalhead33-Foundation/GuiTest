@@ -31,9 +31,10 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 
 | Header | Contents |
 |---|---|
-| `SphWindow.hpp` | The contract. `Window` - the abstract class: `nativeWindowInfo()`, `clientSize()`/`resize()`, `position()`/`move()`, `setTitle()`, `show()`/`hide()`/`isVisible()`, `setFullscreen()`/`isFullscreen()`, `setCursorVisible()`, `setTextInputEnabled()`, `pollEvent()`/`waitForEvents()`, `requestClose()`, plus `backendName()`, `system()` and the `isValid() == nativeWindowInfo().usable()` invariant. It also owns the input vocabulary: `KeyCode`, `KeyModifier(s)`, `MouseButton`, and the payloads one `Event` carries |
+| `SphWindow.hpp` | The contract. `Window` - the abstract class: `nativeWindowInfo()`, `clientSize()`/`resize()`, `scale()`, `position()`/`move()`, `setTitle()`, `show()`/`hide()`/`isVisible()`, `setFullscreen()`/`isFullscreen()`, `setCursorVisible()`, `setTextInputEnabled()`, `pollEvent()`/`waitForEvents()`, `requestClose()`, plus `backendName()`, `system()` and the `isValid() == nativeWindowInfo().usable()` invariant. It also owns the input vocabulary: `KeyCode`, `KeyModifier(s)`, `MouseButton`, `WindowScale` and the payloads one `Event` carries |
 | `SphWindowFactory.hpp` / `.cpp` | `WindowDescriptor`, `createWindow()` (native, else null), `createNativeWindow()` (`nullptr` when this build has no backend), `createNullWindow()`, `nativeBackendName()`, `nativeBackendAvailable()` |
-| `Platform/SphWindowState.hpp` | `WindowState` - the bookkeeping every backend keeps (size, position, title, visibility, mode flags) and `windowStateFrom()` |
+| `Platform/SphWindowState.hpp` | `WindowState` - the bookkeeping every backend keeps (size, position, title, visibility, mode flags, display scale) and `windowStateFrom()` |
+| `Platform/SphDisplayScale.hpp` | The pure display-scale helpers: `parseDisplayDecimal()`, `xftDpiFromResourceString()` and `windowScaleFromXftDpi()`, shared by the two X11 backends and testable without a server |
 | `Platform/SphX11Keysyms.hpp` | The X11 keysym table, the modifier masks, the chord-versus-text rule and the UTF-8 encoder, shared by the two X11 backends |
 | `Platform/SphX11Window.hpp` / `.cpp` | `X11Window` - Xlib: `Display*` plus `Window`, `XkbSetDetectableAutoRepeat`, ICCCM/EWMH requests, inferred multi-click, buttons 4-7 as the wheel |
 | `Platform/SphXcbWindow.hpp` / `.cpp` | `XcbWindow` - XCB: the same protocol through cookies and replies, `xcb_key_symbols` for keysyms, and an Xlib connection opened **only** to hand a renderer its `Display*` |
@@ -56,6 +57,15 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
   consumer, so it cannot include `Lotte/Gui/Core/LteKeyEvent.hpp`; the two sets share the modifier
   bit values and the `character` convention so a host's adapter is a table lookup. The file block
   of `SphWindow.hpp` records the finding, as `docs/REUSE.md` §3.2 asks.
+- **Display scale is a query, and a change is an event.** `scale()` returns `Sph::WindowScale` -
+  physical pixels per logical pixel (`1.0` is 96 dpi) plus an accessibility text multiplier - and
+  a backend that can observe a change reports `WindowEventKind::ScaleChanged`. The X11 backends
+  read the session's `Xft.dpi` resource once at creation through the shared, pure parser in
+  `Platform/SphDisplayScale.hpp` (a malformed or missing value keeps the 1:1 default); Wayland
+  follows `wl_output.scale`; Win32 requests per-monitor-v2 awareness and follows
+  `WM_DPICHANGED`; Cocoa reads `backingScaleFactor` and its backing-properties notification;
+  Android takes the density from the host through `setScale()`. A backend that cannot ask its
+  system answers the default, which is exactly the old behaviour.
 - **Two X11 backends, one keysym table.** They speak the same protocol through different APIs, so everything protocol-level (keysyms, modifier bits, text encoding) lives once in `SphX11Keysyms.hpp`. The factory prefers XCB, because its event handling carries no Xlib global state; both link Xlib, because GLX and `VK_KHR_xlib_surface` take a `Display*` and an xcb connection is not one.
 - **Text is the platform's composition, and it is gated.** Every backend derives the chord character from the key and the typed text from the layout or input method, suppresses text while Control/Alt/Command is held, and delivers nothing until `setTextInputEnabled(true)` - which is why a game can leave an IME alone.
 - **A closed display and an unloaded GL driver do not mix.** Closing an X display *after* the GL library it rendered with was `dlclose`d segfaults inside `XCloseDisplay`: the driver's close-display hook outlives the code it points at. That is a property of the host's teardown order (and the reason the Sandbox leaves its last destructor to the operating system), not of the backend; keeping `libGL` loaded - linking it directly is enough - avoids it.
@@ -88,6 +98,12 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 - [ ] **Physical key identification.** `KeyCode` names keys by *meaning*, so a game that wants "the
       key where Z is on QWERTY" cannot ask for it. SDL separates the scancode from the keycode for
       this reason; Sepha does not model it yet.
+- [ ] **Per-monitor scale changes on X11, fractional scales on Wayland.** The X11 backends read
+      `Xft.dpi` once at window creation; it is a session-wide resource, and following a window
+      moved between monitors needs XRandR's `RRScreenChangeNotify` (and a per-output scale query),
+      which is not wired up. Wayland binds one `wl_output` and follows its integer `scale`; the
+      bound output is not chosen by surface enter/leave, and `wp_fractional_scale_v1` (125%, 150%)
+      is not handled. Android relies on the host calling `setScale()`.
 - [ ] **Scripted input, and rolling the application's headless mode onto it.** The step format drives
       the real event handlers by fabricating input events; a window (the null one, or a native one)
       that accepts a queue of synthetic events would let that run through `pollEvent()` instead of

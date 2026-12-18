@@ -4,11 +4,10 @@
  * @file GlDeviceConfig.hpp
  * @brief Configuration for a GL/GLES backend: context creation plus command execution.
  *
- * Unreal Tournament keeps every renderer knob in one section of `Default.ini`
- * (`[OpenGLDrv.OpenGLRenderDevice]`: `SwapInterval`, `NumAASamples`, `NoFiltering`,
- * `UseTrilinear`, `LODBias`, `MaxAnisotropy`, `UseOpenGLDebug`, `DetailMax`, ...).
- * Kaldi already had the *context* half of that in `ContextConfig`; this header
- * adds the *execution* half so a single `graphics` section configures both.
+ * A GL renderer has two kinds of knob: what the platform must create (version, profile,
+ * MSAA, buffers) and how the command stream is executed (debug labels, filtering policy,
+ * LOD bias, texture size limit). Kaldi already had the *context* half in `ContextConfig`;
+ * this header adds the *execution* half so a single `graphics` section configures both.
  *
  * The split is deliberate:
  *
@@ -21,23 +20,24 @@
  *    through the same `Kld::ConfigProvider` contract the engine already uses
  *    (`Lotte/Conf/LteBackendConfig.hpp` persists it as `.ini`).
  *
- * @section kaldigl_deviceconfig_ut Unreal Tournament keys and their Kaldi names
+ * @section kaldigl_deviceconfig_keys The executor keys
  *
- * | UT `Default.ini` | Kaldi key | Effect here |
- * |---|---|---|
- * | `UseOpenGLDebug` | `bGlDebugLabels` | forward debug labels through `GL_KHR_debug` |
- * | `NoFiltering` | `bGlForceNearestFiltering` | override sampler filtering to nearest |
- * | `UseTrilinear` | `bGlForceTrilinear` | upgrade mipmapped samplers to trilinear |
- * | `LODBias` | `fGlTextureLodBias` | `GL_TEXTURE_LOD_BIAS` for every texture |
- * | `MaxAnisotropy` | `fGlMaxAnisotropy` | cap `OpCreateSampler::maxAnisotropy` |
- * | `MaxLogTextureSize` | `iGlMaxTextureSize` | reject oversized textures (absolute, not log2) |
- * | `NumAASamples`, `SwapInterval` | context/present config | context and swap chain |
+ * | Kaldi key | Effect here |
+ * |---|---|
+ * | `bGlDebugLabels` | forward debug labels through `GL_KHR_debug` |
+ * | `bGlForceNearestFiltering` | override sampler filtering to nearest |
+ * | `bGlForceTrilinear` | upgrade mipmapped samplers to trilinear |
+ * | `fGlTextureLodBias` | `GL_TEXTURE_LOD_BIAS` for every texture |
+ * | `fGlMaxAnisotropy` | cap `OpCreateSampler::maxAnisotropy` |
+ * | `iGlMaxTextureSize` | reject oversized textures (absolute, not log2) |
  *
- * UT's `UseMultiDrawArrays`, `UsePersistentBuffers`, `UseBufferInvalidation`,
- * `UseSSE*`, `BufferTileQuads` and the visual toggles (`Coronas`, `ShinySurfaces`,
- * `VolumetricLighting`, ...) are *renderer features above Kaldi*, not command
- * execution policy: a Quake 3/Unreal-shaped renderer decides them and compiles
- * the result into commands. They therefore have no key here - deliberately.
+ * The context and present configuration carries the remaining knobs (`SwapInterval`,
+ * `NumAASamples`, ...).
+ *
+ * Renderer features above Kaldi - multi-draw, persistent buffers, buffer invalidation,
+ * tile quads and the visual toggles (coronas, shiny surfaces, volumetric lighting, ...) -
+ * are not command execution policy: a renderer decides them and compiles the result into
+ * commands. They therefore have no key here - deliberately.
  */
 #include "GlContext.hpp"
 #include <Kaldi/KldConfig.hpp>
@@ -55,11 +55,11 @@ namespace KALDIGL_NS {
 struct ExecutorConfig {
 	/** @brief Forward `DebugLabelBegin`/`End`/`Marker` through `GL_KHR_debug`. */
 	bool debugLabels = true;
-	/** @brief Ignore sampler filtering and sample nearest-neighbour (UT `NoFiltering`). */
+	/** @brief Ignore sampler filtering and sample nearest-neighbour. */
 	bool forceNearestFiltering = false;
-	/** @brief Upgrade mipmapped samplers to trilinear filtering (UT `UseTrilinear`). */
+	/** @brief Upgrade mipmapped samplers to trilinear filtering. */
 	bool forceTrilinear = false;
-	/** @brief Constant LOD bias applied to every sampled texture (UT `LODBias`). */
+	/** @brief Constant LOD bias applied to every sampled texture. */
 	float textureLodBias = 0.0f;
 	/** @brief Maximum anisotropy the executor applies; `0` keeps command values. */
 	float maxAnisotropy = 0.0f;

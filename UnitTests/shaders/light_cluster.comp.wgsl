@@ -1,9 +1,8 @@
 // Cluster light assignment, scatter form: one invocation per light.
 //
-// This is the GPU half of the algorithm salvaged from `Buzhum/Unreal/light.cpp`; the CPU
-// reference is `Lotte/GFX/LteLightClusters.cpp` and the reasoning is in
-// `docs/graphics/CLUSTERED_LIGHTS.md`. The two must agree on four things, which is why they
-// read as the same program:
+// This is the GPU half of the clustered light assignment; the CPU reference is
+// `Lotte/GFX/LteLightClusters.cpp` and the reasoning is in `docs/graphics/CLUSTERED_LIGHTS.md`.
+// The two must agree on four things, which is why they read as the same program:
 //
 //  1. every one of the eight AABB corners is projected and divided by its `w`;
 //  2. a corner at or behind the eye makes the light's range the whole grid (the projection is
@@ -13,7 +12,7 @@
 //
 // Point 4 costs a compare-exchange instead of a plain `atomicAdd`, because a plain add would
 // let `counts` grow past the list and a shader that trusted the count would read past it -
-// exactly the bug the legacy ring buffer had.
+// exactly the bug a ring buffer has.
 //
 // Slots follow Kaldi's convention: group 3 is the storage-buffer set and the binding is the
 // portable slot number the recorder uses.
@@ -27,7 +26,7 @@ struct ClusterSettings {
     viewProjection: mat4x4<f32>,
     grid: vec4<u32>,          // x, y, z, maxLightsPerCluster
     lightCount: u32,
-    depthZeroToOne: u32,      // 1 for D3D/Unreal depth, 0 for OpenGL/Vulkan
+    depthZeroToOne: u32,      // 1 for zero-to-one depth (D3D family), 0 for minus-one-to-one
     padding0: u32,
     padding1: u32,
 };

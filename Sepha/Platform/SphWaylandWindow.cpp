@@ -63,6 +63,8 @@ struct WaylandWindow::Impl {
 	wl_keyboard* keyboard = nullptr;
 	/** @brief Pointer interface, once the seat has one. */
 	wl_pointer* pointer = nullptr;
+	/** @brief The output whose integer scale is the window's display factor, or null. */
+	wl_output* output = nullptr;
 	/** @brief The shell that gives a surface its window role. */
 	xdg_wm_base* wmBase = nullptr;
 	/** @brief The surface. */
@@ -109,6 +111,7 @@ struct WaylandWindow::Impl {
 	// still being able to see this private nested type.
 	static void onRegistryGlobal(void*, wl_registry*, std::uint32_t, const char*, std::uint32_t);
 	static void onRegistryRemove(void*, wl_registry*, std::uint32_t);
+	static void onOutputScale(void*, wl_output*, std::int32_t);
 	static void onPing(void*, xdg_wm_base*, std::uint32_t);
 	static void onSurfaceConfigure(void*, xdg_surface*, std::uint32_t);
 	static void onToplevelConfigure(void*, xdg_toplevel*, std::int32_t, std::int32_t, wl_array*);
@@ -132,6 +135,8 @@ struct WaylandWindow::Impl {
 
 	/** @brief Casts a listener's `data` back to this type. */
 	static Impl* from(void* data) noexcept { return static_cast<Impl*>(data); }
+	/** @brief The `wl_output` listener table (scale only). */
+	static const wl_output_listener outputListener;
 	/** @brief The `wl_registry` listener table. */
 	static const wl_registry_listener registryListener;
 	/** @brief The `xdg_wm_base` listener table (ping). */
@@ -150,6 +155,8 @@ struct WaylandWindow::Impl {
 
 const wl_registry_listener WaylandWindow::Impl::registryListener = {
 	&WaylandWindow::Impl::onRegistryGlobal, &WaylandWindow::Impl::onRegistryRemove };
+const wl_output_listener WaylandWindow::Impl::outputListener = {
+	nullptr, nullptr, nullptr, &WaylandWindow::Impl::onOutputScale, nullptr, nullptr };
 const xdg_wm_base_listener WaylandWindow::Impl::wmBaseListener = { &WaylandWindow::Impl::onPing };
 const xdg_surface_listener WaylandWindow::Impl::surfaceListener = {
 	&WaylandWindow::Impl::onSurfaceConfigure };
@@ -185,7 +192,32 @@ void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, st
 		self->wmBase = static_cast<xdg_wm_base*>(
 			wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
 		xdg_wm_base_add_listener(self->wmBase, &wmBaseListener, self);
+	} else if (std::strcmp(interface, wl_output_interface.name) == 0) {
+		// Version 2 is where `scale` appears; a higher bind would promise name/description the
+		// backend does not use.
+		self->output = static_cast<wl_output*>(
+			wl_registry_bind(registry, name, &wl_output_interface, version < 2 ? version : 2));
+		wl_output_add_listener(self->output, &outputListener, self);
 	}
+}
+
+void WaylandWindow::Impl::onOutputScale(void* data, wl_output*, std::int32_t factor)
+{
+	Impl* self = from(data);
+	if (self == nullptr || self->state == nullptr || factor <= 0) {
+		return;
+	}
+	const WindowScale next = normaliseScale(
+		WindowScale { static_cast<float>(factor), self->state->scale.text });
+	if (next.device == self->state->scale.device) {
+		return;
+	}
+	self->state->scale = next;
+	Event event;
+	event.kind = EventKind::Window;
+	event.window.kind = WindowEventKind::ScaleChanged;
+	event.window.scale = next;
+	self->ready.push_back(event);
 }
 
 void WaylandWindow::Impl::onRegistryRemove(void*, wl_registry*, std::uint32_t)
@@ -572,6 +604,9 @@ WaylandWindow::~WaylandWindow()
 	if (impl_->compositor != nullptr) {
 		wl_compositor_destroy(impl_->compositor);
 	}
+	if (impl_->output != nullptr) {
+		wl_output_destroy(impl_->output);
+	}
 	if (impl_->registry != nullptr) {
 		wl_registry_destroy(impl_->registry);
 	}
@@ -612,6 +647,11 @@ Kld::SystemWindowInfo WaylandWindow::nativeWindowInfo() const
 Extent WaylandWindow::clientSize() const
 {
 	return state_.size;
+}
+
+WindowScale WaylandWindow::scale() const
+{
+	return state_.scale;
 }
 
 void WaylandWindow::resize(const Extent& size)

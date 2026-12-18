@@ -407,8 +407,15 @@ void GameSystem::startGraphics()
 		{
 			Lotte::Gui::ViewportSettings viewportSettings;
 			viewportSettings.canvas = glm::fvec2(float(width), float(height));
-			guiScene->setViewport(std::make_shared<Lotte::Gui::GuiViewport>(
-				viewportSettings, glm::fvec2(float(width), float(height))));
+			auto viewport = std::make_shared<Lotte::Gui::GuiViewport>(
+				viewportSettings, glm::fvec2(float(width), float(height)));
+			// Seed the GUI scale from the window so text and pixel metrics start at the right
+			// size; later changes arrive as `ScaleChanged` window events.
+			if (window) {
+				const Sph::WindowScale scale = window->scale();
+				viewport->setDisplayScale(Lotte::Gui::DpiScale { scale.device, scale.text });
+			}
+			guiScene->setViewport(std::move(viewport));
 		}
 		loadFont();
 		logEmbeddedShaders();
@@ -1673,6 +1680,14 @@ void GameSystem::handleWindowEvent(const Sph::WindowEvent& event)
 				// Deferred: the rebuild is submitted at the next frame boundary, not from inside
 				// the event handler - a swapchain cannot be replaced between recorded commands.
 				swapchainResize = windowPixels;
+			}
+			break;
+		case Sph::WindowEventKind::ScaleChanged:
+			// The canvas mapping is resolution independent, so the scale does not move rects; it
+			// changes how text sizes and logical-pixel metrics are resolved from here on.
+			if (guiScene) {
+				guiScene->setDisplayScale(
+					Lotte::Gui::DpiScale { event.scale.device, event.scale.text });
 			}
 			break;
 		case Sph::WindowEventKind::FocusGained:

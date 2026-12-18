@@ -71,6 +71,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Content size in pixels. */
 	Extent clientSize() const override;
+	/** @brief The window's backing scale factor and the text multiplier the host last set. */
+	WindowScale scale() const override;
 	/** @brief Resizes the content area (the size is in pixels). */
 	void resize(const Extent& size) override;
 	/** @brief Content origin in screen points. */

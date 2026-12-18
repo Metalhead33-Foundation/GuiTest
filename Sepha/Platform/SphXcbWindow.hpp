@@ -70,6 +70,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client size, from a geometry round trip. */
 	Extent clientSize() const override;
+	/** @brief The display scale read from the root window's `Xft.dpi` resource; `1.0` when absent. */
+	WindowScale scale() const override;
 	/** @brief Asks the server to resize the client area. */
 	void resize(const Extent& size) override;
 	/** @brief Client origin, from the same geometry reply. */

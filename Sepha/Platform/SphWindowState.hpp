@@ -36,6 +36,8 @@ struct WindowState {
 	bool textInputEnabled = false;
 	/** @brief True when a close was requested and not yet reported. */
 	bool quitRequested = false;
+	/** @brief Display and text scale; the 1:1 default until the backend reports something else. */
+	WindowScale scale {};
 };
 
 /**

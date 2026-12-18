@@ -56,6 +56,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client area size, from `GetClientRect`. */
 	Extent clientSize() const override;
+	/** @brief The window's DPI over 96, and the text multiplier the host last set. */
+	WindowScale scale() const override;
 	/** @brief Resizes the client area with `SetWindowPos`. */
 	void resize(const Extent& size) override;
 	/** @brief Client origin in screen coordinates. */

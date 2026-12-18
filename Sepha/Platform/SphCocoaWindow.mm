@@ -128,6 +128,8 @@ void appendUtf16(TextEvent& text, char32_t codepoint) noexcept
 @property (nonatomic, assign) void* owner;
 /** @brief Called when the window is asked to close. */
 @property (nonatomic, assign) void (*onClose)(void* owner);
+/** @brief Called when the window's backing scale changes. */
+@property (nonatomic, assign) void (*onScaleChange)(void* owner);
 @end
 
 @implementation SephaWindowDelegate
@@ -139,6 +141,13 @@ void appendUtf16(TextEvent& text, char32_t codepoint) noexcept
 	}
 	// `NO`: the host decides when to destroy the window, not AppKit.
 	return NO;
+}
+- (void)windowDidChangeBackingProperties:(NSNotification*)notification
+{
+	(void)notification;
+	if (self.onScaleChange != nullptr) {
+		self.onScaleChange(self.owner);
+	}
 }
 @end
 
@@ -187,6 +196,26 @@ void deliverCloseRequest(void* owner)
 	impl->state->quitRequested = true;
 	Event event;
 	event.kind = EventKind::Quit;
+	impl->ready.push_back(event);
+}
+
+/** @brief The delegate's C callback for a backing-scale change: updates the state and queues it. */
+void deliverScaleChange(void* owner)
+{
+	auto* impl = static_cast<CocoaWindow::Impl*>(owner);
+	if (impl == nullptr || impl->state == nullptr || impl->window == nil) {
+		return;
+	}
+	const WindowScale next = normaliseScale(WindowScale {
+		static_cast<float>([impl->window backingScaleFactor]), impl->state->scale.text });
+	if (next.device == impl->state->scale.device) {
+		return;
+	}
+	impl->state->scale = next;
+	Event event;
+	event.kind = EventKind::Window;
+	event.window.kind = WindowEventKind::ScaleChanged;
+	event.window.scale = next;
 	impl->ready.push_back(event);
 }
 
@@ -400,6 +429,7 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	// AppKit measures in points and the descriptor asked in pixels, so divide by the scale of the
 	// screen the window will appear on.
 	const CGFloat scale = [[NSScreen mainScreen] backingScaleFactor];
+	state_.scale = normaliseScale(WindowScale { static_cast<float>(scale), 1.0f });
 	const CGFloat width =
 		static_cast<CGFloat>(state_.size.width > 0 ? state_.size.width : 1) / scale;
 	const CGFloat height =
@@ -421,6 +451,7 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	impl_->delegate = [[SephaWindowDelegate alloc] init];
 	impl_->delegate.owner = impl_.get();
 	impl_->delegate.onClose = &deliverCloseRequest;
+	impl_->delegate.onScaleChange = &deliverScaleChange;
 	[impl_->window setDelegate:impl_->delegate];
 
 	// One monitor sees this window's input without the host subclassing a view or touching its
@@ -522,6 +553,15 @@ Extent CocoaWindow::clientSize() const
 	const NSRect pixels = [content convertRectToBacking:[content bounds]];
 	return Extent { static_cast<int>(pixels.size.width),
 			static_cast<int>(pixels.size.height) };
+}
+
+WindowScale CocoaWindow::scale() const
+{
+	if (!isValid()) {
+		return state_.scale;
+	}
+	return normaliseScale(
+		WindowScale { static_cast<float>([impl_->window backingScaleFactor]), state_.scale.text });
 }
 
 void CocoaWindow::resize(const Extent& size)

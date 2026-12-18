@@ -8,6 +8,7 @@
  * the event loop is `xcb_poll_for_event()` instead of Xlib's queue.
  */
 #include "SphXcbWindow.hpp"
+#include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
@@ -50,6 +51,37 @@ xcb_atom_t internAtom(xcb_connection_t* connection, const char* name)
 	const xcb_atom_t atom = reply->atom;
 	std::free(reply);
 	return atom;
+}
+
+/**
+ * @brief Reads the `Xft.dpi` number out of the root window's `RESOURCE_MANAGER` property.
+ * @return The dots-per-inch value, or `std::nullopt` when the property, the atom or the entry
+ *         is missing or malformed.
+ */
+std::optional<float> rootXftDpi(xcb_connection_t* connection, xcb_window_t root)
+{
+	const xcb_atom_t resourceManager = internAtom(connection, "RESOURCE_MANAGER");
+	if (resourceManager == XCB_ATOM_NONE) {
+		return std::nullopt;
+	}
+	// The resource manager is a handful of lines; 64 KiB is far more than a session writes and
+	// still one request.
+	const xcb_get_property_cookie_t cookie = xcb_get_property(connection, 0, root,
+		resourceManager, XCB_ATOM_STRING, 0, 64 * 1024 / 4);
+	xcb_get_property_reply_t* reply = xcb_get_property_reply(connection, cookie, nullptr);
+	if (reply == nullptr) {
+		return std::nullopt;
+	}
+	std::optional<float> dpi;
+	if (reply->format == 8) {
+		const int length = xcb_get_property_value_length(reply);
+		const char* value = static_cast<const char*>(xcb_get_property_value(reply));
+		if (value != nullptr && length > 0) {
+			dpi = xftDpiFromResourceString(std::string_view(value, static_cast<std::size_t>(length)));
+		}
+	}
+	std::free(reply);
+	return dpi;
 }
 
 /** @brief Maps an X11 button number to Sepha's button. */
@@ -422,6 +454,10 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	if (impl_->screen == nullptr) {
 		throw std::runtime_error("Sph::XcbWindow: the connection reported no screen");
 	}
+	// The same `Xft.dpi` hint the Xlib backend reads, through the root window's property.
+	if (const std::optional<float> dpi = rootXftDpi(impl_->connection, impl_->screen->root)) {
+		state_.scale = windowScaleFromXftDpi(*dpi);
+	}
 
 	const std::uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
 	const std::uint32_t values[] = { impl_->screen->black_pixel, kEventMask };
@@ -524,6 +560,11 @@ Extent XcbWindow::clientSize() const
 	const Extent size { reply->width, reply->height };
 	std::free(reply);
 	return size;
+}
+
+WindowScale XcbWindow::scale() const
+{
+	return state_.scale;
 }
 
 void XcbWindow::resize(const Extent& size)

@@ -759,12 +759,39 @@ Deliberately not modelled: web views, date pickers and calendars, and the access
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
 usable in-game GUI.
 
+## 15. Scale is a mapping, not a pixel count
+
+A layout is authored in canvas units and the viewport maps them to window pixels, so a
+display-scale change does not move anything: the mapping is homogeneous in the resolution, and
+doubling the framebuffer and the device factor together doubles `scale()` while leaving
+`visibleSize()`, `canvasOrigin()` and `logicalScale()` alone. What the scale does govern is the
+places where a pixel size is still named, and the user's accessibility text setting:
+
+- `Lotte::Gui::DpiScale` (`Gui/Core/LteDpiScale.hpp`) is the pair: `device` - physical pixels per
+  logical pixel, `1.0` at 96 dpi - and `text`, the accessibility multiplier (100%-225%). Its
+  arithmetic matches Sepha's `Sph::WindowScale`; each header says why the two vocabularies exist
+  instead of one type, which is the layering rule of [`../REUSE.md`](../REUSE.md) §3: neither
+  module may include the other.
+- Rounding is defined once: `dpiLogicalToPixels()` rounds halves up and never turns a positive
+  length into zero pixels, so a one-unit border survives a 125% or 150% display;
+  `dpiPixelsToLogical()` keeps the fraction, so the two directions round-trip.
+- `GuiViewport::setDisplayScale()` stores the pair; `logicalResolution()` reports the window in
+  96-dpi logical pixels and `logicalScale()` reports logical pixels per canvas unit.
+- Text scale is applied where text sizes resolve, through `dpiScaledTextSize()` and
+  `dpiScaledAttributes()`, and multiplies font sizes only - the layout around a label keeps its
+  size. The Sandbox's label pass multiplies the viewport scale by `displayScale().text` for that
+  reason and re-applies it on a `WindowEventKind::ScaleChanged` event.
+
+A host maps one type to the other by copying two floats
+(`DpiScale{ window->scale().device, window->scale().text }`), which is the only decision the split
+asks of it.
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
   `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
-  `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp` - the
-  declarations this note describes.
+  `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
+  `LteDpiScale.hpp`, `LteGuiViewport.hpp` - the declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,

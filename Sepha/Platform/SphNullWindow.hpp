@@ -20,6 +20,7 @@
  * | `isValid()` | @c false - there is no window, and that is the honest answer |
  * | `nativeWindowInfo()` | a default descriptor, so `usable()` is @c false and no backend can be built from it |
  * | `clientSize()` / `position()` | what the descriptor asked for, then whatever the host set |
+ * | `scale()` | `{1.0, 1.0}` - there is no display to ask |
  * | `pollEvent()` | @c false, except one @ref Sph::EventKind::Quit after @ref Sph::NullWindow::requestClose |
  * | `waitForEvents()` | returns immediately |
  *

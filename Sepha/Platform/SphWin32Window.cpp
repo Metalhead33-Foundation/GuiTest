@@ -20,6 +20,57 @@ namespace {
 /** @brief Window class every Sepha window on this process uses. */
 constexpr wchar_t kWindowClass[] = L"SephaWindowClass";
 
+/** @brief Reads a window's DPI through `GetDpiForWindow`, or 96 when the API is not there. */
+UINT dpiForWindow(HWND window) noexcept
+{
+	using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+	static const auto getDpi = reinterpret_cast<GetDpiForWindowFn>(
+		reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow")));
+	if (getDpi != nullptr) {
+		const UINT dpi = getDpi(window);
+		if (dpi != 0) {
+			return dpi;
+		}
+	}
+	// Before per-window DPI exists the device context's answer is the best available, and it is
+	// right on a single-monitor system.
+	const HDC context = GetDC(window);
+	if (context != nullptr) {
+		const int pixels = GetDeviceCaps(context, LOGPIXELSX);
+		ReleaseDC(window, context);
+		if (pixels > 0) {
+			return static_cast<UINT>(pixels);
+		}
+	}
+	return 96;
+}
+
+/**
+ * @brief Asks Windows for per-monitor-v2 awareness, once per process.
+ *
+ * Without it the OS bitmap-stretches a mis-scaled window instead of reporting a DPI change - a
+ * window that is not per-monitor aware never receives `WM_DPICHANGED` - so it is requested
+ * before the first window exists. Resolved at run time so the binary still loads on a Windows
+ * that predates the API.
+ */
+void requestPerMonitorAwareness() noexcept
+{
+	static bool requested = false;
+	if (requested) {
+		return;
+	}
+	requested = true;
+	using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+	const auto setAwareness = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
+		reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"),
+			"SetProcessDpiAwarenessContext")));
+	if (setAwareness != nullptr) {
+		// `(HANDLE)-4` is `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`; spelled out so an older
+		// SDK header still compiles this file.
+		setAwareness(reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(-4)));
+	}
+}
+
 /** @brief Maps a Win32 virtual key to Sepha's named keys. */
 KeyCode keyCodeFromVirtualKey(WPARAM key) noexcept
 {
@@ -216,6 +267,29 @@ LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wpara
 			event.window.kind = WindowEventKind::Moved;
 			event.window.position = state->position;
 			ready.push_back(event);
+			return 0;
+		}
+		case WM_DPICHANGED: {
+			// The high word of `wParam` is the new DPI; the low word is the vertical one, and
+			// Windows keeps the two equal for a window.
+			const UINT dpi = HIWORD(wparam);
+			const WindowScale next = normaliseScale(
+				WindowScale { dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f, state->scale.text });
+			// The suggested rectangle keeps the window inside the new monitor's work area.
+			const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+			if (suggested != nullptr && window != nullptr) {
+				SetWindowPos(window, nullptr, suggested->left, suggested->top,
+					suggested->right - suggested->left, suggested->bottom - suggested->top,
+					SWP_NOZORDER | SWP_NOACTIVATE);
+			}
+			if (next.device != state->scale.device) {
+				state->scale = next;
+				Event event;
+				event.kind = EventKind::Window;
+				event.window.kind = WindowEventKind::ScaleChanged;
+				event.window.scale = next;
+				ready.push_back(event);
+			}
 			return 0;
 		}
 		case WM_SETFOCUS: {
@@ -455,6 +529,9 @@ Win32Window::Win32Window(const WindowDescriptor& descriptor)
 	: impl_(std::make_unique<Impl>()), state_(windowStateFrom(descriptor))
 {
 	impl_->instance = GetModuleHandleW(nullptr);
+	// Awareness has to be in place before the first window exists, or the OS never sends it a
+	// DPI change.
+	requestPerMonitorAwareness();
 	impl_->state = &state_;
 
 	// One class per process: registering it a second time is not an error, it just reports that
@@ -489,6 +566,8 @@ Win32Window::Win32Window(const WindowDescriptor& descriptor)
 	if (impl_->window == nullptr) {
 		throw std::runtime_error("Sph::Win32Window: CreateWindowExW failed");
 	}
+	state_.scale = normaliseScale(
+		WindowScale { static_cast<float>(dpiForWindow(impl_->window)) / 96.0f, 1.0f });
 
 	setTitle(descriptor.title);
 	if (state_.visible) {
@@ -543,6 +622,11 @@ Extent Win32Window::clientSize() const
 		return state_.size;
 	}
 	return Extent { rect.right - rect.left, rect.bottom - rect.top };
+}
+
+WindowScale Win32Window::scale() const
+{
+	return state_.scale;
 }
 
 void Win32Window::resize(const Extent& size)

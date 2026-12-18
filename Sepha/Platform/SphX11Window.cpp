@@ -23,6 +23,7 @@
  *   which is what it always did.
  */
 #include "SphX11Window.hpp"
+#include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -620,6 +621,13 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	}
 	impl_->screen = DefaultScreen(impl_->display);
 	const ::Window root = RootWindow(impl_->display, impl_->screen);
+	// `Xft.dpi` from the session's resource manager is the one display-scale hint X11 offers
+	// without RandR; a desktop sets it to `96 * scale`. Missing or malformed leaves the default.
+	if (const char* resources = XResourceManagerString(impl_->display); resources != nullptr) {
+		if (const std::optional<float> dpi = xftDpiFromResourceString(resources)) {
+			state_.scale = windowScaleFromXftDpi(*dpi);
+		}
+	}
 
 	// A held key then repeats as presses with no releases in between, which is what makes
 	// `KeyEvent::repeat` a fact instead of a guess.
@@ -734,6 +742,11 @@ Extent X11Window::clientSize() const
 		return state_.size;
 	}
 	return Extent { attributes.width, attributes.height };
+}
+
+WindowScale X11Window::scale() const
+{
+	return state_.scale;
 }
 
 void X11Window::resize(const Extent& size)

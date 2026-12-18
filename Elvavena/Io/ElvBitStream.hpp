@@ -9,9 +9,8 @@
  * in one bit, enum flags in three bits, positions quantized to 16 bits, and
  * varints for identifiers. This header supplies that layer.
  *
- * Bits are written most-significant-bit first within each byte, which matches
- * the conventional Quake-family packet layout and keeps the wire format easy to
- * inspect. Multi-bit values are also emitted MSB-first.
+ * Bits are written most-significant-bit first within each byte, which keeps the
+ * wire format easy to inspect. Multi-bit values are also emitted MSB-first.
  *
  * Both classes are allocation-free, bounds-checked and non-throwing. A decode
  * failure sets a status and leaves the caller in control; malformed packets

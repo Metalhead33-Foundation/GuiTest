@@ -66,6 +66,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Size the compositor last configured, in pixels. */
 	Extent clientSize() const override;
+	/** @brief The scale the bound `wl_output` last reported; `1.0` until one is bound. */
+	WindowScale scale() const override;
 	/** @brief Asks for a new size through `xdg_toplevel.set_min_size`/`set_max_size`. */
 	void resize(const Extent& size) override;
 	/** @brief Always `{0, 0}`: a Wayland client does not know where it is. */

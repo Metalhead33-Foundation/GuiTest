@@ -471,6 +471,14 @@ public:
 	 * @param pixels Real window size, as the renderer reports it.
 	 */
 	void setResolution(glm::fvec2 pixels);
+	/**
+	 * @brief Adopts the display and text scale the window is under and re-applies every label.
+	 * @param scale Device and text factors, normally mapped from `Sph::WindowScale`.
+	 *
+	 * The canvas mapping does not move (see `Lotte::Gui::GuiViewport::setDisplayScale`); the
+	 * labels are re-applied because the text factor changes the font scale they lay out with.
+	 */
+	void setDisplayScale(const Lotte::Gui::DpiScale& scale);
 
 	/**
 	 * @brief Stores a widget's rectangle in canvas units and applies it to the widget.

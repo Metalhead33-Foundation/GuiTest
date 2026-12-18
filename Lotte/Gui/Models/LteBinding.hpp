@@ -4,8 +4,8 @@
  * @file LteBinding.hpp
  * @brief A change-notifying string list, a currency manager and a scalar two-way binding.
  *
- * The first half is the small piece a WinForms `CurrencyManager` needs: an observable list, a
- * current position, and signals when either changes. The second half is the explicit scalar binding
+ * The first half is the small piece a currency manager needs: an observable list, a current
+ * position, and signals when either changes. The second half is the explicit scalar binding
  * (`BindingValue<T>` + `TwoWayBinding<T>`) a widget property uses when it should write back.
  * Neither replaces the item-model stack: a model owns rows/roles, this owns one value or a cursor.
  *

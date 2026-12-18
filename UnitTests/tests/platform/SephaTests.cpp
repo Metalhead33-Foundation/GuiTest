@@ -6,14 +6,122 @@
  * exactly the case the null window exists for. A native backend would add its own cases behind
  * the same `MH_SEPHA_HAS_*` macro its `.pro` block defines.
  */
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Sepha/Platform/SphDisplayScale.hpp>
 #include <Sepha/Platform/SphNullWindow.hpp>
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <Sepha/SphInputScript.hpp>
 #include <Sepha/SphWindowFactory.hpp>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
+
+TEST_CASE("A window scale is normalised before anything uses it", "[sepha][scale]")
+{
+	// A default-constructed scale is the 96-dpi baseline, which is what a backend that cannot
+	// ask its system answers.
+	const Sph::WindowScale fallback = Sph::normaliseScale(Sph::WindowScale {});
+	CHECK(fallback.device == 1.0f);
+	CHECK(fallback.text == 1.0f);
+
+	// Non-positive and NaN fields fall back to 1.0 instead of dividing by zero or spreading a
+	// NaN through the layout.
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 0.0f, 1.0f }).device == 1.0f);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { -2.0f, 1.0f }).device == 1.0f);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { std::numeric_limits<float>::quiet_NaN(), 1.0f })
+			  .device == 1.0f);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 1.0f, std::numeric_limits<float>::quiet_NaN() })
+			  .text == 1.0f);
+
+	// Both ranges hold at their ends, and text never shrinks below 100%.
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 100.0f, 1.0f }).device == Sph::maxDeviceScale);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 0.01f, 1.0f }).device == Sph::minDeviceScale);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 1.0f, 0.5f }).text == 1.0f);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 1.0f, 9.0f }).text == Sph::maxTextScale);
+	CHECK(Sph::normaliseScale(Sph::WindowScale { 1.5f, 1.25f }).device == Catch::Approx(1.5f));
+}
+
+TEST_CASE("Logical lengths round up to at least one physical pixel", "[sepha][scale]")
+{
+	// Halves round up: 10 logical units at 125% is 12.5, which becomes 13.
+	CHECK(Sph::logicalToPixels(10.0f, 1.25f) == 13);
+	CHECK(Sph::logicalToPixels(10.0f, 1.5f) == 15);
+	CHECK(Sph::logicalToPixels(10.0f, 2.0f) == 20);
+	// A positive length never vanishes into zero, even below one physical pixel.
+	CHECK(Sph::logicalToPixels(0.2f, 1.0f) == 1);
+	CHECK(Sph::logicalToPixels(1.0f, 0.25f) == 1);
+	// Zero and negative lengths are zero, not a minimum.
+	CHECK(Sph::logicalToPixels(0.0f, 2.0f) == 0);
+	CHECK(Sph::logicalToPixels(-4.0f, 2.0f) == 0);
+	// Dividing back keeps the fraction, so the two directions round-trip.
+	CHECK(Sph::pixelsToLogical(15, 1.5f) == Catch::Approx(10.0f));
+	CHECK(Sph::pixelsToLogical(13, 1.25f) == Catch::Approx(10.4f));
+}
+
+TEST_CASE("The text factor scales font sizes and nothing else", "[sepha][scale]")
+{
+	const Sph::WindowScale scale { 1.5f, 1.25f };
+	CHECK(Sph::scaledTextSize(16.0f, scale) == Catch::Approx(20.0f));
+	// The text factor does not consume the device factor: 16 stays 20 at 125% text whatever the
+	// display scale is, and the caller applies the device factor separately when it needs pixels.
+	CHECK(Sph::scaledTextSize(16.0f, Sph::WindowScale { 2.0f, 1.25f }) == Catch::Approx(20.0f));
+	CHECK(Sph::scaledTextSize(0.0f, scale) == 0.0f);
+	CHECK(Sph::scaledTextSize(-3.0f, scale) == 0.0f);
+	// A non-positive text factor is treated as 100%, never as invisible text.
+	CHECK(Sph::scaledTextSize(16.0f, Sph::WindowScale { 1.0f, 0.0f }) == Catch::Approx(16.0f));
+}
+
+TEST_CASE("Xft.dpi is read from the resource manager and validated", "[sepha][scale]")
+{
+	// The common shape: a session resource string with unrelated lines around the one entry.
+	const auto dpi = Sph::xftDpiFromResourceString(
+		"Xcursor.size: 24\nXft.antialias: 1\n*Xft.dpi:\t144\n");
+	REQUIRE(dpi.has_value());
+	CHECK(*dpi == Catch::Approx(144.0f));
+	CHECK(Sph::windowScaleFromXftDpi(*dpi).device == Catch::Approx(1.5f));
+
+	// No binding, no indentation, a fractional value and a CRLF ending: accepted.
+	const auto bare = Sph::xftDpiFromResourceString("Xft.dpi:120.5\r\n");
+	REQUIRE(bare.has_value());
+	CHECK(*bare == Catch::Approx(120.5f));
+
+	// An application-specific resource is a different name and must not be mistaken for it.
+	CHECK_FALSE(Sph::xftDpiFromResourceString("Xterm*Xft.dpi: 192\n").has_value());
+	// No entry, or an entry that is not a plain number, is "no answer" rather than a guess.
+	CHECK_FALSE(Sph::xftDpiFromResourceString("Xcursor.size: 24\n").has_value());
+	CHECK_FALSE(Sph::xftDpiFromResourceString("Xft.dpi: 96px\n").has_value());
+	CHECK_FALSE(Sph::xftDpiFromResourceString("Xft.dpi: \n").has_value());
+	// Out-of-range readings resolve to the 1:1 default instead of an unusable scale.
+	CHECK(Sph::windowScaleFromXftDpi(4.0f).device == 1.0f);
+	CHECK(Sph::windowScaleFromXftDpi(5000.0f).device == 1.0f);
+	CHECK(Sph::windowScaleFromXftDpi(96.0f).device == 1.0f);
+	CHECK(Sph::windowScaleFromXftDpi(192.0f).device == Catch::Approx(2.0f));
+}
+
+TEST_CASE("A null window reports a 1:1 scale and carries an injected change", "[sepha][window][scale]")
+{
+	Sph::WindowDescriptor descriptor;
+	Sph::NullWindow window(descriptor);
+	CHECK(window.scale().device == 1.0f);
+	CHECK(window.scale().text == 1.0f);
+
+	// The scripting hook delivers the event a host would react to: the null window has no system
+	// to produce one.
+	Sph::Event change;
+	change.kind = Sph::EventKind::Window;
+	change.window.kind = Sph::WindowEventKind::ScaleChanged;
+	change.window.scale = Sph::WindowScale { 1.5f, 1.25f };
+	window.injectEvent(change);
+
+	Sph::Event drained;
+	REQUIRE(window.pollEvent(drained));
+	CHECK(drained.kind == Sph::EventKind::Window);
+	CHECK(drained.window.kind == Sph::WindowEventKind::ScaleChanged);
+	CHECK(drained.window.scale.device == Catch::Approx(1.5f));
+	CHECK(drained.window.scale.text == Catch::Approx(1.25f));
+}
 
 TEST_CASE("Scancodes name positions and reject the gaps", "[sepha][input]")
 {

@@ -502,6 +502,15 @@ void GuiScene::setResolution(glm::fvec2 pixels)
 	applyViewport();
 }
 
+void GuiScene::setDisplayScale(const Lotte::Gui::DpiScale& scale)
+{
+	if (!canvasViewport) {
+		return;
+	}
+	canvasViewport->setDisplayScale(scale);
+	applyViewport();
+}
+
 void GuiScene::setCanvasRect(Lotte::Gui::Widget& widget, const CanvasRect& rect)
 {
 	// Linear search on purpose: a menu has a handful of widgets, and a vector keeps the
@@ -560,8 +569,9 @@ void GuiScene::applyLabelRect(ScriptLabel& label, const CanvasRect& rect) const
 	label.setBox(canvasViewport->toPixels(rect.origin),
 					canvasViewport->toPixels(rect.origin + rect.size));
 	// The font size comes from the theme in canvas units, so the viewport scale is what
-	// turns a 34 px canvas caption into 27.2 real pixels on a 0.8x window.
-	label.setPixelScale(canvasViewport->scale());
+	// turns a 34 px canvas caption into 27.2 real pixels on a 0.8x window; the text scale is the
+	// user's accessibility multiplier on top of that, and affects text only.
+	label.setPixelScale(canvasViewport->scale() * canvasViewport->displayScale().text);
 }
 
 void GuiScene::applyViewport()
@@ -1008,7 +1018,9 @@ void GuiScene::beginTextFrame()
 		info.selection = painted.selection;
 		paintedLastFrame.push_back(std::move(info));
 	}
-	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
+	const float pixelScale = canvasViewport
+		? canvasViewport->scale() * canvasViewport->displayScale().text
+		: 1.0f;
 	transientLabels.reserve(paintedText.size());
 
 	// The popup's own captions are the *tail* of the block list (the popup is drawn last), so they

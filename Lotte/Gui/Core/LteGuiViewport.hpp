@@ -49,6 +49,7 @@
  *       is one number rather than a per-element concern.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/Core/LteDpiScale.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <string_view>
@@ -136,9 +137,29 @@ public:
 	const ViewportSettings& settings() const noexcept { return viewportSettings; }
 	/** @brief Adopts a new framebuffer size and recomputes the mapping. */
 	void setResolution(glm::fvec2 resolution);
+	/**
+	 * @brief Adopts the display and text scale the window is under.
+	 * @param scale Normalised device and text factors.
+	 *
+	 * The canvas-to-window mapping does not move: `fit` and `fill` are homogeneous in the
+	 * resolution, so a canvas that fills a 1920x1080 window at 100% fills a 3840x2160 window at
+	 * 200% with the same visible canvas units - and its pixels double. What the scale changes is
+	 * @ref logicalScale(), @ref logicalResolution() and the GUI's text size; see
+	 * `LteDpiScale.hpp`.
+	 */
+	void setDisplayScale(const DpiScale& scale);
+	/** @brief The display and text scale in force; `{1.0, 1.0}` until a host reports one. */
+	const DpiScale& displayScale() const noexcept { return scaleValue; }
 
 	/** @brief Framebuffer size the canvas is mapped onto, in real pixels. */
 	const glm::fvec2& resolution() const noexcept { return pixelSize; }
+	/**
+	 * @brief Framebuffer size in logical pixels: @ref resolution() divided by the device factor.
+	 *
+	 * This is the size a 96-dpi toolkit calls the screen: 3840x2160 at a 2.0 device factor is
+	 * 1920x1080 logical pixels.
+	 */
+	glm::fvec2 logicalResolution() const noexcept;
 	/** @brief The virtual resolution a layout is written in, in canvas units. */
 	const glm::fvec2& canvasSize() const noexcept { return canvas; }
 	/** @brief How much canvas the window shows, in canvas units (never smaller under Fit). */
@@ -148,6 +169,13 @@ public:
 
 	/** @brief Real pixels per canvas unit. */
 	float scale() const noexcept { return canvasScale; }
+	/**
+	 * @brief Logical pixels per canvas unit: @ref scale() divided by the device factor.
+	 *
+	 * Invariant under a resolution change that is matched by a device-factor change, which is
+	 * what "the same layout at 200% on a 4K panel" means in one number.
+	 */
+	float logicalScale() const noexcept { return canvasScale / scaleValue.device; }
 	/** @brief Aspect ratio of the canvas (width / height). */
 	float aspect() const noexcept { return canvas.x / canvas.y; }
 	/** @brief Aspect ratio of the window (width / height). */
@@ -185,6 +213,8 @@ private:
 
 	/** @brief Canvas, mode, multiplier and clamps. */
 	ViewportSettings viewportSettings {};
+	/** @brief Display and text scale in force; `{1.0, 1.0}` is the 96-dpi default. */
+	DpiScale scaleValue {};
 	/** @brief Real framebuffer size. */
 	glm::fvec2 pixelSize = glm::fvec2(1.0f);
 	/** @brief Guarded copy of @ref ViewportSettings::canvas. */

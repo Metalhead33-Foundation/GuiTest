@@ -335,6 +335,28 @@ Extent AndroidWindow::clientSize() const
 	return Extent { width, height };
 }
 
+WindowScale AndroidWindow::scale() const
+{
+	return state_.scale;
+}
+
+void AndroidWindow::setScale(WindowScale scale)
+{
+	const WindowScale next = normaliseScale(scale);
+	if (next.device == state_.scale.device && next.text == state_.scale.text) {
+		return;
+	}
+	state_.scale = next;
+	if (impl_ == nullptr) {
+		return;
+	}
+	Event event;
+	event.kind = EventKind::Window;
+	event.window.kind = WindowEventKind::ScaleChanged;
+	event.window.scale = next;
+	impl_->ready.push_back(event);
+}
+
 void AndroidWindow::resize(const Extent& size)
 {
 	// Recorded, not applied: the activity's layout owns the surface geometry. A caller that wants a

@@ -4,30 +4,27 @@
  * @file LteLightClusters.hpp
  * @brief CPU reference of the clustered light assignment.
  *
- * The reference is a twenty-line scatter loop from an Unreal project: for every light,
- * project its bounds through the camera frustum into the tile grid, cull what falls outside,
- * and append the light index to every tile it covers. That is the whole of clustered forward
- * lighting's assignment pass, and it is worth keeping because it is *cheap* - one pass over
- * the lights, not one pass over every (cluster, light) pair.
+ * The assignment is a short scatter loop: for every light, project its bounds through the
+ * camera frustum into the tile grid, cull what falls outside, and append the light index to
+ * every tile it covers. That is the whole of clustered forward lighting's assignment pass,
+ * and it is cheap - one pass over the lights, not one pass over every (cluster, light) pair.
  *
- * This port keeps the algorithm and fixes the four things that made the original unsafe:
+ * Four rules make the scatter safe, and each one is a case a naive version gets wrong:
  *
- * - **Clip-space Z had no convention.** The legacy loop was correct only because Unreal
- *   hands out zero-to-one depth and the tile grid happened to match; Vulkan and OpenGL both
- *   use minus-one-to-one. `ClusterGrid::depthRange` makes the choice explicit, and the
- *   range mapping honours it.
- * - **The end index was both `floor`ed and clamped inclusively.** `floor` for a start is
- *   right (a partial cell belongs to the cell it starts in), but `floor` for an end drops the
- *   cell the box actually reaches into. Here starts are floored, ends are ceiled, and the
- *   range is half-open, so `[begin, end)` cannot double-count a cell or lose one.
- * - **Capacity overflow overwrote a light.** `indices[cluster * perCell + count % perCell]`
- *   is a ring buffer, while the count the shader reads kept growing past `perCell`; a shader
- *   that trusted the count indexed out of bounds. `ClusterLightLists` caps the count at
- *   the capacity and reports the drops separately.
- * - **A box crossing the eye plane disappeared.** Projection divides by `w`, which is zero at
- *   the eye; the legacy code did not test for it. `ClipBounds::unbounded` reports that
- *   case, and the range mapping turns it into the full grid, which is conservative and always
- *   correct.
+ * - **Clip-space Z is an explicit convention.** A tile grid is built on either zero-to-one or
+ *   minus-one-to-one depth, and the two disagree by a factor of two. `ClusterGrid::depthRange`
+ *   makes the choice explicit, and the range mapping honours it.
+ * - **Starts are floored, ends are ceiled, and the range is half-open.** `floor` for a start
+ *   is right (a partial cell belongs to the cell it starts in), but `floor` for an end drops
+ *   the cell the box actually reaches into. Here `[begin, end)` cannot double-count a cell or
+ *   lose one.
+ * - **Capacity overflow is counted, not overwritten.** A ring buffer over `indices` lets the
+ *   count a shader reads grow past `perCell`, and a shader that trusted the count indexes out
+ *   of bounds. `ClusterLightLists` caps the count at the capacity and reports the drops
+ *   separately.
+ * - **A box crossing the eye plane is unbounded.** Projection divides by `w`, which is zero at
+ *   the eye. `ClipBounds::unbounded` reports that case, and the range mapping turns it into
+ *   the full grid, which is conservative and always correct.
  *
  * The GPU half of the same algorithm is a compute shader: the canonical authoring source and
  * its CPU/GPU correspondence are recorded in `docs/graphics/CLUSTERED_LIGHTS.md`, and the WGSL

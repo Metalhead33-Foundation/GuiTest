@@ -96,6 +96,7 @@ HEADERS += \
     SphWindow.hpp \
     SphWindowFactory.hpp \
     Platform/SphWindowState.hpp \
+    Platform/SphDisplayScale.hpp \
     Platform/SphX11Keysyms.hpp \
     Platform/SphNullWindow.hpp
 

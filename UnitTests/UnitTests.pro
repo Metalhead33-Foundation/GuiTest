@@ -520,6 +520,7 @@ SOURCES += \
     tests/gui/layout/GuiScrollTests.cpp \
     tests/gui/widgets/GuiSliderTests.cpp \
     tests/gui/core/GuiViewportTests.cpp \
+    tests/gui/core/GuiDpiScaleTests.cpp \
     tests/gui/core/GuiWidgetTests.cpp \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \
