@@ -25,11 +25,11 @@
  * |---|---|---|
  * | producer/consumer task queue | `Elv::Util::ThreadsafeQueue<Item>` | a private queue plus mutex and condition variable |
  * | guarded owner thread and error sink | `Elv::Util::threadsafe<Control>` | another hand-rolled mutex around two fields |
+ * | cooperative cancellation | `std::stop_token` / `std::stop_source` | a second `shared_ptr<atomic_bool>` token/source pair |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Elvavena/Util/Containers/ElvThreadsafeContainer.hpp>
 #include <Elvavena/Util/Containers/ElvThreadsafeQueue.hpp>
-#include <atomic>
 #include <cstddef>
 #include <exception>
 #include <functional>
@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <stop_token>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -47,37 +48,6 @@ namespace Gui {
 class MH_LOTTE_API TaskCancelled : public std::runtime_error {
 public:
 	TaskCancelled() : std::runtime_error("task cancelled") {}
-};
-
-/** @brief Shared cancellation flag copied into queued work. */
-class CancellationToken {
-public:
-	/// @brief An empty token that is never cancelled.
-	CancellationToken() = default;
-	/// @brief True when the source was cancelled; an empty token is never cancelled.
-	[[nodiscard]] bool isCancelled() const noexcept
-	{
-		return state_ && state_->load(std::memory_order_acquire);
-	}
-private:
-	friend class CancellationSource;
-	explicit CancellationToken(std::shared_ptr<std::atomic_bool> state)
-		: state_(std::move(state)) {}
-	std::shared_ptr<std::atomic_bool> state_;
-};
-
-/** @brief Owns a cancellation flag; cancel() is idempotent and thread-safe. */
-class CancellationSource {
-public:
-	CancellationSource() : state_(std::make_shared<std::atomic_bool>(false)) {}
-	[[nodiscard]] CancellationToken token() const noexcept { return CancellationToken(state_); }
-	void cancel() noexcept { state_->store(true, std::memory_order_release); }
-	[[nodiscard]] bool isCancelled() const noexcept
-	{
-		return state_->load(std::memory_order_acquire);
-	}
-private:
-	std::shared_ptr<std::atomic_bool> state_;
 };
 
 /** @brief Thread-safe queue of callables drained on the UI thread. */
@@ -106,11 +76,11 @@ public:
 	 * @brief Queues @p task and returns a future with its result or exception.
 	 *
 	 * On the owner thread the task runs inline and the future is already ready. From another
-	 * thread it is posted; if @p token is cancelled before the task starts the future holds
+	 * thread it is posted; if @p token has a stop request before the task starts the future holds
 	 * `TaskCancelled` and the task never runs.
 	 */
 	template<class Function>
-	auto invokeAsync(Function&& task, CancellationToken token = {})
+	auto invokeAsync(Function&& task, std::stop_token token = {})
 		-> std::future<std::invoke_result_t<Function>>;
 	/** @brief Number of tasks waiting for a drain. */
 	std::size_t pending() const;
@@ -147,13 +117,13 @@ private:
 
 
 template<class Function>
-auto UiDispatcher::invokeAsync(Function&& task, CancellationToken token)
+auto UiDispatcher::invokeAsync(Function&& task, std::stop_token token)
 	-> std::future<std::invoke_result_t<Function>>
 {
 	using Result = std::invoke_result_t<Function>;
 	auto promise = std::make_shared<std::promise<Result>>();
 	std::future<Result> future = promise->get_future();
-	if (token.isCancelled()) {
+	if (token.stop_requested()) {
 		promise->set_exception(std::make_exception_ptr(TaskCancelled {}));
 		return future;
 	}
@@ -172,7 +142,7 @@ auto UiDispatcher::invokeAsync(Function&& task, CancellationToken token)
 	}
 	auto callable = std::make_shared<std::decay_t<Function>>(std::forward<Function>(task));
 	post([promise, token, callable]() mutable {
-		if (token.isCancelled()) {
+		if (token.stop_requested()) {
 			promise->set_exception(std::make_exception_ptr(TaskCancelled {}));
 			return;
 		}

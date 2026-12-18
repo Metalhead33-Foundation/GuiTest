@@ -4,6 +4,7 @@
  *        dispatcher/timers/context, property transactions, manifests, legacy pipeline state).
  */
 #include <catch2/catch_approx.hpp>
+#include <stop_token>
 #include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Io/ElvPackageLinker.hpp>
@@ -410,10 +411,10 @@ TEST_CASE("Dispatcher futures, timers, application context and global message ho
 	CHECK(inlineFuture.get() == 42);
 	std::future<int> throwing = dispatcher.invokeAsync([]() -> int { throw std::runtime_error("boom"); });
 	CHECK_THROWS_AS(throwing.get(), std::runtime_error);
-	CancellationSource cancelledSource;
-	cancelledSource.cancel();
-	CHECK(cancelledSource.isCancelled());
-	std::future<int> cancelled = dispatcher.invokeAsync([] { return 1; }, cancelledSource.token());
+	std::stop_source cancelledSource;
+	cancelledSource.request_stop();
+	CHECK(cancelledSource.stop_requested());
+	std::future<int> cancelled = dispatcher.invokeAsync([] { return 1; }, cancelledSource.get_token());
 	CHECK_THROWS_AS(cancelled.get(), TaskCancelled);
 	dispatcher.setOwnerThread(std::this_thread::get_id());
 	std::future<int> posted;
