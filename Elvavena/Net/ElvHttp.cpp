@@ -1,4 +1,5 @@
 #include "ElvHttp.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -10,31 +11,9 @@ namespace Net {
 
 namespace {
 
-/** @brief Case-insensitive ASCII comparison. */
-bool iequals(std::string_view lhs, std::string_view rhs) noexcept {
-	if (lhs.size() != rhs.size()) return false;
-	for (std::size_t index = 0; index < lhs.size(); ++index) {
-		const auto left = static_cast<unsigned char>(lhs[index]);
-		const auto right = static_cast<unsigned char>(rhs[index]);
-		if (std::tolower(left) != std::tolower(right)) return false;
-	}
-	return true;
-}
-
-/** @brief Trims HTTP optional whitespace. */
-std::string_view trim(std::string_view value) noexcept {
-	while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
-		value.remove_prefix(1);
-	}
-	while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
-		value.remove_suffix(1);
-	}
-	return value;
-}
-
 /** @brief Parses a non-negative decimal Content-Length. */
 bool parseLength(std::string_view value, std::size_t& length) noexcept {
-	value = trim(value);
+	value = Elv::Util::trim(value, " \t");
 	if (value.empty()) return false;
 	std::uint64_t parsed = 0;
 	const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
@@ -82,16 +61,16 @@ bool parseHeaderLines(std::string_view block, const HttpLimits& limits, HeadInfo
 			return false;
 		}
 		const std::string_view name = line.substr(0, colon);
-		const std::string_view value = trim(line.substr(colon + 1));
+		const std::string_view value = Elv::Util::trim(line.substr(colon + 1), " \t");
 		if (name.find_first_of(" \t") != std::string_view::npos) {
 			error = HttpError::InvalidHeader;
 			return false;
 		}
-		if (iequals(name, "Transfer-Encoding") && !value.empty() && !iequals(value, "identity")) {
+		if (Elv::Util::equalsIgnoreCaseAscii(name, "Transfer-Encoding") && !value.empty() && !Elv::Util::equalsIgnoreCaseAscii(value, "identity")) {
 			error = HttpError::UnsupportedTransfer;
 			return false;
 		}
-		if (iequals(name, "Content-Length")) {
+		if (Elv::Util::equalsIgnoreCaseAscii(name, "Content-Length")) {
 			std::size_t length = 0;
 			if (!parseLength(value, length)) {
 				error = HttpError::InvalidContentLength;
@@ -154,13 +133,13 @@ std::string_view httpMethodName(HttpMethod method) noexcept {
 }
 
 HttpMethod httpMethodFromString(std::string_view name) noexcept {
-	if (iequals(name, "GET")) return HttpMethod::Get;
-	if (iequals(name, "POST")) return HttpMethod::Post;
-	if (iequals(name, "PUT")) return HttpMethod::Put;
-	if (iequals(name, "PATCH")) return HttpMethod::Patch;
-	if (iequals(name, "DELETE")) return HttpMethod::Delete;
-	if (iequals(name, "HEAD")) return HttpMethod::Head;
-	if (iequals(name, "OPTIONS")) return HttpMethod::Options;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "GET")) return HttpMethod::Get;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "POST")) return HttpMethod::Post;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "PUT")) return HttpMethod::Put;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "PATCH")) return HttpMethod::Patch;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "DELETE")) return HttpMethod::Delete;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "HEAD")) return HttpMethod::Head;
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "OPTIONS")) return HttpMethod::Options;
 	return HttpMethod::Unknown;
 }
 
@@ -194,7 +173,7 @@ std::string_view httpReasonPhrase(int status) noexcept {
 
 const HttpHeader* findHeader(const HttpHeaders& headers, std::string_view name) noexcept {
 	for (const HttpHeader& header : headers) {
-		if (iequals(header.name, name)) return &header;
+		if (Elv::Util::equalsIgnoreCaseAscii(header.name, name)) return &header;
 	}
 	return nullptr;
 }
@@ -206,7 +185,7 @@ std::string_view headerValue(const HttpHeaders& headers, std::string_view name) 
 
 void setHeader(HttpHeaders& headers, std::string_view name, std::string value) {
 	for (HttpHeader& header : headers) {
-		if (iequals(header.name, name)) {
+		if (Elv::Util::equalsIgnoreCaseAscii(header.name, name)) {
 			header.name.assign(name);
 			header.value = std::move(value);
 			return;
@@ -217,7 +196,7 @@ void setHeader(HttpHeaders& headers, std::string_view name, std::string value) {
 
 void removeHeader(HttpHeaders& headers, std::string_view name) {
 	headers.erase(std::remove_if(headers.begin(), headers.end(),
-		[name](const HttpHeader& header) { return iequals(header.name, name); }), headers.end());
+		[name](const HttpHeader& header) { return Elv::Util::equalsIgnoreCaseAscii(header.name, name); }), headers.end());
 }
 
 std::string_view httpErrorName(HttpError error) noexcept {
@@ -340,7 +319,7 @@ void HttpParser::parseRequest(std::string_view data, HttpRequest& request,
 		const std::size_t colon = line.find(':');
 		request.headers.push_back(HttpHeader {
 			std::string(line.substr(0, colon)),
-			std::string(trim(line.substr(colon + 1)))
+			std::string(Elv::Util::trim(line.substr(colon + 1), " \t"))
 		});
 	}
 	if (const HttpHeader* host = findHeader(request.headers, "Host")) request.host = host->value;
@@ -405,7 +384,7 @@ void HttpParser::parseResponse(std::string_view data, HttpResponse& response,
 	response.statusCode = static_cast<int>(status);
 	response.reason = secondSpace == std::string_view::npos
 		? std::string(httpReasonPhrase(response.statusCode))
-		: std::string(trim(info.firstLine.substr(secondSpace + 1)));
+		: std::string(Elv::Util::trim(info.firstLine.substr(secondSpace + 1), " \t"));
 	std::size_t position = block.find("\r\n");
 	if (position != std::string_view::npos) position += 2;
 	while (position < block.size()) {
@@ -416,7 +395,7 @@ void HttpParser::parseResponse(std::string_view data, HttpResponse& response,
 		const std::size_t colon = line.find(':');
 		response.headers.push_back(HttpHeader {
 			std::string(line.substr(0, colon)),
-			std::string(trim(line.substr(colon + 1)))
+			std::string(Elv::Util::trim(line.substr(colon + 1), " \t"))
 		});
 	}
 	if (info.contentLength > limits.maxBodyBytes) {

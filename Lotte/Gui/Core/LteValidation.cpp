@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Core/LteValidation.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <regex>
 #include <array>
@@ -16,27 +17,6 @@ namespace {
 constexpr std::array<const char*, static_cast<std::size_t>(ValidationMode::Count)> ModeNames = {
 	"disabled", "prevent-focus-change", "allow-focus-change", "inherit"
 };
-
-/// @brief True for the ASCII whitespace a required check treats as blank.
-bool isBlankCharacter(char character) noexcept
-{
-	return character == ' ' || character == '\t' || character == '\n' || character == '\r'
-		|| character == '\f' || character == '\v';
-}
-
-/// @brief The bounds of @p text with leading and trailing ASCII whitespace removed.
-std::string_view trimBlank(std::string_view text) noexcept
-{
-	std::size_t begin = 0;
-	while (begin < text.size() && isBlankCharacter(text[begin])) {
-		++begin;
-	}
-	std::size_t end = text.size();
-	while (end > begin && isBlankCharacter(text[end - 1])) {
-		--end;
-	}
-	return text.substr(begin, end - begin);
-}
 
 } // namespace
 
@@ -75,7 +55,7 @@ ValidationMode resolveValidationMode(ValidationMode requested, ValidationMode pa
 ValidationRule requiredTextRule(std::string message)
 {
 	return [message = std::move(message)](std::string_view text) {
-		if (trimBlank(text).empty()) {
+		if (Elv::Util::trim(text).empty()) {
 			return ValidationResult::failed(message);
 		}
 		return ValidationResult::ok();
@@ -97,7 +77,7 @@ ValidationRule numericRangeRule(double minimum, double maximum, std::string mess
 	const std::string numberMessage = message.empty() ? "a number is required" : message;
 	const std::string rangeMessage = message.empty() ? "the number is out of range" : message;
 	return [minimum, maximum, numberMessage, rangeMessage](std::string_view text) {
-		const std::string_view trimmed = trimBlank(text);
+		const std::string_view trimmed = Elv::Util::trim(text);
 		double value = 0.0;
 		const char* const begin = trimmed.data();
 		const char* const end = trimmed.data() + trimmed.size();

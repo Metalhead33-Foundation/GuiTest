@@ -1,36 +1,15 @@
 #include "EuphConfiguration.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 
 namespace Euph {
 namespace Conf {
 
-inline void ltrim(std::string_view &s) {
-	size_t start = s.find_first_not_of(" \t\n\r\f\v");
-	s = (start == std::string_view::npos) ? std::string_view() : s.substr(start);
-}
-inline void ltrim(std::string &s) {
-	size_t start = s.find_first_not_of(" \t\n\r\f\v");
-	s = (start == std::string::npos) ? std::string() : s.substr(start);
-}
-
-inline void rtrim(std::string_view &s) {
-	size_t end = s.find_last_not_of(" \t\n\r\f\v");
-	s = (end == std::string_view::npos) ? std::string_view() : s.substr(0, end + 1);
-}
-
-inline void rtrim(std::string &s) {
-	size_t end = s.find_last_not_of(" \t\n\r\f\v");
-	s = (end == std::string::npos) ? std::string() : s.substr(0, end + 1);
-}
-
-inline void trim(std::string_view &s) {
-	ltrim(s);
-	rtrim(s);
-}
-
-inline void trim(std::string &s) {
-	ltrim(s);
-	rtrim(s);
-}
+inline void ltrim(std::string_view& s) { s = Elv::Util::trimLeft(s); }
+inline void ltrim(std::string& s) { s = std::string(Elv::Util::trimLeft(s)); }
+inline void rtrim(std::string_view& s) { s = Elv::Util::trimRight(s); }
+inline void rtrim(std::string& s) { s = std::string(Elv::Util::trimRight(s)); }
+inline void trim(std::string_view& s) { s = Elv::Util::trim(s); }
+inline void trim(std::string& s) { s = std::string(Elv::Util::trim(s)); }
 
 inline size_t getStringCommentStartPos(std::string_view str) {
 	bool isInString = false;

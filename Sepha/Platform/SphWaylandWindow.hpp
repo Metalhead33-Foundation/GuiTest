@@ -29,7 +29,9 @@
  * @note **Not validated.** `Sepha.pro` compiles this file when `wayland-client`, `wayland-egl`,
  *       `xkbcommon` and `wayland-protocols` are all present, which is the case on this repository's
  *       host - so it is *built* here - but there is no compositor to run it against on an X11
- *       machine, so its behaviour is reviewed rather than exercised.
+ *       machine, so its behaviour is reviewed rather than exercised. *
+ * @note The keymap `mmap` is local because Sepha links only Kaldi and cannot include Euphemy's
+ *       `Euph::Memory::VirtualMemory`; see @ref sph_platform_adapters_reuse (`docs/REUSE.md` §3.2).
  */
 #include <Sepha/Platform/SphWindowState.hpp>
 #include <Sepha/SphWindow.hpp>

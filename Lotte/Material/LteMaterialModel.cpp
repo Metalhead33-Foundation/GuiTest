@@ -1,4 +1,5 @@
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <array>
 #include <cctype>
 #include <utility>
@@ -7,29 +8,6 @@ namespace Lotte {
 namespace Material {
 
 namespace {
-
-/**
- * @brief Compares two names ASCII-case-insensitively.
- * @param left First name.
- * @param right Second name.
- * @return True when they differ only in case.
- *
- * Scripts are written in lower case by hand and in camel case by us, so keyword matching
- * folds case. Texture *references* never do: they are asset paths, and a path is
- * case-sensitive the moment it leaves Windows.
- */
-bool equalsIgnoreCase(std::string_view left, std::string_view right) noexcept
-{
-	if (left.size() != right.size())
-		return false;
-	for (std::size_t index = 0; index < left.size(); ++index) {
-		const auto a = static_cast<unsigned char>(left[index]);
-		const auto b = static_cast<unsigned char>(right[index]);
-		if (std::tolower(a) != std::tolower(b))
-			return false;
-	}
-	return true;
-}
 
 /**
  * @brief One (name, value) pair of an enum's name table.
@@ -77,7 +55,7 @@ bool valueFrom(const std::array<NameEntry<Enum>, Size>& table, std::string_view 
 			   Enum& value) noexcept
 {
 	for (const NameEntry<Enum>& entry : table) {
-		if (equalsIgnoreCase(entry.name, name)) {
+		if (Elv::Util::equalsIgnoreCaseAscii(entry.name, name)) {
 			value = entry.value;
 			return true;
 		}

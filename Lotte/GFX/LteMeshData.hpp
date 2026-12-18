@@ -284,9 +284,8 @@ MH_LOTTE_API std::size_t readAttribute(const MeshByte* source, Kld::PrimitiveTyp
  * @param value Value to convert.
  * @return The half-float bit pattern.
  *
- * Implemented here rather than pulled from a library: it is twenty lines, the tree has no
- * half-float helper of its own, and the alternative was exposing fastgltf's header-only one
- * through a dependency that is opt-in.
+ * A byte-level adapter over `half_float::half` from `Elvavena/Util/Math/half.hpp`; the
+ * conversion itself stays owned there.
  */
 MH_LOTTE_API std::uint16_t toHalfFloat(float value);
 

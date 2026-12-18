@@ -1,4 +1,5 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
+#include <Euphemy/Io/EuphFile.hpp>
 #include <fastgltf/core.hpp>
 #include <fastgltf/parser.hpp>
 #include <fastgltf/types.hpp>
@@ -1200,17 +1201,21 @@ GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view n
 GltfImportResult importGltfFile(const std::filesystem::path& path, std::string_view nameHint)
 {
 	GltfImportResult result;
-	std::ifstream file(path, std::ios::binary);
-	if (!file) {
+	Euph::Io::File file(path.string().c_str(), Elv::Io::Mode::READ);
+	if (!file.isValid()) {
 		result.status = GltfImportStatus::EmptyInput;
 		result.message = "the file could not be opened: " + path.string();
 		return result;
 	}
-	const std::vector<char> raw((std::istreambuf_iterator<char>(file)),
-								std::istreambuf_iterator<char>());
-	std::vector<std::byte> bytes(raw.size());
-	if (!raw.empty())
-		std::memcpy(bytes.data(), raw.data(), raw.size());
+	std::vector<std::byte> bytes(file.size());
+	std::size_t readBytes = 0;
+	while (readBytes < bytes.size()) {
+		const std::size_t chunk = file.read(bytes.data() + readBytes, 1, bytes.size() - readBytes);
+		if (chunk == 0)
+			break;
+		readBytes += chunk;
+	}
+	bytes.resize(readBytes);
 
 	const std::string fallback = path.stem().string();
 	const std::string_view name = nameHint.empty() ? std::string_view(fallback) : nameHint;

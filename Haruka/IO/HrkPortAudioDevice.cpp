@@ -8,6 +8,7 @@
  * down to a device that reports why it cannot work.
  */
 #include "HrkPortAudioDevice.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -69,12 +70,10 @@ bool nameContains(const char* name, std::string_view needle) noexcept
 	if (nameLength < needle.size()) {
 		return false;
 	}
-	auto lower = [](char c) {
-		return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	};
 	for (std::size_t start = 0; start + needle.size() <= nameLength; ++start) {
 		std::size_t offset = 0;
-		while (offset < needle.size() && lower(name[start + offset]) == lower(needle[offset])) {
+		while (offset < needle.size() && Elv::Util::asciiLowerChar(name[start + offset])
+				== Elv::Util::asciiLowerChar(needle[offset])) {
 			++offset;
 		}
 		if (offset == needle.size()) {
@@ -105,7 +104,7 @@ bool isSessionMixerPcm(const char* name) noexcept
 		if (length >= mixer.size()) {
 			bool match = true;
 			for (std::size_t i = 0; i < mixer.size() && match; ++i) {
-				match = std::tolower(static_cast<unsigned char>(name[i])) == mixer[i];
+				match = Elv::Util::asciiLowerChar(name[i]) == mixer[i];
 			}
 			if (match) {
 				return true;

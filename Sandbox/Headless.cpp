@@ -1,4 +1,5 @@
 #include "Headless.hpp"
+#include <Euphemy/Io/EuphFile.hpp>
 #include "Log.hpp"
 #include <array>
 #include <Lotte/GFX/LteImageConvert.hpp>
@@ -185,14 +186,14 @@ void releaseHeadlessDisplay()
 std::vector<HeadlessStep> readHeadlessSteps(const std::string& path, std::string& error)
 {
 	std::vector<HeadlessStep> steps;
-	std::ifstream input(path, std::ios::binary);
-	if (!input.is_open()) {
+	Euph::Io::File input(path.c_str(), Elv::Io::Mode::READ);
+	if (!input.isValid()) {
 		error = "cannot open '" + path + "'";
 		return steps;
 	}
-	std::ostringstream collected;
-	collected << input.rdbuf();
-	const std::string text = collected.str();
+	std::string text(input.size(), '\0');
+	if (!text.empty())
+		text.resize(input.read(text.data(), 1, text.size()));
 	const nlohmann::json document = nlohmann::json::parse(text, nullptr, false);
 	if (document.is_discarded() || !document.is_object()) {
 		error = "'" + path + "' is not a JSON object";
@@ -473,19 +474,16 @@ bool captureWindowPng(Sph::Window& window, const std::string& path, std::string&
 	}
 	XDestroyImage(image);
 
-	// A host file, wrapped in the standard-file device Euphemy's encoder expects: the output of a
-	// test mode has to be a file the caller can open with any viewer.
-	FILE* file = std::fopen(path.c_str(), "wb");
-	if (file == nullptr) {
+	// A host file through Euphemy's device wrapper: the output of a test mode has to be a file
+	// the caller can open with any viewer.
+	Euph::Io::File device(path.c_str(), Elv::Io::Mode::WRITE);
+	if (!device.isValid()) {
 		error = "cannot open '" + path + "' for writing";
 		return false;
 	}
-	{
-		Euph::Io::StdfileWrapper device(file, Elv::Io::Mode::WRITE);
-		Euph::Media::Image::PNG::encode(device,
-			Euph::Media::Image::fromImageToDecodeTarget(target), 0.6f);
-	}
-	std::fclose(file);
+	Euph::Media::Image::PNG::encode(device,
+		Euph::Media::Image::fromImageToDecodeTarget(target), 0.6f);
+	device.flush();
 	return true;
 #else
 	(void)window;
@@ -524,21 +522,18 @@ bool writeShadowReport(const std::string& frameDirectory, const std::string& out
 	std::vector<std::vector<float>> lumaFrames;
 	lumaFrames.reserve(files.size());
 	for (const std::filesystem::path& path : files) {
-		FILE* file = std::fopen(path.string().c_str(), "rb");
-		if (file == nullptr) {
+		Euph::Io::File device(path.string().c_str(), Elv::Io::Mode::READ);
+		if (!device.isValid()) {
 			error = "cannot open '" + path.string() + "'";
 			return false;
 		}
 		Euph::Media::Image::DecodeTarget decoded;
 		try {
-			Euph::Io::StdfileWrapper device(file, Elv::Io::Mode::READ);
 			Euph::Media::Image::PNG::decode(device, decoded);
 		} catch (const std::exception& exception) {
-			std::fclose(file);
 			error = std::string("cannot decode '") + path.string() + "': " + exception.what();
 			return false;
 		}
-		std::fclose(file);
 		const auto rgba = Euph::Media::Image::toRgba8(decoded);
 		if (!rgba) {
 			error = "frame '" + path.string() + "' is not a usable RGBA8 image";
@@ -582,13 +577,15 @@ bool writeShadowReport(const std::string& frameDirectory, const std::string& out
 		{ "meanCoverage", metrics.meanCoverage },
 		{ "meanTemporalRange", metrics.meanTemporalRange },
 	};
-	std::ofstream output(outputPath, std::ios::binary);
-	if (!output.is_open()) {
+	Euph::Io::File output(outputPath.c_str(), Elv::Io::Mode::WRITE);
+	if (!output.isValid()) {
 		error = "cannot open '" + outputPath + "' for writing";
 		return false;
 	}
-	output << report.dump(2) << '\n';
-	if (!output.good()) {
+	const std::string text = report.dump(2) + "\n";
+	const std::size_t written = output.write(text.data(), 1, text.size());
+	output.flush();
+	if (written != text.size()) {
 		error = "failed writing '" + outputPath + "'";
 		return false;
 	}

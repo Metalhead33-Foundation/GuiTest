@@ -1,4 +1,5 @@
 #include <Elvavena/Util/Runtime/ElvSettings.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <Elvavena/Util/Runtime/ElvLogging.hpp>
 #include <algorithm>
 #include <cctype>
@@ -14,25 +15,6 @@ namespace {
 constexpr SettingFlag kAllFlags[] = { SettingFlag::Archive, SettingFlag::Latch,
 	SettingFlag::Cheat, SettingFlag::ReadOnly, SettingFlag::Init, SettingFlag::UserInfo,
 	SettingFlag::ServerInfo, SettingFlag::SystemInfo, SettingFlag::NoRestart };
-
-std::string trimCopy(std::string_view text)
-{
-	std::size_t begin = 0;
-	std::size_t end = text.size();
-	while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0)
-		++begin;
-	while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0)
-		--end;
-	return std::string(text.substr(begin, end - begin));
-}
-
-std::string lowerCopy(std::string_view text)
-{
-	std::string result(text);
-	for (char& character : result)
-		character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-	return result;
-}
 
 bool validName(std::string_view name)
 {
@@ -132,7 +114,7 @@ bool parseSettingFlags(std::string_view text, SettingFlags& flags) noexcept
 			++index;
 		if (index > start) {
 			SettingFlag flag = SettingFlag::Archive;
-			if (!parseSettingFlag(lowerCopy(text.substr(start, index - start)), flag))
+			if (!parseSettingFlag(Elv::Util::asciiLower(text.substr(start, index - start)), flag))
 				return false;
 			flags |= settingFlag(flag);
 		}
@@ -181,7 +163,7 @@ std::optional<SettingValue> parseSettingValue(SettingType type, std::string_view
 	const std::string trimmed = trimCopy(text);
 	switch (type) {
 	case SettingType::Bool: {
-		const std::string lowered = lowerCopy(trimmed);
+		const std::string lowered = Elv::Util::asciiLower(trimmed);
 		if (lowered == "true" || lowered == "1" || lowered == "yes" || lowered == "on")
 			return SettingValue { true };
 		if (lowered == "false" || lowered == "0" || lowered == "no" || lowered == "off")

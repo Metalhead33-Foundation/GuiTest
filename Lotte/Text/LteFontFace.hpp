@@ -8,6 +8,7 @@
  */
 
 #include <Lotte/LotteLib.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <Elvavena/Io/ElvDataStream.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -104,12 +105,8 @@ using ImageFormatTag = std::array<char, ImageFormatLength>;
 inline void setImageFormatTag(ImageFormatTag& tag, std::string_view format)
 {
 	tag.fill('\0');
-	std::size_t begin = 0;
-	std::size_t end = format.size();
-	while (begin < end && std::isspace(static_cast<unsigned char>(format[begin]))) ++begin;
-	while (end > begin && std::isspace(static_cast<unsigned char>(format[end - 1]))) --end;
-
-	const std::size_t length = std::min(end - begin, ImageFormatLength - 1);
+	const std::string_view trimmed = Elv::Util::trim(format);
+	const std::size_t length = std::min(trimmed.size(), ImageFormatLength - 1);
 	if (length == 0) {
 		tag[0] = 'P';
 		tag[1] = 'N';
@@ -117,7 +114,7 @@ inline void setImageFormatTag(ImageFormatTag& tag, std::string_view format)
 		return;
 	}
 	for (std::size_t i = 0; i < length; ++i)
-		tag[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(format[begin + i])));
+		tag[i] = Elv::Util::asciiUpperChar(trimmed[i]);
 }
 
 /**

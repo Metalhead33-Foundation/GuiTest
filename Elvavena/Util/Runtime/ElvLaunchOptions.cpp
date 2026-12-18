@@ -1,4 +1,5 @@
 #include <Elvavena/Util/Runtime/ElvLaunchOptions.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
 
@@ -9,41 +10,16 @@ namespace {
 
 std::string lowerKey(std::string_view key)
 {
-	std::string result;
-	result.reserve(key.size());
-	for (const char character : key) {
-		if (character == ' ' || character == '\t' || character == '\r' || character == '\n')
-			break;
-		result.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
-	}
-	return result;
-}
-
-std::string trimmed(std::string_view text)
-{
-	std::size_t begin = 0;
-	std::size_t end = text.size();
-	while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0)
-		++begin;
-	while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0)
-		--end;
-	return std::string(text.substr(begin, end - begin));
-}
-
-bool equalsIgnoreCase(std::string_view left, std::string_view right)
-{
-	return left.size() == right.size()
-		&& std::equal(left.begin(), left.end(), right.begin(), [](char a, char b) {
-			return std::tolower(static_cast<unsigned char>(a))
-				== std::tolower(static_cast<unsigned char>(b));
-		});
+	// Key extraction stays local; the case folding is the shared ASCII helper.
+	const std::size_t end = key.find_first_of(" \t\r\n");
+	return Elv::Util::asciiLower(key.substr(0, end));
 }
 
 SettingValue parseOptionValue(std::string_view text)
 {
-	if (equalsIgnoreCase(text, "true") || equalsIgnoreCase(text, "yes") || text == "on")
+	if (Elv::Util::equalsIgnoreCaseAscii(text, "true") || Elv::Util::equalsIgnoreCaseAscii(text, "yes") || text == "on")
 		return SettingValue { true };
-	if (equalsIgnoreCase(text, "false") || equalsIgnoreCase(text, "no") || text == "off")
+	if (Elv::Util::equalsIgnoreCaseAscii(text, "false") || Elv::Util::equalsIgnoreCaseAscii(text, "no") || text == "off")
 		return SettingValue { false };
 	if (const auto integer = parseSettingValue(SettingType::Int, text))
 		return *integer;
@@ -183,7 +159,7 @@ LaunchOptions parseUrlOptions(std::string_view url)
 {
 	LaunchOptions options;
 	const std::size_t question = url.find('?');
-	options.path = trimmed(url.substr(0, question == std::string_view::npos ? url.size() : question));
+	options.path = Elv::Util::trimCopy(url.substr(0, question == std::string_view::npos ? url.size() : question));
 	if (question == std::string_view::npos)
 		return options;
 	std::string_view query = url.substr(question + 1);
@@ -209,7 +185,7 @@ LaunchOptions parseLaunchOptions(std::span<const std::string_view> arguments)
 				argument.remove_prefix(1);
 			addParsedPair(options, argument);
 		} else if (options.path.empty() && !argument.empty()) {
-			options.path = trimmed(argument);
+			options.path = Elv::Util::trimCopy(argument);
 		}
 	}
 	return options;

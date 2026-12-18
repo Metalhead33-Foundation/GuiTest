@@ -1,4 +1,6 @@
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Elvavena/Util/Math/ElvNormDenorm.hpp>
+#include <Elvavena/Util/Math/half.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -35,18 +37,6 @@ std::uint32_t componentBytes(std::uint8_t kind) noexcept
 }
 
 /**
- * @brief Clamps a float to `[low, high]`.
- * @param value Value to clamp.
- * @param low Lower bound.
- * @param high Upper bound.
- * @return The clamped value.
- */
-float clampValue(float value, float low, float high) noexcept
-{
-	return value < low ? low : (value > high ? high : value);
-}
-
-/**
  * @brief Finds the attribute descriptor of one channel.
  * @param layout Layout to search.
  * @param channel Channel to find.
@@ -71,56 +61,24 @@ const Kld::AttributeDescriptor* findChannel(const VertexLayout& layout, VertexCh
 
 std::uint16_t toHalfFloat(float value)
 {
-	std::uint32_t bits = 0;
-	std::memcpy(&bits, &value, sizeof(bits));
-	const std::uint32_t sign = (bits >> 16) & 0x8000u;
-	const int exponent = static_cast<int>((bits >> 23) & 0xFFu) - 127 + 15;
-	std::uint32_t mantissa = bits & 0x7FFFFFu;
-
-	if (exponent >= 0x1F)
-		return static_cast<std::uint16_t>(sign | 0x7C00u);
-	if (exponent <= 0) {
-		if (exponent < -10)
-			return static_cast<std::uint16_t>(sign);
-		mantissa |= 0x800000u;
-		const auto shift = static_cast<std::uint32_t>(14 - exponent);
-		const std::uint32_t half = mantissa >> shift;
-		const std::uint32_t remainder = mantissa & ((1u << shift) - 1u);
-		const std::uint32_t halfway = 1u << (shift - 1u);
-		return static_cast<std::uint16_t>(sign | (half + (remainder >= halfway ? 1u : 0u)));
-	}
-	const std::uint16_t base = static_cast<std::uint16_t>(
-		sign | (static_cast<std::uint32_t>(exponent) << 10) | (mantissa >> 13));
-	return static_cast<std::uint16_t>(base + ((mantissa & 0x1FFFu) >= 0x1000u ? 1u : 0u));
+	static_assert(sizeof(half_float::half) == sizeof(std::uint16_t),
+			  "half_float::half must be one 16-bit word");
+	const half_float::half half(value);
+	std::uint16_t bits = 0;
+	std::memcpy(&bits, &half, sizeof(bits));
+	return bits;
 }
 
 float fromHalfFloat(std::uint16_t value)
 {
-	const std::uint32_t sign = static_cast<std::uint32_t>(value & 0x8000u) << 16;
-	const std::uint32_t exponent = (value >> 10) & 0x1Fu;
-	std::uint32_t mantissa = value & 0x3FFu;
-	std::uint32_t bits = 0;
-	if (exponent == 0) {
-		if (mantissa == 0) {
-			bits = sign;
-		} else {
-			std::uint32_t shift = 0;
-			while ((mantissa & 0x400u) == 0) {
-				mantissa <<= 1;
-				++shift;
-			}
-			mantissa &= 0x3FFu;
-			bits = sign | ((127u - 15u - shift) << 23) | (mantissa << 13);
-		}
-	} else if (exponent == 0x1Fu) {
-		bits = sign | 0x7F800000u | (mantissa << 13);
-	} else {
-		bits = sign | ((exponent + 127u - 15u) << 23) | (mantissa << 13);
-	}
-	float result = 0.0f;
-	std::memcpy(&result, &bits, sizeof(result));
-	return result;
+	static_assert(sizeof(half_float::half) == sizeof(std::uint16_t),
+			  "half_float::half must be one 16-bit word");
+	half_float::half half;
+	std::memcpy(&half, &value, sizeof(value));
+	return static_cast<float>(half);
 }
+
+
 
 bool writeAttribute(MeshByte* destination, Kld::PrimitiveType type,
 					std::span<const float> values)
@@ -154,39 +112,41 @@ bool writeAttribute(MeshByte* destination, Kld::PrimitiveType type,
 			break;
 		}
 		case Kld::TYPE_UBYTE: {
-			const long rounded = std::lround(
-				normalized ? clampValue(value, 0.0f, 1.0f) * 255.0f
-						   : clampValue(value, 0.0f, 255.0f));
-			*cursor++ = static_cast<std::uint8_t>(rounded);
+			if (normalized) {
+				*cursor++ = Elv::Util::fdenormalize<std::uint8_t>(value, Elv::Util::Rounding::Nearest);
+			} else {
+				*cursor++ = static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 255.0f)));
+			}
 			break;
 		}
 		case Kld::TYPE_SBYTE: {
-			const long rounded = std::lround(
-				normalized ? clampValue(value, -1.0f, 1.0f) * 127.0f
-						   : clampValue(value, -128.0f, 127.0f));
-			*cursor++ = static_cast<std::uint8_t>(static_cast<std::int8_t>(rounded));
+			if (normalized) {
+				*cursor++ = static_cast<std::uint8_t>(
+					Elv::Util::fdenormalize<std::int8_t>(value, Elv::Util::Rounding::Nearest));
+			} else {
+				*cursor++ = static_cast<std::uint8_t>(
+					static_cast<std::int8_t>(std::lround(std::clamp(value, -128.0f, 127.0f))));
+			}
 			break;
 		}
 		case Kld::TYPE_USHORT: {
-			const long rounded = std::lround(
-				normalized ? clampValue(value, 0.0f, 1.0f) * 65535.0f
-						   : clampValue(value, 0.0f, 65535.0f));
-			const auto narrow = static_cast<std::uint16_t>(rounded);
+			const auto narrow = normalized
+				? Elv::Util::fdenormalize<std::uint16_t>(value, Elv::Util::Rounding::Nearest)
+				: static_cast<std::uint16_t>(std::lround(std::clamp(value, 0.0f, 65535.0f)));
 			std::memcpy(cursor, &narrow, 2);
 			cursor += 2;
 			break;
 		}
 		case Kld::TYPE_SSHORT: {
-			const long rounded = std::lround(
-				normalized ? clampValue(value, -1.0f, 1.0f) * 32767.0f
-						   : clampValue(value, -32768.0f, 32767.0f));
-			const auto narrow = static_cast<std::int16_t>(rounded);
+			const auto narrow = normalized
+				? Elv::Util::fdenormalize<std::int16_t>(value, Elv::Util::Rounding::Nearest)
+				: static_cast<std::int16_t>(std::lround(std::clamp(value, -32768.0f, 32767.0f)));
 			std::memcpy(cursor, &narrow, 2);
 			cursor += 2;
 			break;
 		}
 		case Kld::TYPE_UINT: {
-			const auto wide = static_cast<std::uint32_t>(std::lround(clampValue(value, 0.0f, 4.0e9f)));
+			const auto wide = static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 4.0e9f)));
 			std::memcpy(cursor, &wide, 4);
 			cursor += 4;
 			break;
@@ -239,28 +199,28 @@ std::size_t readAttribute(const MeshByte* source, Kld::PrimitiveType type,
 			break;
 		}
 		case Kld::TYPE_UBYTE:
-			values[index] = normalized ? float(*cursor) / 255.0f : float(*cursor);
+			values[index] = normalized ? Elv::Util::fnormalize(static_cast<std::uint8_t>(*cursor))
+									 : float(*cursor);
 			++cursor;
 			break;
 		case Kld::TYPE_SBYTE:
-			values[index] = normalized ? std::max(float(static_cast<std::int8_t>(*cursor)) / 127.0f, -1.0f)
-									   : float(static_cast<std::int8_t>(*cursor));
+			values[index] = normalized
+				? Elv::Util::fnormalize(static_cast<std::int8_t>(*cursor))
+				: float(static_cast<std::int8_t>(*cursor));
 			++cursor;
 			break;
 		case Kld::TYPE_USHORT: {
 			std::uint16_t narrow = 0;
 			std::memcpy(&narrow, cursor, 2);
 			cursor += 2;
-			values[index] = normalized ? float(narrow) / 65535.0f : float(narrow);
+			values[index] = normalized ? Elv::Util::fnormalize(narrow) : float(narrow);
 			break;
 		}
 		case Kld::TYPE_SSHORT: {
 			std::int16_t narrow = 0;
 			std::memcpy(&narrow, cursor, 2);
 			cursor += 2;
-			values[index] = normalized
-				? std::max(float(narrow) / 32767.0f, -1.0f)
-				: float(narrow);
+			values[index] = normalized ? Elv::Util::fnormalize(narrow) : float(narrow);
 			break;
 		}
 		case Kld::TYPE_UINT: {

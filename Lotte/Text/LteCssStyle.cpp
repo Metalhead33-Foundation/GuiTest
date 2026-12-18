@@ -1,4 +1,5 @@
 #include "LteCssStyle.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 
 #ifdef LTE_WITH_LIBCSS
@@ -99,9 +100,7 @@ const css_computed_style* CssNode::effectiveStyle() const noexcept
 lwc_string* internText(std::string_view text)
 {
 	if (text.empty()) return nullptr;
-	std::string lowered;
-	lowered.reserve(text.size());
-	for (char c : text) lowered.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+	const std::string lowered = Elv::Util::asciiLower(text);
 	lwc_string* interned = nullptr;
 	if (lwc_intern_string(lowered.data(), lowered.size(), &interned) != lwc_error_ok) {
 		return nullptr;
@@ -252,11 +251,7 @@ TextAttributes composeAttributes(const css_computed_style* style, const TextAttr
 	if (families != nullptr && families[0] != nullptr) {
 		const char* data = lwc_string_data(families[0]);
 		const std::size_t count = lwc_string_length(families[0]);
-		std::string name;
-		name.reserve(count);
-		for (std::size_t i = 0; i < count; ++i) {
-			name.push_back(char(std::tolower(static_cast<unsigned char>(data[i]))));
-		}
+		std::string name = Elv::Util::asciiLower(std::string_view(data, count));
 		if (!name.empty()) result.familyName = std::move(name);
 	}
 	return result;

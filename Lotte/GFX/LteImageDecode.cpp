@@ -7,6 +7,7 @@
  * `LteFontAtlas.cpp`, moved so the font atlas and the icon payload reader share it.
  */
 #include "LteImageDecode.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <Euphemy/Io/EuphMemoryDevice.hpp>
 #include <Euphemy/Media/Image/EuphImageDecodeTarget.hpp>
 #include <Euphemy/Media/Image/EuphJPEG.hpp>
@@ -28,11 +29,7 @@ namespace {
 /// @brief Upper-cases a tag so `png`, `Png` and `PNG` all resolve to the same codec.
 std::string upperTag(std::string_view format)
 {
-	std::string tag(format);
-	std::transform(tag.begin(), tag.end(), tag.begin(), [](unsigned char character) {
-		return static_cast<char>(std::toupper(character));
-	});
-	return tag;
+	return Elv::Util::asciiUpper(format);
 }
 
 } // namespace

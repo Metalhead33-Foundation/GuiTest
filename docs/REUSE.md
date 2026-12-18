@@ -2,7 +2,7 @@
 
 *The rule against a second copy of what the tree already has*
 
-Status: policy note (revision 2 — 2026-12-02). It governs every module: before a container,
+Status: policy note (revision 3 — 2026-12-18). It governs every module: before a container,
 a conversion, a geometry helper, a sampler or an interpolation rule is added, this note says
 what has to be searched, what has to be written down, and when a new type is legitimately the
 right answer. §7 is the inventory that makes the search cheap: every public header in Elvavena
@@ -223,10 +223,15 @@ so a reviewer can recognise it on sight.
 | [`ElvDynamicLib.hpp`](../Elvavena/Util/Core/ElvDynamicLib.hpp) | you load a plugin or a system library, or pin one that is already loaded so its teardown hooks cannot outlive its code (`retainLoadedModule`) | raw `dlopen`/`LoadLibrary` plus a hand-rolled handle guard |
 | [`ElvFixedPoint.hpp`](../Elvavena/Util/Math/ElvFixedPoint.hpp) | you need deterministic fixed-point arithmetic | a `float` scaled by 1000 and called "fixed point" |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/Containers/ElvFixedStack.hpp) | you need scratch frames with LIFO lifetime and no allocation | a `std::vector` plus a saved index |
+| [`ElvInputMapping.hpp`](../Elvavena/Input/ElvInputMapping.hpp) | `InputDevice`, `InputActionKind`, `InputBinding`, `InputEvent`, `InputActionValue`, `InputMap` | how do I bind keys, mouse and gamepad input to named actions in contexts? |
 | [`ElvIntegralIterator.hpp`](../Elvavena/Util/Containers/ElvIntegralIterator.hpp) | you loop over a count (channels, samples, slots) | an `int` loop with an invented index typedef |
+| [`ElvLaunchOptions.hpp`](../Elvavena/Util/Runtime/ElvLaunchOptions.hpp) | `LaunchOptions` | how do I parse launch URL/command-line options into typed values? |
+| [`ElvLogging.hpp`](../Elvavena/Util/Runtime/ElvLogging.hpp) | `LogSeverity`, `LogRecord`, `LogSink`, `MemoryLogSink`, `CallbackLogSink`, `LogBus`, `ProgressState`, `ProgressReporter`, `SubsystemCommands` | how do I route log records, progress and subsystem commands without a logging library? |
 | [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `div_ceil` | a private `clamp`, a `* 255 + 0.5`, a hand-rolled smoothstep |
 | [`ElvNormDenorm.hpp`](../Elvavena/Util/Math/ElvNormDenorm.hpp) | a value becomes a normalized float, or a float becomes a quantised value | `/ 255` and `* 255` inside a pixel or colour type |
 | [`ElvSpanHelpers.hpp`](../Elvavena/Util/Containers/ElvSpanHelpers.hpp) | you iterate a 2D/3D span, transform in place, or wrap a raw range | nested loops with `y * width + x` |
+| [`ElvStringUtil.hpp`](../Elvavena/Util/Core/ElvStringUtil.hpp) | you trim whitespace, fold ASCII case, or compare case-insensitively | a private `trim` loop or `std::tolower` lambda |
+| [`half.hpp`](../Elvavena/Util/Math/half.hpp) | you need IEEE binary16 conversion | a private `float2half`/`half2float` ladder |
 | [`ElvThreadsafeContainer.hpp`](../Elvavena/Util/Containers/ElvThreadsafeContainer.hpp) | one member needs a mutex | a `std::mutex` member plus a `lock_guard` at every call site |
 | [`EuphFile.hpp`](../Euphemy/Io/EuphFile.hpp) | you need a file, a mapped file or a filesystem query | a raw `FILE*`/`std::ifstream` inside a loader |
 | [`EuphMemoryDevice.hpp`](../Euphemy/Io/EuphMemoryDevice.hpp) | you need a *writable* in-memory byte sink | a `std::vector<std::byte>` plus a cursor variable |
@@ -257,7 +262,10 @@ failure this section exists to catch.
 | [`ElvIoDevice.hpp`](../Elvavena/Io/ElvIoDevice.hpp) | `Device`, `Mode`, `SeekOrigin` | what is the byte source/sink that readers and writers take? |
 | [`ElvIoDeviceProxy.hpp`](../Elvavena/Io/ElvIoDeviceProxy.hpp) | `BufferedReadDeviceProxy`, `BufferedWriteDeviceProxy`, `BufferedDeviceProxy` | how do I stop a parser doing one-byte reads? |
 | [`ElvIoSystem.hpp`](../Elvavena/Io/ElvIoSystem.hpp) | `System` | where is process-wide I/O initialised (WSAStartup and friends)? |
+| [`ElvPackageLinker.hpp`](../Elvavena/Io/ElvPackageLinker.hpp) | `PackageResolver`, `PackageLinker` | how do I resolve package dependencies and read fields from one package archive? |
+| [`ElvPackageManifest.hpp`](../Elvavena/Io/ElvPackageManifest.hpp) | `PackageVersion`, `PackageDependency`, `PackageManifest`, `writePackageManifest`, `readPackageManifest`, `parsePackageVersion`, `versionInRange` | how does a package declare its name, version and dependencies inside an archive? |
 | [`ElvStreamBuffer.hpp`](../Elvavena/Io/ElvStreamBuffer.hpp) | `DeviceStreamBuffer` | how do I use a `Device` with `std::istream`/`std::ostream`? |
+| [`ElvVersionedArchive.hpp`](../Elvavena/Io/ElvVersionedArchive.hpp) | `VersionedArchiveWriter`, `VersionedArchiveReader`, `ArchiveStatus`, `ArchiveValue`, `ArchiveField`, `ArchiveDependency` | how do I write and read a versioned archive of tagged typed fields? |
 
 ### 7.3 Elvavena/Net
 
@@ -276,6 +284,7 @@ failure this section exists to catch.
 | [`ElvNetLockstep.hpp`](../Elvavena/Net/ElvNetLockstep.hpp) | `LockstepInputCollector`, `LockstepChecksumExchange` | how are lockstep inputs collected and checksums exchanged? |
 | [`ElvNetPrediction.hpp`](../Elvavena/Net/ElvNetPrediction.hpp) | `PredictionSession`, `InputQueue`, `InputDelayBuffer`, `ChecksumHistory` | how is client prediction rolled back? |
 | [`ElvNetProtocol.hpp`](../Elvavena/Net/ElvNetProtocol.hpp) | `PacketHeader`, `HandshakeRequest`, `HandshakeAccept`, `FragmentHeader`, `PacketType` | what is on the wire, byte for byte? |
+| [`ElvNetReplicationPolicy.hpp`](../Elvavena/Net/ElvNetReplicationPolicy.hpp) | `ReplicationRole`, `RoleAssignment`, `RoleTable`, `ReplicaCandidate`, `ScheduleResult`, `ReplicationScheduler`, `ReplicationUpdate`, `Bunch`, `BunchCoalescer` | who owns an entity, and how are replicated updates scheduled and coalesced? |
 | [`ElvNetReplicationPipeline.hpp`](../Elvavena/Net/ElvNetReplicationPipeline.hpp) | `ReplicationServer`, `ReplicationClient` | how do the snapshot pieces plug into a server and a client? |
 | [`ElvNetReplicationRegistry.hpp`](../Elvavena/Net/ElvNetReplicationRegistry.hpp) | `ReplicationRegistry`, `EntityRecord` | where do replicated entities and components live? |
 | [`ElvNetReplicationSchema.hpp`](../Elvavena/Net/ElvNetReplicationSchema.hpp) | `ComponentRegistry`, `ComponentDefinition`, `EntityKindDefinition`, `FieldQuantization` | how is a component described well enough to replicate generically? |
@@ -294,6 +303,7 @@ failure this section exists to catch.
 | [`ElvAsyncExecutor.hpp`](../Elvavena/Util/Concurrency/ElvAsyncExecutor.hpp) | executor concept | what must an executor provide for the async utilities? |
 | [`ElvBinaryTree.hpp`](../Elvavena/Util/Containers/ElvBinaryTree.hpp) | `BinaryTreeNode`, `BinaryTree` | where is the intrusive binary tree? |
 | [`ElvBitmapAllocator.hpp`](../Elvavena/Util/Memory/ElvBitmapAllocator.hpp) | `BitmapAllocator`, `StaticBitmapAllocator` | how do I allocate and free numbered slots over a bitmap? |
+| [`ElvBlueNoise.hpp`](../Elvavena/Util/Math/ElvBlueNoise.hpp) | `BlueNoiseDither` | how do I dither with a spatial blue-noise threshold? |
 | [`ElvBounds.hpp`](../Elvavena/Util/Math/ElvBounds.hpp) | `Aabb`, `Sphere`, `Plane`, `Visibility` | does this volume touch that one, and is it inside or partial? |
 | [`ElvChecksum.hpp`](../Elvavena/Util/Serialization/ElvChecksum.hpp) | `Crc32C`, `Hash128`, `Fnv1a128` | which checksum is stable on the wire? |
 | [`ElvChunkyArray.hpp`](../Elvavena/Util/Containers/ElvChunkyArray.hpp) | `UniqueChunkyArray`, `SharedChunkyArray` | how do I get deque-like storage whose elements never relocate? |
@@ -326,14 +336,17 @@ failure this section exists to catch.
 | [`ElvNormDenorm.hpp`](../Elvavena/Util/Math/ElvNormDenorm.hpp) | `Rounding`, `_fnorm_fdenorm`, `_dnorm_ddenorm`, `fnormalize`/`fdenormalize`, `dnormalize`/`ddenormalize`, `normalizing_cast` | how does a value become a normalized float and back, and how is it rounded? |
 | [`ElvObserv.hpp`](../Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |
+| [`ElvRay.hpp`](../Elvavena/Util/Math/ElvRay.hpp) | `Ray`, `RayHit`, `intersect`, `intersects` | how do I represent a ray and test it against an `Aabb` or `Sphere`? |
 | [`ElvRingBuffer.hpp`](../Elvavena/Util/Containers/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |
 | [`ElvRng.hpp`](../Elvavena/Util/Core/ElvRng.hpp) | `Rng`, engine concepts | which random generator does the tree use instead of `std::mt19937`? |
+| [`ElvSettings.hpp`](../Elvavena/Util/Runtime/ElvSettings.hpp) | `SettingFlag`, `SettingType`, `SettingValue`, `RuntimeSettings`, `Console` | how do I declare typed runtime settings with latch/cheat/read-only rules and a console? |
 | [`ElvScopeGuard.hpp`](../Elvavena/Util/Core/ElvScopeGuard.hpp) | `ScopeGuard`, `AtScopeExit`, `ScopeExitMode` | how do I run something when a scope exits, without a try/catch? |
 | [`ElvSignal.hpp`](../Elvavena/Util/Core/ElvSignal.hpp) | `Signal`, `Connection`, `ScopedConnection` | how do I get signal/slot without Qt? (`[elvavena][signal]` pins the order, mutation during emission, the scoped lifetime and the reconnect-growth contract) |
 | [`ElvSnowflake.hpp`](../Elvavena/Util/Serialization/ElvSnowflake.hpp) | `Snowflake`, `SnowflakeNoLock` | how do I make a time-ordered 64-bit id? |
 | [`ElvSpanHelpers.hpp`](../Elvavena/Util/Containers/ElvSpanHelpers.hpp) | `span_wrappers`, `transform_wrappers`, `transform`, `over_2d_span`, `over_2d_span_mut`, `over_2d_spans` | how do I iterate a 2D span or transform a range in place? |
 | [`ElvStackAllocator.hpp`](../Elvavena/Util/Memory/ElvStackAllocator.hpp) | `StaticStackAllocator`, `DynamicStackAllocator` | where is the bump/stack allocator? |
 | [`ElvStringhashMap.hpp`](../Elvavena/Util/Containers/ElvStringhashMap.hpp) | `StringHash`, `UnorderedStrMap`, `StrMap` | how do I look a string up without allocating a `std::string`? |
+| [`ElvStringUtil.hpp`](../Elvavena/Util/Core/ElvStringUtil.hpp) | `trim`, `trimLeft`, `trimRight`, `trimCopy`, `asciiLower`, `asciiUpper`, `asciiLowerChar`, `asciiUpperChar`, `equalsIgnoreCaseAscii` | how do I trim ASCII whitespace or fold/compare ASCII case without a local loop? |
 | [`ElvThreadPool.hpp`](../Elvavena/Util/Concurrency/ElvThreadPool.hpp) | `ThreadPool` | where do I push work to run on a worker? |
 | [`ElvThreadsafeContainer.hpp`](../Elvavena/Util/Containers/ElvThreadsafeContainer.hpp) | `threadsafe<T>` | how do I put a mutex around one member instead of around the call sites? |
 | [`ElvThreadsafeQueue.hpp`](../Elvavena/Util/Containers/ElvThreadsafeQueue.hpp) | `ThreadsafeQueue` | what is the producer/consumer queue? |

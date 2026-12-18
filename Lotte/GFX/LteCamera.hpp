@@ -45,19 +45,20 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvRay.hpp>
 #include <glm/glm.hpp>
 #include <cmath>
 
 namespace Lotte {
 namespace Gfx {
 
-/** @brief A world-space ray; `direction` is normalized. */
-struct Ray {
-	/** @brief Where the ray starts (the eye, or the near plane for an orthographic camera). */
-	glm::vec3 origin { 0.0f };
-	/** @brief Unit direction. */
-	glm::vec3 direction { 0.0f, 0.0f, -1.0f };
-};
+/**
+ * @brief A world-space ray; `direction` is normalized.
+ *
+ * This is `Elv::Util::Ray` (the picking primitive); the spelling in this namespace is kept
+ * for existing callers so the camera and the ray tests cannot drift into a second struct.
+ */
+using Ray = Elv::Util::Ray;
 
 /**
  * @brief A view and a projection, adapted to one backend's clip-space conventions.

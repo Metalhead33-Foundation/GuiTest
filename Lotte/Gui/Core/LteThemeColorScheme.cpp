@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
 #include <string>
@@ -16,9 +17,9 @@ constexpr std::array<const char*, static_cast<std::size_t>(ThemeColorMode::Count
 /// @brief Builds a display-encoded colour from a `0xRRGGBB` literal.
 Text::Colour hexColour(std::uint32_t rgb, float alpha = 1.0f) noexcept
 {
-	return Text::Colour(static_cast<float>((rgb >> 16) & 0xffu) / 255.0f,
-		static_cast<float>((rgb >> 8) & 0xffu) / 255.0f,
-		static_cast<float>(rgb & 0xffu) / 255.0f, alpha);
+	return Text::Colour(Elv::Util::fromUnorm8(static_cast<std::uint8_t>((rgb >> 16) & 0xffu)),
+		Elv::Util::fromUnorm8(static_cast<std::uint8_t>((rgb >> 8) & 0xffu)),
+		Elv::Util::fromUnorm8(static_cast<std::uint8_t>(rgb & 0xffu)), alpha);
 }
 
 /// @brief The light desktop token set: a light background, dark text.

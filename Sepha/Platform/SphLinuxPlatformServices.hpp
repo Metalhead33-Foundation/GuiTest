@@ -4,6 +4,9 @@
  * @file SphLinuxPlatformServices.hpp
  * @brief Linux/BSD platform services: XRandR monitors, sysfs power, tray bookkeeping and a
  *        zenity-backed dialog fallback (overridable through `setDialogHandler`).
+ *
+ * @note The sysfs read uses `std::ifstream` because Sepha's only library dependency is Kaldi;
+ *       see the layering exception in @ref sph_platform_adapters_reuse (`docs/REUSE.md` §3.2).
  */
 #include <Sepha/Platform/SphPlatformServices.hpp>
 #include <functional>

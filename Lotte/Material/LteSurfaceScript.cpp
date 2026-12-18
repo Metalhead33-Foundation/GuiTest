@@ -1,4 +1,5 @@
 #include <Lotte/Material/LteSurfaceScript.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -13,29 +14,6 @@ namespace Lotte {
 namespace Material {
 
 namespace {
-
-/**
- * @brief Compares two names ASCII-case-insensitively.
- * @param left First name.
- * @param right Second name.
- * @return True when they differ only in case.
- *
- * @note This is a local copy of the model's helper rather than a shared symbol: keyword
- *       matching belongs to the file boundary, and the model's enum tables must not gain a
- *       public function that only a parser calls.
- */
-bool equalsIgnoreCase(std::string_view left, std::string_view right) noexcept
-{
-	if (left.size() != right.size())
-		return false;
-	for (std::size_t index = 0; index < left.size(); ++index) {
-		const auto a = static_cast<unsigned char>(left[index]);
-		const auto b = static_cast<unsigned char>(right[index]);
-		if (std::tolower(a) != std::tolower(b))
-			return false;
-	}
-	return true;
-}
 
 /** @brief One lexical token of one line. */
 struct Token {
@@ -141,13 +119,13 @@ bool parseInt(std::string_view text, int& value)
  */
 bool parseBool(std::string_view text, bool& value)
 {
-	if (equalsIgnoreCase(text, "on") || equalsIgnoreCase(text, "true")
-		|| equalsIgnoreCase(text, "yes") || text == "1") {
+	if (Elv::Util::equalsIgnoreCaseAscii(text, "on") || Elv::Util::equalsIgnoreCaseAscii(text, "true")
+		|| Elv::Util::equalsIgnoreCaseAscii(text, "yes") || text == "1") {
 		value = true;
 		return true;
 	}
-	if (equalsIgnoreCase(text, "off") || equalsIgnoreCase(text, "false")
-		|| equalsIgnoreCase(text, "no") || text == "0") {
+	if (Elv::Util::equalsIgnoreCaseAscii(text, "off") || Elv::Util::equalsIgnoreCaseAscii(text, "false")
+		|| Elv::Util::equalsIgnoreCaseAscii(text, "no") || text == "0") {
 		value = false;
 		return true;
 	}
@@ -188,9 +166,9 @@ bool matches(const Token& token, const ScriptParseOptions& options, std::string_
 {
 	if (token.quoted)
 		return false;
-	if (equalsIgnoreCase(token.text, canonical))
+	if (Elv::Util::equalsIgnoreCaseAscii(token.text, canonical))
 		return true;
-	return options.allowLegacyKeywords && !legacy.empty() && equalsIgnoreCase(token.text, legacy);
+	return options.allowLegacyKeywords && !legacy.empty() && Elv::Util::equalsIgnoreCaseAscii(token.text, legacy);
 }
 
 /**
@@ -209,7 +187,7 @@ bool matches(const Token& token, const ScriptParseOptions& options, std::string_
 bool waveformFrom(const std::vector<Token>& arguments, std::size_t first, WaveformSpec& wave,
 				  std::string& problem)
 {
-	if (first < arguments.size() && equalsIgnoreCase(arguments[first].text, "wave"))
+	if (first < arguments.size() && Elv::Util::equalsIgnoreCaseAscii(arguments[first].text, "wave"))
 		++first;
 	if (first >= arguments.size()) {
 		problem = "wave needs a waveform name (sine, triangle, sawtooth, square)";
@@ -350,27 +328,27 @@ bool samplerFrom(const std::vector<Token>& arguments, SamplerDescription& sample
  */
 bool legacyParmFromName(std::string_view name, LegacySurfaceOptions& legacy)
 {
-	if (equalsIgnoreCase(name, "autosprite2")) {
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "autosprite2")) {
 		legacy.autoSprite2 = true;
 		return true;
 	}
-	if (equalsIgnoreCase(name, "projectionShadow")) {
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "projectionShadow")) {
 		legacy.projectionShadow = true;
 		return true;
 	}
-	if (equalsIgnoreCase(name, "nomipmaps")) {
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "nomipmaps")) {
 		legacy.noMipmaps = true;
 		return true;
 	}
-	if (equalsIgnoreCase(name, "nopicmip")) {
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "nopicmip")) {
 		legacy.noPicMip = true;
 		return true;
 	}
-	if (equalsIgnoreCase(name, "clampTime")) {
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "clampTime")) {
 		legacy.clampTime = true;
 		return true;
 	}
-	if (equalsIgnoreCase(name, "entityMergable")) {
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "entityMergable")) {
 		legacy.entityMergable = true;
 		return true;
 	}
@@ -708,8 +686,8 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		if (!need(1) || !number(0, script.thicknessFactor))
 			return;
 		if (arguments.size() > 1) {
-			if (equalsIgnoreCase(arguments[1].text, "inf")
-				|| equalsIgnoreCase(arguments[1].text, "infinity")) {
+			if (Elv::Util::equalsIgnoreCaseAscii(arguments[1].text, "inf")
+				|| Elv::Util::equalsIgnoreCaseAscii(arguments[1].text, "infinity")) {
 				script.attenuationDistance = std::numeric_limits<float>::infinity();
 			} else if (!number(1, script.attenuationDistance)) {
 				return;

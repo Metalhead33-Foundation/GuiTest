@@ -1,4 +1,5 @@
 #include "GltfSceneView.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include "SceneView.hpp"
 #include "Log.hpp"
 
@@ -63,10 +64,8 @@ std::string extensionOf(const std::string& path)
 	const std::size_t dot = path.find_last_of('.');
 	if (dot == std::string::npos)
 		return {};
-	std::string extension = path.substr(dot + 1);
-	std::transform(extension.begin(), extension.end(), extension.begin(),
-		[](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-	return extension;
+	const std::string extension = path.substr(dot + 1);
+	return Elv::Util::asciiLower(extension);
 }
 
 /** @brief Reads a whole virtual file as UTF-8 text, or an empty string when unreadable. */

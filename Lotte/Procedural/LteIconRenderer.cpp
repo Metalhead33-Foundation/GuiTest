@@ -415,8 +415,9 @@ constexpr std::array<const char*, IconPaletteCount> PaletteNames = {
 /** @brief Converts a `0xRRGGBB` literal to RGB, the way the reference themes were written. */
 glm::fvec3 hex(std::uint32_t rgb)
 {
-	return glm::fvec3(float((rgb >> 16) & 0xFFu) / 255.0f, float((rgb >> 8) & 0xFFu) / 255.0f,
-					  float(rgb & 0xFFu) / 255.0f);
+	return glm::fvec3(Elv::Util::fromUnorm8(static_cast<std::uint8_t>((rgb >> 16) & 0xFFu)),
+		Elv::Util::fromUnorm8(static_cast<std::uint8_t>((rgb >> 8) & 0xFFu)),
+		Elv::Util::fromUnorm8(static_cast<std::uint8_t>(rgb & 0xFFu)));
 }
 
 } // namespace

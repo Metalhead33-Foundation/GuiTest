@@ -1,4 +1,5 @@
 #include <Lotte/Text/LteRichText.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Lotte/Text/LteMml.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
@@ -163,7 +164,7 @@ std::string RichTextDocument::toMml() const
 		const glm::fvec4& colour = attributes.colour;
 		if (colour.r != 0.0f || colour.g != 0.0f || colour.b != 0.0f || colour.a != 1.0f) {
 			const auto component = [](float value) {
-				return static_cast<unsigned>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+				return static_cast<unsigned>(Elv::Util::toUnorm8(value));
 			};
 			char buffer[40] {};
 			std::snprintf(buffer, sizeof(buffer), "[color=#%02x%02x%02x%02x]", component(colour.r),

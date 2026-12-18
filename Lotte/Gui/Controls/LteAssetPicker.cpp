@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Controls/LteAssetPicker.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 
 namespace Lotte {
@@ -6,14 +7,6 @@ namespace Gui {
 
 namespace {
 
-std::string lowerAscii(std::string_view text)
-{
-	std::string result;
-	result.reserve(text.size());
-	for (const char character : text)
-		result.push_back(character >= 'A' && character <= 'Z' ? char(character - 'A' + 'a') : character);
-	return result;
-}
 
 } // namespace
 
@@ -35,10 +28,10 @@ void AssetPicker::refresh()
 {
 	visible.clear();
 	rowTexts.clear();
-	const std::string needle = lowerAscii(filterText);
+	const std::string needle = Elv::Util::asciiLower(filterText);
 	for (const AssetEntry& entry : allEntries) {
 		if (!needle.empty()) {
-			const std::string haystack = lowerAscii(entry.name + " " + entry.id + " " + entry.type);
+			const std::string haystack = Elv::Util::asciiLower(entry.name + " " + entry.id + " " + entry.type);
 			if (haystack.find(needle) == std::string::npos)
 				continue;
 		}

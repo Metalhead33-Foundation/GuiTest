@@ -1125,9 +1125,13 @@ void testMemoryMappedTempDlopenClose(Euph::Io::TemporaryFileCreationMode mode)
 
 void testConfigFile()
 {
-	std::ifstream ifs;
-	ifs.open("hello.ini");
-	Euph::Conf::Configuration config(ifs);
+	Euph::Io::File file("hello.ini", Elv::Io::Mode::READ);
+	if (!file.isValid())
+		return;
+	std::string text(file.size(), '\0');
+	if (!text.empty())
+		text.resize(file.read(text.data(), 1, text.size()));
+	Euph::Conf::Configuration config(text);
 	std::cout << config;
 }
 void testConfiguration()

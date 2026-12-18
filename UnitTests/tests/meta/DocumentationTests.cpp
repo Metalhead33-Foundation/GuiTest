@@ -637,6 +637,38 @@ TEST_CASE("Every image referenced from Markdown exists and has a unique name", "
 }
 
 
+TEST_CASE("Every Elvavena and Euphemy header is listed in the reuse inventory", "[docs][reuse]")
+{
+	const std::string text = readFile(sourceRoot() / "docs" / "REUSE.md");
+	std::set<std::string> listed;
+	for (std::size_t at = text.find("](../"); at != std::string::npos;
+	     at = text.find("](../", at + 1)) {
+		const std::size_t begin = at + 5;
+		const std::size_t end = text.find(')', begin);
+		if (end == std::string::npos)
+			continue;
+		const std::string target = text.substr(begin, end - begin);
+		if ((target.rfind("Elvavena/", 0) == 0 || target.rfind("Euphemy/", 0) == 0)
+				&& target.size() >= 4 && target.compare(target.size() - 4, 4, ".hpp") == 0)
+			listed.insert(target);
+	}
+	std::vector<std::string> missing;
+	for (const std::string& module : { "Elvavena", "Euphemy" }) {
+		for (const fs::directory_entry& entry :
+				fs::recursive_directory_iterator(sourceRoot() / module)) {
+			if (!entry.is_regular_file() || entry.path().extension() != ".hpp")
+				continue;
+			const std::string relative = fs::relative(entry.path(), sourceRoot()).generic_string();
+			if (!listed.count(relative))
+				missing.push_back(relative);
+		}
+	}
+	std::sort(missing.begin(), missing.end());
+	for (const std::string& header : missing)
+		INFO("missing from docs/REUSE.md: " << header);
+	REQUIRE(missing.empty());
+}
+
 TEST_CASE("Every Markdown table is well formed", "[docs][tables]")
 {
 	// A table is the one Markdown construct that fails *silently*: a blank line inside it, a row

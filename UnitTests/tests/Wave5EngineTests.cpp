@@ -4,6 +4,7 @@
  *        dispatcher/timers/context, property transactions, manifests, legacy pipeline state).
  */
 #include <catch2/catch_approx.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Io/ElvPackageLinker.hpp>
 #include <Elvavena/Io/ElvPackageManifest.hpp>
@@ -983,4 +984,18 @@ TEST_CASE("Linux platform services report monitors, power, tray and dialogs",
 	CHECK(result.accepted);
 	REQUIRE(result.paths.size() == 1u);
 	CHECK(result.paths.front() == "/tmp/file.txt");
+}
+
+TEST_CASE("ASCII string helpers trim, fold and compare without locale", "[elvavena][stringutil]")
+{
+	using namespace Elv::Util;
+	CHECK(trim("  \t hello \r\n") == "hello");
+	CHECK(trim("xxhelloxx", "x") == "hello");
+	CHECK(trimLeft("  hi", " ") == "hi");
+	CHECK(trimRight("hi  ", " ") == "hi");
+	CHECK(trimCopy("  hi ") == "hi");
+	CHECK(asciiLower("HeLLo 123") == "hello 123");
+	CHECK(asciiUpper("HeLLo 123") == "HELLO 123");
+	CHECK(equalsIgnoreCaseAscii("HeLLo", "hello"));
+	CHECK_FALSE(equalsIgnoreCaseAscii("hello", "hell"));
 }

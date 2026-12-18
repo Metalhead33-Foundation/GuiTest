@@ -92,6 +92,7 @@ HEADERS += \
     Util/Concurrency/ElvEventLoop.hpp \
     Util/Concurrency/ElvPollingEventLoop.hpp \
     Util/Core/ElvException.hpp \
+    Util/Core/ElvStringUtil.hpp \
     Util/Math/ElvFixedPoint.hpp \
     Util/Math/ElvFixedPointStr.hpp \
     Util/Math/ElvFixedPointMath.hpp \

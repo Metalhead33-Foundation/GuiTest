@@ -6,6 +6,14 @@
  *
  * Backend adapters call these helpers with raw platform readings so the translation logic is
  * unit-tested without a display, D-Bus or native dialog. Nothing here touches a device.
+ *
+ * @section sph_platform_adapters_reuse Layering exception
+ *
+ * Sepha links only Kaldi (`Project.pro`), so it cannot include Elvavena's `ElvStringUtil` or
+ * Euphemy's `Euph::Io::File` and virtual-memory wrappers. The local `trim` in
+ * `SphPlatformAdapters.cpp`, the sysfs `std::ifstream` in `SphLinuxPlatformServices.cpp` and
+ * the Wayland keymap `mmap` in `SphWaylandWindow.cpp` are the `docs/REUSE.md` §3.2 layering
+ * exception: if Sepha ever gains those dependencies, replace them with the shared owner.
  */
 #include <Sepha/Platform/SphClipboard.hpp>
 #include <Sepha/Platform/SphPlatformServices.hpp>

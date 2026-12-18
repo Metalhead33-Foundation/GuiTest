@@ -1,4 +1,5 @@
 #include "GameSystem.hpp"
+#include <Euphemy/Io/EuphFile.hpp>
 #include "AtSpiBridge.hpp"
 #include "IconGpuView.hpp"
 #include <Kaldi/KaldiOperation.hpp>
@@ -1314,12 +1315,14 @@ std::string GameSystem::describeGuiState() const
 void GameSystem::writeGuiState(const std::string& name) const
 {
 	const std::string path = headless.outDir + "/" + name + ".json";
-	std::ofstream stream(path, std::ios::binary);
-	if (!stream.is_open()) {
+	Euph::Io::File stream(path.c_str(), Elv::Io::Mode::WRITE);
+	if (!stream.isValid()) {
 		Sandbox::log("Headless: cannot write '%s'", path.c_str());
 		return;
 	}
-	stream << describeGuiState() << std::endl;
+	const std::string text = describeGuiState();
+	stream.write(text.data(), 1, text.size());
+	stream.flush();
 	Sandbox::log("Headless: wrote %s", path.c_str());
 }
 
