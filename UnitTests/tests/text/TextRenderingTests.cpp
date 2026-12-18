@@ -14,6 +14,7 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/LteKld.hpp>
+#include <Lotte/Text/LteBidi.hpp>
 #include <Lotte/Text/LteFontAtlas.hpp>
 #include <Lotte/Text/LteFontRepository.hpp>
 #include <Lotte/Text/LteTextLayout.hpp>
@@ -660,5 +661,116 @@ TEST_CASE("One layout can mix faces and atlas pages", "[text][renderer]")
 	REQUIRE(vertexCount == 8);
 	CHECK(vertices[0].colour == attributesA.colour);
 	CHECK(vertices[4].colour == attributesB.colour);
+}
+
+TEST_CASE("Kerning crosses style-only run boundaries and resets on newlines", "[text][layout]")
+{
+	using namespace Lotte::Text;
+	const std::vector<std::byte> payload = makeSdfPayload(8, 200, 200, 200);
+	auto face = makeFace("KerningFace");
+	addGlyph(*face, U'A', payload);
+	addGlyph(*face, U'B', payload);
+	face->kerning[U'A'][std::uint32_t(U'B')] = glm::fvec2(-1.0f, 0.0f);
+
+	TextAttributes base;
+	base.familyName = "KerningFace";
+	base.size = 14.0f;
+	TextAttributes coloured = base;
+	coloured.colour = glm::fvec4(1.0f, 0.0f, 0.0f, 1.0f);
+	TextLayoutOptions options;
+	options.origin = glm::fvec2(10.0f, 20.0f);
+	auto lookup = [&face](const std::string&, FontWeight) { return face.get(); };
+	const TextLayout layout = layoutRuns(
+		{ TextRun { U"A", base }, TextRun { U"B", coloured } }, lookup, options);
+	REQUIRE(layout.glyphs.size() == 2);
+	// A at 10, advance 9, kerning -1, then B at 18 with the same 1-8/6 bearing.
+	CHECK(layout.glyphs[1].position.x == Catch::Approx(10.0f + 9.0f - 1.0f + 1.0f - 8.0f / 6.0f));
+	CHECK(layout.endOffset.x == Catch::Approx(27.0f));
+
+	const TextLayout newline = layoutRuns(
+		{ TextRun { U"A\nB", base } }, lookup, options);
+	REQUIRE(newline.glyphs.size() == 2);
+	// Newline resets the kerning pair, so B starts at the line origin.
+	CHECK(newline.glyphs[1].position.x == Catch::Approx(10.0f + 1.0f - 8.0f / 6.0f));
+}
+
+TEST_CASE("Width wrapping breaks at spaces and resets each line", "[text][layout]")
+{
+	using namespace Lotte::Text;
+	const std::vector<std::byte> payload = makeSdfPayload(8, 200, 200, 200);
+	auto face = makeFace("WrapFace");
+	addGlyph(*face, U'A', payload);
+	addGlyph(*face, U' ', payload);
+	TextAttributes attributes;
+	attributes.familyName = "WrapFace";
+	attributes.size = 14.0f;
+	TextLayoutOptions options;
+	options.origin = glm::fvec2(10.0f, 20.0f);
+	options.maxWidth = 20.0f;
+	auto lookup = [&face](const std::string&, FontWeight) { return face.get(); };
+	const TextLayout layout = layoutRuns({ TextRun { U"A A", attributes } }, lookup, options);
+	REQUIRE(layout.glyphs.size() == 3);
+	CHECK(layout.glyphs[0].position.y == Catch::Approx(20.0f - 8.0f - 8.0f / 6.0f));
+	CHECK(layout.glyphs[2].position.y > layout.glyphs[0].position.y + 1.0f);
+	CHECK(layout.glyphs[2].position.x == Catch::Approx(10.0f + 1.0f - 8.0f / 6.0f));
+}
+
+TEST_CASE("Ligature rules substitute the longest matching glyph sequence", "[text][layout]")
+{
+	using namespace Lotte::Text;
+	const std::vector<std::byte> payload = makeSdfPayload(8, 200, 200, 200);
+	auto face = makeFace("LigatureFace");
+	addGlyph(*face, U'A', payload);
+	addGlyph(*face, U'B', payload);
+	addGlyph(*face, U'C', payload);
+	LigatureRule rule;
+	rule.sequence = U"AB";
+	rule.replacement = U"C";
+	face->ligatures.push_back(rule);
+	TextAttributes attributes;
+	attributes.familyName = "LigatureFace";
+	attributes.size = 14.0f;
+	auto lookup = [&face](const std::string&, FontWeight) { return face.get(); };
+	const TextLayout layout = layoutRuns({ TextRun { U"AB", attributes } }, lookup);
+	REQUIRE(layout.glyphs.size() == 1);
+	CHECK(layout.glyphs[0].codePoint == U'C');
+	// A rule whose replacement is not in the face is ignored.
+	PreprocessedFontFace missing = *face;
+	missing.ligatures.clear();
+	LigatureRule missingRule;
+	missingRule.sequence = U"AB";
+	missingRule.replacement = U'\u2603';
+	missing.ligatures.push_back(missingRule);
+	auto missingLookup = [&missing](const std::string&, FontWeight) { return &missing; };
+	const TextLayout fallback = layoutRuns({ TextRun { U"AB", attributes } }, missingLookup);
+	CHECK(fallback.glyphs.size() == 2);
+}
+
+TEST_CASE("Bidi ordering reverses RTL runs inside a mixed paragraph", "[text][bidi]")
+{
+	CHECK(Lotte::Text::visualBidiText(U"abc \u05d0\u05d1\u05d2",
+					  Lotte::Text::TextDirection::LeftToRight)
+	      == U"abc \u05d2\u05d1\u05d0");
+	CHECK(Lotte::Text::containsRightToLeft(U"\u05d0"));
+	CHECK_FALSE(Lotte::Text::containsRightToLeft(U"abc"));
+	const std::vector<std::uint8_t> levels = Lotte::Text::resolveBidiLevels(
+		U"abc \u05d0", Lotte::Text::TextDirection::LeftToRight);
+	REQUIRE(levels.size() == 5);
+	CHECK(levels[0] == 0);
+	CHECK(levels[4] == 1);
+
+	// Numbers keep their left-to-right order in an LTR paragraph, and a Latin run inside
+	// an RTL paragraph is moved as a block rather than letter-by-letter.
+	CHECK(Lotte::Text::visualBidiText(U"abc 123", Lotte::Text::TextDirection::LeftToRight)
+	      == U"abc 123");
+	CHECK(Lotte::Text::visualBidiText(U"\u05d0\u05d1 abc",
+					  Lotte::Text::TextDirection::RightToLeft)
+	      == U"abc \u05d1\u05d0");
+	const std::vector<Lotte::Text::BidiVisualRun> runs = Lotte::Text::resolveBidiRuns(
+		U"\u05d0\u05d1", Lotte::Text::TextDirection::RightToLeft);
+	REQUIRE(runs.size() == 1u);
+	CHECK(runs[0].begin == 0u);
+	CHECK(runs[0].end == 2u);
+	CHECK(runs[0].rightToLeft());
 }
 

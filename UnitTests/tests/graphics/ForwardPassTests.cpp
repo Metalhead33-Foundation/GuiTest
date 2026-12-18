@@ -18,6 +18,7 @@
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
@@ -331,8 +332,9 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
-		// The detail layer's texture binding (slot 30), the macro binding (slot 31) and the
-		// portal/mirror target binding (slot 32).
+		// The detail layer's texture binding (slot 30), the macro binding (slot 31), the
+		// portal/mirror target binding (slot 32) and the height map (slot 33).
+		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
@@ -617,4 +619,78 @@ TEST_CASE("The shadow map is bound at texture slot 0, or a lit fallback is", "[f
 	REQUIRE(baseUnit != nullptr);
 	CHECK(baseUnit->opt.opBindTexture.texture != 0);
 	CHECK(baseUnit->opt.opBindTexture.texture != shadowUnit->opt.opBindTexture.texture);
+}
+
+TEST_CASE("A graphics pipeline cache reuses equal pipelines and passes borrow its handle",
+	  "[graphics][pipeline][cache]")
+{
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const Pipeline pipeline = surfacePipeline(layout);
+	GraphicsPipelineCache cache;
+	CHECK(cache.size() == 0u);
+	const Kld::HandleId first = cache.acquire(factory, "CachedForward", pipeline);
+	const Kld::HandleId again = cache.acquire(factory, "CachedForwardAgain", pipeline);
+	CHECK(first != 0);
+	CHECK(again == first);
+	CHECK(cache.size() == 1u);
+	// A different pipeline content gets a distinct entry.
+	Pipeline changed = pipeline;
+	changed.setVertexAttributes(layout.attributes(), layout.stride() + 4u);
+	const Kld::HandleId different = cache.acquire(factory, "Changed", changed);
+	CHECK(different != first);
+	CHECK(cache.size() == 2u);
+
+	ForwardPass pass = ForwardPass::create(factory, pipeline, false, &cache);
+	CHECK(pass.isValid());
+	CHECK(pass.pipeline() != 0);
+	const std::size_t afterForward = cache.size();
+	ForwardPass second = ForwardPass::create(factory, pipeline, false, &cache);
+	CHECK(second.pipeline() == pass.pipeline());
+	CHECK(cache.size() == afterForward);
+	ShadowPass shadow = ShadowPass::create(factory, pipeline, false, &cache);
+	ShadowPass shadowAgain = ShadowPass::create(factory, pipeline, false, &cache);
+	CHECK(shadow.isValid());
+	CHECK(shadow.pipeline() != 0);
+	CHECK(shadowAgain.pipeline() == shadow.pipeline());
+	CHECK(cache.size() >= 4u);
+}
+
+TEST_CASE("Render state cache coalesces unchanged material fixed-function state",
+	  "[graphics][pipeline][cache]")
+{
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	RenderStateCache cache;
+	Lotte::Material::RenderState state;
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	const std::vector<Kld::GfxOp> first = writeOps(commands);
+	CHECK(first.size() == 3u);
+	CHECK(first[0].opcode == Kld::Opcode::SetRasterizerState);
+	CHECK(first[1].opcode == Kld::Opcode::SetDepthStencilState);
+	CHECK(first[2].opcode == Kld::Opcode::SetBlendState);
+	const std::size_t before = writeOps(commands).size();
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	CHECK(writeOps(commands).size() == before);
+	state.wireframe = true;
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	CHECK(writeOps(commands).size() == before + 3u);
+	cache.reset();
+	CHECK_FALSE(cache.hasState());
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	CHECK(cache.hasState());
+	CHECK(writeOps(commands).size() == before + 6u);
+}
+
+TEST_CASE("Material height scale reaches the forward surface block and height slot",
+	  "[material][height]")
+{
+	using namespace Lotte::Gfx;
+	Lotte::Material::MaterialDescription material;
+	material.heightScale = 0.05f;
+	const MaterialSurfaceUniforms uniforms = materialSurfaceUniforms(material);
+	CHECK(uniforms.surface.w == Catch::Approx(0.05f));
+	CHECK(sizeof(MaterialSurfaceUniforms) == 848u);
 }

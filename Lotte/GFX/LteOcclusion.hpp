@@ -40,11 +40,12 @@
  * @note Nothing here touches a device. The pyramid is a CPU data structure with a CPU test,
  *       which is why the culling logic is covered by `UnitTests '[lotte][occlusion]'` even
  *       though no backend is wired to it yet.
- * @warning `QueryOcclusionGate` is the *contract* for the query-pool path, not an
- *          implementation: it reports `Unknown` (draw it) until a renderer records
- *          `QueryPool::begin`/`end` around each candidate and feeds the results back.
+ * `QueryOcclusionGate` carries the result table and the Kaldi query-recording helpers;
+ * a renderer still owns candidate bracketing and readback scheduling, and an unresolved
+ * candidate reports `Unknown` (draw it).
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
 #include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
@@ -309,6 +310,34 @@ public:
 	[[nodiscard]] std::size_t resolvedCount() const noexcept { return resolved; }
 	/// @brief True once at least one query result is available.
 	[[nodiscard]] bool isReady() const noexcept override { return resolved > 0; }
+
+	/**
+	 * @brief Creates the occlusion query pool and result table.
+	 * @param commands Command buffer that owns the pool handle.
+	 * @param queryCount Number of query slots in the pool.
+	 * @return True when the pool was created.
+	 */
+	bool createPool(CommandBuffer& commands, std::size_t queryCount);
+	/** @brief Records a reset of @p queryCount queries starting at @p firstQuery. */
+	void resetRange(CommandBuffer& commands, std::uint32_t firstQuery = 0,
+			std::uint32_t queryCount = 0) const;
+	/** @brief Records the beginning of the occlusion interval for @p query. */
+	void begin(CommandBuffer& commands, std::uint32_t query) const;
+	/** @brief Records the end of the occlusion interval for @p query. */
+	void end(CommandBuffer& commands, std::uint32_t query) const;
+	/**
+	 * @brief Requests results for an earlier frame's query range.
+	 * @param commands Command buffer receiving `ReadQueryResults`.
+	 * @param firstQuery First query slot to resolve.
+	 * @param queryCount Number of slots; `0` resolves the whole table.
+	 */
+	void readResults(CommandBuffer& commands, std::uint32_t firstQuery = 0,
+			 std::uint32_t queryCount = 0) const;
+	/** @brief Applies callback values to the result table. */
+	void applyQueryResults(const std::uint64_t* values, std::uint32_t count);
+	/** @brief The query pool handle, or `0` when no pool was created. */
+	[[nodiscard]] Kld::HandleId queryPool() const noexcept { return pool_.id(); }
+
 	/**
 	 * @brief Tests one candidate; bounds carry no query id, so this stays `Unknown`.
 	 * @param bounds World-space bounds of the candidate.
@@ -321,8 +350,11 @@ public:
 	 */
 	[[nodiscard]] OcclusionVerdict testQuery(std::uint32_t query) const noexcept;
 private:
+	static void queryReadback(const std::uint64_t* values, std::uint32_t count, void* userData);
+	Lotte::QueryPool pool_;            ///< Owns the backend query pool once created.
 	std::vector<std::int8_t> results; ///< -1 pending, 0 occluded, 1 visible.
 	std::size_t resolved = 0;
+	mutable std::uint32_t lastFirstQuery = 0;  ///< First slot used by the last readResults call.
 };
 
 /** @brief One world-space triangle of the low-poly occluder set. */

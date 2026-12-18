@@ -88,6 +88,8 @@
 namespace Lotte {
 namespace Gfx {
 
+class GraphicsPipelineCache;
+
 /**
  * @brief The five material texture handles one draw binds.
  *
@@ -101,6 +103,8 @@ struct MaterialTextureHandles {
 	Kld::HandleId normal = 0;
 	Kld::HandleId occlusion = 0;
 	Kld::HandleId emissive = 0;
+	/** @brief Height map bound at slot 33; `0` binds the black fallback (zero height). */
+	Kld::HandleId heightMap = 0;
 	Kld::HandleId clearcoat = 0;
 	Kld::HandleId clearcoatRoughness = 0;
 	Kld::HandleId clearcoatNormal = 0;
@@ -313,6 +317,8 @@ public:
 	 *        caller may drop its own copy afterwards.
 	 * @param skinned Declare the joint-palette storage buffer at slot 0 of set 3. The caller must
 	 *        then use the palette overload of @ref record; a non-skinned pass cannot bind one.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle instead of
+	 *        creating a private pipeline.
 	 * @return The pass.
 	 * @throws std::invalid_argument When @p pipeline has no shader binary.
 	 *
@@ -325,10 +331,14 @@ public:
 	 * fragment module reads them (see the file comment's shadow section).
 	 */
 	static ForwardPass create(ResourceFactory& factory, const Pipeline& pipeline,
-							  bool skinned = false);
+							  bool skinned = false,
+							  GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the Kaldi pipeline exists. */
-	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return (cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id()) != 0;
+	}
 
 	/**
 	 * @brief Selects the cluster light map bound at sampled-texture slot 6.
@@ -394,7 +404,10 @@ public:
 	 */
 	void setMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
 	/** @brief The graphics pipeline handle the pass binds. */
-	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipelineHandle_.id(); }
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept
+	{
+		return cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id();
+	}
 	/** @brief The per-frame uniform buffer bound at slot 0. */
 	[[nodiscard]] Kld::HandleId frameUniformBuffer() const noexcept { return frameBuffer_.id(); }
 	/** @brief The per-draw surface uniform buffer bound at slot 1. */
@@ -576,6 +589,7 @@ private:
 	/// @brief Owns the SPIR-V words and the vertex attributes the created pipeline points at.
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
+	Kld::HandleId cachedPipeline_ = 0;
 	Buffer frameBuffer_;
 	Buffer surfaceBuffer_;
 	/// @brief Payload of @ref frameBuffer_; `createBuffer` retains it until submission.

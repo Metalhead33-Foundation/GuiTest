@@ -240,3 +240,49 @@ frustum, nullptr, std::span<const Elv::Util::Aabb>(boxes),
 	REQUIRE(frustumOnly[0] == 0u);
 	REQUIRE(frustumOnly[1] == 1u);
 }
+
+TEST_CASE("QueryOcclusionGate records the Kaldi query sequence and resolves its callback",
+	  "[occlusion][query][gate]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::QueryOcclusionGate gate;
+	CHECK_FALSE(gate.createPool(commands, 0u));
+	REQUIRE(gate.createPool(commands, 4u));
+	CHECK(gate.queryPool() != 0);
+	gate.resetRange(commands);
+	gate.begin(commands, 1u);
+	gate.end(commands, 1u);
+	gate.readResults(commands);
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	std::size_t createPools = 0;
+	std::size_t resets = 0;
+	std::size_t begins = 0;
+	std::size_t ends = 0;
+	const Kld::GfxOp* read = nullptr;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::CreateQueryPool) ++createPools;
+		if (op.opcode == Kld::Opcode::ResetQueryPool) ++resets;
+		if (op.opcode == Kld::Opcode::BeginQuery) ++begins;
+		if (op.opcode == Kld::Opcode::EndQuery) ++ends;
+		if (op.opcode == Kld::Opcode::ReadQueryResults) read = &op;
+	}
+	CHECK(createPools == 1u);
+	CHECK(resets == 1u);
+	CHECK(begins == 1u);
+	CHECK(ends == 1u);
+	REQUIRE(read != nullptr);
+	CHECK(read->opt.opReadQueryResults.firstQuery == 0u);
+	CHECK(read->opt.opReadQueryResults.queryCount == 4u);
+	REQUIRE(read->opt.opReadQueryResults.callback != nullptr);
+	const std::uint64_t values[4] { 0u, 1u, 0u, 1u };
+	read->opt.opReadQueryResults.callback(values, 4u, read->opt.opReadQueryResults.userData);
+	CHECK(gate.testQuery(0u) == OcclusionVerdict::Occluded);
+	CHECK(gate.testQuery(1u) == OcclusionVerdict::Visible);
+	CHECK(gate.testQuery(2u) == OcclusionVerdict::Occluded);
+	CHECK(gate.testQuery(3u) == OcclusionVerdict::Visible);
+	CHECK(gate.resolvedCount() == 4u);
+	gate.clearResults();
+	CHECK(gate.testQuery(1u) == OcclusionVerdict::Unknown);
+}

@@ -166,6 +166,21 @@ using PerCharacterKerning = std::unordered_map<std::uint32_t, glm::fvec2>;
 /** @brief Sparse kerning table keyed first by the first Unicode code point. */
 using KerningMap = std::unordered_map<std::uint32_t, PerCharacterKerning>;
 
+/**
+ * @brief One ligature substitution rule for a preprocessed face.
+ *
+ * The rule is a code-point sequence mapped to another code-point sequence whose
+ * glyphs must exist in the face. It is a runtime table because FontPacker's WODF
+ * format has no OpenType GSUB section; hosts can install tables for faces whose
+ * ligature glyphs are already present in the atlas.
+ */
+struct LigatureRule {
+	/** @brief Input code points to match, longest rules first when installed. */
+	std::u32string sequence;
+	/** @brief Replacement code points placed as glyphs. */
+	std::u32string replacement;
+};
+
 /** @brief Offset table entry used internally by the FontPacker binary format. */
 struct GlyphTOCEntry {
 	/** @brief Unicode code point of the glyph. */
@@ -312,6 +327,8 @@ struct PreprocessedFontFace {
 	float midpointAdjustment = 1.0f;
 	/** @brief Sparse font kerning table keyed as first code point, second code point, offset. */
 	KerningMap kerning;
+	/** @brief Optional runtime ligature substitutions; empty means no substitution. */
+	std::vector<LigatureRule> ligatures;
 	/** @brief Stored glyph payloads keyed by Unicode code point. */
 	std::unordered_map<std::uint32_t, StoredCharacter> glyphs;
 

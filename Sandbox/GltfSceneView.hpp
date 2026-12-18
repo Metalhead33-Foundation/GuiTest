@@ -34,6 +34,7 @@
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
@@ -316,9 +317,8 @@ private:
 	std::vector<std::unique_ptr<AnimationClipRuntime>> animationClips_;
 	std::vector<std::unique_ptr<MaterialAnimationRuntime>> materialAnimations_;
 	bool animationsInitialized_ = false;
-	/// @brief Last fixed-function state applied this frame; avoids rebinding the same material state.
-	bool stateKnown_ = false;
-	Lotte::Material::RenderState lastState_;
+	/// @brief Coalesces repeated material fixed-function state within a frame.
+	Lotte::Gfx::RenderStateCache renderStateCache_;
 	/// @brief Coalesces the low-visible-primitive diagnostic to one line per episode.
 	bool lowVisibilityLogged_ = false;
 	std::size_t buildCursor_ = 0;

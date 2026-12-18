@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -220,7 +221,8 @@ ShadowPass::~ShadowPass() = default;
 ShadowPass::ShadowPass(ShadowPass&&) noexcept = default;
 ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 
-ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned)
+ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			      GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
@@ -240,9 +242,14 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 		layout->binding.storageBufferCount = 1;
 	}
 	factory.retain(layout);
-	pass.pipelineHandle_ = factory.createPipeline("LotteShadowPass", layout->binaries.data(),
-		static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
-		&layout->binding);
+	if (cache != nullptr) {
+		pass.cachedPipeline_ = cache->acquire(factory, "LotteShadowPass", pass.pipeline_,
+						      &layout->binding, 0, skinned);
+	} else {
+		pass.pipelineHandle_ = factory.createPipeline("LotteShadowPass", layout->binaries.data(),
+			static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
+			&layout->binding);
+	}
 	if (skinned) {
 		pass.paletteFallback_ = factory.createBuffer(
 			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
@@ -306,7 +313,7 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 							  0.0f, 1.0f);
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipelineHandle_.id() } } });
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline() } } });
 	Lotte::Gfx::recordBind(commands, mesh);
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniformBuffer_.id(), 0,

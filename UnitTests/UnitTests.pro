@@ -88,6 +88,7 @@ SOURCES += ../Sandbox/BspLevel.cpp
 # smoke test of the icon port, and compiling the real catalogue here means
 # "[procedural][icon][catalogue]" exercises the demo's own data instead of a copy of it.
 SOURCES += ../Sandbox/IconDemo.cpp
+SOURCES += ../Sandbox/IconSetJson.cpp
 # The theme demo owns `loadThemeAtlas()`, which the themed icon catalogue reads its palette
 # from, so the loader and the generator come along with it.
 SOURCES += ../Sandbox/ThemeDemo.cpp

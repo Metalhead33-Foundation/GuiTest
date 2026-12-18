@@ -45,7 +45,7 @@ the author's head.
 | a image/volume stride or dimension | `ImageDimensions`, `recalculateStride` | `EuphImage.hpp` |
 | interpolation, weights, sampling with edge rules | `blerp`, `tlerp`, `BilinearWeights`, `TrilinearWeights`, `bilinearSample`, `trilinearSample` | `ElvInterpolation.hpp` |
 | iteration over a grid or a volume | `over_2d_span`, `over_2d_span_mut`, `over_2d_spans` | `ElvSpanHelpers.hpp` |
-| a bounding volume, a ray test, a frustum | `Aabb`, `Sphere`, `Frustum`, `classify`, `cullByFrustum` | `ElvBounds.hpp`, `ElvFrustum.hpp` |
+| a bounding volume, a ray test, a frustum, a spatial index | `Aabb`, `Sphere`, `Frustum`, `classify`, `cullByFrustum`, `SpatialHash` | `ElvBounds.hpp`, `ElvFrustum.hpp`, `ElvSpatialHash.hpp` |
 | a UUID, a random source, a fixed stack, an arena | `ElvUuid`, `ElvRng`, `ElvFixedStack` | `Elvavena/Util` |
 | noise, fBm, a waveform | `EuphNoise`, `Waveform` | `Euphemy/Util`, `Lotte/Procedural` |
 | a Kaldi capability, format or enum | `HalCapabilities`, `TextureFormat`, `KaldiOperation.hpp` | `Kaldi` |
@@ -339,6 +339,7 @@ failure this section exists to catch.
 | [`ElvObserv.hpp`](../Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |
 | [`ElvRay.hpp`](../Elvavena/Util/Math/ElvRay.hpp) | `Ray`, `RayHit`, `intersect`, `intersects` | how do I represent a ray and test it against an `Aabb` or `Sphere`? |
+| [`ElvSpatialHash.hpp`](../Elvavena/Util/Math/ElvSpatialHash.hpp) | `SpatialHash`, `SpatialCell`, `SpatialCellHash` | how do I get unique candidate indices for a query box without walking the whole scene? |
 | [`ElvRingBuffer.hpp`](../Elvavena/Util/Containers/ElvRingBuffer.hpp) | `RingBuffer` | how do I keep the last N samples cheaply? |
 | [`ElvRng.hpp`](../Elvavena/Util/Core/ElvRng.hpp) | `Rng`, engine concepts | which random generator does the tree use instead of `std::mt19937`? |
 | [`ElvSettings.hpp`](../Elvavena/Util/Runtime/ElvSettings.hpp) | `SettingFlag`, `SettingType`, `SettingValue`, `RuntimeSettings`, `Console` | how do I declare typed runtime settings with latch/cheat/read-only rules and a console? |

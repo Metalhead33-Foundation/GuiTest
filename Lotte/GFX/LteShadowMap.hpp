@@ -53,6 +53,7 @@
 namespace Lotte {
 namespace Gfx {
 
+class GraphicsPipelineCache;
 struct FrameUniforms;
 class UploadedSkinPalette;
 
@@ -247,13 +248,23 @@ public:
 	 * @param factory Factory that records every create/destroy command.
 	 * @param pipeline Shader modules plus the caster's vertex layout.
 	 * @param skinned Declare the joint-palette storage buffer at slot 0 of set 3.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle instead of
+	 *        creating a private pipeline.
 	 * @return The pass.
 	 */
 	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline,
-			bool skinned = false);
+			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the pipeline exists. */
-	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return (cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id()) != 0;
+	}
+	/** @brief The graphics pipeline handle the pass binds. */
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept
+	{
+		return cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id();
+	}
 	/** @brief Sets the floating-origin translation added back to local caster positions. */
 	void setWorldOrigin(const glm::vec3& origin) noexcept { worldOrigin_ = origin; }
 
@@ -298,6 +309,7 @@ private:
 	ResourceFactory* factory_ = nullptr;
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
+	Kld::HandleId cachedPipeline_ = 0;
 	Buffer uniformBuffer_;
 	std::shared_ptr<ShadowUniforms> uniformData_;
 	glm::mat4 lastViewProjection_ { 1.0f };

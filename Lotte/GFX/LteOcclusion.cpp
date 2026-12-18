@@ -373,6 +373,73 @@ void QueryOcclusionGate::clearResults() noexcept
 	resolved = 0;
 }
 
+bool QueryOcclusionGate::createPool(CommandBuffer& commands, std::size_t queryCount)
+{
+	if (queryCount == 0)
+		return false;
+	pool_ = KldOopDetail::createQueryPool(commands, Kld::QueryType::Occlusion,
+					      static_cast<std::uint32_t>(queryCount));
+	reset(queryCount);
+	return pool_.id() != 0;
+}
+
+void QueryOcclusionGate::resetRange(CommandBuffer& commands, std::uint32_t firstQuery,
+				    std::uint32_t queryCount) const
+{
+	if (pool_.id() == 0)
+		return;
+	const std::uint32_t total = static_cast<std::uint32_t>(results.size());
+	const std::uint32_t count = queryCount == 0 ? (firstQuery < total ? total - firstQuery : 0)
+						    : queryCount;
+	if (count != 0 && firstQuery < total)
+		pool_.reset(firstQuery, std::min(count, total - firstQuery));
+}
+
+void QueryOcclusionGate::begin(CommandBuffer& commands, std::uint32_t query) const
+{
+	(void)commands;
+	if (pool_.id() != 0)
+		pool_.begin(query);
+}
+
+void QueryOcclusionGate::end(CommandBuffer& commands, std::uint32_t query) const
+{
+	(void)commands;
+	if (pool_.id() != 0)
+		pool_.end(query);
+}
+
+void QueryOcclusionGate::readResults(CommandBuffer& commands, std::uint32_t firstQuery,
+				     std::uint32_t queryCount) const
+{
+	if (pool_.id() == 0)
+		return;
+	const std::uint32_t total = static_cast<std::uint32_t>(results.size());
+	const std::uint32_t count = queryCount == 0 ? (firstQuery < total ? total - firstQuery : 0)
+						    : std::min(queryCount, firstQuery < total ? total - firstQuery : 0);
+	if (count == 0)
+		return;
+	lastFirstQuery = firstQuery;
+	pool_.readResults(firstQuery, count, &QueryOcclusionGate::queryReadback,
+			  const_cast<QueryOcclusionGate*>(this));
+}
+
+void QueryOcclusionGate::queryReadback(const std::uint64_t* values, std::uint32_t count,
+				       void* userData)
+{
+	if (userData == nullptr || values == nullptr)
+		return;
+	static_cast<QueryOcclusionGate*>(userData)->applyQueryResults(values, count);
+}
+
+void QueryOcclusionGate::applyQueryResults(const std::uint64_t* values, std::uint32_t count)
+{
+	if (values == nullptr)
+		return;
+	for (std::uint32_t i = 0; i < count; ++i)
+		setQueryResult(lastFirstQuery + i, values[i] != 0);
+}
+
 OcclusionVerdict QueryOcclusionGate::testQuery(std::uint32_t query) const noexcept
 {
 	if (query >= results.size() || results[query] < 0)

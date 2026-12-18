@@ -251,47 +251,6 @@ glm::mat4 localTransform(const Lotte::Asset::GltfNode& node)
 		* glm::scale(glm::mat4(1.0f), node.scale);
 }
 
-/** @brief Applies one material's fixed-function state before its draw. */
-void applyMaterialState(Lotte::CommandBuffer& commands,
-						const Lotte::Material::RenderState& state, Kld::FrontFace frontFace)
-{
-	// OpenGL exposes dynamic cull state; Vulkan/D3D use the same opcode as a pipeline variant in
-	// the long run. The other raster fields stay at their zero/default values.
-	Kld::OpSetRasterizerState raster {};
-	raster.cullMode = state.cull;
-	raster.frontFace = frontFace;
-	raster.polygonMode = state.wireframe ? Kld::PolygonMode::Line : Kld::PolygonMode::Fill;
-	commands.push({ Kld::Opcode::SetRasterizerState,
-		{ .opSetRasterizerState = raster } });
-
-	Kld::OpSetDepthStencilState depth {};
-	depth.depthTestEnabled = state.depth.testEnabled;
-	depth.depthWriteEnabled = state.depth.writeEnabled;
-	depth.depthCompare = state.depth.compare;
-	depth.stencilTestEnabled = false;
-	depth.front.compareOp = Kld::CompareOp::AlwaysPass;
-	depth.front.failOp = Kld::StencilOp::Keep;
-	depth.front.passOp = Kld::StencilOp::Keep;
-	depth.front.depthFailOp = Kld::StencilOp::Keep;
-	depth.back = depth.front;
-	commands.push({ Kld::Opcode::SetDepthStencilState,
-		{ .opSetDepthStencilState = depth } });
-
-	Kld::OpSetBlendState blend {};
-	blend.enabled = state.blend.enabled;
-	blend.srcColor = state.blend.srcColour;
-	blend.dstColor = state.blend.dstColour;
-	blend.colorOp = state.blend.colourOp;
-	blend.srcAlpha = state.blend.srcAlpha;
-	blend.dstAlpha = state.blend.dstAlpha;
-	blend.alphaOp = state.blend.alphaOp;
-	blend.colorWriteMask = state.colourWriteMask;
-	blend.alphaToCoverage = false;
-	blend.logicalOpEnabled = false;
-	blend.logicalOp = Kld::LogicalBlendOp::And;
-	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blend } });
-}
-
 /** @brief A neutral material surface block. */
 Lotte::Material::SurfaceConstants surfaceOf(const Lotte::Material::MaterialDescription& material)
 {
@@ -736,6 +695,7 @@ struct GltfSceneView::MaterialTextures {
 	Euph::Asset::AssetId specular = 0;
 	Euph::Asset::AssetId specularColour = 0;
 	Euph::Asset::AssetId multiscatterColour = 0;
+	Euph::Asset::AssetId heightMap = 0;
 };
 
 struct GltfSceneView::MaterialDraw {
@@ -1110,6 +1070,8 @@ void GltfSceneView::createDrawsAndBuildUnits()
 					Lotte::Material::TextureSlot::Occlusion);
 				draw->textures.emissive = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::Emissive);
+				draw->textures.heightMap = textureForMaterial(source, materialIndex,
+					Lotte::Material::TextureSlot::HeightMap);
 				draw->textures.clearcoat = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::Clearcoat);
 				draw->textures.clearcoatRoughness = textureForMaterial(source, materialIndex,
@@ -2497,7 +2459,7 @@ void GltfSceneView::render()
 	// The scene pass is opaque; the GUI's own flush sets its blend state again afterwards.
 
 	// The frame's initial state is not a material state; the first material always applies its own.
-	stateKnown_ = false;
+	renderStateCache_.reset();
 
 	// The graph and the drawing both use the camera frustum, so it is computed once.
 	const Elv::Util::Frustum frustum = camera.frustum();
@@ -2715,6 +2677,7 @@ void GltfSceneView::render()
 		textures.normal = handleFor(draw.textures.normal);
 		textures.occlusion = handleFor(draw.textures.occlusion);
 		textures.emissive = handleFor(draw.textures.emissive);
+		textures.heightMap = handleFor(draw.textures.heightMap);
 		textures.clearcoat = handleFor(draw.textures.clearcoat);
 		textures.clearcoatRoughness = handleFor(draw.textures.clearcoatRoughness);
 		textures.clearcoatNormal = handleFor(draw.textures.clearcoatNormal);
@@ -2742,13 +2705,9 @@ void GltfSceneView::render()
 			surface.surfaceParameters.z = 1.0f;
 		}
 		pass_.setMaterialSurface(draw.materialSurface);
-			if (!stateKnown_ || !(lastState_ == draw.state)) {
-				applyMaterialState(commands, draw.state,
-					context_->resources().conventions().frontFace(
-						Kld::FrontFace::CounterClockwise));
-				lastState_ = draw.state;
-				stateKnown_ = true;
-			}
+		renderStateCache_.record(commands, draw.state,
+			context_->resources().conventions().frontFace(
+				Kld::FrontFace::CounterClockwise));
 		Lotte::Gfx::RenderPassOptions options;
 		options.clearColor = false;
 		options.clearDepth = false;

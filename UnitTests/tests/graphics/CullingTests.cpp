@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Util/Math/ElvBounds.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvSpatialHash.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <span>
@@ -210,4 +211,47 @@ frustum, std::span<const test_volumes::Sector>(sectors), std::span<std::uint32_t
 	REQUIRE(count == 2u);
 	REQUIRE(visible[0] == 0u);
 	REQUIRE(visible[1] == 2u);
+}
+
+TEST_CASE("spatial hash: candidate queries are unique, sorted and bounded",
+	  "[elvavena][spatial]")
+{
+	using namespace Elv::Util;
+	auto boxAt = [](const glm::vec3& centre, float half) {
+		Aabb box;
+		box.minimum = centre - glm::vec3(half);
+		box.maximum = centre + glm::vec3(half);
+		return box;
+	};
+	const std::vector<Aabb> volumes {
+		boxAt(glm::vec3(0.0f), 0.5f),
+		boxAt(glm::vec3(8.0f), 0.5f),
+		boxAt(glm::vec3(16.0f), 0.5f),
+		boxAt(glm::vec3(8.0f, 8.0f, 8.0f), 0.5f),
+	};
+	SpatialHash index(4.0f);
+	CHECK(index.empty());
+	REQUIRE(index.build(volumes) == 4u);
+	CHECK_FALSE(index.empty());
+	std::vector<std::uint32_t> output(8, 999u);
+	const std::size_t count = index.query(boxAt(glm::vec3(0.0f), 1.0f),
+					      std::span<std::uint32_t>(output));
+	REQUIRE(count == 1u);
+	CHECK(output[0] == 0u);
+	// A query covering several cells returns each index once in ascending order.
+	const std::size_t wideCount = index.query(boxAt(glm::vec3(8.0f), 9.0f),
+						  std::span<std::uint32_t>(output));
+	REQUIRE(wideCount == 4u);
+	CHECK(output[0] == 0u);
+	CHECK(output[1] == 1u);
+	CHECK(output[2] == 2u);
+	CHECK(output[3] == 3u);
+	// An output span smaller than the candidate set truncates instead of overflowing.
+	std::array<std::uint32_t, 1> tiny {};
+	CHECK(index.query(boxAt(glm::vec3(8.0f), 9.0f), std::span<std::uint32_t>(tiny)) == 1u);
+	CHECK(tiny[0] == 0u);
+	CHECK(index.candidateCount(boxAt(glm::vec3(-40.0f), 1.0f)) == 0u);
+	index.setCellSize(2.0f);
+	CHECK(index.empty());
+	CHECK(index.cellSize() == 2.0f);
 }

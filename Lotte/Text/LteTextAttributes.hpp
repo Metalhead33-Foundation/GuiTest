@@ -24,6 +24,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Text/LteFontWeight.hpp>
 #include <glm/glm.hpp>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,19 @@ namespace Text {
 
 /** @brief RGBA colour with normalized `[0,1]` components. */
 using Colour = glm::fvec4;
+
+/**
+ * @brief Paragraph base direction for bidi ordering.
+ *
+ * `Auto` chooses the first strong character (LTR when there is none); the explicit
+ * directions override that choice, which is what an RTL document or an RTL text
+ * field needs for neutral-only or mixed paragraphs.
+ */
+enum class TextDirection : std::uint8_t {
+	Auto,
+	LeftToRight,
+	RightToLeft
+};
 
 /** @brief Attributes that can change between two runs of text. */
 struct TextAttributes {

@@ -81,6 +81,8 @@
 [[vk::binding(3, 0)]] Texture2D<float4> normalTexture : register(t3);
 [[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
 [[vk::binding(5, 0)]] Texture2D<float4> emissiveTexture : register(t5);
+// Height field for parallax mapping (slot 33); a 1x1 black fallback yields zero offset.
+[[vk::binding(33, 0)]] Texture2D<float4> heightTexture : register(t33);
 // Named material surface texture slots; every one is sampled directly with its channel contract.
 [[vk::binding(17, 0)]] Texture2D<float4> clearcoatTexture : register(t17);
 [[vk::binding(18, 0)]] Texture2D<float4> clearcoatRoughnessTexture : register(t18);
@@ -115,7 +117,7 @@ struct MaterialSurfaceConstants {
     float4 iridescence;   // x thin-film ior, y min thickness, z max thickness
     float4 anisotropy;    // x strength, y rotation
     float4 specular;      // x factor, yzw colour
-    float4 surface;       // x ior, y dispersion
+    float4 surface;       // x ior, y dispersion, w height scale (parallax)
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
     float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
@@ -526,8 +528,19 @@ float interleavedGradientNoise(float2 screenPosition, uint frame) {
 }
 
 FragmentOutput main(VsOutput input) {
+    // Parallax offset: the reference is `Lotte::Material::parallaxOffset`; the height
+    // map is sampled at slot 5 with the material's height scale in surface.w.
+    float2 surfaceUv = input.uv;
+    const float heightScale = materialSurface.surface.w;
+    if (heightScale > 0.0) {
+        const float height = heightTexture.Sample(materialSampler,
+            uvFor(5u, input.uv, input.uv1)).r;
+        const float3 viewDirection = normalize(cameraPosition.xyz - input.worldPosition);
+        const float depth = max(abs(viewDirection.z), 0.1);
+        surfaceUv = input.uv + viewDirection.xy / depth * (height * heightScale);
+    }
     const float4 baseSample = baseColourTexture.Sample(baseSampler,
-        uvFor(0u, input.uv, input.uv1));
+        uvFor(0u, surfaceUv, input.uv1));
     const float3 baseAlbedo = srgbToLinear(baseSample.rgb);
     float3 albedo = saturate(surface.baseColour.rgb * baseAlbedo * input.colour.rgb);
     // Detail layer: `albedo * mix(1, max(sample, 0), strength)` - the CPU reference is

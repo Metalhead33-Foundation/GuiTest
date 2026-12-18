@@ -63,6 +63,7 @@ SOURCES += \
     GFX/LteSkybox.cpp \
     GFX/LteTransmission.cpp \
     GFX/LtePipeline.cpp \
+    GFX/LtePipelineCache.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
     GFX/LteMorphTarget.cpp \
@@ -188,6 +189,7 @@ SOURCES += \
     Procedural/LteMaterialLibrary.cpp \
     Procedural/LteShelfPack.cpp \
     Procedural/LteSurfaceCanvas.cpp \
+    Text/LteBidi.cpp \
     Text/LteCssStyle.cpp \
     Text/LteRichDocument.cpp \
     Text/LteFontAtlas.cpp \
@@ -269,6 +271,8 @@ HEADERS += \
     GFX/LteVertexFormat.hpp \
     GFX/LteOcclusion.hpp \
     GFX/LtePipeline.hpp \
+    GFX/LtePipelineCache.hpp \
+    GFX/LteRenderStateCache.hpp \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
@@ -377,6 +381,7 @@ HEADERS += \
     Procedural/LteShelfPack.hpp \
     Procedural/LteSurfaceCanvas.hpp \
     LteKld.hpp \
+    Text/LteBidi.hpp \
     Text/LteFontAtlas.hpp \
     Text/LteFontFace.hpp \
     Text/LteFontRepository.hpp \

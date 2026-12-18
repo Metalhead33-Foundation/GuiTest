@@ -114,6 +114,11 @@ into the caller's storage**, so the culler never allocates and never copies a vo
 output span is shorter than the input the surplus is dropped, which is how a caller expresses a
 draw budget.
 
+For a large world, `Elv::Util::SpatialHash` (`Elvavena/Util/Math/ElvSpatialHash.hpp`) is the
+uniform-grid broad phase: insert boxes with `insert` or `build`, query the cells overlapping the
+camera bounds with `query`, then feed the returned ascending, unique indices to `cullByFrustum`
+and an occlusion gate. It stores only integer indices and owns no scene-graph type.
+
 ### Relationship to the clustered-light pass
 
 The clustered-light pass (`docs/graphics/CLUSTERED_LIGHTS.md`) projects the same kind

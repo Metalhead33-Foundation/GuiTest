@@ -10,6 +10,7 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Sandbox/IconDemo.hpp>
+#include <Sandbox/IconSetJson.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteGuiMaterials.hpp>
 #include <Lotte/Procedural/LteIconGlyphs.hpp>
@@ -1142,4 +1143,54 @@ TEST_CASE("Icon catalogue: a textured theme cuts every entry from the library's 
 	REQUIRE(bareEntries.front().spec.palette.stoneLight ==
 			iconPalette(IconPaletteName::Crimson).stoneLight);
 	REQUIRE(coveredFraction(Sandbox::renderEntry(bareEntries.front())) > 0.1);
+}
+
+TEST_CASE("An icon-set JSON manifest round-trips and builds renderable entries",
+	  "[procedural][icon][json]")
+{
+	using namespace Lotte::Procedural;
+	const std::string source = R"json({
+	  "format": "lotte.icon-set",
+	  "version": 1,
+	  "name": "demo",
+	  "icons": [
+	    { "name": "bolt", "reference": "custom", "style": "glyph", "size": 64,
+	      "palette": "cobalt",
+	      "layers": [
+	        { "glyph": "octagon", "role": "plate", "fill": "solid" },
+	        { "glyph": "bolt", "role": "glyph", "fill": "emissiveCore", "scale": 0.8 }
+	      ] }
+	  ]
+	})json";
+	const Sandbox::IconSetParseResult parsed = Sandbox::parseIconSetJson(source);
+	REQUIRE(parsed.ok);
+	REQUIRE(parsed.problems.empty());
+	REQUIRE(parsed.manifest.name == "demo");
+	REQUIRE(parsed.manifest.icons.size() == 1);
+	const Sandbox::IconSetIcon& icon = parsed.manifest.icons.front();
+	CHECK(icon.style == IconStyle::Glyph);
+	CHECK(icon.size == 64u);
+	CHECK(icon.palette == IconPaletteName::Cobalt);
+	REQUIRE(icon.layers.size() == 2u);
+	CHECK(std::abs(icon.layers[1].scale - 0.8f) < 1e-5f);
+
+	const std::string serialised = Sandbox::iconSetJson(parsed.manifest);
+	const Sandbox::IconSetParseResult again = Sandbox::parseIconSetJson(serialised);
+	REQUIRE(again.ok);
+	REQUIRE(again.manifest.icons.size() == 1u);
+	CHECK(again.manifest.icons.front().name == "bolt");
+	CHECK(again.manifest.icons.front().layers.size() == 2u);
+
+	Sandbox::IconPayloads payloads(64);
+	const std::vector<Sandbox::IconDemoEntry> entries =
+		Sandbox::buildIconSetEntries(parsed.manifest, payloads);
+	REQUIRE(entries.size() == 1u);
+	REQUIRE(entries.front().spec.layers.size() == 2u);
+	CHECK(entries.front().spec.layers.front().role == IconLayerRole::Plate);
+	CHECK(entries.front().spec.layers.back().style.fill == IconFillMode::EmissiveCore);
+	CHECK(coveredFraction(Sandbox::renderEntry(entries.front())) > 0.05);
+
+	const Sandbox::IconSetParseResult bad = Sandbox::parseIconSetJson("{}");
+	CHECK_FALSE(bad.ok);
+	CHECK_FALSE(bad.problems.empty());
 }

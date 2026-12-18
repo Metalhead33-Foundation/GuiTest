@@ -1,4 +1,5 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
 #include <cmath>
 #include <memory>
@@ -221,7 +222,7 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 	values.anisotropy = glm::fvec4(material.anisotropyStrength, material.anisotropyRotation,
 								   0.0f, 0.0f);
 	values.specular = glm::fvec4(material.specularFactor, material.specularColourFactor);
-	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, 0.0f);
+	values.surface = glm::fvec4(material.ior, material.dispersion, 0.0f, material.heightScale);
 	values.scatter = glm::fvec4(material.multiscatterColourFactor, material.scatterStrength);
 	values.features = glm::uvec4(material.features(), 0u, 0u, 0u);
 	values.detail = glm::fvec4(material.detail.strength, material.detail.scale,
@@ -271,7 +272,8 @@ ForwardPass::~ForwardPass() = default;
 ForwardPass::ForwardPass(ForwardPass&&) noexcept = default;
 ForwardPass& ForwardPass::operator=(ForwardPass&&) noexcept = default;
 
-ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned)
+ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+				GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ForwardPass: the pipeline has no shader binary");
@@ -302,10 +304,15 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 		static_cast<std::uint32_t>(layout->storageBuffers.size());
 	factory.retain(layout);
 
-	pass.pipelineHandle_ = factory.createPipeline(
-		"LotteForwardPass", layout->binaries.data(),
-		static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
-		&layout->binding);
+	if (cache != nullptr) {
+		pass.cachedPipeline_ = cache->acquire(factory, "LotteForwardPass", pass.pipeline_,
+						      &layout->binding, 0, skinned);
+	} else {
+		pass.pipelineHandle_ = factory.createPipeline(
+			"LotteForwardPass", layout->binaries.data(),
+			static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
+			&layout->binding);
+	}
 	// Nearest for the depth comparison - a filtered depth fetch would average the stored depths and
 	// turn every caster's silhouette into a ramp the bias was never tuned for.
 	pass.shadowSampler_ =
@@ -629,7 +636,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 							  0.0f, 1.0f);
 
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipelineHandle_.id() } } });
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline() } } });
 	// One recorder for the mesh bindings, shared with every other draw path in this tree.
 	Lotte::Gfx::recordBind(commands, mesh);
 	commands.push({ Kld::Opcode::BindTexture,
@@ -654,6 +661,11 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 			{ .opBindTexture = { 17u + slot, extensionMaps[slot],
 								 Kld::TextureBindingType::Texture2D } } });
 	}
+	// Height map (slot 33): black means zero height, so parallax leaves the base UV
+	// untouched for materials without a height texture.
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 33u, blackTexture(textures.heightMap),
+			Kld::TextureBindingType::Texture2D } } });
 	// Detail layer (slot 30): white when the material has none, which is the blend's identity.
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 30u, whiteTexture(textures.detail),
