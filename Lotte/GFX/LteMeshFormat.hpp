@@ -55,6 +55,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteBezier.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
 #include <cstdint>
 #include <optional>
@@ -120,6 +121,36 @@ MH_LOTTE_API MeshWriteResult writeMesh(Elv::Io::Device& device, const MeshData& 
  * @return The result, with the mesh when it succeeded.
  */
 MH_LOTTE_API MeshReadResult readMesh(Elv::Io::Device& device);
+
+/** @brief Magic of a Bézier patch topology file: the bytes `LBP1`. */
+inline constexpr std::uint32_t BezierPatchFileMagic = 0x4C425031u;
+/** @brief Version this build writes and the only one it reads. */
+inline constexpr std::uint16_t BezierPatchFileVersion = 1;
+
+/** @brief The result of one @ref readBezierTopology call. */
+struct BezierTopologyReadResult {
+MeshFileStatus status = MeshFileStatus::Ok; ///< What happened.
+std::string message;                        ///< Detail; empty on success.
+std::optional<BezierTopology> topology;     ///< The topology when successful.
+/// @brief True when the read succeeded.
+[[nodiscard]] bool ok() const noexcept { return status == MeshFileStatus::Ok; }
+};
+
+/**
+ * @brief Writes one Bézier patch topology (`.lmesh`-family patch producer).
+ * @param device Device to write to; the caller opens and closes it.
+ * @param topology Lattice to write; must satisfy @ref BezierTopology::isValid.
+ * @return The result.
+ */
+MH_LOTTE_API MeshWriteResult writeBezierTopology(Elv::Io::Device& device,
+const BezierTopology& topology);
+
+/**
+ * @brief Reads one Bézier patch topology.
+ * @param device Device to read from.
+ * @return The result, with the topology when it succeeded.
+ */
+MH_LOTTE_API BezierTopologyReadResult readBezierTopology(Elv::Io::Device& device);
 
 } // namespace Gfx
 } // namespace Lotte

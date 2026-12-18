@@ -45,6 +45,8 @@ header that includes every Haruka component.
 | Header | Contents |
 |---|---|
 | `HrkSoundBuffer.hpp` / `.cpp` | `SoundBufferMetadata`, the intrusive reference-counted `SoundBufferHandle` and `makeSoundBuffer()`, the one place that allocates a slab and copies interleaved frames plus metadata into it. The handle is the intrusive, reference-counted `Elv::Util::IntrusiveArray<float, SoundBufferMetadata, 32>`, so it can be shared with a live voice without copying the samples |
+| `HrAudioScene.hpp` / `.cpp` | Listener/3D boundary: `AudioVector` helpers, `ListenerPose`, `VoiceParameters`, `ActorVoice` and `AudioScene` (`setListener`, `playActorVoice` with lowest-priority-then-oldest stealing, `moveActor`, `stopActor`/`noteActorDestroyed`, `gainOf` linear radius attenuation, `panOf` lateral pan, `setMaxVoices`); `[audio][listener]`, `[audio][voices]` |
+| `HrkWaveMetadata.hpp` / `.cpp` | `WaveLoopInfo`, `parseWaveLoopInfo` (RIFF `smpl` chunk: `start`, exclusive `end + 1`, `playCount`; malformed/missing → invalid) and `waveFrameAfterLoop` (wraps a frame position into the loop, bounded by the buffer length); `[audio][wave]` |
 | `HrkPlaybackState.hpp` / `.cpp` | `PlaybackState` - cursor, play status and repeat flag |
 | `HrkPlaybackStatePlayable.hpp` / `.cpp` | `PlaybackStatePlayable` - combines `Playable` with `IHasPlaybackState` |
 | `HrkSoundSource.hpp` / `.cpp` | `SoundSource` - plays an in-memory `SoundBufferHandle`, honouring cursor/repeat and validating the output format |

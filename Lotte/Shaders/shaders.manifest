@@ -82,3 +82,10 @@ icon_clear4.comp hlsl compute main icon_clear4.comp.hlsl
 light_cluster.comp  wgsl      compute    main   light_cluster.comp.wgsl
 ssao.frag           hlsl      fragment   main   ssao.frag.hlsl
 skybox.frag         hlsl      fragment   main   skybox.frag.hlsl
+decal_mesh.vert     hlsl      vertex     main   decal_mesh.vert.hlsl
+decal_mesh.frag     hlsl      fragment   main   decal_mesh.frag.hlsl
+bezier.vert         hlsl      vertex     main   bezier.vert.hlsl
+bezier.hull         hlsl      tess-control main bezier.hull.hlsl
+bezier.domain       hlsl      tess-evaluation main bezier.domain.hlsl
+bezier.frag         hlsl      fragment   main   bezier.frag.hlsl
+hiz_trace.comp      hlsl      compute    main   hiz_trace.comp.hlsl

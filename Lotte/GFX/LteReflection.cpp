@@ -310,5 +310,137 @@ std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 	return views;
 }
 
+namespace {
+
+/// @brief Orthonormal tangent/bitangent of a unit normal.
+void portalFrame(const glm::vec3& normal, glm::vec3& tangent, glm::vec3& bitangent) noexcept
+{
+	const glm::vec3 helper = std::abs(normal.y) < 0.999f
+		? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+	tangent = glm::normalize(glm::cross(helper, normal));
+	bitangent = glm::cross(normal, tangent);
+}
+
+} // namespace
+
+glm::mat4 portalTransform(const PortalSurface& entry, const PortalSurface& exit) noexcept
+{
+	if (glm::length(entry.normal) <= 1e-6f || glm::length(exit.normal) <= 1e-6f)
+		return glm::mat4(1.0f);
+	const glm::vec3 entryNormal = glm::normalize(entry.normal);
+	const glm::vec3 exitNormal = glm::normalize(exit.normal);
+	glm::vec3 entryTangent(0.0f), entryBitangent(0.0f);
+	glm::vec3 exitTangent(0.0f), exitBitangent(0.0f);
+	portalFrame(entryNormal, entryTangent, entryBitangent);
+	portalFrame(exitNormal, exitTangent, exitBitangent);
+	glm::mat4 entryFrame(1.0f);
+	entryFrame[0] = glm::fvec4(entryTangent, 0.0f);
+	entryFrame[1] = glm::fvec4(entryBitangent, 0.0f);
+	entryFrame[2] = glm::fvec4(entryNormal, 0.0f);
+	entryFrame[3] = glm::fvec4(entry.centre, 1.0f);
+	glm::mat4 exitFrame(1.0f);
+	exitFrame[0] = glm::fvec4(exitTangent, 0.0f);
+	exitFrame[1] = glm::fvec4(exitBitangent, 0.0f);
+	exitFrame[2] = glm::fvec4(-exitNormal, 0.0f);
+	exitFrame[3] = glm::fvec4(exit.centre, 1.0f);
+	return exitFrame * glm::inverse(entryFrame);
+}
+
+std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
+		std::span<const PortalPair> pairs, PortalViewSettings settings)
+{
+	std::vector<PortalChildView> views;
+	if (settings.maxDepth == 0 || pairs.empty())
+		return views;
+	struct Work {
+		glm::mat4 viewProjection { 1.0f };
+		glm::vec3 eye { 0.0f };
+		std::int32_t parent = -1;
+		std::uint32_t depth = 0;
+		std::vector<std::uint32_t> path;
+	};
+	std::deque<Work> queue;
+	queue.push_back(Work { camera.viewProjection(), camera.position(), -1, 0, {} });
+	while (!queue.empty()) {
+		const Work work = std::move(queue.front());
+		queue.pop_front();
+		if (work.depth >= settings.maxDepth)
+			continue;
+		for (std::uint32_t index = 0; index < pairs.size(); ++index) {
+			if (std::find(work.path.begin(), work.path.end(), index) != work.path.end())
+				continue;
+			const PortalPair& pair = pairs[static_cast<std::size_t>(index)];
+			if (glm::length(pair.entry.normal) <= 1e-6f || glm::length(pair.exit.normal) <= 1e-6f)
+				continue;
+			const glm::vec3 entryNormal = glm::normalize(pair.entry.normal);
+			if (!portalVisible(pair.entry, entryNormal, work.viewProjection, work.eye))
+				continue;
+			const glm::mat4 transform = portalTransform(pair.entry, pair.exit);
+			PortalChildView child;
+			child.depth = work.depth;
+			child.parent = work.parent;
+			child.portal = index;
+			child.viewProjection = work.viewProjection * glm::inverse(transform);
+			child.eye = glm::vec3(transform * glm::fvec4(work.eye, 1.0f));
+			const glm::vec3 exitNormal = glm::normalize(pair.exit.normal);
+			const glm::vec4 plane(exitNormal, -glm::dot(exitNormal, pair.exit.centre));
+			child.clipPlane = (glm::dot(exitNormal, child.eye) + plane.w) >= 0.0f ? plane : -plane;
+			const std::int32_t childIndex = static_cast<std::int32_t>(views.size());
+			views.push_back(child);
+			Work next;
+			next.viewProjection = child.viewProjection;
+			next.eye = child.eye;
+			next.parent = childIndex;
+			next.depth = work.depth + 1;
+			next.path = work.path;
+			next.path.push_back(index);
+			if (next.depth < settings.maxDepth)
+				queue.push_back(std::move(next));
+		}
+	}
+	return views;
+}
+
+PortalViewTargets::PortalViewTargets() = default;
+PortalViewTargets::~PortalViewTargets() = default;
+PortalViewTargets::PortalViewTargets(PortalViewTargets&&) noexcept = default;
+PortalViewTargets& PortalViewTargets::operator=(PortalViewTargets&&) noexcept = default;
+
+PortalViewTargets PortalViewTargets::create(ResourceFactory& factory, std::uint16_t width,
+		std::uint16_t height, std::uint32_t levels)
+{
+	if (width == 0 || height == 0 || levels == 0)
+		throw std::invalid_argument("PortalViewTargets: extents and levels must be non-zero");
+	PortalViewTargets targets;
+	targets.targets_.reserve(levels);
+	for (std::uint32_t level = 0; level < levels; ++level) {
+		RenderTargetDescription description;
+		description.width = width;
+		description.height = height;
+		description.colorFormat = Kld::TextureFormat::RGBA16F;
+		description.depth = true;
+		description.mipLevels = 1;
+		description.sampleable = true;
+		targets.targets_.push_back(RenderTarget::create(factory, description));
+	}
+	return targets;
+}
+
+bool PortalViewTargets::isValid() const noexcept
+{
+	return !targets_.empty() && targets_.front().isValid();
+}
+
+const RenderTarget* PortalViewTargets::target(std::uint32_t level) const noexcept
+{
+	return level < targets_.size() ? &targets_[level] : nullptr;
+}
+
+Kld::HandleId PortalViewTargets::colorImage(std::uint32_t level) const noexcept
+{
+	const RenderTarget* found = target(level);
+	return found == nullptr ? 0 : found->colorImage().id();
+}
+
 } // namespace Gfx
 } // namespace Lotte

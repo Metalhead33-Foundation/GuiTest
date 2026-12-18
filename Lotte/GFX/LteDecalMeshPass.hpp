@@ -1,0 +1,79 @@
+#ifndef LTEDECALMESHPASS_HPP
+#define LTEDECALMESHPASS_HPP
+/**
+ * @file LteDecalMeshPass.hpp
+ * @brief GPU mesh-decal pass: draws clipped `DecalBatch` triangles with `decal_mesh.*`.
+ *
+ * Vertices and indices come from `DecalTriangle` lists (the output of
+ * `batchDecalFragments`); the pass owns fixed-capacity vertex/index buffers updated once per
+ * record, a 80-byte uniform block (view-projection + opacity) and the decal texture sampler.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteDecals.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief Vertex layout of one clipped decal triangle corner. */
+struct DecalMeshVertex {
+	glm::vec3 position { 0.0f };
+	glm::vec2 uv { 0.0f };
+};
+static_assert(sizeof(DecalMeshVertex) == 20, "DecalMeshVertex must stay 20 bytes");
+
+/** @brief Records depth-agnostic mesh-decal draws from clipped fragment batches. */
+class MH_LOTTE_API DecalMeshPass {
+public:
+	/// @brief Vertex capacity of the dynamic vertex buffer.
+	static constexpr std::uint32_t kMaxVertices = 1536;
+	/// @brief Index capacity of the dynamic index buffer.
+	static constexpr std::uint32_t kMaxIndices = 4608;
+	DecalMeshPass();
+	~DecalMeshPass();
+	DecalMeshPass(const DecalMeshPass&) = delete;
+	DecalMeshPass& operator=(const DecalMeshPass&) = delete;
+	DecalMeshPass(DecalMeshPass&&) noexcept;
+	DecalMeshPass& operator=(DecalMeshPass&&) noexcept;
+	/// @brief Builds the pipeline, sampler, uniform block and dynamic buffers.
+	[[nodiscard]] static DecalMeshPass create(ResourceFactory& factory);
+	/// @brief True when the pipeline exists.
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+	/**
+	 * @brief Uploads and records one draw per non-empty batch.
+	 * @param commands Command buffer to append to.
+	 * @param viewProjection View-projection of the current frame.
+	 * @param batches Clipped batches from `batchDecalFragments`.
+	 * @param decalTexture Decal atlas/albedo texture bound at slot 0.
+	 * @param opacity Uniform opacity multiplier in `[0, 1]`.
+	 * @return Number of indexed draws recorded (triangles beyond the capacity are dropped).
+	 */
+	std::uint32_t record(CommandBuffer& commands, const glm::mat4& viewProjection,
+			std::span<const DecalBatch> batches, Kld::HandleId decalTexture, float opacity = 1.0f);
+
+private:
+	struct Uniforms {
+		glm::mat4 viewProjection { 1.0f };
+		glm::fvec4 parameters { 1.0f, 0.0f, 0.0f, 0.0f };
+	};
+	static_assert(sizeof(Uniforms) == 80, "the decal mesh block must stay 80 bytes");
+	ResourceFactory* factory_ = nullptr;
+	Lotte::Pipeline pipeline_;
+	Sampler sampler_;
+	Buffer uniforms_;
+	Buffer vertexBuffer_;
+	Buffer indexBuffer_;
+	std::shared_ptr<Uniforms> uniformData_;
+	std::vector<DecalMeshVertex> vertices_;
+	std::vector<std::uint32_t> indices_;
+};
+
+} // namespace Gfx
+} // namespace Lotte
+#endif // LTEDECALMESHPASS_HPP

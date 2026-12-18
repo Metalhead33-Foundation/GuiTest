@@ -40,6 +40,11 @@ SOURCES += \
     Asset/LteAssimpIO.cpp \
     Asset/LteAssimpMaterial.cpp \
     Asset/LteAssimpMesh.cpp \
+    Asset/LteAnimationMetadata.cpp \
+    GFX/LteDecalMeshPass.cpp \
+    GFX/LtePortalConsumer.cpp \
+    GFX/LteTessellationPass.cpp \
+    GFX/LteHiZTrace.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
@@ -190,6 +195,11 @@ HEADERS += \
     Asset/LteAssimpIO.hpp \
     Asset/LteAssimpMaterial.hpp \
     Asset/LteAssimpMesh.hpp \
+    Asset/LteAnimationMetadata.hpp \
+    GFX/LteDecalMeshPass.hpp \
+    GFX/LtePortalConsumer.hpp \
+    GFX/LteTessellationPass.hpp \
+    GFX/LteHiZTrace.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \
     GFX/LteClipSpaceConventions.hpp \

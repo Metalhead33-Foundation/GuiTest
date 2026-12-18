@@ -73,6 +73,9 @@ protocol and the interfaces; the OS socket implementation lives in Euphemy.
 | `ElvNetPrediction.hpp` | Ordered input queues, delayed input buffer, checksum history, `PredictionSession` mismatch detection, `replayInputs` |
 | `ElvNetLockstep.hpp` | All-peers-ready input collector, per-peer checksum exchange, first divergent tick |
 | `ElvNetReplicationPipeline.hpp` | Reference per-peer server writers with interest filtering/ack routing, client receive/jitter buffer |
+| `ElvNetReplicationPolicy.hpp` / `.cpp` | `ReplicationRole`, `RoleTable` (roles/owner + `maySendRpc` authority check), `ReplicationScheduler` (spawned/priority/starvation order under a byte budget) and `BunchCoalescer` (order-preserving bunch packing, oversize rejection); `[net][roles]`, `[net][budget]`, `[net][coalesce]` |
+| `ElvInputMapping.hpp` / `.cpp` | `InputDevice`, `InputBinding`, `InputEvent`, `InputMap`: contexts stack, button/axis actions, tap/hold/double-tap thresholds, conflict listing and `serialize`/`deserialize`; `[input][mapping]` |
+| `Util/Runtime/ElvLogging.hpp` / `.cpp`, `Util/Runtime/ElvSettings.hpp` / `.cpp` | `LogSeverity`, `LogRecord`, `LogSink`/`MemoryLogSink`/`CallbackLogSink`, `LogBus` with per-sink severity/category filters, `ProgressReporter`, `SubsystemCommands`; `SettingFlag`/`SettingValue`/`SetResult`, `RuntimeSettings` (flags, latch, cheats, archive save/load, `--name=value` overrides) and `Console` (`set`/`get`/`list`/`help` + registered commands); `[log][sinks]`, `[log][progress]`, `[log][hooks]`, `[runtime][settings]`, `[runtime][console]` |
 | `ElvNetFieldDelta.hpp` | Schema-driven fixed-field delta codec for `FieldDeltaOps`; changed-field mask plus raw changed bytes |
 | `ElvHttp.hpp` / `.cpp` | Minimal HTTP/1.1 method/header/request/response types, parser and serializer; `Content-Length` framing, limits, HEAD body suppression and explicit incomplete/error status |
 

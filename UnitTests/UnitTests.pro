@@ -487,6 +487,7 @@ SOURCES += \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/Wave2Tests.cpp \
+    tests/Wave3EngineTests.cpp \
     tests/graphics/FrameGraphTests.cpp \
     tests/kaldi/FormatTranslationTests.cpp \
     tests/gui/widgets/GuiGroupBoxTests.cpp \

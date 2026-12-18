@@ -11,6 +11,10 @@ SOURCES += \
     Io/ElvDataSerializationSchema.cpp \
     Io/ElvIoDeviceProxy.cpp \
     Net/ElvNetReplicationSchema.cpp \
+    Net/ElvNetReplicationPolicy.cpp \
+    Util/Runtime/ElvLogging.cpp \
+    Util/Runtime/ElvSettings.cpp \
+    Input/ElvInputMapping.cpp \
     Net/ElvNetSession.cpp \
     Net/ElvHttp.cpp \
     Util/Core/ElvDynamicLib.cpp \
@@ -51,6 +55,10 @@ HEADERS += \
     Net/ElvNetReplicationRegistry.hpp \
     Net/ElvNetReplicationSchema.hpp \
     Net/ElvNetRpc.hpp \
+    Net/ElvNetReplicationPolicy.hpp \
+    Util/Runtime/ElvLogging.hpp \
+    Util/Runtime/ElvSettings.hpp \
+    Input/ElvInputMapping.hpp \
     Net/ElvNetSequence.hpp \
     Net/ElvNetSnapshot.hpp \
     Net/ElvNetSession.hpp \

@@ -29,6 +29,8 @@ SOURCES +=  \
     Core/HrkProxyPlayable.cpp \
     Core/HrkResampler.cpp \
     Core/HrkSoundPlayer.cpp \
+    Core/HrAudioScene.cpp \
+    IO/HrkWaveMetadata.cpp \
     FX/HrkConvolver.cpp \
     FX/HrkEffectSlot.cpp \
     FX/HrkImpulseGenerator.cpp \
@@ -50,6 +52,8 @@ HEADERS += \
     Core/HrkProxyPlayable.hpp \
     Core/HrkResampler.hpp \
     Core/HrkSoundPlayer.hpp \
+    Core/HrAudioScene.hpp \
+    IO/HrkWaveMetadata.hpp \
     FX/HrkAudioEffect.hpp \
     FX/HrkClampEffect.hpp \
     FX/HrkConvolver.hpp \

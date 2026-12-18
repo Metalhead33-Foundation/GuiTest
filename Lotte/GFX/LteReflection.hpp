@@ -13,6 +13,7 @@
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -114,6 +115,61 @@ struct PortalChildView {
  */
 [[nodiscard]] MH_LOTTE_API std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 		std::span<const PortalSurface> portals, PortalViewSettings settings = {});
+
+/** @brief A portal quad and the exit quad its view is teleported to. */
+struct PortalPair {
+	PortalSurface entry; ///< Portal the camera looks into.
+	PortalSurface exit;  ///< Portal the virtual camera looks out of.
+};
+
+/**
+ * @brief Rigid transform mapping the entry frame `(tangent, bitangent, normal, centre)` onto the
+ *        exit frame with the normal flipped (the viewer looks back through the exit).
+ * @return A world-space matrix; degenerate normals yield the identity.
+ */
+[[nodiscard]] MH_LOTTE_API glm::mat4 portalTransform(const PortalSurface& entry,
+		const PortalSurface& exit) noexcept;
+
+/**
+ * @brief Builds recursive child views through portal pairs.
+ * @param camera Camera that sees the entry portals.
+ * @param pairs Portal pairs in scene order.
+ * @param settings Recursion bound; `0` builds nothing.
+ * @return Child views breadth-first: `eye = transform * parentEye`,
+ *         `viewProjection = parentViewProjection * inverse(transform)`, clip plane = the exit
+ *         plane oriented to keep the virtual eye's side; entry visibility and per-path ancestor
+ *         exclusion match @ref buildPortalViews.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
+		std::span<const PortalPair> pairs, PortalViewSettings settings = {});
+
+/** @brief One RGBA16F colour-plus-depth render target per portal view depth. Move-only. */
+class MH_LOTTE_API PortalViewTargets {
+public:
+	PortalViewTargets();
+	~PortalViewTargets();
+	PortalViewTargets(const PortalViewTargets&) = delete;
+	PortalViewTargets& operator=(const PortalViewTargets&) = delete;
+	PortalViewTargets(PortalViewTargets&&) noexcept;
+	PortalViewTargets& operator=(PortalViewTargets&&) noexcept;
+	/// @brief Creates @p levels targets; throws for a zero width, height or level count.
+	[[nodiscard]] static PortalViewTargets create(ResourceFactory& factory, std::uint16_t width,
+			std::uint16_t height, std::uint32_t levels);
+	/// @brief True when at least one target exists and is valid.
+	[[nodiscard]] bool isValid() const noexcept;
+	/// @brief Number of targets.
+	[[nodiscard]] std::uint32_t levelCount() const noexcept
+	{
+		return static_cast<std::uint32_t>(targets_.size());
+	}
+	/// @brief Target for @p level, or null when out of range.
+	[[nodiscard]] const RenderTarget* target(std::uint32_t level) const noexcept;
+	/// @brief Colour image handle for @p level, or 0 when out of range.
+	[[nodiscard]] Kld::HandleId colorImage(std::uint32_t level) const noexcept;
+
+private:
+	std::vector<RenderTarget> targets_;
+};
 
 /** @brief Settings for the bounded screen-space reflection march. */
 struct ReflectionSettings {
