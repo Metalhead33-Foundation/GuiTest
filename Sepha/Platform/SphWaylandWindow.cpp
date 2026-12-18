@@ -7,12 +7,17 @@
  */
 #include "SphWaylandWindow.hpp"
 #include <Sepha/Platform/SphClipboard.hpp>
+#include <algorithm>
 #include <cerrno>
 #include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <Sepha/Platform/SphScancode.hpp>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg-shell-client-protocol.h"
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+#include "fractional-scale-v1-client-protocol.h"
+#endif
 #include <unistd.h>
 #include <cstdint>
 #include <cstring>
@@ -65,8 +70,27 @@ struct WaylandWindow::Impl {
 	wl_keyboard* keyboard = nullptr;
 	/** @brief Pointer interface, once the seat has one. */
 	wl_pointer* pointer = nullptr;
-	/** @brief The output whose integer scale is the window's display factor, or null. */
-	wl_output* output = nullptr;
+	/** @brief Touch interface, once the seat has one. */
+	wl_touch* touch = nullptr;
+	/** @brief Touch ids currently down, for a whole-gesture cancel event. */
+	std::vector<std::uint32_t> activeTouches;
+	/** @brief One discovered output and its last integer scale. */
+	struct Output {
+		wl_output* object = nullptr;
+		int scale = 1;
+	};
+	/** @brief Every output the registry advertised. */
+	std::vector<Output> outputs;
+	/** @brief Output the surface most recently entered, or the first discovered one. */
+	wl_output* activeOutput = nullptr;
+	/** @brief True once the compositor has reported a fractional preferred scale. */
+	bool fractionalActive = false;
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	/** @brief Fractional-scale manager global, when the compositor offers it. */
+	wp_fractional_scale_manager_v1* fractionalManager = nullptr;
+	/** @brief Per-surface fractional-scale object. */
+	wp_fractional_scale_v1* fractionalScale = nullptr;
+#endif
 	/** @brief The shell that gives a surface its window role. */
 	xdg_wm_base* wmBase = nullptr;
 	/** @brief The surface. */
@@ -117,12 +141,23 @@ struct WaylandWindow::Impl {
 	void handleButton(std::uint32_t button, bool pressed);
 	/** @brief Builds the xkb state from a keymap string. */
 	void installKeymap(const char* data, std::size_t size);
+	/** @brief Applies the active output's integer scale unless fractional scale overrides it. */
+	void applyOutputScale();
+	/** @brief Publishes @p next as the window scale and emits `ScaleChanged` when it moves. */
+	void applyScale(const WindowScale& next);
+	/** @brief Finds the scale recorded for @p output. */
+	int outputScale(wl_output* output) const noexcept;
 
 	// Wayland takes plain C function pointers, and a static member function is exactly that while
 	// still being able to see this private nested type.
 	static void onRegistryGlobal(void*, wl_registry*, std::uint32_t, const char*, std::uint32_t);
 	static void onRegistryRemove(void*, wl_registry*, std::uint32_t);
 	static void onOutputScale(void*, wl_output*, std::int32_t);
+	static void onSurfaceEnter(void*, wl_surface*, wl_output*);
+	static void onSurfaceLeave(void*, wl_surface*, wl_output*);
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	static void onFractionalScale(void*, wp_fractional_scale_v1*, std::uint32_t);
+#endif
 	static void onPing(void*, xdg_wm_base*, std::uint32_t);
 	static void onSurfaceConfigure(void*, xdg_surface*, std::uint32_t);
 	static void onToplevelConfigure(void*, xdg_toplevel*, std::int32_t, std::int32_t, wl_array*);
@@ -156,11 +191,24 @@ struct WaylandWindow::Impl {
 	static void onPointerButton(void*, wl_pointer*, std::uint32_t, std::uint32_t, std::uint32_t,
 				    std::uint32_t);
 	static void onPointerAxis(void*, wl_pointer*, std::uint32_t, std::uint32_t, wl_fixed_t);
+	static void onTouchDown(void*, wl_touch*, std::uint32_t, std::uint32_t, wl_surface*,
+				std::int32_t, wl_fixed_t, wl_fixed_t);
+	static void onTouchUp(void*, wl_touch*, std::uint32_t, std::uint32_t, std::int32_t);
+	static void onTouchMotion(void*, wl_touch*, std::uint32_t, std::int32_t, wl_fixed_t,
+				  wl_fixed_t);
+	static void onTouchFrame(void*, wl_touch*);
+	static void onTouchCancel(void*, wl_touch*);
 
 	/** @brief Casts a listener's `data` back to this type. */
 	static Impl* from(void* data) noexcept { return static_cast<Impl*>(data); }
 	/** @brief The `wl_output` listener table (scale only). */
 	static const wl_output_listener outputListener;
+	/** @brief The `wl_surface` listener table (entered outputs). */
+	static const wl_surface_listener surfaceEnterListener;
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	/** @brief The `wp_fractional_scale_v1` listener table. */
+	static const wp_fractional_scale_v1_listener fractionalScaleListener;
+#endif
 	/** @brief The `wl_registry` listener table. */
 	static const wl_registry_listener registryListener;
 	/** @brief The `xdg_wm_base` listener table (ping). */
@@ -175,6 +223,8 @@ struct WaylandWindow::Impl {
 	static const wl_keyboard_listener keyboardListener;
 	/** @brief The `wl_pointer` listener table. */
 	static const wl_pointer_listener pointerListener;
+	/** @brief The `wl_touch` listener table. */
+	static const wl_touch_listener touchListener;
 	/** @brief The `wl_data_source` listener table (drag source). */
 	static const wl_data_source_listener dataSourceListener;
 	/** @brief The `wl_data_device` listener table (incoming offers are discarded). */
@@ -185,6 +235,12 @@ const wl_registry_listener WaylandWindow::Impl::registryListener = {
 	&WaylandWindow::Impl::onRegistryGlobal, &WaylandWindow::Impl::onRegistryRemove };
 const wl_output_listener WaylandWindow::Impl::outputListener = {
 	nullptr, nullptr, nullptr, &WaylandWindow::Impl::onOutputScale, nullptr, nullptr };
+const wl_surface_listener WaylandWindow::Impl::surfaceEnterListener = {
+	&WaylandWindow::Impl::onSurfaceEnter, &WaylandWindow::Impl::onSurfaceLeave, nullptr, nullptr };
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+const wp_fractional_scale_v1_listener WaylandWindow::Impl::fractionalScaleListener = {
+	&WaylandWindow::Impl::onFractionalScale };
+#endif
 const xdg_wm_base_listener WaylandWindow::Impl::wmBaseListener = { &WaylandWindow::Impl::onPing };
 const xdg_surface_listener WaylandWindow::Impl::surfaceListener = {
 	&WaylandWindow::Impl::onSurfaceConfigure };
@@ -200,6 +256,10 @@ const wl_pointer_listener WaylandWindow::Impl::pointerListener = {
 	&WaylandWindow::Impl::onPointerEnter, &WaylandWindow::Impl::onPointerLeave,
 	&WaylandWindow::Impl::onPointerMotion, &WaylandWindow::Impl::onPointerButton,
 	&WaylandWindow::Impl::onPointerAxis };
+const wl_touch_listener WaylandWindow::Impl::touchListener = {
+	&WaylandWindow::Impl::onTouchDown, &WaylandWindow::Impl::onTouchUp,
+	&WaylandWindow::Impl::onTouchMotion, &WaylandWindow::Impl::onTouchFrame,
+	&WaylandWindow::Impl::onTouchCancel, nullptr, nullptr };
 const wl_data_source_listener WaylandWindow::Impl::dataSourceListener = {
 	&WaylandWindow::Impl::onDataSourceTarget, &WaylandWindow::Impl::onDataSourceSend,
 	&WaylandWindow::Impl::onDataSourceCancelled, &WaylandWindow::Impl::onDataSourceDropPerformed,
@@ -236,30 +296,114 @@ void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, st
 	} else if (std::strcmp(interface, wl_output_interface.name) == 0) {
 		// Version 2 is where `scale` appears; a higher bind would promise name/description the
 		// backend does not use.
-		self->output = static_cast<wl_output*>(
+		auto* output = static_cast<wl_output*>(
 			wl_registry_bind(registry, name, &wl_output_interface, version < 2 ? version : 2));
-		wl_output_add_listener(self->output, &outputListener, self);
+		wl_output_add_listener(output, &outputListener, self);
+		self->outputs.push_back(Output { output, 1 });
+		if (self->activeOutput == nullptr) {
+			self->activeOutput = output;
+		}
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	} else if (std::strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+		self->fractionalManager = static_cast<wp_fractional_scale_manager_v1*>(
+			wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1));
+#endif
 	}
 }
 
-void WaylandWindow::Impl::onOutputScale(void* data, wl_output*, std::int32_t factor)
+int WaylandWindow::Impl::outputScale(wl_output* output) const noexcept
 {
-	Impl* self = from(data);
-	if (self == nullptr || self->state == nullptr || factor <= 0) {
+	for (const Output& entry : outputs) {
+		if (entry.object == output) {
+			return entry.scale;
+		}
+	}
+	return 1;
+}
+
+void WaylandWindow::Impl::applyScale(const WindowScale& next)
+{
+	if (state == nullptr) {
 		return;
 	}
-	const WindowScale next = normaliseScale(
-		WindowScale { static_cast<float>(factor), self->state->scale.text });
-	if (next.device == self->state->scale.device) {
+	const WindowScale normalized = normaliseScale(next);
+	if (normalized.device == state->scale.device) {
 		return;
 	}
-	self->state->scale = next;
+	state->scale = normalized;
 	Event event;
 	event.kind = EventKind::Window;
 	event.window.kind = WindowEventKind::ScaleChanged;
-	event.window.scale = next;
-	self->ready.push_back(event);
+	event.window.scale = normalized;
+	ready.push_back(event);
 }
+
+void WaylandWindow::Impl::applyOutputScale()
+{
+	if (state == nullptr || fractionalActive) {
+		return;
+	}
+	int factor = 1;
+	if (activeOutput != nullptr) {
+		factor = outputScale(activeOutput);
+	} else if (!outputs.empty()) {
+		factor = outputs.front().scale;
+	}
+	applyScale(WindowScale { static_cast<float>(factor > 0 ? factor : 1), state->scale.text });
+}
+
+void WaylandWindow::Impl::onOutputScale(void* data, wl_output* output, std::int32_t factor)
+{
+	Impl* self = from(data);
+	if (self == nullptr || factor <= 0) {
+		return;
+	}
+	for (Output& entry : self->outputs) {
+		if (entry.object == output) {
+			entry.scale = factor;
+			break;
+		}
+	}
+	if (self->activeOutput == nullptr) {
+		self->activeOutput = output;
+	}
+	if (output == self->activeOutput) {
+		self->applyOutputScale();
+	}
+}
+
+void WaylandWindow::Impl::onSurfaceEnter(void* data, wl_surface*, wl_output* output)
+{
+	Impl* self = from(data);
+	if (self == nullptr || output == nullptr) {
+		return;
+	}
+	self->activeOutput = output;
+	self->applyOutputScale();
+}
+
+void WaylandWindow::Impl::onSurfaceLeave(void* data, wl_surface*, wl_output* output)
+{
+	Impl* self = from(data);
+	if (self == nullptr || self->activeOutput != output) {
+		return;
+	}
+	self->activeOutput = self->outputs.empty() ? nullptr : self->outputs.front().object;
+	self->applyOutputScale();
+}
+
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+void WaylandWindow::Impl::onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale)
+{
+	Impl* self = from(data);
+	if (self == nullptr || self->state == nullptr || scale == 0) {
+		return;
+	}
+	self->fractionalActive = true;
+	self->applyScale(WindowScale { static_cast<float>(scale) / 120.0f,
+				       self->state->scale.text });
+}
+#endif
 
 void WaylandWindow::Impl::onRegistryRemove(void*, wl_registry*, std::uint32_t)
 {
@@ -330,6 +474,14 @@ void WaylandWindow::Impl::onSeatCapabilities(void* data, wl_seat* seat, std::uin
 	} else if (!wantsPointer && self->pointer != nullptr) {
 		wl_pointer_destroy(self->pointer);
 		self->pointer = nullptr;
+	}
+	const bool wantsTouch = (capabilities & WL_SEAT_CAPABILITY_TOUCH) != 0;
+	if (wantsTouch && self->touch == nullptr) {
+		self->touch = wl_seat_get_touch(seat);
+		wl_touch_add_listener(self->touch, &touchListener, self);
+	} else if (!wantsTouch && self->touch != nullptr) {
+		wl_touch_destroy(self->touch);
+		self->touch = nullptr;
 	}
 	self->ensureDataDevice();
 }
@@ -455,6 +607,95 @@ void WaylandWindow::Impl::onPointerAxis(void* data, wl_pointer*, std::uint32_t,
 	}
 	wheel.mouseWheel.modifiers = modifiersFromXkb(self->xkbState);
 	self->ready.push_back(wheel);
+}
+
+void WaylandWindow::Impl::onTouchDown(void* data, wl_touch*, std::uint32_t serial, std::uint32_t,
+				      wl_surface*, std::int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+	Impl* self = from(data);
+	if (self == nullptr) {
+		return;
+	}
+	self->lastInputSerial = serial;
+	const std::uint32_t touchId = static_cast<std::uint32_t>(id);
+	if (std::find(self->activeTouches.begin(), self->activeTouches.end(), touchId)
+	    == self->activeTouches.end()) {
+		self->activeTouches.push_back(touchId);
+	}
+	Event touch;
+	touch.kind = EventKind::Touch;
+	touch.touch.id = touchId;
+	touch.touch.x = wl_fixed_to_int(x);
+	touch.touch.y = wl_fixed_to_int(y);
+	touch.touch.phase = TouchPhase::Began;
+	touch.touch.modifiers = modifiersFromXkb(self->xkbState);
+	self->ready.push_back(touch);
+}
+
+void WaylandWindow::Impl::onTouchUp(void* data, wl_touch*, std::uint32_t serial, std::uint32_t,
+				    std::int32_t id)
+{
+	Impl* self = from(data);
+	if (self == nullptr) {
+		return;
+	}
+	self->lastInputSerial = serial;
+	const std::uint32_t touchId = static_cast<std::uint32_t>(id);
+	self->activeTouches.erase(
+		std::remove(self->activeTouches.begin(), self->activeTouches.end(), touchId),
+		self->activeTouches.end());
+	Event touch;
+	touch.kind = EventKind::Touch;
+	touch.touch.id = touchId;
+	touch.touch.phase = TouchPhase::Ended;
+	touch.touch.modifiers = modifiersFromXkb(self->xkbState);
+	self->ready.push_back(touch);
+}
+
+void WaylandWindow::Impl::onTouchMotion(void* data, wl_touch*, std::uint32_t, std::int32_t id,
+					wl_fixed_t x, wl_fixed_t y)
+{
+	Impl* self = from(data);
+	if (self == nullptr) {
+		return;
+	}
+	Event touch;
+	touch.kind = EventKind::Touch;
+	touch.touch.id = static_cast<std::uint32_t>(id);
+	touch.touch.x = wl_fixed_to_int(x);
+	touch.touch.y = wl_fixed_to_int(y);
+	touch.touch.phase = TouchPhase::Moved;
+	touch.touch.modifiers = modifiersFromXkb(self->xkbState);
+	self->ready.push_back(touch);
+}
+
+void WaylandWindow::Impl::onTouchFrame(void*, wl_touch*)
+{
+	// Each touch sample is already delivered as its own event; frame only groups them.
+}
+
+void WaylandWindow::Impl::onTouchCancel(void* data, wl_touch*)
+{
+	Impl* self = from(data);
+	if (self == nullptr) {
+		return;
+	}
+	for (const std::uint32_t id : self->activeTouches) {
+		Event touch;
+		touch.kind = EventKind::Touch;
+		touch.touch.id = id;
+		touch.touch.phase = TouchPhase::Cancelled;
+		touch.touch.modifiers = modifiersFromXkb(self->xkbState);
+		self->ready.push_back(touch);
+	}
+	if (self->activeTouches.empty()) {
+		Event touch;
+		touch.kind = EventKind::Touch;
+		touch.touch.phase = TouchPhase::Cancelled;
+		touch.touch.modifiers = modifiersFromXkb(self->xkbState);
+		self->ready.push_back(touch);
+	}
+	self->activeTouches.clear();
 }
 
 void WaylandWindow::Impl::ensureDataDevice()
@@ -594,6 +835,7 @@ void WaylandWindow::Impl::handleKey(std::uint32_t key, bool pressed)
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
 	keyEvent.key.code = translated.code;
+	keyEvent.key.scancode = scancodeFromEvdev(key);
 	keyEvent.key.character = translated.character;
 	keyEvent.key.modifiers = modifiers;
 	keyEvent.key.pressed = pressed;
@@ -691,6 +933,18 @@ WaylandWindow::WaylandWindow(const WindowDescriptor& descriptor)
 	}
 
 	impl_->surface = wl_compositor_create_surface(impl_->compositor);
+	wl_surface_add_listener(impl_->surface, &Impl::surfaceEnterListener, impl_.get());
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	if (impl_->fractionalManager != nullptr) {
+		impl_->fractionalScale = wp_fractional_scale_manager_v1_get_fractional_scale(
+			impl_->fractionalManager, impl_->surface);
+		if (impl_->fractionalScale != nullptr) {
+			wp_fractional_scale_v1_add_listener(impl_->fractionalScale,
+							   &Impl::fractionalScaleListener,
+							   impl_.get());
+		}
+	}
+#endif
 	impl_->xdgSurface = xdg_wm_base_get_xdg_surface(impl_->wmBase, impl_->surface);
 	xdg_surface_add_listener(impl_->xdgSurface, &Impl::surfaceListener, impl_.get());
 	impl_->toplevel = xdg_surface_get_toplevel(impl_->xdgSurface);
@@ -730,6 +984,12 @@ WaylandWindow::~WaylandWindow()
 	if (impl_->xdgSurface != nullptr) {
 		xdg_surface_destroy(impl_->xdgSurface);
 	}
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	if (impl_->fractionalScale != nullptr) {
+		wp_fractional_scale_v1_destroy(impl_->fractionalScale);
+		impl_->fractionalScale = nullptr;
+	}
+#endif
 	if (impl_->surface != nullptr) {
 		wl_surface_destroy(impl_->surface);
 	}
@@ -738,6 +998,9 @@ WaylandWindow::~WaylandWindow()
 	}
 	if (impl_->pointer != nullptr) {
 		wl_pointer_destroy(impl_->pointer);
+	}
+	if (impl_->touch != nullptr) {
+		wl_touch_destroy(impl_->touch);
 	}
 	if (impl_->dataSource != nullptr) {
 		wl_data_source_destroy(impl_->dataSource);
@@ -760,8 +1023,15 @@ WaylandWindow::~WaylandWindow()
 	if (impl_->compositor != nullptr) {
 		wl_compositor_destroy(impl_->compositor);
 	}
-	if (impl_->output != nullptr) {
-		wl_output_destroy(impl_->output);
+#if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
+	if (impl_->fractionalManager != nullptr) {
+		wp_fractional_scale_manager_v1_destroy(impl_->fractionalManager);
+	}
+#endif
+	for (const auto& output : impl_->outputs) {
+		if (output.object != nullptr) {
+			wl_output_destroy(output.object);
+		}
 	}
 	if (impl_->registry != nullptr) {
 		wl_registry_destroy(impl_->registry);

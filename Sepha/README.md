@@ -25,7 +25,7 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 | Export macro | `MH_SEPHA_EXPORT` while building, `MH_SEPHA_API` for consumers |
 | Consumer hook | `include(Sepha/Sepha.pri)` adds the include path and `-lSepha` |
 | Dependency | **Kaldi - headers only**: `Kaldi/KldNativeWindow.hpp` defines the `Kld::SystemWindowInfo` descriptor this module produces, and Sepha links no Kaldi library. **Elvavena and Euphemy** provide shared string, file and memory helpers (`ElvStringUtil`, `Euph::Io::File`, etc.). A backend adds its own windowing library (`xcb`, `X11`, `user32`, `Cocoa`, `android`) |
-| Optional dependencies | One per backend, each gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio: `xcb` + `xcb-keysyms` + `x11` (XCB), `x11` (Xlib), `win32` scope (Win32), `macx` scope + `-framework Cocoa` (Cocoa), `android` scope + `-landroid` (Android). A build with no backend at all is supported: `createWindow()` then hands back the null window and the application still runs |
+| Optional dependencies | One per backend, each gated by `MH_SEPHA_HAS_<SYSTEM>`, the same shape Euphemy uses for io_uring and Haruka for PortAudio: `xcb` + `xcb-keysyms` + `x11` (XCB), `x11` (Xlib), `win32` scope (Win32), `macx` scope + `-framework Cocoa` (Cocoa), `android` scope + `-landroid` (Android). Input-scale helpers are optional too: `xkbcommon` (`xkbcommon-compose`), `xrandr`, `xi`, `xcb-randr`, `xcb-xinput` and the Wayland fractional-scale XML. A build with no backend at all is supported: `createWindow()` then hands back the null window and the application still runs |
 
 ## Implemented
 
@@ -34,7 +34,9 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 | `SphWindow.hpp` | The contract. `Window` - the abstract class: `nativeWindowInfo()`, `clientSize()`/`resize()`, `scale()`, `position()`/`move()`, `setTitle()`, `show()`/`hide()`/`isVisible()`, `setFullscreen()`/`isFullscreen()`, `setCursorVisible()`, `setTextInputEnabled()`, `pollEvent()`/`waitForEvents()`, `requestClose()`, plus `backendName()`, `system()` and the `isValid() == nativeWindowInfo().usable()` invariant. It also owns the input vocabulary: `KeyCode`, `KeyModifier(s)`, `MouseButton`, `WindowScale` and the payloads one `Event` carries |
 | `SphWindowFactory.hpp` / `.cpp` | `WindowDescriptor`, `createWindow()` (native, else null), `createNativeWindow()` (`nullptr` when this build has no backend), `createNullWindow()`, `nativeBackendName()`, `nativeBackendAvailable()` |
 | `Platform/SphWindowState.hpp` | `WindowState` - the bookkeeping every backend keeps (size, position, title, visibility, mode flags, display scale) and `windowStateFrom()` |
-| `Platform/SphDisplayScale.hpp` | The pure display-scale helpers: `parseDisplayDecimal()`, `xftDpiFromResourceString()` and `windowScaleFromXftDpi()`, shared by the two X11 backends and testable without a server |
+| `Platform/SphDisplayScale.hpp` | The pure display-scale helpers: `parseDisplayDecimal()`, `xftDpiFromResourceString()`, `windowScaleFromXftDpi()` and `windowScaleFromMonitorSize()`, shared by the two X11 backends and testable without a server |
+| `Platform/SphScancode.hpp` | Shared evdev/named-key-to-`Scancode` helpers used by the non-X11 backends |
+| `Platform/SphTextCompose.hpp` | Header-only `xkbcommon-compose` wrapper that turns dead-key sequences into `TextEditingEvent` pre-edits and `TextEvent` commits |
 | `Platform/SphX11Keysyms.hpp` | The X11 keysym table, the modifier masks, the chord-versus-text rule and the UTF-8 encoder, shared by the two X11 backends |
 | `Platform/SphX11Window.hpp` / `.cpp` | `X11Window` - Xlib: `Display*` plus `Window`, `XkbSetDetectableAutoRepeat`, ICCCM/EWMH requests, inferred multi-click, buttons 4-7 as the wheel |
 | `Platform/SphXcbWindow.hpp` / `.cpp` | `XcbWindow` - XCB: the same protocol through cookies and replies, `xcb_key_symbols` for keysyms, and an Xlib connection opened **only** to hand a renderer its `Display*` |
@@ -60,13 +62,13 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 - **Display scale is a query, and a change is an event.** `scale()` returns `Sph::WindowScale` -
   physical pixels per logical pixel (`1.0` is 96 dpi) plus an accessibility text multiplier - and
   a backend that can observe a change reports `WindowEventKind::ScaleChanged`. The X11 backends
-  read the session's `Xft.dpi` resource once at creation through the shared, pure parser in
-  `Platform/SphDisplayScale.hpp` (a malformed or missing value keeps the 1:1 default); Wayland
-  follows `wl_output.scale`; Win32 requests per-monitor-v2 awareness and follows
+  query the monitor under the window with XRandR and fall back to the session `Xft.dpi` resource
+  (through the shared parser in `Platform/SphDisplayScale.hpp`); Wayland follows the entered
+  `wl_output` and `wp_fractional_scale_v1`; Win32 requests per-monitor-v2 awareness and follows
   `WM_DPICHANGED`; Cocoa reads `backingScaleFactor` and its backing-properties notification;
   Android takes the density from the host through `setScale()`. A backend that cannot ask its
   system answers the default, which is exactly the old behaviour.
-- **Two X11 backends, one keysym table.** They speak the same protocol through different APIs, so everything protocol-level (keysyms, modifier bits, text encoding) lives once in `SphX11Keysyms.hpp`. The factory prefers XCB, because its event handling carries no Xlib global state; both link Xlib, because GLX and `VK_KHR_xlib_surface` take a `Display*` and an xcb connection is not one.
+- **Two X11 backends, one keysym table.** They speak the same protocol through different APIs, so everything protocol-level (keysyms, modifier bits, text encoding) lives once in `SphX11Keysyms.hpp`. The factory prefers XCB, because its event handling carries no Xlib global state; the Xlib backend links Xlib for its connection (and GLX/`VK_KHR_xlib_surface` consumers open one where their API requires it), while the XCB backend keeps its own dependency list to XCB plus the optional XInput/XRandR extensions.
 - **Text is the platform's composition, and it is gated.** Every backend derives the chord character from the key and the typed text from the layout or input method, suppresses text while Control/Alt/Command is held, and delivers nothing until `setTextInputEnabled(true)` - which is why a game can leave an IME alone.
 - **A closed display and an unloaded GL driver do not mix.** Closing an X display *after* the GL library it rendered with was `dlclose`d segfaults inside `XCloseDisplay`: the driver's close-display hook outlives the code it points at. That is a property of the host's teardown order (and the reason the Sandbox leaves its last destructor to the operating system), not of the backend; keeping `libGL` loaded - linking it directly is enough - avoids it.
 - **The session picks the backend, not the build.** A Unix host can carry X11, XCB and Wayland at once, so `createNativeWindow()` asks the environment which compositor is running (`WAYLAND_DISPLAY`, then `DISPLAY`), and only falls back to the compile-time order when neither answers. The window own `backendName()` is always the authoritative answer.
@@ -91,29 +93,31 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 - [ ] **iOS has no backend, on purpose.** There is no Metal backend in Kaldi, so a `UIWindow` /
       `CAMetalLayer` drawable would have no consumer - the same reason `Kld::WindowSystem` has no
       iOS enumerator.
-- [ ] **Composition on X11.** The X11 backends derive text from the keysym, so a dead key or an IME
-      composition never arrives; Win32 (`WM_CHAR`) and Cocoa (`NSEvent.characters`) get it from the
-      platform. X11 needs XIM or `xkbcommon-compose`, delivered through `TextEditingEvent`, which
-      is already in the event vocabulary for exactly this.
-- [ ] **Physical key identification.** `KeyCode` names keys by *meaning*, so a game that wants "the
-      key where Z is on QWERTY" cannot ask for it. SDL separates the scancode from the keycode for
-      this reason; Sepha does not model it yet.
-- [ ] **Per-monitor scale changes on X11, fractional scales on Wayland.** The X11 backends read
-      `Xft.dpi` once at window creation; it is a session-wide resource, and following a window
-      moved between monitors needs XRandR's `RRScreenChangeNotify` (and a per-output scale query),
-      which is not wired up. Wayland binds one `wl_output` and follows its integer `scale`; the
-      bound output is not chosen by surface enter/leave, and `wp_fractional_scale_v1` (125%, 150%)
-      is not handled. Android relies on the host calling `setScale()`.
-- [ ] **Scripted input, and rolling the application's headless mode onto it.** The step format drives
-      the real event handlers by fabricating input events; a window (the null one, or a native one)
-      that accepts a queue of synthetic events would let that run through `pollEvent()` instead of
-      beside it.
-- [ ] **Touch, gamepad and gestures** are not modelled. Drag-and-drop negotiation *is* in the event
-      vocabulary now (`EventKind::DragEnter/DragOver/DragLeave/Drop`, a `DragEvent` carrying the
-      position and the allowed/proposed `DragDropEffect` masks, and the matching script commands),
-      but the OS adapters that fill it from a platform drag and own the data handle are not
-      written yet. The application this replaces has empty handlers for all of them; multi-touch on
-      Android is the one that will be missed first, because there the touch *is* the pointer.
+- [x] **Composition on X11.** `X11Window` uses XIM when the session offers one; both X11 backends
+      also use `xkbcommon-compose` for dead-key sequences when XIM is absent (including the XCB
+      backend, which does not link Xlib). Pre-edits arrive as `TextEditingEvent` (empty ends a
+      composition) and commits arrive as `TextEvent`; `supportsTextComposition()` reflects the
+      actual XIM/compose availability.
+- [x] **Physical key identification.** `KeyEvent::scancode` carries `Sph::Scancode` on X11/XCB,
+      Wayland, Win32, Cocoa and Android; `KeyCode` keeps the layout-independent meaning and
+      `TextEvent` the composed text.
+- [x] **Per-monitor scale changes on X11, fractional scales on Wayland.** X11 and XCB select XRandR
+      `ScreenChangeNotify`, query the monitor under the window on configure/screen changes and emit
+      `ScaleChanged` from the monitor's pixel/physical size (falling back to `Xft.dpi`). Wayland
+      tracks every `wl_output`, follows `wl_surface.enter`/`leave`, and binds
+      `wp_fractional_scale_v1` when the compositor offers fractional scales (125%, 150%, ...).
+      Android relays host-provided scale through `setScale()`.
+- [x] **Scripted input, and rolling the application's headless mode onto it.** Every window accepts
+      `injectEvent()`; `Sph::InputScript` replays a strict text grammar through it and Sandbox's
+      headless steps inject into the same window queue before `drainEvents()`, so a scripted step
+      exercises `pollEvent()` -> dispatch -> handler rather than a parallel path.
+- [x] **Touch, gamepad and gestures.** `TouchEvent`, `GamepadButtonEvent`, `GamepadAxisEvent` and
+      `GestureEvent` are in the event vocabulary and script grammar, and NullWindow replays them.
+      Adapters: Android multi-touch and gamepad key/axis events; Wayland `wl_touch`; X11/XCB
+      XInput2 touch; Win32 `WM_TOUCH` and `WM_GESTURE`; Cocoa magnify/rotate/swipe/smart-magnify
+      gestures. Drag/drop adapters (X11/XCB XDND, Win32 OLE/WM_DROPFILES, Cocoa NSDraggingSession,
+      Wayland data-device) are implemented alongside them; a host can still feed events through
+      `injectEvent()` on backends whose OS does not report a device.
 - [ ] **An Android integration example.** The backend takes a borrowed `ANativeWindow` and forwarded
       input events, which is the only shape a library can have - the activity hookup
       (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
@@ -126,13 +130,13 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
 
 Three input facilities landed together, because each one needs the other two to be useful:
 
-- **XIM composition** (`SphX11Window`). `XOpenIM`/`XCreateIC` with pre-edit callbacks, `XFilterEvent`
-  ahead of the translation switch, `Xutf8LookupString` for committed text, and `XSetICFocus`/
-  `XUnsetICFocus` following the window focus. A pre-edit arrives as `EventKind::TextEditing` with
-  the caret in bytes, so an editor can underline it before it commits. `supportsTextComposition()`
-  answers whether this *session* found an input method: an `Xvfb` says no and the keysym path takes
-  over, while the same binary on a desktop says yes. The XCB backend answers false and says why -
-  XIM is a libX11 API and it deliberately does not link Xlib.
+- **X11 composition** (`SphX11Window` / `SphXcbWindow`). The Xlib backend uses XIM
+  (`XOpenIM`/`XCreateIC`, pre-edit callbacks, `XFilterEvent`, `Xutf8LookupString`) when the session
+  offers one. Both backends also load `xkbcommon-compose` (`SphTextCompose.hpp`), so dead-key
+  sequences work on a bare `Xvfb` as well as through XIM; a pre-edit arrives as
+  `EventKind::TextEditing` with the caret in bytes, and the commit arrives as `TextEvent`.
+  `supportsTextComposition()` answers whether this session can compose: Xlib reports XIM or the
+  loaded compose table, XCB reports the loaded compose table.
 - **Physical keys** (`Sph::Scancode`). `KeyCode` names keys whose meaning survives a layout change;
   the letters, digits and punctuation do not, so `KeyEvent::scancode` names the *position* using the
   evdev numbering. An X server on Linux numbers its keycodes `evdev + 8`, so `SphX11Keysyms.hpp`
@@ -141,11 +145,12 @@ Three input facilities landed together, because each one needs the other two to 
   `KeyEvent::code` and `TextEvent`.
 - **Scripted input** (`Sph::InputScript`). A small text grammar - `key w down`, `text "hello"`,
   `textediting "pre" 2`, `move`, `click`, `wheel`, `dragenter 10 20 copy+move move`, `dragover`,
-  `dragleave`, `drop`, `language "hu-HU"`, `resize`, `wait`, `close` - parsed strictly (a bad line
-  names its line number) and replayed through `Window::injectEvent`. Replay is post-translation, so
-  it proves what a host does with an event without needing a display, which is what makes the demo
-  and test paths deterministic; the `Sepha/Platform/` tests that drive real server input are the
-  ones that prove the translation.
+  `dragleave`, `drop`, `language "hu-HU"`, `touch down 0 10 20 0.5`, `gamepad button a down`,
+  `gamepad axis lx -0.5`, `gesture pinch 30 40 1.5`, `resize`, `wait`, `close` - parsed strictly (a
+  bad line names its line number) and replayed through `Window::injectEvent`. Replay is
+  post-translation, so it proves what a host does with an event without needing a display, which
+  is what makes the demo and test paths deterministic; the `Sepha/Platform/` tests that drive
+  real server input are the ones that prove the translation.
 - **Composition and input-language contract.** `TextEditingEvent` is a pre-edit update; an empty
   pre-edit ends the composition without a commit, and a following `TextEvent` commits it (a host
   adapter maps that pair to `Lotte::Gui::TextInput::setCompositionText()` and
@@ -178,4 +183,4 @@ Three input facilities landed together, because each one needs the other two to 
 - Platform services: `SphLinuxPlatformServices` (XRandR monitors, sysfs power, tray bookkeeping, zenity dialog fallback with override handler).
 - Modal/owner: Wayland `xdg_toplevel.set_parent`; Win32 `GWLP_HWNDPARENT` + `EnableWindow`; Cocoa child window/sheet; Android bookkeeping. X11/XCB use `WM_TRANSIENT_FOR` and `_NET_WM_STATE_MODAL`.
 - Accessibility transport: `SphAtSpiDbus` (`DbusAtSpiTransport`, libdbus; safe stub when libdbus is absent) publishes per-node object paths and answers Accessible/Action calls.
-- Remaining native gaps: Wayland clipboard (`wl_data_device` selection/read) and text-input, XCB XIM, Cocoa NSTextInputClient, full platform-service backends on Win32/Cocoa/Android.
+- Remaining native gaps: Wayland clipboard (`wl_data_device` selection/read) and text-input, Cocoa NSTextInputClient, Win32/Cocoa gamepad polling, full platform-service backends on Win32/Cocoa/Android. X11/XCB composition uses `xkbcommon-compose` where XIM is unavailable; XCB does not use XIM itself.

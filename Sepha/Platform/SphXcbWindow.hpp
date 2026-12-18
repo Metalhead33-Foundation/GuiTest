@@ -20,11 +20,11 @@
  * The result is a backend whose whole dependency list is `xcb` and `xcb-keysyms`: no Xlib header,
  * no Xlib link, no second connection, and none of Xlib's process-wide state.
  *
- * @section sph_xcb_window_scope What is deliberately missing
+ * @section sph_xcb_window_scope Composition and limits
  *
- * The same gaps as the Xlib backend, for the same reasons: no XIM (so `setTextInputEnabled()` is
- * bookkeeping), text derived from the keysym rather than from a compose table, and fullscreen as
- * an EWMH request that only a real window manager answers.
+ * XIM is a libX11 API, so this backend does not use it; dead-key and compose sequences instead
+ * run through `xkbcommon-compose` (`SphTextCompose.hpp`), while XIM-only input methods remain a
+ * gap of this backend. Fullscreen is an EWMH request that only a real window manager answers.
  *
  * @note This header includes no `<xcb/xcb.h>` and holds no xcb type, so `<xcb/xcb.h>`'s `Bool`,
  *       `True`, `False` and the rest stay out of every translation unit that includes
@@ -72,7 +72,7 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client size, from a geometry round trip. */
 	Extent clientSize() const override;
-	/** @brief The display scale read from the root window's `Xft.dpi` resource; `1.0` when absent. */
+	/** @brief The monitor-local scale (XRandR when available, otherwise `Xft.dpi`). */
 	WindowScale scale() const override;
 	/** @brief Asks the server to resize the client area. */
 	void resize(const Extent& size) override;
@@ -95,9 +95,9 @@ public:
 	/** @brief Creates a 1x1 blank cursor and selects it, or restores the default. */
 	void setCursorVisible(bool visible) override;
 	void setRelativePointerMode(bool enabled) override;
-	/** @brief Bookkeeping only: composition is not wired up yet. */
+	/** @brief Gates text composition and resets an in-progress sequence when disabled. */
 	void setTextInputEnabled(bool enabled) override;
-	/** @brief Always false here: this backend has no input method wired up. */
+	/** @brief True when `xkbcommon-compose` loaded a compose table. */
 	bool supportsTextComposition() const override;
 	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
 	void setOwner(Window* owner) override;

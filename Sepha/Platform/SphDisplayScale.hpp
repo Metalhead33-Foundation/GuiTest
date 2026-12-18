@@ -136,6 +136,35 @@ inline WindowScale windowScaleFromXftDpi(float dpi) noexcept
 	return normaliseScale(WindowScale { dpi / 96.0f, 1.0f });
 }
 
+/**
+ * @brief Derives a display scale from one monitor's pixel and physical size.
+ *
+ * XRandR reports a monitor's extent in pixels and millimetres. Converting the horizontal
+ * size to DPI and then to the 96-dpi baseline gives the per-output factor a window moved
+ * between monitors should adopt. A missing or nonsensical physical size falls back to the
+ * session's `Xft.dpi` scale, and the text multiplier is preserved.
+ *
+ * @param pixelWidth Monitor width in pixels.
+ * @param millimetres Monitor width in millimetres.
+ * @param fallback Scale to keep when the measurement is unusable.
+ * @return The normalised scale; @p fallback when the measurement is unusable.
+ */
+inline WindowScale windowScaleFromMonitorSize(int pixelWidth, int millimetres,
+					      WindowScale fallback = {}) noexcept
+{
+	const WindowScale safeFallback = normaliseScale(fallback);
+	if (pixelWidth <= 0 || millimetres <= 0) {
+		return safeFallback;
+	}
+	const float dpi = static_cast<float>(pixelWidth) * 25.4f
+		/ static_cast<float>(millimetres);
+	if (!(dpi >= minXftDpi && dpi <= maxXftDpi)) {
+		return safeFallback;
+	}
+	return normaliseScale(
+		WindowScale { windowScaleFromXftDpi(dpi).device, safeFallback.text });
+}
+
 }
 
 #endif // SPHDISPLAYSCALE_HPP

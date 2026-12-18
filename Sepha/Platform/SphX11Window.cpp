@@ -15,21 +15,28 @@
  * - **Fullscreen is a request to the window manager**, not a window flag (`_NET_WM_STATE`), and a
  *   display with no EWMH manager - which is exactly what a bare `Xvfb` is - answers it by doing
  *   nothing at all.
- * - **Composition is XIM or nothing.** `XOpenIM` asks the session's input-method server; when
- *   there is one, the pre-edit arrives through four callbacks and becomes
+ * - **Composition is XIM with a compose fallback.** `XOpenIM` asks the session's input-method
+ *   server; when there is one, the pre-edit arrives through four callbacks and becomes
  *   `TextEditingEvent`, and committed text comes from `Xutf8LookupString` so the IM's own result
  *   is what an editor inserts. When there is none - a bare `Xvfb`, `XMODIFIERS` unset - the
- *   window says so through `supportsTextComposition()` and falls back to the keysym table,
- *   which is what it always did.
+ *   shared `xkbcommon-compose` state (`SphTextCompose.hpp`) still handles dead-key sequences, and
+ *   the keysym table handles ordinary typing.
  */
 #include "SphX11Window.hpp"
 #include "SphX11Clipboard.hpp"
 #include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <Sepha/Platform/SphTextCompose.hpp>
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#if defined(MH_SEPHA_HAS_XRANDR)
+#include <X11/extensions/Xrandr.h>
+#endif
+#if defined(MH_SEPHA_HAS_XI2)
+#include <X11/extensions/XInput2.h>
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -144,6 +151,18 @@ struct X11Window::Impl {
 	unsigned lastClickButton = 0;
 	/** @brief How many clicks the current press completes. */
 	std::uint8_t clickCount = 0;
+#if defined(MH_SEPHA_HAS_XRANDR)
+	/** @brief True when the server answered the RandR extension query. */
+	bool randrAvailable = false;
+	/** @brief Event type base of RandR events, for `RRScreenChangeNotify`. */
+	int randrEventBase = 0;
+#endif
+	/** @brief Recomputes the monitor-local scale and emits `ScaleChanged` when it moves. */
+	void refreshMonitorScale(WindowState& state);
+#if defined(MH_SEPHA_HAS_XI2)
+	/** @brief XInput2 extension opcode, or -1 when unavailable. */
+	int xiOpcode = -1;
+#endif
 
 	/** @brief The input method, or null when the session has no IM server. */
 	XIM im = nullptr;
@@ -174,8 +193,12 @@ struct X11Window::Impl {
 	void closeInputMethod();
 	/** @brief Reports the composition in progress as a @ref EventKind::TextEditing event. */
 	void emitPreedit(std::int32_t caret);
+	/** @brief Emits a pre-edit string, truncating on a UTF-8 boundary. */
+	void emitPreeditString(std::string_view text, std::int32_t caret);
 	/** @brief Replaces part of @ref preedit, the way a `preedit_draw` callback asks. */
 	void applyPreeditEdit(int first, int length, const std::string& insert);
+	/** @brief Dead-key composition state used when XIM is unavailable. */
+	TextCompose compose;
 
 	/**
 	 * @brief XIM calls these four; each one is a static hook that forwards to the instance.
@@ -196,6 +219,51 @@ void X11Window::Impl::pump(WindowState& state)
 		XNextEvent(display, &xevent); // cannot block: XPending said one is waiting
 		translate(xevent, state);
 	}
+}
+
+void X11Window::Impl::refreshMonitorScale(WindowState& state)
+{
+#if defined(MH_SEPHA_HAS_XRANDR)
+	if (!randrAvailable || display == nullptr || window == 0) {
+		return;
+	}
+	int monitorCount = 0;
+	XRRMonitorInfo* monitors = XRRGetMonitors(display, DefaultRootWindow(display), True,
+						  &monitorCount);
+	if (monitors == nullptr || monitorCount <= 0) {
+		if (monitors != nullptr) {
+			XRRFreeMonitors(monitors);
+		}
+		return;
+	}
+	int rootX = 0;
+	int rootY = 0;
+	::Window child = 0;
+	XTranslateCoordinates(display, window, DefaultRootWindow(display), 0, 0, &rootX, &rootY,
+			      &child);
+	const XRRMonitorInfo* chosen = &monitors[0];
+	for (int index = 0; index < monitorCount; ++index) {
+		const XRRMonitorInfo& monitor = monitors[index];
+		if (rootX >= monitor.x && rootX < monitor.x + monitor.width
+		    && rootY >= monitor.y && rootY < monitor.y + monitor.height) {
+			chosen = &monitor;
+			break;
+		}
+	}
+	const WindowScale next = windowScaleFromMonitorSize(chosen->width, chosen->mwidth,
+							    state.scale);
+	XRRFreeMonitors(monitors);
+	if (next.device != state.scale.device) {
+		state.scale = next;
+		Event event;
+		event.kind = EventKind::Window;
+		event.window.kind = WindowEventKind::ScaleChanged;
+		event.window.scale = next;
+		ready.push_back(event);
+	}
+#else
+	(void)state;
+#endif
 }
 
 void X11Window::Impl::openInputMethod()
@@ -250,7 +318,7 @@ void X11Window::Impl::closeInputMethod()
 	preedit.clear();
 }
 
-void X11Window::Impl::emitPreedit(std::int32_t caret)
+void X11Window::Impl::emitPreeditString(std::string_view text, std::int32_t caret)
 {
 	// A pre-edit is a text-field event; a game that never asked for text input must not see it.
 	if (state != nullptr && !state->textInputEnabled) {
@@ -258,18 +326,23 @@ void X11Window::Impl::emitPreedit(std::int32_t caret)
 	}
 	Event event;
 	event.kind = EventKind::TextEditing;
-	std::size_t length = preedit.size();
+	std::size_t length = text.size();
 	if (length > maxTextBytes) {
 		// Truncate, but never in the middle of a UTF-8 sequence.
 		length = maxTextBytes;
-		while (length > 0 && (static_cast<unsigned char>(preedit[length]) & 0xc0u) == 0x80u) {
+		while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xc0u) == 0x80u) {
 			--length;
 		}
 	}
-	std::memcpy(event.textEditing.text, preedit.data(), length);
+	std::memcpy(event.textEditing.text, text.data(), length);
 	event.textEditing.length = static_cast<std::uint8_t>(length);
 	event.textEditing.cursor = caret;
 	ready.push_back(event);
+}
+
+void X11Window::Impl::emitPreedit(std::int32_t caret)
+{
+	emitPreeditString(preedit, caret);
 }
 
 void X11Window::Impl::applyPreeditEdit(int first, int length, const std::string& insert)
@@ -404,6 +477,32 @@ void X11Window::Impl::translateKey(const XEvent& xevent, WindowState& state)
 		}
 		return;
 	}
+	if (compose.available()) {
+		const ComposeStatus status = compose.feed(static_cast<std::uint32_t>(keysym));
+		if (status == ComposeStatus::Composing) {
+			emitPreeditString(compose.preedit(), static_cast<std::int32_t>(compose.preedit().size()));
+			return;
+		}
+		if (status == ComposeStatus::Composed) {
+			emitPreeditString({}, -1);
+			TextEvent composed;
+			const std::string_view result = compose.committed();
+			composed.length = static_cast<std::uint8_t>(
+				std::min<std::size_t>(result.size(), maxTextBytes));
+			std::memcpy(composed.text, result.data(), composed.length);
+			if (composed.length > 0) {
+				Event composedEvent;
+				composedEvent.kind = EventKind::Text;
+				composedEvent.text = composed;
+				ready.push_back(composedEvent);
+			}
+			return;
+		}
+		if (status == ComposeStatus::Cancelled) {
+			emitPreeditString({}, -1);
+			return;
+		}
+	}
 	if (key.text == 0) {
 		return;
 	}
@@ -475,6 +574,42 @@ void X11Window::Impl::translateButton(const XEvent& xevent, WindowState&)
 
 void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 {
+#if defined(MH_SEPHA_HAS_XI2)
+	if (xiOpcode >= 0 && xevent.type == GenericEvent
+	    && xevent.xcookie.extension == xiOpcode) {
+		XEvent copy = xevent;
+		if (XGetEventData(display, &copy.xcookie)) {
+			const auto* cookie = static_cast<const XGenericEventCookie*>(&copy.xcookie);
+			if (cookie->data != nullptr
+			    && (cookie->evtype == XI_TouchBegin || cookie->evtype == XI_TouchUpdate
+				|| cookie->evtype == XI_TouchEnd)) {
+				const auto* device = static_cast<const XIDeviceEvent*>(cookie->data);
+				Event event;
+				event.kind = EventKind::Touch;
+				event.touch.id = static_cast<std::uint32_t>(device->detail);
+				event.touch.x = static_cast<int>(device->event_x);
+				event.touch.y = static_cast<int>(device->event_y);
+				event.touch.phase = cookie->evtype == XI_TouchBegin
+					? TouchPhase::Began
+					: (cookie->evtype == XI_TouchEnd ? TouchPhase::Ended
+									 : TouchPhase::Moved);
+				event.touch.modifiers = x11::modifiersFromState(
+					static_cast<unsigned>(device->mods.effective));
+				ready.push_back(event);
+			}
+			XFreeEventData(display, &copy.xcookie);
+		}
+		return;
+	}
+#endif
+#if defined(MH_SEPHA_HAS_XRANDR)
+	if (randrAvailable && xevent.type == randrEventBase + RRScreenChangeNotify) {
+		XEvent updated = xevent;
+		XRRUpdateConfiguration(&updated);
+		refreshMonitorScale(state);
+		return;
+	}
+#endif
 	// An input method gets first refusal on every key event: a composition in progress consumes
 	// the key, and the host must not also see it as a shortcut. Filtering is per-event, so the
 	// rest of the stream is unaffected.
@@ -562,6 +697,7 @@ void X11Window::Impl::translate(const XEvent& xevent, WindowState& state)
 			event.window.size = state.size;
 			event.window.position = state.position;
 			ready.push_back(event);
+			refreshMonitorScale(state);
 			break;
 		}
 		case Expose:
@@ -749,6 +885,36 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	impl_->state = &state_;
 	impl_->openInputMethod();
 
+#if defined(MH_SEPHA_HAS_XRANDR)
+	int randrErrorBase = 0;
+	if (XRRQueryExtension(impl_->display, &impl_->randrEventBase, &randrErrorBase) != 0) {
+		impl_->randrAvailable = true;
+		// ScreenChangeNotify covers output/CRTC changes; window moves are picked up from
+		// ConfigureNotify, where the monitor under the new origin can be queried directly.
+		XRRSelectInput(impl_->display, root, RRScreenChangeNotifyMask);
+	}
+#endif
+#if defined(MH_SEPHA_HAS_XI2)
+	int xiEventBase = 0;
+	int xiErrorBase = 0;
+	if (XQueryExtension(impl_->display, "XInputExtension", &impl_->xiOpcode, &xiEventBase,
+			    &xiErrorBase) != 0) {
+		int major = 2;
+		int minor = 2;
+		if (XIQueryVersion(impl_->display, &major, &minor) != Success
+		    || major < 2 || (major == 2 && minor < 2)) {
+			impl_->xiOpcode = -1;
+		} else {
+			unsigned char mask[XIMaskLen(XI_LASTEVENT)] = {};
+			XISetMask(mask, XI_TouchBegin);
+			XISetMask(mask, XI_TouchUpdate);
+			XISetMask(mask, XI_TouchEnd);
+			XIEventMask eventMask { XIAllDevices, static_cast<int>(sizeof(mask)), mask };
+			XISelectEvents(impl_->display, impl_->window, &eventMask, 1);
+		}
+	}
+#endif
+
 	setTitle(descriptor.title);
 	// Map first, then ask the window manager for fullscreen. EWMH requests sent while the
 	// window is still unmapped are ignored by several window managers, which made
@@ -759,6 +925,7 @@ X11Window::X11Window(const WindowDescriptor& descriptor)
 	if (state_.fullscreen) {
 		setFullscreen(true);
 	}
+	impl_->refreshMonitorScale(state_);
 	XFlush(impl_->display);
 }
 
@@ -1062,6 +1229,9 @@ void X11Window::setRelativePointerMode(bool enabled)
 void X11Window::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
+	if (impl_ != nullptr && !enabled) {
+		impl_->compose.reset();
+	}
 	if (impl_ == nullptr || impl_->ic == nullptr) {
 		return;
 	}
@@ -1077,7 +1247,7 @@ void X11Window::setTextInputEnabled(bool enabled)
 
 bool X11Window::supportsTextComposition() const
 {
-	return impl_ != nullptr && impl_->ic != nullptr;
+	return impl_ != nullptr && (impl_->ic != nullptr || impl_->compose.available());
 }
 
 void X11Window::injectEvent(const Event& event)

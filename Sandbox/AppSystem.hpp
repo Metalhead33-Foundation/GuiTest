@@ -12,11 +12,10 @@
  *
  * @section appsystem_handlers What a subclass has to answer
  *
- * Eight callbacks, and no more. Sepha models keys, committed text, IME pre-edit, pointer motion,
- * buttons, the wheel and the window's own state changes - which is precisely what a GUI consumes.
- * The sixteen handlers the SDL version carried for gamepads, touch, drag-and-drop and gesture
- * input were empty in every implementation, so they are gone rather than renamed: Sepha does not
- * model those inputs yet, and an abstract method nobody can implement is a promise, not a seam.
+ * Eight required callbacks, plus optional touch, gamepad and gesture hooks with default no-op
+ * implementations. Sepha models keys, committed text, IME pre-edit, pointer motion, buttons, the
+ * wheel, drag-and-drop, touch, gamepad, gestures and the window's own state changes; the optional
+ * hooks let a host opt in without forcing every application to grow empty handlers.
  *
  * @section appsystem_clock The clock
  *
@@ -88,6 +87,14 @@ protected:
 	 * window knows is that the loop should stop.
 	 */
 	virtual void handleQuitEvent() = 0;
+	/** @brief A touch point changed; default ignores it. */
+	virtual void handleTouchEvent(const Sph::TouchEvent&) {}
+	/** @brief A gamepad button changed; default ignores it. */
+	virtual void handleGamepadButtonEvent(const Sph::GamepadButtonEvent&) {}
+	/** @brief A gamepad axis moved; default ignores it. */
+	virtual void handleGamepadAxisEvent(const Sph::GamepadAxisEvent&) {}
+	/** @brief A platform gesture was recognised; default ignores it. */
+	virtual void handleGestureEvent(const Sph::GestureEvent&) {}
 	/**
 	 * @brief Drains the window's event queue, dispatching every event it holds.
 	 * @return False when a quit was handled, so the loop should stop.

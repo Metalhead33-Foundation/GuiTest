@@ -29,10 +29,9 @@
  *       slept would make every headless run real-time for no reason. A host that genuinely wants
  *       to idle waits itself.
  *
- * @note This is also where the application's scripted-input support belongs when it lands: a
- *       `NullWindow` that can be handed a queue of synthetic events would let the headless step
- *       format drive the real event loop instead of calling handlers directly. It is not
- *       modelled yet - see the module TODO list.
+ * @note `injectEvent()` queues a synthetic event and `pollEvent()` drains it, so the headless
+ *       step format and `Sph::InputScript` drive the real event loop through this window rather
+ *       than calling handlers directly.
  */
 #include <Sepha/Platform/SphWindowState.hpp>
 #include <deque>

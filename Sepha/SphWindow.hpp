@@ -58,11 +58,10 @@
  * worker thread creates its window there.
  *
  * @note Input modelled here is what a GUI and a game loop consume: keys, committed text, IME
- *       pre-edit, pointer motion, buttons, the wheel and drag-and-drop negotiation (position and
- *       effects - the data handle is the host adapter's), plus the window events a host must
- *       react to (resize, move, focus, close, display scale, input language). Touch, gamepad and
- *       gesture input are not modelled yet - see the module TODO list, and note that the
- *       application this replaces has empty handlers for all of them.
+ *       pre-edit, pointer motion, buttons, the wheel, touch and gesture input, gamepad buttons
+ *       and axes, and drag-and-drop negotiation (position and effects - the data handle is the
+ *       host adapter's), plus the window events a host must react to (resize, move, focus,
+ *       close, display scale, input language).
  */
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Sepha/SephaLib.hpp>
@@ -585,6 +584,114 @@ struct MouseWheelEvent {
 	KeyModifiers modifiers = 0;
 };
 
+/** @brief Lifecycle phase of one touch point. */
+enum class TouchPhase : std::uint8_t {
+	Began,     /**< A finger touched the surface. */
+	Moved,     /**< A finger moved while down. */
+	Ended,     /**< A finger lifted. */
+	Cancelled  /**< The gesture was cancelled by the system. */
+};
+
+/** @brief One touch point, in client pixels with the origin at the top-left corner. */
+struct TouchEvent {
+	/** @brief Platform pointer/finger id; stable for the lifetime of the touch. */
+	std::uint32_t id = 0;
+	/** @brief Horizontal position in client pixels. */
+	int x = 0;
+	/** @brief Vertical position in client pixels. */
+	int y = 0;
+	/** @brief Normalised pressure in `0..1`; zero when the device reports none. */
+	float pressure = 0.0f;
+	/** @brief What happened to this touch point. */
+	TouchPhase phase = TouchPhase::Began;
+	/** @brief Modifiers held when the touch changed. */
+	KeyModifiers modifiers = 0;
+};
+
+/** @brief Standard gamepad buttons, in a platform-independent order. */
+enum class GamepadButton : std::uint16_t {
+	A,             /**< Bottom face button (Cross on PlayStation). */
+	B,             /**< Right face button (Circle). */
+	X,             /**< Left face button (Square). */
+	Y,             /**< Top face button (Triangle). */
+	Back,          /**< Select / Back / Share. */
+	Start,         /**< Start / Options. */
+	Guide,         /**< Home / Guide / PS button. */
+	LeftStick,     /**< Left stick click. */
+	RightStick,    /**< Right stick click. */
+	LeftShoulder,  /**< Left bumper / L1. */
+	RightShoulder, /**< Right bumper / R1. */
+	DpadUp,        /**< D-pad up. */
+	DpadDown,      /**< D-pad down. */
+	DpadLeft,      /**< D-pad left. */
+	DpadRight,     /**< D-pad right. */
+	Count          /**< Number of buttons; not a real button. */
+};
+
+/** @brief Standard gamepad axes, in a platform-independent order. */
+enum class GamepadAxis : std::uint16_t {
+	LeftX,        /**< Left stick horizontal, `-1..1`. */
+	LeftY,        /**< Left stick vertical, `-1..1`. */
+	RightX,       /**< Right stick horizontal, `-1..1`. */
+	RightY,       /**< Right stick vertical, `-1..1`. */
+	LeftTrigger,  /**< Left trigger, `0..1`. */
+	RightTrigger, /**< Right trigger, `0..1`. */
+	Count         /**< Number of axes; not a real axis. */
+};
+
+/** @brief A gamepad button press or release. */
+struct GamepadButtonEvent {
+	/** @brief Zero-based pad identifier. */
+	std::uint32_t pad = 0;
+	/** @brief Which button changed. */
+	GamepadButton button = GamepadButton::A;
+	/** @brief True for a press, false for a release. */
+	bool pressed = false;
+};
+
+/** @brief A gamepad axis value. */
+struct GamepadAxisEvent {
+	/** @brief Zero-based pad identifier. */
+	std::uint32_t pad = 0;
+	/** @brief Which axis moved. */
+	GamepadAxis axis = GamepadAxis::LeftX;
+	/** @brief Current value; sticks are `-1..1`, triggers `0..1`. */
+	float value = 0.0f;
+};
+
+/** @brief High-level gesture kinds a platform recognizer can report. */
+enum class GestureKind : std::uint8_t {
+	Tap,        /**< Single tap. */
+	DoubleTap,  /**< Double tap. */
+	LongPress,  /**< Press and hold. */
+	Pan,        /**< Translation drag. */
+	Pinch,      /**< Two-finger zoom. */
+	Rotate,     /**< Two-finger rotation. */
+	Swipe       /**< Directional flick. */
+};
+
+/** @brief One recognised gesture. */
+struct GestureEvent {
+	/** @brief Which gesture was recognised. */
+	GestureKind kind = GestureKind::Tap;
+	/** @brief Horizontal position in client pixels. */
+	int x = 0;
+	/** @brief Vertical position in client pixels. */
+	int y = 0;
+	/** @brief Horizontal pan/swipe delta in pixels. */
+	float deltaX = 0.0f;
+	/** @brief Vertical pan/swipe delta in pixels. */
+	float deltaY = 0.0f;
+	/** @brief Relative pinch scale (`1.0` is no change). */
+	float scale = 1.0f;
+	/** @brief Rotation in radians, positive counter-clockwise. */
+	float rotation = 0.0f;
+	/** @brief Number of fingers involved. */
+	std::uint8_t fingers = 1;
+	/** @brief Modifiers held during the gesture. */
+	KeyModifiers modifiers = 0;
+};
+
 /** @brief One effect a drag-and-drop transfer can perform, as a bit. */
 enum class DragDropEffect : std::uint8_t {
 	None = 0,        /**< No effect; also the empty mask. */
@@ -669,7 +776,11 @@ enum class EventKind : std::uint8_t {
 	Drop,        /**< A drag was dropped in the window; @ref Event::drag. */
 	MouseMove,   /**< A @ref MouseMoveEvent. */
 	MouseButton, /**< A @ref MouseButtonEvent. */
-	MouseWheel   /**< A @ref MouseWheelEvent. */
+	MouseWheel,  /**< A @ref MouseWheelEvent. */
+	Touch,       /**< A @ref TouchEvent. */
+	GamepadButton, /**< A @ref GamepadButtonEvent. */
+	GamepadAxis, /**< A @ref GamepadAxisEvent. */
+	Gesture      /**< A @ref GestureEvent. */
 };
 
 /**
@@ -704,6 +815,14 @@ struct Event {
 	MouseButtonEvent mouseButton;
 	/** @brief Wheel scrolling, valid when @ref kind is @ref EventKind::MouseWheel. */
 	MouseWheelEvent mouseWheel;
+	/** @brief Touch point, valid when @ref kind is @ref EventKind::Touch. */
+	TouchEvent touch;
+	/** @brief Gamepad button, valid when @ref kind is @ref EventKind::GamepadButton. */
+	GamepadButtonEvent gamepadButton;
+	/** @brief Gamepad axis, valid when @ref kind is @ref EventKind::GamepadAxis. */
+	GamepadAxisEvent gamepadAxis;
+	/** @brief Gesture, valid when @ref kind is @ref EventKind::Gesture. */
+	GestureEvent gesture;
 };
 
 /** @brief What a host asks for when it creates a window. */
@@ -880,10 +999,10 @@ public:
 	 *
 	 * This is the honest answer to "does composition work here", and it is a per-window question
 	 * because it depends on the *session* as much as on the backend: an X11 window answers true
-	 * only when an input-method server actually answered `XOpenIM`, so a bare `Xvfb` reports
-	 * false while the same binary on a desktop reports true. A host that needs composition - an
-	 * editor, a chat client - can therefore tell "there is no IME" from "the IME is idle", and a
-	 * game can ignore the difference.
+	 * when XIM answered `XOpenIM` or when `xkbcommon-compose` loaded a compose table, so a bare
+	 * `Xvfb` still supports dead-key composition through the compose table. A host that needs
+	 * composition - an editor, a chat client - can therefore tell "there is no IME" from "the IME
+	 * is idle", and a game can ignore the difference.
 	 *
 	 * False does **not** mean nothing can be typed: committed ASCII still arrives as
 	 * @ref TextEvent on every backend. It means a multi-key composition cannot.

@@ -7,6 +7,7 @@
  */
 #include "SphCocoaWindow.hpp"
 #include "SphCocoaClipboard.hpp"
+#include <Sepha/Platform/SphScancode.hpp>
 #import <Cocoa/Cocoa.h>
 #include <cstdint>
 #include <deque>
@@ -84,6 +85,101 @@ KeyCode keyCodeFromHardware(unsigned short key) noexcept
 		case 0x67: return KeyCode::F11;
 		case 0x6f: return KeyCode::F12;
 		default: return KeyCode::Unknown;
+	}
+}
+
+/** @brief Physical position of a macOS hardware key code. */
+Scancode scancodeFromHardware(unsigned short key) noexcept
+{
+	switch (key) {
+		case 0x00: return Scancode::A;
+		case 0x01: return Scancode::S;
+		case 0x02: return Scancode::D;
+		case 0x03: return Scancode::F;
+		case 0x04: return Scancode::H;
+		case 0x05: return Scancode::G;
+		case 0x06: return Scancode::Z;
+		case 0x07: return Scancode::X;
+		case 0x08: return Scancode::C;
+		case 0x09: return Scancode::V;
+		case 0x0B: return Scancode::B;
+		case 0x0C: return Scancode::Q;
+		case 0x0D: return Scancode::W;
+		case 0x0E: return Scancode::E;
+		case 0x0F: return Scancode::R;
+		case 0x10: return Scancode::Y;
+		case 0x11: return Scancode::T;
+		case 0x12: return Scancode::D1;
+		case 0x13: return Scancode::D2;
+		case 0x14: return Scancode::D3;
+		case 0x15: return Scancode::D4;
+		case 0x16: return Scancode::D6;
+		case 0x17: return Scancode::D5;
+		case 0x18: return Scancode::Equal;
+		case 0x19: return Scancode::D9;
+		case 0x1A: return Scancode::D7;
+		case 0x1B: return Scancode::Minus;
+		case 0x1C: return Scancode::D8;
+		case 0x1D: return Scancode::D0;
+		case 0x1E: return Scancode::RightBracket;
+		case 0x1F: return Scancode::O;
+		case 0x20: return Scancode::U;
+		case 0x21: return Scancode::LeftBracket;
+		case 0x22: return Scancode::I;
+		case 0x23: return Scancode::P;
+		case 0x24: return Scancode::Enter;
+		case 0x25: return Scancode::L;
+		case 0x26: return Scancode::J;
+		case 0x27: return Scancode::Apostrophe;
+		case 0x28: return Scancode::K;
+		case 0x29: return Scancode::Semicolon;
+		case 0x2A: return Scancode::Backslash;
+		case 0x2B: return Scancode::Comma;
+		case 0x2C: return Scancode::Slash;
+		case 0x2D: return Scancode::N;
+		case 0x2E: return Scancode::M;
+		case 0x2F: return Scancode::Period;
+		case 0x30: return Scancode::Tab;
+		case 0x31: return Scancode::Space;
+		case 0x32: return Scancode::Grave;
+		case 0x33: return Scancode::Backspace;
+		case 0x35: return Scancode::Escape;
+		case 0x36: return Scancode::RightSuper;
+		case 0x37: return Scancode::LeftSuper;
+		case 0x38: return Scancode::LeftShift;
+		case 0x39: return Scancode::CapsLock;
+		case 0x3A: return Scancode::LeftAlt;
+		case 0x3B: return Scancode::LeftControl;
+		case 0x3C: return Scancode::RightShift;
+		case 0x3D: return Scancode::RightAlt;
+		case 0x3E: return Scancode::RightControl;
+		case 0x47: return Scancode::NumLock;
+		case 0x4C: return Scancode::KpEnter;
+		case 0x60: return Scancode::F5;
+		case 0x61: return Scancode::F6;
+		case 0x62: return Scancode::F7;
+		case 0x63: return Scancode::F3;
+		case 0x64: return Scancode::F8;
+		case 0x65: return Scancode::F9;
+		case 0x67: return Scancode::F11;
+		case 0x6D: return Scancode::F10;
+		case 0x6E: return Scancode::Menu;
+		case 0x6F: return Scancode::F12;
+		case 0x72: return Scancode::Insert;
+		case 0x73: return Scancode::Home;
+		case 0x74: return Scancode::PageUp;
+		case 0x75: return Scancode::Delete;
+		case 0x76: return Scancode::F4;
+		case 0x77: return Scancode::End;
+		case 0x78: return Scancode::F2;
+		case 0x79: return Scancode::PageDown;
+		case 0x7A: return Scancode::F1;
+		case 0x7B: return Scancode::Left;
+		case 0x7C: return Scancode::Right;
+		case 0x7D: return Scancode::Down;
+		case 0x7E: return Scancode::Up;
+		case 0x7F: return Scancode::Pause;
+		default: return Scancode::Unknown;
 	}
 }
 
@@ -270,6 +366,10 @@ void CocoaWindow::Impl::translateKey(NSEvent* event, bool pressed)
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
 	keyEvent.key.code = keyCodeFromHardware([event keyCode]);
+	keyEvent.key.scancode = scancodeFromHardware([event keyCode]);
+	if (keyEvent.key.scancode == Scancode::Unknown) {
+		keyEvent.key.scancode = scancodeFromKeyCode(keyEvent.key.code);
+	}
 	keyEvent.key.modifiers = modifiers;
 	keyEvent.key.pressed = pressed;
 	keyEvent.key.repeat = pressed && [event isARepeat] != 0;
@@ -402,6 +502,7 @@ void CocoaWindow::Impl::translate(NSEvent* event)
 			Event keyEvent;
 			keyEvent.kind = EventKind::Key;
 			keyEvent.key.code = key;
+			keyEvent.key.scancode = scancodeFromHardware([event keyCode]);
 			keyEvent.key.modifiers = modifiers;
 			keyEvent.key.pressed = pressed;
 			ready.push_back(keyEvent);
@@ -436,6 +537,59 @@ void CocoaWindow::Impl::translate(NSEvent* event)
 			wheel.mouseWheel.deltaX = deltaX;
 			wheel.mouseWheel.modifiers = modifiersFromFlags([event modifierFlags]);
 			ready.push_back(wheel);
+			break;
+		}
+		case NSEventTypeMagnify: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::Pinch;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			gesture.gesture.scale = 1.0f + static_cast<float>([event magnification]);
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
+		case NSEventTypeRotate: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::Rotate;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			// AppKit reports degrees; Sepha's rotation is radians.
+			gesture.gesture.rotation = static_cast<float>([event rotation]) * 0.017453292519943295f;
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
+		case NSEventTypeSwipe: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::Swipe;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			gesture.gesture.deltaX = static_cast<float>([event deltaX]);
+			gesture.gesture.deltaY = static_cast<float>([event deltaY]);
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
+		case NSEventTypeSmartMagnify: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::DoubleTap;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
 			break;
 		}
 		default:
@@ -492,7 +646,8 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 		| NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged
 		| NSEventMaskOtherMouseDragged | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
 		| NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown
-		| NSEventMaskOtherMouseUp | NSEventMaskScrollWheel;
+		| NSEventMaskOtherMouseUp | NSEventMaskScrollWheel | NSEventMaskMagnify
+		| NSEventMaskRotate | NSEventMaskSwipe | NSEventMaskSmartMagnify;
 	impl->monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
 							     handler:^NSEvent*(NSEvent* event) {
 		if ([event window] != impl->window) {
@@ -503,7 +658,9 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 		// window by its title bar and the frame's own handling still work.
 		const NSEventType type = [event type];
 		if (type == NSEventTypeKeyDown || type == NSEventTypeKeyUp
-		    || type == NSEventTypeFlagsChanged || type == NSEventTypeScrollWheel) {
+		    || type == NSEventTypeFlagsChanged || type == NSEventTypeScrollWheel
+		    || type == NSEventTypeMagnify || type == NSEventTypeRotate
+		    || type == NSEventTypeSwipe || type == NSEventTypeSmartMagnify) {
 			return nil;
 		}
 		return event;

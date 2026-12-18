@@ -11,8 +11,15 @@
 #include "SphXcbClipboard.hpp"
 #include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <Sepha/Platform/SphTextCompose.hpp>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+#include <xcb/randr.h>
+#endif
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+#include <xcb/xinput.h>
+#endif
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -157,6 +164,8 @@ struct XcbWindow::Impl {
 	xcb_cursor_t blankCursor = XCB_CURSOR_NONE;
 	/** @brief Translated events waiting for the host. */
 	std::deque<Event> ready;
+	/** @brief Dead-key composition used when XIM is not available. */
+	TextCompose compose;
 	/** @brief Last keycode seen, for detectable auto-repeat. */
 	unsigned lastKeycode = 0;
 	/** @brief True when the last key event was a press. */
@@ -183,6 +192,20 @@ struct XcbWindow::Impl {
 	std::uint8_t lastClickButton = 0;
 	/** @brief How many clicks the current press completes. */
 	std::uint8_t clickCount = 0;
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	/** @brief True when the connection's RandR extension is available. */
+	bool randrAvailable = false;
+	/** @brief Event type base of RandR events. */
+	std::uint8_t randrEventBase = 0;
+#endif
+	/** @brief Recomputes the monitor-local scale and emits `ScaleChanged` when it moves. */
+	void refreshMonitorScale(WindowState& state);
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	/** @brief True when XInput2 touch events were selected. */
+	bool xiTouch = false;
+	/** @brief XInput extension major opcode, for generic event dispatch. */
+	std::uint8_t xiOpcode = 0;
+#endif
 
 	/** @brief Appends every event the server has already queued. */
 	void pump(WindowState& state);
@@ -190,6 +213,8 @@ struct XcbWindow::Impl {
 	void translate(const xcb_generic_event_t& raw, WindowState& state);
 	/** @brief Translates a key press or release, including the text it would insert. */
 	void translateKey(const xcb_key_press_event_t& event, bool pressed, WindowState& state);
+	/** @brief Appends one pre-edit event, truncated on a UTF-8 boundary. */
+	void emitPreeditString(std::string_view text, std::int32_t caret);
 	/** @brief Translates a button press or release, including the wheel. */
 	void translateButton(const xcb_button_press_event_t& event, bool pressed, WindowState& state);
 };
@@ -199,6 +224,69 @@ void XcbWindow::Impl::pump(WindowState& state)
 	while (RawEvent raw { xcb_poll_for_event(connection) }) {
 		translate(*raw, state);
 	}
+}
+
+void XcbWindow::Impl::refreshMonitorScale(WindowState& state)
+{
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	if (!randrAvailable || connection == nullptr || screen == nullptr
+	    || window == XCB_WINDOW_NONE) {
+		return;
+	}
+	const xcb_randr_get_monitors_cookie_t cookie =
+		xcb_randr_get_monitors(connection, screen->root, 1);
+	xcb_randr_get_monitors_reply_t* reply =
+		xcb_randr_get_monitors_reply(connection, cookie, nullptr);
+	if (reply == nullptr) {
+		return;
+	}
+	int rootX = 0;
+	int rootY = 0;
+	xcb_translate_coordinates_reply_t* translated = xcb_translate_coordinates_reply(
+		connection, xcb_translate_coordinates(connection, window, screen->root, 0, 0),
+		nullptr);
+	if (translated != nullptr) {
+		rootX = translated->dst_x;
+		rootY = translated->dst_y;
+		std::free(translated);
+	}
+	const xcb_randr_monitor_info_t* chosen = nullptr;
+	xcb_randr_monitor_info_iterator_t iterator =
+		xcb_randr_get_monitors_monitors_iterator(reply);
+	while (iterator.rem > 0) {
+		const xcb_randr_monitor_info_t* monitor = iterator.data;
+		if (chosen == nullptr) {
+			chosen = monitor;
+		}
+		const int x = monitor->x;
+		const int y = monitor->y;
+		const int width = monitor->width;
+		const int height = monitor->height;
+		if (rootX >= x && rootX < x + width && rootY >= y && rootY < y + height) {
+			chosen = monitor;
+			break;
+		}
+		xcb_randr_monitor_info_next(&iterator);
+	}
+	if (chosen == nullptr) {
+		std::free(reply);
+		return;
+	}
+	const WindowScale next = windowScaleFromMonitorSize(
+		static_cast<int>(chosen->width),
+		static_cast<int>(chosen->width_in_millimeters), state.scale);
+	std::free(reply);
+	if (next.device != state.scale.device) {
+		state.scale = next;
+		Event event;
+		event.kind = EventKind::Window;
+		event.window.kind = WindowEventKind::ScaleChanged;
+		event.window.scale = next;
+		ready.push_back(event);
+	}
+#else
+	(void)state;
+#endif
 }
 
 void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pressed,
@@ -240,7 +328,37 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 
 	// Text is what a *field* wants and a chord is not typing, so a press only types while text
 	// input is enabled and no Control/Alt/Super is held. Releases never type.
-	if (!pressed || key.text == 0 || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+	if (!pressed || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+		return;
+	}
+	if (compose.available()) {
+		const ComposeStatus status = compose.feed(static_cast<std::uint32_t>(keysym));
+		if (status == ComposeStatus::Composing) {
+			emitPreeditString(compose.preedit(),
+					  static_cast<std::int32_t>(compose.preedit().size()));
+			return;
+		}
+		if (status == ComposeStatus::Composed) {
+			emitPreeditString({}, -1);
+			const std::string_view result = compose.committed();
+			TextEvent composed;
+			composed.length = static_cast<std::uint8_t>(
+				std::min<std::size_t>(result.size(), maxTextBytes));
+			if (composed.length > 0) {
+				std::memcpy(composed.text, result.data(), composed.length);
+				Event composedEvent;
+				composedEvent.kind = EventKind::Text;
+				composedEvent.text = composed;
+				ready.push_back(composedEvent);
+			}
+			return;
+		}
+		if (status == ComposeStatus::Cancelled) {
+			emitPreeditString({}, -1);
+			return;
+		}
+	}
+	if (key.text == 0) {
 		return;
 	}
 	TextEvent text;
@@ -252,6 +370,25 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 	textEvent.kind = EventKind::Text;
 	textEvent.text = text;
 	ready.push_back(textEvent);
+}
+
+void XcbWindow::Impl::emitPreeditString(std::string_view text, std::int32_t caret)
+{
+	Event event;
+	event.kind = EventKind::TextEditing;
+	std::size_t length = text.size();
+	if (length > maxTextBytes) {
+		length = maxTextBytes;
+		while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xc0u) == 0x80u) {
+			--length;
+		}
+	}
+	if (length > 0) {
+		std::memcpy(event.textEditing.text, text.data(), length);
+	}
+	event.textEditing.length = static_cast<std::uint8_t>(length);
+	event.textEditing.cursor = caret;
+	ready.push_back(event);
 }
 
 void XcbWindow::Impl::translateButton(const xcb_button_press_event_t& event, bool pressed,
@@ -310,7 +447,42 @@ void XcbWindow::Impl::translateButton(const xcb_button_press_event_t& event, boo
 void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& state)
 {
 	// The high bit is the "this was sent by another client" flag, not part of the type.
-	switch (raw.response_type & 0x7f) {
+	const int type = raw.response_type & 0x7f;
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	if (xiTouch && type == XCB_GE_GENERIC) {
+		const auto& generic = reinterpret_cast<const xcb_ge_generic_event_t&>(raw);
+		if (generic.extension == xiOpcode) {
+			if (generic.event_type == XCB_INPUT_TOUCH_BEGIN
+			    || generic.event_type == XCB_INPUT_TOUCH_UPDATE
+			    || generic.event_type == XCB_INPUT_TOUCH_END) {
+				const auto& touch =
+					reinterpret_cast<const xcb_input_touch_begin_event_t&>(raw);
+				Event event;
+				event.kind = EventKind::Touch;
+				event.touch.id = static_cast<std::uint32_t>(touch.detail);
+				event.touch.x = static_cast<int>(
+					static_cast<double>(touch.event_x) / 65536.0);
+				event.touch.y = static_cast<int>(
+					static_cast<double>(touch.event_y) / 65536.0);
+				event.touch.phase = generic.event_type == XCB_INPUT_TOUCH_BEGIN
+					? TouchPhase::Began
+					: (generic.event_type == XCB_INPUT_TOUCH_END
+						   ? TouchPhase::Ended : TouchPhase::Moved);
+				event.touch.modifiers = x11::modifiersFromState(
+					static_cast<unsigned>(touch.mods.effective));
+				ready.push_back(event);
+			}
+			return;
+		}
+	}
+#endif
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	if (randrAvailable && type == randrEventBase + XCB_RANDR_SCREEN_CHANGE_NOTIFY) {
+		refreshMonitorScale(state);
+		return;
+	}
+#endif
+	switch (type) {
 		case XCB_CLIENT_MESSAGE: {
 			const auto& message = reinterpret_cast<const xcb_client_message_event_t&>(raw);
 			// The window manager's close button: it asks, it does not destroy.
@@ -398,6 +570,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			event.window.size = state.size;
 			event.window.position = state.position;
 			ready.push_back(event);
+			refreshMonitorScale(state);
 			break;
 		}
 		case XCB_EXPOSE: {
@@ -567,6 +740,47 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	}
 	setSizeHints(impl_->connection, impl_->window, state_);
 
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	const xcb_query_extension_reply_t* extension =
+		xcb_get_extension_data(impl_->connection, &xcb_randr_id);
+	if (extension != nullptr && extension->present != 0) {
+		impl_->randrAvailable = true;
+		impl_->randrEventBase = extension->first_event;
+		xcb_randr_select_input(impl_->connection, impl_->screen->root,
+				       XCB_RANDR_SCREEN_CHANGE_NOTIFY);
+	}
+#endif
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	const xcb_query_extension_reply_t* inputExtension =
+		xcb_get_extension_data(impl_->connection, &xcb_input_id);
+	if (inputExtension != nullptr && inputExtension->present != 0) {
+		xcb_input_xi_query_version_reply_t* version = xcb_input_xi_query_version_reply(
+			impl_->connection, xcb_input_xi_query_version(impl_->connection, 2, 2),
+			nullptr);
+		if (version != nullptr
+		    && (version->major_version > 2
+			|| (version->major_version == 2 && version->minor_version >= 2))) {
+			struct {
+				xcb_input_event_mask_t head;
+				std::uint32_t bits;
+			} mask {};
+			mask.head.deviceid = XCB_INPUT_DEVICE_ALL;
+			mask.head.mask_len = 1;
+			mask.bits = static_cast<std::uint32_t>(
+				XCB_INPUT_XI_EVENT_MASK_TOUCH_BEGIN
+				| XCB_INPUT_XI_EVENT_MASK_TOUCH_UPDATE
+				| XCB_INPUT_XI_EVENT_MASK_TOUCH_END);
+			xcb_input_xi_select_events(impl_->connection, impl_->window, 1,
+						   &mask.head);
+			impl_->xiTouch = true;
+			impl_->xiOpcode = inputExtension->major_opcode;
+		}
+		if (version != nullptr) {
+			std::free(version);
+		}
+	}
+#endif
+
 	setTitle(descriptor.title);
 	// The window must be mapped before the EWMH request; see the Xlib backend's note.
 	if (state_.visible) {
@@ -575,6 +789,7 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	if (state_.fullscreen) {
 		setFullscreen(true);
 	}
+	impl_->refreshMonitorScale(state_);
 	xcb_flush(impl_->connection);
 }
 
@@ -907,13 +1122,14 @@ void XcbWindow::setRelativePointerMode(bool enabled)
 void XcbWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
+	if (!enabled && impl_ != nullptr) {
+		impl_->compose.reset();
+	}
 }
 
 bool XcbWindow::supportsTextComposition() const
 {
-	// XIM is an Xlib API and this backend deliberately does not link Xlib, so there is
-	// no input context to compose with.
-	return false;
+	return impl_ != nullptr && impl_->compose.available();
 }
 
 void XcbWindow::injectEvent(const Event& event)

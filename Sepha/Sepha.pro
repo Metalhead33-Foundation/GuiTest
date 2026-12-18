@@ -19,11 +19,32 @@ CONFIG += link_pkgconfig
 # XCB, preferred when it is present: no Xlib header, no Xlib link, no second connection. The
 # descriptor carries the `xcb_connection_t*` itself, which EGL (`EGL_EXT_platform_xcb`) and Vulkan
 # (`VK_KHR_xcb_surface`) both take; GLX opens whatever connection it needs inside KaldiGL.
+# xkbcommon-compose gives both X11 backends dead-key composition when XIM is absent.
+unix:!macx:system(pkg-config --exists xkbcommon) {
+    PKGCONFIG += xkbcommon
+    DEFINES += MH_SEPHA_HAS_XKBCOMMON
+}
+
 unix:!macx:system(pkg-config --exists xcb xcb-keysyms) {
     PKGCONFIG += xcb xcb-keysyms
     DEFINES += MH_SEPHA_HAS_XCB
     SOURCES += Platform/SphXcbWindow.cpp Platform/SphXcbClipboard.cpp
     HEADERS += Platform/SphXcbWindow.hpp Platform/SphXcbClipboard.hpp
+}
+
+unix:!macx:system(pkg-config --exists xcb-randr) {
+    PKGCONFIG += xcb-randr
+    DEFINES += MH_SEPHA_HAS_XCB_RANDR
+}
+
+unix:!macx:system(pkg-config --exists xcb-xinput) {
+    PKGCONFIG += xcb-xinput
+    DEFINES += MH_SEPHA_HAS_XCB_XINPUT
+}
+
+unix:!macx:system(pkg-config --exists xi) {
+    PKGCONFIG += xi
+    DEFINES += MH_SEPHA_HAS_XI2
 }
 
 # Xlib. The connection type Kaldi's GLX path and VK_KHR_xlib_surface take, so it is the shortest
@@ -87,6 +108,26 @@ unix:!macx:system(pkg-config --exists wayland-client wayland-egl xkbcommon wayla
     xdgshellcode.CONFIG += no_link target_predeps
     xdgshellcode.variable_out = SOURCES
     QMAKE_EXTRA_COMPILERS += xdgshellcode
+
+    # Fractional scaling is a staging protocol in wayland-protocols; generate it when the
+    # installed protocol set has the XML, otherwise keep integer output scales.
+    FRACTIONAL_SCALE_XML = $$WAYLAND_PROTOCOLS_DIR/staging/fractional-scale/fractional-scale-v1.xml
+    exists($$FRACTIONAL_SCALE_XML) {
+        DEFINES += MH_SEPHA_HAS_FRACTIONAL_SCALE
+        fractionalscaleheader.input = FRACTIONAL_SCALE_XML
+        fractionalscaleheader.output = ${QMAKE_FILE_IN_BASE}-client-protocol.h
+        fractionalscaleheader.commands = wayland-scanner client-header ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+        fractionalscaleheader.CONFIG += no_link target_predeps
+        fractionalscaleheader.variable_out = HEADERS
+        QMAKE_EXTRA_COMPILERS += fractionalscaleheader
+
+        fractionalscalecode.input = FRACTIONAL_SCALE_XML
+        fractionalscalecode.output = ${QMAKE_FILE_IN_BASE}-protocol.c
+        fractionalscalecode.commands = wayland-scanner private-code ${QMAKE_FILE_IN} ${QMAKE_FILE_OUT}
+        fractionalscalecode.CONFIG += no_link target_predeps
+        fractionalscalecode.variable_out = SOURCES
+        QMAKE_EXTRA_COMPILERS += fractionalscalecode
+    }
 }
 
 unix:!macx:!android {
@@ -120,6 +161,8 @@ HEADERS += \
     SphWindowFactory.hpp \
     Platform/SphWindowState.hpp \
     Platform/SphDisplayScale.hpp \
+    Platform/SphScancode.hpp \
+    Platform/SphTextCompose.hpp \
     Platform/SphX11Keysyms.hpp \
     Platform/SphNullWindow.hpp \
     Platform/SphPlatformServices.hpp \

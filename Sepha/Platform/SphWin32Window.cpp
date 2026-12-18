@@ -10,6 +10,7 @@
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include "SphWin32Clipboard.hpp"
 #include "SphWin32Drag.hpp"
+#include <Sepha/Platform/SphScancode.hpp>
 #include <windows.h>
 #include <shellapi.h>
 #include <imm.h>
@@ -19,6 +20,7 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace Sph {
 namespace {
@@ -121,6 +123,116 @@ KeyCode keyCodeFromVirtualKey(WPARAM key) noexcept
 	}
 }
 
+/**
+ * @brief Maps a Win32 set-1 scan code (including the `E0` extended flag) to a physical position.
+ *
+ * The set-1 table is the PS/2 position order; converting it explicitly keeps the answer
+ * independent of the active layout. Extended keys share their base scan code with the keypad
+ * or navigation keys and are distinguished by `extended`.
+ */
+Scancode scancodeFromWin32(UINT scanCode, bool extended, KeyCode fallback) noexcept
+{
+	if (extended) {
+		switch (scanCode) {
+			case 0x1C: return Scancode::KpEnter;
+			case 0x1D: return Scancode::RightControl;
+			case 0x35: return Scancode::KpDivide;
+			case 0x37: return Scancode::PrintScreen;
+			case 0x38: return Scancode::RightAlt;
+			case 0x47: return Scancode::Home;
+			case 0x48: return Scancode::Up;
+			case 0x49: return Scancode::PageUp;
+			case 0x4B: return Scancode::Left;
+			case 0x4D: return Scancode::Right;
+			case 0x4F: return Scancode::End;
+			case 0x50: return Scancode::Down;
+			case 0x51: return Scancode::PageDown;
+			case 0x52: return Scancode::Insert;
+			case 0x53: return Scancode::Delete;
+			case 0x5B: return Scancode::LeftSuper;
+			case 0x5C: return Scancode::RightSuper;
+			case 0x5D: return Scancode::Menu;
+			default: break;
+		}
+	}
+	switch (scanCode) {
+		case 0x01: return Scancode::Escape;
+		case 0x02: return Scancode::D1;
+		case 0x03: return Scancode::D2;
+		case 0x04: return Scancode::D3;
+		case 0x05: return Scancode::D4;
+		case 0x06: return Scancode::D5;
+		case 0x07: return Scancode::D6;
+		case 0x08: return Scancode::D7;
+		case 0x09: return Scancode::D8;
+		case 0x0A: return Scancode::D9;
+		case 0x0B: return Scancode::D0;
+		case 0x0C: return Scancode::Minus;
+		case 0x0D: return Scancode::Equal;
+		case 0x0E: return Scancode::Backspace;
+		case 0x0F: return Scancode::Tab;
+		case 0x10: return Scancode::Q;
+		case 0x11: return Scancode::W;
+		case 0x12: return Scancode::E;
+		case 0x13: return Scancode::R;
+		case 0x14: return Scancode::T;
+		case 0x15: return Scancode::Y;
+		case 0x16: return Scancode::U;
+		case 0x17: return Scancode::I;
+		case 0x18: return Scancode::O;
+		case 0x19: return Scancode::P;
+		case 0x1A: return Scancode::LeftBracket;
+		case 0x1B: return Scancode::RightBracket;
+		case 0x1C: return Scancode::Enter;
+		case 0x1D: return Scancode::LeftControl;
+		case 0x1E: return Scancode::A;
+		case 0x1F: return Scancode::S;
+		case 0x20: return Scancode::D;
+		case 0x21: return Scancode::F;
+		case 0x22: return Scancode::G;
+		case 0x23: return Scancode::H;
+		case 0x24: return Scancode::J;
+		case 0x25: return Scancode::K;
+		case 0x26: return Scancode::L;
+		case 0x27: return Scancode::Semicolon;
+		case 0x28: return Scancode::Apostrophe;
+		case 0x29: return Scancode::Grave;
+		case 0x2A: return Scancode::LeftShift;
+		case 0x2B: return Scancode::Backslash;
+		case 0x2C: return Scancode::Z;
+		case 0x2D: return Scancode::X;
+		case 0x2E: return Scancode::C;
+		case 0x2F: return Scancode::V;
+		case 0x30: return Scancode::B;
+		case 0x31: return Scancode::N;
+		case 0x32: return Scancode::M;
+		case 0x33: return Scancode::Comma;
+		case 0x34: return Scancode::Period;
+		case 0x35: return Scancode::Slash;
+		case 0x36: return Scancode::RightShift;
+		case 0x37: return Scancode::KpMultiply;
+		case 0x38: return Scancode::LeftAlt;
+		case 0x39: return Scancode::Space;
+		case 0x3A: return Scancode::CapsLock;
+		case 0x3B: return Scancode::F1;
+		case 0x3C: return Scancode::F2;
+		case 0x3D: return Scancode::F3;
+		case 0x3E: return Scancode::F4;
+		case 0x3F: return Scancode::F5;
+		case 0x40: return Scancode::F6;
+		case 0x41: return Scancode::F7;
+		case 0x42: return Scancode::F8;
+		case 0x43: return Scancode::F9;
+		case 0x44: return Scancode::F10;
+		case 0x45: return Scancode::NumLock;
+		case 0x46: return Scancode::ScrollLock;
+		case 0x57: return Scancode::F11;
+		case 0x58: return Scancode::F12;
+		default: break;
+	}
+	return scancodeFromKeyCode(fallback);
+}
+
 /** @brief The modifiers currently held, straight from the keyboard state. */
 KeyModifiers modifiersFromKeyboard() noexcept
 {
@@ -166,6 +278,12 @@ struct Win32Window::Impl {
 	HWND ownerWindow = nullptr;
 	/** @brief Input context removed while text input is disabled; restored on enable. */
 	HIMC suspendedContext = nullptr;
+	/** @brief Last zoom distance, for turning `GID_ZOOM` arguments into a relative scale. */
+	double lastZoomDistance = 0.0;
+	/** @brief Last pan location, for turning `GID_PAN` into a delta. */
+	POINT lastPanPoint { 0, 0 };
+	/** @brief True once @ref lastPanPoint holds a sample. */
+	bool hasPanPoint = false;
 
 	/** @brief Static entry point the window class is registered with. */
 	static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
@@ -176,13 +294,17 @@ struct Win32Window::Impl {
 	/** @brief Pumps the queue until one event is translated. */
 	bool pump(Event& event);
 	/** @brief Translates `WM_KEYDOWN`/`WM_KEYUP`. */
-	void translateKey(WPARAM key, bool pressed, bool repeat);
+	void translateKey(WPARAM key, UINT scanCode, bool extended, bool pressed, bool repeat);
 	/** @brief Translates `WM_CHAR`. */
 	void translateChar(WPARAM character);
 	/** @brief Translates a mouse-button message. */
 	void translateButton(MouseButton button, bool pressed, std::uint8_t clicks, int x, int y);
 	/** @brief Translates `WM_MOUSEMOVE`. */
 	void translateMove(int x, int y);
+	/** @brief Translates `WM_TOUCH` into per-pointer `TouchEvent`s. */
+	void translateTouch(HTOUCHINPUT handle, UINT count);
+	/** @brief Translates `WM_GESTURE` into a `GestureEvent`. */
+	void translateGesture(HGESTUREINFO handle);
 };
 
 LRESULT CALLBACK Win32Window::Impl::windowProc(HWND window, UINT message, WPARAM wparam,
@@ -292,15 +414,33 @@ LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wpara
 			break;
 		case WM_KEYDOWN:
 		case WM_SYSKEYDOWN:
-			translateKey(wparam, true, (lparam & (1 << 30)) != 0);
+			translateKey(wparam, static_cast<UINT>((lparam >> 16) & 0xFF),
+				     (lparam & 0x01000000) != 0, true,
+				     (lparam & (1 << 30)) != 0);
 			return 0;
 		case WM_KEYUP:
 		case WM_SYSKEYUP:
-			translateKey(wparam, false, false);
+			translateKey(wparam, static_cast<UINT>((lparam >> 16) & 0xFF),
+				     (lparam & 0x01000000) != 0, false, false);
 			return 0;
 		case WM_CHAR:
 		case WM_SYSCHAR:
 			translateChar(wparam);
+			return 0;
+		case WM_TOUCH:
+			translateTouch(reinterpret_cast<HTOUCHINPUT>(lparam), LOWORD(wparam));
+			return 0;
+		case WM_GESTURENOTIFY: {
+			GESTURECONFIG config {};
+			config.dwID = 0;
+			config.dwWant = GC_ZOOM | GC_ROTATE | GC_PAN | GC_PAN_WITH_SINGLE_FINGER
+				| GC_PAN_WITH_GUTTER | GC_PAN_WITH_INERTIA;
+			config.dwBlock = 0;
+			SetGestureConfig(window, 0, 1, &config, sizeof(config));
+			return 0;
+		}
+		case WM_GESTURE:
+			translateGesture(reinterpret_cast<HGESTUREINFO>(lparam));
 			return 0;
 		case WM_DROPFILES: {
 		auto drop = reinterpret_cast<HDROP>(wparam);
@@ -439,12 +579,14 @@ LRESULT Win32Window::Impl::handlePointerMessage(HWND window, UINT message, WPARA
 	return DefWindowProcW(window, message, wparam, lparam);
 }
 
-void Win32Window::Impl::translateKey(WPARAM key, bool pressed, bool repeat)
+void Win32Window::Impl::translateKey(WPARAM key, UINT scanCode, bool extended, bool pressed,
+				     bool repeat)
 {
 	const KeyModifiers modifiers = modifiersFromKeyboard();
 	Event event;
 	event.kind = EventKind::Key;
 	event.key.code = keyCodeFromVirtualKey(key);
+	event.key.scancode = scancodeFromWin32(scanCode, extended, event.key.code);
 	// A printable key reports the character it stands for - lower-case for letters - so a chord
 	// like `Control+C` is recognisable even though `WM_CHAR` never arrives for it.
 	if (pressed && key >= 'A' && key <= 'Z') {
@@ -515,6 +657,100 @@ void Win32Window::Impl::translateMove(int x, int y)
 	lastPointerX = x;
 	lastPointerY = y;
 	hasPointer = true;
+	ready.push_back(event);
+}
+
+void Win32Window::Impl::translateTouch(HTOUCHINPUT handle, UINT count)
+{
+	if (handle == nullptr || count == 0) {
+		return;
+	}
+	std::vector<TOUCHINPUT> inputs(count);
+	if (GetTouchInputInfo(handle, count, inputs.data(), sizeof(TOUCHINPUT)) == 0) {
+		CloseTouchInputHandle(handle);
+		return;
+	}
+	for (const TOUCHINPUT& input : inputs) {
+		TouchPhase phase = TouchPhase::Moved;
+		if ((input.dwFlags & TOUCHEVENTF_DOWN) != 0) {
+			phase = TouchPhase::Began;
+		} else if ((input.dwFlags & TOUCHEVENTF_UP) != 0) {
+			phase = TouchPhase::Ended;
+		}
+		POINT point { input.x / 100, input.y / 100 };
+		ScreenToClient(window, &point);
+		Event event;
+		event.kind = EventKind::Touch;
+		event.touch.id = static_cast<std::uint32_t>(input.dwID);
+		event.touch.x = point.x;
+		event.touch.y = point.y;
+		event.touch.phase = phase;
+		event.touch.modifiers = modifiersFromKeyboard();
+		ready.push_back(event);
+	}
+	CloseTouchInputHandle(handle);
+}
+
+void Win32Window::Impl::translateGesture(HGESTUREINFO handle)
+{
+	if (handle == nullptr) {
+		return;
+	}
+	GESTUREINFO info {};
+	info.cbSize = sizeof(info);
+	if (GetGestureInfo(handle, &info) == 0) {
+		CloseGestureInfoHandle(handle);
+		return;
+	}
+	POINT location = info.ptsLocation;
+	ScreenToClient(window, &location);
+	Event event;
+	event.kind = EventKind::Gesture;
+	event.gesture.x = location.x;
+	event.gesture.y = location.y;
+	event.gesture.modifiers = modifiersFromKeyboard();
+	switch (info.dwID) {
+		case GID_ZOOM: {
+			const double distance = static_cast<double>(info.ullArguments);
+			event.gesture.kind = GestureKind::Pinch;
+			event.gesture.fingers = 2;
+			event.gesture.scale = lastZoomDistance > 0.0 && distance > 0.0
+				? static_cast<float>(distance / lastZoomDistance) : 1.0f;
+			lastZoomDistance = distance;
+			break;
+		}
+		case GID_PAN: {
+			event.gesture.kind = GestureKind::Pan;
+			event.gesture.fingers = 1;
+			if (hasPanPoint) {
+				event.gesture.deltaX = static_cast<float>(location.x - lastPanPoint.x);
+				event.gesture.deltaY = static_cast<float>(location.y - lastPanPoint.y);
+			}
+			lastPanPoint = location;
+			hasPanPoint = true;
+			break;
+		}
+		case GID_ROTATE: {
+			event.gesture.kind = GestureKind::Rotate;
+			event.gesture.fingers = 2;
+			constexpr double pi = 3.14159265358979323846;
+			event.gesture.rotation = static_cast<float>(
+				(static_cast<double>(info.ullArguments) / 65535.0) * 4.0 * pi - 2.0 * pi);
+			break;
+		}
+		case GID_TWOFINGERTAP:
+			event.gesture.kind = GestureKind::DoubleTap;
+			event.gesture.fingers = 2;
+			break;
+		case GID_PRESSANDTAP:
+			event.gesture.kind = GestureKind::Tap;
+			event.gesture.fingers = 1;
+			break;
+		default:
+			CloseGestureInfoHandle(handle);
+			return;
+	}
+	CloseGestureInfoHandle(handle);
 	ready.push_back(event);
 }
 
@@ -591,6 +827,7 @@ Win32Window::Win32Window(const WindowDescriptor& descriptor)
 	state_.scale = normaliseScale(
 		WindowScale { static_cast<float>(dpiForWindow(impl_->window)) / 96.0f, 1.0f });
 	DragAcceptFiles(impl_->window, TRUE);
+	RegisterTouchWindow(impl_->window, 0);
 
 	setTitle(descriptor.title);
 	if (state_.visible) {

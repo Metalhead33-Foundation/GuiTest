@@ -100,6 +100,26 @@ TEST_CASE("Xft.dpi is read from the resource manager and validated", "[sepha][sc
 	CHECK(Sph::windowScaleFromXftDpi(192.0f).device == Catch::Approx(2.0f));
 }
 
+TEST_CASE("A monitor measurement produces a per-output scale", "[sepha][scale]")
+{
+	// 3840 px over 600 mm is ~162.6 dpi, or 1.694x the 96-dpi baseline.
+	const Sph::WindowScale hidpi = Sph::windowScaleFromMonitorSize(3840, 600,
+								       Sph::WindowScale { 1.0f, 1.25f });
+	CHECK(hidpi.device == Catch::Approx(1.694f).margin(0.01f));
+	CHECK(hidpi.text == Catch::Approx(1.25f));
+
+	// 1920 px over 508 mm is ~96 dpi: the baseline, with the text factor intact.
+	const Sph::WindowScale baseline = Sph::windowScaleFromMonitorSize(1920, 508);
+	CHECK(baseline.device == Catch::Approx(1.0f));
+	CHECK(baseline.text == Catch::Approx(1.0f));
+
+	// A monitor that reports no physical size (Xvfb and some projectors) keeps the fallback.
+	const Sph::WindowScale fallback = Sph::windowScaleFromMonitorSize(
+		1920, 0, Sph::WindowScale { 1.5f, 1.2f });
+	CHECK(fallback.device == Catch::Approx(1.5f));
+	CHECK(fallback.text == Catch::Approx(1.2f));
+}
+
 TEST_CASE("A null window reports a 1:1 scale and carries an injected change", "[sepha][window][scale]")
 {
 	Sph::WindowDescriptor descriptor;
@@ -277,6 +297,10 @@ TEST_CASE("An input script refuses what it cannot understand", "[sepha][input]")
 	CHECK_THROWS_AS(Sph::InputScript::parse("wait -5\n"), std::invalid_argument);
 	CHECK_THROWS_AS(Sph::InputScript::parse("resize wide 480\n"), std::invalid_argument);
 	CHECK_THROWS_AS(Sph::InputScript::parse("click sideways\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("touch sideways 0 1 2\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("gamepad button turbo down\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("gamepad axis yaw 1.0\n"), std::invalid_argument);
+	CHECK_THROWS_AS(Sph::InputScript::parse("gesture pinch 1 4\n"), std::invalid_argument);
 
 	try {
 		Sph::InputScript::parse("resize 10 10\nbogus\n");
@@ -327,6 +351,64 @@ TEST_CASE("A replayed script drives the window through its own interface", "[sep
 
 	REQUIRE(window.pollEvent(event));
 	CHECK(event.kind == Sph::EventKind::Quit);
+	CHECK_FALSE(window.pollEvent(event));
+}
+
+TEST_CASE("Touch, gamepad and gesture scripts replay through the window queue", "[sepha][input]")
+{
+	Sph::WindowDescriptor descriptor;
+	descriptor.size = Sph::Extent { 320, 240 };
+	Sph::NullWindow window(descriptor);
+	const Sph::InputScript script = Sph::InputScript::parse(
+		"touch down 7 10 20 0.5\n"
+		"touch move 7 11 21\n"
+		"touch up 7 11 21\n"
+		"gamepad button a down 1\n"
+		"gamepad axis lx -0.5 1\n"
+		"gesture pinch 30 40 1.5\n"
+		"gesture swipe 1 2 -3 -4\n");
+	script.play(window);
+
+	Sph::Event event;
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::Touch);
+	CHECK(event.touch.phase == Sph::TouchPhase::Began);
+	CHECK(event.touch.id == 7);
+	CHECK(event.touch.x == 10);
+	CHECK(event.touch.y == 20);
+	CHECK(event.touch.pressure == Catch::Approx(0.5f));
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.touch.phase == Sph::TouchPhase::Moved);
+	CHECK(event.touch.x == 11);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.touch.phase == Sph::TouchPhase::Ended);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::GamepadButton);
+	CHECK(event.gamepadButton.button == Sph::GamepadButton::A);
+	CHECK(event.gamepadButton.pressed);
+	CHECK(event.gamepadButton.pad == 1);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::GamepadAxis);
+	CHECK(event.gamepadAxis.axis == Sph::GamepadAxis::LeftX);
+	CHECK(event.gamepadAxis.value == Catch::Approx(-0.5f));
+	CHECK(event.gamepadAxis.pad == 1);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.kind == Sph::EventKind::Gesture);
+	CHECK(event.gesture.kind == Sph::GestureKind::Pinch);
+	CHECK(event.gesture.x == 30);
+	CHECK(event.gesture.y == 40);
+	CHECK(event.gesture.scale == Catch::Approx(1.5f));
+	CHECK(event.gesture.fingers == 2);
+
+	REQUIRE(window.pollEvent(event));
+	CHECK(event.gesture.kind == Sph::GestureKind::Swipe);
+	CHECK(event.gesture.deltaX == Catch::Approx(-3.0f));
+	CHECK(event.gesture.deltaY == Catch::Approx(-4.0f));
 	CHECK_FALSE(window.pollEvent(event));
 }
 

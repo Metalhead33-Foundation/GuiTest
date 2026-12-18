@@ -19,15 +19,15 @@
  *
  * The factory prefers XCB and falls back to this one; see `SphWindowFactory.hpp`.
  *
- * @section sph_x11_window_scope What is deliberately missing
+ * @section sph_x11_window_scope Input and composition
  *
- * - **No XIM.** Input method composition needs an `XIM`/`XIC` pair plus its own event filter, and
- *   it is the reason `setTextInputEnabled()` is only bookkeeping here. It is on the module TODO
- *   list, not hidden.
- * - **No `XLookupString`.** Text is derived from the keysym by the shared table, because that is
- *   also what the XCB backend can do and one code path beats two that disagree about locales.
+ * - **XIM plus compose fallback.** When the session offers an input method, `XOpenIM`/`XCreateIC`
+ *   supplies pre-edit and committed text; otherwise `xkbcommon-compose` handles dead-key sequences
+ *   through the same `TextEditingEvent`/`TextEvent` pair.
  * - **No second connection.** Unlike the XCB backend, this one needs no extra display: Xlib *is*
  *   the connection.
+ * - **Text encoding** uses the shared `SphX11Keysyms.hpp` table for the character/keysym mapping
+ *   and `Xutf8LookupString` only while an XIM context owns the key.
  *
  * @note The header includes no Xlib header and holds no Xlib type. A `sepX11` window is the only
  *       thing in a translation unit that needs `<X11/Xlib.h>`, which keeps Xlib's `None`, `Bool`,
@@ -79,7 +79,7 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client size, as the server reports it. */
 	Extent clientSize() const override;
-	/** @brief The display scale read from the session's `Xft.dpi` resource; `1.0` when absent. */
+	/** @brief The monitor-local scale (XRandR when available, otherwise `Xft.dpi`). */
 	WindowScale scale() const override;
 	/** @brief Asks the server to resize the client area. */
 	void resize(const Extent& size) override;
@@ -102,10 +102,9 @@ public:
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
 	void setRelativePointerMode(bool enabled) override;
-	/** @brief Bookkeeping only: XIM composition is not wired up yet. */
 	/** @brief Toggles composition and moves the input-context focus with it. */
 	void setTextInputEnabled(bool enabled) override;
-	/** @brief True when an input method answered `XOpenIM` for this session. */
+	/** @brief True when XIM answered `XOpenIM` or a compose table is available. */
 	bool supportsTextComposition() const override;
 	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
 	void setOwner(Window* owner) override;

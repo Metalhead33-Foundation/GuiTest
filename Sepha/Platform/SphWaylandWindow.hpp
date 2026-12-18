@@ -65,7 +65,7 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Size the compositor last configured, in pixels. */
 	Extent clientSize() const override;
-	/** @brief The scale the bound `wl_output` last reported; `1.0` until one is bound. */
+	/** @brief The entered output's integer scale or the compositor's fractional preferred scale. */
 	WindowScale scale() const override;
 	/** @brief Asks for a new size through `xdg_toplevel.set_min_size`/`set_max_size`. */
 	void resize(const Extent& size) override;
