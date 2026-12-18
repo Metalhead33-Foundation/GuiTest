@@ -13,7 +13,6 @@
 #include <wayland-egl.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg-shell-client-protocol.h"
-#include <sys/mman.h>
 #include <unistd.h>
 #include <cstdint>
 #include <cstring>
@@ -343,14 +342,20 @@ void WaylandWindow::Impl::onKeyboardKeymap(void* data, wl_keyboard*, std::uint32
 		close(fd);
 		return;
 	}
-	void* mapped = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-	if (mapped == MAP_FAILED) {
-		close(fd);
-		return;
+	std::vector<char> keymap(static_cast<std::size_t>(size));
+	std::size_t offset = 0;
+	while (offset < keymap.size()) {
+		const ssize_t count = read(fd, keymap.data() + offset, keymap.size() - offset);
+		if (count > 0)
+			offset += static_cast<std::size_t>(count);
+		else if (count < 0 && errno == EINTR)
+			continue;
+		else
+			break;
 	}
-	self->installKeymap(static_cast<const char*>(mapped), size);
-	munmap(mapped, size);
 	close(fd);
+	if (offset == keymap.size())
+		self->installKeymap(keymap.data(), keymap.size());
 }
 
 void WaylandWindow::Impl::onKeyboardEnter(void* data, wl_keyboard*, std::uint32_t serial,

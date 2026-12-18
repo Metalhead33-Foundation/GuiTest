@@ -1,4 +1,5 @@
 #include "SphLinuxPlatformServices.hpp"
+#include <Euphemy/Io/EuphFile.hpp>
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <algorithm>
 #include <cerrno>
@@ -6,7 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -173,10 +173,13 @@ PowerStatus readSysfsPower()
 		const std::string name = entry.path().filename().string();
 		if (name.rfind("BAT", 0) != 0)
 			continue;
-		std::ifstream stream(entry.path() / "uevent");
-		if (!stream)
+		const std::string path = (entry.path() / "uevent").string();
+		Euph::Io::File stream(path.c_str(), Elv::Io::Mode::READ);
+		if (!stream.isValid())
 			continue;
-		std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+		std::string text(stream.size(), '\0');
+		if (!text.empty())
+			text.resize(stream.read(text.data(), 1, text.size()));
 		const std::optional<PowerStatus> parsed = parseSysfsPowerStatus(text);
 		if (parsed.has_value())
 			return *parsed;
@@ -255,22 +258,12 @@ PowerStatus LinuxPlatformServices::powerStatus() const
 
 void LinuxPlatformServices::updateTrayItem(const TrayItem& item)
 {
-	for (TrayItem& existing : trayItems_)
-		if (existing.id == item.id) {
-			existing = item;
-			return;
-		}
-	trayItems_.push_back(item);
+	upsertTrayItem(trayItems_, item);
 }
 
 bool LinuxPlatformServices::removeTrayItem(std::string_view id)
 {
-	const auto found = std::find_if(trayItems_.begin(), trayItems_.end(),
-		[id](const TrayItem& item) { return item.id == id; });
-	if (found == trayItems_.end())
-		return false;
-	trayItems_.erase(found);
-	return true;
+	return eraseTrayItem(trayItems_, id);
 }
 
 NativeDialogResult LinuxPlatformServices::showNativeDialog(const NativeDialogRequest& request)

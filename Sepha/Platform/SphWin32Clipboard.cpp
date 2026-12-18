@@ -1,4 +1,5 @@
 #include "SphWin32Clipboard.hpp"
+#include "SphWin32Text.hpp"
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <cwchar>
 #include <windows.h>
@@ -10,40 +11,6 @@
 
 namespace Sph {
 namespace {
-
-std::string utf8FromWide(const wchar_t* data, int length)
-{
-	if (data == nullptr || length <= 0)
-		return {};
-	const int count = WideCharToMultiByte(CP_UTF8, 0, data, length, nullptr, 0, nullptr, nullptr);
-	if (count <= 0)
-		return {};
-	std::string result(static_cast<std::size_t>(count), '\0');
-	WideCharToMultiByte(CP_UTF8, 0, data, length, result.data(), count, nullptr, nullptr);
-	return result;
-}
-
-std::wstring wideFromUtf8(std::string_view text)
-{
-	if (text.empty())
-		return {};
-	const int count = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-		nullptr, 0);
-	if (count <= 0)
-		return {};
-	std::wstring result(static_cast<std::size_t>(count), L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), count);
-	return result;
-}
-
-UINT formatIdFor(const std::string& format)
-{
-	if (format == ClipboardFormatText)
-		return CF_UNICODETEXT;
-	if (format == ClipboardFormatPng)
-		return RegisterClipboardFormatA("PNG");
-	return RegisterClipboardFormatA(format.c_str());
-}
 
 std::string formatNameFor(UINT format)
 {
@@ -79,7 +46,7 @@ ClipboardPayload Win32Clipboard::read()
 					const UINT length = DragQueryFileW(drop, index, nullptr, 0);
 					std::wstring wide(static_cast<std::size_t>(length) + 1u, L'\0');
 					DragQueryFileW(drop, index, wide.data(), length + 1u);
-					paths.push_back(utf8FromWide(wide.c_str(), static_cast<int>(length)));
+					paths.push_back(Win32::utf8FromWide(wide.c_str(), static_cast<int>(length)));
 				}
 				setClipboardPaths(payload, paths);
 			}
@@ -97,7 +64,7 @@ ClipboardPayload Win32Clipboard::read()
 		const SIZE_T size = GlobalSize(handle);
 		if (format == CF_UNICODETEXT) {
 			const auto* wide = static_cast<const wchar_t*>(data);
-			const std::string text = utf8FromWide(wide, static_cast<int>(wcsnlen(wide, size / sizeof(wchar_t))));
+			const std::string text = Win32::utf8FromWide(wide, static_cast<int>(wcsnlen(wide, size / sizeof(wchar_t))));
 			if (!text.empty())
 				payload.setBytes(ClipboardFormatText, clipboardBytesFromString(text));
 		} else {
@@ -120,13 +87,13 @@ bool Win32Clipboard::write(const ClipboardPayload& payload)
 	}
 	bool wrote = false;
 	for (const ClipboardPayload::Entry& entry : payload.entries) {
-		const UINT format = formatIdFor(entry.format);
+		const UINT format = Win32::clipboardFormatIdFor(entry.format);
 		if (format == 0)
 			continue;
 		HGLOBAL memory = nullptr;
 		if (format == CF_UNICODETEXT) {
 			const std::string text = clipboardStringFromBytes(entry.data);
-			const std::wstring wide = wideFromUtf8(text);
+			const std::wstring wide = Win32::wideFromUtf8(text);
 			const SIZE_T bytes = (wide.size() + 1u) * sizeof(wchar_t);
 			memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
 			if (memory == nullptr)

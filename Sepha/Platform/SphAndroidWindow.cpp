@@ -7,6 +7,7 @@
  */
 #include "SphAndroidWindow.hpp"
 #include "SphAndroidClipboard.hpp"
+#include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/native_window.h>
@@ -83,37 +84,6 @@ KeyModifiers modifiersFromMetaState(int32_t metaState) noexcept
 	return modifiers;
 }
 
-/** @brief Appends one code point as UTF-8 to a @ref TextEvent. */
-void appendCodePoint(TextEvent& text, char32_t codepoint) noexcept
-{
-	char bytes[4] = {};
-	std::uint8_t length = 0;
-	if (codepoint < 0x80) {
-		bytes[0] = static_cast<char>(codepoint);
-		length = 1;
-	} else if (codepoint < 0x800) {
-		bytes[0] = static_cast<char>(0xc0 | (codepoint >> 6));
-		bytes[1] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 2;
-	} else if (codepoint < 0x10000) {
-		bytes[0] = static_cast<char>(0xe0 | (codepoint >> 12));
-		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
-		bytes[2] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 3;
-	} else {
-		bytes[0] = static_cast<char>(0xf0 | (codepoint >> 18));
-		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f));
-		bytes[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
-		bytes[3] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 4;
-	}
-	for (std::uint8_t index = 0; index < length; ++index) {
-		if (text.length < maxTextBytes) {
-			text.text[text.length++] = bytes[index];
-		}
-	}
-}
-
 }
 
 }
@@ -172,7 +142,7 @@ void AndroidWindow::Impl::translateKeyEvent(const AInputEvent* event)
 		return;
 	}
 	TextEvent text;
-	appendCodePoint(text, static_cast<char32_t>(character));
+	appendTextCodePoint(text, static_cast<char32_t>(character));
 	if (text.length == 0) {
 		return;
 	}

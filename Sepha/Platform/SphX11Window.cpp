@@ -82,17 +82,6 @@ std::size_t byteOffsetOfCharacter(const std::string& text, int index) noexcept
 }
 
 /** @brief Maps an X11 button number to Sepha's button. */
-MouseButton buttonFromNumber(unsigned button) noexcept
-{
-	switch (button) {
-		case Button1: return MouseButton::Left;
-		case Button2: return MouseButton::Middle;
-		case Button3: return MouseButton::Right;
-		case 8: return MouseButton::Extra1;
-		default: return MouseButton::Extra2;
-	}
-}
-
 } // namespace
 
 /** @brief Xlib handles, the translated-event queue and the pointer/click bookkeeping. */
@@ -477,7 +466,7 @@ void X11Window::Impl::translateButton(const XEvent& xevent, WindowState&)
 	click.kind = EventKind::MouseButton;
 	click.mouseButton.x = xevent.xbutton.x;
 	click.mouseButton.y = xevent.xbutton.y;
-	click.mouseButton.button = buttonFromNumber(button);
+	click.mouseButton.button = x11::mouseButtonFromNumber(button);
 	click.mouseButton.pressed = pressed;
 	click.mouseButton.clicks = clickCount == 0 ? 1 : clickCount;
 	click.mouseButton.modifiers = modifiers;

@@ -87,17 +87,6 @@ std::optional<float> rootXftDpi(xcb_connection_t* connection, xcb_window_t root)
 }
 
 /** @brief Maps an X11 button number to Sepha's button. */
-MouseButton buttonFromNumber(std::uint8_t button) noexcept
-{
-	switch (button) {
-		case 1: return MouseButton::Left;
-		case 2: return MouseButton::Middle;
-		case 3: return MouseButton::Right;
-		case 8: return MouseButton::Extra1;
-		default: return MouseButton::Extra2;
-	}
-}
-
 /**
  * @brief Publishes ICCCM `WM_NORMAL_HINTS` by hand.
  *
@@ -311,7 +300,7 @@ void XcbWindow::Impl::translateButton(const xcb_button_press_event_t& event, boo
 	click.kind = EventKind::MouseButton;
 	click.mouseButton.x = event.event_x;
 	click.mouseButton.y = event.event_y;
-	click.mouseButton.button = buttonFromNumber(button);
+	click.mouseButton.button = x11::mouseButtonFromNumber(button);
 	click.mouseButton.pressed = pressed;
 	click.mouseButton.clicks = clickCount == 0 ? 1 : clickCount;
 	click.mouseButton.modifiers = modifiers;

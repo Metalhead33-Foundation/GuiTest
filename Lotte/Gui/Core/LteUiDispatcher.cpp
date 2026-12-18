@@ -1,5 +1,7 @@
 #include <Lotte/Gui/Core/LteUiDispatcher.hpp>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 
 namespace Lotte {
 namespace Gui {
@@ -27,35 +29,21 @@ void UiDispatcher::post(std::function<void()> task)
 	if (!task) {
 		return;
 	}
-	{
-		const std::lock_guard<std::mutex> lock(mutex);
-		queue.push(Item { std::move(task) });
-	}
+	queue.push_back(Item { std::move(task) });
 }
 
 std::size_t UiDispatcher::drain()
 {
 	std::size_t ran = 0;
-	for (;;) {
-		Item item;
-		{
-			const std::lock_guard<std::mutex> lock(mutex);
-			if (queue.empty()) {
-				break;
-			}
-			item = std::move(queue.front());
-			queue.pop();
-		}
+	Item item;
+	while (queue.try_pop_front(item)) {
 		++ran;
 		try {
 			item.task();
 		} catch (...) {
 			// Report and keep going: one failed callback must not wedge the rest of the queue.
-			std::function<void(std::exception_ptr)> handler;
-			{
-				const std::lock_guard<std::mutex> lock(mutex);
-				handler = errorHandler;
-			}
+			const std::function<void(std::exception_ptr)> handler = control.access(
+				[](const Control& state) { return state.errorHandler; });
 			if (handler) {
 				handler(std::current_exception());
 			}
@@ -97,20 +85,17 @@ void UiDispatcher::invoke(std::function<void()> task)
 
 std::size_t UiDispatcher::pending() const
 {
-	const std::lock_guard<std::mutex> lock(mutex);
 	return queue.size();
 }
 
 void UiDispatcher::setOwnerThread(std::thread::id owner) noexcept
 {
-	const std::lock_guard<std::mutex> lock(mutex);
-	this->owner = owner;
+	control.access([owner](Control& state) { state.owner = owner; });
 }
 
 std::thread::id UiDispatcher::ownerThread() const noexcept
 {
-	const std::lock_guard<std::mutex> lock(mutex);
-	return owner;
+	return control.access([](const Control& state) { return state.owner; });
 }
 
 bool UiDispatcher::isOwnerThread() const noexcept
@@ -121,8 +106,7 @@ bool UiDispatcher::isOwnerThread() const noexcept
 
 void UiDispatcher::setErrorHandler(std::function<void(std::exception_ptr)> handler)
 {
-	const std::lock_guard<std::mutex> lock(mutex);
-	errorHandler = std::move(handler);
+	control.access([&handler](Control& state) { state.errorHandler = std::move(handler); });
 }
 
 } // namespace Gui

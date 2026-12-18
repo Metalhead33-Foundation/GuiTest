@@ -6,6 +6,9 @@ CONFIG -= qt
 DEFINES += MH_SEPHA_EXPORT
 
 INCLUDEPATH += $$PWD/..
+# Sepha now uses the shared string, file and memory helpers from the two foundation modules.
+LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
+LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 
 # Window backends are optional and per-platform, gated the way Euphemy gates io_uring and Haruka
 # gates PortAudio: the library is probed with pkg-config, and when it is missing the backend is
@@ -37,7 +40,7 @@ unix:!macx:system(pkg-config --exists x11) {
 win32 {
     DEFINES += MH_SEPHA_HAS_WIN32
     SOURCES += Platform/SphWin32Window.cpp Platform/SphWin32Clipboard.cpp Platform/SphWin32Drag.cpp
-    HEADERS += Platform/SphWin32Window.hpp Platform/SphWin32Clipboard.hpp Platform/SphWin32Drag.hpp
+    HEADERS += Platform/SphWin32Window.hpp Platform/SphWin32Clipboard.hpp Platform/SphWin32Drag.hpp Platform/SphWin32Text.hpp
     LIBS += -limm32 -lshell32 -lole32 -luuid
 }
 

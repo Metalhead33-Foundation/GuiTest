@@ -123,6 +123,19 @@ inline bool chordConsumesText(KeyModifiers modifiers) noexcept
 	return (modifiers & chord) != 0;
 }
 
+/// @brief Maps an X11/BUTTON number (1/2/3 left/middle/right, 8 extra) to Sepha's button.
+inline MouseButton mouseButtonFromNumber(std::uint32_t button) noexcept
+{
+	switch (button) {
+		case 1: return MouseButton::Left;
+		case 2: return MouseButton::Middle;
+		case 3: return MouseButton::Right;
+		case 8: return MouseButton::Extra1;
+		default: return MouseButton::Extra2;
+	}
+}
+
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Key translation
 // ─────────────────────────────────────────────────────────────────────────────

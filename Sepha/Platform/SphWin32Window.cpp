@@ -6,6 +6,8 @@
  *          scope only, so it is verified by review, like the Direct3D backends.
  */
 #include "SphWin32Window.hpp"
+#include "SphWin32Text.hpp"
+#include <Sepha/Platform/SphPlatformAdapters.hpp>
 #include "SphWin32Clipboard.hpp"
 #include "SphWin32Drag.hpp"
 #include <windows.h>
@@ -23,18 +25,6 @@ namespace {
 
 /** @brief Window class every Sepha window on this process uses. */
 constexpr wchar_t kWindowClass[] = L"SephaWindowClass";
-
-std::string utf8FromWideIme(const wchar_t* data, int length)
-{
-	if (data == nullptr || length <= 0)
-		return {};
-	const int count = WideCharToMultiByte(CP_UTF8, 0, data, length, nullptr, 0, nullptr, nullptr);
-	if (count <= 0)
-		return {};
-	std::string result(static_cast<std::size_t>(count), '\0');
-	WideCharToMultiByte(CP_UTF8, 0, data, length, result.data(), count, nullptr, nullptr);
-	return result;
-}
 
 /** @brief Reads a window's DPI through `GetDpiForWindow`, or 96 when the API is not there. */
 UINT dpiForWindow(HWND window) noexcept
@@ -148,54 +138,6 @@ KeyModifiers modifiersFromKeyboard() noexcept
 		modifiers |= static_cast<KeyModifiers>(KeyModifier::Super);
 	}
 	return modifiers;
-}
-
-/** @brief UTF-8 to UTF-16, for the caption. */
-std::wstring wideFromUtf8(std::string_view text)
-{
-	if (text.empty()) {
-		return std::wstring();
-	}
-	const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-					      nullptr, 0);
-	if (length <= 0) {
-		return std::wstring();
-	}
-	std::wstring wide(static_cast<std::size_t>(length), L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(),
-			    length);
-	return wide;
-}
-
-/** @brief Appends the UTF-8 encoding of one code point to a @ref TextEvent. */
-void appendCodePoint(TextEvent& text, char32_t codepoint) noexcept
-{
-	char bytes[4] = {};
-	std::uint8_t length = 0;
-	if (codepoint < 0x80) {
-		bytes[0] = static_cast<char>(codepoint);
-		length = 1;
-	} else if (codepoint < 0x800) {
-		bytes[0] = static_cast<char>(0xc0 | (codepoint >> 6));
-		bytes[1] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 2;
-	} else if (codepoint < 0x10000) {
-		bytes[0] = static_cast<char>(0xe0 | (codepoint >> 12));
-		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
-		bytes[2] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 3;
-	} else {
-		bytes[0] = static_cast<char>(0xf0 | (codepoint >> 18));
-		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f));
-		bytes[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
-		bytes[3] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 4;
-	}
-	for (std::uint8_t index = 0; index < length; ++index) {
-		if (text.length < maxTextBytes) {
-			text.text[text.length++] = bytes[index];
-		}
-	}
 }
 
 } // namespace
@@ -395,7 +337,7 @@ LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wpara
 				if (bytes > 0) {
 					std::wstring wide(static_cast<std::size_t>(bytes / 2), L'\0');
 					ImmGetCompositionStringW(context, GCS_RESULTSTR, wide.data(), static_cast<DWORD>(bytes));
-					const std::string utf8 = utf8FromWideIme(wide.data(), static_cast<int>(wide.size()));
+					const std::string utf8 = Win32::utf8FromWide(wide.data(), static_cast<int>(wide.size()));
 					Event event;
 					event.kind = EventKind::Text;
 					event.text.length = static_cast<std::uint8_t>(std::min<std::size_t>(utf8.size(), sizeof(event.text.text)));
@@ -410,7 +352,7 @@ LRESULT Win32Window::Impl::handleMessage(HWND window, UINT message, WPARAM wpara
 				if (bytes > 0) {
 					std::wstring wide(static_cast<std::size_t>(bytes / 2), L'\0');
 					ImmGetCompositionStringW(context, GCS_COMPSTR, wide.data(), static_cast<DWORD>(bytes));
-					const std::string utf8 = utf8FromWideIme(wide.data(), static_cast<int>(wide.size()));
+					const std::string utf8 = Win32::utf8FromWide(wide.data(), static_cast<int>(wide.size()));
 					event.textEditing.length = static_cast<std::uint8_t>(std::min<std::size_t>(utf8.size(), sizeof(event.textEditing.text)));
 					std::memcpy(event.textEditing.text, utf8.data(), event.textEditing.length);
 					event.textEditing.cursor = static_cast<std::int32_t>(event.textEditing.length);
@@ -537,7 +479,7 @@ void Win32Window::Impl::translateChar(WPARAM character)
 		return;
 	}
 	TextEvent text;
-	appendCodePoint(text, codepoint);
+	appendTextCodePoint(text, codepoint);
 	if (text.length == 0) {
 		return;
 	}
@@ -748,7 +690,7 @@ void Win32Window::setTitle(std::string_view title)
 		return;
 	}
 	state_.title.assign(title);
-	const std::wstring wide = wideFromUtf8(state_.title);
+	const std::wstring wide = Win32::wideFromUtf8(state_.title);
 	SetWindowTextW(impl_->window, wide.c_str());
 }
 

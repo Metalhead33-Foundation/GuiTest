@@ -1,4 +1,5 @@
 #include "SphWin32Drag.hpp"
+#include "SphWin32Text.hpp"
 #include <windows.h>
 #include <ole2.h>
 #include <algorithm>
@@ -8,28 +9,6 @@
 
 namespace Sph {
 namespace {
-
-std::wstring wideFromUtf8Drag(std::string_view text)
-{
-	if (text.empty())
-		return {};
-	const int count = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-		nullptr, 0);
-	if (count <= 0)
-		return {};
-	std::wstring result(static_cast<std::size_t>(count), L'\0');
-	MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), count);
-	return result;
-}
-
-UINT formatIdForEntry(const std::string& format)
-{
-	if (format == ClipboardFormatText)
-		return CF_UNICODETEXT;
-	if (format == ClipboardFormatPng)
-		return RegisterClipboardFormatA("PNG");
-	return RegisterClipboardFormatA(format.c_str());
-}
 
 class FormatEnumerator final : public IEnumFORMATETC {
 public:
@@ -96,7 +75,7 @@ public:
 	{
 		for (std::size_t index = 0; index < payload_.entries.size(); ++index) {
 			FORMATETC format {};
-			format.cfFormat = formatIdForEntry(payload_.entries[index].format);
+			format.cfFormat = Win32::clipboardFormatIdFor(payload_.entries[index].format);
 			format.dwAspect = DVASPECT_CONTENT;
 			format.lindex = -1;
 			format.tymed = TYMED_HGLOBAL;
@@ -134,7 +113,7 @@ public:
 		HGLOBAL memory = nullptr;
 		if (format->cfFormat == CF_UNICODETEXT) {
 			const std::string text = clipboardStringFromBytes(entry.data);
-			const std::wstring wide = wideFromUtf8Drag(text);
+			const std::wstring wide = Win32::wideFromUtf8(text);
 			const SIZE_T bytes = (wide.size() + 1u) * sizeof(wchar_t);
 			memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
 			if (memory == nullptr)
@@ -198,7 +177,7 @@ private:
 	std::size_t findEntry(UINT format) const
 	{
 		for (std::size_t index = 0; index < payload_.entries.size(); ++index)
-			if (formatIdForEntry(payload_.entries[index].format) == format)
+			if (Win32::clipboardFormatIdFor(payload_.entries[index].format) == format)
 				return index;
 		return payload_.entries.size();
 	}

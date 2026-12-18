@@ -1,4 +1,5 @@
 #include <Sepha/Platform/SphPlatformAdapters.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -54,16 +55,36 @@ std::string percentDecodePath(std::string_view path)
 	return result;
 }
 
-std::string_view trim(std::string_view text) noexcept
-{
-	while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r'))
-		text.remove_prefix(1);
-	while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
-		text.remove_suffix(1);
-	return text;
-}
-
 } // namespace
+
+void appendTextCodePoint(TextEvent& event, char32_t codepoint) noexcept
+{
+	char bytes[4] = {};
+	std::uint8_t length = 0;
+	if (codepoint < 0x80) {
+		bytes[0] = static_cast<char>(codepoint);
+		length = 1;
+	} else if (codepoint < 0x800) {
+		bytes[0] = static_cast<char>(0xc0 | (codepoint >> 6));
+		bytes[1] = static_cast<char>(0x80 | (codepoint & 0x3f));
+		length = 2;
+	} else if (codepoint < 0x10000) {
+		bytes[0] = static_cast<char>(0xe0 | (codepoint >> 12));
+		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
+		bytes[2] = static_cast<char>(0x80 | (codepoint & 0x3f));
+		length = 3;
+	} else {
+		bytes[0] = static_cast<char>(0xf0 | (codepoint >> 18));
+		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f));
+		bytes[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
+		bytes[3] = static_cast<char>(0x80 | (codepoint & 0x3f));
+		length = 4;
+	}
+	for (std::uint8_t index = 0; index < length; ++index) {
+		if (event.length < sizeof(event.text))
+			event.text[event.length++] = bytes[index];
+	}
+}
 
 bool applyNetWorkArea(MonitorInfo& monitor, int x, int y, int width, int height) noexcept
 {
@@ -94,8 +115,8 @@ std::optional<PowerStatus> parseSysfsPowerStatus(std::string_view text)
 newline == std::string_view::npos ? std::string_view::npos : newline - lineStart);
 		const std::size_t equals = line.find('=');
 		if (equals != std::string_view::npos) {
-			const std::string_view key = trim(line.substr(0, equals));
-			const std::string_view value = trim(line.substr(equals + 1));
+			const std::string_view key = Elv::Util::trim(line.substr(0, equals), " \t\r");
+			const std::string_view value = Elv::Util::trim(line.substr(equals + 1), " \t\r");
 			if (key == "POWER_SUPPLY_CAPACITY") {
 				const std::string copy(value);
 				char* end = nullptr;
@@ -153,7 +174,7 @@ std::vector<std::string> clipboardPathsFromUriList(std::string_view text)
 		const std::size_t newline = text.find('\n', lineStart);
 		std::string_view line = text.substr(lineStart,
 newline == std::string_view::npos ? std::string_view::npos : newline - lineStart);
-		line = trim(line);
+		line = Elv::Util::trim(line, " \t\r");
 		if (!line.empty() && line.front() != '#') {
 			constexpr std::string_view prefix = "file://";
 			if (line.size() > prefix.size() && line.substr(0, prefix.size()) == prefix) {
@@ -203,7 +224,7 @@ std::vector<std::string> clipboardPaths(const ClipboardPayload& payload)
 		const std::size_t end = list.find('\n', start);
 		std::string_view line = std::string_view(list).substr(start,
 end == std::string::npos ? std::string::npos : end - start);
-		line = trim(line);
+		line = Elv::Util::trim(line, " \t\r");
 		if (!line.empty())
 			paths.emplace_back(line);
 		if (end == std::string::npos)

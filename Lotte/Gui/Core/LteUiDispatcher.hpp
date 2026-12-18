@@ -18,17 +18,24 @@
  * always runs everything queued, including tasks posted while it is running, so a task that
  * posts a follow-up cannot leave it behind. A throwing task is reported to the error handler
  * and the drain continues: one bad callback must not wedge the rest of the frame.
+ *
+ * @section lte_ui_dispatcher_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | producer/consumer task queue | `Elv::Util::ThreadsafeQueue<Item>` | a private queue plus mutex and condition variable |
+ * | guarded owner thread and error sink | `Elv::Util::threadsafe<Control>` | another hand-rolled mutex around two fields |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Elvavena/Util/Containers/ElvThreadsafeContainer.hpp>
+#include <Elvavena/Util/Containers/ElvThreadsafeQueue.hpp>
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <exception>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
-#include <queue>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -126,14 +133,16 @@ private:
 	struct Item {
 		std::function<void()> task;
 	};
+	/** @brief Thread identity and error sink guarded by @ref Elv::Util::threadsafe. */
+	struct Control {
+		std::thread::id owner {};
+		std::function<void(std::exception_ptr)> errorHandler;
+	};
 
-	mutable std::mutex mutex;
-	/** @brief Tasks in FIFO order. */
-	std::queue<Item> queue;
-	/** @brief UI thread id; default-constructed means "any thread". */
-	std::thread::id owner {};
-	/** @brief Sink for posted-task exceptions; may be empty. */
-	std::function<void(std::exception_ptr)> errorHandler;
+	/** @brief Tasks in FIFO order, owned by Elvavena's producer/consumer queue. */
+	Elv::Util::ThreadsafeQueue<Item> queue;
+	/** @brief UI thread id and posted-task exception handler. */
+	Elv::Util::threadsafe<Control> control;
 };
 
 

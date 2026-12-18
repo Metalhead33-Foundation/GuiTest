@@ -80,6 +80,11 @@ float fontSize = 0.0f;            ///< Chosen size (font dialog).
 std::uint32_t messageResult = 0;  ///< Pressed button index (message dialog).
 };
 
+/// @brief Inserts @p item into @p items, replacing the entry with the same id when present.
+MH_SEPHA_API void upsertTrayItem(std::vector<TrayItem>& items, const TrayItem& item);
+/// @brief Removes the tray entry with @p id from @p items; false when absent.
+MH_SEPHA_API bool eraseTrayItem(std::vector<TrayItem>& items, std::string_view id);
+
 /** @brief Abstract platform service adapter. */
 class MH_SEPHA_API PlatformServices {
 public:

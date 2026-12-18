@@ -48,6 +48,26 @@ monitor.workAreaPosition.y + monitor.workAreaSize.height - windowSize.height);
 	return result;
 }
 
+void upsertTrayItem(std::vector<TrayItem>& items, const TrayItem& item)
+{
+	for (TrayItem& existing : items)
+		if (existing.id == item.id) {
+			existing = item;
+			return;
+		}
+	items.push_back(item);
+}
+
+bool eraseTrayItem(std::vector<TrayItem>& items, std::string_view id)
+{
+	const auto found = std::find_if(items.begin(), items.end(),
+		[id](const TrayItem& item) { return item.id == id; });
+	if (found == items.end())
+		return false;
+	items.erase(found);
+	return true;
+}
+
 NullPlatformServices::NullPlatformServices()
 {
 	MonitorInfo monitor;
@@ -75,22 +95,12 @@ void NullPlatformServices::queueDialogResult(NativeDialogResult value)
 
 void NullPlatformServices::updateTrayItem(const TrayItem& item)
 {
-	for (TrayItem& existing : trayItems_)
-		if (existing.id == item.id) {
-			existing = item;
-			return;
-		}
-	trayItems_.push_back(item);
+	upsertTrayItem(trayItems_, item);
 }
 
 bool NullPlatformServices::removeTrayItem(std::string_view id)
 {
-	const auto found = std::find_if(trayItems_.begin(), trayItems_.end(),
-		[id](const TrayItem& item) { return item.id == id; });
-	if (found == trayItems_.end())
-		return false;
-	trayItems_.erase(found);
-	return true;
+	return eraseTrayItem(trayItems_, id);
 }
 
 NativeDialogResult NullPlatformServices::showNativeDialog(const NativeDialogRequest& request)
