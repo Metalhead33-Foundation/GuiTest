@@ -8,6 +8,7 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Net/ElvLoopbackTransport.hpp>
+#include <Elvavena/Net/ElvNetNatTraversal.hpp>
 #include <Elvavena/Net/ElvNetSequence.hpp>
 #include <Elvavena/Net/ElvNetTypes.hpp>
 #include <Elvavena/Util/Serialization/ElvChecksum.hpp>
@@ -322,5 +323,46 @@ TEST_CASE("Loopback transport rejects unknown destinations", "[net][loopback]")
 
 	CHECK(sender.sendTo(dead, {}) == NetError::InvalidEndpoint);
 	CHECK_FALSE(network.isEndpointValid(dead));
+}
+
+namespace {
+
+/** @brief Minimal NAT traversal service used to exercise the seam contract. */
+struct StubNatTraversal final : Elv::Net::NatTraversal {
+	std::optional<Endpoint> discoverReflexive(Elv::Net::DatagramTransport& transport,
+		const Endpoint&, NetDuration) override {
+		return transport.localEndpoint();
+	}
+
+	std::optional<Endpoint> allocateRelay(Elv::Net::DatagramTransport&,
+		const Endpoint&, NetDuration) override {
+		return std::nullopt;
+	}
+
+	NetError probeCandidate(Elv::Net::DatagramTransport& transport,
+		const Endpoint& candidate) override {
+		const std::array<std::byte, 1> probe { std::byte { 0x42 } };
+		return transport.sendTo(candidate, probe);
+	}
+};
+
+} // namespace
+
+TEST_CASE("NAT traversal seam discovers and probes through a datagram transport", "[net][nat]")
+{
+	LoopbackNetwork network;
+	LoopbackTransport local(network);
+	LoopbackTransport peer(network);
+	StubNatTraversal traversal;
+	const Endpoint server = *peer.localEndpoint();
+	const auto reflexive = traversal.discoverReflexive(local, server, NetDuration::zero());
+	REQUIRE(reflexive.has_value());
+	CHECK(*reflexive == *local.localEndpoint());
+	CHECK_FALSE(traversal.allocateRelay(local, server, NetDuration::zero()).has_value());
+	CHECK(traversal.probeCandidate(local, server) == NetError::None);
+
+	Elv::Net::NullNatTraversal nullTraversal;
+	CHECK_FALSE(nullTraversal.discoverReflexive(local, server, NetDuration::zero()).has_value());
+	CHECK(nullTraversal.probeCandidate(local, server) == NetError::Unsupported);
 }
 

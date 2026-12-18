@@ -1,7 +1,7 @@
 /**
- * @file Wave4EngineTests.cpp
- * @brief Wave 4 items 21–27: URL options, archive metadata, .lss legacy, platform services,
- *        legacy oracle, property inspector and list/tree parity.
+ * @file EngineRuntimeTests.cpp
+ * @brief Runtime and platform tests: launch options, versioned archives, legacy surface switches,
+ *        platform services, legacy material oracle, property model and label editing.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

@@ -36,6 +36,7 @@ enum class RejectReason : std::uint8_t {
 	SchemaMismatch = 2,
 	ServerFull = 3,
 	NotAccepting = 4,
+	Unauthorized = 5,
 };
 
 /**
@@ -97,6 +98,7 @@ struct Session::Impl {
 	SessionEvents* events = nullptr;       ///< Optional event sink.
 	NullCongestion defaultCongestion;      ///< Fallback pacing policy.
 	CongestionController* congestion = nullptr; ///< Active pacing policy.
+	SessionSecurity* security = nullptr;   ///< Optional datagram sealing/authentication seam.
 	std::unordered_map<PeerId, PeerState> peers; ///< Peer state by identity.
 	std::unordered_map<Endpoint, PeerId, EndpointHash> endpointToPeer; ///< Address lookup.
 	std::unordered_map<std::uint32_t, PeerId> tokenToPeer; ///< Token lookup.
@@ -116,6 +118,7 @@ struct Session::Impl {
 		  defaultCongestion(this->config.retransmissionTimeout),
 		  congestion(this->config.congestion != nullptr
 			? this->config.congestion : &defaultCongestion),
+		  security(this->config.security),
 		  randomState(this->config.handshakeSeed != 0
 			? this->config.handshakeSeed : 0x9E3779B97F4A7C15ull) {
 		receiveBuffer.resize(this->config.mtu);
@@ -240,24 +243,74 @@ struct Session::Impl {
 			lastError = NetError::ProtocolError;
 			return false;
 		}
-		if (!congestion->canSend(peer.id, packet.size(), now)) {
+		std::vector<std::byte> sealed;
+		std::span<const std::byte> wire(packet);
+		if (security != nullptr) {
+			NetError sealError = NetError::ProtocolError;
+			try {
+				sealError = security->seal(peer.id, peer.endpoint, wire, sealed);
+			} catch (...) {
+				sealError = NetError::ProtocolError;
+			}
+			if (sealError != NetError::None) {
+				lastError = sealError;
+				return false;
+			}
+			wire = sealed;
+		}
+		if (!congestion->canSend(peer.id, wire.size(), now)) {
 			lastError = NetError::ResourceExhausted;
 			return false;
 		}
-		const NetError error = transport.sendTo(peer.endpoint, packet);
+		const NetError error = transport.sendTo(peer.endpoint, wire);
 		if (error != NetError::None) {
 			lastError = error;
 			return false;
 		}
-		congestion->onSent(peer.id, packet.size(), now);
+		congestion->onSent(peer.id, wire.size(), now);
 		peer.lastHeartbeat = now;
 		if (reliable) {
+			// Retransmissions replay the exact bytes that went on the wire: resealing a nonce
+			// or re-encrypting could produce a different datagram than the one being acked.
+			std::vector<std::byte> stored = security != nullptr ? std::move(sealed)
+				: std::move(packet);
 			channel.pending.push_back(PendingPacket {
-				sequence, std::move(packet), payloadSize, userTag, now, 0
+				sequence, std::move(stored), payloadSize, userTag, now, 0
 			});
 		}
 		lastError = NetError::None;
 		return true;
+	}
+
+	/**
+	 * @brief Seals and sends one datagram that is not retained for retransmission.
+	 * @param peer Peer identity hint, or @ref InvalidPeer for a handshake rejection.
+	 * @param endpoint Destination endpoint.
+	 * @param packet Complete encoded datagram.
+	 * @param now Current time.
+	 * @return Status of the send.
+	 */
+	NetError sendUnreliable(PeerId peer, const Endpoint& endpoint,
+		std::span<const std::byte> packet, TimePoint now) {
+		(void)now;
+		std::vector<std::byte> sealed;
+		std::span<const std::byte> wire = packet;
+		if (security != nullptr) {
+			NetError sealError = NetError::ProtocolError;
+			try {
+				sealError = security->seal(peer, endpoint, packet, sealed);
+			} catch (...) {
+				sealError = NetError::ProtocolError;
+			}
+			if (sealError != NetError::None) {
+				lastError = sealError;
+				return sealError;
+			}
+			wire = sealed;
+		}
+		const NetError error = transport.sendTo(endpoint, wire);
+		if (error != NetError::None) lastError = error;
+		return error;
 	}
 
 
@@ -268,15 +321,13 @@ struct Session::Impl {
 	 * @param now Current time (unused; kept for symmetry).
 	 */
 	void sendReject(const Endpoint& endpoint, RejectReason reason, TimePoint now) {
-		(void)now;
 		PacketHeader header;
 		header.type = PacketType::ConnectReject;
 		header.token = 0;
 		const std::array<std::byte, 1> payload { std::byte { static_cast<std::uint8_t>(reason) } };
 		const std::vector<std::byte> packet = encodePacket(header, nullptr, payload);
 		if (packet.empty()) return;
-		const NetError error = transport.sendTo(endpoint, packet);
-		if (error != NetError::None) lastError = error;
+		(void)sendUnreliable(InvalidPeer, endpoint, packet, now);
 	}
 
 	/**
@@ -567,6 +618,18 @@ struct Session::Impl {
 
 		const PeerId id = nextPeerId++;
 		const std::uint32_t token = makeToken();
+		if (security != nullptr) {
+			bool authorized = false;
+			try {
+				authorized = security->authenticate(id, source, now);
+			} catch (...) {
+				authorized = false;
+			}
+			if (!authorized) {
+				sendReject(source, RejectReason::Unauthorized, now);
+				return;
+			}
+		}
 		PeerState peer = makePeer(id, source, token, SessionState::Connected, now);
 		peer.clientNonce = request.clientNonce;
 		peers.emplace(id, std::move(peer));
@@ -602,6 +665,19 @@ struct Session::Impl {
 		}
 
 		PeerState& peer = iterator->second;
+		if (security != nullptr) {
+			bool authorized = false;
+			try {
+				authorized = security->authenticate(peer.id, source, now);
+			} catch (...) {
+				authorized = false;
+			}
+			if (!authorized) {
+				lastError = NetError::Unauthorized;
+				removePeer(peer.id, NetError::Unauthorized);
+				return;
+			}
+		}
 		peer.token = header.token;
 		peer.state = SessionState::Connected;
 		peer.lastReceived = now;
@@ -650,6 +726,13 @@ struct Session::Impl {
 				fragment = fragments.erase(fragment);
 			} else {
 				++fragment;
+			}
+		}
+		if (security != nullptr) {
+			try {
+				security->onPeerRemoved(peer, endpoint);
+			} catch (...) {
+				// Key release is best-effort on a teardown path.
 			}
 		}
 		peers.erase(iterator);
@@ -870,8 +953,19 @@ struct Session::Impl {
 				}
 				break;
 			}
-			handleDatagram(std::span<const std::byte>(receiveBuffer.data(), received->size),
-				received->source, now);
+			std::span<const std::byte> datagram(receiveBuffer.data(), received->size);
+			std::vector<std::byte> plaintext;
+			if (security != nullptr) {
+				NetError openError = NetError::ProtocolError;
+				try {
+					openError = security->open(received->source, datagram, plaintext);
+				} catch (...) {
+					openError = NetError::ProtocolError;
+				}
+				if (openError != NetError::None) continue; // a forged/rejected datagram looks like silence
+				datagram = plaintext;
+			}
+			handleDatagram(datagram, received->source, now);
 		}
 	}
 };
@@ -953,6 +1047,11 @@ void Session::flush(TimePoint now) { impl->flush(now); }
 
 void Session::setEvents(SessionEvents* events) { impl->events = events; }
 
+void Session::setSecurity(SessionSecurity* security) {
+	impl->security = security;
+	impl->config.security = security;
+}
+
 SessionState Session::state() const {
 	bool connecting = false;
 	for (const auto& entry : impl->peers) {
@@ -977,6 +1076,15 @@ NetError Session::lastError() const { return impl->lastError; }
 const SessionConfig& Session::config() const { return impl->config; }
 
 void Session::reset() {
+	if (impl->security != nullptr) {
+		for (const auto& entry : impl->peers) {
+			try {
+				impl->security->onPeerRemoved(entry.first, entry.second.endpoint);
+			} catch (...) {
+				// Best effort on a reset path.
+			}
+		}
+	}
 	impl->peers.clear();
 	impl->endpointToPeer.clear();
 	impl->tokenToPeer.clear();

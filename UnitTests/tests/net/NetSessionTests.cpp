@@ -9,9 +9,11 @@
  */
 #include <catch2/catch_test_macros.hpp>
 #include <Elvavena/Net/ElvLoopbackTransport.hpp>
+#include <Elvavena/Net/ElvNetSecurity.hpp>
 #include <Elvavena/Net/ElvNetSession.hpp>
 #include <Elvavena/Net/ElvNetTypes.hpp>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -336,5 +338,124 @@ TEST_CASE("Send validates channel, payload size and connection state", "[net][se
 	options.channel = 31;
 	CHECK(client.send(1, std::span<const std::byte>(payload).first(1), options, now)
 		== NetError::Unsupported);
+}
+
+namespace {
+
+/** @brief Test security seam that marks and XOR-obfuscates every datagram. */
+struct XorSessionSecurity final : Elv::Net::SessionSecurity {
+	bool allow = true;          ///< Result of `authenticate`.
+	int authenticated = 0;      ///< Number of handshake authorization calls.
+	int sealed = 0;             ///< Number of outgoing datagrams.
+	int opened = 0;             ///< Number of incoming datagrams.
+	int removed = 0;            ///< Number of peer-removal callbacks.
+
+	bool authenticate(PeerId, const Endpoint&, TimePoint) override {
+		++authenticated;
+		return allow;
+	}
+
+	NetError seal(PeerId, const Endpoint&, std::span<const std::byte> plaintext,
+		std::vector<std::byte>& output) override {
+		++sealed;
+		output.resize(plaintext.size() + 1);
+		output[0] = std::byte { 0xA5 };
+		for (std::size_t index = 0; index < plaintext.size(); ++index) {
+			output[index + 1] = std::byte { static_cast<unsigned char>(
+				std::to_integer<unsigned char>(plaintext[index]) ^ 0x5Au) };
+		}
+		return NetError::None;
+	}
+
+	NetError open(const Endpoint&, std::span<const std::byte> ciphertext,
+		std::vector<std::byte>& plaintext) override {
+		++opened;
+		if (ciphertext.empty() || ciphertext[0] != std::byte { 0xA5 }) {
+			return NetError::Unauthorized;
+		}
+		plaintext.resize(ciphertext.size() - 1);
+		for (std::size_t index = 1; index < ciphertext.size(); ++index) {
+			plaintext[index - 1] = std::byte { static_cast<unsigned char>(
+				std::to_integer<unsigned char>(ciphertext[index]) ^ 0x5Au) };
+		}
+		return NetError::None;
+	}
+
+	void onPeerRemoved(PeerId, const Endpoint&) override { ++removed; }
+};
+
+} // namespace
+
+TEST_CASE("Session security seam seals, opens and authenticates every datagram",
+	"[net][session][security]")
+{
+	XorSessionSecurity security;
+	LoopbackNetwork network(makeWireConfig(5ms));
+	LoopbackTransport serverTransport(network);
+	LoopbackTransport clientTransport(network);
+	SessionConfig config = makeSessionConfig();
+	config.security = &security;
+	Session server(serverTransport, config);
+	Session client(clientTransport, config);
+	RecordingEvents serverEvents;
+	server.setEvents(&serverEvents);
+
+	TimePoint now {};
+	REQUIRE(client.connect(*serverTransport.localEndpoint(), now) == NetError::None);
+	pump(network, server, client, now, 5ms, 40);
+	REQUIRE(client.state() == SessionState::Connected);
+	REQUIRE(server.state() == SessionState::Connected);
+	CHECK(security.authenticated >= 2);
+	CHECK(security.sealed > 0);
+	CHECK(security.opened > 0);
+
+	// A forged datagram that fails the seam's open step looks like silence.
+	LoopbackTransport outsider(network);
+	const std::array<std::byte, 4> garbage {
+		std::byte { 0x11 }, std::byte { 0x22 }, std::byte { 0x33 }, std::byte { 0x44 }
+	};
+	REQUIRE(outsider.sendTo(*serverTransport.localEndpoint(), garbage) == NetError::None);
+	pump(network, server, client, now, 5ms, 10);
+	CHECK(server.state() == SessionState::Connected);
+
+	const std::vector<std::byte> payload {
+		std::byte { 0x10 }, std::byte { 0x20 }, std::byte { 0x30 }, std::byte { 0x40 }
+	};
+	SendOptions options;
+	options.channel = 0;
+	options.userTag = 77;
+	REQUIRE(client.send(1, payload, options, now) == NetError::None);
+	pump(network, server, client, now, 5ms, 20);
+	REQUIRE(serverEvents.received.size() == 1);
+	CHECK(serverEvents.received[0] == payload);
+	CHECK(serverEvents.channels[0] == 0);
+
+	client.disconnect(1, now);
+	pump(network, server, client, now, 5ms, 10);
+	CHECK(security.removed >= 1);
+}
+
+TEST_CASE("Session security can reject a handshake and release peer state",
+	"[net][session][security]")
+{
+	XorSessionSecurity serverSecurity;
+	serverSecurity.allow = false;
+	XorSessionSecurity clientSecurity;
+	LoopbackNetwork network(makeWireConfig(5ms));
+	LoopbackTransport serverTransport(network);
+	LoopbackTransport clientTransport(network);
+	SessionConfig serverConfig = makeSessionConfig();
+	serverConfig.security = &serverSecurity;
+	SessionConfig clientConfig = makeSessionConfig();
+	clientConfig.security = &clientSecurity;
+	Session server(serverTransport, serverConfig);
+	Session client(clientTransport, clientConfig);
+
+	TimePoint now {};
+	REQUIRE(client.connect(*serverTransport.localEndpoint(), now) == NetError::None);
+	pump(network, server, client, now, 5ms, 40);
+	CHECK(serverSecurity.authenticated == 1);
+	CHECK(server.peerCount() == 0);
+	CHECK(client.state() == SessionState::Disconnected);
 }
 

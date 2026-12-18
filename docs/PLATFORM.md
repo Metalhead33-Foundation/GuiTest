@@ -10,7 +10,7 @@ Two different kernel models are intentionally kept separate:
 
 | Model | Linux | Windows | Elvavena seam | Euphemy wrapper |
 |---|---|---|---|---|
-| Readiness: "which handle is ready?" | epoll / kqueue | WSAPoll | `Elv::Io::EventPoller` | `EpollPoller`, `KqueuePoller`, `WSAPollPoller`, `createEventPoller()` |
+| Readiness: "which handle is ready?" | epoll / kqueue / `select` | WSAPoll | `Elv::Io::EventPoller` | `EpollPoller`, `KqueuePoller`, `WSAPollPoller`, `SelectPoller`, `createEventPoller()` |
 | Completion: "this operation finished, here is its result" | io_uring | IOCP | `Elv::Io::AsyncCompletion` | `IoUring`, `Iocp` |
 | Control-thread wakeup | eventfd / pipe | loopback UDP pair | `Elv::Io::EventLoopWakeup` | `WakeupEvent`, `createWakeupEvent()` |
 
@@ -28,8 +28,12 @@ an empty optional means infinite and zero means a non-blocking poll.
 `EpollPoller` supports level/edge/one-shot registrations and maps epoll flags back
 to the abstract mask. `KqueuePoller` maps the read/write filters to the same mask
 and uses `EV_CLEAR`/`EV_ONESHOT`. `WSAPollPoller` supports sockets only; file and
-pipe HANDLEs need IOCP. `createEventPoller()` selects epoll on Linux, kqueue on
-Apple/BSD and WSAPoll on Windows, and returns `nullptr` when a backend is unavailable.
+pipe HANDLEs need IOCP. `SelectPoller` is the portable `select(2)` floor: it enforces
+the `FD_SETSIZE` handle range and level-triggered semantics, and is the fallback when
+the preferred backend cannot be created. `createEventPoller(Auto)` selects epoll on
+Linux, kqueue on Apple/BSD and WSAPoll on Windows, then falls back to `select`
+(`Auto` always yields a poller); an explicit backend request is answered literally and
+returns `nullptr` when unavailable.
 
 A signal that interrupts the wait is reported as *zero events*, not as an error, on
 every backend (`EINTR` on POSIX, `WSAEINTR` on Windows). A loop that also services
@@ -122,8 +126,8 @@ and state-cursor logic.
 ## Not yet done
 
 - WSAPoll, IOCP and kqueue are compiled but not exercised by Linux CI, and
-  `.github/workflows/platform-ci.yml` has never run. The io_uring tests skip
-  cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
+  `.github/workflows/platform-ci.yml` has never run on a Windows or BSD host. The io_uring
+  tests skip cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
   rings, and the SQPOLL case skips where the kernel does not permit it.
 - io_uring is a wrapper, not a liburing binding: it covers the operations this tree
   needs, in this tree's terms (`FutexDomain`, `AsyncCompletion`), and an opcode that

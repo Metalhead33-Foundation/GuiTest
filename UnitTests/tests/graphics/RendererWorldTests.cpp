@@ -1,7 +1,7 @@
 /**
- * @file Wave4Tests.cpp
- * @brief Wave 4 seams: GPU culling, large worlds, atmosphere, FFT ocean, probe updates, decals,
- *        detail texturing and Bézier tessellation.
+ * @file RendererWorldTests.cpp
+ * @brief Renderer world tests: GPU culling, large worlds, atmosphere, FFT ocean, probe updates,
+ *        decals, detail texturing and Bézier tessellation.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

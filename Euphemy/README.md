@@ -47,25 +47,29 @@ and compiled translation units. The gaps are listed at the end of this file.
 
 | Header | Contents |
 |---|---|
-| `EuphUdpTransport.hpp` | `UdpTransport` implements `Elv::Net::DatagramTransport` over `Euph::Io::Socket`: unbound client sockets, server bind with ephemeral ports, non-blocking receive and `resolve`/`localEndpoint`. This is the bridge between Elvavena's session layer and the OS |
-| `EuphHttpClient.hpp` / `.cpp` | Minimal blocking HTTP client over TCP or connected UDP; one socket per request, `Content-Length` framing, sync result and executor-friendly `requestAsync`, `Signal<HttpFailure>` |
-| `EuphHttpServer.hpp` / `.cpp` | Minimal TCP/UDP server scaffold; bind/listen, read one request, delegate to a pure-virtual `HttpRequestHandler`, serialize the response and close |
-| `EuphHttpConnection.hpp` / `.cpp` | Shared blocking socket read/write helpers with timeout configuration and HTTP parser progress |
+| `EuphUdpTransport.hpp` | `UdpTransport` implements `Elv::Net::DatagramTransport` over `Euph::Io::Socket`: unbound client sockets, server bind with ephemeral ports, non-blocking receive and `resolve`/`localEndpoint`, plus `UdpSecurityPolicy` (`handshake`/`seal`/`open`) as the transport-level datagram protection seam |
+| `EuphHttpClient.hpp` / `.cpp` | Minimal blocking HTTP client over TCP or connected UDP; one socket per request, `Content-Length` framing, sync result and executor-friendly `requestAsync`, `Signal<HttpFailure>`, and `HttpClientOptions` `transport`/`bodyCodec` seams |
+| `EuphHttpServer.hpp` / `.cpp` | Minimal TCP/UDP server scaffold; bind/listen, read one request, delegate to a pure-virtual `HttpRequestHandler`, serialize the response and close; `HttpServerHooks` (`onConnection`, `upgradeConnection`, `decodeRequest`, `authorise`, `decorateResponse`, `keepAlive`) plus `HttpServerOptions::bodyCodec` |
+| `EuphHttpConnection.hpp` / `.cpp` | Shared blocking read/write helpers over any `Elv::Io::Device` (socket or upgraded stream), timeout configuration and HTTP parser progress |
 
 The transport is intentionally thin. Protocol state (reliability, fragmentation,
-heartbeats) lives in `Elvavena/Net/ElvNetSession.*`; encryption/authentication and NAT
-traversal are not part of this adapter. The HTTP layer is likewise deliberately
-minimal: no routing, TLS, chunked encoding, keep-alive, JSON serialization or
-automatic body interpretation. Subclass `HttpRequestHandler` for application policy.
+heartbeats) lives in `Elvavena/Net/ElvNetSession.*`; session encryption/authentication
+and NAT traversal are seams there (`ElvNetSecurity.hpp`, `ElvNetNatTraversal.hpp`), with
+concrete ciphers/key agreement/STUN-TURN-ICE belonging to this module or the embedder.
+The HTTP layer is likewise minimal by default: routing, TLS, chunked encoding, keep-alive,
+JSON serialization and automatic body interpretation are extension points rather than
+built-ins (`HttpBodyCodec`, `HttpServerHooks`, `HttpClientOptions::transport`,
+`HttpRequestHandler`).
 
 ### `Platform/` - event pollers and completion wrappers
 
 | Header | Contents |
 |---|---|
-| `EuphEventPollerFactory.hpp` | `createEventPoller()` selects epoll on Linux, kqueue on Apple/BSD and WSAPoll on Windows; returns null when unavailable. `createIoUringIfAvailable()` gives a runtime fallback, and `createPollingEventLoop()` wires a native poller + wakeup |
+| `EuphEventPollerFactory.hpp` | `createEventPoller()` selects epoll on Linux, kqueue on Apple/BSD and WSAPoll on Windows, falling back to `select(2)` when the preferred backend cannot be created; an explicit backend request is answered literally. `selectAsyncIoBackend()` and `createIoThreadPool()` give the completion fallback, and `createPollingEventLoop()` wires a native poller + wakeup |
 | `EuphEpollPoller.hpp` / `.cpp` | `EpollPoller` implements `Elv::Io::EventPoller`: add/modify/remove, level/edge/one-shot flags, poll timeout and event-token mapping |
 | `EuphKqueuePoller.hpp` / `.cpp` | `KqueuePoller` maps read/write filters, `EV_CLEAR`/`EV_ONESHOT` and EOF/error flags to the same seam; unavailable stub elsewhere |
 | `EuphWSAPollPoller.hpp` / `.cpp` | `WSAPollPoller` implements the same seam for Windows sockets; non-Windows builds provide an unavailable stub |
+| `EuphSelectPoller.hpp` / `.cpp` | `SelectPoller` is the portable `select(2)` fallback (level-triggered, `FD_SETSIZE` handle limit); `Auto` uses it when the preferred backend cannot be created |
 | `EuphEventLoopWakeup.hpp` / `.cpp` | `WakeupEvent` uses eventfd/pipe on POSIX and a loopback UDP pair on Windows; `createWakeupEvent()` returns null when unsupported |
 | `EuphIoUring.hpp` / `.cpp` | `IoUring` RAII wrapper over liburing: NOP/read/write/accept/connect/poll/timeout, registered fixed buffers, batched completion wait and runtime availability probe. Compiled only against liburing when detected; otherwise stubbed with `-ENOSYS` |
 | `EuphIocp.hpp` / `.cpp` | `Iocp` RAII wrapper over Windows I/O completion ports: associate handles, post packets, batched wait. Overlapped accept/connect/send/receive are caller-submitted operations delivered through the port |
@@ -74,8 +78,8 @@ automatic body interpretation. Subclass `HttpRequestHandler` for application pol
 (one record per submitted operation). They are separate because forcing a completion
 API into a readiness interface loses the operation result and buffer ownership model.
 `liburing` is optional in the qmake project; Docker, Android and ChromeOS can also
-disable `io_uring_setup` at runtime, so callers must fall back to epoll/WSAPoll for
-readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
+disable `io_uring_setup` at runtime, so callers must fall back to epoll/kqueue/WSAPoll/`select`
+for readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 
 ### `Media/Image/` - image containers and codecs
 
@@ -180,16 +184,19 @@ until someone knows why:
 - **The HTTP client/server stay one-request-per-connection by default.** TLS, chunked transfer,
   routing and automatic serialization are not there, and production-facing services belong behind
   a reverse proxy. What *is* there are the seams an application needs to supply them:
-  `HttpServerHooks` (`onConnection` for a TLS upgrade, `decodeRequest` for URL decoding,
-  `authorise` for early rejection, `decorateResponse` for compression/CORS, `keepAlive` for
-  connection reuse) and `HttpClientOptions::transport`, which replaces the socket with any
-  request-in/response-out function - a TLS connection, a proxy, or a test shim.
+  `HttpServerHooks` (`onConnection` for preflight, `upgradeConnection` for replacing the socket
+  with a `Device` such as a TLS stream, `decodeRequest` for URL decoding, `authorise` for early
+  rejection, `decorateResponse` for compression/CORS, `keepAlive` for connection reuse),
+  `HttpBodyCodec` for chunked/compressed/JSON bodies on either side, and
+  `HttpClientOptions::transport`, which replaces the socket with any request-in/response-out
+  function - a TLS connection, a proxy, or a test shim.
 - **`UdpTransport` is plaintext by default.** Authentication and encryption are a layer above the
   transport, not inside it, because DTLS and game-level handshakes have to agree with *their* peer
   about keys and rekeying. `UdpSecurityPolicy` is that layer's seam: `handshake` runs once from
   `beginSession()`, `seal` rewrites an outgoing datagram, and `open` returns `std::nullopt` for
-  anything that fails its tag or replay check, which the transport then drops silently. The
-  Elvavena session token remains an identity hint, never a security mechanism.
+  anything that fails its tag or replay check, which the transport then drops silently.
+  Elvavena's `SessionSecurity` is the equivalent per-peer seam for any `DatagramTransport`; the
+  session token itself remains an identity hint, never a security mechanism.
 
 ## Asynchronous I/O: three answers to the same question
 

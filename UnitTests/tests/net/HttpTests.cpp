@@ -3,6 +3,7 @@
  * @brief Minimal HTTP parser, client and server tests.
  */
 #include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Io/ElvIoDevice.hpp>
 #include <Elvavena/Net/ElvHttp.hpp>
 #include <Elvavena/Util/Concurrency/ElvEventLoop.hpp>
 #include <Euphemy/Io/EuphSocket.hpp>
@@ -13,6 +14,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -36,6 +39,103 @@ public:
 std::string portString(std::uint16_t port) {
 	return std::to_string(port);
 }
+
+/** @brief Small chunked-transfer codec used to prove the body-codec extension slot. */
+Elv::Net::HttpBodyCodec makeChunkedCodec() {
+	Elv::Net::HttpBodyCodec codec;
+	codec.encode = [](HttpHeaders& headers, std::string& body) {
+		removeHeader(headers, "Content-Length");
+		setHeader(headers, "Transfer-Encoding", "chunked");
+		std::string framed;
+		if (!body.empty()) {
+			std::ostringstream size;
+			size << std::hex << body.size();
+			framed.append(size.str()).append("\r\n").append(body).append("\r\n");
+		}
+		framed.append("0\r\n\r\n");
+		body = std::move(framed);
+	};
+	codec.decode = [](std::string_view data, const HttpHeaders&, const HttpLimits& limits,
+		std::string& body, std::size_t& consumed, HttpError& error) -> HttpParseStatus {
+		std::size_t position = 0;
+		std::string decoded;
+		for (;;) {
+			const std::size_t lineEnd = data.find("\r\n", position);
+			if (lineEnd == std::string_view::npos) return HttpParseStatus::Incomplete;
+			const std::string_view line = data.substr(position, lineEnd - position);
+			if (line.empty()) {
+				error = HttpError::InvalidHeader;
+				return HttpParseStatus::Error;
+			}
+			std::size_t chunkSize = 0;
+			for (const char digit : line) {
+				std::size_t value = 0;
+				if (digit >= '0' && digit <= '9') value = static_cast<std::size_t>(digit - '0');
+				else if (digit >= 'a' && digit <= 'f') value = static_cast<std::size_t>(digit - 'a' + 10);
+				else if (digit >= 'A' && digit <= 'F') value = static_cast<std::size_t>(digit - 'A' + 10);
+				else {
+					error = HttpError::InvalidHeader;
+					return HttpParseStatus::Error;
+				}
+				chunkSize = chunkSize * 16 + value;
+				if (chunkSize > limits.maxBodyBytes) {
+					error = HttpError::BodyTooLarge;
+					return HttpParseStatus::Error;
+				}
+			}
+			position = lineEnd + 2;
+			if (chunkSize == 0) {
+				if (data.size() < position + 2) return HttpParseStatus::Incomplete;
+				if (data.substr(position, 2) != "\r\n") {
+					error = HttpError::InvalidHeader;
+					return HttpParseStatus::Error;
+				}
+				position += 2;
+				body = std::move(decoded);
+				consumed = position;
+				return HttpParseStatus::Ok;
+			}
+			if (data.size() < position + chunkSize + 2) return HttpParseStatus::Incomplete;
+			decoded.append(data.substr(position, chunkSize));
+			position += chunkSize;
+			if (data.substr(position, 2) != "\r\n") {
+				error = HttpError::InvalidHeader;
+				return HttpParseStatus::Error;
+			}
+			position += 2;
+			if (decoded.size() > limits.maxBodyBytes) {
+				error = HttpError::BodyTooLarge;
+				return HttpParseStatus::Error;
+			}
+		}
+	};
+	return codec;
+}
+
+/** @brief Pass-through device used to prove the server's connection upgrade seam. */
+class SocketDeviceAdapter final : public Elv::Io::Device {
+public:
+	explicit SocketDeviceAdapter(Euph::Io::Socket& socket) : socket_(socket) {}
+
+	std::size_t read(void* buffer, std::size_t size, std::size_t count) override {
+		return socket_.read(buffer, size, count);
+	}
+
+	std::size_t write(const void* buffer, std::size_t size, std::size_t count) override {
+		return socket_.write(buffer, size, count);
+	}
+
+	int seek(long, Elv::Io::SeekOrigin) override { return -1; }
+	long tell() override { return 0; }
+	std::size_t size() override { return 0; }
+	bool eof() override { return false; }
+	Elv::Io::Mode getMode() const override { return Elv::Io::Mode::READ_WRITE; }
+	bool flush() override { return socket_.flush(); }
+	bool isValid() const override { return socket_.isValid(); }
+
+private:
+	Euph::Io::Socket& socket_;
+};
 
 } // namespace
 
@@ -332,6 +432,89 @@ TEST_CASE("An authorise hook can answer without the handler", "[http][hooks]")
 	REQUIRE(result.ok);
 	CHECK(result.response.statusCode == 401);
 	CHECK(result.response.body == "no key");
+}
+
+TEST_CASE("HTTP body codec extension supports chunked transfer", "[http][codec]")
+{
+	const Elv::Net::HttpBodyCodec codec = makeChunkedCodec();
+	HttpRequest request;
+	request.method = HttpMethod::Post;
+	request.target = "/chunked";
+	request.body = "hello chunked";
+	const std::string wire = serializeRequest(request, &codec);
+	CHECK(wire.find("Transfer-Encoding: chunked\r\n") != std::string::npos);
+	CHECK(wire.find("Content-Length") == std::string::npos);
+
+	HttpRequest parsed;
+	HttpParseResult result;
+	HttpParser::parseRequest(wire, parsed, result, {}, &codec);
+	REQUIRE(result.status == HttpParseStatus::Ok);
+	CHECK(parsed.body == "hello chunked");
+	CHECK(result.consumed == wire.size());
+
+	// Without a codec the parser still refuses chunked transfer instead of guessing.
+	HttpParser::parseRequest(wire, parsed, result);
+	CHECK(result.status == HttpParseStatus::Error);
+	CHECK(result.error == HttpError::UnsupportedTransfer);
+}
+
+TEST_CASE("HTTP client and server exchange chunked bodies through a body codec",
+	"[http][codec][socket]")
+{
+	EchoHandler handler;
+	Euph::Net::HttpServerOptions serverOptions;
+	serverOptions.bodyCodec = makeChunkedCodec();
+	Euph::Net::HttpServer server("127.0.0.1", "0", handler, serverOptions);
+	REQUIRE(server.start());
+	const auto port = server.localPort();
+	REQUIRE(port.has_value());
+	std::thread serving([&server] { (void)server.serveOne(); });
+
+	Euph::Net::HttpClientOptions clientOptions;
+	clientOptions.bodyCodec = makeChunkedCodec();
+	Euph::Net::HttpClient client("127.0.0.1", portString(*port), clientOptions);
+	HttpRequest request;
+	request.method = HttpMethod::Post;
+	request.target = "/chunked";
+	request.body = "chunked over tcp";
+	const Euph::Net::HttpResult result = client.request(request);
+	serving.join();
+	server.stop();
+
+	REQUIRE(result.ok);
+	CHECK(headerValue(result.response.headers, "Transfer-Encoding") == "chunked");
+	CHECK(result.response.body == "chunked over tcp");
+}
+
+TEST_CASE("Server upgrade hook replaces the socket with a device", "[http][hooks][socket]")
+{
+	EchoHandler handler;
+	Euph::Net::HttpServer server("127.0.0.1", "0", handler);
+	REQUIRE(server.start());
+	const auto port = server.localPort();
+	REQUIRE(port.has_value());
+
+	std::atomic<bool> upgraded { false };
+	Euph::Net::HttpServerHooks hooks;
+	hooks.upgradeConnection = [&upgraded](Euph::Io::Socket& socket)
+		-> std::unique_ptr<Elv::Io::Device> {
+		upgraded.store(true);
+		return std::make_unique<SocketDeviceAdapter>(socket);
+	};
+	server.setHooks(std::move(hooks));
+	std::thread serving([&server] { (void)server.serveOne(); });
+
+	Euph::Net::HttpClient client("127.0.0.1", portString(*port));
+	HttpRequest request;
+	request.method = HttpMethod::Get;
+	request.target = "/upgraded";
+	const Euph::Net::HttpResult result = client.request(request);
+	serving.join();
+	server.stop();
+
+	CHECK(upgraded.load());
+	REQUIRE(result.ok);
+	CHECK(result.response.body == "ok");
 }
 
 TEST_CASE("Keep-alive serves two pipelined requests on one connection", "[http][hooks]")

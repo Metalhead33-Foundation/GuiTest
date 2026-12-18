@@ -12,11 +12,13 @@
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Euphemy/Io/EuphSocket.hpp>
 #include <Euphemy/Net/EuphHttpConnection.hpp>
+#include <Elvavena/Io/ElvIoDevice.hpp>
 #include <Elvavena/Net/ElvHttp.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <atomic>
 #include <functional>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -30,6 +32,13 @@ struct HttpServerOptions {
 	int backlog = 16;                                          ///< TCP listen backlog.
 	std::chrono::milliseconds requestTimeout { 5000 };          ///< I/O timeout.
 	Elv::Net::HttpLimits limits {};                             ///< Parser limits.
+	/**
+	 * @brief Optional body codec for request parsing and response serialization.
+	 *
+	 * Install `encode`/`decode` callbacks to support chunked transfer encoding,
+	 * compression or an application JSON body without subclassing the server.
+	 */
+	Elv::Net::HttpBodyCodec bodyCodec {};
 };
 
 /**
@@ -60,7 +69,8 @@ public:
  *
  * | Hook | When | What it is for |
  * |---|---|---|
- * | `onConnection` | after accept, before parsing | TLS upgrade, access control, logging |
+ * | `onConnection` | after accept, before parsing | TLS preflight, access control, logging |
+ * | `upgradeConnection` | after `onConnection`, before parsing | replacing the socket with a `Device` such as a TLS stream |
  * | `decodeRequest` | after parse | URL decoding, header normalisation, path rewriting |
  * | `authorise` | before the handler | rejecting early with a complete response (401, redirect) |
  * | `decorateResponse` | after the handler | CORS, compression, extra headers |
@@ -73,6 +83,13 @@ public:
 struct MH_EUPH_API HttpServerHooks {
 	/// Called with the accepted socket. Return false to drop the connection unread.
 	std::function<bool(Io::Socket&)> onConnection;
+	/**
+	 * @brief Returns an owning stream that replaces the accepted socket.
+	 *
+	 * Install this to wrap the socket in TLS or another `Elv::Io::Device`. Returning null or an
+	 * invalid device drops the connection instead of silently falling back to plaintext.
+	 */
+	std::function<std::unique_ptr<Elv::Io::Device>(Io::Socket&)> upgradeConnection;
 	/// Called with the parsed request, may rewrite it in place.
 	std::function<void(Elv::Net::HttpRequest&)> decodeRequest;
 	/// Called before the handler; a returned response short-circuits handling.
@@ -144,7 +161,7 @@ public:
 private:
 	[[nodiscard]] bool serveTcp();
 	[[nodiscard]] bool serveUdp();
-	[[nodiscard]] bool sendError(Io::Socket& socket, Elv::Net::HttpError error,
+	[[nodiscard]] bool sendError(Elv::Io::Device& stream, Elv::Net::HttpError error,
 		std::string message);
 	[[nodiscard]] static Elv::Net::HttpResponse makeErrorResponse(Elv::Net::HttpError error,
 		std::string message);

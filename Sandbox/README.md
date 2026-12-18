@@ -957,7 +957,7 @@ here - the reproducible round-trip coverage lives in `UnitTests`.
 
 ## GPU capture smoke scripts
 
-The `scripts/gpu-*.json` files are headless capture templates for the Wave 5 renderer closures:
+The `scripts/gpu-*.json` files are headless capture templates for the advanced renderer passes:
 `gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json` and
 `gpu-ssr-detail.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
 `quit`) and write a PNG capture under the run's output directory. Run them without touching the

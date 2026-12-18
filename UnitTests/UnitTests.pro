@@ -467,8 +467,8 @@ SOURCES += \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \
     tests/graphics/TransmissionTests.cpp \
-    tests/graphics/Wave3Tests.cpp \
-    tests/graphics/Wave4Tests.cpp \
+    tests/graphics/RendererEffectsTests.cpp \
+    tests/graphics/RendererWorldTests.cpp \
     tests/graphics/materials/ProceduralMaterialGpuTests.cpp \
     tests/graphics/materials/IconGpuTests.cpp \
     tests/graphics/RenderTargetTests.cpp \
@@ -486,11 +486,11 @@ SOURCES += \
     tests/elvavena/FixedPointStringTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
-    tests/graphics/Wave2Tests.cpp \
-    tests/Wave3EngineTests.cpp \
-    tests/Wave4EngineTests.cpp \
-    tests/Wave5EngineTests.cpp \
-    tests/Wave5RendererTests.cpp \
+    tests/graphics/RendererGeometryTests.cpp \
+    tests/EngineServicesTests.cpp \
+    tests/EngineRuntimeTests.cpp \
+    tests/EditorRuntimeTests.cpp \
+    tests/RendererAdvancedTests.cpp \
     tests/graphics/FrameGraphTests.cpp \
     tests/kaldi/FormatTranslationTests.cpp \
     tests/gui/widgets/GuiGroupBoxTests.cpp \

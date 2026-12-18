@@ -56,12 +56,14 @@ HEADERS += \
     Net/ElvNetInterpolation.hpp \
     Net/ElvNetInterest.hpp \
     Net/ElvNetLockstep.hpp \
+    Net/ElvNetNatTraversal.hpp \
     Net/ElvNetPrediction.hpp \
     Net/ElvNetProtocol.hpp \
     Net/ElvNetReplicationPipeline.hpp \
     Net/ElvNetReplicationRegistry.hpp \
     Net/ElvNetReplicationSchema.hpp \
     Net/ElvNetRpc.hpp \
+    Net/ElvNetSecurity.hpp \
     Net/ElvNetReplicationPolicy.hpp \
     Util/Runtime/ElvLogging.hpp \
     Util/Runtime/ElvLaunchOptions.hpp \

@@ -159,16 +159,16 @@ Three input facilities landed together, because each one needs the other two to 
   in `WindowState`. The OS adapters (Win32 `EnableWindow`/`GWLP_HWNDPARENT`, X11
   `WM_TRANSIENT_FOR` plus grab, Cocoa sheets/modal sessions) are deferred.
 
-## Wave 4 additions
+## Platform service additions
 
 - `Platform/SphPlatformServices.hpp` / `.cpp`: `PlatformServices` contract (monitors/work areas, power status, tray items, native dialog requests/results), `NullPlatformServices` recording implementation, and placement helpers `monitorForPoint`, `fitsInWorkArea`, `placeInWorkArea`; `[sepha][platform]`.
 
-## Wave 5 additions
+## Adapter and accessibility additions
 
 - `Access/SphAtSpi.*`: transport-neutral AT-SPI roles/states/object paths, flat `AtSpiTree` validation, `AtSpiTransport` + `RecordingAtSpiTransport`, and `AtSpiServer` (children, roles, interfaces, actions/events); `[sepha][atspi]`.
 - `Platform/SphClipboard.*`: format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder; `[gui][richtext][a3]`.
 
-- Wave 5 adapters: `Platform/SphPlatformAdapters.*` (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list path codecs), `Window::clipboard()` / `Window::beginNativeDrag` seams with `NullWindow` recording implementations, `ClipboardFormatFileList`; `[sepha][platform][adapter]`.
+- Platform adapters: `Platform/SphPlatformAdapters.*` (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list path codecs), `Window::clipboard()` / `Window::beginNativeDrag` seams with `NullWindow` recording implementations, `ClipboardFormatFileList`; `[sepha][platform][adapter]`.
 
 - Native modal/owner adapters on the Linux backends: `X11Window` (`XSetTransientForHint`, `_NET_WM_STATE_MODAL`) and `XcbWindow` (`WM_TRANSIENT_FOR`, `_NET_WM_STATE_MODAL`) implement `setOwner`/`owner`/`setModal`/`isModal`.
 

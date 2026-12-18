@@ -1,7 +1,7 @@
 /**
- * @file Wave5EngineTests.cpp
- * @brief Wave 5 closures: A1-A7 (accessibility roles, AT-SPI model, validation sources, rich text,
- *        dispatcher/timers/context, property transactions, manifests, legacy pipeline state).
+ * @file EditorRuntimeTests.cpp
+ * @brief Editor and runtime contract tests: accessibility roles, AT-SPI model, validation sources,
+ *        rich text, dispatcher/timers/context, property transactions, manifests, legacy pipeline state.
  */
 #include <catch2/catch_approx.hpp>
 #include <stop_token>

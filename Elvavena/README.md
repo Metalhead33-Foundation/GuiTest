@@ -10,9 +10,9 @@ the dynamic-library and event-loop helpers, and the serialization primitives tha
 higher layers reuse instead of reimplementing.
 
 **Status: implemented, with the networking foundation through M4 + the M5 reference
-pipeline, the minimal HTTP core, and the platform I/O seam.** The library is usable
-today. It is a shared library with twelve compiled translation units; the rest of its
-surface is header-only.
+pipeline, the minimal HTTP core, the platform I/O seam, and the session security and
+NAT-traversal seams.** The library is usable today. It is a shared library with
+twenty-one compiled translation units; the rest of its surface is header-only.
 
 ## Build and consumption
 
@@ -24,11 +24,14 @@ surface is header-only.
 | Consumer hook | `include(Elvavena/Elvavena.pri)` adds the include path and `-lElvavena` |
 
 Compiled units: `Io/ElvDataSerializationSchema.cpp`, `Io/ElvIoDeviceProxy.cpp`,
-`Net/ElvHttp.cpp`, `Net/ElvNetReplicationSchema.cpp`, `Net/ElvNetSession.cpp`,
-`Util/Core/ElvDynamicLib.cpp`, `Util/Concurrency/ElvEventLoop.cpp`, `Util/Concurrency/ElvPollingEventLoop.cpp`,
-`Util/Math/ElvFrustum.cpp`, `Util/Core/ElvRng.cpp`, `Util/Concurrency/ElvThreadPool.cpp`, `Util/Serialization/ElvUuid.cpp`.
-Everything else is
-inline/template code in headers.
+`Io/ElvVersionedArchive.cpp`, `Io/ElvPackageManifest.cpp`, `Io/ElvPackageLinker.cpp`,
+`Net/ElvNetReplicationSchema.cpp`, `Net/ElvNetReplicationPolicy.cpp`, `Net/ElvNetSession.cpp`,
+`Net/ElvHttp.cpp`, `Input/ElvInputMapping.cpp`, `Util/Core/ElvDynamicLib.cpp`,
+`Util/Core/ElvRng.cpp`, `Util/Concurrency/ElvEventLoop.cpp`,
+`Util/Concurrency/ElvPollingEventLoop.cpp`, `Util/Concurrency/ElvThreadPool.cpp`,
+`Util/Math/ElvFrustum.cpp`, `Util/Runtime/ElvLogging.cpp`, `Util/Runtime/ElvLaunchOptions.cpp`,
+`Util/Runtime/ElvSettings.cpp`, `Util/Serialization/ElvUuid.cpp`, `Util/Serialization/r128.c`.
+Everything else is inline/template code in headers.
 
 ## Implemented
 
@@ -43,9 +46,12 @@ inline/template code in headers.
 | `ElvStreamBuffer.hpp` | `DeviceStreamBuffer<CharT, Traits>` - a `std::basic_streambuf` over one `Device`: buffered read/write with a putback area, device/stream seek synchronisation, `tellg()`/`tellp()` answered from `Device::tell()`, and bulk transfers that bypass the buffer. Only `char` is supported: a wider character type needs a transcoding layer, which a byte device cannot provide, so the template says so with a `static_assert` instead of misbehaving |
 | `ElvIoAsync.hpp` | `AsyncResult<T>`, `AsyncOperationCanceled`, and the `Async<Executor>` adapter (`read`, `write`, `seek`, `size`, `flush`, `readAll`, `*Then` callback variants, cancellation via `std::stop_token`) |
 | `ElvBitStream.hpp` | MSB-first `BitWriter`/`BitReader`: bit-packed integers, zig-zag signed values, LEB128 varints, IEEE-754 float/half fields, quantized floats, byte alignment, bounds/error state. Non-throwing and allocation-free; complements the byte-oriented `DataStream` |
-| `ElvEventPoller.hpp` | Portable readiness seam: `NativeHandle`, `EventMask`, `PollFlags`, `PollEvent`, and the abstract `EventPoller` (`add`/`modify`/`remove`/`wait`). epoll/kqueue/WSAPoll implementations live in Euphemy |
+| `ElvEventPoller.hpp` | Portable readiness seam: `NativeHandle`, `EventMask`, `PollFlags`, `PollEvent`, and the abstract `EventPoller` (`add`/`modify`/`remove`/`wait`). epoll/kqueue/WSAPoll implementations and the `select(2)` fallback (`SelectPoller`) live in Euphemy |
 | `ElvEventLoopWakeup.hpp` | Portable wakeup seam used by `PollingEventLoop`; concrete eventfd/pipe/socket-pair implementations live in Euphemy |
 | `ElvAsyncCompletion.hpp` | Backend-neutral `AsyncCompletion` record shared by io_uring and IOCP wrappers |
+| `ElvVersionedArchive.hpp` | `VersionedArchiveWriter`/`VersionedArchiveReader` with magic, format major/minor, package name, interned name table, dependencies (`name` + `version`), framed typed fields and `ArchiveStatus` error reporting; `[runtime][archive]` |
+| `ElvPackageManifest.hpp` | `PackageVersion`, `PackageDependency`, `PackageManifest`, `writePackageManifest`/`readPackageManifest`, semantic version parsing/ranges (`parsePackageVersion`, `versionInRange`) inside a `VersionedArchive`; `[runtime][manifest]` |
+| `ElvPackageLinker.hpp` | `PackageResolver` dependency-first resolution with missing/cycle/version diagnostics and `PackageLinker` field lookup; `[runtime][packagelink]` |
 
 ### `Net/` - transport-agnostic networking foundation
 
@@ -61,7 +67,9 @@ protocol and the interfaces; the OS socket implementation lives in Euphemy.
 | `ElvNetProtocol.hpp` | Packet header, handshake and fragment layouts; magic/version validation; bit-level encoding helpers |
 | `ElvNetFragment.hpp` | Bounded reassembly of one fragmented message |
 | `ElvNetCongestion.hpp` | `CongestionController` seam, `NullCongestion`, and a per-peer `FixedRateCongestion` token bucket |
-| `ElvNetSession.hpp` / `.cpp` | Poll-driven session: handshake with retry, per-channel reliability, ack windows, fragmentation, heartbeat/timeout, ack/loss tags, event sink. Owns no thread and no tick loop |
+| `ElvNetSession.hpp` / `.cpp` | Poll-driven session: handshake with retry, per-channel reliability, ack windows, fragmentation, heartbeat/timeout, ack/loss tags, event sink, and an optional `SessionSecurity*` seam for handshake authorization and datagram sealing. Owns no thread and no tick loop |
+| `ElvNetSecurity.hpp` | Abstract `SessionSecurity` seam (`authenticate`, `seal`, `open`, `onPeerRemoved`) for per-peer encryption/authentication without changing the session; concrete ciphers/key agreement live in Euphemy or the embedder |
+| `ElvNetNatTraversal.hpp` | Abstract `NatTraversal` seam (`discoverReflexive`, `allocateRelay`, `probeCandidate`) plus `NullNatTraversal`; concrete STUN/TURN/ICE services belong to Euphemy or the application |
 | `ElvNetClockSync.hpp` | `ClockSample`, EWMA `ClockEstimator` (lowest-RTT sample wins) and `TickClock` time/tick conversion |
 | `ElvNetRpc.hpp` | Typed RPC argument codecs, `RpcRegistry` (typed binding, type-erased dispatch), `RpcEncoder`, `RpcDispatcher`, `RpcPolicy`, routing-target enum |
 | `ElvNetId.hpp` | 20-bit index + 12-bit generation `NetId` and recycling `NetIdAllocator`; stale handles fail |
@@ -75,13 +83,18 @@ protocol and the interfaces; the OS socket implementation lives in Euphemy.
 | `ElvNetReplicationPipeline.hpp` | Reference per-peer server writers with interest filtering/ack routing, client receive/jitter buffer |
 | `ElvNetReplicationPolicy.hpp` / `.cpp` | `ReplicationRole`, `RoleTable` (roles/owner + `maySendRpc` authority check), `ReplicationScheduler` (spawned/priority/starvation order under a byte budget) and `BunchCoalescer` (order-preserving bunch packing, oversize rejection); `[net][roles]`, `[net][budget]`, `[net][coalesce]` |
 | `ElvInputMapping.hpp` / `.cpp` | `InputDevice`, `InputBinding`, `InputEvent`, `InputMap`: contexts stack, button/axis actions, tap/hold/double-tap thresholds, conflict listing and `serialize`/`deserialize`; `[input][mapping]` |
-| `Util/Runtime/ElvLogging.hpp` / `.cpp`, `Util/Runtime/ElvSettings.hpp` / `.cpp` | `LogSeverity`, `LogRecord`, `LogSink`/`MemoryLogSink`/`CallbackLogSink`, `LogBus` with per-sink severity/category filters, `ProgressReporter`, `SubsystemCommands`; `SettingFlag`/`SettingValue`/`SetResult`, `RuntimeSettings` (flags, latch, cheats, archive save/load, `--name=value` overrides) and `Console` (`set`/`get`/`list`/`help` + registered commands); `[log][sinks]`, `[log][progress]`, `[log][hooks]`, `[runtime][settings]`, `[runtime][console]` |
+| `Util/Runtime/ElvLogging.hpp` / `.cpp`, `Util/Runtime/ElvSettings.hpp` / `.cpp`, `Util/Runtime/ElvLaunchOptions.hpp` / `.cpp` | `LogSeverity`, `LogRecord`, `LogSink`/`MemoryLogSink`/`CallbackLogSink`, `LogBus` with per-sink severity/category filters, `ProgressReporter`, `SubsystemCommands`; `SettingFlag`/`SettingValue`/`SetResult`, `RuntimeSettings` (flags, latch, cheats, archive save/load, `--name=value` overrides) and `Console` (`set`/`get`/`list`/`help` + registered commands); `LaunchOptions`, `parseUrlOptions`, `parseLaunchOptions`, `formatLaunchOptions`, `urlEncode`/`urlDecode` and `applyLaunchOptions` layered onto `RuntimeSettings`; `[log][sinks]`, `[log][progress]`, `[log][hooks]`, `[runtime][settings]`, `[runtime][console]`, `[runtime][url]` |
 | `ElvNetFieldDelta.hpp` | Schema-driven fixed-field delta codec for `FieldDeltaOps`; changed-field mask plus raw changed bytes |
-| `ElvHttp.hpp` / `.cpp` | Minimal HTTP/1.1 method/header/request/response types, parser and serializer; `Content-Length` framing, limits, HEAD body suppression and explicit incomplete/error status |
+| `ElvHttp.hpp` / `.cpp` | Minimal HTTP/1.1 method/header/request/response types, parser and serializer; `Content-Length` framing, limits, HEAD body suppression, explicit incomplete/error status, and the optional `HttpBodyCodec` seam for chunked transfer, content coding or JSON body serialization |
 
 `docs/networking/NETCODE.md` records the layer boundaries, the wire contract and the remaining
 milestones. `docs/PLATFORM.md` records the event-poller/completion-wrapper split and
 the two ring-buffer contracts.
+
+Session encryption/authentication and NAT traversal are defined here as seams
+(`ElvNetSecurity.hpp`, `ElvNetNatTraversal.hpp`); their concrete implementations belong to
+Euphemy or the embedding application, the same split as `Elv::Io::Device`. The connection
+token remains an anti-spoofing identity hint, not a security mechanism.
 
 ### `Util/` - containers, allocators, algorithms and runtime helpers
 
@@ -93,71 +106,75 @@ the two ring-buffer contracts.
 | Algorithms / math | `ElvFixedPoint.hpp` (+ `ElvFixedPointStr.hpp`, the free-function spellings of its exact decimal conversion), `ElvFixedPointMath.hpp`, `r128.h` (the vendored 64.64 arithmetic the spin box can offer), `ElvInterpolation.hpp` (`lerp`/`blerp`/`tlerp`, the weight structs, and the clamped `bilinearSample`/`trilinearSample` grid samplers), `ElvMathUtil.hpp` (`div_ceil`, `clamp01`, `toUnorm8`/`fromUnorm8`, `smoothStep`), `ElvNormDenorm.hpp`, `ElvDither.hpp`, `ElvBlueNoise.hpp` (deterministic blue-noise-style threshold/dither), `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp` (fuzzy logic), `ElvSpanHelpers.hpp`, `ElvIntegralIterator.hpp`, `ElvContinuousIterator.hpp`, `ElvEndianness.hpp`, `ElvChecksum.hpp` (CRC-32C and FNV-1a for stable wire checksums) |
 | Identity / random | `ElvRng.hpp` (`Rng` — the `MhRNG` recurrence, modelling the standard engine vocabulary — plus the `UniformRandomEngine`/`SeededRandomEngine` concepts every seeded API is templated on), `ElvUuid.hpp` (128-bit identifiers, text parsing, time+random layouts, streaming and hashing), `ElvSnowflake.hpp` (64-bit time-ordered identifiers with the epoch as a template parameter and `constexpr` field decoders) |
 | Strings | `ElvStringUtil.hpp` (`trim`/`trimLeft`/`trimRight`/`trimCopy`, `asciiLower`/`asciiUpper`/`asciiLowerChar`/`asciiUpperChar`, `equalsIgnoreCaseAscii`; the shared ASCII trim/case owner) |
-| Runtime / platform | `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor and function-pointer readiness handlers), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
+| Runtime / platform | `ElvDynamicLib.hpp` (`dlopen`/`LoadLibrary` wrapper), `ElvEventLoop.hpp` (single background command thread with `enqueue`/`enqueueAsync`/`enqueueSync`), `ElvPollingEventLoop.hpp` (command pump + `EventPoller`/wakeup reactor, function-pointer readiness handlers, per-handle one-shot/repeating timers and `std::stop_token` cancellation that wakes an in-flight poll wait), `ElvThreadPool.hpp`, `ElvAsyncExecutor.hpp` (executor concept), `ElvSignal.hpp` (`Signal`/`Connection`/`ScopedConnection` — the in-tree replacement for the third-party `sigslot.h`), `ElvException.hpp`, `ElvUtilGlobals.hpp` (API visibility macros, `DEFINE_PTR`/`DEFINE_CLASS`/`DEFINE_STRUCT`) |
 | RAII / scope cleanup | `ElvScopeGuard.hpp` (`ScopeGuard<Fn>`, `ScopeExitMode`, `makeScopeGuard`/`atScopeExit`, and the `ELV_SCOPE_EXIT` / `ELV_SCOPE_FAIL` / `ELV_SCOPE_SUCCESS` macros; failure/success modes use `std::uncaught_exceptions`), `ElvDeferStack.hpp` (`DeferStack`: fixed-capacity, non-allocating LIFO cleanup thunks in caller-owned storage; `defer`, LIFO `dismiss`, `runAll`) |
 | Third-party | `half.hpp` - vendored half-float implementation |
 
+## By design, not gaps
+
+These are deliberate boundaries rather than missing work; the concrete halves live in
+Euphemy or the embedder, following the same seam pattern as `Elv::Io::Device`:
+
+- **No concrete devices in Elvavena.** There is no concrete `Elv::Io::Device` or
+  `Elv::Io::System` implementation here; files, sockets, compression and encryption
+  devices live in Euphemy (`EuphFile`, `EuphSocket`, `EuphZlib`, `EuphCryptoProxyDevice`,
+  ...). Elvavena only defines the interfaces and the generic proxies.
+- **`DataStream` and `ElvDataSerializationSchema` are binary primitives.** The schema has
+  no version negotiation or reflection; higher layers define their own stream operators
+  where a bespoke format is needed.
+- **`ContiguousRingBuffer` and `RingBuffer` are intentionally separate.** The first
+  exposes contiguous read/write spans for streaming; the second stores optional slots for
+  histories and supports move-only/non-default-constructible types. Keep both unless a
+  future design can preserve both contracts in one type.
+- **`IoUring` is optional by build and runtime.** liburing is linked only when present,
+  and Docker/Android/ChromeOS may disable `io_uring_setup` even when it is linked.
+  `IoUring::isValid()`/`runtimeAvailable()` and `selectAsyncIoBackend()` expose the
+  fallback: epoll/kqueue/WSAPoll/`select` for readiness and
+  `Elv::Io::Async<ThreadPool>` for blocking file work.
+- **`PollingEventLoop` timers and cancellation use the standard vocabulary.** Timers are
+  per-handle one-shot or fixed-interval (`addTimer`/`cancelTimer`/`cancelTimers`), and
+  `cancellationToken()` returns a `std::stop_token`; `cancel()`/`stop()` notify the wakeup
+  handle through a `std::stop_callback`, so an in-flight poll wait returns at once. No
+  custom cancellation type exists or is needed.
+- **Encryption/authentication and NAT traversal are seams, not implementations.**
+  `SessionSecurity` and `NatTraversal` define the contracts; concrete ciphers, key
+  agreement, STUN/TURN/ICE, matchmaking and relay services belong to Euphemy or the
+  embedding application. Euphemy's `UdpSecurityPolicy` is the transport-level datagram
+  seam. The connection token is anti-spoofing, not security.
+- **HTTP is a wire-format core with extension slots.** TLS, chunked transfer, keep-alive,
+  routing, URL decoding and JSON/body serialization are not implemented by default, but
+  they are implementable without changing `ElvHttp`: `HttpBodyCodec` (`decode`/`encode`)
+  covers chunked transfer, compression or JSON bodies; `HttpServerHooks` covers
+  `onConnection`, `upgradeConnection` (TLS or another `Elv::Io::Device`), `decodeRequest`
+  (URL decoding), `authorise`, `decorateResponse` and `keepAlive`; `HttpClientOptions`
+  `bodyCodec` and `transport` cover the client side; `HttpRequestHandler` is the
+  routing/application seam.
+- **`Sandbox` is a manual playground, not a coverage gate.** Headers without a Sandbox
+  scenario (`ElvAllocatorBasic.hpp`, `ElvBinaryTree.hpp`, `ElvContainerBasic.hpp`,
+  `ElvDither.hpp`, `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp`, `ElvObserv.hpp`,
+  `ElvStringhashMap.hpp`, `ElvThreadsafeContainer.hpp`, `ElvThreadsafeQueue.hpp`,
+  `ElvScopeGuard.hpp`, `ElvDeferStack.hpp`) are not gaps; a scenario will use them when
+  one needs them. Their contracts live in their headers: scope-guard callables must not
+  throw, `dismiss()`/`activate()` are the only state changes, and `DeferStack` requires
+  LIFO dismissal and never allocates (a full stack returns an invalid token).
+- **Tests live in the shared `UnitTests` target.** `Rng`, `Uuid`, `Snowflake`,
+  `FixedStack` and the interpolation/grid-sampling additions are covered by
+  `UnitTests '[elvavena]'`; there is no per-module test binary by repository design. The
+  contracts worth remembering are in the headers: `Uuid::tryParse` is the non-throwing
+  entry point (`fromString` throws), a `Snowflake` needs distinct `(datacenter, worker)`
+  pairs per process, and a `FixedStack` frame reference must not outlive its `pop`.
+
 ## TODOs and known gaps
 
-The sources contain no explicit `TODO`/`FIXME` markers; the following are the known
-limits of the current implementation:
+The sources contain no explicit `TODO`/`FIXME` markers; the following are the actual
+remaining limits of the current implementation:
 
-- [ ] `EventLoop` remains the pure command pump; `PollingEventLoop` is the second
-      variant wired to an `EventPoller` and an `EventLoopWakeup` (eventfd/pipe on
-      POSIX, loopback socket pair on Windows). Remaining polish: per-handle timers
-      and a cancellation token for an in-flight poll wait.
-- [ ] The readiness seam has epoll, kqueue and WSAPoll backends. A `select(2)`
-      fallback is still missing; kqueue/WSAPoll need platform CI.
-- [ ] `IoUring` is optional at compile time and runtime: liburing is linked only when
-      present, and Docker/Android/ChromeOS may disable `io_uring_setup` even when it
-      is linked. The epoll/kqueue/WSAPoll path is the fallback for readiness; blocking
-      `Elv::Io::Async<ThreadPool>` remains the fallback for file I/O.
-- [ ] `ContiguousRingBuffer` and `RingBuffer` are intentionally separate: the first
-      exposes contiguous read/write spans for streaming, the second stores optional
-      slots for histories and supports move-only/non-default-constructible types.
-      Keep both unless a future design can preserve both contracts in one type.
-- [ ] There is no concrete `Elv::Io::Device` or `Elv::Io::System` implementation in this
-      module; the concrete files, sockets, compression and encryption devices live in
-      Euphemy. Elvavena only defines the interfaces and the generic proxies.
-- [ ] `DataStream` and `ElvDataSerializationSchema` are binary serialization
-      primitives only. The schema has no version negotiation or reflection; higher
-      layers still define their own stream operators where a bespoke format is needed.
-- [ ] The networking foundation now includes snapshots/deltas, optional field-level
-      `FieldDeltaOps`, interpolation/jitter, prediction/rollback bookkeeping, lockstep
-      input/checksum exchange and the reference pipeline. Remaining: broader
-      WinSock/IPv6 coverage. `Session` has no encryption or authentication and no NAT
-      traversal; the connection token is anti-spoofing, not security.
-- [ ] The HTTP layer is intentionally minimal: no TLS, chunked transfer, keep-alive,
-      routing, URL decoding or automatic JSON/body serialization. `ElvHttp` covers
-      the wire format; `EuphHttpClient`/`EuphHttpServer` cover TCP/UDP connection
-      handling. Extend via `HttpRequestHandler` and application code.
-- [ ] Fragmented messages are delivered when reassembly completes, not in
-      message-ordered position relative to other fragmented messages. Strict
-      ordering across fragmented messages remains a refinement.
-- [ ] The networking code is covered by `UnitTests` (`[net]`, plus `[net][socket]`
-      for the localhost UDP path), but there is still no dedicated test target in
-      the Elvavena module itself.
-- [ ] `ElvAllocatorBasic.hpp`, `ElvBinaryTree.hpp`, `ElvContainerBasic.hpp`,
-      `ElvDither.hpp`, `ElvEdgeFunction.hpp`, `ElvFuzzy.hpp`, `ElvObserv.hpp`,
-      `ElvStringhashMap.hpp`, `ElvThreadsafeContainer.hpp` and `ElvThreadsafeQueue.hpp`
-      have no direct test in `Sandbox` yet.
-- [ ] `ElvScopeGuard.hpp` and `ElvDeferStack.hpp` are newly merged and have no direct
-      test in `Sandbox` yet. Their contracts to keep in mind: scope-guard callables
-      must not throw, `dismiss()`/`activate()` are the only state changes, and
-      `DeferStack` requires LIFO dismissal and never allocates (a full stack returns an
-      invalid token instead).
-- [ ] `ElvRng.hpp`, `ElvUuid.hpp`, `ElvSnowflake.hpp`, `ElvFixedStack.hpp` and the
-      interpolation/grid-sampling additions are covered by `UnitTests '[elvavena]'`, not by
-      `Sandbox`. The contracts worth remembering: `Uuid::tryParse` is the non-throwing
-      entry point (`fromString` throws), a `Snowflake` needs distinct
-      `(datacenter, worker)` pairs per process, and a `FixedStack` frame reference must not
-      outlive its `pop`.
-
-## Wave 4 additions
-
-- `Util/Runtime/ElvLaunchOptions.hpp` / `.cpp`: `LaunchOptions`, `parseUrlOptions`, `parseLaunchOptions`, `formatLaunchOptions`, `urlEncode`/`urlDecode` and `applyLaunchOptions` layered onto `RuntimeSettings`; `[runtime][url]`.
-- `Io/ElvVersionedArchive.hpp` / `.cpp`: `VersionedArchiveWriter`/`VersionedArchiveReader` with magic, format major/minor, package name, interned name table, dependencies (`name` + `version`), framed typed fields and `ArchiveStatus` error reporting; `[runtime][archive]`.
-
-## Wave 5 additions
-
-- `Io/ElvPackageManifest.*` / `Io/ElvPackageLinker.*`: package manifests written inside `VersionedArchive` (`MANI`/`DEP ` fields), semantic version ranges, `PackageResolver` dependency-first order with missing/cycle/version diagnostics, and `PackageLinker` field lookup; `[runtime][manifest]`, `[runtime][packagelink]`.
+- [ ] Broader WinSock/IPv6 socket-path coverage: the automated transport/HTTP coverage is a
+      Linux localhost smoke test (`[net][socket]`, `[http][socket]`), so the WinSock branch
+      and IPv6-specific paths are not exercised by CI yet. The readiness backends `kqueue`
+      and `WSAPoll` (plus `IOCP`) compile on other platforms but need platform CI to run;
+      `select(2)` is implemented as the fallback in Euphemy (`SelectPoller`) and covered on
+      Linux. `.github/workflows/platform-ci.yml` has not yet run on a Windows or BSD host.
+- [ ] Fragmented messages are delivered when reassembly completes, not in message-ordered
+      position relative to other fragmented messages. Strict ordering across fragmented
+      messages remains a refinement.

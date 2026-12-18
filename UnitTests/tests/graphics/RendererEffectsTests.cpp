@@ -1,6 +1,7 @@
 /**
- * @file Wave3Tests.cpp
- * @brief Wave 3 seams: WBOIT, DOF, motion blur, GPU particles, skinned shadow and LOD selection.
+ * @file RendererEffectsTests.cpp
+ * @brief Renderer effect-pass tests: WBOIT, DOF, motion blur, GPU particles, skinned shadows and
+ *        LOD selection.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

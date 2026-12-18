@@ -6,13 +6,16 @@
  *
  * This is intentionally a wire-format helper, not a web framework. It supports
  * the methods requested by the netcode/HTTP layer, case-insensitive header
- * lookup, `Content-Length` framing and fixed header/body limits. It does not
- * support chunked transfer encoding, compression, cookies, URL parsing, TLS or
- * automatic body serialization; callers add those above this layer.
+ * lookup, `Content-Length` framing and fixed header/body limits. Chunked
+ * transfer, compression, cookies, URL parsing, TLS and automatic body
+ * serialization are not implemented here; the optional `HttpBodyCodec` hook
+ * is the extension slot a caller installs for custom body framing/serialization,
+ * and connection-level concerns stay above this layer.
  */
 #include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -134,11 +137,69 @@ struct HttpFailure {
 	std::string message;
 };
 
-/** @brief Serializes a request; adds Host/Content-Length when missing. */
-[[nodiscard]] MH_UTIL_API std::string serializeRequest(const HttpRequest& request);
+/**
+ * @struct HttpBodyCodec
+ * @brief Extension seam for body framing and content serialization.
+ *
+ * The default (both callbacks empty) keeps the built-in
+ * `Content-Length`/identity behaviour. Install `decode` to parse another
+ * transfer coding (for example chunked) or a content coding (compression); the
+ * parser calls it with the bytes after the header terminator and lets it decide
+ * how many bytes belong to the message and when more are needed. When installed
+ * it is invoked for every parsed body, so implementations should handle ordinary
+ * `Content-Length` messages as well as their custom coding. Install `encode` to
+ * rewrite the headers and body before serialization (chunked framing,
+ * compression, or a JSON body codec). Both callbacks run synchronously and
+ * should not throw.
+ *
+ * @section elv_http_codec_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | Request/response headers | `HttpHeaders` | A second header container |
+ * | Body bytes | `std::string` | A vector-of-bytes duplicate for bodies |
+ * | Parse status/error | `HttpParseStatus`, `HttpError` | A codec-specific error enum |
+ */
+struct HttpBodyCodec {
+	/**
+	 * @brief Decodes a complete or partial body from the bytes after the header block.
+	 * @param data Bytes available after the header terminator.
+	 * @param headers Parsed headers.
+	 * @param limits Parser size limits.
+	 * @param body Receives the decoded body on `Ok`.
+	 * @param consumed Receives the body bytes consumed from @p data.
+	 * @param error Receives an error category on `Error`.
+	 * @return `Ok` when complete, `Incomplete` when more bytes are needed, or `Error`.
+	 */
+	std::function<HttpParseStatus(std::string_view data, const HttpHeaders& headers,
+		const HttpLimits& limits, std::string& body, std::size_t& consumed,
+		HttpError& error)> decode;
 
-/** @brief Serializes a response; adds Content-Length/Connection when missing. */
-[[nodiscard]] MH_UTIL_API std::string serializeResponse(const HttpResponse& response);
+	/**
+	 * @brief Prepares the body and headers before serialization.
+	 * @param headers Headers to inspect or update (for example `Transfer-Encoding`).
+	 * @param body Body bytes to replace or encode in place.
+	 */
+	std::function<void(HttpHeaders& headers, std::string& body)> encode;
+};
+
+/**
+ * @brief Serializes a request; adds Host/Content-Length when missing.
+ * @param request Request to serialize.
+ * @param codec Optional body codec; its `encode` callback may rewrite headers/body.
+ * @return Serialized bytes, or an empty string for an unknown method.
+ */
+[[nodiscard]] MH_UTIL_API std::string serializeRequest(const HttpRequest& request,
+	const HttpBodyCodec* codec = nullptr);
+
+/**
+ * @brief Serializes a response; adds Content-Length/Connection when missing.
+ * @param response Response to serialize.
+ * @param codec Optional body codec; its `encode` callback may rewrite headers/body.
+ * @return Serialized bytes.
+ */
+[[nodiscard]] MH_UTIL_API std::string serializeResponse(const HttpResponse& response,
+	const HttpBodyCodec* codec = nullptr);
 
 /** @brief Stateless HTTP/1.1 parser. */
 class MH_UTIL_API HttpParser {
@@ -149,9 +210,11 @@ public:
 	 * @param request Receives the parsed request on `Ok`.
 	 * @param result Parse status and consumed byte count.
 	 * @param limits Size limits.
+	 * @param codec Optional body codec; its `decode` callback owns body framing.
 	 */
 	static void parseRequest(std::string_view data, HttpRequest& request,
-		HttpParseResult& result, const HttpLimits& limits = {});
+		HttpParseResult& result, const HttpLimits& limits = {},
+		const HttpBodyCodec* codec = nullptr);
 
 	/**
 	 * @brief Parses a response from a byte buffer.
@@ -160,10 +223,11 @@ public:
 	 * @param result Parse status and consumed byte count.
 	 * @param limits Size limits.
 	 * @param expectBody False for HEAD responses; leaves the body empty.
+	 * @param codec Optional body codec; its `decode` callback owns body framing.
 	 */
 	static void parseResponse(std::string_view data, HttpResponse& response,
 		HttpParseResult& result, const HttpLimits& limits = {},
-		bool expectBody = true);
+		bool expectBody = true, const HttpBodyCodec* codec = nullptr);
 };
 
 } // namespace Net

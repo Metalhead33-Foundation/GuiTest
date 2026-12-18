@@ -1,6 +1,7 @@
 /**
- * @file Wave2Tests.cpp
- * @brief Wave 2 renderer items: decal clipping, portal views, Bézier tessellation, flares, world data.
+ * @file RendererGeometryTests.cpp
+ * @brief Renderer geometry and world-data tests: decal clipping, portal views, Bézier tessellation,
+ *        flares, lightgrid, fog volumes and sky shells.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

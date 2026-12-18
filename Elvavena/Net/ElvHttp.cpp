@@ -30,9 +30,17 @@ struct HeadInfo {
 	bool hasContentLength = false;
 };
 
-/** @brief Splits and validates the header block. */
+/**
+ * @brief Splits and validates the header block.
+ * @param block Header block without the terminator.
+ * @param limits Size limits.
+ * @param info Receives the first line and framing fields.
+ * @param error Receives an error category on failure.
+ * @param allowCustomTransfer True when a body codec will handle non-identity Transfer-Encoding.
+ * @return True when the header block is valid.
+ */
 bool parseHeaderLines(std::string_view block, const HttpLimits& limits, HeadInfo& info,
-	HttpError& error) {
+	HttpError& error, bool allowCustomTransfer) {
 	std::size_t position = 0;
 	std::size_t headerCount = 0;
 	bool first = true;
@@ -67,8 +75,10 @@ bool parseHeaderLines(std::string_view block, const HttpLimits& limits, HeadInfo
 			return false;
 		}
 		if (Elv::Util::equalsIgnoreCaseAscii(name, "Transfer-Encoding") && !value.empty() && !Elv::Util::equalsIgnoreCaseAscii(value, "identity")) {
-			error = HttpError::UnsupportedTransfer;
-			return false;
+			if (!allowCustomTransfer) {
+				error = HttpError::UnsupportedTransfer;
+				return false;
+			}
 		}
 		if (Elv::Util::equalsIgnoreCaseAscii(name, "Content-Length")) {
 			std::size_t length = 0;
@@ -115,6 +125,28 @@ bool findHead(std::string_view data, const HttpLimits& limits, std::size_t& head
 /** @brief Parses an HTTP version token. */
 bool validVersion(std::string_view version) noexcept {
 	return version == "HTTP/1.0" || version == "HTTP/1.1";
+}
+
+/**
+ * @brief Invokes a caller-supplied body decoder, converting exceptions into a parse error.
+ * @param codec Codec whose `decode` callback is installed.
+ * @param data Bytes after the header terminator.
+ * @param headers Parsed headers.
+ * @param limits Parser limits.
+ * @param body Receives decoded bytes.
+ * @param consumed Receives consumed body bytes.
+ * @param error Receives an error category.
+ * @return Parse status returned by the callback or an error after an exception.
+ */
+HttpParseStatus decodeBodyCodec(const HttpBodyCodec& codec, std::string_view data,
+	const HttpHeaders& headers, const HttpLimits& limits, std::string& body,
+	std::size_t& consumed, HttpError& error) {
+	try {
+		return codec.decode(data, headers, limits, body, consumed, error);
+	} catch (...) {
+		error = HttpError::InvalidArgument;
+		return HttpParseStatus::Error;
+	}
 }
 
 } // namespace
@@ -221,55 +253,74 @@ std::string_view httpErrorName(HttpError error) noexcept {
 }
 
 
-std::string serializeRequest(const HttpRequest& request) {
+std::string serializeRequest(const HttpRequest& request, const HttpBodyCodec* codec) {
 	const std::string_view method = httpMethodName(request.method);
 	if (method.empty()) return {};
+	HttpHeaders headers = request.headers;
+	std::string body = request.body;
+	if (codec != nullptr && codec->encode) {
+		try {
+			codec->encode(headers, body);
+		} catch (...) {
+			return {};
+		}
+	}
 	std::string output;
-	output.reserve(128 + request.body.size());
+	output.reserve(128 + body.size());
 	output.append(method).append(" ").append(request.target).append(" ")
 		.append(validVersion(request.version) ? request.version : "HTTP/1.1").append("\r\n");
-	const bool hasHost = findHeader(request.headers, "Host") != nullptr;
+	const bool hasHost = findHeader(headers, "Host") != nullptr;
 	if (!hasHost && !request.host.empty()) {
 		output.append("Host: ").append(request.host).append("\r\n");
 	}
-	const bool hasLength = findHeader(request.headers, "Content-Length") != nullptr;
+	const bool hasLength = findHeader(headers, "Content-Length") != nullptr;
+	const bool hasTransfer = findHeader(headers, "Transfer-Encoding") != nullptr;
 	const bool bodyMethods = request.method == HttpMethod::Post || request.method == HttpMethod::Put
 		|| request.method == HttpMethod::Patch;
-	if (!hasLength && (!request.body.empty() || bodyMethods)) {
-		output.append("Content-Length: ").append(std::to_string(request.body.size())).append("\r\n");
+	if (!hasLength && !hasTransfer && (!body.empty() || bodyMethods)) {
+		output.append("Content-Length: ").append(std::to_string(body.size())).append("\r\n");
 	}
-	for (const HttpHeader& header : request.headers) {
+	for (const HttpHeader& header : headers) {
 		output.append(header.name).append(": ").append(header.value).append("\r\n");
 	}
-	output.append("\r\n").append(request.body);
+	output.append("\r\n").append(body);
 	return output;
 }
 
-std::string serializeResponse(const HttpResponse& response) {
+std::string serializeResponse(const HttpResponse& response, const HttpBodyCodec* codec) {
+	HttpHeaders headers = response.headers;
+	std::string body = response.body;
+	if (codec != nullptr && codec->encode) {
+		try {
+			codec->encode(headers, body);
+		} catch (...) {
+			return {};
+		}
+	}
 	std::string output;
-	output.reserve(128 + response.body.size());
+	output.reserve(128 + body.size());
 	const int status = response.statusCode >= 100 && response.statusCode <= 999
 		? response.statusCode : 500;
 	const std::string_view phrase = response.reason.empty()
 		? httpReasonPhrase(status) : std::string_view(response.reason);
 	output.append(validVersion(response.version) ? response.version : "HTTP/1.1")
 		.append(" ").append(std::to_string(status)).append(" ").append(phrase).append("\r\n");
-	if (findHeader(response.headers, "Content-Length") == nullptr) {
-		output.append("Content-Length: ").append(std::to_string(response.body.size())).append("\r\n");
+	if (findHeader(headers, "Content-Length") == nullptr && findHeader(headers, "Transfer-Encoding") == nullptr) {
+		output.append("Content-Length: ").append(std::to_string(body.size())).append("\r\n");
 	}
-	if (findHeader(response.headers, "Connection") == nullptr) {
+	if (findHeader(headers, "Connection") == nullptr) {
 		output.append("Connection: close\r\n");
 	}
-	for (const HttpHeader& header : response.headers) {
+	for (const HttpHeader& header : headers) {
 		output.append(header.name).append(": ").append(header.value).append("\r\n");
 	}
-	output.append("\r\n").append(response.body);
+	output.append("\r\n").append(body);
 	return output;
 }
 
 
 void HttpParser::parseRequest(std::string_view data, HttpRequest& request,
-	HttpParseResult& result, const HttpLimits& limits) {
+	HttpParseResult& result, const HttpLimits& limits, const HttpBodyCodec* codec) {
 	request = HttpRequest {};
 	result = HttpParseResult {};
 	std::size_t headerEnd = 0;
@@ -277,7 +328,8 @@ void HttpParser::parseRequest(std::string_view data, HttpRequest& request,
 	const std::string_view block = data.substr(0, headerEnd);
 	HeadInfo info;
 	HttpError error = HttpError::None;
-	if (!parseHeaderLines(block, limits, info, error)) {
+	const bool hasDecoder = codec != nullptr && codec->decode != nullptr;
+	if (!parseHeaderLines(block, limits, info, error, hasDecoder)) {
 		result.status = HttpParseStatus::Error;
 		result.error = error;
 		return;
@@ -329,6 +381,37 @@ void HttpParser::parseRequest(std::string_view data, HttpRequest& request,
 		return;
 	}
 	const std::size_t bodyStart = headerEnd + 4;
+	if (hasDecoder) {
+		std::string decoded;
+		std::size_t consumed = 0;
+		HttpError codecError = HttpError::None;
+		const HttpParseStatus status = decodeBodyCodec(*codec, data.substr(bodyStart),
+			request.headers, limits, decoded, consumed, codecError);
+		if (status == HttpParseStatus::Ok) {
+			if (decoded.size() > limits.maxBodyBytes) {
+				result.status = HttpParseStatus::Error;
+				result.error = HttpError::BodyTooLarge;
+				return;
+			}
+			if (consumed > data.size() - bodyStart) {
+				result.status = HttpParseStatus::Error;
+				result.error = HttpError::InvalidArgument;
+				return;
+			}
+			request.body = std::move(decoded);
+			result.status = HttpParseStatus::Ok;
+			result.consumed = bodyStart + consumed;
+			result.contentLength = request.body.size();
+			return;
+		}
+		if (status == HttpParseStatus::Incomplete) {
+			result.status = HttpParseStatus::Incomplete;
+			return;
+		}
+		result.status = HttpParseStatus::Error;
+		result.error = codecError == HttpError::None ? HttpError::InvalidArgument : codecError;
+		return;
+	}
 	const std::size_t total = bodyStart + info.contentLength;
 	result.contentLength = info.contentLength;
 	if (data.size() < total) {
@@ -342,7 +425,8 @@ void HttpParser::parseRequest(std::string_view data, HttpRequest& request,
 
 
 void HttpParser::parseResponse(std::string_view data, HttpResponse& response,
-	HttpParseResult& result, const HttpLimits& limits, bool expectBody) {
+	HttpParseResult& result, const HttpLimits& limits, bool expectBody,
+	const HttpBodyCodec* codec) {
 	response = HttpResponse {};
 	result = HttpParseResult {};
 	std::size_t headerEnd = 0;
@@ -350,7 +434,8 @@ void HttpParser::parseResponse(std::string_view data, HttpResponse& response,
 	const std::string_view block = data.substr(0, headerEnd);
 	HeadInfo info;
 	HttpError error = HttpError::None;
-	if (!parseHeaderLines(block, limits, info, error)) {
+	const bool hasDecoder = codec != nullptr && codec->decode != nullptr;
+	if (!parseHeaderLines(block, limits, info, error, hasDecoder)) {
 		result.status = HttpParseStatus::Error;
 		result.error = error;
 		return;
@@ -404,6 +489,37 @@ void HttpParser::parseResponse(std::string_view data, HttpResponse& response,
 		return;
 	}
 	const std::size_t bodyStart = headerEnd + 4;
+	if (hasDecoder && expectBody) {
+		std::string decoded;
+		std::size_t consumed = 0;
+		HttpError codecError = HttpError::None;
+		const HttpParseStatus status = decodeBodyCodec(*codec, data.substr(bodyStart),
+			response.headers, limits, decoded, consumed, codecError);
+		if (status == HttpParseStatus::Ok) {
+			if (decoded.size() > limits.maxBodyBytes) {
+				result.status = HttpParseStatus::Error;
+				result.error = HttpError::BodyTooLarge;
+				return;
+			}
+			if (consumed > data.size() - bodyStart) {
+				result.status = HttpParseStatus::Error;
+				result.error = HttpError::InvalidArgument;
+				return;
+			}
+			response.body = std::move(decoded);
+			result.status = HttpParseStatus::Ok;
+			result.consumed = bodyStart + consumed;
+			result.contentLength = response.body.size();
+			return;
+		}
+		if (status == HttpParseStatus::Incomplete) {
+			result.status = HttpParseStatus::Incomplete;
+			return;
+		}
+		result.status = HttpParseStatus::Error;
+		result.error = codecError == HttpError::None ? HttpError::InvalidArgument : codecError;
+		return;
+	}
 	const std::size_t bodyLength = expectBody ? info.contentLength : 0;
 	const std::size_t total = bodyStart + bodyLength;
 	result.contentLength = bodyLength;

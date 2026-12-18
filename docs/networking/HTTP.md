@@ -8,10 +8,10 @@ framework.
 
 | Layer | Module | Contents |
 |---|---|---|
-| HTTP types/parser | `Elvavena/Net/ElvHttp.hpp/.cpp` | Methods, headers, request/response, `Content-Length` framing, limits, serializer, incomplete/error results |
-| Shared socket I/O | `Euphemy/Net/EuphHttpConnection.hpp/.cpp` | Blocking read/write loops, timeout setup, parser-progress handling |
-| Client | `Euphemy/Net/EuphHttpClient.hpp/.cpp` | One socket per request, TCP or connected UDP, sync result, executor-friendly async, failure signal |
-| Server | `Euphemy/Net/EuphHttpServer.hpp/.cpp` | Bind/listen, one request per connection/datagram, pure-virtual handler, serialize/close |
+| HTTP types/parser | `Elvavena/Net/ElvHttp.hpp/.cpp` | Methods, headers, request/response, `Content-Length` framing, limits, serializer, incomplete/error results, `HttpBodyCodec` extension slot |
+| Shared stream I/O | `Euphemy/Net/EuphHttpConnection.hpp/.cpp` | Blocking read/write loops over any `Elv::Io::Device` (socket or upgraded stream), timeout setup, parser-progress handling |
+| Client | `Euphemy/Net/EuphHttpClient.hpp/.cpp` | One socket per request, TCP or connected UDP, sync result, executor-friendly async, failure signal, `transport` and `bodyCodec` seams |
+| Server | `Euphemy/Net/EuphHttpServer.hpp/.cpp` | Bind/listen, one request per connection/datagram, pure-virtual handler, serialize/close, `HttpServerHooks`, `upgradeConnection` and `bodyCodec` seams |
 
 `Client` and `Server` stay in Euphemy because they own sockets. Parsing and
 signals stay in Elvavena so a game can use the wire types without linking the OS
@@ -74,17 +74,40 @@ decides status, headers and payload. Returning `false` sends a generic error.
 useful when starting on port `0`. Both client and server expose
 `Signal<HttpFailure>`; connect on the owning thread.
 
-## Intentionally not implemented
+## Extension points
 
-- TLS, authentication, cookies, redirects, proxies.
-- Chunked transfer encoding, compression, multipart parsing.
-- Keep-alive, pipelining or connection pooling.
-- Routing, middleware, URL decoding or JSON serialization.
-- HTTP/2/HTTP/3; UDP mode is one datagram per request/response, not QUIC.
-- Automatic body-to-object deserialization. Subclasses/application code fill the gap.
+The default implementation stays minimal. Each omitted feature has a seam an application
+can install without editing `ElvHttp` or the connection classes:
 
-These are extension points, not hidden promises. The parser rejects chunked
-transfer encoding rather than pretending to support it.
+- **TLS, authentication, cookies, redirects and proxies.** The client accepts
+  `HttpClientOptions::transport`, a request-in/response-out function that replaces the socket
+  with a TLS stream, proxy or test shim. The server exposes `onConnection` for per-socket
+  preflight and `upgradeConnection`, which returns an owning `Elv::Io::Device` (for example a
+  TLS wrapper) that replaces the accepted socket for the whole connection; a null or invalid
+  upgrade drops the connection instead of falling back to plaintext. `authorise` rejects a
+  request early with a complete response.
+- **Chunked transfer encoding and compression.** `HttpBodyCodec` has `decode` and `encode`
+  callbacks. `decode` receives the bytes after the header terminator and owns body framing
+  and completion (`Ok`/`Incomplete`/`Error`) for every parsed message, so it should handle
+  ordinary `Content-Length` messages as well; `encode` rewrites headers and body before
+  serialization. Pass the codec to `HttpParser`, `serializeRequest`/`serializeResponse`, or
+  set `HttpClientOptions::bodyCodec` / `HttpServerOptions::bodyCodec` to cover the whole
+  client/server path. Without a codec the parser still rejects non-identity
+  `Transfer-Encoding` instead of pretending to support it.
+- **Keep-alive, pipelining and connection pooling.** `HttpServerHooks::keepAlive` decides
+  whether the server serves another exchange on the same socket; `HttpConnection::readRequest`
+  carries bytes past the parsed request so a pipelined next request is not lost. The client
+  keeps one request per connection by default; a pool or persistent connection is application
+  or transport-override policy.
+- **Routing, middleware and URL decoding.** `HttpRequestHandler` is the pure-virtual request
+  policy; `decodeRequest` rewrites/normalises the parsed request (URL decoding, header
+  canonicalisation, path rewriting) and `decorateResponse` adjusts the response (CORS,
+  compression, extra headers).
+- **Automatic JSON/body serialization.** Use `HttpBodyCodec::encode`/`decode` for a shared
+  body codec and let the handler or application fill `HttpRequest::body`/`HttpResponse::body`.
+  The header/body model does not force a serialization library into Elvavena.
+- **HTTP/2 and HTTP/3.** Not provided. UDP mode remains one datagram per
+  request/response, not QUIC.
 
 ## Limits and errors
 
@@ -107,8 +130,10 @@ LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTest
 ```
 
 `[http]` covers serialization, incomplete/malformed/oversize parsing and HEAD
-suppression. `[http][socket]` covers TCP POST, TCP HEAD, `EventLoop` async,
-UDP request/response and failure-signal emission.
+suppression; `[http][codec]` covers a chunked `HttpBodyCodec`. `[http][socket]` covers TCP
+POST, TCP HEAD, `EventLoop` async, UDP request/response and failure-signal emission;
+`[http][codec][socket]` covers chunked bodies end to end and `[http][hooks][socket]` covers
+the server connection-upgrade seam.
 
 ## References
 

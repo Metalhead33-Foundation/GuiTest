@@ -14,6 +14,7 @@
  */
 #include <Elvavena/Net/ElvDatagramTransport.hpp>
 #include <Elvavena/Net/ElvNetCongestion.hpp>
+#include <Elvavena/Net/ElvNetSecurity.hpp>
 #include <Elvavena/Net/ElvNetTypes.hpp>
 #include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 #include <array>
@@ -119,6 +120,7 @@ struct SessionConfig {
 	bool allowNewPeers = true;                          ///< Accept handshake requests.
 	std::uint64_t handshakeSeed = 0;                    ///< RNG seed; zero uses a fixed default.
 	CongestionController* congestion = nullptr;         ///< Optional pacing policy.
+	SessionSecurity* security = nullptr;                ///< Optional datagram sealing/authentication seam.
 	SessionEvents* events = nullptr;                    ///< Optional event sink.
 };
 
@@ -212,6 +214,14 @@ public:
 	 * @note The sink must outlive the session or be cleared first.
 	 */
 	void setEvents(SessionEvents* events);
+
+	/**
+	 * @brief Replaces the optional session security seam.
+	 * @param security Security implementation; may be null.
+	 * @note The implementation must outlive the session or be cleared first. See
+	 *       @ref SessionSecurity for the ordering contract on handshake callbacks.
+	 */
+	void setSecurity(SessionSecurity* security);
 
 	/** @brief Returns the aggregate session state. */
 	[[nodiscard]] SessionState state() const;

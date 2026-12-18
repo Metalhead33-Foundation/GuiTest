@@ -272,7 +272,7 @@ failure this section exists to catch.
 | Header | Types | Question it answers |
 |---|---|---|
 | [`ElvDatagramTransport.hpp`](../Elvavena/Net/ElvDatagramTransport.hpp) | `DatagramTransport` | what does a datagram transport have to implement? |
-| [`ElvHttp.hpp`](../Elvavena/Net/ElvHttp.hpp) | `HttpParser`, `HttpRequest`, `HttpResponse`, `HttpLimits`, `HttpError` | how do I parse and serialise HTTP/1.1 without a library? |
+| [`ElvHttp.hpp`](../Elvavena/Net/ElvHttp.hpp) | `HttpParser`, `HttpRequest`, `HttpResponse`, `HttpLimits`, `HttpError`, `HttpBodyCodec` | how do I parse and serialise HTTP/1.1 without a library, and plug in a custom body codec? |
 | [`ElvLoopbackTransport.hpp`](../Elvavena/Net/ElvLoopbackTransport.hpp) | `LoopbackNetwork`, `LoopbackTransport` | how do I test networking deterministically, in-process? |
 | [`ElvNetClockSync.hpp`](../Elvavena/Net/ElvNetClockSync.hpp) | `ClockEstimator`, `TickClock`, `ClockSample` | how do I estimate RTT/offset and convert ticks to time? |
 | [`ElvNetCongestion.hpp`](../Elvavena/Net/ElvNetCongestion.hpp) | `CongestionController`, `NullCongestion`, `FixedRateCongestion` | how is the send rate and retransmission timer decided? |
@@ -282,6 +282,7 @@ failure this section exists to catch.
 | [`ElvNetInterest.hpp`](../Elvavena/Net/ElvNetInterest.hpp) | `InterestManager`, `ReplicateAllInterest`, `OwnerInterest` | who is allowed to know about which entity? |
 | [`ElvNetInterpolation.hpp`](../Elvavena/Net/ElvNetInterpolation.hpp) | `InterpolationOps`, `JitterBuffer`, `SnapshotJitterBuffer`, `SnapshotFrame` | how does a client smooth jittery snapshots? |
 | [`ElvNetLockstep.hpp`](../Elvavena/Net/ElvNetLockstep.hpp) | `LockstepInputCollector`, `LockstepChecksumExchange` | how are lockstep inputs collected and checksums exchanged? |
+| [`ElvNetNatTraversal.hpp`](../Elvavena/Net/ElvNetNatTraversal.hpp) | `NatTraversal`, `NatTraversal::Candidate`, `NullNatTraversal` | how do I discover reflexive/relayed endpoints and probe peer candidates? |
 | [`ElvNetPrediction.hpp`](../Elvavena/Net/ElvNetPrediction.hpp) | `PredictionSession`, `InputQueue`, `InputDelayBuffer`, `ChecksumHistory` | how is client prediction rolled back? |
 | [`ElvNetProtocol.hpp`](../Elvavena/Net/ElvNetProtocol.hpp) | `PacketHeader`, `HandshakeRequest`, `HandshakeAccept`, `FragmentHeader`, `PacketType` | what is on the wire, byte for byte? |
 | [`ElvNetReplicationPolicy.hpp`](../Elvavena/Net/ElvNetReplicationPolicy.hpp) | `ReplicationRole`, `RoleAssignment`, `RoleTable`, `ReplicaCandidate`, `ScheduleResult`, `ReplicationScheduler`, `ReplicationUpdate`, `Bunch`, `BunchCoalescer` | who owns an entity, and how are replicated updates scheduled and coalesced? |
@@ -289,6 +290,7 @@ failure this section exists to catch.
 | [`ElvNetReplicationRegistry.hpp`](../Elvavena/Net/ElvNetReplicationRegistry.hpp) | `ReplicationRegistry`, `EntityRecord` | where do replicated entities and components live? |
 | [`ElvNetReplicationSchema.hpp`](../Elvavena/Net/ElvNetReplicationSchema.hpp) | `ComponentRegistry`, `ComponentDefinition`, `EntityKindDefinition`, `FieldQuantization` | how is a component described well enough to replicate generically? |
 | [`ElvNetRpc.hpp`](../Elvavena/Net/ElvNetRpc.hpp) | `RpcRegistry`, `RpcDispatcher`, `RpcEncoder`, `RpcCodec`, `RpcPolicy` | how do I send a typed call and dispatch it? |
+| [`ElvNetSecurity.hpp`](../Elvavena/Net/ElvNetSecurity.hpp) | `SessionSecurity` | how do I authenticate a handshake and seal/open session datagrams? |
 | [`ElvNetSequence.hpp`](../Elvavena/Net/ElvNetSequence.hpp) | `AckBitfield` | how do wrap-around sequence numbers compare, and how are acks packed? |
 | [`ElvNetSession.hpp`](../Elvavena/Net/ElvNetSession.hpp) | `Session`, `SessionConfig`, `SessionEvents`, `PeerInfo` | what is the poll-driven reliable datagram session? |
 | [`ElvNetSnapshot.hpp`](../Elvavena/Net/ElvNetSnapshot.hpp) | `SnapshotWriter`, `SnapshotReader`, `SnapshotRecord`, `SnapshotComponentView` | how is a snapshot framed, delta-encoded and acked? |

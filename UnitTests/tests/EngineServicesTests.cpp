@@ -1,6 +1,7 @@
 /**
- * @file Wave3EngineTests.cpp
- * @brief Wave 3 engine services and GPU producer tests.
+ * @file EngineServicesTests.cpp
+ * @brief Engine service and GPU producer tests: runtime settings, logging, input mapping,
+ *        replication policy, animation/audio metadata and render passes.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

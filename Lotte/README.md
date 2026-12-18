@@ -590,37 +590,37 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         passes and described to `LinearFrameGraph`. Ordered dithering and luminance-scaled animated
         film grain are wired into the composite; 10-bit output and TAA are the remaining pieces of
         the tier (§5.7).
-  - [x] **Detail-map GPU integration** (Wave 2 item 6): `TextureSlot::Detail` (slot 19,
+  - [x] **Detail-map GPU integration**: `TextureSlot::Detail` (slot 19,
         `MaterialUniformSlotCount = 20`), `MaterialFeature::Detail`, `MaterialDescription::detail`
         (`DetailSettings`), `.lss` `detail "<path>" <scale> [<strength>]` with canonical
         round-trip, forward binding 30 with the white identity fallback, and `lambert.frag.hlsl`
         multiplying the albedo by `mix(1, max(detail, 0), strength)` at
         `uvFor(19) * scale` - the same formula as `Lotte::Material::blendDetail`. A macro-variation
         layer and a per-material quality switch remain deferred.
-  - [x] **Decal clipping and batching** (Wave 2 item 7): `clipDecalToSurface` clips a surface
+  - [x] **Decal clipping and batching**: `clipDecalToSurface` clips a surface
         triangle against the decal box in local space (rejecting `noMarks` and back-facing
         triangles) and fans the polygon back with UVs; `batchDecalFragments` merges fragments by
         material in first-seen order. The GPU mesh-decal pass remains a seam; the fullscreen
         `DecalPass` is unchanged.
-  - [x] **Portal/mirror child-view recursion** (Wave 2 item 8): `buildPortalViews` builds
+  - [x] **Portal/mirror child-view recursion**: `buildPortalViews` builds
         breadth-first reflected child views (`viewProjection = parent * mirror(plane)`, reflected
         eye, clip plane on the parent eye's side), skipping back-facing/off-screen portals and any
         portal already on the view's own path, bounded by `maxDepth`.
-  - [x] **Bézier topology, adaptive tessellation and seam stitching** (Wave 2 item 9):
+  - [x] **Bézier topology, adaptive tessellation and seam stitching**:
         `BezierTopology` shared control lattice + `patchAt`, `bezierPatchLevel` view-distance error
         metric, `tessellateBezierSurface` with stitched per-patch levels and matching boundary
         vertices. GPU hull/domain modules and a `.lmesh` patch producer remain open.
-  - [x] **Hi-Z flare visibility** (Wave 2 item 19): `resolveScreenFlares` consumes the existing
+  - [x] **Hi-Z flare visibility**: `resolveScreenFlares` consumes the existing
         `HierarchicalDepthBuffer` for conservative occlusion, with screen-edge fade, distance
         attenuation and size clamps. The GPU Hi-Z trace and mirror material consumer remain open.
-  - [x] **Static lightgrid / fog-volume / sky-shell data model** (Wave 2 item 20):
+  - [x] **Static lightgrid / fog-volume / sky-shell data model**:
         `LightgridField` (shared `sampleTrilinearGrid`), `FogVolumeScene` + `bakeFogVolume`, and
         `SkyShell` + `sampleSkyShell` (scrolling cloud layer over a cubemap). Binary formats and
         GPU uploads remain open.
-  - [x] **Wave 3 services** (items 10, 14–18): `ElvNetReplicationPolicy` (roles/scheduler/coalescer),
+  - [x] **Engine services**: `ElvNetReplicationPolicy` (roles/scheduler/coalescer),
         `ElvSettings` + `ElvLogging` (runtime settings, console, log bus, progress, subsystem hooks),
         `LteAnimationMetadata`, `HrAudioScene` + `HrkWaveMetadata`, `ElvInputMapping`.
-  - [x] **GPU producers** (Wave 2 seams): `DecalMeshPass`, portal pairs + `PortalViewTargets` +
+  - [x] **GPU producers**: `DecalMeshPass`, portal pairs + `PortalViewTargets` +
         `LtePortalConsumer`, `TessellationPass` + `bezier.*` shaders + `writeBezierTopology`,
         `HiZTracePass` + `hiz_trace.comp`. World-data binary formats/uploads remain deferred.
   - [ ] **Surface detail**: normal mapping (tangents are already in the vertex vocabulary),
@@ -768,7 +768,7 @@ cd build/Desktop-Debug
 Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro` or
 `.pri` files and regenerate. Do not create Makefiles in this folder.
 
-## Wave 4 additions
+## Runtime, material and property additions
 
 - `Gui/Core/LtePropertyModel.hpp` / `.cpp`: `PropertyType`, `PropertyValue`, `PropertyDescriptor`, `PropertyChange` and `PropertyModel` (validated typed getters/setters, category ordering, read-only enforcement).
 - `Gui/Controls/LtePropertyGrid.hpp` / `.cpp`: `PropertyGrid`, a `ListBox` inspector over a model with Enter-to-edit, Space bool toggle, commit/cancel and `propertyChanged`; `[gui][property]`.
@@ -776,7 +776,7 @@ Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro`
 - `Material/LteLegacyOracle.hpp` / `.cpp`: CPU oracle `legacyFogFactor`/`legacyFogColour`, `legacyVertexLight`, `sampleOracleTexture` and `rasterizeLegacyTriangle` (perspective-correct, nearest fetch, lightmap, `blendDetail`, fog); `[material][oracle]`.
 - `.lss` legacy compatibility: `LegacySurfaceOptions` on `SurfaceScript`/`MaterialDescription`, parser + writer support for `autosprite2`, `projectionShadow`, `nomipmaps`, `nopicmip`, `clampTime`, `tesssize <n>` and `entityMergable`; `[surface][legacy]`.
 
-## Wave 5 additions
+## Editor, accessibility and renderer additions
 
 - Accessibility roles for Menu/MenuBar/MenuItem, Tabber (`TabList`), Splitter, ScrollBar and catch-up on SpinBox/CheckedListBox/ScrollArea; `[gui][access][roles]`.
 - Validation/AutoComplete: `AutoCompleteSource::{FileSystem,History}`, `AutoComplete::complete`/history/file lister, editable `ComboBox` free text, blinking `ErrorProvider`, `GridDecoration` storage/render/accessibility, `regexRule`, `ValidationRuleRegistry` + `scriptRule`; `[gui][validation][a2]`.
@@ -788,10 +788,10 @@ Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro`
 - `DecalMeshPass` `DecalDepthState` records `OpSetDepthStencilState` and restores the opaque state; `[decals][mesh][depth]`.
 - Legacy `.lss` switches convert to pipeline state (`LegacyPipelineState`, `legacySampler`, `legacyAnimationTime`, `legacyTessellationLevel`, `TessellationPass::tessellationLevelFor`); `[surface][legacy][pipeline]`.
 
-- A8 completion: forward `MaterialSurfaceUniforms` carries detail quality (`detail.z`) and macro factors (`macro`), `MaterialTextureHandles::macro` binds slot 31 in `lambert.frag.hlsl`, and `proceduralDetailSettings`/`proceduralDetailSample`/`applyProceduralDetail` provide procedural detail generation; `[detail][forward]`, `[detail][procedural]`.
-- B2: `ReflectionFrame::hierarchy` enables Hi-Z verification of SSR candidate hits in `marchScreenSpaceReflection`; `[reflection][ssr][hiz]`.
-- B3: `QueryOcclusionGate` result table (`reset`/`setQueryResult`/`clearResults`/`testQuery`), `OccluderDepthImage` + `buildOccluderDepthImage` + `readbackOccluderDepthImage`; `[occlusion][query][occluder]`.
-- B4: `bindPortalConsumers` resolves mirror/portal materials to child-view targets and colour handles; `[portal][consumer][forward]`.
+- Forward detail and macro uniforms: `MaterialSurfaceUniforms` carries detail quality (`detail.z`) and macro factors (`macro`), `MaterialTextureHandles::macro` binds slot 31 in `lambert.frag.hlsl`, and `proceduralDetailSettings`/`proceduralDetailSample`/`applyProceduralDetail` provide procedural detail generation; `[detail][forward]`, `[detail][procedural]`.
+- SSR Hi-Z verification: `ReflectionFrame::hierarchy` enables Hi-Z verification of SSR candidate hits in `marchScreenSpaceReflection`; `[reflection][ssr][hiz]`.
+- Query occlusion and occluder depth: `QueryOcclusionGate` result table (`reset`/`setQueryResult`/`clearResults`/`testQuery`), `OccluderDepthImage` + `buildOccluderDepthImage` + `readbackOccluderDepthImage`; `[occlusion][query][occluder]`.
+- Portal consumer bindings: `bindPortalConsumers` resolves mirror/portal materials to child-view targets and colour handles; `[portal][consumer][forward]`.
 
-- B4 completion: `MaterialTextureHandles::portal` binds slot 32, `MaterialSurfaceUniforms::portal` carries enable/reciprocal-size, and `lambert.frag.hlsl` samples the portal target in screen space for mirror/portal materials; `[detail][forward]`.
-- B3 completion: new `GFX/LteOccluderPass.*` (`OccluderDepthPass`, `occluder.vert.hlsl`/`occluder.frag.hlsl`) records depth-only occluder draws and `recordReadback` for the depth image; `[occlusion][occluder][pass]`.
+- Portal consumer slot: `MaterialTextureHandles::portal` binds slot 32, `MaterialSurfaceUniforms::portal` carries enable/reciprocal-size, and `lambert.frag.hlsl` samples the portal target in screen space for mirror/portal materials; `[detail][forward]`.
+- Occluder depth pass: `GFX/LteOccluderPass.*` (`OccluderDepthPass`, `occluder.vert.hlsl`/`occluder.frag.hlsl`) records depth-only occluder draws and `recordReadback` for the depth image; `[occlusion][occluder][pass]`.

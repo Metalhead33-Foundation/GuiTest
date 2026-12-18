@@ -1,7 +1,7 @@
 /**
- * @file Wave5RendererTests.cpp
- * @brief Wave 5 renderer closures (A8 forward/macro, SSR Hi-Z, query gate/occluder pyramid,
- *        portal consumer bindings) and platform adapter helpers.
+ * @file RendererAdvancedTests.cpp
+ * @brief Renderer advanced-feature tests: forward detail/macro uniforms, procedural detail, SSR Hi-Z,
+ *        query occlusion, portal consumer bindings, platform adapters and the occluder depth pass.
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
