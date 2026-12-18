@@ -26,6 +26,12 @@ AccessibleInfo Widget::accessibleInfo() const
 	if (hasFocus()) {
 		info.states |= AccessibleStateFlag::Focused;
 	}
+	if (hasError()) {
+		// An invalid field says so in the state mask and carries the message a screen reader
+		// announces; the help text stays the tooltip, the two are not the same sentence.
+		info.states |= AccessibleStateFlag::Invalid;
+		info.errorText = errorText();
+	}
 	return info;
 }
 

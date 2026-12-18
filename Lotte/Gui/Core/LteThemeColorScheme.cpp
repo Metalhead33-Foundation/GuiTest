@@ -25,21 +25,21 @@ Text::Colour hexColour(std::uint32_t rgb, float alpha = 1.0f) noexcept
 ThemeColourTokens classicTokens() noexcept
 {
 	return ThemeColourTokens { hexColour(0xf0f0f0), hexColour(0xffffff), hexColour(0x1a1a1a),
-		hexColour(0x595959), hexColour(0x0057b8) };
+		hexColour(0x595959), hexColour(0x0057b8), hexColour(0xb3261e) };
 }
 
 /// @brief The dark desktop token set: a dark background, light text.
 ThemeColourTokens darkTokens() noexcept
 {
 	return ThemeColourTokens { hexColour(0x1e1e1e), hexColour(0x2b2b2b), hexColour(0xf0f0f0),
-		hexColour(0xb0b0b0), hexColour(0x4cc2ff) };
+		hexColour(0xb0b0b0), hexColour(0x4cc2ff), hexColour(0xff6b6b) };
 }
 
 /// @brief The high-contrast token set: black surfaces, white text, a bright accent.
 ThemeColourTokens highContrastTokens() noexcept
 {
 	return ThemeColourTokens { hexColour(0x000000), hexColour(0x000000), hexColour(0xffffff),
-		hexColour(0xd9d9d9), hexColour(0xffff00) };
+		hexColour(0xd9d9d9), hexColour(0xffff00), hexColour(0xff5555) };
 }
 
 /// @brief The surface token a text role is assumed to sit on.

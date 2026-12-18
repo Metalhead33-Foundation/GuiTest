@@ -34,7 +34,8 @@ strict YAML) are in `Sandbox/README.md`.
 
 **Enums where the set of values is fixed.** An element is a `ThemeElement`, a text role
 a `ThemeTextRole`, an atlas source a `ThemeAtlasSource`, a colour mode a `ThemeColorMode`, an
-atlas rectangle a `GuiAtlasPart`. A string exists only at the file boundary, and each enum owns one name
+atlas rectangle a `GuiAtlasPart`, a focus-leave policy a `ValidationMode`, a completion mode an
+`AutoCompleteMode`. A string exists only at the file boundary, and each enum owns one name
 table (`themeElementName`/`parseThemeElement`, `guiAtlasPartName`/`parseGuiAtlasPart`,
 ...). A loader calls the table; it never contains a `std::map<std::string, ...>` of its
 own vocabulary. The loader accepts the colour strings MML already accepts

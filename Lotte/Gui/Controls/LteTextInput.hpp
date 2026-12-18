@@ -380,6 +380,19 @@ public:
 	 * so pasting a multi-line string into a single-line field keeps its first line's text.
 	 */
 	void insertText(std::string_view text);
+	/**
+	 * @brief A hook that sees every key press before the field handles it.
+	 *
+	 * Returns true when the hook consumed the key. This is the seam a completion controller uses
+	 * to take Up/Down/Enter/Escape while a suggestion is showing or an appended suffix is
+	 * selected; the field itself owns no completion state, so the hook is empty by default and
+	 * every key behaves exactly as before.
+	 */
+	using KeyHook = std::function<bool(const KeyEvent&)>;
+	/** @brief Installs the key hook; empty removes it. */
+	void setKeyHook(KeyHook value) { keyHook_ = std::move(value); }
+	/** @brief The installed key hook, empty when none is set. */
+	const KeyHook& keyHook() const noexcept { return keyHook_; }
 	///@}
 
 	/// @name Accessibility
@@ -549,6 +562,8 @@ private:
 	TextMeasurer measurer;
 	/** @brief Candidate-buffer filter for an edit; empty accepts everything. */
 	InputFilter inputFilter;
+	/** @brief Key hook called at the top of @ref keyPress; empty consumes nothing. */
+	KeyHook keyHook_;
 	/** @brief The built-in mode behind @ref inputFilter. */
 	TextInputMode mode = TextInputMode::Text;
 	/** @brief Host dictionary segmenter; empty uses the Unicode range table. */

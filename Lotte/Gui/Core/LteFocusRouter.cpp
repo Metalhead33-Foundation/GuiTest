@@ -72,18 +72,20 @@ FocusRouter::Roots FocusRouter::chain() const
 	return out;
 }
 
-bool FocusRouter::setFocus(Widget* widget)
+FocusRouter::FocusOutcome FocusRouter::requestFocus(Widget* widget)
 {
 	if (widget == nullptr) {
-		clearFocus();
-		return false;
+		return FocusOutcome::Denied;
 	}
 	if (widget == current) {
-		return true;
+		return FocusOutcome::Unchanged;
 	}
 	const Roots widgets = chain();
 	if (std::find(widgets.begin(), widgets.end(), widget) == widgets.end()) {
-		return false;
+		return FocusOutcome::Denied;
+	}
+	if (focusGuard_ && !focusGuard_(current, widget)) {
+		return FocusOutcome::Denied;
 	}
 	Widget* previous = current;
 	if (previous != nullptr) {
@@ -92,7 +94,16 @@ bool FocusRouter::setFocus(Widget* widget)
 	current = widget;
 	current->setFocused(true);
 	focusChanged(previous, current);
-	return true;
+	return FocusOutcome::Changed;
+}
+
+bool FocusRouter::setFocus(Widget* widget)
+{
+	if (widget == nullptr) {
+		clearFocus();
+		return false;
+	}
+	return requestFocus(widget) != FocusOutcome::Denied;
 }
 
 void FocusRouter::clearFocus()
@@ -134,7 +145,14 @@ bool FocusRouter::focusNext(bool forward, bool wrap)
 			landsSomewhere = true;
 			continue;
 		}
-		if (setFocus(candidate)) {
+		const FocusOutcome outcome = requestFocus(candidate);
+		if (outcome == FocusOutcome::Changed) {
+			return true;
+		}
+		if (outcome == FocusOutcome::Denied) {
+			// A guard refused the step (a field whose value fails its rule): Tab was still
+			// consumed and the focus stays on the field that refused, instead of landing on the
+			// next candidate past it.
 			return true;
 		}
 	}

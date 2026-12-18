@@ -481,6 +481,13 @@ and only then to `activate()` - which is why a text field can type a space while
 on one. A pop-up takes its keys first, and gives Tab back: it closes itself and lets the chain move,
 so a drop-down cannot become a keyboard trap either.
 
+A focus change can also be **refused**. `setFocusGuard()` installs one veto, called with the
+widget losing focus and the one about to gain it, and `setFocus()` returns false without moving
+when it answers false. `FormValidator` owns that guard: with `PreventFocusChange` an invalid field
+holds the keyboard, and `focusNext()` treats the refusal as a consumed Tab instead of stepping
+past the field. `clearFocus()` and the prune in `setRoots()` are never guarded - a widget leaving
+the tree must never be able to trap the focus.
+
 The visual is the router's, not the widget's: `drawFocusRing()` draws a one-pixel dotted rectangle
 inside the focused widget's box, because the ring has to survive a widget whose art it knows nothing
 about. A widget opts out with `wantsFocusRing()` - a field with a caret does, since two markers for
@@ -760,6 +767,9 @@ Deliberately not modelled: web views, date pickers and calendars, and the access
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
 usable in-game GUI.
 
+Done after the note first landed: the focus guard and the validation/error/completion slice
+(§20, §21).
+
 ## 15. Scale is a mapping, not a pixel count
 
 A layout is authored in canvas units and the viewport maps them to window pixels, so a
@@ -934,6 +944,66 @@ row/column for an item) - and `AccessibilitySession` is the live boundary an OS 
   `[gui][access]` tests pin the recording tree, keyboard traversal, notifications, item nodes
   and the dialog scope.
 
+## 20. Validation is a form policy; the error is widget state
+
+`Gui/Core/LteValidation.hpp` holds the two pure values: a `ValidationResult` (valid, or invalid
+with a message) and a `ValidationRule` (text in, result out; `requiredTextRule`,
+`lengthRangeRule` in UTF-8 bytes, `numericRangeRule` and `allOfRules`), plus the four-state
+`ValidationMode` with its name table. Nothing there knows a widget.
+
+`Gui/Controls/LteFormValidator` adds the policy. It registers a rule per field (a `TextInput`'s
+text, a `ComboBox`'s current item, or any widget through `FieldRule`), keeps the fields in
+registration order, and - when handed a `FocusRouter` - owns its focus guard: on focus leaving a
+registered field, `Disabled` does nothing, `AllowFocusChange` validates and lets the move happen,
+`PreventFocusChange` validates and refuses the move, and `Inherit` asks the enclosing validator
+(through `setParent`) with `AllowFocusChange` at the root. `validateAll()` walks own fields then
+nested validators and `firstInvalid()` reports the first that failed. A field that holds an error
+re-validates when its value changes, so a fix clears the message without another focus change.
+
+The message itself lives on the widget: `Widget::setErrorText()` / `hasError()` is the one copy
+that the decoration, the tooltip and the accessibility tree all read. `Widget::accessibleInfo()`
+reports `AccessibleStateFlag::Invalid` with the message in `errorText`; `Grid` reports its
+refused commit the same way; `ToolTip` shows the error message in preference to the widget's help
+hint while the widget is invalid.
+
+`Gui/Controls/LteErrorProvider` is the bookkeeper and the painter. `setError`/`clearError` write
+the widget state and emit `errorChanged`; `render(GuiRenderer&)` is a host-invoked pass like the
+focus ring - a badge (left or right, size and padding in `ErrorProviderStyle`, with an exclamation
+mark drawn from quads) plus a bottom underline for every visible invalid widget.
+`applyColourTokens()` takes `ThemeColourTokens::error`, which the appearance layer carries for
+light, dark and high contrast at the same 4.5:1 floor as the other text tokens.
+
+## 21. Completion is a source plus a mode
+
+`Gui/Controls/LteAutoComplete.hpp` keeps completion out of `TextInput`: an `AutoComplete` object
+attaches to one field, installs itself as the field's key hook (`TextInput::setKeyHook`), and
+watches `textChanged`. `AutoCompleteMode` is `none`, `suggest`, `append` or `suggest-append`;
+`AutoCompleteSource` is `none`, `custom-source` (a string list, a model column, or a
+`CompletionProvider` callback, in that priority) or `list-items` (the combo box's own items). A
+candidate matches when it starts with the typed prefix, ASCII case-insensitively by default,
+source order preserved and duplicates dropped; an empty prefix offers nothing.
+
+**Suggest** puts a `ListBox` on `PopupHost` under the field (above when it does not fit, clamped
+otherwise, the same rule a combo uses) with the matches of the text before the caret. Up/Down
+move the list selection without touching the buffer, Enter/Tab/click accept the selection and
+Escape closes the list; a selection disables inline append while suggestions still follow the
+prefix.
+
+**Append** inserts the first longer candidate's remainder as real buffer text and selects it from
+the end of the typed prefix to the caret - the field's own selection rules then make typing
+replace it while Right/End keep it and Left collapses at its start. Escape removes it, Backspace
+and Delete consume it without the completion putting it straight back, and Ctrl+Z/Y let the undo
+history take the suffix back. `prefix()` is the typed part and `appendedSuffixLength()` the
+selected suffix. `TextInput::text()` includes the suffix while it is showing, exactly as a desktop
+field's does.
+
+**ComboBox** has no editable text, so its completion is type-ahead: `setAutoCompleteMode()` with
+any non-`None` mode makes printable ASCII keys accumulate a prefix that selects the first item
+starting with it; a repeated single character cycles through those items, a non-matching second
+character restarts from the single character, and focus loss or `clearTypeAhead()` resets the
+prefix. OS candidate sources (file system, history, recently used) and an editable combo are
+deferred; a host adapter supplies them through the provider callback.
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
@@ -941,8 +1011,10 @@ row/column for an item) - and `AccessibilitySession` is the live boundary an OS 
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
   `LteFlowLayout.hpp`, `LteTableLayout.hpp`, `LteLayoutTransaction.hpp`, `LteTextMeasureCache.hpp`,
   `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp`,
-  `Lotte/Gui/Access/LteAccessible.hpp`, `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this
-  note describes.
+  `Lotte/Gui/Access/LteAccessible.hpp`, `Lotte/Gui/Core/LteValidation.hpp`,
+  `Lotte/Gui/Controls/LteFormValidator.hpp`, `Lotte/Gui/Controls/LteErrorProvider.hpp`,
+  `Lotte/Gui/Controls/LteAutoComplete.hpp`, `Lotte/Gui/Controls/LteGrid.hpp` - the declarations
+  this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,

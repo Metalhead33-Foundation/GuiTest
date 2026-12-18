@@ -51,6 +51,9 @@
 namespace Lotte {
 namespace Gui {
 
+/** @brief Completion mode vocabulary, shared with @ref AutoComplete (defined in `LteAutoComplete.hpp`). */
+enum class AutoCompleteMode : std::uint8_t;
+
 /** @brief How the combo presents its list. */
 enum class ComboBoxMode : std::uint8_t {
 	DropDown,     /**< Editable-looking header with a pop-up list. */
@@ -208,6 +211,25 @@ public:
 	const std::string& captionText() const noexcept { return currentText(); }
 	///@}
 
+	///@name Type-ahead
+	///@{
+	/**
+	 * @brief Enables type-ahead over the combo's own items (`AutoCompleteSource::ListItems`).
+	 *
+	 * A combo header is a button, not an editable field, so there is nothing to append or to
+	 * suggest with a caret: the mode's role here is the `ListItems` completion source - printable
+	 * keys accumulate a prefix and the first item that starts with it becomes current, and a
+	 * repeated single character cycles through the items that start with it. The mode names are
+	 * shared with @ref AutoComplete so a form can configure both with the same value; `None`
+	 * turns type-ahead off. Matching is ASCII case-insensitive.
+	 */
+	void setAutoCompleteMode(AutoCompleteMode value);
+	/** @brief The installed type-ahead mode. */
+	AutoCompleteMode autoCompleteMode() const noexcept;
+	/** @brief Clears the accumulated type-ahead prefix. */
+	void clearTypeAhead() noexcept;
+	///@}
+
 	/// @name Accessibility
 	///@{
 	/** @brief ComboBox role. */
@@ -231,8 +253,10 @@ public:
 	bool activate() override;
 	/** @brief The marker is the visible sign of focus, so the header needs no ring. */
 	bool wantsFocusRing() const noexcept override { return true; }
-	/** @brief Up/Down change the selection while closed; Enter opens. */
+	/** @brief Up/Down change the selection while closed; Enter opens; printable keys type ahead. */
 	bool keyPress(const KeyEvent& event) override;
+	/** @brief Clears the type-ahead prefix when the combo loses focus. */
+	void onFocusChanged(bool value) override;
 	/** @brief Lays the header out; the list is drawn by the popup host. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Yields the header. */
@@ -257,6 +281,8 @@ private:
 	void layoutSimpleList();
 	/** @brief Updates the header caption and emits when @p index differs from the current one. */
 	void applyCurrent(int index);
+	/** @brief Handles one printable key for type-ahead; true when the key belongs to the search. */
+	bool typeAheadKey(const KeyEvent& event);
 
 	/** @brief True while the pointer is over the header. */
 	bool headerHover = false;
@@ -274,6 +300,10 @@ private:
 	bool opened = false;
 	/** @brief Selected index, or `-1`. */
 	int current = -1;
+	/** @brief Type-ahead mode as its underlying value; zero is `None`. */
+	std::uint8_t typeAheadMode = 0;
+	/** @brief Printable characters typed since the last selection or focus loss. */
+	std::string typeAheadPrefix;
 	/** @brief Fallback look. */
 	ComboBoxStyle style;
 	/** @brief The caption painter, applied to the header and the rows. */

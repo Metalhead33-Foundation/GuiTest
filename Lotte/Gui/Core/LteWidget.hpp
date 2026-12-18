@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Lotte {
@@ -341,6 +342,25 @@ public:
 	void setToolTipTitle(std::string title) { toolTipTitleText = std::move(title); }
 	/** @brief The title line of the hint, or an empty string. */
 	const std::string& toolTipTitle() const noexcept { return toolTipTitleText; }
+	///@name Validation state
+	///@{
+	/**
+	 * @brief Sets the validation error message this widget carries, or clears it with empty text.
+	 *
+	 * The widget owns the message because three consumers read the same fact: the error
+	 * decoration an `ErrorProvider` draws, the tooltip that replaces the hint while the widget is
+	 * invalid, and the accessibility tree (`Invalid` state plus `errorText`). Writing it here
+	 * keeps one copy that cannot disagree with itself. A message set by a widget's own editing
+	 * rules (a grid's refused commit) is reported the same way.
+	 */
+	void setErrorText(std::string text) { errorTextValue = std::move(text); }
+	/** @brief Clears the validation error message. */
+	void clearErrorText() { errorTextValue.clear(); }
+	/** @brief The current validation error message, or an empty string. */
+	const std::string& errorText() const noexcept { return errorTextValue; }
+	/** @brief True when the widget currently holds a validation error. */
+	bool hasError() const noexcept { return !errorTextValue.empty(); }
+	///@}
 	/**
 	 * @brief Keeps the hint on screen while the pointer rests, ignoring the auto-pop timer.
 	 * @param value True for a hint that never fades on its own.
@@ -576,6 +596,8 @@ private:
 	std::string toolTipText;
 	/** @brief The title line of the hint. */
 	std::string toolTipTitleText;
+	/** @brief Validation error message; see @ref setErrorText. */
+	std::string errorTextValue;
 	/** @brief Whether the hint ignores the auto-pop timer. */
 	bool toolTipAlways = false;
 	/** @brief The small mark beside the hint's title. */

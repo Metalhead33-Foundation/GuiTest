@@ -103,6 +103,7 @@ SOURCES += \
     Gui/Core/LteDpiScale.cpp \
     Gui/Core/LteThemeContrast.cpp \
     Gui/Core/LteThemeColorScheme.cpp \
+    Gui/Core/LteValidation.cpp \
     Gui/Core/LteGuiViewport.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
@@ -128,6 +129,9 @@ SOURCES += \
     Gui/Controls/LteTabber.cpp \
     Gui/Controls/LteDialog.cpp \
     Gui/Controls/LteComboBox.cpp \
+    Gui/Controls/LteAutoComplete.cpp \
+    Gui/Controls/LteErrorProvider.cpp \
+    Gui/Controls/LteFormValidator.cpp \
     Gui/Controls/LteListBox.cpp \
     Gui/Models/LteItemModel.cpp \
     Gui/Models/LteProxyModel.cpp \
@@ -241,6 +245,7 @@ HEADERS += \
     Gui/Access/LteAccessible.hpp \
     Gui/Core/LteThemeContrast.hpp \
     Gui/Core/LteThemeColorScheme.hpp \
+    Gui/Core/LteValidation.hpp \
     Gui/Core/LteTexturedWidget.hpp \
     Gui/Core/LteTheme.hpp \
     Gui/Core/LteWidget.hpp \
@@ -279,6 +284,9 @@ HEADERS += \
     Gui/Controls/LteTabber.hpp \
     Gui/Controls/LteDialog.hpp \
     Gui/Controls/LteComboBox.hpp \
+    Gui/Controls/LteAutoComplete.hpp \
+    Gui/Controls/LteErrorProvider.hpp \
+    Gui/Controls/LteFormValidator.hpp \
     Gui/Core/LteFocusRouter.hpp \
     Gui/Controls/LteListBox.hpp \
     Gui/Controls/LteListView.hpp \

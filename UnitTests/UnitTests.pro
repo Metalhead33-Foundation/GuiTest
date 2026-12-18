@@ -510,6 +510,9 @@ SOURCES += \
     tests/gui/widgets/GuiCheckedListBoxTests.cpp \
     tests/gui/core/GuiBindingTests.cpp \
     tests/gui/widgets/GuiTextEditorTests.cpp \
+    tests/gui/widgets/GuiValidationTests.cpp \
+    tests/gui/widgets/GuiErrorProviderTests.cpp \
+    tests/gui/widgets/GuiAutoCompleteTests.cpp \
     tests/gui/layout/GuiAutoSizeTests.cpp \
     tests/gui/widgets/GuiComboBoxTests.cpp \
     tests/gui/widgets/GuiListBoxTests.cpp \

@@ -137,7 +137,7 @@ void ToolTip::hover(Widget* widget)
 	hoverTarget = widget;
 	waitElapsed = 0.0f;
 	if (widget == nullptr
-		|| (widget->toolTip().empty() && widget->toolTipTitle().empty())) {
+		|| (!widget->hasError() && widget->toolTip().empty() && widget->toolTipTitle().empty())) {
 		hoverTarget = nullptr;
 		phase = Phase::Idle;
 		return;
@@ -218,7 +218,9 @@ void ToolTip::show()
 		hideInternal();
 		return;
 	}
-	const std::string text = hoverTarget->toolTip();
+	// An invalid field's error message is the hint the user needs right now; the widget's regular
+	// tooltip is what it would have said while the value was acceptable.
+	const std::string text = hoverTarget->hasError() ? hoverTarget->errorText() : hoverTarget->toolTip();
 	const std::string title = hoverTarget->toolTipTitle();
 	if (text.empty() && title.empty()) {
 		hideInternal();

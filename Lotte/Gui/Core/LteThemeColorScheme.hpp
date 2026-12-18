@@ -96,6 +96,8 @@ struct ThemeColourTokens {
 	Text::Colour textMuted;
 	/** @brief Focus ring, selection and link accent. */
 	Text::Colour accent;
+	/** @brief Validation error indicator and error text. */
+	Text::Colour error;
 };
 
 /**
@@ -105,7 +107,8 @@ struct ThemeColourTokens {
  *         dark or light desktop set for the resolved mode.
  *
  * Each built-in set meets its own thresholds: text on background and surface at 7:1 or better,
- * muted text against the background and accent against the background at 4.5:1 or better.
+ * muted text against the background and accent against the background at 4.5:1 or better, error
+ * against the surface and background at 4.5:1 or better.
  */
 MH_LOTTE_API ThemeColourTokens themeColourTokens(const ThemeAppearance& resolved) noexcept;
 

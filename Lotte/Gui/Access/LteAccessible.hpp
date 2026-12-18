@@ -109,7 +109,8 @@ enum class AccessibleStateFlag : std::uint32_t {
 	Busy = 1u << 11,      /**< Work is in progress and the value is indeterminate. */
 	Hidden = 1u << 12,         /**< The node is not shown. */
 	Modal = 1u << 13,          /**< The node owns focus while it is open. */
-	MultiSelectable = 1u << 14 /**< More than one item can be selected. */
+	MultiSelectable = 1u << 14, /**< More than one item can be selected. */
+	Invalid = 1u << 15         /**< The node's value failed validation; see `errorText`. */
 };
 
 /** @brief Bitmask of @ref AccessibleStateFlag values. */
@@ -163,6 +164,7 @@ struct AccessibleInfo {
 	std::string name;                              /**< The readable label. */
 	std::string description;                       /**< Secondary help text. */
 	std::string value;                             /**< The current value as text. */
+	std::string errorText;                         /**< Validation message when @ref AccessibleStateFlag::Invalid is set. */
 	AccessibleStates states = 0;                   /**< @ref AccessibleStateFlag mask. */
 	std::vector<AccessibleAction> actions;         /**< Supported operations, in display order. */
 };
@@ -199,6 +201,7 @@ struct AccessibleNode {
 	std::string name;                              /**< The readable label. */
 	std::string description;                       /**< Secondary help text. */
 	std::string value;                             /**< The current value as text. */
+	std::string errorText;                         /**< Validation message when @ref AccessibleStateFlag::Invalid is set. */
 	AccessibleStates states = 0;                   /**< @ref AccessibleStateFlag mask. */
 	std::vector<AccessibleAction> actions;         /**< Supported operations, in display order. */
 	glm::fvec2 topLeft{0.0f};                      /**< Scene-space top-left corner. */

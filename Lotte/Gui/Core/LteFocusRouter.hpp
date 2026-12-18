@@ -41,6 +41,8 @@
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace Lotte {
@@ -97,6 +99,29 @@ public:
 	void clearFocus();
 	///@}
 
+	///@name The focus guard
+	///@{
+	/**
+	 * @brief Installs the veto a form's validation rules use before focus leaves a field.
+	 * @param guard Called with the widget losing the focus and the one about to receive it;
+	 *        return false to refuse the change. An empty function allows every change.
+	 *
+	 * One guard per router, because focus has one owner and one policy: a form validator installs
+	 * itself here so `PreventFocusChange` can hold the keyboard on a field whose value fails its
+	 * rule. `clearFocus()` and the prune `setRoots()` does are never guarded - a widget leaving
+	 * the tree must never be able to trap the focus.
+	 */
+	void setFocusGuard(std::function<bool(Widget*, Widget*)> guard)
+	{
+		focusGuard_ = std::move(guard);
+	}
+	/** @brief The installed guard, empty when every change is allowed. */
+	const std::function<bool(Widget*, Widget*)>& focusGuard() const noexcept
+	{
+		return focusGuard_;
+	}
+	///@}
+
 	///@name Moving through the chain
 	///@{
 	/**
@@ -142,6 +167,14 @@ public:
 	Elv::Util::Signal<Widget*, Widget*> focusChanged;
 
 private:
+	/** @brief What a focus request did. */
+	enum class FocusOutcome {
+		Changed,   /**< The focus moved. */
+		Unchanged, /**< The widget already had the focus. */
+		Denied     /**< Not in the chain, or the guard refused the change. */
+	};
+	/** @brief Runs the chain check and the guard, then moves the focus. */
+	FocusOutcome requestFocus(Widget* widget);
 	/** @brief Whether @p widget may hold the focus right now. */
 	static bool selectable(const Widget& widget);
 	/** @brief Depth-first collection of @p widget and its children, in tab order. */
@@ -151,6 +184,8 @@ private:
 	Roots roots_;
 	/** @brief The focused widget, or null. */
 	Widget* current = nullptr;
+	/** @brief Veto checked before a focus change; empty allows every change. */
+	std::function<bool(Widget*, Widget*)> focusGuard_;
 };
 
 } // namespace Gui

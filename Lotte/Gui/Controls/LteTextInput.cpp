@@ -851,6 +851,11 @@ bool TextInput::keyPress(const KeyEvent& event)
 	if (!event.pressed || !hasFocus() || !getFlag(WidgetStateFlag::Enabled)) {
 		return false;
 	}
+	if (keyHook_ && keyHook_(event)) {
+		// A completion controller takes the keys it owns before the field sees them, so an
+		// Escape that cancels a suggestion does not also drop the focus.
+		return true;
+	}
 	const bool shift = hasModifier(event.modifiers, KeyModifier::Shift);
 	const bool control = hasModifier(event.modifiers, KeyModifier::Control);
 	if (control && event.character != 0) {

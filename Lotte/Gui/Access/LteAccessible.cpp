@@ -26,7 +26,7 @@ struct StateName {
 };
 
 /// @brief Names for every @ref AccessibleStateFlag value.
-constexpr std::array<StateName, 15> StateNames = {
+constexpr std::array<StateName, 16> StateNames = {
 	StateName { AccessibleStateFlag::Enabled, "enabled" },
 	StateName { AccessibleStateFlag::Focused, "focused" },
 	StateName { AccessibleStateFlag::Focusable, "focusable" },
@@ -41,7 +41,8 @@ constexpr std::array<StateName, 15> StateNames = {
 	StateName { AccessibleStateFlag::Busy, "busy" },
 	StateName { AccessibleStateFlag::Hidden, "hidden" },
 	StateName { AccessibleStateFlag::Modal, "modal" },
-	StateName { AccessibleStateFlag::MultiSelectable, "multi-selectable" }
+	StateName { AccessibleStateFlag::MultiSelectable, "multi-selectable" },
+	StateName { AccessibleStateFlag::Invalid, "invalid" }
 };
 
 /// @brief Names in the same order as the @ref AccessibleAction enumerators.
@@ -79,6 +80,7 @@ AccessibleNode nodeFromWidget(const Widget& widget)
 	node.name = info.name;
 	node.description = info.description;
 	node.value = info.value;
+	node.errorText = info.errorText;
 	node.states = info.states;
 	node.actions = info.actions;
 	node.topLeft = widget.topLeft();

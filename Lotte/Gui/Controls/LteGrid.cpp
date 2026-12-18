@@ -1239,6 +1239,12 @@ AccessibleInfo Grid::accessibleInfo() const
 	if (mode == SelectionMode::MultiSimple || mode == SelectionMode::MultiExtended) {
 		info.states |= AccessibleStateFlag::MultiSelectable;
 	}
+	if (!editError.empty()) {
+		// A refused commit keeps the edit open and the reason in lastEditError(); an assistive
+		// technology has to hear the same sentence, or the grid is unusable from the keyboard.
+		info.states |= AccessibleStateFlag::Invalid;
+		info.errorText = editError;
+	}
 	return info;
 }
 
