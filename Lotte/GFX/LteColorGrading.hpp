@@ -33,7 +33,10 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Euphemy/Media/Image/EuphClut.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -46,7 +49,31 @@ enum class ToneMap : std::uint32_t {
 	None = 0,     ///< Linear, clamped.
 	Reinhard = 1, ///< `c / (1 + c)`.
 	Aces = 2,     ///< Narkowicz's ACES fit.
-	Hable = 3     ///< Hable's Uncharted 2 curve, white-normalised.
+	Hable = 3,    ///< Hable's Uncharted 2 curve, white-normalised.
+	Lottes = 4    ///< Lottes-style filmic shoulder, `c (1 + c/2) / (1 + c)`.
+};
+
+/**
+ * @brief Quantises one display-referred colour to a VDR channel depth.
+ * @param colour Linear/display values in `[0, 1]` (sRGB-encoded when called after the transform).
+ * @param bits Output channel bits; `0` disables quantisation.
+ * @return Values rounded to `2^bits - 1` levels per channel.
+ */
+[[nodiscard]] inline glm::fvec3 quantizeVdr(const glm::fvec3& colour,
+					    std::uint32_t bits = 10u) noexcept
+{
+	if (bits == 0u) return colour;
+	const float levels = std::min(std::pow(2.0f, float(std::min(bits, 16u))) - 1.0f, 65535.0f);
+	return glm::fvec3(std::round(Elv::Util::clamp01(colour.x) * levels) / levels,
+			  std::round(Elv::Util::clamp01(colour.y) * levels) / levels,
+			  std::round(Elv::Util::clamp01(colour.z) * levels) / levels);
+}
+
+/** @brief Which dither pattern the composite applies after the output transform. */
+enum class DitherMode : std::uint32_t {
+	Off = 0,      ///< No dither; the legacy `dither` flag also disables it.
+	Ordered = 1,  ///< The 4x4 ordered table.
+	BlueNoise = 2 ///< Deterministic interleaved-gradient blue-noise threshold.
 };
 
 /** @brief The grade constants, in the layout the shader's uniform block expects. */
@@ -61,16 +88,28 @@ struct GradeSettings {
 	bool lutEnabled = false;
 	/** @brief Apply the sRGB output transform after the LUT (the linear pipeline's last step). */
 	bool outputSrgb = true;
+	/** @brief Master switch for dithering; `false` disables it regardless of @ref ditherMode. */
+	bool dither = true;
+	/** @brief Dither pattern: ordered table (default) or deterministic blue-noise threshold. */
+	DitherMode ditherMode = DitherMode::Ordered;
+	/** @brief Film-grain amplitude in display-referred units; `0` disables it. */
+	float grain = 0.0f;
+	/** @brief Frame seed for the animated interleaved-gradient grain. */
+	std::uint32_t grainFrame = 0;
 
 	/**
 	 * @brief The CPU reference of the fragment shader.
 	 * @param hdr Linear HDR colour from the scene target.
 	 * @param lut Optional table; ignored unless @ref lutEnabled is set.
-	 * @return Display-referred colour in `[0, 1]`.
+	 * @param pixel Pixel coordinate for the ordered-dither and film-grain fetches.
+	 * @param frame Animation frame for the film-grain hash.
+	 * @return Display-referred colour in `[0, 1]`, dithered/grainy when enabled.
 	 */
 	[[nodiscard]] MH_LOTTE_API glm::fvec3 shade(
 		const glm::fvec3& hdr,
-		const Euph::Media::Image::Clut* lut = nullptr) const;
+		const Euph::Media::Image::Clut* lut = nullptr,
+		glm::ivec2 pixel = glm::ivec2(0),
+		std::uint32_t frame = 0) const;
 };
 
 /**
@@ -131,13 +170,21 @@ private:
 		float flipV = 0.0f;
 		/// @brief 1 to apply the sRGB curve, 0 to leave linear values.
 		float srgbEncode = 1.0f;
+		/// @brief 1 to apply the 4x4 ordered-dither threshold, 0 to bypass it.
+		float dither = 1.0f;
+		/// @brief Film-grain amplitude; 0 disables the grain.
+		float grain = 0.0f;
+		/// @brief Animation frame for the interleaved-gradient grain hash.
+		float grainFrame = 0.0f;
+		/// @brief 0 ordered, 1 blue-noise threshold.
+		float ditherMode = 0.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
 		float padding[2] { 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 32, "the grade block must stay one 32-byte uniform block");
+	static_assert(sizeof(Uniforms) == 48, "the grade block must stay one 48-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Pipeline pipeline_;
+	Lotte::Pipeline pipeline_;
 	Sampler sampler_;
 	/// @brief Identity 3D cube bound at slot 1 when no LUT is supplied (a declared binding
 	/// must always have a descriptor, even when the shader never samples it).

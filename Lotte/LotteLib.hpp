@@ -9,7 +9,7 @@
  * and backend implementations that include this module.
  */
 
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 
 #if defined(MH_LOTTE_EXPORT)
 #define MH_LOTTE_API MH33_API_EXPORT

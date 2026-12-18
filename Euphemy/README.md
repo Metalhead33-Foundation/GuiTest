@@ -38,6 +38,7 @@ and compiled translation units. The gaps are listed at the end of this file.
 | `EuphTempFile.hpp` | Temporary-file creation (`mkstemp`, `O_TMPFILE`, ...) and RAII cleanup |
 | `EuphSocket.hpp` | Sockets as `Elv::Io::Device`: address families, TCP/UDP, connect/bind/listen/accept, opaque `Elv::Net::Endpoint` conversion, non-blocking datagram send/receive. Owns WinSock lifetime and frees `addrinfo` |
 | `EuphZstd.hpp` / `.cpp` | `ZstdCompressor` (write proxy) and `ZstdDecompressor` (read proxy) |
+| `EuphZlib.hpp` / `.cpp` | `ZlibCompressor` (write proxy) and `ZlibDecompressor` (read proxy) over a standard zlib stream (header + DEFLATE + Adler-32); used by KTX2 scheme 3 |
 | `EuphSnappy.hpp` / `.cpp` | `SnappyCompressor` (write proxy) and `SnappyDecompressor` (read proxy) over a small chunked container (`"SNPY"` magic, per-chunk compressed/uncompressed sizes) |
 | `EuphCryptoProxyDevice.hpp` | `CryptoWriteDeviceProxy` / `CryptoReadDeviceProxy` plus the `CipherType` enum (OpenSSL-backed) |
 | `PhysFS.hpp` | `PhysFS` namespace wrapper around the PhysFS virtual filesystem |
@@ -46,25 +47,29 @@ and compiled translation units. The gaps are listed at the end of this file.
 
 | Header | Contents |
 |---|---|
-| `EuphUdpTransport.hpp` | `UdpTransport` implements `Elv::Net::DatagramTransport` over `Euph::Io::Socket`: unbound client sockets, server bind with ephemeral ports, non-blocking receive and `resolve`/`localEndpoint`. This is the bridge between Elvavena's session layer and the OS |
-| `EuphHttpClient.hpp` / `.cpp` | Minimal blocking HTTP client over TCP or connected UDP; one socket per request, `Content-Length` framing, sync result and executor-friendly `requestAsync`, `Signal<HttpFailure>` |
-| `EuphHttpServer.hpp` / `.cpp` | Minimal TCP/UDP server scaffold; bind/listen, read one request, delegate to a pure-virtual `HttpRequestHandler`, serialize the response and close |
-| `EuphHttpConnection.hpp` / `.cpp` | Shared blocking socket read/write helpers with timeout configuration and HTTP parser progress |
+| `EuphUdpTransport.hpp` | `UdpTransport` implements `Elv::Net::DatagramTransport` over `Euph::Io::Socket`: unbound client sockets, server bind with ephemeral ports, non-blocking receive and `resolve`/`localEndpoint`, plus `UdpSecurityPolicy` (`handshake`/`seal`/`open`) as the transport-level datagram protection seam |
+| `EuphHttpClient.hpp` / `.cpp` | Minimal blocking HTTP client over TCP or connected UDP; one socket per request, `Content-Length` framing, sync result and executor-friendly `requestAsync`, `Signal<HttpFailure>`, and `HttpClientOptions` `transport`/`bodyCodec` seams |
+| `EuphHttpServer.hpp` / `.cpp` | Minimal TCP/UDP server scaffold; bind/listen, read one request, delegate to a pure-virtual `HttpRequestHandler`, serialize the response and close; `HttpServerHooks` (`onConnection`, `upgradeConnection`, `decodeRequest`, `authorise`, `decorateResponse`, `keepAlive`) plus `HttpServerOptions::bodyCodec` |
+| `EuphHttpConnection.hpp` / `.cpp` | Shared blocking read/write helpers over any `Elv::Io::Device` (socket or upgraded stream), timeout configuration and HTTP parser progress |
 
 The transport is intentionally thin. Protocol state (reliability, fragmentation,
-heartbeats) lives in `Elvavena/Net/ElvNetSession.*`; encryption/authentication and NAT
-traversal are not part of this adapter. The HTTP layer is likewise deliberately
-minimal: no routing, TLS, chunked encoding, keep-alive, JSON serialization or
-automatic body interpretation. Subclass `HttpRequestHandler` for application policy.
+heartbeats) lives in `Elvavena/Net/ElvNetSession.*`; session encryption/authentication
+and NAT traversal are seams there (`ElvNetSecurity.hpp`, `ElvNetNatTraversal.hpp`), with
+concrete ciphers/key agreement/STUN-TURN-ICE belonging to this module or the embedder.
+The HTTP layer is likewise minimal by default: routing, TLS, chunked encoding, keep-alive,
+JSON serialization and automatic body interpretation are extension points rather than
+built-ins (`HttpBodyCodec`, `HttpServerHooks`, `HttpClientOptions::transport`,
+`HttpRequestHandler`).
 
 ### `Platform/` - event pollers and completion wrappers
 
 | Header | Contents |
 |---|---|
-| `EuphEventPollerFactory.hpp` | `createEventPoller()` selects epoll on Linux, kqueue on Apple/BSD and WSAPoll on Windows; returns null when unavailable. `createIoUringIfAvailable()` gives a runtime fallback, and `createPollingEventLoop()` wires a native poller + wakeup |
+| `EuphEventPollerFactory.hpp` | `createEventPoller()` selects epoll on Linux, kqueue on Apple/BSD and WSAPoll on Windows, falling back to `select(2)` when the preferred backend cannot be created; an explicit backend request is answered literally. `selectAsyncIoBackend()` and `createIoThreadPool()` give the completion fallback, and `createPollingEventLoop()` wires a native poller + wakeup |
 | `EuphEpollPoller.hpp` / `.cpp` | `EpollPoller` implements `Elv::Io::EventPoller`: add/modify/remove, level/edge/one-shot flags, poll timeout and event-token mapping |
 | `EuphKqueuePoller.hpp` / `.cpp` | `KqueuePoller` maps read/write filters, `EV_CLEAR`/`EV_ONESHOT` and EOF/error flags to the same seam; unavailable stub elsewhere |
 | `EuphWSAPollPoller.hpp` / `.cpp` | `WSAPollPoller` implements the same seam for Windows sockets; non-Windows builds provide an unavailable stub |
+| `EuphSelectPoller.hpp` / `.cpp` | `SelectPoller` is the portable `select(2)` fallback (level-triggered, `FD_SETSIZE` handle limit); `Auto` uses it when the preferred backend cannot be created |
 | `EuphEventLoopWakeup.hpp` / `.cpp` | `WakeupEvent` uses eventfd/pipe on POSIX and a loopback UDP pair on Windows; `createWakeupEvent()` returns null when unsupported |
 | `EuphIoUring.hpp` / `.cpp` | `IoUring` RAII wrapper over liburing: NOP/read/write/accept/connect/poll/timeout, registered fixed buffers, batched completion wait and runtime availability probe. Compiled only against liburing when detected; otherwise stubbed with `-ENOSYS` |
 | `EuphIocp.hpp` / `.cpp` | `Iocp` RAII wrapper over Windows I/O completion ports: associate handles, post packets, batched wait. Overlapped accept/connect/send/receive are caller-submitted operations delivered through the port |
@@ -73,8 +78,8 @@ automatic body interpretation. Subclass `HttpRequestHandler` for application pol
 (one record per submitted operation). They are separate because forcing a completion
 API into a readiness interface loses the operation result and buffer ownership model.
 `liburing` is optional in the qmake project; Docker, Android and ChromeOS can also
-disable `io_uring_setup` at runtime, so callers must fall back to epoll/WSAPoll for
-readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
+disable `io_uring_setup` at runtime, so callers must fall back to epoll/kqueue/WSAPoll/`select`
+for readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 
 ### `Media/Image/` - image containers and codecs
 
@@ -87,7 +92,7 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphImageConvert.hpp` / `.cpp` | `toRgba8(DecodeTarget) -> Image2D<PixelRGBA_U8>` and `isRgba8Convertible` - the one owner of the "decoded image becomes RGBA8" conversion (R8/RG/RGB/BGR/RGBA/BGRA in), which used to live in Lotte as a second image type |
 | `EuphClut.hpp` / `.cpp` | `Clut` - a 3D colour lookup table (colour grading) as a blue-major `PixelRGBA_U8` cube: the 2D tile-atlas → volume mapping (`fromAtlas`), the inverse (`toAtlas`), and a trilinear `sample()` that reuses `Elv::Util::TrilinearWeights` so the CPU reference matches the shader |
 | `EuphStandardColour.hpp` | `StandardColourEnum` and the name-to-colour map |
-| `EuphPNG.hpp` / `.cpp` | PNG decode **and** encode (libpng) |
+| `EuphPNG.hpp` / `.cpp` | PNG decode **and** encode (libpng); indexed images keep `tRNS` palette alpha |
 | `EuphJPEG.hpp` / `.cpp` | JPEG decode **and** encode (turbojpeg, buffer and device overloads) |
 | `EuphTGA.hpp` / `.cpp` | TGA decode **and** encode, including extension information |
 | `EuphWEBP.hpp` / `.cpp` | WebP decode **and** encode (buffer and device overloads) |
@@ -95,7 +100,12 @@ readiness or `Elv::Io::Async<ThreadPool>` for blocking file work.
 | `EuphDDS.hpp` / `.cpp` | DDS **decode only**: legacy and DX10 headers, BC1-BC7 including the sRGB variants, arrays, cubemaps, volumes; `inspect()` reports the layout before a byte of payload is read |
 | `EuphPKM.hpp` / `.cpp` | PKM reader for ETC1/ETC2/EAC: twelve-byte big-endian header, and the version 2 level table that carries a mip chain |
 | `EuphASTC.hpp` / `.cpp` | Stand-alone `.astc` reader: the header names its own block footprint (fourteen legal 2D shapes); sRGB is a decode parameter because the container does not record it |
+| `EuphKTX2.hpp` / `.cpp` | KTX 2.0 container reader: validated header/level index/DFD/KVD, schemes 0/2/3 (none/Zstd/ZLIB via `EuphZstd`/`EuphZlib`), direct GPU and uncompressed formats, mips/arrays/cubemaps; BasisLZ and ETC1S/UASTC are refused by name |
 | `EuphImageType.hpp` | The format enum **and** the block table: BCn/ETC/EAC/ASTC ids, `blockCompressionLayout()`, `compressedLevelByteSize()`, `isBlockCompressed()`, `isSrgbFormat()` - one source of truth for the readers, the backends and the tests |
+
+KTX 2.0's **container** is implemented (`EuphKTX2.hpp`); the Basis Universal **transcoder**
+(ETC1S/UASTC/BasisLZ) and `KHR_texture_basisu` are not: there is no Basis format in
+`EuphImageType.hpp`. See `docs/graphics/TEXTURE_COMPRESSION.md` §4 for the split.
 
 ### `Media/Audio/` - audio codecs and DSP primitives
 
@@ -174,16 +184,19 @@ until someone knows why:
 - **The HTTP client/server stay one-request-per-connection by default.** TLS, chunked transfer,
   routing and automatic serialization are not there, and production-facing services belong behind
   a reverse proxy. What *is* there are the seams an application needs to supply them:
-  `HttpServerHooks` (`onConnection` for a TLS upgrade, `decodeRequest` for URL decoding,
-  `authorise` for early rejection, `decorateResponse` for compression/CORS, `keepAlive` for
-  connection reuse) and `HttpClientOptions::transport`, which replaces the socket with any
-  request-in/response-out function - a TLS connection, a proxy, or a test shim.
+  `HttpServerHooks` (`onConnection` for preflight, `upgradeConnection` for replacing the socket
+  with a `Device` such as a TLS stream, `decodeRequest` for URL decoding, `authorise` for early
+  rejection, `decorateResponse` for compression/CORS, `keepAlive` for connection reuse),
+  `HttpBodyCodec` for chunked/compressed/JSON bodies on either side, and
+  `HttpClientOptions::transport`, which replaces the socket with any request-in/response-out
+  function - a TLS connection, a proxy, or a test shim.
 - **`UdpTransport` is plaintext by default.** Authentication and encryption are a layer above the
   transport, not inside it, because DTLS and game-level handshakes have to agree with *their* peer
   about keys and rekeying. `UdpSecurityPolicy` is that layer's seam: `handshake` runs once from
   `beginSession()`, `seal` rewrites an outgoing datagram, and `open` returns `std::nullopt` for
-  anything that fails its tag or replay check, which the transport then drops silently. The
-  Elvavena session token remains an identity hint, never a security mechanism.
+  anything that fails its tag or replay check, which the transport then drops silently.
+  Elvavena's `SessionSecurity` is the equivalent per-peer seam for any `DatagramTransport`; the
+  session token itself remains an identity hint, never a security mechanism.
 
 ## Asynchronous I/O: three answers to the same question
 

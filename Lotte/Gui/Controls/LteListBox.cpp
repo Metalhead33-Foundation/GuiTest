@@ -223,6 +223,10 @@ void ListBox::setMultiColumn(bool enabled)
 
 void ListBox::setFirstColumn(int column)
 {
+	if (overflow == ListOverflow::Truncate) {
+		firstColumnIndex = 0;
+		return;
+	}
 	firstColumnIndex = column;
 	clampColumn();
 }
@@ -279,6 +283,9 @@ float ListBox::contentHeight() const
 
 int ListBox::maximumTopIndex() const
 {
+	if (overflow == ListOverflow::Truncate) {
+		return 0;
+	}
 	const int rows = rowCount();
 	if (multiColumnMode) {
 		return 0;
@@ -565,6 +572,20 @@ void ListBox::setTopIndex(int index)
 	top = std::clamp(index, 0, maximumTopIndex());
 }
 
+void ListBox::setOverflowPolicy(ListOverflow value)
+{
+	if (overflow == value) {
+		return;
+	}
+	overflow = value;
+	// A truncated list has no scroll position; the other modes keep the one they had.
+	if (overflow == ListOverflow::Truncate) {
+		top = 0;
+		firstColumnIndex = 0;
+	}
+	clampView();
+}
+
 void ListBox::ensureVisible(int index)
 {
 	if (multiColumnMode) {
@@ -743,14 +764,16 @@ void ListBox::onPointerMove(const glm::fvec2& offset)
 
 bool ListBox::onWheel(float notches, const glm::fvec2& offset)
 {
-	if (hidden() || notches == 0.0f || !contains(topLeft() + offset)) {
+	if (hidden() || notches == 0.0f || overflow == ListOverflow::Truncate
+		|| !contains(topLeft() + offset)) {
 		return false;
 	}
 	if (multiColumnMode) {
 		setFirstColumn(firstColumnIndex + int(std::lround(notches * 3.0f)));
 		return true;
 	}
-	setTopIndex(top + int(std::lround(notches * float(WheelRows))));
+	// Positive notches are away from the user (wheel up), so the top row moves towards zero.
+	setTopIndex(top - int(std::lround(notches * float(WheelRows))));
 	return true;
 }
 
@@ -889,25 +912,47 @@ void ListBox::render(GuiRenderer& renderer)
 	const glm::fvec4 edges = frameBorders();
 	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
 	const glm::fvec2 contentTopLeft(minimum.x + edges.x + padding.x, minimum.y + edges.y + padding.y);
+	const glm::fvec2 contentBottomRight(maximum.x - edges.z - padding.x,
+										maximum.y - edges.w - padding.y);
+	// The legacy `Expand` mode is the only one allowed to paint outside the rectangle. The other
+	// two bracket the rows with the renderer's clip; without a clip-capable renderer they skip a
+	// partially visible row instead, which is the same guarantee at the cost of one fewer row.
+	const bool clipRows = overflow != ListOverflow::Expand;
+	const bool clipSupported = clipRows && renderer.supportsClipping();
+	if (clipSupported) {
+		const glm::fvec2 extent = glm::max(contentBottomRight - contentTopLeft, glm::fvec2(0.0f));
+		renderer.pushClip(Gfx::PixelRect { contentTopLeft.x, contentTopLeft.y,
+										  extent.x, extent.y });
+	}
 	paintAboveRows(renderer, contentTopLeft,
-				   glm::fvec2(maximum.x - edges.z - padding.x,
+				   glm::fvec2(contentBottomRight.x,
 							  contentTopLeft.y + contentTopInset()),
 				   attributes);
 
-	for (int index = top; index < rowCount(); ++index) {
+	const int lastRow = overflow == ListOverflow::Truncate && !multiColumnMode
+		? std::min(rowCount(), top + visibleCount()) : rowCount();
+	for (int index = top; index < lastRow; ++index) {
 		glm::fvec2 rowTopLeft;
 		glm::fvec2 rowBottomRight;
 		rowRect(index, rowTopLeft, rowBottomRight);
-		if (rowTopLeft.x >= maximum.x) {
+		const glm::fvec2 limitMin = clipRows ? contentTopLeft : minimum;
+		const glm::fvec2 limitMax = clipRows ? contentBottomRight : maximum;
+		if (rowTopLeft.x >= limitMax.x) {
 			break;
 		}
-		if (rowBottomRight.x <= minimum.x) {
+		if (rowBottomRight.x <= limitMin.x) {
 			continue;
 		}
-		if (rowTopLeft.y >= maximum.y) {
+		if (rowTopLeft.y >= limitMax.y) {
 			break;
 		}
-		if (rowBottomRight.y <= minimum.y) {
+		if (rowBottomRight.y <= limitMin.y) {
+			continue;
+		}
+		const bool partial = rowTopLeft.x < limitMin.x || rowTopLeft.y < limitMin.y
+			|| rowBottomRight.x > limitMax.x || rowBottomRight.y > limitMax.y;
+		if (clipRows && !clipSupported && partial) {
+			// No scissor: a partial row would spill, which is the bug this mode exists to avoid.
 			continue;
 		}
 		const bool selected = isSelected(index);
@@ -926,8 +971,8 @@ void ListBox::render(GuiRenderer& renderer)
 	const float innerTop = minimum.y + edges.y + padding.y + contentTopInset();
 	const float innerBottom = maximum.y - edges.w - padding.y;
 	const float viewport = std::max(innerBottom - innerTop, 0.0f);
-	if (style.scrollIndicator > 0.0f && !multiColumnMode && total > viewport
-		&& maximumTopIndex() > 0) {
+	if (overflow != ListOverflow::Truncate && style.scrollIndicator > 0.0f && !multiColumnMode
+		&& total > viewport && maximumTopIndex() > 0) {
 		const float trackLeft = maximum.x - edges.z - padding.x - style.scrollIndicator;
 		quad(glm::fvec2(trackLeft, innerTop), glm::fvec2(maximum.x - edges.z - padding.x, innerBottom),
 			 style.frame * glm::fvec4(1.0f, 1.0f, 1.0f, 0.35f));
@@ -937,6 +982,9 @@ void ListBox::render(GuiRenderer& renderer)
 		const float thumbTop = innerTop + travel * fraction;
 		quad(glm::fvec2(trackLeft, thumbTop),
 			 glm::fvec2(maximum.x - edges.z - padding.x, thumbTop + thumbHeight), style.frame);
+	}
+	if (clipSupported) {
+		renderer.popClip();
 	}
 }
 
@@ -964,6 +1012,23 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 	if (index < 0 || index >= rowCount()) {
 		return;
 	}
+	const glm::fvec2 minimum = glm::min(this->topLeft(), this->bottomRight());
+	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
+	const glm::fvec4 edges = frameBorders();
+	const glm::fvec2 padding = glm::max(style.contentPadding, glm::fvec2(0.0f));
+	const float contentLeft = minimum.x + edges.x + padding.x;
+	const float contentTop = minimum.y + edges.y + padding.y + contentTopInset();
+	const float contentRight = maximum.x - edges.z - padding.x;
+	const float contentBottom = maximum.y - edges.w - padding.y;
+	const bool clampToContent = overflow != ListOverflow::Expand;
+	// A partially visible row keeps its (clipped) highlight, but no content: the text pass has no
+	// scissor of its own, so a glyph centred in the sliver would leave the list. A whole row is
+	// always inside the content rectangle, which is what makes this the safe rule.
+	const bool complete = topLeft.x >= contentLeft - 0.5f && topLeft.y >= contentTop - 0.5f
+		&& bottomRight.x <= contentRight + 0.5f && bottomRight.y <= contentBottom + 0.5f;
+	if (!complete && clampToContent) {
+		return;
+	}
 	// The icon is content, not decoration: it is drawn before the caption and the caption starts
 	// after it. A row without an icon costs one all-zero struct and no quad.
 	float textLeft = topLeft.x + style.textPadding;
@@ -985,8 +1050,6 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 	if (!textPainter || rowText(index).empty()) {
 		return;
 	}
-	const glm::fvec2 minimum = glm::min(this->topLeft(), this->bottomRight());
-	const glm::fvec2 maximum = glm::max(this->topLeft(), this->bottomRight());
 	TextBlock block;
 	block.text = rowText(index);
 	block.attributes = attributes;
@@ -996,10 +1059,15 @@ void ListBox::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2
 		block.attributes.colour = style.itemTextHover;
 		block.attributes.underline = true;
 	}
-	block.topLeft = glm::fvec2(textLeft, std::max(topLeft.y, minimum.y));
-	block.bottomRight = glm::fvec2(bottomRight.x - style.textPadding,
-								  std::min(bottomRight.y, maximum.y));
+	block.topLeft = glm::fvec2(textLeft,
+							   std::max(topLeft.y, clampToContent ? contentTop : minimum.y));
+	block.bottomRight = glm::fvec2(
+		std::min(bottomRight.x - style.textPadding, clampToContent ? contentRight : bottomRight.x),
+		std::min(bottomRight.y, clampToContent ? contentBottom : maximum.y));
 	block.align = LabelAlign::Left;
+	if (block.bottomRight.x <= block.topLeft.x || block.bottomRight.y <= block.topLeft.y) {
+		return;
+	}
 	textPainter(block, renderer);
 }
 
@@ -1022,6 +1090,71 @@ void ListBox::iterateOverChildren(const ConstChildIterator& iterator) const
 	(void)iterator;
 }
 
+
+AccessibleRole ListBox::accessibleRole() const noexcept
+{
+	return AccessibleRole::List;
+}
+
+AccessibleRole ListBox::accessibleItemRole() const noexcept
+{
+	return AccessibleRole::ListItem;
+}
+
+AccessibleStates ListBox::accessibleItemStates(int index) const
+{
+	AccessibleStates states = AccessibleStates(AccessibleStateFlag::Selectable);
+	if (isSelected(index)) {
+		states |= AccessibleStateFlag::Selected;
+	}
+	if (index == current && hasFocus()) {
+		states |= AccessibleStateFlag::Focused;
+	}
+	return states;
+}
+
+AccessibleInfo ListBox::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	if (mode == SelectionMode::MultiSimple || mode == SelectionMode::MultiExtended) {
+		info.states |= AccessibleStateFlag::MultiSelectable;
+	}
+	return info;
+}
+
+void ListBox::appendAccessibleChildren(std::vector<AccessibleNode>& out) const
+{
+	const int rows = rowCount();
+	for (int index = 0; index < rows; ++index) {
+		AccessibleNode node;
+		node.ref = AccessibleNodeRef { this, index, -1 };
+		node.role = accessibleItemRole();
+		node.name = rowText(index);
+		node.value = node.name;
+		node.states = accessibleItemStates(index);
+		node.actions.push_back(AccessibleAction::Select);
+		node.actions.push_back(AccessibleAction::Activate);
+		rowRect(index, node.topLeft, node.bottomRight);
+		out.push_back(node);
+	}
+}
+
+bool ListBox::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)column;
+	if (action == AccessibleAction::Select || action == AccessibleAction::Activate) {
+		if (row < 0 || row >= rowCount()) {
+			return false;
+		}
+		setCurrentIndex(row);
+		if (action == AccessibleAction::Activate) {
+			activated.emit(row);
+		}
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
 
 } // namespace Gui
 } // namespace Lotte

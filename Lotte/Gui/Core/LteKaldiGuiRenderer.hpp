@@ -129,6 +129,7 @@ public:
 	void render(const TexturedQuad& target) override;
 	void render(const ColouredTexturedQuad& target) override;
 	void render(const GradientTexturedQuad& target) override;
+	void render(const ColouredTexturedQuadCorners& target) override;
 	/**
 	 * @brief Records every pending batch, in the order textured, coloured, lines.
 	 *

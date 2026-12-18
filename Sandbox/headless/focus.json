@@ -1,8 +1,8 @@
 {
-    "//": "Drives the focus chain: open Settings, then walk it with Tab and activate with Space. The first Tab lands on the first widget of the chain, the second frame is four stops in, and the last frame shows what Space did. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/focus.json --out /tmp/headless-focus",
+    "//": "Drives the focus chain: open the Settings hub, then walk it with Tab and activate with Space. The first Tab lands on the hub's first widget, the second frame is four stops in, and the last frame shows what Space did. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/focus.json --out /tmp/headless-focus",
     "steps": [
         { "wait": 30 },
-        { "click": [320, 262] },
+        { "click": [320, 296] },
         { "wait": 4 },
         { "press": "tab" },
         { "wait": 2 },

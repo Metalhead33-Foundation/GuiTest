@@ -1,4 +1,5 @@
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
+#include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Gui/Core/LteSkinDraw.hpp>
 #include <Lotte/Text/LteUtf.hpp>
 #include <Lotte/Text/LteWordBreak.hpp>
@@ -33,6 +34,39 @@ bool acceptsCharacter(char character, bool multiline) noexcept
 	// Other C0 control characters have no place in a text buffer; Tab is the one exception a
 	// caller may legitimately paste.
 	return byte >= 0x20u || byte == '\t';
+}
+
+/// @brief True when @p text is a prefix-valid number in @p radix.
+///
+/// "Prefix-valid" is the point: `-`, `0x` and a trailing `.` have to be typeable states on the
+/// way to a complete number, while a letter in a decimal field is rejected immediately.
+bool numericCandidate(std::string_view text, int radix, bool fraction) noexcept
+{
+	if (radix < 2 || radix > 36) return true;
+	std::size_t index = 0;
+	if (!text.empty() && (text.front() == '-' || text.front() == '+')) {
+		++index;
+	}
+	if (radix == 16 && text.size() >= index + 2 && text[index] == '0'
+		&& (text[index + 1] == 'x' || text[index + 1] == 'X')) {
+		index += 2;
+	}
+	bool dotUsed = false;
+	for (; index < text.size(); ++index) {
+		const char character = text[index];
+		if (fraction && character == '.' && !dotUsed) {
+			dotUsed = true;
+			continue;
+		}
+		const int digit = character >= '0' && character <= '9' ? character - '0'
+			: character >= 'a' && character <= 'z' ? character - 'a' + 10
+			: character >= 'A' && character <= 'Z' ? character - 'A' + 10
+			: -1;
+		if (digit < 0 || digit >= radix) {
+			return false;
+		}
+	}
+	return true;
 }
 
 } // namespace
@@ -79,7 +113,7 @@ bool TextInput::showContextMenu(const glm::fvec2& offset)
 	copy.enabled = hasSelection();
 	MenuItem paste;
 	paste.text = "&Paste";
-	paste.enabled = !readOnly && static_cast<bool>(clipboardRead);
+	paste.enabled = !readOnly && clipboardService.canRead();
 	contextMenu->setItems({ cut, copy, paste });
 	contextMenu->setTextPainter(painter);
 	contextMenu->setTextMeasurer(measurer);
@@ -103,7 +137,9 @@ bool TextInput::showContextMenu(const glm::fvec2& offset)
 void TextInput::setText(std::string value)
 {
 	// A programmatic set is a new baseline, not an edit the user made: an undo that went back
-	// through it would resurrect text the host replaced.
+	// through it would resurrect text the host replaced. A composition over the old buffer is
+	// cancelled rather than committed over the new one.
+	cancelComposition();
 	clearHistory();
 	const TextRange before = selection();
 	// Place the caret before the signal, not after it: a handler that inspects the field during
@@ -134,6 +170,7 @@ void TextInput::bindText(std::shared_ptr<BindingValue<std::string>> value)
 
 void TextInput::clear()
 {
+	cancelComposition();
 	clearHistory();
 	const TextRange before = selection();
 	caretOffset = 0;
@@ -507,12 +544,17 @@ void TextInput::replaceSelection(std::string_view text)
 	if (filtered.empty()) {
 		return;
 	}
-	pushHistory();
 	const TextRange before = selection();
 	const TextRange range = before;
 	std::string edited = buffer;
 	edited.replace(range.begin, range.length(), filtered);
 	truncateToLimit(edited);
+	// The filter sees the buffer the edit would leave behind. Rejecting here means the caret,
+	// selection and undo history are exactly as they were before the key press.
+	if (inputFilter && !inputFilter(edited)) {
+		return;
+	}
+	pushHistory();
 	const std::size_t caretTarget =
 		std::min(range.begin + filtered.size(), edited.size());
 	// An edit leaves a caret, not a selection: the range it consumed is gone, and the bytes it
@@ -581,7 +623,40 @@ void TextInput::insertText(std::string_view text)
 	if (readOnly || text.empty()) {
 		return;
 	}
+	// Typing over a pre-edit drops the composition first: the buffer must never keep a stale
+	// pre-edit after an ordinary insertion.
+	cancelComposition();
 	replaceSelection(text);
+}
+
+bool TextInput::isNumericCandidate(std::string_view text, int radix, bool fraction) noexcept
+{
+	return numericCandidate(text, radix, fraction);
+}
+
+void TextInput::setInputMode(TextInputMode value)
+{
+	mode = value;
+	switch (value) {
+		case TextInputMode::Text:
+			inputFilter = {};
+			break;
+		case TextInputMode::Integer:
+			inputFilter = [](std::string_view text) {
+				return numericCandidate(text, 10, false);
+			};
+			break;
+		case TextInputMode::Decimal:
+			inputFilter = [](std::string_view text) {
+				return numericCandidate(text, 10, true);
+			};
+			break;
+		case TextInputMode::Hexadecimal:
+			inputFilter = [](std::string_view text) {
+				return numericCandidate(text, 16, false);
+			};
+			break;
+	}
 }
 
 bool TextInput::isWordCodePoint(char32_t codepoint) noexcept
@@ -745,10 +820,39 @@ void TextInput::deleteWordAfterCaret()
 	notifySelection(before);
 }
 
+void TextInput::setClipboard(std::function<std::string()> read,
+	std::function<void(std::string_view)> write)
+{
+	Clipboard service;
+	if (read) {
+		service.read = [read = std::move(read)] {
+			DataObject object;
+			object.setText(read());
+			return object;
+		};
+	}
+	if (write) {
+		service.write = [write = std::move(write)](const DataObject& object) {
+			std::string text;
+			if (object.text(DataFormats::Text, &text)) {
+				write(text);
+			}
+		};
+	}
+	clipboardService = std::move(service);
+}
+
 void TextInput::copySelection() const
 {
-	if (clipboardWrite && hasSelection()) {
-		clipboardWrite(selectedText());
+	if (clipboardService.canWrite() && hasSelection()) {
+		DataObject object;
+		object.setText(selectedText());
+		if (richTextMode) {
+			Lotte::Text::RichTextDocument document;
+			document.append(Lotte::Text::decodeUtf8(selectedText()), richTextAttributes);
+			object.addText(DataFormats::Mml, document.toMml());
+		}
+		clipboardService.write(object);
 	}
 }
 
@@ -758,10 +862,17 @@ void TextInput::cutSelection()
 	// also removes them. A read-only field therefore degrades to Copy instead of refusing, and a
 	// field with no writer refuses the whole gesture - deleting without keeping would be a
 	// destructive Delete wearing a Copy's name.
-	if (!clipboardWrite || !hasSelection()) {
+	if (!clipboardService.canWrite() || !hasSelection()) {
 		return;
 	}
-	clipboardWrite(selectedText());
+	DataObject object;
+	object.setText(selectedText());
+	if (richTextMode) {
+		Lotte::Text::RichTextDocument document;
+		document.append(Lotte::Text::decodeUtf8(selectedText()), richTextAttributes);
+		object.addText(DataFormats::Mml, document.toMml());
+	}
+	clipboardService.write(object);
 	if (!readOnly) {
 		deleteSelection();
 	}
@@ -769,19 +880,143 @@ void TextInput::cutSelection()
 
 void TextInput::pasteFromClipboard()
 {
-	if (readOnly || !clipboardRead) {
+	if (readOnly || !clipboardService.canRead()) {
 		return;
 	}
-	const std::string text = clipboardRead();
-	if (!text.empty()) {
+	const DataObject object = clipboardService.read();
+	if (richTextMode && object.hasFormat(DataFormats::Mml)) {
+		std::string mml;
+		if (object.text(DataFormats::Mml, &mml)) {
+			Lotte::Text::RichTextDocument document;
+			document.setMml(mml);
+			const std::string text = document.plainText();
+			if (!text.empty())
+				replaceSelection(text);
+			return;
+		}
+	}
+	// Plain text is the one format this field can render: a clipboard that also offers MML or an
+	// image still pastes its text.
+	const std::optional<std::string> format = object.bestFormat({ DataFormats::Text });
+	if (!format.has_value()) {
+		return;
+	}
+	std::string text;
+	if (object.text(*format, &text) && !text.empty()) {
 		replaceSelection(text);
 	}
+}
+
+void TextInput::setCompositionText(std::string_view preedit, int cursorBytes)
+{
+	if (preedit.empty()) {
+		// An empty pre-edit is the end of a composition that was not committed.
+		cancelComposition();
+		return;
+	}
+	if (!composing) {
+		composing = true;
+		// The anchor is the range the composition sits over: a selection is replaced by the
+		// eventual commit, otherwise the pre-edit is inserted at the caret. Both stay untouched
+		// until that commit.
+		compositionBase = hasSelection() ? selection().begin : caretOffset;
+		compositionReplaceLength = hasSelection() ? selection().length() : 0;
+	}
+	compositionTextValue.assign(preedit);
+	int clamped = cursorBytes;
+	if (clamped >= 0) {
+		const int size = int(compositionTextValue.size());
+		clamped = std::min(clamped, size);
+		// A cursor inside a UTF-8 sequence snaps back to the sequence's start.
+		while (clamped > 0 && clamped < size
+			   && isContinuation(static_cast<unsigned char>(compositionTextValue[std::size_t(clamped)]))) {
+			--clamped;
+		}
+	}
+	compositionCursorBytes = clamped;
+	compositionChanged(this);
+}
+
+void TextInput::cancelComposition()
+{
+	if (!composing) {
+		return;
+	}
+	composing = false;
+	compositionTextValue.clear();
+	compositionCursorBytes = -1;
+	compositionBase = 0;
+	compositionReplaceLength = 0;
+	compositionChanged(this);
+}
+
+void TextInput::commitComposition(std::string_view committed)
+{
+	if (!composing) {
+		if (!committed.empty()) {
+			insertText(committed);
+		}
+		return;
+	}
+	const std::size_t base = compositionBase;
+	const std::size_t length = compositionReplaceLength;
+	// Clear the pre-edit before the edit so textChanged listeners see a field that is no longer
+	// composing; the compositionChanged notification follows the edit.
+	composing = false;
+	compositionTextValue.clear();
+	compositionCursorBytes = -1;
+	compositionBase = 0;
+	compositionReplaceLength = 0;
+	if (!committed.empty()) {
+		replaceRange(base, length, committed);
+	}
+	compositionChanged(this);
+}
+
+bool TextInput::replaceRange(std::size_t begin, std::size_t count, std::string_view text)
+{
+	if (readOnly) {
+		return false;
+	}
+	std::string filtered;
+	filtered.reserve(text.size());
+	for (const char character : text) {
+		if (acceptsCharacter(character, multiline)) {
+			filtered.push_back(character);
+		}
+	}
+	if (filtered.empty()) {
+		return false;
+	}
+	const std::size_t clampedBegin = std::min(begin, buffer.size());
+	const std::size_t clampedCount = std::min(count, buffer.size() - clampedBegin);
+	std::string edited = buffer;
+	edited.replace(clampedBegin, clampedCount, filtered);
+	truncateToLimit(edited);
+	if (inputFilter && !inputFilter(edited)) {
+		return false;
+	}
+	const TextRange before = selection();
+	pushHistory();
+	const std::size_t caretTarget = std::min(clampedBegin + filtered.size(), edited.size());
+	selectionAnchor = caretTarget;
+	caretOffset = caretTarget;
+	caretShown = true;
+	blinkPhase = 0.0f;
+	assign(std::move(edited));
+	notifySelection(before);
+	return true;
 }
 
 bool TextInput::keyPress(const KeyEvent& event)
 {
 	if (!event.pressed || !hasFocus() || !getFlag(WidgetStateFlag::Enabled)) {
 		return false;
+	}
+	if (keyHook_ && keyHook_(event)) {
+		// A completion controller takes the keys it owns before the field sees them, so an
+		// Escape that cancels a suggestion does not also drop the focus.
+		return true;
 	}
 	const bool shift = hasModifier(event.modifiers, KeyModifier::Shift);
 	const bool control = hasModifier(event.modifiers, KeyModifier::Control);
@@ -910,6 +1145,10 @@ std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
 	if (buffer.empty() || !measurer) {
 		return buffer.size();
 	}
+	// `offset` is widget-local, while `painted` and `topLeft()` are screen pixels. Convert once;
+	// mixing the two spaces made a click at the right edge measure as a negative x and put the
+	// caret at the start, so typing only ever prepended.
+	const glm::fvec2 position = topLeft() + offset;
 	// The measurement uses the attributes the last paint used, because that is the line the user
 	// clicked on; before the first paint the field's own attributes are the best available answer.
 	const bool paintedOnce = painted.bottomRight.x > painted.topLeft.x;
@@ -939,14 +1178,14 @@ std::size_t TextInput::indexAtPoint(const glm::fvec2& offset) const
 	// The painter centres the block vertically in its box (see `TextBlock`), so the first line
 	// starts where the centring puts it - not at the box's top edge.
 	const float textTop = boxMin.y + std::max((boxMax.y - boxMin.y - measured.y) * 0.5f, 0.0f);
-	int line = int(std::floor((offset.y - textTop) / lineHeight));
+	int line = int(std::floor((position.y - textTop) / lineHeight));
 	line = std::max(0, std::min(line, int(lineCount) - 1));
 	std::size_t begin = 0;
 	for (int index = 0; index < line; ++index) {
 		begin = lineEnd(buffer, begin) + 1;
 	}
 	const std::size_t end = std::min(lineEnd(buffer, begin), buffer.size());
-	const float x = offset.x - boxMin.x + scrollOffset;
+	const float x = position.x - boxMin.x + scrollOffset;
 
 	// Nearest code-point boundary, measured from the line's start: clicking the left half of a
 	// character puts the caret before it, the right half after it.
@@ -1069,11 +1308,23 @@ void TextInput::render(GuiRenderer& renderer)
 	painted.bottomRight = glm::max(maximum - contentInset, painted.topLeft);
 	painted.align = LabelAlign::Left;
 	painted.caret = buffer.empty() ? TextBlock::NoCaret : caretOffset;
-	painted.caretVisible = caretVisible();
+	// While composing, the pre-edit cursor is the visible caret and the pre-edit replaces the
+	// selection plate; the logical caret and selection stay untouched underneath.
+	painted.caretVisible = !composing && caretVisible();
 	// The plate is only a report: the painter knows where the bytes land, so it draws the range and
 	// the field only says which bytes and what colour. An empty range is the caret case.
-	painted.selection = hasSelection() ? selection() : TextRange {};
+	painted.selection = (!composing && hasSelection()) ? selection() : TextRange {};
 	painted.selectionColour = hasFocus() ? style.selection : style.selectionInactive;
+	if (composing) {
+		painted.composition = compositionTextValue;
+		painted.compositionOffset = compositionBase;
+		painted.compositionCursor =
+			compositionCursorBytes >= 0 ? std::size_t(compositionCursorBytes) : TextBlock::NoCaret;
+	} else {
+		painted.composition.clear();
+		painted.compositionOffset = TextBlock::NoCaret;
+		painted.compositionCursor = TextBlock::NoCaret;
+	}
 	ensureCaretVisible(painted.bottomRight.x - painted.topLeft.x);
 	if (painter) {
 		// The painted block keeps the logical (unscrolled) box so hit-testing can add the same
@@ -1113,6 +1364,54 @@ void TextInput::timedUpdate(float deltaSeconds)
 		blinkPhase -= 0.5f;
 		caretShown = !caretShown;
 	}
+}
+
+AccessibleRole TextInput::accessibleRole() const noexcept
+{
+	return AccessibleRole::TextInput;
+}
+
+AccessibleInfo TextInput::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.value = buffer;
+	info.states |= readOnly ? AccessibleStateFlag::ReadOnly : AccessibleStateFlag::Editable;
+	return info;
+}
+
+DropEffects TextInput::dragEnter(const DataObject& data, const glm::fvec2& point)
+{
+	(void)point;
+	// A read-only or disabled field refuses the drag; a plain-text payload is accepted as Copy or
+	// Move (the manager intersects this with what the source allows).
+	if (readOnly || !getFlag(WidgetStateFlag::Enabled) || !data.hasFormat(DataFormats::Text)) {
+		return 0;
+	}
+	return static_cast<DropEffects>(DropEffect::Copy | DropEffect::Move);
+}
+
+DropEffects TextInput::dragOver(const DataObject& data, const glm::fvec2& point)
+{
+	return dragEnter(data, point);
+}
+
+DropEffects TextInput::drop(const DataObject& data, const glm::fvec2& point)
+{
+	(void)point;
+	if (readOnly || !getFlag(WidgetStateFlag::Enabled)) {
+		return 0;
+	}
+	std::string dropped;
+	if (!data.text(DataFormats::Text, &dropped) || dropped.empty()) {
+		return 0;
+	}
+	// Dropped text is an ordinary edit: it replaces the selection, is one undo step and clears a
+	// pre-edit if one was showing.
+	insertText(dropped);
+	// Both accepted effects end up doing the same insertion; the manager's intersection with the
+	// hover effect decides which one is reported as performed.
+	return static_cast<DropEffects>(DropEffect::Copy | DropEffect::Move);
 }
 
 } // namespace Gui

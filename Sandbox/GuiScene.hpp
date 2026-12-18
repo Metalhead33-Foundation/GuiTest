@@ -35,12 +35,14 @@
 #include <Lotte/Gui/Core/LteGuiViewport.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
+#include <Lotte/Gui/Controls/LteListBox.hpp>
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
 #include <Lotte/Gui/Controls/LteToolTip.hpp>
 #include <Lotte/Gui/Controls/LteSlider.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteTextMeasureCache.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
@@ -49,7 +51,7 @@
 #include <Lotte/Text/LteTextLayout.hpp>
 #include <Lotte/Text/LteTextRenderer.hpp>
 #include <Elvavena/Io/ElvIoSystem.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -403,6 +405,18 @@ public:
 	std::optional<Lotte::Gui::ThemeAtlasBinding> resolveAtlas(std::string_view alias) const;
 
 	/**
+	 * @brief Tiles one of the scene's theme atlases behind every widget.
+	 * @param alias Theme atlas alias (for example `BACKGROUND`), or empty to disable.
+	 *
+	 * The menu uses this for the theme's stone tile. The background is painted only while the
+	 * interface is drawn and is suppressed under a modal loading overlay, so it never appears
+	 * over the 3D scene.
+	 */
+	void setBackgroundAtlas(std::string alias);
+	/** @brief Alias of the background atlas, or empty when none is set. */
+	const std::string& backgroundAtlas() const noexcept { return backgroundAtlas_; }
+
+	/**
 	 * @brief Selects the theme new and existing widgets are drawn through.
 	 * @param theme Theme to adopt; null clears it. The caller keeps ownership.
 	 */
@@ -458,6 +472,14 @@ public:
 	 * @param pixels Real window size, as the renderer reports it.
 	 */
 	void setResolution(glm::fvec2 pixels);
+	/**
+	 * @brief Adopts the display and text scale the window is under and re-applies every label.
+	 * @param scale Device and text factors, normally mapped from `Sph::WindowScale`.
+	 *
+	 * The canvas mapping does not move (see `Lotte::Gui::GuiViewport::setDisplayScale`); the
+	 * labels are re-applied because the text factor changes the font scale they lay out with.
+	 */
+	void setDisplayScale(const Lotte::Gui::DpiScale& scale);
 
 	/**
 	 * @brief Stores a widget's rectangle in canvas units and applies it to the widget.
@@ -503,6 +525,13 @@ public:
 	 * per-class entry.
 	 */
 	void addWidget(std::shared_ptr<Lotte::Gui::Widget> widget);
+	/**
+	 * @brief Re-applies the scene's services to a widget subtree.
+	 *
+	 * A composite that replaces its child array calls this so the new text fields get the
+	 * measurer/painter and the pop-up host, exactly as if they had entered through `addWidget`.
+	 */
+	void refreshWidgetServices(Lotte::Gui::Widget& widget);
 
 	/// @name Text painted by Lotte controls
 	///@{
@@ -588,6 +617,18 @@ public:
 	bool removeLabel(const ScriptLabel* label);
 	/** @brief Takes every widget and label off the screen. */
 	void clear();
+	/**
+	 * @brief Makes one widget the only interactive/painted page while a modal cover is up.
+	 * @param overlay The cover widget, or the previously active overlay to release.
+	 * @param active True to hide every other registered widget and label; false to restore the
+	 *        exact hidden state that was captured.
+	 *
+	 * A loading screen paints a backdrop, but text is a second pass: without hiding the page's
+	 * widgets and script labels, their captions would still be submitted over the cover. This is
+	 * the document-level equivalent of a modal pop-up, expressed once here rather than in every
+	 * caller.
+	 */
+	void setLoadingOverlay(Lotte::Gui::Widget* overlay, bool active);
 
 	/**
 	 * @brief Installs the layout producer for labels.
@@ -702,6 +743,12 @@ private:
 	glm::fvec4 popupOverlay() const;
 	/** @brief Every widget this scene created, including detached ones. */
 	std::vector<std::shared_ptr<Lotte::Gui::Widget>> buttons;
+	/** @brief Active loading cover, or null. */
+	Lotte::Gui::Widget* loadingOverlay = nullptr;
+	/** @brief Widgets hidden by @ref setLoadingOverlay and their previous state. */
+	std::vector<std::pair<std::shared_ptr<Lotte::Gui::Widget>, bool>> loadingHiddenWidgets;
+	/** @brief Labels hidden by @ref setLoadingOverlay and their previous state. */
+	std::vector<std::pair<LabelPtr, bool>> loadingHiddenLabels;
 	/** @brief Every label this scene owns. */
 	std::vector<LabelPtr> labels;
 	/** @brief Lays a label out; supplied by the application, may be empty. */
@@ -712,6 +759,8 @@ private:
 	std::map<std::string, AtlasEntry> atlases;
 	/** @brief Theme widgets are drawn through, or null. */
 	const Lotte::Gui::Theme* activeTheme = nullptr;
+	/** @brief Theme atlas alias tiled behind the page, or empty for a flat background. */
+	std::string backgroundAtlas_;
 	/** @brief Canvas-to-window mapping; never null. */
 	std::shared_ptr<Lotte::Gui::GuiViewport> canvasViewport;
 	/** @brief A widget and the canvas rectangle it was placed with. */
@@ -767,6 +816,8 @@ private:
 	 */
 	void paintSelection(const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer& renderer);
 
+	/** @brief Cache in front of @ref measurer; declared first so it outlives the callback. */
+	std::unique_ptr<Lotte::Gui::TextMeasureCache> measureCache;
 	/** @brief Measures text for caret hit testing and for a selection plate; may be empty. */
 	Lotte::Gui::TextMeasurer measurer;
 
@@ -784,6 +835,8 @@ private:
 	std::vector<PaintedTextInfo> paintedLastFrame;
 	/** @brief Labels built from the previous frame's blocks, drawn by this frame's text pass. */
 	std::vector<LabelPtr> transientLabels;
+	/** @brief Number of leading transient labels owned by the page, filtered against overlays. */
+	std::size_t transientOverlayStart = 0;
 };
 
 } // namespace Sandbox

@@ -185,6 +185,14 @@ public:
 	const Theme* themedBy() const noexcept { return themedTheme; }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief ToolTip role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Title (or text) as name, text as value. */
+	AccessibleInfo accessibleInfo() const override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Hides and returns false, so the press still reaches the control underneath. */

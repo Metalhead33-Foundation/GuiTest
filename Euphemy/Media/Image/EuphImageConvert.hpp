@@ -52,6 +52,9 @@ namespace Image {
  *         target has no frames, the frame has zero extents, or the frame storage is shorter
  *         than its declared stride and height.
  *
+ * An indexed target is expanded through its palette when one is present, so PNG/GIF/TGA
+ * palette images take the same path as direct-colour ones.
+ *
  * The result is a real `Image2D`, so a caller gets the dimensions, the pixel span and the
  * kernel conversions from the same type every other image path uses.
  */

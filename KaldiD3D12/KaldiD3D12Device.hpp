@@ -14,14 +14,13 @@
  * (`hasContext() == false`, `capabilities()` reports nothing).
  *
  * `capabilities()` is probed from the owned device through
- * `D3D12::probeCapabilities()`. `processCommandQueue()` is still a documented
- * `UnsupportedBaseline` stub: D3D12 needs an explicit command-list recorder,
- * descriptor-heap manager and fence-driven retirement queue before a single
- * portable command can be executed correctly.
+ * `D3D12::probeCapabilities()`. `processCommandQueue()` runs commands on
+ * `D3D12::CommandExecutor`, which owns the command lists, descriptor rings, upload
+ * ring and the fence-checked retirement queue for destroyed COM objects.
  *
- * @note **Not validated.** `KaldiD3D12.pro` compiles the Direct3D translation
- * units inside a `win32` scope, so none of this can be built or run on this
- * repository's Linux host.
+ * @note `KaldiD3D12.pro` compiles the Direct3D translation units inside a `win32`
+ * scope; on this Linux host they are compiled and exercised headless through
+ * vkd3d-proton as described in `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"

@@ -29,8 +29,7 @@
  * @note **Not validated.** `Sepha.pro` compiles this file when `wayland-client`, `wayland-egl`,
  *       `xkbcommon` and `wayland-protocols` are all present, which is the case on this repository's
  *       host - so it is *built* here - but there is no compositor to run it against on an X11
- *       machine, so its behaviour is reviewed rather than exercised.
- */
+ *       machine, so its behaviour is reviewed rather than exercised. */
 #include <Sepha/Platform/SphWindowState.hpp>
 #include <Sepha/SphWindow.hpp>
 #include <memory>
@@ -66,6 +65,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Size the compositor last configured, in pixels. */
 	Extent clientSize() const override;
+	/** @brief The entered output's integer scale or the compositor's fractional preferred scale. */
+	WindowScale scale() const override;
 	/** @brief Asks for a new size through `xdg_toplevel.set_min_size`/`set_max_size`. */
 	void resize(const Extent& size) override;
 	/** @brief Always `{0, 0}`: a Wayland client does not know where it is. */
@@ -90,6 +91,14 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief Starts a Wayland data-device drag of @p payload using the last input serial. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
+	/** @brief Sets or clears the parent toplevel (`xdg_toplevel.set_parent`). */
+	void setOwner(Window* owner) override;
+	Window* owner() const override;
+	/** @brief Records modality; xdg-shell has no modal request, so only the flag changes. */
+	void setModal(bool modal) override;
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Dispatches pending protocol events and drains one translated event. */

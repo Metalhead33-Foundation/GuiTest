@@ -1,6 +1,7 @@
 #include "ThemeJson.hpp"
 #include <Lotte/Text/LteMarkupColour.hpp>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -137,145 +138,271 @@ Lotte::Gui::ThemeMetrics readMetrics(const json& value)
 	return metrics;
 }
 
+/// @brief Applies recipe fields from a JSON object onto a variant.
+bool applyRecipeFields(const json& value, Lotte::Gui::GuiRecipeVariant& variant, std::string& error,
+		const std::string& elementName)
+{
+	if (value.contains("recipe")) {
+		if (!value["recipe"].is_string()
+			|| !Lotte::Gui::parseGuiRecipeKind(value["recipe"].get<std::string>(), variant.kind)) {
+			error = "theme: '" + elementName + "' names an unknown recipe";
+			return false;
+		}
+	}
+	if (value.contains("material")) {
+		if (!value["material"].is_string()
+			|| !Lotte::Gui::parseGuiRecipeMaterial(value["material"].get<std::string>(), variant.material)) {
+			error = "theme: '" + elementName + "' names an unknown recipe material";
+			return false;
+		}
+	}
+	if (value.contains("variant") && value["variant"].is_string()) {
+		variant.variant = value["variant"].get<std::string>();
+	}
+	if (value.contains("slice")) variant.slice = readSlice(value["slice"]);
+	if (value.contains("tint")) {
+		const Lotte::Text::Colour colour = readColour(value["tint"], Lotte::Text::Colour(1.0f, 1.0f, 1.0f, 1.0f));
+		variant.tint = glm::fvec4(colour.r, colour.g, colour.b, colour.a);
+	}
+	return true;
+}
+
 } // namespace
 ThemeParseResult parseThemeJson(std::string_view source)
 {
-	ThemeParseResult result;
-	json document;
-	try {
-		document = json::parse(source.begin(), source.end());
-	} catch (const std::exception& error) {
-		result.problems.push_back(std::string("theme: invalid JSON: ") + error.what());
-		return result;
-	}
-	if (!document.is_object()) {
-		result.problems.push_back("theme: the document is not an object");
-		return result;
-	}
-	if (document.contains("name") && document["name"].is_string()) {
-		result.definition.name = document["name"].get<std::string>();
-	}
+ThemeParseResult result;
+json document;
+try {
+document = json::parse(source.begin(), source.end());
+} catch (const std::exception& error) {
+result.problems.push_back(std::string("theme: invalid JSON: ") + error.what());
+return result;
+}
+if (!document.is_object()) {
+result.problems.push_back("theme: the document is not an object");
+return result;
+}
+if (document.contains("name") && document["name"].is_string()) {
+result.definition.name = document["name"].get<std::string>();
+}
 
-	if (document.contains("texture_atlas")) {
-		if (!document["texture_atlas"].is_array()) {
-			result.problems.push_back("theme: 'texture_atlas' is not an array");
-		} else {
-			for (const json& entry : document["texture_atlas"]) {
-				if (!entry.is_object()) {
-					result.problems.push_back("theme: a 'texture_atlas' entry is not an object");
-					continue;
-				}
-				Lotte::Gui::ThemeAtlasDefinition atlas;
-				if (entry.contains("alias") && entry["alias"].is_string()) {
-					atlas.alias = entry["alias"].get<std::string>();
-				}
-				for (const char* key : { "filename", "path" }) {
-					if (entry.contains(key) && entry[key].is_string()) {
-						atlas.path = entry[key].get<std::string>();
-					}
-				}
-				if (entry.contains("proc")) {
-					atlas.source = Lotte::Gui::ThemeAtlasSource::Procedural;
-					const std::string recipe = entry["proc"].is_string()
-					? entry["proc"].get<std::string>()
-					: std::string();
-					if (!Lotte::Gui::parseThemeAtlasRecipe(recipe, atlas.recipe)) {
-						result.problems.push_back("theme: unknown procedural recipe '" + recipe + "'");
-					}
-				}
-				if (entry.contains("seed")) atlas.proceduralSeed = entry["seed"].get<std::uint32_t>();
-				if (entry.contains("scale")) {
-					atlas.proceduralScalePercent = entry["scale"].get<std::uint32_t>();
-				}
-				if (entry.contains("css") && entry["css"].is_string()) {
-					atlas.css = entry["css"].get<std::string>();
-				}
-				if (atlas.alias.empty()) {
-					// The legacy file had no alias: the filename is a good enough name.
-					const std::size_t slash = atlas.path.find_last_of("/\\");
-					const std::size_t start = slash == std::string::npos ? 0 : slash + 1;
-					const std::size_t dot = atlas.path.find_last_of('.');
-					atlas.alias = atlas.path.substr(start, dot == std::string::npos || dot < start
-					? std::string::npos
-					: dot - start);
-				}
-				result.definition.atlases.push_back(std::move(atlas));
-			}
+if (document.contains("texture_atlas")) {
+if (!document["texture_atlas"].is_array()) {
+result.problems.push_back("theme: 'texture_atlas' is not an array");
+} else {
+for (const json& entry : document["texture_atlas"]) {
+if (!entry.is_object()) {
+result.problems.push_back("theme: a 'texture_atlas' entry is not an object");
+continue;
+}
+Lotte::Gui::ThemeAtlasDefinition atlas;
+if (entry.contains("alias") && entry["alias"].is_string()) {
+atlas.alias = entry["alias"].get<std::string>();
+}
+for (const char* key : { "filename", "path" }) {
+if (entry.contains(key) && entry[key].is_string()) {
+atlas.path = entry[key].get<std::string>();
+}
+}
+if (entry.contains("proc")) {
+atlas.source = Lotte::Gui::ThemeAtlasSource::Procedural;
+const std::string recipe = entry["proc"].is_string()
+? entry["proc"].get<std::string>() : std::string();
+if (!Lotte::Gui::parseThemeAtlasRecipe(recipe, atlas.recipe)) {
+result.problems.push_back("theme: unknown procedural recipe '" + recipe + "'");
+}
+}
+if (entry.contains("seed")) atlas.proceduralSeed = entry["seed"].get<std::uint32_t>();
+if (entry.contains("scale")) atlas.proceduralScalePercent = entry["scale"].get<std::uint32_t>();
+if (entry.contains("css") && entry["css"].is_string()) atlas.css = entry["css"].get<std::string>();
+if (entry.contains("manifest") && entry["manifest"].is_string())
+atlas.manifestPath = entry["manifest"].get<std::string>();
+if (entry.contains("cache") && entry["cache"].is_string())
+atlas.cachePath = entry["cache"].get<std::string>();
+if (atlas.alias.empty()) {
+const std::size_t slash = atlas.path.find_last_of("/\\");
+const std::size_t start = slash == std::string::npos ? 0 : slash + 1;
+const std::size_t dot = atlas.path.find_last_of('.');
+atlas.alias = atlas.path.substr(start, dot == std::string::npos || dot < start
+? std::string::npos : dot - start);
+}
+result.definition.atlases.push_back(std::move(atlas));
+}
+}
+}
+
+const Lotte::Gui::GuiThemeRecipe defaults = Lotte::Gui::defaultGuiThemeRecipe();
+Lotte::Gui::GuiThemeRecipe parsedRecipe;
+parsedRecipe.name = result.definition.name;
+
+bool recipeDocument = false;
+bool anySkins = false;
+if (document.contains("elements") && document["elements"].is_object()) {
+for (const auto& [name, value] : document["elements"].items()) {
+(void)name;
+if (!value.is_object()) continue;
+if (value.contains("skins")) anySkins = true;
+if (value.contains("recipe") || value.contains("states") || value.contains("variants"))
+recipeDocument = true;
+}
+if (!anySkins && !document["elements"].empty()) recipeDocument = true;
+}
+if (document.contains("elements") && document["elements"].is_object()) {
+for (const auto& [name, value] : document["elements"].items()) {
+Lotte::Gui::ThemeElement element = Lotte::Gui::ThemeElement::Panel;
+if (!Lotte::Gui::parseThemeElement(name, element)) {
+result.problems.push_back("theme: unknown element '" + name + "'");
+continue;
+}
+const std::size_t index = static_cast<std::size_t>(element);
+const bool usesRecipe = recipeDocument;
+if (usesRecipe && !value.contains("skins")) {
+if (Lotte::Gui::guiThemeElementIsRecipeExcluded(element)) {
+result.problems.push_back("theme: '" + name
++ "' is intentionally left out of the textured recipe");
+continue;
+}
+Lotte::Gui::GuiThemeElementRecipe entry;
+if (defaults.elements[index].has_value()) entry = *defaults.elements[index];
+if (!entry.variants.empty()) {
+Lotte::Gui::GuiRecipeVariant base = entry.variants.front();
+std::string error;
+if (!applyRecipeFields(value, base, error, name)) {
+result.problems.push_back(error);
+continue;
+}
+entry.variants.clear();
+entry.variants.push_back(base);
+if (value.contains("states") && value["states"].is_object()) {
+for (const auto& [stateName, stateValue] : value["states"].items()) {
+if (!stateValue.is_object()) continue;
+Lotte::Gui::WidgetState mask = 0;
+if (!stateBitsFromName(stateName, mask)) {
+result.problems.push_back("theme: '" + name + "' has an unknown state name '"
++ stateName + "'");
+continue;
+}
+Lotte::Gui::GuiRecipeVariant variant = base;
+if (!applyRecipeFields(stateValue, variant, error, name)) {
+result.problems.push_back(error);
+continue;
+}
+variant.stateMask = mask;
+if (mask == 0) entry.variants[0] = variant;
+else entry.variants.push_back(std::move(variant));
+}
+}
+if (value.contains("variants") && value["variants"].is_array()) {
+for (const json& variantValue : value["variants"]) {
+if (!variantValue.is_object()) continue;
+Lotte::Gui::GuiRecipeVariant variant = base;
+std::string error2;
+if (!applyRecipeFields(variantValue, variant, error2, name)) {
+result.problems.push_back(error2);
+continue;
+}
+if (variantValue.contains("states")) {
+bool statesOk = true;
+variant.stateMask = readStateMask(variantValue["states"], statesOk);
+if (!statesOk) result.problems.push_back("theme: '" + name + "' has an unknown state name");
+}
+if (variant.stateMask == 0) entry.variants[0] = variant;
+else entry.variants.push_back(std::move(variant));
+}
+}
+}
+if (value.contains("metrics") && value["metrics"].is_object()) {
+entry.metrics = readMetrics(value["metrics"]);
+}
+if (value.contains("text") && value["text"].is_object()) {
+entry.textStyle = readTextStyle(value["text"]);
+}
+parsedRecipe.elements[index] = std::move(entry);
+continue;
+}
+Lotte::Gui::ThemeElementDefinition definition;
+if (value.contains("skins") && value["skins"].is_array()) {
+for (const json& skinValue : value["skins"]) {
+Lotte::Gui::ThemeSkinVariant variant;
+bool statesOk = true;
+if (skinValue.contains("states")) {
+variant.stateMask = readStateMask(skinValue["states"], statesOk);
+if (!statesOk) result.problems.push_back("theme: '" + name + "' has an unknown state name");
+}
+if (skinValue.contains("atlas") && skinValue["atlas"].is_string())
+variant.skin.atlas = skinValue["atlas"].get<std::string>();
+if (skinValue.contains("rect")) variant.skin.rect = readRect(skinValue["rect"]);
+if (skinValue.contains("part") && skinValue["part"].is_string()) {
+const std::string partName = skinValue["part"].get<std::string>();
+Lotte::Procedural::GuiAtlasPart part = Lotte::Procedural::GuiAtlasPart::Count;
+if (Lotte::Procedural::parseGuiAtlasPart(partName, part)) variant.skin.part = part;
+else result.problems.push_back("theme: '" + name + "' names unknown part '" + partName + "'");
+}
+if (skinValue.contains("tint")) variant.skin.tint = readColour(skinValue["tint"], variant.skin.tint);
+if (skinValue.contains("slice")) variant.skin.slice = readSlice(skinValue["slice"]);
+definition.skins.push_back(std::move(variant));
+}
+}
+if (value.contains("metrics") && value["metrics"].is_object())
+definition.metrics = readMetrics(value["metrics"]);
+if (value.contains("text") && value["text"].is_object())
+definition.textStyle = readTextStyle(value["text"]);
+result.definition.elements[index] = std::move(definition);
+}
+}
+
+if (document.contains("assets") && document["assets"].is_object()) {
+	for (const auto& [assetName, assetValue] : document["assets"].items()) {
+		Lotte::Procedural::GuiAtlasPart part = Lotte::Procedural::GuiAtlasPart::Count;
+		if (!Lotte::Procedural::parseGuiAtlasPart(assetName, part)) {
+			result.problems.push_back("theme: unknown asset '" + assetName + "'");
+			continue;
 		}
-	}
-
-	if (document.contains("elements") && document["elements"].is_object()) {
-		for (const auto& [name, value] : document["elements"].items()) {
-			Lotte::Gui::ThemeElement element = Lotte::Gui::ThemeElement::Panel;
-			if (!Lotte::Gui::parseThemeElement(name, element)) {
-				result.problems.push_back("theme: unknown element '" + name + "'");
-				continue;
-			}
-			Lotte::Gui::ThemeElementDefinition definition;
-			if (value.contains("skins") && value["skins"].is_array()) {
-				for (const json& skinValue : value["skins"]) {
-					Lotte::Gui::ThemeSkinVariant variant;
-					bool statesOk = true;
-					if (skinValue.contains("states")) {
-						variant.stateMask = readStateMask(skinValue["states"], statesOk);
-						if (!statesOk) {
-							result.problems.push_back("theme: '" + name +
-							"' has an unknown state name");
-						}
-					}
-					if (skinValue.contains("atlas") && skinValue["atlas"].is_string()) {
-						variant.skin.atlas = skinValue["atlas"].get<std::string>();
-					}
-					if (skinValue.contains("rect")) {
-						variant.skin.rect = readRect(skinValue["rect"]);
-					}
-					if (skinValue.contains("part") && skinValue["part"].is_string()) {
-						const std::string partName = skinValue["part"].get<std::string>();
-						Lotte::Procedural::GuiAtlasPart part =
-							Lotte::Procedural::GuiAtlasPart::Count;
-						if (Lotte::Procedural::parseGuiAtlasPart(partName, part)) {
-							variant.skin.part = part;
-						} else {
-							result.problems.push_back("theme: '" + name + "' names unknown part '" +
-													  partName + "'");
-						}
-					}
-					if (skinValue.contains("tint")) {
-						variant.skin.tint = readColour(skinValue["tint"], variant.skin.tint);
-					}
-					if (skinValue.contains("slice")) {
-						variant.skin.slice = readSlice(skinValue["slice"]);
-					}
-					definition.skins.push_back(std::move(variant));
-				}
-			}
-			if (value.contains("metrics") && value["metrics"].is_object()) {
-				definition.metrics = readMetrics(value["metrics"]);
-			}
-			if (value.contains("text") && value["text"].is_object()) {
-				definition.textStyle = readTextStyle(value["text"]);
-			}
-			result.definition.elements[static_cast<std::size_t>(element)] = std::move(definition);
+		if (!assetValue.is_object()) continue;
+		Lotte::Gui::GuiRecipeVariant variant;
+		for (const auto& asset : defaults.assets) {
+			if (asset.first == part) { variant = asset.second; break; }
 		}
-	}
-
-	if (document.contains("roles") && document["roles"].is_object()) {
-		for (const auto& [name, value] : document["roles"].items()) {
-			Lotte::Gui::ThemeTextRole role = Lotte::Gui::ThemeTextRole::Body;
-			if (!Lotte::Gui::parseThemeTextRole(name, role)) {
-				result.problems.push_back("theme: unknown text role '" + name + "'");
-				continue;
-			}
-			if (!value.is_object()) continue;
-			result.definition.roles[static_cast<std::size_t>(role)] = readTextStyle(value);
+		std::string error;
+		if (!applyRecipeFields(assetValue, variant, error, assetName)) {
+			result.problems.push_back(error);
+			continue;
 		}
+		variant.stateMask = 0;
+		parsedRecipe.assets.push_back({ part, variant });
 	}
+}
+if (document.contains("roles") && document["roles"].is_object()) {
+for (const auto& [name, value] : document["roles"].items()) {
+Lotte::Gui::ThemeTextRole role = Lotte::Gui::ThemeTextRole::Body;
+if (!Lotte::Gui::parseThemeTextRole(name, role)) {
+result.problems.push_back("theme: unknown text role '" + name + "'");
+continue;
+}
+if (!value.is_object()) continue;
+const Lotte::Gui::ThemeTextStyleDefinition style = readTextStyle(value);
+result.definition.roles[static_cast<std::size_t>(role)] = style;
+parsedRecipe.roles[static_cast<std::size_t>(role)] = style;
+}
+}
 
-	for (std::string& problem : Lotte::Gui::validate(result.definition)) {
-		result.problems.push_back(std::move(problem));
-	}
-	result.ok = result.problems.empty();
-	return result;
+const bool hasRecipeElements = std::any_of(parsedRecipe.elements.begin(), parsedRecipe.elements.end(),
+[](const auto& entry) { return entry.has_value(); });
+if (hasRecipeElements) {
+parsedRecipe.name = result.definition.name;
+result.recipe = Lotte::Gui::mergeGuiThemeRecipes(defaults, parsedRecipe);
+result.hasRecipe = true;
+std::vector<std::string> materialProblems;
+result.definition = Lotte::Gui::materializeGuiThemeRecipe(result.recipe,
+result.definition.atlases, &materialProblems);
+result.problems.insert(result.problems.end(), materialProblems.begin(), materialProblems.end());
+}
+
+for (std::string& problem : Lotte::Gui::validate(result.definition)) {
+result.problems.push_back(std::move(problem));
+}
+result.ok = result.problems.empty();
+return result;
 }
 
 } // namespace Sandbox

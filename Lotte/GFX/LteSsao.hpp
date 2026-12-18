@@ -1,0 +1,69 @@
+#ifndef LTESSAO_HPP
+#define LTESSAO_HPP
+/**
+ * @file LteSsao.hpp
+ * @brief A deliberately small, normal-oriented screen-space ambient-occlusion pass.
+ *
+ * The pass reconstructs world positions from the scene's sampleable depth attachment and reads
+ * the forward pass's MRT geometric-normal attachment, then runs a hemisphere test over a short
+ * spiral of neighbours. Distance, bias and falloff are world-space values so the contact radius
+ * does not change with the camera's near/far ratio; the normal-oriented test removes the depth-only
+ * pass's halos on flat surfaces and keeps occlusion where geometry actually covers the tangent
+ * plane.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteScreenSpace.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+
+namespace Lotte {
+namespace Gfx {
+
+/** @brief Records the depth-only AO composite into whatever pass is open. */
+class MH_LOTTE_API SsaoPass {
+public:
+	SsaoPass();
+	~SsaoPass();
+	SsaoPass(const SsaoPass&) = delete;
+	SsaoPass& operator=(const SsaoPass&) = delete;
+	SsaoPass(SsaoPass&&) noexcept;
+	SsaoPass& operator=(SsaoPass&&) noexcept;
+
+	/** @brief Creates the shader pipeline, sampler and uniform block. */
+	[[nodiscard]] static SsaoPass create(ResourceFactory& factory,
+		ClipSpaceConventions conventions = {});
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+
+	/**
+	 * @brief Records the AO-modulated scene colour.
+	 * @param sceneColor Linear HDR scene colour.
+	 * @param sceneDepth Sampleable depth attachment of the scene.
+	 * @param sceneNormal Sampleable world-normal attachment (encoded `normal * 0.5 + 0.5`).
+	 * @param sceneAmbient Sampleable ambient/indirect-only attachment; AO scales only this term.
+	 * @param inverseViewProjection Inverse of the frame's view-projection.
+	 * @param settings AO radius/strength/bias.
+	 * @param width Target width in pixels.
+	 * @param height Target height in pixels.
+	 */
+	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth, Kld::HandleId sceneNormal,
+		Kld::HandleId sceneAmbient, const glm::mat4& inverseViewProjection,
+		const SsaoSettings& settings, std::uint16_t width, std::uint16_t height);
+
+private:
+	struct Uniforms;
+	ResourceFactory* factory_ = nullptr;
+	Lotte::Pipeline pipeline_;
+	Sampler sampler_;
+	Buffer uniforms_;
+	std::shared_ptr<Uniforms> uniformData_;
+	ClipSpaceConventions conventions_;
+};
+
+} // namespace Gfx
+} // namespace Lotte
+
+#endif // LTESSAO_HPP

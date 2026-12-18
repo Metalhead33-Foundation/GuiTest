@@ -35,6 +35,8 @@ NAGA_CLI = naga
 LIBS += -L$$OUT_PWD/../Elvavena -lElvavena
 LIBS += -L$$OUT_PWD/../Euphemy -lEuphemy
 LIBS += -L$$OUT_PWD/../Lotte -lLotte
+# AssimpMaterialTests constructs an aiMaterial in memory and calls the Assimp material API.
+LIBS += -lassimp
 LIBS += -L$$OUT_PWD/../Haruka -lHaruka
 # The window layer: the suite pins the abstract contract, the null window, the
 # factory's native-else-null fallback, and - when a server is reachable - a real window's
@@ -72,11 +74,13 @@ INCLUDEPATH += $$PWD/../KaldiGLCommon
 PKGCONFIG += nlohmann_json yaml-0.1
 INCLUDEPATH += $$PWD/../Sandbox
 SOURCES += ../Sandbox/ThemeJson.cpp
+SOURCES += ../Sandbox/GuiAtlasJson.cpp
 # The localization loader is the one YAML consumer in the tree, and it lives in the
 # Sandbox for the same reason: no library may depend on a parser.
 SOURCES += ../Sandbox/LocalizationYaml.cpp
 # The scene is where a theme meets a widget, so the themed-render checks need it too.
 SOURCES += ../Sandbox/GuiScene.cpp
+SOURCES += ../Sandbox/RenderSurfaceView.cpp
 # The demonstration level reader is a parser like the theme and localization loaders: it is
 # compiled in so "[bsp]" can check it, and it is the only part of the viewer with no GPU in it.
 SOURCES += ../Sandbox/BspLevel.cpp
@@ -84,6 +88,7 @@ SOURCES += ../Sandbox/BspLevel.cpp
 # smoke test of the icon port, and compiling the real catalogue here means
 # "[procedural][icon][catalogue]" exercises the demo's own data instead of a copy of it.
 SOURCES += ../Sandbox/IconDemo.cpp
+SOURCES += ../Sandbox/IconSetJson.cpp
 # The theme demo owns `loadThemeAtlas()`, which the themed icon catalogue reads its palette
 # from, so the loader and the generator come along with it.
 SOURCES += ../Sandbox/ThemeDemo.cpp
@@ -177,7 +182,7 @@ QMAKE_EXTRA_COMPILERS += wgsl_comp
 # `docs/graphics/SHADER_PROVENANCE.md` records which producer can emit what. These
 # rules keep the study executable: the same three probes, written in every language
 # the note measured, are compiled here by the producer the note names, and
-# `tests/ShaderProvenanceTests.cpp` checks the artefacts against the note's matrix.
+# `tests/graphics/shaders/ShaderProvenanceTests.cpp` checks the artefacts against the note's matrix.
 #
 # Every producer is optional, exactly like `naga` above: missing tool, no rule, and
 # the matching tests disappear with it. Overrides are `DXC`, `GLSLANG`, `SLANGC`,
@@ -438,130 +443,170 @@ message("PROVENANCE_RUST was requested but cargo-gpu is not on PATH; the Rust pr
 INCLUDEPATH += $$PWD/..
 INCLUDEPATH += $$PWD
 
-# The documentation checks (tests/DocumentationTests.cpp) read the Markdown note tree
+# The documentation checks (tests/meta/DocumentationTests.cpp) read the Markdown note tree
 # from the source directory, so they need its absolute path: a path resolved from the
 # working directory would depend on where the test binary is started from.
 DEFINES += UNITTESTS_SOURCE_ROOT=\\\"$$PWD/..\\\"
 
 SOURCES += \
-    tests/AssetRuntimeTests.cpp \
-    tests/AssimpMeshTests.cpp \
-    tests/BackendConfigTests.cpp \
-    tests/BitStreamTests.cpp \
-    tests/PingPongTests.cpp \
-    tests/BufferDeviceTests.cpp \
-    tests/CompressedTextureTests.cpp \
-    tests/BspLevelTests.cpp \
-    tests/ColorGradingTests.cpp \
-    tests/MaterialSeamTests.cpp \
-    tests/RenderSeamTests.cpp \
-    tests/PostChainTests.cpp \
-    tests/RenderTargetTests.cpp \
-    tests/ShadowMapTests.cpp \
-    tests/CameraTests.cpp \
-    tests/ClutTests.cpp \
-    tests/CompressionTests.cpp \
-    tests/ClipSpaceConventionsTests.cpp \
-    tests/ConfigTests.cpp \
-    tests/CssStyleTests.cpp \
-    tests/CullingTests.cpp \
-    tests/CursorTests.cpp \
-    tests/DocumentationTests.cpp \
-    tests/ElvavenaUtilTests.cpp \
-    tests/FixedPointStringTests.cpp \
-    tests/FontRoundTripTests.cpp \
-    tests/ForwardPassTests.cpp \
-    tests/FrameGraphTests.cpp \
-    tests/FormatTranslationTests.cpp \
-    tests/gui/GuiGroupBoxTests.cpp \
-    tests/gui/GuiControlTests.cpp \
-    tests/gui/GuiTabberTests.cpp \
-    tests/gui/GuiDialogTests.cpp \
-    tests/gui/GuiFocusTests.cpp \
-    tests/gui/GuiListSelectionTests.cpp \
-    tests/gui/GuiListViewTests.cpp \
-    tests/gui/GuiMenuTests.cpp \
-    tests/gui/GuiSplitterTests.cpp \
-    tests/gui/GuiToolTipTests.cpp \
-    tests/gui/GuiListRowTests.cpp \
-    tests/gui/GuiTreeViewTests.cpp \
-    tests/gui/GuiDockPanelTests.cpp \
-    tests/gui/GuiAnchorPanelTests.cpp \
-    tests/gui/GuiLayoutPanelTests.cpp \
-    tests/gui/GuiRootNodeTests.cpp \
-    tests/gui/GuiCheckedListBoxTests.cpp \
-    tests/gui/GuiBindingTests.cpp \
-    tests/gui/GuiTextEditorTests.cpp \
-    tests/gui/GuiAutoSizeTests.cpp \
-    tests/gui/GuiComboBoxTests.cpp \
-    tests/gui/GuiListBoxTests.cpp \
-    tests/gui/GuiItemModelTests.cpp \
-    tests/gui/GuiLabelAnimationTests.cpp \
-    tests/gui/GuiSlicedControlTests.cpp \
-    tests/gui/GuiSkinDrawTests.cpp \
-    tests/gui/GuiDialTests.cpp \
-    tests/gui/GuiInputControlTests.cpp \
-    tests/gui/GuiTextSelectionTests.cpp \
-    tests/gui/GuiScrollTests.cpp \
-    tests/gui/GuiSliderTests.cpp \
-    tests/gui/GuiViewportTests.cpp \
-    tests/gui/GuiWidgetTests.cpp \
-    tests/HarukaAudioDeviceTests.cpp \
-    tests/HarukaStreamerRingTests.cpp \
-    tests/HttpTests.cpp \
-    tests/ImageLossyCodecTests.cpp \
-    tests/ImageCodecTests.cpp \
-    tests/KaldiCommandBufferTests.cpp \
-    tests/KaldiDispatchSwitchTests.cpp \
-    tests/KaldiDispatchTests.cpp \
-    tests/KaldiGuiRendererTests.cpp \
-    tests/KaldiHalTests.cpp \
-    tests/LightClusterTests.cpp \
-    tests/LocalizationTests.cpp \
-    tests/MaterialLibraryTests.cpp \
-    tests/MeshDataTests.cpp \
-    tests/MorphTargetTests.cpp \
-    tests/MeshFormatTests.cpp \
-    tests/MeshUploadTests.cpp \
-    tests/NativeWindowTests.cpp \
-    tests/NetClockRpcTests.cpp \
-    tests/NetPredictionInterpolationTests.cpp \
-    tests/NetReplicationPipelineTests.cpp \
-    tests/NetReplicationTests.cpp \
-    tests/NetSessionTests.cpp \
-    tests/NetSnapshotTests.cpp \
-    tests/NetTransportTests.cpp \
-    tests/NeuronProgramTests.cpp \
-    tests/NoiseTests.cpp \
-    tests/OcclusionTests.cpp \
-    tests/PlatformWrappersTests.cpp \
-    tests/ProceduralAtlasTests.cpp \
-    tests/ProceduralIconTests.cpp \
-    tests/EmbeddedShaderTests.cpp \
-    tests/ShadingTests.cpp \
-    tests/ShaderAssetTests.cpp \
-    tests/ShaderProvenanceTests.cpp \
-    tests/SkinPaletteTests.cpp \
-    tests/SpirvAsmModulesTests.cpp \
-    tests/SpirvGraphTests.cpp \
-    tests/SephaTests.cpp \
-    tests/SoundPlaybackTests.cpp \
-    tests/StreamBufferTests.cpp \
-    tests/SurfaceScriptTests.cpp \
-    tests/TextRenderingTests.cpp \
-    tests/ThemeDefinitionTests.cpp \
-    tests/ThemedWidgetTests.cpp \
-    tests/UdpTransportTests.cpp \
-    tests/VertexFormatTests.cpp \
-    tests/WriteableTexture2DTests.cpp
+    tests/asset/AssetRuntimeTests.cpp \
+    tests/asset/AssimpMaterialTests.cpp \
+    tests/asset/AssimpMeshTests.cpp \
+    tests/kaldi/BackendConfigTests.cpp \
+    tests/elvavena/BitStreamTests.cpp \
+    tests/graphics/PingPongTests.cpp \
+    tests/graphics/BlurTests.cpp \
+    tests/graphics/ReflectionTests.cpp \
+    tests/graphics/FogTests.cpp \
+    tests/graphics/EnvironmentTests.cpp \
+    tests/kaldi/BufferDeviceTests.cpp \
+    tests/graphics/CompressedTextureTests.cpp \
+    tests/graphics/Ktx2Tests.cpp \
+    tests/game/BspLevelTests.cpp \
+    tests/graphics/ColorGradingTests.cpp \
+    tests/graphics/materials/MaterialSeamTests.cpp \
+    tests/graphics/RenderSeamTests.cpp \
+    tests/graphics/PostChainTests.cpp \
+    tests/graphics/TransmissionTests.cpp \
+    tests/graphics/RendererEffectsTests.cpp \
+    tests/graphics/RendererWorldTests.cpp \
+    tests/graphics/materials/ProceduralMaterialGpuTests.cpp \
+    tests/graphics/materials/IconGpuTests.cpp \
+    tests/graphics/RenderTargetTests.cpp \
+    tests/graphics/ShadowMapTests.cpp \
+    tests/graphics/CameraTests.cpp \
+    tests/graphics/ClutTests.cpp \
+    tests/elvavena/CompressionTests.cpp \
+    tests/graphics/ClipSpaceConventionsTests.cpp \
+    tests/euphemy/ConfigTests.cpp \
+    tests/text/CssStyleTests.cpp \
+    tests/graphics/CullingTests.cpp \
+    tests/gui/core/CursorTests.cpp \
+    tests/meta/DocumentationTests.cpp \
+    tests/elvavena/ElvavenaUtilTests.cpp \
+    tests/elvavena/FixedPointStringTests.cpp \
+    tests/text/FontRoundTripTests.cpp \
+    tests/graphics/ForwardPassTests.cpp \
+    tests/graphics/RendererGeometryTests.cpp \
+    tests/EngineServicesTests.cpp \
+    tests/EngineRuntimeTests.cpp \
+    tests/EditorRuntimeTests.cpp \
+    tests/RendererAdvancedTests.cpp \
+    tests/graphics/FrameGraphTests.cpp \
+    tests/kaldi/FormatTranslationTests.cpp \
+    tests/gui/widgets/GuiGroupBoxTests.cpp \
+    tests/gui/core/GuiControlTests.cpp \
+    tests/gui/widgets/GuiTabberTests.cpp \
+    tests/gui/input/GuiDialogTests.cpp \
+    tests/gui/input/GuiFocusTests.cpp \
+    tests/gui/widgets/GuiListSelectionTests.cpp \
+    tests/gui/widgets/GuiListViewTests.cpp \
+    tests/gui/widgets/GuiGridTests.cpp \
+    tests/gui/widgets/GuiGridEditTests.cpp \
+    tests/gui/access/GuiAccessibilityTests.cpp \
+    tests/gui/widgets/GuiMenuTests.cpp \
+    tests/gui/layout/GuiSplitterTests.cpp \
+    tests/gui/widgets/GuiToolTipTests.cpp \
+    tests/gui/widgets/GuiListRowTests.cpp \
+    tests/gui/widgets/GuiTreeViewTests.cpp \
+    tests/gui/layout/GuiDockPanelTests.cpp \
+    tests/gui/layout/GuiAnchorPanelTests.cpp \
+    tests/gui/layout/GuiLayoutPanelTests.cpp \
+    tests/gui/core/GuiRootNodeTests.cpp \
+    tests/gui/widgets/GuiCheckedListBoxTests.cpp \
+    tests/gui/core/GuiBindingTests.cpp \
+    tests/gui/widgets/GuiTextEditorTests.cpp \
+    tests/gui/widgets/GuiValidationTests.cpp \
+    tests/gui/widgets/GuiErrorProviderTests.cpp \
+    tests/gui/widgets/GuiAutoCompleteTests.cpp \
+    tests/gui/widgets/GuiDataObjectTests.cpp \
+    tests/gui/widgets/GuiDragDropTests.cpp \
+    tests/gui/widgets/GuiTextCompositionTests.cpp \
+    tests/gui/layout/GuiAutoSizeTests.cpp \
+    tests/gui/widgets/GuiComboBoxTests.cpp \
+    tests/gui/widgets/GuiListBoxTests.cpp \
+    tests/gui/widgets/GuiItemModelTests.cpp \
+    tests/gui/widgets/GuiLabelAnimationTests.cpp \
+    tests/gui/core/GuiSlicedControlTests.cpp \
+    tests/gui/core/GuiSkinDrawTests.cpp \
+    tests/gui/widgets/GuiDialTests.cpp \
+    tests/gui/widgets/GuiInputControlTests.cpp \
+    tests/gui/widgets/GuiTextSelectionTests.cpp \
+    tests/gui/layout/GuiScrollTests.cpp \
+    tests/gui/widgets/GuiSliderTests.cpp \
+    tests/gui/core/GuiViewportTests.cpp \
+    tests/gui/core/GuiDpiScaleTests.cpp \
+    tests/gui/core/GuiFlowLayoutTests.cpp \
+    tests/gui/core/GuiTableLayoutTests.cpp \
+    tests/gui/core/GuiLayoutTransactionTests.cpp \
+    tests/gui/core/GuiTextMeasureCacheTests.cpp \
+    tests/gui/core/GuiWidgetTests.cpp \
+    tests/gui/core/GuiFormHostTests.cpp \
+    tests/gui/core/GuiTextureViewTests.cpp \
+    tests/gui/core/GuiRenderSurfaceViewTests.cpp \
+    tests/audio/HarukaAudioDeviceTests.cpp \
+    tests/audio/HarukaEffectsAndSpatialTests.cpp \
+    tests/audio/HarukaAdvancedAudioTests.cpp \
+    tests/audio/HarukaStreamerRingTests.cpp \
+    tests/net/HttpTests.cpp \
+    tests/euphemy/ImageLossyCodecTests.cpp \
+    tests/euphemy/ImageCodecTests.cpp \
+    tests/kaldi/KaldiCommandBufferTests.cpp \
+    tests/kaldi/KaldiDispatchSwitchTests.cpp \
+    tests/kaldi/KaldiDispatchTests.cpp \
+    tests/kaldi/KaldiGuiRendererTests.cpp \
+    tests/kaldi/KaldiHalTests.cpp \
+    tests/kaldi/KaldiParallelRecordingTests.cpp \
+    tests/graphics/LightClusterTests.cpp \
+    tests/euphemy/LocalizationTests.cpp \
+    tests/graphics/materials/MaterialLibraryTests.cpp \
+    tests/graphics/mesh/MeshDataTests.cpp \
+    tests/graphics/mesh/MorphTargetTests.cpp \
+    tests/graphics/mesh/MeshFormatTests.cpp \
+    tests/graphics/mesh/MeshUploadTests.cpp \
+    tests/platform/NativeWindowTests.cpp \
+    tests/net/NetClockRpcTests.cpp \
+    tests/net/NetPredictionInterpolationTests.cpp \
+    tests/net/NetReplicationPipelineTests.cpp \
+    tests/net/NetReplicationTests.cpp \
+    tests/net/NetSessionTests.cpp \
+    tests/net/NetSnapshotTests.cpp \
+    tests/net/NetTransportTests.cpp \
+    tests/euphemy/NeuronProgramTests.cpp \
+    tests/euphemy/NoiseTests.cpp \
+    tests/graphics/OcclusionTests.cpp \
+    tests/platform/PlatformWrappersTests.cpp \
+    tests/graphics/procedural/ProceduralAtlasTests.cpp \
+    tests/graphics/procedural/ProceduralIconTests.cpp \
+    tests/graphics/shaders/EmbeddedShaderTests.cpp \
+    tests/graphics/ShadingTests.cpp \
+    tests/graphics/shaders/ShaderAssetTests.cpp \
+    tests/graphics/shaders/ShaderProvenanceTests.cpp \
+    tests/graphics/mesh/SkinPaletteTests.cpp \
+    tests/graphics/shaders/SpirvAsmModulesTests.cpp \
+    tests/graphics/shaders/SpirvGraphTests.cpp \
+    tests/platform/SephaTests.cpp \
+    tests/platform/SephaInputContractTests.cpp \
+    tests/audio/SoundPlaybackTests.cpp \
+    tests/elvavena/StreamBufferTests.cpp \
+    tests/graphics/materials/SurfaceScriptTests.cpp \
+    tests/graphics/materials/DetailMapTests.cpp \
+    tests/text/TextRenderingTests.cpp \
+    tests/gui/theming/ThemeDefinitionTests.cpp \
+    tests/gui/theming/ThemeAppearanceTests.cpp \
+    tests/gui/theming/GuiAtlasJsonTests.cpp \
+    tests/gui/theming/ThemedWidgetTests.cpp \
+    tests/net/UdpTransportTests.cpp \
+    tests/graphics/mesh/VertexFormatTests.cpp \
+    tests/graphics/WriteableTexture2DTests.cpp
 
 # The glTF importer is opt-in in Lotte (`qmake GLTF=1` there, see `Lotte/Lotte.pro`). Its
 # cases follow the same switch - pass `GLTF=1` here too - because without it `libLotte` has no
 # importer symbols and these cases would not link. With the switch, the read-only fixture in
-# `tests/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
+# `tests/asset/GltfIOTests.cpp` exercises the material conversion, the accessor metadata, the scene
 # graph and the version gate.
-!isEmpty(GLTF) {
-    SOURCES += tests/GltfIOTests.cpp
+!equals(GLTF, 0) {
+    SOURCES += tests/asset/GltfIOTests.cpp
 }
 
 

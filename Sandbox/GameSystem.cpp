@@ -1,4 +1,7 @@
 #include "GameSystem.hpp"
+#include <Euphemy/Io/EuphFile.hpp>
+#include "AtSpiBridge.hpp"
+#include "IconGpuView.hpp"
 #include <Kaldi/KaldiOperation.hpp>
 #include "Headless.hpp"
 #include "Log.hpp"
@@ -7,6 +10,7 @@
 #include <Lotte/Gui/Controls/LteComboBox.hpp>
 #include <Lotte/Gui/Controls/LteScrollBar.hpp>
 #include <Lotte/Gui/Controls/LteSlider.hpp>
+#include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <nlohmann/json.hpp>
 #include <functional>
@@ -17,11 +21,16 @@
 #include <Euphemy/Localization/EuphLocalization.hpp>
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Haruka/Core/HrkSoundPlayer.hpp>
+#include <Lotte/GFX/LteImageConvert.hpp>
 #include <Lotte/Text/LteMml.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
+#include <Lotte/Procedural/LteMaterialGpu.hpp>
 #include <Lotte/Text/LteRichText.hpp>
 #include <Lotte/Text/LteUtf.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -33,19 +42,23 @@
 #include "ScriptHost.hpp"
 #include "ThemeDemo.hpp"
 #include "ThemeJson.hpp"
+#include "GuiAtlasJson.hpp"
 #include "JS/JsCore.hpp"
 #include "JS/Wrappers/Audio/JsAudioPlayer.hpp"
 #include "JS/Wrappers/Audio/JsSound.hpp"
 #include "JS/Wrappers/GUI/JsGuiCheckBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiComboBox.hpp"
 #include "JS/Wrappers/GUI/JsGuiMenuBar.hpp"
+#include "JS/Wrappers/GUI/JsGuiModels.hpp"
 #include "JS/Wrappers/GUI/JsGuiSplitter.hpp"
 #include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include "JS/Wrappers/GUI/JsGuiLabel.hpp"
 #include "JS/Wrappers/GUI/JsGuiLayout.hpp"
 #include "JS/Wrappers/GUI/JsGuiSlider.hpp"
+#include "JS/Wrappers/GUI/JsGuiDial.hpp"
 #include "JS/Wrappers/GUI/JsGuiTextInput.hpp"
+#include "JS/Wrappers/GUI/JsGuiWidget.hpp"
 #include "JS/Wrappers/GUI/JsGuiWrappers.hpp"
 #include "JS/Wrappers/Io/JsIO.hpp"
 #include "JS/Wrappers/Localization/JsLocalization.hpp"
@@ -87,6 +100,7 @@ std::optional<Lotte::Gui::KeyCode> guiKeyCodeOf(Sph::KeyCode key)
 	case Sph::KeyCode::Escape: return Lotte::Gui::KeyCode::Escape;
 	case Sph::KeyCode::Space: return Lotte::Gui::KeyCode::Space;
 	case Sph::KeyCode::F10: return Lotte::Gui::KeyCode::F10;
+	case Sph::KeyCode::F3: return Lotte::Gui::KeyCode::F3;
 	default: return std::nullopt;
 	}
 }
@@ -206,6 +220,12 @@ GameSystem::GameSystem(Euph::Conf::Configuration& config, Elv::Io::System& iosys
 		// A run with no steps still has to end: an empty list makes the first tick quit, which is
 		// exactly "load the script, prove it booted, exit".
 	}
+	// Declare the renderer and texture-budget settings before the script engine snapshots
+	// `CONFIG`; the TypeScript graphics screen reads them and writes them back through
+	// `System.setConfig`. The defaults are the current forward renderer and 1K texture cap.
+	config.getUInteger("Graphics", "uTextureSize", 1024);
+	config.getString("Graphics", "sRenderer", "forward");
+	config.getString("Game", "sScene", "Sponza Demo");
 	auto samplerate = config.getUInteger("Audio","uSamplerate",48000);
 	auto channels = config.getUInteger("Audio","uChannels",2);
 	auto bufferSize = config.getUInteger("Audio","uBufferSize",4096);
@@ -390,8 +410,15 @@ void GameSystem::startGraphics()
 		{
 			Lotte::Gui::ViewportSettings viewportSettings;
 			viewportSettings.canvas = glm::fvec2(float(width), float(height));
-			guiScene->setViewport(std::make_shared<Lotte::Gui::GuiViewport>(
-				viewportSettings, glm::fvec2(float(width), float(height))));
+			auto viewport = std::make_shared<Lotte::Gui::GuiViewport>(
+				viewportSettings, glm::fvec2(float(width), float(height)));
+			// Seed the GUI scale from the window so text and pixel metrics start at the right
+			// size; later changes arrive as `ScaleChanged` window events.
+			if (window) {
+				const Sph::WindowScale scale = window->scale();
+				viewport->setDisplayScale(Lotte::Gui::DpiScale { scale.device, scale.text });
+			}
+			guiScene->setViewport(std::move(viewport));
 		}
 		loadFont();
 		logEmbeddedShaders();
@@ -618,6 +645,13 @@ void GameSystem::initialize()
 	// The captions come first: the script reads them the moment it runs, and they need
 	// neither a GPU nor a font.
 	loadLocalization();
+	// The scene selector is filled from the mounted glTF-Sample-Assets tree, with Sponza first.
+	scenes_ = Sandbox::GltfSceneView::discoverScenes(iosys);
+	sceneNames_.clear();
+	for (const Sandbox::GltfSceneView::SceneDescription& scene : scenes_)
+		sceneNames_.push_back(scene.name);
+	Sandbox::log("Scenes: %zu available (%s first)",
+		sceneNames_.size(), sceneNames_.empty() ? "none" : sceneNames_.front().c_str());
 	// The theme comes next: the script's `GUI.Button`s are dressed through it, and the
 	// scene has to know the atlases before the first widget asks for a skin.
 	startTheme();
@@ -635,21 +669,77 @@ void GameSystem::startTheme()
 		Sandbox::log("Theme skipped: gfx/theme_000.json is not readable");
 		return;
 	}
-	const Sandbox::ThemeParseResult parsed = Sandbox::parseThemeJson(text);
+	Sandbox::ThemeParseResult parsed = Sandbox::parseThemeJson(text);
 	for (const std::string& problem : parsed.problems) {
 		Sandbox::log("Theme: %s", problem.c_str());
 	}
 	if (!parsed.ok) {
 		return;
 	}
+	// The appearance the theme is resolved for: an explicit mode, or the system's when asked.
+	// The system half comes from the config for now - there is no OS colour-scheme query yet.
+	Lotte::Gui::ThemeColorMode colorMode = Lotte::Gui::ThemeColorMode::Classic;
+	const std::string colorModeText { config.getString("Gui", "sColorMode", "classic") };
+	if (!Lotte::Gui::parseThemeColorMode(colorModeText, colorMode)) {
+		Sandbox::log("Theme: unknown [Gui] sColorMode '%s'; using classic", colorModeText.c_str());
+		colorMode = Lotte::Gui::ThemeColorMode::Classic;
+	}
+	Lotte::Gui::SystemThemePreference systemPreference;
+	systemPreference.prefersDark = config.getBool("Gui", "bSystemPrefersDark", false);
+	systemPreference.highContrast = config.getBool("Gui", "bSystemHighContrast", false);
+	const Lotte::Gui::ThemeAppearance appearance = Lotte::Gui::resolveThemeAppearance(
+		Lotte::Gui::ThemeAppearance { colorMode, config.getBool("Gui", "bHighContrast", false) },
+		systemPreference);
+	Sandbox::log("Theme appearance: %s%s", Lotte::Gui::themeColorModeName(appearance.mode),
+		appearance.highContrast ? ", high contrast" : "");
 	std::size_t uploaded = 0;
 	for (const Lotte::Gui::ThemeAtlasDefinition& atlas : parsed.definition.atlases) {
 		if (atlas.source != Lotte::Gui::ThemeAtlasSource::Procedural) {
-			// File atlases need an upload path of their own; the demo document only uses
-			// the generated one, so this is a log line rather than a failure.
-			Sandbox::log("Theme atlas '%s': file source '%s' is not uploaded yet",
-					atlas.alias.c_str(), atlas.path.c_str());
+			std::string manifestPath = atlas.manifestPath;
+			if (manifestPath.empty()) {
+				const std::string sidecar = Sandbox::guiAtlasSidecarManifestPath(atlas.path);
+				std::string probe;
+				if (Sandbox::readVirtualTextQuiet(iosys, sidecar, probe))
+					manifestPath = sidecar;
+			}
+			const Sandbox::LoadedGuiAtlas loaded = Sandbox::loadGuiAtlasFiles(iosys, atlas.path,
+				manifestPath);
+			for (const std::string& problem : loaded.problems)
+				Sandbox::log("Theme atlas '%s': %s", atlas.alias.c_str(), problem.c_str());
+			if (!loaded.ok) continue;
+			const Lotte::Procedural::GuiAtlas* manifest =
+				loaded.manifestLoaded ? &loaded.atlas : nullptr;
+			if (!guiScene->addAtlas(atlas.alias, loaded.atlas.image, manifest)) {
+				Sandbox::log("Theme atlas '%s': upload failed for '%s'", atlas.alias.c_str(),
+					atlas.path.c_str());
+				continue;
+			}
+			++uploaded;
+			Sandbox::log("Theme atlas '%s': %ux%u from %s (%s)", atlas.alias.c_str(),
+				loaded.atlas.image.getDimensions().width,
+				loaded.atlas.image.getDimensions().height, atlas.path.c_str(),
+				loaded.manifestLoaded ? "manifest loaded" : "no manifest");
 			continue;
+		}
+		if (!atlas.cachePath.empty()) {
+			const Sandbox::LoadedGuiAtlas cached = Sandbox::loadGuiAtlasFiles(iosys,
+				atlas.cachePath + ".png", atlas.cachePath + ".json");
+			if (cached.ok && cached.manifestLoaded) {
+				if (guiScene->addAtlas(atlas.alias, cached.atlas.image, &cached.atlas)) {
+					++uploaded;
+					Sandbox::log("Theme atlas '%s': %ux%u from cache %s",
+						atlas.alias.c_str(), cached.atlas.image.getDimensions().width,
+						cached.atlas.image.getDimensions().height, atlas.cachePath.c_str());
+					continue;
+				}
+				Sandbox::log("Theme atlas '%s': cache upload failed for %s",
+					atlas.alias.c_str(), atlas.cachePath.c_str());
+			} else {
+				Sandbox::log("Theme atlas '%s': cache miss at %s", atlas.alias.c_str(),
+					atlas.cachePath.c_str());
+				for (const std::string& problem : cached.problems)
+					Sandbox::log("Theme atlas '%s': %s", atlas.alias.c_str(), problem.c_str());
+			}
 		}
 		const Lotte::Procedural::GuiAtlas built =
 			Lotte::Procedural::buildGuiAtlas(Sandbox::atlasSettingsFor(atlas));
@@ -663,9 +753,23 @@ void GameSystem::startTheme()
 	}
 	// The scene owns the atlases and answers the alias/part questions; the theme is a
 	// thin layer over the parsed document that resolves those answers into skins.
-	theme = std::make_unique<Lotte::Gui::DefinitionTheme>(
+	definitionTheme = std::make_unique<Lotte::Gui::DefinitionTheme>(
 		parsed.definition, [this](std::string_view alias) { return guiScene->resolveAtlas(alias); });
+	// The appearance wraps the built theme, so the styles CSS resolved are what gets repaired and
+	// the wrapper always wins regardless of construction order.
+	theme = std::make_unique<Lotte::Gui::AppearanceTheme>(*definitionTheme, appearance);
 	guiScene->setTheme(theme.get());
+	// The focus ring is the one piece of chrome painted in pixels rather than through a theme
+	// skin: its colour and geometry come from the resolved appearance's tokens, scaled by the
+	// window's display scale.
+	if (guiScene->viewport()) {
+		const Lotte::Gui::ThemeColourTokens tokens = Lotte::Gui::themeColourTokens(appearance);
+		const Lotte::Gui::ThemeMetricTokens metrics = Lotte::Gui::scaledMetricTokens(
+			Lotte::Gui::themeMetricTokens(appearance), guiScene->viewport()->displayScale());
+		guiScene->focus().ringColour = tokens.accent;
+		guiScene->focus().ringInset = metrics.focusInset;
+		guiScene->focus().ringDash = metrics.focusDash;
+	}
 	Sandbox::log("Theme '%s': %zu atlas(es) uploaded", std::string(theme->name()).c_str(), uploaded);
 }
 
@@ -681,7 +785,9 @@ void GameSystem::startScript()
 	scriptHost->config = &config;
 	scriptHost->requestQuit = [this] { requestQuit(); };
 	// The demonstration level: the menu asks, the application loads and presents.
-	scriptHost->requestNewGame = [this] { startScene(); };
+	scriptHost->requestNewGame = [this](const std::string& scene) { return startScene(scene); };
+	scriptHost->requestContinueGame = [this] { return resumeScene(); };
+	scriptHost->sceneNames = &sceneNames_;
 	// The window is the application's, not the script's: the host gets the one operation a
 	// settings screen needs and nothing else. The window manager answers a mode switch by resizing
 	// the drawable, and `handleWindowEvent()` turns that `Resized` event into a new GUI resolution
@@ -744,6 +850,7 @@ void GameSystem::startScript()
 	jsCore->insertModule("GUI", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::RegisterGuiClasses(&ctx, obj, *scriptHost);
 		JS::RegisterGuiSliderClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiDialClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLabelClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiLayoutClass(&ctx, obj, *scriptHost);
 		// The first script-visible Lotte control: it exercises the widget renderer, the
@@ -753,6 +860,11 @@ void GameSystem::startScript()
 		JS::RegisterGuiComboBoxClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiMenuBarClass(&ctx, obj, *scriptHost);
 		JS::RegisterGuiSplitterClass(&ctx, obj, *scriptHost);
+		// The delegation surface: models and composite widgets are implemented by the
+		// script, so they are registered after the concrete controls their children use.
+		JS::RegisterGuiModelClasses(&ctx, obj, *scriptHost);
+		JS::RegisterGuiListBoxClass(&ctx, obj, *scriptHost);
+		JS::RegisterGuiWidgetClass(&ctx, obj, *scriptHost);
 	});
 	jsCore->insertModule("IO", [this](JSContext& ctx, JS::RootedObject& obj) {
 		JS::CreateIOClasses(&ctx, obj, *scriptHost);
@@ -784,12 +896,62 @@ void GameSystem::startScript()
 
 void GameSystem::updateLogic(float deltaSeconds)
 {
+	if (headless.enabled && headless.fixedDelta > 0.0f)
+		deltaSeconds = headless.fixedDelta;
+	if (sceneState == SceneState::Loading && sceneView) {
+		sceneView->update(deltaSeconds);
+		updateLoadingScreen();
+		if (sceneView->failed()) {
+			const std::string reason = sceneView->error();
+			sceneStatus = "Cannot load the 3D scene: " + reason;
+			Sandbox::log("Scene: %s", reason.c_str());
+			hideLoadingScreen();
+			sceneView.reset();
+			sceneState = SceneState::None;
+			showSceneStatus();
+		} else if (sceneView->isReady()) {
+			sceneState = SceneState::Playing;
+			hideLoadingScreen();
+			if (nestedPanel)
+				nestedPanel->setHidden(true);
+			if (window) {
+				window->setRelativePointerMode(true);
+				window->setCursorVisible(false);
+			}
+			Sandbox::log("Scene: %u triangles, %zu material draw(s)",
+				sceneView->triangles(), sceneView->drawCount());
+			sceneStatus = sceneTitle_ + " - WASD move, Q/E down/up, mouse looks, Esc menu";
+			showSceneStatus();
+		}
+	}
 	if (sceneState == SceneState::Playing && sceneView) {
-		const float speed = (levelFast ? 1400.0f : 420.0f) * deltaSeconds;
+		sceneView->update(deltaSeconds);
+		// Walk/run speeds scale with the loaded scene: Sponza is roughly 30 world units across,
+		// while a Sample Asset is typically a couple of units.
+		const float walkSpeed = sceneView->moveSpeed();
+		const float sprintSpeed = walkSpeed * 4.0f;
+		const float speed = (levelFast ? sprintSpeed : walkSpeed) * deltaSeconds;
 		const float forward = (levelForward ? 1.0f : 0.0f) - (levelBack ? 1.0f : 0.0f);
 		const float right = (levelRight ? 1.0f : 0.0f) - (levelLeft ? 1.0f : 0.0f);
 		const float up = (levelUp ? 1.0f : 0.0f) - (levelDown ? 1.0f : 0.0f);
 		sceneView->camera().move(forward * speed, right * speed, up * speed);
+	}
+	// FPS: exponential smoothing over frame time, with the caption rebuilt at most four times a
+	// second so the readout stays readable instead of flickering. The first frame seeds the
+	// value immediately, so the overlay never shows a placeholder while the window is fresh.
+	if (deltaSeconds > 0.0f) {
+		const float instant = 1.0f / deltaSeconds;
+		if (fpsDisplay_ <= 0.0f) {
+			fpsDisplay_ = instant;
+			fpsLayoutDirty_ = true;
+		} else {
+			fpsDisplay_ += (instant - fpsDisplay_) * std::min(1.0f, deltaSeconds * 4.0f);
+		}
+		fpsWindowSeconds_ += deltaSeconds;
+		if (fpsWindowSeconds_ >= 0.25f) {
+			fpsWindowSeconds_ = 0.0f;
+			fpsLayoutDirty_ = true;
+		}
 	}
 	// A one-shot voice stops itself when its buffer runs out; somebody has to take it
 	// out of the mixer, and that somebody is the frame thread.
@@ -827,6 +989,30 @@ void GameSystem::updateLogic(float deltaSeconds)
 
 void GameSystem::advanceHeadless()
 {
+	if (headlessWaitingForScene) {
+		++headlessSceneWaitFrames;
+		if (sceneState == SceneState::Playing) {
+			headlessWaitingForScene = false;
+			Sandbox::log("Headless: scene is playing after %d frame(s)",
+				headlessSceneWaitFrames);
+			return;
+		}
+		if (sceneState == SceneState::None) {
+			// A failed load clears the view and leaves `None`; a wait that cannot ever finish is a
+			// failed harness step, not something to hide behind the frame budget.
+			headlessWaitingForScene = false;
+			Sandbox::log("Headless: scene wait failed after %d frame(s)",
+				headlessSceneWaitFrames);
+			return;
+		}
+		if (headlessSceneWaitLimit > 0 && headlessSceneWaitFrames >= headlessSceneWaitLimit) {
+			headlessWaitingForScene = false;
+			Sandbox::log("Headless: scene wait timed out after %d frame(s)",
+				headlessSceneWaitFrames);
+			return;
+		}
+		return;
+	}
 	if (headlessWait > 0) {
 		--headlessWait;
 		return;
@@ -930,6 +1116,17 @@ void GameSystem::advanceHeadless()
 			case Sandbox::HeadlessStep::Kind::Wait:
 				headlessWait = step.frames;
 				return;
+			case Sandbox::HeadlessStep::Kind::WaitScene:
+				headlessWaitingForScene = true;
+				headlessSceneWaitFrames = 0;
+				headlessSceneWaitLimit = step.frames;
+				return;
+			case Sandbox::HeadlessStep::Kind::Quit:
+				Sandbox::log("Headless: quit requested");
+				writeConfiguration();
+				std::cout.flush();
+				std::_Exit(0);
+				return;
 			case Sandbox::HeadlessStep::Kind::State:
 				writeGuiState(step.text);
 				// One step per tick, always: a `state` followed by a `click` in the same tick would dump
@@ -941,6 +1138,20 @@ void GameSystem::advanceHeadless()
 				pendingCapture = step.text;
 				pendingCaptureDelay = 2;
 				return;
+			case Sandbox::HeadlessStep::Kind::Camera: {
+				if (sceneView && sceneView->isValid()) {
+					Sandbox::SceneCamera& camera = sceneView->camera();
+					if (step.hasCameraPosition)
+						camera.position = step.cameraPosition;
+					if (step.hasCameraYaw)
+						camera.yaw = step.cameraYaw;
+					if (step.hasCameraPitch)
+						camera.pitch = step.cameraPitch;
+					if (step.hasCameraFov)
+						camera.fovY = step.cameraFov;
+				}
+				return;
+			}
 		}
 	}
 	// Out of steps: the run is over. `_Exit` rather than `postQuitEvent()` because the teardown of
@@ -948,8 +1159,24 @@ void GameSystem::advanceHeadless()
 	// list`) *after* every artefact has been written - and a harness that reports failure after
 	// doing its job is worse than one that leaves the last destructor to the operating system.
 	Sandbox::log("Headless: %zu step(s) done", headlessSteps.size());
+	writeConfiguration();
 	std::cout.flush();
 	std::_Exit(0);
+}
+
+void GameSystem::writeConfiguration()
+{
+	try {
+		Elv::Io::uDevice file = iosys.openUnique("config.ini", Elv::Io::Mode::WRITE);
+		if (!file || !file->isValid()) {
+			return;
+		}
+		Elv::Io::DeviceStreamBuffer<char> buffer(*file);
+		std::ostream stream(&buffer);
+		stream << config << std::endl;
+	} catch (const std::exception& error) {
+		Sandbox::log("Configuration: could not write config.ini: %s", error.what());
+	}
 }
 
 std::string GameSystem::describeGuiState() const
@@ -974,12 +1201,16 @@ std::string GameSystem::describeGuiState() const
 						entry["type"] = "menu";
 					} else if (dynamic_cast<const Lotte::Gui::Splitter*>(&node) != nullptr) {
 						entry["type"] = "splitter";
+					} else if (dynamic_cast<const Lotte::Gui::ListBox*>(&node) != nullptr) {
+						entry["type"] = "listbox";
 					} else if (dynamic_cast<const Lotte::Gui::ToolTip*>(&node) != nullptr) {
 						entry["type"] = "tooltip";
 					} else if (dynamic_cast<const Lotte::Gui::ScrollBar*>(&node) != nullptr) {
 						entry["type"] = "scrollbar";
 					} else if (dynamic_cast<const Lotte::Gui::Slider*>(&node) != nullptr) {
 						entry["type"] = "slider";
+					} else if (dynamic_cast<const Lotte::Gui::Dial*>(&node) != nullptr) {
+						entry["type"] = "dial";
 					} else if (dynamic_cast<const Lotte::Gui::TextInput*>(&node) != nullptr) {
 						entry["type"] = "textinput";
 					} else if (dynamic_cast<const Lotte::Gui::CheckBox*>(&node) != nullptr) {
@@ -1001,6 +1232,15 @@ std::string GameSystem::describeGuiState() const
 						entry["value"] = slider->value();
 						entry["minimum"] = slider->minimum();
 						entry["maximum"] = slider->maximum();
+						entry["discrete"] = slider->discrete();
+						entry["stopCount"] = static_cast<std::uint32_t>(slider->stopCount());
+					}
+					if (const auto* dial = dynamic_cast<const Lotte::Gui::Dial*>(&node)) {
+						entry["value"] = dial->value();
+						entry["minimum"] = dial->minimum();
+						entry["maximum"] = dial->maximum();
+						entry["discrete"] = dial->discrete();
+						entry["stopCount"] = static_cast<std::uint32_t>(dial->stopCount());
 					}
 					if (const auto* checkBox = dynamic_cast<const Lotte::Gui::CheckBox*>(&node)) {
 						entry["checked"] = checkBox->isChecked();
@@ -1009,6 +1249,7 @@ std::string GameSystem::describeGuiState() const
 					if (const auto* input = dynamic_cast<const Lotte::Gui::TextInput*>(&node)) {
 						entry["text"] = input->text();
 						entry["focused"] = input->hasFocus();
+						entry["caret"] = input->caret();
 						entry["selectionStart"] = input->selectionStart();
 						entry["selectionLength"] = input->selectionLength();
 					}
@@ -1074,12 +1315,14 @@ std::string GameSystem::describeGuiState() const
 void GameSystem::writeGuiState(const std::string& name) const
 {
 	const std::string path = headless.outDir + "/" + name + ".json";
-	std::ofstream stream(path, std::ios::binary);
-	if (!stream.is_open()) {
+	Euph::Io::File stream(path.c_str(), Elv::Io::Mode::WRITE);
+	if (!stream.isValid()) {
 		Sandbox::log("Headless: cannot write '%s'", path.c_str());
 		return;
 	}
-	stream << describeGuiState() << std::endl;
+	const std::string text = describeGuiState();
+	stream.write(text.data(), 1, text.size());
+	stream.flush();
 	Sandbox::log("Headless: wrote %s", path.c_str());
 }
 
@@ -1109,7 +1352,10 @@ void GameSystem::render(float deltaSeconds)
 			if (guiScene) {
 				guiScene->beginTextFrame();
 			}
+			if (fpsLayoutDirty_ || fpsLayoutPixels_ != windowPixels)
+				rebuildFpsLayout();
 			bool recorded = textRenderer->prepare(sampleLayout);
+			recorded = textRenderer->prepare(fpsLayout_) || recorded;
 			if (guiScene) {
 				// Labels are prepared with the sample layout's pass: their glyphs have to
 				// exist and be uploaded before the frame opens.
@@ -1127,6 +1373,7 @@ void GameSystem::render(float deltaSeconds)
 					fontRepository.reset();
 					fontReady = false;
 					sampleLayout.clear();
+					fpsLayout_.clear();
 				}
 			}
 		} catch (const std::exception& error) {
@@ -1135,6 +1382,7 @@ void GameSystem::render(float deltaSeconds)
 			fontRepository.reset();
 			fontReady = false;
 			sampleLayout.clear();
+			fpsLayout_.clear();
 		}
 	}
 	// A resize or a mode switch asked for a new swapchain; build it before this frame records into
@@ -1161,40 +1409,11 @@ void GameSystem::render(float deltaSeconds)
 	// is not a widget - it is the text block below - so it keeps drawing over the picture.
 	const bool drawInterface = sceneState != SceneState::Playing;
 	if (sceneState == SceneState::Playing && sceneView && sceneView->isValid()) {
-		if (sceneView->width() != std::uint16_t(windowPixels.x) ||
-			sceneView->height() != std::uint16_t(windowPixels.y)) {
-			sceneView->resize(std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y));
-		}
-		// The level renders into its own colour and depth target; presenting it is one textured quad
-		// through the interface renderer, which is the shell's whole part in a 3D frame.
-		sceneView->render();
-		// The level's pass binds its own target and ends it without restoring anything: a render
-		// pass in Kaldi is a state *change*, not a stack. So the window is rebound here and the depth
-		// test is switched off again - the interface renderer sets the viewport, the scissor and the
-		// blend state per draw, but it says nothing about depth, and a quad tested against a depth
-		// buffer it never wrote to would be the picture silently disappearing.
-		Lotte::CommandBuffer& commands = kaldi->resources().commands();
-		commands.push({ Kld::Opcode::BindFramebuffer,
-						{ .opBindFramebuffer = { Kld::DefaultFramebuffer } } });
-		Kld::OpSetDepthStencilState depthOff {};
-		depthOff.depthTestEnabled = false;
-		depthOff.depthWriteEnabled = false;
-		depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
-		depthOff.stencilTestEnabled = false;
-		commands.push({ Kld::Opcode::SetDepthStencilState,
-						{ .opSetDepthStencilState = depthOff } });
-		Lotte::Gui::TexturedQuad screen;
-		screen.topLeft = glm::fvec2(0.0f);
-		screen.bottomRight = glm::fvec2(float(windowPixels.x), float(windowPixels.y));
-		// V is flipped: the target's row 0 is its bottom edge in the HAL's clip space, while the
-		// quad's top-left corner is where the *window's* row 0 lands. Without this the scene is
-		// presented upside down - floor over the horizon - which reads as broken geometry rather
-		// than as a flipped rectangle.
-		screen.uv[0] = glm::fvec2(0.0f, 1.0f);
-		screen.uv[1] = glm::fvec2(1.0f, 0.0f);
-		screen.binding.texture = sceneView->colourImage();
-		guiRenderer->render(screen);
-		guiRenderer->flush();
+		renderRootSurface();
+	}
+	if (drawInterface) {
+		// Nested surfaces are prepassed here, before the GUI batch, not from their widgets.
+		renderNestedSurface();
 	}
 	// The widgets first, then the text on top of them, then the cursor: the same
 	// layering the hard-coded demo used, now driven by what the script created.
@@ -1217,7 +1436,8 @@ void GameSystem::render(float deltaSeconds)
 			if (guiScene && drawInterface) {
 				guiScene->renderText(*textRenderer);
 			}
-			const std::size_t glyphs = textRenderer->render(sampleLayout);
+			const std::size_t glyphs = textRenderer->render(sampleLayout)
+				+ textRenderer->render(fpsLayout_);
 			const std::size_t runs = textRenderer->queuedRunCount();
 			textRenderer->flush();
 			if (!textRendered && glyphs > 0) {
@@ -1234,6 +1454,7 @@ void GameSystem::render(float deltaSeconds)
 			fontRepository.reset();
 			fontReady = false;
 			sampleLayout.clear();
+			fpsLayout_.clear();
 		}
 	}
 	if (!cursors.empty() && drawInterface) {
@@ -1294,6 +1515,12 @@ void GameSystem::render(float deltaSeconds)
 
 void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 {
+	if (sceneState == SceneState::Loading) {
+		if (event.code == Sph::KeyCode::Escape && event.pressed && !event.repeat)
+			stopScene();
+		// A loading cover is modal: WASD and menu chords must not leak into the menu behind it.
+		return;
+	}
 	if (sceneState == SceneState::Playing && sceneView) {
 		// Scancodes, not characters: the binding is "the key under the finger", so it works on
 		// AZERTY too. The interface gets nothing while a level is up - its widgets are hidden, and
@@ -1312,10 +1539,17 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 		if (event.code == Sph::KeyCode::Escape && held) {
 			// Press only. The *release* of the same key used to fall through to the quit branch
 			// below, so leaving a level closed the application a frame later - which is exactly what
-			// it looked like: the menu, for a moment, then nothing.
-			stopScene();
+			// it looked like: the menu, for a moment, then nothing. The scene stays alive behind
+			// the menu so Continue can return to it.
+			pauseScene();
 		}
 		// A level swallows everything else: the interface is not on screen to receive it.
+		return;
+	}
+	// F3 is the C++-only nested-surface demo: the widget is a TextureView, and no 3D primitive is
+	// exposed to the script layer.
+	if (event.pressed && !event.repeat && event.code == Sph::KeyCode::F3) {
+		toggleNestedPreview();
 		return;
 	}
 	// The GUI sees the key first, and only when a text field has focus: everything else is the
@@ -1341,6 +1575,20 @@ void GameSystem::handleKeyboardEvent(const Sph::KeyEvent& event)
 		if ((code.has_value() || chord) && guiScene->handleKeyEvent(key)) {
 			return;
 		}
+		// A focused field owns printable keys, including digits. The cursor-anchor shortcuts
+		// below are playground controls, not editing keys: letting them see a digit typed into a
+		// spin box moved the software cursor's hotspot while the text was inserted, so the visible
+		// cursor and the hit-test point drifted apart by up to a cursor-sized offset.
+		if (guiScene->focusedTextInput() != nullptr) {
+			return;
+		}
+	}
+	// While paused the menu is up, but Escape is still the pause toggle: the second press
+	// resumes instead of falling through to the playground's quit shortcut.
+	if (sceneState == SceneState::Paused && event.code == Sph::KeyCode::Escape) {
+		if (event.pressed && !event.repeat)
+			resumeScene();
+		return;
 	}
 	// Escape is the "abort" of a playground session; it goes through the same path as the Exit
 	// menu entry so the configuration still gets written.
@@ -1383,6 +1631,16 @@ void GameSystem::handleMouseMotionEvent(const Sph::MouseMoveEvent& event)
 void GameSystem::handleMouseButtonEvent(const Sph::MouseButtonEvent& event)
 {
 	cursorPosition = glm::fvec2(float(event.x), float(event.y));
+	if (event.pressed && event.button == Sph::MouseButton::Left && sceneState == SceneState::Playing
+		&& sceneView && sceneView->isReady()) {
+		const Sandbox::GltfSceneView::PickResult hit =
+			sceneView->pick(cursorPosition, glm::fvec2(sceneView->size()));
+		if (hit.hit) {
+			Sandbox::log("Pick: node '%s' material '%s' primitive %u distance %.2f at %.2f %.2f %.2f",
+				hit.node.c_str(), hit.material.c_str(), hit.primitive, double(hit.distance),
+				double(hit.point.x), double(hit.point.y), double(hit.point.z));
+		}
+	}
 	// Only the primary button activates a widget; the scene stays backend-neutral and receives the
 	// button index for the widget that wants to know. Sepha numbers them Left=0, Middle=1,
 	// Right=2 - the order the scene's own parameter documents - so this is a cast now, and no
@@ -1443,6 +1701,10 @@ void GameSystem::handleWindowEvent(const Sph::WindowEvent& event)
 					guiScene->setResolution(glm::fvec2(float(event.size.width),
 													   float(event.size.height)));
 				}
+				if (loadingScreen) {
+					loadingScreen->setPosition(glm::fvec2(0.0f),
+						glm::fvec2(float(event.size.width), float(event.size.height)));
+				}
 				// Three renderers keep their own copy of the size, and each one clips or scales by
 				// it: the GUI pass, the text pass and the swapchain. A fullscreen switch that
 				// updated only one of them drew a 640x480 layout into a 1280x800 window.
@@ -1453,6 +1715,14 @@ void GameSystem::handleWindowEvent(const Sph::WindowEvent& event)
 				// Deferred: the rebuild is submitted at the next frame boundary, not from inside
 				// the event handler - a swapchain cannot be replaced between recorded commands.
 				swapchainResize = windowPixels;
+			}
+			break;
+		case Sph::WindowEventKind::ScaleChanged:
+			// The canvas mapping is resolution independent, so the scale does not move rects; it
+			// changes how text sizes and logical-pixel metrics are resolved from here on.
+			if (guiScene) {
+				guiScene->setDisplayScale(
+					Lotte::Gui::DpiScale { event.scale.device, event.scale.text });
 			}
 			break;
 		case Sph::WindowEventKind::FocusGained:
@@ -1476,35 +1746,310 @@ void GameSystem::handleQuitEvent()
 }
 
 
-void GameSystem::startScene()
+void GameSystem::restoreInterfaceState()
 {
-	if (sceneState == SceneState::Playing)
+	if (!kaldi) {
 		return;
+	}
+	Lotte::CommandBuffer& commands = kaldi->resources().commands();
+	commands.push({ Kld::Opcode::BindFramebuffer,
+					{ .opBindFramebuffer = { Kld::DefaultFramebuffer } } });
+	// The scene pass records a material cull mode; a render pass is not a state stack, so the GUI
+	// task must put the fixed-function default back before its own two-triangle quads. Without
+	// this reset the last scene material can cull one half of the root presentation quad, leaving
+	// the window clear colour visible in a diagonal wedge.
+	Kld::OpSetRasterizerState raster {};
+	raster.cullMode = Kld::CullMode::NoCulling;
+	raster.frontFace = kaldi->resources().conventions().frontFace(
+		Kld::FrontFace::CounterClockwise);
+	raster.polygonMode = Kld::PolygonMode::Fill;
+	commands.push({ Kld::Opcode::SetRasterizerState,
+		{ .opSetRasterizerState = raster } });
+	Kld::OpSetDepthStencilState depthOff {};
+	depthOff.depthTestEnabled = false;
+	depthOff.depthWriteEnabled = false;
+	depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
+	depthOff.stencilTestEnabled = false;
+	commands.push({ Kld::Opcode::SetDepthStencilState,
+					{ .opSetDepthStencilState = depthOff } });
+}
+
+void GameSystem::ensureNestedPreview()
+{
+	if (nestedPanel || !kaldi || !guiScene || !guiRenderer) {
+		return;
+	}
+	const bool iconCompute = config.getBool("Graphics", "bIconCompute", false);
+	if (iconCompute) {
+		const std::uint32_t iconSize = config.getUInteger("Graphics", "uIconSize", 128);
+		const std::string styleName { config.getString("Graphics", "sIconStyle", "cube") };
+		const Lotte::Procedural::IconStyle style = styleName == "flat"
+			? Lotte::Procedural::IconStyle::Flat : Lotte::Procedural::IconStyle::Cube;
+		std::shared_ptr<Sandbox::IconGpuView> icon = Sandbox::IconGpuView::create(*kaldi,
+			iconSize, style);
+		if (!icon || !icon->isValid()) {
+			Sandbox::log("Nested icon surface: %s", icon ? icon->error().c_str()
+				: "creation failed");
+			return;
+		}
+		nestedScene = icon;
+	} else {
+		Sandbox::SceneView scene = Sandbox::SceneView::create(*kaldi, 320u, 200u);
+		if (!scene.isValid()) {
+			Sandbox::log("Nested surface: %s", scene.error().c_str());
+			return;
+		}
+		nestedScene = std::make_shared<Sandbox::SceneView>(std::move(scene));
+	}
+	nestedView = std::make_shared<Sandbox::RenderSurfaceView>(nestedScene);
+	if (iconCompute)
+		nestedView->setAutoResize(false);
+	nestedPanel = std::make_shared<Lotte::Gui::GroupBox>();
+	nestedPanel->setTheme(theme.get());
+	nestedPanel->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(true);
+	nestedPanel->setAbsoluteLayout();
+	nestedPanel->addChild(nestedView);
+	nestedView->setFlag<Lotte::Gui::WidgetStateFlag::Enabled>(true);
+
+	Sandbox::CanvasRect panel;
+	panel.origin = glm::fvec2(420.0f, 296.0f);
+	panel.size = glm::fvec2(320.0f, 216.0f);
+	guiScene->setCanvasRect(*nestedPanel, panel);
+	Sandbox::CanvasRect inner;
+	inner.origin = panel.origin + glm::fvec2(8.0f, 8.0f);
+	inner.size = panel.size - glm::fvec2(16.0f, 16.0f);
+	guiScene->setCanvasRect(*nestedView, inner);
+	guiScene->addWidget(nestedPanel);
+	nestedPanel->setHidden(true);
+	Sandbox::log("Nested surface ready: F3 shows the %s panel",
+		iconCompute ? "GPU icon compute" : "offscreen floor");
+}
+
+void GameSystem::toggleNestedPreview()
+{
+	if (sceneState == SceneState::Playing) {
+		return;
+	}
+	ensureNestedPreview();
+	if (!nestedPanel) {
+		return;
+	}
+	const bool show = nestedPanel->hidden();
+	nestedPanel->setHidden(!show);
+	if (show) {
+		Sandbox::log("Nested surface shown: its target follows the panel rectangle");
+	}
+}
+
+void GameSystem::renderNestedSurface()
+{
+	if (!nestedPanel || nestedPanel->hidden() || !nestedView) {
+		return;
+	}
+	// This is a prepass: the panel's TextureView only samples the image during the GUI batch.
+	if (nestedView->prepare()) {
+		restoreInterfaceState();
+	}
+}
+
+void GameSystem::renderRootSurface()
+{
+	if (!sceneView || !sceneView->isValid() || !guiRenderer || !kaldi) {
+		return;
+	}
+	Lotte::Gfx::RenderSurface& surface = *sceneView;
+	const glm::uvec2 wanted(windowPixels.x, windowPixels.y);
+	if (surface.size() != wanted) {
+		surface.resize(wanted);
+	}
+	// The level renders into its own colour and depth target; the root stage is a full-window
+	// presentation of that image. It is not a widget: there is no layout, z-index or hit-testing
+	// relationship between the scene and the HUD.
+	surface.render();
+	// A render pass in Kaldi is a state change, not a stack. Rebinding the window and switching
+	// depth off here is the host's side of the RenderSurface contract; a nested SurfaceView's
+	// prepass has the same requirement.
+	restoreInterfaceState();
+
+	Lotte::Gui::TexturedQuad screen;
+	screen.topLeft = glm::fvec2(0.0f);
+	screen.bottomRight = glm::fvec2(float(windowPixels.x), float(windowPixels.y));
+	// V is flipped: the target's row 0 is its bottom edge in the HAL's clip space, while the quad's
+	// top-left corner is where the window's row 0 lands.
+	screen.uv[0] = glm::fvec2(0.0f, 1.0f);
+	screen.uv[1] = glm::fvec2(1.0f, 0.0f);
+	screen.binding.texture = surface.presentImage();
+	guiRenderer->render(screen);
+	// Keep the root image before every queued widget/text command; the GUI pass follows.
+	guiRenderer->flush();
+}
+
+bool GameSystem::startScene(const std::string& sceneName)
+{
+	if (sceneState == SceneState::Loading || sceneState == SceneState::Playing)
+		return false;
 	if (!kaldi) {
 		sceneStatus = "No graphics context; the 3D scene cannot be created.";
 		showSceneStatus();
-		return;
+		return false;
 	}
-	Sandbox::SceneView view = Sandbox::SceneView::create(*kaldi, std::uint16_t(windowPixels.x),
-												std::uint16_t(windowPixels.y));
-	if (!view.isValid()) {
-		sceneStatus = "Cannot create the 3D scene: " + view.error();
+	const auto chosen = std::find_if(scenes_.begin(), scenes_.end(),
+		[&sceneName](const Sandbox::GltfSceneView::SceneDescription& scene) {
+			return scene.name == sceneName;
+		});
+	if (chosen == scenes_.end()) {
+		Sandbox::log("Scene: unknown scene '%s'", sceneName.c_str());
+		return false;
+	}
+	const Sandbox::GltfSceneView::SceneDescription scene = *chosen;
+	// Starting another scene from the paused menu replaces the parked one.
+	if (sceneState == SceneState::Paused)
+		stopScene();
+	sceneTitle_ = scene.name;
+	try {
+		const std::string renderer { config.getString("Graphics", "sRenderer", "forward") };
+		if (renderer != "forward") {
+			Sandbox::log("Renderer '%s' requested; deferred shading is not implemented yet, using forward",
+				renderer.c_str());
+		}
+		const std::uint32_t textureLimit = config.getUInteger("Graphics", "uTextureSize", 1024);
+		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::None;
+		const std::string antialiasName { config.getString("Graphics", "sAntiAliasing", "off") };
+		bool taa = false;
+		if (antialiasName == "fxaa")
+			antialias = Lotte::Gfx::AntialiasMode::Fxaa;
+		else if (antialiasName == "smaa")
+			antialias = Lotte::Gfx::AntialiasMode::Smaa;
+		else if (antialiasName == "taa") {
+			taa = true;
+			antialias = Lotte::Gfx::AntialiasMode::None;
+		} else if (antialiasName != "off" && antialiasName != "none")
+			Sandbox::log("Unknown [Graphics] sAntiAliasing '%s'; using off", antialiasName.c_str());
+		const bool hashedAlpha = config.getBool("Graphics", "bHashedAlpha", false);
+		const bool proceduralEnabled = config.getBool("Graphics", "bProceduralMaterial", false);
+		const std::uint32_t proceduralSize = config.getUInteger("Graphics", "uProceduralSize", 128);
+		const std::string proceduralRecipe { config.getString("Graphics", "sProceduralRecipe",
+			"wood") };
+		const bool proceduralTerrain = proceduralEnabled && proceduralRecipe == "terrain";
+		const bool proceduralMaterial = proceduralEnabled || proceduralTerrain;
+		const bool wboit = config.getBool("Graphics", "bWboit", false);
+		const bool dof = config.getBool("Graphics", "bDof", false);
+		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
+		if (proceduralRecipe == "brick")
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::brickStyle(7u));
+		else if (proceduralRecipe == "marble")
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::marbleStyle(Lotte::Procedural::MarbleKind::White, 11u));
+		else if (proceduralRecipe == "granite")
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::graniteStyle(Lotte::Procedural::GraniteKind::Grey, 5u));
+		else if (proceduralRecipe == "sand")
+			proceduralParams = Lotte::Procedural::proceduralParamsForSand(3u);
+		else if (proceduralRecipe == "snow")
+			proceduralParams = Lotte::Procedural::proceduralParamsForSnow(4u);
+		else if (proceduralRecipe == "water")
+			proceduralParams = Lotte::Procedural::proceduralParamsForWater(6u);
+		else
+			proceduralParams = Lotte::Procedural::proceduralParams(
+				Lotte::Procedural::woodStyle(Lotte::Procedural::WoodSpecies::Oak, 7u));
+		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
+			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
+			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
+			proceduralTerrain, wboit, dof);
+	} catch (const std::exception& error) {
+		Sandbox::log("Scene creation threw: %s", error.what());
+		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();
 		showSceneStatus();
-		Sandbox::log("Scene: %s", view.error().c_str());
-		return;
+		return false;
 	}
-	sceneView = std::make_unique<Sandbox::SceneView>(std::move(view));
+	if (!sceneView || !sceneView->isValid()) {
+		const std::string reason = sceneView ? sceneView->error() : "the scene view is null";
+		sceneStatus = "Cannot create the 3D scene: " + reason;
+		showSceneStatus();
+		Sandbox::log("Scene: %s", reason.c_str());
+		sceneView.reset();
+		return false;
+	}
+	sceneState = SceneState::Loading;
+	if (window)
+		window->setCursorVisible(false);
+	showLoadingScreen();
+	if (nestedPanel)
+		nestedPanel->setHidden(true);
+	Sandbox::log("Scene: loading '%s' through the asset runtime", sceneTitle_.c_str());
+	return true;
+}
+
+void GameSystem::pauseScene()
+{
+	if (sceneState != SceneState::Playing || !sceneView)
+		return;
+	sceneState = SceneState::Paused;
+	if (window) {
+		window->setRelativePointerMode(false);
+		window->setCursorVisible(true);
+	}
+	levelForward = levelBack = levelLeft = levelRight = levelUp = levelDown = levelFast = false;
+	// The status line belongs to the game view; hide it while the menu is up.
+	sampleLayout.clear();
+	textRendered = false;
+	Sandbox::log("Scene: paused (Esc)");
+}
+
+bool GameSystem::resumeScene()
+{
+	if (sceneState == SceneState::Playing && sceneView)
+		return true;
+	if (sceneState != SceneState::Paused || !sceneView || !sceneView->isValid())
+		return false;
 	sceneState = SceneState::Playing;
-	// The camera owns the pointer while it is up: relative motion, no visible pointer. Without this
-	// the deltas stop at the window's edge and the view can only be turned as far as the screen is
-	// wide - the single worst thing about driving a camera through an interface's pointer.
 	if (window) {
 		window->setRelativePointerMode(true);
 		window->setCursorVisible(false);
 	}
-	Sandbox::log("Scene: %u triangles in the reference floor", sceneView->triangles());
-	sceneStatus = "Reference floor - WASD move, Q/E down/up, mouse looks, Esc menu";
+	if (nestedPanel)
+		nestedPanel->setHidden(true);
+	sceneStatus = sceneTitle_ + " - WASD move, Q/E down/up, mouse looks, Esc menu";
 	showSceneStatus();
+	Sandbox::log("Scene: resumed '%s'", sceneTitle_.c_str());
+	return true;
+}
+
+void GameSystem::showLoadingScreen()
+{
+	if (!guiScene || loadingScreen)
+		return;
+	loadingScreen = std::make_shared<Lotte::Gui::LoadingScreen>();
+	loadingScreen->setTitle(sceneTitle_);
+	loadingScreen->setStatus("Opening asset archives...");
+	loadingScreen->setDetail("CPU and GPU budgets are being accounted");
+	loadingScreen->setTheme(theme.get());
+	loadingScreen->setPosition(glm::fvec2(0.0f),
+		glm::fvec2(float(windowPixels.x), float(windowPixels.y)));
+	guiScene->addWidget(loadingScreen);
+	loadingScreen->setTextPainter(guiScene->textPainter());
+	loadingScreen->setTextMeasurer(guiScene->textMeasurer());
+	guiScene->setLoadingOverlay(loadingScreen.get(), true);
+}
+
+void GameSystem::hideLoadingScreen()
+{
+	if (loadingScreen && guiScene) {
+		guiScene->setLoadingOverlay(loadingScreen.get(), false);
+		guiScene->removeWidget(loadingScreen.get());
+	}
+	loadingScreen.reset();
+}
+
+void GameSystem::updateLoadingScreen()
+{
+	if (!loadingScreen || !sceneView)
+		return;
+	const Sandbox::GltfSceneView::Progress& progress = sceneView->progress();
+	loadingScreen->setProgress(progress.fraction);
+	loadingScreen->setStatus(progress.stage);
+	loadingScreen->setDetail(progress.detail);
 }
 
 void GameSystem::stopScene()
@@ -1513,13 +2058,45 @@ void GameSystem::stopScene()
 		window->setRelativePointerMode(false);
 		window->setCursorVisible(true);
 	}
+	hideLoadingScreen();
 	sceneView.reset();
 	sceneState = SceneState::None;
 	sceneStatus.clear();
 	levelForward = levelBack = levelLeft = levelRight = levelUp = levelDown = levelFast = false;
 	// The rich text block the status line used is the shell's, so clearing it is too.
 	sampleLayout.clear();
+	fpsLayout_.clear();
 	textRendered = false;
+}
+
+void GameSystem::rebuildFpsLayout()
+{
+	fpsLayoutPixels_ = windowPixels;
+	fpsLayoutDirty_ = false;
+	if (!textRenderer || !fontRepository || !fontReady)
+		return;
+	const std::string number = std::to_string(
+		static_cast<int>(std::lround(std::max(fpsDisplay_, 0.0f))));
+	const std::string text = localization.contains("hud_fps")
+		? localization.format("hud_fps", { { "fps", number } })
+		: number + " FPS";
+	Lotte::Text::TextRun run;
+	run.text = Lotte::Text::decodeUtf8(text);
+	run.attributes.familyName = "Vinque";
+	run.attributes.size = 18.0f;
+	run.attributes.colour = Lotte::Text::Colour(1.0f, 0.86f, 0.42f, 1.0f);
+	Lotte::Text::TextLayoutOptions options;
+	fpsLayout_ = Lotte::Text::layoutRuns({ run },
+		[this](const std::string& family, Lotte::Text::FontWeight weight) {
+			return fontRepository->faceFor(family, weight);
+		},
+		options);
+	const Lotte::Text::TextBounds bounds = fpsLayout_.bounds();
+	if (bounds.empty)
+		return;
+	const float margin = 16.0f;
+	fpsLayout_.translate(glm::fvec2(float(windowPixels.x) - margin - bounds.max.x,
+		margin - bounds.min.y));
 }
 
 void GameSystem::showSceneStatus()

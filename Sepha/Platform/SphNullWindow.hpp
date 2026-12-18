@@ -20,6 +20,7 @@
  * | `isValid()` | @c false - there is no window, and that is the honest answer |
  * | `nativeWindowInfo()` | a default descriptor, so `usable()` is @c false and no backend can be built from it |
  * | `clientSize()` / `position()` | what the descriptor asked for, then whatever the host set |
+ * | `scale()` | `{1.0, 1.0}` - there is no display to ask |
  * | `pollEvent()` | @c false, except one @ref Sph::EventKind::Quit after @ref Sph::NullWindow::requestClose |
  * | `waitForEvents()` | returns immediately |
  *
@@ -28,14 +29,14 @@
  *       slept would make every headless run real-time for no reason. A host that genuinely wants
  *       to idle waits itself.
  *
- * @note This is also where the application's scripted-input support belongs when it lands: a
- *       `NullWindow` that can be handed a queue of synthetic events would let the headless step
- *       format drive the real event loop instead of calling handlers directly. It is not
- *       modelled yet - see the module TODO list.
+ * @note `injectEvent()` queues a synthetic event and `pollEvent()` drains it, so the headless
+ *       step format and `Sph::InputScript` drive the real event loop through this window rather
+ *       than calling handlers directly.
  */
 #include <Sepha/Platform/SphWindowState.hpp>
 #include <deque>
 #include <Sepha/SphWindow.hpp>
+#include <Sepha/Platform/SphClipboard.hpp>
 #include <string>
 
 namespace Sph {
@@ -84,6 +85,28 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief Records @p cursor so a host/test can read back the candidate-window anchor. */
+	void setTextInputCursor(const TextInputCursor& cursor) override;
+	/** @brief The keyboard input language tag recorded in the window state. */
+	std::string_view inputLanguage() const override;
+	/** @brief Records @p owner so a host/test can read the ownership link back. */
+	void setOwner(Window* owner) override;
+	/** @brief The owner last recorded, or null. */
+	Window* owner() const override;
+	/** @brief Records the modality request; there is no native modality to apply. */
+	void setModal(bool modal) override;
+	/** @brief True when the host asked for a modal window. */
+	bool isModal() const override;
+	/** @brief Returns the recording clipboard adapter. */
+	Clipboard* clipboard() override { return &clipboardService_; }
+	/** @brief Records the native drag payload and allowed effects. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
+	/** @brief Payload of the last @ref beginNativeDrag call. */
+	[[nodiscard]] const ClipboardPayload& lastDragPayload() const noexcept { return dragPayload_; }
+	/** @brief Allowed effects of the last @ref beginNativeDrag call. */
+	[[nodiscard]] DragDropEffects lastDragAllowed() const noexcept { return dragAllowed_; }
+	/** @brief True while the last native drag is still active. */
+	[[nodiscard]] bool nativeDragActive() const noexcept { return nativeDragActive_; }
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Reports one @ref EventKind::Quit after @ref requestClose, then @c false. */
@@ -99,6 +122,10 @@ public:
 	bool isCursorVisible() const noexcept { return state_.cursorVisible; }
 	/** @brief Whether platform text input was last asked to be on. */
 	bool isTextInputEnabled() const noexcept { return state_.textInputEnabled; }
+	/** @brief The composition cursor the host last reported. */
+	const TextInputCursor& textInputCursor() const noexcept { return state_.textInputCursor; }
+	/** @brief Records the keyboard input language tag; see @ref Window::inputLanguage. */
+	void setInputLanguage(std::string_view language);
 
 private:
 	/** @brief Size, position, title and the mode flags, shared with every backend. */
@@ -111,6 +138,10 @@ private:
 	 * a scripted overlay on a real one.
 	 */
 	std::deque<Event> ready_;
+	NullClipboard clipboardService_;
+	ClipboardPayload dragPayload_;
+	DragDropEffects dragAllowed_ = 0;
+	bool nativeDragActive_ = false;
 };
 
 }

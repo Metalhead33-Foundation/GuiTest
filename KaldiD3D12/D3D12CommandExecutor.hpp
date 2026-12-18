@@ -127,6 +127,12 @@ struct TextureObject {
 	bool depthTarget = false;
 	/** @brief True when the object can be a storage image. */
 	bool storage = false;
+	/** @brief True when the texture was created with `ALLOW_UNORDERED_ACCESS`. */
+	bool unorderedAccess = false;
+	/** @brief Tiled (sparse) texture flag. */
+	bool tiled = false;
+	/** @brief Per-mapped-tile heaps kept alive for a tiled texture. */
+	std::map<std::uint64_t, ID3D12Heap*> tileHeaps;
 	/** @brief Current resource state, for barrier emission. */
 	D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
 };
@@ -213,9 +219,9 @@ struct StreamOutputEntry {
 /** @brief One graphics or compute pipeline, with the PSOs created from it. */
 struct PipelineObject {
 	/** @brief Shader bytecode per stage, in `Kld::ShaderStage` order. */
-	std::array<std::vector<std::uint8_t>, 6> stages;
+	std::array<std::vector<std::uint8_t>, 8> stages;
 	/** @brief True when the corresponding stage exists. */
-	std::array<bool, 6> hasStage {};
+	std::array<bool, 8> hasStage {};
 	/** @brief Input layout; owns the semantic names the element array points at. */
 	InputLayout inputLayout;
 	/** @brief Control points per patch, or zero. */
@@ -226,6 +232,8 @@ struct PipelineObject {
 	std::uint32_t streamOutputStride = 0;
 	/** @brief True for a compute pipeline. */
 	bool compute = false;
+	/** @brief True for a mesh-shader pipeline (PSO stream, `OpDispatchMesh`). */
+	bool mesh = false;
 	/** @brief Graphics PSOs, keyed by attachment formats and state. */
 	std::map<PipelineKey, ID3D12PipelineState*, PipelineKeyLess> variants;
 	/** @brief Compute PSO, or null. */
@@ -466,10 +474,29 @@ private:
 	Kld::HalStatus buildComputePipeline(PipelineObject& object,
 					    const Kld::OpCreateComputePipeline& op);
 	void releasePipeline(PipelineObject& object) noexcept;
+	void releasePipelineNow(PipelineObject& object) noexcept;
 	void releaseTexture(TextureObject& object) noexcept;
+	/** @brief Defers a COM pointer until every in-flight frame fence has completed. */
+	template <typename T>
+	void retire(T*& object) noexcept
+	{
+		if (object != nullptr) {
+			retired_.push_back(static_cast<IUnknown*>(object));
+			object = nullptr;
+		}
+	}
+	/** @brief Releases retired COM objects once all submitted frame fences completed. */
+	void drainRetired() noexcept;
+	/** @brief Releases every retired COM object after a full queue drain. */
+	void releaseRetiredAll() noexcept;
 	Kld::HalStatus prepareDraw(PipelineObject*& object, bool lines, std::uint32_t patchControlPoints);
 	/** @brief Creates (and caches) the PSO for one attachment/state tuple. */
 	Kld::HalStatus buildPso(PipelineObject& object, const PipelineKey& key, ID3D12PipelineState*& pso);
+	/** @brief Creates a mesh/amplification PSO through the pipeline-state stream. */
+	Kld::HalStatus buildMeshPso(PipelineObject& object, const PipelineKey& key,
+				    ID3D12PipelineState*& pso);
+	/** @brief Lazily builds the internal compute PSO used by `GenerateTextureMipmaps`. */
+	Kld::HalStatus ensureMipPipeline();
 	/**
 	 * @brief Re-applies the bound render targets to the current command list.
 	 *
@@ -502,6 +529,16 @@ private:
 	std::string message_;
 	D3D_FEATURE_LEVEL featureLevel_ = D3D_FEATURE_LEVEL_11_0;
 	std::uint64_t executedCommands_ = 0;
+
+	/** @brief Probed Direct3D 12 feature tiers used to gate optional commands. */
+	std::uint32_t tiledResourcesTier_ = 0;
+	std::uint32_t meshShaderTier_ = 0;
+	std::uint32_t variableShadingRateTier_ = 0;
+	bool additionalShadingRates_ = false;
+	/** @brief Current per-draw variable shading rate, encoded as `D3D12_SHADING_RATE`. */
+	std::uint32_t shadingRate_ = 0;
+	/** @brief Internal compute PSO for mip generation, or null until first use. */
+	ID3D12PipelineState* mipPipeline_ = nullptr;
 
 	ID3D12RootSignature* rootSignature_ = nullptr;
 	/** @brief One shader-visible CBV/SRV/UAV heap per frame slot. */
@@ -543,6 +580,8 @@ private:
 	std::unordered_map<Kld::HandleId, FenceObject> fences_;
 	std::unordered_map<Kld::HandleId, QueryPoolObject> queryPools_;
 	std::unordered_map<Kld::HandleId, SwapchainObject> swapchains_;
+	/** @brief Destroyed COM objects waiting for the frame fences that may reference them. */
+	std::vector<IUnknown*> retired_;
 
 	struct VertexBindingState {
 		Kld::HandleId buffer = 0;

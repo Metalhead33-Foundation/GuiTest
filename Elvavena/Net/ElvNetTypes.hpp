@@ -9,7 +9,7 @@
  * live in Euphemy and expose their addressing details through the opaque
  * @ref Elv::Net::Endpoint storage.
  */
-#include <Elvavena/Util/ElvEndianness.hpp>
+#include <Elvavena/Util/Serialization/ElvEndianness.hpp>
 #include <array>
 #include <chrono>
 #include <cstddef>

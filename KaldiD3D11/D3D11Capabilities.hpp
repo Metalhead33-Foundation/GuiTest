@@ -21,8 +21,9 @@
  * | queries, readback, multisample resolve | always true (core D3D11) |
  * | `supportsDebugLabels` | false until an annotation/PIX marker path is wired up |
  *
- * @note Windows-only. The consuming `.pro` compiles this translation unit inside
- * a `win32` scope, so Linux/macOS builds of the repository never see it.
+ * @note The consuming `.pro` compiles this translation unit inside a `win32` scope for
+ * shipping; on Linux it is compiled and exercised through DXVK Native as documented in
+ * `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #if __has_include(<d3d11.h>)
 #include <d3d11.h>

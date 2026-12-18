@@ -51,6 +51,9 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Kaldi/KldVertexFormat.hpp>
+#include <glm/glm.hpp>
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -79,6 +82,49 @@ struct MeshSubmesh {
 	std::uint32_t indexCount = 0;
 	/// @brief Vertex offset added to every index of this submesh.
 	std::int32_t vertexOffset = 0;
+};
+
+/** @brief One material's merged submeshes, preserving first-seen material order. */
+struct MaterialBatch {
+	std::uint32_t material = ~std::uint32_t(0);
+	std::vector<MeshSubmesh> submeshes;
+};
+
+/**
+ * @brief Groups submeshes by material for the first batching pass.
+ * @param submeshes Submeshes in draw order.
+ * @return Batches in first-seen material order, preserving submesh order within each batch.
+ */
+[[nodiscard]] inline std::vector<MaterialBatch> batchSubmeshesByMaterial(
+		std::span<const MeshSubmesh> submeshes)
+{
+	std::vector<MaterialBatch> batches;
+	for (const MeshSubmesh& submesh : submeshes) {
+		if (submesh.indexCount == 0) continue;
+		const auto found = std::find_if(batches.begin(), batches.end(),
+			[&](const MaterialBatch& batch) { return batch.material == submesh.material; });
+		if (found == batches.end()) {
+			MaterialBatch batch;
+			batch.material = submesh.material;
+			batch.submeshes.push_back(submesh);
+			batches.push_back(std::move(batch));
+		} else {
+			found->submeshes.push_back(submesh);
+		}
+	}
+	return batches;
+}
+
+/**
+ * @brief One bicubic patch attached to a CPU mesh for displacement/tessellation.
+ *
+ * The control points are in mesh-local space, row-major `(u, v)`, matching `BezierPatch`.
+ * Keeping them separate from the triangle vertex blob is what lets a `.lmesh`/procedural
+ * producer retain patch topology until a tessellation pre-pass or `TessellationPass` consumes it.
+ */
+struct MeshPatch {
+	std::array<glm::vec3, 16> controlPoints {};
+	std::uint32_t material = ~std::uint32_t(0);
 };
 
 /**
@@ -225,6 +271,16 @@ class MH_LOTTE_API MeshData
 	 */
 	MeshSubmesh closeSubmesh();
 
+	/** @brief Appends one displacement/tessellation patch. */
+	void addPatch(const MeshPatch& patch) { patches_.push_back(patch); }
+	/** @brief Patch topology stored with the mesh (empty for triangle-only meshes). */
+	[[nodiscard]] std::span<const MeshPatch> patches() const noexcept { return patches_; }
+	/** @brief Number of stored patches. */
+	[[nodiscard]] std::uint32_t patchCount() const noexcept
+	{
+		return static_cast<std::uint32_t>(patches_.size());
+	}
+
 	/**
 	 * @brief Whether a submesh is currently open.
 	 * @return True between @ref openSubmesh and @ref closeSubmesh.
@@ -243,6 +299,8 @@ class MH_LOTTE_API MeshData
 	std::vector<std::uint32_t> indexData;
 	/// @brief Closed submeshes.
 	std::vector<MeshSubmesh> ranges;
+	/// @brief Optional Bézier/displacement patch topology.
+	std::vector<MeshPatch> patches_;
 	/// @brief Mesh name.
 	std::string meshName;
 	/// @brief Frame the open submesh started at; `-1` when none is open.
@@ -284,9 +342,8 @@ MH_LOTTE_API std::size_t readAttribute(const MeshByte* source, Kld::PrimitiveTyp
  * @param value Value to convert.
  * @return The half-float bit pattern.
  *
- * Implemented here rather than pulled from a library: it is twenty lines, the tree has no
- * half-float helper of its own, and the alternative was exposing fastgltf's header-only one
- * through a dependency that is opt-in.
+ * A byte-level adapter over `half_float::half` from `Elvavena/Util/Math/half.hpp`; the
+ * conversion itself stays owned there.
  */
 MH_LOTTE_API std::uint16_t toHalfFloat(float value);
 

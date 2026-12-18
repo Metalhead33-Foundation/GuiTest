@@ -58,10 +58,10 @@
  * worker thread creates its window there.
  *
  * @note Input modelled here is what a GUI and a game loop consume: keys, committed text, IME
- *       pre-edit, pointer motion, buttons and the wheel, plus the window events a host must
- *       react to (resize, move, focus, close). Touch, gamepad, drag-and-drop and gesture input
- *       are not modelled yet - see the module TODO list, and note that the application this
- *       replaces has empty handlers for all of them.
+ *       pre-edit, pointer motion, buttons, the wheel, touch and gesture input, gamepad buttons
+ *       and axes, and drag-and-drop negotiation (position and effects - the data handle is the
+ *       host adapter's), plus the window events a host must react to (resize, move, focus,
+ *       close, display scale, input language).
  */
 #include <Kaldi/KldNativeWindow.hpp>
 #include <Sepha/SephaLib.hpp>
@@ -73,6 +73,8 @@ namespace Sph {
 
 /** @brief Largest UTF-8 sequence a text event can carry, in bytes. */
 inline constexpr std::size_t maxTextBytes = 32;
+/** @brief Largest BCP-47 language tag a @ref LanguageEvent can carry, in bytes. */
+inline constexpr std::size_t maxLanguageBytes = 16;
 
 /** @brief Width and height of a drawable, in physical pixels. */
 struct Extent {
@@ -94,6 +96,110 @@ struct Position {
 	/** @brief Vertical offset in screen pixels. */
 	int y = -1;
 };
+
+/**
+ * @brief How a window's pixels relate to logical pixels and to the user's text size.
+ *
+ * Two independent factors, because a desktop can change one without the other:
+ *
+ * - @ref device is the display scale: physical pixels per logical pixel, where `1.0` is the
+ *   96-dpi baseline every toolkit treats as 100%. A 4K panel at 200% reports `2.0`.
+ * - @ref text is the accessibility text multiplier (`1.0` = 100%, up to @ref maxTextScale). It
+ *   scales font sizes and nothing else, so a user who needs larger text does not lose layout
+ *   space for it.
+ *
+ * Both fields are guarded by @ref normaliseScale on the way in, and a backend that cannot ask
+ * its system answers the default - which is exactly the behaviour of a plain 96-dpi display.
+ *
+ * @note Lotte's GUI has its own `Lotte::Gui::DpiScale` because Sepha sits below it and the
+ *       include cannot go either way (`docs/REUSE.md` §3 case 2). The two carry the same
+ *       arithmetic on purpose; a host converts one to the other with no decisions to make, the
+ *       same way it maps @ref KeyCode into a widget key event.
+ */
+struct WindowScale {
+	/** @brief Physical pixels per logical pixel; `1.0` is 96 dpi. */
+	float device = 1.0f;
+	/** @brief Accessibility text multiplier in `[1.0, @ref maxTextScale]`. */
+	float text = 1.0f;
+};
+
+/** @brief Largest text multiplier accepted (225%), the ceiling desktop accessibility settings use. */
+inline constexpr float maxTextScale = 2.25f;
+/** @brief Smallest device factor accepted; guards against a broken reading. */
+inline constexpr float minDeviceScale = 0.25f;
+/** @brief Largest device factor accepted (1536 dpi); guards against a broken reading. */
+inline constexpr float maxDeviceScale = 16.0f;
+
+/**
+ * @brief Clamps a scale into the valid range.
+ * @param scale Value a backend reported.
+ * @return @p scale with non-finite or non-positive fields replaced by `1.0` and both fields
+ *         clamped to their ranges.
+ */
+inline constexpr WindowScale normaliseScale(WindowScale scale) noexcept
+{
+	// Written as `!(value > 0)` so a NaN fails the test too, and so the function stays usable in
+	// a constant expression without <cmath>.
+	if (!(scale.device > 0.0f)) {
+		scale.device = 1.0f;
+	}
+	if (scale.device > maxDeviceScale) {
+		scale.device = maxDeviceScale;
+	} else if (scale.device < minDeviceScale) {
+		scale.device = minDeviceScale;
+	}
+	if (!(scale.text > 0.0f)) {
+		scale.text = 1.0f;
+	}
+	if (scale.text < 1.0f) {
+		scale.text = 1.0f;
+	} else if (scale.text > maxTextScale) {
+		scale.text = maxTextScale;
+	}
+	return scale;
+}
+
+/**
+ * @brief Converts a logical length to physical pixels for a device factor.
+ * @param length Logical length; zero or negative converts to zero.
+ * @param device Device factor, normally @ref WindowScale::device.
+ * @return Rounded pixel count with halves rounded up; a positive length never rounds below one
+ *         pixel, so a one-unit border does not vanish at a fractional scale.
+ */
+inline constexpr int logicalToPixels(float length, float device = 1.0f) noexcept
+{
+	if (!(length > 0.0f)) {
+		return 0;
+	}
+	const float safeDevice = normaliseScale(WindowScale { device, 1.0f }).device;
+	const float scaled = length * safeDevice;
+	const int pixels = static_cast<int>(scaled + 0.5f);
+	return pixels < 1 ? 1 : pixels;
+}
+
+/**
+ * @brief Converts a physical pixel count back to logical pixels.
+ * @param pixels Pixel count.
+ * @param device Device factor.
+ * @return Fractional logical length; no rounding, so the two directions round-trip.
+ */
+inline constexpr float pixelsToLogical(int pixels, float device = 1.0f) noexcept
+{
+	const float safeDevice = normaliseScale(WindowScale { device, 1.0f }).device;
+	return static_cast<float>(pixels) / safeDevice;
+}
+
+/**
+ * @brief Multiplies a font pixel size by the text factor.
+ * @param size Font size in logical pixels.
+ * @param scale Scale in force.
+ * @return Size in logical pixels the text should be laid out at.
+ */
+inline constexpr float scaledTextSize(float size, WindowScale scale) noexcept
+{
+	const WindowScale safe = normaliseScale(scale);
+	return size > 0.0f ? size * safe.text : 0.0f;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Input vocabulary
@@ -318,6 +424,14 @@ enum class MouseButton : std::uint8_t {
 	Extra2  /**< Second extra button ("forward"). */
 };
 
+/** @brief A keyboard input-language tag, such as `"en-US"` or `"zh-Hans-CN"`. */
+struct LanguageEvent {
+	/** @brief BCP-47 tag bytes; not null-terminated, @ref length is authoritative. */
+	char language[maxLanguageBytes] = {};
+	/** @brief Number of valid bytes in @ref language. */
+	std::uint8_t length = 0;
+};
+
 /** @brief What happened to the window itself. */
 enum class WindowEventKind : std::uint8_t {
 	Resized,    /**< The drawable changed size; @ref WindowEvent::size holds the new extent. */
@@ -326,7 +440,9 @@ enum class WindowEventKind : std::uint8_t {
 	FocusLost,  /**< The window lost the keyboard focus; hosts release held keys here. */
 	Exposed,    /**< The drawable must be redrawn after being uncovered. */
 	Minimized,  /**< The window was iconified. */
-	Restored    /**< The window came back from the iconified state. */
+	Restored,   /**< The window came back from the iconified state. */
+	ScaleChanged, /**< The display or text scale changed; @ref WindowEvent::scale holds the new value. */
+	InputLanguageChanged /**< The keyboard input language changed; @ref WindowEvent::language holds the tag. */
 };
 
 /** @brief One window-state change. */
@@ -337,6 +453,10 @@ struct WindowEvent {
 	Extent size {};
 	/** @brief New screen position, valid for @ref WindowEventKind::Moved. */
 	Position position {};
+	/** @brief New display and text scale, valid for @ref WindowEventKind::ScaleChanged. */
+	WindowScale scale {};
+	/** @brief New keyboard input language, valid for @ref WindowEventKind::InputLanguageChanged. */
+	LanguageEvent language {};
 };
 
 /** @brief One key press or release. */
@@ -380,15 +500,39 @@ struct TextEvent {
  * @brief An in-progress composition (IME pre-edit), which has not been committed yet.
  *
  * A host shows it as an overlay or an underline under the caret; it is replaced wholesale by the
- * next pre-edit and replaced by a @ref TextEvent when the composition is accepted.
+ * next pre-edit and replaced by a @ref TextEvent when the composition is accepted. The lifecycle
+ * is the stream of events, not a flag:
+ *
+ * - a non-empty pre-edit starts or updates a composition;
+ * - an empty pre-edit (`length == 0`) ends a composition **without** a commit (a cancellation);
+ * - a @ref TextEvent after a non-empty pre-edit commits it (and is also how text arrives with
+ *   no composition at all).
+ *
+ * `Lotte::Gui::TextInput` mirrors exactly this pair with `setCompositionText()` and
+ * `commitComposition()`; a host adapter translates one into the other.
  */
 struct TextEditingEvent {
 	/** @brief UTF-8 bytes of the pre-edit string; not null-terminated. */
 	char text[maxTextBytes] = {};
-	/** @brief Number of valid bytes in @ref text. */
+	/** @brief Number of valid bytes in @ref text; zero ends the composition without a commit. */
 	std::uint8_t length = 0;
 	/** @brief Caret offset inside @ref text, in bytes; `-1` when the system reports none. */
 	std::int32_t cursor = -1;
+};
+
+/**
+ * @brief Where the system's candidate window should point while composing, in client pixels.
+ *
+ * The anchor is the caret's rectangle: an input method places its candidate list next to it.
+ * A backend with no candidate window ignores it; `setTextInputCursor()` is best-effort.
+ */
+struct TextInputCursor {
+	/** @brief Caret's left edge in client pixels. */
+	int x = 0;
+	/** @brief Caret's top edge in client pixels. */
+	int y = 0;
+	/** @brief Caret's height in pixels; zero means "the system's default". */
+	int height = 0;
 };
 
 /** @brief Pointer motion, in client coordinates with the origin at the top-left corner. */
@@ -440,17 +584,203 @@ struct MouseWheelEvent {
 	KeyModifiers modifiers = 0;
 };
 
+/** @brief Lifecycle phase of one touch point. */
+enum class TouchPhase : std::uint8_t {
+	Began,     /**< A finger touched the surface. */
+	Moved,     /**< A finger moved while down. */
+	Ended,     /**< A finger lifted. */
+	Cancelled  /**< The gesture was cancelled by the system. */
+};
+
+/** @brief One touch point, in client pixels with the origin at the top-left corner. */
+struct TouchEvent {
+	/** @brief Platform pointer/finger id; stable for the lifetime of the touch. */
+	std::uint32_t id = 0;
+	/** @brief Horizontal position in client pixels. */
+	int x = 0;
+	/** @brief Vertical position in client pixels. */
+	int y = 0;
+	/** @brief Normalised pressure in `0..1`; zero when the device reports none. */
+	float pressure = 0.0f;
+	/** @brief What happened to this touch point. */
+	TouchPhase phase = TouchPhase::Began;
+	/** @brief Modifiers held when the touch changed. */
+	KeyModifiers modifiers = 0;
+};
+
+/** @brief Standard gamepad buttons, in a platform-independent order. */
+enum class GamepadButton : std::uint16_t {
+	A,             /**< Bottom face button (Cross on PlayStation). */
+	B,             /**< Right face button (Circle). */
+	X,             /**< Left face button (Square). */
+	Y,             /**< Top face button (Triangle). */
+	Back,          /**< Select / Back / Share. */
+	Start,         /**< Start / Options. */
+	Guide,         /**< Home / Guide / PS button. */
+	LeftStick,     /**< Left stick click. */
+	RightStick,    /**< Right stick click. */
+	LeftShoulder,  /**< Left bumper / L1. */
+	RightShoulder, /**< Right bumper / R1. */
+	DpadUp,        /**< D-pad up. */
+	DpadDown,      /**< D-pad down. */
+	DpadLeft,      /**< D-pad left. */
+	DpadRight,     /**< D-pad right. */
+	Count          /**< Number of buttons; not a real button. */
+};
+
+/** @brief Standard gamepad axes, in a platform-independent order. */
+enum class GamepadAxis : std::uint16_t {
+	LeftX,        /**< Left stick horizontal, `-1..1`. */
+	LeftY,        /**< Left stick vertical, `-1..1`. */
+	RightX,       /**< Right stick horizontal, `-1..1`. */
+	RightY,       /**< Right stick vertical, `-1..1`. */
+	LeftTrigger,  /**< Left trigger, `0..1`. */
+	RightTrigger, /**< Right trigger, `0..1`. */
+	Count         /**< Number of axes; not a real axis. */
+};
+
+/** @brief A gamepad button press or release. */
+struct GamepadButtonEvent {
+	/** @brief Zero-based pad identifier. */
+	std::uint32_t pad = 0;
+	/** @brief Which button changed. */
+	GamepadButton button = GamepadButton::A;
+	/** @brief True for a press, false for a release. */
+	bool pressed = false;
+};
+
+/** @brief A gamepad axis value. */
+struct GamepadAxisEvent {
+	/** @brief Zero-based pad identifier. */
+	std::uint32_t pad = 0;
+	/** @brief Which axis moved. */
+	GamepadAxis axis = GamepadAxis::LeftX;
+	/** @brief Current value; sticks are `-1..1`, triggers `0..1`. */
+	float value = 0.0f;
+};
+
+/** @brief High-level gesture kinds a platform recognizer can report. */
+enum class GestureKind : std::uint8_t {
+	Tap,        /**< Single tap. */
+	DoubleTap,  /**< Double tap. */
+	LongPress,  /**< Press and hold. */
+	Pan,        /**< Translation drag. */
+	Pinch,      /**< Two-finger zoom. */
+	Rotate,     /**< Two-finger rotation. */
+	Swipe       /**< Directional flick. */
+};
+
+/** @brief One recognised gesture. */
+struct GestureEvent {
+	/** @brief Which gesture was recognised. */
+	GestureKind kind = GestureKind::Tap;
+	/** @brief Horizontal position in client pixels. */
+	int x = 0;
+	/** @brief Vertical position in client pixels. */
+	int y = 0;
+	/** @brief Horizontal pan/swipe delta in pixels. */
+	float deltaX = 0.0f;
+	/** @brief Vertical pan/swipe delta in pixels. */
+	float deltaY = 0.0f;
+	/** @brief Relative pinch scale (`1.0` is no change). */
+	float scale = 1.0f;
+	/** @brief Rotation in radians, positive counter-clockwise. */
+	float rotation = 0.0f;
+	/** @brief Number of fingers involved. */
+	std::uint8_t fingers = 1;
+	/** @brief Modifiers held during the gesture. */
+	KeyModifiers modifiers = 0;
+};
+
+/** @brief One effect a drag-and-drop transfer can perform, as a bit. */
+enum class DragDropEffect : std::uint8_t {
+	None = 0,        /**< No effect; also the empty mask. */
+	Copy = 1u << 0,  /**< The data is copied to the target. */
+	Move = 1u << 1,  /**< The data is moved to the target. */
+	Link = 1u << 2   /**< A link to the data is created. */
+};
+
+/** @brief Bitmask of @ref DragDropEffect values. */
+using DragDropEffects = std::uint8_t;
+
+/** @brief Combines two effects. */
+inline constexpr DragDropEffects operator|(DragDropEffect left, DragDropEffect right) noexcept
+{
+	return static_cast<DragDropEffects>(static_cast<DragDropEffects>(left)
+		| static_cast<DragDropEffects>(right));
+}
+/** @brief Combines a mask with an effect. */
+inline constexpr DragDropEffects operator|(DragDropEffects left, DragDropEffect right) noexcept
+{
+	return static_cast<DragDropEffects>(left | static_cast<DragDropEffects>(right));
+}
+/** @brief True when @p effects contains @p effect. */
+inline constexpr bool hasDragDropEffect(DragDropEffects effects, DragDropEffect effect) noexcept
+{
+	return (effects & static_cast<DragDropEffects>(effect)) != 0;
+}
+
+/// @brief Name of one effect (`"copy"`, `"move"`, `"link"`), or `"none"` for an empty mask.
+inline const char* dragDropEffectName(DragDropEffect effect) noexcept
+{
+	switch (effect) {
+		case DragDropEffect::Copy: return "copy";
+		case DragDropEffect::Move: return "move";
+		case DragDropEffect::Link: return "link";
+		case DragDropEffect::None: break;
+	}
+	return "none";
+}
+
+/// @brief Parses one effect name; false and @ref DragDropEffect::None when unknown.
+inline bool parseDragDropEffect(std::string_view name, DragDropEffect& effect) noexcept
+{
+	if (name == "copy") { effect = DragDropEffect::Copy; return true; }
+	if (name == "move") { effect = DragDropEffect::Move; return true; }
+	if (name == "link") { effect = DragDropEffect::Link; return true; }
+	if (name == "none") { effect = DragDropEffect::None; return true; }
+	effect = DragDropEffect::None;
+	return false;
+}
+
+/**
+ * @brief One drag-and-drop event: where the pointer is and which effects are allowed.
+ *
+ * The data being dragged is not in this struct: an OS adapter hands the platform's own data
+ * handle to the host, which turns it into a `Lotte::Gui::DataObject` and drives
+ * `Lotte::Gui::DragDropManager`. This payload is the position and the effect negotiation the
+ * window layer owns.
+ */
+struct DragEvent {
+	/** @brief Horizontal position in client pixels. */
+	int x = 0;
+	/** @brief Vertical position in client pixels. */
+	int y = 0;
+	/** @brief Effects the drag source allows. */
+	DragDropEffects allowed = 0;
+	/** @brief Effect the source proposes for the current modifiers; zero when none. */
+	DragDropEffects proposed = 0;
+};
+
 /** @brief What one drained event is about; it selects the payload of @ref Event. */
 enum class EventKind : std::uint8_t {
 	None,        /**< Nothing, which @ref Window::pollEvent reports as @c false rather than as this. */
 	Quit,        /**< The window asked to be closed; the host should tear it down. */
-	Window,      /**< A @ref WindowEvent - resize, move, focus, expose or iconify. */
+	Window,      /**< A @ref WindowEvent - resize, move, focus, expose, iconify, display scale or language. */
 	Key,         /**< A @ref KeyEvent. */
 	Text,        /**< A @ref TextEvent - text that has been committed. */
 	TextEditing, /**< A @ref TextEditingEvent - an IME composition in progress. */
+	DragEnter,   /**< A drag entered the window; @ref Event::drag. */
+	DragOver,    /**< A drag moved over the window; @ref Event::drag. */
+	DragLeave,   /**< A drag left the window; @ref Event::drag. */
+	Drop,        /**< A drag was dropped in the window; @ref Event::drag. */
 	MouseMove,   /**< A @ref MouseMoveEvent. */
 	MouseButton, /**< A @ref MouseButtonEvent. */
-	MouseWheel   /**< A @ref MouseWheelEvent. */
+	MouseWheel,  /**< A @ref MouseWheelEvent. */
+	Touch,       /**< A @ref TouchEvent. */
+	GamepadButton, /**< A @ref GamepadButtonEvent. */
+	GamepadAxis, /**< A @ref GamepadAxisEvent. */
+	Gesture      /**< A @ref GestureEvent. */
 };
 
 /**
@@ -477,12 +807,22 @@ struct Event {
 	TextEvent text;
 	/** @brief IME pre-edit, valid when @ref kind is @ref EventKind::TextEditing. */
 	TextEditingEvent textEditing;
+	/** @brief Drag/drop position and effects, valid for the drag event kinds. */
+	DragEvent drag;
 	/** @brief Pointer motion, valid when @ref kind is @ref EventKind::MouseMove. */
 	MouseMoveEvent mouseMove;
 	/** @brief Pointer button, valid when @ref kind is @ref EventKind::MouseButton. */
 	MouseButtonEvent mouseButton;
 	/** @brief Wheel scrolling, valid when @ref kind is @ref EventKind::MouseWheel. */
 	MouseWheelEvent mouseWheel;
+	/** @brief Touch point, valid when @ref kind is @ref EventKind::Touch. */
+	TouchEvent touch;
+	/** @brief Gamepad button, valid when @ref kind is @ref EventKind::GamepadButton. */
+	GamepadButtonEvent gamepadButton;
+	/** @brief Gamepad axis, valid when @ref kind is @ref EventKind::GamepadAxis. */
+	GamepadAxisEvent gamepadAxis;
+	/** @brief Gesture, valid when @ref kind is @ref EventKind::Gesture. */
+	GestureEvent gesture;
 };
 
 /** @brief What a host asks for when it creates a window. */
@@ -504,9 +844,13 @@ struct WindowDescriptor {
 /**
  * @brief The window contract: one drawable, one event stream, no graphics API.
  *
- * Every method is pure virtual on purpose. The class holds no state and makes no decisions -
- * what a window remembers, and which system call answers each question, is entirely the
- * backend's business - so a new platform is a new subclass in `Sepha/Platform/` and nothing
+ * Every method is pure virtual on purpose, apart from the best-effort ones whose absence must not
+ * stop a backend from compiling: `setRelativePointerMode()` (best effort by nature),
+ * `setTextInputCursor()` (candidate-window anchor), `scale()` (whose default is the honest answer
+ * of a 96-dpi display) and `inputLanguage()` (empty while the backend cannot tell). The class
+ * holds no state and makes no
+ * decisions - what a window remembers, and which system call answers each question, is entirely
+ * the backend's business - so a new platform is a new subclass in `Sepha/Platform/` and nothing
  * else changes. A host never names a backend type: it asks `Sph::createWindow()` for a
  * @ref Window and drives it through this interface.
  *
@@ -518,6 +862,9 @@ struct WindowDescriptor {
  * @note A window does not present frames and does not know what renders into it; the
  *       `sph_window_no_present` section of this file says why that is deliberate.
  */
+class Clipboard;
+struct ClipboardPayload;
+
 class MH_SEPHA_API Window
 {
 public:
@@ -555,6 +902,16 @@ public:
 	 * @return The extent a renderer should be configured with right now.
 	 */
 	virtual Extent clientSize() const = 0;
+
+	/**
+	 * @brief The display and text scale this window is currently under.
+	 *
+	 * The default is `{1.0, 1.0}`, which is what a backend that cannot ask its system knows.
+	 * A backend that can observe a change reports it through
+	 * @ref WindowEventKind::ScaleChanged as well, so a host that keeps a `WindowScale` of its
+	 * own - a GUI viewport, a font cache - has one path to update from.
+	 */
+	virtual WindowScale scale() const { return WindowScale {}; }
 
 	/**
 	 * @brief Asks the system to resize the client area.
@@ -642,15 +999,66 @@ public:
 	 *
 	 * This is the honest answer to "does composition work here", and it is a per-window question
 	 * because it depends on the *session* as much as on the backend: an X11 window answers true
-	 * only when an input-method server actually answered `XOpenIM`, so a bare `Xvfb` reports
-	 * false while the same binary on a desktop reports true. A host that needs composition - an
-	 * editor, a chat client - can therefore tell "there is no IME" from "the IME is idle", and a
-	 * game can ignore the difference.
+	 * when XIM answered `XOpenIM` or when `xkbcommon-compose` loaded a compose table, so a bare
+	 * `Xvfb` still supports dead-key composition through the compose table. A host that needs
+	 * composition - an editor, a chat client - can therefore tell "there is no IME" from "the IME
+	 * is idle", and a game can ignore the difference.
 	 *
 	 * False does **not** mean nothing can be typed: committed ASCII still arrives as
 	 * @ref TextEvent on every backend. It means a multi-key composition cannot.
 	 */
 	virtual bool supportsTextComposition() const = 0;
+
+	/**
+	 * @brief Tells the system where the caret is while composing, for its candidate window.
+	 * @param cursor Caret rectangle in client pixels.
+	 *
+	 * Best-effort like `setRelativePointerMode()`: a backend with no candidate window ignores it,
+	 * and the null window records it. X11's XIM spot location, Win32's IME composition window and
+	 * Wayland's `set_cursor_rectangle` are the adapters that will consume it.
+	 */
+	virtual void setTextInputCursor(const TextInputCursor& cursor) { (void)cursor; }
+
+	/**
+	 * @brief The keyboard input language tag in force, such as `"en-US"`; empty when unknown.
+	 *
+	 * A change is reported as a @ref WindowEventKind::InputLanguageChanged window event carrying
+	 * the new tag; this answers what the tag is right now without waiting for an event.
+	 */
+	virtual std::string_view inputLanguage() const { return {}; }
+
+	/** @brief Platform clipboard adapter for this window, or null when none is wired. */
+	virtual Clipboard* clipboard() { return nullptr; }
+	/** @brief Starts a native drag of @p payload with @p allowedEffects; false when unsupported. */
+	virtual bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+	{
+		(void)payload;
+		(void)allowedEffects;
+		return false;
+	}
+
+	/**
+	 * @brief Makes @p owner this window's owner: it stays above it and is minimised with it.
+	 * @param owner The owner window, or null to detach.
+	 *
+	 * Best-effort like the other optional window hints: a backend without owner support ignores
+	 * it, and the null window records it. Win32 (`GWLP_HWNDPARENT`), X11 (`WM_TRANSIENT_FOR`) and
+	 * Cocoa (sheet parent) are the OS adapters that consume it.
+	 */
+	virtual void setOwner(Window* owner) { (void)owner; }
+	/** @brief The owner last set with @ref setOwner, or null. */
+	virtual Window* owner() const { return nullptr; }
+
+	/**
+	 * @brief Makes this window modal over its owner: the owner accepts no input until it closes.
+	 * @param modal True for modal, false for modeless.
+	 *
+	 * The window-layer flag only; the input blocking over a moved window (Win32 `EnableWindow`,
+	 * X11 grab, Cocoa modal session) is the backend adapter's job.
+	 */
+	virtual void setModal(bool modal) { (void)modal; }
+	/** @brief True while this window was asked to be modal; false where the backend cannot tell. */
+	virtual bool isModal() const { return false; }
 
 	/**
 	 * @brief Feeds one already-translated event into this window's queue.

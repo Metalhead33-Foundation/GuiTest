@@ -1,8 +1,8 @@
 # **MML** - *Metalhead33's Markup Language* {#doc_mml}
 
-> Salvaged verbatim from `Text/MML.md` on the `NewBeginning` branch. This is the
-> language specification; `LteMml.hpp` is the parser, `LteHtmlEntities.hpp` the
-> character reference table, and `LteMarkupColour.hpp` the colour grammar.
+> This is the language specification; `LteMml.hpp` is the parser,
+> `LteHtmlEntities.hpp` the character reference table, and `LteMarkupColour.hpp`
+> the colour grammar.
 
 **MML** - short for **Metalhead33's Markup Language** - is a hybrid of [BBCode](https://en.wikipedia.org/wiki/BBCode) and [HTML](https://en.wikipedia.org/wiki/HTML), or more specifically, a union of a subset of each, with a few unique features.
 
@@ -115,7 +115,7 @@ style per node. Everything else stays ours.
 ### Verified capabilities
 
 Measured with a probe program and then locked in by
-`UnitTests/tests/CssStyleTests.cpp` (12 test cases):
+`UnitTests/tests/text/CssStyleTests.cpp` (12 test cases):
 
 #### Selectors that work
 
@@ -286,7 +286,7 @@ packagesExist(libcss) {
 ```
 
 Without libcss the header is inert, `LteCssStyle.cpp` compiles to an empty
-translation unit and `UnitTests/tests/CssStyleTests.cpp` disappears from the suite -
+translation unit and `UnitTests/tests/text/CssStyleTests.cpp` disappears from the suite -
 verified by configuring with `PKG_CONFIG_LIBDIR=/nonexistent`.
 
 ## References

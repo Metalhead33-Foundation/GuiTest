@@ -10,9 +10,9 @@
  * device, its immediate context, the swap chain and the two default render
  * targets - the minimum needed to clear and present a frame.
  *
- * @note Windows-only and **unverifiable in this repository**: `KaldiD3D11.pro`
- * compiles this file inside a `win32` scope, so it never builds on the Linux CI
- * host. It is written against the documented D3D11/DXGI API.
+ * @note `KaldiD3D11.pro` compiles this file inside a `win32` scope for shipping; on
+ * Linux it is compiled and exercised through DXVK Native as documented in
+ * `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #include "D3DUtil.hpp"
 #include <d3d11_1.h>

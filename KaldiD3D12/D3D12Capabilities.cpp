@@ -6,6 +6,7 @@
  * created, so the probe is safe to call right after device creation.
  */
 #include "D3D12Capabilities.hpp"
+#include "D3D12Modern.hpp"
 #include <cstdint>
 
 /*
@@ -71,6 +72,9 @@ static constexpr D3D::Feature kExecuted[] = {
 	D3D::Feature::LogicalBlendOps,
 	D3D::Feature::TypedUavLoadAdditional,
 	D3D::Feature::ConservativeRaster,
+	D3D::Feature::TiledResources,
+	D3D::Feature::MeshShaders,
+	D3D::Feature::VariableRateShading,
 	D3D::Feature::ResourceBindingTier2
 };
 
@@ -190,6 +194,25 @@ bool deviceSupportsFeature(ID3D12Device* device, const Kld::HalCapabilities& cap
 			return options.ConservativeRasterizationTier
 				!= D3D12_CONSERVATIVE_RASTERIZATION_TIER_NOT_SUPPORTED;
 		}
+		case D3D::Feature::MeshShaders: {
+			D3D12::modern::FeatureDataOptions7 options {};
+			if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options,
+							      sizeof(options)))) {
+				return false;
+			}
+			return options.MeshShaderTier
+				>= static_cast<std::uint32_t>(D3D12::modern::MeshShaderTier::Tier1);
+		}
+		case D3D::Feature::VariableRateShading: {
+			D3D12::modern::FeatureDataOptions6 options {};
+			if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options,
+							      sizeof(options)))) {
+				return false;
+			}
+			return options.VariableShadingRateTier
+				>= static_cast<std::uint32_t>(
+					D3D12::modern::VariableShadingRateTier::Tier1);
+		}
 		default:
 			return true;
 	}
@@ -230,8 +253,10 @@ Kld::HalCapabilities probeCapabilities(ID3D12Device* device) noexcept
 	capabilities.supportsReadback = true;
 	capabilities.supportsMultisampleResolve = true;
 	// Hull/domain stages, patch-list topology and `OpDrawPatches` all arrive with feature level
-	// 11_0; below that there is nothing for the tessellator to run on in this API.
-	capabilities.supportsTessellation = level >= D3D_FEATURE_LEVEL_11_0;
+	// 11_0; D3D12 devices are 11_0 or newer by definition, but read the queried level so the
+	// capability still follows the real device answer.
+	const D3D::FeatureLevel level = queryFeatureLevel(device);
+	capabilities.supportsTessellation = level >= D3D::FeatureLevel::Level11_0;
 	// Direct3D clip space matches OpenGL's: NDC +1 is the top of the framebuffer.
 	capabilities.clipSpaceYAxis = Kld::ClipSpaceYAxis::Up;
 	// Explicit swapchains are a validated view of the context's own swap chain, exactly as in

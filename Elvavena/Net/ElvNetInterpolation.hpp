@@ -15,7 +15,7 @@
  */
 #include <Elvavena/Io/ElvDataSerializationSchema.hpp>
 #include <Elvavena/Net/ElvNetTypes.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

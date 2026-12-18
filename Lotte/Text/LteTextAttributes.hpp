@@ -4,9 +4,7 @@
  * @file LteTextAttributes.hpp
  * @brief Styling attributes and text runs shared by Lotte's rich-text pipeline.
  *
- * Salvaged from `Text/Font.hpp` (`TextRenderState`, `TextBlockUtf8`,
- * `TextBlockUtf32`) and `Text/RichTextProcessor.hpp` on the `NewBeginning`
- * branch. Two things changed, both forced by the font decision:
+ * Two things changed, both forced by the font decision:
  *
  * - The blocks used to carry a `Font*` - an object that owned a FreeType face
  *   and a glyph texture atlas. Lotte deliberately has no such object; fonts are
@@ -20,12 +18,13 @@
  *
  * `TextRenderState` from the same header is preserved as
  * @ref Lotte::Text::TextLayoutState in `LteTextLayout.hpp`, because it is the
- * cursor state that the salvaged rendering algorithm mutates.
+ * cursor state that the rendering algorithm mutates.
  */
 
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Text/LteFontWeight.hpp>
 #include <glm/glm.hpp>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +34,19 @@ namespace Text {
 
 /** @brief RGBA colour with normalized `[0,1]` components. */
 using Colour = glm::fvec4;
+
+/**
+ * @brief Paragraph base direction for bidi ordering.
+ *
+ * `Auto` chooses the first strong character (LTR when there is none); the explicit
+ * directions override that choice, which is what an RTL document or an RTL text
+ * field needs for neutral-only or mixed paragraphs.
+ */
+enum class TextDirection : std::uint8_t {
+	Auto,
+	LeftToRight,
+	RightToLeft
+};
 
 /** @brief Attributes that can change between two runs of text. */
 struct TextAttributes {

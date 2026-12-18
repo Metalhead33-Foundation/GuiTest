@@ -18,6 +18,10 @@
  * move 100 120
  * click left
  * wheel 0 1
+ * touch down 0 100 120 0.5
+ * gamepad button a down
+ * gamepad axis lx -0.5
+ * gesture pinch 100 120 1.5
  * wait 16
  * close
  * @endcode

@@ -2,7 +2,8 @@
  * @file D3D11Context.cpp
  * @brief Implements D3D11Context.hpp.
  *
- * @warning Windows-only, not built by the Linux CI host.
+ * @note The shipping build gates this unit behind `win32`; the Linux validation harness
+ * compiles and runs it through DXVK Native.
  */
 #include "D3D11Context.hpp"
 #include <stdexcept>

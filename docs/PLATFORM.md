@@ -10,7 +10,7 @@ Two different kernel models are intentionally kept separate:
 
 | Model | Linux | Windows | Elvavena seam | Euphemy wrapper |
 |---|---|---|---|---|
-| Readiness: "which handle is ready?" | epoll / kqueue | WSAPoll | `Elv::Io::EventPoller` | `EpollPoller`, `KqueuePoller`, `WSAPollPoller`, `createEventPoller()` |
+| Readiness: "which handle is ready?" | epoll / kqueue / `select` | WSAPoll | `Elv::Io::EventPoller` | `EpollPoller`, `KqueuePoller`, `WSAPollPoller`, `SelectPoller`, `createEventPoller()` |
 | Completion: "this operation finished, here is its result" | io_uring | IOCP | `Elv::Io::AsyncCompletion` | `IoUring`, `Iocp` |
 | Control-thread wakeup | eventfd / pipe | loopback UDP pair | `Elv::Io::EventLoopWakeup` | `WakeupEvent`, `createWakeupEvent()` |
 
@@ -28,8 +28,12 @@ an empty optional means infinite and zero means a non-blocking poll.
 `EpollPoller` supports level/edge/one-shot registrations and maps epoll flags back
 to the abstract mask. `KqueuePoller` maps the read/write filters to the same mask
 and uses `EV_CLEAR`/`EV_ONESHOT`. `WSAPollPoller` supports sockets only; file and
-pipe HANDLEs need IOCP. `createEventPoller()` selects epoll on Linux, kqueue on
-Apple/BSD and WSAPoll on Windows, and returns `nullptr` when a backend is unavailable.
+pipe HANDLEs need IOCP. `SelectPoller` is the portable `select(2)` floor: it enforces
+the `FD_SETSIZE` handle range and level-triggered semantics, and is the fallback when
+the preferred backend cannot be created. `createEventPoller(Auto)` selects epoll on
+Linux, kqueue on Apple/BSD and WSAPoll on Windows, then falls back to `select`
+(`Auto` always yields a poller); an explicit backend request is answered literally and
+returns `nullptr` when unavailable.
 
 A signal that interrupts the wait is reported as *zero events*, not as an error, on
 every backend (`EINTR` on POSIX, `WSAEINTR` on Windows). A loop that also services
@@ -47,6 +51,22 @@ through the command queue, keeping all poller access on the loop thread.
 
 The wakeup is eventfd on Linux, a non-blocking pipe on other POSIX systems, and a
 loopback UDP socket pair on Windows (WSAPoll cannot watch a Win32 event handle).
+
+### Timers and cancellation
+
+`PollingEventLoop::addTimer(handle, delay, handler, interval)` schedules work on the
+loop thread. A timer is associated with the handle it was registered for (or
+`InvalidNativeHandle` for a pure timer); `cancelTimer(id)` removes one and
+`cancelTimers(handle)`/`remove(handle)` remove the handle's pending timers. An interval
+turns the timer into a repeating one. The loop runs due timers after each command batch
+and computes the next poll timeout from the earliest deadline, so a pending timer never
+needs a busy poll.
+
+`cancellationToken()` returns a `std::stop_token` that `cancel()` and `stop()` cancel. A
+registered `std::stop_callback` notifies the wakeup handle, which means `cancel()`
+interrupts an in-flight `wait()` even when it was waiting with an infinite timeout. A
+handler can hold the token to tell "the loop is stopping" apart from ordinary shutdown of
+its own work.
 
 ### Completion
 
@@ -106,14 +126,14 @@ and state-cursor logic.
 ## Not yet done
 
 - WSAPoll, IOCP and kqueue are compiled but not exercised by Linux CI, and
-  `.github/workflows/platform-ci.yml` has never run. The io_uring tests skip
-  cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
+  `.github/workflows/platform-ci.yml` has never run on a Windows or BSD host. The io_uring
+  tests skip cleanly when `io_uring_setup` is disabled or the kernel refuses provided-buffer
   rings, and the SQPOLL case skips where the kernel does not permit it.
 - io_uring is a wrapper, not a liburing binding: it covers the operations this tree
   needs, in this tree's terms (`FutexDomain`, `AsyncCompletion`), and an opcode that
   a future consumer wants is added there rather than exposed as raw liburing.
-- The polling loop processes command batches before waiting, but it does not yet
-  expose per-handle timers or a cancellation token for in-flight poll waits.
+- The polling loop's timers are one-shot or fixed-interval; a cron-like calendar or a
+  drift-corrected periodic schedule is a caller policy, not a loop primitive.
 
 ## Tests
 
@@ -121,6 +141,7 @@ and state-cursor logic.
 cd build/Desktop-Debug
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[ringbuffer]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[eventloop]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[timer]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[epoll]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[kqueue]"
 LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[uring]"
@@ -134,12 +155,14 @@ LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTest
   [`../Elvavena/Io/ElvEventLoopWakeup.hpp`](../Elvavena/Io/ElvEventLoopWakeup.hpp) and
   [`../Elvavena/Io/ElvAsyncCompletion.hpp`](../Elvavena/Io/ElvAsyncCompletion.hpp) — the
   three portable seams.
+- [`../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp)
+  — the command/timer loop and its cancellation token.
 - [`../Euphemy/Platform/EuphEventPollerFactory.hpp`](../Euphemy/Platform/EuphEventPollerFactory.hpp)
   — the factory that selects the concrete poller and wakeup.
-- [`../Elvavena/Util/ElvRingBuffer.hpp`](../Elvavena/Util/ElvRingBuffer.hpp) and
-  [`../Elvavena/Util/ElvContiguousRingBuffer.hpp`](../Elvavena/Util/ElvContiguousRingBuffer.hpp)
+- [`../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../Elvavena/Util/Containers/ElvRingBuffer.hpp) and
+  [`../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp`](../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp)
   — the two buffer contracts compared in this note.
-- [`../UnitTests/tests/PlatformWrappersTests.cpp`](../UnitTests/tests/PlatformWrappersTests.cpp)
+- [`../UnitTests/tests/platform/PlatformWrappersTests.cpp`](../UnitTests/tests/platform/PlatformWrappersTests.cpp)
   — the pollers, pollers-vs-completion split and ring buffers as executable spec.
 - \ref mod_elvavena and \ref mod_euphemy — the module pages for the two halves.
 

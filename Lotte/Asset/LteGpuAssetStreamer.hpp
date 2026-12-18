@@ -17,6 +17,7 @@
 #include <Kaldi/KldCommandBuffer.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <memory_resource>
@@ -122,6 +123,43 @@ struct RecordedGpuResource {
 };
 
 /**
+ * @brief A snapshot of the GPU streamer's residency and upload queue.
+ *
+ * The streamer has no worker thread, so the callback runs synchronously inside the call that
+ * changed the state (`request*`, `record*`, `commit*`, `fail*`). It is intended for a loading
+ * screen, not for per-frame policy: the same counts are available through the accessors.
+ */
+struct GpuStreamProgress {
+	/** @brief Tracked GPU records, including failed ones. */
+	std::size_t totalResources = 0;
+	/** @brief Resources with a committed handle. */
+	std::size_t residentResources = 0;
+	/** @brief Resources queued for an upload. */
+	std::size_t queuedResources = 0;
+	/** @brief Resources whose upload or eviction commands are recorded. */
+	std::size_t recordedResources = 0;
+	/** @brief Resources that failed. */
+	std::size_t failedResources = 0;
+	/** @brief Explicit upload requests waiting to be recorded. */
+	std::size_t pendingUploads = 0;
+	/** @brief Explicit destroy requests waiting to be recorded. */
+	std::size_t pendingDestroys = 0;
+	/** @brief Accounted GPU bytes of resident/recorded resources. */
+	std::uint64_t usageBytes = 0;
+	/** @brief Configured GPU byte budget. */
+	std::uint64_t budgetBytes = 0;
+	/** @brief Asset id of the last state change, or zero for a snapshot. */
+	Euph::Asset::AssetId lastAssetId = 0;
+	/** @brief Last changed GPU state. */
+	GpuResidencyState lastState = GpuResidencyState::Missing;
+	/** @brief Last changed resource kind. */
+	GpuResourceKind lastKind = GpuResourceKind::Buffer;
+};
+
+/** @brief Receives a GPU streaming progress snapshot. */
+using GpuStreamProgressCallback = std::function<void(const GpuStreamProgress&)>;
+
+/**
  * @brief Move-only bundle of Kaldi commands and retained upload payloads.
  *
  * The batch owns the command buffer used for recording and holds shared payload
@@ -184,6 +222,12 @@ private:
 	std::vector<Euph::Asset::AssetId> uploadQueue;
 	std::vector<Euph::Asset::AssetId> destroyQueue;
 	std::uint64_t gpuBudgetBytes = std::numeric_limits<std::uint64_t>::max();
+	/** @brief Optional progress observer; called synchronously on the streamer's thread. */
+	GpuStreamProgressCallback progressCallback;
+
+	void notifyProgress(Euph::Asset::AssetId lastAssetId = 0,
+		GpuResidencyState lastState = GpuResidencyState::Missing,
+		GpuResourceKind lastKind = GpuResourceKind::Buffer);
 
 	GpuResourceRecord& ensureRecord(Euph::Asset::AssetId id, GpuResourceKind kind);
 	const GpuResourceRecord* lookup(Euph::Asset::AssetId id) const;
@@ -203,6 +247,16 @@ public:
 	/** @brief Creates a streamer over a Euphemy CPU registry. */
 	explicit GpuAssetStreamer(Euph::Asset::ResourceRegistry& resourceRegistry, Kld::HandleId firstHandleId = 1);
 
+	/**
+	 * @brief Installs a progress observer.
+	 * @param callback Receiver for every queue, record, commit and failure transition; an empty
+	 *        callback removes the observer.
+	 *
+	 * The callback runs synchronously on the thread that calls the streamer. It is invoked
+	 * immediately with the current snapshot when installed.
+	 */
+	void setProgressCallback(GpuStreamProgressCallback callback);
+
 	/** @brief Queues a buffer upload from a Euphemy byte/blob payload. */
 	bool requestBuffer(Euph::Asset::AssetId id, BufferUploadOptions options = {}, Euph::Asset::StreamPriority priority = {});
 	/** @brief Queues a texture upload from a Euphemy DecodeTarget payload. */
@@ -214,6 +268,17 @@ public:
 	bool makeEvictable(Euph::Asset::AssetId id);
 	/** @brief Queues explicit destruction for an unpinned, unreferenced resource. */
 	bool requestEvict(Euph::Asset::AssetId id);
+	/**
+	 * @brief Queues destruction for every tracked resource that holds a Kaldi handle.
+	 * @return The number of resources queued.
+	 *
+	 * This is the teardown path for a streamer that is about to be destroyed. It ignores pins and
+	 * strong references because the owner is going away, and leaves the records in `QueuedDestroy`
+	 * for @ref recordEvictions and @ref commitEvictions. Callers must still submit the batch:
+	 * Kaldi's handle namespace is shared, so a new streamer reusing the same handle range would be
+	 * rejected by the backend if the old textures were never destroyed.
+	 */
+	std::size_t requestDestroyAll();
 	/** @brief Pins a resource so eviction will skip it. */
 	void pin(Euph::Asset::AssetId id);
 	/** @brief Clears a resource pin. */

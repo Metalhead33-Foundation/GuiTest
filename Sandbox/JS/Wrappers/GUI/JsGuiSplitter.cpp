@@ -153,7 +153,9 @@ bool js_gui_splitter_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		rect.size.y = static_cast<float>(numberProperty(cx, options, "height", 200.0));
 		host->gui->setCanvasRect(*splitter, rect);
 		splitter->setHidden(boolProperty(cx, options, "hidden", false));
-		host->gui->addWidget(splitter);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addWidget(splitter);
+		}
 
 		// The ratio is applied after the placement: the movable span is a property of the final
 		// rectangle, and a style or pane call made before it must not count as the first layout.
@@ -172,6 +174,11 @@ bool js_gui_splitter_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 			JS_NewObjectWithGivenProto(cx, &SplitterClass.protoClass, *SplitterClass.prototype));
 		auto* holder = new SplitterHolder { splitter };
 		setNativePointer(object, holder);
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(splitter.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -282,7 +289,7 @@ void RegisterGuiSplitterClass(JSContext* cx, const JS::HandleObject& global,
 	SplitterClass.ops.finalize = js_gui_splitter_finalizer;
 	SplitterClass.protoClass.cOps = &SplitterClass.ops;
 	SplitterClass.protoClass.name = "Splitter";
-	SplitterClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	SplitterClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	SplitterClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &SplitterClass.protoClass));
 	SplitterClass.ps.push_back(JS_PSGS("ratio", js_gui_splitter_get_ratio,

@@ -1,4 +1,5 @@
 #include "Lotte/Gui/Models/LteProxyModel.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
 #include <utility>
@@ -7,15 +8,6 @@ namespace Lotte {
 namespace Gui {
 
 namespace {
-
-/// @brief Lower-case ASCII copy; the proxy's filter is a byte substring, not a collation engine.
-std::string lowerAscii(std::string value)
-{
-	for (char& character : value) {
-		character = char(std::tolower(static_cast<unsigned char>(character)));
-	}
-	return value;
-}
 
 } // namespace
 
@@ -236,7 +228,7 @@ bool SortFilterProxyModel::accepts(int sourceRow) const
 		return false;
 	}
 	const ItemIndex sourceIndex = sourceModel()->index(sourceRow, filterSourceColumn);
-	return lowerAscii(sourceIndex.data(filterItemRole).sortText()).find(lowerAscii(filterString))
+	return Elv::Util::asciiLower(sourceIndex.data(filterItemRole).sortText()).find(Elv::Util::asciiLower(filterString))
 		!= std::string::npos;
 }
 

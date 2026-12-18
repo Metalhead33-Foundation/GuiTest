@@ -10,6 +10,10 @@ ScrollBar::ScrollBar(SliderOrientation orientation)
 {
 	// The only visual difference from a slider: the theme's scrollbar parts.
 	setThemeElements(ThemeElement::ScrollTrack, ThemeElement::ScrollThumb);
+	// A vertical scroll bar grows downwards; a vertical volume fader grows upwards.
+	if (orientation == SliderOrientation::Vertical) {
+		setVerticalInverted(true);
+	}
 }
 
 void ScrollBar::setPageFraction(float fraction) noexcept
@@ -64,6 +68,11 @@ bool ScrollBar::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint
 		return true;
 	}
 	return Slider::onClick(offset, button, state, clicks);
+}
+
+AccessibleRole ScrollBar::accessibleRole() const noexcept
+{
+	return AccessibleRole::ScrollBar;
 }
 
 } // namespace Gui

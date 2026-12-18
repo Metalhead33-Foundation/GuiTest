@@ -290,6 +290,31 @@ bool js_label_set_box(JSContext* cx, unsigned argc, JS::Value* vp)
 	}, cx, argc, vp);
 }
 
+/// @brief `label.setRole(name)`: re-resolves the label's attributes from a theme text role.
+bool js_label_set_role(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		Sandbox::ScriptHost* host = gHost;
+		if (host == nullptr || host->gui == nullptr) {
+			throw std::runtime_error("GUI.Label.setRole: graphics is not available");
+		}
+		if (argc < 1 || !args.get(0).isString()) {
+			throw std::runtime_error("GUI.Label.setRole: expected a role name");
+		}
+		const std::string name = JsToNativeString(cx, args.get(0).toString());
+		Lotte::Gui::ThemeTextRole role = Lotte::Gui::ThemeTextRole::Count;
+		if (!Lotte::Gui::parseThemeTextRole(name, role)) {
+			throw std::runtime_error("GUI.Label.setRole: unknown role '" + name + "'");
+		}
+		Sandbox::ScriptLabel* label = labelFromThis(args)->label.get();
+		if (host->theme != nullptr)
+			label->setAttributes(host->theme->textStyle(role, 0u));
+		args.rval().setUndefined();
+		return true;
+	}, cx, argc, vp);
+}
+
 /// @brief `label.remove()`: takes the label off the screen.
 bool js_label_remove(JSContext* cx, unsigned argc, JS::Value* vp)
 {
@@ -334,6 +359,7 @@ void RegisterGuiLabelClass(JSContext* cx, const JS::HandleObject& global, Sandbo
 	LabelClass.ps.push_back(JS_PS_END);
 	LabelClass.static_ps.push_back(JS_PS_END);
 	LabelClass.fs.push_back(JS_FN("box", js_label_set_box, 4, 0));
+	LabelClass.fs.push_back(JS_FN("setRole", js_label_set_role, 1, 0));
 	LabelClass.fs.push_back(JS_FN("remove", js_label_remove, 0, 0));
 	LabelClass.fs.push_back(JS_FS_END);
 	LabelClass.static_fs.push_back(JS_FS_END);

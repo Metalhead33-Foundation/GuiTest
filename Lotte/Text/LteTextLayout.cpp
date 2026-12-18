@@ -1,6 +1,9 @@
 #include "LteTextLayout.hpp"
+#include "LteBidi.hpp"
+#include "LteWordBreak.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Lotte {
 namespace Text {
@@ -133,84 +136,322 @@ void emitDecorations(float segmentStartX, float penX, float baselineY, float lin
 	}
 }
 
+/** @brief Longest valid ligature whose input matches at @p index. */
+const LigatureRule* matchLigature(const PreprocessedFontFace& face, std::u32string_view text,
+				  std::size_t index) noexcept
+{
+	const LigatureRule* best = nullptr;
+	for (const LigatureRule& rule : face.ligatures) {
+		if (rule.sequence.size() < 2 || index + rule.sequence.size() > text.size()) continue;
+		if (text.substr(index, rule.sequence.size()) != rule.sequence) continue;
+		bool valid = !rule.replacement.empty();
+		for (const char32_t replacement : rule.replacement) {
+			const auto found = face.glyphs.find(std::uint32_t(replacement));
+			if (found == face.glyphs.end() || !found->second.valid) {
+				valid = false;
+				break;
+			}
+		}
+		if (!valid) continue;
+		if (best == nullptr || rule.sequence.size() > best->sequence.size()) best = &rule;
+	}
+	return best;
+}
+
+/** @brief True when a line may break immediately after @p codePoint. */
+bool isBreakOpportunity(char32_t codePoint) noexcept
+{
+	return codePoint == U' ' || codePoint == U'\t' || codePoint == U'-'
+		|| isIdeographic(codePoint);
+}
+
+/** @brief One code point with its resolved face and attributes. */
+struct StyledCodePoint {
+	char32_t codePoint = 0;
+	const PreprocessedFontFace* face = nullptr;
+	TextAttributes attributes;
+};
+
+float runScaleOf(const PreprocessedFontFace& face, const TextAttributes& attributes, float globalScale) noexcept
+{
+	const float reference = getReferencePixelSize(face);
+	const float requested = attributes.size > 0.0f ? attributes.size : reference;
+	return globalScale * (requested / reference);
+}
+
+float measuredAdvance(const StyledCodePoint& current, char32_t previousCodePoint,
+		      const PreprocessedFontFace* previousFace, float previousScale, float scale) noexcept
+{
+	const auto found = current.face->glyphs.find(std::uint32_t(current.codePoint));
+	if (found == current.face->glyphs.end() || !found->second.valid) return 0.0f;
+	float advance = glyphBox(found->second).advance * scale;
+	if (previousCodePoint != 0 && previousFace == current.face
+	    && std::abs(previousScale - scale) < 1e-4f) {
+		advance += kerningOffset(*current.face, previousCodePoint, current.codePoint) * scale;
+	}
+	return advance;
+}
+
+void appendStyledRuns(const std::vector<StyledCodePoint>& line, std::vector<ResolvedTextRun>& out)
+{
+	std::size_t index = 0;
+	while (index < line.size()) {
+		const StyledCodePoint& first = line[index];
+		std::size_t end = index + 1;
+		std::u32string text;
+		text.push_back(first.codePoint);
+		while (end < line.size() && line[end].face == first.face
+		       && line[end].attributes == first.attributes) {
+			text.push_back(line[end].codePoint);
+			++end;
+		}
+		out.push_back(ResolvedTextRun { first.face, TextRun { std::move(text), first.attributes } });
+		index = end;
+	}
+}
+
+void appendNewline(std::vector<ResolvedTextRun>& out, const PreprocessedFontFace* face,
+		   const TextAttributes& attributes)
+{
+	if (face == nullptr) return;
+	out.push_back(ResolvedTextRun { face, TextRun { U"\n", attributes } });
+}
+
+std::vector<ResolvedTextRun> wrapRuns(const std::vector<ResolvedTextRun>& runs,
+				      const TextLayoutOptions& options)
+{
+	if (!(options.maxWidth > 0.0f)) return runs;
+	std::vector<ResolvedTextRun> out;
+	std::vector<StyledCodePoint> line;
+	float lineWidth = 0.0f;
+	char32_t previousCodePoint = 0;
+	const PreprocessedFontFace* previousFace = nullptr;
+	float previousScale = 1.0f;
+	const auto resetMeasure = [&]() {
+		lineWidth = 0.0f;
+		previousCodePoint = 0;
+		previousFace = nullptr;
+	};
+	const auto flushLine = [&](bool newline) {
+		if (!line.empty()) {
+			const PreprocessedFontFace* face = line.back().face;
+			const TextAttributes attributes = line.back().attributes;
+			appendStyledRuns(line, out);
+			if (newline) appendNewline(out, face, attributes);
+			line.clear();
+		} else if (newline && !out.empty()) {
+			appendNewline(out, out.back().face, out.back().run.attributes);
+		}
+		resetMeasure();
+	};
+	for (const ResolvedTextRun& resolved : runs) {
+		if (resolved.face == nullptr) continue;
+		const float scale = runScaleOf(*resolved.face, resolved.run.attributes, options.scale);
+		for (const char32_t cp : resolved.run.text) {
+			if (cp == U'\f') continue;
+			if (cp == U'\n') {
+				if (line.empty()) {
+					appendNewline(out, resolved.face, resolved.run.attributes);
+				} else {
+					flushLine(true);
+				}
+				continue;
+			}
+			StyledCodePoint item { cp, resolved.face, resolved.run.attributes };
+			const float advance = measuredAdvance(item, previousCodePoint, previousFace,
+							      previousScale, scale);
+			if (!line.empty() && lineWidth + advance > options.maxWidth + 1e-4f) {
+				std::size_t breakAt = line.size();
+				for (std::size_t candidate = line.size(); candidate > 0; --candidate) {
+					if (isBreakOpportunity(line[candidate - 1].codePoint)) {
+						breakAt = candidate;
+						break;
+					}
+				}
+				std::vector<StyledCodePoint> remainder;
+				if (breakAt < line.size()) {
+					remainder.assign(line.begin() + static_cast<std::ptrdiff_t>(breakAt),
+							 line.end());
+					line.erase(line.begin() + static_cast<std::ptrdiff_t>(breakAt), line.end());
+				}
+				flushLine(true);
+				line = std::move(remainder);
+				for (const StyledCodePoint& carried : line) {
+					const float carriedScale = runScaleOf(*carried.face,
+									     carried.attributes,
+									     options.scale);
+					lineWidth += measuredAdvance(carried, previousCodePoint,
+								     previousFace, previousScale,
+								     carriedScale);
+					previousCodePoint = carried.codePoint;
+					previousFace = carried.face;
+					previousScale = carriedScale;
+				}
+				if (options.wordSpacing != 0.0f && !line.empty()
+				    && line.back().codePoint == U' ') {
+					lineWidth += options.wordSpacing;
+				}
+			}
+			line.push_back(item);
+			lineWidth += advance;
+			if (cp == U' ') lineWidth += options.wordSpacing;
+			previousCodePoint = cp;
+			previousFace = resolved.face;
+			previousScale = scale;
+		}
+	}
+	flushLine(false);
+	return out;
+}
+
 } // namespace
 
 void layoutRun(const PreprocessedFontFace& face, std::u32string_view text, const TextAttributes& attributes,
-			   TextLayoutState& state, TextLayout& layout)
+   TextLayoutState& state, TextLayout& layout)
 {
-	const float referenceSize = getReferencePixelSize(face);
-	const float requestedSize = attributes.size > 0.0f ? attributes.size : referenceSize;
-	const float runScale = state.scale * (requestedSize / referenceSize);
-	const float paddingRatio = getGlyphPaddingRatio(face);
-	const std::uint32_t styleIndex = findOrAddStyle(layout, attributes);
-	const std::uint32_t faceIndex = findOrAddFace(layout, face);
-	const float emSize = requestedSize * state.scale;
+const float referenceSize = getReferencePixelSize(face);
+const float requestedSize = attributes.size > 0.0f ? attributes.size : referenceSize;
+const float runScale = state.scale * (requestedSize / referenceSize);
+const float paddingRatio = getGlyphPaddingRatio(face);
+const std::uint32_t styleIndex = findOrAddStyle(layout, attributes);
+const std::uint32_t faceIndex = findOrAddFace(layout, face);
+const float emSize = requestedSize * state.scale;
 
-	const float lineStartX = state.origin.x;
-	float segmentStartX = state.cursor.x;
-	float penX = state.cursor.x;
-	float penY = state.cursor.y;
-	char32_t previousCodePoint = 0;
+const float lineStartX = state.origin.x;
+float segmentStartX = state.cursor.x;
+float penX = state.cursor.x;
+float penY = state.cursor.y;
 
-	for (char32_t codePoint : text) {
-		if (codePoint == U'\f') continue;
-		if (codePoint == U'\n') {
-			emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
-			// The face's nominal line height is a better baseline-to-baseline distance
-			// than the tallest bitmap alone: a line of flat glyphs would otherwise
-			// collapse onto the next one.
-			const float nominalHeight = face.faceHeight > 0.0f ? face.faceHeight * runScale : 0.0f;
-			penY += std::max(state.lineHeight, nominalHeight) + state.spacing;
-			penX = lineStartX;
-			segmentStartX = lineStartX;
-			state.lineHeight = 0.0f;
-			previousCodePoint = 0;
-			continue;
-		}
+const auto placeGlyph = [&](char32_t codePoint) {
+const auto glyphIt = face.glyphs.find(std::uint32_t(codePoint));
+if (glyphIt == face.glyphs.end() || !glyphIt->second.valid) return;
+const StoredCharacter& glyph = glyphIt->second;
+if (state.hasPreviousGlyph && state.previousFace == &face
+    && std::abs(state.previousRunScale - runScale) < 1e-4f) {
+penX += kerningOffset(face, state.previousCodePoint, codePoint) * runScale;
+}
+state.previousCodePoint = codePoint;
+state.previousFace = &face;
+state.previousRunScale = runScale;
+state.hasPreviousGlyph = true;
 
-		const auto glyphIt = face.glyphs.find(std::uint32_t(codePoint));
-		if (glyphIt == face.glyphs.end() || !glyphIt->second.valid) continue;
-		const StoredCharacter& glyph = glyphIt->second;
+const GlyphBox box = glyphBox(glyph);
+if (box.drawable) {
+const float glyphWidth = box.width * runScale;
+const float glyphHeight = box.height * runScale;
+const float padX = glyphWidth * paddingRatio;
+const float padY = glyphHeight * paddingRatio;
+PlacedGlyph placed;
+placed.codePoint = codePoint;
+placed.position = glm::fvec2(penX + box.bearingX * runScale - padX,
+ penY - box.bearingY * runScale - padY);
+placed.size = glm::fvec2(glyphWidth + 2.0f * padX, glyphHeight + 2.0f * padY);
+placed.contentSize = glm::fvec2(glyphWidth, glyphHeight);
+placed.shear = attributes.italic ? glyphHeight * ItalicShear : 0.0f;
+placed.emSize = emSize;
+placed.styleIndex = styleIndex;
+placed.faceIndex = faceIndex;
+layout.glyphs.push_back(placed);
+state.lineHeight = std::max(state.lineHeight, glyphHeight);
+}
+penX += box.advance * runScale;
+if (codePoint == U' ') penX += state.wordSpacing;
+};
 
-		// Kerning belongs to the pair, so it is applied when the second glyph is placed.
-		if (previousCodePoint != 0) penX += kerningOffset(face, previousCodePoint, codePoint) * runScale;
-		previousCodePoint = codePoint;
+for (std::size_t index = 0; index < text.size();) {
+const char32_t codePoint = text[index];
+if (codePoint == U'\f') {
+++index;
+continue;
+}
+if (codePoint == U'\n') {
+emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
+const float nominalHeight = face.faceHeight > 0.0f ? face.faceHeight * runScale : 0.0f;
+penY += std::max(state.lineHeight, nominalHeight) + state.spacing;
+penX = lineStartX;
+segmentStartX = lineStartX;
+state.lineHeight = 0.0f;
+state.previousCodePoint = 0;
+state.previousFace = nullptr;
+state.hasPreviousGlyph = false;
+++index;
+continue;
+}
+if (const LigatureRule* rule = matchLigature(face, text, index)) {
+for (const char32_t replacement : rule->replacement) placeGlyph(replacement);
+index += rule->sequence.size();
+continue;
+}
+placeGlyph(codePoint);
+++index;
+}
 
-		const GlyphBox box = glyphBox(glyph);
-		if (box.drawable) {
-			const float glyphWidth = box.width * runScale;
-			const float glyphHeight = box.height * runScale;
-			// The stored tile contains the padding runway, so the quad must be larger
-			// than the intended box. See lte_text_layout_padding.
-			const float padX = glyphWidth * paddingRatio;
-			const float padY = glyphHeight * paddingRatio;
-			PlacedGlyph placed;
-			placed.codePoint = codePoint;
-			// `bearingY` is the height of the box above the baseline, and `y` grows
-			// downwards, so the padded quad starts above and left of the pen.
-			placed.position = glm::fvec2(penX + box.bearingX * runScale - padX,
-										 penY - box.bearingY * runScale - padY);
-			placed.size = glm::fvec2(glyphWidth + 2.0f * padX, glyphHeight + 2.0f * padY);
-			placed.contentSize = glm::fvec2(glyphWidth, glyphHeight);
-			placed.shear = attributes.italic ? glyphHeight * ItalicShear : 0.0f;
-			placed.emSize = emSize;
-			placed.styleIndex = styleIndex;
-			placed.faceIndex = faceIndex;
-			layout.glyphs.push_back(placed);
-			// Line metrics use the unpadded silhouette, not the glow runway.
-			state.lineHeight = std::max(state.lineHeight, glyphHeight);
-		}
+emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
+state.cursor = glm::fvec2(penX, penY);
+const float descent = face.descender < 0.0f ? -face.descender * runScale : 0.0f;
+layout.height = std::max(layout.height, penY + descent);
+}
 
-		// Bitmap-less glyphs (spaces, combining marks) still advance the pen.
-		penX += box.advance * runScale;
-		if (codePoint == U' ') penX += state.wordSpacing;
-	}
+TextLayout layoutResolvedRuns(const std::vector<ResolvedTextRun>& runs,
+      const TextLayoutOptions& options)
+{
+std::vector<ResolvedTextRun> prepared;
+prepared.reserve(runs.size());
+for (const ResolvedTextRun& resolved : runs) {
+if (resolved.face != nullptr && !resolved.run.text.empty()) prepared.push_back(resolved);
+}
 
-	emitDecorations(segmentStartX, penX, penY, state.lineHeight, styleIndex, attributes, layout);
+bool needsBidi = options.direction != TextDirection::Auto;
+for (const ResolvedTextRun& resolved : prepared) {
+if (containsRightToLeft(resolved.run.text)) {
+needsBidi = true;
+break;
+}
+}
+if (needsBidi && !prepared.empty()) {
+std::u32string logical;
+std::vector<StyledCodePoint> chars;
+for (const ResolvedTextRun& resolved : prepared) {
+for (const char32_t cp : resolved.run.text) {
+logical.push_back(cp);
+chars.push_back(StyledCodePoint { cp, resolved.face, resolved.run.attributes });
+}
+}
+const std::vector<std::size_t> order = visualBidiOrder(logical, options.direction);
+std::vector<StyledCodePoint> visual;
+visual.reserve(chars.size());
+for (const std::size_t index : order) visual.push_back(chars[index]);
+std::vector<ResolvedTextRun> reordered;
+std::size_t begin = 0;
+while (begin < visual.size()) {
+std::size_t end = begin + 1;
+while (end < visual.size() && visual[end].face == visual[begin].face
+       && visual[end].attributes == visual[begin].attributes) {
+++end;
+}
+std::u32string text;
+for (std::size_t i = begin; i < end; ++i) text.push_back(visual[i].codePoint);
+reordered.push_back(ResolvedTextRun { visual[begin].face,
+TextRun { std::move(text), visual[begin].attributes } });
+begin = end;
+}
+prepared = std::move(reordered);
+}
+if (options.maxWidth > 0.0f) prepared = wrapRuns(prepared, options);
 
-	state.cursor = glm::fvec2(penX, penY);
-	const float descent = face.descender < 0.0f ? -face.descender * runScale : 0.0f;
-	layout.height = std::max(layout.height, penY + descent);
+TextLayout layout;
+TextLayoutState state;
+state.origin = options.origin;
+state.cursor = options.origin;
+state.spacing = options.spacing;
+state.wordSpacing = options.wordSpacing;
+state.scale = options.scale;
+for (const ResolvedTextRun& resolved : prepared) {
+if (resolved.face == nullptr) continue;
+layoutRun(*resolved.face, resolved.run.text, resolved.run.attributes, state, layout);
+}
+layout.endOffset = state.cursor;
+return layout;
 }
 
 }

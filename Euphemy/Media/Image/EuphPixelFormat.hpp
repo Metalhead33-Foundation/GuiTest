@@ -10,9 +10,9 @@
  */
 #include <Euphemy/Media/Image/EuphImageType.hpp>
 #include <glm/glm.hpp>
-#include <Elvavena/Util/half.hpp>
-#include <Elvavena/Util/ElvNormDenorm.hpp>
-#include <Elvavena/Util/ElvDither.hpp>
+#include <Elvavena/Util/Math/half.hpp>
+#include <Elvavena/Util/Math/ElvNormDenorm.hpp>
+#include <Elvavena/Util/Math/ElvDither.hpp>
 namespace Euph {
 namespace Media {
 namespace Image {

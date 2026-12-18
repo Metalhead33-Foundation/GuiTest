@@ -98,6 +98,17 @@ class MH_LOTTE_API UploadedMesh
 	 */
 	void recordBind(CommandBuffer& commands, const MeshData& data, std::uint32_t binding = 0) const;
 
+	/**
+	 * @brief Records an update of the vertex buffer from a MeshData with the same vertex count.
+	 * @param commands Dispatcher that receives the command.
+	 * @param data Mesh supplying the new vertex bytes; must outlive `commands` submission.
+	 *
+	 * The upload covers the whole vertex buffer. The caller must pass the same layout and vertex
+	 * count that were uploaded, because the buffer size is not resized; this is the animation path
+	 * for baked world-space vertices.
+	 */
+	void recordVertexUpdate(CommandBuffer& commands, const MeshData& data) const;
+
   private:
 	/// @brief Lets @ref uploadMesh construct a valid mesh without a public builder.
 	friend MH_LOTTE_API UploadedMesh uploadMesh(CommandBuffer& commands, const MeshData& data);

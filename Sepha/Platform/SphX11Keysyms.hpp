@@ -24,10 +24,9 @@
  * - `X11KeyTranslation::text` is what the key would insert, and it is suppressed entirely
  *   while Control, Alt or Super is held, because a chord is not typing.
  *
- * Both are derived from the keysym the server already shifted for us, which is why no locale,
- * `XLookupString` or `xkbcommon` compose step is involved. That also means a dead key or an IME
- * composition is *not* handled here yet: both need `xkbcommon-compose` (or XIM) and are a stated
- * gap of the module rather than a silent one.
+ * Both are derived from the keysym the server already shifted for us. Dead-key and IME
+ * composition are layered on top by `SphTextCompose.hpp` (xkbcommon-compose) and, for Xlib,
+ * XIM; this header remains a pure keysym table with no Xlib or xcb dependency.
  */
 #include <Sepha/SphWindow.hpp>
 #include <cstdint>
@@ -122,6 +121,19 @@ inline bool chordConsumesText(KeyModifiers modifiers) noexcept
 		| static_cast<KeyModifiers>(KeyModifier::Super);
 	return (modifiers & chord) != 0;
 }
+
+/// @brief Maps an X11/BUTTON number (1/2/3 left/middle/right, 8 extra) to Sepha's button.
+inline MouseButton mouseButtonFromNumber(std::uint32_t button) noexcept
+{
+	switch (button) {
+		case 1: return MouseButton::Left;
+		case 2: return MouseButton::Middle;
+		case 3: return MouseButton::Right;
+		case 8: return MouseButton::Extra1;
+		default: return MouseButton::Extra2;
+	}
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Key translation

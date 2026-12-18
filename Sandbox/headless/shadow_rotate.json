@@ -1,0 +1,28 @@
+{
+    "//": "Shadow stability capture set: small camera yaw rotation, six frames. Run with --fixed-dt 0.0166667 and analyse with --shadow-report.",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7574, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-00" },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7594, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-01" },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7614, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-02" },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7634, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-03" },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7654, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-04" },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7674, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-05" },
+        { "quit": true }
+    ]
+}

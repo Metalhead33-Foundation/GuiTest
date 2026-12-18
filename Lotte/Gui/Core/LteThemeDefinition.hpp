@@ -129,6 +129,21 @@ struct ThemeAtlasDefinition {
 	 * uses for text. Resolved by `Lotte::Gui::resolveThemeCss` before the build.
 	 */
 	std::string css;
+	/**
+	 * @brief Virtual path of the atlas manifest JSON, when the atlas has one.
+	 *
+	 * A manifest carries the enum-keyed part rectangles a generated or artist-authored atlas
+	 * exposes. A file atlas without an explicit manifest may use a `.json` sidecar beside its
+	 * image; a human artist can therefore ship the same PNG+JSON pair the exporter writes.
+	 */
+	std::string manifestPath;
+	/**
+	 * @brief Virtual cache base path for a procedural atlas.
+	 *
+	 * When set, `<cache>.png` and `<cache>.json` are loaded instead of running
+	 * `buildGuiAtlas`; a missing or invalid cache falls back to procedural generation.
+	 */
+	std::string cachePath;
 };
 
 /**
@@ -255,6 +270,13 @@ struct ThemeAtlasBinding {
 	 * anything that was not produced by @ref Lotte::Procedural::buildGuiAtlas.
 	 */
 	std::function<std::optional<ThemeRect>(Procedural::GuiAtlasPart)> partRect;
+	/**
+	 * @brief Optional mirror/tile transform the manifest recorded for a part.
+	 *
+	 * A cached/artist manifest can map a duplicate part to a canonical rect with a
+	 * flip, or request tiling for stretchable slices. Absent leaves the old behaviour.
+	 */
+	std::function<std::optional<ThemePartTransform>(Procedural::GuiAtlasPart)> partTransform;
 };
 
 /**

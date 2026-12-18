@@ -3,7 +3,7 @@
  * @brief Implements EglDisplay.hpp.
  */
 #include "EglDisplay.hpp"
-#include <Elvavena/Util/ElvDynamicLib.hpp>
+#include <Elvavena/Util/Core/ElvDynamicLib.hpp>
 #include <cstring>
 #include <iterator>
 #include <map>

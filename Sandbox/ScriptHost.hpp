@@ -26,6 +26,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Sandbox {
 
@@ -111,14 +112,24 @@ struct ScriptHost {
 	std::function<void()> requestQuit;
 
 	/**
-	 * @brief Asks the application to open its 3D scene.
+	 * @brief Asks the application to open a 3D scene.
 	 *
 	 * "New Game" asks for it here because the scene, the camera and the frame are the
 	 * application's, not the script's; the script's whole part is the call (and the menu it hides,
-	 * which the shell does by not drawing the interface while the scene is up). An empty function
-	 * leaves the menu entry inert.
+	 * which the shell does by not drawing the interface while the scene is up). The argument is a
+	 * scene name from @ref sceneNames; an empty application leaves the menu entry inert.
+	 * @return True when the scene was created and loading began.
 	 */
-	std::function<void()> requestNewGame;
+	std::function<bool(const std::string&)> requestNewGame;
+
+	/**
+	 * @brief Asks the application to return to the paused 3D scene.
+	 * @return True when a paused/active scene existed and play resumed.
+	 */
+	std::function<bool()> requestContinueGame;
+
+	/** @brief Selectable scene names, Sponza first; owned by the application. */
+	const std::vector<std::string>* sceneNames = nullptr;
 
 
 	/**

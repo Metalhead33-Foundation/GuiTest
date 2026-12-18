@@ -13,8 +13,8 @@
 #include <Euphemy/Io/EuphSocket.hpp>
 #include <Euphemy/Net/EuphHttpConnection.hpp>
 #include <Elvavena/Net/ElvHttp.hpp>
-#include <Elvavena/Util/ElvAsyncExecutor.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Concurrency/ElvAsyncExecutor.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <chrono>
 #include <functional>
 #include <optional>
@@ -31,6 +31,13 @@ struct HttpClientOptions {
 	Io::SocketType type = Io::SocketType::TCP;                 ///< TCP or UDP.
 	std::chrono::milliseconds timeout { 5000 };                 ///< I/O timeout.
 	Elv::Net::HttpLimits limits {};                             ///< Parser limits.
+	/**
+	 * @brief Optional body codec for serialization and parsing.
+	 *
+	 * Install `encode`/`decode` callbacks to send and receive chunked transfer encoding,
+	 * compression or an application JSON body without changing the client.
+	 */
+	Elv::Net::HttpBodyCodec bodyCodec {};
 
 	/**
 	 * @brief Optional transport override: serialized request in, raw response out.

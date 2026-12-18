@@ -10,8 +10,8 @@
 #include "LteIconRenderer.hpp"
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteShelfPack.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -415,8 +415,9 @@ constexpr std::array<const char*, IconPaletteCount> PaletteNames = {
 /** @brief Converts a `0xRRGGBB` literal to RGB, the way the reference themes were written. */
 glm::fvec3 hex(std::uint32_t rgb)
 {
-	return glm::fvec3(float((rgb >> 16) & 0xFFu) / 255.0f, float((rgb >> 8) & 0xFFu) / 255.0f,
-					  float(rgb & 0xFFu) / 255.0f);
+	return glm::fvec3(Elv::Util::fromUnorm8(static_cast<std::uint8_t>((rgb >> 16) & 0xFFu)),
+		Elv::Util::fromUnorm8(static_cast<std::uint8_t>((rgb >> 8) & 0xFFu)),
+		Elv::Util::fromUnorm8(static_cast<std::uint8_t>(rgb & 0xFFu)));
 }
 
 } // namespace
@@ -885,6 +886,8 @@ IconLayerStyle iconTexturedLayerStyle(IconLayerRole role, const IconPalette& pal
 	style.fill = IconFillMode::Material;
 	style.material =
 		iconSurfaceMaterial(material, palette, settings.size, seed != 0 ? seed : settings.seed);
+	style.materialRecipe = static_cast<int>(material);
+	style.materialSeed = seed != 0 ? seed : settings.seed;
 	// A material answers its own albedo, so the palette reaches it as a tint. White keeps a
 	// stone grey and a gold gold; a caller that wants a blue-grey stone passes the tone.
 	style.materialTint = glm::fvec3(1.0f);

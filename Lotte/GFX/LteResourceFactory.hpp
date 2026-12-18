@@ -192,6 +192,16 @@ public:
 				      const Kld::VertexDescriptor* vertexInput,
 				      const Kld::PipelineBindingLayout* bindingLayout = nullptr);
 
+	/**
+	 * @brief Records a compute pipeline creation.
+	 * @param name Debug name; must stay alive until @ref submit().
+	 * @param shader SPIR-V compute descriptor; must stay alive until @ref submit().
+	 * @param bindingLayout Resource layout, including the storage buffers the shader reads/writes.
+	 */
+	Lotte::ComputePipeline createComputePipeline(const char* name,
+				      const Kld::ShaderBinaryDescriptor* shader,
+				      const Kld::PipelineBindingLayout* bindingLayout = nullptr);
+
 	/** @brief Records a storage/render image creation. */
 	Image createImage2D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
 			    std::uint8_t mipLevels, std::uint32_t usage);

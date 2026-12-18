@@ -4,8 +4,7 @@
  * @file HrkClampEffect.hpp
  * @brief Hard-limiting (normalizing clamp) effect for Haruka.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/FX/MhClampEffect.{hpp,cpp}` on the
- * `NewBeginning` branch. The math is the original one:
+ * The math is a normalizing hard limit:
  *
  *     out = sign(in) * min(|in|, maximumLevel) / maximumLevel
  *

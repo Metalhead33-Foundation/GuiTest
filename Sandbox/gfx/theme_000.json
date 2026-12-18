@@ -1,6 +1,6 @@
 {
 	"name": "legacy_crpg",
-	"comment": "Skins into 'PROC' name a generated part; `rect` is for hand-authored atlases, `part` for packed ones.",
+	"comment": "Element recipes: each entry describes how the element is generated (shape recipe, material and state variants); atlas rectangles live in the generated manifest.",
 	"texture_atlas": [
 		{
 			"alias": "BACKGROUND",
@@ -23,18 +23,50 @@
 		}
 	],
 	"elements": {
+		"window_background": {
+			"recipe": "panel",
+			"material": "stone_blue",
+			"slice": [
+				16,
+				16,
+				16,
+				16
+			]
+		},
+		"window_border": {
+			"recipe": "border_strip",
+			"material": "stone_deep",
+			"slice": [
+				16,
+				16,
+				16,
+				16
+			]
+		},
+		"window_corner_top_left": {
+			"recipe": "window_corner",
+			"material": "stone_deep"
+		},
+		"window_corner_top_right": {
+			"recipe": "window_corner",
+			"material": "stone_deep"
+		},
+		"window_corner_bottom_left": {
+			"recipe": "window_corner",
+			"material": "stone_deep"
+		},
+		"window_corner_bottom_right": {
+			"recipe": "window_corner",
+			"material": "stone_deep"
+		},
 		"panel": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						22,
-						22,
-						22,
-						22
-					],
-					"part": "panel"
-				}
+			"recipe": "panel",
+			"material": "stone_blue",
+			"slice": [
+				22,
+				22,
+				22,
+				22
 			],
 			"metrics": {
 				"padding": [
@@ -50,48 +82,25 @@
 			}
 		},
 		"button": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "button_idle"
-				},
-				{
-					"states": [
-						"hover"
-					],
-					"atlas": "PROC",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "button_hover"
-				},
-				{
-					"states": [
-						"pressed"
-					],
-					"atlas": "PROC",
-					"tint": "#d8d8d8",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "button_pressed"
-				}
+			"recipe": "button",
+			"material": "stone_grey",
+			"variant": "idle",
+			"slice": [
+				12,
+				12,
+				12,
+				12
 			],
+			"states": {
+				"hover": {
+					"material": "stone_rim",
+					"variant": "hover"
+				},
+				"clicked": {
+					"variant": "pressed",
+					"tint": "#d8d8d8"
+				}
+			},
 			"metrics": {
 				"padding": [
 					10,
@@ -111,23 +120,64 @@
 				"css": "font-size: 20px; font-weight: bold; color: #fff4d6"
 			}
 		},
-		"check_box": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"part": "checkbox_empty"
-				},
-				{
-					"states": [
-						"clicked"
-					],
-					"atlas": "PROC",
-					"part": "checkbox_checked"
-				}
+		"push_button": {
+			"recipe": "button",
+			"material": "stone_grey",
+			"variant": "idle",
+			"slice": [
+				12,
+				12,
+				12,
+				12
 			],
+			"states": {
+				"hover": {
+					"material": "stone_rim",
+					"variant": "hover"
+				},
+				"clicked": {
+					"variant": "pressed"
+				}
+			},
+			"metrics": {
+				"minimumSize": [
+					96,
+					32
+				]
+			}
+		},
+		"tool_button": {
+			"recipe": "gem_tile",
+			"material": "stone_rim",
+			"slice": [
+				10,
+				10,
+				10,
+				10
+			],
+			"states": {
+				"hover": {
+					"recipe": "button",
+					"variant": "hover"
+				}
+			},
+			"metrics": {
+				"minimumSize": [
+					40,
+					40
+				]
+			}
+		},
+		"check_box": {
+			"recipe": "checkbox",
+			"material": "steel",
+			"variant": "empty",
+			"states": {
+				"clicked": {
+					"material": "gold",
+					"variant": "checked"
+				}
+			},
 			"metrics": {
 				"minimumSize": [
 					24,
@@ -135,86 +185,48 @@
 				]
 			}
 		},
-		"slider_track": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						16,
-						12,
-						16,
-						12
-					],
-					"part": "slider_track"
+		"tick_box": {
+			"recipe": "checkbox",
+			"material": "steel",
+			"variant": "empty",
+			"states": {
+				"clicked": {
+					"material": "gold",
+					"variant": "checked"
 				}
-			]
+			},
+			"metrics": {
+				"minimumSize": [
+					20,
+					20
+				]
+			}
 		},
-		"slider_thumb": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"part": "slider_thumb"
+		"radio_button": {
+			"recipe": "radio",
+			"material": "steel",
+			"variant": "empty",
+			"states": {
+				"clicked": {
+					"material": "gem",
+					"variant": "checked"
 				}
-			]
-		},
-		"slider_track_plain": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						16,
-						12,
-						16,
-						12
-					],
-					"part": "slider_track_plain"
-				}
-			]
-		},
-		"slider_wedge_track": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"part": "slider_wedge_track"
-				}
-			]
-		},
-		"slider_fill": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"part": "slider_wedge_fill"
-				}
-			]
-		},
-
-		"combo_box_arrow": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"part": "tri_down"
-				},
-				{
-					"states": [
-						"expanded"
-					],
-					"atlas": "PROC",
-					"part": "tri_up"
-				}
-			]
+			},
+			"metrics": {
+				"minimumSize": [
+					24,
+					24
+				]
+			}
 		},
 		"text_box": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						14,
-						14,
-						14,
-						14
-					],
-					"part": "frame_text"
-				}
+			"recipe": "frame_text",
+			"material": "stone_blue",
+			"slice": [
+				14,
+				14,
+				14,
+				14
 			],
 			"text": {
 				"face": "Vinque",
@@ -222,32 +234,248 @@
 				"colour": "#e8e8f8"
 			}
 		},
-		"scroll_area": {
-			"skins": [
-				{
-					"atlas": "PROC",
+		"spin_box": {
+			"recipe": "bar",
+			"material": "stone_blue",
+			"slice": [
+				10,
+				10,
+				10,
+				10
+			],
+			"states": {
+				"hover": {
+					"recipe": "arrow",
+					"material": "steel",
+					"variant": "up",
 					"slice": [
-						16,
-						16,
-						16,
-						16
-					],
-					"part": "slot_group"
+						0,
+						0,
+						0,
+						0
+					]
 				}
+			},
+			"metrics": {
+				"minimumSize": [
+					120,
+					36
+				]
+			}
+		},
+		"combo_box": {
+			"recipe": "bar",
+			"material": "stone_blue",
+			"slice": [
+				13,
+				13,
+				13,
+				13
+			],
+			"metrics": {
+				"minimumSize": [
+					160,
+					36
+				]
+			}
+		},
+		"combo_box_arrow": {
+			"recipe": "triangle",
+			"material": "steel",
+			"variant": "down",
+			"states": {
+				"expanded": {
+					"variant": "up"
+				}
+			}
+		},
+		"slider_track": {
+			"recipe": "slider_track",
+			"material": "stone_deep",
+			"variant": "gold",
+			"slice": [
+				16,
+				12,
+				16,
+				12
+			]
+		},
+		"slider_thumb": {
+			"recipe": "slider_thumb",
+			"material": "gem"
+		},
+		"slider_track_plain": {
+			"recipe": "slider_track",
+			"material": "stone_deep",
+			"variant": "plain",
+			"slice": [
+				16,
+				12,
+				16,
+				12
+			]
+		},
+		"slider_wedge_track": {
+			"recipe": "slider_wedge_track",
+			"material": "stone_deep"
+		},
+		"slider_fill": {
+			"recipe": "slider_wedge_fill",
+			"material": "gold"
+		},
+		"slider_track_vertical": {
+			"recipe": "slider_track_vertical",
+			"material": "stone_deep",
+			"variant": "gold",
+			"slice": [
+				12,
+				16,
+				12,
+				16
+			]
+		},
+		"slider_track_vertical_plain": {
+			"recipe": "slider_track_vertical",
+			"material": "stone_deep",
+			"variant": "plain",
+			"slice": [
+				12,
+				16,
+				12,
+				16
+			]
+		},
+		"slider_detent_horizontal": {
+			"recipe": "slider_detent",
+			"material": "stone_deep",
+			"variant": "horizontal"
+		},
+		"slider_detent_vertical": {
+			"recipe": "slider_detent",
+			"material": "stone_deep",
+			"variant": "vertical"
+		},
+		"dial": {
+			"recipe": "dial_face",
+			"material": "stone_blue",
+			"metrics": {
+				"minimumSize": [
+					32,
+					32
+				]
+			}
+		},
+		"dial_tick": {
+			"recipe": "dial_tick",
+			"material": "stone_deep"
+		},
+		"dial_needle": {
+			"recipe": "dial_needle",
+			"material": "gold"
+		},
+		"scroll_track": {
+			"recipe": "scroll_track",
+			"material": "stone_deep",
+			"slice": [
+				8,
+				8,
+				8,
+				8
+			]
+		},
+		"scroll_thumb": {
+			"recipe": "scroll_thumb",
+			"material": "stone_rim",
+			"states": {
+				"hover": {
+					"recipe": "scroll_thumb",
+					"material": "stone_rim",
+					"variant": "",
+					"slice": [
+						0,
+						0,
+						0,
+						0
+					]
+				}
+			},
+			"metrics": {
+				"minimumSize": [
+					16,
+					32
+				]
+			}
+		},
+		"scroll_area": {
+			"recipe": "slot_group",
+			"material": "stone_blue",
+			"slice": [
+				16,
+				16,
+				16,
+				16
+			]
+		},
+		"tab_bar": {
+			"recipe": "tab",
+			"material": "stone_navy",
+			"variant": "inactive",
+			"states": {
+				"hover": {
+					"material": "stone_deep",
+					"variant": "active"
+				}
+			},
+			"metrics": {
+				"minimumSize": [
+					96,
+					32
+				]
+			}
+		},
+		"tab_page": {
+			"recipe": "panel",
+			"material": "stone_blue",
+			"slice": [
+				12,
+				12,
+				12,
+				12
+			]
+		},
+		"tab_widget": {
+			"recipe": "tab_widget",
+			"material": "stone_deep",
+			"variant": "active"
+		},
+		"table_view": {
+			"recipe": "frame_text",
+			"material": "stone_blue",
+			"slice": [
+				14,
+				14,
+				14,
+				14
+			]
+		},
+		"table_header": {
+			"recipe": "title_plate",
+			"material": "stone_deep",
+			"slice": [
+				10,
+				10,
+				10,
+				10
 			]
 		},
 		"window_title_bar": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						30,
-						14,
-						30,
-						14
-					],
-					"part": "title_plate"
-				}
+			"recipe": "title_plate",
+			"material": "stone_deep",
+			"slice": [
+				30,
+				14,
+				30,
+				14
 			],
 			"text": {
 				"face": "Vinque",
@@ -257,350 +485,45 @@
 			}
 		},
 		"tool_tip": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						10,
-						10,
-						10,
-						10
-					],
-					"part": "bar"
-				}
+			"recipe": "bar",
+			"material": "stone_blue",
+			"slice": [
+				10,
+				10,
+				10,
+				10
 			],
 			"text": {
 				"face": "Vinque",
 				"size": 18,
 				"colour": "#d8c98a"
 			}
+		}
+	},
+	"assets": {
+		"slot": {
+			"recipe": "slot",
+			"material": "stone_rim"
 		},
-		"radio_button": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"part": "radio_empty"
-				},
-				{
-					"states": [
-						"clicked"
-					],
-					"atlas": "PROC",
-					"part": "radio_checked"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					24,
-					24
-				]
-			}
+		"parchment": {
+			"recipe": "parchment",
+			"material": "parchment"
 		},
-		"scroll_track": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						8,
-						8,
-						8,
-						8
-					],
-					"part": "scroll_track"
-				}
+		"button_disabled": {
+			"recipe": "button",
+			"material": "stone_grey",
+			"variant": "disabled",
+			"slice": [
+				12,
+				12,
+				12,
+				12
 			]
 		},
-		"scroll_thumb": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"part": "scroll_thumb"
-				},
-				{
-					"states": [
-						"hover"
-					],
-					"atlas": "PROC",
-					"part": "scroll_thumb",
-					"tint": "#ffffff"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					16,
-					32
-				]
-			}
-		},
-		"tab_bar": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"part": "tab_inactive"
-				},
-				{
-					"states": [
-						"hover"
-					],
-					"atlas": "PROC",
-					"part": "tab_active"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					96,
-					32
-				]
-			}
-		},
-		"tab_page": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "panel"
-				}
-			]
-		},
-		"combo_box": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						13,
-						13,
-						13,
-						13
-					],
-					"part": "bar"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					160,
-					36
-				]
-			}
-		},
-		"spin_box": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						10,
-						10,
-						10,
-						10
-					],
-					"part": "bar"
-				},
-				{
-					"states": [
-						"hover"
-					],
-					"atlas": "PROC",
-					"part": "arrow_up"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					120,
-					36
-				]
-			}
-		},
-		"dial": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"part": "slider_thumb"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					32,
-					32
-				]
-			}
-		},
-		"tool_button": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"slice": [
-						10,
-						10,
-						10,
-						10
-					],
-					"part": "gem_tile"
-				},
-				{
-					"states": [
-						"hover"
-					],
-					"atlas": "PROC",
-					"slice": [
-						10,
-						10,
-						10,
-						10
-					],
-					"part": "button_hover"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					40,
-					40
-				]
-			}
-		},
-		"table_view": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						14,
-						14,
-						14,
-						14
-					],
-					"part": "frame_text"
-				}
-			]
-		},
-		"table_header": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						10,
-						10,
-						10,
-						10
-					],
-					"part": "title_plate"
-				}
-			]
-		},
-		"window_border": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						16,
-						16,
-						16,
-						16
-					],
-					"part": "border_strip"
-				}
-			]
-		},
-		"window_background": {
-			"skins": [
-				{
-					"atlas": "PROC",
-					"slice": [
-						16,
-						16,
-						16,
-						16
-					],
-					"part": "panel"
-				}
-			]
-		},
-		"tick_box": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"part": "checkbox_empty"
-				},
-				{
-					"states": [
-						"clicked"
-					],
-					"atlas": "PROC",
-					"part": "checkbox_checked"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					20,
-					20
-				]
-			}
-		},
-		"push_button": {
-			"skins": [
-				{
-					"states": [
-						"idle"
-					],
-					"atlas": "PROC",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "button_idle"
-				},
-				{
-					"states": [
-						"hover"
-					],
-					"atlas": "PROC",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "button_hover"
-				},
-				{
-					"states": [
-						"pressed"
-					],
-					"atlas": "PROC",
-					"slice": [
-						12,
-						12,
-						12,
-						12
-					],
-					"part": "button_pressed"
-				}
-			],
-			"metrics": {
-				"minimumSize": [
-					96,
-					32
-				]
-			}
+		"arrow_down": {
+			"recipe": "arrow",
+			"material": "steel",
+			"variant": "down"
 		}
 	},
 	"roles": {

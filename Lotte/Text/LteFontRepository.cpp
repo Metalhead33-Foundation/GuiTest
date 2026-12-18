@@ -1,4 +1,5 @@
 #include "LteFontRepository.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <cctype>
 #include <limits>
@@ -26,7 +27,7 @@ std::string FontRepository::normalize(std::string_view name)
 		if (std::isspace(value)) {
 			continue;
 		}
-		result.push_back(static_cast<char>(std::tolower(value)));
+		result.push_back(Elv::Util::asciiLowerChar(character));
 	}
 	return result;
 }

@@ -50,8 +50,8 @@
 #include <Lotte/Gui/Controls/LteButton.hpp>
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvFixedPoint.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Math/ElvFixedPoint.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -99,6 +99,8 @@ public:
 	 * @return False when nothing could be parsed; the model's value is then unchanged.
 	 */
 	virtual bool parse(std::string_view text, int radix) = 0;
+	/** @brief True when the domain has a fractional part (a decimal point is meaningful). */
+	[[nodiscard]] virtual bool allowsFraction() const noexcept { return false; }
 };
 
 /** @brief Shared-ownership handle of a @ref Lotte::Gui::SpinBoxValue. */
@@ -159,6 +161,13 @@ public:
 	void stepDown();
 	///@}
 
+	/// @name Accessibility
+	///@{
+	AccessibleRole accessibleRole() const noexcept override;
+	AccessibleInfo accessibleInfo() const override;
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Input and digits
 	///@{
 	/** @brief The numeric base used to format and parse the text (`10` or `16`). */
@@ -194,6 +203,8 @@ public:
 	/** @brief Forwards the click to the part under @p offset. */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
+	/** @brief Finds the editor or a step button under a widget-local point. */
+	Lotte::Gui::Widget* focusTargetAt(const glm::fvec2& point) override;
 	/** @brief Lays the parts out; they draw themselves through the render list. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Yields the editor, the up button and the down button, in that order. */
@@ -214,6 +225,8 @@ private:
 	void commit(double candidate);
 	/** @brief Parses the field's text into the value. */
 	void commitFromEditor();
+	/** @brief Installs the candidate filter that matches the radix and domain. */
+	void updateEditorFilter();
 	/** @brief Rewrites the field's text from the model. */
 	void refreshEditor();
 	/** @brief Whether the editor is currently typing (guards against feedback). */

@@ -1,0 +1,12 @@
+{
+    "//": "Procedural material compute capture: enable [Graphics] bProceduralMaterial=true (and optionally sProceduralRecipe) in overwrite/config.ini, start the scene, wait for the real ready transition, capture and quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/procedural_material.json --out /tmp/procedural",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "wait": 4 },
+        { "frame": "procedural_material" },
+        { "quit": true }
+    ]
+}

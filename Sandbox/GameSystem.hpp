@@ -19,7 +19,11 @@
 #include <string>
 #include <vector>
 #include "Headless.hpp"
+#include "RenderSurfaceView.hpp"
 #include "SceneView.hpp"
+#include "GltfSceneView.hpp"
+#include <Lotte/Gui/Controls/LteGroupBox.hpp>
+#include <Lotte/Gui/Controls/LteLoadingScreen.hpp>
 
 namespace JS {
 class Core;
@@ -115,12 +119,17 @@ private:
 	/** @brief Records GUI geometry into the context's dispatcher. */
 	std::unique_ptr<Lotte::Gui::KaldiGuiRenderer> guiRenderer;
 	/**
-	 * @brief The theme the script's widgets are drawn through, or null.
+	 * @brief The data theme the appearance wrapper delegates to; must outlive @ref theme.
 	 *
 	 * Declared before the scene so it is destroyed *after* the widgets: a widget only
 	 * borrows the theme (it queries it every frame), so the theme must outlive them.
 	 */
-	std::unique_ptr<Lotte::Gui::DefinitionTheme> theme;
+	std::unique_ptr<Lotte::Gui::DefinitionTheme> definitionTheme;
+	/**
+	 * @brief The appearance wrapper the scene and the script ask for text and metrics; must be
+	 * destroyed before @ref definitionTheme, which it references.
+	 */
+	std::unique_ptr<Lotte::Gui::Theme> theme;
 	/**
 	 * @brief Widgets and textures the script created, or null without graphics.
 	 *
@@ -202,6 +211,8 @@ private:
 	std::string describeGuiState() const;
 	/** @brief Writes @ref describeGuiState() to `<out>/<name>.json`. */
 	void writeGuiState(const std::string& name) const;
+	/** @brief Writes `config.ini` through the PhysFS-backed I/O system (headless exit path). */
+	void writeConfiguration();
 	/** @brief Captures the window to `<out>/<name>.png` when the backend allows it. */
 	void captureFrame(const std::string& name);
 
@@ -213,6 +224,12 @@ private:
 	std::size_t headlessCursor = 0;
 	/** @brief Frames still to skip before the next step is applied. */
 	int headlessWait = 0;
+	/** @brief True while a `waitScene` step is blocked on the scene state. */
+	bool headlessWaitingForScene = false;
+	/** @brief Frames spent in the current `waitScene` step. */
+	int headlessSceneWaitFrames = 0;
+	/** @brief Frame budget of the current `waitScene`; zero means no finite budget. */
+	int headlessSceneWaitLimit = 0;
 	/** @brief Name of the frame to capture, or empty. */
 	std::string pendingCapture;
 	/** @brief Size the swapchain should be rebuilt at before the next frame, or zero. */
@@ -221,13 +238,28 @@ private:
 	int pendingCaptureDelay = 0;
 
 	/** @brief What the demonstration level view is doing. */
-	enum class SceneState : std::uint8_t { None, Playing };
-	/// @brief The state of the demonstration view. */
+	enum class SceneState : std::uint8_t { None, Loading, Playing, Paused };
+	/// @brief The state of the demonstration view.
 	SceneState sceneState = SceneState::None;
-	/// @brief The status line shown while the scene is open. */
+	/// @brief The status line shown while the scene is open.
 	std::string sceneStatus;
-	/// @brief The 3D scene, once "New Game" opened one. */
-	std::unique_ptr<Sandbox::SceneView> sceneView;
+	/// @brief The scene list discovered from the mounted glTF-Sample-Assets tree, Sponza first.
+	std::vector<Sandbox::GltfSceneView::SceneDescription> scenes_;
+	/// @brief Names mirrored into `ScriptHost::sceneNames` for the selector.
+	std::vector<std::string> sceneNames_;
+	/// @brief Display name of the currently selected/loading scene.
+	std::string sceneTitle_ = "Sponza Demo";
+	/// @brief A small offscreen scene used by the F3 nested-surface demo.
+	std::shared_ptr<Lotte::Gfx::RenderSurface> nestedScene;
+	/// @brief The GUI view that presents @ref nestedScene.
+	std::shared_ptr<Sandbox::RenderSurfaceView> nestedView;
+	/// @brief The panel that frames @ref nestedView; hiding it hides the whole demo.
+	std::shared_ptr<Lotte::Gui::GroupBox> nestedPanel;
+
+	/// @brief The 3D scene, once "New Game" opened one.
+	std::unique_ptr<Sandbox::GltfSceneView> sceneView;
+	/// @brief The modal cover shown while @ref sceneView loads.
+	std::shared_ptr<Lotte::Gui::LoadingScreen> loadingScreen;
 	/// @brief Movement keys held this frame (scancodes, so the binding follows the keys). */
 	bool levelForward = false;
 	/// @brief See @ref levelForward. */
@@ -243,10 +275,48 @@ private:
 	/// @brief Shift held: the camera moves faster. */
 	bool levelFast = false;
 
-	/** @brief Opens the empty 3D scene and hands it the camera controls. */
-	void startScene();
+	/** @brief FPS accumulator: time and frames since the last display update. */
+	float fpsWindowSeconds_ = 0.0f;
+	/// @brief Last displayed frames per second; starts at zero before the first window closes.
+	float fpsDisplay_ = 0.0f;
+	/// @brief Laid-out HUD text, rendered alongside @ref sampleLayout.
+	Lotte::Text::TextLayout fpsLayout_;
+	/// @brief Window pixel size @ref fpsLayout_ was positioned for.
+	glm::uvec2 fpsLayoutPixels_ = glm::uvec2(0u);
+	/// @brief True when the FPS caption or its position must be laid out again.
+	bool fpsLayoutDirty_ = true;
+
+	/** @brief Opens the selected scene and hands it the camera controls. */
+	bool startScene(const std::string& sceneName);
 	/** @brief Leaves the scene and clears its status text. */
 	void stopScene();
+	/** @brief Parks the running scene behind the menu; Continue resumes it. */
+	void pauseScene();
+	/** @brief Returns from the menu to the parked scene. */
+	bool resumeScene();
+	/** @brief Rebuilds the top-right FPS text layout. */
+	void rebuildFpsLayout();
+	/** @brief Creates and installs the modal loading cover. */
+	void showLoadingScreen();
+	/** @brief Removes and drops the loading cover. */
+	void hideLoadingScreen();
+	/** @brief Copies the current scene progress into the loading cover. */
+	void updateLoadingScreen();
+	/**
+	 * @brief Renders and presents the full-window 3D surface before the GUI paint pass.
+	 *
+	 * This is the root-composition placement, not a widget: the scene keeps its own target and
+	 * depth, the shell restores the window/depth state, and the GUI tree paints over the image.
+	 */
+	void renderRootSurface();
+	/** @brief Creates the nested scene/panel once, on first use. */
+	void ensureNestedPreview();
+	/** @brief Shows or hides the F3 nested-surface demo. */
+	void toggleNestedPreview();
+	/** @brief Prepares the visible nested surface before the GUI paint pass. */
+	void renderNestedSurface();
+	/** @brief Rebinds the window and disables depth after a surface pass. */
+	void restoreInterfaceState();
 	/** @brief Puts @ref sceneStatus on screen through the rich-text path, if a font exists. */
 	void showSceneStatus();
 public:

@@ -1,6 +1,6 @@
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -106,6 +106,23 @@ std::uint16_t halve(std::uint16_t value) noexcept
 
 glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) noexcept
 {
+	// The physical variant divides by the luminance-weighted exponent so a very bright
+	// source does not dominate the bloom by its raw value; the default keeps the classic
+	// thresholded soft-knee contract pinned by `[bloom]`.
+	if (settings.physical) {
+		const float brightness = std::max({ hdr.x, hdr.y, hdr.z });
+		if (brightness <= settings.threshold) return glm::fvec3(0.0f);
+		const float knee = std::max(settings.softKnee, 0.0f);
+		float contribution = brightness - settings.threshold;
+		if (knee > 0.0f) {
+			float soft = std::clamp(brightness - settings.threshold + knee,
+						0.0f, 2.0f * knee);
+			soft = soft * soft / (4.0f * knee + 1e-5f);
+			contribution = std::max(soft, contribution);
+		}
+		const float luma = std::max(glm::dot(hdr, glm::fvec3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+		return hdr * (contribution / brightness / std::sqrt(luma));
+	}
 	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
 	const float brightness = std::max(colour.r, std::max(colour.g, colour.b));
 	if (brightness <= settings.threshold) {
@@ -272,6 +289,65 @@ glm::fvec3 smaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std
 	return glm::mix(centre, partner, weight);
 }
 
+glm::fvec3 fxaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std::uint32_t height,
+					   std::uint32_t x, std::uint32_t y, const FxaaSettings& settings) noexcept
+{
+	if (width == 0 || height == 0 || ldr.size() < std::size_t(width) * height) {
+		return glm::fvec3(0.0f);
+	}
+	const auto at = [&](int dx, int dy) {
+		const int cx = std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(width) - 1);
+		const int cy = std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(height) - 1);
+		return ldr[std::size_t(cy) * width + std::size_t(cx)];
+	};
+	const glm::fvec3 centre = at(0, 0);
+	const glm::fvec3 north = at(0, -1);
+	const glm::fvec3 south = at(0, 1);
+	const glm::fvec3 east = at(1, 0);
+	const glm::fvec3 west = at(-1, 0);
+	const float lumaCentre = luminance(centre);
+	const float lumaNorth = luminance(north);
+	const float lumaSouth = luminance(south);
+	const float lumaEast = luminance(east);
+	const float lumaWest = luminance(west);
+	const float minimum =
+		std::min(lumaCentre, std::min(std::min(lumaNorth, lumaSouth), std::min(lumaEast, lumaWest)));
+	const float maximum =
+		std::max(lumaCentre, std::max(std::max(lumaNorth, lumaSouth), std::max(lumaEast, lumaWest)));
+	const float range = maximum - minimum;
+	if (range <= std::max(settings.thresholdMin, maximum * settings.threshold)) {
+		return centre;
+	}
+	const float horizontalGradient = std::abs(lumaWest + lumaEast - 2.0f * lumaCentre);
+	const float verticalGradient = std::abs(lumaNorth + lumaSouth - 2.0f * lumaCentre);
+	glm::fvec3 partner = centre;
+	float difference = 0.0f;
+	if (horizontalGradient >= verticalGradient) {
+		const float westDifference = std::abs(lumaWest - lumaCentre);
+		const float eastDifference = std::abs(lumaEast - lumaCentre);
+		if (westDifference >= eastDifference) {
+			partner = west;
+			difference = westDifference;
+		} else {
+			partner = east;
+			difference = eastDifference;
+		}
+	} else {
+		const float northDifference = std::abs(lumaNorth - lumaCentre);
+		const float southDifference = std::abs(lumaSouth - lumaCentre);
+		if (northDifference >= southDifference) {
+			partner = north;
+			difference = northDifference;
+		} else {
+			partner = south;
+			difference = southDifference;
+		}
+	}
+	const float weight = std::clamp(difference / range, 0.0f, 1.0f) *
+						 std::clamp(settings.maxBlend, 0.0f, 0.5f);
+	return glm::mix(centre, partner, weight);
+}
+
 
 /**
  * @brief The heap block the three create commands keep pointers into until submission.
@@ -377,6 +453,7 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 									  1.0f / static_cast<float>(levelHeight));
 		block->threshold = settings.threshold;
 		block->softKnee = settings.softKnee;
+		block->padding[0] = settings.physical ? 1.0f : 0.0f;
 		block->weight = kCombineWeight;
 		pass.bufferData_[level] = block;
 		pass.buffers_[level] = factory.createBuffer(
@@ -385,6 +462,20 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 		levelWidth = description.width;
 		levelHeight = description.height;
 	}
+	// The final composite is at the scene's extent, not level 0's half extent: the tonemap and AA
+	// stages both expect a full-resolution image.
+	RenderTargetDescription composite;
+	composite.width = width;
+	composite.height = height;
+	composite.colorFormat = Kld::TextureFormat::RGBA16F;
+	composite.depth = false;
+	composite.sampleable = true;
+	pass.composite_ = RenderTarget::create(factory, composite);
+	pass.compositeData_ = std::make_shared<BloomUniforms>();
+	pass.compositeData_->weight = std::clamp(settings.intensity, 0.0f, 1.0f);
+	pass.compositeBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
+		pass.compositeData_.get(), pass.compositeData_);
 	return pass;
 }
 
@@ -448,14 +539,33 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 		recordLevel(level - 1, 2, accumulator, downPoly_[level - 1].colorImage().id());
 		accumulator = upPoly_[level - 1].colorImage().id();
 	}
-	bloomTexture_ = accumulator;
+	// The mip chain is the bright contribution only. Add it back to the scene at the configured
+	// intensity, in a full-resolution target, so the tonemap sees the complete radiance image.
+	{
+		CommandBuffer& commands = factory_->commands();
+		RenderPassScope pass = composite_.beginPass(commands);
+		setTargetViewport(commands, composite_, factory_->conventions());
+		commands.push({ Kld::Opcode::BindPipeline,
+			{ .opBindPipeline = { combinePipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 1, accumulator, Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindSampler,
+			{ .opBindSampler = { 0, sampler_.id() } } });
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 0, compositeBuffer_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(BloomUniforms)) } } });
+		recordFullscreenDraw(commands);
+	}
+	bloomTexture_ = composite_.colorImage().id();
 	return bloomTexture_;
 }
 
 namespace {
 
 /// @brief The heap block `SmaaPass`'s create command keeps pointers into until submission.
-struct SmaaLayout {
+struct AntiAliasLayout {
 	std::array<Kld::SampledTextureBindingLayout, 1> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
@@ -490,7 +600,7 @@ SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.width_ = width;
 	pass.height_ = height;
 
-	auto layout = std::make_shared<SmaaLayout>();
+	auto layout = std::make_shared<AntiAliasLayout>();
 	layout->binding.sampledTextures = layout->textures.data();
 	layout->binding.sampledTextureCount = 1;
 	layout->binding.samplers = layout->samplers.data();
@@ -538,6 +648,70 @@ void SmaaPass::record(Kld::HandleId source)
 	recordFullscreenDraw(commands);
 }
 
+FxaaPass::FxaaPass() = default;
+FxaaPass::~FxaaPass() = default;
+FxaaPass::FxaaPass(FxaaPass&&) noexcept = default;
+FxaaPass& FxaaPass::operator=(FxaaPass&&) noexcept = default;
+
+FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::uint16_t height,
+						  const FxaaSettings& settings, ClipSpaceConventions conventions)
+{
+	if (width == 0 || height == 0) {
+		throw std::invalid_argument("FxaaPass: the source extent is zero");
+	}
+	FxaaPass pass;
+	pass.factory_ = &factory;
+	pass.settings_ = settings;
+	pass.conventions_ = conventions;
+
+	auto layout = std::make_shared<AntiAliasLayout>();
+	layout->binding.sampledTextures = layout->textures.data();
+	layout->binding.sampledTextureCount = 1;
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = 1;
+	layout->binding.uniformBuffers = layout->uniforms.data();
+	layout->binding.uniformBufferCount = 1;
+
+	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
+	const EmbeddedShader& fragment = embeddedShader("fxaa.resolve");
+	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
+	layout->binaries[1] =
+		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	factory.retain(layout);
+
+	pass.pipeline_ = factory.createPipeline("LotteFxaaResolve", layout->binaries.data(), 2, nullptr,
+											&layout->binding);
+	pass.sampler_ =
+		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
+
+	pass.uniformData_ = std::make_shared<Uniforms>();
+	pass.uniformData_->texelSize =
+		glm::fvec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
+	pass.uniformData_->threshold = settings.threshold;
+	pass.uniformData_->thresholdMin = settings.thresholdMin;
+	pass.uniformData_->maxBlend = std::clamp(settings.maxBlend, 0.0f, 0.5f);
+	pass.uniformData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
+										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
+										  pass.uniformData_);
+	return pass;
+}
+
+void FxaaPass::record(Kld::HandleId source)
+{
+	if (!isValid() || factory_ == nullptr) {
+		throw std::logic_error("FxaaPass: the pass is invalid");
+	}
+	CommandBuffer& commands = factory_->commands();
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	recordFullscreenDraw(commands);
+}
 
 HdrChain::HdrChain() = default;
 HdrChain::~HdrChain() = default;
@@ -563,8 +737,47 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.depth = true;
 	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	scene.sampleable = true;
-	scene.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
+	// Attachment 0 is colour, 1 geometric normal, 2 ambient-only, 3 the transmission record and 4
+	// the volume attenuation record. The AO and transmission stages are optional but the MRT layout
+	// is fixed so the forward shader has one variant.
+	scene.extraColorFormats = { Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F,
+		Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F };
+	scene.extraClearColors = { glm::fvec4(0.0f), glm::fvec4(0.0f), glm::fvec4(0.0f),
+		glm::fvec4(0.0f) };
 	chain.scene_ = RenderTarget::create(factory, scene);
+	if (description.aoEnabled) {
+		RenderTargetDescription ao;
+		ao.width = description.width;
+		ao.height = description.height;
+		ao.colorFormat = Kld::TextureFormat::RGBA16F;
+		ao.depth = false;
+		ao.sampleable = true;
+		chain.ssaoTarget_ = RenderTarget::create(factory, ao);
+		chain.ssao_ = SsaoPass::create(factory, chain.conventions_);
+	}
+	if (description.transmissionEnabled) {
+		RenderTargetDescription transmissionSurface;
+		transmissionSurface.width = description.width;
+		transmissionSurface.height = description.height;
+		transmissionSurface.colorFormat = Kld::TextureFormat::RGBA16F;
+		transmissionSurface.depth = true;
+		transmissionSurface.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
+		transmissionSurface.sampleable = true;
+		transmissionSurface.extraColorFormats = { Kld::TextureFormat::RGBA16F,
+			Kld::TextureFormat::RGBA16F, Kld::TextureFormat::RGBA16F,
+			Kld::TextureFormat::RGBA16F };
+		transmissionSurface.extraClearColors = { glm::fvec4(0.0f), glm::fvec4(0.0f),
+			glm::fvec4(0.0f), glm::fvec4(0.0f) };
+		chain.transmissionSurface_ = RenderTarget::create(factory, transmissionSurface);
+		RenderTargetDescription transmission;
+		transmission.width = description.width;
+		transmission.height = description.height;
+		transmission.colorFormat = Kld::TextureFormat::RGBA16F;
+		transmission.depth = false;
+		transmission.sampleable = true;
+		chain.transmissionTarget_ = RenderTarget::create(factory, transmission);
+		chain.transmission_ = TransmissionPass::create(factory, chain.conventions_);
+	}
 
 	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
 	// to read: the tonemap writes it, the resolve samples it, and nothing else touches it.
@@ -576,15 +789,45 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	ldr.sampleable = true;
 	chain.ldr_ = RenderTarget::create(factory, ldr);
 
+	if (description.fog.enabled) {
+		RenderTargetDescription fog;
+		fog.width = description.width;
+		fog.height = description.height;
+		fog.colorFormat = Kld::TextureFormat::RGBA16F;
+		fog.depth = false;
+		fog.sampleable = true;
+		chain.fogTarget_ = RenderTarget::create(factory, fog);
+		chain.fog_ = FroxelFogPass::create(factory, chain.conventions_);
+	}
+	if (description.taa.enabled) {
+		chain.taa_ = TaaPass::create(factory, description.width, description.height,
+			description.taa, chain.conventions_);
+	}
+	if (description.wboitEnabled) {
+		chain.wboit_ = WboitPass::create(factory, description.width, description.height,
+			chain.conventions_);
+	}
+	if (description.dofEnabled) {
+		chain.dof_ = DofPass::create(factory, description.width, description.height,
+			description.dof, chain.conventions_);
+	}
+	if (description.motionBlurEnabled) {
+		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
+			description.motionBlur, chain.conventions_);
+	}
 	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
 									 description.bloom);
 	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
 	chain.smaa_ = SmaaPass::create(factory, description.width, description.height,
 								   description.smaa, chain.conventions_);
+	chain.fxaa_ = FxaaPass::create(factory, description.width, description.height,
+								   description.fxaa, chain.conventions_);
 	return chain;
 }
 
-void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut)
+void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
+	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
+	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -594,23 +837,105 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	}
 	CommandBuffer& commands = factory_->commands();
 
-	// 1. Bloom, from the scene's colour image. Every level is its own pass, so the chain is a graph
-	//    of passes rather than one shader - which is what `buildPlan` describes.
-	const Kld::HandleId bloom = bloom_.record(scene_.colorImage().id());
+	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
+	// scene target itself stays untouched because a pass may not sample the image it writes.
+	Kld::HandleId sceneColour = scene_.colorImage().id();
+	if (description_.aoEnabled && ssao_.isValid() && ssaoTarget_.isValid()
+		&& inverseViewProjection != glm::mat4(1.0f)) {
+		{
+			RenderPassScope pass = ssaoTarget_.beginPass(commands);
+			setTargetViewport(commands, ssaoTarget_, conventions_);
+			ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+				scene_.colorImage(1).id(), scene_.colorImage(2).id(), inverseViewProjection,
+				description_.ao, ssaoTarget_.width(), ssaoTarget_.height());
+		}
+		sceneColour = ssaoTarget_.colorImage().id();
+	}
 
-	// 2. Tonemap + exposure + the CLUT, into the LDR intermediate. The grading pass records no pass
-	//    bracket of its own (`GFX/LteColorGrading.hpp`), so the chain opens it.
+	// 0b. Optional bounded screen-space transmission/refraction resolve. It reads the scene
+	// colour, depth, geometric normal and the two forward MRT records and writes a separate
+	// resolved scene-colour target (a pass may not sample the image it writes).
+	if (description_.transmissionEnabled && transmission_.isValid() && transmissionTarget_.isValid()) {
+		{
+			RenderPassScope pass = transmissionTarget_.beginPass(commands);
+			setTargetViewport(commands, transmissionTarget_, conventions_);
+			transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+				transmissionSurface_.colorImage().id(),
+				transmissionSurface_.depthImage().id(),
+				transmissionSurface_.colorImage(1).id(),
+				transmissionSurface_.colorImage(3).id(),
+				transmissionSurface_.colorImage(4).id(),
+				inverseViewProjection, cameraPosition,
+				description_.transmission, transmissionTarget_.width(),
+				transmissionTarget_.height());
+		}
+		sceneColour = transmissionTarget_.colorImage().id();
+	}
+
+	// 0b1. Optional weighted-blended OIT resolve. The caller fills the pass-owned accumulation
+	// and revealage targets with transparent draws; this composites them over the opaque scene.
+	if (description_.wboitEnabled && wboit_.isValid()) {
+		wboit_.record(sceneColour);
+		sceneColour = wboit_.resultImage();
+	}
+
+	// 0b2. Optional bounded fog composite. It writes a separate scene target so the pass never
+	// samples the image it writes; the fogged colour feeds TAA and bloom.
+	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid()) {
+		{
+			RenderPassScope pass = fogTarget_.beginPass(commands);
+			setTargetViewport(commands, fogTarget_, conventions_);
+			fog_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
+				cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height());
+		}
+		sceneColour = fogTarget_.colorImage().id();
+	}
+
+	// 0c. Optional temporal resolve. It sits before bloom so hashed-alpha and stochastic
+	// screen-space noise are filtered before the bright pass sees them.
+	if (description_.taa.enabled && taa_.isValid()) {
+		taa_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
+			previousViewProjection);
+		sceneColour = taa_.resultImage();
+	}
+	if (description_.dofEnabled && dof_.isValid()) {
+		dof_.record(sceneColour, scene_.depthImage().id());
+		sceneColour = dof_.resultImage();
+	}
+	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityTexture != 0) {
+		motionBlur_.record(sceneColour, velocityTexture);
+		sceneColour = motionBlur_.resultImage();
+	}
+
+	// 1. Bloom, from the (possibly AO-modulated, transmission-resolved and temporally resolved)
+	//    scene colour image.
+	//    Every level is its own pass, so the chain is a graph of passes rather than one shader -
+	//    which is what `buildPlan` describes.
+	const Kld::HandleId bloom = bloom_.record(sceneColour);
+
+	// 2. Tonemap + exposure + the CLUT. The grading pass records no pass bracket of its own
+	//    (`GFX/LteColorGrading.hpp`), so the chain opens it. With no AA selected the composite
+	//    writes the caller's target directly; otherwise it writes the LDR intermediate.
+	if (description_.antialias == AntialiasMode::None) {
+		RenderPassScope pass = output.beginPass(commands);
+		setTargetViewport(commands, output, conventions_);
+		grade_.record(bloom, grade, lut);
+		return;
+	}
 	{
 		RenderPassScope pass = ldr_.beginPass(commands);
 		setTargetViewport(commands, ldr_, conventions_);
 		grade_.record(bloom, grade, lut);
 	}
 
-	// 3. The AA resolve, into the caller's target.
+	// 3. The selected AA resolve, into the caller's target.
 	{
 		RenderPassScope pass = output.beginPass(commands);
 		setTargetViewport(commands, output, conventions_);
-		smaa_.record(ldr_.colorImage().id());
+		if (description_.antialias == AntialiasMode::Fxaa)
+			fxaa_.record(ldr_.colorImage().id());
+		else
+			smaa_.record(ldr_.colorImage().id());
 	}
 }
 
@@ -639,11 +964,15 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	bloomResource.bytes = levelBytes;
 	const FrameGraphResourceId bloomId = graph.declareResource(bloomResource);
 
-	FrameGraphResourceDesc ldr;
-	ldr.name = "ldr";
-	ldr.kind = FrameGraphResourceKind::RenderTarget;
-	ldr.bytes = ldrBytes;
-	const FrameGraphResourceId ldrId = graph.declareResource(ldr);
+	const bool hasAntialias = description_.antialias != AntialiasMode::None;
+	FrameGraphResourceId ldrId {};
+	if (hasAntialias) {
+		FrameGraphResourceDesc ldr;
+		ldr.name = "ldr";
+		ldr.kind = FrameGraphResourceKind::RenderTarget;
+		ldr.bytes = ldrBytes;
+		ldrId = graph.declareResource(ldr);
+	}
 
 	FrameGraphResourceDesc output;
 	output.name = "output";
@@ -657,26 +986,113 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	scenePass.writes = { sceneId };
 	graph.addPass(scenePass);
 
+	FrameGraphResourceId transmissionId = sceneId;
+	if (description_.transmissionEnabled) {
+		FrameGraphResourceDesc transmission;
+		transmission.name = "transmission";
+		transmission.kind = FrameGraphResourceKind::RenderTarget;
+		transmission.bytes = sceneBytes;
+		transmissionId = graph.declareResource(transmission);
+		FrameGraphPassDesc transmissionPass;
+		transmissionPass.name = "transmission";
+		transmissionPass.reads = { sceneId };
+		transmissionPass.writes = { transmissionId };
+		graph.addPass(transmissionPass);
+	}
+
+	FrameGraphResourceId sceneColourId = transmissionId;
+	if (description_.wboitEnabled) {
+		FrameGraphResourceDesc wboit;
+		wboit.name = "wboit";
+		wboit.kind = FrameGraphResourceKind::RenderTarget;
+		wboit.bytes = sceneBytes;
+		const FrameGraphResourceId wboitId = graph.declareResource(wboit);
+		FrameGraphPassDesc wboitPass;
+		wboitPass.name = "wboit";
+		wboitPass.reads = { sceneColourId };
+		wboitPass.writes = { wboitId };
+		graph.addPass(wboitPass);
+		sceneColourId = wboitId;
+	}
+	if (description_.fog.enabled) {
+		FrameGraphResourceDesc fog;
+		fog.name = "fog";
+		fog.kind = FrameGraphResourceKind::RenderTarget;
+		fog.bytes = sceneBytes;
+		const FrameGraphResourceId fogId = graph.declareResource(fog);
+		FrameGraphPassDesc fogPass;
+		fogPass.name = "fog";
+		fogPass.reads = { sceneColourId };
+		fogPass.writes = { fogId };
+		graph.addPass(fogPass);
+		sceneColourId = fogId;
+	}
+
+	FrameGraphResourceId bloomInputId = sceneColourId;
+	if (description_.taa.enabled) {
+		FrameGraphResourceDesc taa;
+		taa.name = "taa";
+		taa.kind = FrameGraphResourceKind::RenderTarget;
+		taa.bytes = sceneBytes;
+		const FrameGraphResourceId taaId = graph.declareResource(taa);
+		FrameGraphPassDesc taaPass;
+		taaPass.name = "taa";
+		taaPass.reads = { sceneColourId };
+		taaPass.writes = { taaId };
+		graph.addPass(taaPass);
+		bloomInputId = taaId;
+	}
+	if (description_.dofEnabled) {
+		FrameGraphResourceDesc dof;
+		dof.name = "dof";
+		dof.kind = FrameGraphResourceKind::RenderTarget;
+		dof.bytes = sceneBytes;
+		const FrameGraphResourceId dofId = graph.declareResource(dof);
+		FrameGraphPassDesc dofPass;
+		dofPass.name = "dof";
+		dofPass.reads = { bloomInputId };
+		dofPass.writes = { dofId };
+		graph.addPass(dofPass);
+		bloomInputId = dofId;
+	}
+	if (description_.motionBlurEnabled) {
+		FrameGraphResourceDesc motionBlur;
+		motionBlur.name = "motionblur";
+		motionBlur.kind = FrameGraphResourceKind::RenderTarget;
+		motionBlur.bytes = sceneBytes;
+		const FrameGraphResourceId motionBlurId = graph.declareResource(motionBlur);
+		FrameGraphPassDesc motionBlurPass;
+		motionBlurPass.name = "motionblur";
+		motionBlurPass.reads = { bloomInputId };
+		motionBlurPass.writes = { motionBlurId };
+		graph.addPass(motionBlurPass);
+		bloomInputId = motionBlurId;
+	}
+
 	FrameGraphPassDesc bloomPass;
 	bloomPass.name = "bloom";
-	bloomPass.reads = { sceneId };
+	bloomPass.reads = { bloomInputId };
 	bloomPass.writes = { bloomId };
 	graph.addPass(bloomPass);
 
 	FrameGraphPassDesc tonemapPass;
 	tonemapPass.name = "tonemap";
 	tonemapPass.reads = { bloomId };
-	tonemapPass.writes = { ldrId };
+	tonemapPass.writes = { hasAntialias ? ldrId : outputId };
+	if (!hasAntialias)
+		tonemapPass.sideEffects = true;
 	graph.addPass(tonemapPass);
 
-	FrameGraphPassDesc smaaPass;
-	smaaPass.name = "smaa";
-	smaaPass.reads = { ldrId };
-	smaaPass.writes = { outputId };
-	// The resolve writes what is presented, so it is a cull root even before the caller names an
-	// external resource it does not own.
-	smaaPass.sideEffects = true;
-	graph.addPass(smaaPass);
+	if (hasAntialias) {
+		FrameGraphPassDesc aaPass;
+		aaPass.name = description_.antialias == AntialiasMode::Fxaa ? "fxaa" : "smaa";
+		aaPass.reads = { ldrId };
+		aaPass.writes = { outputId };
+		// The resolve writes what is presented, so it is a cull root even before the caller names
+		// an external resource it does not own.
+		aaPass.sideEffects = true;
+		graph.addPass(aaPass);
+	}
 
 	graph.compile();
 }

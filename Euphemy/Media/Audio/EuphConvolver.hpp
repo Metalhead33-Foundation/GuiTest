@@ -11,7 +11,7 @@
 
 #include <Euphemy/Config/EuphLib.hpp>
 #include <Euphemy/Media/Audio/EuphAudioIterator.hpp>
-#include <Elvavena/Util/ElvAllocatorBasic.hpp>
+#include <Elvavena/Util/Memory/ElvAllocatorBasic.hpp>
 #include <Euphemy/Media/Audio/FFTConvolver/AudioFFT.h>
 #include <Euphemy/Media/Audio/FFTConvolver/FFTConvolver.h>
 #include <Euphemy/Media/Audio/FFTConvolver/TwoStageFFTConvolver.h>

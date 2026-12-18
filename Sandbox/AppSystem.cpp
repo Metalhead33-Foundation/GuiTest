@@ -67,6 +67,15 @@ void AppSystem::dispatchEvent(const Sph::Event& event)
 	case Sph::EventKind::MouseMove: handleMouseMotionEvent(event.mouseMove); break;
 	case Sph::EventKind::MouseButton: handleMouseButtonEvent(event.mouseButton); break;
 	case Sph::EventKind::MouseWheel: handleMouseWheelEvent(event.mouseWheel); break;
+	case Sph::EventKind::Touch: handleTouchEvent(event.touch); break;
+	case Sph::EventKind::GamepadButton: handleGamepadButtonEvent(event.gamepadButton); break;
+	case Sph::EventKind::GamepadAxis: handleGamepadAxisEvent(event.gamepadAxis); break;
+	case Sph::EventKind::Gesture: handleGestureEvent(event.gesture); break;
+	case Sph::EventKind::DragEnter:
+	case Sph::EventKind::DragOver:
+	case Sph::EventKind::DragLeave:
+	case Sph::EventKind::Drop:
+		break;
 	case Sph::EventKind::None: break;
 	// `Quit` is not dispatched: it has no payload and the answer is the loop's, not a
 	// handler's. `drainEvents()` reports it instead.

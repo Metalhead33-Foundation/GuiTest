@@ -4,9 +4,8 @@
  * @file LteTextLayout.hpp
  * @brief Turns styled text runs into positioned glyphs and decoration lines.
  *
- * This is the salvage of `Font::renderText` and `Font::renderTextBlocks` from
- * `Text/Font.cpp` on the `NewBeginning` branch. Those methods mixed three
- * responsibilities: walking the string, measuring and positioning glyphs, and
+ * This is the layout half of `Font::renderText` and `Font::renderTextBlocks`.
+ * Those methods mixed three responsibilities: walking the string, measuring and positioning glyphs, and
  * issuing draw calls against a texture atlas. Only the middle one is portable,
  * so it is what lives here.
  *
@@ -341,7 +340,7 @@ struct TextLayout {
 	}
 };
 
-/** @brief Cursor carried between runs; the salvage of `TextRenderState`. */
+/** @brief Cursor carried between runs; the counterpart of `TextRenderState`. */
 struct TextLayoutState {
 	/** @brief Left edge of the current line. */
 	glm::fvec2 origin = glm::fvec2(0.0f);
@@ -355,6 +354,16 @@ struct TextLayoutState {
 	float wordSpacing = 0.0f;
 	/** @brief Global scale applied on top of each run's size. */
 	float scale = 1.0f;
+	/** @brief Maximum line width in layout units; `0` disables wrapping. */
+	float maxWidth = 0.0f;
+	/** @brief Previous glyph carried across run boundaries for kerning. */
+	char32_t previousCodePoint = 0;
+	/** @brief Face of @ref previousCodePoint, or null. */
+	const PreprocessedFontFace* previousFace = nullptr;
+	/** @brief Scale of @ref previousCodePoint. */
+	float previousRunScale = 1.0f;
+	/** @brief True when @ref previousCodePoint names a placed glyph. */
+	bool hasPreviousGlyph = false;
 };
 
 /** @brief Parameters for a full run-list layout pass. */
@@ -367,6 +376,10 @@ struct TextLayoutOptions {
 	float wordSpacing = 0.0f;
 	/** @brief Global scale applied on top of each run's size. */
 	float scale = 1.0f;
+	/** @brief Maximum line width; `0` means one line per newline. */
+	float maxWidth = 0.0f;
+	/** @brief Paragraph base direction for bidi ordering. */
+	TextDirection direction = TextDirection::Auto;
 };
 
 /**
@@ -418,6 +431,23 @@ inline float getGlyphPaddingRatio(const PreprocessedFontFace& face)
 MH_LOTTE_API void layoutRun(const PreprocessedFontFace& face, std::u32string_view text,
 							const TextAttributes& attributes, TextLayoutState& state, TextLayout& layout);
 
+/** @brief One run with its face already resolved, ready for bidi/wrapping/layout. */
+struct ResolvedTextRun {
+	/** @brief Face that supplies this run's metrics and glyphs. */
+	const PreprocessedFontFace* face = nullptr;
+	/** @brief Text and attributes of the run. */
+	TextRun run;
+};
+
+/**
+ * @brief Lays out runs whose faces have already been resolved.
+ * @param runs Resolved runs in logical order.
+ * @param options Layout parameters, including width and bidi direction.
+ * @return The composed layout.
+ */
+MH_LOTTE_API TextLayout layoutResolvedRuns(const std::vector<ResolvedTextRun>& runs,
+					   const TextLayoutOptions& options = TextLayoutOptions{});
+
 /**
  * @brief Lays out a whole run list.
  * @tparam FaceLookup Callable `(const std::string&, FontWeight) -> const PreprocessedFontFace*`
@@ -433,13 +463,8 @@ template <typename FaceLookup>
 TextLayout layoutRuns(const TextRunList& runs, FaceLookup&& faceLookup,
 					const TextLayoutOptions& options = TextLayoutOptions{})
 {
-	TextLayout layout;
-	TextLayoutState state;
-	state.origin = options.origin;
-	state.cursor = options.origin;
-	state.spacing = options.spacing;
-	state.wordSpacing = options.wordSpacing;
-	state.scale = options.scale;
+	std::vector<ResolvedTextRun> resolved;
+	resolved.reserve(runs.size());
 	for (const TextRun& run : runs) {
 		const PreprocessedFontFace* face = nullptr;
 		if constexpr (std::is_invocable_v<FaceLookup&, const std::string&, FontWeight>) {
@@ -447,11 +472,11 @@ TextLayout layoutRuns(const TextRunList& runs, FaceLookup&& faceLookup,
 		} else {
 			face = faceLookup(run.attributes.familyName, run.attributes.bold);
 		}
-		if (!face) continue;
-		layoutRun(*face, run.text, run.attributes, state, layout);
+		if (face != nullptr) {
+			resolved.push_back(ResolvedTextRun { face, run });
+		}
 	}
-	layout.endOffset = state.cursor;
-	return layout;
+	return layoutResolvedRuns(resolved, options);
 }
 
 }

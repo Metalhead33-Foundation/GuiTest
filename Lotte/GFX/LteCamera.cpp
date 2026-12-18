@@ -107,9 +107,40 @@ void Camera::setOrthographic(float left, float right, float bottom, float top, f
 	orthographic_ = true;
 }
 
-glm::mat4 Camera::projectionMatrix() const noexcept
+void Camera::setProjectionJitter(glm::fvec2 ndcOffset) noexcept
+{
+	jitter_ = glm::fvec2(std::isfinite(ndcOffset.x) ? ndcOffset.x : 0.0f,
+		std::isfinite(ndcOffset.y) ? ndcOffset.y : 0.0f);
+}
+
+void Camera::setProjectionJitterPixels(glm::fvec2 pixelOffset, glm::fvec2 viewport) noexcept
+{
+	if (!(viewport.x > 0.0f) || !(viewport.y > 0.0f)) {
+		jitter_ = glm::fvec2(0.0f);
+		return;
+	}
+	// Pixel y grows downwards while canonical NDC y grows upwards.
+	setProjectionJitter(glm::fvec2(2.0f * pixelOffset.x / viewport.x,
+			-2.0f * pixelOffset.y / viewport.y));
+}
+
+glm::mat4 Camera::unjitteredProjectionMatrix() const noexcept
 {
 	const glm::mat4 canonical = space_.projection(projection_);
+	return depthRange_ == Elv::Util::ClipDepthRange::ZeroToOne ? canonical
+		: toMinusOneToOne(canonical);
+}
+
+glm::mat4 Camera::projectionMatrix() const noexcept
+{
+	glm::mat4 jittered = projection_;
+	if (jitter_.x != 0.0f || jitter_.y != 0.0f) {
+		glm::mat4 jitter(1.0f);
+		jitter[3][0] = jitter_.x;
+		jitter[3][1] = jitter_.y;
+		jittered = jitter * jittered;
+	}
+	const glm::mat4 canonical = space_.projection(jittered);
 	return depthRange_ == Elv::Util::ClipDepthRange::ZeroToOne ? canonical
 		: toMinusOneToOne(canonical);
 }
@@ -117,6 +148,11 @@ glm::mat4 Camera::projectionMatrix() const noexcept
 glm::mat4 Camera::viewProjection() const noexcept
 {
 	return projectionMatrix() * view_;
+}
+
+glm::mat4 Camera::unjitteredViewProjection() const noexcept
+{
+	return unjitteredProjectionMatrix() * view_;
 }
 
 glm::vec3 Camera::position() const noexcept
@@ -137,7 +173,8 @@ glm::vec3 Camera::forward() const noexcept
 
 Elv::Util::Frustum Camera::frustum() const noexcept
 {
-	return Elv::Util::Frustum::fromViewProjection(viewProjection(), depthRange_);
+	// Culling is geometry, not a sub-pixel sample: temporal jitter never changes the frustum.
+	return Elv::Util::Frustum::fromViewProjection(unjitteredViewProjection(), depthRange_);
 }
 
 Ray Camera::rayThroughPixel(glm::fvec2 pixel, glm::fvec2 viewport) const noexcept

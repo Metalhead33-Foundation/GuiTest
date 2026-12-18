@@ -13,7 +13,7 @@
  * | Family | Seam | Reference |
  * |---|---|---|
  * | point and spot lights (§5.2) | `PunctualLight`, `incidentLight` | inverse-square with a range window and a spot cone |
- * | area lights (§5.2, LTC) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance` | the solid angle of a rectangle and a representative-point approximation |
+ * | area lights (§5.2, LTC) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` | the solid angle of a rectangle and a representative-point approximation |
  * | image-based lighting (§5.2) | `EnvironmentLight` | the split-sum approximation, with `integrateBrdf` |
  * | irradiance probes and GI (§5.5) | `IrradianceField` | a constant field, the white-furnace reference every probe implementation is checked against |
  *
@@ -256,6 +256,105 @@ struct AreaLight {
 	return light.colour * (cosine * solidAngle * kPiInverse);
 }
 
+/**
+ * @brief Shades one punctual light using the shipping GGX model.
+ * @param surface Fragment inputs.
+ * @param light Point/spot light.
+ * @param material Metallic-roughness pair.
+ * @return GGX radiance; zero outside the light's range or cone.
+ */
+[[nodiscard]] inline glm::vec3 shadePunctual(const SurfaceInputs& surface,
+					      const PunctualLight& light,
+					      const MaterialSample& material) noexcept
+{
+	const IncidentLight incident = incidentLight(light, surface.worldPosition);
+	if (incident.radiance == glm::vec3(0.0f)) return glm::vec3(0.0f);
+	LightSet set;
+	set.directional.direction = incident.direction;
+	set.directional.colour = incident.radiance;
+	return shadePbr(surface, set, material);
+}
+
+[[nodiscard]] inline glm::vec3 areaLightSpecular(const AreaLight& light,
+		const glm::vec3& worldPosition, const glm::vec3& normal,
+		const glm::vec3& viewDirection, float metallic, float roughness,
+		const glm::vec3& f0) noexcept;
+
+/**
+ * @brief Shades one rectangular area light through `areaLightRadiance`/`areaLightSpecular`.
+ * @param surface Fragment inputs.
+ * @param light Rectangle light.
+ * @param material Metallic-roughness pair.
+ * @return Diffuse plus GGX representative-point specular.
+ */
+[[nodiscard]] inline glm::vec3 shadeArea(const SurfaceInputs& surface,
+					  const AreaLight& light,
+					  const MaterialSample& material) noexcept
+{
+	const glm::vec3 n = shadingNormal(surface);
+	const glm::fvec3 albedo = glm::max(surface.albedo, glm::vec3(0.0f));
+	const glm::vec3 f0 = glm::mix(
+		glm::clamp(material.dielectricF0, glm::vec3(0.0f), glm::vec3(1.0f)),
+		albedo, Elv::Util::clamp01(material.metallic));
+	const glm::vec3 diffuse = albedo * (1.0f - Elv::Util::clamp01(material.metallic))
+		* areaLightRadiance(light, surface.worldPosition, n);
+	return diffuse + areaLightSpecular(light, surface.worldPosition, n,
+		glm::normalize(surface.viewDirection), material.metallic, material.roughness, f0);
+}
+
+/**
+ * @brief The specular half of the rectangular-light seam, evaluated at the representative point.
+ * @param light The rectangle.
+ * @param worldPosition Surface point.
+ * @param normal Unit surface normal.
+ * @param viewDirection Unit vector towards the eye.
+ * @param metallic,roughness The material pair.
+ * @param f0 Fresnel reflectance at normal incidence.
+ * @return The GGX specular radiance weighted by the exact rectangle solid angle.
+ *
+ * The full LTC formulation replaces the closest-point evaluation with a linearly transformed
+ * cosine matrix lookup; the geometry (closest point, solid angle, GGX lobe) and the public
+ * signature are already the ones that implementation will keep.
+ */
+[[nodiscard]] inline glm::vec3 areaLightSpecular(const AreaLight& light,
+		const glm::vec3& worldPosition, const glm::vec3& normal,
+		const glm::vec3& viewDirection, float metallic, float roughness,
+		const glm::vec3& f0) noexcept
+{
+	const glm::vec3 rightAxis = glm::normalize(light.right);
+	const glm::vec3 upAxis = glm::normalize(light.up);
+	const glm::vec3 offset = worldPosition - light.position;
+	const float halfWidth = 0.5f * light.width;
+	const float halfHeight = 0.5f * light.height;
+	const float s = std::clamp(glm::dot(offset, rightAxis), -halfWidth, halfWidth);
+	const float t = std::clamp(glm::dot(offset, upAxis), -halfHeight, halfHeight);
+	const glm::vec3 closest = light.position + rightAxis * s + upAxis * t;
+	const glm::vec3 toLight = closest - worldPosition;
+	const float distance = glm::length(toLight);
+	if (distance <= 1e-6f) {
+		return glm::vec3(0.0f);
+	}
+	const glm::vec3 l = toLight / distance;
+	const glm::vec3 n = glm::normalize(normal);
+	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
+	const float nDotV = Elv::Util::clamp01(glm::dot(n, viewDirection));
+	if (nDotL <= 0.0f || nDotV <= 0.0f) {
+		return glm::vec3(0.0f);
+	}
+	const glm::vec3 h = glm::normalize(viewDirection + l);
+	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
+	(void)metallic;
+	const float vDotH = Elv::Util::clamp01(glm::dot(viewDirection, h));
+	const float alpha = ggxAlpha(roughness);
+	const float distribution = distributionGgx(nDotH, alpha);
+	const float visibility = visibilitySmithGgx(nDotV, nDotL, alpha);
+	const glm::vec3 fresnel(fresnelSchlick(vDotH, f0.x), fresnelSchlick(vDotH, f0.y),
+				fresnelSchlick(vDotH, f0.z));
+	const float solidAngle = rectangleSolidAngle(light, worldPosition);
+	return light.colour * ((fresnel * (distribution * visibility)) *
+		(nDotL * solidAngle));
+}
+
 
 
 /**
@@ -313,6 +412,17 @@ public:
 	 */
 	[[nodiscard]] virtual glm::vec3 prefiltered(const glm::vec3& reflection,
 												float roughness) const = 0;
+	/**
+	 * @brief The split-sum BRDF pair for one `N·V` and roughness.
+	 * @param nDotV `clamp(N·V, 0, 1)`.
+	 * @param roughness Perceptual roughness in `[0, 1]`.
+	 * @return `(scale, bias)`; default uses the analytic fit from @ref integrateBrdf.
+	 */
+	[[nodiscard]] virtual glm::fvec2 brdf(float nDotV, float roughness) const noexcept
+	{
+		return integrateBrdf(nDotV, roughness);
+	}
+
 };
 
 /**
@@ -386,7 +496,7 @@ private:
 				 metallic);
 
 	const glm::vec3 diffuse = albedo * (1.0f - metallic) * environment.irradiance(n);
-	const glm::fvec2 brdf = integrateBrdf(Elv::Util::clamp01(glm::dot(n, v)), material.roughness);
+	const glm::fvec2 brdf = environment.brdf(Elv::Util::clamp01(glm::dot(n, v)), material.roughness);
 	const glm::vec3 reflection = glm::reflect(-v, n);
 	const glm::vec3 specular =
 		environment.prefiltered(reflection, material.roughness) * (f0 * brdf.x + glm::vec3(brdf.y));

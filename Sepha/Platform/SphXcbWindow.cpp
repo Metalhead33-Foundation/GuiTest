@@ -8,15 +8,25 @@
  * the event loop is `xcb_poll_for_event()` instead of Xlib's queue.
  */
 #include "SphXcbWindow.hpp"
+#include "SphXcbClipboard.hpp"
+#include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
+#include <Sepha/Platform/SphTextCompose.hpp>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+#include <xcb/randr.h>
+#endif
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+#include <xcb/xinput.h>
+#endif
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <poll.h>
 #include <stdexcept>
+#include <vector>
 #include <string>
 
 namespace Sph {
@@ -52,18 +62,38 @@ xcb_atom_t internAtom(xcb_connection_t* connection, const char* name)
 	return atom;
 }
 
-/** @brief Maps an X11 button number to Sepha's button. */
-MouseButton buttonFromNumber(std::uint8_t button) noexcept
+/**
+ * @brief Reads the `Xft.dpi` number out of the root window's `RESOURCE_MANAGER` property.
+ * @return The dots-per-inch value, or `std::nullopt` when the property, the atom or the entry
+ *         is missing or malformed.
+ */
+std::optional<float> rootXftDpi(xcb_connection_t* connection, xcb_window_t root)
 {
-	switch (button) {
-		case 1: return MouseButton::Left;
-		case 2: return MouseButton::Middle;
-		case 3: return MouseButton::Right;
-		case 8: return MouseButton::Extra1;
-		default: return MouseButton::Extra2;
+	const xcb_atom_t resourceManager = internAtom(connection, "RESOURCE_MANAGER");
+	if (resourceManager == XCB_ATOM_NONE) {
+		return std::nullopt;
 	}
+	// The resource manager is a handful of lines; 64 KiB is far more than a session writes and
+	// still one request.
+	const xcb_get_property_cookie_t cookie = xcb_get_property(connection, 0, root,
+		resourceManager, XCB_ATOM_STRING, 0, 64 * 1024 / 4);
+	xcb_get_property_reply_t* reply = xcb_get_property_reply(connection, cookie, nullptr);
+	if (reply == nullptr) {
+		return std::nullopt;
+	}
+	std::optional<float> dpi;
+	if (reply->format == 8) {
+		const int length = xcb_get_property_value_length(reply);
+		const char* value = static_cast<const char*>(xcb_get_property_value(reply));
+		if (value != nullptr && length > 0) {
+			dpi = xftDpiFromResourceString(std::string_view(value, static_cast<std::size_t>(length)));
+		}
+	}
+	std::free(reply);
+	return dpi;
 }
 
+/** @brief Maps an X11 button number to Sepha's button. */
 /**
  * @brief Publishes ICCCM `WM_NORMAL_HINTS` by hand.
  *
@@ -116,14 +146,26 @@ struct XcbWindow::Impl {
 	xcb_atom_t netWmState = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_STATE_FULLSCREEN`. */
 	xcb_atom_t netWmStateFullscreen = XCB_ATOM_NONE;
+	/** @brief `WM_TRANSIENT_FOR`. */
+	xcb_atom_t wmTransientFor = XCB_ATOM_NONE;
+	/** @brief `_NET_WM_STATE_MODAL`. */
+	xcb_atom_t netWmStateModal = XCB_ATOM_NONE;
 	/** @brief `_NET_WM_NAME`. */
 	xcb_atom_t netWmName = XCB_ATOM_NONE;
+	/** @brief XDND version advertisement and message atoms. */
+	xcb_atom_t xdndAware = XCB_ATOM_NONE, xdndEnter = XCB_ATOM_NONE, xdndPosition = XCB_ATOM_NONE;
+	xcb_atom_t xdndStatus = XCB_ATOM_NONE, xdndLeave = XCB_ATOM_NONE, xdndDrop = XCB_ATOM_NONE;
+	xcb_atom_t xdndFinished = XCB_ATOM_NONE, xdndActionCopy = XCB_ATOM_NONE;
+	int lastDragX = 0, lastDragY = 0;
+	xcb_window_t dragSource = XCB_WINDOW_NONE;
 	/** @brief `UTF8_STRING`. */
 	xcb_atom_t utf8String = XCB_ATOM_NONE;
 	/** @brief 1x1 blank cursor; created the first time the pointer is hidden. */
 	xcb_cursor_t blankCursor = XCB_CURSOR_NONE;
 	/** @brief Translated events waiting for the host. */
 	std::deque<Event> ready;
+	/** @brief Dead-key composition used when XIM is not available. */
+	TextCompose compose;
 	/** @brief Last keycode seen, for detectable auto-repeat. */
 	unsigned lastKeycode = 0;
 	/** @brief True when the last key event was a press. */
@@ -150,6 +192,20 @@ struct XcbWindow::Impl {
 	std::uint8_t lastClickButton = 0;
 	/** @brief How many clicks the current press completes. */
 	std::uint8_t clickCount = 0;
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	/** @brief True when the connection's RandR extension is available. */
+	bool randrAvailable = false;
+	/** @brief Event type base of RandR events. */
+	std::uint8_t randrEventBase = 0;
+#endif
+	/** @brief Recomputes the monitor-local scale and emits `ScaleChanged` when it moves. */
+	void refreshMonitorScale(WindowState& state);
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	/** @brief True when XInput2 touch events were selected. */
+	bool xiTouch = false;
+	/** @brief XInput extension major opcode, for generic event dispatch. */
+	std::uint8_t xiOpcode = 0;
+#endif
 
 	/** @brief Appends every event the server has already queued. */
 	void pump(WindowState& state);
@@ -157,6 +213,8 @@ struct XcbWindow::Impl {
 	void translate(const xcb_generic_event_t& raw, WindowState& state);
 	/** @brief Translates a key press or release, including the text it would insert. */
 	void translateKey(const xcb_key_press_event_t& event, bool pressed, WindowState& state);
+	/** @brief Appends one pre-edit event, truncated on a UTF-8 boundary. */
+	void emitPreeditString(std::string_view text, std::int32_t caret);
 	/** @brief Translates a button press or release, including the wheel. */
 	void translateButton(const xcb_button_press_event_t& event, bool pressed, WindowState& state);
 };
@@ -166,6 +224,69 @@ void XcbWindow::Impl::pump(WindowState& state)
 	while (RawEvent raw { xcb_poll_for_event(connection) }) {
 		translate(*raw, state);
 	}
+}
+
+void XcbWindow::Impl::refreshMonitorScale(WindowState& state)
+{
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	if (!randrAvailable || connection == nullptr || screen == nullptr
+	    || window == XCB_WINDOW_NONE) {
+		return;
+	}
+	const xcb_randr_get_monitors_cookie_t cookie =
+		xcb_randr_get_monitors(connection, screen->root, 1);
+	xcb_randr_get_monitors_reply_t* reply =
+		xcb_randr_get_monitors_reply(connection, cookie, nullptr);
+	if (reply == nullptr) {
+		return;
+	}
+	int rootX = 0;
+	int rootY = 0;
+	xcb_translate_coordinates_reply_t* translated = xcb_translate_coordinates_reply(
+		connection, xcb_translate_coordinates(connection, window, screen->root, 0, 0),
+		nullptr);
+	if (translated != nullptr) {
+		rootX = translated->dst_x;
+		rootY = translated->dst_y;
+		std::free(translated);
+	}
+	const xcb_randr_monitor_info_t* chosen = nullptr;
+	xcb_randr_monitor_info_iterator_t iterator =
+		xcb_randr_get_monitors_monitors_iterator(reply);
+	while (iterator.rem > 0) {
+		const xcb_randr_monitor_info_t* monitor = iterator.data;
+		if (chosen == nullptr) {
+			chosen = monitor;
+		}
+		const int x = monitor->x;
+		const int y = monitor->y;
+		const int width = monitor->width;
+		const int height = monitor->height;
+		if (rootX >= x && rootX < x + width && rootY >= y && rootY < y + height) {
+			chosen = monitor;
+			break;
+		}
+		xcb_randr_monitor_info_next(&iterator);
+	}
+	if (chosen == nullptr) {
+		std::free(reply);
+		return;
+	}
+	const WindowScale next = windowScaleFromMonitorSize(
+		static_cast<int>(chosen->width),
+		static_cast<int>(chosen->width_in_millimeters), state.scale);
+	std::free(reply);
+	if (next.device != state.scale.device) {
+		state.scale = next;
+		Event event;
+		event.kind = EventKind::Window;
+		event.window.kind = WindowEventKind::ScaleChanged;
+		event.window.scale = next;
+		ready.push_back(event);
+	}
+#else
+	(void)state;
+#endif
 }
 
 void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pressed,
@@ -207,7 +328,37 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 
 	// Text is what a *field* wants and a chord is not typing, so a press only types while text
 	// input is enabled and no Control/Alt/Super is held. Releases never type.
-	if (!pressed || key.text == 0 || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+	if (!pressed || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
+		return;
+	}
+	if (compose.available()) {
+		const ComposeStatus status = compose.feed(static_cast<std::uint32_t>(keysym));
+		if (status == ComposeStatus::Composing) {
+			emitPreeditString(compose.preedit(),
+					  static_cast<std::int32_t>(compose.preedit().size()));
+			return;
+		}
+		if (status == ComposeStatus::Composed) {
+			emitPreeditString({}, -1);
+			const std::string_view result = compose.committed();
+			TextEvent composed;
+			composed.length = static_cast<std::uint8_t>(
+				std::min<std::size_t>(result.size(), maxTextBytes));
+			if (composed.length > 0) {
+				std::memcpy(composed.text, result.data(), composed.length);
+				Event composedEvent;
+				composedEvent.kind = EventKind::Text;
+				composedEvent.text = composed;
+				ready.push_back(composedEvent);
+			}
+			return;
+		}
+		if (status == ComposeStatus::Cancelled) {
+			emitPreeditString({}, -1);
+			return;
+		}
+	}
+	if (key.text == 0) {
 		return;
 	}
 	TextEvent text;
@@ -219,6 +370,25 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 	textEvent.kind = EventKind::Text;
 	textEvent.text = text;
 	ready.push_back(textEvent);
+}
+
+void XcbWindow::Impl::emitPreeditString(std::string_view text, std::int32_t caret)
+{
+	Event event;
+	event.kind = EventKind::TextEditing;
+	std::size_t length = text.size();
+	if (length > maxTextBytes) {
+		length = maxTextBytes;
+		while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xc0u) == 0x80u) {
+			--length;
+		}
+	}
+	if (length > 0) {
+		std::memcpy(event.textEditing.text, text.data(), length);
+	}
+	event.textEditing.length = static_cast<std::uint8_t>(length);
+	event.textEditing.cursor = caret;
+	ready.push_back(event);
 }
 
 void XcbWindow::Impl::translateButton(const xcb_button_press_event_t& event, bool pressed,
@@ -267,7 +437,7 @@ void XcbWindow::Impl::translateButton(const xcb_button_press_event_t& event, boo
 	click.kind = EventKind::MouseButton;
 	click.mouseButton.x = event.event_x;
 	click.mouseButton.y = event.event_y;
-	click.mouseButton.button = buttonFromNumber(button);
+	click.mouseButton.button = x11::mouseButtonFromNumber(button);
 	click.mouseButton.pressed = pressed;
 	click.mouseButton.clicks = clickCount == 0 ? 1 : clickCount;
 	click.mouseButton.modifiers = modifiers;
@@ -277,7 +447,42 @@ void XcbWindow::Impl::translateButton(const xcb_button_press_event_t& event, boo
 void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& state)
 {
 	// The high bit is the "this was sent by another client" flag, not part of the type.
-	switch (raw.response_type & 0x7f) {
+	const int type = raw.response_type & 0x7f;
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	if (xiTouch && type == XCB_GE_GENERIC) {
+		const auto& generic = reinterpret_cast<const xcb_ge_generic_event_t&>(raw);
+		if (generic.extension == xiOpcode) {
+			if (generic.event_type == XCB_INPUT_TOUCH_BEGIN
+			    || generic.event_type == XCB_INPUT_TOUCH_UPDATE
+			    || generic.event_type == XCB_INPUT_TOUCH_END) {
+				const auto& touch =
+					reinterpret_cast<const xcb_input_touch_begin_event_t&>(raw);
+				Event event;
+				event.kind = EventKind::Touch;
+				event.touch.id = static_cast<std::uint32_t>(touch.detail);
+				event.touch.x = static_cast<int>(
+					static_cast<double>(touch.event_x) / 65536.0);
+				event.touch.y = static_cast<int>(
+					static_cast<double>(touch.event_y) / 65536.0);
+				event.touch.phase = generic.event_type == XCB_INPUT_TOUCH_BEGIN
+					? TouchPhase::Began
+					: (generic.event_type == XCB_INPUT_TOUCH_END
+						   ? TouchPhase::Ended : TouchPhase::Moved);
+				event.touch.modifiers = x11::modifiersFromState(
+					static_cast<unsigned>(touch.mods.effective));
+				ready.push_back(event);
+			}
+			return;
+		}
+	}
+#endif
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	if (randrAvailable && type == randrEventBase + XCB_RANDR_SCREEN_CHANGE_NOTIFY) {
+		refreshMonitorScale(state);
+		return;
+	}
+#endif
+	switch (type) {
 		case XCB_CLIENT_MESSAGE: {
 			const auto& message = reinterpret_cast<const xcb_client_message_event_t&>(raw);
 			// The window manager's close button: it asks, it does not destroy.
@@ -286,6 +491,72 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 				Event event;
 				event.kind = EventKind::Quit;
 				ready.push_back(event);
+			} else if (message.type == xdndEnter) {
+				dragSource = message.data.data32[0];
+				Event event;
+				event.kind = EventKind::DragEnter;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				ready.push_back(event);
+			} else if (message.type == xdndPosition) {
+				dragSource = message.data.data32[0];
+				const int rootX = static_cast<std::int16_t>((message.data.data32[2] >> 16) & 0xffff);
+				const int rootY = static_cast<std::int16_t>(message.data.data32[2] & 0xffff);
+				int localX = rootX, localY = rootY;
+				if (screen != nullptr) {
+					const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(
+						connection, screen->root, window, rootX, rootY);
+					xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(
+						connection, cookie, nullptr);
+					if (reply != nullptr) {
+						localX = reply->dst_x;
+						localY = reply->dst_y;
+						std::free(reply);
+					}
+				}
+				lastDragX = localX;
+				lastDragY = localY;
+				Event event;
+				event.kind = EventKind::DragOver;
+				event.drag.x = localX;
+				event.drag.y = localY;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				event.drag.proposed = event.drag.allowed;
+				ready.push_back(event);
+				xcb_client_message_event_t status {};
+				status.response_type = XCB_CLIENT_MESSAGE;
+				status.format = 32;
+				status.window = static_cast<xcb_window_t>(message.data.data32[0]);
+				status.type = xdndStatus;
+				status.data.data32[0] = window;
+				status.data.data32[1] = 1;
+				status.data.data32[4] = xdndActionCopy;
+				xcb_send_event(connection, 0, static_cast<xcb_window_t>(message.data.data32[0]),
+					XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char*>(&status));
+				xcb_flush(connection);
+			} else if (message.type == xdndLeave) {
+				Event event;
+				event.kind = EventKind::DragLeave;
+				ready.push_back(event);
+			} else if (message.type == xdndDrop) {
+				Event event;
+				event.kind = EventKind::Drop;
+				event.drag.x = lastDragX;
+				event.drag.y = lastDragY;
+				event.drag.allowed = static_cast<DragDropEffects>(DragDropEffect::Copy);
+				event.drag.proposed = event.drag.allowed;
+				ready.push_back(event);
+				if (dragSource != XCB_WINDOW_NONE) {
+					xcb_client_message_event_t finished {};
+					finished.response_type = XCB_CLIENT_MESSAGE;
+					finished.format = 32;
+					finished.window = dragSource;
+					finished.type = xdndFinished;
+					finished.data.data32[0] = window;
+					finished.data.data32[4] = xdndActionCopy;
+					xcb_send_event(connection, 0, dragSource, XCB_EVENT_MASK_NO_EVENT,
+						reinterpret_cast<const char*>(&finished));
+					xcb_flush(connection);
+				}
 			}
 			break;
 		}
@@ -299,6 +570,7 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			event.window.size = state.size;
 			event.window.position = state.position;
 			ready.push_back(event);
+			refreshMonitorScale(state);
 			break;
 		}
 		case XCB_EXPOSE: {
@@ -422,6 +694,10 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	if (impl_->screen == nullptr) {
 		throw std::runtime_error("Sph::XcbWindow: the connection reported no screen");
 	}
+	// The same `Xft.dpi` hint the Xlib backend reads, through the root window's property.
+	if (const std::optional<float> dpi = rootXftDpi(impl_->connection, impl_->screen->root)) {
+		state_.scale = windowScaleFromXftDpi(*dpi);
+	}
 
 	const std::uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
 	const std::uint32_t values[] = { impl_->screen->black_pixel, kEventMask };
@@ -440,22 +716,80 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 	impl_->wmDelete = internAtom(impl_->connection, "WM_DELETE_WINDOW");
 	impl_->netWmState = internAtom(impl_->connection, "_NET_WM_STATE");
 	impl_->netWmStateFullscreen = internAtom(impl_->connection, "_NET_WM_STATE_FULLSCREEN");
+	impl_->wmTransientFor = internAtom(impl_->connection, "WM_TRANSIENT_FOR");
+	impl_->netWmStateModal = internAtom(impl_->connection, "_NET_WM_STATE_MODAL");
 	impl_->netWmName = internAtom(impl_->connection, "_NET_WM_NAME");
 	impl_->utf8String = internAtom(impl_->connection, "UTF8_STRING");
+	impl_->xdndAware = internAtom(impl_->connection, "XdndAware");
+	impl_->xdndEnter = internAtom(impl_->connection, "XdndEnter");
+	impl_->xdndPosition = internAtom(impl_->connection, "XdndPosition");
+	impl_->xdndStatus = internAtom(impl_->connection, "XdndStatus");
+	impl_->xdndLeave = internAtom(impl_->connection, "XdndLeave");
+	impl_->xdndDrop = internAtom(impl_->connection, "XdndDrop");
+	impl_->xdndFinished = internAtom(impl_->connection, "XdndFinished");
+	impl_->xdndActionCopy = internAtom(impl_->connection, "XdndActionCopy");
 	// `WM_PROTOCOLS` carries the close request, so the window manager asks instead of killing us.
 	if (impl_->wmProtocols != XCB_ATOM_NONE && impl_->wmDelete != XCB_ATOM_NONE) {
 		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
 				    impl_->wmProtocols, XCB_ATOM_ATOM, 32, 1, &impl_->wmDelete);
 	}
+	if (impl_->xdndAware != XCB_ATOM_NONE) {
+		const std::uint32_t xdndVersion = 5;
+		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
+			impl_->xdndAware, XCB_ATOM_ATOM, 32, 1, &xdndVersion);
+	}
 	setSizeHints(impl_->connection, impl_->window, state_);
 
-	setTitle(descriptor.title);
-	if (state_.fullscreen) {
-		setFullscreen(true);
+#if defined(MH_SEPHA_HAS_XCB_RANDR)
+	const xcb_query_extension_reply_t* extension =
+		xcb_get_extension_data(impl_->connection, &xcb_randr_id);
+	if (extension != nullptr && extension->present != 0) {
+		impl_->randrAvailable = true;
+		impl_->randrEventBase = extension->first_event;
+		xcb_randr_select_input(impl_->connection, impl_->screen->root,
+				       XCB_RANDR_SCREEN_CHANGE_NOTIFY);
 	}
+#endif
+#if defined(MH_SEPHA_HAS_XCB_XINPUT)
+	const xcb_query_extension_reply_t* inputExtension =
+		xcb_get_extension_data(impl_->connection, &xcb_input_id);
+	if (inputExtension != nullptr && inputExtension->present != 0) {
+		xcb_input_xi_query_version_reply_t* version = xcb_input_xi_query_version_reply(
+			impl_->connection, xcb_input_xi_query_version(impl_->connection, 2, 2),
+			nullptr);
+		if (version != nullptr
+		    && (version->major_version > 2
+			|| (version->major_version == 2 && version->minor_version >= 2))) {
+			struct {
+				xcb_input_event_mask_t head;
+				std::uint32_t bits;
+			} mask {};
+			mask.head.deviceid = XCB_INPUT_DEVICE_ALL;
+			mask.head.mask_len = 1;
+			mask.bits = static_cast<std::uint32_t>(
+				XCB_INPUT_XI_EVENT_MASK_TOUCH_BEGIN
+				| XCB_INPUT_XI_EVENT_MASK_TOUCH_UPDATE
+				| XCB_INPUT_XI_EVENT_MASK_TOUCH_END);
+			xcb_input_xi_select_events(impl_->connection, impl_->window, 1,
+						   &mask.head);
+			impl_->xiTouch = true;
+			impl_->xiOpcode = inputExtension->major_opcode;
+		}
+		if (version != nullptr) {
+			std::free(version);
+		}
+	}
+#endif
+
+	setTitle(descriptor.title);
+	// The window must be mapped before the EWMH request; see the Xlib backend's note.
 	if (state_.visible) {
 		show();
 	}
+	if (state_.fullscreen) {
+		setFullscreen(true);
+	}
+	impl_->refreshMonitorScale(state_);
 	xcb_flush(impl_->connection);
 }
 
@@ -523,6 +857,11 @@ Extent XcbWindow::clientSize() const
 	const Extent size { reply->width, reply->height };
 	std::free(reply);
 	return size;
+}
+
+WindowScale XcbWindow::scale() const
+{
+	return state_.scale;
 }
 
 void XcbWindow::resize(const Extent& size)
@@ -652,6 +991,83 @@ bool XcbWindow::isFullscreen() const
 	return state_.fullscreen;
 }
 
+Clipboard* XcbWindow::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<XcbClipboard>();
+	return clipboard_.get();
+}
+
+bool XcbWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<XcbClipboard>();
+	return clipboard_->beginDrag(payload, static_cast<std::uint8_t>(allowedEffects));
+}
+
+
+void XcbWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	if (!isValid() || impl_->wmTransientFor == XCB_ATOM_NONE) {
+		return;
+	}
+	xcb_window_t transient = XCB_WINDOW_NONE;
+	if (owner != nullptr) {
+		const Kld::SystemWindowInfo info = owner->nativeWindowInfo();
+		if (info.window != nullptr) {
+			transient = static_cast<xcb_window_t>(reinterpret_cast<std::uintptr_t>(info.window));
+		}
+	}
+	if (transient != XCB_WINDOW_NONE) {
+		xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window,
+			impl_->wmTransientFor, XCB_ATOM_WINDOW, 32, 1, &transient);
+	} else {
+		xcb_delete_property(impl_->connection, impl_->window, impl_->wmTransientFor);
+	}
+	xcb_flush(impl_->connection);
+}
+
+Window* XcbWindow::owner() const
+{
+	return state_.owner;
+}
+
+void XcbWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+	if (!isValid() || impl_->netWmState == XCB_ATOM_NONE || impl_->netWmStateModal == XCB_ATOM_NONE) {
+		return;
+	}
+	std::vector<xcb_atom_t> states;
+	const xcb_get_property_cookie_t cookie = xcb_get_property(impl_->connection, 0,
+		impl_->window, impl_->netWmState, XCB_ATOM_ATOM, 0, 64);
+	xcb_get_property_reply_t* reply = xcb_get_property_reply(impl_->connection, cookie, nullptr);
+	if (reply != nullptr) {
+		const int length = xcb_get_property_value_length(reply);
+		const xcb_atom_t* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
+		const int count = length / static_cast<int>(sizeof(xcb_atom_t));
+		for (int index = 0; atoms != nullptr && index < count; ++index) {
+			if (atoms[index] != impl_->netWmStateModal) {
+				states.push_back(atoms[index]);
+			}
+		}
+		std::free(reply);
+	}
+	if (modal) {
+		states.push_back(impl_->netWmStateModal);
+	}
+	xcb_change_property(impl_->connection, XCB_PROP_MODE_REPLACE, impl_->window, impl_->netWmState,
+		XCB_ATOM_ATOM, 32, static_cast<std::uint32_t>(states.size()),
+		states.empty() ? nullptr : states.data());
+	xcb_flush(impl_->connection);
+}
+
+bool XcbWindow::isModal() const
+{
+	return state_.modal;
+}
+
 void XcbWindow::setCursorVisible(bool visible)
 {
 	if (!isValid()) {
@@ -706,13 +1122,14 @@ void XcbWindow::setRelativePointerMode(bool enabled)
 void XcbWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
+	if (!enabled && impl_ != nullptr) {
+		impl_->compose.reset();
+	}
 }
 
 bool XcbWindow::supportsTextComposition() const
 {
-	// XIM is an Xlib API and this backend deliberately does not link Xlib, so there is
-	// no input context to compose with.
-	return false;
+	return impl_ != nullptr && impl_->compose.available();
 }
 
 void XcbWindow::injectEvent(const Event& event)
@@ -722,6 +1139,8 @@ void XcbWindow::injectEvent(const Event& event)
 
 bool XcbWindow::pollEvent(Event& event)
 {
+	if (clipboard_)
+		clipboard_->pump();
 	if (!isValid()) {
 		return false;
 	}
@@ -738,6 +1157,8 @@ bool XcbWindow::pollEvent(Event& event)
 
 void XcbWindow::waitForEvents(int timeoutMilliseconds)
 {
+	if (clipboard_)
+		clipboard_->pump();
 	if (!isValid()) {
 		return;
 	}

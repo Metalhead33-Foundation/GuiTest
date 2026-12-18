@@ -108,6 +108,6 @@ Still deferred, and deliberately so:
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
 - `Lotte/GFX/LteFrameGraph.hpp` — the interface, the record types and `LinearFrameGraph`,
   documented declaration by declaration.
-- `UnitTests/tests/FrameGraphTests.cpp` — the executable specification of the scheduler.
+- `UnitTests/tests/graphics/FrameGraphTests.cpp` — the executable specification of the scheduler.
 - [`CULLING.md`](CULLING.md) — the pass that fills the depth resource an occlusion pass reads.
 - `Kaldi/KldCommandBuffer.hpp` — the command stream a graph will eventually record into.

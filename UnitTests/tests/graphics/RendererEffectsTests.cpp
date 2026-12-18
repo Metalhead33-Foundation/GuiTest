@@ -1,0 +1,325 @@
+/**
+ * @file RendererEffectsTests.cpp
+ * @brief Renderer effect-pass tests: WBOIT, DOF, motion blur, GPU particles, skinned shadows and
+ *        LOD selection.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteDofPass.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteLod.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteMotionBlurPass.hpp>
+#include <Lotte/GFX/LteParticles.hpp>
+#include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
+#include <Lotte/GFX/LteWboitPass.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gfx;
+using Lotte::CommandBuffer;
+
+std::vector<Kld::GfxOp> writeOps(CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+std::size_t countOps(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	return static_cast<std::size_t>(std::count_if(ops.begin(), ops.end(),
+		[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; }));
+}
+
+VertexLayout skinnedShadowLayout()
+{
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Joints0)
+		.with(VertexChannel::Weights0)
+		.build();
+}
+
+MeshData skinnedShadowTriangle()
+{
+	MeshData mesh { skinnedShadowLayout() };
+	const float positions[3][3] { { -1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, -1.0f },
+		{ 0.0f, 0.0f, 1.0f } };
+	const float joints[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+	const float weights[4] { 1.0f, 0.0f, 0.0f, 0.0f };
+	for (const auto& point : positions) {
+		const std::uint32_t vertex = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Position, point));
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Joints0, joints));
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Weights0, weights));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[3] { 0, 1, 2 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+Pipeline skinnedShadowPipeline(const VertexLayout& layout)
+{
+	const auto& vertex = Lotte::Gfx::embeddedShader("shadow_skinned.vert");
+	const auto& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+}
+
+} // namespace
+
+TEST_CASE("WBOIT accumulation is order independent and composites over the scene",
+		  "[transparency][wboit]")
+{
+	Lotte::Material::WeightedBlendedBuffer first;
+	Lotte::Material::WeightedBlendedBuffer second;
+	Lotte::Material::accumulateWeightedBlended(first, glm::fvec3(1.0f, 0.0f, 0.0f), 0.5f, 2.0f);
+	Lotte::Material::accumulateWeightedBlended(first, glm::fvec3(0.0f, 0.0f, 1.0f), 0.25f, 6.0f);
+	Lotte::Material::accumulateWeightedBlended(second, glm::fvec3(0.0f, 0.0f, 1.0f), 0.25f, 6.0f);
+	Lotte::Material::accumulateWeightedBlended(second, glm::fvec3(1.0f, 0.0f, 0.0f), 0.5f, 2.0f);
+	const glm::fvec4 resolvedFirst = Lotte::Material::resolveWeightedBlended(first);
+	const glm::fvec4 resolvedSecond = Lotte::Material::resolveWeightedBlended(second);
+	CHECK(resolvedFirst.r == Catch::Approx(resolvedSecond.r));
+	CHECK(resolvedFirst.g == Catch::Approx(resolvedSecond.g));
+	CHECK(resolvedFirst.b == Catch::Approx(resolvedSecond.b));
+	CHECK(resolvedFirst.a == Catch::Approx(resolvedSecond.a));
+	const Lotte::Material::WeightedBlendedBuffer empty;
+	const glm::vec3 background(0.2f, 0.3f, 0.4f);
+	CHECK(Lotte::Material::compositeWeightedBlended(background, empty) == background);
+	CHECK(Lotte::Material::resolveWeightedBlended(empty).w == Catch::Approx(0.0f));
+	const glm::vec3 composited = Lotte::Material::compositeWeightedBlended(background, first);
+	CHECK(composited.r > composited.b);
+}
+
+TEST_CASE("The WBOIT pass records three texture bindings and a resolve draw",
+		  "[transparency][wboit]")
+{
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::WboitPass::create(factory, 0, 16));
+	Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16);
+	REQUIRE(pass.isValid());
+	CHECK(pass.accumulationTarget().isValid());
+	CHECK(pass.revealageTarget().isValid());
+	pass.record(1234);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	Lotte::Gfx::WboitPass empty;
+	CHECK_THROWS(empty.record(1));
+}
+
+TEST_CASE("DOF is an identity at focus and blurs outside it", "[postchain][dof]")
+{
+	const std::uint32_t width = 9;
+	const std::uint32_t height = 9;
+	std::vector<glm::fvec3> colour(width * height, glm::fvec3(0.0f));
+	std::vector<float> depth(width * height, 10.0f);
+	colour[std::size_t(4) * width + 4] = glm::fvec3(1.0f);
+	DofSettings focus;
+	focus.focusDistance = 10.0f;
+	focus.maxSamples = 16;
+	const glm::fvec3 sharp = dofPixel(colour, depth, width, height, 4, 4, focus);
+	CHECK(sharp.x == Catch::Approx(1.0f));
+	DofSettings defocused = focus;
+	defocused.focusDistance = 0.1f;
+	defocused.aperture = 0.05f;
+	defocused.focalLength = 0.05f;
+	defocused.maxCircleOfConfusion = 8.0f;
+	const glm::fvec3 blurred = dofPixel(colour, depth, width, height, 4, 4, defocused);
+	CHECK(blurred.x < sharp.x);
+	CHECK(blurred.x > 0.0f);
+	CHECK(dofPixel({}, {}, width, height, 4, 4, focus) == glm::fvec3(0.0f));
+
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(DofPass::create(factory, 0, 16));
+	DofPass pass = DofPass::create(factory, 16, 16, defocused);
+	REQUIRE(pass.isValid());
+	pass.record(10, 11);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK_THROWS(DofPass().record(1, 2));
+}
+
+TEST_CASE("Motion blur is an identity for zero velocity and blurs along a vector",
+		  "[postchain][motionblur]")
+{
+	const std::uint32_t width = 9;
+	const std::uint32_t height = 9;
+	std::vector<glm::fvec3> colour(width * height, glm::fvec3(0.25f));
+	std::vector<glm::fvec2> velocity(width * height, glm::fvec2(0.0f));
+	MotionBlurSettings settings;
+	settings.samples = 5;
+	settings.scale = 1.0f;
+	CHECK(motionBlurPixel(colour, velocity, width, height, 4, 4, settings).x
+		== Catch::Approx(0.25f));
+	colour[std::size_t(4) * width + 4] = glm::fvec3(1.0f);
+	CHECK(motionBlurPixel(colour, velocity, width, height, 4, 4, settings).x
+		== Catch::Approx(1.0f));
+	velocity[std::size_t(4) * width + 4] = glm::fvec2(0.2f, 0.0f);
+	const glm::fvec3 blurred = motionBlurPixel(colour, velocity, width, height, 4, 4, settings);
+	CHECK(blurred.x < 1.0f);
+	CHECK(blurred.x > 0.25f);
+	CHECK(motionBlurPixel({}, {}, width, height, 4, 4, settings) == glm::fvec3(0.0f));
+
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(MotionBlurPass::create(factory, 16, 0));
+	MotionBlurPass pass = MotionBlurPass::create(factory, 16, 16, settings);
+	REQUIRE(pass.isValid());
+	pass.record(20, 21);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK_THROWS(MotionBlurPass().record(1, 2));
+}
+
+TEST_CASE("Particles integrate, expire, recycle and record a compute plus indirect draw",
+		  "[particles]")
+{
+	ParticlePool pool = makeParticlePool(2);
+	Particle first;
+	first.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	first.velocity = glm::vec3(1.0f, 0.0f, 0.0f);
+	first.lifetime = 1.0f;
+	REQUIRE(spawnParticle(pool, first));
+	Particle second = first;
+	second.position.x = 10.0f;
+	REQUIRE(spawnParticle(pool, second));
+	Particle third = first;
+	third.position.x = 20.0f;
+	REQUIRE(spawnParticle(pool, third));
+	REQUIRE(pool.particles.size() == 2u);
+	CHECK(pool.particles[0].position.x == Catch::Approx(20.0f));
+
+	ParticleSettings settings;
+	settings.gravity = glm::vec3(0.0f, -10.0f, 0.0f);
+	settings.drag = 0.0f;
+	CHECK(updateParticles(pool, 0.1f, settings) == 2u);
+	CHECK(pool.particles[0].age == Catch::Approx(0.1f));
+	CHECK(pool.particles[0].position.y < 2.0f);
+	CHECK(updateParticles(pool, 1.5f, settings) == 0u);
+	CHECK_FALSE(pool.particles[0].alive);
+
+	const std::array<glm::fvec4, 4> packed = packParticle(first);
+	CHECK(glm::vec3(packed[0]) == first.position);
+	CHECK(packed[2].w == Catch::Approx(first.size));
+	CHECK(softParticleFade(1.0f, 0.5f, 1.0f) == Catch::Approx(0.5f));
+	CHECK(softParticleFade(0.5f, 1.0f, 1.0f) == Catch::Approx(0.0f));
+	CHECK(softParticleFade(1.0f, 0.5f, 0.0f) == Catch::Approx(1.0f));
+
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(ParticlesPass::create(factory, 0));
+	ParticlesPass pass = ParticlesPass::create(factory, 128);
+	REQUIRE(pass.isValid());
+	pass.recordCompute(commands, 1.0f / 60.0f, settings);
+	const std::vector<Kld::GfxOp> computeOps = writeOps(commands);
+	CHECK(countOps(computeOps, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(computeOps, Kld::Opcode::BindComputePipeline) == 1u);
+	pass.recordDraw(commands, 42, glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+		glm::vec3(0.0f, 1.0f, 0.0f), 1.0f);
+	const std::vector<Kld::GfxOp> drawOps = writeOps(commands);
+	CHECK(countOps(drawOps, Kld::Opcode::DrawIndexedIndirect) == 1u);
+	CHECK(countOps(drawOps, Kld::Opcode::BindPipeline) == 1u);
+}
+
+TEST_CASE("A skinned shadow pass updates and binds the joint palette", "[shadow][skinned]")
+{
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	const VertexLayout layout = skinnedShadowLayout();
+	const MeshData mesh = skinnedShadowTriangle();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 16;
+	targetDescription.height = 16;
+	targetDescription.depth = true;
+	const RenderTarget target = RenderTarget::create(factory, targetDescription);
+	REQUIRE(target.isValid());
+
+	ShadowPass pass = ShadowPass::create(factory, skinnedShadowPipeline(layout), true);
+	UploadedSkinPalette palette(1);
+	palette.recordCreate(commands);
+	REQUIRE(palette.isValid());
+	palette.palette().setJoint(0, glm::mat4(1.0f));
+	pass.record(target, glm::mat4(1.0f), uploaded.view(mesh), drawRangesOf(mesh).front(),
+		palette);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t update = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::UpdateBufferObject;
+	}) - ops.begin();
+	const std::size_t begin = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::BeginRenderPass;
+	}) - ops.begin();
+	const std::size_t binding = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::BindStorageBuffer;
+	}) - ops.begin();
+	const std::size_t draw = std::find_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::DrawIndexedTriangles;
+	}) - ops.begin();
+	REQUIRE(update < ops.size());
+	REQUIRE(begin < ops.size());
+	REQUIRE(binding < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(update < begin);
+	CHECK(begin < binding);
+	CHECK(binding < draw);
+	const Kld::OpBindStorageBuffer& storage = ops[binding].opt.opBindStorageBuffer;
+	CHECK(storage.slot == 0u);
+	CHECK(storage.buffer == palette.bufferHandle());
+	CHECK(storage.size == palette.sizeBytes());
+	CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+
+	ShadowPass staticPass = ShadowPass::create(factory, skinnedShadowPipeline(layout));
+	CHECK_THROWS(staticPass.record(target, glm::mat4(1.0f), uploaded.view(mesh),
+		drawRangesOf(mesh).front(), palette));
+}
+
+TEST_CASE("The LOD selector delegates thresholds and applies hysteresis/debounce",
+		  "[instancing][lod]")
+{
+	LodChain chain;
+	chain.thresholds = { 50.0f, 20.0f };
+	chain.shadowBias = 1.5f;
+	CHECK(chain.levelCount() == 3u);
+	CHECK(chain.select(60.0f) == 0u);
+	CHECK(chain.select(50.0f) == 0u);
+	CHECK(chain.select(49.0f) == 1u);
+	CHECK(chain.select(20.0f) == 1u);
+	CHECK(chain.select(19.0f) == 2u);
+	CHECK(chain.shadowBiasFor(2) > chain.shadowBiasFor(0));
+
+	LodSelector selector(0.1f);
+	CHECK(selector.current() == 0u);
+	// Crossing 50 needs to clear 45; 49 stays at level 0.
+	CHECK(selector.select(chain, 49.0f) == 0u);
+	CHECK(selector.select(chain, 44.0f) == 1u);
+	// Returning finer needs to clear 50 * 1.1 = 55.
+	CHECK(selector.select(chain, 52.0f) == 1u);
+	CHECK(selector.select(chain, 60.0f) == 0u);
+
+	LodSelector debounced(0.0f, 2u);
+	CHECK(debounced.select(chain, 10.0f) == 0u);
+	CHECK(debounced.select(chain, 10.0f) == 2u);
+	CHECK(debounced.select(chain, 10.0f) == 2u);
+	debounced.reset();
+	CHECK(debounced.current() == 0u);
+}
+
+

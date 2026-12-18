@@ -12,12 +12,9 @@
  * inner loops. Effects that operate on individual samples should derive from
  * @ref Hrk::SampleLevelEffect, which is templated on an inlinable functor.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/MhAudioEffect.hpp` on the
- * `NewBeginning` branch. The original interface used
- * `doEffect(const ModificationStream&)` plus a non-const
- * `requiresDeinterlacing()` query; the contract is preserved but the naming
- * and const-correctness follow Haruka conventions, and the interleaving query
- * now reports *which* layout the effect wants instead of a bare boolean.
+ * The contract is `doEffect(const ModificationStream&)` plus an interleaving
+ * query; the naming and const-correctness follow Haruka conventions, and the
+ * query reports *which* layout the effect wants instead of a bare boolean.
  */
 
 #include <Haruka/HarukaLib.hpp>

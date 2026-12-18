@@ -36,7 +36,7 @@
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -127,6 +127,10 @@ public:
 	void setHeaderPainter(TextPainter painter);
 	/** @brief Draws the headers and the pages through a theme. */
 	void setTheme(const Theme* theme);
+	/** @brief A tabber reports the tab-list role and the current tab title as its value. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Role and current tab title value. */
+	AccessibleInfo accessibleInfo() const override;
 	/** @brief The header button of one tab, or null. */
 	Button* header(int index) noexcept;
 	/** @brief The header rectangle of one tab, in window pixels. */

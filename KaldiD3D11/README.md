@@ -6,20 +6,21 @@
 
 Direct3D 11 backend for the Kaldi graphics HAL (see [Kaldi](../Kaldi/README.md)).
 
-**Status: device ownership complete, no executor.** The C ABI is exported and the
-shared translation helpers compile. `D3D11::Device` now owns a `D3D11::Context`
-(the `ID3D11Device`, its immediate context and the swap chain) and probes real
-capabilities from it through `D3D11::probeCapabilities()`. On non-Windows hosts
-the context cannot exist, so the windowed constructor throws and the device stays
-detached (`hasContext() == false`, no capabilities); the C ABI reports the reason
-through `kld_get_last_error_message()`.
+**Status: device ownership and command executor complete; validated on Linux through
+DXVK Native.** `D3D11::Device` owns a `D3D11::Context` (the `ID3D11Device`, its
+immediate context and the swap chain), probes real capabilities through
+`D3D11::probeCapabilities()`, and submits commands to `D3D11::CommandExecutor`.
+On non-Windows hosts the windowed constructor throws and the device stays detached
+(`hasContext() == false`, no capabilities); the C ABI reports the reason through
+`kld_get_last_error_message()`.
 
-`processCommandQueue()` remains a **documented stub** that returns
-`HalStatusCode::UnsupportedBaseline`, because no command executor exists yet. The
-intended executor structure is spelled out in `KaldiD3D11Device.cpp`. The Direct3D
-translation units (`D3D11Context.cpp`, `D3D11Capabilities.cpp`, `D3D11Util.cpp`)
-are gated behind `win32` in the `.pro`, and there is no Windows host to validate
-them - the code is written against the documented API but untested.
+The Direct3D translation units (`D3D11Context.cpp`, `D3D11Capabilities.cpp`,
+`D3D11Util.cpp`, `D3D11CommandExecutor.cpp`, `D3D11ExecutorResources.cpp`,
+`D3D11ExecutorPipelines.cpp`) remain gated behind `win32` in the shipping `.pro`.
+They compile and run on Linux against DXVK Native headers and `libdxvk_d3d11` as
+described in [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md);
+the probe covers context/swapchain creation, capabilities, render-pass clear/load/dont-care
+readback, explicit swapchain acquire/resize/present/destroy and the default frame path.
 
 Requires [SPIRV-Cross](https://github.com/khronosgroup/spirv-cross) to be built with `cmake .. -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSPIRV_CROSS_SHARED=ON`.
 Otherwise, the compiler will complain about linking static SPIRV-Cross
@@ -46,10 +47,10 @@ compiled without Position-Independent Code (`-fPIC`)
 | `D3D11CommandExecutor.hpp` / `.cpp` | The executor core: handle registries, the `KLD_DISPATCH_*` opcode table, the cached blend/depth-stencil/rasterizer state objects, frames, clears, swapchain views, fences, query pools and the transfer/readback handlers |
 | `D3D11ExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, compressed and decode-target uploads, blits and mip generation, samplers, images (RTV/DSV/UAV), framebuffers |
 | `D3D11ExecutorPipelines.cpp` | SPIR-V → HLSL → DXBC per stage, input layouts, resource bindings (SRVs, samplers, constant buffers incl. 11.1 offsetting, UAVs), every draw form, patch draws, compute dispatch |
-| `KaldiD3D11Device.cpp` | Stub exports: create returns `nullptr`, destroy is a no-op, renderer name is `"Direct3D11 Renderer"`, version is `"0.0.1"`, last error is `nullptr` |
-| `D3D11Context.hpp` / `.cpp` | `D3D11::Context`: `D3D11CreateDeviceAndSwapChain`, the RTV/DSV pair, `present()` and `resize()`; **Windows only, unverifiable here** |
+| `KaldiD3D11Device.cpp` | C ABI: create builds a real device/context/executor, destroy releases it, renderer name is `"Direct3D11 Renderer"`, version is `"0.0.1"`, last error is the thread-local creation/command failure |
+| `D3D11Context.hpp` / `.cpp` | `D3D11::Context`: `D3D11CreateDeviceAndSwapChain`, the RTV/DSV pair, `present()` and `resize()`; **Windows only, validated through DXVK Native on Linux** |
 | `D3D11Util.hpp` / `D3D11Util.cpp` | `Kld::VertexDescriptor` -> owning `D3D11_INPUT_ELEMENT_DESC` layout, `Kld::BufferMapAccess` -> `D3D11_MAP`, `DecodeTarget` -> `D3D11_SUBRESOURCE_DATA`; **Windows only** |
-| `D3D11Capabilities.hpp` / `.cpp` | `D3D11::probeCapabilities(ID3D11Device*)`: `D3D11_REQ_*` extents, MSAA sample-count query, feature-level 11_0 gates for compute/indirect/UAV, BC1/BC3 format support; `D3D11::probeFeatureReport(ID3D11Device*)` answers the per-feature `D3D::FeatureStatus` table, where every expressible row reads `BackendPending` until an executor exists; **Windows only, unverifiable here** |
+| `D3D11Capabilities.hpp` / `.cpp` | `D3D11::probeCapabilities(ID3D11Device*)`: `D3D11_REQ_*` extents, MSAA sample-count query, feature-level 11_0 gates for compute/indirect/UAV, BC1/BC3 format support; `D3D11::probeFeatureReport(ID3D11Device*)` answers the per-feature `D3D::FeatureStatus` table, with executed rows reporting `Supported` and unhandled rows `BackendPending`; **Windows only, validated through DXVK Native on Linux** |
 | `../KaldiD3DCommon/D3DUtil.*` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, alignment helpers; Windows only |
 | `../KaldiD3DCommon/D3DSPirvShader.*` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source (Shader Model 5.0 default); portable, no D3D headers needed |
 
@@ -70,10 +71,10 @@ why a real Windows toolchain is still the authority for the COM declarations.
 - [x] Prove the executor on a Linux host: `docs/graphics/DIRECT3D_NATIVE.md` §7 runs it under DXVK Native and reads a cleared texel back through its own framebuffer path.
 - [x] Stream-out capture: `OpCreatePipeline::streamOutputVaryings` (a `StreamOutputVarying` array, one component range per semantic) becomes a `CreateGeometryShaderWithStreamOutput` over the pipeline's own geometry stage - or over a pass-through one when it has none - and `OpBeginStreamOutput` calls `SOSetTargets` plus the primitives-written query. The stride is the declared one, or the sum of the captured widths when the caller leaves it zero.
 - [ ] Tile mapping (`OpBindTile`): needs `GetResourceTiling` + `ID3D11DeviceContext2::UpdateTiles`; the resource creation path already refuses `tiled` with a named reason.
-- [ ] Create the `ID3D11Device`/`ID3D11DeviceContext` and an `IDXGISwapChain` from the `Kld::SystemWindowInfo` HWND.
-- [ ] Feed `D3D::spirvToHlsl()` output through `D3DCompile` (or `dxc`) and create the shader objects.
-- [ ] Implement descriptors, render targets, the default framebuffer/swapchain path and explicit swapchains.
-- [ ] Implement deferred resource retirement for destroy commands.
-- [ ] Return real status/error strings instead of `nullptr`.
+- [x] Create the `ID3D11Device`/`ID3D11DeviceContext` and an `IDXGISwapChain` from the `Kld::SystemWindowInfo` HWND.
+- [x] Feed `D3D::spirvToHlsl()` output through `D3DCompile` (or `dxc`) and create the shader objects.
+- [x] Implement descriptors, render targets, the default framebuffer/swapchain path and explicit swapchains.
+- [x] Deferred resource retirement: Direct3D 11's runtime holds resources referenced by submitted commands until the GPU finishes; the executor additionally clears its own binding trackers on destroy. D3D12 uses an explicit fence-checked retirement queue.
+- [x] Return real status/error strings instead of `nullptr`.
 - [ ] Get the backend to compile against a real Windows SDK on a Windows host.
-- [ ] Add a smoke test that creates a device, uploads a texture and clears the default framebuffer.
+- [x] Smoke-test the executor under DXVK Native: offscreen clear/readback, render-pass load/dont-care, explicit swapchain acquire/resize/present/destroy and the default frame path.

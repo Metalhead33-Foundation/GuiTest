@@ -4,8 +4,7 @@
  * @file LteCursor.hpp
  * @brief Anchored, alpha-crawlable cursor with 2D and 3D presentation.
  *
- * Salvaged from `GUI/MhCursor.{hpp,cpp}` on the `GuiTest-legacy2` tree. The old
- * class knew exactly one thing: "walk the diagonal of the alpha mask from the
+ * The original class knew exactly one thing: "walk the diagonal of the alpha mask from the
  * upper-left corner until an opaque pixel shows up, call that the origin". That
  * covers an arrow cursor and nothing else - not a left-pointing arrow, not a
  * symmetrical hourglass, not a 3D model.

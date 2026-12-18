@@ -6,10 +6,11 @@
  *        render state, and the resolved state a pipeline actually needs.
  *
  * Lotte has exactly **one** material model. glTF materials
- * ([`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp)) and Lotte surface scripts
- * ([`LteSurfaceScript.hpp`](LteSurfaceScript.hpp)) are two *border* dialects that both
+ * ([`LteGltfIO.hpp`](../Asset/LteGltfIO.hpp)), Assimp materials
+ * ([`LteAssimpMaterial.hpp`](../Asset/LteAssimpMaterial.hpp)) and Lotte surface scripts
+ * ([`LteSurfaceScript.hpp`](LteSurfaceScript.hpp)) are three *border* dialects that all
  * produce a @ref Lotte::Material::MaterialDescription; nothing downstream ever sees a
- * glTF JSON object or a script line again. That is the rule
+ * glTF JSON object, an Assimp property or a script line again. That is the rule
  * [`docs/PROCEDURAL.md`](../../docs/PROCEDURAL.md) §1 states - a string exists at the file
  * boundary, a struct and an enum exist everywhere else.
  *
@@ -54,6 +55,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
+#include <Lotte/Material/LteDetail.hpp>
 #include <Kaldi/KaldiOperation.hpp>
 #include <glm/glm.hpp>
 #include <array>
@@ -79,6 +81,21 @@ enum class AlphaMode : std::uint8_t {
 	Blend   ///< Alpha is blended; the default state disables depth writes.
 };
 
+/** @brief Shading model a material was authored for (the legacy/glTF bridge vocabulary). */
+enum class ShadingModel : std::uint8_t {
+	Flat,          ///< Faceted diffuse-only shading.
+	Gouraud,       ///< Per-vertex diffuse shading.
+	Phong,         ///< Per-pixel Phong shading.
+	Blinn,         ///< Blinn-Phong shading.
+	Toon,          ///< Quantised / comic shading.
+	OrenNayar,     ///< Rough diffuse shading.
+	Minnaert,      ///< Minnaert rough diffuse shading.
+	CookTorrance,  ///< Cook-Torrance microfacet shading.
+	Unlit,         ///< No lighting (`aiShadingMode_NoShading`).
+	Fresnel,       ///< Fresnel-weighted shading.
+	Pbr            ///< Physically based metallic-roughness shading.
+};
+
 /** @brief Where a material sits in the frame's draw order. */
 enum class RenderQueue : std::uint8_t {
 	Opaque,      ///< Depth-tested, depth-writing geometry.
@@ -89,16 +106,129 @@ enum class RenderQueue : std::uint8_t {
 
 /** @brief The texture bindings a material can carry. */
 enum class TextureSlot : std::uint8_t {
-	BaseColour,        ///< glTF `baseColorTexture`; Quake's `map`.
-	MetallicRoughness, ///< glTF `metallicRoughnessTexture`.
-	Normal,            ///< glTF `normalTexture`.
-	Occlusion,         ///< glTF `occlusionTexture`.
-	Emissive,          ///< glTF `emissiveTexture`.
-	HeightMap          ///< Our extension, not glTF: the height field parallax and displacement read.
+	BaseColour,         ///< glTF `baseColorTexture`; Quake's `map`.
+	MetallicRoughness,  ///< glTF `metallicRoughnessTexture`; G roughness, B metallic.
+	Normal,             ///< glTF `normalTexture`.
+	Occlusion,          ///< glTF `occlusionTexture`; R occlusion.
+	Emissive,           ///< glTF `emissiveTexture`.
+	HeightMap,          ///< Our extension, not glTF: the height field parallax and displacement read.
+	Clearcoat,          ///< `KHR_materials_clearcoat` `clearcoatTexture`; R intensity.
+	ClearcoatRoughness, ///< `KHR_materials_clearcoat` `clearcoatRoughnessTexture`; G roughness.
+	ClearcoatNormal,    ///< `KHR_materials_clearcoat` `clearcoatNormalTexture`; RGB normal + scale.
+	SheenColour,        ///< `KHR_materials_sheen` `sheenColorTexture`; sRGB RGB.
+	SheenRoughness,     ///< `KHR_materials_sheen` `sheenRoughnessTexture`; A roughness.
+	Transmission,       ///< `KHR_materials_transmission` `transmissionTexture`; R fraction.
+	Thickness,          ///< `KHR_materials_volume` `thicknessTexture`; G thickness.
+	Iridescence,        ///< `KHR_materials_iridescence` `iridescenceTexture`; R factor.
+	IridescenceThickness, ///< `KHR_materials_iridescence` thickness texture; G interpolates range.
+	Anisotropy,         ///< `KHR_materials_anisotropy` `anisotropyTexture`; RG direction, B strength.
+	Specular,           ///< `KHR_materials_specular` `specularTexture`; A factor.
+	SpecularColour,     ///< `KHR_materials_specular` `specularColorTexture`; sRGB RGB.
+	MultiscatterColour, ///< `KHR_materials_scatter` `multiscatterColorTexture`; sRGB RGB.
+	Detail,             ///< Tiling high-frequency multiplier over the base colour; RGB, white identity.
+	Ambient,            ///< Legacy ambient texture stack (`aiTextureType_AMBIENT`).
+	Shininess,          ///< Legacy glossiness/specular-exponent texture stack.
+	Opacity,            ///< Legacy opacity texture stack.
+	Displacement,       ///< Legacy displacement texture stack.
+	Lightmap,           ///< Legacy lightmap texture stack.
+	Reflection,         ///< Legacy reflection texture stack.
+	Unknown,            ///< An unspecified legacy texture stack (`aiTextureType_UNKNOWN`).
+	Macro               ///< Low-frequency macro-variation multiplier; RGB, white identity.
 };
 
 /** @brief Number of entries in a material's texture array. */
-inline constexpr std::size_t TextureSlotCount = 6;
+inline constexpr std::size_t TextureSlotCount = 28;
+
+/**
+ * @brief Number of leading @ref TextureSlot entries the forward shader's uniform block carries.
+ *
+ * The first 20 slots (the glTF PBR set plus @ref TextureSlot::Detail) map to the forward-pass
+ * uniform rows and bindings; the seven legacy slots after them are carried by the material model
+ * and `.lss`, and a future pass can bind them without changing the existing layout.
+ */
+inline constexpr std::size_t MaterialUniformSlotCount = 20;
+
+/** @brief Name of one @ref TextureSlot; the inverse of @ref parseTextureSlot. */
+MH_LOTTE_API std::string_view textureSlotName(TextureSlot slot);
+
+/**
+ * @brief Parses one @ref TextureSlot name.
+ * @param name Spelling to parse, for example `clearcoat` or `specularColour`.
+ * @param slot Receives the slot on success.
+ * @return True when @p name named a slot.
+ */
+MH_LOTTE_API bool parseTextureSlot(std::string_view name, TextureSlot& slot);
+
+/**
+ * @brief Number of channels one slot's texture map carries, and which channel carries the scalar.
+ * @param slot Slot to describe.
+ * @return A human-readable channel contract for the slot.
+ */
+MH_LOTTE_API std::string_view textureSlotChannelContract(TextureSlot slot);
+
+/** @brief Legacy texture-stack combination operation (`AI_MATKEY_TEXOP`). */
+enum class TextureOp : std::uint8_t {
+	Multiply,   ///< T = T1 * T2
+	Add,        ///< T = T1 + T2
+	Subtract,   ///< T = T1 - T2
+	Divide,     ///< T = T1 / T2
+	SmoothAdd,  ///< T = (T1 + T2) - (T1 * T2)
+	SignedAdd   ///< T = T1 + (T2 - 0.5)
+};
+
+/** @brief How a texture stack computes its UV coordinates (`AI_MATKEY_MAPPING`). */
+enum class TextureMapping : std::uint8_t {
+	Uv,       ///< Explicit UV channel (`aiTextureMapping_UV`).
+	Sphere,   ///< Spherical projection.
+	Cylinder, ///< Cylindrical projection.
+	Box,      ///< Cubic projection.
+	Plane,    ///< Planar projection.
+	Other     ///< Unspecified mapping.
+};
+
+/** @brief Miscellaneous per-texture flags (`AI_MATKEY_TEXFLAGS`). */
+enum class TextureFlag : std::uint8_t {
+	Invert = 1u << 0,      ///< Invert the texture's components (`1 - c`).
+	UseAlpha = 1u << 1,    ///< The texture's alpha channel is used.
+	IgnoreAlpha = 1u << 2  ///< The texture's alpha channel is ignored.
+};
+
+/// @brief Bitmask of @ref TextureFlag values.
+using TextureFlags = std::uint32_t;
+
+/**
+ * @brief Returns the bit of one texture flag.
+ * @param flag Flag to convert.
+ * @return The mask with exactly that bit set.
+ */
+constexpr TextureFlags textureFlag(TextureFlag flag) noexcept
+{
+	return static_cast<TextureFlags>(flag);
+}
+
+/** @brief Name of one @ref ShadingModel; the inverse of @ref parseShadingModel. */
+MH_LOTTE_API std::string_view shadingModelName(ShadingModel model);
+
+/** @brief Parses one @ref ShadingModel name. */
+MH_LOTTE_API bool parseShadingModel(std::string_view name, ShadingModel& model);
+
+/** @brief Name of one @ref TextureOp; the inverse of @ref parseTextureOp. */
+MH_LOTTE_API std::string_view textureOpName(TextureOp op);
+
+/** @brief Parses one @ref TextureOp name. */
+MH_LOTTE_API bool parseTextureOp(std::string_view name, TextureOp& op);
+
+/** @brief Name of one @ref TextureMapping; the inverse of @ref parseTextureMapping. */
+MH_LOTTE_API std::string_view textureMappingName(TextureMapping mapping);
+
+/** @brief Parses one @ref TextureMapping name. */
+MH_LOTTE_API bool parseTextureMapping(std::string_view name, TextureMapping& mapping);
+
+/** @brief Name of one @ref TextureFlag; the inverse of @ref parseTextureFlag. */
+MH_LOTTE_API std::string_view textureFlagName(TextureFlag flag);
+
+/** @brief Parses one @ref TextureFlag name. */
+MH_LOTTE_API bool parseTextureFlag(std::string_view name, TextureFlag& flag);
 
 /**
  * @brief The dielectric reflectance at normal incidence, glTF's 4 % default.
@@ -110,14 +240,11 @@ inline constexpr std::size_t TextureSlotCount = 6;
 inline constexpr float kDefaultDielectricF0 = 0.04f;
 
 /**
- * @brief The material extensions this tree can carry, as one bit each.
+ * @brief The core material surface features this tree can carry, as one bit each.
  *
- * `docs/graphics/RENDERING_ROADMAP.md` §5.2 states the rule these exist to obey: the glTF
- * extensions "change the material model's shape (layers, an extra lobe, a second roughness), so they
- * wait until the base BRDF has a reference and IBL parity ... an extension must extend the
- * description, not fork it". `MaterialExtensions` is that extension: one struct inside the one
- * `MaterialDescription`, with a bit per family so a renderer can key a shader variant, a pass or a
- * quality tier on what a material actually uses.
+ * The fields live directly on `MaterialDescription`; glTF's `KHR_materials_*` names are only an
+ * import spelling that maps onto them. A renderer can key a shader variant, pass or quality tier on
+ * the feature bits the material's fields actually activate.
  */
 enum class MaterialFeature : std::uint32_t {
 	Clearcoat = 1u << 0,    ///< `KHR_materials_clearcoat`: a second, smoother specular lobe.
@@ -127,7 +254,10 @@ enum class MaterialFeature : std::uint32_t {
 	Iridescence = 1u << 4,  ///< `KHR_materials_iridescence`: a thin-film tint on the dielectric F0.
 	Anisotropy = 1u << 5,   ///< `KHR_materials_anisotropy`: a stretched highlight.
 	Dispersion = 1u << 6,   ///< `KHR_materials_dispersion`: per-wavelength IOR, so refraction separates.
-	Specular = 1u << 7      ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
+	Specular = 1u << 7,     ///< `KHR_materials_specular`: the dielectric F0 is a material parameter.
+	Ior = 1u << 8,          ///< `KHR_materials_ior`: the dielectric F0 derives from an authored IOR.
+	Scatter = 1u << 9,      ///< `KHR_materials_scatter`: thin-surface multiscatter transmission tint.
+	Detail = 1u << 10       ///< A detail texture is bound over the base colour (`TextureSlot::Detail`).
 };
 
 /// @brief Bitmask of @ref MaterialFeature values.
@@ -142,103 +272,10 @@ inline constexpr MaterialFeatures kAllMaterialFeatures =
 	static_cast<MaterialFeatures>(MaterialFeature::Iridescence) |
 	static_cast<MaterialFeatures>(MaterialFeature::Anisotropy) |
 	static_cast<MaterialFeatures>(MaterialFeature::Dispersion) |
-	static_cast<MaterialFeatures>(MaterialFeature::Specular);
-
-/**
- * @brief The glTF extensions' parameters, as data in the one material description.
- *
- * Every field defaults to the value that means "the extension is off", which is what lets a
- * description built by the glTF importer, a surface script or hand-written code agree without a
- * second "is this set" flag: a factor of `0` is inert by definition in all of them, and `ior` is
- * glTF's default 1.5 whether or not `KHR_materials_ior` was present.
- */
-struct MaterialExtensions {
-	/// @brief Clearcoat layer weight; `0` is no layer.
-	float clearcoatFactor = 0.0f;
-	/// @brief Perceptual roughness of the clearcoat layer; `0` is the smoothest allowed.
-	float clearcoatRoughness = 0.0f;
-	/// @brief Sheen colour (linear); all zero is no sheen.
-	glm::vec3 sheenColourFactor { 0.0f, 0.0f, 0.0f };
-	/// @brief Perceptual roughness of the sheen lobe.
-	float sheenRoughness = 0.0f;
-	/// @brief Fraction of light transmitted through the surface, `[0, 1]`.
-	float transmissionFactor = 0.0f;
-	/// @brief Volume thickness in metres; `0` disables the volume extension's tint.
-	float thicknessFactor = 0.0f;
-	/// @brief Distance at which the volume's transmittance reaches @ref attenuationColour.
-	float attenuationDistance = std::numeric_limits<float>::infinity();
-	/// @brief Per-channel transmittance at @ref attenuationDistance; white is no tint.
-	glm::vec3 attenuationColour { 1.0f, 1.0f, 1.0f };
-	/// @brief Index of refraction; glTF's default 1.5 is air-to-glass.
-	float ior = 1.5f;
-	/// @brief Iridescence layer weight, `[0, 1]`.
-	float iridescenceFactor = 0.0f;
-	/// @brief IOR of the thin film.
-	float iridescenceIor = 1.3f;
-	/// @brief Lower end of the thin-film thickness range, in nanometres.
-	float iridescenceThicknessMinimum = 100.0f;
-	/// @brief Upper end of the thin-film thickness range, in nanometres.
-	float iridescenceThicknessMaximum = 400.0f;
-	/// @brief Anisotropy strength, `[0, 1]`.
-	float anisotropyStrength = 0.0f;
-	/// @brief Anisotropy direction in radians, counter-clockwise from the tangent.
-	float anisotropyRotation = 0.0f;
-	/// @brief Dispersion strength (`KHR_materials_dispersion`), `0` for a single IOR.
-	float dispersion = 0.0f;
-	/// @brief Dielectric F0 multiplier (`KHR_materials_specular`), `1` is the 4 % default.
-	float specularFactor = 1.0f;
-	/// @brief Dielectric F0 colour (`KHR_materials_specular`), white is the 4 % default.
-	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
-
-	/**
-	 * @brief Every extension whose parameters are actually in play.
-	 * @return The bits derived from the factors above.
-	 *
-	 * A factor of zero is not a feature: a description that says nothing about clearcoat must not
-	 * produce a clearcoat shader variant, or every material in every asset would carry every layer.
-	 */
-	[[nodiscard]] MaterialFeatures features() const noexcept
-	{
-		MaterialFeatures mask = 0;
-		if (clearcoatFactor > 0.0f)
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Clearcoat);
-		if (sheenColourFactor != glm::vec3(0.0f))
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Sheen);
-		if (transmissionFactor > 0.0f)
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Transmission);
-		if (thicknessFactor > 0.0f)
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Volume);
-		if (iridescenceFactor > 0.0f)
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Iridescence);
-		if (anisotropyStrength > 0.0f)
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Anisotropy);
-		if (dispersion > 0.0f)
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Dispersion);
-		if (specularFactor != 1.0f || specularColourFactor != glm::vec3(1.0f))
-			mask |= static_cast<MaterialFeatures>(MaterialFeature::Specular);
-		return mask;
-	}
-
-	/** @brief True when @p feature's parameters are in play. */
-	[[nodiscard]] bool has(MaterialFeature feature) const noexcept
-	{
-		return (features() & static_cast<MaterialFeatures>(feature)) != 0u;
-	}
-
-	/**
-	 * @brief The dielectric F0 `KHR_materials_specular` asks for.
-	 * @return `min(0.04 * specularFactor, 1) * specularColourFactor`, per channel.
-	 *
-	 * The extension replaces the hard-coded 4 %: `specularFactor` scales it and
-	 * `specularColourFactor` tints it, and glTF says the scaled value is clamped before the tint -
-	 * a factor of 30 is a factor of 25, not a value above white.
-	 */
-	[[nodiscard]] glm::vec3 dielectricF0() const noexcept
-	{
-		const float scaled = std::min(kDefaultDielectricF0 * specularFactor, 1.0f);
-		return glm::fvec3(scaled) * glm::max(specularColourFactor, glm::fvec3(0.0f));
-	}
-};
+	static_cast<MaterialFeatures>(MaterialFeature::Specular) |
+	static_cast<MaterialFeatures>(MaterialFeature::Ior) |
+	static_cast<MaterialFeatures>(MaterialFeature::Scatter) |
+	static_cast<MaterialFeatures>(MaterialFeature::Detail);
 
 /// @brief The spelling @ref materialFeatureName returns and @ref parseMaterialFeature accepts.
 MH_LOTTE_API std::string_view materialFeatureName(MaterialFeature feature);
@@ -424,6 +461,8 @@ struct RenderState {
 	std::int16_t queueOffset = 0;
 	/// @brief Whether fog is applied to this material.
 	bool fog = true;
+	/// @brief Whether the surface is rasterised as wireframe (`AI_MATKEY_ENABLE_WIREFRAME`).
+	bool wireframe = false;
 
 	/// @brief Value-compares every field.
 	bool operator==(const RenderState&) const = default;
@@ -482,8 +521,18 @@ struct TextureBinding {
 	std::uint32_t texture = NoIndex;
 	/// @brief Which `TEXCOORD_n` set the texture samples.
 	std::uint32_t texCoord = 0;
-	/// @brief Normal scale or occlusion strength; `1` for the slots that do not use it.
+	/// @brief Binding strength: normal/occlusion scale, or the legacy `TEXBLEND` factor.
 	float factor = 1.0f;
+	/// @brief Stack index (`AI_MATKEY_TEXTURE(t, n)`); `0` for the primary binding.
+	std::uint32_t stack = 0;
+	/// @brief Legacy stack combination operation (`AI_MATKEY_TEXOP`).
+	TextureOp op = TextureOp::Multiply;
+	/// @brief Legacy UV generation mode (`AI_MATKEY_MAPPING`).
+	TextureMapping mapping = TextureMapping::Uv;
+	/// @brief Axis local-space projection coordinates are built around (`AI_MATKEY_TEXMAP_AXIS`).
+	glm::vec3 mappingAxis { 0.0f, 1.0f, 0.0f };
+	/// @brief Legacy per-texture flags (`AI_MATKEY_TEXFLAGS`).
+	TextureFlags flags = 0;
 	/// @brief Per-binding UV transform.
 	UvTransform transform;
 	/**
@@ -498,6 +547,14 @@ struct TextureBinding {
 
 	/// @brief True when a texture is bound.
 	[[nodiscard]] bool isBound() const noexcept { return texture != NoIndex; }
+};
+
+/** @brief One additional texture-stack layer for a slot (Assimp stack index `n > 0`). */
+struct TextureLayer {
+	/// @brief Slot this layer belongs to.
+	TextureSlot slot = TextureSlot::BaseColour;
+	/// @brief The layer's binding; @ref TextureBinding::stack carries its stack index.
+	TextureBinding binding;
 };
 
 
@@ -642,6 +699,25 @@ struct MaterialStage {
 	std::optional<bool> depthWrite;
 };
 
+/** @brief Legacy `.lss` compatibility switches that have no `SurfaceFlag` bit left. */
+struct LegacySurfaceOptions {
+	bool autoSprite2 = false;      ///< `autosprite2` stage: cylindrical camera-facing sprite.
+	bool projectionShadow = false; ///< `projectionShadow`: legacy shadow projection request.
+	bool noMipmaps = false;        ///< `nomipmaps` surface parameter.
+	bool noPicMip = false;         ///< `nopicmip` surface parameter (skip picmip reduction).
+	bool clampTime = false;        ///< `clampTime` stage: animation time clamped to `[0, 1]`.
+	bool entityMergable = false;   ///< `entityMergable`: static entity geometry may merge.
+	std::uint32_t tessSize = 0;    ///< `tesssize`: patch tessellation target, `0` when unset.
+	/// @brief True when any switch differs from the default.
+	[[nodiscard]] bool any() const noexcept
+	{
+		return autoSprite2 || projectionShadow || noMipmaps || noPicMip || clampTime
+			|| entityMergable || tessSize != 0u;
+	}
+	/// @brief Field-wise equality.
+	[[nodiscard]] bool operator==(const LegacySurfaceOptions& other) const noexcept = default;
+};
+
 /**
  * @brief The unified material: appearance, bindings and resolved state.
  *
@@ -674,6 +750,22 @@ struct MaterialDescription {
 	float normalScale = 1.0f;
 	/// @brief Occlusion strength (`occlusionTexture.strength`).
 	float occlusionStrength = 1.0f;
+	/// @brief Legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`).
+	glm::vec3 ambientColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`).
+	glm::vec3 specularColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy transparent colour (`AI_MATKEY_COLOR_TRANSPARENT`).
+	glm::vec3 transparentColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflective colour (`AI_MATKEY_COLOR_REFLECTIVE`).
+	glm::vec3 reflectiveColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflectivity scale (`AI_MATKEY_REFLECTIVITY`).
+	float reflectivity = 0.0f;
+	/// @brief Legacy Phong specular exponent (`AI_MATKEY_SHININESS`).
+	float shininess = 0.0f;
+	/// @brief Legacy specular strength multiplier (`AI_MATKEY_SHININESS_STRENGTH`).
+	float shininessStrength = 1.0f;
+	/// @brief Shading model the asset was authored for.
+	ShadingModel shadingModel = ShadingModel::Pbr;
 	/// @brief Parallax/displacement height scale; `0` is a flat surface.
 	///
 	/// Our own input rather than a glTF one: glTF has no height convention, and the two techniques
@@ -681,13 +773,106 @@ struct MaterialDescription {
 	/// scale applied in tangent-space metres. `Material::parallaxOffset` is the reference that uses
 	/// it, so a shader binding the map has a formula rather than an invention.
 	float heightScale = 0.0f;
-	/// @brief The glTF extensions' parameters, in the one description (§5.2).
-	///
-	/// Default-constructed, every extension is off, so a description that never mentions them
-	/// behaves exactly like the metallic-roughness base model. `Material::shadeExtended` is the
-	/// reference that evaluates them and `Material::extensionsOf` reads them through the texture
-	/// samples.
-	MaterialExtensions extensions;
+	/// @brief Clearcoat layer weight; `0` is no layer.
+	float clearcoatFactor = 0.0f;
+	/// @brief Perceptual roughness of the clearcoat layer; `0` is the smoothest allowed.
+	float clearcoatRoughness = 0.0f;
+	/// @brief Clearcoat normal-map scale; `1` is unscaled.
+	float clearcoatNormalScale = 1.0f;
+	/// @brief Sheen colour (linear); all zero is no sheen.
+	glm::vec3 sheenColourFactor { 0.0f, 0.0f, 0.0f };
+	/// @brief Perceptual roughness of the sheen lobe.
+	float sheenRoughness = 0.0f;
+	/// @brief Fraction of light transmitted through the surface, `[0, 1]`.
+	float transmissionFactor = 0.0f;
+	/// @brief `KHR_materials_scatter` strength multiplier; `0` disables the scattered lobe.
+	float scatterStrength = 0.0f;
+	/// @brief Scattered transmission tint (linear RGB).
+	glm::vec3 multiscatterColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Scattered transmission anisotropy carried by `KHR_materials_scatter`.
+	float scatterAnisotropy = 0.0f;
+	/// @brief Volume thickness in metres; `0` disables volume absorption.
+	float thicknessFactor = 0.0f;
+	/// @brief Distance at which the volume's transmittance reaches @ref attenuationColour.
+	float attenuationDistance = std::numeric_limits<float>::infinity();
+	/// @brief Per-channel transmittance at @ref attenuationDistance; white is no tint.
+	glm::vec3 attenuationColour { 1.0f, 1.0f, 1.0f };
+	/// @brief Index of refraction; `1.5` is the ordinary glass default.
+	float ior = 1.5f;
+	/// @brief Iridescence layer weight, `[0, 1]`.
+	float iridescenceFactor = 0.0f;
+	/// @brief IOR of the thin film.
+	float iridescenceIor = 1.3f;
+	/// @brief Lower end of the thin-film thickness range, in nanometres.
+	float iridescenceThicknessMinimum = 100.0f;
+	/// @brief Upper end of the thin-film thickness range, in nanometres.
+	float iridescenceThicknessMaximum = 400.0f;
+	/// @brief Anisotropy strength, `[0, 1]`.
+	float anisotropyStrength = 0.0f;
+	/// @brief Anisotropy direction in radians, counter-clockwise from the tangent.
+	float anisotropyRotation = 0.0f;
+	/// @brief Dispersion strength (`20 / Abbe number`), `0` for a single IOR.
+	float dispersion = 0.0f;
+	/// @brief Dielectric F0 multiplier, `1` is the IOR-derived default.
+	float specularFactor = 1.0f;
+	/// @brief Dielectric F0 colour, white is the IOR-derived default.
+	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Detail layer strength and tiling multiplier; the texture is @ref TextureSlot::Detail.
+	DetailSettings detail {};
+	/// @brief Low-frequency macro-variation layer (`TextureSlot::Macro`).
+	MacroSettings macro {};
+
+	/**
+	 * @brief Every surface feature whose parameters are actually in play.
+	 * @return Feature bits derived from the core material fields.
+	 */
+	[[nodiscard]] MaterialFeatures features() const noexcept
+	{
+		MaterialFeatures mask = 0;
+		if (clearcoatFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Clearcoat);
+		if (sheenColourFactor != glm::vec3(0.0f))
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Sheen);
+		if (transmissionFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Transmission);
+		if (scatterStrength > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Scatter);
+		if (thicknessFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Volume);
+		if (iridescenceFactor > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Iridescence);
+		if (anisotropyStrength > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Anisotropy);
+		if (dispersion > 0.0f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Dispersion);
+		if (specularFactor != 1.0f || specularColourFactor != glm::vec3(1.0f))
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Specular);
+		if (ior != 1.5f)
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Ior);
+		if (detail.strength > 0.0f
+			&& textures[static_cast<std::size_t>(TextureSlot::Detail)].isBound())
+			mask |= static_cast<MaterialFeatures>(MaterialFeature::Detail);
+		return mask;
+	}
+
+	/** @brief True when @p feature's parameters are in play. */
+	[[nodiscard]] bool has(MaterialFeature feature) const noexcept
+	{
+		return (features() & static_cast<MaterialFeatures>(feature)) != 0u;
+	}
+
+	/**
+	 * @brief The dielectric F0 from the material's IOR and specular factors.
+	 * @return `min(((ior - 1)/(ior + 1))^2 * specularFactor, 1) * specularColourFactor`.
+	 */
+	[[nodiscard]] glm::vec3 dielectricF0() const noexcept
+	{
+		const float safeIor = std::max(ior, 1.0f);
+		const float ratio = (safeIor - 1.0f) / (safeIor + 1.0f);
+		const float base = ratio * ratio;
+		const float scaled = std::min(base * specularFactor, 1.0f);
+		return glm::fvec3(scaled) * glm::max(specularColourFactor, glm::fvec3(0.0f));
+	}
 	/// @brief Sampler applied to every binding that does not carry its own, when set.
 	///
 	/// Empty by default, because glTF gives every texture its own sampler. It is the
@@ -696,12 +881,16 @@ struct MaterialDescription {
 	std::optional<SamplerDescription> samplerOverride;
 	/// @brief Surface flags from a script; `0` for a pure glTF material.
 	SurfaceFlags surfaceFlags = 0;
+	/// @brief Legacy `.lss` compatibility switches from a script.
+	LegacySurfaceOptions legacy;
 	/// @brief Index of the surface script this material was resolved from, or @ref NoIndex.
 	std::uint32_t script = NoIndex;
 	/// @brief Resolved fixed-function state.
 	RenderState state;
 	/// @brief One binding per @ref TextureSlot, indexed by its value.
 	std::array<TextureBinding, TextureSlotCount> textures {};
+	/// @brief Additional texture-stack layers beyond each slot's primary binding.
+	std::vector<TextureLayer> textureLayers;
 	/// @brief Rendering passes, in draw order; a glTF material has exactly one.
 	std::vector<MaterialStage> stages;
 
@@ -738,6 +927,31 @@ MH_LOTTE_API const SamplerDescription& samplerFor(const MaterialDescription& mat
 MH_LOTTE_API const SamplerDescription& samplerFor(const MaterialDescription& material,
 												  const TextureBinding& binding);
 
+
+/** @brief Pipeline-facing view of a material's legacy switches. */
+struct LegacyPipelineState {
+	bool clampAnimationTime = false; ///< Clamp animation time to `[0, 1]`.
+	bool billboard = false;          ///< Cylindrical camera-facing billboard (`autosprite2`).
+	bool projectionShadow = false;   ///< Legacy projected-shadow request.
+	bool mergeEntities = false;      ///< Static geometry may be merged (`entityMergable`).
+	bool noMipmaps = false;          ///< Sample level 0 only (`nomipmaps`).
+	bool noPicMip = false;           ///< Do not apply picmip reduction (`nopicmip`).
+	std::uint32_t tessSize = 0;      ///< Patch tessellation target, `0` when unset.
+	bool operator==(const LegacyPipelineState&) const noexcept = default;
+};
+
+/// @brief Converts @p material's legacy options into @ref LegacyPipelineState.
+[[nodiscard]] MH_LOTTE_API LegacyPipelineState legacyPipelineStateFor(
+		const MaterialDescription& material) noexcept;
+/// @brief Applies `noMipmaps` (non-mip filter) and `noPicMip` (zero LOD bias) to @p sampler.
+[[nodiscard]] MH_LOTTE_API SamplerDescription legacySampler(const SamplerDescription& sampler,
+		const LegacySurfaceOptions& options) noexcept;
+/// @brief Clamps @p time to `[0, 1]` when `clampTime` is set.
+[[nodiscard]] MH_LOTTE_API float legacyAnimationTime(float time,
+		const LegacySurfaceOptions& options) noexcept;
+/// @brief `clamp(tessSize, 1, 64)` when set, otherwise @p defaultLevel.
+[[nodiscard]] MH_LOTTE_API float legacyTessellationLevel(const LegacySurfaceOptions& options,
+		float defaultLevel) noexcept;
 
 /**
  * @brief Derives the render state glTF's material description implies.

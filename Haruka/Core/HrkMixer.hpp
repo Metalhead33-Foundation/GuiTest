@@ -16,7 +16,16 @@ namespace Hrk {
 
 DEFINE_CLASS_WITH_POLYMORPHIC_ALLOCATOR(Mixer)
 
-/** @brief Mixes multiple playable children into one output stream. */
+/**
+ * @brief Mixes multiple playable children into one output stream.
+ *
+ * @section hrk_mixer_format Format policy
+ * The mixer is deliberately format-strict: every child must match its channel count,
+ * sample rate and interleaving mode, and a mismatch throws instead of silently inserting
+ * a converter. Automatic resampling/panning belongs to a higher-level component or the
+ * embedder, which can compose explicit `Resampler`/`MatrixPanner` nodes and decide the
+ * latency, quality and state-lifetime policy; see `Haruka/README.md`.
+ */
 class MH_HARUKA_API Mixer : public Playable
 {
 public:

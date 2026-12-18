@@ -1,7 +1,9 @@
 #include "GuiScene.hpp"
 #include <Euphemy/Media/Image/EuphPNG.hpp>
 #include <Lotte/Gui/Controls/LteMenu.hpp>
+#include <Lotte/Gui/Controls/LteDial.hpp>
 #include <Lotte/Gui/Core/LteLayoutPass.hpp>
+#include <Lotte/Gui/Core/LteThemeContrast.hpp>
 #include <Lotte/Gui/Controls/LteSplitter.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -143,9 +145,10 @@ void ScriptButton::render(Lotte::Gui::GuiRenderer& renderer)
 			quad.binding = skin->binding;
 			quad.colour = skin->tint;
 			// The state mask cannot express "not enabled", so the disabled look is the
-			// renderer's decision: dim the idle tint instead of inventing a variant.
+			// renderer's decision: the shared policy dims the idle tint instead of inventing
+			// a variant.
 			if (!getFlag(Lotte::Gui::WidgetStateFlag::Enabled)) {
-				quad.colour *= glm::fvec4(0.55f, 0.55f, 0.55f, 0.75f);
+				quad.colour = Lotte::Gui::disabledTint(quad.colour);
 			}
 			renderer.render(quad);
 			return;
@@ -318,8 +321,26 @@ std::optional<Lotte::Gui::ThemeAtlasBinding> GuiScene::resolveAtlas(std::string_
 			result.height = rect->height;
 			return result;
 		};
+		binding.partTransform = [manifest](Lotte::Procedural::GuiAtlasPart part)
+			-> std::optional<Lotte::Gui::ThemePartTransform> {
+			const Lotte::Procedural::GuiAtlasRect* rect = manifest->find(part);
+			if (rect == nullptr) return std::nullopt;
+			Lotte::Gui::ThemePartTransform transform;
+			transform.flipHorizontal = rect->flipHorizontal;
+			transform.flipVertical = rect->flipVertical;
+			transform.tileHorizontal = rect->tileHorizontal;
+			transform.tileVertical = rect->tileVertical;
+			transform.sliceMirrorHorizontal = rect->sliceMirrorHorizontal;
+			transform.sliceMirrorVertical = rect->sliceMirrorVertical;
+			return transform;
+		};
 	}
 	return binding;
+}
+
+void GuiScene::setBackgroundAtlas(std::string alias)
+{
+	backgroundAtlas_ = std::move(alias);
 }
 
 void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
@@ -334,6 +355,8 @@ void GuiScene::setTheme(const Lotte::Gui::Theme* theme) noexcept
 			button->setThemeElement(theme, Lotte::Gui::ThemeElement::Button);
 		} else if (auto* slider = dynamic_cast<Lotte::Gui::Slider*>(widget.get())) {
 			slider->setTheme(theme);
+		} else if (auto* dial = dynamic_cast<Lotte::Gui::Dial*>(widget.get())) {
+			dial->setTheme(theme);
 		} else if (auto* bar = dynamic_cast<Lotte::Gui::MenuBar*>(widget.get())) {
 			bar->setTheme(theme);
 		} else if (auto* splitter = dynamic_cast<Lotte::Gui::Splitter*>(widget.get())) {
@@ -400,6 +423,49 @@ void GuiScene::forgetLabelPlacement(const ScriptLabel* label)
 		labelPlacements.end());
 }
 
+void GuiScene::setLoadingOverlay(Lotte::Gui::Widget* overlay, bool active)
+{
+	if (active) {
+		if (loadingOverlay == overlay)
+			return;
+		if (loadingOverlay != nullptr)
+			setLoadingOverlay(loadingOverlay, false);
+		loadingOverlay = overlay;
+		loadingHiddenWidgets.clear();
+		loadingHiddenLabels.clear();
+		for (const auto& widget : buttons) {
+			if (!widget || widget.get() == overlay)
+				continue;
+			loadingHiddenWidgets.emplace_back(widget, widget->hidden());
+			widget->setHidden(true);
+		}
+		for (const LabelPtr& label : labels) {
+			if (!label)
+				continue;
+			loadingHiddenLabels.emplace_back(label, label->hidden());
+			label->setHidden(true);
+		}
+		// The text pass rebuilds these from the last painted frame; that frame belongs to the page
+		// that is now hidden, so drop it rather than letting one stale caption survive.
+		transientLabels.clear();
+		paintedText.clear();
+		return;
+	}
+	for (const auto& [widget, wasHidden] : loadingHiddenWidgets) {
+		if (widget)
+			widget->setHidden(wasHidden);
+	}
+	for (const auto& [label, wasHidden] : loadingHiddenLabels) {
+		if (label)
+			label->setHidden(wasHidden);
+	}
+	loadingHiddenWidgets.clear();
+	loadingHiddenLabels.clear();
+	loadingOverlay = nullptr;
+	transientLabels.clear();
+	paintedText.clear();
+}
+
 void GuiScene::clear()
 {
 	root.clearChildren();
@@ -435,6 +501,15 @@ void GuiScene::setResolution(glm::fvec2 pixels)
 		return;
 	}
 	canvasViewport->setResolution(pixels);
+	applyViewport();
+}
+
+void GuiScene::setDisplayScale(const Lotte::Gui::DpiScale& scale)
+{
+	if (!canvasViewport) {
+		return;
+	}
+	canvasViewport->setDisplayScale(scale);
 	applyViewport();
 }
 
@@ -496,8 +571,9 @@ void GuiScene::applyLabelRect(ScriptLabel& label, const CanvasRect& rect) const
 	label.setBox(canvasViewport->toPixels(rect.origin),
 					canvasViewport->toPixels(rect.origin + rect.size));
 	// The font size comes from the theme in canvas units, so the viewport scale is what
-	// turns a 34 px canvas caption into 27.2 real pixels on a 0.8x window.
-	label.setPixelScale(canvasViewport->scale());
+	// turns a 34 px canvas caption into 27.2 real pixels on a 0.8x window; the text scale is the
+	// user's accessibility multiplier on top of that, and affects text only.
+	label.setPixelScale(canvasViewport->scale() * canvasViewport->displayScale().text);
 }
 
 void GuiScene::applyViewport()
@@ -577,30 +653,38 @@ bool GuiScene::prepareText(Lotte::Text::TextRenderer& renderer)
 
 void GuiScene::renderText(Lotte::Text::TextRenderer& renderer)
 {
-	// Text is a second pass, so a pop-up cannot occlude a caption by painting over it: the words are
-	// submitted after every quad. A script label that sits under any open pop-up level is therefore
-	// skipped for that frame, which is the only place the ordering can be corrected.
+	// Text is a second pass, so a pop-up or tooltip cannot occlude a caption by painting over it:
+	// the words are submitted after every quad. A caption whose *glyphs* sit under the overlay is
+	// therefore skipped for that frame, which is the only place the ordering can be corrected.
+	//
+	// The overlap test deliberately uses the laid-out glyph bounds, not the label's box: menu
+	// captions use the whole button rectangle as their layout box and centre the text inside it,
+	// so testing the box would drop a perfectly visible caption whenever a tooltip grazed the
+	// button's edge (which is exactly what made "New Game" vanish while the Settings hint showed).
 	const glm::fvec4 overlay = popupOverlay();
-	const auto underPopup = [&](const glm::fvec2& boxTopLeft, const glm::fvec2& boxBottomRight) {
-		if (overlay.z <= overlay.x || overlay.w <= overlay.y) {
+	const auto underOverlay = [&](const Lotte::Text::TextBounds& bounds) {
+		if (bounds.empty || overlay.z <= overlay.x || overlay.w <= overlay.y) {
 			return false;
 		}
-		const glm::fvec2 blockMin = glm::min(boxTopLeft, boxBottomRight);
-		const glm::fvec2 blockMax = glm::max(boxTopLeft, boxBottomRight);
-		return blockMax.x > overlay.x && blockMin.x < overlay.z && blockMax.y > overlay.y &&
-			blockMin.y < overlay.w;
+		return bounds.max.x > overlay.x && bounds.min.x < overlay.z &&
+			bounds.max.y > overlay.y && bounds.min.y < overlay.w;
 	};
 	for (const LabelPtr& label : labels) {
 		if (!label || label->hidden() || label->layout().glyphs.empty() ||
-			underPopup(label->topLeft(), label->bottomRight())) {
+			underOverlay(label->layout().bounds())) {
 			continue;
 		}
 		renderer.render(label->layout());
 	}
-	// The transient labels are the pop-up's own rows as well as the page's captions; the page's were
-	// already dropped when they were built (`beginTextFrame`), so this list is drawn as it is.
-	for (const LabelPtr& label : transientLabels) {
+	// The transient labels are the pop-up's/tooltip's own rows as well as the page's captions.
+	// The page's (the prefix before `transientOverlayStart`) are filtered by glyph bounds here;
+	// the overlay's own tail is drawn unconditionally.
+	for (std::size_t index = 0; index < transientLabels.size(); ++index) {
+		const LabelPtr& label = transientLabels[index];
 		if (!label || label->hidden() || label->layout().glyphs.empty()) {
+			continue;
+		}
+		if (index < transientOverlayStart && underOverlay(label->layout().bounds())) {
 			continue;
 		}
 		renderer.render(label->layout());
@@ -725,10 +809,14 @@ void GuiScene::setMouseButton(glm::fvec2 position, std::uint8_t button, bool dow
 			// scene only has to say what was held.
 			widget->setPointerModifiers(modifiers);
 			// Focus moves on the press, not on the release: a drag that starts in a field belongs to
-			// the field even if it ends somewhere else.
-			if (down && button == 0 && widget->selectable()) {
+			// the field even if it ends somewhere else. A composite asks its children first, so a
+			// field inside a script-made widget takes the click like a top-level field would.
+			if (down && button == 0) {
 				syncFocusRoots();
-				focusRouter.setFocus(widget);
+				if (Lotte::Gui::Widget* target =
+						widget->focusTargetAt(position - widget->topLeft())) {
+					focusRouter.setFocus(target);
+				}
 			}
 			widget->onClick(position - widget->topLeft(), button, state, clicks);
 		} else if (widget->getFlag(Lotte::Gui::WidgetStateFlag::Clicked)) {
@@ -757,6 +845,16 @@ void applyTextMeasurer(Lotte::Gui::Renderable& node, const Lotte::Gui::TextMeasu
 		[&measurer](Lotte::Gui::Renderable& child) { applyTextMeasurer(child, measurer); });
 }
 
+/** @brief Hands the scene's painter to every list in one subtree. */
+void applyTextPainter(Lotte::Gui::Renderable& node, const Lotte::Gui::TextPainter& painter)
+{
+	if (auto* list = dynamic_cast<Lotte::Gui::ListBox*>(&node)) {
+		list->setTextPainter(painter);
+	}
+	node.iterateOverChildren(
+		[&painter](Lotte::Gui::Renderable& child) { applyTextPainter(child, painter); });
+}
+
 /** @brief Gives every text field the pop-up surface its right-click menu opens on. */
 void applyPopupHost(Lotte::Gui::Renderable& node, Lotte::Gui::PopupHost* host)
 {
@@ -777,6 +875,7 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	// place that knows what the host installed, so it hands it over as the field enters the page.
 	// The walk is recursive because a composite (a spin box) owns its editor instead of adding it.
 	applyTextMeasurer(*widget, measurer);
+	applyTextPainter(*widget, textPainter());
 	applyPopupHost(*widget, popupWidget.get());
 	// A menu bar needs the same host services every control gets from the scene: the pop-up surface
 	// its menus open on, the caption collector, the measurer and the theme. It forwards them to the
@@ -795,9 +894,25 @@ void GuiScene::addWidget(std::shared_ptr<Lotte::Gui::Widget> widget)
 	root.addChild(widget);
 }
 
+void GuiScene::refreshWidgetServices(Lotte::Gui::Widget& widget)
+{
+	applyTextMeasurer(widget, measurer);
+	applyTextPainter(widget, textPainter());
+	applyPopupHost(widget, popupWidget.get());
+}
+
 void GuiScene::setTextMeasurer(Lotte::Gui::TextMeasurer value)
 {
-	measurer = std::move(value);
+	// Every preferred-size query and caret hit test goes through the measurer, and a layout pass
+	// asks again for the same captions; the cache in front of it keeps that from being a text
+	// layout per frame.
+	if (value) {
+		measureCache = std::make_unique<Lotte::Gui::TextMeasureCache>(std::move(value));
+		measurer = measureCache->measurer();
+	} else {
+		measureCache.reset();
+		measurer = {};
+	}
 	// Existing fields follow the scene, like they follow the theme: a measurer installed after a
 	// script created its field still makes the field's caret clickable.
 	for (const auto& widget : buttons) {
@@ -914,33 +1029,18 @@ void GuiScene::beginTextFrame()
 		info.selection = painted.selection;
 		paintedLastFrame.push_back(std::move(info));
 	}
-	const float pixelScale = canvasViewport ? canvasViewport->scale() : 1.0f;
+	const float pixelScale = canvasViewport
+		? canvasViewport->scale() * canvasViewport->displayScale().text
+		: 1.0f;
 	transientLabels.reserve(paintedText.size());
 
-	// Two details decide what a drop-down looks like:
-	//
-	// - the popup's own captions are the *tail* of the block list (the popup is drawn last), so they
-	//   are built after the page's and therefore painted over it;
-	// - a page caption that falls under any open popup level has to be dropped. Text is a second
-	//   pass, so without this a field label a drop-down (or its submenu) covers would be painted
-	//   through the plates.
-	const glm::fvec4 overlay = popupOverlay();
-	const auto overlapsPopup = [&](const PaintedText& painted) {
-		if (overlay.z <= overlay.x || overlay.w <= overlay.y) {
-			return false;
-		}
-		const glm::fvec2 blockMin = glm::min(painted.topLeft, painted.bottomRight);
-		const glm::fvec2 blockMax = glm::max(painted.topLeft, painted.bottomRight);
-		return blockMax.x > overlay.x && blockMin.x < overlay.z && blockMax.y > overlay.y &&
-			blockMin.y < overlay.w;
-	};
-
+	// The popup's own captions are the *tail* of the block list (the popup is drawn last), so they
+	// are built after the page's and therefore painted over it. The page prefix is kept here and
+	// filtered against the overlay by actual glyph bounds in `renderText`, after layout.
 	const std::size_t split = std::min(overlayTextStart, paintedText.size());
+	transientOverlayStart = split;
 	for (std::size_t index = 0; index < paintedText.size(); ++index) {
 		const PaintedText& painted = paintedText[index];
-		if (index < split && overlapsPopup(painted)) {
-			continue;
-		}
 		auto label = std::make_shared<ScriptLabel>(painted.text, painted.attributes);
 		label->setBox(painted.topLeft, painted.bottomRight);
 		label->setAlign(painted.align);
@@ -1087,6 +1187,36 @@ void GuiScene::update(float deltaSeconds)
 
 void GuiScene::render(Lotte::Gui::GuiRenderer& renderer)
 {
+	// The page background is the theme's stone tile, repeated at its native pixel size. It is
+	// drawn before every widget and skipped under a modal cover (the loading screen paints its
+	// own opaque backdrop, and the 3D scene does not render the interface at all).
+	if (!backgroundAtlas_.empty() && loadingOverlay == nullptr) {
+		const auto found = atlases.find(backgroundAtlas_);
+		if (found != atlases.end() && found->second.texture && found->second.texture->isValid()) {
+			const glm::fvec2 window = canvasViewport ? canvasViewport->resolution()
+				: glm::fvec2(1.0f);
+			const glm::fvec2 tile = glm::max(found->second.pixelSize, glm::fvec2(1.0f));
+			Lotte::Gui::GuiTextureBinding binding;
+			binding.texture = found->second.texture->handle();
+			for (float y = 0.0f; y < window.y; y += tile.y) {
+				for (float x = 0.0f; x < window.x; x += tile.x) {
+					const float width = std::min(tile.x, window.x - x);
+					const float height = std::min(tile.y, window.y - y);
+					if (width <= 0.0f || height <= 0.0f)
+						continue;
+					Lotte::Gui::ColouredTexturedQuad quad;
+					quad.topLeft = glm::fvec2(x, y);
+					quad.bottomRight = glm::fvec2(x + width, y + height);
+					quad.uv[0] = glm::fvec2(0.0f);
+					quad.uv[1] = glm::fvec2(width / tile.x, height / tile.y);
+					quad.binding = binding;
+					// Darken the tile so the gold captions and stone buttons keep their contrast.
+					quad.colour = glm::fvec4(0.52f, 0.56f, 0.64f, 1.0f);
+					renderer.render(quad);
+				}
+			}
+		}
+	}
 	Lotte::Gui::RenderList list;
 	// The root itself is part of the list; its `render()` is a no-op by design.
 	bool ringDrawn = false;

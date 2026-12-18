@@ -1,4 +1,5 @@
 #include <Lotte/Material/LteSurfaceScript.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -13,29 +14,6 @@ namespace Lotte {
 namespace Material {
 
 namespace {
-
-/**
- * @brief Compares two names ASCII-case-insensitively.
- * @param left First name.
- * @param right Second name.
- * @return True when they differ only in case.
- *
- * @note This is a local copy of the model's helper rather than a shared symbol: keyword
- *       matching belongs to the file boundary, and the model's enum tables must not gain a
- *       public function that only a parser calls.
- */
-bool equalsIgnoreCase(std::string_view left, std::string_view right) noexcept
-{
-	if (left.size() != right.size())
-		return false;
-	for (std::size_t index = 0; index < left.size(); ++index) {
-		const auto a = static_cast<unsigned char>(left[index]);
-		const auto b = static_cast<unsigned char>(right[index]);
-		if (std::tolower(a) != std::tolower(b))
-			return false;
-	}
-	return true;
-}
 
 /** @brief One lexical token of one line. */
 struct Token {
@@ -141,13 +119,13 @@ bool parseInt(std::string_view text, int& value)
  */
 bool parseBool(std::string_view text, bool& value)
 {
-	if (equalsIgnoreCase(text, "on") || equalsIgnoreCase(text, "true")
-		|| equalsIgnoreCase(text, "yes") || text == "1") {
+	if (Elv::Util::equalsIgnoreCaseAscii(text, "on") || Elv::Util::equalsIgnoreCaseAscii(text, "true")
+		|| Elv::Util::equalsIgnoreCaseAscii(text, "yes") || text == "1") {
 		value = true;
 		return true;
 	}
-	if (equalsIgnoreCase(text, "off") || equalsIgnoreCase(text, "false")
-		|| equalsIgnoreCase(text, "no") || text == "0") {
+	if (Elv::Util::equalsIgnoreCaseAscii(text, "off") || Elv::Util::equalsIgnoreCaseAscii(text, "false")
+		|| Elv::Util::equalsIgnoreCaseAscii(text, "no") || text == "0") {
 		value = false;
 		return true;
 	}
@@ -188,9 +166,9 @@ bool matches(const Token& token, const ScriptParseOptions& options, std::string_
 {
 	if (token.quoted)
 		return false;
-	if (equalsIgnoreCase(token.text, canonical))
+	if (Elv::Util::equalsIgnoreCaseAscii(token.text, canonical))
 		return true;
-	return options.allowLegacyKeywords && !legacy.empty() && equalsIgnoreCase(token.text, legacy);
+	return options.allowLegacyKeywords && !legacy.empty() && Elv::Util::equalsIgnoreCaseAscii(token.text, legacy);
 }
 
 /**
@@ -209,7 +187,7 @@ bool matches(const Token& token, const ScriptParseOptions& options, std::string_
 bool waveformFrom(const std::vector<Token>& arguments, std::size_t first, WaveformSpec& wave,
 				  std::string& problem)
 {
-	if (first < arguments.size() && equalsIgnoreCase(arguments[first].text, "wave"))
+	if (first < arguments.size() && Elv::Util::equalsIgnoreCaseAscii(arguments[first].text, "wave"))
 		++first;
 	if (first >= arguments.size()) {
 		problem = "wave needs a waveform name (sine, triangle, sawtooth, square)";
@@ -323,7 +301,58 @@ bool samplerFrom(const std::vector<Token>& arguments, SamplerDescription& sample
 		problem = "unknown wrap mode '" + arguments[2].text + "'";
 		return false;
 	}
+	if (arguments.size() > 3 && !parseSamplerWrapping(arguments[3].text, sampler.wrapR)) {
+		problem = "unknown wrap mode '" + arguments[3].text + "'";
+		return false;
+	}
+	if (arguments.size() > 4 && !parseFloat(arguments[4].text, sampler.maxAnisotropy)) {
+		problem = "expected a number, found '" + arguments[4].text + "'";
+		return false;
+	}
+	if (arguments.size() > 5 && !parseFloat(arguments[5].text, sampler.lodBias)) {
+		problem = "expected a number, found '" + arguments[5].text + "'";
+		return false;
+	}
+	if (arguments.size() > 6) {
+		problem = "sampler has too many arguments";
+		return false;
+	}
 	return true;
+}
+
+/**
+ * @brief Maps a legacy Quake compatibility keyword to @ref LegacySurfaceOptions.
+ * @param name Keyword/parameter text.
+ * @param legacy Options to set.
+ * @return True when @p name was a legacy switch.
+ */
+bool legacyParmFromName(std::string_view name, LegacySurfaceOptions& legacy)
+{
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "autosprite2")) {
+		legacy.autoSprite2 = true;
+		return true;
+	}
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "projectionShadow")) {
+		legacy.projectionShadow = true;
+		return true;
+	}
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "nomipmaps")) {
+		legacy.noMipmaps = true;
+		return true;
+	}
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "nopicmip")) {
+		legacy.noPicMip = true;
+		return true;
+	}
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "clampTime")) {
+		legacy.clampTime = true;
+		return true;
+	}
+	if (Elv::Util::equalsIgnoreCaseAscii(name, "entityMergable")) {
+		legacy.entityMergable = true;
+		return true;
+	}
+	return false;
 }
 
 /**
@@ -357,6 +386,8 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 	if (matches(tokens[0], options, "surfaceParm", "surfaceparm")) {
 		if (!need(1))
 			return;
+		if (legacyParmFromName(arguments[0].text, script.legacy))
+			return;
 		SurfaceFlag flag;
 		if (!parseSurfaceFlag(arguments[0].text, flag)) {
 			fail("unknown surface flag '" + arguments[0].text + "'");
@@ -382,6 +413,14 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		bool enabled = false;
 		if (parseBool(arguments[0].text, enabled)) {
 			script.state.depth.testEnabled = enabled;
+			if (!enabled && arguments.size() > 1) {
+				Kld::CompareOp compare;
+				if (!parseCompareOp(arguments[1].text, compare)) {
+					fail("unknown depth comparison '" + arguments[1].text + "'");
+					return;
+				}
+				script.state.depth.compare = compare;
+			}
 			return;
 		}
 		Kld::CompareOp compare;
@@ -410,6 +449,17 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		bool enabled = false;
 		if (parseBool(arguments[0].text, enabled)) {
 			script.state.alphaTest.enabled = enabled;
+			if (!enabled && arguments.size() > 1) {
+				Kld::CompareOp compare;
+				if (!parseCompareOp(arguments[1].text, compare)) {
+					fail("unknown alpha comparison '" + arguments[1].text + "'");
+					return;
+				}
+				script.state.alphaTest.compare = compare;
+				if (arguments.size() > 2
+					&& !number(2, script.state.alphaTest.reference))
+					return;
+			}
 			return;
 		}
 		Kld::CompareOp compare;
@@ -472,92 +522,286 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		script.state.fog = enabled;
 		return;
 	}
+	if (matches(tokens[0], options, "wireframe")) {
+		if (!need(1))
+			return;
+		bool enabled = false;
+		if (!parseBool(arguments[0].text, enabled)) {
+			fail("expected on or off, found '" + arguments[0].text + "'");
+			return;
+		}
+		script.state.wireframe = enabled;
+		return;
+	}
+	if (matches(tokens[0], options, "colourWriteMask")) {
+		if (!need(1))
+			return;
+		int mask = 0;
+		if (!parseInt(arguments[0].text, mask) || mask < 0 || mask > 0x0f) {
+		fail("colourWriteMask needs an integer in [0, 15]");
+			return;
+		}
+		script.state.colourWriteMask = static_cast<std::uint8_t>(mask);
+		return;
+	}
 	if (matches(tokens[0], options, "editorImage", "qer_editorimage")) {
 		if (!need(1))
 			return;
 		script.editorImage = arguments[0].text;
 		return;
 	}
-	// The glTF extension parameters (§5.2). One directive per family, positional arguments, and
+	if (matches(tokens[0], options, "baseColour")) {
+		if (!need(3))
+			return;
+		if (!number(0, script.baseColourFactor.r) || !number(1, script.baseColourFactor.g) ||
+			!number(2, script.baseColourFactor.b))
+			return;
+		if (arguments.size() > 3 && !number(3, script.baseColourFactor.a))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "opacity")) {
+		if (!need(1) || !number(0, script.baseColourFactor.a))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "metallic")) {
+		if (!need(1) || !number(0, script.metallicFactor))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "roughness")) {
+		if (!need(1) || !number(0, script.roughnessFactor))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "emissive")) {
+		if (!need(3))
+			return;
+		if (!number(0, script.emissiveFactor.r) || !number(1, script.emissiveFactor.g) ||
+			!number(2, script.emissiveFactor.b))
+			return;
+		if (arguments.size() > 3 && !number(3, script.emissiveStrength))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "emissiveStrength")) {
+		if (!need(1) || !number(0, script.emissiveStrength))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "normalScale")) {
+		if (!need(1) || !number(0, script.normalScale))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "occlusionStrength")) {
+		if (!need(1) || !number(0, script.occlusionStrength))
+			return;
+		return;
+	}
+	// Legacy Phong/Blinn surface fields (the Assimp border, §5.2). They are first-class model
+	// fields rather than importer-only values so `.lss` and the material description carry them.
+	if (matches(tokens[0], options, "ambient")) {
+		if (!need(3) || !number(0, script.ambientColour.r) || !number(1, script.ambientColour.g)
+			|| !number(2, script.ambientColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "specularColour")) {
+		if (!need(3) || !number(0, script.specularColour.r) || !number(1, script.specularColour.g)
+			|| !number(2, script.specularColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "transparent", "transparentColour")) {
+		if (!need(3) || !number(0, script.transparentColour.r)
+			|| !number(1, script.transparentColour.g)
+			|| !number(2, script.transparentColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "reflective", "reflectiveColour")) {
+		if (!need(3) || !number(0, script.reflectiveColour.r)
+			|| !number(1, script.reflectiveColour.g)
+			|| !number(2, script.reflectiveColour.b))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "reflectivity")) {
+		if (!need(1) || !number(0, script.reflectivity))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "shininess")) {
+		if (!need(1) || !number(0, script.shininess))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "shininessStrength")) {
+		if (!need(1) || !number(0, script.shininessStrength))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "shadingModel")) {
+		if (!need(1))
+			return;
+		ShadingModel model;
+		if (!parseShadingModel(arguments[0].text, model)) {
+			fail("unknown shading model '" + arguments[0].text + "'");
+			return;
+		}
+		script.shadingModel = model;
+		return;
+	}
+	// The glTF extension parameters (§5.1). One directive per family, positional arguments, and
 	// only the ones the extension actually has - a script that says nothing about clearcoat writes
 	// a material without one, exactly like an asset that never mentioned it.
 	if (matches(tokens[0], options, "clearcoat")) {
-		if (!need(1) || !number(0, script.extensions.clearcoatFactor))
+		if (!need(1) || !number(0, script.clearcoatFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.clearcoatRoughness))
+		if (arguments.size() > 1 && !number(1, script.clearcoatRoughness))
+			return;
+		if (arguments.size() > 2 && !number(2, script.clearcoatNormalScale))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "sheen")) {
 		if (!need(3))
 			return;
-		if (!number(0, script.extensions.sheenColourFactor.r) ||
-			!number(1, script.extensions.sheenColourFactor.g) ||
-			!number(2, script.extensions.sheenColourFactor.b))
+		if (!number(0, script.sheenColourFactor.r) ||
+			!number(1, script.sheenColourFactor.g) ||
+			!number(2, script.sheenColourFactor.b))
 			return;
-		if (arguments.size() > 3 && !number(3, script.extensions.sheenRoughness))
+		if (arguments.size() > 3 && !number(3, script.sheenRoughness))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "transmission")) {
-		if (!need(1) || !number(0, script.extensions.transmissionFactor))
+		if (!need(1) || !number(0, script.transmissionFactor))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "volume")) {
-		if (!need(1) || !number(0, script.extensions.thicknessFactor))
+		if (!need(1) || !number(0, script.thicknessFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.attenuationDistance))
-			return;
+		if (arguments.size() > 1) {
+			if (Elv::Util::equalsIgnoreCaseAscii(arguments[1].text, "inf")
+				|| Elv::Util::equalsIgnoreCaseAscii(arguments[1].text, "infinity")) {
+				script.attenuationDistance = std::numeric_limits<float>::infinity();
+			} else if (!number(1, script.attenuationDistance)) {
+				return;
+			}
+		}
 		if (arguments.size() > 4) {
-			if (!number(2, script.extensions.attenuationColour.r) ||
-				!number(3, script.extensions.attenuationColour.g) ||
-				!number(4, script.extensions.attenuationColour.b))
+			if (!number(2, script.attenuationColour.r) ||
+				!number(3, script.attenuationColour.g) ||
+				!number(4, script.attenuationColour.b))
 				return;
 		}
 		return;
 	}
 	if (matches(tokens[0], options, "ior")) {
-		if (!need(1) || !number(0, script.extensions.ior))
+		if (!need(1) || !number(0, script.ior))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "iridescence")) {
-		if (!need(1) || !number(0, script.extensions.iridescenceFactor))
+		if (!need(1) || !number(0, script.iridescenceFactor))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.iridescenceIor))
+		if (arguments.size() > 1 && !number(1, script.iridescenceIor))
 			return;
-		if (arguments.size() > 2 && !number(2, script.extensions.iridescenceThicknessMinimum))
+		if (arguments.size() > 2 && !number(2, script.iridescenceThicknessMinimum))
 			return;
-		if (arguments.size() > 3 && !number(3, script.extensions.iridescenceThicknessMaximum))
+		if (arguments.size() > 3 && !number(3, script.iridescenceThicknessMaximum))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "anisotropy")) {
-		if (!need(1) || !number(0, script.extensions.anisotropyStrength))
+		if (!need(1) || !number(0, script.anisotropyStrength))
 			return;
-		if (arguments.size() > 1 && !number(1, script.extensions.anisotropyRotation))
+		if (arguments.size() > 1 && !number(1, script.anisotropyRotation))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "dispersion")) {
-		if (!need(1) || !number(0, script.extensions.dispersion))
+		if (!need(1) || !number(0, script.dispersion))
 			return;
 		return;
 	}
 	if (matches(tokens[0], options, "specular")) {
-		if (!need(1) || !number(0, script.extensions.specularFactor))
+		if (!need(1) || !number(0, script.specularFactor))
 			return;
 		if (arguments.size() > 3) {
-			if (!number(1, script.extensions.specularColourFactor.r) ||
-				!number(2, script.extensions.specularColourFactor.g) ||
-				!number(3, script.extensions.specularColourFactor.b))
+			if (!number(1, script.specularColourFactor.r) ||
+				!number(2, script.specularColourFactor.g) ||
+				!number(3, script.specularColourFactor.b))
 				return;
 		}
 		return;
 	}
 	if (matches(tokens[0], options, "parallax")) {
 		if (!need(1) || !number(0, script.heightScale))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "detail")) {
+		// `detail "<texture>" <scale> [<strength>]`: the detail layer's tiling multiplier and
+		// strength. The texture goes into the named slot so a `textureSlot detail` block can still
+		// carry a sampler, uvTransform or texCoord for the detail UVs.
+		if (!need(2))
+			return;
+		float scale = script.detailScale;
+		if (!number(1, scale))
+			return;
+		if (scale <= 0.0f) {
+			fail("detail scale must be positive");
+			return;
+		}
+		float strength = script.detailStrength;
+		if (arguments.size() >= 3 && !number(2, strength))
+			return;
+		DetailQuality quality = script.detailQuality;
+		if (arguments.size() >= 4 && !parseDetailQuality(arguments[3].text, quality)) {
+			fail("unknown detail quality '" + arguments[3].text + "'");
+			return;
+		}
+		script.textures[static_cast<std::size_t>(TextureSlot::Detail)].texture =
+			script.addTexturePath(arguments[0].text);
+		script.detailScale = scale;
+		script.detailStrength = std::clamp(strength, 0.0f, 1.0f);
+		script.detailQuality = quality;
+		return;
+	}
+	if (matches(tokens[0], options, "macro")) {
+		if (!need(2))
+			return;
+		float scale = script.macroScale;
+		if (!number(1, scale))
+			return;
+		if (scale <= 0.0f) {
+			fail("macro scale must be positive");
+			return;
+		}
+		float strength = script.macroStrength;
+		if (arguments.size() >= 3 && !number(2, strength))
+			return;
+		script.textures[static_cast<std::size_t>(TextureSlot::Macro)].texture =
+			script.addTexturePath(arguments[0].text);
+		script.macroScale = scale;
+		script.macroStrength = std::clamp(strength, 0.0f, 1.0f);
+		return;
+	}
+	if (matches(tokens[0], options, "scatter")) {
+		if (!need(1) || !number(0, script.scatterStrength))
+			return;
+		if (arguments.size() > 3) {
+			if (!number(1, script.multiscatterColourFactor.r)
+				|| !number(2, script.multiscatterColourFactor.g)
+				|| !number(3, script.multiscatterColourFactor.b))
+				return;
+		}
+		if (arguments.size() > 4 && !number(4, script.scatterAnisotropy))
 			return;
 		return;
 	}
@@ -575,6 +819,21 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		fail("'stage' must be followed by a block on the next line");
 		return;
 	}
+	if (legacyParmFromName(tokens[0].text, script.legacy))
+		return;
+	if (matches(tokens[0], options, "tesssize")) {
+		if (!need(1))
+			return;
+		float size = 0.0f;
+		if (!number(0, size))
+			return;
+		if (!(size > 0.0f)) {
+			fail("tesssize must be positive");
+			return;
+		}
+		script.legacy.tessSize = static_cast<std::uint32_t>(size + 0.5f);
+		return;
+	}
 	sink.report(line, "unknown directive '" + tokens[0].text + "'");
 }
 
@@ -587,6 +846,10 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
  * @param options Accept/diagnose policy.
  * @param sink Where problems go.
  */
+void parseTextureSlotDirective(SurfaceScript& script, TextureBinding& binding,
+							   const std::vector<Token>& tokens, std::size_t line,
+							   const ScriptParseOptions& options, DiagnosticSink& sink);
+
 void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 						 const std::vector<Token>& tokens, std::size_t line,
 						 const ScriptParseOptions& options, DiagnosticSink& sink)
@@ -615,6 +878,18 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 			return;
 		}
 		stage.texture.sampler = sampler;
+		return;
+	}
+	if (matches(tokens[0], options, "texCoord")
+		|| matches(tokens[0], options, "uvTransform")
+		|| matches(tokens[0], options, "factor") || matches(tokens[0], options, "textureBlend")
+		|| matches(tokens[0], options, "texBlend") || matches(tokens[0], options, "textureOp")
+		|| matches(tokens[0], options, "texOp") || matches(tokens[0], options, "textureMapping")
+		|| matches(tokens[0], options, "texMapping") || matches(tokens[0], options, "mapping")
+		|| matches(tokens[0], options, "mappingAxis") || matches(tokens[0], options, "texMapAxis")
+		|| matches(tokens[0], options, "texFlags") || matches(tokens[0], options, "textureFlags")
+		|| matches(tokens[0], options, "stack")) {
+		parseTextureSlotDirective(script, stage.texture, tokens, line, options, sink);
 		return;
 	}
 	if (matches(tokens[0], options, "textureAnimation", "animMap")) {
@@ -809,7 +1084,136 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 		fail("a stage cannot contain another stage");
 		return;
 	}
+	// Stage-scope legacy switches are normalised onto the surface's legacy block.
+	if (legacyParmFromName(tokens[0].text, script.legacy))
+		return;
 	sink.report(line, "unknown stage directive '" + tokens[0].text + "'");
+}
+
+/**
+ * @brief Applies one named-slot texture directive.
+ * @param script Surface that owns the path table.
+ * @param binding Binding being filled.
+ * @param tokens Whole line, keyword first.
+ * @param line One-based line number.
+ * @param options Accept/diagnose policy.
+ * @param sink Where problems go.
+ */
+void parseTextureSlotDirective(SurfaceScript& script, TextureBinding& binding,
+							   const std::vector<Token>& tokens, std::size_t line,
+							   const ScriptParseOptions& options, DiagnosticSink& sink)
+{
+	const std::vector<Token> arguments(tokens.begin() + 1, tokens.end());
+	const auto fail = [&](std::string message) { sink.report(line, std::move(message)); };
+	const auto need = [&](std::size_t count) {
+		if (arguments.size() >= count)
+			return true;
+		fail("'" + tokens[0].text + "' needs " + std::to_string(count) + " argument(s)");
+		return false;
+	};
+	const auto number = [&](std::size_t index, float& value) {
+		if (!parseFloat(arguments[index].text, value)) {
+			fail("expected a number, found '" + arguments[index].text + "'");
+			return false;
+		}
+		return true;
+	};
+	if (matches(tokens[0], options, "texture", "map")
+		|| matches(tokens[0], options, "texture", "clampmap")) {
+		if (!need(1))
+			return;
+		binding.texture = script.addTexturePath(arguments[0].text);
+		return;
+	}
+	if (matches(tokens[0], options, "sampler")) {
+		std::string problem;
+		SamplerDescription sampler;
+		if (!samplerFrom(arguments, sampler, problem)) {
+			fail(problem);
+			return;
+		}
+		binding.sampler = sampler;
+		return;
+	}
+	if (matches(tokens[0], options, "texCoord")) {
+		if (!need(1))
+			return;
+		int value = 0;
+		if (!parseInt(arguments[0].text, value) || value < 0) {
+			fail("texCoord needs a non-negative integer");
+			return;
+		}
+		binding.texCoord = static_cast<std::uint32_t>(value);
+		return;
+	}
+	if (matches(tokens[0], options, "uvTransform")) {
+		if (!need(5))
+			return;
+		if (!number(0, binding.transform.offset.x) || !number(1, binding.transform.offset.y)
+			|| !number(2, binding.transform.scale.x) || !number(3, binding.transform.scale.y)
+			|| !number(4, binding.transform.rotation))
+			return;
+		binding.transform.enabled = true;
+		return;
+	}
+	if (matches(tokens[0], options, "factor") || matches(tokens[0], options, "textureBlend") || matches(tokens[0], options, "texBlend")) {
+		if (!need(1) || !number(0, binding.factor))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "textureOp") || matches(tokens[0], options, "texOp")) {
+		if (!need(1))
+			return;
+		TextureOp op;
+		if (!parseTextureOp(arguments[0].text, op)) {
+			fail("unknown texture operation '" + arguments[0].text + "'");
+			return;
+		}
+		binding.op = op;
+		return;
+	}
+	if (matches(tokens[0], options, "textureMapping") || matches(tokens[0], options, "texMapping") || matches(tokens[0], options, "mapping")) {
+		if (!need(1))
+			return;
+		TextureMapping mapping;
+		if (!parseTextureMapping(arguments[0].text, mapping)) {
+			fail("unknown texture mapping '" + arguments[0].text + "'");
+			return;
+		}
+		binding.mapping = mapping;
+		return;
+	}
+	if (matches(tokens[0], options, "mappingAxis") || matches(tokens[0], options, "texMapAxis")) {
+		if (!need(3) || !number(0, binding.mappingAxis.x)
+			|| !number(1, binding.mappingAxis.y) || !number(2, binding.mappingAxis.z))
+			return;
+		return;
+	}
+	if (matches(tokens[0], options, "texFlags") || matches(tokens[0], options, "textureFlags")) {
+		if (!need(1))
+			return;
+		for (const Token& argument : arguments) {
+			TextureFlag flag;
+			if (!parseTextureFlag(argument.text, flag)) {
+				fail("unknown texture flag '" + argument.text + "'");
+				return;
+			}
+			binding.flags |= textureFlag(flag);
+		}
+		return;
+	}
+	if (matches(tokens[0], options, "stack")) {
+		if (!need(1))
+			return;
+		int value = 0;
+		if (!parseInt(arguments[0].text, value) || value < 0) {
+			fail("stack needs a non-negative integer");
+			return;
+		}
+		binding.stack = static_cast<std::uint32_t>(value);
+		return;
+	}
+	sink.report(line, "unknown texture slot directive '" + tokens[0].text + "'");
 }
 
 /**
@@ -818,9 +1222,11 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
  * `{`/`}` are the only structural tokens, so a three-case enum is the whole grammar.
  */
 enum class Scope : std::uint8_t {
-	Top,     ///< Between surfaces.
-	Surface, ///< Inside a surface block.
-	Stage    ///< Inside a stage block.
+	Top,          ///< Between surfaces.
+	Surface,      ///< Inside a surface block.
+	Stage,        ///< Inside a stage block.
+	TextureSlot,  ///< Inside a named texture-slot block.
+	TextureLayer  ///< Inside an additional texture-stack layer block.
 };
 
 } // namespace
@@ -843,6 +1249,52 @@ std::uint32_t SurfaceScript::findTexturePath(std::string_view path) const
 	return NoIndex;
 }
 
+/**
+ * @brief Rebuilds a parsed surface's texture table in the canonical writer order.
+ *
+ * The parser discovers paths in source order while the canonical writer emits bindings in
+ * slot order, then layers, then stages. Rebuilding the table in that order after parsing
+ * keeps `parse(write(parse(text)))` equal to `parse(text)`, including path indices; comments
+ * and non-canonical directive order are intentionally normalised away.
+ */
+void normalizeTexturePaths(SurfaceScript& script)
+{
+	const std::vector<std::string> oldPaths = script.texturePaths;
+	std::vector<std::string> paths;
+	const auto remap = [&](std::uint32_t& index) {
+		if (index == NoIndex)
+			return;
+		if (index >= oldPaths.size()) {
+			index = NoIndex;
+			return;
+		}
+		const std::string& path = oldPaths[index];
+		for (std::size_t existing = 0; existing < paths.size(); ++existing) {
+			if (paths[existing] == path) {
+				index = static_cast<std::uint32_t>(existing);
+				return;
+			}
+		}
+		paths.push_back(path);
+		index = static_cast<std::uint32_t>(paths.size() - 1);
+	};
+	for (TextureBinding& binding : script.textures) {
+		if (binding.isBound())
+			remap(binding.texture);
+	}
+	for (TextureLayer& layer : script.textureLayers) {
+		if (layer.binding.isBound())
+			remap(layer.binding.texture);
+	}
+	for (MaterialStage& stage : script.stages) {
+		if (stage.texture.texture != NoIndex)
+			remap(stage.texture.texture);
+		for (std::uint32_t& frame : stage.animationFrames)
+			remap(frame);
+	}
+	script.texturePaths = std::move(paths);
+}
+
 ScriptParser::ScriptParser(ScriptParseOptions parseOptions)
 	: options(parseOptions)
 {
@@ -852,15 +1304,20 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 {
 	messages.clear();
 	DiagnosticSink sink { messages };
+	const std::size_t firstSurface = surfaces.size();
 
 	Scope scope = Scope::Top;
 	std::uint32_t currentSurface = NoIndex;
 	std::uint32_t currentStage = NoIndex;
+	std::uint32_t currentSlot = NoIndex;
+	std::uint32_t currentLayer = NoIndex;
 
 	/// A block keyword seen on its own line, waiting for the `{` on the next one.
-	enum class Pending : std::uint8_t { None, Surface, Stage };
+	enum class Pending : std::uint8_t { None, Surface, Stage, TextureSlot, TextureLayer };
 	Pending pending = Pending::None;
 	std::string pendingName;
+	std::uint32_t pendingStack = 0;
+	bool pendingIsLayer = false;
 	std::size_t pendingLine = 0;
 
 	const auto openSurface = [&](std::string name, std::size_t atLine) {
@@ -881,6 +1338,33 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 		currentStage = static_cast<std::uint32_t>(surfaces[currentSurface].stages.size() - 1);
 		scope = Scope::Stage;
 	};
+	const auto openSlot = [&](const std::string& slotName, bool isLayer, std::uint32_t stack,
+							  std::size_t atLine) {
+		if (scope != Scope::Surface) {
+			sink.report(atLine, "a textureSlot may only appear inside a surface");
+			return;
+		}
+		TextureSlot slot {};
+		currentSlot = NoIndex;
+		currentLayer = NoIndex;
+		if (!parseTextureSlot(slotName, slot)) {
+			sink.report(atLine, "unknown texture slot '" + slotName + "'");
+			scope = isLayer ? Scope::TextureLayer : Scope::TextureSlot;
+			return;
+		}
+		currentSlot = static_cast<std::uint32_t>(slot);
+		if (isLayer) {
+			SurfaceScript& surface = surfaces[currentSurface];
+			TextureLayer layer;
+			layer.slot = slot;
+			layer.binding.stack = stack;
+			surface.textureLayers.push_back(layer);
+			currentLayer = static_cast<std::uint32_t>(surface.textureLayers.size() - 1);
+			scope = Scope::TextureLayer;
+		} else {
+			scope = Scope::TextureSlot;
+		}
+	};
 
 	std::string raw;
 	std::size_t line = 0;
@@ -894,21 +1378,31 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 			if (tokens.size() == 1 && tokens[0].text == "{") {
 				if (pending == Pending::Surface)
 					openSurface(std::move(pendingName), pendingLine);
-				else
+				else if (pending == Pending::Stage)
 					openStage(pendingLine);
+				else
+					openSlot(pendingName, pendingIsLayer, pendingStack, pendingLine);
 				pending = Pending::None;
 				pendingName.clear();
+				pendingStack = 0;
+				pendingIsLayer = false;
 				continue;
 			}
 			sink.report(pendingLine, "'" + pendingName + "' must be followed by '{'");
 			pending = Pending::None;
 			pendingName.clear();
+			pendingStack = 0;
+			pendingIsLayer = false;
 		}
 
 		if (tokens.size() == 1 && tokens[0].text == "}") {
 			if (scope == Scope::Stage) {
 				scope = Scope::Surface;
 				currentStage = NoIndex;
+			} else if (scope == Scope::TextureSlot || scope == Scope::TextureLayer) {
+				scope = Scope::Surface;
+				currentSlot = NoIndex;
+				currentLayer = NoIndex;
 			} else if (scope == Scope::Surface) {
 				scope = Scope::Top;
 				currentSurface = NoIndex;
@@ -934,12 +1428,46 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 			} else if (scope == Scope::Surface && tokens.size() == 1
 					   && matches(tokens[0], options, "stage")) {
 				openStage(line);
+			} else if (scope == Scope::Surface && tokens.size() == 2
+					   && matches(tokens[0], options, "textureSlot")) {
+				openSlot(tokens[1].text, false, 0, line);
+			} else if (scope == Scope::Surface && tokens.size() == 3
+					   && matches(tokens[0], options, "textureLayer")) {
+				int stack = 0;
+				if (!parseInt(tokens[2].text, stack) || stack < 0) {
+					sink.report(line, "textureLayer needs a non-negative stack index");
+				} else {
+					openSlot(tokens[1].text, true, static_cast<std::uint32_t>(stack), line);
+				}
 			} else {
 				sink.report(line, "unexpected block opener '" + tokens[0].text + "'");
 			}
 			continue;
 		}
 
+		if (scope == Scope::Surface && tokens.size() == 2
+			&& matches(tokens[0], options, "textureSlot")) {
+			pending = Pending::TextureSlot;
+			pendingName = tokens[1].text;
+			pendingIsLayer = false;
+			pendingStack = 0;
+			pendingLine = line;
+			continue;
+		}
+		if (scope == Scope::Surface && tokens.size() == 3
+			&& matches(tokens[0], options, "textureLayer")) {
+			int stack = 0;
+			if (!parseInt(tokens[2].text, stack) || stack < 0) {
+				sink.report(line, "textureLayer needs a non-negative stack index");
+				continue;
+			}
+			pending = Pending::TextureLayer;
+			pendingName = tokens[1].text;
+			pendingIsLayer = true;
+			pendingStack = static_cast<std::uint32_t>(stack);
+			pendingLine = line;
+			continue;
+		}
 		if (tokens.size() == 1 && scope != Scope::Stage) {
 			if (scope == Scope::Top) {
 				pending = Pending::Surface;
@@ -951,6 +1479,10 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 				pending = Pending::Stage;
 				pendingName = tokens[0].text;
 				pendingLine = line;
+				continue;
+			}
+			if (scope == Scope::Surface && matches(tokens[0], options, "textureSlot")) {
+				sink.report(line, "textureSlot needs a slot name");
 				continue;
 			}
 		}
@@ -967,6 +1499,20 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 								surfaces[currentSurface].stages[currentStage], tokens, line,
 								options, sink);
 			break;
+		case Scope::TextureSlot:
+		case Scope::TextureLayer: {
+			TextureBinding ignored;
+			TextureBinding* target = &ignored;
+			SurfaceScript& surface = surfaces[currentSurface];
+			if (scope == Scope::TextureLayer) {
+				if (currentLayer != NoIndex && currentLayer < surface.textureLayers.size())
+					target = &surface.textureLayers[currentLayer].binding;
+			} else if (currentSlot != NoIndex) {
+				target = &surface.textures[currentSlot];
+			}
+			parseTextureSlotDirective(surface, *target, tokens, line, options, sink);
+			break;
+		}
 		}
 
 		if (options.strict && !messages.empty())
@@ -977,6 +1523,8 @@ bool ScriptParser::parse(std::istream& input, std::vector<SurfaceScript>& surfac
 		sink.report(pendingLine, "'" + pendingName + "' must be followed by '{'");
 	if (scope != Scope::Top)
 		sink.report(line, "unclosed block at the end of the file");
+	for (std::size_t index = firstSurface; index < surfaces.size(); ++index)
+		normalizeTexturePaths(surfaces[index]);
 	return messages.empty();
 }
 
@@ -1010,6 +1558,10 @@ SurfaceScript resolveTexturePaths(const SurfaceScript& script,
 		else
 			index = lookup(script.texturePaths[index]);
 	};
+	for (TextureBinding& binding : resolved.textures)
+		resolve(binding.texture);
+	for (TextureLayer& layer : resolved.textureLayers)
+		resolve(layer.binding.texture);
 	for (MaterialStage& stage : resolved.stages) {
 		resolve(stage.texture.texture);
 		for (std::uint32_t& frame : stage.animationFrames)
@@ -1026,6 +1578,7 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	MaterialDescription material;
 	material.name = script.name;
 	material.surfaceFlags = script.surfaceFlags;
+	material.legacy = script.legacy;
 	material.script = scriptIndex;
 	material.unlit = hasSurfaceFlag(script.surfaceFlags, SurfaceFlag::NoLighting);
 
@@ -1041,21 +1594,67 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	material.doubleSided = script.state.cull == Kld::CullMode::NoCulling;
 	material.alphaCutoff = script.state.alphaTest.reference;
 	// A script describes a legacy surface rather than a metal-rough material, so the PBR
-	// factors stay at "dielectric, fully rough" unless a script says otherwise through its
-	// stages. That is also what makes an imported Quake surface look like painted stone
-	// rather than polished chrome.
-	material.metallicFactor = 0.0f;
-	material.roughnessFactor = 1.0f;
+	// factors stay at "dielectric, fully rough" unless a script says otherwise. That is also what
+	// makes an imported Quake surface look like painted stone rather than polished chrome.
+	material.baseColourFactor = script.baseColourFactor;
+	material.metallicFactor = script.metallicFactor;
+	material.roughnessFactor = script.roughnessFactor;
+	material.emissiveFactor = script.emissiveFactor;
+	material.emissiveStrength = script.emissiveStrength;
+	material.normalScale = script.normalScale;
+	material.occlusionStrength = script.occlusionStrength;
 	material.samplerOverride = script.sampler;
 	material.state = script.state;
 	// The extension parameters travel with the material, because they are part of the description
-	// rather than a per-stage decoration (§5.2).
-	material.extensions = script.extensions;
+	// rather than a per-stage decoration (§5.1).
+	material.clearcoatFactor = script.clearcoatFactor;
+material.clearcoatRoughness = script.clearcoatRoughness;
+material.clearcoatNormalScale = script.clearcoatNormalScale;
+material.sheenColourFactor = script.sheenColourFactor;
+material.sheenRoughness = script.sheenRoughness;
+material.transmissionFactor = script.transmissionFactor;
+material.thicknessFactor = script.thicknessFactor;
+material.attenuationDistance = script.attenuationDistance;
+material.attenuationColour = script.attenuationColour;
+material.ior = script.ior;
+material.iridescenceFactor = script.iridescenceFactor;
+material.iridescenceIor = script.iridescenceIor;
+material.iridescenceThicknessMinimum = script.iridescenceThicknessMinimum;
+material.iridescenceThicknessMaximum = script.iridescenceThicknessMaximum;
+material.anisotropyStrength = script.anisotropyStrength;
+material.anisotropyRotation = script.anisotropyRotation;
+material.dispersion = script.dispersion;
+material.specularFactor = script.specularFactor;
+material.specularColourFactor = script.specularColourFactor;
+material.scatterStrength = script.scatterStrength;
+material.multiscatterColourFactor = script.multiscatterColourFactor;
+material.scatterAnisotropy = script.scatterAnisotropy;
 	material.heightScale = script.heightScale;
+	material.detail.strength = script.detailStrength;
+	material.detail.scale = script.detailScale;
+	material.detail.quality = script.detailQuality;
+	material.macro.strength = script.macroStrength;
+	material.macro.scale = script.macroScale;
+	material.ambientColour = script.ambientColour;
+	material.specularColour = script.specularColour;
+	material.transparentColour = script.transparentColour;
+	material.reflectiveColour = script.reflectiveColour;
+	material.reflectivity = script.reflectivity;
+	material.shininess = script.shininess;
+	material.shininessStrength = script.shininessStrength;
+	material.shadingModel = script.shadingModel;
 	material.stages = script.stages;
-	if (!material.stages.empty())
-		material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)]
-			= material.stages.front().texture;
+	material.textures = script.textures;
+	material.textureLayers = script.textureLayers;
+	const auto baseColourSlot = static_cast<std::size_t>(TextureSlot::BaseColour);
+	if (!material.stages.empty() && material.textures[baseColourSlot].texture == NoIndex)
+		material.textures[baseColourSlot] = material.stages.front().texture;
+	const auto normalSlot = static_cast<std::size_t>(TextureSlot::Normal);
+	if (material.textures[normalSlot].isBound())
+		material.normalScale = material.textures[normalSlot].factor;
+	const auto occlusionSlot = static_cast<std::size_t>(TextureSlot::Occlusion);
+	if (material.textures[occlusionSlot].isBound())
+		material.occlusionStrength = material.textures[occlusionSlot].factor;
 	return material;
 }
 
@@ -1138,8 +1737,101 @@ void writeSampler(std::ostream& output, std::string_view indent,
 				  const SamplerDescription& sampler)
 {
 	output << indent << "sampler " << samplerFilteringName(sampler.filtering) << ' '
-		   << samplerWrappingName(sampler.wrapS) << ' ' << samplerWrappingName(sampler.wrapT)
-		   << '\n';
+		   << samplerWrappingName(sampler.wrapS) << ' ' << samplerWrappingName(sampler.wrapT);
+	if (sampler.wrapR != Kld::SamplerWrapping::REPEAT || sampler.maxAnisotropy != 1.0f
+		|| sampler.lodBias != 0.0f) {
+		output << ' ' << samplerWrappingName(sampler.wrapR) << ' '
+			   << formatFloat(sampler.maxAnisotropy) << ' ' << formatFloat(sampler.lodBias);
+	}
+	output << '\n';
+}
+
+/**
+ * @brief Writes one named-slot texture block.
+ * @param output Stream to write to.
+ * @param script Script that owns the binding's path.
+ * @param slot Slot this block describes.
+ * @param binding Binding to write.
+ */
+void writeTextureBindingFields(std::ostream& output, const SurfaceScript& script,
+							  const TextureBinding& binding, std::string_view indent,
+							  bool includePath, bool includeSampler, bool includeStack)
+{
+	if (includeStack && binding.stack != 0)
+		output << indent << "stack " << binding.stack << '\n';
+	if (includePath && binding.isBound())
+		output << indent << "texture \"" << pathOf(script, binding.texture) << "\"\n";
+	if (includeSampler && binding.sampler)
+		writeSampler(output, indent, *binding.sampler);
+	if (binding.texCoord != 0)
+		output << indent << "texCoord " << binding.texCoord << '\n';
+	if (binding.transform.enabled) {
+		output << indent << "uvTransform " << formatFloat(binding.transform.offset.x) << ' '
+			   << formatFloat(binding.transform.offset.y) << ' '
+			   << formatFloat(binding.transform.scale.x) << ' '
+			   << formatFloat(binding.transform.scale.y) << ' '
+			   << formatFloat(binding.transform.rotation) << '\n';
+	}
+	if (binding.factor != 1.0f)
+		output << indent << "factor " << formatFloat(binding.factor) << '\n';
+	if (binding.op != TextureOp::Multiply)
+		output << indent << "textureOp " << textureOpName(binding.op) << '\n';
+	if (binding.mapping != TextureMapping::Uv)
+		output << indent << "textureMapping " << textureMappingName(binding.mapping) << '\n';
+	if (binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f)) {
+		output << indent << "mappingAxis " << formatFloat(binding.mappingAxis.x) << ' '
+			   << formatFloat(binding.mappingAxis.y) << ' '
+			   << formatFloat(binding.mappingAxis.z) << '\n';
+	}
+	if (binding.flags != 0) {
+		output << indent << "texFlags";
+		for (const TextureFlag flag : { TextureFlag::Invert, TextureFlag::UseAlpha,
+									   TextureFlag::IgnoreAlpha }) {
+			if ((binding.flags & textureFlag(flag)) != 0)
+				output << ' ' << textureFlagName(flag);
+		}
+		output << '\n';
+	}
+}
+
+void writeTextureSlot(std::ostream& output, const SurfaceScript& script, TextureSlot slot,
+					  const TextureBinding& binding, bool layer)
+{
+	if (layer)
+		output << "\ttextureLayer " << textureSlotName(slot) << ' ' << binding.stack << "\n\t{\n";
+	else
+		output << "\ttextureSlot " << textureSlotName(slot) << "\n\t{\n";
+	writeTextureBindingFields(output, script, binding, "\t\t", true, true, !layer);
+	output << "\t}\n";
+}
+
+/**
+ * @brief True when a named-slot binding carries anything worth writing.
+ * @param binding Binding to inspect.
+ * @return True when a path, sampler, transform, texCoord or metadata is set.
+ */
+bool slotBindingHasContent(const TextureBinding& binding) noexcept
+{
+	return binding.isBound() || binding.sampler.has_value() || binding.texCoord != 0 ||
+		   binding.transform.enabled || binding.factor != 1.0f || binding.stack != 0 ||
+		   binding.op != TextureOp::Multiply || binding.mapping != TextureMapping::Uv ||
+		   binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f) || binding.flags != 0;
+}
+
+/**
+ * @brief True when a named-slot binding carries anything besides its texture path.
+ * @param binding Binding to inspect.
+ * @return True when a sampler, texCoord, transform or legacy metadata is set.
+ *
+ * The detail slot's path is written by the `detail` directive; this tells the writer whether a
+ * `textureSlot detail` block is still needed for the rest.
+ */
+bool slotBindingHasMetadata(const TextureBinding& binding) noexcept
+{
+	return binding.sampler.has_value() || binding.texCoord != 0 ||
+		   binding.transform.enabled || binding.factor != 1.0f || binding.stack != 0 ||
+		   binding.op != TextureOp::Multiply || binding.mapping != TextureMapping::Uv ||
+		   binding.mappingAxis != glm::vec3(0.0f, 1.0f, 0.0f) || binding.flags != 0;
 }
 
 /**
@@ -1151,10 +1843,7 @@ void writeSampler(std::ostream& output, std::string_view indent,
 void writeStage(std::ostream& output, const SurfaceScript& script, const MaterialStage& stage)
 {
 	output << "\tstage\n\t{\n";
-	if (stage.texture.texture != NoIndex)
-		output << "\t\ttexture \"" << pathOf(script, stage.texture.texture) << "\"\n";
-	if (stage.texture.sampler)
-		writeSampler(output, "\t\t", *stage.texture.sampler);
+	writeTextureBindingFields(output, script, stage.texture, "\t\t", true, true, true);
 	if (!stage.animationFrames.empty()) {
 		output << "\t\ttextureAnimation";
 		for (const std::uint32_t frame : stage.animationFrames)
@@ -1256,24 +1945,51 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		if (hasSurfaceFlag(script.surfaceFlags, flag))
 			output << "\tsurfaceParm " << surfaceFlagName(flag) << '\n';
 	}
+	if (script.legacy.autoSprite2)
+		output << "\tautosprite2\n";
+	if (script.legacy.projectionShadow)
+		output << "\tprojectionShadow\n";
+	if (script.legacy.noMipmaps)
+		output << "\tnomipmaps\n";
+	if (script.legacy.noPicMip)
+		output << "\tnopicmip\n";
+	if (script.legacy.clampTime)
+		output << "\tclampTime\n";
+	if (script.legacy.entityMergable)
+		output << "\tentityMergable\n";
+	if (script.legacy.tessSize != 0u)
+		output << "\ttesssize " << script.legacy.tessSize << '\n';
 	if (!script.editorImage.empty())
 		output << "\teditorImage \"" << script.editorImage << "\"\n";
 	if (script.sampler)
 		writeSampler(output, "\t", *script.sampler);
 	if (script.state.cull != defaults.cull)
 		output << "\tcull " << cullModeName(script.state.cull) << '\n';
-	if (!script.state.depth.testEnabled)
-		output << "\tdepthTest off\n";
-	else if (script.state.depth.compare != defaults.depth.compare)
+	if (!script.state.depth.testEnabled) {
+		output << "\tdepthTest off";
+		if (script.state.depth.compare != defaults.depth.compare)
+			output << ' ' << compareOpName(script.state.depth.compare);
+		output << '\n';
+	} else if (script.state.depth.compare != defaults.depth.compare) {
 		output << "\tdepthTest " << compareOpName(script.state.depth.compare) << '\n';
+	}
 	if (script.state.depth.writeEnabled != defaults.depth.writeEnabled)
 		output << "\tdepthWrite " << (script.state.depth.writeEnabled ? "on" : "off") << '\n';
-	if (script.state.alphaTest.enabled != defaults.alphaTest.enabled) {
-		if (!script.state.alphaTest.enabled)
-			output << "\talphaTest off\n";
-		else
+	if (script.state.alphaTest.enabled != defaults.alphaTest.enabled
+		|| script.state.alphaTest.compare != defaults.alphaTest.compare
+		|| script.state.alphaTest.reference != defaults.alphaTest.reference) {
+		if (!script.state.alphaTest.enabled) {
+			output << "\talphaTest off";
+			if (script.state.alphaTest.compare != defaults.alphaTest.compare
+				|| script.state.alphaTest.reference != defaults.alphaTest.reference) {
+				output << ' ' << compareOpName(script.state.alphaTest.compare) << ' '
+					   << formatFloat(script.state.alphaTest.reference);
+			}
+			output << '\n';
+		} else {
 			output << "\talphaTest " << compareOpName(script.state.alphaTest.compare) << ' '
 				   << formatFloat(script.state.alphaTest.reference) << '\n';
+		}
 	}
 	if (script.state.blend.enabled)
 		writeBlend(output, "\t", script.state.blend);
@@ -1288,56 +2004,153 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 	}
 	if (script.state.fog != defaults.fog)
 		output << "\tfog " << (script.state.fog ? "on" : "off") << '\n';
-	// The extension parameters (§5.2), written only when they differ from the inert default, so a
+	if (script.state.wireframe != defaults.wireframe)
+		output << "\twireframe " << (script.state.wireframe ? "on" : "off") << '\n';
+	if (script.state.colourWriteMask != defaults.colourWriteMask)
+		output << "\tcolourWriteMask " << static_cast<int>(script.state.colourWriteMask) << '\n';
+	if (script.baseColourFactor != glm::vec4(1.0f)) {
+		output << "\tbaseColour " << formatFloat(script.baseColourFactor.r) << ' '
+			   << formatFloat(script.baseColourFactor.g) << ' '
+			   << formatFloat(script.baseColourFactor.b);
+		if (script.baseColourFactor.a != 1.0f)
+			output << ' ' << formatFloat(script.baseColourFactor.a);
+		output << '\n';
+	}
+	if (script.metallicFactor != 0.0f)
+		output << "\tmetallic " << formatFloat(script.metallicFactor) << '\n';
+	if (script.roughnessFactor != 1.0f)
+		output << "\troughness " << formatFloat(script.roughnessFactor) << '\n';
+	if (script.emissiveFactor != glm::vec3(0.0f)) {
+		output << "\temissive " << formatFloat(script.emissiveFactor.r) << ' '
+			   << formatFloat(script.emissiveFactor.g) << ' '
+			   << formatFloat(script.emissiveFactor.b) << '\n';
+	}
+	if (script.emissiveStrength != 1.0f)
+		output << "\temissiveStrength " << formatFloat(script.emissiveStrength) << '\n';
+	if (script.normalScale != 1.0f)
+		output << "\tnormalScale " << formatFloat(script.normalScale) << '\n';
+	if (script.occlusionStrength != 1.0f)
+		output << "\tocclusionStrength " << formatFloat(script.occlusionStrength) << '\n';
+	if (script.ambientColour != glm::vec3(0.0f))
+		output << "\tambient " << formatFloat(script.ambientColour.r) << ' '
+			   << formatFloat(script.ambientColour.g) << ' '
+			   << formatFloat(script.ambientColour.b) << '\n';
+	if (script.specularColour != glm::vec3(0.0f))
+		output << "\tspecularColour " << formatFloat(script.specularColour.r) << ' '
+			   << formatFloat(script.specularColour.g) << ' '
+			   << formatFloat(script.specularColour.b) << '\n';
+	if (script.transparentColour != glm::vec3(0.0f))
+		output << "\ttransparent " << formatFloat(script.transparentColour.r) << ' '
+			   << formatFloat(script.transparentColour.g) << ' '
+			   << formatFloat(script.transparentColour.b) << '\n';
+	if (script.reflectiveColour != glm::vec3(0.0f))
+		output << "\treflective " << formatFloat(script.reflectiveColour.r) << ' '
+			   << formatFloat(script.reflectiveColour.g) << ' '
+			   << formatFloat(script.reflectiveColour.b) << '\n';
+	if (script.reflectivity != 0.0f)
+		output << "\treflectivity " << formatFloat(script.reflectivity) << '\n';
+	if (script.shininess != 0.0f)
+		output << "\tshininess " << formatFloat(script.shininess) << '\n';
+	if (script.shininessStrength != 1.0f)
+		output << "\tshininessStrength " << formatFloat(script.shininessStrength) << '\n';
+	if (script.shadingModel != ShadingModel::Pbr)
+		output << "\tshadingModel " << shadingModelName(script.shadingModel) << '\n';
+	// The extension parameters (§5.1), written only when they differ from the inert default, so a
 	// script without them round-trips byte for byte.
-	const MaterialExtensions& extensions = script.extensions;
-	if (extensions.clearcoatFactor > 0.0f) {
-		output << "\tclearcoat " << formatFloat(extensions.clearcoatFactor) << ' '
-			   << formatFloat(extensions.clearcoatRoughness) << '\n';
+	const SurfaceScript& fields = script;
+	if (fields.clearcoatFactor != 0.0f || fields.clearcoatRoughness != 0.0f
+		|| fields.clearcoatNormalScale != 1.0f) {
+		output << "\tclearcoat " << formatFloat(fields.clearcoatFactor) << ' '
+			   << formatFloat(fields.clearcoatRoughness);
+		if (fields.clearcoatNormalScale != 1.0f)
+			output << ' ' << formatFloat(fields.clearcoatNormalScale);
+		output << '\n';
 	}
-	if (extensions.sheenColourFactor != glm::vec3(0.0f)) {
-		output << "\tsheen " << formatFloat(extensions.sheenColourFactor.r) << ' '
-			   << formatFloat(extensions.sheenColourFactor.g) << ' '
-			   << formatFloat(extensions.sheenColourFactor.b) << ' '
-			   << formatFloat(extensions.sheenRoughness) << '\n';
+	if (fields.sheenColourFactor != glm::vec3(0.0f) || fields.sheenRoughness != 0.0f) {
+		output << "\tsheen " << formatFloat(fields.sheenColourFactor.r) << ' '
+			   << formatFloat(fields.sheenColourFactor.g) << ' '
+			   << formatFloat(fields.sheenColourFactor.b) << ' '
+			   << formatFloat(fields.sheenRoughness) << '\n';
 	}
-	if (extensions.transmissionFactor > 0.0f)
-		output << "\ttransmission " << formatFloat(extensions.transmissionFactor) << '\n';
-	if (extensions.thicknessFactor > 0.0f) {
-		if (std::isfinite(extensions.attenuationDistance)) {
-			output << "\tvolume " << formatFloat(extensions.thicknessFactor) << ' '
-				   << formatFloat(extensions.attenuationDistance) << ' '
-				   << formatFloat(extensions.attenuationColour.r) << ' '
-				   << formatFloat(extensions.attenuationColour.g) << ' '
-				   << formatFloat(extensions.attenuationColour.b) << '\n';
+	if (fields.transmissionFactor != 0.0f)
+		output << "\ttransmission " << formatFloat(fields.transmissionFactor) << '\n';
+	if (fields.thicknessFactor != 0.0f
+		|| std::isfinite(fields.attenuationDistance)
+		|| fields.attenuationColour != glm::vec3(1.0f)) {
+		if (std::isfinite(fields.attenuationDistance)) {
+			output << "\tvolume " << formatFloat(fields.thicknessFactor) << ' '
+				   << formatFloat(fields.attenuationDistance) << ' '
+				   << formatFloat(fields.attenuationColour.r) << ' '
+				   << formatFloat(fields.attenuationColour.g) << ' '
+				   << formatFloat(fields.attenuationColour.b) << '\n';
+		} else if (fields.attenuationColour != glm::vec3(1.0f)) {
+			output << "\tvolume " << formatFloat(fields.thicknessFactor) << " inf "
+				   << formatFloat(fields.attenuationColour.r) << ' '
+				   << formatFloat(fields.attenuationColour.g) << ' '
+				   << formatFloat(fields.attenuationColour.b) << '\n';
 		} else {
-			// An infinite distance is the inert default, so only the thickness is written and the
-			// parsed material gets the same "no tint" volume back.
-			output << "\tvolume " << formatFloat(extensions.thicknessFactor) << '\n';
+			output << "\tvolume " << formatFloat(fields.thicknessFactor) << '\n';
 		}
 	}
-	if (extensions.ior != 1.5f)
-		output << "\tior " << formatFloat(extensions.ior) << '\n';
-	if (extensions.iridescenceFactor > 0.0f) {
-		output << "\tiridescence " << formatFloat(extensions.iridescenceFactor) << ' '
-			   << formatFloat(extensions.iridescenceIor) << ' '
-			   << formatFloat(extensions.iridescenceThicknessMinimum) << ' '
-			   << formatFloat(extensions.iridescenceThicknessMaximum) << '\n';
+	if (fields.ior != 1.5f)
+		output << "\tior " << formatFloat(fields.ior) << '\n';
+	if (fields.iridescenceFactor != 0.0f || fields.iridescenceIor != 1.3f
+		|| fields.iridescenceThicknessMinimum != 100.0f
+		|| fields.iridescenceThicknessMaximum != 400.0f) {
+		output << "\tiridescence " << formatFloat(fields.iridescenceFactor) << ' '
+			   << formatFloat(fields.iridescenceIor) << ' '
+			   << formatFloat(fields.iridescenceThicknessMinimum) << ' '
+			   << formatFloat(fields.iridescenceThicknessMaximum) << '\n';
 	}
-	if (extensions.anisotropyStrength > 0.0f) {
-		output << "\tanisotropy " << formatFloat(extensions.anisotropyStrength) << ' '
-			   << formatFloat(extensions.anisotropyRotation) << '\n';
+	if (fields.anisotropyStrength != 0.0f || fields.anisotropyRotation != 0.0f) {
+		output << "\tanisotropy " << formatFloat(fields.anisotropyStrength) << ' '
+			   << formatFloat(fields.anisotropyRotation) << '\n';
 	}
-	if (extensions.dispersion > 0.0f)
-		output << "\tdispersion " << formatFloat(extensions.dispersion) << '\n';
-	if (extensions.specularFactor != 1.0f || extensions.specularColourFactor != glm::vec3(1.0f)) {
-		output << "\tspecular " << formatFloat(extensions.specularFactor) << ' '
-			   << formatFloat(extensions.specularColourFactor.r) << ' '
-			   << formatFloat(extensions.specularColourFactor.g) << ' '
-			   << formatFloat(extensions.specularColourFactor.b) << '\n';
+	if (fields.dispersion > 0.0f)
+		output << "\tdispersion " << formatFloat(fields.dispersion) << '\n';
+	if (fields.specularFactor != 1.0f || fields.specularColourFactor != glm::vec3(1.0f)) {
+		output << "\tspecular " << formatFloat(fields.specularFactor) << ' '
+			   << formatFloat(fields.specularColourFactor.r) << ' '
+			   << formatFloat(fields.specularColourFactor.g) << ' '
+			   << formatFloat(fields.specularColourFactor.b) << '\n';
 	}
-	if (script.heightScale > 0.0f)
+	if (script.scatterStrength != 0.0f || script.multiscatterColourFactor != glm::vec3(1.0f)
+		|| script.scatterAnisotropy != 0.0f) {
+		output << "\tscatter " << formatFloat(script.scatterStrength) << ' '
+			   << formatFloat(script.multiscatterColourFactor.r) << ' '
+			   << formatFloat(script.multiscatterColourFactor.g) << ' '
+			   << formatFloat(script.multiscatterColourFactor.b) << ' '
+			   << formatFloat(script.scatterAnisotropy) << '\n';
+	}
+	if (script.heightScale != 0.0f)
 		output << "\tparallax " << formatFloat(script.heightScale) << '\n';
+	const std::size_t detailSlot = static_cast<std::size_t>(TextureSlot::Detail);
+	const TextureBinding& detailBinding = script.textures[detailSlot];
+	if (detailBinding.isBound()) {
+		output << "\tdetail \"" << pathOf(script, detailBinding.texture) << "\" "
+			   << formatFloat(script.detailScale);
+		if (script.detailStrength != 0.5f || script.detailQuality != DetailQuality::Full)
+			output << ' ' << formatFloat(script.detailStrength);
+		if (script.detailQuality != DetailQuality::Full)
+			output << ' ' << detailQualityName(script.detailQuality);
+		output << '\n';
+	}
+	const std::size_t macroSlot = static_cast<std::size_t>(TextureSlot::Macro);
+	if (script.textures[macroSlot].isBound()) {
+		output << "\tmacro \"" << pathOf(script, script.textures[macroSlot].texture) << "\" "
+			   << formatFloat(script.macroScale) << ' ' << formatFloat(script.macroStrength) << '\n';
+	}
+	for (std::size_t index = 0; index < script.textures.size(); ++index) {
+		const auto slot = static_cast<TextureSlot>(index);
+		if ((slot == TextureSlot::Detail || slot == TextureSlot::Macro)
+			&& script.textures[index].isBound()
+			&& !slotBindingHasMetadata(script.textures[index]))
+			continue; // the `detail`/`macro` line above already carries the path and factors
+		if (slotBindingHasContent(script.textures[index]))
+			writeTextureSlot(output, script, slot, script.textures[index], false);
+	}
+	for (const TextureLayer& layer : script.textureLayers)
+		writeTextureSlot(output, script, layer.slot, layer.binding, true);
 	for (const MaterialStage& stage : script.stages)
 		writeStage(output, script, stage);
 	output << "}\n\n";

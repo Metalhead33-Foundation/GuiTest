@@ -1,0 +1,143 @@
+# Asset streaming and world data {#doc_asset_streaming}
+
+*Where the engine's responsibility for assets ends and a game's world begins*
+
+Status: boundary study (revision 1 — 2026-12-18). This note answers one design question:
+should a generic engine own a *world-data format*? It records the boundary the tree follows,
+the runtime pieces that already cross it, and what a game owns instead. It opens no
+implementation by itself.
+
+## 1. Start from the question
+
+| If you are about to… | Read |
+|---|---|
+| add a world, level or map format to the engine | §2, §3 |
+| decide whether a feature belongs in Lotte, Euphemy or the game | §2 |
+| add a streaming asset store or a GPU upload path | §3 (what already exists) |
+| design how a game's cells, chunks or maps are loaded | §4, §5 |
+| wonder what remains undecided | §6 |
+| know what is deliberately excluded | §7 |
+
+The short answer: **game-world semantics belong to the application; the engine owns the
+generic CPU asset runtime, the GPU upload/residency bridge, and renderer runtime payloads.**
+There is no engine-owned `World` schema and no engine-owned world file format.
+
+## 2. The boundary
+
+A world file is not one thing. It mixes three layers with different owners:
+
+| Layer | Owner | Examples |
+|---|---|---|
+| Game world model and policy | application or game module | cells and their neighbours, RTS map tiles, racing track segments, turn-based scenario regions, gameplay entities, spawn markers, quests, AI/nav data, save state, authoring JSON and its compiler |
+| Renderer runtime payloads | engine renderer (Lotte) | drawable instances and transforms, mesh/material/texture handles, cameras, lights, `IrradianceProbeGrid`/`LightgridField`, `FogVolumeScene`, `SkyShell`, portals and mirrors, occluders, culling bounds, LOD inputs |
+| Asset substrate | engine runtime (Elvavena, Euphemy, Lotte/Asset) | package manifests and dependency resolution, versioned archive fields, CPU residency and reference counts, dependency-ordered async read/decode, Zstd and optional encryption device wrappers, GPU buffer/texture upload, budgets and eviction |
+
+A runtime scene graph is an engine **rendering** concept: the renderer needs a list of
+instances and features for the frame it is drawing. That is different from a persistent world
+format. The renderer consumes a scene; the game owns where that scene came from and how it
+is partitioned on disk.
+
+### Why the four genres settle it
+
+| Genre | What the game defines | What the engine still provides |
+|---|---|---|
+| Open-world action RPG | cell grid, streaming radius, neighbour set, external actor references, persistence | async chunk reads, cache budgets, GPU upload, renderer features |
+| Real-time strategy | map/tile layout, fog-of-war, entity simulation and visibility policy | chunk reads, texture upload, culling and renderer passes |
+| Turn-based strategy | scenario or region data; often loaded all at once | ordinary asset loading, renderer features |
+| Car racing | track segments or spline sections, checkpoints, streaming order along the track | async loading, GPU residency, renderer features |
+
+The shared need is “load and unload arbitrary referenced chunks and render these features”.
+The differences are precisely the world schema, so putting a single world schema in the engine
+would make every genre pay for rules it does not use. Published games also show how varied
+the policy can be: page-based disc streaming, current/previous/next neighbourhoods, a
+radius around the player, or grid cells are all valid choices for the same engine substrate.
+
+## 3. What exists today (do not duplicate)
+
+This inventory is the reuse check required by [`REUSE.md`](REUSE.md): a new world or asset type
+must first say why these do not answer it.
+
+| Existing piece | What it already owns | What it deliberately does not own |
+|---|---|---|
+| [`Euphemy/Asset/EuphAssetRuntime.hpp`](../Euphemy/Asset/EuphAssetRuntime.hpp) | `AssetCatalog` (ids, paths, dependency edges), `DependencyGraph` (cycle/missing checks, load order), `ResourceRegistry` (generation-checked handles, flags, costs, CPU payloads), `ResidencyManager` (budgets, pinning, eviction), `StreamingScheduler` (dependency-ordered read, decode and commit on a caller-owned thread pool) | no concrete I/O or codecs (callbacks supply them), no GPU knowledge, no serialization, no world or cell semantics |
+| [`Lotte/Asset/LteGpuAssetStreamer.hpp`](../Lotte/Asset/LteGpuAssetStreamer.hpp) | `GpuAssetStreamer` over a Euphemy `ResourceRegistry`: upload/destroy queues, buffer and texture recording into move-only `GpuCommandBatch` objects, GPU byte budgets, pins/strong refs, mip clamping, commit/fail/eviction transitions | no CPU catalog or dependency policy, no world schema, no renderer feature-specific upload format beyond its payload hooks |
+| [`Elvavena/Io/ElvVersionedArchive.hpp`](../Elvavena/Io/ElvVersionedArchive.hpp), [`ElvPackageManifest.hpp`](../Elvavena/Io/ElvPackageManifest.hpp), [`ElvPackageLinker.hpp`](../Elvavena/Io/ElvPackageLinker.hpp) | self-describing versioned archive with tagged scalar/string fields; package name, semantic version and dependency ranges; `PackageResolver` load order and `PackageLinker` field lookup | large binary chunk streaming and alignment tables; world semantics |
+| [`Euphemy/Io/EuphFile.hpp`](../Euphemy/Io/EuphFile.hpp), [`EuphMemoryMapped.hpp`](../Euphemy/Io/EuphMemoryMapped.hpp), [`EuphZstd.hpp`](../Euphemy/Io/EuphZstd.hpp), [`EuphCryptoProxyDevice.hpp`](../Euphemy/Io/EuphCryptoProxyDevice.hpp), and `Elvavena/Io/ElvIoAsync.hpp` | file and memory-mapped devices, Zstd streams, transparent encrypt/decrypt device proxies, async device reads/writes with cancellation | game-specific chunk manifests, world formats, key management policy |
+| [`Lotte/GFX/LteWorldData.hpp`](../Lotte/GFX/LteWorldData.hpp), [`LteProbeGrid.hpp`](../Lotte/Material/LteProbeGrid.hpp), `LtePortalConsumer.hpp`, `LteReflection.hpp`, `LteOcclusion.hpp` | renderer runtime data and math: `LightgridField`, `FogVolumeScene`, `SkyShell`, `IrradianceProbeGrid` and trilinear sampling, portal/mirror consumers, occlusion depth structures | any persistent world file, partition policy or gameplay entity model |
+| [`Lotte/Asset/LteGltfIO.hpp`](../Lotte/Asset/LteGltfIO.hpp), `LteMeshFormat.hpp` | scene/mesh interchange and mesh chunk precedent, with runtime node transforms and bounds | a level or world format |
+
+Two consequences follow directly:
+
+- A world loader must not introduce a second CPU streaming scheduler or a second GPU upload
+  queue next to `EuphAssetRuntime` and `GpuAssetStreamer`; it supplies loaders, decoders and
+  payloads to those, or extends them where the missing capability is genuinely generic.
+- A renderer feature codec for one runtime payload (for example a probe grid or fog volume)
+  is not a world format. It may be a small versioned chunk helper, uploaded through the same
+  GPU path.
+
+## 4. Application-side defaults
+
+When a game or Sandbox needs a world, these are the working defaults agreed for this tree.
+They are **application or tooling policy**, not engine schema:
+
+| Concern | Default |
+|---|---|
+| Storage granularity | directory of per-cell or per-chunk files plus a manifest, or per-chunk archives listed by a manifest; a single monolithic world file is rejected |
+| Container | compose existing archive/package primitives (Option A: a generic chunk table on the versioned package/archive layer if a concrete consumer needs it); keep glTF/GLB for scene and mesh interchange |
+| Probe/lighting payload | `IrradianceProbeGrid` is the chosen representation for any renderer probe payload codec |
+| Compression and encryption | Zstd per chunk through `EuphZstd`; optional post-compression encryption through `EuphCryptoProxyDevice`; threshold and key policy belong to the game/tool pipeline |
+| Coordinates | renderer convention follows glTF: metres, right-handed, Y-up; large-world origin rebasing and cell coordinates are game policy |
+| Threading | worker threads through an application-owned `Elv::Util::ThreadPool` driving `StreamingScheduler`; GPU batches are recorded and committed on the render thread through `GpuAssetStreamer` |
+| Authoring | JSON (or another textual source) compiled by a game/tool into cooked chunks and a manifest; the engine does not define a world JSON schema |
+
+## 5. Rules for future work
+
+1. **No `WorldData` format in core.** Do not add a `LteWorldFormat`, a `WorldDescription` schema
+   or an engine world JSON schema to Elvavena, Euphemy or Lotte.
+2. **Extend the generic substrate, not a world type.** If a concrete consumer proves a missing
+   generic capability (for example chunk ranges with a length/codec/CRC table, or a
+   manifest-driven group of files), add it to the generic archive/package or asset runtime
+   layer and test it with non-world assets too.
+3. **Keep renderer payloads separately versioned.** An `IrradianceProbeGrid`, fog volume or
+   sky-shell codec may be supplied as an optional engine helper; it carries only that
+   renderer record and never implies a surrounding level.
+4. **Let the game own the first world model.** Put the first cells/chunks/actors/save model in
+   Sandbox or a game module, built only from the primitives above. If two or more games later
+   need the identical schema, promote it to an optional module or game framework — still not
+   into core Elvavena/Euphemy/Lotte.
+5. **Reuse check.** Before adding any streaming, residency or upload type, update the table in
+   [`REUSE.md`](REUSE.md) with the finding against `EuphAssetRuntime`, `GpuAssetStreamer`,
+   `VersionedArchive` and the package manifest/linker.
+
+## 6. Open questions
+
+| Question | State |
+|---|---|
+| Does a concrete consumer need a generic chunk table on the package/archive layer now? | not yet; extend Option A only when a real asset group needs range/mmap access beyond the current field model |
+| Which renderer payloads deserve first-class engine codecs? | start with `IrradianceProbeGrid`; add fog/sky/portal/occluder codecs only when a game needs to ship them |
+| Where does the reference world model live? | Sandbox or a game module; JSON schema and cell policy are game-owned |
+| How are frames scheduled between `StreamingScheduler` and `GpuAssetStreamer`? | application owns the frame loop and thread pool; render-thread batches only |
+
+## 7. Deliberately excluded
+
+- No engine world file, world JSON schema, cell/partition semantics, gameplay entity or
+  marker serialisation, quest/trigger/nav data, or save-game format.
+- No second CPU streaming runtime or second GPU upload queue beside the existing ones.
+- No new mesh/texture container; glTF, `LteMeshFormat` and the existing image/KTX2 paths stay
+  the interchange and payload containers.
+- No editor or world compiler in the engine; those are game/tooling deliverables.
+- No prompt or script logic in asset records.
+
+## 8. References
+
+- [`index.md`](index.md) — the documentation root this note belongs to.
+- [`REUSE.md`](REUSE.md) — the reuse-before-invention rule and the header inventory.
+- [`PLATFORM.md`](PLATFORM.md) — device, async I/O and streaming-buffer contracts.
+- `Euphemy/Asset/EuphAssetRuntime.hpp` — CPU asset catalog, dependency, residency and
+  streaming runtime.
+- `Lotte/Asset/LteGpuAssetStreamer.hpp` — GPU upload, residency budget and command batch
+  bridge.
+- `Elvavena/Io/ElvVersionedArchive.hpp`, `ElvPackageManifest.hpp`, `ElvPackageLinker.hpp` —
+  versioned archive and package manifest/dependency primitives.
+- `Lotte/GFX/LteWorldData.hpp`, `Lotte/Material/LteProbeGrid.hpp` — renderer runtime payloads
+  and probe sampling.

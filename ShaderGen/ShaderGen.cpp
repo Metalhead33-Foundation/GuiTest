@@ -17,7 +17,7 @@
  * @section shadergen_inputs Inputs and outputs
  *
  * @code{.sh}
- * ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>]
+ * ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] [--debug-info]
  * @endcode
  *
  * The output directory receives `LotteShaders.cpp`, `LotteShaders.hpp` and the
@@ -71,6 +71,7 @@ struct Options {
 	fs::path outputDirectory;
 	std::string dxc = SHADERGEN_DXC;
 	std::string naga = SHADERGEN_NAGA;
+	bool debugInfo = false;
 };
 
 /** @brief Splits a manifest line into whitespace-separated fields. */
@@ -421,15 +422,19 @@ int main(int argc, char** argv)
 			options.dxc = argv[++index];
 		} else if (argument == "--naga" && index + 1 < argc) {
 			options.naga = argv[++index];
+		} else if (argument == "--debug-info") {
+			options.debugInfo = true;
 		} else if (argument == "--help" || argument == "-h") {
-			std::printf("usage: ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>]\n");
+			std::printf("usage: ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] "
+						"[--debug-info]\n");
 			return 0;
 		} else {
 			positional.push_back(argument);
 		}
 	}
 	if (positional.size() != 2) {
-		std::fprintf(stderr, "usage: ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>]\n");
+		std::fprintf(stderr, "usage: ShaderGen <manifest> <output-dir> [--dxc <path>] [--naga <path>] "
+							"[--debug-info]\n");
 		return 1;
 	}
 	options.manifest = positional[0];
@@ -463,13 +468,14 @@ int main(int argc, char** argv)
 				}
 				command = shellQuote(options.dxc) + " -spirv -T " + profile + " -E " + entry.entry +
 						  " -fspv-target-env=vulkan1.0 -I " + shellQuote(sourceDirectory.string()) +
+						  (options.debugInfo ? " -Zi" : "") +
 						  " -Fo " + shellQuote(binary.string()) + " " + shellQuote(source.string());
 			} else if (entry.language == "wgsl") {
 				// `--keep-coordinate-space` is the flag the runtime bridge used to clear:
 				// `Gfx::ClipSpaceConventions` maps clip space per backend, so a second flip
 				// inside the compiler draws the GUI upside down.
 				command = shellQuote(options.naga) + " --keep-coordinate-space " +
-						  shellQuote(source.string()) + " -o " + shellQuote(binary.string());
+						  shellQuote(source.string()) + " " + shellQuote(binary.string());
 			} else {
 				throw std::runtime_error("ShaderGen: " + entry.name + ": unknown language '" +
 										 entry.language + "'");
@@ -500,6 +506,8 @@ int main(int argc, char** argv)
 		std::string tag = dxcVersion.empty() ? std::string("dxc") : dxcVersion;
 		tag.append(" + ");
 		tag.append(optimizerTag);
+		if (options.debugInfo)
+			tag.append(" + debug-info");
 		writeHeader(options.outputDirectory / "LotteShaders.hpp");
 		writeSource(options.outputDirectory / "LotteShaders.cpp", entries, tag);
 		std::printf("ShaderGen: %zu module(s), %zu bytes embedded into %s\n", entries.size(), totalBytes,

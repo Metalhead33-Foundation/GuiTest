@@ -14,9 +14,9 @@
 #include <set>
 #include <functional>
 #include <memory>
-#include <Elvavena/Util/ElvIntegralIterator.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
-#include <Elvavena/Util/ElvContainerBasic.hpp>
+#include <Elvavena/Util/Containers/ElvIntegralIterator.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
+#include <Elvavena/Util/Containers/ElvContainerBasic.hpp>
 
 namespace JS {
 

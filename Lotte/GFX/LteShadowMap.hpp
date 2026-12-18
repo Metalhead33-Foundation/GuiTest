@@ -5,7 +5,7 @@
  * @brief One directional shadow map: its CPU projection/PCF reference and the depth-only pass.
  *
  * The map is a light-space orthographic camera plus a depth image. `DirectionalShadowMap` is the
- * CPU half - world-to-shadow projection, the 3x3 tap and the bias - and `ShadowPass` records the
+ * CPU half - world-to-shadow projection, the bilinear-weighted PCF tap and the bias - and `ShadowPass` records the
  * depth-only draw that fills the same image. Keeping the two halves named apart is deliberate: a
  * renderer can test the projection and tap without a device, the way `[shading]` tests `shade()`.
  *
@@ -19,13 +19,14 @@
  *
  * @section lte_shadow_map_scope What is not in this file
  *
- * Cascades, point/spot maps and filterable shadow formats are later tiers. The 3x3 filter here is
- * the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
+ * Cascades and spot/point maps live below this header's directional reference; shadow-volume
+ * and soft-shadow quality tiers are later work. The bilinear-weighted 2x2 filter here is the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
  * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
  * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
  * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
- * comment. A skinned caster is also not here: `ShadowPass` draws a static mesh, and the palette
- * binding belongs to that pass's next step.
+ * comment. `ShadowPass` accepts a `skinned` flag and a palette overload for a hard-skinned
+ * caster; the shader module is `shadow_skinned.vert.hlsl`, which mirrors the forward skinned
+ * vertex path's palette binding at slot 0 of set 3.
  *
  * @section lte_shadow_map_reuse What this is built from
  *
@@ -43,6 +44,7 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -51,7 +53,9 @@
 namespace Lotte {
 namespace Gfx {
 
+class GraphicsPipelineCache;
 struct FrameUniforms;
+class UploadedSkinPalette;
 
 /** @brief The light camera and depth map's shape. */
 struct DirectionalShadowMapDescription {
@@ -73,6 +77,26 @@ struct DirectionalShadowMapDescription {
 	float normalBias = 0.0015f;
 	/// @brief Slope-scaled depth bias applied when the light is grazing.
 	float slopeBias = 0.003f;
+};
+
+/** @brief Settings for soft shadow filtering quality tiers. */
+struct PcssSettings {
+	/** @brief Light size in normalized shadow-map units; broadens the penumbra. */
+	float lightSize = 0.02f;
+	/** @brief Blocker-search disc radius in normalized shadow-map units. */
+	float blockerSearchRadius = 0.02f;
+	/** @brief Number of blocker/PFC taps along the spiral; bounded to `[1, 64]`. */
+	std::uint32_t samples = 12;
+	/** @brief Upper bound on the penumbra radius in shadow-map units. */
+	float maxPenumbra = 0.1f;
+};
+
+/** @brief Settings for variance shadow map filtering. */
+struct VsmSettings {
+	/** @brief Minimum variance; prevents light bleeding from a zero-variance map. */
+	float minVariance = 1e-4f;
+	/** @brief Removes a fraction of the light bleeding near depth discontinuities. */
+	float lightBleedReduction = 0.2f;
 };
 
 /**
@@ -117,12 +141,32 @@ public:
 	[[nodiscard]] glm::fvec4 shadowCoordinate(const glm::fvec3& world) const noexcept;
 
 	/**
-	 * @brief One receiver's visibility from a 3x3 PCF tap.
+	 * @brief One receiver's visibility from a bilinear-weighted 2x2 PCF tap.
 	 * @param world Receiver position.
 	 * @param nDotL Clamped cosine between the receiver normal and the light direction.
 	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.
 	 */
 	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL = 1.0f) const noexcept;
+
+	/**
+	 * @brief Percentage-closer soft shadow visibility from a blocker search and variable PCF.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped normal/light cosine for slope bias.
+	 * @param settings Light size, blocker radius and tap bound.
+	 * @return `1` lit, `0` fully shadowed; outside the map is lit.
+	 */
+	[[nodiscard]] float visibilityPcss(const glm::fvec3& world, float nDotL,
+					   const PcssSettings& settings = {}) const noexcept;
+
+	/**
+	 * @brief Variance shadow map visibility using first/second depth moments.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped normal/light cosine for slope bias.
+	 * @param settings Minimum variance and light-bleed reduction.
+	 * @return `1` lit, `0` fully shadowed; outside the map is lit.
+	 */
+	[[nodiscard]] float visibilityVsm(const glm::fvec3& world, float nDotL,
+					  const VsmSettings& settings = {}) const noexcept;
 
 	/**
 	 * @brief Writes this map's light matrix and lookup parameters into a forward frame block.
@@ -136,6 +180,8 @@ public:
 	 * `Gfx::ForwardPass::record`.
 	 */
 	void applyTo(FrameUniforms& frame) const noexcept;
+	/** @brief Writes this map's matrix into cascade 0, 1 or 2 of @p frame. */
+	void applyTo(FrameUniforms& frame, std::uint32_t cascade) const noexcept;
 
 private:
 	DirectionalShadowMapDescription desc;
@@ -144,7 +190,83 @@ private:
 };
 
 /**
- * @brief Records the depth-only directional shadow pass into a `RenderTarget`.
+ * @brief One spot light's perspective shadow camera.
+ *
+ * The pass is the same `ShadowPass`; only the projection differs (a perspective cone instead of
+ * an orthographic box). The forward shader samples this single map for the first spot light that
+ * carries a valid cone, selected by `spotShadowParameters.w`.
+ */
+struct SpotShadowMapDescription {
+	std::uint16_t resolution = 1024;
+	glm::fvec3 position { 0.0f };
+	/// @brief Direction from the light towards its target.
+	glm::fvec3 direction { 0.0f, -1.0f, 0.0f };
+	/// @brief Cosine of the outer cone half-angle.
+	float outerConeCosine = 0.7071068f;
+	float nearPlane = 0.1f;
+	float farPlane = 40.0f;
+	float normalBias = 0.0015f;
+	float slopeBias = 0.003f;
+};
+
+class MH_LOTTE_API SpotShadowMap {
+public:
+	SpotShadowMap() = default;
+	void configure(const SpotShadowMapDescription& description);
+	[[nodiscard]] bool isValid() const noexcept { return valid_; }
+	[[nodiscard]] const glm::mat4& lightViewProjection() const noexcept { return viewProjection; }
+	/// @brief Writes this map's matrix and lookup constants into @p frame for @p lightIndex.
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+
+private:
+	SpotShadowMapDescription desc;
+	glm::mat4 viewProjection { 1.0f };
+	bool valid_ = false;
+};
+
+/**
+ * @brief One point light's six-face cube shadow.
+ *
+ * Each face is a 90-degree perspective camera looking along +X/-X/+Y/-Y/+Z/-Z. The forward shader
+ * picks the face by the largest component of `world - lightPosition` and samples the matching
+ * depth image; `applyTo` writes all six matrices and the light index into the frame block.
+ */
+struct PointShadowMapDescription {
+	std::uint16_t resolution = 512;
+	glm::fvec3 position { 0.0f };
+	float range = 12.0f;
+	float nearPlane = 0.1f;
+	float normalBias = 0.0015f;
+	float slopeBias = 0.003f;
+};
+
+class MH_LOTTE_API PointShadowMap {
+public:
+	PointShadowMap() = default;
+	void configure(const PointShadowMapDescription& description);
+	[[nodiscard]] bool isValid() const noexcept { return valid_; }
+	/// @brief World-to-clip matrix for face @p face (+X,-X,+Y,-Y,+Z,-Z order).
+	[[nodiscard]] const glm::mat4& viewProjection(std::size_t face) const noexcept
+	{
+		return viewProjections[face];
+	}
+	[[nodiscard]] const std::array<glm::mat4, 6>& allViewProjections() const noexcept
+	{
+		return viewProjections;
+	}
+	/// @brief Writes the six matrices and lookup constants into @p frame for @p lightIndex.
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+
+private:
+	PointShadowMapDescription desc;
+	std::array<glm::mat4, 6> viewProjections {
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f)
+	};
+	bool valid_ = false;
+};
+
+/**
  *
  * The target must have a depth attachment. The colour attachment is still required by Kaldi's
  * render-target contract, so it is cleared and receives the shadow fragment's opaque black; only
@@ -165,12 +287,26 @@ public:
 	 * @brief Records the pipeline and its uniform block.
 	 * @param factory Factory that records every create/destroy command.
 	 * @param pipeline Shader modules plus the caster's vertex layout.
+	 * @param skinned Declare the joint-palette storage buffer at slot 0 of set 3.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle instead of
+	 *        creating a private pipeline.
 	 * @return The pass.
 	 */
-	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline);
+	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline,
+			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the pipeline exists. */
-	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return (cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id()) != 0;
+	}
+	/** @brief The graphics pipeline handle the pass binds. */
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept
+	{
+		return cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id();
+	}
+	/** @brief Sets the floating-origin translation added back to local caster positions. */
+	void setWorldOrigin(const glm::vec3& origin) noexcept { worldOrigin_ = origin; }
 
 	/**
 	 * @brief Records one depth-only pass.
@@ -184,15 +320,44 @@ public:
 				const MeshView& mesh, const MeshDrawRange& range,
 				const RenderPassOptions& options = {});
 
+	/**
+	 * @brief Records one depth-only pass with a hard-skinned palette.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix.
+	 * @param mesh Skinned caster mesh (position, joints and weights).
+	 * @param range Submesh range to draw.
+	 * @param palette Uploaded joint palette; updated before the draw.
+	 * @param options Clear choices.
+	 * @throws std::logic_error When the pass is invalid or not created as skinned.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				UploadedSkinPalette& palette, const RenderPassOptions& options = {});
+
 private:
+	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
+			const MeshView& mesh, const MeshDrawRange& range,
+			UploadedSkinPalette* palette, const RenderPassOptions& options);
+
+	struct ShadowUniforms {
+		glm::mat4 lightViewProjection { 1.0f };
+		glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
+	};
+	static_assert(sizeof(ShadowUniforms) == 80,
+			"the shadow block must stay one 80-byte uniform block");
 	struct Layout;
 	ResourceFactory* factory_ = nullptr;
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
+	Kld::HandleId cachedPipeline_ = 0;
 	Buffer uniformBuffer_;
-	std::shared_ptr<glm::mat4> uniformData_;
+	std::shared_ptr<ShadowUniforms> uniformData_;
 	glm::mat4 lastViewProjection_ { 1.0f };
+	glm::vec3 worldOrigin_ { 0.0f };
+	glm::vec3 lastWorldOrigin_ { 0.0f };
 	bool hasUniform_ = false;
+	bool skinning_ = false;
+	Buffer paletteFallback_;
 };
 
 } // namespace Gfx

@@ -3,14 +3,15 @@
 *Bounds, frustum rejection, and the two ways to prove something is already hidden*
 
 Status: revision 2 — 2026-12-02. Frustum culling is implemented in
-`Elvavena/Util/ElvBounds.hpp` and `Elvavena/Util/ElvFrustum.hpp` and covered by
+`Elvavena/Util/Math/ElvBounds.hpp` and `Elvavena/Util/Math/ElvFrustum.hpp` and covered by
 `UnitTests '[elvavena][frustum]'`. The hierarchical depth buffer and the gate seam are
 implemented in `Lotte/GFX/LteOcclusion.hpp` and covered by `UnitTests '[lotte][occlusion]'`.
 The query-based source is a documented stub: Kaldi exposes the whole query vocabulary, but
 no renderer records or resolves queries yet. The depth image both sources test against comes
 from an ultra-low-poly occluder pass (§4), which is documented and not yet rendered - the plan
-is in [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.11. A scene graph and a BSP/sector
-structure are **not** part of this tree.
+is in [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.11. The glTF view has a runtime node
+tree for world transforms, per-node bounds and primitive leaves; a BSP/sector structure is
+still **not** part of this tree.
 
 ## 1. Start from the question
 
@@ -56,6 +57,17 @@ is rejected only when one plane has its whole positive vertex outside. For a cul
 direction is always "keep it" - a false positive costs a draw, a false negative is a hole in
 the picture.
 
+`GltfSceneView` logs `Cull: only N visible primitive(s), camera x y z` once when a frame keeps
+two or fewer primitives. That is the first thing to read when a picture shows a couple of
+triangles: if N is one or two, the frame is a surviving primitive (often a two-triangle
+ornament or material-sample quad) filling the near plane, not a wholesale cull; if N is zero,
+the camera is outside every node's bounds.
+
+**State belongs to the render pass, not the scene.** Material state includes `cullMode`; the
+host's `restoreInterfaceState()` resets rasterization to `NoCulling` before the GUI presents
+the scene image. Otherwise the last scene material can cull one triangle of the two-triangle
+root presentation quad, leaving the window clear colour visible in a diagonal wedge.
+
 ### The depth convention is the one thing that changes the matrix
 
 | Convention | `ClipDepthRange` | Near plane | Far plane |
@@ -66,7 +78,7 @@ the picture.
 In the `[0, 1]` case clip `z = 0` is the near plane, so the `z` row alone carries it. `row3`
 is the `w = 0` plane **through the eye**: using it as the near plane leaves the frustum open
 behind the camera and keeps geometry the projection clips away. That mistake was in this tree
-until the camera's near-plane test caught it (see `UnitTests/tests/CameraTests.cpp`), and it
+until the camera's near-plane test caught it (see `UnitTests/tests/graphics/CameraTests.cpp`), and it
 is the same class of bug as the `[-1, 1]` confusion the enum exists to prevent.
 
 Lotte's canonical 3D space is right-handed, y-up, `[0, 1]` depth (`LteClipSpaceConventions`), so
@@ -102,9 +114,14 @@ into the caller's storage**, so the culler never allocates and never copies a vo
 output span is shorter than the input the surplus is dropped, which is how a caller expresses a
 draw budget.
 
-### The salvaged `light.cpp` relationship
+For a large world, `Elv::Util::SpatialHash` (`Elvavena/Util/Math/ElvSpatialHash.hpp`) is the
+uniform-grid broad phase: insert boxes with `insert` or `build`, query the cells overlapping the
+camera bounds with `query`, then feed the returned ascending, unique indices to `cullByFrustum`
+and an occlusion gate. It stores only integer indices and owns no scene-graph type.
 
-The salvaged clustered-light pass (`docs/graphics/CLUSTERED_LIGHTS.md`) projects the same kind
+### Relationship to the clustered-light pass
+
+The clustered-light pass (`docs/graphics/CLUSTERED_LIGHTS.md`) projects the same kind
 of box and clamps it to a grid, but it asks a different question: "which cells does this light
 overlap", not "is this box on screen". It keeps its own `LightBounds` because that struct is
 also the shader's storage layout, and it pre-dates `ElvBounds`; both use the same
@@ -207,11 +224,11 @@ order wrong is an easy, invisible waste.
 ## References
 
 - [`index.md`](index.md) — the graphics node of the note tree this page belongs to.
-- `Elvavena/Util/ElvBounds.hpp`, `Elvavena/Util/ElvFrustum.hpp` — the bounds vocabulary, the
+- `Elvavena/Util/Math/ElvBounds.hpp`, `Elvavena/Util/Math/ElvFrustum.hpp` — the bounds vocabulary, the
   plane extraction and the generic culler.
 - `Lotte/GFX/LteOcclusion.hpp` — the pyramid and the two gates, documented declaration by
   declaration.
-- `UnitTests/tests/CullingTests.cpp`, `UnitTests/tests/OcclusionTests.cpp` — the executable
+- `UnitTests/tests/graphics/CullingTests.cpp`, `UnitTests/tests/graphics/OcclusionTests.cpp` — the executable
   specification of both halves.
 - [`CLUSTERED_LIGHTS.md`](CLUSTERED_LIGHTS.md) — the other consumer of a projected box, and the
   reason `ClipDepthRange` lives in Elvavena.

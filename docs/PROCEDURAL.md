@@ -2,8 +2,8 @@
 
 *Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are*
 
-Status: policy note (revision 3 - 2026-12-12). It owns the JSON rule, the "enums over
-strings" rule, what was salvaged from the old trees and what was deliberately dropped, the
+Status: policy note (revision 4 - 2026-12-13). It owns the JSON rule, the "enums over
+strings" rule, the output pipeline and its non-goals, the
 structured-pattern primitives, the natural-material library that composes them, and the
 procedural icon pipeline. The API reference lives in the headers
 ([`EuphNoise.hpp`](../Euphemy/Util/EuphNoise.hpp), `Lotte/Procedural/*`,
@@ -33,24 +33,17 @@ to the code that shows it. The loader's own quirks (the reference dialect it rew
 strict YAML) are in `Sandbox/README.md`.
 
 **Enums where the set of values is fixed.** An element is a `ThemeElement`, a text role
-a `ThemeTextRole`, an atlas source a `ThemeAtlasSource`, an atlas rectangle a
-`GuiAtlasPart`. A string exists only at the file boundary, and each enum owns one name
+a `ThemeTextRole`, an atlas source a `ThemeAtlasSource`, a colour mode a `ThemeColorMode`, an
+atlas rectangle a `GuiAtlasPart`, a focus-leave policy a `ValidationMode`, a completion mode an
+`AutoCompleteMode`, a transfer effect a `DropEffect`, a filter message kind a `MessageKind`.
+A string exists only at the file boundary, and each enum owns one name
 table (`themeElementName`/`parseThemeElement`, `guiAtlasPartName`/`parseGuiAtlasPart`,
 ...). A loader calls the table; it never contains a `std::map<std::string, ...>` of its
 own vocabulary. The loader accepts the colour strings MML already accepts
 (`Lotte::Text::parseMarkupColour`), so a theme and a text block speak the same colour
 language.
 
-## 2. What was salvaged
-
-| From | Kept | Dropped, and why |
-|---|---|---|
-| `GuiTest-legacy2/MhLib/Util/MhNoise.{hpp,cpp}` | white, value, Perlin, bilinear Perlin, simplex, Voronoi, sum-of-sines | the `srand()`/`rand()` overloads (one process-wide seed made a "seeded" result unreproducible), the `glm` lattice type (a pair of integers does not need a geometry library) |
-| `ProceduralGenerationTest/Voronoi.{hpp,cpp}` | the tile traversal with border wrapping, both distance metrics - folded into `EuphNoise.hpp` because a Voronoi distance field and a Voronoi tile map are the same algorithm | `std::pair<int,int>` and the misspelled `Distance::Eucledian`; the global `rand()` default assigner |
-| `ui_forge.cpp` (Claude) | the SDF painter, the height-to-normal lighting pass, the material set, the element recipes | the built-in PNG writer (Euphemy encodes), the on-disk element dump, the hard-coded `atlas.json` layout |
-| `gemini.md` | the material-mask idea, the per-state widget recipes | its own atlas writer and its fixed 1024x768 layout |
-| `grok.md` | the flat bevel vocabulary used by the simple recipes | the per-element hard-coded rectangles |
-| `AI_Archives/forceicons2/{claude,grok,gemini,chatgpt,deepseek}` | the SDF/MSDFA icon pipeline - payload and padding block, per-layer materials, the style presets, the ray-cast stone cube, the stock glyph library, the atlas manifest, and the asset container (a payload is written to and read from a FontPacker `WODI` file) | every private image type and colour struct (five of them), claude's own PNG writer and atlas sheets, gemini's PPM dump, deepseek's hash noise, all five private lerp/median/bilinear ladders, and the demo binaries that shipped with them |
+## 2. Output and non-goals
 
 Nothing here writes a file. A generated atlas is a `Lotte::Gfx::Rgba8Image`;
 `Lotte::Procedural::toDecodeTarget()` hands it to any Euphemy encoder (PNG, TGA, DDS),
@@ -65,7 +58,7 @@ container.
 GuiAtlasSettings (seed, sizes)
   -> element recipes        paint(shape, material) per layer       (SurfaceCanvas)
   -> shade()                height -> normal -> diffuse/AO/spec/shadow
-  -> shelf packing          image + enum-keyed rect manifest       (GuiAtlas)
+  -> shelf packing          image + enum-keyed rect+slice manifest (GuiAtlas)
   -> ThemeDefinition        atlas alias + pixel rect per element/state
   -> DefinitionTheme        skin lookup by element + state mask      (Theme)
   -> GuiScene + ScriptButton  theme skin -> textured quad every frame
@@ -93,19 +86,57 @@ too:
 | Window edge | `border_strip` | `ui_forge.cpp` (`border_strip`) |
 | Gem icon tile | `gem_tile` | `ui_forge.cpp` (`tile_star`, `tile_gem`) |
 | Slider, plain groove | `slider_track_plain` | `ui_forge.cpp` (`elSlider(..., gold=false)`) - the gold recipe minus one call |
+| Slider, vertical groove | `slider_track_vertical`, `slider_track_vertical_plain` | generated with the long axis swapped; the horizontal slab is not rotated, because its nine-slice bands and groove are authored for a horizontal row |
+| Slider teeth | `slider_detent_horizontal`, `slider_detent_vertical` | the track's stone recipe in miniature; one orientation per long axis, so a tooth is a textured stone stop, not a line overlay |
+| Rotary dial face | `dial_face` | stone disc with an embossed outer ring, recessed centre and gold rim; no gem |
+| Dial ticks | `dial_tick` | a small stone tick with a gold edge, generated as a sprite and drawn through an angled textured quad |
+| Dial needle | `dial_needle` | a tapered gold blade generated as a sprite; the widget rotates the quad, not the line |
 | Volume fader body | `slider_wedge_track` | `ui_forge.cpp` (`elWedge`) - body and groove only |
 | Volume fader level | `slider_wedge_fill` | `ui_forge.cpp` (`elWedge`) - the gold wedge alone, on transparency |
 
-The three slider recipes are one recipe with one difference each, and the *animation* is what
-separates them from the reference sheet: `elSlider` and `elWedge` bake the thumb (and, for the
-wedge, the level) into a still image, while the atlas ships the layers - body, fill, gem - because
-a control has to move them. The gem is shared: `slider_thumb` is the thumb of all three.
+The three horizontal slider recipes are one recipe with one difference each, and the *animation*
+is what separates them from the reference sheet: `elSlider` and `elWedge` bake the thumb (and, for
+the wedge, the level) into a still image, while the atlas ships the layers - body, fill, gem - because
+a control has to move them. The gem is shared: `slider_thumb` is the thumb of all horizontal and
+vertical slider looks.
 
 Deliberate non-additions: the reference sheets draw ten grey button faces and five pill
 shades, which are *instances* of one recipe - the atlas ships the four button states and
-one thumb, and a theme tints them. Orientation (vertical slider, reversed arrow) is a
-rotation of the existing part, not a part of its own, and the nine-slice margins a theme
-already stores are what stretch a tab or a border.
+one thumb, and a theme tints them. The vertical track is a separate part rather than a rotated
+horizontal one because its long axis, groove and nine-slice bands differ; the nine-slice margins a
+theme already stores are what stretch a tab or a border.
+
+### Generation recipes, export parity and deduplication
+
+`theme_000.json` is a generation recipe, not an atlas placement map. Each element names
+a recipe family, a material and optional state variants (`recipe`, `material`, `variant`,
+`slice`, `tint`, `states`); it never names `part`, `rect` or an atlas pixel. The C++
+default (`defaultGuiThemeRecipe()`) covers every non-excluded `ThemeElement` and can be
+overridden element-by-element by the document. The five menu/progress elements
+(`menu_bar`, `menu`, `menu_item`, `progress_track`, `progress_fill`) are intentionally
+excluded until a future pass textures them; the other 39 elements (including
+`window_corner_*` and `tab_widget`) are present in the recipe. Export-only assets such as
+`slot`, `parchment`, `button_disabled` and `arrow_down` are declared in the asset table.
+
+The recipe is materialised into the existing runtime `ThemeDefinition` (part, slice,
+tint, metrics and text) so `DefinitionTheme` and every widget keep their current drawing
+path. For the current document that materialisation reproduces the old per-element parts,
+state masks, slices and tints; the previous generated atlas pixels and rectangles for the
+existing 37 parts are unchanged.
+
+Every `GuiAtlasRect` carries a `GuiAtlasSlice` hint plus optional `exportOnly`, `flip`,
+`tile` and `sliceMirror` metadata. The exporter emits those fields in the JSON manifest;
+the parser validates them. The manifest records the complete sheet honestly: used parts,
+export-only assets, mirror/tile transforms and the source symmetry of a nine-slice.
+
+Deduplication has two levels. Whole parts that are byte-exact horizontal/vertical mirrors
+are packed once; the duplicate manifest entry shares the canonical rectangle and carries
+the flip, and `drawSkin` mirrors the sampled UVs. Within a nine-slice, an exact symmetric
+source can store only left+middle and top+middle bands (`sliceMirror`), with the renderer
+mirroring the right/bottom bands; tiled edges/middle are supported by the tile flag.
+All of this is opt-in: the default still stretches, and deduplication happens only when the
+pixel comparison is exact. The current seeded stone art is not exactly symmetric, so it is
+exported in full rather than silently changing the menu.
 
 ## 4. The two Voronoi outputs
 
@@ -240,18 +271,61 @@ edits; `DefinitionTheme` converts it to normalized UVs using the atlas size the
 resolver reports. State variants are resolved by "most specific mask fully contained in
 the requested state", so a theme that ignores hover costs one entry, not eight.
 
-A generated atlas is packed by the builder, so its rectangles are only known after it
-ran. A theme therefore names the **part** (`"part": "button_hover"`) instead of a
-rectangle: the loader resolves the name through `parseGuiAtlasPart`, and the atlas
-answers "where did this part land?" through `ThemeAtlasBinding::partRect`, which the
-scene builds from the manifest it kept when it uploaded the atlas. A hand-authored
-atlas keeps working with an explicit `rect`, so the same schema covers both.
+The recipe loader resolves each element/state recipe through the C++ catalogue to a
+`GuiAtlasPart`; the atlas manifest still answers "where did this part land?" through
+`ThemeAtlasBinding::partRect` (plus the optional mirror/tile transform), which the scene
+builds from the manifest it kept when it uploaded the atlas. `theme_000.json` carries the
+recipe's per-element slice margins, not atlas coordinates; a hand-authored manifest can
+ship the same layout fields for an artist sheet. The old `skins` JSON form remains accepted
+by the loader for older files, but the shipped theme and exporter use recipes.
 
 The scene is what makes this live: `GuiScene::addAtlas()` uploads a generated image
 and remembers its manifest, `GuiScene::resolveAtlas()` is the resolver the theme is
 constructed with, and `ScriptButton` queries `Theme::skin()` for its *current* state
 every frame. A theme installed after the script created its widgets still dresses
 them, and clearing it puts them back on their own colours.
+
+### Atlas manifests, caching and artist sheets
+
+A GUI atlas leaves the generator as a PNG plus a versioned JSON manifest
+(`Sandbox/GuiAtlasJson.*`):
+
+```json
+{
+  "format": "lotte.gui-atlas",
+  "version": 1,
+  "alias": "PROC",
+  "width": 1024,
+  "height": 592,
+  "recipe": "crpg_stone",
+  "seed": 4242,
+  "scale": 100,
+  "css": "border-width: 5px; background-color: #dfe4ff",
+  "parts": [
+    { "part": "panel", "rect": [0, 274, 272, 144], "slice": [22, 22, 22, 22] },
+    { "part": "slot", "rect": [646, 0, 80, 80], "exportOnly": true }
+  ]
+}
+```
+
+`Sandbox --theme [themePath] [outputDir]` exports every procedural atlas as
+`<alias>.png` + `<alias>.json`; the manifest carries size, generator metadata, the
+enum-keyed rectangles and their slice hints. Loading it back takes either of two forms:
+
+- **Procedural cache:** add `"cache": "theme_out/PROC"` to a procedural atlas entry. The
+  loader tries `<cache>.png` + `<cache>.json` first and only builds the atlas on a cache
+  miss; the cache is read-only at runtime, so the exporter is the single writer.
+- **Artist-authored sheet:** give a file atlas `"filename": "gfx/art/PROC.png"` and either
+  `"manifest": "gfx/art/PROC.json"` or the implicit `.json` sidecar. `GuiScene` stores the
+  parsed parts, so part-based skins resolve for hand-painted sheets just like generated ones;
+  explicit `rect` skins still work without a manifest, and the theme's `slice` values stay
+  authoritative.
+
+`validateGuiAtlas()` rejects empty/out-of-bounds/duplicate parts and nine-slice hints larger
+than their rectangle on export; the manifest parser applies the same bounds check to artist
+sheets and reads `exportOnly`, `flip`, `tile` and `sliceMirror`. Unknown part names are
+tolerated (with a warning) so a newer artist sheet or a future `GuiAtlasPart` does not make
+an older runtime reject the whole document.
 
 ### CSS is the theme's second language
 
@@ -443,9 +517,46 @@ What the port deliberately does not do:
 
 Every algorithmic piece is written as "per-pixel pure function of position": SDFs,
 materials, the lighting pass. Those are exactly what a compute shader evaluates, so the
-CPU implementations are the reference images the shaders will be checked against, and
-the tests are the fixture. What does *not* move to the GPU is the packing and the theme
+CPU implementations are the reference images the shaders are checked against, and the
+tests are the fixture. What does *not* move to the GPU is the packing and the theme
 resolution: those are layout decisions that run once per theme.
+
+**Landed for the natural-material library.** `Lotte/Procedural/LteMaterialGpu.hpp` packs
+each recipe into the 144-byte `ProceduralMaterialParams` block and
+`Lotte/Shaders/procedural_material.comp.hlsl` evaluates the same eleven recipes per pixel,
+writing two `float4`s per sample (`albedo.rgb + micro`, `metal + shine + gloss + pad`). The
+HLSL file shares `Lotte/Shaders/procedural_noise.hlsl` through the compiler's `#include`
+(`ShaderGen` passes `-I Lotte/Shaders`), so the noise arithmetic has one shader transcription
+rather than one copy per shader. `evaluateProceduralMaterial` reconstructs the CPU recipe from
+the same packed block, so every packed path is checked against the existing `SurfaceMaterial`
+reference by `[procedural][materials][gpu]`. `ProceduralMaterialPass` records the bounded
+compute dispatch into a storage buffer.
+
+The 2D-to-3D bridge is `Lotte/Material/LteProceduralMaterial.hpp`: `glossToRoughness`,
+`applyProceduralSample` and `materialDescriptionFromProcedural` map a procedural sample onto
+`Lotte::Material::MaterialDescription` (albedo -> base colour, metal -> metalness, gloss ->
+perceptual roughness), so generated world textures and glTF materials share the 3D pipeline.
+The GUI/theme side keeps using `SurfaceMaterial` through `SurfaceCanvas`/`GuiAtlas`; it is the
+same contract, not a second material model (`docs/graphics/MATERIALS.md` §9).
+
+**Texture upload, terrain and icon compute.** `Lotte/GFX/LteProceduralMaterialTextures.hpp`
+reads the compute sample buffer with `procedural_material_pack.comp.hlsl` and writes five
+`RGBA16F` storage images (sRGB base colour, glTF metallic-roughness, micro-height normal, white
+occlusion, black emissive); `handles()` feeds `ForwardPass::record`, and
+`ProceduralMaterialCache` reuses identical texture sets by packed parameter key. `terrain_material.comp.hlsl`
+composes up to eight packed procedural layers against a caller-owned elevation buffer
+(`TerrainMaterialPass` / `evaluateTerrainPixel`). The full icon compositor is now compute:
+`IconGpuRenderer` (`LteIconGpuRenderer.hpp/.cpp`) runs the SDF/MSDFA rasteriser, per-role field
+union/Cut subtraction, deep-distance EDT, blurred normals, bounds/context reduction, built-in
+`LteGuiMaterials` material fills, the full per-layer painter (shadow, glow, extrusion, patterns,
+material, lighting and blends), whole-stack shadows/glow, resolve, and the stone-cube face/dish/
+emblem/ray-cast/halo stages. Sandbox exposes `[Graphics] bProceduralMaterial`, `sProceduralRecipe`
+(including `terrain`), `uProceduralSize`, `bIconCompute`, `sIconStyle`, `uIconSize`, `bWboit`
+and `bDof`, with captures under `Sandbox/headless/`.
+
+**Still open:** a custom `SurfaceMaterial` callback has no GPU recipe and must be pre-baked or
+rendered through the CPU path (built-in `IconMaterial` recipes are GPU-evaluated); motion blur
+captures still need a Sandbox velocity-texture producer.
 
 ## 9. References
 
@@ -455,6 +566,11 @@ resolution: those are layout decisions that run once per theme.
   the painter and the lighting pass.
 - [`Lotte/Procedural/LteMaterialLibrary.hpp`](../Lotte/Procedural/LteMaterialLibrary.hpp) -
   the natural-material recipes (wood, stone, metal, masonry, ground, atmosphere, space).
+- [`Lotte/Procedural/LteMaterialGpu.hpp`](../Lotte/Procedural/LteMaterialGpu.hpp) - the packed
+  compute params, CPU reconstruction and `ProceduralMaterialPass`; `Shaders/procedural_noise.hlsl`
+  is the shared HLSL transcription included by `procedural_material.comp.hlsl`.
+- [`Lotte/Material/LteProceduralMaterial.hpp`](../Lotte/Material/LteProceduralMaterial.hpp) - the
+  sample-to-`MaterialDescription` bridge between the 2D and 3D material vocabularies.
 - [`Lotte/Procedural/LteIconSdf.hpp`](../Lotte/Procedural/LteIconSdf.hpp) - the icon
   payload, its padding block, the two rasterisers and the `WODI` export.
 - [`Lotte/Procedural/LteIconRenderer.hpp`](../Lotte/Procedural/LteIconRenderer.hpp) - the

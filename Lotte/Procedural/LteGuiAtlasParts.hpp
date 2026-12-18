@@ -49,6 +49,14 @@ enum class GuiAtlasPart : std::uint8_t {
 	SlotGroup,        /**< Panel with a nameplate and a grid of wells. */
 	BorderStrip,      /**< Nine-sliceable window edge. */
 	GemTile,          /**< Decorated icon tile with a gem. */
+	SliderTrackVertical, /**< Vertical slider groove, the gold-ring recipe. */
+	SliderTrackVerticalPlain, /**< The same vertical groove without the gold ring. */
+	SliderDetentHorizontal, /**< Stone tooth for a horizontal slider. */
+	SliderDetentVertical, /**< Stone tooth for a vertical slider. */
+	DialFace,         /**< Stone rotary face, embossed and shadowed. */
+	DialTick,         /**< Stone/gold tick sprite for a dial. */
+	DialNeedle,       /**< Tapered gold needle sprite for a dial. */
+	WindowCorner,     /**< Window-corner ornament, exported for the corner ThemeElements. */
 	Count             /**< Number of parts; not a valid part. */
 };
 
@@ -70,6 +78,38 @@ MH_LOTTE_API const char* guiAtlasPartName(GuiAtlasPart part) noexcept;
  */
 MH_LOTTE_API bool parseGuiAtlasPart(std::string_view name, GuiAtlasPart& part) noexcept;
 
+/**
+ * @brief Nine-slice source margins of one atlas part, in pixels.
+ *
+ * Manifest metadata for tooling and hand-authored sheets; a theme skin's own
+ * `ThemeSkinDefinition::slice` remains the authoritative per-element override.
+ */
+struct GuiAtlasSlice {
+	/** @brief Fixed left band width. */
+	std::uint32_t left = 0;
+	/** @brief Fixed top band height. */
+	std::uint32_t top = 0;
+	/** @brief Fixed right band width. */
+	std::uint32_t right = 0;
+	/** @brief Fixed bottom band height. */
+	std::uint32_t bottom = 0;
+
+	/** @brief True when all four bands are zero (plain quad). */
+	bool isEmpty() const noexcept { return left == 0 && top == 0 && right == 0 && bottom == 0; }
+
+	/**
+	 * @brief Checks that the bands fit a rectangle without inverting its middle.
+	 * @param width Source rectangle width in pixels.
+	 * @param height Source rectangle height in pixels.
+	 */
+	[[nodiscard]] bool fits(std::uint32_t width, std::uint32_t height) const noexcept
+	{
+		return left <= width && right <= width && static_cast<std::uint64_t>(left) + right <= width
+			&& top <= height && bottom <= height
+			&& static_cast<std::uint64_t>(top) + bottom <= height;
+	}
+};
+
 /** @brief Where one part landed in the atlas, in pixels. */
 struct GuiAtlasRect {
 	/** @brief Which part this rectangle holds. */
@@ -82,6 +122,24 @@ struct GuiAtlasRect {
 	std::uint32_t width = 0;
 	/** @brief Height including the transparent margin. */
 	std::uint32_t height = 0;
+	/** @brief Manifest nine-slice hint; zero means a plain quad. */
+	GuiAtlasSlice slice;
+	/** @brief True when this part exists only as an unused/exportable asset. */
+	bool exportOnly = false;
+	/** @brief Mirror the source horizontally when sampling this entry. */
+	bool flipHorizontal = false;
+	/** @brief Mirror the source vertically when sampling this entry. */
+	bool flipVertical = false;
+	/** @brief Repeat the non-corner horizontal slices instead of stretching. */
+	bool tileHorizontal = false;
+	/** @brief Repeat the non-corner vertical slices instead of stretching. */
+	bool tileVertical = false;
+	/** @brief Source stores only left band + middle; right band mirrors the left. */
+	bool sliceMirrorHorizontal = false;
+	/** @brief Source stores only top band + middle; bottom band mirrors the top. */
+	bool sliceMirrorVertical = false;
+	/** @brief True when the rectangle covers at least one pixel. */
+	bool isValid() const noexcept { return width > 0 && height > 0; }
 };
 
 } // namespace Procedural

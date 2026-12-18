@@ -223,6 +223,89 @@ MeshReadResult readMesh(Elv::Io::Device& device)
 	return result;
 }
 
+namespace {
+
+std::uint32_t floatBits(float value) noexcept
+{
+	std::uint32_t bits = 0;
+	std::memcpy(&bits, &value, sizeof(bits));
+	return bits;
+}
+
+float bitsFloat(std::uint32_t bits) noexcept
+{
+	float value = 0.0f;
+	std::memcpy(&value, &bits, sizeof(value));
+	return value;
+}
+
+} // namespace
+
+MeshWriteResult writeBezierTopology(Elv::Io::Device& device, const BezierTopology& topology)
+{
+	MeshWriteResult result;
+	if (!device.isValid())
+		return failWrite(result, MeshFileStatus::DeviceError, "the device is not open");
+	if (!topology.isValid())
+		return failWrite(result, MeshFileStatus::BadLayout, "the topology lattice is invalid");
+	const std::uint32_t points = static_cast<std::uint32_t>(topology.controlPoints.size());
+	if (std::uint64_t(points) * 12u > MeshFilePayloadLimit)
+		return failWrite(result, MeshFileStatus::Truncated, "the lattice is implausibly large");
+	MeshStream stream(device);
+	stream << BezierPatchFileMagic << BezierPatchFileVersion << std::uint16_t { 0 };
+	stream << topology.patchesU << topology.patchesV << points;
+	for (const glm::vec3& point : topology.controlPoints) {
+		stream << floatBits(point.x) << floatBits(point.y) << floatBits(point.z);
+	}
+	if (!device.flush())
+		return failWrite(result, MeshFileStatus::DeviceError, "the device refused the flush");
+	return result;
+}
+
+BezierTopologyReadResult readBezierTopology(Elv::Io::Device& device)
+{
+	BezierTopologyReadResult result;
+	const auto fail = [&result](MeshFileStatus status, std::string message) {
+		result.status = status;
+		result.message = std::move(message);
+		return result;
+	};
+	if (!device.isValid())
+		return fail(MeshFileStatus::DeviceError, "the device is not open");
+	MeshStream stream(device);
+	std::uint32_t magic = 0;
+	std::uint16_t version = 0;
+	std::uint16_t flags = 0;
+	stream >> magic >> version >> flags;
+	if (magic != BezierPatchFileMagic)
+		return fail(MeshFileStatus::BadMagic, "the stream is not a Bézier patch file");
+	if (version != BezierPatchFileVersion)
+		return fail(MeshFileStatus::BadVersion,
+"unsupported Bézier patch version " + std::to_string(version));
+	std::uint32_t patchesU = 0;
+	std::uint32_t patchesV = 0;
+	std::uint32_t points = 0;
+	stream >> patchesU >> patchesV >> points;
+	if (patchesU == 0 || patchesV == 0)
+		return fail(MeshFileStatus::BadLayout, "the file declares zero patches");
+	const std::uint64_t expected = std::uint64_t(patchesU * 3u + 1u) * (patchesV * 3u + 1u);
+	if (expected != points || expected * 12u > MeshFilePayloadLimit)
+		return fail(MeshFileStatus::BadLayout, "the lattice size disagrees with the patch counts");
+	BezierTopology topology;
+	topology.patchesU = patchesU;
+	topology.patchesV = patchesV;
+	topology.controlPoints.resize(points);
+	for (glm::vec3& point : topology.controlPoints) {
+		std::uint32_t x = 0;
+		std::uint32_t y = 0;
+		std::uint32_t z = 0;
+		stream >> x >> y >> z;
+		point = glm::vec3(bitsFloat(x), bitsFloat(y), bitsFloat(z));
+	}
+	result.topology = std::move(topology);
+	return result;
+}
+
 } // namespace Gfx
 } // namespace Lotte
 

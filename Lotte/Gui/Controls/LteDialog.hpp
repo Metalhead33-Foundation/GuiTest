@@ -32,7 +32,7 @@
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -142,6 +142,25 @@ public:
 	GroupBox& frame() noexcept { return frameBox; }
 	///@}
 
+	/// @name Accessibility and focus scope
+	///@{
+	/** @brief Dialog role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Dialog role, title as name, message as description, Modal while open. */
+	AccessibleInfo accessibleInfo() const override;
+	/**
+	 * @brief Installs the router that owns focus, for the open/close scope.
+	 * @param router Router to move focus through; null detaches.
+	 *
+	 * With a router installed, @ref open remembers who had focus and moves it to the first button,
+	 * and @ref close restores the remembered widget. Without one the dialog still opens and
+	 * closes, it just does not move focus.
+	 */
+	void setFocusRouter(FocusRouter* router) noexcept { focusRouter_ = router; }
+	/** @brief The router the focus scope uses, or null. */
+	FocusRouter* focusRouter() const noexcept { return focusRouter_; }
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Routes a click to the buttons. */
@@ -192,6 +211,10 @@ private:
 	bool closesOnResult = true;
 	/** @brief Fallback geometry. */
 	DialogStyle style;
+	/** @brief Router that owns focus, or null. */
+	FocusRouter* focusRouter_ = nullptr;
+	/** @brief Who had focus when @ref open ran; restored by @ref close. */
+	Widget* previousFocus = nullptr;
 	/** @brief Theme applied to the button row, or null. */
 	const Theme* themedTheme = nullptr;
 };

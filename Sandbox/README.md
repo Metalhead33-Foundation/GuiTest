@@ -92,12 +92,76 @@ The inclusion of MozJS / SpiderMonkey is **temporary**. It is **not** intended t
 
 The included SpiderMonkey code is for demonstration purposes, plus for ease of integration into the windowing system.
 
-`scripts/main.js` is the program the sandbox runs: the menu (New Game, Load Game, Settings,
-Credits, Exit), its localization keys, the settings screen with its three volume sliders, its
-resolution drop-down, its fullscreen check box and its player-name field, a persistent Game/View/Help
-menu bar with submenus, a tooltip on the Settings button and a splitter at the bottom of the settings
-screen, the click sound and every handler are declared there. The engine half only provides services,
-and `GameSystem` contains neither a caption nor a demo song path, a volume or an MML string.
+The script sources are **TypeScript**, compiled offline into the CommonJS modules
+`JS::Core` loads. `scripts/main.ts` is the composition root: it imports the modules under
+`scripts/` and calls their builders in the order the scene expects. `lib/` holds the
+localization and canvas helpers, `audio/` owns the click sound, the music and the three
+volumes, `ui/` builds the menu, the settings screen, the models screen and the menu bar, and
+`scripts/types/*.d.ts` is the handwritten declaration of the native surface (`GUI`,
+`System`, `Audio`, `CONFIG`, `Localization`, `IO`, `random`, `print`). The main menu (a scene
+picker, New Game, Continue Game, Load Game, Settings, Credits, Exit), its localization keys, the
+Settings hub (Game, Graphics, Back) with the Game page's three volume sliders, its resolution
+drop-down, its fullscreen check box and its player-name field, the Graphics page with its
+renderer and texture-quality drop-downs, the persistent Game/View/Help menu bar with submenus,
+the tooltip on the Settings button and the splitter are declared in those modules; the engine
+half only provides services, and `GameSystem` contains neither a caption nor a demo song path, a
+volume or an MML string. The main menu and the paused menu sit on the tiled theme stone
+background (`System.setBackground('BACKGROUND')`, drawn behind the widgets and skipped under the
+loading cover), and the live scene overlays a smoothed frames-per-second readout top-right
+(`hud_fps`), so the picker and the demo controls have a visible home without adding another
+screen.
+
+`Game > sScene` stores the scene chosen from the picker. The list comes from `System.scenes()`:
+`GltfSceneView::discoverScenes` puts **Sponza Demo** first and then every mounted
+`glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or directly in the model
+folder), parsing each document's buffer list so multi-buffer and data-URI models load as well as
+single-buffer ones. `Continue Game` starts disabled and becomes enabled only after New Game
+actually creates a scene; Esc pauses the running scene instead of destroying it, the menu comes
+back with Continue enabled, and Esc again or Continue resumes it. `New Game` from the paused
+menu replaces the parked scene with the newly selected one.
+
+`Sandbox.pro` runs `tsc` into the shadow build's `scripts/` directory; there is no
+copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
+`typescript`, a `tsc` on `PATH` is the fallback, and `qmake Sandbox.pro TSC=/path/to/tsc`
+overrides both. `npm run typecheck` runs the same project with `--noEmit`. Module imports
+use the CommonJS relative forms (`./screens`, `../lib/layout`); the loader resolves them
+against the importing module and also supplies `__filename`/`__dirname`.
+
+The **Graphics** page stores `[Graphics] sRenderer` (`forward` or `deferred`; deferred currently
+logs that it falls back to forward until the G-buffer path lands), `[Graphics] uTextureSize`
+(512/1024/2048 decoded texture cap) and `[Graphics] sAntiAliasing` (`off` default, `fxaa`, `smaa`, or `taa`).
+All three are read by `GameSystem` when a scene starts; the
+headless exit path writes `config.ini` before `_Exit`, so scripted captures persist the same
+settings as the interactive run. The Settings fullscreen checkbox is applied live through
+`System.setFullscreen`, stored as a typed `bFullscreen`, and requested after the Sepha window is
+mapped so the window manager honours it on the next launch. Both pages return to the Settings
+hub, whose Back button returns to the main menu.
+
+The **Help > Models** screen is the delegation demo and the range-control gallery. Its list is a
+`GUI.ListModel`: a native `AbstractListModel` whose every virtual call lands in the screen's
+closures, and whose "Reverse the rows" button mutates the array and calls `model.reset()`. The
+list's `overflow` policy is `scroll` by default (clipped rows, wheel/keys scroll); the "Truncate
+to the viewport" check box switches it to `truncate`, which clips and shows only the complete
+rows without moving the viewport. The same screen shows continuous horizontal and vertical
+`GUI.Slider`s, toothed/stopped sliders in both orientations (`values: [1, 5, 15, 100]`), a
+continuous `GUI.Dial` and a stopped dial. The sliders and dials all use the same `RangeValue`;
+the stopped forms snap only to their explicit stops, and the slider's fallback painter draws a
+textured stone detent per stop while the dial draws one SDF tick sprite per stop. Slider fill
+indicators are opt-in (`fill: 'wedge'`) and appear only in the Settings volume rows; the Models
+sliders are plain. The dial needle is an SDF sprite too, drawn as an angled textured quad. The vertical sliders use
+the generated vertical stone tracks; the dials use the generated stone dial face rather than the
+horizontal thumb's gem, so both controls share the gesture/value model but not a stretched face. Large integer ranges stay the
+floating-point recipe: take the continuous value and scale it on the consumer side.
+Below the list is a `GUI.Widget` composed of a `TextInput` and two `CheckBox`es
+created with `attach: false`; the scene sees one widget and forwards its clicks to the child
+under the pointer. Clicking the stepper's editor focuses it (the `05-composite-focus` capture
+types into it), and its `inputMode: 'integer'` rejects ordinary text. The caret follows the click,
+so typing appends or inserts at the clicked position and Backspace/Delete edit there; the
+`05a-backspace`/`05b-retyped` captures show the same character removed and entered again.
+"Remove the + step" exercises the live child list: the check box leaves the composite and the
+remaining `-` still works.
+[`docs/SCRIPTING.md`](../docs/SCRIPTING.md) is the module/build contract;
+[`docs/gui/DELEGATION.md`](../docs/gui/DELEGATION.md) is the model/composite bridge.
 
 The drop-down is the sandbox's proof that a control can escape its rectangle: the combo box is a
 30-pixel header, and opening it hands a `ListBox` to the scene's pop-up surface
@@ -170,7 +234,7 @@ relative; `UI.resolution` is for screenshots and debug overlays, not for layout 
 |---|---|---|
 | `System` | `setRichText(mml, {x, y, spacing, wordSpacing, scale})`, `loadTexture(path)` / `new System.Texture(path)`, `textStyle(roleOrElement)`, `setConfig(section, key, number)`, `quit()`, `viewport` (the *real* window size; a layout should use `GUI.Layout` instead) | `Lotte::Text` MML + layout, `Lotte::Gfx::WriteableTexture2D`, `Lotte::Gui::Theme::textStyle()`/`elementTextStyle()`, `Euph::Conf::Configuration` |
 | `Localization` | one read-only property per loaded key (`L.menu_exit`), `get(key)` with the key as the fallback, `count` | `Euph::Loc::Localization` |
-| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?, tooltip?, tooltipTitle?, tooltipIcon?, showTooltipAlways?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min, max, step, value, orientation?, enabled?, hidden?})` with `value`, `min`, `max`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Label({text? / key?, element? / role? / style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control; `new GUI.MenuBar({x, y, width, height, titleWidth?, hidden?, menus: [{title, items: [{text, command?, enabled?, separator?, items?}]}]})` with `open`, `index`, `menuCount`, `hidden`, `openMenu(i)`, `closeMenu()`, `remove()` and the assignable `onCommand(command)` - an item with `items` is a submenu, and the wrapper forwards a menu's `(Menu*, index)` commit to the command string each row was authored with; `new GUI.Splitter({x, y, width, height, orientation?, ratio?, position?, minSize?, minExtra?, thickness?, tabStop?, first?, second?, hidden?})` with `ratio`, `position`, `hidden` and `remove()`, where each pane is authored as `{text / key, align?}` and becomes a `Label` (the native splitter accepts any widgets) | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
+| `GUI` | `new GUI.Layout({width, height, mode?, uiScale?, minScale?, maxScale?})` with `width`, `height`, `aspect`, `scale`, `visibleWidth`, `visibleHeight`, `mode`, `resolution`, the assignable `uiScale` and the normalized helpers `x(n)`, `y(n)`, `w(n)`, `h(n)`; `new GUI.Button({x, y, width, height, element?, texture?, uv?, colours?, enabled?, hidden?, tooltip?, tooltipTitle?, tooltipIcon?, showTooltipAlways?})`, properties `x`, `y`, `width`, `height`, `enabled`, `hidden`, `hovered`, `pressed`, method `remove()`, and the assignable `onClick`; `new GUI.Slider({x, y, width, height, min?, max?, step?, value?, values?, fill?, orientation?, tickFrequency?, tickStyle?, enabled?, hidden?})` with `value`, `min`, `max`, `values`, `fill` (`none` by default, `wedge` opt-in), `discrete`, `stopCount`, `tickFrequency`, `tickStyle`, `enabled`, `hidden`, `remove()` and the assignable `onChange`; `new GUI.Dial({x, y, width, height, min?, max?, step?, value?, values?, ticks?, startAngle?, endAngle?, enabled?, hidden?})` with the same value/stop properties, `ticks`, `enabled`, `hidden`, `remove()` and `onChange` - a dial uses the same `RangeValue` as a slider, while `values` turns either into the small-enum/gear form; `new GUI.Label({text? / key?, element? / role? / style?, align?, scale?, x, y, width, height, hidden?})` with `text`, `key`, `hidden`, `box(x, y, width, height)` and `remove()`. When a theme is loaded the widget is drawn through `element` (default `button`) and `width`/`height` default to that element's `minimumSize`; `texture`/`uv`/`colours` stay as the unthemed fallback; `new GUI.TextInput({x, y, width, height, text?, placeholder?, multiline?, focused?, hidden?})` with `text`, `placeholder`, `focused`, `hidden` and `remove()` - the first script-visible *Lotte* control; `new GUI.MenuBar({x, y, width, height, titleWidth?, hidden?, menus: [{title, items: [{text, command?, enabled?, separator?, items?}]}]})` with `open`, `index`, `menuCount`, `hidden`, `openMenu(i)`, `closeMenu()`, `remove()` and the assignable `onCommand(command)` - an item with `items` is a submenu, and the wrapper forwards a menu's `(Menu*, index)` commit to the command string each row was authored with; `new GUI.Splitter({x, y, width, height, orientation?, ratio?, position?, minSize?, minExtra?, thickness?, tabStop?, first?, second?, hidden?})` with `ratio`, `position`, `hidden` and `remove()`, where each pane is authored as `{text / key, align?}` and becomes a `Label` (the native splitter accepts any widgets) | `Sandbox::ScriptButton` and the Lotte controls in a `Sandbox::GuiScene` |
 | `Audio` | `new Audio.Module(path, {volume, repeating, playing})`, properties `playing`, `paused`, `status`, `volume`, `repeating`, `cursor`, `valid`, method `stop()`; `new Audio.Sound(path, {volume})` with `valid`, `volume`, `duration` and `play()` - a missing file yields `valid === false`, and `play()` is then a no-op | `Hrk::ModuleStreamer` inside the sandbox's `Hrk::Mixer`, and `Hrk::SoundPlayer` for one-shots |
 | `IO` | `new IO.File(path, "r"\|"w"\|"a"\|"rw"\|"ra")`, `readString()`, `read(n)`, `writeString(s)`, `seek(offset, "set"\|"cur"\|"end")`, `flush()`, `size`, `tell`, `eof`, `valid`; `IO.exists`, `IO.isFile`, `IO.isDirectory` | `Elv::Io::System` / `Elv::Io::Device` |
 | `random`, `CONFIG`, `console`, `print`, `require`, `dofile` | unchanged | `JsRandom`, `Euph::Conf::Configuration` |
@@ -199,6 +263,11 @@ The sandbox implements that seam in `GuiScene`:
 3. `GuiScene::setTextMeasurer()` installs the host's measure callback (`GameSystem` builds it from
    the same font repository the label layout uses). A text field uses it for click-to-caret; the
    scene uses it to turn a selection's byte range into a plate. One callback, two consumers.
+
+When a popup or tooltip is open, the text pass drops page captions whose **laid-out glyph bounds**
+intersect the overlay, not captions whose layout box does. Menu captions use the whole button
+rectangle as their box with the text centred inside it, so box-overlap testing made a tooltip
+grazing the button edge hide a visibly unobstructed caption (the New Game/Settings-tooltip bug).
 
 The one-frame delay is the price of that ordering, and it is written down where it happens: a
 static caption does not care, a caret does. The alternative - creating glyph atlases inside a
@@ -286,10 +355,38 @@ player's name - comes from there, so what a session changes is what the next ses
 
 ## The 3D scene ("New Game")
 
-"New Game" opens an **empty 3D scene**: a checkerboard reference floor under a sky clear, with a
-free-fly camera. The menu disappears while it is open and Esc brings it back. It exists to
-demonstrate that the renderer, the depth buffer, the offscreen target and camera movement work,
-not to ship content - there is no map, no asset and no loader in the path.
+"New Game" opens the scene selected in the picker. Its default first entry is the **New Sponza
+glTF scene** (the `main_sponza.zip` architecture plus
+`pkg_a_curtains.zip`) through the asset runtime. The glTF's own 72 PBR textures are used - base
+colour, packed metallic/roughness, normal and emissive slots - with decode-target uploads now
+generating a mip chain and trilinear filtering. The older `SponzaPBR_textures.zip` is mounted for
+compatibility but the New Sponza document does not reference it. The scene also mounts the three
+skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
+`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass and the forward
+pass's skybox-driven IBL: the sky tints the diffuse and specular ambient terms, the constant
+ambient fallback is small, and SSAO (using the MRT geometric-normal and ambient-only attachments,
+a world-space falloff radius and a projected tap radius) darkens only the ambient term where
+geometry is occluded. The sky intensity is held at 0.3 against a 13.75/13.2/12.1 sun with
+`exposure = 0.9`, and the main-light shadow visibility attenuates sky ambient by the frame's
+`ambient.w` strength (0.85) so the side aisles and arch recesses darken while sunlit floor and
+upper-arch patches stay bright. The composite applies luminance-scaled animated film grain and the 4x4
+ordered-dither table before the RGBA8 write. The demo also feeds one warm rectangular area light and
+the first point light's six-face cube shadow through the forward pass. Every other sample-asset
+scene is auto-framed from its bounds, scales the SSAO world radius/bias to its size, uses the
+generic sun/sky/exposure balance and one directional shadow cascade instead of Sponza's three.
+The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048).
+Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
+back-to-front, so they blend over what is already drawn instead of being overwritten by the
+opaque bed behind them. Shadow visibility uses a bilinear-weighted 2x2 PCF footprint (direction
+and the first spot/point maps), so shadow edges vary continuously across texel boundaries rather
+than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
+as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
+`KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph
+weights and skinning remain unimplemented). On teardown the scene destroys every
+`GpuAssetStreamer` handle it owns, and uploaded CPU texture payloads become `Evictable`; the CPU
+scheduler evicts under budget pressure, while a GPU upload that runs out of budget automatically
+destroys unpinned `Evictable` resources first and reports `BudgetExceeded` only when no candidate
+can make room.
 
 | Control | Effect |
 |---|---|
@@ -297,7 +394,7 @@ not to ship content - there is no map, no asset and no loader in the path.
 | `Q` / `E` | Down / up |
 | `Shift` | Move faster |
 | mouse | Look; the pitch stops just short of vertical |
-| `Esc` | Leave the scene and show the menu again (press only - the release does nothing) |
+| `Esc` | Pause the scene and show the menu (press only - the release does nothing). Press Esc again or click Continue Game to resume |
 
 The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
 a demo that pretended to have them would be mistaken for one.
@@ -310,13 +407,29 @@ a demo that pretended to have them would be mistaken for one.
 | the draw, its pipeline and its depth test | `Gfx::ForwardPass` |
 | the floor's vertices and indices | `Gfx::MeshData`, `uploadMesh`, `MeshView` |
 | the projection | `Gfx::Camera` + `ClipSpaceConventions` |
-| presenting it | one `Gui::TexturedQuad` of the target's colour image, through the interface renderer |
+| presenting it | `Gfx::RenderSurface` + one `Gui::TextureView` presentation of the final colour image (the root path uses a full-window `TexturedQuad`) |
 
 The shell presents the scene by drawing that colour image as a single quad and then rectangles the
 interface on top - the level pass, the quad and the draw order are the whole of it. Because a
 render pass in Kaldi is a state change rather than a stack, the shell rebinds the window and turns
 the depth test off again before the interface draws; a leftover scissor from the interface's own
-flush would otherwise clip a level pass to the last widget's rectangle.
+flush would otherwise clip a level pass to the last widget's rectangle. `RenderTarget::beginPass`
+now records a scissor covering the whole framebuffer before every render pass, the clear included,
+so the 1024x1024 shadow maps stay whole even when the menu's last clip rectangle was sized for the
+640x480 window.
+
+### Nested surface demo (`F3`)
+
+`F3` creates a second, smaller `SceneView`, wraps it in a `RenderSurfaceView` and puts it in a
+`GroupBox` panel. The panel is a normal GUI leaf: the surface's target follows the panel rectangle,
+and the panel's z-index is what decides whether it covers the menu. It is the inverse placement of
+the full-window scene above, and it is intentionally **not** exposed to TypeScript: the only new
+script-visible thing would be a high-level view, not a 3D primitive.
+
+The prepass is explicit. `GameSystem::renderNestedSurface()` calls `RenderSurfaceView::prepare()`
+before `GuiScene::render()` and restores the default framebuffer/depth state afterwards; the
+view's own `render()` only submits the sampled image. `headless/nested.json` presses `F3` twice and
+captures both states.
 
 ### The BSP reader is still here
 
@@ -364,17 +477,36 @@ the same `GuiScene` the window uses. Each `state` step writes the widget tree as
 ```
 
 `key` types *text*; `press` sends a *key code* - `tab`, `shift+tab`, `enter`, `space`, `escape`,
-`left`, `right`, `up`, `down`, `home`, `end`, `backspace`, `delete` - which is the only way to
+`left`, `right`, `up`, `down`, `home`, `end`, `backspace`, `delete`, `f3` - which is the only way to
 script what the focus chain does, since Tab and Space cannot be expressed as typed characters.
 `drag` is `[fromX, fromY, toX, toY]`: a press, eight interpolated motions and a release, which is
 what a divider, a slider thumb or a scroll thumb needs.
+`waitScene` blocks until the 3D scene reports `Playing` instead of guessing a frame count; its
+optional value is a frame budget (default 120000). `quit` ends the run immediately, and a final
+unconsumed list still exits after the frame capture is written. The Sponza example is
+`headless/sponza.json`:
 A chord names its printable key: `ctrl+a`, `ctrl+c`, `ctrl+x`, `ctrl+v` are the text field's
 select-all / copy / cut / paste, and `shift+left` (and the other arrows, Home and End) extend the
-selection. `headless/focus.json` is the example: it opens Settings, walks the chain, activates a
-combo box with Space and then leaves it with Shift+Tab. `headless/settings.json` also hovers the
-Settings button long enough for its tooltip, opens the Game menu, switches to View, opens its
+selection. `headless/focus.json` is the example: it opens the Settings hub, walks the chain with
+Tab and captures what Space activates, then walks it back with Shift+Tab.
+`headless/settings.json` also hovers the Settings button long enough for its tooltip, opens the
+Settings hub and its Game page, opens the Game menu bar, switches to View, opens its
 Resolution submenu and picks 1280 x 720, and drags the splitter divider - the captures show the
-hint, the pop-up stack and a live layout change.
+hint, the pop-up stack and a live layout change. `headless/nested.json` exercises the C++-only nested surface: F3 shows the panel, F3 again hides it.
+
+A `camera` step sets the active scene camera (`position`, `yaw`, `pitch`, `fov` are all optional),
+and `--fixed-dt <seconds>` replaces the wall-clock frame delta for deterministic animations. The
+shadow stability capture sets live in `headless/shadow_static.json`,
+`headless/shadow_translate.json` and `headless/shadow_rotate.json`; run them with `--headless
+--fixed-dt 0.0166667`, then analyse their PNG directory without creating a display:
+
+```bash
+./Sandbox --shadow-report /tmp/shadow-translate --report /tmp/shadow-translate.json
+```
+
+That terminal-only mode decodes the PNG frames through Euphemy and writes
+`Gfx::measureShadowStability`'s edge flicker pixels/area, coverage range and mean temporal range as
+JSON. The captures themselves stay in `/tmp`, never in the source tree.
 
 The JSON is the half a screenshot cannot give: every widget's rectangle, flags and value
 (`value`/`minimum`/`maximum` for sliders, `checked` for check boxes, `text`/`focused` plus
@@ -443,19 +575,43 @@ LD_LIBRARY_PATH=../Elvavena:../Euphemy:../Lotte:../Haruka ../Sandbox --theme
 ```
 
 This path needs no window, no GPU and no audio device, which is what makes it usable from a
-terminal or CI. It reads `gfx/theme_000.json` through the PhysFS mount, parses it into
-`Lotte::Gui::ThemeDefinition`, generates the atlas the document asks for
-(`Lotte::Procedural::buildGuiAtlas`), writes it to `theme_out/<alias>.png` with Euphemy's PNG
-encoder, prints the manifest and finally resolves skins through a `DefinitionTheme`.
+terminal or CI. It reads `gfx/theme_000.json` through the PhysFS mount (or an optional virtual
+theme path and host output directory: `--theme /gfx/theme_000.json /tmp/theme_out`), parses it
+into `Lotte::Gui::ThemeDefinition`, generates the atlas the document asks for
+(`Lotte::Procedural::buildGuiAtlas`), writes `theme_out/<alias>.png` and the versioned
+`theme_out/<alias>.json` manifest, prints the manifest and finally resolves skins through a
+`DefinitionTheme`.
 
 ```text
-theme 'legacy_crpg': 4 atlas(es), 24 element(s)
-atlas 'PROC': 1024x534, 26 part(s) -> theme_out/PROC.png
+theme 'legacy_crpg': 4 atlas(es), 39 element(s)
+atlas 'PROC': 1024x592, 38 part(s) -> theme_out/PROC.png
   parchment           0    0  208  272
-  panel             210    0  272  144
+  panel               0  274  272  144
   ...
-DefinitionTheme 'legacy_crpg': 48 skin query(s) resolved
+  manifest -> theme_out/PROC.json
+DefinitionTheme 'legacy_crpg': 78 skin query(s) resolved
 ```
+
+The manifest has `format: "lotte.gui-atlas"`, `version: 1`, image dimensions, generator
+metadata (`recipe`, `seed`, `scale`, `css`) and a `parts` array of `{ "part": ..., "rect":
+[x, y, w, h], "slice": [l, t, r, b] }` plus optional `exportOnly`, `flip`, `tile` and
+`sliceMirror` fields. `slice` is the generated recipe's nine-slice hint; the theme recipe
+still owns the per-element recipe margins. Two load paths consume it:
+
+- **Cache a generated theme:** add `"cache": "theme_out/PROC"` to the procedural atlas entry
+  in `gfx/theme_000.json` (the exported files must be on the PhysFS mount, for example
+  `gfx/theme_out/PROC.png` + `.json`). On startup the loader tries the cache first; on a miss
+  it falls back to `buildGuiAtlas` and logs the reason.
+- **Author a replacement sheet:** use a normal file atlas entry with
+  `"filename": "gfx/art/PROC.png"` and `"manifest": "gfx/art/PROC.json"` (or place
+  `PROC.json` beside `PROC.png` as a sidecar). The loader decodes the PNG, parses the parts
+  and hands both to `GuiScene::addAtlas`, so `part`-based skins resolve for hand-authored art
+  exactly like generated sheets; explicit `rect` skins work with or without a manifest.
+
+Unknown part names are reported but ignored, so a sheet can gain elements before the
+runtime knows them. `validateGuiAtlas()` rejects empty, duplicate, out-of-bounds or
+nine-slice-overflowing parts when exporting, and the manifest parser validates bands
+against each rectangle.
 
 **Localization files are YAML, and only this directory links libyaml.** `LocalizationYaml.cpp`
 reads a document into the plain `Euph::Loc::Localization` table, exactly like `ThemeJson.cpp` reads a
@@ -607,20 +763,24 @@ generator's bevel and face tint, so one vocabulary styles the words and the ston
 on. The demo document uses it for the `heading`/`placeholder` roles and for `PROC`
 (`border-width: 5px; background-color: #dfe4ff`).
 
-The theme document names **parts** (`"part": "button_idle"`), not rectangles: the packer
-decides where a part lands, and the atlas answers the question through its manifest. A
-file atlas would use an explicit `"rect"` instead; the schema accepts both. The manifest
-this command prints is still useful for a hand-authored document or for a visual check.
+The theme document is a **generation recipe**: `"recipe"` picks the shape, `"material"` the
+palette, and `"variant"`/`"states"` the state-specific recipe; `"slice"` is the recipe's
+owned margin (it is still per element, e.g. `bar` is 10 for tool tips and 13 for combo
+boxes). It contains no atlas `rect`/pixel placement. The C++ defaults cover every
+non-excluded element and the document overrides them; `menu_bar`, `menu`, `menu_item`,
+`progress_track` and `progress_fill` are deliberately left out until a future textured
+pass. The manifest this command prints is the atlas side of the contract and remains useful
+for a hand-authored document or for a visual check.
 
 ```text
-theme 'legacy_crpg': 4 atlas(es), 24 element(s)
-atlas 'PROC': 1024x534, 26 part(s) -> theme_out/PROC.png
+theme 'legacy_crpg': 4 atlas(es), 39 element(s)
+atlas 'PROC': 1024x592, 38 part(s) -> theme_out/PROC.png
   parchment           0    0  208  272
-  panel             210    0  272  144
+  panel               0  274  272  144
   ...
 Theme 'legacy_crpg': 1 atlas(es) uploaded        <- the game loop
 Script ready: 1 button(s)                         <- the themed button
-DefinitionTheme 'legacy_crpg': 48 skin query(s) resolved   <- the CLI
+DefinitionTheme 'legacy_crpg': 78 skin query(s) resolved   <- the CLI
 ```
 
 ## `GameSystem`: audio, a window and a cursor
@@ -659,7 +819,7 @@ endFrame     -> EndFrame + Present, swapBuffers, processCommandQueue
 
 The face is loaded from `[Graphics] sFont` through the PhysFS `Elv::Io::System` (mount its
 directory, or point `sFont` at a virtual path). The text itself is whatever the script passes to
-`System.setRichText(...)`: `main.js` builds an MML document from `CONFIG`, so the family/weight
+`System.setRichText(...)`: the menu modules build an MML document from `CONFIG`, so the family/weight
 lookup, bold/italic/underline/strike/colour tags and the SDF atlas are all exercised by content that
 lives in the script, not in the binary. A missing font logs `Text disabled: ...` and leaves the
 cursor path working; a script that calls `setRichText` without a font gets a JavaScript exception it
@@ -672,9 +832,9 @@ path still runs when the binary is started from the build directory.
 
 | Input | Effect |
 |---|---|
-| Mouse motion / click | Moves the cursor; the cursor's origin point (hotspot) is what lands on the pointer. The window system's pointer is hidden while the window is focused, so only the engine cursor is visible. The same position is hit-tested against the script's buttons: hover swaps their visual state and a completed click runs the button's `onClick`. In `main.js` that handler switches the music on and off and rewrites the status line, so one click exercises the GUI, the audio and the text path together |
+| Mouse motion / click | Moves the cursor; the cursor's origin point (hotspot) is what lands on the pointer. The window system's pointer is hidden while the window is focused, so only the engine cursor is visible. The same position is hit-tested against the script's buttons: hover swaps their visual state and a completed click runs the button's `onClick`. The handlers live in the `ui/` modules; a click plays the click sound and runs the entry's handler, so one click exercises the GUI, the audio and the text path together |
 | `Tab` | Cycles the loaded cursors (`wodmouse.png`: upper-left arrow, `hourglass2.png`: center-intended hourglass) |
-| `1`-`9` | Sets the active cursor's anchor in enum order: TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight. Each change logs the re-resolved hotspot |
+| `1`-`9` | Sets the active cursor's anchor in enum order: TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight. Each change logs the re-resolved hotspot. The shortcuts are ignored while a text field has focus, so typing a digit never moves the software cursor's origin |
 | `Esc` | Quits |
 
 The startup log names the loaded backend and the clip-space y axis it reports, because that
@@ -695,9 +855,12 @@ hard-codes a vertically mirrored UI on the other backend.
 ; build/Desktop-Debug/config.ini
 [Graphics]
 sBackendLibrary=libKaldiGL.so
-sClearColor=0xFF20A030
-sCursor=cursors/wodmouse.png
+sClearColor=0xFF102030
+sCursor=/gfx/wodmouse.png
 sFont=vinque.wodf
+sRenderer=forward
+uTextureSize=1024
+sAntiAliasing=off
 ```
 
 `sFont`, `sCursor` and `sSongPath` are resolved by the Sandbox's PhysFS
@@ -707,11 +870,41 @@ opened directly by the font loader.
 
 - `sBackendLibrary` is a soname resolved through `LD_LIBRARY_PATH` or an absolute path.
   `libKaldiVK.so`, `libKaldiGL.so` and `libKaldiGLES.so` all work.
+- `sRenderer` is `forward` today; `deferred` is stored and logged as a forward fallback until
+  the G-buffer renderer exists. The Graphics screen edits it without hard-coding the option list
+  in C++.
+- `sAntiAliasing` selects `off` (default), `fxaa`, `smaa`, or `taa` (pre-bloom temporal resolve with
+  Halton camera jitter and history reset on scene/resize); the
+  setting is opt-in and applies when a scene is created.
+- `bProceduralMaterial` (default `false`) runs the procedural material compute pass and its
+  texture-pack pass each frame, then binds the generated base-colour, metallic-roughness, normal,
+  occlusion and emissive textures to the scene's forward draws. `sProceduralRecipe` selects
+  `wood` (default), `brick`, `marble`, `granite`, `sand`, `snow`, `water` or `terrain`, and
+  `uProceduralSize` sets the generated texture edge (default 128, minimum 16). The `terrain`
+  recipe uses `TerrainMaterialPass`, a synthetic elevation field and sand/dirt/snow layers.
+  Captures: `Sandbox/headless/procedural_material.json` and `procedural_terrain.json`.
+- `bIconCompute` (default `false`) makes the F3 nested panel present the full compute icon
+  compositor (`IconGpuRenderer`): flat/material fills, whole-stack shadows/glow, patterns,
+  extrusion and the ray-cast stone cube. `sIconStyle` selects `cube` (default) or `flat`, and
+  `uIconSize` sets the icon canvas edge (default 128). Capture with
+  `Sandbox/headless/icon_compute.json`.
+- `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
+  depth-of-field stages in `HdrChainDescription`; capture with
+  `Sandbox/headless/post_effects.json`. Motion blur still needs a Sandbox velocity-texture
+  producer, and the fog stage has a separate runtime issue so it is not exposed from Sandbox yet.
+- `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
+  raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses
   numbers in base 10, so a hex literal in a numeric key would silently read as `0`.
 - `sCursor` is the first cursor image; `cursors/hourglass2.png` is always loaded second. The
   directory is copied into the build tree by `Sandbox.pro` (`CONFIG += file_copies`), so launching
   from `build/Desktop-Debug/Sandbox` finds it.
+- `[Gui] sColorMode` selects the appearance the theme is resolved for: `classic` (default, the
+  theme as authored), `system` (follows the preference below) or `dark`; `[Gui] bHighContrast`
+  raises the text floor to the WCAG enhanced thresholds and thickens borders and the focus ring.
+  The OS colour-scheme query is not wired up yet, so `system` reads `[Gui] bSystemPrefersDark` and
+  `bSystemHighContrast` (both default `false`). `Sandbox --theme <path> <out> [classic|system|dark]
+  [high]` prints the resolved appearance and a contrast ratio per text role.
 
 Leave `config.ini` out and the defaults apply (`libKaldiGL.so`, `0xFF102030`,
 `cursors/wodmouse.png`, 640x480, 48 kHz). The default is GL because it is the backend that runs on
@@ -727,7 +920,7 @@ LIBGL_ALWAYS_SOFTWARE=1 ./Sandbox/Sandbox
 | Function | Covers |
 |---|---|
 | `testAssetRuntime()` | Euphemy `AssetCatalog`, `DependencyGraph`, `ResourceRegistry`, residency transitions, generation-checked handles, placeholders |
-| `testGpuAssetStreamer()` | Lotte `GpuAssetStreamer`: request/record/commit/fail, handle visibility, budget accounting, eviction and refcounts |
+| `testGpuAssetStreamer()` | Lotte `GpuAssetStreamer`: request/record/commit/fail, handle visibility, budget accounting, eviction and refcounts; the unit suite's `[asset][gpu][budget]` case pins automatic eviction during upload and `requestDestroyAll` teardown |
 | `testAsyncIo()` | Elvavena `Async<ThreadPool>`: read/write/seek/size/flush, `*Then` callbacks, cancellation, error propagation |
 | `testTGA()` / `testPNG()` | Euphemy encoders: write a 256x256 test image to `/tmp/testImg.{tga,png}` for visual inspection (no verification) |
 | `testMemoryArenas()` | Euphemy `MemoryManager` arenas |
@@ -761,3 +954,26 @@ here - the reproducible round-trip coverage lives in `UnitTests`.
 - Feel free to add scenarios that open windows, play audio or dump images. Nothing in `Sandbox` is
   built by the unit-test job.
 - Do **not** add reusable round-trip/regression checks here; put them in `UnitTests` instead.
+
+## GPU capture smoke scripts
+
+The `scripts/gpu-*.json` files are headless capture templates for the advanced renderer passes:
+`gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json` and
+`gpu-ssr-detail.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
+`quit`) and write a PNG capture under the run's output directory. Run them without touching the
+developer display, for example:
+
+```sh
+cd build/Desktop-Debug
+DISPLAY=:99 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+    timeout 120 ./Sandbox/Sandbox --headless --steps ../../Sandbox/scripts/gpu-ssr-detail.json \
+    --out /tmp/gpu-capture
+```
+
+Each script captures the scene the Sandbox currently loads; a scenario whose GPU pass is content-
+dependent (decals, portals, Hi-Z/SSR) only draws when the loaded scene contains that content, so
+capture scripts verify the headless harness and pass wiring rather than every possible effect.
+
+`AtSpiBridge.hpp` maps Lotte's accessible tree onto Sepha's transport-neutral AT-SPI model and routes DoAction back through `AccessibilitySession`; the host is the only layer allowed to include both vocabularies.
+
+Headless capture smoke: all five `scripts/gpu-*.json` templates ran with `--headless` (exit 0, each wrote its named PNG under `/tmp/gpu-smoke-gpu-*`). `waitScene` reported the scene did not reach `Playing` in every run, so these are harness/pass smoke captures rather than scene-content validation.

@@ -35,6 +35,8 @@ namespace Gui {
 /** @brief A scroll bar: a slider whose groove press pages. */
 class MH_LOTTE_API ScrollBar : public Slider {
 public:
+	/** @brief A scroll bar reports the scroll-bar role over the slider value. */
+	AccessibleRole accessibleRole() const noexcept override;
 	/** @brief Creates a scroll bar, vertical by default (the usual case). */
 	explicit ScrollBar(SliderOrientation orientation = SliderOrientation::Vertical);
 

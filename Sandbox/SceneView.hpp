@@ -25,6 +25,7 @@
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteRenderSurface.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Material/LteShading.hpp>
@@ -77,8 +78,13 @@ struct SceneCamera {
  *
  * Move-only, like every recorder in this tree. The colour image is handed back so the shell can
  * present it as one textured quad and draw the interface on top.
+ *
+ * It also implements `Lotte::Gfx::RenderSurface`: the colour/depth target and the forward pass
+ * are the first concrete producer behind that interface. A nested view can share the same image
+ * through a GUI `TextureView`; the full-window case remains a root composition stage and does not
+ * become a widget.
  */
-class SceneView {
+class SceneView : public Lotte::Gfx::RenderSurface {
 public:
 	/** @brief Creates an empty, invalid view. */
 	SceneView();
@@ -98,15 +104,24 @@ public:
 										  std::uint16_t height);
 
 	/// @brief True when the pass, the mesh and the target exist.
-	[[nodiscard]] bool isValid() const noexcept;
+	[[nodiscard]] bool isValid() const noexcept override;
 	/// @brief Why @ref create failed, or empty.
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
 	/// @brief The offscreen target's colour image, for the shell to present.
 	[[nodiscard]] Kld::HandleId colourImage() const noexcept { return target_.colorImage().id(); }
+	/// @brief The final sampleable colour image (the same image @ref colourImage returns).
+	[[nodiscard]] Kld::HandleId presentImage() const noexcept override { return colourImage(); }
+	/// @brief Target size in pixels.
+	[[nodiscard]] glm::uvec2 size() const noexcept override
+	{
+		return glm::uvec2(target_.width(), target_.height());
+	}
 	/// @brief Target width in pixels.
 	[[nodiscard]] std::uint16_t width() const noexcept { return target_.width(); }
 	/// @brief Target height in pixels.
 	[[nodiscard]] std::uint16_t height() const noexcept { return target_.height(); }
+	/// @brief Revision, bumped when a resize replaces the colour image.
+	[[nodiscard]] std::uint64_t revision() const noexcept override { return revision_; }
 	/// @brief The camera the scene renders with; the caller edits it directly.
 	[[nodiscard]] SceneCamera& camera() noexcept { return camera_; }
 	/// @brief The camera the scene renders with.
@@ -119,6 +134,12 @@ public:
 	 * @param width,height New extents in pixels; zero is ignored.
 	 */
 	void resize(std::uint16_t width, std::uint16_t height);
+	/** @brief Interface overload; delegates to the two-axis form. */
+	void resize(glm::uvec2 targetSize) override
+	{
+		resize(static_cast<std::uint16_t>(targetSize.x),
+			   static_cast<std::uint16_t>(targetSize.y));
+	}
 
 	/**
 	 * @brief Records the scene's pass into the offscreen target.
@@ -127,7 +148,7 @@ public:
 	 * The pass clears to the sky, enables the depth test and draws the floor. It leaves its target
 	 * bound; the shell restores the window and the interface state afterwards.
 	 */
-	void render();
+	void render() override;
 
 private:
 	Lotte::Gfx::ResourceFactory* factory_ = nullptr;
@@ -141,6 +162,8 @@ private:
 	SceneCamera camera_;
 	std::string error_;
 	std::uint32_t triangles_ = 0;
+	/** @brief Presentation revision; a resize changes the colour-image handle. */
+	std::uint64_t revision_ = 1u;
 };
 
 } // namespace Sandbox

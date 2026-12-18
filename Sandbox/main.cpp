@@ -28,6 +28,15 @@ int main(int argc, char *argv[])
 	// command-line arguments at all, so this is now only politeness - but it is the kind that keeps
 	// a `--steps` path from reaching a backend that might grow one.
 	Sandbox::HeadlessOptions headless = Sandbox::parseHeadlessArguments(argc, argv);
+	// Terminal-only shadow report mode: analyse captured frames without creating a display.
+	if (!headless.shadowReportDir.empty()) {
+		std::string error;
+		const bool ok = Sandbox::writeShadowReport(headless.shadowReportDir,
+			headless.shadowReportPath, error);
+		if (!ok)
+			std::cerr << "Shadow report: " << error << std::endl;
+		return ok ? 0 : 1;
+	}
 	// A hard cap on this process address space. A playground that loads a handful of shared
 	// libraries has no business reserving memory until the machine swaps itself to death: crossing
 	// this line fails one allocation here, with a message, instead of taking the desktop with it.
@@ -59,7 +68,21 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 	PhysFS::System physfsSystem;
-	std::string writepath = std::string(physfsSystem.getBaseDir()) + physfsSystem.separator() + "overwrite";
+	const std::string writepath = std::string(physfsSystem.getBaseDir()) + physfsSystem.separator() + "overwrite";
+	physfsSystem.setWriteDir(writepath.c_str());
+
+	auto mountAll = [&](const std::vector<std::pair<std::string, std::string>>& mounts) {
+		for (const auto& [path, mountPoint] : mounts) {
+			std::printf(mountPathFormatForPrintf, path.c_str());
+			physfsSystem.mount(path.c_str(), mountPoint.c_str());
+		}
+	};
+
+	// Phase 1: base and write directories must be mounted before reading config.ini.
+	mountAll({
+		{ physfsSystem.getBaseDir(), "/" },
+		{ writepath,                 "/" },
+	});
 	physfsSystem.setWriteDir(writepath.c_str());
 	std::printf(mountPathFormatForPrintf, writepath.c_str());
 	physfsSystem.mount(physfsSystem.getBaseDir(),"/");
@@ -73,7 +96,7 @@ int main(int argc, char *argv[])
 	{
 		auto inifile = physfsSystem.open("config.ini", Elv::Io::Mode::READ);
 
-		if(inifile->isValid()) {
+		if (inifile->isValid()) {
 			Elv::Io::DeviceStreamBuffer<char> buf(*inifile);
 			std::istream stream(&buf);
 			stream.seekg(0);
@@ -82,23 +105,34 @@ int main(int argc, char *argv[])
 			std::cout << "Setup: no config.ini yet; starting from the defaults" << std::endl;
 		}
 	}
-	// Extra mount points from the configuration: semicolon-separated directories, each mounted at
-	// the filesystem root. This is how a machine adds asset directories without a rebuild.
+	// Phase 2: mod paths from config.ini, then static asset and music mounts.
 	{
-		std::string paths = std::string(config.getString("Game","sModPaths"));
+		std::vector<std::pair<std::string, std::string>> postConfigMounts;
+
+		std::stringstream ss(std::string(config.getString("Game", "sModPaths")));
 		std::string token;
-		std::stringstream ss(paths);
-		while (getline(ss, token, ';')) {
-			if (token.empty())
-				continue;
-			std::printf(mountPathFormatForPrintf, token.c_str());
-			physfsSystem.mount(token.c_str(),"");
+		while (std::getline(ss, token, ';')) {
+			if (!token.empty())
+				postConfigMounts.emplace_back(token, "");
 		}
+
+		const std::vector<std::pair<std::string, std::string>> staticMounts = {
+			{ "/home/legacy/blenda",                                 "/"      },
+			{ "/home/legacy/blenda/main_sponza.zip",                 "/"      },
+			{ "/home/legacy/blenda/SponzaPBR_textures.zip",          "/"      },
+			{ "/home/legacy/blenda/pkg_a_curtains.zip",              "/"      },
+			{ "/home/legacy/blenda/pkg_f_flood1.zip",                "/"      },
+			{ "/home/legacy/blenda/buddha.zip",                      "/"      },
+			{ "/home/legacy/blenda/glTF-Sample-Assets",              "/gltf_samples" },
+			{ "/home/legacy/blenda/SBS - Cloudy Skyboxes - Cubemap/Cubemap", "/skybox/cloudy" },
+			{ "/home/legacy/blenda/SBS - Planet Surface Skyboxes - Cubemap/Cubemap", "/skybox/planet" },
+			{ "/home/legacy/blenda/SBS - Seamless Sky Backgrounds - 512x512/512x512", "/skybox/seamless" },
+			{ "/home/legacy/zene/GameMusic/Unreal Tournament/mod",   "/music" },
+		};
+		postConfigMounts.insert(postConfigMounts.end(), staticMounts.begin(), staticMounts.end());
+
+		mountAll(postConfigMounts);
 	}
-	std::printf(mountPathFormatForPrintf, "/home/legacy/blenda");
-	physfsSystem.mount("/home/legacy/blenda","/");
-	std::printf(mountPathFormatForPrintf, "/home/legacy/zene/GameMusic/Unreal Tournament/mod");
-	physfsSystem.mount("/home/legacy/zene/GameMusic/Unreal Tournament/mod","/music");
 	// Offline shader path (see `Sandbox.pro`): `dxc` compiles
 	// `shaders/offline_smoke.hlsl` during the build, and this reads the blob back, so
 	// a broken toolchain or a skipped step is visible on every run instead of staying a
@@ -142,7 +176,21 @@ int main(int argc, char *argv[])
 	// dump the PNG next to the working directory and exit. It needs no window, no GPU
 	// and no audio device, which is what makes it usable from CI.
 	if (argc > 1 && std::string(argv[1]) == "--theme") {
-		const int exitCode = Sandbox::runThemeDemo(physfsSystem, "/gfx/theme_000.json", "theme_out");
+		const std::string themePath = argc > 2 ? argv[2] : "/gfx/theme_000.json";
+		const std::string outputDirectory = argc > 3 ? argv[3] : "theme_out";
+		// Optional appearance: a colour mode name and, after it, `high` for high contrast.
+		Lotte::Gui::ThemeAppearance appearance;
+		if (argc > 4) {
+			Lotte::Gui::ThemeColorMode mode = Lotte::Gui::ThemeColorMode::Classic;
+			if (Lotte::Gui::parseThemeColorMode(argv[4], mode)) {
+				appearance.mode = mode;
+			}
+		}
+		if (argc > 5 && std::string(argv[5]) == "high") {
+			appearance.highContrast = true;
+		}
+		const int exitCode =
+			Sandbox::runThemeDemo(physfsSystem, themePath, outputDirectory, appearance);
 		JS::Core::shutdownJs();
 		PhysFS::System::deinit();
 		return exitCode;

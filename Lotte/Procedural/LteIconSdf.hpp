@@ -51,8 +51,8 @@
 #include <Lotte/VectorGraphic/LteStoredVectorImage.hpp>
 #include <Euphemy/Media/Image/EuphImage.hpp>
 #include <Euphemy/Media/Image/EuphPixelFormat.hpp>
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>

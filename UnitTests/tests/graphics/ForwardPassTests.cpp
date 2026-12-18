@@ -1,0 +1,696 @@
+/**
+ * @file ForwardPassTests.cpp
+ * @brief The forward pass' command stream, asserted without a device.
+ *
+ * This is §9's proof 2 of `docs/graphics/RENDERING_ROADMAP.md`: record the pass into a `GfxOp`
+ * batch and check the sequence. What a GPU cannot tell us is the *ordering* - a pass opened after
+ * its pipeline is bound, a uniform buffer bound after the draw - and that is exactly what these
+ * tests read, the same way `[rendertarget]` and `[mesh][upload]` do.
+ *
+ * The pipeline is the real one: the `lambert.vert`/`lambert.frag` modules the library embeds, over
+ * the vertex layout the debug quad uses. So a shader that stops binding its blocks fails here as
+ * well as in `[shader][embedded]`.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
+#include <Lotte/GFX/LteVertexFormat.hpp>
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gfx;
+using Lotte::CommandBuffer;
+
+/// @brief Copies the dispatcher's write buffer (what the next submit would see).
+std::vector<Kld::GfxOp> writeOps(CommandBuffer& dispatcher)
+{
+	std::vector<Kld::GfxOp> ops;
+	dispatcher.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+/// @brief The opcodes of @p ops from @p begin up to and including the first @p stop.
+std::vector<Kld::Opcode> opcodesUntil(const std::vector<Kld::GfxOp>& ops, std::size_t begin,
+									  Kld::Opcode stop)
+{
+	std::vector<Kld::Opcode> opcodes;
+	for (std::size_t at = begin; at < ops.size(); ++at) {
+		opcodes.push_back(ops[at].opcode);
+		if (ops[at].opcode == stop)
+			break;
+	}
+	return opcodes;
+}
+
+/// @brief Index of the first op with @p opcode, or `ops.size()`.
+std::size_t findOp(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	const auto found = std::find_if(ops.begin(), ops.end(),
+									[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; });
+	return static_cast<std::size_t>(std::distance(ops.begin(), found));
+}
+
+/// @brief The channels the surface pass draws: position, normal and vertex colour.
+VertexLayout quadLayout()
+{
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Colour0)
+		.build();
+}
+
+/// @brief A unit quad facing `+z`, one submesh, world-space.
+MeshData quad()
+{
+	MeshData mesh { quadLayout() };
+	const float positions[4][3] { { -1.0f, -1.0f, 0.0f },
+								  { 1.0f, -1.0f, 0.0f },
+								  { 1.0f, 1.0f, 0.0f },
+								  { -1.0f, 1.0f, 0.0f } };
+	const float normal[3] { 0.0f, 0.0f, 1.0f };
+	const float colour[4] { 1.0f, 0.5f, 0.25f, 1.0f };
+	for (int vertex = 0; vertex < 4; ++vertex) {
+		const std::uint32_t index = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Position, positions[vertex]));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Normal, normal));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Colour0, colour));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[6] { 0, 1, 2, 0, 2, 3 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+/// @brief A pipeline over the embedded Lambert modules and @p layout.
+Pipeline surfacePipeline(const VertexLayout& layout)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
+/// @brief A 64x32 colour+depth target, the smallest useful picture.
+RenderTarget smallTarget(ResourceFactory& factory)
+{
+	RenderTargetDescription description;
+	description.width = 64;
+	description.height = 32;
+	return RenderTarget::create(factory, description);
+}
+
+/// @brief A frame block whose light comes from `+z`.
+FrameUniforms frameFromPlusZ()
+{
+	FrameUniforms frame;
+	frame.lightDirection = glm::fvec4(0.0f, 0.0f, 1.0f, 0.0f);
+	return frame;
+}
+
+/// @brief The skinned surface layout: three surface channels plus four influences.
+VertexLayout skinnedLayout()
+{
+	return VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::Joints0)
+		.with(VertexChannel::Weights0)
+		.build();
+}
+
+/// @brief The same unit quad, with every vertex fully weighted to joint 0.
+MeshData skinnedQuad()
+{
+	MeshData mesh { skinnedLayout() };
+	const float positions[4][3] { { -1.0f, -1.0f, 0.0f },
+								  { 1.0f, -1.0f, 0.0f },
+								  { 1.0f, 1.0f, 0.0f },
+								  { -1.0f, 1.0f, 0.0f } };
+	const float normal[3] { 0.0f, 0.0f, 1.0f };
+	const float colour[4] { 1.0f, 0.5f, 0.25f, 1.0f };
+	const float joints[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+	const float weights[4] { 1.0f, 0.0f, 0.0f, 0.0f };
+	for (int vertex = 0; vertex < 4; ++vertex) {
+		const std::uint32_t index = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Position, positions[vertex]));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Normal, normal));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Colour0, colour));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Joints0, joints));
+		REQUIRE(mesh.setVertexChannel(index, VertexChannel::Weights0, weights));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[6] { 0, 1, 2, 0, 2, 3 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+/// @brief The hard-skinned vertex module over the standard GGX fragment module.
+Pipeline skinnedPipeline(const VertexLayout& layout)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex =
+		Lotte::Gfx::embeddedShader("lambert_skinned.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
+
+} // namespace
+
+TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[forwardpass][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	REQUIRE(pass.isValid());
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t create = findOp(ops, Kld::Opcode::CreatePipeline);
+	REQUIRE(create < ops.size());
+	const Kld::OpCreatePipeline& op = ops[create].opt.opCreatePipeline;
+	CHECK(op.shaderBinaryCount == 2);
+	REQUIRE(op.vertexInput != nullptr);
+	CHECK(op.vertexInput->stride == layout.stride());
+	CHECK(op.vertexInput->descriptors.size() == layout.attributes().size());
+
+	// The frame block is declared for both stages (two rows, one slot), the surface block only for
+	// the fragment stage - which is what the shaders read.
+	REQUIRE(op.bindingLayout != nullptr);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 5);
+	CHECK(op.bindingLayout->uniformBuffers[0].slot == 0);
+	CHECK(op.bindingLayout->uniformBuffers[0].size == sizeof(FrameUniforms));
+	CHECK(op.bindingLayout->uniformBuffers[0].stages == Kld::ShaderStage::Vertex);
+	CHECK(op.bindingLayout->uniformBuffers[1].slot == 0);
+	CHECK(op.bindingLayout->uniformBuffers[1].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[2].slot == 1);
+	CHECK(op.bindingLayout->uniformBuffers[2].size == sizeof(Lotte::Material::SurfaceConstants));
+	CHECK(op.bindingLayout->uniformBuffers[2].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[3].slot == 2);
+	CHECK(op.bindingLayout->uniformBuffers[3].size == sizeof(Lotte::Gfx::PunctualLightBlock));
+	CHECK(op.bindingLayout->uniformBuffers[3].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[4].slot == 3);
+	CHECK(op.bindingLayout->uniformBuffers[4].size
+		  == sizeof(Lotte::Gfx::MaterialSurfaceUniforms));
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 848u);
+	CHECK(op.bindingLayout->uniformBuffers[4].stages == Kld::ShaderStage::Fragment);
+
+	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
+	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
+	// Two sampled units since the material texture step: the shadow map at slot 0 and the optional
+	// base-colour texture at slot 1 (a 1x1 white fallback when the material has none).
+	REQUIRE(op.bindingLayout->sampledTextureCount == 33);
+	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
+	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
+	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
+	CHECK(op.bindingLayout->sampledTextures[0].stages == Kld::ShaderStage::Fragment);
+	REQUIRE(op.bindingLayout->samplerCount == 7);
+	REQUIRE(op.bindingLayout->samplers != nullptr);
+	CHECK(op.bindingLayout->samplers[0].slot == 0);
+	CHECK(op.bindingLayout->samplers[0].stages == Kld::ShaderStage::Fragment);
+	// The material samplers: linear and wrapping, because a level's textures tile.
+	for (std::uint32_t slot = 1; slot < 6; ++slot) {
+		CHECK(op.bindingLayout->samplers[slot].slot == slot);
+		CHECK(op.bindingLayout->samplers[slot].stages == Kld::ShaderStage::Fragment);
+		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
+		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+			Kld::TextureBindingType::Texture2D);
+	}
+	// The environment cube and its sampler, then the first point light's six cube-shadow faces.
+	CHECK(op.bindingLayout->sampledTextures[10].slot == 10);
+	CHECK(op.bindingLayout->sampledTextures[10].type == Kld::TextureBindingType::TextureCube);
+	CHECK(op.bindingLayout->samplers[6].slot == 6);
+	for (std::uint32_t slot = 11; slot < 17; ++slot) {
+		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
+		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+			Kld::TextureBindingType::Texture2D);
+	}
+	// The named glTF extension texture slots occupy 17..29, and the detail layer binds at 30.
+	for (std::uint32_t slot = 17; slot < 30; ++slot) {
+		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
+		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+			Kld::TextureBindingType::Texture2D);
+		CHECK(op.bindingLayout->sampledTextures[slot].stages == Kld::ShaderStage::Fragment);
+	}
+	CHECK(op.bindingLayout->sampledTextures[30].slot == 30);
+	CHECK(op.bindingLayout->sampledTextures[30].type == Kld::TextureBindingType::Texture2D);
+	CHECK(op.bindingLayout->sampledTextures[30].stages == Kld::ShaderStage::Fragment);
+
+	// The nearest-filter sampler the depth comparison needs.
+	const Kld::GfxOp* sampler = nullptr;
+	for (const Kld::GfxOp& candidate : ops) {
+		if (candidate.opcode == Kld::Opcode::CreateSampler) {
+			sampler = &candidate;
+			break;
+		}
+	}
+	REQUIRE(sampler != nullptr);
+	CHECK(sampler->opt.opCreateSampler.filtering == Kld::SamplerFiltering::NEAREST);
+
+	// Nothing has been drawn yet, and neither block has been uploaded.
+	CHECK(findOp(ops, Kld::Opcode::BeginRenderPass) == ops.size());
+	CHECK(pass.frameUniformBuffer() == 0);
+	CHECK(pass.surfaceUniformBuffer() == 0);
+}
+
+TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(ranges.size() == 1);
+
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+	// A buffer cannot be created inside a render pass, so the first frame also prepends the two
+	// uniform-buffer creations. Warm that up, then assert the steady-state sequence.
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, uploaded.view(mesh),
+				ranges.front());
+	const std::size_t before = writeOps(commands).size();
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, uploaded.view(mesh),
+				ranges.front());
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	REQUIRE(ops.size() > before);
+
+	const std::vector<Kld::Opcode> expected {
+		Kld::Opcode::SetScissor,
+		Kld::Opcode::BeginRenderPass,
+		Kld::Opcode::SetViewport,
+		Kld::Opcode::BindPipeline,
+		Kld::Opcode::BindVertexBuffer,
+		Kld::Opcode::BindIndexBuffer,
+		// The six shadow/material texture units and their samplers, followed by the cluster map's
+		// texture-only binding (it is sampled with Load).
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		// The thirteen named extension texture slots, sampled directly with materialSampler.
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		// The detail layer's texture binding (slot 30), the macro binding (slot 31), the
+		// portal/mirror target binding (slot 32) and the height map (slot 33).
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		// Environment cubemap and sampler, then the six point-shadow faces, then the cluster map.
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindUniformBuffer,
+		Kld::Opcode::BindUniformBuffer,
+		Kld::Opcode::BindUniformBuffer,
+		Kld::Opcode::BindUniformBuffer,
+		// The palette fallback, cluster counts and cluster indices are storage buffers in set 3.
+		Kld::Opcode::BindStorageBuffer,
+		Kld::Opcode::BindStorageBuffer,
+		Kld::Opcode::BindStorageBuffer,
+		Kld::Opcode::DrawIndexedTriangles,
+		Kld::Opcode::EndRenderPass,
+	};
+	CHECK(opcodesUntil(ops, before, Kld::Opcode::EndRenderPass) == expected);
+
+	// The pass begins into the target's framebuffer and uses the target's extents as its viewport.
+	const std::size_t begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	REQUIRE(begin < ops.size());
+	REQUIRE(ops[begin].opt.opBeginRenderPass.descriptor != nullptr);
+	CHECK(ops[begin].opt.opBeginRenderPass.descriptor->framebuffer == target.framebuffer());
+
+	const Kld::OpSetViewport& viewport = ops[begin + 1].opt.opSetViewport;
+	CHECK(viewport.x == Catch::Approx(0.0f));
+	CHECK(viewport.y == Catch::Approx(0.0f));
+	CHECK(viewport.width == Catch::Approx(64.0f));
+	CHECK(viewport.height == Catch::Approx(32.0f));
+	// The viewport's depth range is the clip-space one, not the OpenGL form.
+	CHECK(viewport.minDepth == Catch::Approx(0.0f));
+	CHECK(viewport.maxDepth == Catch::Approx(1.0f));
+
+	CHECK(ops[begin + 2].opt.opBindPipeline.id == pass.pipeline());
+}
+
+TEST_CASE("The draw takes its stride, index width and offsets from the mesh", "[forwardpass][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, ranges.front());
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t bindVertex = findOp(ops, Kld::Opcode::BindVertexBuffer);
+	REQUIRE(bindVertex < ops.size());
+	CHECK(ops[bindVertex].opt.opBindVertexBuffer.buffer == view.vertexBuffer);
+	CHECK(ops[bindVertex].opt.opBindVertexBuffer.stride
+		  == static_cast<std::uint32_t>(layout.stride()));
+	CHECK(ops[bindVertex].opt.opBindVertexBuffer.instanceDivisor == 0u);
+
+	const std::size_t bindIndex = findOp(ops, Kld::Opcode::BindIndexBuffer);
+	REQUIRE(bindIndex < ops.size());
+	CHECK(ops[bindIndex].opt.opBindIndexBuffer.buffer == view.indexBuffer);
+	CHECK(ops[bindIndex].opt.opBindIndexBuffer.type == Kld::IndexType::Uint32);
+
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(draw < ops.size());
+	const Kld::OpDrawIndexedTriangles& op = ops[draw].opt.opDrawIndexedTriangles;
+	// `KaldiOperation.hpp` documents the offset as bytes, so the range's index offset is scaled.
+	CHECK(op.indexOffset == ranges.front().indexOffset * sizeof(std::uint32_t));
+	CHECK(op.indexCount == ranges.front().indexCount);
+	CHECK(op.vertexOffset == ranges.front().vertexOffset);
+	CHECK(op.indexCount == 6u);
+}
+
+TEST_CASE("A uniform block is uploaded once and again only when it changes", "[forwardpass][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+
+	const auto uploadsOf = [](std::uint32_t size) {
+		return [size](const std::vector<Kld::GfxOp>& ops) {
+			return std::count_if(ops.begin(), ops.end(), [size](const Kld::GfxOp& op) {
+				// The policy matters: a vertex buffer can be any size, and a size-only filter
+				// would count one that happens to match the block's byte count.
+				return op.opcode == Kld::Opcode::CreateBufferObject
+					   && op.opt.opCreateBufferObject.policy == Kld::BUFFER_USAGE_UNIFORM
+					   && op.opt.opCreateBufferObject.size == size;
+			});
+		};
+	};
+	const auto frameUploads = uploadsOf(sizeof(FrameUniforms));
+	const auto surfaceUploads = uploadsOf(sizeof(Lotte::Material::SurfaceConstants));
+
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range);
+	const std::vector<Kld::GfxOp> first = writeOps(commands);
+	CHECK(frameUploads(first) == 1);
+	CHECK(surfaceUploads(first) == 1);
+	REQUIRE(pass.frameUniformBuffer() != 0);
+	REQUIRE(pass.surfaceUniformBuffer() != 0);
+
+	// The same frame and the same surface: both handles are reused, no new allocation.
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range);
+	const std::vector<Kld::GfxOp> second = writeOps(commands);
+	CHECK(frameUploads(second) == 1);
+	CHECK(surfaceUploads(second) == 1);
+
+	// A moved light rebuilds the frame block and leaves the surface block alone.
+	FrameUniforms moved = frameFromPlusZ();
+	moved.lightColour = glm::fvec4(0.5f, 0.5f, 0.5f, 0.0f);
+	pass.record(target, moved, Lotte::Material::SurfaceConstants {}, view, range);
+	const std::vector<Kld::GfxOp> third = writeOps(commands);
+	CHECK(frameUploads(third) == 2);
+	CHECK(surfaceUploads(third) == 1);
+}
+
+TEST_CASE("An empty range records no pass at all", "[forwardpass][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+
+	// A default `MeshView` has no handles and an empty range has no indices, so neither can produce
+	// a draw: the pass is not opened (clearing a target is the caller's decision, not a side effect).
+	const std::size_t before = writeOps(commands).size();
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, MeshView {},
+				MeshDrawRange {});
+	CHECK(writeOps(commands).size() == before);
+}
+
+TEST_CASE("An unbuilt pass refuses to record", "[forwardpass][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const RenderTarget target = smallTarget(factory);
+	ForwardPass pass;
+	CHECK_FALSE(pass.isValid());
+	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+							MeshView {}, MeshDrawRange {}));
+
+	// A pipeline with no shader binary cannot be created either.
+	CHECK_THROWS(ForwardPass::create(factory, Pipeline {}));
+}
+
+TEST_CASE("A skinned pass uploads the palette and binds it before the draw", "[forwardpass][skin]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = skinnedLayout();
+	const MeshData mesh = skinnedQuad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+
+	ForwardPass pass = ForwardPass::create(factory, skinnedPipeline(layout), true);
+	UploadedSkinPalette palette(1);
+	palette.recordCreate(commands);
+	REQUIRE(palette.isValid());
+	palette.palette().setJoint(0, glm::mat4(1.0f));
+	const RenderTarget target = smallTarget(factory);
+
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range,
+				palette);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+
+	const std::size_t update = findOp(ops, Kld::Opcode::UpdateBufferObject);
+	const std::size_t passBegin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	const std::size_t binding = findOp(ops, Kld::Opcode::BindStorageBuffer);
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(update < ops.size());
+	REQUIRE(passBegin < ops.size());
+	REQUIRE(binding < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(update < passBegin);          // the buffer update happens outside the pass
+	CHECK(passBegin < binding);
+	CHECK(binding < draw);
+
+	const Kld::OpBindStorageBuffer& storage = ops[binding].opt.opBindStorageBuffer;
+	CHECK(storage.slot == 0u);
+	CHECK(storage.buffer == palette.bufferHandle());
+	CHECK(storage.size == palette.sizeBytes());
+	CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+}
+
+TEST_CASE("A non-skinned pass refuses a palette", "[forwardpass][skin]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const RenderTarget target = smallTarget(factory);
+	UploadedSkinPalette palette(1);
+	palette.recordCreate(commands);
+
+	CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+							 uploaded.view(mesh), drawRangesOf(mesh).front(), palette));
+}
+
+TEST_CASE("The shadow map is bound at texture slot 0, or a lit fallback is", "[forwardpass][shadow]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 32;
+	targetDescription.height = 32;
+	const RenderTarget target = RenderTarget::create(factory, targetDescription);
+
+	// A frame whose shadow block was filled by the map: the pass binds the *caller's* depth image.
+	Lotte::Gfx::DirectionalShadowMapDescription shadowDescription;
+	shadowDescription.resolution = 8;
+	Lotte::Gfx::DirectionalShadowMap map(shadowDescription);
+	RenderTargetDescription shadowTarget;
+	shadowTarget.width = 8;
+	shadowTarget.height = 8;
+	shadowTarget.depth = true;
+	const RenderTarget shadow = RenderTarget::create(factory, shadowTarget);
+	FrameUniforms frame = frameFromPlusZ();
+	map.applyTo(frame);
+	REQUIRE(frame.shadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.lightViewProjection == map.lightViewProjection());
+	CHECK(frame.shadowParameters.y == Catch::Approx(1.0f / 8.0f));
+
+	pass.record(target, frame, Lotte::Material::SurfaceConstants {}, view, range,
+				shadow.depthImage().id());
+	const std::vector<Kld::GfxOp> withMap = writeOps(commands);
+	const Kld::GfxOp* bind = nullptr;
+	for (const Kld::GfxOp& op : withMap) {
+		if (op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.slot == 0) {
+			bind = &op;
+		}
+	}
+	REQUIRE(bind != nullptr);
+	CHECK(bind->opt.opBindTexture.texture == shadow.depthImage().id());
+	CHECK(bind->opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
+
+	// A frame without a map still binds a descriptor - a 1x1 texture holding 1.0 - because a declared
+	// binding without a resource is undefined behaviour on Vulkan, not an ignored fetch.
+	const std::size_t before = writeOps(commands).size();
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range);
+	const std::vector<Kld::GfxOp> withoutMap = writeOps(commands);
+	const Kld::GfxOp* shadowUnit = nullptr;
+	const Kld::GfxOp* baseUnit = nullptr;
+	for (std::size_t at = before; at < withoutMap.size(); ++at) {
+		if (withoutMap[at].opcode != Kld::Opcode::BindTexture)
+			continue;
+		if (withoutMap[at].opt.opBindTexture.slot == 0)
+			shadowUnit = &withoutMap[at];
+		else if (withoutMap[at].opt.opBindTexture.slot == 1)
+			baseUnit = &withoutMap[at];
+	}
+	// Slot 0 carries the pass's fully-lit shadow fallback when no map is given...
+	REQUIRE(shadowUnit != nullptr);
+	CHECK(shadowUnit->opt.opBindTexture.texture != 0);
+	CHECK(shadowUnit->opt.opBindTexture.texture != shadow.depthImage().id());
+	// ...and slot 1 the material's white base colour, which is what keeps a material without a
+	// texture rendering exactly as it did before the texture step.
+	REQUIRE(baseUnit != nullptr);
+	CHECK(baseUnit->opt.opBindTexture.texture != 0);
+	CHECK(baseUnit->opt.opBindTexture.texture != shadowUnit->opt.opBindTexture.texture);
+}
+
+TEST_CASE("A graphics pipeline cache reuses equal pipelines and passes borrow its handle",
+	  "[graphics][pipeline][cache]")
+{
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const Pipeline pipeline = surfacePipeline(layout);
+	GraphicsPipelineCache cache;
+	CHECK(cache.size() == 0u);
+	const Kld::HandleId first = cache.acquire(factory, "CachedForward", pipeline);
+	const Kld::HandleId again = cache.acquire(factory, "CachedForwardAgain", pipeline);
+	CHECK(first != 0);
+	CHECK(again == first);
+	CHECK(cache.size() == 1u);
+	// A different pipeline content gets a distinct entry.
+	Pipeline changed = pipeline;
+	changed.setVertexAttributes(layout.attributes(), layout.stride() + 4u);
+	const Kld::HandleId different = cache.acquire(factory, "Changed", changed);
+	CHECK(different != first);
+	CHECK(cache.size() == 2u);
+
+	ForwardPass pass = ForwardPass::create(factory, pipeline, false, &cache);
+	CHECK(pass.isValid());
+	CHECK(pass.pipeline() != 0);
+	const std::size_t afterForward = cache.size();
+	ForwardPass second = ForwardPass::create(factory, pipeline, false, &cache);
+	CHECK(second.pipeline() == pass.pipeline());
+	CHECK(cache.size() == afterForward);
+	ShadowPass shadow = ShadowPass::create(factory, pipeline, false, &cache);
+	ShadowPass shadowAgain = ShadowPass::create(factory, pipeline, false, &cache);
+	CHECK(shadow.isValid());
+	CHECK(shadow.pipeline() != 0);
+	CHECK(shadowAgain.pipeline() == shadow.pipeline());
+	CHECK(cache.size() >= 4u);
+}
+
+TEST_CASE("Render state cache coalesces unchanged material fixed-function state",
+	  "[graphics][pipeline][cache]")
+{
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	RenderStateCache cache;
+	Lotte::Material::RenderState state;
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	const std::vector<Kld::GfxOp> first = writeOps(commands);
+	CHECK(first.size() == 3u);
+	CHECK(first[0].opcode == Kld::Opcode::SetRasterizerState);
+	CHECK(first[1].opcode == Kld::Opcode::SetDepthStencilState);
+	CHECK(first[2].opcode == Kld::Opcode::SetBlendState);
+	const std::size_t before = writeOps(commands).size();
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	CHECK(writeOps(commands).size() == before);
+	state.wireframe = true;
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	CHECK(writeOps(commands).size() == before + 3u);
+	cache.reset();
+	CHECK_FALSE(cache.hasState());
+	cache.record(commands, state, Kld::FrontFace::CounterClockwise);
+	CHECK(cache.hasState());
+	CHECK(writeOps(commands).size() == before + 6u);
+}
+
+TEST_CASE("Material height scale reaches the forward surface block and height slot",
+	  "[material][height]")
+{
+	using namespace Lotte::Gfx;
+	Lotte::Material::MaterialDescription material;
+	material.heightScale = 0.05f;
+	const MaterialSurfaceUniforms uniforms = materialSurfaceUniforms(material);
+	CHECK(uniforms.surface.w == Catch::Approx(0.05f));
+	CHECK(sizeof(MaterialSurfaceUniforms) == 848u);
+}

@@ -6,6 +6,9 @@
  *          inside an `android` scope only, so it is verified by review.
  */
 #include "SphAndroidWindow.hpp"
+#include "SphAndroidClipboard.hpp"
+#include <Sepha/Platform/SphPlatformAdapters.hpp>
+#include <Sepha/Platform/SphScancode.hpp>
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/native_window.h>
@@ -63,6 +66,43 @@ KeyCode keyCodeFromAndroid(int32_t key) noexcept
 	}
 }
 
+/** @brief Maps an Android gamepad key code, or returns false for a non-gamepad key. */
+bool gamepadButtonFromAndroid(int32_t key, GamepadButton& button) noexcept
+{
+	switch (key) {
+		case AKEYCODE_BUTTON_A: button = GamepadButton::A; return true;
+		case AKEYCODE_BUTTON_B: button = GamepadButton::B; return true;
+		case AKEYCODE_BUTTON_X: button = GamepadButton::X; return true;
+		case AKEYCODE_BUTTON_Y: button = GamepadButton::Y; return true;
+		case AKEYCODE_BUTTON_SELECT: button = GamepadButton::Back; return true;
+		case AKEYCODE_BUTTON_START: button = GamepadButton::Start; return true;
+		case AKEYCODE_BUTTON_MODE: button = GamepadButton::Guide; return true;
+		case AKEYCODE_BUTTON_THUMBL: button = GamepadButton::LeftStick; return true;
+		case AKEYCODE_BUTTON_THUMBR: button = GamepadButton::RightStick; return true;
+		case AKEYCODE_BUTTON_L1: button = GamepadButton::LeftShoulder; return true;
+		case AKEYCODE_BUTTON_R1: button = GamepadButton::RightShoulder; return true;
+		case AKEYCODE_DPAD_UP: button = GamepadButton::DpadUp; return true;
+		case AKEYCODE_DPAD_DOWN: button = GamepadButton::DpadDown; return true;
+		case AKEYCODE_DPAD_LEFT: button = GamepadButton::DpadLeft; return true;
+		case AKEYCODE_DPAD_RIGHT: button = GamepadButton::DpadRight; return true;
+		default: return false;
+	}
+}
+
+/** @brief Maps an Android joystick/motion axis to a Sepha gamepad axis. */
+bool gamepadAxisFromAndroid(int32_t axis, GamepadAxis& result) noexcept
+{
+	switch (axis) {
+		case AMOTION_EVENT_AXIS_X: result = GamepadAxis::LeftX; return true;
+		case AMOTION_EVENT_AXIS_Y: result = GamepadAxis::LeftY; return true;
+		case AMOTION_EVENT_AXIS_RX: result = GamepadAxis::RightX; return true;
+		case AMOTION_EVENT_AXIS_RY: result = GamepadAxis::RightY; return true;
+		case AMOTION_EVENT_AXIS_BRAKE: result = GamepadAxis::LeftTrigger; return true;
+		case AMOTION_EVENT_AXIS_GAS: result = GamepadAxis::RightTrigger; return true;
+		default: return false;
+	}
+}
+
 /** @brief The modifiers an `AInputEvent` reports, as Sepha bits. */
 KeyModifiers modifiersFromMetaState(int32_t metaState) noexcept
 {
@@ -80,37 +120,6 @@ KeyModifiers modifiersFromMetaState(int32_t metaState) noexcept
 		modifiers |= static_cast<KeyModifiers>(KeyModifier::Super);
 	}
 	return modifiers;
-}
-
-/** @brief Appends one code point as UTF-8 to a @ref TextEvent. */
-void appendCodePoint(TextEvent& text, char32_t codepoint) noexcept
-{
-	char bytes[4] = {};
-	std::uint8_t length = 0;
-	if (codepoint < 0x80) {
-		bytes[0] = static_cast<char>(codepoint);
-		length = 1;
-	} else if (codepoint < 0x800) {
-		bytes[0] = static_cast<char>(0xc0 | (codepoint >> 6));
-		bytes[1] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 2;
-	} else if (codepoint < 0x10000) {
-		bytes[0] = static_cast<char>(0xe0 | (codepoint >> 12));
-		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
-		bytes[2] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 3;
-	} else {
-		bytes[0] = static_cast<char>(0xf0 | (codepoint >> 18));
-		bytes[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f));
-		bytes[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f));
-		bytes[3] = static_cast<char>(0x80 | (codepoint & 0x3f));
-		length = 4;
-	}
-	for (std::uint8_t index = 0; index < length; ++index) {
-		if (text.length < maxTextBytes) {
-			text.text[text.length++] = bytes[index];
-		}
-	}
 }
 
 }
@@ -147,10 +156,29 @@ void AndroidWindow::Impl::translateKeyEvent(const AInputEvent* event)
 		return;
 	}
 	const KeyModifiers modifiers = modifiersFromMetaState(AKeyEvent_getMetaState(event));
+	const int32_t key = AKeyEvent_getKeyCode(event);
+	const int32_t source = AInputEvent_getSource(event);
+	GamepadButton gamepadButton = GamepadButton::A;
+	if (((source & AINPUT_SOURCE_CLASS_MASK) == AINPUT_SOURCE_CLASS_JOYSTICK
+	     || (source & AINPUT_SOURCE_GAMEPAD) != 0)
+	    && gamepadButtonFromAndroid(key, gamepadButton)) {
+		Event buttonEvent;
+		buttonEvent.kind = EventKind::GamepadButton;
+		buttonEvent.gamepadButton.pad = 0;
+		buttonEvent.gamepadButton.button = gamepadButton;
+		buttonEvent.gamepadButton.pressed = pressed;
+		ready.push_back(buttonEvent);
+		return;
+	}
 
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
-	keyEvent.key.code = keyCodeFromAndroid(AKeyEvent_getKeyCode(event));
+	keyEvent.key.code = keyCodeFromAndroid(key);
+	keyEvent.key.scancode = scancodeFromEvdev(
+		static_cast<std::uint32_t>(AKeyEvent_getScanCode(event)));
+	if (keyEvent.key.scancode == Scancode::Unknown) {
+		keyEvent.key.scancode = scancodeFromKeyCode(keyEvent.key.code);
+	}
 	keyEvent.key.modifiers = modifiers;
 	keyEvent.key.pressed = pressed;
 	// Android reports a repeat count rather than a flag.
@@ -171,7 +199,7 @@ void AndroidWindow::Impl::translateKeyEvent(const AInputEvent* event)
 		return;
 	}
 	TextEvent text;
-	appendCodePoint(text, static_cast<char32_t>(character));
+	appendTextCodePoint(text, static_cast<char32_t>(character));
 	if (text.length == 0) {
 		return;
 	}
@@ -183,12 +211,68 @@ void AndroidWindow::Impl::translateKeyEvent(const AInputEvent* event)
 
 void AndroidWindow::Impl::translateMotionEvent(const AInputEvent* event)
 {
-	const int32_t masked = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
-	// The surface's pixels are the client coordinates. Multi-touch is a documented gap, so only
-	// the primary pointer is read.
+	const int32_t actionWithIndex = AMotionEvent_getAction(event);
+	const int32_t masked = actionWithIndex & AMOTION_EVENT_ACTION_MASK;
+	const std::size_t actionIndex = static_cast<std::size_t>(
+		(actionWithIndex & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)
+		>> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+	const KeyModifiers modifiers = modifiersFromMetaState(AMotionEvent_getMetaState(event));
+	const int32_t source = AInputEvent_getSource(event);
+	if ((source & (AINPUT_SOURCE_GAMEPAD | AINPUT_SOURCE_JOYSTICK)) != 0) {
+		static constexpr int32_t axes[] = {
+			AMOTION_EVENT_AXIS_X, AMOTION_EVENT_AXIS_Y, AMOTION_EVENT_AXIS_RX,
+			AMOTION_EVENT_AXIS_RY, AMOTION_EVENT_AXIS_BRAKE, AMOTION_EVENT_AXIS_GAS
+		};
+		for (const int32_t axis : axes) {
+			GamepadAxis mapped = GamepadAxis::LeftX;
+			if (!gamepadAxisFromAndroid(axis, mapped)) {
+				continue;
+			}
+			Event axisEvent;
+			axisEvent.kind = EventKind::GamepadAxis;
+			axisEvent.gamepadAxis.pad = 0;
+			axisEvent.gamepadAxis.axis = mapped;
+			axisEvent.gamepadAxis.value = AMotionEvent_getAxisValue(event, axis, 0);
+			ready.push_back(axisEvent);
+		}
+		return;
+	}
+	const std::size_t pointerCount = AMotionEvent_getPointerCount(event);
+	const auto emitTouch = [&](std::size_t index, TouchPhase phase) {
+		if (index >= pointerCount) {
+			return;
+		}
+		Event touch;
+		touch.kind = EventKind::Touch;
+		touch.touch.id = static_cast<std::uint32_t>(AMotionEvent_getPointerId(event, index));
+		touch.touch.x = static_cast<int>(AMotionEvent_getX(event, index));
+		touch.touch.y = static_cast<int>(AMotionEvent_getY(event, index));
+		touch.touch.pressure = AMotionEvent_getPressure(event, index);
+		touch.touch.phase = phase;
+		touch.touch.modifiers = modifiers;
+		ready.push_back(touch);
+	};
+	if (masked == AMOTION_EVENT_ACTION_DOWN) {
+		emitTouch(0, TouchPhase::Began);
+	} else if (masked == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+		emitTouch(actionIndex, TouchPhase::Began);
+	} else if (masked == AMOTION_EVENT_ACTION_MOVE) {
+		for (std::size_t index = 0; index < pointerCount; ++index) {
+			emitTouch(index, TouchPhase::Moved);
+		}
+	} else if (masked == AMOTION_EVENT_ACTION_UP) {
+		emitTouch(0, TouchPhase::Ended);
+	} else if (masked == AMOTION_EVENT_ACTION_POINTER_UP) {
+		emitTouch(actionIndex, TouchPhase::Ended);
+	} else if (masked == AMOTION_EVENT_ACTION_CANCEL) {
+		for (std::size_t index = 0; index < pointerCount; ++index) {
+			emitTouch(index, TouchPhase::Cancelled);
+		}
+	}
+	// The surface's pixels are the client coordinates. Keep the primary pointer's mouse view
+	// alongside TouchEvent for hosts that still drive desktop-style pointer handlers.
 	const int x = static_cast<int>(AMotionEvent_getX(event, 0));
 	const int y = static_cast<int>(AMotionEvent_getY(event, 0));
-	const KeyModifiers modifiers = modifiersFromMetaState(AMotionEvent_getMetaState(event));
 
 	if (masked == AMOTION_EVENT_ACTION_MOVE || masked == AMOTION_EVENT_ACTION_HOVER_MOVE) {
 		Event move;
@@ -335,6 +419,28 @@ Extent AndroidWindow::clientSize() const
 	return Extent { width, height };
 }
 
+WindowScale AndroidWindow::scale() const
+{
+	return state_.scale;
+}
+
+void AndroidWindow::setScale(WindowScale scale)
+{
+	const WindowScale next = normaliseScale(scale);
+	if (next.device == state_.scale.device && next.text == state_.scale.text) {
+		return;
+	}
+	state_.scale = next;
+	if (impl_ == nullptr) {
+		return;
+	}
+	Event event;
+	event.kind = EventKind::Window;
+	event.window.kind = WindowEventKind::ScaleChanged;
+	event.window.scale = next;
+	impl_->ready.push_back(event);
+}
+
 void AndroidWindow::resize(const Extent& size)
 {
 	// Recorded, not applied: the activity's layout owns the surface geometry. A caller that wants a
@@ -390,6 +496,43 @@ void AndroidWindow::setCursorVisible(bool visible)
 {
 	// There is no system pointer to hide on a touch screen.
 	state_.cursorVisible = visible;
+}
+
+void AndroidWindow::setNativeDragFunction(std::function<bool(const ClipboardPayload&, DragDropEffects)> function)
+{
+	dragFunction_ = std::move(function);
+}
+
+bool AndroidWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	return dragFunction_ ? dragFunction_(payload, allowedEffects) : false;
+}
+
+Clipboard* AndroidWindow::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<AndroidClipboard>();
+	return clipboard_.get();
+}
+
+void AndroidWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+}
+
+Window* AndroidWindow::owner() const
+{
+	return state_.owner;
+}
+
+void AndroidWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+}
+
+bool AndroidWindow::isModal() const
+{
+	return state_.modal;
 }
 
 void AndroidWindow::setTextInputEnabled(bool enabled)

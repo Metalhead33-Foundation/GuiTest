@@ -4,8 +4,7 @@
  * @file EuphNoise.hpp
  * @brief Deterministic 1D/2D noise generators shared by textures, terrain and GUI forges.
  *
- * Salvaged from `MhLib/Util/MhNoise.{hpp,cpp}` on the `GuiTest-legacy2` tree. The
- * algorithm set is the same - white, value, Perlin, bilinear Perlin, simplex,
+ * The algorithm set is white, value, Perlin, bilinear Perlin, simplex,
  * Voronoi, sum of sines - but the API and the implementation changed in four
  * ways that matter:
  *
@@ -43,7 +42,7 @@
  *       so every simplex entry point here really is bounded by `[-1, 1]`.
  */
 #include <Euphemy/Config/EuphLib.hpp>
-#include <Elvavena/Util/ElvRng.hpp>
+#include <Elvavena/Util/Core/ElvRng.hpp>
 #include <algorithm>
 #include <array>
 #include <cstddef>

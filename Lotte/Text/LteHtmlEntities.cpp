@@ -13,7 +13,7 @@ namespace Text {
 namespace {
 
 /**
- * @brief Named HTML character references, salvaged verbatim from `Text/MmlParser.cpp`.
+ * @brief Named HTML character references.
  *
  * The key is the entity name without the leading `&` and trailing `;`; the value
  * is the UTF-8 encoded replacement text. The table is intentionally kept in the

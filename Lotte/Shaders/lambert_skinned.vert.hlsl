@@ -16,11 +16,22 @@
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
+    column_major float4x4 lightViewProjection1;
+    column_major float4x4 lightViewProjection2;
     float4 lightDirection;
     float4 lightColour;
     float4 ambient;
     float4 cameraPosition;
     float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
+    float4 shadowCascadeSplits;
+    column_major float4x4 spotViewProjection;
+    float4 spotShadowParameters;
+    float4 fogParameters;
+    float4 environmentParameters;
+    column_major float4x4 pointViewProjection[6];
+    float4 pointShadowParameters;
+    float4 alphaTestParameters;
+    float4 worldOrigin; // xyz floating-origin translation added back to local positions
 };
 
 struct VsInput {
@@ -50,7 +61,7 @@ VsOutput main(VsInput input) {
                         + paletteMatrix(input.joints.y) * input.weights.y
                         + paletteMatrix(input.joints.z) * input.weights.z
                         + paletteMatrix(input.joints.w) * input.weights.w;
-    const float4 world = mul(skin, float4(input.position, 1.0));
+    const float4 world = mul(skin, float4(input.position, 1.0)) + float4(worldOrigin.xyz, 0.0);
     output.position = mul(viewProjection, world);
     output.normal = normalize(mul((float3x3)skin, input.normal));
     output.colour = input.colour;

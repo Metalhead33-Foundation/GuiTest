@@ -2,7 +2,7 @@
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 
-Status: design note (revision 3 — 2026-12-03). Covers `Lotte/Gui/` and the scene that hosts it.
+Status: design note (revision 4 — 2026-12-13). Covers `Lotte/Gui/` and the scene that hosts it.
 Audience: anyone adding a control, or asking why a drop-down is not a child that draws in place.
 
 The control family grew one widget at a time: a label, a button, a slider, a field, a check box,
@@ -203,7 +203,8 @@ attributes it will draw with. Three rules keep it honest:
   as a different word.
 
 The same callback is what `AutoSize` needs, which is why it lives next to
-@ref Lotte::Gui::TextPainter rather than inside the view.
+@ref Lotte::Gui::TextMeasurer in `LteTextMeasureCache.hpp` (with the cache that wraps it) rather
+than inside the view.
 
 ### 4.4 AutoSize
 
@@ -271,8 +272,21 @@ chord through). Alignment, multiline wrapping and a close glyph are layout/style
 
 **The smaller controls follow the same pattern.** `CheckedListBox` is a list plus a check gutter and
 tri-state marks; `ComboBoxMode::Simple` draws the same `ListBox` inline below the header instead of
-opening it on the pop-up host; `Slider` draws tick lines from its range; `ProgressBar` has a marquee
-band moved by `advance(dt)`. None of them introduces a second row or range engine.
+opening it on the pop-up host; `Slider` draws tick lines or detent lines from its range; `ProgressBar`
+has a marquee band moved by `advance(dt)`. None of them introduces a second row or range engine.
+
+**Sliders and dials are one mechanism with two gestures.** Both inherit `AbstractSlider`, which owns the `RangeValue`
+(`LteRangeValue.hpp`), so `setRange`, `setValue`, `valueAtFraction` and `fraction` behave identically.
+A continuous range is `min`/`max` with an optional numeric `step`; an explicit `setStops({1, 5, 15,
+100})` turns either control into the small-enum/gear form, with the thumb or needle allowed only on a
+stop. Stops are equally spaced in fraction even when their numeric values are not; `RangeValue` owns
+that mapping so the slider's teeth, the dial's ticks and the pointer all agree. `setRange()` clears the
+stops again. The fallback `Slider` painter draws a detent line per stop, and a themed slider can replace
+that art without changing the model; the `Dial` painter draws one SDF tick sprite per stop and its needle as an angled textured quad, with line fallbacks only when a theme supplies no sprite. Fill/level indicators are off by default (`fill: none`); `fill: wedge` is the opt-in volume indicator used by the Settings volume rows. Integer ranges larger
+than the small-enum case remain the documented floating-point recipe: use the continuous slider (or
+dial), multiply `fraction`/the normalized value by the intended range, and cast on the consumer side;
+the same recommendation applies to fixed-point values. Painting and theme lookup stay outside
+`RangeValue`: the control owns geometry and gesture, the style/theme owns the look.
 
 **Sizing is a widget contract now.** `preferredSize()` defaults to the union of a composite's
 children, Label/Button measure their content and `LayoutPanel` sums docked edges; `setAutoSize(true)`
@@ -466,6 +480,13 @@ widget that swallowed Tab would trap the keyboard. Everything else is offered to
 and only then to `activate()` - which is why a text field can type a space while a button activates
 on one. A pop-up takes its keys first, and gives Tab back: it closes itself and lets the chain move,
 so a drop-down cannot become a keyboard trap either.
+
+A focus change can also be **refused**. `setFocusGuard()` installs one veto, called with the
+widget losing focus and the one about to gain it, and `setFocus()` returns false without moving
+when it answers false. `FormValidator` owns that guard: with `PreventFocusChange` an invalid field
+holds the keyboard, and `focusNext()` treats the refusal as a consumed Tab instead of stepping
+past the field. `clearFocus()` and the prune in `setRoots()` are never guarded - a widget leaving
+the tree must never be able to trap the focus.
 
 The visual is the router's, not the widget's: `drawFocusRing()` draws a one-pixel dotted rectangle
 inside the focused widget's box, because the ring has to survive a widget whose art it knows nothing
@@ -699,15 +720,28 @@ logical block and `paintedBlock()` stay unshifted, which is why `indexAtPoint()`
 offset back and a click lands on the character under the pointer rather than the one at the old
 origin. `setHorizontalScroll()` is the host's hook for a scrollbar.
 
-## 13. What is next, in order
+## 13. Render surfaces are content, not paint callbacks
+
+The GUI can present a produced image without learning how it was produced. `Gfx::RenderSurface`
+owner records a scene or pass into its own target; `Gui::TextureView` is an ordinary leaf that
+samples the resulting image with a source window, fit mode, V flip and tint. `RenderSurfaceView`
+is the Sandbox bridge that sizes the target to its widget rectangle and refreshes the binding.
+
+The placement decides the composition model. A full-screen 3D world is a **root surface**: it
+renders and presents before `GuiScene` paints, and it has no widget z-index. A character preview or
+mini-map is a **nested surface**: it is a normal GUI leaf, so the outer z-order decides what covers
+it. The world is not "the most-behind widget"; the root is a frame-composition stage.
+
+The 2D z-index and the surface's 3D depth are independent. A `TextureView` is one flat image at one
+z; two surfaces that need shared depth must render into one target. A surface is also prepassed
+before the GUI batch: it must not call its render pass from `render()`, because a pass in the middle
+of a GUI batch changes framebuffer/depth state and breaks the batch order. See
+[`RENDER_SURFACES.md`](RENDER_SURFACES.md).
+
+## 14. What is next, in order
 
 1. **Model convenience sources**: a file-system, database-page or script-array source can adopt the
    existing `AbstractListModel`/`AbstractTableModel` instead of adding another row type.
-2. **Hierarchical selection scopes**: `SelectionScope` maps a flat proxy row through
-   `mapFromSource()`; a tree needs a scope keyed by full parent chains as well.
-3. **Scene-level animation graphs**: `LabelAnimationGraph` is deliberately local to one label. A
-   graph that coordinates several widgets (a character, a HUD sequence) is still an application
-   layer, not a label feature.
 
 Done since this note was first written: the focus chain (§9), the list view (§4.1), virtual rows
 (§4.2), column measurement (§4.3), `AutoSize` for label/button/composites (§4.4), menus, mnemonics,
@@ -725,30 +759,339 @@ sort/filter proxy and two-way bindings (§4.6), the hierarchical `StringTreeMode
 with identity preserved across a reset, the shared `SelectionModel`/`SelectionScope`, animated label
 frame tables and branching `LabelAnimationGraph` states, indeterminate progress bars, and the shared
 nine-slicer used by every framed control (`Dial`, `RadioButton`, progress fill and slider thumb
-included).
-
-Deferred on purpose, and worth writing down so it stays deferred: **hierarchical selection scopes**
-and **cross-widget animation graphs**. The label owns a state machine for its own frames; a graph
-that coordinates several widgets still belongs to the scene or application layer.
+included), the `ItemSelectionModel`/`HierarchicalSelectionScope` pair that remembers full parent
+chains across a tree reset, and the scene-level `WidgetAnimationGraph` that drives several labels
+and callbacks from one predicate-driven state machine.
 
 Deliberately not modelled: web views, date pickers and calendars, and the accessibility interop
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
 usable in-game GUI.
 
+Done after the note first landed: the focus guard, the validation/error/completion slice
+(§20, §21), the composition/data-object/drag-and-drop contracts (§22) and the modal/dispatch/
+filter host (§23).
+
+## 15. Scale is a mapping, not a pixel count
+
+A layout is authored in canvas units and the viewport maps them to window pixels, so a
+display-scale change does not move anything: the mapping is homogeneous in the resolution, and
+doubling the framebuffer and the device factor together doubles `scale()` while leaving
+`visibleSize()`, `canvasOrigin()` and `logicalScale()` alone. What the scale does govern is the
+places where a pixel size is still named, and the user's accessibility text setting:
+
+- `Lotte::Gui::DpiScale` (`Gui/Core/LteDpiScale.hpp`) is the pair: `device` - physical pixels per
+  logical pixel, `1.0` at 96 dpi - and `text`, the accessibility multiplier (100%-225%). Its
+  arithmetic matches Sepha's `Sph::WindowScale`; each header says why the two vocabularies exist
+  instead of one type, which is the layering rule of [`../REUSE.md`](../REUSE.md) §3: neither
+  module may include the other.
+- Rounding is defined once: `dpiLogicalToPixels()` rounds halves up and never turns a positive
+  length into zero pixels, so a one-unit border survives a 125% or 150% display;
+  `dpiPixelsToLogical()` keeps the fraction, so the two directions round-trip.
+- `GuiViewport::setDisplayScale()` stores the pair; `logicalResolution()` reports the window in
+  96-dpi logical pixels and `logicalScale()` reports logical pixels per canvas unit.
+- Text scale is applied where text sizes resolve, through `dpiScaledTextSize()` and
+  `dpiScaledAttributes()`, and multiplies font sizes only - the layout around a label keeps its
+  size. The Sandbox's label pass multiplies the viewport scale by `displayScale().text` for that
+  reason and re-applies it on a `WindowEventKind::ScaleChanged` event.
+
+A host maps one type to the other by copying two floats
+(`DpiScale{ window->scale().device, window->scale().text }`), which is the only decision the split
+asks of it.
+
+## 16. Appearance is a surface assumption, not a repaint
+
+A theme document is an explicit look, and a production application also has to honour a colour
+mode (`Classic`, the system's preference, or `Dark`) and a high-contrast request. The rule this
+tree follows is that appearance selects *the surface the theme is assumed to sit on* and repairs
+only what fails on it:
+
+- `LteThemeColorScheme.hpp` owns `ThemeColorMode`, `SystemThemePreference` and `ThemeAppearance`;
+  `resolveThemeAppearance()` turns `System` into `Dark` or `Classic` and ORs the high-contrast
+  flag with the system's. The host supplies the system preference - an OS query is not wired up.
+- `themeColourTokens()` returns the built-in token set for the resolved appearance (light, dark,
+  or black/white high contrast); every set passes its own contrast floor. `themeMetricTokens()`
+  are logical-pixel tokens (border width, focus ring geometry, minimum control size) and
+  `scaledMetricTokens()` runs them through the DPI rounding rule of §15.
+- `applyThemeAppearance()` (data form) and `AppearanceTheme` (runtime wrapper around a finished
+  theme, so CSS-resolved styles are what gets repaired) measure every role and element caption
+  style against the token surface it sits on (`surface` for labels, placeholders, tooltips and
+  captions; `background` for body, headings and window titles) and replace a colour only when it
+  fails `requiredTextContrast()`. `Classic` asserts no surface and leaves the theme as authored; a
+  light-authored theme gets its dark text lifted under `Dark`, while a theme authored for dark
+  stone is untouched. High contrast raises the floor to WCAG AAA (7:1 normal, 4.5:1 large) and
+  raises each element's border to the high-contrast token. The procedural atlas pixels are **not**
+  re-paletted yet - recorded as a TODO.
+- `LteThemeContrast.hpp` is the measurement and the solver: `contrastRatio()` on display-encoded
+  sRGB, `ensureContrast()` moving a failing foreground the shorter way (hue and alpha kept, pure
+  white/black when the background leaves no room), `disabledForeground()` (blend 45% toward the
+  surface, then repair to a 3:1 project floor - WCAG exempts disabled text, this GUI does not)
+  and `disabledTint()` (the 0.55/0.75 skin dim as a named rule).
+
+A disabled caption is a state no theme can style: a disabled button's `WidgetState` is exactly
+zero, which is also what "give me the base style" means. So the policy belongs in the widget -
+`AbstractButton::captionColour()` starts from the theme's caption colour and runs
+`disabledForeground()` against its disabled face, instead of falling back to a fixed grey.
+
+## 17. Layout containers: flow, table, transactions and the measure cache
+
+Dock/anchor (`LayoutPanel`) answers "what takes an edge"; a toolbar and a settings matrix need two
+more containers, and a form that changes many properties at once needs a way to hold the layout
+pass while it does.
+
+- **`LteFlowLayout`** (`FlowLayout`) packs visible children left to right at their preferred size
+  (a zero axis falls back to the current size), wraps when the next child would pass the inner
+  right edge, sizes each row by its tallest child and offsets the row by `FlowAlignment` without
+  stretching children. `preferredSize()` is the single-row strip.
+- **`LteTableLayout`** (`TableLayout`) places cells at explicit `(column, row)` coordinates with
+  column and row spans. A `TableTrack` is `Auto` (largest preferred size of its cells),
+  `Absolute`, `Percent` of the inner extent, or `grow` (shares positive leftover by `weight`). A
+  spanning cell whose preference exceeds the tracks it covers distributes the shortfall over the
+  `Auto` tracks in its span, settling by increasing span. A cell places its child at the preferred
+  size clamped to the cell unless it is marked `fill`.
+- **`LteLayoutTransaction`** suspends every widget in a subtree through `Widget::suspendLayout()`,
+  makes `layoutTree()` a no-op for that root and its descendants while alive, and on the outermost
+  exit resumes with `layoutNow = false` and runs one `layoutTree()`. Nested transactions join the
+  outer one; the ancestry test walks both `Widget::parent()` and `Renderable::parentNode()`.
+- **`LteTextMeasureCache`** owns the `TextMeasurer` alias (moved out of `LteLabel.hpp` and next to
+  the cache) and remembers measurements keyed by text, family, size, effective weight and italic
+  - colour and decorations do not invalidate a measurement. Eviction is FIFO and bounded; capacity
+  zero disables it. The Sandbox scene wraps its host measurer in it.
+
+## 18. The grid is a rectangle of cells, not a list of rows
+
+`ListView` is a `ListBox` whose rows happen to have columns: its selection is a row, its editing
+does not exist and its rows are its own. A grid differs in exactly the places that matter to a
+form or an editor - the selection is addressed by `(row, column)`, a cell can be edited, and rows
+or columns can be pinned while the rest scrolls - so `Grid` (`LteGrid.hpp`) is its own control on
+the same `AbstractItemModel` stack rather than a fourth row engine.
+
+The 1.0 subset is deliberately bounded (the study's §6.1(4) scope decision):
+
+- **Virtual by construction.** One model; `rowCount`/`columnCount`/`index`/`data`/`flags`/
+  `headerData` are asked only for the cells and captions in view. There is no vector-backed row
+  setter; `StringTableModel` is that model.
+- **Cell addressing.** `GridCell {row, column}`, `GridRange` (normalised inclusive rectangle),
+  `cellRect`, `headerRect`, `cellAt`, `cellIndex`, `cellText`. These are the hooks the
+  accessibility model maps: `Grid::appendAccessibleChildren()` turns the visible cells into
+  `GridCell` nodes (see §19).
+- **Selection.** `SelectionMode` from `ListBox`: `NoSelection`, `One` (the current cell) and
+  `MultiExtended` (a rectangle from the anchor to the current cell; Shift+click, Shift+arrows,
+  drag). `MultiSimple` behaves as `One` in 1.0. With a proxy model the current and anchor cells
+  remember their source indexes, so a sort or filter reset keeps them on the same item while it
+  is visible.
+- **Keyboard and pointer.** Arrows, Home/End (Control goes to the grid corner), PageUp/PageDown
+  by the visible rows, Shift extends, Enter edits/commits, Escape cancels, Control+C/V use the
+  host clipboard; a press selects, a double click edits, the wheel scrolls three non-frozen rows.
+- **Editing and validation.** An owned `TextInput` overlays the cell; `beginEdit()` requires
+  `ItemFlag::Editable`, starts from `ItemRole::Edit` and selects the whole value. `commitEdit()`
+  runs the optional validator, then `setData(..., Edit)`; either refusal keeps editing, stores
+  `lastEditError()` and emits `editRejected`. A model reset cancels an edit. `insertText()` is
+  the host's text route; a scene that only knows `TextInput` forwards typed text to it.
+- **Clipboard.** `copySelection(includeHeaders)` builds TSV (optional header line) and calls the
+  host writer; `pasteText`/`pasteFromClipboard` write from the selection's top-left corner and
+  skip non-editable or out-of-range cells. Tabs/newlines inside a cell are not escaped in 1.0.
+- **Sorting.** `sortByColumn()` toggles and configures an installed `SortFilterProxyModel`; a
+  header press calls it. Without a proxy the state is recorded and announced, not applied.
+- **Geometry.** Header band, uniform `rowHeight`, per-column widths, `autoSizeColumn()` over the
+  header and visible rows through the host `TextMeasurer`, frozen rows/columns with separators,
+  and `topRow`/`leftColumn` scrolling only the unfrozen bands. Cells are clamped to the widget so
+  a partially visible edge cell cannot paint outside it.
+
+Deferred and recorded: variable row heights, column reordering, cell types beyond text,
+Ctrl-toggle disjoint selection, row/column selection modes, styled header sort arrows, themed
+skins (`ThemeElement::TableView`/`TableHeader` already exist), and the OS accessibility adapter
+(the in-process cell nodes exist, see §19).
+
+## 19. Accessibility is a value tree over the widget tree
+
+An assistive technology needs the same facts a sighted user reads off the screen: role, name,
+value, states, the actions a control accepts, its rectangle and how nodes nest.
+`Gui/Access/LteAccessible.hpp` is that model as values - `AccessibleInfo` (what a widget says
+about itself), `AccessibleNode` (one snapshot node), `AccessibleNodeRef` (owner widget plus
+row/column for an item) - and `AccessibilitySession` is the live boundary an OS adapter
+(AT-SPI, UIA, NSAccessibility) talks to.
+
+- **Roles, states, actions.** `AccessibleRole` (`button`, `check-box`, `list-item`, `grid-cell`,
+  `tree-item`, ...), the `AccessibleStateFlag` mask (`enabled`, `focused`, `checked`, `selected`,
+  `expanded`, `editable`, `modal`, ...) and `AccessibleAction` (`activate`, `set-focus`,
+  `toggle`, `expand`, `collapse`, `increment`, `decrement`, `select`) each own a name table and
+  a parser, like every other enum in this stack.
+- **The recording tree.** `buildAccessibleTree(root)` walks the renderable tree into
+  `AccessibleNode` values: a widget contributes `accessibleInfo()` and its bounds, then item
+  nodes from `appendAccessibleChildren()`, then its widget children. Hidden subtrees are left
+  out. `findAccessibleNode()` and `flattenAccessibleTree()` are the query helpers the tests use.
+- **Item nodes without widgets.** A list row, tree row or grid cell is a model entry, not a
+  widget, so it is addressed by `AccessibleNodeRef {owner, row, column}`. `ListBox` emits one
+  node per row (`ListItem`, `TreeItem` in `TreeView`, with `Expanded`/`Collapsed` for branches),
+  and `Grid` one `GridCell` per *visible* cell - `cellRect()` answers only for cells in view, so
+  a virtual table stays bounded.
+- **Focus is not copied.** `AccessibilitySession` subscribes to `FocusRouter::focusChanged`,
+  and the snapshot's `Focused` bit comes from `Widget::hasFocus()` at build time. `SetFocus`
+  requests go back through the router. `notifySelectionChanged()`, `notifyValueChanged()`,
+  `notifyNameChanged()`, `notifyStateChanged()` and `announce()` are the outbound live-region
+  notifications, all on the session's one `event` signal.
+- **Dialog focus scope.** `Dialog::setFocusRouter()` makes `open()` remember
+  `router->focused()` and move focus to the first button; `close()` restores that widget,
+  whether the dialog was closed directly or by a button click. The snapshot carries `Modal`
+  while the dialog is open.
+- **Per-control models.** `AbstractButton` (Toggle when checkable, else Activate; Checkable /
+  Checked), `RadioButton`, `Label`, `TextInput` (value, Editable/ReadOnly), `ComboBox` (value,
+  Expanded/Collapsed, Expand/Collapse), `ListBox`/`ListView`/`TreeView`, `Grid`,
+  `AbstractSlider` (Increment/Decrement by `step()`), `ProgressBar`, `ToolTip`, `GroupBox` and
+  `Dialog`.
+- **Deferred.** The OS adapters (AT-SPI on Linux first, then UIA/NSAccessibility) consume
+  `snapshot()`/`event` and call `performAction()`/`setFocus()`; this slice fixes and tests the
+  contract in-process. Menu, tabber, splitter and scrollbar roles are follow-ups. The
+  `[gui][access]` tests pin the recording tree, keyboard traversal, notifications, item nodes
+  and the dialog scope.
+
+## 20. Validation is a form policy; the error is widget state
+
+`Gui/Core/LteValidation.hpp` holds the two pure values: a `ValidationResult` (valid, or invalid
+with a message) and a `ValidationRule` (text in, result out; `requiredTextRule`,
+`lengthRangeRule` in UTF-8 bytes, `numericRangeRule` and `allOfRules`), plus the four-state
+`ValidationMode` with its name table. Nothing there knows a widget.
+
+`Gui/Controls/LteFormValidator` adds the policy. It registers a rule per field (a `TextInput`'s
+text, a `ComboBox`'s current item, or any widget through `FieldRule`), keeps the fields in
+registration order, and - when handed a `FocusRouter` - owns its focus guard: on focus leaving a
+registered field, `Disabled` does nothing, `AllowFocusChange` validates and lets the move happen,
+`PreventFocusChange` validates and refuses the move, and `Inherit` asks the enclosing validator
+(through `setParent`) with `AllowFocusChange` at the root. `validateAll()` walks own fields then
+nested validators and `firstInvalid()` reports the first that failed. A field that holds an error
+re-validates when its value changes, so a fix clears the message without another focus change.
+
+The message itself lives on the widget: `Widget::setErrorText()` / `hasError()` is the one copy
+that the decoration, the tooltip and the accessibility tree all read. `Widget::accessibleInfo()`
+reports `AccessibleStateFlag::Invalid` with the message in `errorText`; `Grid` reports its
+refused commit the same way; `ToolTip` shows the error message in preference to the widget's help
+hint while the widget is invalid.
+
+`Gui/Controls/LteErrorProvider` is the bookkeeper and the painter. `setError`/`clearError` write
+the widget state and emit `errorChanged`; `render(GuiRenderer&)` is a host-invoked pass like the
+focus ring - a badge (left or right, size and padding in `ErrorProviderStyle`, with an exclamation
+mark drawn from quads) plus a bottom underline for every visible invalid widget.
+`applyColourTokens()` takes `ThemeColourTokens::error`, which the appearance layer carries for
+light, dark and high contrast at the same 4.5:1 floor as the other text tokens.
+
+## 21. Completion is a source plus a mode
+
+`Gui/Controls/LteAutoComplete.hpp` keeps completion out of `TextInput`: an `AutoComplete` object
+attaches to one field, installs itself as the field's key hook (`TextInput::setKeyHook`), and
+watches `textChanged`. `AutoCompleteMode` is `none`, `suggest`, `append` or `suggest-append`;
+`AutoCompleteSource` is `none`, `custom-source` (a string list, a model column, or a
+`CompletionProvider` callback, in that priority) or `list-items` (the combo box's own items). A
+candidate matches when it starts with the typed prefix, ASCII case-insensitively by default,
+source order preserved and duplicates dropped; an empty prefix offers nothing.
+
+**Suggest** puts a `ListBox` on `PopupHost` under the field (above when it does not fit, clamped
+otherwise, the same rule a combo uses) with the matches of the text before the caret. Up/Down
+move the list selection without touching the buffer, Enter/Tab/click accept the selection and
+Escape closes the list; a selection disables inline append while suggestions still follow the
+prefix.
+
+**Append** inserts the first longer candidate's remainder as real buffer text and selects it from
+the end of the typed prefix to the caret - the field's own selection rules then make typing
+replace it while Right/End keep it and Left collapses at its start. Escape removes it, Backspace
+and Delete consume it without the completion putting it straight back, and Ctrl+Z/Y let the undo
+history take the suffix back. `prefix()` is the typed part and `appendedSuffixLength()` the
+selected suffix. `TextInput::text()` includes the suffix while it is showing, exactly as a desktop
+field's does.
+
+**ComboBox** has no editable text, so its completion is type-ahead: `setAutoCompleteMode()` with
+any non-`None` mode makes printable ASCII keys accumulate a prefix that selects the first item
+starting with it; a repeated single character cycles through those items, a non-matching second
+character restarts from the single character, and focus loss or `clearTypeAhead()` resets the
+prefix. OS candidate sources (file system, history, recently used) and an editable combo are
+deferred; a host adapter supplies them through the provider callback.
+
+## 22. A composition is an overlay; a transfer is a data object
+
+**Composition.** An IME pre-edit is not buffer text until it commits. `TextInput::setCompositionText()`
+records the anchor once (the selection's range, or the caret when nothing is selected) and then only
+replaces the pre-edit string and its byte cursor; the buffer, selection and caret do not move, and
+`textChanged` does not fire. `commitComposition(text)` clears the pre-edit and replaces that anchored
+range through the same filter, `maxLength` and history path as typing - one undo step, caret after
+the insertion, selection collapsed; an empty commit or `cancelComposition()` leaves the field
+untouched. `insertText`, `setText` and `clear` cancel a pre-edit first. The painted `TextBlock`
+carries `composition`, `compositionOffset` and `compositionCursor` (and hides the selection plate
+and block caret while composing), so a host painter draws the underline and its own cursor - the
+field never draws a glyph itself. Sepha's `TextEditingEvent` stream is the same lifecycle: non-empty
+pre-edit updates, an empty pre-edit ends without a commit, a following `TextEvent` commits. The
+candidate-window anchor (`Window::setTextInputCursor`) and the keyboard language event
+(`WindowEventKind::InputLanguageChanged`) are the rest of the window-layer contract.
+
+**Data object.** A transfer carries a `DataObject`: an ordered list of `(format, bytes)` entries with
+MIME-style format names (`DataFormats::Text`, `Mml`, `ImagePng`, `FileList`). `bestFormat(accepted)`
+is the negotiation - the receiver lists what it reads, best first, and gets the first offered
+match (an empty list takes the first offered format; no overlap is `std::nullopt`). `TextInput`'s
+clipboard is a `Clipboard { read, write }` pair of data-object callbacks; Copy writes one `Text`
+entry, Paste asks for `DataFormats::Text` and ignores the other formats. The old text-only callback
+pair is still accepted and simply wraps the text in a `Text` object.
+
+**Drag and drop.** `DragDropManager` holds the session. The host resolves the pointer to a widget
+and calls `dragMove(widget, localPoint)` / `drop(widget, localPoint)`; the manager calls the
+widget's `dragEnter`/`dragOver`/`dragLeave`/`drop` hooks. The hover effect is always
+`chooseDropEffect(allowed, targetAllowed, proposed)`: the intersection of what the source allows
+and the target accepts, then the proposed (modifier) effect if it survives, otherwise Copy > Move >
+Link. A target change leaves the old widget exactly once; a drop clamps what the target reports it
+performed to that hover effect, and a zero result is a cancellation (`dragLeave` plus `cancelled`).
+Sepha's `DragEvent` carries only the position and the allowed/proposed effect masks; the host
+adapter turns the platform's drag data into a `DataObject`.
+
+## 23. Modality is a stack, and work reaches the UI thread through a queue
+
+**The dispatcher.** A widget tree belongs to one thread. `UiDispatcher` is the queue that lets work
+started elsewhere reach it: `post()` is safe from any thread, `drain()` runs everything queued on
+the UI thread (including tasks posted while draining) and reports a throwing task to the error
+handler without stopping, and `invoke()` runs inline on the owner thread or posts and waits from
+another, rethrowing what the task threw. With no owner thread set, every calling thread counts as
+the UI thread - the honest default for a single-threaded host and for tests.
+
+**Filters.** `MessageFilterChain` holds `MessageFilter` callbacks that see a `HostMessage` (a kind
+plus the key/text/pointer/wheel/drag payload as a value) before the form does. Filters run in
+registration order over a snapshot; the first one returning true consumes the message. `add()`
+returns an id so a filter can be removed when its owner goes away.
+
+**The modal stack.** `FormHost` remembers the modals shown over the current page. `modalOwns()`
+answers whether a widget is the top modal or inside it - through `Widget::parent()` or through the
+composite's yielded subtree (a dialog's buttons are owned by value, not parented). `routeKey()`
+offers the key to the filter chain first and, with a modal open, routes it only when the focused
+widget is owned by the top modal; otherwise the key goes nowhere. The dialog's own focus scope
+(§19) still moves focus into it on `open()` and restores it on `close()`.
+
+**The nested loop.** `runModal(dialog, pump)` pushes the dialog, opens it and loops while it is
+open: each iteration calls the host's pump (which drains the window and forwards input; returning
+false aborts) and drains the dispatcher, so a task posted from another thread can close the
+dialog. Nested `runModal` calls - an inner dialog opened from the outer pump - stack and unwind one
+level at a time. The loop always restores the modal stack on exit and returns `Dialog::lastResult()`.
+Sepha carries the window-side flags the platform adapters will consume: `Window::setOwner`/`owner`
+and `setModal`/`isModal` (best-effort; the null window records them).
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
   `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
-  `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp` - the
-  declarations this note describes.
+  `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
+  `LteFlowLayout.hpp`, `LteTableLayout.hpp`, `LteLayoutTransaction.hpp`, `LteTextMeasureCache.hpp`,
+  `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp`,
+  `Lotte/Gui/Access/LteAccessible.hpp`, `Lotte/Gui/Core/LteValidation.hpp`,
+  `Lotte/Gui/Controls/LteFormValidator.hpp`, `Lotte/Gui/Controls/LteErrorProvider.hpp`,
+  `Lotte/Gui/Controls/LteAutoComplete.hpp`, `Lotte/Gui/Core/LteDataObject.hpp`,
+  `Lotte/Gui/Core/LteDragDrop.hpp`, `Lotte/Gui/Core/LteUiDispatcher.hpp`,
+  `Lotte/Gui/Core/LteMessageFilter.hpp`, `Lotte/Gui/Core/LteFormHost.hpp`,
+  `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
-  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteSlider.hpp`,
-  `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`.
+  `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,
+  `LteDial.hpp`, `LteProgressBar.hpp`, `LteTabber.hpp`, `LteMenuMergeCoordinator.hpp`, `LteMenuCommandRouter.hpp`,
+  `LteLabelAnimation.hpp`, `LteWidgetAnimation.hpp`.
 - `Lotte/Gui/Models`: `LteItemModel.hpp`, `LteProxyModel.hpp`, `LteSelectionModel.hpp`,
-  `LteSelectionScope.hpp`, `LteBinding.hpp`.
+  `LteSelectionScope.hpp`, `LteHierarchicalSelection.hpp`, `LteBinding.hpp`.
 - `Lotte/Gui/Core/LteTheme.hpp` - the element/state vocabulary and the text roles.
+- `Lotte/GFX/LteRenderSurface.hpp` and `Lotte/Gui/Controls/LteTextureView.hpp` - the producer/presenter seam.
 - [`../PROCEDURAL.md`](../PROCEDURAL.md) - the atlas the skins come from.
+- [`RENDER_SURFACES.md`](RENDER_SURFACES.md) - root vs nested composition, the prepass rule and the cache boundary.
 - [`../REUSE.md`](../REUSE.md) - the rule that produced `ListBox` instead of a fifth copy of a row
   list, and `PopupHost` instead of a second window concept.
 - [`../graphics/RENDERING_ROADMAP.md`](../graphics/RENDERING_ROADMAP.md) - where the renderer this

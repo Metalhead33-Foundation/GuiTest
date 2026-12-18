@@ -4,9 +4,7 @@
  * @file LteRichText.hpp
  * @brief Converts styled character input into a list of @ref Lotte::Text::TextRun.
  *
- * Salvaged from `Text/RichTextProcessor.{hpp,cpp}` on the `NewBeginning` branch.
- * The public surface is deliberately close to the original so that ported call
- * sites stay readable: the `enable*`/`disable*`/`reset*` mutators, the static
+ * The public surface is deliberately familiar to ported call sites: the `enable*`/`disable*`/`reset*` mutators, the static
  * `Manipulator` factories and the `operator<<` chain all survive.
  *
  * What changed, and why:
@@ -35,6 +33,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace Lotte {
 namespace Text {
@@ -190,6 +189,32 @@ public:
 	/** @brief Applies a manipulator. */
 	RichTextProcessor& operator<<(const Manipulator& manipulator);
 	///@}
+};
+
+/** @brief Editable rich-text document: styled runs with plain-text and MML projections. */
+class MH_LOTTE_API RichTextDocument {
+public:
+	/// @brief Runs in display order.
+	[[nodiscard]] const TextRunList& runs() const noexcept { return runList; }
+	/// @brief Replaces the runs (adjacent equal-attribute runs are merged).
+	void setRuns(TextRunList runs);
+	/// @brief Drops every run.
+	void clear();
+	/// @brief The document as UTF-8 plain text.
+	[[nodiscard]] std::string plainText() const;
+	/// @brief Appends UTF-8-decoded @p text with @p attributes.
+	void append(std::u32string text, const TextAttributes& attributes = {});
+	/// @brief Inserts @p text at UTF-8 @p byteOffset (clamped to a code-point boundary).
+	bool insertAt(std::size_t byteOffset, std::u32string text, const TextAttributes& attributes = {});
+	/// @brief Erases @p byteLength bytes starting at UTF-8 @p byteOffset.
+	bool eraseRange(std::size_t byteOffset, std::size_t byteLength);
+	/// @brief Replaces the document with the MML text parsed by @ref Lotte::Text::MmlParser.
+	void setMml(std::string_view mml);
+	/// @brief Serialises the runs back to MML (bold/italic/underline/size/colour tags).
+	[[nodiscard]] std::string toMml() const;
+private:
+	TextRunList runList;
+	void mergeAdjacent();
 };
 
 }

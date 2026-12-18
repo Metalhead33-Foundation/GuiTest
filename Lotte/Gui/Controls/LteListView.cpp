@@ -3,6 +3,26 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+
+bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) noexcept
+{
+	if (text.size() < prefix.size())
+		return false;
+	for (std::size_t index = 0; index < prefix.size(); ++index) {
+		const unsigned char left = static_cast<unsigned char>(text[index]);
+		const unsigned char right = static_cast<unsigned char>(prefix[index]);
+		const auto lower = [](unsigned char value) {
+			return value >= 'A' && value <= 'Z' ? static_cast<unsigned char>(value - 'A' + 'a') : value;
+		};
+		if (lower(left) != lower(right))
+			return false;
+	}
+	return true;
+}
+
+} // namespace
+
 namespace Lotte {
 namespace Gui {
 
@@ -480,6 +500,13 @@ bool ListView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 	// The header belongs to the columns, not to the rows: a press there sorts or drags a column in a
 	// fuller implementation, and here it announces itself and selects nothing. The release is
 	// swallowed too, or the base class would try to complete a press it never saw.
+	if (button == 0 && clicks >= 2 && labelEditable && !virtualMode) {
+		const int row = indexAt(offset);
+		if (row >= 0 && row == currentIndex() && !isGroupRow(row)) {
+			beginLabelEdit();
+			return true;
+		}
+	}
 	const float inset = contentTopInset();
 	if (inset > 0.0f && offset.y < inset) {
 		if (state != 0) {
@@ -593,6 +620,98 @@ void ListView::paintAboveRows(GuiRenderer& renderer, const glm::fvec2& topLeft,
 	}
 }
 
+bool ListView::beginLabelEdit()
+{
+	if (!labelEditable || virtualMode)
+		return false;
+	const int row = currentIndex();
+	if (row < 0 || row >= rowCount() || isGroupRow(row))
+		return false;
+	return labelEdit.begin(row, rowText(row));
+}
+
+bool ListView::commitLabelEdit()
+{
+	if (!labelEdit.editing)
+		return false;
+	const int row = labelEdit.row;
+	const std::string text = labelEdit.buffer;
+	labelEdit.cancel();
+	setCellText(row, 0, text);
+	labelEdited(row);
+	return true;
+}
+
+void ListView::cancelLabelEdit()
+{
+	labelEdit.cancel();
+}
+
+bool ListView::typeAhead(std::string_view text)
+{
+	if (text.empty())
+		return false;
+	typeBuffer.append(text);
+	const auto matches = [this](const std::string& prefix) -> int {
+		for (int index = 0; index < rowCount(); ++index) {
+			if (isGroupRow(index))
+				continue;
+			const std::string& textOfRow = rowText(index);
+			if (startsWithIgnoreCase(textOfRow, prefix))
+				return index;
+		}
+		return -1;
+	};
+	if (const int found = matches(typeBuffer); found >= 0) {
+		setCurrentIndex(found);
+		return true;
+	}
+	if (typeBuffer.size() > 1) {
+		typeBuffer = typeBuffer.substr(typeBuffer.size() - 1);
+		if (const int found = matches(typeBuffer); found >= 0) {
+			setCurrentIndex(found);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ListView::keyPress(const KeyEvent& event)
+{
+	if (!event.pressed || !getFlag(WidgetStateFlag::Enabled))
+		return ListBox::keyPress(event);
+	if (labelEdit.editing) {
+		switch (labelEdit.key(event)) {
+		case LabelEditState::Result::Commit:
+			commitLabelEdit();
+			return true;
+		case LabelEditState::Result::Cancel:
+			cancelLabelEdit();
+			return true;
+		default:
+			return true;
+		}
+	}
+	if (event.code == KeyCode::Escape) {
+		clearTypeAhead();
+		return ListBox::keyPress(event);
+	}
+	if (event.code == KeyCode::Enter) {
+		if (beginLabelEdit())
+			return true;
+		return ListBox::keyPress(event);
+	}
+	if (event.character >= 32 && !hasModifier(event.modifiers, KeyModifier::Control)
+		&& !hasModifier(event.modifiers, KeyModifier::Alt)) {
+		const std::string utf8 = event.character < 0x80
+			? std::string(1, static_cast<char>(event.character))
+			: Lotte::Text::encodeUtf8(std::u32string(1, event.character));
+		if (typeAhead(utf8))
+			return true;
+	}
+	return ListBox::keyPress(event);
+}
+
 void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
 							   const glm::fvec2& bottomRight, bool selected, bool hovered,
 							   const Lotte::Text::TextAttributes& attributes)
@@ -631,7 +750,8 @@ void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 	}
 	for (int display = 0; display < columnCount(); ++display) {
 		const int column = columnOrderIndex[std::size_t(display)];
-		const std::string& cell = cellText(index, column);
+		const std::string& cell = labelEdit.activeFor(index) && column == columnOrderIndex[0]
+			? labelEdit.buffer : cellText(index, column);
 		float left = 0.0f;
 		float right = 0.0f;
 		columnRect(column, left, right);
@@ -660,6 +780,8 @@ void ListView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 		TextBlock block;
 		block.text = fitText(cell, attributes, textWidth);
 		block.attributes = attributes;
+		if (labelEdit.activeFor(index) && column == columnOrderIndex[0])
+			block.attributes.underline = true;
 		if (hovered) {
 			// The row under the pointer says so, exactly as in a plain list: the whole row is the target
 			// of the next click, not one column of it.

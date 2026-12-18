@@ -4,8 +4,7 @@
  * @file LteGuiRenderCache.hpp
  * @brief CPU-side geometry batches that record Kaldi draw commands.
  *
- * Salvaged from `GFX/Advanced/MhHardwareAcceleratedRenderCache.hpp` on the
- * `NewBeginning` branch, which defined `CachedPipeline`, `CachedPipelineWithTexture`,
+ * The earlier design defined `CachedPipeline`, `CachedPipelineWithTexture`,
  * `IndexedCachedPipeline` and `IndexedCachedPipelineWithTexture` - four near-identical
  * templates that each owned a vertex buffer, an index buffer, a CPU cache and a
  * texture pointer, and offered `commitData()` / `clearData()` / `draw()`.

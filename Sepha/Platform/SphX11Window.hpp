@@ -19,15 +19,15 @@
  *
  * The factory prefers XCB and falls back to this one; see `SphWindowFactory.hpp`.
  *
- * @section sph_x11_window_scope What is deliberately missing
+ * @section sph_x11_window_scope Input and composition
  *
- * - **No XIM.** Input method composition needs an `XIM`/`XIC` pair plus its own event filter, and
- *   it is the reason `setTextInputEnabled()` is only bookkeeping here. It is on the module TODO
- *   list, not hidden.
- * - **No `XLookupString`.** Text is derived from the keysym by the shared table, because that is
- *   also what the XCB backend can do and one code path beats two that disagree about locales.
+ * - **XIM plus compose fallback.** When the session offers an input method, `XOpenIM`/`XCreateIC`
+ *   supplies pre-edit and committed text; otherwise `xkbcommon-compose` handles dead-key sequences
+ *   through the same `TextEditingEvent`/`TextEvent` pair.
  * - **No second connection.** Unlike the XCB backend, this one needs no extra display: Xlib *is*
  *   the connection.
+ * - **Text encoding** uses the shared `SphX11Keysyms.hpp` table for the character/keysym mapping
+ *   and `Xutf8LookupString` only while an XIM context owns the key.
  *
  * @note The header includes no Xlib header and holds no Xlib type. A `sepX11` window is the only
  *       thing in a translation unit that needs `<X11/Xlib.h>`, which keeps Xlib's `None`, `Bool`,
@@ -41,6 +41,8 @@
 struct _XDisplay;
 
 namespace Sph {
+
+class X11Clipboard;
 
 /**
  * @brief An X11 window driven through Xlib.
@@ -77,6 +79,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client size, as the server reports it. */
 	Extent clientSize() const override;
+	/** @brief The monitor-local scale (XRandR when available, otherwise `Xft.dpi`). */
+	WindowScale scale() const override;
 	/** @brief Asks the server to resize the client area. */
 	void resize(const Extent& size) override;
 	/** @brief Client origin, translated to root coordinates. */
@@ -98,11 +102,22 @@ public:
 	/** @brief Swaps in a 1x1 blank cursor, or restores the default one. */
 	void setCursorVisible(bool visible) override;
 	void setRelativePointerMode(bool enabled) override;
-	/** @brief Bookkeeping only: XIM composition is not wired up yet. */
 	/** @brief Toggles composition and moves the input-context focus with it. */
 	void setTextInputEnabled(bool enabled) override;
-	/** @brief True when an input method answered `XOpenIM` for this session. */
+	/** @brief True when XIM answered `XOpenIM` or a compose table is available. */
 	bool supportsTextComposition() const override;
+	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
+	void setOwner(Window* owner) override;
+	/** @brief The owner last set, or null. */
+	Window* owner() const override;
+	/** @brief Records modality and updates `_NET_WM_STATE_MODAL` on the native window. */
+	void setModal(bool modal) override;
+	/** @brief True while the window was asked to be modal. */
+	bool isModal() const override;
+	/** @brief The X11/XCB clipboard adapter for this window, created on first use. */
+	Clipboard* clipboard() override;
+	/** @brief Starts an XDND drag through the clipboard adapter. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */
@@ -117,6 +132,8 @@ private:
 	struct Impl;
 	/** @brief Display, atoms, event queues and pointer bookkeeping. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief Clipboard adapter; created lazily by @ref clipboard. */
+	std::unique_ptr<X11Clipboard> clipboard_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

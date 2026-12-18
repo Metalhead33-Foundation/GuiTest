@@ -167,6 +167,78 @@ MouseButton buttonFromName(std::string_view name, std::size_t line)
 				    + ": unknown mouse button `" + std::string(name) + "`");
 }
 
+/** @brief Maps a touch phase name, or throws naming the line. */
+TouchPhase touchPhaseFromName(std::string_view name, std::size_t line)
+{
+	if (name == "down" || name == "began" || name == "begin") {
+		return TouchPhase::Began;
+	}
+	if (name == "move" || name == "moved") {
+		return TouchPhase::Moved;
+	}
+	if (name == "up" || name == "ended" || name == "end") {
+		return TouchPhase::Ended;
+	}
+	if (name == "cancel" || name == "cancelled" || name == "canceled") {
+		return TouchPhase::Cancelled;
+	}
+	throw std::invalid_argument("input script line " + std::to_string(line)
+				    + ": unknown touch phase `" + std::string(name) + "`");
+}
+
+/** @brief Maps a gamepad button name, or throws naming the line. */
+GamepadButton gamepadButtonFromName(std::string_view name, std::size_t line)
+{
+	if (name == "a") return GamepadButton::A;
+	if (name == "b") return GamepadButton::B;
+	if (name == "x") return GamepadButton::X;
+	if (name == "y") return GamepadButton::Y;
+	if (name == "back" || name == "select") return GamepadButton::Back;
+	if (name == "start") return GamepadButton::Start;
+	if (name == "guide" || name == "home") return GamepadButton::Guide;
+	if (name == "lstick" || name == "leftstick") return GamepadButton::LeftStick;
+	if (name == "rstick" || name == "rightstick") return GamepadButton::RightStick;
+	if (name == "lb" || name == "leftshoulder" || name == "l1") {
+		return GamepadButton::LeftShoulder;
+	}
+	if (name == "rb" || name == "rightshoulder" || name == "r1") {
+		return GamepadButton::RightShoulder;
+	}
+	if (name == "up" || name == "dpadup") return GamepadButton::DpadUp;
+	if (name == "down" || name == "dpaddown") return GamepadButton::DpadDown;
+	if (name == "left" || name == "dpadleft") return GamepadButton::DpadLeft;
+	if (name == "right" || name == "dpadright") return GamepadButton::DpadRight;
+	throw std::invalid_argument("input script line " + std::to_string(line)
+				    + ": unknown gamepad button `" + std::string(name) + "`");
+}
+
+/** @brief Maps a gamepad axis name, or throws naming the line. */
+GamepadAxis gamepadAxisFromName(std::string_view name, std::size_t line)
+{
+	if (name == "lx" || name == "leftx") return GamepadAxis::LeftX;
+	if (name == "ly" || name == "lefty") return GamepadAxis::LeftY;
+	if (name == "rx" || name == "rightx") return GamepadAxis::RightX;
+	if (name == "ry" || name == "righty") return GamepadAxis::RightY;
+	if (name == "lt" || name == "lefttrigger") return GamepadAxis::LeftTrigger;
+	if (name == "rt" || name == "righttrigger") return GamepadAxis::RightTrigger;
+	throw std::invalid_argument("input script line " + std::to_string(line)
+				    + ": unknown gamepad axis `" + std::string(name) + "`");
+}
+
+/** @brief Maps a gesture kind name, or throws naming the line. */
+GestureKind gestureKindFromName(std::string_view name, std::size_t line)
+{
+	if (name == "tap") return GestureKind::Tap;
+	if (name == "doubletap" || name == "double_tap") return GestureKind::DoubleTap;
+	if (name == "longpress" || name == "long_press") return GestureKind::LongPress;
+	if (name == "pan") return GestureKind::Pan;
+	if (name == "pinch") return GestureKind::Pinch;
+	if (name == "rotate") return GestureKind::Rotate;
+	if (name == "swipe") return GestureKind::Swipe;
+	throw std::invalid_argument("input script line " + std::to_string(line)
+				    + ": unknown gesture `" + std::string(name) + "`");
+}
+
 /** @brief One word of a line, and whether it came from a quoted string. */
 struct Token {
 	/** @brief The text, with escapes already resolved. */
@@ -268,6 +340,28 @@ float asFloat(const Token& token, std::size_t line)
 				    + "` is not a number");
 }
 
+/** @brief Parses a `+`-separated list of drag effects, or throws naming the line. */
+DragDropEffects effectsFromToken(const Token& token, std::size_t line)
+{
+	DragDropEffects effects = 0;
+	std::string_view remaining = token.text;
+	while (!remaining.empty()) {
+		const std::size_t plus = remaining.find('+');
+		const std::string_view part = remaining.substr(0, plus);
+		DragDropEffect effect = DragDropEffect::None;
+		if (!parseDragDropEffect(part, effect)) {
+			throw std::invalid_argument("input script line " + std::to_string(line) + ": `"
+						    + std::string(part) + "` is not a drag effect");
+		}
+		effects = static_cast<DragDropEffects>(effects | static_cast<DragDropEffects>(effect));
+		if (plus == std::string_view::npos) {
+			break;
+		}
+		remaining = remaining.substr(plus + 1);
+	}
+	return effects;
+}
+
 }
 
 InputScript InputScript::parse(std::string_view text)
@@ -339,7 +433,39 @@ InputScript InputScript::parse(std::string_view text)
 				step.event.kind = EventKind::TextEditing;
 				std::memcpy(step.event.textEditing.text, bytes.data(), bytes.size());
 				step.event.textEditing.length = static_cast<std::uint8_t>(bytes.size());
+				// Optional pre-edit caret in bytes; a script has no IME, so omitting it keeps the
+				// default `-1` ("the system reports none").
+				if (tokens.size() >= 3) {
+					step.event.textEditing.cursor = asInt(tokens[2], lineNumber);
+				}
 			}
+		} else if (command == "dragenter" || command == "dragover" || command == "drop") {
+			requireTokens(tokens, 4, lineNumber);
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = command == "dragenter" ? EventKind::DragEnter
+				: (command == "dragover" ? EventKind::DragOver : EventKind::Drop);
+			step.event.drag.x = asInt(tokens[1], lineNumber);
+			step.event.drag.y = asInt(tokens[2], lineNumber);
+			step.event.drag.allowed = effectsFromToken(tokens[3], lineNumber);
+			if (tokens.size() >= 5) {
+				step.event.drag.proposed = effectsFromToken(tokens[4], lineNumber);
+			}
+		} else if (command == "dragleave") {
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::DragLeave;
+		} else if (command == "language") {
+			requireTokens(tokens, 2, lineNumber);
+			const std::string& tag = tokens[1].text;
+			if (tag.size() > maxLanguageBytes) {
+				throw std::invalid_argument("input script line " + std::to_string(lineNumber)
+					+ ": language tag does not fit in "
+					+ std::to_string(maxLanguageBytes) + " bytes");
+			}
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::Window;
+			step.event.window.kind = WindowEventKind::InputLanguageChanged;
+			std::memcpy(step.event.window.language.language, tag.data(), tag.size());
+			step.event.window.language.length = static_cast<std::uint8_t>(tag.size());
 		} else if (command == "move") {
 			requireTokens(tokens, 3, lineNumber);
 			step.kind = InputStep::Kind::Event;
@@ -369,6 +495,77 @@ InputScript InputScript::parse(std::string_view text)
 			step.event.kind = EventKind::MouseWheel;
 			step.event.mouseWheel.deltaX = asFloat(tokens[1], lineNumber);
 			step.event.mouseWheel.deltaY = asFloat(tokens[2], lineNumber);
+		} else if (command == "touch") {
+			requireTokens(tokens, 5, lineNumber);
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::Touch;
+			step.event.touch.phase = touchPhaseFromName(tokens[1].text, lineNumber);
+			step.event.touch.id = static_cast<std::uint32_t>(asInt(tokens[2], lineNumber));
+			step.event.touch.x = asInt(tokens[3], lineNumber);
+			step.event.touch.y = asInt(tokens[4], lineNumber);
+			if (tokens.size() >= 6) {
+				step.event.touch.pressure = asFloat(tokens[5], lineNumber);
+			}
+		} else if (command == "gamepad") {
+			requireTokens(tokens, 4, lineNumber);
+			step.kind = InputStep::Kind::Event;
+			if (tokens[1].text == "button") {
+				step.event.kind = EventKind::GamepadButton;
+				step.event.gamepadButton.button =
+					gamepadButtonFromName(tokens[2].text, lineNumber);
+				if (tokens[3].text == "up" || tokens[3].text == "release") {
+					step.event.gamepadButton.pressed = false;
+				} else if (tokens[3].text == "down"
+					   || tokens[3].text == "press") {
+					step.event.gamepadButton.pressed = true;
+				} else {
+					throw std::invalid_argument(
+						"input script line " + std::to_string(lineNumber)
+						+ ": expected `down` or `up`, got `"
+						+ tokens[3].text + "`");
+				}
+				if (tokens.size() >= 5) {
+					step.event.gamepadButton.pad =
+						static_cast<std::uint32_t>(
+							asInt(tokens[4], lineNumber));
+				}
+			} else if (tokens[1].text == "axis") {
+				step.event.kind = EventKind::GamepadAxis;
+				step.event.gamepadAxis.axis =
+					gamepadAxisFromName(tokens[2].text, lineNumber);
+				step.event.gamepadAxis.value = asFloat(tokens[3], lineNumber);
+				if (tokens.size() >= 5) {
+					step.event.gamepadAxis.pad =
+						static_cast<std::uint32_t>(
+							asInt(tokens[4], lineNumber));
+				}
+			} else {
+				throw std::invalid_argument(
+					"input script line " + std::to_string(lineNumber)
+					+ ": expected `button` or `axis`, got `"
+					+ tokens[1].text + "`");
+			}
+		} else if (command == "gesture") {
+			requireTokens(tokens, 4, lineNumber);
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::Gesture;
+			step.event.gesture.kind = gestureKindFromName(tokens[1].text, lineNumber);
+			step.event.gesture.x = asInt(tokens[2], lineNumber);
+			step.event.gesture.y = asInt(tokens[3], lineNumber);
+			if (step.event.gesture.kind == GestureKind::Pan
+			    || step.event.gesture.kind == GestureKind::Swipe) {
+				requireTokens(tokens, 6, lineNumber);
+				step.event.gesture.deltaX = asFloat(tokens[4], lineNumber);
+				step.event.gesture.deltaY = asFloat(tokens[5], lineNumber);
+			} else if (step.event.gesture.kind == GestureKind::Pinch) {
+				requireTokens(tokens, 5, lineNumber);
+				step.event.gesture.scale = asFloat(tokens[4], lineNumber);
+				step.event.gesture.fingers = 2;
+			} else if (step.event.gesture.kind == GestureKind::Rotate) {
+				requireTokens(tokens, 5, lineNumber);
+				step.event.gesture.rotation = asFloat(tokens[4], lineNumber);
+				step.event.gesture.fingers = 2;
+			}
 		} else if (command == "resize") {
 			requireTokens(tokens, 3, lineNumber);
 			step.kind = InputStep::Kind::Resize;

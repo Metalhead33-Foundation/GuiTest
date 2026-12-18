@@ -4,17 +4,10 @@
  * @file LteGuiRenderer.hpp
  * @brief The GUI draw-command vocabulary and the renderer interface Lotte expects.
  *
- * Salvaged from `GUI/MhGuiRenderer.hpp` and
- * `GFX/Advanced/MhHardwareAcceleratedGuiRenderer.{hpp,cpp}` on the
- * `NewBeginning` branch. Both were an abstract `Renderer` with one `render()`
- * overload per primitive plus a `flush()`, and both were implemented by batching
- * geometry per (pipeline, texture) and flushing when that state changed.
- *
- * What is salvaged: the primitive vocabulary (widgets produce these, so it is a
- * useful contract) and the batching *policy* documented below.
- *
- * What is not salvaged: the implementation. That version hard-coded four cache
- * members, a `lastRenderType`/`lastTexture` state machine, and a
+ * The primitive vocabulary is the contract (widgets produce these), and the
+ * batching *policy* is documented below. What is deliberately absent is the
+ * implementation: it hard-coded four cache members, a
+ * `lastRenderType`/`lastTexture` state machine, and a
  * `uintptr_t texturePtr` that it `reinterpret_cast` to a texture object - which
  * both hid the type and made the renderer impossible to use without also having
  * its exact texture class. The reusable pieces live in
@@ -158,6 +151,26 @@ struct GradientTexturedQuad {
 };
 
 /**
+ * @brief Textured quad with four arbitrary corner positions.
+ *
+ * An image placed at an angle cannot be expressed by the axis-aligned quads: the needle and
+ * ticks of a dial are the first users. Corners are ordered top-left, top-right, bottom-left,
+ * bottom-right as the source image would present them.
+ */
+struct ColouredTexturedQuadCorners {
+	/** @brief Corner positions in pixels, in TL/TR/BL/BR order. */
+	glm::fvec2 position[4] = { glm::fvec2(0.0f), glm::fvec2(0.0f), glm::fvec2(0.0f),
+		glm::fvec2(0.0f) };
+	/** @brief Corner UVs in the same order. */
+	glm::fvec2 uv[4] = { glm::fvec2(0.0f, 0.0f), glm::fvec2(1.0f, 0.0f),
+		glm::fvec2(0.0f, 1.0f), glm::fvec2(1.0f, 1.0f) };
+	/** @brief Texture to sample. */
+	GuiTextureBinding binding;
+	/** @brief Tint applied to every corner. */
+	glm::fvec4 colour = glm::fvec4(1.0f);
+};
+
+/**
  * @brief Interface a GUI renderer must implement.
  *
  * Implementations may record into a Kaldi command buffer, may defer to a
@@ -188,6 +201,13 @@ public:
 	virtual void render(const ColouredTexturedQuad& target) = 0;
 	/** @brief Submits a corner-tinted textured quad. */
 	virtual void render(const GradientTexturedQuad& target) = 0;
+	/**
+	 * @brief Submits a textured quad with arbitrary corners.
+	 *
+	 * The default is a no-op so existing recording renderers stay source-compatible; a renderer
+	 * that draws angled sprites overrides it.
+	 */
+	virtual void render(const ColouredTexturedQuadCorners& target) { (void)target; }
 
 	/// @name Clipping
 	///@{

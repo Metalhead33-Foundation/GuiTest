@@ -20,7 +20,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <functional>
 #include <memory>
 #include <string>

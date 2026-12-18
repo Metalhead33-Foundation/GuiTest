@@ -27,6 +27,8 @@
 
 namespace Sph {
 
+class Win32Clipboard;
+
 /** @brief A window driven by the Win32 message loop. */
 class MH_SEPHA_API Win32Window final : public Window
 {
@@ -56,6 +58,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client area size, from `GetClientRect`. */
 	Extent clientSize() const override;
+	/** @brief The window's DPI over 96, and the text multiplier the host last set. */
+	WindowScale scale() const override;
 	/** @brief Resizes the client area with `SetWindowPos`. */
 	void resize(const Extent& size) override;
 	/** @brief Client origin in screen coordinates. */
@@ -80,6 +84,16 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief The Win32 clipboard adapter, created on first use. */
+	Clipboard* clipboard() override;
+	/** @brief Runs an OLE `DoDragDrop` drag of @p payload. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
+	/** @brief Sets or clears `GWLP_HWNDPARENT`. */
+	void setOwner(Window* owner) override;
+	Window* owner() const override;
+	/** @brief Disables the owner while modal through `EnableWindow`. */
+	void setModal(bool modal) override;
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Pumps the message queue and translates one message. */
@@ -94,6 +108,8 @@ private:
 	struct Impl;
 	/** @brief `HWND`, `HINSTANCE`, the saved windowed rect and the translated-event queue. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief Clipboard adapter; created lazily by @ref clipboard. */
+	std::unique_ptr<Win32Clipboard> clipboard_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

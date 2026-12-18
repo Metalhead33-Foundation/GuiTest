@@ -274,5 +274,20 @@ void Label::timedUpdate(float deltaSeconds)
 	}
 }
 
+AccessibleRole Label::accessibleRole() const noexcept
+{
+	return AccessibleRole::Label;
+}
+
+AccessibleInfo Label::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	if (contentKind == LabelContent::Text) {
+		info.name = labelText;
+	}
+	return info;
+}
+
 } // namespace Gui
 } // namespace Lotte

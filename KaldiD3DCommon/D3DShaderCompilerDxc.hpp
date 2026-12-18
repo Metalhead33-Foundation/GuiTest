@@ -119,6 +119,8 @@ inline const char* profileFor(std::string_view profile) noexcept
 	if (profile.rfind("hs_", 0) == 0) return "hs_6_0";
 	if (profile.rfind("ds_", 0) == 0) return "ds_6_0";
 	if (profile.rfind("cs_", 0) == 0) return "cs_6_0";
+	if (profile.rfind("ms_", 0) == 0) return "ms_6_5";
+	if (profile.rfind("as_", 0) == 0) return "as_6_5";
 	return "vs_6_0";
 }
 

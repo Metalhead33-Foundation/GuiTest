@@ -1,6 +1,6 @@
 #include "EuphNoise.hpp"
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>

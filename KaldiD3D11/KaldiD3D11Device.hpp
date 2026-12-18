@@ -18,9 +18,9 @@
  * `processCommandQueue()` runs the commands on `D3D11::CommandExecutor`, which owns the handle
  * registries and translates the whole `Kld::Opcode` vocabulary onto the immediate context.
  *
- * @note **Not validated.** `KaldiD3D11.pro` compiles the Direct3D translation
- * units inside a `win32` scope, so none of this can be built or run on this
- * repository's Linux host.
+ * @note `KaldiD3D11.pro` compiles the Direct3D translation units inside a `win32`
+ * scope; on this Linux host they are compiled and exercised through DXVK Native as
+ * described in `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"

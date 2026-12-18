@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "waitScene": true
+    },
+    {
+      "wait": 2
+    },
+    {
+      "frame": "hiz_trace"
+    },
+    {
+      "quit": true
+    }
+  ]
+}

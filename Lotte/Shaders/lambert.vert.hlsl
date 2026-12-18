@@ -16,21 +16,33 @@
 [[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
+    column_major float4x4 lightViewProjection1;
+    column_major float4x4 lightViewProjection2;
     float4 lightDirection;
     float4 lightColour;
     float4 ambient;
     float4 cameraPosition;
     float4 shadowParameters; // x enabled, y one texel, z normal bias, w slope bias
+    float4 shadowCascadeSplits;
+    column_major float4x4 spotViewProjection;
+    float4 spotShadowParameters;
+    float4 fogParameters;
+    float4 environmentParameters;
+    column_major float4x4 pointViewProjection[6];
+    float4 pointShadowParameters;
+    float4 alphaTestParameters;
+    float4 worldOrigin; // xyz floating-origin translation added back to local positions
 };
 
 struct VsInput {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
-    [[vk::location(2)]] float4 colour : COLOR0;
-    // The surface's base-colour coordinates. A mesh without them binds nothing here and the
-    // attribute reads (0, 0), which samples the pass's 1x1 white fallback - the same optional-
-    // binding rule the shadow map follows, so one shader serves textured and untextured draws.
-    [[vk::location(3)]] float2 uv : TEXCOORD0;
+    [[vk::location(2)]] float4 tangent : TANGENT;
+    [[vk::location(3)]] float4 colour : COLOR0;
+    // The surface's texture coordinates. The material maps all use set 0 today; the per-map
+    // transform remains a material uniform so a single layout serves every map.
+    [[vk::location(4)]] float2 uv : TEXCOORD0;
+    [[vk::location(5)]] float2 uv1 : TEXCOORD1;
 };
 
 struct VsOutput {
@@ -39,17 +51,22 @@ struct VsOutput {
     [[vk::location(1)]] float4 colour : COLOR0;
     [[vk::location(2)]] float3 worldPosition : TEXCOORD2;
     [[vk::location(3)]] float2 uv : TEXCOORD0;
+    [[vk::location(4)]] float4 tangent : TANGENT;
+    [[vk::location(5)]] float2 uv1 : TEXCOORD1;
 };
 
 VsOutput main(VsInput input) {
     VsOutput output;
     // The camera's projection is already adapted to the backend's clip space and depth range
     // (`Gfx::Camera`), so clip space is `viewProjection * position` and nothing else.
-    output.position = mul(viewProjection, float4(input.position, 1.0));
+    const float3 world = input.position + worldOrigin.xyz;
+    output.position = mul(viewProjection, float4(world, 1.0));
     output.normal = input.normal;
     output.colour = input.colour;
-    output.worldPosition = input.position;
+    output.worldPosition = world;
     output.uv = input.uv;
+    output.uv1 = input.uv1;
+    output.tangent = input.tangent;
     return output;
 }
 

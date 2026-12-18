@@ -73,7 +73,7 @@
 #include <Lotte/Gui/Controls/LteLabel.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <string>
@@ -227,6 +227,16 @@ public:
 	ThemeElement themeElement() const noexcept { return themedElement; }
 	/** @brief Draws through a theme; null restores @ref buttonStyle. */
 	void setTheme(const Theme* theme, ThemeElement element = ThemeElement::Button) noexcept;
+	///@}
+
+	/// @name Accessibility
+	///@{
+	/** @brief CheckBox when checkable, else Button; RadioButton overrides it. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Caption as name, check state; Toggle when checkable, else Activate. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Activate and Toggle go through @ref activate(). */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
 	///@}
 
 	/// @name Widget

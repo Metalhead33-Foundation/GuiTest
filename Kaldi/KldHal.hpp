@@ -22,11 +22,11 @@ namespace Kld {
  */
 struct HalVersion {
 	/** @brief Incompatible contract generation. */
-	uint16_t major;
+	uint16_t major = 0;
 	/** @brief Backward-compatible contract extension level. */
-	uint16_t minor;
+	uint16_t minor = 0;
 	/** @brief Clarification or bug-fix revision. */
-	uint16_t patch;
+	uint16_t patch = 0;
 };
 
 /** @brief Version tag for the first stable Kaldi graphics HAL contract. */
@@ -123,55 +123,55 @@ enum class ClipSpaceYAxis : uint8_t {
  */
 struct HalCapabilities {
 	/** @brief HAL contract version implemented by the backend. */
-	HalVersion version;
+	HalVersion version = KaldiHalVersion1_0;
 	/** @brief Maximum supported 1D texture width in texels. */
-	uint32_t maxTexture1DSize;
+	uint32_t maxTexture1DSize = 0;
 	/** @brief Maximum supported 2D texture width or height in texels. */
-	uint32_t maxTexture2DSize;
+	uint32_t maxTexture2DSize = 0;
 	/** @brief Maximum supported 3D texture width, height, or depth in texels. */
-	uint32_t maxTexture3DSize;
+	uint32_t maxTexture3DSize = 0;
 	/** @brief Maximum supported layers in a 2D texture array. */
-	uint32_t maxTextureArrayLayers;
+	uint32_t maxTextureArrayLayers = 0;
 	/** @brief Maximum supported cube-map face size in texels. */
-	uint32_t maxCubeMapSize;
+	uint32_t maxCubeMapSize = 0;
 	/** @brief Maximum supported sample count for multisampled images. */
-	uint32_t maxSamples;
+	uint32_t maxSamples = 0;
 	/** @brief Maximum color attachments usable in a framebuffer/render pass. */
-	uint32_t maxColorAttachments;
+	uint32_t maxColorAttachments = 0;
 	/** @brief Maximum vertex attributes in a vertex descriptor. */
-	uint32_t maxVertexAttributes;
+	uint32_t maxVertexAttributes = 0;
 	/** @brief Maximum concurrently bound vertex buffers. */
-	uint32_t maxVertexBuffers;
+	uint32_t maxVertexBuffers = 0;
 	/** @brief Maximum sampled texture binding slots. */
-	uint32_t maxSampledTextureBindings;
+	uint32_t maxSampledTextureBindings = 0;
 	/** @brief Maximum sampler binding slots. */
-	uint32_t maxSamplerBindings;
+	uint32_t maxSamplerBindings = 0;
 	/** @brief Maximum uniform buffer binding slots. */
-	uint32_t maxUniformBufferBindings;
+	uint32_t maxUniformBufferBindings = 0;
 	/** @brief Maximum storage buffer binding slots. */
-	uint32_t maxStorageBufferBindings;
+	uint32_t maxStorageBufferBindings = 0;
 	/** @brief Maximum storage image binding slots. */
-	uint32_t maxStorageImageBindings;
+	uint32_t maxStorageImageBindings = 0;
 	/** @brief Maximum frames the backend may keep in flight. */
-/** @brief Compressed texture families the device can sample, as bits of @ref CompressedFormat. */
-	uint32_t compressedFormats;
-	uint32_t maxFramesInFlight;
+	uint32_t maxFramesInFlight = 0;
+	/** @brief Compressed texture families the device can sample, as bits of @ref CompressedFormat. */
+	uint32_t compressedFormats = 0;
 	/** @brief True when compute pipelines and dispatch commands are supported. */
-	bool supportsCompute;
+	bool supportsCompute = false;
 	/** @brief True when indirect draw and dispatch commands are supported. */
-	bool supportsIndirectDraw;
+	bool supportsIndirectDraw = false;
 	/** @brief True when timestamp and occlusion query-pool operations are supported. */
-	bool supportsQueries;
+	bool supportsQueries = false;
 	/** @brief True when debug labels and markers are consumed by the backend. */
-	bool supportsDebugLabels;
+	bool supportsDebugLabels = false;
 	/** @brief True when compressed texture payload commands are supported. */
-	bool supportsTextureCompression;
+	bool supportsTextureCompression = false;
 	/** @brief True when buffer/image/query readback callbacks are supported. */
-	bool supportsReadback;
+	bool supportsReadback = false;
 	/** @brief True when storage buffer and storage image bindings are supported. */
-	bool supportsStorageResources;
+	bool supportsStorageResources = false;
 	/** @brief True when multisampled image resolve commands are supported. */
-	bool supportsMultisampleResolve;
+	bool supportsMultisampleResolve = false;
 	/**
 	 * @brief True when explicit swapchain objects (HAL 1.1) are honoured.
 	 *
@@ -182,7 +182,7 @@ struct HalCapabilities {
 	 * @ref SwapchainAcquireInfo reports a usable framebuffer handle, so an
 	 * acquire callback is enough to start drawing into the acquired image.
 	 */
-	bool supportsExplicitSwapchains;
+	bool supportsExplicitSwapchains = false;
 	/**
 	 * @brief Direction of the positive y axis in clip space (HAL 1.2).
 	 *
@@ -191,7 +191,7 @@ struct HalCapabilities {
 	 * pre-1.2 assumption. Vulkan backends report @ref ClipSpaceYAxis::Down; see
 	 * @ref ClipSpaceYAxis for why a renderer must not hard-code either value.
 	 */
-	ClipSpaceYAxis clipSpaceYAxis;
+	ClipSpaceYAxis clipSpaceYAxis = ClipSpaceYAxis::Up;
 	/**
 	 * @brief True when patch-list draws run a hull/domain tessellator.
 	 *
@@ -201,7 +201,7 @@ struct HalCapabilities {
 	 * every Direct3D feature level from 11_0 up has them - so a backend that cannot promise the
 	 * stages answers `HalStatus`Code::UnsupportedBaseline during initialization instead.
 	 */
-	bool supportsTessellation;
+	bool supportsTessellation = false;
 };
 
 /**
@@ -228,9 +228,9 @@ inline constexpr uint32_t kDefaultMaxFramesInFlight = 3;
  */
 inline constexpr HalCapabilities halCapabilitiesNone() noexcept
 {
-	HalCapabilities capabilities{};
-	capabilities.version = KaldiHalVersion1_0;
-	return capabilities;
+	// Every field has a portable zero/false fallback initializer, so both `HalCapabilities caps;`
+	// and `HalCapabilities caps{};` report "not usable" rather than leaving a limit uninitialized.
+	return HalCapabilities {};
 }
 
 /** @brief Portable status code returned by backend initialization/submission. */

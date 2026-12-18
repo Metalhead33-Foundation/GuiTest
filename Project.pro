@@ -16,9 +16,9 @@ Euphemy.depends = Elvavena
 # Lotte links no compiler: its shaders are embedded by ShaderGen at build time.
 Lotte.depends = ShaderGen Elvavena Euphemy Kaldi
 Haruka.depends = Elvavena Euphemy
-# Sepha takes exactly one thing from Kaldi - the `Kld::SystemWindowInfo` header - so the
-# dependency is an include path, not a library. It links nothing else of ours.
-Sepha.depends = Kaldi
+# Sepha uses Elvavena/Euphemy's shared string, file and memory helpers; Kaldi is included
+# header-only (`KldNativeWindow.hpp`) and is not a link dependency.
+Sepha.depends = Elvavena Euphemy
 
 # UnitTests is the automated (Catch2) suite; Sandbox is the manual playground.
 # UnitTests also links the KaldiVK stub to exercise VkUtil's format tables.

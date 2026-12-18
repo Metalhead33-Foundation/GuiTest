@@ -1,7 +1,10 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
+#include <Lotte/GFX/LteSkinPalette.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -28,9 +31,17 @@ void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& desc
 	const glm::fvec3 up = std::abs(glm::dot(direction, glm::fvec3(0.0f, 1.0f, 0.0f))) > 0.99f
 		? glm::fvec3(0.0f, 0.0f, 1.0f)
 		: glm::fvec3(0.0f, 1.0f, 0.0f);
-	const glm::fvec3 eye = desc.centre - direction * desc.distance;
-	viewProjection = glm::ortho(-desc.radius, desc.radius, -desc.radius, desc.radius,
-								desc.nearPlane, desc.farPlane) *
+	// `lightDirection` points towards the light, so the camera sits on the light side looking back
+	// through the centre. Putting it on the opposite side reverses the depth axis and makes a
+	// caster between the light and a receiver look like it is behind the receiver.
+	// Canonical Lotte depth is `[0, 1]` (`RH_ZO`): the GL backend rewrites clip Z to OpenGL's
+	// `[-1, 1]` inside the vertex shader (`GlSpirvShader` fixupClipspace), while the depth
+	// attachment hardware and the fragment lookup both use `[0, 1]`. A `glm::ortho` matrix is
+	// already `[-1, 1]` and is therefore rewritten twice, making most of the interior compare as
+	// shadowed on OpenGL.
+	const glm::fvec3 eye = desc.centre + direction * desc.distance;
+	viewProjection = glm::orthoRH_ZO(-desc.radius, desc.radius, -desc.radius, desc.radius,
+								  desc.nearPlane, desc.farPlane) *
 					 glm::lookAt(eye, desc.centre, up);
 }
 
@@ -66,7 +77,8 @@ glm::fvec4 DirectionalShadowMap::shadowCoordinate(const glm::fvec3& world) const
 		return glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f);
 	}
 	const glm::fvec3 ndc = glm::fvec3(clip) / clip.w;
-	return glm::fvec4(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f, ndc.z * 0.5f + 0.5f, clip.w);
+	// `-ZO` projection: ndc.z is already the normalized `[0, 1]` depth the attachment stores.
+	return glm::fvec4(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f, ndc.z, clip.w);
 }
 
 float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) const noexcept
@@ -86,22 +98,187 @@ float DirectionalShadowMap::visibility(const glm::fvec3& world, float nDotL) con
 					   std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
 	const float receiver = coordinate.z - bias;
 	const float texel = 1.0f / float(desc.resolution);
-	unsigned lit = 0;
-	for (int y = -1; y <= 1; ++y) {
-		for (int x = -1; x <= 1; ++x) {
-			const float sample = depthAt(coordinate.x + float(x) * texel,
-										 coordinate.y + float(y) * texel);
-			if (receiver <= sample) {
-				++lit;
-			}
+	// Bilinear-weighted 2x2 PCF: weight the four nearest texels by the receiver's sub-texel
+	// position, matching the fragment shader so visibility varies continuously across texel
+	// boundaries instead of stepping through the 3x3 nearest grid's discrete taps.
+	const float maxIndex = float(desc.resolution) - 1.0f;
+	const float positionX = std::clamp(coordinate.x / texel - 0.5f, 0.0f, maxIndex);
+	const float positionY = std::clamp(coordinate.y / texel - 0.5f, 0.0f, maxIndex);
+	const int baseX = static_cast<int>(std::floor(positionX));
+	const int baseY = static_cast<int>(std::floor(positionY));
+	const float blendX = positionX - float(baseX);
+	const float blendY = positionY - float(baseY);
+	float lit = 0.0f;
+	for (int y = 0; y < 2; ++y) {
+		for (int x = 0; x < 2; ++x) {
+			const float sample = depthAt((float(baseX + x) + 0.5f) * texel,
+				(float(baseY + y) + 0.5f) * texel);
+			const float weightX = x == 0 ? 1.0f - blendX : blendX;
+			const float weightY = y == 0 ? 1.0f - blendY : blendY;
+			if (receiver <= sample)
+				lit += weightX * weightY;
 		}
 	}
-	return float(lit) / 9.0f;
+	return lit;
+}
+
+float DirectionalShadowMap::visibilityPcss(const glm::fvec3& world, float nDotL,
+					   const PcssSettings& settings) const noexcept
+{
+	if (depth.empty()) return 1.0f;
+	const glm::fvec4 coordinate = shadowCoordinate(world);
+	if (coordinate.w <= 0.0f || coordinate.x < 0.0f || coordinate.x > 1.0f
+	    || coordinate.y < 0.0f || coordinate.y > 1.0f || coordinate.z < 0.0f
+	    || coordinate.z > 1.0f) {
+		return 1.0f;
+	}
+	const float bias = std::max(desc.normalBias, 0.0f)
+		+ std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
+	const float receiver = coordinate.z - bias;
+	const std::uint32_t samples = std::clamp<std::uint32_t>(settings.samples, 1u, 64u);
+	const float searchRadius = std::max(settings.blockerSearchRadius, 0.0f);
+	const float maxPenumbra = std::max(settings.maxPenumbra, 0.0f);
+	const float lightSize = std::max(settings.lightSize, 0.0f);
+	float blockerSum = 0.0f;
+	std::uint32_t blockerCount = 0;
+	const auto spiralOffset = [samples](std::uint32_t index, float radius) {
+		const float angle = float(index) * 2.39996323f;
+		const float distance = radius * std::sqrt((float(index) + 0.5f) / float(samples));
+		return glm::fvec2(std::cos(angle), std::sin(angle)) * distance;
+	};
+	for (std::uint32_t i = 0; i < samples; ++i) {
+		const glm::fvec2 offset = spiralOffset(i, searchRadius);
+		const float sample = depthAt(std::clamp(coordinate.x + offset.x, 0.0f, 1.0f),
+					     std::clamp(coordinate.y + offset.y, 0.0f, 1.0f));
+		if (sample < receiver) {
+			blockerSum += sample;
+			++blockerCount;
+		}
+	}
+	if (blockerCount == 0u) return 1.0f;
+	const float averageBlocker = blockerSum / float(blockerCount);
+	const float penumbra = std::min(maxPenumbra,
+		lightSize * std::max(receiver - averageBlocker, 0.0f)
+		/ std::max(averageBlocker, 1e-4f));
+	float lit = 0.0f;
+	for (std::uint32_t i = 0; i < samples; ++i) {
+		const glm::fvec2 offset = spiralOffset(i, penumbra);
+		const float sample = depthAt(std::clamp(coordinate.x + offset.x, 0.0f, 1.0f),
+					     std::clamp(coordinate.y + offset.y, 0.0f, 1.0f));
+		if (receiver <= sample) lit += 1.0f;
+	}
+	return lit / float(samples);
+}
+
+float DirectionalShadowMap::visibilityVsm(const glm::fvec3& world, float nDotL,
+					  const VsmSettings& settings) const noexcept
+{
+	if (depth.empty()) return 1.0f;
+	const glm::fvec4 coordinate = shadowCoordinate(world);
+	if (coordinate.w <= 0.0f || coordinate.x < 0.0f || coordinate.x > 1.0f
+	    || coordinate.y < 0.0f || coordinate.y > 1.0f || coordinate.z < 0.0f
+	    || coordinate.z > 1.0f) {
+		return 1.0f;
+	}
+	const float bias = std::max(desc.normalBias, 0.0f)
+		+ std::max(desc.slopeBias, 0.0f) * (1.0f - std::clamp(nDotL, 0.0f, 1.0f));
+	const float receiver = coordinate.z - bias;
+	const float texel = 1.0f / float(desc.resolution);
+	float sum = 0.0f;
+	float squareSum = 0.0f;
+	std::uint32_t count = 0;
+	for (int y = -1; y <= 1; ++y) {
+		for (int x = -1; x <= 1; ++x) {
+			const float sample = depthAt(std::clamp(coordinate.x + float(x) * texel, 0.0f, 1.0f),
+						     std::clamp(coordinate.y + float(y) * texel, 0.0f, 1.0f));
+			sum += sample;
+			squareSum += sample * sample;
+			++count;
+		}
+	}
+	const float mean = sum / float(count);
+	const float variance = std::max(squareSum / float(count) - mean * mean,
+					std::max(settings.minVariance, 1e-8f));
+	if (receiver <= mean) return 1.0f;
+	const float delta = receiver - mean;
+	const float pMax = variance / (variance + delta * delta);
+	const float bleed = std::clamp(settings.lightBleedReduction, 0.0f, 0.9f);
+	const float p = (pMax - bleed) / std::max(1.0f - bleed, 1e-4f);
+	return std::clamp(p, 0.0f, 1.0f);
+}
+
+void SpotShadowMap::configure(const SpotShadowMapDescription& description)
+{
+	desc = description;
+	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
+	desc.nearPlane = std::max(desc.nearPlane, 0.001f);
+	desc.farPlane = std::max(desc.farPlane, desc.nearPlane + 0.001f);
+	const glm::vec3 direction = glm::length(desc.direction) > 1e-6f
+		? glm::normalize(desc.direction) : glm::vec3(0.0f, -1.0f, 0.0f);
+	const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.99f
+		? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+	const float halfAngle = std::acos(std::clamp(desc.outerConeCosine, -1.0f, 1.0f));
+	const float fov = std::max(2.0f * halfAngle, 0.01f);
+	viewProjection = glm::perspectiveRH_ZO(fov, 1.0f, desc.nearPlane, desc.farPlane) *
+		glm::lookAt(desc.position, desc.position + direction, up);
+	valid_ = true;
+}
+
+void SpotShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
+{
+	frame.spotViewProjection = viewProjection;
+	frame.spotShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
+		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
+		std::max(desc.normalBias, 0.0f), float(lightIndex));
+}
+
+void PointShadowMap::configure(const PointShadowMapDescription& description)
+{
+	desc = description;
+	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
+	desc.range = std::max(desc.range, 0.01f);
+	desc.nearPlane = std::max(desc.nearPlane, 0.001f);
+	const std::array<glm::fvec3, 6> directions {
+		glm::fvec3(1.0f, 0.0f, 0.0f), glm::fvec3(-1.0f, 0.0f, 0.0f),
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, -1.0f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 1.0f), glm::fvec3(0.0f, 0.0f, -1.0f),
+	};
+	const std::array<glm::fvec3, 6> ups {
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, 1.0f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, -1.0f), glm::fvec3(0.0f, 0.0f, 1.0f),
+		glm::fvec3(0.0f, 1.0f, 0.0f), glm::fvec3(0.0f, 1.0f, 0.0f),
+	};
+	const glm::mat4 projection = glm::perspectiveRH_ZO(
+		glm::radians(90.0f), 1.0f, desc.nearPlane, desc.range);
+	for (std::size_t face = 0; face < 6; ++face) {
+		viewProjections[face] = projection *
+			glm::lookAt(desc.position, desc.position + directions[face], ups[face]);
+	}
+	valid_ = true;
+}
+
+void PointShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
+{
+	frame.pointViewProjection = viewProjections;
+	frame.pointShadowParameters = glm::fvec4(valid_ ? 1.0f : 0.0f,
+		valid_ ? 1.0f / float(desc.resolution) : 1.0f,
+		std::max(desc.normalBias, 0.0f), float(lightIndex));
 }
 
 void DirectionalShadowMap::applyTo(FrameUniforms& frame) const noexcept
 {
-	frame.lightViewProjection = viewProjection;
+	applyTo(frame, 0u);
+}
+
+void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) const noexcept
+{
+	if (cascade == 1u) {
+		frame.lightViewProjection1 = viewProjection;
+	} else if (cascade == 2u) {
+		frame.lightViewProjection2 = viewProjection;
+	} else {
+		frame.lightViewProjection = viewProjection;
+	}
 	// `x` is the enable flag the fragment shader tests: a map that was never configured (`depth`
 	// empty) is not a lookup, and the shader would otherwise divide by a resolution of zero.
 	const bool enabled = !depth.empty();
@@ -114,8 +291,12 @@ struct ShadowPass::Layout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
 	Kld::UniformBufferBindingLayout uniformBuffers[1] {
-		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(ShadowPass::ShadowUniforms)),
 										  Kld::ShaderStage::Vertex }
+	};
+	Kld::StorageBufferBindingLayout palette {
+		0, static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::StorageAccess::ReadOnly,
+		Kld::ShaderStage::Vertex
 	};
 	Kld::PipelineBindingLayout binding {};
 };
@@ -125,7 +306,8 @@ ShadowPass::~ShadowPass() = default;
 ShadowPass::ShadowPass(ShadowPass&&) noexcept = default;
 ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 
-ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline)
+ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			      GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
@@ -133,16 +315,30 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 	ShadowPass pass;
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
+	pass.skinning_ = skinned;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers;
 	layout->binding.uniformBufferCount = 1;
+	if (skinned) {
+		layout->binding.storageBuffers = &layout->palette;
+		layout->binding.storageBufferCount = 1;
+	}
 	factory.retain(layout);
-	pass.pipelineHandle_ = factory.createPipeline("LotteShadowPass", layout->binaries.data(),
-		static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
-		&layout->binding);
+	if (cache != nullptr) {
+		pass.cachedPipeline_ = cache->acquire(factory, "LotteShadowPass", pass.pipeline_,
+						      &layout->binding, 0, skinned);
+	} else {
+		pass.pipelineHandle_ = factory.createPipeline("LotteShadowPass", layout->binaries.data(),
+			static_cast<std::uint32_t>(layout->binaries.size()), &layout->vertexInput,
+			&layout->binding);
+	}
+	if (skinned) {
+		pass.paletteFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
+	}
 	return pass;
 }
 
@@ -150,8 +346,28 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 						const MeshView& mesh, const MeshDrawRange& range,
 						const RenderPassOptions& options)
 {
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options);
+}
+
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						UploadedSkinPalette& palette, const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, &palette, options);
+}
+
+void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						UploadedSkinPalette* palette, const RenderPassOptions& options)
+{
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ShadowPass: the pass is invalid");
+	}
+	if (palette != nullptr && !skinning_) {
+		throw std::logic_error("ShadowPass: the pipeline was not created for skinning");
+	}
+	if (palette != nullptr && !palette->isValid()) {
+		throw std::logic_error("ShadowPass: the skin palette has no storage buffer");
 	}
 	if (!mesh.isValid() || range.indexCount == 0) {
 		return;
@@ -160,12 +376,20 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 		throw std::invalid_argument("ShadowPass: the target has no depth attachment");
 	}
 	CommandBuffer& commands = factory_->commands();
-	if (!hasUniform_ || lastViewProjection_ != lightViewProjection) {
-		uniformData_ = std::make_shared<glm::mat4>(lightViewProjection);
-		uniformBuffer_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(glm::mat4)),
+	if (!hasUniform_ || lastViewProjection_ != lightViewProjection
+		|| lastWorldOrigin_ != worldOrigin_) {
+		uniformData_ = std::make_shared<ShadowUniforms>();
+		uniformData_->lightViewProjection = lightViewProjection;
+		uniformData_->worldOrigin = glm::fvec4(worldOrigin_, 0.0f);
+		uniformBuffer_ = factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(ShadowUniforms)),
 			Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 		lastViewProjection_ = lightViewProjection;
+		lastWorldOrigin_ = worldOrigin_;
 		hasUniform_ = true;
+	}
+	if (palette != nullptr) {
+		palette->recordUpdate(commands);
 	}
 
 	RenderPassScope pass = target.beginPass(commands, options);
@@ -174,12 +398,21 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 							  0.0f, 1.0f);
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipelineHandle_.id() } } });
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline() } } });
 	Lotte::Gfx::recordBind(commands, mesh);
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniformBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(
-												   sizeof(glm::mat4)) } } });
+												   sizeof(ShadowUniforms)) } } });
+	if (skinning_) {
+		const Kld::HandleId paletteBuffer = palette != nullptr
+			? palette->bufferHandle() : paletteFallback_.id();
+		const std::uint32_t paletteBytes = palette != nullptr
+			? palette->sizeBytes() : static_cast<std::uint32_t>(sizeof(glm::mat4));
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+						{ .opBindStorageBuffer = { 0, paletteBuffer, 0, paletteBytes,
+												   Kld::StorageAccess::ReadOnly } } });
+	}
 	Lotte::Gfx::recordDraw(commands, mesh, range);
 }
 

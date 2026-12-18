@@ -102,6 +102,41 @@ bool NullWindow::supportsTextComposition() const
 	return false;
 }
 
+void NullWindow::setTextInputCursor(const TextInputCursor& cursor)
+{
+	state_.textInputCursor = cursor;
+}
+
+std::string_view NullWindow::inputLanguage() const
+{
+	return state_.inputLanguage;
+}
+
+void NullWindow::setInputLanguage(std::string_view language)
+{
+	state_.inputLanguage.assign(language);
+}
+
+void NullWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+}
+
+Window* NullWindow::owner() const
+{
+	return state_.owner;
+}
+
+void NullWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+}
+
+bool NullWindow::isModal() const
+{
+	return state_.modal;
+}
+
 void NullWindow::injectEvent(const Event& event)
 {
 	ready_.push_back(event);
@@ -135,6 +170,14 @@ void NullWindow::waitForEvents(int timeoutMilliseconds)
 void NullWindow::requestClose()
 {
 	state_.quitRequested = true;
+}
+
+bool NullWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	dragPayload_ = payload;
+	dragAllowed_ = allowedEffects;
+	nativeDragActive_ = allowedEffects != 0 && !payload.empty();
+	return nativeDragActive_;
 }
 
 }

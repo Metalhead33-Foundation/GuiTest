@@ -977,9 +977,15 @@ Kld::HalStatus CommandExecutor::createTextureFromDecodeTarget(
 	if (op.id == 0 || isHandleInUse(op.id)) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "texture handle is zero or already in use");
 	}
-	std::uint8_t levels = static_cast<std::uint8_t>(std::min<std::size_t>(frames.size(), 255));
-	if (op.generateMipmaps && levels < 1) {
-		levels = 1;
+	std::uint8_t uploadLevels = static_cast<std::uint8_t>(std::min<std::size_t>(frames.size(), 255));
+	if (uploadLevels < 1) {
+		uploadLevels = 1;
+	}
+	std::uint8_t levels = uploadLevels;
+	if (op.generateMipmaps && op.mipLevels > levels) {
+		// The caller supplies one decoded frame and asks the backend for the rest of the
+		// chain (the same contract GL already implements in `uploadTexture2D`).
+		levels = op.mipLevels;
 	}
 	VkTextureObject object;
 	object.format = format;
@@ -994,15 +1000,15 @@ Kld::HalStatus CommandExecutor::createTextureFromDecodeTarget(
 	if (!status.ok()) {
 		return status;
 	}
-	for (std::uint8_t level = 0; level < levels && status.ok(); ++level) {
+	for (std::uint8_t level = 0; level < uploadLevels && status.ok(); ++level) {
 		const Euph::Media::Image::Frame& frame = frames[level];
 		status = uploadImageLevel(object, level, 0, 0, 0,
 					  static_cast<std::uint16_t>(frame.width),
 					  static_cast<std::uint16_t>(frame.height), frame.data.data(),
 					  frame.stride, static_cast<std::uint32_t>(frame.data.size()));
 	}
-	if (status.ok() && op.generateMipmaps && op.mipLevels > levels) {
-		status = failUnsupported("generating extra mips for a decode target is not implemented");
+	if (status.ok() && op.generateMipmaps && object.levels > uploadLevels) {
+		status = generateMips(object);
 	}
 	if (!status.ok()) {
 		destroyImageObjects(memory_.handle(), context_.device(), object);

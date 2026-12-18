@@ -7,6 +7,44 @@ namespace Gui {
 
 Widget::Widget() = default;
 
+AccessibleInfo Widget::accessibleInfo() const
+{
+	AccessibleInfo info;
+	info.role = accessibleRole();
+	info.description = toolTip();
+	if (hidden()) {
+		info.states |= AccessibleStateFlag::Hidden;
+	}
+	if (!selectable() || getFlag(WidgetStateFlag::Enabled)) {
+		// A display-only widget has no disabled state: its Enabled bit tracks nothing the user
+		// could try to interact with, so reporting it as disabled would be noise.
+		info.states |= AccessibleStateFlag::Enabled;
+	}
+	if (selectable()) {
+		info.states |= AccessibleStateFlag::Focusable;
+	}
+	if (hasFocus()) {
+		info.states |= AccessibleStateFlag::Focused;
+	}
+	if (hasError()) {
+		// An invalid field says so in the state mask and carries the message a screen reader
+		// announces; the help text stays the tooltip, the two are not the same sentence.
+		info.states |= AccessibleStateFlag::Invalid;
+		info.errorText = errorText();
+	}
+	return info;
+}
+
+bool Widget::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)row;
+	(void)column;
+	if (action == AccessibleAction::Activate) {
+		return activate();
+	}
+	return false;
+}
+
 void Widget::setParent(Widget* newParent) noexcept
 {
 	parent_ = newParent;

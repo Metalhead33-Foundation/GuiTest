@@ -7,7 +7,7 @@ language, adding a backend, or wondering whether a favourite compiler is viable 
 Every claim below was measured on this machine with the versions in §3; nothing is quoted
 from a manual. Revision 2 made the study **executable**: the probes are checked into
 `UnitTests/shaders/provenance/`, every producer is re-run at build time, and
-`UnitTests/tests/ShaderProvenanceTests.cpp` asserts the matrix - including the rows that
+`UnitTests/tests/graphics/shaders/ShaderProvenanceTests.cpp` asserts the matrix - including the rows that
 fail, on purpose (§9). Revision 3 re-ran everything after the host's SPIRV-Tools and
 SPIRV-Cross were rebuilt: validation now happens in the tests, and the validator column
 corrected itself from 12/15 to **14/15** because the old validator was rejecting a source
@@ -390,7 +390,7 @@ line of the file records the mistake so nobody "fixes" it back.
 
 ## 9. How this study is checked now
 
-`UnitTests/tests/ShaderProvenanceTests.cpp` is the executable form of §4 and §6. It does not
+`UnitTests/tests/graphics/shaders/ShaderProvenanceTests.cpp` is the executable form of §4 and §6. It does not
 compile anything itself: the build does, once, per probe and per producer, under
 `build/.../UnitTests/shaders/provenance/`. Each producer has its own `QMAKE_EXTRA_COMPILERS`
 rule, guarded by a `command -v` probe, so a host without `dxc` still builds and runs the rest:
@@ -471,7 +471,7 @@ Overrides, for a host whose tools are not on `PATH`:
 ## References
 
 - [`SHADERS.md`](SHADERS.md) - the authoring policy and the compile pipeline.
-- [`../../UnitTests/tests/ShaderProvenanceTests.cpp`](../../UnitTests/tests/ShaderProvenanceTests.cpp) -
+- [`../../UnitTests/tests/graphics/shaders/ShaderProvenanceTests.cpp`](../../UnitTests/tests/graphics/shaders/ShaderProvenanceTests.cpp) -
   the study as tests: header, capabilities, translations, binding identity and the five
   expected failures.
 - [`../../UnitTests/shaders/provenance/`](../../UnitTests/shaders/provenance/) - the probes

@@ -1,23 +1,26 @@
 # Materials, surface scripts and glTF {#doc_materials}
 
-*One material model, two border dialects, and the divergences each of them records*
+*One material model, three border dialects, and the divergences each of them records*
 
-Status: design note (revision 1 - 2026-11-29). It owns the unified material description,
+Status: design note (revision 2 — 2026-12-15). It owns the unified material description,
 the Lotte surface script dialect and its divergence from Quake, the glTF 2.0 import and
 the dependency decision that currently keeps it switched off, the glTF 1.0 up-conversion
-plan, and the animation/skin plan. The API reference is the headers
+plan, the full glTF PBR core/extension coverage matrix, and the animation/skin plan. The API
+reference is the headers
 ([`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp),
 [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
 [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp)); the module page
 ([`mod_lotte`](../modules/index.md)) lists what exists and what is a TODO.
 
-## 1. One model, two dialects
+## 1. One model, three dialects
 
-Lotte has exactly one material description, and both file formats are *border* dialects
-that produce it:
+Lotte has exactly one material description, and all three inputs are *border* dialects that
+produce it:
 
 ```text
 glTF 2.0 JSON/GLB ──► LteGltfIO ──┐
+                                  │
+Assimp aiMaterial ──► LteAssimpMaterial ──┤
                                   ├──► Lotte::Material::MaterialDescription ──► pipeline cache,
 .lss surface script ──► LteSurfaceScript ──┘                                   bindings, draw state
 ```
@@ -32,9 +35,9 @@ The model has three layers, and they are separate because they answer different 
 
 | Layer | Contents | Who fills it |
 |---|---|---|
-| **Appearance** | base colour, metalness, roughness, emissive, normal/occlusion scale | glTF's metallic-roughness model; a script fills what it can and leaves the rest |
-| **Binding** | one `TextureBinding` per `TextureSlot`, one `SamplerDescription` | the importer |
-| **State** | `RenderState`: cull, depth, blend, alpha test, colour write, queue | `resolveRenderState()` derives it from `alphaMode`/`doubleSided`; a script overrides fields |
+| **Appearance** | base colour, metalness, roughness, emissive, normal/occlusion scale, plus the legacy Phong surface fields | glTF's metallic-roughness model; Assimp's legacy colours/shininess; a script fills what it can and leaves the rest |
+| **Binding** | one `TextureBinding` per `TextureSlot`, one `SamplerDescription`, plus stacked layers | the importer or script |
+| **State** | `RenderState`: cull, depth, blend, alpha test, colour write, queue, wireframe | `resolveRenderState()` derives it from `alphaMode`/`doubleSided`; Assimp maps its blend flags; a script overrides fields |
 
 The split is what makes a pipeline cache possible: a shader reads the appearance, the
 resource layer uploads the bindings, and the pipeline cache keys on the state. A material
@@ -96,13 +99,24 @@ Surface directives:
 |---|---|
 | `surfaceParm <flag>` | ORs one `SurfaceFlag` into the surface's flag mask |
 | `cull <back\|front\|none\|both>` | `Kld::CullMode` |
-| `depthTest <op\|on\|off>`, `depthWrite <on\|off>` | depth state |
-| `alphaTest <op> [ref]` | alpha cut-out (`CompareOp` plus reference) |
+| `depthTest <op\|on\|off> [op]`, `depthWrite <on\|off>` | depth state (`depthTest off <op>` preserves the comparison while disabled) |
+| `alphaTest <op> [ref]`, `alphaTest off [op [ref]]` | alpha cut-out (`CompareOp` plus reference; `off` preserves authored values while disabled) |
 | `blend <preset>` / `blendFunc <op>? <src> <dst> [<srcA> <dstA>]` | blend state |
 | `queue <name> [bias]` | `RenderQueue` plus a signed ordering bias |
 | `polygonOffset <factor> <units>` | decal and z-fighting surfaces |
 | `fog <on\|off>` | whether fog applies |
-| `sampler <filter> <wrapS> [wrapT]` | the sampler every stage uses unless it states its own |
+| `sampler <filter> <wrapS> [wrapT] [wrapR [maxAnisotropy [lodBias]]]` | the sampler every stage uses unless it states its own |
+| `opacity <a>` | alias for the base-colour alpha (`baseColour ... a`) |
+| `ambient <r> <g> <b>` | legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`) |
+| `specularColour <r> <g> <b>` | legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`) |
+| `transparent <r> <g> <b>` / `reflective <r> <g> <b>` | legacy transparent/reflective colours |
+| `reflectivity <f>` | legacy reflectivity scale |
+| `shininess <f>`, `shininessStrength <f>` | legacy Phong exponent and specular multiplier |
+| `shadingModel <flat\|gouraud\|phong\|blinn\|toon\|orenNayar\|minnaert\|cookTorrance\|unlit\|fresnel\|pbr>` | shading model the surface was authored for |
+| `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
+| `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
+| `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
+| `detail "<path>" <scale> [<strength>]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -111,7 +125,8 @@ Stage directives:
 | Directive | Meaning |
 |---|---|
 | `texture "<path>"` | the pass's texture (a script-local path, see §3.1) |
-| `sampler <filter> <wrapS> [wrapT]` | the sampler *this* texture uses, overriding the surface's |
+| `sampler <filter> <wrapS> [wrapT] [wrapR [maxAnisotropy [lodBias]]]` | the sampler *this* texture uses, overriding the surface's |
+| `texCoord`, `uvTransform`, `factor`, `textureOp`, `textureMapping`, `mappingAxis`, `texFlags`, `stack` | the same binding metadata a `textureSlot` block accepts |
 | `textureAnimation "<a>" "<b>" ... <fps>` | a frame sequence and its rate |
 | `uvSource <base\|lightmap\|environment>` | which coordinates the pass samples |
 | `uvMod <scroll\|scale\|rotate\|stretch\|turbulent> <args>` | ordered UV modifications |
@@ -119,6 +134,21 @@ Stage directives:
 | `alphaGen <identity\|vertex\|constant a\|wave ...>` | per-pass alpha |
 | `deform <wave\|normal\|bulge\|move\|autoSprite> <args>` | vertex displacement |
 | `blend ...`, `depthWrite ...` | per-pass overrides of the surface state |
+
+Texture blocks come in two forms. `textureSlot <slot> { ... }` is the primary binding for a slot.
+`textureLayer <slot> <stack> { ... }` stores an additional stack layer (`n > 0`, or a second
+legacy source mapped onto the same slot). Both accept `texture`, `sampler`, `texCoord`,
+`uvTransform`, `factor`/`textureBlend` (TEXBLEND), `textureOp` (TEXOP), `textureMapping`
+(MAPPING), `mappingAxis` (TEXMAP_AXIS), `texFlags` (`invert`, `useAlpha`, `ignoreAlpha`) and
+`stack <n>`. The slot vocabulary is the 19 glTF PBR slots plus seven legacy slots: `ambient`,
+`shininess`, `opacity`, `displacement`, `lightmap`, `reflection`, `unknown`.
+
+**Round trip.** Every `SurfaceScript` field is written by `writeSurfaceScripts()` and read back by
+`parseSurfaceScripts()`: the writer emits the canonical spellings, parser diagnostics are the only
+thing not round-tripped besides comments, and `parse(write(parse(text)))` equals `parse(text)`.
+Comments (`//`) are intentionally dropped, and the writer normalises directive order, spelling,
+number formatting and the `texturePaths` table into canonical writer order - a script authored
+with slots out of order gets a canonical path table and remapped indices on the next parse.
 
 A waveform is `<kind> <base> <amplitude> <phase> <frequency>`, with the trailing numbers
 optional, and the literal word `wave` may precede it. The four kinds are Euphemy's
@@ -185,11 +215,12 @@ The mapping is the definition, and it lives next to the conversion
 | `KHR_materials_unlit` | `unlit` |
 | `KHR_texture_transform` | `UvTransform` on the binding |
 | `KHR_materials_pbrSpecularGlossiness` | approximated: diffuse becomes base colour, glossiness becomes `1 - roughness`, metalness `0`. The extension is archived and the approximation is recorded, not hidden |
+| `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_transmission`, `KHR_materials_volume`, `KHR_materials_ior`, `KHR_materials_iridescence`, `KHR_materials_anisotropy`, `KHR_materials_dispersion`, `KHR_materials_specular` | imported into the core `MaterialDescription` fields (they are only "extensions" at the glTF boundary), with named `TextureSlot` entries, authored in `.lss` and sampled directly by the forward shader - see §5.1 |
 | accessors, buffer views | `GltfAccessor`: shape, component, count, normalisation, buffer view, offset, and the declared bounds |
 | primitive attributes | `VertexStream` with `VertexSemantic` and a set index; an unknown name keeps its spelling in `VertexStream::name` |
 | nodes, cameras, skins, scenes | `GltfNode` (TRS, children, mesh/camera/skin), `GltfCamera`, `GltfSkin`, `GltfScene` |
-| images and textures | `GltfImage` (buffer view, file, or an embedded URI that is not retained) and `GltfTexture`; **bytes are never decoded here** |
-| animations | `GltfAnimationSummary` only - see §7 |
+| images and textures | `GltfImage` (buffer view, file, or an embedded URI that is not retained) and `GltfTexture`; **bytes are never decoded here**; `KHR_texture_basisu` is not handled (§4 of `TEXTURE_COMPRESSION.md`) |
+| animations | `GltfAnimationSummary` plus accessor-backed `GltfAnimationClip` channel tables - see §7 |
 
 **Samplers resolve in three steps**, and the first step is glTF's own model: a
 `TextureBinding` may carry its own sampler (one sampler per *texture*, the glTF rule and the
@@ -202,6 +233,160 @@ a stage for that stage's texture.
 
 Document indices are preserved everywhere: a message that names material 7 still names
 material 7 after the import, which matters when the log line and the file are compared.
+
+### 5.1 glTF PBR coverage: core properties and Khronos extensions
+
+The reference list is Khronos' *Physically Based Rendering in glTF* page. "Coverage" below
+means the path from the document to the model, the CPU reference, the renderer and the tests;
+a factor in `MaterialDescription` without importer and shader wiring is not coverage.
+
+**Core metallic-roughness properties**
+
+| Property | glTF authoring | Model and reference | Renderer today |
+|---|---|---|---|
+| Alpha Coverage | Core `alphaMode` (`OPAQUE`/`MASK`/`BLEND`), `alphaCutoff` default `0.5`, base-colour alpha and `COLOR_0.a` | `AlphaMode`, `alphaCutoff`, `resolveRenderState`; alpha test compares `opacity >= cutoff` | Rendered: OPAQUE/MASK/BLEND, discard alpha test, sorted transparent queue; alpha-to-coverage/coverage masks are not wired |
+| Ambient Occlusion | Core `occlusionTexture` red channel, `occlusionTexture.strength` | `TextureSlot::Occlusion`, `MaterialDescription::occlusionStrength`, `TextureBinding::factor` | Rendered: multiplies indirect diffuse, combined with screen-space AO |
+| Base Color | Core `pbrMetallicRoughness.baseColorFactor` RGBA, `baseColorTexture` sRGB, `COLOR_0` | `baseColourFactor`, `TextureSlot::BaseColour`, vertex colour product | Rendered: sRGB texture decode, factor and vertex colour product |
+| Emissive | Core `emissiveFactor` RGB and `emissiveTexture` sRGB | `emissiveFactor`, `TextureSlot::Emissive`, HDR emission | Rendered; `KHR_materials_emissive_strength` implemented below |
+| Metallic | Core `pbrMetallicRoughness.metallicFactor`, metallic/roughness texture blue channel | `metallicFactor` and `TextureSlot::MetallicRoughness` | Rendered: F0 mix and metal workflow |
+| Normal | Core `normalTexture` RGB tangent-space, `normalTexture.scale` | `normalScale`, `TextureSlot::Normal`, tangent/bitangent frame with derivative fallback | Rendered: shading normal over geometric normal |
+| Roughness | Core `pbrMetallicRoughness.roughnessFactor`, metallic/roughness texture green channel | `roughnessFactor`, `TextureSlot::MetallicRoughness` | Rendered: GGX `alpha = roughness²` and Smith visibility |
+
+Core secondary and extension maps are imported by `LteGltfIO`; the `.lss` dialect expresses
+them through named `textureSlot` bindings and the canonical writer round-trips those slots.
+
+**Extension properties** (ratified glTF 2.0 extensions)
+
+| Extension / property | Authoring fields and texture channels | Status in Lotte | Required work |
+|---|---|---|---|
+| `KHR_materials_anisotropy` | `anisotropyStrength` default `0`, `anisotropyRotation` radians default `0`, `anisotropyTexture` RG tangent/bitangent direction (`[-1,1]`) and B strength | Core fields and `Anisotropy` texture slot imported; `MaterialSurfaceSample` carries direction/rotation/strength; `.lss` directive and slot; anisotropic GGX D/V (`at = mix(alpha, 1, strength²)`, `ab = alpha`), UV1/UV0 derivatives as the tangent frame when TANGENT is absent, and a bent-normal multi-tap IBL approximation in reference and forward shader | Complete within the directional/IBL approximation; no PMREM anisotropic prefiltering |
+| `KHR_materials_clearcoat` | `clearcoatFactor` default `0`, `clearcoatTexture` R intensity, `clearcoatRoughnessFactor` default `0`, `clearcoatRoughnessTexture` G, `clearcoatNormalTexture` (RGB + scale) | Factors in `MaterialDescription`; `shadeMaterial` and the forward shader layer the second GGX lobe with its own normal frame/scale and attenuate the base by the dielectric Fresnel coat weight; importer, `Clearcoat`/`ClearcoatRoughness`/`ClearcoatNormal` slots and `.lss` authoring are wired | Complete within the bounded layer approximation |
+| `KHR_materials_dispersion` | `dispersion` default `0` (`20 / Abbe number`), no texture; builds on volume + IOR | Core field, `.lss` directive, `dispersionIor` reference and the three-channel IOR path in `Material::marchScreenSpaceRefraction` / `Gfx::TransmissionPass` | Complete within the bounded screen-space march; no hardware ray tracing |
+| `KHR_materials_emissive_strength` | `emissiveStrength` default `1`, no texture | Imported (`LteGltfIO`), carried in `emissive.a`, shader multiplies emission | Done for core emissive path |
+| `KHR_materials_ior` | `ior` default `1.5`, no texture; affects dielectric F0 and refraction | Core field in `MaterialDescription` and `.lss`; `dielectricF0()` derives its base from IOR and `MaterialFeature::Ior` is set when it differs from 1.5; forward shader and `TransmissionPass` use the same IOR | Complete within the bounded screen-space march |
+| `KHR_materials_iridescence` | `iridescenceFactor` default `0`, `iridescenceTexture` R, `iridescenceIor` default `1.3`, `iridescenceThicknessMinimum` default `100`, `iridescenceThicknessMaximum` default `400`, thickness texture G | Factors + range in `MaterialDescription`; `Iridescence`/`IridescenceThickness` slots imported; `thinFilmTint`, `shadeMaterial` and the forward shader evaluate the range/texture variation and tint F0; `.lss` authoring wired | Full Airy/Fresnel energy handling remains a quality tier |
+| `KHR_materials_sheen` | `sheenColorFactor` default `[0,0,0]`, `sheenColorTexture` sRGB RGB, `sheenRoughnessFactor` default `0`, `sheenRoughnessTexture` A | Factors in `MaterialDescription`; `SheenColour`/`SheenRoughness` slots imported; reference and forward shader evaluate the Charlie distribution and `V_Sheen` for direct light with the ambient rim as an IBL approximation; `.lss` factors and slots wired | No prefiltered sheen environment or `E(x)` albedo-scaling table |
+| `KHR_materials_specular` | `specularFactor` default `1`, `specularTexture` A, `specularColorFactor` default `[1,1,1]`, `specularColorTexture` sRGB RGB | Factors in `MaterialDescription`, `dielectricF0()` implements the factor/colour formula; `Specular`/`SpecularColour` slots imported; reference and forward shader evaluate A/RGB with IOR; `.lss` factors/slots wired | Complete |
+| `KHR_materials_transmission` | `transmissionFactor` default `0`, `transmissionTexture` R; mutually exclusive with alpha coverage | Core factor and `MaterialSurfaceSample`; `Transmission` slot imported; `shadeMaterial`/forward shader scale reflected albedo by `1 - transmission`; transmissive draws render into a separate MRT surface target while `Gfx::TransmissionPass` refracts against the opaque scene colour/depth and adds `transmission * refracted * transmittance`; `.lss` factor/slot wired | Complete within the bounded screen-space policy; off-screen geometry falls back to the opaque entry colour; no ray tracing |
+| `KHR_materials_scatter` | `scatterStrengthFactor` default `1`, `multiscatterColorFactor` default `[1,1,1]`, `multiscatterColorTexture` sRGB RGB, `scatterAnisotropy` default `0` (draft extension, parsed from raw JSON) | Core `scatterStrength`/`multiscatterColourFactor`/`scatterAnisotropy` fields, `Scatter` feature bit and `MultiscatterColour` texture slot; reference and forward shader add the lit multiscatter lobe for thin-surface transmission | Approximation for frosted/thin transmission; no path-traced multiple scattering |
+| `KHR_materials_volume` | `thicknessFactor` default `0`, `thicknessTexture` G, `attenuationDistance` default infinity, `attenuationColor` default white; requires transmission | Core thickness/attenuation fields, `.lss` `volume`/slot and `volumeTransmittance` reference; forward shader writes the attenuation record and `TransmissionPass` applies Beer-Lambert along the screen-space path | Complete with the material-provided thickness estimate; geometric thickness estimation remains a quality tier |
+
+`KHR_materials_unlit`, `KHR_texture_transform` and the archived
+`KHR_materials_pbrSpecularGlossiness` are also imported; they are outside the Khronos PBR
+property table. `KHR_materials_scatter` is a draft extension read from the raw JSON because the
+installed fastgltf does not know it. `KHR_materials_diffuse_transmission`,
+`KHR_materials_retroreflection`, `KHR_materials_subsurface` and other newer extensions are not
+part of this matrix.
+
+**Layering and constraints.** glTF's extension rules are part of the contract: clearcoat is a
+layer over the base material, sheen is layered under clearcoat, iridescence modifies the
+dielectric F0 (and sits under clearcoat), specular modifies dielectric F0, and transmission,
+volume, IOR and dispersion describe light leaving/entering a surface rather than alpha
+coverage. Clearcoat, sheen, transmission, volume, iridescence, anisotropy, dispersion and
+specular are forbidden on `KHR_materials_unlit` and `KHR_materials_pbrSpecularGlossiness`
+materials. Dispersion builds on volume/IOR; volume requires a transmitting extension such as
+`KHR_materials_transmission`.
+
+**Descriptor-language additions — landed.** The `.lss` dialect now expresses the whole matrix:
+
+1. **Named texture slots.** `TextureSlot` has one entry per glTF extension map and channel
+   contract (clearcoat intensity/roughness/normal, sheen colour/roughness, transmission,
+   thickness, iridescence intensity/thickness, anisotropy, specular intensity/colour,
+   multiscatter colour, `detail` - the tiling linear multiplier over the base colour, white is
+   identity - plus the seven legacy slots `ambient`, `shininess`, `opacity`,
+   `displacement`, `lightmap`, `reflection`, `unknown`), with `TextureSlotCount = 27`
+   (the first `MaterialUniformSlotCount = 20` are the forward-pass uniform slots), name tables and
+   `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
+   `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
+   `MaterialSurfaceUniforms`; `detail` (slot 19) is bound at sampled-texture slot 30 and its
+   strength/scale travel in `MaterialSurfaceUniforms::detail` (`x`/`y`), blended by
+   `lambert.frag.hlsl` with the same formula as `Lotte::Material::blendDetail`.
+2. **Texture authoring directives.** `textureSlot <slot> { texture ...; sampler ...; texCoord n;
+   uvTransform offsetX offsetY scaleX scaleY rotation; factor f; }` binds a path, sampler, UV
+   transform, coordinate set and factor to a named slot; `resolveTexturePaths()` resolves slot
+   paths and the canonical writer round-trips them.
+3. **Core factors/defaults.** Core `baseColour`, `metallic`, `roughness`, `emissive`,
+   `emissiveStrength`, `normalScale`, `occlusionStrength` and the surface directives (including
+   `clearcoat` normal scale, transmission/volume/IOR/iridescence/anisotropy/dispersion/specular)
+   parse and write canonically.
+4. **Feature policy.** `MaterialFeature::Ior` is a bit alongside clearcoat, sheen, transmission,
+   scatter, volume, iridescence, anisotropy, dispersion and specular, so a renderer keys on actual use;
+   `MaterialDescription::dielectricF0()` derives its base from IOR and then applies the specular
+   factor and tint.
+5. **Channel layout.** `MaterialTextureSamples` names one sample per slot with the shared channel
+   contract; `MaterialSurfaceSample::from(material, samples)` consumes that layout and the forward
+   shader samples each named slot directly (no packed RGBA texel assumption).
+   `MaterialSurfaceUniforms` carries the factors, feature mask and per-slot UV transform rows in
+   a separate std140 block.
+
+**First-class in the engine.** The surface fields live directly on `MaterialDescription` and
+`SurfaceScript` (no `MaterialExtensions` member): only `LteGltfIO` knows the `KHR_materials_*`
+spellings, while Lotte, `.lss` and the renderer use the same core fields, feature bits and
+`MaterialSurfaceSample`/`shadeMaterial` references. The bounded screen-space translation is
+`Material/LteTransmission.hpp` (CPU reference) and `GFX/LteTransmission.hpp/.cpp` +
+`Shaders/transmission.frag.hlsl` (pass).
+
+**Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
+`VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in
+`RENDERING_ROADMAP.md` §8. Reflections and refractions of any kind stay **screen-space**:
+transmission and volume refract against the opaque scene colour/depth buffer from a separately
+rendered transmissive-surface MRT target, with a thickness estimate and a bounded screen-space
+ray march; SSR/SSPR is the reflection/refraction mechanism. Bounded raymarching
+in compute or fragment shaders is allowed where a technique genuinely needs it (parallax/POM,
+SSR, local volume/thickness integration, screen-space refraction), and must not turn into a
+general scene ray tracer, BVH traversal, secondary visibility or a hardware ray-tracing
+pipeline. Dispersion is a wavelength-dependent extension of the screen-space refraction/volume
+march, not a spectral path tracer.
+
+### 5.2 Assimp `AI_MATKEY`: temporary bridge, complete property accounting
+
+Assimp's material table predates metallic-roughness: it describes legacy Phong/Blinn colours,
+shininess, blend flags and *stacks* of textures. [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp)
+turns an `aiMaterial` into the same @ref Lotte::Material::MaterialDescription (plus a texture-path
+table), and every missing property is first-class in the model and expressible in `.lss`:
+
+| Assimp `AI_MATKEY` | Unified model | `.lss` |
+|---|---|---|
+| `NAME` | `MaterialDescription::name` | surface name |
+| `COLOR_DIFFUSE` | `baseColourFactor.rgb` | `baseColour` |
+| `COLOR_SPECULAR` | `specularColour` (legacy Phong, separate from glTF dielectric `specularColourFactor`) | `specularColour` |
+| `COLOR_AMBIENT` | `ambientColour` | `ambient` |
+| `COLOR_EMISSIVE` | `emissiveFactor` | `emissive` |
+| `COLOR_TRANSPARENT` | `transparentColour` | `transparent` |
+| `COLOR_REFLECTIVE` | `reflectiveColour` | `reflective` |
+| `REFLECTIVITY` | `reflectivity` | `reflectivity` |
+| `WIREFRAME` | `RenderState::wireframe` | `wireframe` |
+| `TWOSIDED` | `doubleSided` and `RenderState::cull = NoCulling` | `cull none` |
+| `SHADING_MODEL` | `shadingModel` (`flat`, `gouraud`, `phong`, `blinn`, `toon`, `orenNayar`, `minnaert`, `cookTorrance`, `unlit`, `fresnel`, `pbr`); `NoShading` also sets `unlit` / `NoLighting` | `shadingModel`, `noLighting` |
+| `BLEND_FUNC` | `alphaMode` plus `RenderState::blend` (`Default` is alpha blending, `Additive` is additive) | `blend alpha` / `blend additive` |
+| `OPACITY` | `baseColourFactor.a`; below 1 selects `AlphaMode::Blend`, no depth write, transparent queue | `opacity`, or `baseColour ... <a>` |
+| `SHININESS` | `shininess`; derived perceptual roughness when no PBR roughness/glossiness key exists | `shininess` |
+| `SHININESS_STRENGTH` | `shininessStrength` | `shininessStrength` |
+| `REFRACTI` | `ior` | `ior` |
+| `TEXTURE(t,n)` | primary binding for stack 0, `textureLayers` for later stacks or colliding types | `textureSlot <slot>` / `textureLayer <slot> <n>` |
+| `TEXBLEND(t,n)` | `TextureBinding::factor` | `factor` / `textureBlend` |
+| `TEXOP(t,n)` | `TextureBinding::op` (`multiply`, `add`, `subtract`, `divide`, `smoothAdd`, `signedAdd`) | `textureOp` |
+| `MAPPING(t,n)` | `TextureBinding::mapping` (`uv`, `sphere`, `cylinder`, `box`, `plane`, `other`) | `textureMapping` |
+| `UVWSRC(t,n)` | `TextureBinding::texCoord` | `texCoord` |
+| `MAPPINGMODE_U` / `MAPPINGMODE_V` | per-binding `SamplerDescription::wrapS` / `wrapT` (`wrap`→repeat, `clamp`→clamp, `mirror`→mirrored repeat, `decal`→clamp to border) | `sampler` |
+| `TEXMAP_AXIS(t,n)` | `TextureBinding::mappingAxis` | `mappingAxis` |
+| `TEXFLAGS(t,n)` | `TextureBinding::flags` (`invert`, `useAlpha`, `ignoreAlpha`) | `texFlags` |
+
+The texture-type routing covers the whole installed `aiTextureType` range: diffuse/base-colour/maya-base →
+`baseColour`, specular/maya-specular → `specularColour`, ambient → `ambient`, emissive/emission-colour →
+`emissive`, height → `heightMap`, normals/normal-camera → `normal`, shininess → `shininess`, opacity →
+`opacity`, displacement → `displacement`, lightmap → `lightmap`, reflection → `reflection`, metalness /
+diffuse-roughness / glTF metallic-roughness / maya-roughness → `metallicRoughness`, ambient-occlusion →
+`occlusion`, sheen stack 0/1 → `sheenColour`/`sheenRoughness`, clearcoat 0/1/2 →
+`clearcoat`/`clearcoatRoughness`/`clearcoatNormal`, transmission 0/1 → `transmission`/`thickness`,
+anisotropy → `anisotropy`, unknown → `unknown`. The modern Assimp PBR factor keys (`BASE_COLOR`,
+`METALLIC_FACTOR`, `ROUGHNESS_FACTOR`, `GLOSSINESS_FACTOR`, `SPECULAR_FACTOR`, `SHEEN_*`,
+`CLEARCOAT_*`, `TRANSMISSION_*`, `VOLUME_*`, `EMISSIVE_INTENSITY`, `ANISOTROPY_*`) are also read when present.
+The model and `.lss` are complete for all of these; the forward pass still consumes the first 19
+(PBR) slots and the PBR material fields, while the legacy Phong fields and the seven extra slots
+are carried for the legacy shader path and tooling. `LteAssimpMaterial` is the Assimp half of the
+seam that will move to tooling when the run-time Assimp dependency is retired; `.lss` and our own
+mesh format remain the long-term sources.
 
 ## 6. The dependency, and glTF 1.0
 
@@ -264,12 +449,15 @@ into this library to serve one legacy version is the reinvention the tree avoids
 dependency question is answered, 1.0 stays a named refusal plus this table - which is better
 than a half-converter that silently drops a technique.
 
-## 7. Animations and skins: skinning landed, animation playback deferred
+## 7. Animations and skins: clips imported, sandbox playback, skinning landed
 
-The importer records that an asset *has* animations (`GltfAnimationSummary`: name, channel
-count, sampler count) and stops. The reason is scope, not doubt: keyframe playback still needs a
-sampler/update layer, while the skinning draw now exists. The plan, so that the deferral stays a
-decision:
+The importer records both the reportable summary (`GltfAnimationSummary`: name, channel count,
+sampler count) and the channel table (`GltfAnimationClip`: target node, translation/rotation/
+scale path, interpolation mode, input/output accessor indices). The keyframe bytes stay in the
+asset buffers, because external `.bin` payloads are attached after JSON import. The Sandbox
+reads those accessors, loops node TRS clips and `KHR_animation_pointer` `baseColorFactor`
+channels, and uploads updated baked vertex ranges; skin keyframes and morph weights are still
+deferred, so the plan below keeps the boundary honest:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
   skinning is not a feature this engine will carry: it buys nothing a rigid palette does not,
@@ -316,8 +504,11 @@ decision:
   `UploadedSkinPalette` records the SSBO (and `texels()` produces the `RGBA32F` image the
   fallback needs), `Shaders/lambert_skinned.vert.hlsl` blends four influences from the SSBO, and
   `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
-  calls `recordUpdate()` before every draw. The texture-fallback shader variant and keyframe
-  playback remain the next pieces; this is a pipeline variant decision, not a missing mesh path.
+  calls `recordUpdate()` before every draw. The Sandbox plays node TRS and material base-colour
+  pointer clips by refreshing baked world-space vertex ranges (`UploadedMesh::recordVertexUpdate`)
+  and the material surface; a skin-keyframe playback layer, a texture-fallback shader variant and
+  morph-weight evaluation remain the next pieces. This is a pipeline variant decision, not a
+  missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -446,20 +637,71 @@ is uploaded once and drawn while it lives - the same contract `MeshBuilder` docu
 
 
 
-## 9. What is tested
+## 9. Procedural materials: one contract across 2D and 3D
+
+The 2D and 3D sides of the tree already share one material contract:
+
+```text
+Lotte/Procedural/LteMaterialLibrary  (world recipes: wood, stone, metal, masonry, ground, water, clouds, galaxy)
+Lotte/Procedural/LteGuiMaterials     (GUI/theme furniture and icons)
+                 \                    /
+                  -> SurfaceMaterial = (position, signedDistance) -> MaterialSample
+                 /                    \
+SurfaceCanvas::shade -> GuiAtlas -> Theme   LteMaterialGpu / LteProceduralMaterial -> 3D forward material
+```
+
+`MaterialSample` carries linear albedo, grain height (`micro`), metalness, broad specular
+(`shine`) and a Blinn-Phong gloss. `Lotte/Procedural` evaluates it on the CPU for the GUI
+atlas, icons and generated textures; `Lotte/Material/LteProceduralMaterial.hpp` is the bridge
+that turns a sample (or a procedural recipe) into the 3D `MaterialDescription`:
+
+| Procedural channel | 3D material field | Rule |
+|---|---|---|
+| `albedo` | `baseColourFactor.rgb` | clamped linear RGB; alpha keeps the description's value |
+| `metal` | `metallicFactor` | clamped to `[0, 1]` |
+| `gloss` | `roughnessFactor` | `sqrt(2 / (gloss + 2))`, clamped; the Blinn-Phong to perceptual-roughness approximation |
+| `micro` | height/normal input | retained in the packed sample for normal/parallax work; not a raw `MaterialDescription` factor |
+| `shine` | GUI shading / future specular scale | not a direct glTF factor |
+
+**Compute translation.** `Lotte/Procedural/LteMaterialGpu.hpp/.cpp` packs each recipe into
+`ProceduralMaterialParams` (144 bytes: recipe id, extent, seed, four colours, four parameter
+vectors) and `Lotte/Shaders/procedural_material.comp.hlsl` evaluates the per-pixel recipes on
+the device. It includes `Lotte/Shaders/procedural_noise.hlsl`, the shared HLSL transcription of
+the `EuphNoise` primitives, via DXC's preprocessor include path. The CPU functions
+`proceduralParams(...)`, `makeProceduralMaterial(...)` and `evaluateProceduralMaterial(...)`
+are the reference image the compute translation is checked against; `ProceduralMaterialPass`
+records the bounded 8x8 compute dispatch into a two-`float4` sample buffer. `terrainMaterial`
+stays a caller-supplied elevation composition on the CPU (the elevation field is application
+data, not a shader constant).
+
+**Texture and compute consumers.** `ProceduralMaterialTextures` runs `procedural_material_pack.comp.hlsl`
+over the sample buffer and produces the five `MaterialTextureHandles` images, while
+`ProceduralMaterialCache` reuses identical sets; `TerrainMaterialPass` composes packed layers against
+a caller-owned elevation buffer; `IconGpuRenderer` (`LteIconGpuRenderer.*`) runs the full compute icon
+compositor and ray-cast stone cube, with `IconComputePass` kept as the bounded seam; and Sandbox
+exposes `bProceduralMaterial` / `sProceduralRecipe` / `uProceduralSize`, `bIconCompute` / `sIconStyle`
+/ `uIconSize`, and the existing `bWboit` / `bDof` post toggles with headless captures.
+
+**What is still a gap:** a custom `SurfaceMaterial` callback has no GPU recipe (built-in
+`IconMaterial` recipes are GPU-evaluated; custom callbacks need pre-baking or the CPU path); motion
+blur still needs a Sandbox velocity-texture producer. Those are recorded in
+`docs/graphics/RENDERING_ROADMAP.md` §11.
+
+## 10. What is tested
 
 | Suite | Covers |
 |---|---|
-| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler`), the Quake aliases and their switch, diagnostic line numbers, recovery, the writer's round trip, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
+| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler` extras and legacy/Assimp fields), the Quake aliases and their switch, diagnostic line numbers, recovery, a complete all-field `parse(write(parse(text)))` round trip, canonical texture-path ordering with comments dropped, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
 | `VertexFormatTests.cpp` | primitive-type byte sizes against the Kaldi bitfield, offsets and stride for a channel set, packing (`F3x16`/`F2x16`/`UN8x4`), canonical ordering regardless of insertion order, channel override/removal, and that a copied or moved layout keeps its descriptor pointing at its own array |
 | `MeshDataTests.cpp` | channel packing round trips (including `F2x16` and `UN8x4` precision), refusal of a channel the layout lacks, submesh index/vertex ranges, stride-invariant vertex appends, half-float conversion |
 | `MeshFormatTests.cpp` | `.lmesh` round trip (layout, bytes, indices, submeshes, name), a foreign stream refused by magic, a layout-less mesh refused on write, and the zstd device composition |
 | `AssimpMeshTests.cpp` | `aiMesh` channel extraction, quad fan-triangulation, and the five-influence case capped to four and renormalised |
+| `AssimpMaterialTests.cpp` | `aiMaterial` legacy colours/Phong values/state and texture stacks with per-layer blend, operation, mapping, axis, flags and wrap modes |
 | `MeshUploadTests.cpp` | the two buffer creations (sizes, usages, and payloads that point at the mesh's own bytes), the view borrowing the mesh's layout, submesh→draw-range conversion, and the empty-mesh no-op |
 | `SkinPaletteTests.cpp` | `jointWorld * inverseBind` composition, resizing, the four-texels-per-matrix image, the SSBO creation and update operations, and the empty-palette no-op |
 | `MorphTargetTests.cpp` | delta-length validation, default/clamped weights, the weighted position/normal sums and an out-of-range vertex |
-| `ShadowMapTests.cpp` | the light orthographic projection, the 3x3 PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
-| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
+| `ShadowMapTests.cpp` | the light orthographic projection, the bilinear-weighted PCF tap and bias path, and the depth-only pass's pipeline/uniform/draw order |
+| `GltfIOTests.cpp` (opt-in) | material conversion and resolved state, per-texture sampler resolution, accessor metadata, primitive semantics, camera/node/skin/scene conversion, animation summaries and channel clips, the 1.0 refusal, empty and malformed input, a GLB container matching its JSON, and building a `MeshData` from a document with real vertex bytes (default and packed layouts) |
 
 The glTF cases compile only with `GLTF=1`, because their symbols live in an opt-in
 translation unit; the surface-script cases always run, because the dialect has no dependency.
@@ -481,11 +723,28 @@ translation unit; the surface-script cases always run, because the dialect has n
 - [`LteVertexFormat.hpp`](../../Lotte/GFX/LteVertexFormat.hpp) - the FVF-style channel set and
   the layout builder.
 - [`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp) - the model these notes
+- [`LteProceduralMaterial.hpp`](../../Lotte/Material/LteProceduralMaterial.hpp) and
+  [`LteMaterialGpu.hpp`](../../Lotte/Procedural/LteMaterialGpu.hpp) - the procedural-sample to
+  `MaterialDescription` bridge and the compute-shader material generator (§9).
   describe.
-- [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp) and
-  [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) - the two dialects' APIs.
+- [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
+  [`LteGltfIO.hpp`](../../Lotte/Asset/LteGltfIO.hpp) and
+  [`LteAssimpMaterial.hpp`](../../Lotte/Asset/LteAssimpMaterial.hpp) - the three dialects' APIs.
 - [`PROCEDURAL.md`](../PROCEDURAL.md) §1 - the "structs and enums, not JSON" rule the
   importers obey.
+- [Khronos glTF PBR properties](https://www.khronos.org/gltf/pbr/) - the core and extension
+  property list covered by §5.1.
+- Khronos glTF PBR extension specifications, used for channel and default tables in §5.1:
+  [anisotropy](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy),
+  [clearcoat](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_clearcoat),
+  [dispersion](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_dispersion),
+  [emissive strength](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_emissive_strength),
+  [IOR](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior),
+  [iridescence](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_iridescence),
+  [sheen](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_sheen),
+  [specular](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_specular),
+  [transmission](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_transmission),
+  [volume](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_volume).
 - [`SHADERS.md`](SHADERS.md) - why the word "shader" is taken.
 
 

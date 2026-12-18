@@ -38,6 +38,7 @@
  * vocabulary lives next to the enums instead of in the loader.
  */
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
+#include <Lotte/Gui/Core/LteThemeRecipe.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,10 @@ namespace Sandbox {
 struct ThemeParseResult {
 	/** @brief The parsed definition; only meaningful when @ref ok is true. */
 	Lotte::Gui::ThemeDefinition definition;
+	/** @brief The merged generation recipe, when the document uses recipe entries. */
+	Lotte::Gui::GuiThemeRecipe recipe;
+	/** @brief True when the document was parsed in recipe form. */
+	bool hasRecipe = false;
 	/** @brief True when the document parsed and validated without problems. */
 	bool ok = false;
 	/** @brief Parsing and validation problems, in document order. */

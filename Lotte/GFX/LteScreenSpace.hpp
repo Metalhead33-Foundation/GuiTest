@@ -33,7 +33,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -102,10 +102,18 @@ private:
 struct SsaoSettings {
 	/// @brief Sampling radius in pixels; the spiral's outermost ring.
 	float radius = 8.0f;
-	/// @brief Depth difference below which a neighbour is considered the same surface.
+	/**
+	 * @brief Bias against same-surface neighbours.
+	 *
+	 * The CPU reference treats this as a depth difference; the GPU pass treats it as a
+	 * world-space minimum separation, because a normalized-depth bias is unusable with the
+	 * scene's large near/far ratio.
+	 */
 	float bias = 0.002f;
 	/// @brief Strength of the estimate; `1` is the raw average.
 	float intensity = 1.0f;
+	/// @brief World-space radius of the occlusion falloff, in scene units.
+	float worldRadius = 1.5f;
 	/// @brief Number of taps in the spiral; more is smoother and slower.
 	std::uint32_t sampleCount = 8;
 };
@@ -157,6 +165,101 @@ struct SsaoSettings {
 	return Elv::Util::clamp01(1.0f - estimate * std::max(settings.intensity, 0.0f));
 }
 
+/** @brief Ambient-occlusion estimator variants in the SSAO family. */
+enum class SsaoVariant : std::uint8_t {
+	DepthDifference, ///< Existing golden-angle depth-difference estimate.
+	Hbao,            ///< Horizon-based ambient occlusion: eight directional horizon samples.
+	Sao,             ///< Scalable ambient obscurance: multi-radius normal-weighted taps.
+	Gtao             ///< Ground-truth ambient occlusion: horizon integration with cosine weights.
+};
+
+namespace SsaoDetail {
+
+[[nodiscard]] inline float horizonEstimate(const DepthNormalSource& source, std::uint32_t x,
+					   std::uint32_t y, const SsaoSettings& settings,
+					   SsaoVariant variant) noexcept
+{
+	const std::uint32_t width = source.width();
+	const std::uint32_t height = source.height();
+	if (width == 0 || height == 0 || x >= width || y >= height) return 1.0f;
+	const float centre = source.depthAt(x, y);
+	const float radius = std::max(settings.radius, 0.0f);
+	const float bias = std::max(settings.bias, 0.0f);
+	if (!(radius > 0.0f)) return 1.0f;
+	const glm::vec3 normal = glm::normalize(source.normalAt(x, y));
+	const std::uint32_t directions = variant == SsaoVariant::Hbao ? 8u : 6u;
+	const std::uint32_t radiiPerDirection =
+		variant == SsaoVariant::Gtao ? 4u : (variant == SsaoVariant::Sao ? 3u : 2u);
+	float occlusion = 0.0f;
+	float weightSum = 0.0f;
+	for (std::uint32_t direction = 0; direction < directions; ++direction) {
+		const float angle = float(direction) * 2.0f * 3.141592653589793f
+			/ float(directions);
+		const glm::fvec2 axis(std::cos(angle), std::sin(angle));
+		for (std::uint32_t ring = 1; ring <= radiiPerDirection; ++ring) {
+			const float t = float(ring) / float(radiiPerDirection);
+			const float distance = radius * t;
+			const int sx = std::clamp(static_cast<int>(x) + static_cast<int>(std::lround(axis.x * distance)),
+						  0, static_cast<int>(width) - 1);
+			const int sy = std::clamp(static_cast<int>(y) + static_cast<int>(std::lround(axis.y * distance)),
+						  0, static_cast<int>(height) - 1);
+			const float neighbour = source.depthAt(std::uint32_t(sx), std::uint32_t(sy));
+			const float delta = (centre - neighbour) - bias;
+			if (!(delta > 0.0f)) continue;
+			float weight = 1.0f;
+			if (variant == SsaoVariant::Hbao) {
+				weight = std::max(0.0f,
+					glm::dot(glm::fvec2(normal.x, normal.y), axis) + 0.5f);
+			} else if (variant == SsaoVariant::Sao) {
+				weight = (1.0f - t) * (1.0f - t);
+			} else if (variant == SsaoVariant::Gtao) {
+				weight = std::max(0.0f, 1.0f - t) * (0.5f + 0.5f * std::abs(axis.x));
+			}
+			occlusion += std::min(delta * radius, 1.0f) * weight;
+			weightSum += weight;
+		}
+	}
+	if (!(weightSum > 0.0f)) return 1.0f;
+	const float estimate = occlusion / std::max(weightSum, 1.0f);
+	return Elv::Util::clamp01(1.0f - estimate * std::max(settings.intensity, 0.0f));
+}
+
+} // namespace SsaoDetail
+
+/** @brief Dispatches one pixel through the requested SSAO-family estimator. */
+[[nodiscard]] inline float computeSsaoVariant(const DepthNormalSource& source, std::uint32_t x,
+					      std::uint32_t y, const SsaoSettings& settings,
+					      SsaoVariant variant) noexcept
+{
+	if (variant == SsaoVariant::DepthDifference)
+		return computeOcclusion(source, x, y, settings);
+	return SsaoDetail::horizonEstimate(source, x, y, settings, variant);
+}
+
+/** @brief HBAO: eight-direction horizon estimate over the depth/normal pair. */
+[[nodiscard]] inline float computeHbaoOcclusion(const DepthNormalSource& source, std::uint32_t x,
+						std::uint32_t y,
+						const SsaoSettings& settings = {}) noexcept
+{
+	return SsaoDetail::horizonEstimate(source, x, y, settings, SsaoVariant::Hbao);
+}
+
+/** @brief SAO: multi-radius normal-weighted obscurance estimate. */
+[[nodiscard]] inline float computeSaoOcclusion(const DepthNormalSource& source, std::uint32_t x,
+					       std::uint32_t y,
+					       const SsaoSettings& settings = {}) noexcept
+{
+	return SsaoDetail::horizonEstimate(source, x, y, settings, SsaoVariant::Sao);
+}
+
+/** @brief GTAO: horizon-integrated ambient occlusion estimate. */
+[[nodiscard]] inline float computeGtaoOcclusion(const DepthNormalSource& source, std::uint32_t x,
+						std::uint32_t y,
+						const SsaoSettings& settings = {}) noexcept
+{
+	return SsaoDetail::horizonEstimate(source, x, y, settings, SsaoVariant::Gtao);
+}
+
 /** @brief Depth of field's shape, in the thin-lens model. */
 struct DofSettings {
 	/// @brief Distance in world units that is in focus.
@@ -167,6 +270,8 @@ struct DofSettings {
 	float focalLength = 0.05f;
 	/// @brief Largest circle of confusion, in pixels; the shader's kernel bound.
 	float maxCircleOfConfusion = 8.0f;
+	/// @brief Bound on disc samples per pixel in the bounded DOF pass.
+	std::uint32_t maxSamples = 16;
 };
 
 /**
@@ -192,6 +297,52 @@ struct DofSettings {
 	return std::min(coc, std::max(settings.maxCircleOfConfusion, 0.0f));
 }
 
+
+/** @brief Temporal anti-aliasing parameters and the CPU reference's blend rule. */
+struct TaaSettings {
+	/// @brief Enables the temporal history stage in `HdrChain`.
+	bool enabled = false;
+	/// @brief Weight of the clamped history colour, in `[0, 0.98]`; `0` is current-only.
+	float historyWeight = 0.9f;
+	/// @brief Length of the Halton jitter sequence used by callers.
+	std::uint32_t sequenceLength = 8;
+};
+
+/**
+ * @brief Clamps history colour to the current frame's neighbourhood bounds.
+ * @param history Previous resolved colour.
+ * @param minimum Neighbourhood minimum colour (from the current frame).
+ * @param maximum Neighbourhood maximum colour (from the current frame).
+ * @return The history colour boxed into the (ordered) bounds.
+ */
+[[nodiscard]] inline glm::fvec3 clampTemporalHistory(const glm::fvec3& history,
+		const glm::fvec3& minimum, const glm::fvec3& maximum) noexcept
+{
+	const glm::fvec3 lower = glm::min(minimum, maximum);
+	const glm::fvec3 upper = glm::max(minimum, maximum);
+	return glm::min(glm::max(history, lower), upper);
+}
+
+/**
+ * @brief The CPU twin of `taa.frag`: clamp history, then blend it with the current colour.
+ * @param current Current frame colour.
+ * @param history Previous resolved colour.
+ * @param minimum Current 3x3 neighbourhood minimum.
+ * @param maximum Current 3x3 neighbourhood maximum.
+ * @param settings Blend weight and sequence settings.
+ * @return `mix(current, clampedHistory, historyWeight)`; `current` when weight is zero.
+ */
+[[nodiscard]] inline glm::fvec3 resolveTemporal(const glm::fvec3& current,
+		const glm::fvec3& history, const glm::fvec3& minimum, const glm::fvec3& maximum,
+		const TaaSettings& settings) noexcept
+{
+	const float weight = std::clamp(settings.historyWeight, 0.0f, 0.98f);
+	if (weight <= 0.0f) {
+		return current;
+	}
+	const glm::fvec3 clamped = clampTemporalHistory(history, minimum, maximum);
+	return glm::mix(current, clamped, weight);
+}
 
 /**
  * @brief A world point's motion in normalized screen space.

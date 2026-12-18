@@ -20,11 +20,11 @@
  * The result is a backend whose whole dependency list is `xcb` and `xcb-keysyms`: no Xlib header,
  * no Xlib link, no second connection, and none of Xlib's process-wide state.
  *
- * @section sph_xcb_window_scope What is deliberately missing
+ * @section sph_xcb_window_scope Composition and limits
  *
- * The same gaps as the Xlib backend, for the same reasons: no XIM (so `setTextInputEnabled()` is
- * bookkeeping), text derived from the keysym rather than from a compose table, and fullscreen as
- * an EWMH request that only a real window manager answers.
+ * XIM is a libX11 API, so this backend does not use it; dead-key and compose sequences instead
+ * run through `xkbcommon-compose` (`SphTextCompose.hpp`), while XIM-only input methods remain a
+ * gap of this backend. Fullscreen is an EWMH request that only a real window manager answers.
  *
  * @note This header includes no `<xcb/xcb.h>` and holds no xcb type, so `<xcb/xcb.h>`'s `Bool`,
  *       `True`, `False` and the rest stay out of every translation unit that includes
@@ -35,6 +35,8 @@
 #include <memory>
 
 namespace Sph {
+
+class XcbClipboard;
 
 /**
  * @brief An X11 window driven through XCB.
@@ -70,6 +72,8 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Client size, from a geometry round trip. */
 	Extent clientSize() const override;
+	/** @brief The monitor-local scale (XRandR when available, otherwise `Xft.dpi`). */
+	WindowScale scale() const override;
 	/** @brief Asks the server to resize the client area. */
 	void resize(const Extent& size) override;
 	/** @brief Client origin, from the same geometry reply. */
@@ -91,10 +95,22 @@ public:
 	/** @brief Creates a 1x1 blank cursor and selects it, or restores the default. */
 	void setCursorVisible(bool visible) override;
 	void setRelativePointerMode(bool enabled) override;
-	/** @brief Bookkeeping only: composition is not wired up yet. */
+	/** @brief Gates text composition and resets an in-progress sequence when disabled. */
 	void setTextInputEnabled(bool enabled) override;
-	/** @brief Always false here: this backend has no input method wired up. */
+	/** @brief True when `xkbcommon-compose` loaded a compose table. */
 	bool supportsTextComposition() const override;
+	/** @brief Records the owner and sets WM_TRANSIENT_FOR on the native window. */
+	void setOwner(Window* owner) override;
+	/** @brief The owner last set, or null. */
+	Window* owner() const override;
+	/** @brief Records modality and updates `_NET_WM_STATE_MODAL` on the native window. */
+	void setModal(bool modal) override;
+	/** @brief True while the window was asked to be modal. */
+	bool isModal() const override;
+	/** @brief The X11/XCB clipboard adapter for this window, created on first use. */
+	Clipboard* clipboard() override;
+	/** @brief Starts an XDND drag through the clipboard adapter. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event, without blocking. */
@@ -109,6 +125,8 @@ private:
 	struct Impl;
 	/** @brief Connection, atoms, event queues and pointer bookkeeping. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief Clipboard adapter; created lazily by @ref clipboard. */
+	std::unique_ptr<XcbClipboard> clipboard_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

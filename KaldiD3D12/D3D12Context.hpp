@@ -14,9 +14,9 @@
  * Command allocators, command lists and per-frame synchronisation belong to the
  * command-queue implementation and are deliberately not part of the context.
  *
- * @note Windows-only and **unverifiable in this repository** (`win32` scope of
- * `KaldiD3D12.pro`). Unlike the DXGI *format* tables, real D3D12 object creation
- * needs the Windows SDK (`d3d12.h`, `dxgi1_4.h`), not just `microsoft/DirectX-Headers`.
+ * @note `KaldiD3D12.pro` compiles this file inside a `win32` scope for shipping; on
+ * Linux it is compiled and exercised headless through vkd3d-proton as documented in
+ * `docs/graphics/DIRECT3D_NATIVE.md`.
  */
 #if __has_include(<d3d12.h>)
 #include <d3d12.h>

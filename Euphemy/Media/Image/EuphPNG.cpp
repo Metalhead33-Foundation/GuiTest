@@ -105,12 +105,29 @@ void decode(Elv::Io::Device& iodev, DecodeTarget& destination) {
 		png_colorp png_palette = nullptr;
 		int palette_entries = 0;
 		png_get_PLTE(pngPtr,infoPtr, &png_palette, &palette_entries);
-		auto& palette = destination.createPalette(Format::RGB8U, palette_entries, 0);
-		PixelRGB_U8* entries = reinterpret_cast<PixelRGB_U8*>(palette.data.data());
-		for(int i = 0; i < palette_entries; ++i) {
-			entries[i].r = png_palette[i].red;
-			entries[i].g = png_palette[i].green;
-			entries[i].b = png_palette[i].blue;
+		png_bytep trans_alpha = nullptr;
+		int trans_entries = 0;
+		png_color_16p trans_colour = nullptr;
+		const bool hasTransparency = png_get_tRNS(pngPtr, infoPtr, &trans_alpha,
+			&trans_entries, &trans_colour) == PNG_INFO_tRNS && trans_alpha != nullptr
+			&& trans_entries > 0;
+		const Format paletteFormat = hasTransparency ? Format::RGBA8U : Format::RGB8U;
+		auto& palette = destination.createPalette(paletteFormat, palette_entries, 0);
+		if (hasTransparency) {
+			PixelRGBA_U8* entries = reinterpret_cast<PixelRGBA_U8*>(palette.data.data());
+			for (int i = 0; i < palette_entries; ++i) {
+				entries[i].r = png_palette[i].red;
+				entries[i].g = png_palette[i].green;
+				entries[i].b = png_palette[i].blue;
+				entries[i].a = i < trans_entries ? trans_alpha[i] : 255u;
+			}
+		} else {
+			PixelRGB_U8* entries = reinterpret_cast<PixelRGB_U8*>(palette.data.data());
+			for (int i = 0; i < palette_entries; ++i) {
+				entries[i].r = png_palette[i].red;
+				entries[i].g = png_palette[i].green;
+				entries[i].b = png_palette[i].blue;
+			}
 		}
 	}
 	png_destroy_read_struct(&pngPtr,&infoPtr,&endInfoPtr);

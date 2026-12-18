@@ -44,6 +44,19 @@ void UploadedMesh::recordBind(CommandBuffer& commands, const MeshData& data,
 	Lotte::Gfx::recordBind(commands, view(data), binding);
 }
 
+void UploadedMesh::recordVertexUpdate(CommandBuffer& commands, const MeshData& data) const
+{
+	if (!vertexBuffer || data.vertexCount() != vertexCounter)
+		return;
+	const std::span<const MeshByte> vertices = data.vertexBytes();
+	if (vertices.empty())
+		return;
+	commands.push({ Kld::Opcode::UpdateBufferObject,
+					{ .opUpdateBufferObject = { vertexBuffer->id(), 0,
+												static_cast<std::uint32_t>(vertices.size()),
+												vertices.data() } } });
+}
+
 std::vector<MeshDrawRange> drawRangesOf(const MeshData& data)
 {
 	std::vector<MeshDrawRange> ranges;

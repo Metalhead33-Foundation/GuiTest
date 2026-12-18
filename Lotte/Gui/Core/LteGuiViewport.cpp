@@ -59,6 +59,18 @@ void GuiViewport::setResolution(glm::fvec2 resolution)
 	recompute();
 }
 
+void GuiViewport::setDisplayScale(const DpiScale& scale)
+{
+	// The mapping itself is homogeneous in the resolution, so the fitted scale does not move;
+	// the scale only decides how a canvas pixel maps to logical pixels and how text is sized.
+	scaleValue = normaliseDpiScale(scale);
+}
+
+glm::fvec2 GuiViewport::logicalResolution() const noexcept
+{
+	return pixelSize / scaleValue.device;
+}
+
 void GuiViewport::recompute() noexcept
 {
 	const float fitX = pixelSize.x / canvas.x;

@@ -3,8 +3,8 @@
  * @brief Implementation of the optional PMR arena manager.
  */
 #include <Euphemy/Memory/EuphMemory.hpp>
-#include <Elvavena/Util/ElvAlexandrescuResource.hpp>
-#include <Elvavena/Util/ElvFreelist.hpp>
+#include <Elvavena/Util/Memory/ElvAlexandrescuResource.hpp>
+#include <Elvavena/Util/Memory/ElvFreelist.hpp>
 #include <array>
 #include <initializer_list>
 #include <memory>

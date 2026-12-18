@@ -1,5 +1,6 @@
 #include "LteMarkupColour.hpp"
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 
 #include <Euphemy/Media/Image/EuphStandardColour.hpp>
 #include <algorithm>
@@ -12,22 +13,6 @@ namespace Lotte {
 namespace Text {
 
 namespace {
-
-/** @brief Trims ASCII whitespace from both ends of a view. */
-std::string_view trim(std::string_view text)
-{
-	while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
-	while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
-	return text;
-}
-
-/** @brief Lowercases ASCII letters into a new string. */
-std::string toLowerAscii(std::string_view text)
-{
-	std::string lowered(text);
-	for (char& c : lowered) c = char(std::tolower(static_cast<unsigned char>(c)));
-	return lowered;
-}
 
 /** @brief Converts one hexadecimal digit, or returns -1. */
 int hexDigit(char c)
@@ -72,7 +57,7 @@ bool parseComponentColour(std::string_view specification, Colour& colour)
 	std::size_t start = 0;
 	while (start <= specification.size() && count < 4) {
 		const std::size_t comma = specification.find(',', start);
-		const std::string_view token = trim(specification.substr(start, comma == std::string_view::npos ? std::string_view::npos : comma - start));
+		const std::string_view token = Elv::Util::trim(specification.substr(start, comma == std::string_view::npos ? std::string_view::npos : comma - start));
 		if (token.empty()) break;
 		float value = 0.0f;
 		const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
@@ -94,7 +79,7 @@ bool parseComponentColour(std::string_view specification, Colour& colour)
 /** @brief Resolves a web colour name through Euphemy's standard palette. */
 bool parseNamedColour(std::string_view specification, Colour& colour)
 {
-	const std::string lowered = toLowerAscii(specification);
+	const std::string lowered = Elv::Util::asciiLower(specification);
 	const auto& palette = Euph::Media::Image::getAllValidColorNames();
 	const auto it = palette.find(lowered);
 	if (it == palette.end()) return false;
@@ -108,7 +93,7 @@ bool parseNamedColour(std::string_view specification, Colour& colour)
 
 bool parseMarkupColour(std::string_view specification, Colour& colour)
 {
-	const std::string_view trimmed = trim(specification);
+	const std::string_view trimmed = Elv::Util::trim(specification);
 	if (trimmed.empty()) return false;
 	if (trimmed.front() == '#') {
 		return parseHexColour(std::string_view(trimmed.begin() + 1, trimmed.end()), colour);

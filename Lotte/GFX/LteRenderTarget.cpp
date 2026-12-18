@@ -56,7 +56,7 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 	target.description_ = description;
 	target.width_ = description.width;
 	target.height_ = description.height;
-	target.attachments_ = std::make_shared<std::array<Kld::FramebufferAttachment, 2> >();
+	target.attachments_ = std::make_shared<std::vector<Kld::FramebufferAttachment>>();
 	// `CreateFramebuffer` keeps this pointer, and the recorded command is processed at
 	// submission time - after this function and possibly after the target itself - so the array
 	// is pinned by the factory exactly like a mesh's vertex bytes.
@@ -64,25 +64,33 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 
 	const std::uint32_t sampled =
 		description.sampleable ? std::uint32_t(Kld::IMAGE_USAGE_SAMPLED) : 0u;
-	target.color_ = factory.createImage2D(
+	target.colors_.reserve(1u + description.extraColorFormats.size());
+	target.colors_.push_back(factory.createImage2D(
 		description.colorFormat, description.width, description.height, description.mipLevels,
-		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled);
-	(*target.attachments_)[0] = Kld::FramebufferAttachment {
-		target.color_.id(), Kld::FramebufferAttachmentRole::Color, 0
-	};
-	std::uint32_t count = 1;
+		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled));
+	for (const Kld::TextureFormat format : description.extraColorFormats) {
+		target.colors_.push_back(factory.createImage2D(
+			format, description.width, description.height, 1,
+			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled));
+	}
+	for (std::size_t index = 0; index < target.colors_.size(); ++index) {
+		target.attachments_->push_back(Kld::FramebufferAttachment {
+			target.colors_[index].id(), Kld::FramebufferAttachmentRole::Color,
+			static_cast<std::uint32_t>(index)
+		});
+	}
 	if (description.depth) {
 		target.depth_ = factory.createImage2D(
 			description.depthFormat, description.width, description.height, 1,
 			std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
-		(*target.attachments_)[1] = Kld::FramebufferAttachment {
+		target.attachments_->push_back(Kld::FramebufferAttachment {
 			target.depth_.id(), Kld::FramebufferAttachmentRole::Depth, 0
-		};
-		count = 2;
+		});
 	}
-	target.attachmentCount_ = count;
+	target.attachmentCount_ = static_cast<std::uint32_t>(target.attachments_->size());
 	target.framebuffer_ = factory.createFramebuffer(description.width, description.height,
-													target.attachments_->data(), count);
+													target.attachments_->data(),
+													target.attachmentCount_);
 	return target;
 }
 
@@ -92,23 +100,32 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	if (!isValid()) {
 		throw std::logic_error("RenderTarget: the target is invalid");
 	}
-	// Both the attachment entry and the descriptor it hangs off are heap objects retained by the
+	// Both the attachment entries and the descriptor they hang off are heap objects retained by the
 	// factory until submission, so the recorded command can never dangle - even if the returned
 	// scope is destroyed on the same line it was created.
-	auto colorAttachment = std::make_shared<Kld::RenderPassColorAttachment>();
-	colorAttachment->colorAttachmentIndex = 0;
-	colorAttachment->loadOp =
-		options.clearColor ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
-	colorAttachment->storeOp = Kld::AttachmentStoreOp::Store;
-	colorAttachment->clearColor[0] = description_.clearColor.r;
-	colorAttachment->clearColor[1] = description_.clearColor.g;
-	colorAttachment->clearColor[2] = description_.clearColor.b;
-	colorAttachment->clearColor[3] = description_.clearColor.a;
+	auto colorAttachments = std::make_shared<std::vector<Kld::RenderPassColorAttachment>>();
+	colorAttachments->reserve(colors_.size());
+	for (std::size_t index = 0; index < colors_.size(); ++index) {
+		Kld::RenderPassColorAttachment attachment {};
+		attachment.colorAttachmentIndex = static_cast<std::uint32_t>(index);
+		attachment.loadOp = options.clearColor ? Kld::AttachmentLoadOp::Clear
+							   : Kld::AttachmentLoadOp::Load;
+		attachment.storeOp = Kld::AttachmentStoreOp::Store;
+		const glm::fvec4 clear = index == 0
+			? description_.clearColor
+			: (index - 1 < description_.extraClearColors.size()
+				? description_.extraClearColors[index - 1] : glm::fvec4(0.0f));
+		attachment.clearColor[0] = clear.r;
+		attachment.clearColor[1] = clear.g;
+		attachment.clearColor[2] = clear.b;
+		attachment.clearColor[3] = clear.a;
+		colorAttachments->push_back(attachment);
+	}
 
 	auto descriptor = std::make_shared<Kld::RenderPassDescriptor>();
 	descriptor->framebuffer = framebuffer_.id();
-	descriptor->colorAttachments = colorAttachment.get();
-	descriptor->colorAttachmentCount = 1;
+	descriptor->colorAttachments = colorAttachments->data();
+	descriptor->colorAttachmentCount = static_cast<std::uint32_t>(colorAttachments->size());
 	descriptor->depthStencilAttachment.enabled = description_.depth;
 	descriptor->depthStencilAttachment.depthLoadOp =
 		options.clearDepth ? Kld::AttachmentLoadOp::Clear : Kld::AttachmentLoadOp::Load;
@@ -120,9 +137,14 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	descriptor->depthStencilAttachment.clearStencil = description_.clearStencil;
 
 	if (factory_ != nullptr) {
-		factory_->retain(colorAttachment);
+		factory_->retain(colorAttachments);
 		factory_->retain(descriptor);
 	}
+	// A render pass owns its clip rectangle. The GUI renderer and text pass leave the GL scissor
+	// test enabled with their last clip rectangle, so a target of another size (the 1024 shadow
+	// maps) would otherwise clear and draw only inside that unrelated rectangle. Reset it before
+	// the pass begins, so its clear is unclipped too; a pass that wants clipping sets it afterwards.
+	KldOopDetail::setScissor(commands, 0, 0, description_.width, description_.height);
 	KldOopDetail::beginRenderPass(commands, descriptor.get());
 	return RenderPassScope(commands);
 }

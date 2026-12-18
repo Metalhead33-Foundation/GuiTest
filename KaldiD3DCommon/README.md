@@ -11,7 +11,7 @@ backend.
 |---|---|
 | `D3DUtil.hpp` / `D3DUtil.cpp` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, `alignUp()`, `mipLevelCount()` |
 | `D3DSPirvShader.hpp` / `D3DSPirvShader.cpp` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source through SPIRV-Cross, parameterised by Shader Model |
-| `D3DShaderCompiler.hpp` / `.cpp` / `D3DShaderCompilerDxc.hpp` | HLSL source -> shader bytecode through the *platform's* compiler, loaded at run time: `d3dcompiler_47` for DXBC, and `dxcompiler` (through a three-vtable `IDxcCompiler3` prefix, so no `dxcapi.h` is needed) for the DXIL path `preferDxil` asks for. A host with neither reports the probe list instead of failing obscurely |
+| `D3DShaderCompiler.hpp` / `.cpp` / `D3DShaderCompilerDxc.hpp` | HLSL source -> shader bytecode through the *platform's* compiler, loaded at run time: `d3dcompiler_47` for DXBC, and `dxcompiler` (through a three-vtable `IDxcCompiler3` prefix, so no `dxcapi.h` is needed) for the DXIL path `preferDxil` asks for. The DXC profile map upgrades SM 5.x profiles to SM 6.0 and keeps the mesh/amplification profiles at `ms_6_5`/`as_6_5`. A host with neither reports the probe list instead of failing obscurely |
 | `KaldiD3DCommon.pri` | Include path plus `$$KALDID3D_COMMON_SOURCES` / `$$KALDID3D_COMMON_WIN32_SOURCES` / `$$KALDID3D_COMMON_HEADERS` |
 | `D3DFeatureLevel.hpp` | Direct3D feature levels, the per-feature expressibility table and the five-way `FeatureStatus` reduction (header-only, no D3D headers needed) |
 
@@ -50,11 +50,12 @@ one of five statuses:
 | `UnsupportedByDevice` | The level promises it, the live device refuses it | Take the fallback |
 | `NotExpressible` | No HAL command can ask for it, at any level | Never try it |
 
-`BackendPending` is what keeps `Supported` truthful while the executors land one command at a
-time: both Direct3D backends have a real capability probe and a real device, but no command
-executor yet, so every expressible row they *could* run reports `BackendPending` instead of
-claiming support. The level and device checks come first, because "your hardware is too old" is a
-more useful answer than "my translator is missing".
+`BackendPending` is what keeps `Supported` truthful while an executor lacks a command: both
+Direct3D backends now have real capability probes, devices and executors, so the rows they
+translate report `Supported`, while commands that still have no handler (for example D3D11 tile
+mapping or D3D12 mip generation/mesh shaders) stay `BackendPending` instead of claiming support.
+The level and device checks come first, because "your hardware is too old" is a more useful answer
+than "my translator is missing".
 
 The expressibility column is one `inline constexpr` table (`D3D::kFeatures`), so a command that
 lands in `Kaldi/KaldiOperation.hpp` flips a feature's answer in one place instead of four

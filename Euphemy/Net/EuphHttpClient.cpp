@@ -26,9 +26,11 @@ HttpResult HttpClient::request(const Elv::Net::HttpRequest& request) {
 		}
 		if (port_ != "80" && port_ != "443") outgoing.host.append(":").append(port_);
 	}
-	const std::string wire = Elv::Net::serializeRequest(outgoing);
+	const std::string wire = Elv::Net::serializeRequest(outgoing,
+		options_.bodyCodec.encode ? &options_.bodyCodec : nullptr);
 	if (wire.empty()) return fail(Elv::Net::HttpError::InvalidMethod, "unsupported HTTP method");
 	const bool expectBody = outgoing.method != Elv::Net::HttpMethod::Head;
+	const Elv::Net::HttpBodyCodec* codec = options_.bodyCodec.decode ? &options_.bodyCodec : nullptr;
 
 	// The transport seam: the request is already serialized, so an override only has to deliver
 	// the bytes and hand back what the peer said. TLS, a proxy or a test shim all fit here.
@@ -44,7 +46,8 @@ HttpResult HttpClient::request(const Elv::Net::HttpRequest& request) {
 		}
 		Elv::Net::HttpResponse response;
 		Elv::Net::HttpParseResult parsed;
-		Elv::Net::HttpParser::parseResponse(*raw, response, parsed, options_.limits, expectBody);
+		Elv::Net::HttpParser::parseResponse(*raw, response, parsed, options_.limits, expectBody,
+			codec);
 		if (parsed.status != Elv::Net::HttpParseStatus::Ok) {
 			return fail(parsed.status == Elv::Net::HttpParseStatus::Incomplete
 				? Elv::Net::HttpError::BodyTooLarge : parsed.error,
@@ -73,7 +76,7 @@ HttpResult HttpClient::request(const Elv::Net::HttpRequest& request) {
 			Elv::Net::HttpParseResult parsed;
 			Elv::Net::HttpParser::parseResponse(
 				std::string_view(reinterpret_cast<const char*>(buffer.data()), received),
-				response, parsed, options_.limits, expectBody);
+				response, parsed, options_.limits, expectBody, codec);
 			if (parsed.status != Elv::Net::HttpParseStatus::Ok) {
 				return fail(parsed.status == Elv::Net::HttpParseStatus::Incomplete
 					? Elv::Net::HttpError::BodyTooLarge : parsed.error,
@@ -81,7 +84,7 @@ HttpResult HttpClient::request(const Elv::Net::HttpRequest& request) {
 			}
 		} else {
 			const Elv::Net::HttpError readError = HttpConnection::readResponse(
-				socket, options_.limits, expectBody, response, message);
+				socket, options_.limits, expectBody, response, message, codec);
 			if (readError != Elv::Net::HttpError::None) return fail(readError, std::move(message));
 		}
 		HttpResult result;

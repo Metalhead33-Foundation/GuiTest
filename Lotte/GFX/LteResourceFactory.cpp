@@ -132,6 +132,16 @@ Lotte::Pipeline ResourceFactory::createPipeline(const char* name,
 					    vertexInput, bindingLayout);
 }
 
+Lotte::ComputePipeline ResourceFactory::createComputePipeline(
+	const char* name, const Kld::ShaderBinaryDescriptor* shader,
+	const Kld::PipelineBindingLayout* bindingLayout)
+{
+	if (name == nullptr || shader == nullptr) {
+		throw std::invalid_argument("ResourceFactory: a compute pipeline needs a name and shader");
+	}
+	return KldOopDetail::createComputePipeline(*commands_, name, shader, bindingLayout);
+}
+
 Image ResourceFactory::createImage2D(Kld::TextureFormat format, std::uint16_t width,
 				     std::uint16_t height, std::uint8_t mipLevels,
 				     std::uint32_t usage)

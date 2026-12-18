@@ -48,6 +48,27 @@ std::string stringProperty(JSContext* cx, JS::HandleObject object, const char* n
 	return JsToNativeString(cx, value.toString());
 }
 
+/// @brief Maps the script's `inputMode` string to the native mode.
+Lotte::Gui::TextInputMode inputModeFromString(const std::string& value)
+{
+	if (value == "integer") return Lotte::Gui::TextInputMode::Integer;
+	if (value == "decimal") return Lotte::Gui::TextInputMode::Decimal;
+	if (value == "hex" || value == "hexadecimal") return Lotte::Gui::TextInputMode::Hexadecimal;
+	return Lotte::Gui::TextInputMode::Text;
+}
+
+/// @brief The script spelling of a native input mode.
+const char* inputModeName(Lotte::Gui::TextInputMode mode) noexcept
+{
+	switch (mode) {
+		case Lotte::Gui::TextInputMode::Integer: return "integer";
+		case Lotte::Gui::TextInputMode::Decimal: return "decimal";
+		case Lotte::Gui::TextInputMode::Hexadecimal: return "hex";
+		case Lotte::Gui::TextInputMode::Text: break;
+	}
+	return "text";
+}
+
 /// @brief The text field behind `this`, never null.
 std::shared_ptr<Lotte::Gui::TextInput> inputFromThis(JS::CallArgs& args)
 {
@@ -85,6 +106,8 @@ bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		input->setPlaceholder(stringProperty(cx, options, "placeholder", std::string()));
 		input->setText(stringProperty(cx, options, "text", std::string()));
 		input->setFocus(boolProperty(cx, options, "focused", false));
+		input->setInputMode(inputModeFromString(
+			stringProperty(cx, options, "inputMode", "text")));
 		// The scene's painter routes the buffer and the caret through the label/text pass; the
 		// theme (when one is loaded) decides the frame.
 		input->setPainter(host->gui->textPainter());
@@ -101,11 +124,18 @@ bool js_text_input_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &TextInputClass.protoClass, *TextInputClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Lotte::Gui::TextInput>(input));
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(input.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		// One handler for "the buffer changed", with the widget argument projected away: the
 		// script owns exactly one field per handler.
 		connectProjectedSignalToJS(cx, object, "onChange", input->textChanged,
 			[](Lotte::Gui::TextInput*, const std::string& text) { return text; });
-		host->gui->addWidget(input);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addWidget(input);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -136,6 +166,32 @@ bool js_text_input_set_text(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 		if (args.get(0).isString()) {
 			inputFromThis(args)->setText(JsToNativeString(cx, args.get(0).toString()));
+		}
+		args.rval().set(args.get(0));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `input.inputMode` (`text`, `integer`, `decimal` or `hex`).
+bool js_text_input_get_input_mode(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		(void)argc;
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		const char* name = inputModeName(inputFromThis(args)->inputMode());
+		args.rval().setString(JS_NewStringCopyZ(cx, name));
+		return true;
+	}, cx, argc, vp);
+}
+
+/// @brief `input.inputMode = value`.
+bool js_text_input_set_input_mode(JSContext* cx, unsigned argc, JS::Value* vp)
+{
+	return executeJSNative([](JSContext* cx, unsigned argc, JS::Value* vp) {
+		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
+		if (args.get(0).isString()) {
+			inputFromThis(args)->setInputMode(inputModeFromString(
+				JsToNativeString(cx, args.get(0).toString())));
 		}
 		args.rval().set(args.get(0));
 		return true;
@@ -232,13 +288,15 @@ void RegisterGuiTextInputClass(JSContext* cx, const JS::HandleObject& global,
 	TextInputClass.ops.finalize = js_text_input_finalizer;
 	TextInputClass.protoClass.cOps = &TextInputClass.ops;
 	TextInputClass.protoClass.name = "TextInput";
-	TextInputClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	TextInputClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	TextInputClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &TextInputClass.protoClass));
 	TextInputClass.ps.push_back(JS_PSGS("text", js_text_input_get_text, js_text_input_set_text,
 		JSPROP_ENUMERATE));
 	TextInputClass.ps.push_back(JS_PSGS("placeholder", js_text_input_get_placeholder,
 		js_text_input_set_placeholder, JSPROP_ENUMERATE));
+	TextInputClass.ps.push_back(JS_PSGS("inputMode", js_text_input_get_input_mode,
+		js_text_input_set_input_mode, JSPROP_ENUMERATE));
 	TextInputClass.ps.push_back(JS_PSG("focused", js_text_input_get_focused, JSPROP_ENUMERATE));
 	TextInputClass.ps.push_back(JS_PSGS("hidden", js_text_input_get_hidden,
 		js_text_input_set_hidden, JSPROP_ENUMERATE));

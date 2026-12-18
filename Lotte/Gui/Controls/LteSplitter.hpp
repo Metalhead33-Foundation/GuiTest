@@ -69,7 +69,7 @@
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -208,6 +208,13 @@ public:
 	/** @brief Yields the two panes. */
 	void iterateOverChildren(const ConstChildIterator& iterator) const override;
 	///@}
+
+	/** @brief A splitter reports the splitter role, its ratio and increment/decrement actions. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Role, ratio value and Increment/Decrement actions. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Increment/Decrement move the divider by the style's keyboard step. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
 
 	/** @brief Emitted with the clamped position whenever the divider moves. */
 	Elv::Util::Signal<Splitter*, float> splitPositionChanged;

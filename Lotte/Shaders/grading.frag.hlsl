@@ -17,8 +17,13 @@ cbuffer GradeConstants : register(b0) {
     uint lutEnabled;
     float flipV;          // 16
     float srgbEncode;     // 20: 1 applies the linear -> sRGB transfer curve
-    float2 gradePadding;  // 24
-};                        // 32 bytes, matching GradeSettings' uniform block
+    float dither;         // 24: 1 applies the 4x4 ordered-dither threshold
+    float grain;          // 28: film-grain amplitude, 0 disables
+    float grainFrame;     // 32: frame seed for the interleaved-gradient grain
+    float ditherMode;     // 36: 0 ordered table, 1 blue-noise threshold
+    float gradePadding0;  // 40
+    float gradePadding1;  // 44
+};                        // 48 bytes, matching GradeSettings' uniform block
 
 struct VsOutput {
     float4 position : SV_Position;
@@ -53,11 +58,63 @@ float3 tonemapHable(float3 colour) {
     return curve / whiteCurve;
 }
 
+// Lottes-style filmic shoulder, matching `GradeSettings::shade` (`c * (1 + c/2) / (1 + c)`).
+float3 tonemapLottes(float3 colour) {
+    return colour * (float3(1.0, 1.0, 1.0) + colour * 0.5) / (float3(1.0, 1.0, 1.0) + colour);
+}
+
 float3 linearToSrgb(float3 linearValue) {
     const float3 value = saturate(linearValue);
     return float3(value.x <= 0.0031308 ? value.x * 12.92 : 1.055 * pow(value.x, 1.0 / 2.4) - 0.055,
                   value.y <= 0.0031308 ? value.y * 12.92 : 1.055 * pow(value.y, 1.0 / 2.4) - 0.055,
                   value.z <= 0.0031308 ? value.z * 12.92 : 1.055 * pow(value.z, 1.0 / 2.4) - 0.055);
+}
+
+// The 4x4 ordered-dither table from `Elv::Util::OrderedDither<std::uint8_t>` (scaled by the
+// 1/2047 reciprocal the pixel path uses). The same table is walked by `GradeSettings::shade`,
+// so a CPU test and the composite stay one arithmetic.
+float3 orderedDither(float3 colour, int2 pixel) {
+    static const float table[4][4] = {
+        { 0.0, 8.0, -2.0, 10.0 },
+        { 12.0, -4.0, 14.0, -6.0 },
+        { -3.0, 11.0, -1.0, 9.0 },
+        { 15.0, -7.0, 13.0, -5.0 }
+    };
+    const float threshold = table[pixel.y % 4][pixel.x % 4] / 2047.0;
+    return saturate(colour + threshold);
+}
+
+// Blue-noise-style threshold, mirroring `Elv::Util::BlueNoiseDither`.
+float blueNoiseThreshold(int2 pixel) {
+    const float inner = 0.06711056 * float(pixel.x) + 0.00583715 * float(pixel.y);
+    const float wrapped = inner - floor(inner);
+    const float value = 52.9829189 * wrapped;
+    return value - floor(value);
+}
+
+float3 blueNoiseDither(float3 colour, int2 pixel) {
+    const float offset = (blueNoiseThreshold(pixel) - 0.5) / 255.0;
+    return saturate(colour + offset);
+}
+
+// Mirrors `Material::interleavedGradientNoise`: a deterministic animated [0, 1) hash.
+float interleavedGradientNoise(float2 screenPosition, uint frame) {
+    const float frameOffset = float(frame % 64u) * 0.61803398875;
+    const float inner = 0.06711056 * screenPosition.x +
+                        0.00583715 * screenPosition.y + frameOffset;
+    const float wrapped = inner - floor(inner);
+    const float value = 52.9829189 * wrapped;
+    return value - floor(value);
+}
+
+float3 filmGrain(float3 colour, int2 pixel, uint frame, float strength) {
+    const float luminance = saturate(dot(colour, float3(0.2126, 0.7152, 0.0722)));
+    const float amount = max(strength, 0.0) * (1.0 - luminance);
+    if (amount <= 0.0) {
+        return colour;
+    }
+    const float noise = interleavedGradientNoise(float2(pixel), frame);
+    return saturate(colour + (noise - 0.5) * 2.0 * amount);
 }
 
 float4 main(VsOutput input) : SV_Target {
@@ -76,6 +133,8 @@ float4 main(VsOutput input) : SV_Target {
         colour = tonemapAces(colour);
     } else if (toneMap == 3) {
         colour = tonemapHable(colour);
+    } else if (toneMap == 4) {
+        colour = tonemapLottes(colour);
     }
 
     colour = saturate(colour);
@@ -100,6 +159,16 @@ float4 main(VsOutput input) : SV_Target {
 
     if (srgbEncode > 0.5) {
         colour = linearToSrgb(colour);
+    }
+    if (grain > 0.0) {
+        colour = filmGrain(colour, int2(input.position.xy), uint(grainFrame + 0.5), grain);
+    }
+    if (dither > 0.5) {
+        if (ditherMode > 0.5) {
+            colour = blueNoiseDither(colour, int2(input.position.xy));
+        } else {
+            colour = orderedDither(colour, int2(input.position.xy));
+        }
     }
     return float4(colour, 1.0);
 }

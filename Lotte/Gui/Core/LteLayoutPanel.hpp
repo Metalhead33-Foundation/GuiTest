@@ -82,6 +82,9 @@ public:
 	/** @brief Creates an empty panel. */
 	LayoutPanel();
 
+	/** @brief Panel role for the accessible tree; a container with no semantics of its own. */
+	AccessibleRole accessibleRole() const noexcept override { return AccessibleRole::Panel; }
+
 	/// @name Children
 	///@{
 	/** @brief Appends a child, sets its parent and captures its current anchor margins. */

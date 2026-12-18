@@ -44,15 +44,24 @@
  * image that is shown, not the part that fits in a shrinking box. The fill is drawn only when the
  * theme has one, so an unthemed slider is unchanged, and a fill skin must **not** be nine-sliced
  * (the middle band would be revealed by copying, not by cropping, and a wedge is not a band).
+ *
+ * @section lte_slider_stops Explicit stops
+ *
+ * `setRange()` is the continuous form. `setStops({1, 5, 15, 100})` makes the small-enum form:
+ * the thumb can only land on a stop, a discrete slider suppresses the numeric tick lines, and the
+ * fallback painter draws one detent line per stop. The model stores the stops; the style owns
+ * their appearance, so a theme can change the teeth without knowing the value.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
-#include <Lotte/Gui/Core/LteRangeValue.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Lotte/Gui/Controls/LteAbstractSlider.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -95,6 +104,19 @@ struct SliderStyle {
 	float tickSize = 4.0f;
 	/** @brief Tick colour. */
 	glm::fvec4 tick { 0.72f, 0.68f, 0.50f, 1.0f };
+	/**
+	 * @brief Detent ("tooth") colour for a discrete range.
+	 *
+	 * The value model knows only that a range has stops; this is the fallback painter's answer
+	 * for making them visible. A themed slider can replace the look without touching the stops.
+	 */
+	glm::fvec4 detent { 0.42f, 0.34f, 0.20f, 1.0f };
+	/** @brief Detent line thickness in pixels. */
+	float detentThickness = 1.5f;
+	/** @brief Detent width along the track, in pixels, for a textured tooth. */
+	float detentWidth = 10.0f;
+	/** @brief Detent overhang past the groove, as a fraction of the widget's short side. */
+	float detentOverhang = 0.10f;
 };
 
 /**
@@ -105,7 +127,7 @@ struct SliderStyle {
  * motion there for as long as @ref pressed() is true. That keeps the widget free of
  * any assumption about who polls the backend.
  */
-class MH_LOTTE_API Slider : public Widget
+class MH_LOTTE_API Slider : public AbstractSlider
 {
 public:
 	/**
@@ -114,30 +136,8 @@ public:
 	 */
 	explicit Slider(SliderOrientation orientation = SliderOrientation::Horizontal);
 
-	/// @name Range and value
+	/// @name Tick marks
 	///@{
-	/**
-	 * @brief Replaces the range and snaps the current value into it.
-	 * @param newMinimum Value at fraction 0.
-	 * @param newMaximum Value at fraction 1; a maximum below the minimum is swapped.
-	 * @param newStep Snap granularity; `0` leaves the value continuous.
-	 */
-	void setRange(float newMinimum, float newMaximum, float newStep = 0.0f);
-	/** @brief Value at fraction 0. */
-	float minimum() const noexcept { return range.minimum; }
-	/** @brief Value at fraction 1. */
-	float maximum() const noexcept { return range.maximum; }
-	/** @brief Snap granularity; `0` means continuous. */
-	float step() const noexcept { return range.step; }
-	/** @brief The shared clamp-and-snap model, for a caller that wants it without the widget. */
-	const RangeValue& rangeValue() const noexcept { return range; }
-	/**
-	 * @brief Sets the value, clamped and snapped to @ref step().
-	 * @param newValue Requested value.
-	 *
-	 * Emits @ref valueChanged only when the stored value actually changes.
-	 */
-	void setValue(float newValue);
 	/** @brief Value step between tick marks; zero disables ticks. */
 	float tickFrequency() const noexcept { return tickStep; }
 	/** @brief Replaces the tick step; negative values clamp to zero. */
@@ -146,10 +146,6 @@ public:
 	SliderTickStyle tickStyle() const noexcept { return ticks; }
 	/** @brief Replaces the tick placement. */
 	void setTickStyle(SliderTickStyle value) noexcept { ticks = value; }
-	/** @brief The current value. */
-	float value() const noexcept { return range.value(); }
-	/** @brief Position of the thumb in `[0, 1]`. */
-	float fraction() const noexcept { return range.fraction(); }
 	/**
 	 * @brief Size of the thumb in pixels for the current geometry.
 	 *
@@ -157,8 +153,6 @@ public:
 	 * know how long the thumb is along the track to tell it from the groove.
 	 */
 	glm::fvec2 thumbSizePixels() const noexcept { return thumbSize(); }
-	/** @brief Value that corresponds to @p newFraction, snapped like @ref setValue(). */
-	float valueAtFraction(float newFraction) const { return range.valueAtFraction(newFraction); }
 	/**
 	 * @brief The fraction a pointer at @p offset selects, before snapping.
 	 * @param offset Pointer position relative to @ref topLeft().
@@ -214,6 +208,34 @@ public:
 	ThemeElement thumbThemeElement() const noexcept { return thumbElement; }
 	/** @brief Element the filled portion is drawn from. */
 	ThemeElement fillThemeElement() const noexcept { return fillElement; }
+	/**
+	 * @brief Chooses the stone tooth elements for the two orientations.
+	 * @param horizontal Element used by a horizontal slider.
+	 * @param vertical Element used by a vertical slider.
+	 *
+	 * The fallback painter uses `SliderStyle` detent lines when the theme has no tooth skin;
+	 * the value model never sees either choice.
+	 */
+	void setDetentThemeElements(ThemeElement horizontal, ThemeElement vertical) noexcept
+	{
+		detentHorizontalElement = horizontal;
+		detentVerticalElement = vertical;
+	}
+	/** @brief Element the current orientation's teeth use. */
+	ThemeElement detentThemeElement() const noexcept
+	{
+		return sliderOrientation == SliderOrientation::Horizontal ? detentHorizontalElement
+			: detentVerticalElement;
+	}
+	/**
+	 * @brief Enables or disables the filled portion.
+	 *
+	 * A horizontal wedge fader uses the fill as its indicator; a vertical slider uses the
+	 * vertical track recipe instead, so it can turn the fill off without changing the value.
+	 */
+	void setFillVisible(bool visible) noexcept { drawFill = visible; }
+	/** @brief Whether the filled portion is drawn. */
+	bool fillVisible() const noexcept { return drawFill; }
 	/**
 	 * @brief Shows or hides the thumb.
 	 * @param visible False for a fader whose fill *is* the indicator (the wedge recipe).
@@ -284,12 +306,19 @@ public:
 	void iterateOverChildren(const ConstChildIterator& iterator) const override;
 	///@}
 
-	/** @brief Emitted with the new value whenever it changes. */
-	Elv::Util::Signal<float> valueChanged;
-
 protected:
 	/** @brief No animation. */
 	void timedUpdate(float deltaSeconds) override;
+	/**
+	 * @brief Reverses a vertical control's fraction-to-pixel mapping.
+	 * @param inverted True to put fraction zero at the top (a scroll bar), false to put it at
+	 *        the bottom (a volume fader).
+	 *
+	 * Horizontal controls are unaffected: their fraction zero is already the left edge. A
+	 * vertical fader grows upwards, while a vertical scroll bar grows downwards; both use the
+	 * same value model and the same gesture, so only the mapping differs.
+	 */
+	void setVerticalInverted(bool inverted) noexcept { verticalInverted = inverted; }
 
 private:
 	/** @brief Size of the thumb in pixels for the current geometry. */
@@ -310,23 +339,27 @@ private:
 	float valueFromOffset(const glm::fvec2& offset) const;
 	/** @brief Colour the thumb is filled with in the current state. */
 	glm::fvec4 thumbTint() const noexcept;
-	/** @brief Clamps and snaps a candidate value into the range. */
-	float normalise(float candidate) const { return range.normalise(candidate); }
 
-	/** @brief The shared range model. */
-	RangeValue range;
 	/** @brief Theme element the groove is drawn from. */
 	ThemeElement trackElement = ThemeElement::SliderTrack;
 	/** @brief Theme element the thumb is drawn from. */
 	ThemeElement thumbElement = ThemeElement::SliderThumb;
 	/** @brief Theme element the filled portion is drawn from. */
 	ThemeElement fillElement = ThemeElement::SliderFill;
+	/** @brief Theme element a horizontal slider's teeth use. */
+	ThemeElement detentHorizontalElement = ThemeElement::SliderDetentHorizontal;
+	/** @brief Theme element a vertical slider's teeth use. */
+	ThemeElement detentVerticalElement = ThemeElement::SliderDetentVertical;
+	/** @brief Whether the filled portion is drawn. */
+	bool drawFill = false;
 	/** @brief Whether the thumb is drawn. */
 	bool drawThumb = true;
 	/** @brief Thumb centre along the short axis, as a fraction of the widget. */
 	float thumbCentre = 0.5f;
 	/** @brief Direction the control travels in. */
 	SliderOrientation sliderOrientation = SliderOrientation::Horizontal;
+	/** @brief Whether a vertical control's fraction zero is at the top edge. */
+	bool verticalInverted = false;
 	/** @brief Value step between ticks; zero means none. */
 	float tickStep = 0.0f;
 	/** @brief Tick placement. */

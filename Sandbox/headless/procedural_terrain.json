@@ -1,0 +1,12 @@
+{
+    "//": "Terrain compute material capture: enable [Graphics] bProceduralMaterial=true and sProceduralRecipe=terrain in overwrite/config.ini, start the scene, capture and quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/procedural_terrain.json --out /tmp/procedural-terrain",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "wait": 4 },
+        { "frame": "procedural_terrain" },
+        { "quit": true }
+    ]
+}

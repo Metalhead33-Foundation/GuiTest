@@ -7,7 +7,7 @@ DEFINES += MH_EUPH_EXPORT
 
 # External Dependencies
 LIBS += -fopenmp -ldl -lpng16 -lgif -lturbojpeg -lsndfile -lsamplerate -lopenmpt \
-        -lwebp -lwebpdecoder -lwebpdemux -lwebpmux -lzstd -lsnappy -lphysfs -lssl -lcrypto
+        -lwebp -lwebpdecoder -lwebpdemux -lwebpmux -lzstd -lsnappy -lphysfs -lssl -lcrypto -lz
 
 # io_uring is optional. When liburing is present the wrapper is compiled and
 # linked; otherwise EuphIoUring.cpp provides runtime-unavailable stubs.
@@ -40,6 +40,7 @@ SOURCES += \
  Io/EuphSnappy.cpp \
  Io/EuphStdfileWrapper.cpp \
  Io/EuphTempFile.cpp \
+ Io/EuphZlib.cpp \
  Io/EuphZstd.cpp \
  Io/PhysFS.cpp \
  Localization/EuphLocalization.cpp \
@@ -55,6 +56,7 @@ SOURCES += \
  Media/Image/EuphASTC.cpp \
  Media/Image/EuphDDS.cpp \
  Media/Image/EuphGIF.cpp \
+ Media/Image/EuphKTX2.cpp \
  Media/Image/EuphPKM.cpp \
  Media/Image/EuphImage.cpp \
  Media/Image/EuphImageDecodeTarget.cpp \
@@ -101,6 +103,7 @@ HEADERS += \
  Io/EuphSnappy.hpp \
  Io/EuphStdfileWrapper.hpp \
  Io/EuphTempFile.hpp \
+ Io/EuphZlib.hpp \
  Io/EuphZstd.hpp \
  Io/PhysFS.hpp \
  Localization/EuphLocalization.hpp \
@@ -117,6 +120,7 @@ HEADERS += \
  Media/Image/EuphASTC.hpp \
  Media/Image/EuphDDS.hpp \
  Media/Image/EuphGIF.hpp \
+ Media/Image/EuphKTX2.hpp \
  Media/Image/EuphPKM.hpp \
  Media/Image/EuphImage.hpp \
  Media/Image/EuphImageDecodeTarget.hpp \

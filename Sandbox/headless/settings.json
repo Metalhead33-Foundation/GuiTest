@@ -1,19 +1,24 @@
 {
-    "//": "Drives the settings screen at the default 640x480 window: open it, open the Game menu, switch to View, open the Resolution submenu and pick one, drag the splitter divider, drag the master fader, open the resolution list and pick one, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiGL/Kaldi)",
+    "//": "Drives the settings screens at the default 640x480 window: open the Settings hub and its Game page, open the Game menu bar, switch to View, open the Resolution submenu and pick one, drag the splitter divider, drag the master fader, open the resolution list and pick 1280 x 720, type a name, select the last word, copy/paste it and replace the whole field through Ctrl+A, then toggle fullscreen last - going fullscreen changes the window size, which moves every coordinate a later step would use. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/settings.json --out /tmp/headless-out (LD_LIBRARY_PATH must include KaldiGL/Kaldi)",
     "steps": [
         { "wait": 30 },
         { "state": "01-menu" },
         { "frame": "01-menu" },
 
-        { "move": [320, 262] },
+        { "move": [320, 296] },
         { "wait": 40 },
         { "state": "01b-settings-tooltip" },
         { "frame": "01b-settings-tooltip" },
 
-        { "click": [320, 262] },
+        { "click": [320, 296] },
         { "wait": 4 },
         { "state": "02-settings" },
         { "frame": "02-settings" },
+
+        { "click": [320, 168] },
+        { "wait": 4 },
+        { "state": "02a-settings-game" },
+        { "frame": "02a-settings-game" },
 
         { "press": "alt+g" },
         { "wait": 4 },
@@ -55,7 +60,7 @@
         { "state": "04-resolution-open" },
         { "frame": "04-resolution-open" },
 
-        { "click": [400, 310] },
+        { "click": [400, 372] },
         { "wait": 4 },
         { "state": "05-resolution-picked" },
         { "frame": "05-resolution-picked" },

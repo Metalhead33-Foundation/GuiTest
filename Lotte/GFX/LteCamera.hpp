@@ -44,20 +44,21 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
-#include <Elvavena/Util/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
+#include <Elvavena/Util/Math/ElvRay.hpp>
 #include <glm/glm.hpp>
 #include <cmath>
 
 namespace Lotte {
 namespace Gfx {
 
-/** @brief A world-space ray; `direction` is normalized. */
-struct Ray {
-	/** @brief Where the ray starts (the eye, or the near plane for an orthographic camera). */
-	glm::vec3 origin { 0.0f };
-	/** @brief Unit direction. */
-	glm::vec3 direction { 0.0f, 0.0f, -1.0f };
-};
+/**
+ * @brief A world-space ray; `direction` is normalized.
+ *
+ * This is `Elv::Util::Ray` (the picking primitive); the spelling in this namespace is kept
+ * for existing callers so the camera and the ray tests cannot drift into a second struct.
+ */
+using Ray = Elv::Util::Ray;
 
 /**
  * @brief A view and a projection, adapted to one backend's clip-space conventions.
@@ -127,8 +128,29 @@ public:
 	[[nodiscard]] glm::mat4 projectionMatrix() const noexcept;
 	/** @brief `projectionMatrix() * viewMatrix()`, what a vertex shader multiplies by. */
 	[[nodiscard]] glm::mat4 viewProjection() const noexcept;
+	/** @brief The same view-projection without the temporal sub-pixel jitter. */
+	[[nodiscard]] glm::mat4 unjitteredViewProjection() const noexcept;
+	/** @brief The adapted projection without the temporal sub-pixel jitter. */
+	[[nodiscard]] glm::mat4 unjitteredProjectionMatrix() const noexcept;
 	/** @brief The canonical (y-up, `[0, 1]`) projection, before the backend adaptation. */
 	[[nodiscard]] const glm::mat4& canonicalProjection() const noexcept { return projection_; }
+
+	/**
+	 * @brief Sets a sub-pixel NDC projection jitter for temporal anti-aliasing.
+	 * @param ndcOffset Offset in canonical NDC, positive x right and positive y up.
+	 *
+	 * The jitter is applied to `projectionMatrix()`/`viewProjection()` but not to
+	 * `frustum()`, `rayThroughPixel()` or the picking/frustum geometry, which stay unjittered.
+	 */
+	void setProjectionJitter(glm::fvec2 ndcOffset) noexcept;
+	/**
+	 * @brief Sets the jitter from a pixel offset and viewport extent.
+	 * @param pixelOffset Offset in pixels, with y positive downwards (the pixel convention).
+	 * @param viewport Viewport size in pixels; non-positive extents clear the jitter.
+	 */
+	void setProjectionJitterPixels(glm::fvec2 pixelOffset, glm::fvec2 viewport) noexcept;
+	/** @brief The current jitter in canonical NDC. */
+	[[nodiscard]] glm::fvec2 projectionJitter() const noexcept { return jitter_; }
 
 	/**
 	 * @brief Sets the clip depth form the projection is returned in.
@@ -177,6 +199,7 @@ private:
 	Elv::Util::ClipDepthRange depthRange_ = Elv::Util::ClipDepthRange::ZeroToOne; ///< Clip z form.
 	glm::mat4 view_ { 1.0f };       ///< World to view.
 	glm::mat4 projection_ { 1.0f }; ///< View to clip, canonical (`+y` up, `[0, 1]` depth).
+	glm::fvec2 jitter_ { 0.0f, 0.0f }; ///< Sub-pixel NDC jitter; zero for a still/unjittered camera.
 	bool orthographic_ = false;     ///< Which builder produced `projection_`.
 	float near_ = 0.1f;             ///< Near distance of the current projection.
 	float far_ = 1000.0f;           ///< Far distance of the current projection.

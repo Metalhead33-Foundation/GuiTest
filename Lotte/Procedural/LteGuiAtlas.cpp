@@ -1,6 +1,6 @@
 #include "LteGuiAtlas.hpp"
 #include <Lotte/Procedural/LteShelfPack.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,7 +20,9 @@ constexpr std::array<const char*, GuiAtlasPartCount> PartNames = {
 	"radio_empty",    "radio_checked", "arrow_up",        "arrow_down",
 	"tri_down",       "tri_up",       "scroll_track", "scroll_thumb",   "tab_active",
 	"tab_inactive",   "frame_text",   "slot_group",   "border_strip",
-	"gem_tile"
+	"gem_tile",       "slider_track_vertical", "slider_track_vertical_plain",
+	"slider_detent_horizontal", "slider_detent_vertical", "dial_face",
+	"dial_tick",      "dial_needle",   "window_corner"
 };
 
 /// @brief Pointer to a rectangle's top-left corner.
@@ -43,6 +45,26 @@ GuiStoneStyle tinted(GuiStoneStyle style, glm::fvec3 tint)
 float bevelWidth(const GuiAtlasSettings& settings, float fallback)
 {
 	return settings.bevelWidth > 0.0f ? settings.bevelWidth : fallback;
+}
+
+// Clamps a manifest slice hint to the actual source rectangle so tiny custom sizes remain valid.
+void fitSliceAxis(std::uint32_t& nearBand, std::uint32_t& farBand, std::uint32_t extent) noexcept
+{
+if (nearBand > extent) nearBand = extent;
+if (farBand > extent) farBand = extent;
+if (nearBand + farBand > extent) {
+if (extent == 0) { nearBand = 0; farBand = 0; return; }
+const std::uint64_t sum = static_cast<std::uint64_t>(nearBand) + farBand;
+farBand = static_cast<std::uint32_t>(static_cast<std::uint64_t>(farBand) * extent / sum);
+nearBand = extent - farBand;
+}
+}
+
+GuiAtlasSlice fittedSlice(GuiAtlasSlice slice, std::uint32_t width, std::uint32_t height) noexcept
+{
+fitSliceAxis(slice.left, slice.right, width);
+fitSliceAxis(slice.top, slice.bottom, height);
+return slice;
 }
 
 /// @brief Paints a raised chamfered body with a stone face.
@@ -295,23 +317,24 @@ return canvas;
 /// `paintSliderTrack` and `paintSliderTrackPlain` differ in exactly one call - the gold ring the
 /// reference's `elSlider(gold)` adds - so the slab and the groove live here once. A ring that
 /// drifted from the groove would be two recipes pretending to be one.
-SurfaceCanvas sliderTrackBody(const GuiAtlasSettings& settings, std::uint32_t seed, bool goldRing)
+SurfaceCanvas sliderTrackBody(const GuiAtlasSettings& settings, std::uint32_t seed, bool goldRing,
+			      bool vertical)
 {
 const float margin = static_cast<float>(settings.margin);
-const float width = static_cast<float>(settings.sliderWidth);
-const float height = static_cast<float>(settings.sliderHeight);
-SurfaceCanvas canvas(settings.sliderWidth + settings.margin * 2,
-settings.sliderHeight + settings.margin * 2);
+const float width = static_cast<float>(vertical ? settings.sliderHeight : settings.sliderWidth);
+const float height = static_cast<float>(vertical ? settings.sliderWidth : settings.sliderHeight);
+SurfaceCanvas canvas(static_cast<std::uint32_t>(width) + settings.margin * 2,
+static_cast<std::uint32_t>(height) + settings.margin * 2);
 const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 18, seed);
 paintRaised(canvas,
 roughen(roundedBox(corner(margin, margin), corner(margin + width, margin + height), 9.0f),
 0.7f, 0.15f, seed),
 tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint), &cracks, 3.0f, 0.8f);
-const float grooveTop = margin + height * 0.34f;
-const float grooveBottom = margin + height * 0.66f;
-const SdfFunction groove = roundedBox(corner(margin + 16.0f, grooveTop),
-corner(margin + width - 16.0f, grooveBottom),
-(grooveBottom - grooveTop) * 0.5f);
+const SdfFunction groove = vertical
+? roundedBox(corner(margin + width * 0.34f, margin + 16.0f),
+corner(margin + width * 0.66f, margin + height - 16.0f), width * 0.16f)
+: roundedBox(corner(margin + 16.0f, margin + height * 0.34f),
+corner(margin + width - 16.0f, margin + height * 0.66f), height * 0.16f);
 paintSunken(canvas, groove, tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), &cracks, 2.2f, 0.7f);
 if (goldRing) {
 paintGold(canvas, outline(groove, 2.4f, 0.0f), seed + 2u);
@@ -321,12 +344,102 @@ return canvas;
 
 SurfaceCanvas paintSliderTrack(const GuiAtlasSettings& settings, std::uint32_t seed)
 {
-return sliderTrackBody(settings, seed, true);
+return sliderTrackBody(settings, seed, true, false);
 }
 
 SurfaceCanvas paintSliderTrackPlain(const GuiAtlasSettings& settings, std::uint32_t seed)
 {
-return sliderTrackBody(settings, seed, false);
+return sliderTrackBody(settings, seed, false, false);
+}
+
+SurfaceCanvas paintSliderTrackVertical(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+return sliderTrackBody(settings, seed, true, true);
+}
+
+SurfaceCanvas paintSliderTrackVerticalPlain(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+return sliderTrackBody(settings, seed, false, true);
+}
+
+/// @brief A stone tooth: the track's slab/grain recipe in miniature.
+SurfaceCanvas paintSliderDetent(const GuiAtlasSettings& settings, std::uint32_t seed, bool vertical)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(vertical ? settings.sliderHeight : settings.detentThickness);
+const float height = static_cast<float>(vertical ? settings.detentThickness : settings.sliderHeight);
+SurfaceCanvas canvas(static_cast<std::uint32_t>(width) + settings.margin * 2,
+static_cast<std::uint32_t>(height) + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 10, seed);
+const SdfFunction body = roundedBox(corner(margin, margin),
+corner(margin + width, margin + height), std::min(width, height) * 0.35f);
+paintRaised(canvas, body, tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint),
+&cracks, 1.6f, 0.7f);
+const SdfFunction slot = vertical
+? roundedBox(corner(margin + width * 0.24f, margin + 2.0f),
+corner(margin + width * 0.76f, margin + height - 2.0f), 1.0f)
+: roundedBox(corner(margin + 2.0f, margin + height * 0.24f),
+corner(margin + width - 2.0f, margin + height * 0.76f), 1.0f);
+paintSunken(canvas, slot, dimStone(tinted(stoneStyle(StonePalette::Void, seed + 1u),
+settings.faceTint), 0.7f), &cracks, 1.2f, 0.8f);
+return canvas;
+}
+
+/// @brief A dial tick: a small gold-edged stone mark, generated as an angled sprite.
+SurfaceCanvas paintDialTick(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(settings.dialTickWidth);
+const float height = static_cast<float>(settings.dialTickHeight);
+SurfaceCanvas canvas(settings.dialTickWidth + settings.margin * 2,
+settings.dialTickHeight + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 8, seed);
+const SdfFunction body = roundedBox(corner(margin, margin),
+corner(margin + width, margin + height), width * 0.30f);
+paintRaised(canvas, body, tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint),
+&cracks, 1.3f, 0.7f);
+paintGold(canvas, outline(body, 1.2f, 0.0f), seed + 1u);
+return canvas;
+}
+
+/// @brief A dial needle: a tapered gold blade, generated as an angled sprite.
+SurfaceCanvas paintDialNeedle(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float width = static_cast<float>(settings.dialNeedleWidth);
+const float height = static_cast<float>(settings.dialNeedleHeight);
+SurfaceCanvas canvas(settings.dialNeedleWidth + settings.margin * 2,
+settings.dialNeedleHeight + settings.margin * 2);
+const std::array<glm::fvec2, 4> blade = {
+corner(margin + width * 0.5f, margin),
+corner(margin + width * 0.82f, margin + height * 0.55f),
+corner(margin + width * 0.5f, margin + height),
+corner(margin + width * 0.18f, margin + height * 0.55f)
+};
+paintGold(canvas, polygon(std::span<const glm::fvec2>(blade)), seed);
+return canvas;
+}
+
+/// @brief The rotary face: stone, an embossed outer ring and a recessed centre - no gem.
+SurfaceCanvas paintDialFace(const GuiAtlasSettings& settings, std::uint32_t seed)
+
+
+{
+const float margin = static_cast<float>(settings.margin);
+const float size = static_cast<float>(settings.dialSize);
+SurfaceCanvas canvas(settings.dialSize + settings.margin * 2,
+settings.dialSize + settings.margin * 2);
+const glm::fvec2 centre = corner(margin + size * 0.5f, margin + size * 0.5f);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 16, seed);
+const float outerRadius = size * 0.47f;
+paintRaised(canvas, circle(centre, outerRadius),
+tinted(stoneStyle(StonePalette::Blue, seed), settings.faceTint), &cracks, 3.0f, 0.85f);
+paintSunken(canvas, circle(centre, outerRadius * 0.70f),
+tinted(stoneStyle(StonePalette::Navy, seed + 1u), settings.faceTint), &cracks, 2.6f, 0.9f);
+paintRaised(canvas, circle(centre, outerRadius * 0.20f),
+tinted(stoneStyle(StonePalette::Steel, seed + 2u), settings.faceTint), &cracks, 1.8f, 0.8f);
+paintGold(canvas, outline(circle(centre, outerRadius), 2.0f, 0.0f), seed + 3u);
+return canvas;
 }
 
 SurfaceCanvas paintSliderThumb(const GuiAtlasSettings& settings, std::uint32_t seed)
@@ -707,11 +820,53 @@ paintGem(canvas, corner(margin + size * 0.5f, margin + size * 0.5f), size * 0.20
 return canvas;
 }
 
+/// @brief Window-corner ornament: a compact raised stone square with a gold inner rule.
+SurfaceCanvas paintWindowCorner(const GuiAtlasSettings& settings, std::uint32_t seed)
+{
+const float margin = static_cast<float>(settings.margin);
+const float size = static_cast<float>(std::max(settings.tileSize, 16u));
+SurfaceCanvas canvas(static_cast<std::uint32_t>(size) + settings.margin * 2,
+ static_cast<std::uint32_t>(size) + settings.margin * 2);
+const GuiField cracks = makeVoronoiCrackField(canvas.width(), canvas.height(), 10, seed);
+const SdfFunction body = roundedBox(corner(margin, margin), corner(margin + size, margin + size), 3.0f);
+paintRaised(canvas, body, tinted(stoneStyle(StonePalette::Deep, seed), settings.faceTint), &cracks, 2.6f, 0.8f);
+paintSunken(canvas, inset(body, 8.0f), dimStone(tinted(stoneStyle(StonePalette::Void, seed + 1u), settings.faceTint), 0.65f),
+&cracks, 2.0f, 0.8f);
+paintGold(canvas, outline(inset(body, 4.0f), 1.6f, 0.0f), seed + 2u, false);
+return canvas;
+}
+
 /// @brief One generated element waiting to be packed.
 struct PendingElement {
 GuiAtlasPart part = GuiAtlasPart::Panel;
+GuiAtlasSlice slice;
 Gfx::Rgba8Image image;
+int mirrorOf = -1;
+bool flipHorizontal = false;
+bool flipVertical = false;
 };
+
+/// @brief True when one image is an exact mirror of another on the requested axes.
+bool isExactMirror(const Gfx::Rgba8Image& source, const Gfx::Rgba8Image& candidate,
+		bool horizontal, bool vertical)
+{
+	const auto sourceDim = source.getDimensions();
+	const auto candidateDim = candidate.getDimensions();
+	if (sourceDim.width != candidateDim.width || sourceDim.height != candidateDim.height) return false;
+	const auto a = source.getPixels();
+	const auto b = candidate.getPixels();
+	for (std::uint32_t y = 0; y < sourceDim.height; ++y) {
+		const std::uint32_t cy = vertical ? sourceDim.height - 1u - y : y;
+		for (std::uint32_t x = 0; x < sourceDim.width; ++x) {
+			const std::uint32_t cx = horizontal ? sourceDim.width - 1u - x : x;
+			const auto& left = a[std::size_t(y) * sourceDim.width + x];
+			const auto& right = b[std::size_t(cy) * candidateDim.width + cx];
+			if (left.r != right.r || left.g != right.g || left.b != right.b || left.a != right.a) return false;
+		}
+	}
+	return true;
+}
+
 
 /// @brief Alpha-composites a shaded element into the atlas.
 void blitImage(Gfx::Rgba8Image& atlas, const Gfx::Rgba8Image& source, std::uint32_t x, std::uint32_t y)
@@ -748,6 +903,37 @@ if (rectangle.part == part) return &rectangle;
 return nullptr;
 }
 
+std::vector<std::string> validateGuiAtlas(const GuiAtlas& atlas)
+{
+std::vector<std::string> problems;
+const Euph::Media::Image::ImageDimensions dimensions = atlas.image.getDimensions();
+if (dimensions.width == 0 || dimensions.height == 0) {
+problems.push_back("gui atlas: the image is empty");
+return problems;
+}
+std::vector<GuiAtlasPart> seen;
+for (const GuiAtlasRect& rectangle : atlas.parts) {
+const std::string name = guiAtlasPartName(rectangle.part);
+if (!rectangle.isValid()) {
+problems.push_back("gui atlas: part '" + name + "' has an empty rectangle");
+}
+if (rectangle.x > dimensions.width || rectangle.y > dimensions.height
+|| rectangle.width > dimensions.width - rectangle.x
+|| rectangle.height > dimensions.height - rectangle.y) {
+problems.push_back("gui atlas: part '" + name + "' lies outside the image");
+}
+if (!rectangle.slice.fits(rectangle.width, rectangle.height)) {
+problems.push_back("gui atlas: part '" + name
++ "' has nine-slice bands larger than its rectangle");
+}
+if (std::find(seen.begin(), seen.end(), rectangle.part) != seen.end()) {
+problems.push_back("gui atlas: duplicate part '" + name + "'");
+}
+seen.push_back(rectangle.part);
+}
+return problems;
+}
+
 GuiAtlas buildGuiAtlas(const GuiAtlasSettings& settings)
 {
 GuiAtlas atlas;
@@ -755,49 +941,59 @@ if (settings.atlasWidth == 0) return atlas;
 
 std::vector<PendingElement> elements;
 elements.reserve(GuiAtlasPartCount);
-const auto add = [&elements, &settings](GuiAtlasPart part, SurfaceCanvas&& canvas) {
+const auto add = [&elements, &settings](GuiAtlasPart part, SurfaceCanvas&& canvas,
+ GuiAtlasSlice slice = {}) {
 // Emblems are part of the element: they are chased in before the canvas is shaded, so the
 // inlay shares the element's bevel, gloss and drop shadow.
 paintEmblems(canvas, part, settings);
 PendingElement element;
 element.part = part;
+element.slice = fittedSlice(slice, canvas.width(), canvas.height());
 element.image = canvas.shade();
 elements.push_back(std::move(element));
 };
 
 // Every recipe seeds itself from the caller's seed plus a fixed offset, so the
-	// same @ref GuiAtlasSettings always produces the same atlas byte for byte.
-	const std::uint32_t seed = settings.seed;
-	add(GuiAtlasPart::Panel, paintPanel(settings, seed));
-	add(GuiAtlasPart::ButtonIdle, paintButton(settings, seed + 1u, 0));
-	add(GuiAtlasPart::ButtonHover, paintButton(settings, seed + 2u, 1));
-	add(GuiAtlasPart::ButtonPressed, paintButton(settings, seed + 3u, 2));
-	add(GuiAtlasPart::ButtonDisabled, paintButton(settings, seed + 4u, 3));
-	add(GuiAtlasPart::Slot, paintSlot(settings, seed + 5u));
-	add(GuiAtlasPart::TitlePlate, paintTitlePlate(settings, seed + 6u));
-	add(GuiAtlasPart::CheckboxEmpty, paintCheckbox(settings, seed + 7u, false));
-	add(GuiAtlasPart::CheckboxChecked, paintCheckbox(settings, seed + 8u, true));
-	add(GuiAtlasPart::SliderTrack, paintSliderTrack(settings, seed + 9u));
-	add(GuiAtlasPart::SliderThumb, paintSliderThumb(settings, seed + 10u));
-	add(GuiAtlasPart::SliderTrackPlain, paintSliderTrackPlain(settings, seed + 9u));
-	add(GuiAtlasPart::SliderWedgeTrack, paintWedgeTrack(settings, seed + 26u));
-	add(GuiAtlasPart::SliderWedgeFill, paintWedgeFill(settings, seed + 27u));
-	add(GuiAtlasPart::Parchment, paintParchment(settings, seed + 11u));
-	add(GuiAtlasPart::Bar, paintBar(settings, seed + 12u));
-	add(GuiAtlasPart::RadioEmpty, paintRadio(settings, seed + 13u, false));
-	add(GuiAtlasPart::RadioChecked, paintRadio(settings, seed + 14u, true));
-	add(GuiAtlasPart::ArrowUp, paintArrow(settings, seed + 15u, true));
-	add(GuiAtlasPart::ArrowDown, paintArrow(settings, seed + 16u, false));
-	add(GuiAtlasPart::TriDown, paintTriangle(settings, seed + 17u, false));
-	add(GuiAtlasPart::TriUp, paintTriangle(settings, seed + 28u, true));
-	add(GuiAtlasPart::ScrollTrack, paintScrollTrack(settings, seed + 18u));
-	add(GuiAtlasPart::ScrollThumb, paintScrollThumb(settings, seed + 19u));
-	add(GuiAtlasPart::TabActive, paintTab(settings, seed + 20u, true));
-	add(GuiAtlasPart::TabInactive, paintTab(settings, seed + 21u, false));
-	add(GuiAtlasPart::FrameText, paintFrameText(settings, seed + 22u));
-	add(GuiAtlasPart::SlotGroup, paintSlotGroup(settings, seed + 23u));
-	add(GuiAtlasPart::BorderStrip, paintBorderStrip(settings, seed + 24u));
-	add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u));
+// same @ref GuiAtlasSettings always produces the same atlas byte for byte.
+const std::uint32_t seed = settings.seed;
+add(GuiAtlasPart::Panel, paintPanel(settings, seed), GuiAtlasSlice{22,22,22,22});
+add(GuiAtlasPart::ButtonIdle, paintButton(settings, seed + 1u, 0), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::ButtonHover, paintButton(settings, seed + 2u, 1), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::ButtonPressed, paintButton(settings, seed + 3u, 2), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::ButtonDisabled, paintButton(settings, seed + 4u, 3), GuiAtlasSlice{12,12,12,12});
+add(GuiAtlasPart::Slot, paintSlot(settings, seed + 5u));
+add(GuiAtlasPart::TitlePlate, paintTitlePlate(settings, seed + 6u), GuiAtlasSlice{30,14,30,14});
+add(GuiAtlasPart::CheckboxEmpty, paintCheckbox(settings, seed + 7u, false));
+add(GuiAtlasPart::CheckboxChecked, paintCheckbox(settings, seed + 8u, true));
+add(GuiAtlasPart::SliderTrack, paintSliderTrack(settings, seed + 9u), GuiAtlasSlice{16,12,16,12});
+add(GuiAtlasPart::SliderThumb, paintSliderThumb(settings, seed + 10u));
+add(GuiAtlasPart::SliderTrackPlain, paintSliderTrackPlain(settings, seed + 9u), GuiAtlasSlice{16,12,16,12});
+add(GuiAtlasPart::SliderTrackVertical, paintSliderTrackVertical(settings, seed + 29u), GuiAtlasSlice{12,16,12,16});
+add(GuiAtlasPart::SliderTrackVerticalPlain, paintSliderTrackVerticalPlain(settings, seed + 30u), GuiAtlasSlice{12,16,12,16});
+add(GuiAtlasPart::SliderDetentHorizontal, paintSliderDetent(settings, seed + 31u, false));
+add(GuiAtlasPart::SliderDetentVertical, paintSliderDetent(settings, seed + 32u, true));
+add(GuiAtlasPart::DialFace, paintDialFace(settings, seed + 33u));
+add(GuiAtlasPart::DialTick, paintDialTick(settings, seed + 34u));
+add(GuiAtlasPart::DialNeedle, paintDialNeedle(settings, seed + 35u));
+add(GuiAtlasPart::SliderWedgeTrack, paintWedgeTrack(settings, seed + 26u));
+add(GuiAtlasPart::SliderWedgeFill, paintWedgeFill(settings, seed + 27u));
+add(GuiAtlasPart::Parchment, paintParchment(settings, seed + 11u));
+add(GuiAtlasPart::Bar, paintBar(settings, seed + 12u), GuiAtlasSlice{10,10,10,10});
+add(GuiAtlasPart::RadioEmpty, paintRadio(settings, seed + 13u, false));
+add(GuiAtlasPart::RadioChecked, paintRadio(settings, seed + 14u, true));
+add(GuiAtlasPart::ArrowUp, paintArrow(settings, seed + 15u, true));
+add(GuiAtlasPart::ArrowDown, paintArrow(settings, seed + 16u, false));
+add(GuiAtlasPart::TriDown, paintTriangle(settings, seed + 17u, false));
+add(GuiAtlasPart::TriUp, paintTriangle(settings, seed + 28u, true));
+add(GuiAtlasPart::ScrollTrack, paintScrollTrack(settings, seed + 18u), GuiAtlasSlice{8,8,8,8});
+add(GuiAtlasPart::ScrollThumb, paintScrollThumb(settings, seed + 19u));
+add(GuiAtlasPart::TabActive, paintTab(settings, seed + 20u, true));
+add(GuiAtlasPart::TabInactive, paintTab(settings, seed + 21u, false));
+add(GuiAtlasPart::FrameText, paintFrameText(settings, seed + 22u), GuiAtlasSlice{14,14,14,14});
+add(GuiAtlasPart::SlotGroup, paintSlotGroup(settings, seed + 23u), GuiAtlasSlice{16,16,16,16});
+add(GuiAtlasPart::BorderStrip, paintBorderStrip(settings, seed + 24u), GuiAtlasSlice{16,16,16,16});
+add(GuiAtlasPart::GemTile, paintGemTile(settings, seed + 25u), GuiAtlasSlice{10,10,10,10});
+	add(GuiAtlasPart::WindowCorner, paintWindowCorner(settings, seed + 41u));
 
 	// Shelf packing: tallest first keeps the rows tight, and the builder grows the
 	// height instead of requiring a hand-tuned sheet size. The layout rule itself is
@@ -806,27 +1002,63 @@ elements.push_back(std::move(element));
 					 [](const PendingElement& left, const PendingElement& right) {
 						 return left.image.getDimensions().height > right.image.getDimensions().height;
 					 });
-	std::vector<glm::uvec2> sizes(elements.size());
+	// Deduplicate parts that are exact mirrors of an earlier part; the manifest entry keeps
+	// its own name/rect and carries the flip, so only the canonical pixels are packed.
 	for (std::size_t index = 0; index < elements.size(); ++index) {
-		const Euph::Media::Image::ImageDimensions& dimensions = elements[index].image.getDimensions();
-		sizes[index] = glm::uvec2(dimensions.width, dimensions.height);
+		if (elements[index].mirrorOf >= 0) continue;
+		for (std::size_t later = index + 1; later < elements.size(); ++later) {
+			if (elements[later].mirrorOf >= 0) continue;
+			if (isExactMirror(elements[index].image, elements[later].image, true, false)) {
+				elements[later].mirrorOf = static_cast<int>(index);
+				elements[later].flipHorizontal = true;
+			} else if (isExactMirror(elements[index].image, elements[later].image, false, true)) {
+				elements[later].mirrorOf = static_cast<int>(index);
+				elements[later].flipVertical = true;
+			} else if (isExactMirror(elements[index].image, elements[later].image, true, true)) {
+				elements[later].mirrorOf = static_cast<int>(index);
+				elements[later].flipHorizontal = true;
+				elements[later].flipVertical = true;
+			}
+		}
+	}
+	std::vector<std::size_t> packedElements;
+	for (std::size_t index = 0; index < elements.size(); ++index) {
+		if (elements[index].mirrorOf < 0) packedElements.push_back(index);
+	}
+	std::vector<glm::uvec2> sizes(packedElements.size());
+	for (std::size_t slot = 0; slot < packedElements.size(); ++slot) {
+		const Euph::Media::Image::ImageDimensions& dimensions =
+			elements[packedElements[slot]].image.getDimensions();
+		sizes[slot] = glm::uvec2(dimensions.width, dimensions.height);
 	}
 	const ShelfPack packed = shelfPack(sizes, settings.atlasWidth, settings.gap);
 	const std::uint32_t atlasHeight = packed.height;
 	if (atlasHeight == 0 || atlasHeight > 0xFFFFu) return atlas;
 
 	std::vector<GuiAtlasRect> rectangles(elements.size());
-	for (std::size_t index = 0; index < elements.size(); ++index) {
+	for (std::size_t slot = 0; slot < packedElements.size(); ++slot) {
+		const std::size_t index = packedElements[slot];
 		GuiAtlasRect& rectangle = rectangles[index];
 		rectangle.part = elements[index].part;
-		rectangle.x = packed.placements[index].x;
-		rectangle.y = packed.placements[index].y;
-		rectangle.width = packed.placements[index].width;
-		rectangle.height = packed.placements[index].height;
+		rectangle.x = packed.placements[slot].x;
+		rectangle.y = packed.placements[slot].y;
+		rectangle.width = packed.placements[slot].width;
+		rectangle.height = packed.placements[slot].height;
+		rectangle.slice = elements[index].slice;
+	}
+	for (std::size_t index = 0; index < elements.size(); ++index) {
+		if (elements[index].mirrorOf < 0) continue;
+		const GuiAtlasRect& canonical = rectangles[static_cast<std::size_t>(elements[index].mirrorOf)];
+		GuiAtlasRect& rectangle = rectangles[index];
+		rectangle = canonical;
+		rectangle.part = elements[index].part;
+		rectangle.slice = elements[index].slice;
+		rectangle.flipHorizontal = elements[index].flipHorizontal;
+		rectangle.flipVertical = elements[index].flipVertical;
 	}
 
 	atlas.image = Gfx::Rgba8Image(packed.width, atlasHeight);
-	for (std::size_t index = 0; index < elements.size(); ++index) {
+	for (const std::size_t index : packedElements) {
 		blitImage(atlas.image, elements[index].image, rectangles[index].x, rectangles[index].y);
 	}
 	atlas.parts = std::move(rectangles);

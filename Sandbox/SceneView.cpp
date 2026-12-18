@@ -36,6 +36,7 @@ Lotte::Gfx::VertexLayout sceneLayout()
 	return Lotte::Gfx::VertexLayoutBuilder {}
 		.with(Lotte::Gfx::VertexChannel::Position)
 		.with(Lotte::Gfx::VertexChannel::Normal)
+		.with(Lotte::Gfx::VertexChannel::Tangent)
 		.with(Lotte::Gfx::VertexChannel::Colour0)
 		.with(Lotte::Gfx::VertexChannel::TexCoord0)
 		.build();
@@ -128,6 +129,7 @@ SceneView SceneView::create(Lotte::Gfx::KaldiContext& context, std::uint16_t wid
 			const std::uint32_t base = static_cast<std::uint32_t>(view.mesh_->vertexCount());
 			for (const auto& corner : corners) {
 				const float normal[3] { 0.0f, 1.0f, 0.0f };
+				const float tangent[4] { 1.0f, 0.0f, 0.0f, 1.0f };
 				const float rgba[4] { colour.r, colour.g, colour.b, 1.0f };
 				const float uv[2] { 0.0f, 0.0f };
 				const std::uint32_t index = view.mesh_->pushVertex();
@@ -135,6 +137,8 @@ SceneView SceneView::create(Lotte::Gfx::KaldiContext& context, std::uint16_t wid
 											 std::span<const float>(corner, 3));
 				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Normal,
 											 std::span<const float>(normal, 3));
+				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Tangent,
+											 std::span<const float>(tangent, 4));
 				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::Colour0,
 											 std::span<const float>(rgba, 4));
 				view.mesh_->setVertexChannel(index, Lotte::Gfx::VertexChannel::TexCoord0,
@@ -175,6 +179,7 @@ void SceneView::resize(std::uint16_t width, std::uint16_t height)
 	description.width = width;
 	description.height = height;
 	target_ = Lotte::Gfx::RenderTarget::create(*factory_, description);
+	++revision_;
 }
 
 void SceneView::render()

@@ -28,7 +28,8 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Lotte/Gui/Core/LteLabelEdit.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -244,6 +245,28 @@ public:
 	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
 	///@}
 
+	/** @brief Enter starts editing when @ref setLabelEditable is on; printable keys search rows. */
+	bool keyPress(const KeyEvent& event) override;
+	/// @name Label editing and incremental search
+	///@{
+	/// @brief Enables Enter-to-edit of the current row's first cell (virtual rows stay read-only).
+	void setLabelEditable(bool enabled) noexcept { labelEditable = enabled; }
+	/// @brief True when the label edit gesture is enabled.
+	[[nodiscard]] bool isLabelEditable() const noexcept { return labelEditable; }
+	/// @brief Opens an edit on the current row; false when not editable or the row is virtual/group.
+	bool beginLabelEdit();
+	/// @brief Commits the edit buffer into the first cell and emits @ref labelEdited.
+	bool commitLabelEdit();
+	/// @brief Drops the edit buffer without changing the row.
+	void cancelLabelEdit();
+	/// @brief True while an edit is open.
+	[[nodiscard]] bool isEditingLabel() const noexcept { return labelEdit.editing; }
+	/// @brief The text being edited, or an empty string.
+	[[nodiscard]] const std::string& labelEditText() const noexcept { return labelEdit.buffer; }
+	/// @brief Emitted with the row index after a committed label edit.
+	Elv::Util::Signal<int> labelEdited;
+	///@}
+
 	/** @brief A view answers the pointer for its header as well as for its rows. */
 	bool onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8_t state,
 				 std::uint8_t clicks) override;
@@ -306,6 +329,16 @@ private:
 	int virtualRowCount = 0;
 	/** @brief Whether the rows come from @ref rowProvider. */
 	bool virtualMode = false;
+	/** @brief Appends text to the incremental-search buffer and selects a matching row. */
+	bool typeAhead(std::string_view text);
+	/** @brief Clears the incremental-search buffer. */
+	void clearTypeAhead() noexcept { typeBuffer.clear(); }
+	/** @brief Whether Enter starts an in-place edit of the current row. */
+	bool labelEditable = false;
+	/** @brief Edit buffer and row of the in-place label edit. */
+	LabelEditState labelEdit;
+	/** @brief Incremental-search prefix accumulated since the last clear. */
+	std::string typeBuffer;
 	/** @brief Scratch cells of the row being drawn. */
 	mutable std::vector<std::string> drawnCells;
 	/** @brief Which row @ref drawnCells holds, or `-1`. */

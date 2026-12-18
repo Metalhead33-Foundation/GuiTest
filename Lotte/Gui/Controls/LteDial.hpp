@@ -20,9 +20,9 @@
  *
  * @section lte_dial_geometry What the fallback draws
  *
- * A face quad (the theme's `ThemeElement::Dial` skin is what makes it round), optional tick lines
- * and a needle from the centre. Nothing is invented: ticks and the needle are `ColouredLine`s,
- * which the GUI renderer already batches.
+ * A face quad (the theme's `ThemeElement::Dial` skin is what makes it round), an optional fallback
+ * ring, tick lines and a needle from the centre. Nothing is invented: ticks, ring and needle are
+ * `ColouredLine`s, which the GUI renderer already batches.
  *
  * @section lte_dial_reuse What this is built from
  *
@@ -42,12 +42,14 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
-#include <Lotte/Gui/Core/LteRangeValue.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Lotte/Gui/Controls/LteAbstractSlider.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -73,49 +75,37 @@ struct DialStyle {
 	/** @brief Where the needle ends, as a fraction of the radius. */
 	float pointerLength = 0.80f;
 	/** @brief Needle width in pixels. */
-	float pointerThickness = 3.0f;
+	float pointerThickness = 7.0f;
 	/** @brief Radius of the tick ring, as a fraction of the shorter half-extent. */
 	float tickRadius = 0.92f;
 	/** @brief Tick length, as a fraction of the radius. */
-	float tickLength = 0.09f;
-	/** @brief Number of tick lines; `0` draws none. */
+	float tickLength = 0.12f;
+	/** @brief Number of tick lines; `0` draws none. With explicit stops, one tick per stop. */
 	int tickCount = 9;
 	/** @brief Tick width in pixels. */
-	float tickThickness = 1.0f;
+	float tickThickness = 5.0f;
+	/**
+	 * @brief Fallback ring colour.
+	 *
+	 * The ring is what makes an unthemed or gem-faced dial read as a rotary control; a theme
+	 * still owns the face art. Set @ref ringSegments to `0` to omit it.
+	 */
+	glm::fvec4 ring { 0.55f, 0.58f, 0.62f, 0.55f };
+	/** @brief Ring radius, as a fraction of the dial radius. */
+	float ringRadius = 0.98f;
+	/** @brief Ring line thickness in pixels. */
+	float ringThickness = 1.0f;
+	/** @brief Number of line segments in the fallback ring; `0` omits it. */
+	int ringSegments = 48;
 };
 
 /** @brief A rotary control: the pointer's angle around the centre selects the value. */
-class MH_LOTTE_API Dial : public Widget {
+class MH_LOTTE_API Dial : public AbstractSlider {
 public:
 	/** @brief Creates a dial over `[0, 1]`, at the minimum, with the default look. */
 	explicit Dial(DialStyle style = {});
 
-	/// @name Range and value
-	///@{
-	/** @brief Replaces the range and snaps the current value into it. */
-	void setRange(float newMinimum, float newMaximum, float newStep = 0.0f);
-	/** @brief Value at fraction 0 (the minimum angle). */
-	float minimum() const noexcept { return range.minimum; }
-	/** @brief Value at fraction 1 (the maximum angle). */
-	float maximum() const noexcept { return range.maximum; }
-	/** @brief Snap granularity; `0` means continuous. */
-	float step() const noexcept { return range.step; }
-	/** @brief Sets the value, clamped and snapped; emits @ref valueChanged on a real change. */
-	void setValue(float newValue);
-	/** @brief The current value. */
-	float value() const noexcept { return range.value(); }
-	/** @brief Position of the needle in `[0, 1]`. */
-	float fraction() const noexcept { return range.fraction(); }
-	/** @brief The value at @p fraction, snapped like @ref setValue. */
-	float valueAtFraction(float fractionOfValue) const
-	{
-		return range.valueAtFraction(fractionOfValue);
-	}
-	/** @brief The shared model, for a caller that wants it without the widget. */
-	const RangeValue& rangeValue() const noexcept { return range; }
-	///@}
-
-	/// @name Geometry
+	/** @brief Geometry helpers: a press jumps to an angle and starts a drag. */
 	///@{
 	/** @brief True while a press that landed inside is still held (the drag is live). */
 	bool isDown() const noexcept { return getFlag(WidgetStateFlag::Clicked); }
@@ -162,9 +152,6 @@ public:
 	void iterateOverChildren(const ConstChildIterator& iterator) const override;
 	///@}
 
-	/** @brief Emitted with the new value whenever it changes. */
-	Elv::Util::Signal<float> valueChanged;
-
 protected:
 	/** @brief No animation; a knob that eases to its value is a quality tier. */
 	void timedUpdate(float deltaSeconds) override;
@@ -177,8 +164,6 @@ private:
 	/** @brief Face colour for the current state. */
 	glm::fvec4 faceColour() const noexcept;
 
-	/** @brief The shared range model. */
-	RangeValue range;
 	/** @brief Fallback look. */
 	DialStyle style;
 	/** @brief Theme the dial draws through, or null. */

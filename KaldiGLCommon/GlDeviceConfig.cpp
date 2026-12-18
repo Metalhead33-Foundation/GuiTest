@@ -20,17 +20,17 @@ std::span<const Kld::ConfigField> executorFields() noexcept
 {
 	static constexpr Kld::ConfigField fields[] = {
 		{ "bGlDebugLabels", Kld::ConfigValueType::BoolValue, 0, 0, "true", nullptr,
-		  "Forward debug label/marker commands through GL_KHR_debug when available (UT: UseOpenGLDebug)." },
+		  "Forward debug label/marker commands through GL_KHR_debug when available." },
 		{ "bGlForceNearestFiltering", Kld::ConfigValueType::BoolValue, 0, 0, "false", nullptr,
-		  "Ignore sampler filtering and use nearest-neighbour sampling (UT: NoFiltering)." },
+		  "Ignore sampler filtering and use nearest-neighbour sampling." },
 		{ "bGlForceTrilinear", Kld::ConfigValueType::BoolValue, 0, 0, "false", nullptr,
-		  "Upgrade mipmapped samplers to trilinear filtering (UT: UseTrilinear)." },
+		  "Upgrade mipmapped samplers to trilinear filtering." },
 		{ "fGlTextureLodBias", Kld::ConfigValueType::FloatValue, -8, 8, "0", nullptr,
-		  "Constant LOD bias applied to every sampled texture (UT: LODBias)." },
+		  "Constant LOD bias applied to every sampled texture." },
 		{ "fGlMaxAnisotropy", Kld::ConfigValueType::FloatValue, 0, 16, "0", nullptr,
-		  "Upper bound for OpCreateSampler anisotropy; 0 keeps the command value (UT: MaxAnisotropy)." },
+		  "Upper bound for OpCreateSampler anisotropy; 0 keeps the command value." },
 		{ "iGlMaxTextureSize", Kld::ConfigValueType::IntegerValue, 0, 32768, "0", nullptr,
-		  "Largest accepted texture extent; 0 means no limit (UT: MaxLogTextureSize, absolute here)." }
+		  "Largest accepted texture extent; 0 means no limit (absolute, not log2)." }
 	};
 	return std::span<const Kld::ConfigField>(fields, sizeof(fields) / sizeof(fields[0]));
 }

@@ -16,8 +16,8 @@
  * second implementation is a second thing to keep in sync.
  */
 #include "LteMaterialLibrary.hpp"
-#include <Elvavena/Util/ElvInterpolation.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
 #include <algorithm>
 #include <cmath>

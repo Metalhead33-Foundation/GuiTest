@@ -1,0 +1,109 @@
+// Normal-oriented SSAO. The pass reconstructs world positions from the scene's depth attachment,
+// reads the forward pass's geometric-normal G-buffer attachment and runs a hemisphere test over a
+// short spiral of neighbours. The output is the AO-modulated linear scene colour.
+//
+// The occlusion test is deliberately in WORLD space, not normalized-depth space: the camera far
+// plane is 16384 and the near plane is 0.1, so a fixed NDC bias like 0.002 rejects neighbours up
+// to metres away. Distance and bias are both world units here; only the spiral itself is measured
+// in pixels.
+[[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
+[[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
+[[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
+[[vk::binding(3, 0)]] Texture2D<float4> sceneAmbient : register(t3);
+[[vk::binding(0, 1)]] SamplerState aoSampler : register(s0);
+
+[[vk::binding(0, 0)]] cbuffer AoConstants : register(b0) {
+    column_major float4x4 inverseViewProjection;
+    column_major float4x4 viewProjection;
+    float4 parameters; // x maximum pixel radius, y strength, z world bias, w sample count
+    float4 texelSize;  // x/y one texel, z y-flip, w world-space radius
+};
+
+struct VsOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+float3 worldAt(float2 topLeftUv, float depth) {
+    const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
+    const float4 clip = float4(ndc, depth, 1.0);
+    const float4 world = mul(inverseViewProjection, clip);
+    return world.xyz / max(world.w, 1e-6);
+}
+
+float4 main(VsOutput input) : SV_Target {
+    const float2 sampleUv = texelSize.z > 0.5
+        ? float2(input.uv.x, 1.0 - input.uv.y) : input.uv;
+    const float centreDepth = sceneDepth.SampleLevel(aoSampler, sampleUv, 0);
+    if (centreDepth >= 0.999999) {
+        return float4(sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb, 1.0);
+    }
+    const float3 centreWorld = worldAt(input.uv, centreDepth);
+    const float4 normalSample = sceneNormal.SampleLevel(aoSampler, sampleUv, 0);
+    const float3 rawNormal = normalSample.rgb * 2.0 - 1.0;
+    const float3 centreNormal = dot(rawNormal, rawNormal) > 1e-6
+        ? normalize(rawNormal) : float3(0.0, 1.0, 0.0);
+
+    // A low-discrepancy golden-angle spiral in screen space. The tap radius is derived from the
+    // world-space radius below, so columns on a far wall get the same physical contact radius as
+    // their bases on the floor instead of a fixed pixel-sized blur.
+    static const float2 offsets[24] = {
+        float2(0.13, 0.00), float2(-0.16, 0.15), float2(0.02, -0.28),
+        float2(0.20, 0.27), float2(-0.38, -0.07), float2(0.36, -0.23),
+        float2(-0.12, 0.44), float2(-0.23, -0.44), float2(0.49, 0.18),
+        float2(-0.51, 0.21), float2(0.25, -0.53), float2(0.18, 0.58),
+        float2(-0.55, -0.32), float2(0.64, -0.14), float2(-0.39, 0.56),
+        float2(-0.09, -0.70), float2(0.56, 0.47), float2(-0.75, 0.03),
+        float2(0.55, -0.54), float2(-0.04, 0.79), float2(-0.52, -0.62),
+        float2(0.83, 0.11), float2(-0.70, 0.49), float2(0.19, -0.85)
+    };
+    const float worldRadius = max(texelSize.w, 0.01f);
+    const float bias = max(parameters.z, 0.0f);
+    const uint sampleCount = uint(clamp(parameters.w, 1.0, 24.0));
+    // Projected size of the world-space radius at the centre depth. `viewProjection[1][1]` carries
+    // the vertical focal scale; the vertical resolution turns that into pixels. Clamped to the
+    // configured maximum so a sub-pixel gap cannot turn into an unbounded full-screen kernel.
+    const float4 centreClip = mul(viewProjection, float4(centreWorld, 1.0));
+    const float centreW = max(abs(centreClip.w), 1e-4);
+    const float resolutionY = 1.0 / max(texelSize.y, 1e-6);
+    const float projectedRadius = worldRadius * 0.5 * resolutionY *
+        abs(viewProjection[1][1]) / centreW;
+    const float pixelRadius = clamp(projectedRadius, 1.0, max(parameters.x, 1.0));
+    float occlusion = 0.0;
+    [loop] for (uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+        const float2 offset = offsets[sampleIndex] * texelSize.xy * pixelRadius;
+        const float2 neighbourTopLeft = input.uv + offset;
+        if (any(neighbourTopLeft < float2(0.0, 0.0)) || any(neighbourTopLeft > float2(1.0, 1.0))) {
+            continue;
+        }
+        const float2 neighbourSampleUv = texelSize.z > 0.5
+            ? float2(neighbourTopLeft.x, 1.0 - neighbourTopLeft.y) : neighbourTopLeft;
+        const float neighbourDepth = sceneDepth.SampleLevel(aoSampler, neighbourSampleUv, 0);
+        if (neighbourDepth >= 0.999999) {
+            continue;
+        }
+        const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
+        const float3 toNeighbour = neighbourWorld - centreWorld;
+        const float distance = length(toNeighbour);
+        if (distance <= bias || distance >= worldRadius) {
+            continue;
+        }
+        // Normal-oriented hemisphere test: an occluder has to sit in front of the tangent plane
+        // (the same side as the surface normal). Depth-only AO darkened flat walls and columns
+        // where a grazing neighbour was on the wrong side of the plane; the G-buffer normal
+        // removes that halo and keeps the contact shadow only where geometry actually covers it.
+        const float hemisphere = dot(centreNormal, toNeighbour / max(distance, 1e-5));
+        if (hemisphere <= 0.0) {
+            continue;
+        }
+        const float falloff = saturate(1.0 - distance / worldRadius);
+        occlusion += saturate(hemisphere) * falloff;
+    }
+    const float ao = saturate(1.0 - parameters.y * occlusion / float(sampleCount));
+    const float3 colour = sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb;
+    const float3 ambient = sceneAmbient.SampleLevel(aoSampler, sampleUv, 0).rgb;
+    const float3 direct = max(colour - ambient, 0.0);
+    // AO scales indirect/ambient radiance only: sunlit surfaces keep their direct highlight
+    // contrast while walls, crevices and recesses under the arches darken properly.
+    return float4(direct + ambient * ao, 1.0);
+}

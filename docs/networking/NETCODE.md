@@ -16,10 +16,10 @@ sockets live in Euphemy.
 
 | Layer | Module | Contents |
 |---|---|---|
-| Wire primitives | `Elvavena/Io/ElvBitStream.hpp`, `Elvavena/Util/ElvChecksum.hpp`, `Elvavena/Util/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
+| Wire primitives | `Elvavena/Io/ElvBitStream.hpp`, `Elvavena/Util/Serialization/ElvChecksum.hpp`, `Elvavena/Util/Containers/ElvRingBuffer.hpp` | Bit packing, quantized floats, varints, stable CRC-32C/FNV-1a, fixed-capacity history |
 | Packet protocol | `Elvavena/Net/ElvNetProtocol.hpp`, `ElvNetSequence.hpp`, `ElvNetFragment.hpp` | Header/handshake/fragment layouts, wrap-safe ack window, bounded reassembly |
 | Transport seam | `Elvavena/Net/ElvDatagramTransport.hpp` | Non-blocking datagram send/receive over opaque endpoints |
-| Session | `Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam |
+| Session | `Elvavena/Net/ElvNetSession.hpp/.cpp`, `ElvNetCongestion.hpp`, `ElvNetSecurity.hpp` | Handshake, per-channel reliability, acking, fragmentation, heartbeat/timeout, pacing seam, per-peer security seam |
 | Clock sync | `Elvavena/Net/ElvNetClockSync.hpp` | Lowest-RTT offset estimate, EWMA smoothing, tick/time conversion |
 | RPC | `Elvavena/Net/ElvNetRpc.hpp` | Typed argument codecs, registry, encoder, dispatcher, policy, target enum |
 | Replication core | `Elvavena/Net/ElvNetId.hpp`, `ElvNetReplicationSchema.*`, `ElvNetReplicationRegistry.hpp`, `ElvNetInterest.hpp` | Generation-checked ids, validated component/entity-kind descriptors, non-owning entity/component slots, batch interest hook |
@@ -29,7 +29,8 @@ sockets live in Euphemy.
 | Lockstep | `Elvavena/Net/ElvNetLockstep.hpp` | All-peers-ready input collector, per-peer checksum exchange, first-divergence lookup |
 | Replication pipeline | `Elvavena/Net/ElvNetReplicationPipeline.hpp` | Per-peer snapshot writers driven by `InterestManager`, ack/loss routing, client receive/jitter buffer |
 | Test wire | `Elvavena/Net/ElvLoopbackTransport.hpp` | Deterministic latency/jitter/loss/duplication; seeded RNG |
-| OS transport | `Euphemy/Net/EuphUdpTransport.hpp` | UDP socket adapter over `Euph::Io::Socket` |
+| NAT traversal seam | `Elvavena/Net/ElvNetNatTraversal.hpp` | Reflexive/relay discovery and candidate probing; concrete STUN/TURN/ICE lives in Euphemy or the application |
+| OS transport | `Euphemy/Net/EuphUdpTransport.hpp` | UDP socket adapter over `Euph::Io::Socket`, with optional `UdpSecurityPolicy` callback seam |
 | Socket hardening | `Euphemy/Io/EuphSocket.hpp/.cpp` | Endpoint conversion, datagram methods, non-blocking mode, `addrinfo` ownership, state fixes |
 
 The dependency direction is one-way: `Euphemy` links `Elvavena`, never the reverse.
@@ -74,7 +75,11 @@ written MSB-first by `ElvBitStream`.
 There are two deliberate mechanisms:
 
 - **Abstract interfaces** for services selected at runtime:
-  `DatagramTransport`, `CongestionController`, `InterestManager` and `RpcPolicy`.
+  `DatagramTransport`, `CongestionController`, `InterestManager`, `RpcPolicy`,
+  `SessionSecurity` (handshake authorization plus datagram seal/open, wired through
+  `SessionConfig::security` or `Session::setSecurity`) and `NatTraversal`
+  (reflexive/relay discovery and candidate probing). Concrete cipher/key-agreement and
+  STUN/TURN/ICE implementations belong to Euphemy or the application.
 - **Function-pointer ops tables** for per-type/per-schema hot paths, following
   the existing `Elv::Io::CompositeOps` precedent. `ComponentOps` drives snapshot
   payloads; `InterpolationOps` drives jitter-buffer sampling and schema field
@@ -89,11 +94,12 @@ and per-entity paths should not.
 
 ## What is intentionally not here
 
-- No encryption or authentication. The handshake token prevents casual spoofing
-  and cross-address injection; it is not a security mechanism. Put DTLS or a
-  game-level authenticated handshake above the transport.
-- No NAT traversal, matchmaking or relay infrastructure. Relay is a game
-  topology built from `Session::send`/`sendTo`.
+- No concrete encryption, authentication or NAT-traversal implementation in Elvavena.
+  The handshake token prevents casual spoofing and cross-address injection; it is not a
+  security mechanism. `SessionSecurity` is the per-peer seam on the session boundary and
+  `NatTraversal` is the discovery/relay seam; Euphemy's `UdpSecurityPolicy` is the
+  transport-level callback seam. DTLS, key agreement, STUN/TURN/ICE, matchmaking and
+  relay infrastructure belong to Euphemy or the application.
 - No internal network thread and no tick loop. Wrap the session in
   `Elv::Util::EventLoop` if a dedicated network thread is wanted.
 - No game-state ownership. The future replication registry stores non-owning
@@ -130,13 +136,13 @@ The networking tests run without the OS socket path:
 
 ```sh
 cd build/Desktop-Debug
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[net]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests "[net]"
 ```
 
 The localhost UDP smoke test is tagged separately:
 
 ```sh
-LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTests "[net][socket]"
+LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK:Kaldi ./UnitTests/UnitTests "[net][socket]"
 ```
 
 `[net]` covers bit streams, sequence/ack windows, checksums, ring buffers,
@@ -146,9 +152,10 @@ validation, clock estimation/tick conversion, typed RPC dispatch, NetId reuse,
 component schema validation, the object-schema codec, entity registry/component
 masks, interest filtering, snapshot spawn/delta/removal/despawn/ack baselines,
 interpolation/jitter buffers, prediction input/checksum rollback, lockstep
-input/checksum exchange and the per-peer replication pipeline. The current suite
-has 132 cases and 1393 assertions; `[net][socket]` adds the localhost UDP path and
-`[http][socket]` adds the HTTP TCP/UDP path.
+input/checksum exchange, the per-peer replication pipeline, and the
+`SessionSecurity`/`NatTraversal` seams. The current suite has 69 cases and 818
+assertions; `[net][socket]` adds the localhost UDP path and `[http][socket]` adds
+the HTTP TCP/UDP path.
 
 ## References
 
@@ -157,7 +164,7 @@ has 132 cases and 1393 assertions; `[net][socket]` adds the localhost UDP path a
   describes.
 - [`../../Euphemy/Net/EuphUdpTransport.hpp`](../../Euphemy/Net/EuphUdpTransport.hpp)
   — the concrete transport the session layer is driven by.
-- [`../../UnitTests/tests/NetSessionTests.cpp`](../../UnitTests/tests/NetSessionTests.cpp)
+- [`../../UnitTests/tests/net/NetSessionTests.cpp`](../../UnitTests/tests/net/NetSessionTests.cpp)
   and its siblings — the executable contract for every milestone row above.
 - \ref mod_elvavena and \ref mod_euphemy — the module pages that own the two halves.
 

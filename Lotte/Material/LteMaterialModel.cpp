@@ -1,4 +1,5 @@
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <array>
 #include <cctype>
 #include <utility>
@@ -7,29 +8,6 @@ namespace Lotte {
 namespace Material {
 
 namespace {
-
-/**
- * @brief Compares two names ASCII-case-insensitively.
- * @param left First name.
- * @param right Second name.
- * @return True when they differ only in case.
- *
- * Scripts are written in lower case by hand and in camel case by us, so keyword matching
- * folds case. Texture *references* never do: they are asset paths, and a path is
- * case-sensitive the moment it leaves Windows.
- */
-bool equalsIgnoreCase(std::string_view left, std::string_view right) noexcept
-{
-	if (left.size() != right.size())
-		return false;
-	for (std::size_t index = 0; index < left.size(); ++index) {
-		const auto a = static_cast<unsigned char>(left[index]);
-		const auto b = static_cast<unsigned char>(right[index]);
-		if (std::tolower(a) != std::tolower(b))
-			return false;
-	}
-	return true;
-}
 
 /**
  * @brief One (name, value) pair of an enum's name table.
@@ -77,7 +55,7 @@ bool valueFrom(const std::array<NameEntry<Enum>, Size>& table, std::string_view 
 			   Enum& value) noexcept
 {
 	for (const NameEntry<Enum>& entry : table) {
-		if (equalsIgnoreCase(entry.name, name)) {
+		if (Elv::Util::equalsIgnoreCaseAscii(entry.name, name)) {
 			value = entry.value;
 			return true;
 		}
@@ -128,7 +106,7 @@ constexpr std::array<NameEntry<AlphaMode>, 3> kAlphaModes { {
 	{ "blend", AlphaMode::Blend }
 } };
 
-constexpr std::array<NameEntry<MaterialFeature>, 8> kMaterialFeatures { {
+constexpr std::array<NameEntry<MaterialFeature>, 11> kMaterialFeatures { {
 	{ "clearcoat", MaterialFeature::Clearcoat },
 	{ "sheen", MaterialFeature::Sheen },
 	{ "transmission", MaterialFeature::Transmission },
@@ -136,7 +114,111 @@ constexpr std::array<NameEntry<MaterialFeature>, 8> kMaterialFeatures { {
 	{ "iridescence", MaterialFeature::Iridescence },
 	{ "anisotropy", MaterialFeature::Anisotropy },
 	{ "dispersion", MaterialFeature::Dispersion },
-	{ "specular", MaterialFeature::Specular }
+	{ "specular", MaterialFeature::Specular },
+	{ "ior", MaterialFeature::Ior },
+	{ "scatter", MaterialFeature::Scatter },
+	{ "detail", MaterialFeature::Detail }
+} };
+
+constexpr std::array<NameEntry<TextureSlot>, 28> kTextureSlots { {
+	{ "baseColour", TextureSlot::BaseColour },
+	{ "metallicRoughness", TextureSlot::MetallicRoughness },
+	{ "normal", TextureSlot::Normal },
+	{ "occlusion", TextureSlot::Occlusion },
+	{ "emissive", TextureSlot::Emissive },
+	{ "heightMap", TextureSlot::HeightMap },
+	{ "clearcoat", TextureSlot::Clearcoat },
+	{ "clearcoatRoughness", TextureSlot::ClearcoatRoughness },
+	{ "clearcoatNormal", TextureSlot::ClearcoatNormal },
+	{ "sheenColour", TextureSlot::SheenColour },
+	{ "sheenRoughness", TextureSlot::SheenRoughness },
+	{ "transmission", TextureSlot::Transmission },
+	{ "thickness", TextureSlot::Thickness },
+	{ "iridescence", TextureSlot::Iridescence },
+	{ "iridescenceThickness", TextureSlot::IridescenceThickness },
+	{ "anisotropy", TextureSlot::Anisotropy },
+	{ "specular", TextureSlot::Specular },
+	{ "specularColour", TextureSlot::SpecularColour },
+	{ "multiscatterColour", TextureSlot::MultiscatterColour },
+	{ "detail", TextureSlot::Detail },
+	{ "ambient", TextureSlot::Ambient },
+	{ "shininess", TextureSlot::Shininess },
+	{ "opacity", TextureSlot::Opacity },
+	{ "displacement", TextureSlot::Displacement },
+	{ "lightmap", TextureSlot::Lightmap },
+	{ "reflection", TextureSlot::Reflection },
+	{ "unknown", TextureSlot::Unknown },
+	{ "macro", TextureSlot::Macro }
+} };
+
+constexpr std::array<std::string_view, 28> kTextureSlotContracts { {
+	"RGBA sRGB base colour (R,G,B colour, A opacity)",
+	"G roughness, B metallic (R/A unused)",
+	"RGB tangent-space normal",
+	"R occlusion",
+	"RGB sRGB emissive",
+	"R height field",
+	"R clearcoat intensity",
+	"G clearcoat roughness",
+	"RGB clearcoat tangent-space normal, scaled by the binding factor",
+	"RGB sRGB sheen colour",
+	"A sheen roughness",
+	"R transmission fraction",
+	"G thickness",
+	"R iridescence factor",
+	"G iridescence thickness in [0, 1] across the specified range",
+	"RG anisotropy direction in [-1, 1], B strength",
+	"A specular factor",
+	"RGB sRGB specular colour",
+	"RGB sRGB scattered transmission colour",
+	"RGB linear multiplier over the base colour (white is identity)",
+	"RGB ambient colour (legacy)",
+	"R glossiness / Phong specular exponent (legacy)",
+	"A opacity (legacy)",
+	"R displacement height (legacy)",
+	"RGB lightmap (legacy)",
+	"RGB reflection colour (legacy)",
+	"Unspecified texture stack (legacy)"
+,
+	"RGB macro variation multiplier (white identity)"
+} };
+
+constexpr std::array<NameEntry<ShadingModel>, 11> kShadingModels { {
+	{ "flat", ShadingModel::Flat },
+	{ "gouraud", ShadingModel::Gouraud },
+	{ "phong", ShadingModel::Phong },
+	{ "blinn", ShadingModel::Blinn },
+	{ "toon", ShadingModel::Toon },
+	{ "orenNayar", ShadingModel::OrenNayar },
+	{ "minnaert", ShadingModel::Minnaert },
+	{ "cookTorrance", ShadingModel::CookTorrance },
+	{ "unlit", ShadingModel::Unlit },
+	{ "fresnel", ShadingModel::Fresnel },
+	{ "pbr", ShadingModel::Pbr }
+} };
+
+constexpr std::array<NameEntry<TextureOp>, 6> kTextureOps { {
+	{ "multiply", TextureOp::Multiply },
+	{ "add", TextureOp::Add },
+	{ "subtract", TextureOp::Subtract },
+	{ "divide", TextureOp::Divide },
+	{ "smoothAdd", TextureOp::SmoothAdd },
+	{ "signedAdd", TextureOp::SignedAdd }
+} };
+
+constexpr std::array<NameEntry<TextureMapping>, 6> kTextureMappings { {
+	{ "uv", TextureMapping::Uv },
+	{ "sphere", TextureMapping::Sphere },
+	{ "cylinder", TextureMapping::Cylinder },
+	{ "box", TextureMapping::Box },
+	{ "plane", TextureMapping::Plane },
+	{ "other", TextureMapping::Other }
+} };
+
+constexpr std::array<NameEntry<TextureFlag>, 3> kTextureFlags { {
+	{ "invert", TextureFlag::Invert },
+	{ "useAlpha", TextureFlag::UseAlpha },
+	{ "ignoreAlpha", TextureFlag::IgnoreAlpha }
 } };
 
 constexpr std::array<NameEntry<RenderQueue>, 6> kRenderQueues { {
@@ -405,6 +487,63 @@ std::string_view materialFeatureName(MaterialFeature feature)
 	return nameFrom(kMaterialFeatures, feature, kUnknown);
 }
 
+std::string_view textureSlotName(TextureSlot slot)
+{
+	return nameFrom(kTextureSlots, slot, kUnknown);
+}
+
+bool parseTextureSlot(std::string_view name, TextureSlot& slot)
+{
+	return valueFrom(kTextureSlots, name, slot);
+}
+
+std::string_view shadingModelName(ShadingModel model)
+{
+	return nameFrom(kShadingModels, model, kUnknown);
+}
+
+bool parseShadingModel(std::string_view name, ShadingModel& model)
+{
+	return valueFrom(kShadingModels, name, model);
+}
+
+std::string_view textureOpName(TextureOp op)
+{
+	return nameFrom(kTextureOps, op, kUnknown);
+}
+
+bool parseTextureOp(std::string_view name, TextureOp& op)
+{
+	return valueFrom(kTextureOps, name, op);
+}
+
+std::string_view textureMappingName(TextureMapping mapping)
+{
+	return nameFrom(kTextureMappings, mapping, kUnknown);
+}
+
+bool parseTextureMapping(std::string_view name, TextureMapping& mapping)
+{
+	return valueFrom(kTextureMappings, name, mapping);
+}
+
+std::string_view textureFlagName(TextureFlag flag)
+{
+	return nameFrom(kTextureFlags, flag, kUnknown);
+}
+
+bool parseTextureFlag(std::string_view name, TextureFlag& flag)
+{
+	return valueFrom(kTextureFlags, name, flag);
+}
+
+std::string_view textureSlotChannelContract(TextureSlot slot)
+{
+	const auto index = static_cast<std::size_t>(slot);
+	return index < kTextureSlotContracts.size() ? kTextureSlotContracts[index]
+											   : std::string_view("unknown");
+}
+
 bool parseMaterialFeature(std::string_view name, MaterialFeature& feature)
 {
 	return valueFrom(kMaterialFeatures, name, feature);
@@ -558,6 +697,45 @@ const MaterialDescription* findMaterial(std::span<const MaterialDescription> mat
 			return &material;
 	}
 	return nullptr;
+}
+
+LegacyPipelineState legacyPipelineStateFor(const MaterialDescription& material) noexcept
+{
+	LegacyPipelineState state;
+	state.clampAnimationTime = material.legacy.clampTime;
+	state.billboard = material.legacy.autoSprite2;
+	state.projectionShadow = material.legacy.projectionShadow;
+	state.mergeEntities = material.legacy.entityMergable;
+	state.noMipmaps = material.legacy.noMipmaps;
+	state.noPicMip = material.legacy.noPicMip;
+	state.tessSize = material.legacy.tessSize;
+	return state;
+}
+
+SamplerDescription legacySampler(const SamplerDescription& sampler,
+		const LegacySurfaceOptions& options) noexcept
+{
+	SamplerDescription result = sampler;
+	if (options.noMipmaps) {
+		result.filtering = sampler.filtering == Kld::SamplerFiltering::NEAREST
+			? Kld::SamplerFiltering::NEAREST : Kld::SamplerFiltering::LINEAR;
+		result.lodBias = 0.0f;
+	} else if (options.noPicMip) {
+		result.lodBias = 0.0f;
+	}
+	return result;
+}
+
+float legacyAnimationTime(float time, const LegacySurfaceOptions& options) noexcept
+{
+	return options.clampTime ? std::clamp(time, 0.0f, 1.0f) : time;
+}
+
+float legacyTessellationLevel(const LegacySurfaceOptions& options, float defaultLevel) noexcept
+{
+	if (options.tessSize == 0u)
+		return defaultLevel;
+	return std::clamp(static_cast<float>(options.tessSize), 1.0f, 64.0f);
 }
 
 } // namespace Material

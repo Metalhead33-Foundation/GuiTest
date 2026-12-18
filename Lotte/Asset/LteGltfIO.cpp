@@ -1,7 +1,9 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
+#include <Euphemy/Io/EuphFile.hpp>
 #include <fastgltf/core.hpp>
 #include <fastgltf/parser.hpp>
 #include <fastgltf/types.hpp>
+#include <nlohmann/json.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <array>
 #include <charconv>
@@ -348,6 +350,92 @@ Material::MaterialDescription convertMaterial(const fastgltf::Material& source)
 		fillBinding(material.textures[slotIndex(Material::TextureSlot::Emissive)],
 					*source.emissiveTexture);
 
+	material.ior = static_cast<float>(source.ior);
+	material.dispersion = static_cast<float>(source.dispersion);
+	if (source.clearcoat) {
+		material.clearcoatFactor = static_cast<float>(source.clearcoat->clearcoatFactor);
+		material.clearcoatRoughness =
+			static_cast<float>(source.clearcoat->clearcoatRoughnessFactor);
+		if (source.clearcoat->clearcoatTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Clearcoat)],
+						*source.clearcoat->clearcoatTexture);
+		if (source.clearcoat->clearcoatRoughnessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::ClearcoatRoughness)],
+						*source.clearcoat->clearcoatRoughnessTexture);
+		if (source.clearcoat->clearcoatNormalTexture) {
+			auto& binding = material.textures[slotIndex(Material::TextureSlot::ClearcoatNormal)];
+			fillBinding(binding, *source.clearcoat->clearcoatNormalTexture);
+			binding.factor = static_cast<float>(source.clearcoat->clearcoatNormalTexture->scale);
+			material.clearcoatNormalScale = binding.factor;
+		}
+	}
+	if (source.sheen) {
+		const auto sheen = componentsOf<3>(source.sheen->sheenColorFactor);
+		material.sheenColourFactor = glm::vec3(sheen[0], sheen[1], sheen[2]);
+		material.sheenRoughness = static_cast<float>(source.sheen->sheenRoughnessFactor);
+		if (source.sheen->sheenColorTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::SheenColour)],
+						*source.sheen->sheenColorTexture);
+		if (source.sheen->sheenRoughnessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::SheenRoughness)],
+						*source.sheen->sheenRoughnessTexture);
+	}
+	if (source.transmission) {
+		material.transmissionFactor =
+			static_cast<float>(source.transmission->transmissionFactor);
+		if (source.transmission->transmissionTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Transmission)],
+						*source.transmission->transmissionTexture);
+	}
+	if (source.volume) {
+		material.thicknessFactor = static_cast<float>(source.volume->thicknessFactor);
+		material.attenuationDistance =
+			static_cast<float>(source.volume->attenuationDistance);
+		const auto attenuation = componentsOf<3>(source.volume->attenuationColor);
+		material.attenuationColour =
+			glm::vec3(attenuation[0], attenuation[1], attenuation[2]);
+		if (source.volume->thicknessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Thickness)],
+						*source.volume->thicknessTexture);
+	}
+	if (source.iridescence) {
+		material.iridescenceFactor =
+			static_cast<float>(source.iridescence->iridescenceFactor);
+		material.iridescenceIor =
+			static_cast<float>(source.iridescence->iridescenceIor);
+		material.iridescenceThicknessMinimum =
+			static_cast<float>(source.iridescence->iridescenceThicknessMinimum);
+		material.iridescenceThicknessMaximum =
+			static_cast<float>(source.iridescence->iridescenceThicknessMaximum);
+		if (source.iridescence->iridescenceTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Iridescence)],
+						*source.iridescence->iridescenceTexture);
+		if (source.iridescence->iridescenceThicknessTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::IridescenceThickness)],
+						*source.iridescence->iridescenceThicknessTexture);
+	}
+	if (source.anisotropy) {
+		material.anisotropyStrength =
+			static_cast<float>(source.anisotropy->anisotropyStrength);
+		material.anisotropyRotation =
+			static_cast<float>(source.anisotropy->anisotropyRotation);
+		if (source.anisotropy->anisotropyTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Anisotropy)],
+						*source.anisotropy->anisotropyTexture);
+	}
+	if (source.specular) {
+		material.specularFactor =
+			static_cast<float>(source.specular->specularFactor);
+		const auto colour = componentsOf<3>(source.specular->specularColorFactor);
+		material.specularColourFactor = glm::vec3(colour[0], colour[1], colour[2]);
+		if (source.specular->specularTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::Specular)],
+						*source.specular->specularTexture);
+		if (source.specular->specularColorTexture)
+			fillBinding(material.textures[slotIndex(Material::TextureSlot::SpecularColour)],
+						*source.specular->specularColorTexture);
+	}
+
 	if (source.specularGlossiness) {
 		const auto diffuse = componentsOf<4>(source.specularGlossiness->diffuseFactor);
 		material.baseColourFactor
@@ -618,6 +706,30 @@ glm::mat4 toGlm(const fastgltf::math::nmat4x4& source)
  * decomposed into translation, rotation and scale here, because the renderer wants TRS: a
  * scene graph that carries both forms would force every consumer to handle two cases.
  */
+/**
+ * @brief Converts one `KHR_lights_punctual` light.
+ * @param source fastgltf light.
+ * @return Lotte's light record.
+ */
+GltfLight convertLight(const fastgltf::Light& source)
+{
+	GltfLight light;
+	light.name = source.name;
+	light.kind = source.type == fastgltf::LightType::Directional ? GltfLightKind::Directional
+		: source.type == fastgltf::LightType::Spot ? GltfLightKind::Spot
+		: GltfLightKind::Point;
+	const auto colour = componentsOf<3>(source.color);
+	light.colour = glm::vec3(colour[0], colour[1], colour[2]);
+	light.intensity = static_cast<float>(source.intensity);
+	if (source.range)
+		light.range = static_cast<float>(*source.range);
+	if (source.innerConeAngle)
+		light.innerConeRadians = static_cast<float>(*source.innerConeAngle);
+	if (source.outerConeAngle)
+		light.outerConeRadians = static_cast<float>(*source.outerConeAngle);
+	return light;
+}
+
 GltfNode convertNode(const fastgltf::Node& source)
 {
 	GltfNode node;
@@ -667,6 +779,8 @@ GltfNode convertNode(const fastgltf::Node& source)
 		node.mesh = static_cast<std::uint32_t>(*source.meshIndex);
 	if (source.cameraIndex)
 		node.camera = static_cast<std::uint32_t>(*source.cameraIndex);
+	if (source.lightIndex)
+		node.light = static_cast<std::uint32_t>(*source.lightIndex);
 	if (source.skinIndex)
 		node.skin = static_cast<std::uint32_t>(*source.skinIndex);
 	node.instanced = !source.instancingAttributes.empty();
@@ -774,6 +888,8 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 	}
 	for (const fastgltf::Camera& camera : source.cameras)
 		asset.cameras.push_back(convertCamera(camera));
+	for (const fastgltf::Light& light : source.lights)
+		asset.lights.push_back(convertLight(light));
 	for (const fastgltf::Node& node : source.nodes)
 		asset.nodes.push_back(convertNode(node));
 	for (const fastgltf::Skin& skin : source.skins)
@@ -791,6 +907,47 @@ GltfAsset buildAsset(const fastgltf::Asset& source, std::string_view nameHint)
 		asset.animations.push_back({ animation.name,
 									 static_cast<std::uint32_t>(animation.channels.size()),
 									 static_cast<std::uint32_t>(animation.samplers.size()) });
+		GltfAnimationClip clip;
+		clip.name = animation.name;
+		for (const fastgltf::AnimationChannel& channel : animation.channels) {
+			if (!channel.nodeIndex || channel.samplerIndex >= animation.samplers.size())
+				continue;
+			GltfAnimationChannel converted;
+			converted.node = static_cast<std::uint32_t>(*channel.nodeIndex);
+			switch (channel.path) {
+			case fastgltf::AnimationPath::Rotation:
+				converted.path = GltfAnimationPath::Rotation;
+				break;
+			case fastgltf::AnimationPath::Scale:
+				converted.path = GltfAnimationPath::Scale;
+				break;
+			case fastgltf::AnimationPath::Weights:
+				converted.path = GltfAnimationPath::Weights;
+				break;
+			case fastgltf::AnimationPath::Translation:
+			default:
+				converted.path = GltfAnimationPath::Translation;
+				break;
+			}
+			const fastgltf::AnimationSampler& sampler = animation.samplers[channel.samplerIndex];
+			converted.inputAccessor = static_cast<std::uint32_t>(sampler.inputAccessor);
+			converted.outputAccessor = static_cast<std::uint32_t>(sampler.outputAccessor);
+			switch (sampler.interpolation) {
+			case fastgltf::AnimationInterpolation::Step:
+				converted.interpolation = GltfAnimationInterpolation::Step;
+				break;
+			case fastgltf::AnimationInterpolation::CubicSpline:
+				converted.interpolation = GltfAnimationInterpolation::CubicSpline;
+				break;
+			case fastgltf::AnimationInterpolation::Linear:
+			default:
+				converted.interpolation = GltfAnimationInterpolation::Linear;
+				break;
+			}
+			clip.channels.push_back(converted);
+		}
+		if (!clip.channels.empty())
+			asset.animationClips.push_back(std::move(clip));
 	}
 	return asset;
 }
@@ -806,7 +963,161 @@ constexpr fastgltf::Extensions kExtensions = fastgltf::Extensions::KHR_texture_t
 	| fastgltf::Extensions::KHR_materials_pbrSpecularGlossiness
 	| fastgltf::Extensions::KHR_materials_specular
 	| fastgltf::Extensions::KHR_materials_ior
+	| fastgltf::Extensions::KHR_materials_clearcoat
+	| fastgltf::Extensions::KHR_materials_sheen
+	| fastgltf::Extensions::KHR_materials_transmission
+	| fastgltf::Extensions::KHR_materials_volume
+	| fastgltf::Extensions::KHR_materials_iridescence
+	| fastgltf::Extensions::KHR_materials_anisotropy
+	| fastgltf::Extensions::KHR_materials_dispersion
+	| fastgltf::Extensions::KHR_lights_punctual
 	| fastgltf::Extensions::EXT_mesh_gpu_instancing;
+
+/**
+ * @brief Reads the raw JSON document for extension metadata and unsupported-extension gates.
+ *
+ * `KHR_texture_basisu` can only be honoured when every texture it wraps still carries a core
+ * `source` fallback; a required Basis extension, or a texture whose only source is Basis, is
+ * refused by name because the tree has no Basis Universal transcoder. The helper also mirrors
+ * `extensionsRequired` into the asset for diagnostics.
+ */
+bool checkUnsupportedExtensions(GltfAsset& asset, std::span<const std::byte> bytes,
+								GltfImportResult& result)
+{
+	std::string_view json = glbJsonChunk(bytes);
+	if (json.empty())
+		json = { reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	const nlohmann::json document = nlohmann::json::parse(json.begin(), json.end(), nullptr, false);
+	if (document.is_discarded() || !document.is_object())
+		return true;
+
+	const auto readNames = [&](const char* key, std::vector<std::string>& destination) {
+		const auto entry = document.find(key);
+		if (entry == document.end() || !entry->is_array())
+			return false;
+		destination.clear();
+		for (const nlohmann::json& value : *entry)
+			if (value.is_string())
+				destination.push_back(value.get<std::string>());
+		return true;
+	};
+	readNames("extensionsUsed", asset.extensionsUsed);
+	readNames("extensionsRequired", asset.extensionsRequired);
+
+	const auto hasName = [](const std::vector<std::string>& names, const char* wanted) {
+		return std::find(names.begin(), names.end(), wanted) != names.end();
+	};
+	if (hasName(asset.extensionsRequired, "KHR_texture_basisu")) {
+		result.status = GltfImportStatus::UnsupportedExtension;
+		result.message = "KHR_texture_basisu is required, but this build has no Basis Universal "
+						 "transcoder; see docs/graphics/TEXTURE_COMPRESSION.md section 4.";
+		return false;
+	}
+	if (!hasName(asset.extensionsUsed, "KHR_texture_basisu"))
+		return true;
+
+	const auto textures = document.find("textures");
+	if (textures != document.end() && textures->is_array()) {
+		for (std::size_t index = 0; index < textures->size(); ++index) {
+			const nlohmann::json& texture = (*textures)[index];
+			if (!texture.is_object())
+				continue;
+			const auto extensions = texture.find("extensions");
+			if (extensions == texture.end() || !extensions->is_object())
+				continue;
+			const auto basisu = extensions->find("KHR_texture_basisu");
+			if (basisu == extensions->end() || !basisu->is_object())
+				continue;
+			const auto source = texture.find("source");
+			const bool hasCoreFallback = source != texture.end() && source->is_number_integer()
+				&& source->get<long long>() >= 0;
+			if (!hasCoreFallback) {
+				result.status = GltfImportStatus::UnsupportedExtension;
+				result.message = "texture " + std::to_string(index)
+					+ " is only supplied through KHR_texture_basisu, which needs a Basis Universal "
+					  "transcoder; see docs/graphics/TEXTURE_COMPRESSION.md section 4.";
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * @brief Reads `KHR_materials_scatter` fields, which fastgltf does not know yet.
+ *
+ * The draft extension lives only in the raw JSON, so this small second pass fills the scatter
+ * fields on the materials `buildAsset` produced. Unknown or malformed JSON leaves the material
+ * unchanged rather than failing the whole import.
+ */
+void applyScatterExtensions(GltfAsset& asset, std::span<const std::byte> bytes)
+{
+	std::string_view json = glbJsonChunk(bytes);
+	if (json.empty())
+		json = { reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	const nlohmann::json document = nlohmann::json::parse(json.begin(), json.end(), nullptr, false);
+	if (document.is_discarded() || !document.is_object())
+		return;
+	const auto materials = document.find("materials");
+	if (materials == document.end() || !materials->is_array())
+		return;
+	const std::size_t count = std::min(asset.materials.size(), materials->size());
+	for (std::size_t i = 0; i < count; ++i) {
+		const nlohmann::json& materialJson = (*materials)[i];
+		if (!materialJson.is_object())
+			continue;
+		const auto extensions = materialJson.find("extensions");
+		if (extensions == materialJson.end() || !extensions->is_object())
+			continue;
+		const auto scatter = extensions->find("KHR_materials_scatter");
+		if (scatter == extensions->end() || !scatter->is_object())
+			continue;
+		Material::MaterialDescription& material = asset.materials[i];
+		material.scatterStrength = scatter->value("scatterStrengthFactor", 1.0f);
+		material.scatterAnisotropy = scatter->value("scatterAnisotropy", 0.0f);
+		if (const auto colour = scatter->find("multiscatterColorFactor");
+			colour != scatter->end() && colour->is_array() && colour->size() >= 3) {
+			material.multiscatterColourFactor = glm::vec3(
+				(*colour)[0].get<float>(), (*colour)[1].get<float>(), (*colour)[2].get<float>());
+		}
+		if (const auto texture = scatter->find("multiscatterColorTexture");
+			texture != scatter->end() && texture->is_object()) {
+			const auto index = texture->find("index");
+			if (index != texture->end() && index->is_number_unsigned()) {
+				Material::TextureBinding& binding = material.textures[
+					static_cast<std::size_t>(Material::TextureSlot::MultiscatterColour)];
+				binding.texture = index->get<std::uint32_t>();
+				if (const auto texCoord = texture->find("texCoord");
+					texCoord != texture->end() && texCoord->is_number_unsigned()) {
+					binding.texCoord = texCoord->get<std::uint32_t>();
+				}
+				if (const auto texExtensions = texture->find("extensions");
+					texExtensions != texture->end() && texExtensions->is_object()) {
+					const auto transform = texExtensions->find("KHR_texture_transform");
+					if (transform != texExtensions->end() && transform->is_object()) {
+						binding.transform.enabled = true;
+						if (const auto offset = transform->find("offset");
+							offset != transform->end() && offset->is_array() && offset->size() >= 2) {
+							binding.transform.offset = glm::vec2((*offset)[0].get<float>(),
+								(*offset)[1].get<float>());
+						}
+						if (const auto scale = transform->find("scale");
+							scale != transform->end() && scale->is_array() && scale->size() >= 2) {
+							binding.transform.scale = glm::vec2((*scale)[0].get<float>(),
+								(*scale)[1].get<float>());
+						}
+						binding.transform.rotation =
+							transform->value("rotation", 0.0f);
+						if (const auto texCoord = transform->find("texCoord");
+							texCoord != transform->end() && texCoord->is_number_unsigned()) {
+							binding.texCoord = texCoord->get<std::uint32_t>();
+						}
+					}
+				}
+			}
+		}
+	}
+}
 
 /**
  * @brief The one import path the public functions share.
@@ -835,6 +1146,8 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 			  "docs/graphics/MATERIALS.md section 6.";
 		return result;
 	}
+	if (!checkUnsupportedExtensions(result.asset, bytes, result))
+		return result;
 
 	auto data = fastgltf::GltfDataBuffer::FromBytes(bytes.data(), bytes.size());
 	if (!data) {
@@ -849,7 +1162,14 @@ GltfImportResult importBytes(std::span<const std::byte> bytes,
 		result.message = fastgltf::getErrorMessage(document.error());
 		return result;
 	}
+	const std::vector<std::string> rawExtensionsUsed = result.asset.extensionsUsed;
+	const std::vector<std::string> rawExtensionsRequired = result.asset.extensionsRequired;
 	result.asset = buildAsset(*document, nameHint);
+	if (!rawExtensionsUsed.empty())
+		result.asset.extensionsUsed = rawExtensionsUsed;
+	if (!rawExtensionsRequired.empty())
+		result.asset.extensionsRequired = rawExtensionsRequired;
+	applyScatterExtensions(result.asset, bytes);
 	if (result.version.major == 0)
 		result.version = GltfVersion { 2, 0 };
 	return result;
@@ -881,17 +1201,21 @@ GltfImportResult importGltf(std::span<const std::byte> bytes, std::string_view n
 GltfImportResult importGltfFile(const std::filesystem::path& path, std::string_view nameHint)
 {
 	GltfImportResult result;
-	std::ifstream file(path, std::ios::binary);
-	if (!file) {
+	Euph::Io::File file(path.string().c_str(), Elv::Io::Mode::READ);
+	if (!file.isValid()) {
 		result.status = GltfImportStatus::EmptyInput;
 		result.message = "the file could not be opened: " + path.string();
 		return result;
 	}
-	const std::vector<char> raw((std::istreambuf_iterator<char>(file)),
-								std::istreambuf_iterator<char>());
-	std::vector<std::byte> bytes(raw.size());
-	if (!raw.empty())
-		std::memcpy(bytes.data(), raw.data(), raw.size());
+	std::vector<std::byte> bytes(file.size());
+	std::size_t readBytes = 0;
+	while (readBytes < bytes.size()) {
+		const std::size_t chunk = file.read(bytes.data() + readBytes, 1, bytes.size() - readBytes);
+		if (chunk == 0)
+			break;
+		readBytes += chunk;
+	}
+	bytes.resize(readBytes);
 
 	const std::string fallback = path.stem().string();
 	const std::string_view name = nameHint.empty() ? std::string_view(fallback) : nameHint;

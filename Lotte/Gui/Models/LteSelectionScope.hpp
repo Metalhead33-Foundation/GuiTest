@@ -21,7 +21,7 @@
 #include <Lotte/Gui/Models/LteItemModel.hpp>
 #include <Lotte/Gui/Models/LteProxyModel.hpp>
 #include <Lotte/Gui/Models/LteSelectionModel.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <functional>
 #include <memory>
 #include <set>

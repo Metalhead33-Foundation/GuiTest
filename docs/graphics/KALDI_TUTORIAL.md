@@ -400,9 +400,10 @@ dispatcher.submit(device);        // DestroyFramebuffer, DestroyPipeline, ...
 threads is *one dispatcher per thread* plus an explicit merge:
 
 ```cpp
-Kld::CommandDispatcher<> mainThread;      // owns the device submission
-Kld::CommandDispatcher<> streamA;         // filled by worker A
-Kld::CommandDispatcher<> streamB;         // filled by worker B
+Kld::HandleStorage<> handles;               // one shared id pool for every worker
+Kld::CommandDispatcher<> mainThread(handles);  // owns the device submission
+Kld::CommandDispatcher<> streamA(handles);     // filled by worker A
+Kld::CommandDispatcher<> streamB(handles);     // filled by worker B
 // ... workers record ...
 streamA.getCommandBuffer().swapBuffers();  // merge reads the read buffer
 streamB.getCommandBuffer().swapBuffers();
@@ -411,11 +412,17 @@ mainThread.getCommandBuffer().swapBuffers();
 mainThread.submit(device);
 ```
 
+`UnitTests/tests/kaldi/KaldiParallelRecordingTests.cpp` is the renderer-shaped
+version of this pattern: four worker dispatchers share one `HandleStorage`, release
+their proxies before returning, retire the handles into a coordinator-owned
+`DeferredDestroyQueue`, and the coordinator merges their passes in explicit order
+before flushing the destroys and submitting.
+
 When ownership crosses threads, or when a worker dispatcher has already been
 swapped and must not receive more commands, use the explicit retirement list:
 
 ```cpp
-Kld::DeferredDestroyQueue retired;
+Kld::DeferredDestroyQueue<> retired;
 retired.retire(Kld::ResourceHandleKind::Texture, textureId);   // any thread
 // ... later, on the submission thread:
 retired.flushInto(mainThread);   // records DestroyTexture + frees the id
@@ -447,7 +454,7 @@ The command vocabulary is portable; when resources are actually freed is not.
 | OpenGL 4.x | `glDelete*` immediately: GL flags the object and frees it once nothing references it | the executor additionally clears its own vertex/index binding trackers, the bound framebuffer and the bound program, which GL cannot do for it |
 | OpenGL ES 3.2 | same rule as GL | same handling |
 | Vulkan 1.0 | frames in flight: destroys are queued per frame slot and run when that slot's fence signals; swapchain handles wait for a present marker | point payloads are copied or consumed when the command is recorded; `vkQueueSubmit` happens at the end of `process()` |
-| Direct3D 11 / 12 | not implemented yet; `processCommandQueue` answers `UnsupportedBaseline` | capability probing works, so versions and limits are available |
+| Direct3D 11 / 12 | D3D11 relies on the Direct3D runtime's command reference tracking; D3D12 queues destroyed COM objects behind its frame fences | both execute the command queue; the Direct3D translation units are validated on Linux through DXVK Native / vkd3d-proton |
 
 Practical consequences:
 
@@ -509,4 +516,4 @@ Practical consequences:
 - [Shaders](SHADERS.md) - HLSL -> SPIR-V, and how each backend consumes it
 - \ref mod_lotte - the renderer built on this API
 - `Kaldi/KldCommandBuffer.hpp` - every helper, documented in place
-- `UnitTests/tests/KaldiCommandBufferTests.cpp` - the facade's behaviour as executable spec
+- `UnitTests/tests/kaldi/KaldiCommandBufferTests.cpp` - the facade's behaviour as executable spec

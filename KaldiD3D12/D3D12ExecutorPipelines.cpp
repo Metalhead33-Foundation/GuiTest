@@ -4,10 +4,12 @@
  */
 #include "D3D12AbiShim.hpp"
 #include "D3D12CommandExecutor.hpp"
+#include "D3D12Modern.hpp"
 #include <D3DShaderCompiler.hpp>
 #include <D3DSPirvShader.hpp>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace D3D12 {
 
@@ -33,8 +35,8 @@ const char* shaderProfile(Kld::ShaderStage stage) noexcept
 		case Kld::ShaderStage::TessControl: return "hs_5_1";
 		case Kld::ShaderStage::TessEvaluation: return "ds_5_1";
 		case Kld::ShaderStage::Compute: return "cs_5_1";
-		case Kld::ShaderStage::Mesh:
-		case Kld::ShaderStage::Amplification: return nullptr;
+		case Kld::ShaderStage::Mesh: return "ms_6_5";
+		case Kld::ShaderStage::Amplification: return "as_6_5";
 	}
 	return nullptr;
 }
@@ -76,10 +78,69 @@ D3D12_PRIMITIVE_TOPOLOGY_TYPE topologyTypeFor(bool lines,
 void CommandExecutor::releasePipeline(PipelineObject& object) noexcept
 {
 	for (auto& entry : object.variants) {
+		retire(entry.second);
+	}
+	object.variants.clear();
+	retire(object.computeState);
+}
+
+void CommandExecutor::releasePipelineNow(PipelineObject& object) noexcept
+{
+	for (auto& entry : object.variants) {
 		releaseCom(entry.second);
 	}
 	object.variants.clear();
 	releaseCom(object.computeState);
+}
+
+Kld::HalStatus CommandExecutor::ensureMipPipeline()
+{
+	if (mipPipeline_ != nullptr) {
+		return Kld::HalOk;
+	}
+	static constexpr char kMipShader[] = R"HLSL(
+RWTexture2D<float4> source : register(u0, space3);
+RWTexture2D<float4> destination : register(u1, space3);
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+	uint dw, dh, sw, sh;
+	destination.GetDimensions(dw, dh);
+	source.GetDimensions(sw, sh);
+	if (id.x >= dw || id.y >= dh) return;
+	uint2 base = uint2(floor(float2(id.x, id.y) * float2(sw, sh) / float2(dw, dh)));
+	base = min(base, uint2(sw - 1, sh - 1));
+	const uint2 x1 = min(base + uint2(1, 0), uint2(sw - 1, sh - 1));
+	const uint2 y1 = min(base + uint2(0, 1), uint2(sw - 1, sh - 1));
+	const uint2 xy = min(base + uint2(1, 1), uint2(sw - 1, sh - 1));
+	float4 color = source[base];
+	color += source[x1];
+	color += source[y1];
+	color += source[xy];
+	destination[id.xy] = color * 0.25;
+}
+)HLSL";
+	D3D::HlslCompileOptions options;
+	options.profile = "cs_5_1";
+	options.preferDxil = true;
+	const D3D::CompiledShader compiled = D3D::compileHlsl(kMipShader, options);
+	if (!compiled.ok) {
+		return fail(Kld::HalStatusCode::ShaderCreationFailed,
+			    std::string("mip generation shader: ") + compiled.log);
+	}
+	D3D12_COMPUTE_PIPELINE_STATE_DESC desc {};
+	desc.pRootSignature = rootSignature_;
+	desc.CS.pShaderBytecode = compiled.bytecode.data();
+	desc.CS.BytecodeLength = compiled.bytecode.size();
+	desc.NodeMask = 0;
+	desc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+	if (FAILED(context_.device()->CreateComputePipelineState(&desc, IID_PPV_ARGS(&mipPipeline_)))) {
+		mipPipeline_ = nullptr;
+		return fail(Kld::HalStatusCode::PipelineCreationFailed,
+			    "CreateComputePipelineState for mip generation failed");
+	}
+	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
@@ -96,12 +157,22 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
 		}
 		const char* profile = shaderProfile(binary.stage);
 		if (profile == nullptr) {
-			return failUnsupported("mesh and amplification shaders need the Direct3D 12 "
-					       "Ultimate pipeline stages this backend does not build");
+			return fail(Kld::HalStatusCode::InvalidCommand, "the shader stage is unknown");
+		}
+		if ((binary.stage == Kld::ShaderStage::Mesh
+		     || binary.stage == Kld::ShaderStage::Amplification)
+		    && meshShaderTier_ == 0) {
+			return failUnsupported("this device does not report mesh-shader support "
+					       "(D3D12_FEATURE_D3D12_OPTIONS7::MeshShaderTier)");
+		}
+		D3D::HlslOptions hlslOptions = D3D::direct3D12Options();
+		if (binary.stage == Kld::ShaderStage::Mesh
+		    || binary.stage == Kld::ShaderStage::Amplification) {
+			hlslOptions.shaderModel = 65;
 		}
 		std::string hlsl;
 		try {
-			hlsl = D3D::spirvToHlsl(binary, D3D::direct3D12Options());
+			hlsl = D3D::spirvToHlsl(binary, hlslOptions);
 		} catch (const std::exception& error) {
 			return fail(Kld::HalStatusCode::ShaderCreationFailed, error.what());
 		}
@@ -119,11 +190,28 @@ Kld::HalStatus CommandExecutor::buildGraphicsPipeline(PipelineObject& object,
 		object.stages[stageSlot] = compiled.bytecode;
 		object.hasStage[stageSlot] = true;
 	}
-	if (!object.hasStage[stageIndex(Kld::ShaderStage::Vertex)]) {
+	const bool hasMesh = object.hasStage[stageIndex(Kld::ShaderStage::Mesh)];
+	const bool hasAmplification =
+		object.hasStage[stageIndex(Kld::ShaderStage::Amplification)];
+	if (hasAmplification && !hasMesh) {
 		return fail(Kld::HalStatusCode::InvalidCommand,
-			    "a graphics pipeline needs a vertex shader");
+			    "an amplification shader requires a mesh shader in the same pipeline");
 	}
-	if (op.vertexInput != nullptr && !op.vertexInput->descriptors.empty()) {
+	if (hasMesh) {
+		if (object.hasStage[stageIndex(Kld::ShaderStage::Vertex)]
+		    || object.hasStage[stageIndex(Kld::ShaderStage::Geometry)]
+		    || object.hasStage[stageIndex(Kld::ShaderStage::TessControl)]
+		    || object.hasStage[stageIndex(Kld::ShaderStage::TessEvaluation)]) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "a mesh pipeline cannot mix the mesh stage with vertex, geometry, "
+				    "hull or domain stages");
+		}
+		object.mesh = true;
+	} else if (!object.hasStage[stageIndex(Kld::ShaderStage::Vertex)]) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a graphics pipeline needs a vertex shader or a mesh shader");
+	}
+	if (!object.mesh && op.vertexInput != nullptr && !op.vertexInput->descriptors.empty()) {
 		object.inputLayout = makeInputLayout(*op.vertexInput);
 	}
 	if (op.patchControlPoints > 32) {
@@ -318,9 +406,89 @@ void CommandExecutor::currentAttachmentFormats(PipelineKey& key)
 	key.samples = target->samples == 0 ? 1 : target->samples;
 }
 
+Kld::HalStatus CommandExecutor::buildMeshPso(PipelineObject& object, const PipelineKey& key,
+					     ID3D12PipelineState*& pso)
+{
+	if (meshShaderTier_ == 0) {
+		return failUnsupported("this device does not report mesh-shader support "
+				       "(D3D12_FEATURE_D3D12_OPTIONS7::MeshShaderTier)");
+	}
+	const auto stage = [&object](Kld::ShaderStage stageName) {
+		D3D12_SHADER_BYTECODE bytecode {};
+		const std::size_t index = stageIndex(stageName);
+		if (index < object.stages.size() && object.hasStage[index]) {
+			bytecode.pShaderBytecode = object.stages[index].data();
+			bytecode.BytecodeLength = object.stages[index].size();
+		}
+		return bytecode;
+	};
+	D3D12_DEPTH_STENCIL_DESC depthStencil = key.depthStencil;
+	depthStencil.DepthEnable = key.depthFormat == DXGI_FORMAT_UNKNOWN
+		? FALSE : depthStencil.DepthEnable;
+	depthStencil.StencilEnable = key.depthFormat == DXGI_FORMAT_UNKNOWN
+		? FALSE : depthStencil.StencilEnable;
+	modern::RenderTargetFormatArray renderTargets {};
+	UINT colorCount = 0;
+	for (std::size_t index = 0; index < key.colorFormats.size(); ++index) {
+		renderTargets.RTFormats[index] = key.colorFormats[index];
+		if (key.colorFormats[index] != DXGI_FORMAT_UNKNOWN) {
+			colorCount = static_cast<UINT>(index) + 1;
+		}
+	}
+	renderTargets.NumRenderTargets = colorCount;
+	const DXGI_SAMPLE_DESC sampleDesc { key.samples == 0 ? 1u : key.samples, 0 };
+	const D3D12_RASTERIZER_DESC rasterizer = key.rasterizer;
+	const D3D12_BLEND_DESC blend = key.blend;
+	const UINT sampleMask = 0xFFFFFFFFu;
+	const UINT nodeMask = 0;
+	const D3D12_PIPELINE_STATE_FLAGS flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+	ID3D12RootSignature* rootSignature = rootSignature_;
+	std::vector<std::uint8_t> stream;
+	modern::appendSubobject(stream, modern::SubobjectType::RootSignature, rootSignature);
+	if (object.hasStage[stageIndex(Kld::ShaderStage::Amplification)]) {
+		const D3D12_SHADER_BYTECODE as = stage(Kld::ShaderStage::Amplification);
+		modern::appendSubobject(stream, modern::SubobjectType::AS, as);
+	}
+	const D3D12_SHADER_BYTECODE ms = stage(Kld::ShaderStage::Mesh);
+	modern::appendSubobject(stream, modern::SubobjectType::MS, ms);
+	if (object.hasStage[stageIndex(Kld::ShaderStage::Fragment)]) {
+		const D3D12_SHADER_BYTECODE ps = stage(Kld::ShaderStage::Fragment);
+		modern::appendSubobject(stream, modern::SubobjectType::PS, ps);
+	}
+	modern::appendSubobject(stream, modern::SubobjectType::Blend, blend);
+	modern::appendSubobject(stream, modern::SubobjectType::SampleMask, sampleMask);
+	modern::appendSubobject(stream, modern::SubobjectType::Rasterizer, rasterizer);
+	modern::appendSubobject(stream, modern::SubobjectType::DepthStencil, depthStencil);
+	modern::appendSubobject(stream, modern::SubobjectType::RenderTargetFormats, renderTargets);
+	const DXGI_FORMAT depthFormat = key.depthFormat;
+	modern::appendSubobject(stream, modern::SubobjectType::DepthStencilFormat, depthFormat);
+	modern::appendSubobject(stream, modern::SubobjectType::SampleDesc, sampleDesc);
+	modern::appendSubobject(stream, modern::SubobjectType::NodeMask, nodeMask);
+	modern::appendSubobject(stream, modern::SubobjectType::Flags, flags);
+	const modern::PipelineStateStreamDesc streamDesc {
+		stream.size(), stream.empty() ? nullptr : stream.data()
+	};
+	const HRESULT created = modern::createPipelineState(context_.device(), &streamDesc,
+							    IID_PPV_ARGS(&pso));
+	if (FAILED(created)) {
+		pso = nullptr;
+		std::string message = "CreatePipelineState(mesh) failed (HRESULT 0x";
+		char text[16] = {};
+		std::snprintf(text, sizeof(text), "%08lx",
+			      static_cast<unsigned long>(created) & 0xFFFFFFFFul);
+		message += text;
+		message += ")";
+		return fail(Kld::HalStatusCode::PipelineCreationFailed, message);
+	}
+	return Kld::HalOk;
+}
+
 Kld::HalStatus CommandExecutor::buildPso(PipelineObject& object, const PipelineKey& key,
 					  ID3D12PipelineState*& pso)
 {
+	if (object.mesh) {
+		return buildMeshPso(object, key, pso);
+	}
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC desc {};
 	desc.pRootSignature = rootSignature_;
 	const auto stage = [&object](Kld::ShaderStage stage) {
@@ -624,6 +792,10 @@ Kld::HalStatus CommandExecutor::prepareDraw(PipelineObject*& object, bool lines,
 	if (object == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "no graphics pipeline is bound");
 	}
+	if (object->mesh) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "a mesh pipeline is drawn with DispatchMesh, not a vertex/index draw");
+	}
 	Kld::HalStatus status = ensureRecording();
 	if (!status.ok()) {
 		return status;
@@ -655,6 +827,17 @@ Kld::HalStatus CommandExecutor::prepareDraw(PipelineObject*& object, bool lines,
 		tableHandles_[kind] = base;
 	}
 	list->SetPipelineState(pso);
+	if (variableShadingRateTier_ != 0) {
+		const std::uint32_t combiners[2] = {
+			static_cast<std::uint32_t>(modern::ShadingRateCombiner::Passthrough),
+			static_cast<std::uint32_t>(modern::ShadingRateCombiner::Passthrough)
+		};
+		const HRESULT rateResult = modern::setShadingRate(list, shadingRate_, combiners);
+		if (FAILED(rateResult)) {
+			return failUnsupported("the command list does not expose "
+					       "ID3D12GraphicsCommandList5::RSSetShadingRate");
+		}
+	}
 	list->IASetPrimitiveTopology(topologyFor(lines, patchControlPoints));
 	list->RSSetViewports(1, &viewport_);
 	list->RSSetScissorRects(1, &scissor_);
@@ -826,11 +1009,67 @@ Kld::HalStatus CommandExecutor::drawPatches(const Kld::OpDrawPatches& op)
 			      1, 0, true, false, controlPoints);
 }
 
-Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh&)
+Kld::HalStatus CommandExecutor::dispatchMesh(const Kld::OpDispatchMesh& op)
 {
-	return failUnsupported("mesh shaders need the Direct3D 12 Ultimate pipeline stages "
-			       "(D3D12_QUERY_TYPE_.../ID3D12GraphicsCommandList6), which this backend does "
-			       "not build");
+	if (meshShaderTier_ == 0) {
+		return failUnsupported("this device does not report mesh-shader support "
+				       "(D3D12_FEATURE_D3D12_OPTIONS7::MeshShaderTier)");
+	}
+	PipelineObject* object = pipeline(boundPipeline_);
+	if (object == nullptr) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "no graphics pipeline is bound");
+	}
+	if (!object->mesh) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "DispatchMesh requires a pipeline created with a mesh shader");
+	}
+	Kld::HalStatus status = ensureRecording();
+	if (!status.ok()) {
+		return status;
+	}
+	const Kld::HalStatus targets = applyRenderTargets();
+	if (!targets.ok()) {
+		return targets;
+	}
+	PipelineKey key = drawState_;
+	currentAttachmentFormats(key);
+	key.lines = 0;
+	key.patchControlPoints = 0;
+	ID3D12PipelineState*& pso = object->variants[key];
+	if (pso == nullptr) {
+		status = buildPso(*object, key, pso);
+		if (!status.ok()) {
+			return status;
+		}
+	}
+	ID3D12GraphicsCommandList* list = slot().list;
+	list->SetGraphicsRootSignature(rootSignature_);
+	for (std::uint32_t kind = 0; kind < 4; ++kind) {
+		const D3D12_GPU_DESCRIPTOR_HANDLE base = rangeStartGpu(frameSlot_, kind);
+		list->SetGraphicsRootDescriptorTable(kind, base);
+		tableHandles_[kind] = base;
+	}
+	list->SetPipelineState(pso);
+	list->RSSetViewports(1, &viewport_);
+	list->RSSetScissorRects(1, &scissor_);
+	if (variableShadingRateTier_ != 0) {
+		const std::uint32_t combiners[2] = {
+			static_cast<std::uint32_t>(modern::ShadingRateCombiner::Passthrough),
+			static_cast<std::uint32_t>(modern::ShadingRateCombiner::Passthrough)
+		};
+		const HRESULT rateResult = modern::setShadingRate(list, shadingRate_, combiners);
+		if (FAILED(rateResult)) {
+			return failUnsupported("the command list does not expose "
+					       "ID3D12GraphicsCommandList5::RSSetShadingRate");
+		}
+	}
+	const HRESULT result = modern::dispatchMesh(list, op.groupCountX, op.groupCountY,
+						    op.groupCountZ);
+	if (FAILED(result)) {
+		return failUnsupported("the command list does not expose "
+				       "ID3D12GraphicsCommandList6::DispatchMesh");
+	}
+	return Kld::HalOk;
 }
 
 Kld::HalStatus CommandExecutor::beginStreamOutput(const Kld::OpBeginStreamOutput& op)

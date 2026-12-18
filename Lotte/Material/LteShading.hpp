@@ -42,7 +42,7 @@
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | the surface description a caller fills this from | `Lotte::Material::MaterialDescription` (`baseColourFactor`, `unlit`), whose field-to-input mapping is §3.3's table | a second material model |
- * | the `[0, 1]` clamp on `N·L` | `Elv::Util::clamp01` (`Elvavena/Util/ElvMathUtil.hpp`) | a private `clamp` |
+ * | the `[0, 1]` clamp on `N·L` | `Elv::Util::clamp01` (`Elvavena/Util/Math/ElvMathUtil.hpp`) | a private `clamp` |
  * | vectors, the dot product, normalization | `glm` | a hand-written vector type |
  * | the surface function's variant | this header, extended in place (GGX in step 3) | a second shading entry point per model |
  *
@@ -50,7 +50,7 @@
  * of a `MaterialDescription` the Lambert shader reads, laid out as std140 expects.
  */
 #include <Lotte/LotteLib.hpp>
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -174,18 +174,27 @@ struct MaterialSample {
 	 *
 	 * `kDielectricF0` is the default, and every row frozen before step 3 measures 4 %. The field
 	 * exists because `KHR_materials_specular` and `KHR_materials_iridescence` make F0 a material
-	 * parameter (`MaterialExtensions::dielectricF0`), and it is per channel because both extensions
+	 * parameter (`MaterialDescription::dielectricF0`), and it is per channel because the surface features
 	 * tint it - a scalar would force a lossy collapse at the one place that has the information.
 	 */
 	glm::fvec3 dielectricF0 { kDielectricF0, kDielectricF0, kDielectricF0 };
+	/// @brief Final base F0 when a surface feature (iridescence) has already combined it; `< 0` uses
+	/// the default `mix(dielectricF0, albedo, metallic)`.
+	glm::fvec3 surfaceF0 { -1.0f, -1.0f, -1.0f };
+	/// @brief Anisotropic GGX strength, `[0, 1]`; `0` leaves the isotropic lobe unchanged.
+	float anisotropyStrength = 0.0f;
+	/// @brief Rotation of the anisotropic tangent frame in radians.
+	float anisotropyRotation = 0.0f;
 };
 
 /**
  * @brief The surface function's per-draw constants, in the layout the shader's `b1` block expects.
  *
  * The fragment shader declares these as `cbuffer Surface : register(b1) { float4 baseColour;
- * uint4 flags; }` - 32 bytes, std140-aligned, which is what `Kld::UniformBufferBindingLayout`
- * names and what @ref Lotte::Gfx::ForwardPass uploads.
+ * uint4 flags; float4 surfaceParameters; float4 emissive; }` - 64 bytes, std140-aligned, which is
+ * what `Kld::UniformBufferBindingLayout` names and what @ref Lotte::Gfx::ForwardPass uploads.
+ * `flags.w` is reserved for the target's output contract: `0` writes display-referred sRGB (the
+ * legacy RGBA8 surface), `1` writes linear HDR radiance for the post chain.
  */
 struct SurfaceConstants {
 	/// @brief Linear base-colour factor; `rgb` is the albedo multiplier, `a` the opacity.
@@ -198,11 +207,18 @@ struct SurfaceConstants {
 	/// Added with the GGX step: the metallic-roughness pair and `normalScale` are three floats that
 	/// every fragment needs, and a fourth alignment slot costs nothing next to a second block.
 	glm::fvec4 surfaceParameters { 0.0f, 0.5f, 1.0f, 0.0f };
+	/// @brief Emissive radiance: `rgb` is the factor, `a` is `emissiveStrength`.
+	///
+	/// The emissive texture, when present, multiplies this factor; the shader adds the result after
+	/// the lit terms and before tonemapping.
+	glm::fvec4 emissive { 0.0f, 0.0f, 0.0f, 0.0f };
 
 	/// @brief Bit of @ref flags that mirrors `MaterialDescription::unlit`.
 	static constexpr std::uint32_t UnlitFlag = 1u;
 	/// @brief Bit of @ref flags that enables the alpha cut-out test.
 	static constexpr std::uint32_t AlphaTestFlag = 2u;
+	/// @brief Value of `flags.w` that asks the shader to write linear HDR radiance instead of sRGB.
+	static constexpr std::uint32_t HdrOutputFlag = 1u;
 
 	/**
 	 * @brief The alpha reference from @ref surfaceParameters (`w`).
@@ -255,9 +271,9 @@ struct SurfaceConstants {
 	}
 };
 
-/// @brief The block must stay one 48-byte uniform block, as the shader declares it.
-static_assert(sizeof(SurfaceConstants) == 48,
-			  "SurfaceConstants must stay one 48-byte std140 uniform block");
+/// @brief The block must stay one 64-byte uniform block, as the shader declares it.
+static_assert(sizeof(SurfaceConstants) == 64,
+			  "SurfaceConstants must stay one 64-byte std140 uniform block");
 
 /**
  * @brief The roughness the GGX path refuses to go below.
@@ -294,6 +310,25 @@ inline constexpr float kMinRoughness = 0.045f;
 }
 
 /**
+ * @brief Anisotropic GGX distribution, the stretched-highlight lobe.
+ * @param nDotH Cosine between the shading normal and the half-vector.
+ * @param hDotT Half-vector component along the anisotropic tangent.
+ * @param hDotB Half-vector component along the anisotropic bitangent.
+ * @param alphaT Tangent-direction roughness (GGX alpha).
+ * @param alphaB Bitangent-direction roughness (GGX alpha).
+ * @return The distribution value.
+ */
+[[nodiscard]] inline float distributionGgxAnisotropic(float nDotH, float hDotT, float hDotB,
+													   float alphaT, float alphaB) noexcept
+{
+	const float at = std::max(alphaT, 1e-4f);
+	const float ab = std::max(alphaB, 1e-4f);
+	const float denominator = (hDotT * hDotT) / (at * at) + (hDotB * hDotB) / (ab * ab)
+		+ nDotH * nDotH;
+	return 1.0f / (kPi * at * ab * denominator * denominator);
+}
+
+/**
  * @brief The height-correlated Smith visibility for GGX: `G / (4 N·L N·V)`.
  * @param nDotV `clamp(N·V, 0, 1)`.
  * @param nDotL `clamp(N·L, 0, 1)`.
@@ -310,6 +345,23 @@ inline constexpr float kMinRoughness = 0.045f;
 	const float vSquare = nDotV * nDotV * oneMinusA2 + alpha * alpha;
 	const float lSquare = nDotL * nDotL * oneMinusA2 + alpha * alpha;
 	return 0.5f / (nDotL * std::sqrt(vSquare) + nDotV * std::sqrt(lSquare));
+}
+
+/**
+ * @brief Anisotropic GGX visibility, matching the KHR_materials_anisotropy sample implementation.
+ * @param nDotV `N·V`, @param nDotL `N·L`.
+ * @param tDotV `T·V`, @param bDotV `B·V`, @param tDotL `T·L`, @param bDotL `B·L`.
+ * @param alphaT,alphaB Linear roughness along the tangent and bitangent directions.
+ * @return `clamp(0.5 / (GGX(V) + GGX(L)), 0, 1)`.
+ */
+[[nodiscard]] inline float visibilitySmithGgxAnisotropic(float nDotV, float nDotL,
+		float tDotV, float bDotV, float tDotL, float bDotL, float alphaT, float alphaB) noexcept
+{
+	const float ggxV = nDotL * std::sqrt((alphaT * tDotV) * (alphaT * tDotV)
+		+ (alphaB * bDotV) * (alphaB * bDotV) + nDotV * nDotV);
+	const float ggxL = nDotV * std::sqrt((alphaT * tDotL) * (alphaT * tDotL)
+		+ (alphaB * bDotL) * (alphaB * bDotL) + nDotL * nDotL);
+	return std::clamp(0.5f / std::max(ggxV + ggxL, 1e-8f), 0.0f, 1.0f);
 }
 
 /**
@@ -361,6 +413,42 @@ inline constexpr float kMinRoughness = 0.045f;
 }
 
 /**
+ * @brief Builds a tangent-space normal from a height-field gradient.
+ * @param heightGradient `(dh/du, dh/dv)` in normalized height units per UV unit.
+ * @param strength Bump strength; `0` returns the flat `(0, 0, 1)` normal.
+ * @return A unit tangent-space normal, `+z` out of the surface.
+ *
+ * A bump map is a height field differentiated in the fragment shader and fed through the
+ * same `shadingNormal` TBN path as an authored normal map. `n = normalize(-dh/du, -dh/dv, 1 / strength)`
+ * keeps the relative slope convention of Blinn's formulation.
+ */
+[[nodiscard]] inline glm::fvec3 bumpNormal(const glm::fvec2& heightGradient,
+					   float strength = 1.0f) noexcept
+{
+	if (!(strength > 0.0f)) {
+		return glm::fvec3(0.0f, 0.0f, 1.0f);
+	}
+	return glm::normalize(glm::fvec3(-heightGradient.x * strength,
+					 -heightGradient.y * strength, 1.0f));
+}
+
+/**
+ * @brief Estimates the height gradient from four neighbouring height samples.
+ * @param left,right,down,up Heights at `u-1/u+1/v-1/v+1`, in any consistent unit.
+ * @param texelSize World or UV distance between adjacent samples; clamped positive.
+ * @param strength Bump strength.
+ */
+[[nodiscard]] inline glm::fvec3 bumpNormalFromHeights(float left, float right, float down,
+						       float up, float texelSize = 1.0f,
+						       float strength = 1.0f) noexcept
+{
+	const float step = std::max(texelSize, 1e-6f);
+	const glm::fvec2 gradient((right - left) / (2.0f * step),
+				  (up - down) / (2.0f * step));
+	return bumpNormal(gradient, strength);
+}
+
+/**
  * @brief The surface function: Lambert, in linear space.
  * @param surface The fragment's inputs.
  * @param lights The directional light and the ambient term.
@@ -391,6 +479,44 @@ inline constexpr float kMinRoughness = 0.045f;
 	const float visibility = Elv::Util::clamp01(surface.shadow);
 	return surface.albedo * (kPiInverse * cosine * visibility * lights.directional.colour +
 							 lights.ambient);
+}
+
+/**
+ * @brief Blinn-Phong CPU reference: the legacy compatibility rung of the BRDF ladder.
+ * @param surface Fragment inputs; normally shaded with @ref shadingNormal.
+ * @param lights Directional light and ambient.
+ * @param shininess Specular exponent; clamped to at least `0`.
+ * @param specularStrength Scale of the normalised Blinn-Phong specular lobe.
+ * @return Linear radiance. Unlit surfaces return @p surface.albedo unchanged.
+ *
+ * This is deliberately CPU-only: it exists so a legacy `.lss`/Assimp material can be compared
+ * against the shipping GGX model with the same light set, without adding a shader variant.
+ * The specular lobe is `((shininess + 8) / 8pi) * pow(N·H, shininess) * N·L`, the normalized
+ * Blinn-Phong form, scaled by the light's shadow visibility.
+ */
+[[nodiscard]] inline glm::fvec3 shadeBlinnPhong(const SurfaceInputs& surface,
+						 const LightSet& lights,
+						 float shininess = 32.0f,
+						 float specularStrength = 0.5f) noexcept
+{
+	if (surface.unlit) {
+		return surface.albedo;
+	}
+	const glm::fvec3 n = shadingNormal(surface);
+	const glm::fvec3 l = glm::normalize(lights.directional.direction);
+	const glm::fvec3 v = glm::normalize(surface.viewDirection);
+	const float nDotL = Elv::Util::clamp01(glm::dot(n, l));
+	const float visibility = Elv::Util::clamp01(surface.shadow);
+	const glm::fvec3 diffuse =
+		surface.albedo * (kPiInverse * nDotL * visibility * lights.directional.colour);
+	const float exponent = std::max(shininess, 0.0f);
+	const glm::fvec3 h = glm::normalize(v + l);
+	const float nDotH = Elv::Util::clamp01(glm::dot(n, h));
+	const float normalization = (exponent + 8.0f) / (8.0f * kPi);
+	const glm::fvec3 specular = lights.directional.colour
+		* (std::max(specularStrength, 0.0f) * normalization
+		   * std::pow(nDotH, exponent) * nDotL * visibility);
+	return diffuse + specular + surface.albedo * lights.ambient;
 }
 
 /**
@@ -429,9 +555,11 @@ inline constexpr float kMinRoughness = 0.045f;
 	const float metallic = Elv::Util::clamp01(material.metallic);
 	const glm::fvec3 albedo = glm::max(surface.albedo, glm::fvec3(0.0f));
 	// `kDielectricF0` unless the material's extensions moved it (`KHR_materials_specular`, and the
-	// thin-film tint of `KHR_materials_iridescence`); a metal ignores it entirely.
-	const glm::fvec3 f0 = glm::mix(glm::clamp(material.dielectricF0, glm::fvec3(0.0f), glm::fvec3(1.0f)),
-								   albedo, metallic);
+	// thin-film tint of `KHR_materials_iridescence`); a metal ignores it entirely unless
+	// `surfaceF0` already carries the feature-modified result.
+	const glm::fvec3 computedF0 = glm::mix(
+		glm::clamp(material.dielectricF0, glm::fvec3(0.0f), glm::fvec3(1.0f)), albedo, metallic);
+	const glm::fvec3 f0 = material.surfaceF0.x >= 0.0f ? material.surfaceF0 : computedF0;
 
 	const glm::fvec3 n = shadingNormal(surface);
 	const glm::fvec3 l = glm::normalize(lights.directional.direction);
@@ -449,8 +577,31 @@ inline constexpr float kMinRoughness = 0.045f;
 		return albedo * (1.0f - metallic) * lights.ambient;
 	}
 
-	const float d = distributionGgx(nDotH, alpha);
-	const float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
+	const float anisotropyStrength = Elv::Util::clamp01(material.anisotropyStrength);
+	float d = distributionGgx(nDotH, alpha);
+	float vis = visibilitySmithGgx(nDotV, nDotL, alpha);
+	if (anisotropyStrength > 0.0f) {
+		glm::fvec3 axis = surface.tangent - n * glm::dot(n, surface.tangent);
+		if (glm::dot(axis, axis) < 1e-8f) {
+			const glm::fvec3 helper = std::abs(n.y) < 0.999f
+				? glm::fvec3(0.0f, 1.0f, 0.0f) : glm::fvec3(1.0f, 0.0f, 0.0f);
+			axis = glm::cross(helper, n);
+		}
+		axis = glm::normalize(axis);
+		const glm::fvec3 bitangent = glm::normalize(glm::cross(n, axis));
+		const float rotation = material.anisotropyRotation;
+		const float cosine = std::cos(rotation);
+		const float sine = std::sin(rotation);
+		const glm::fvec3 anisoT = glm::normalize(axis * cosine + bitangent * sine);
+		const glm::fvec3 anisoB = glm::normalize(glm::cross(n, anisoT));
+		const float alphaT = std::max(glm::mix(alpha, 1.0f,
+			anisotropyStrength * anisotropyStrength), 1e-4f);
+		const float alphaB = std::max(alpha, 1e-4f);
+		d = distributionGgxAnisotropic(nDotH, glm::dot(h, anisoT), glm::dot(h, anisoB),
+			alphaT, alphaB);
+		vis = visibilitySmithGgxAnisotropic(nDotV, nDotL, glm::dot(anisoT, v),
+			glm::dot(anisoB, v), glm::dot(anisoT, l), glm::dot(anisoB, l), alphaT, alphaB);
+	}
 	const glm::fvec3 f = glm::fvec3(fresnelSchlick(vDotH, f0.x), fresnelSchlick(vDotH, f0.y),
 									fresnelSchlick(vDotH, f0.z));
 	const glm::fvec3 specular = f * (d * vis);

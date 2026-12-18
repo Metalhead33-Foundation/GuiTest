@@ -1,0 +1,735 @@
+/**
+ * @file EngineServicesTests.cpp
+ * @brief Engine service and GPU producer tests: runtime settings, logging, input mapping,
+ *        replication policy, animation/audio metadata and render passes.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Elvavena/Input/ElvInputMapping.hpp>
+#include <Elvavena/Net/ElvNetReplicationPolicy.hpp>
+#include <Elvavena/Util/Runtime/ElvLogging.hpp>
+#include <Elvavena/Util/Runtime/ElvSettings.hpp>
+#include <Euphemy/Io/EuphMemoryDevice.hpp>
+#include <Haruka/Advanced/HrAudioScene.hpp>
+#include <Haruka/IO/HrkWaveMetadata.hpp>
+#include <Lotte/Asset/LteAnimationMetadata.hpp>
+#include <Lotte/GFX/LteBezier.hpp>
+#include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteDecalMeshPass.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteHiZTrace.hpp>
+#include <Lotte/GFX/LteMeshFormat.hpp>
+#include <Lotte/GFX/LteOcclusion.hpp>
+#include <Lotte/GFX/LtePortalConsumer.hpp>
+#include <Lotte/GFX/LteReflection.hpp>
+#include <Lotte/GFX/LteTessellationPass.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+std::vector<Kld::GfxOp> writeOps(Lotte::CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+std::size_t countOps(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	return static_cast<std::size_t>(std::count_if(ops.begin(), ops.end(),
+		[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; }));
+}
+
+void dummyReadback(const void*, std::uint32_t, void*) {}
+
+} // namespace
+
+TEST_CASE("Runtime settings enforce flags, latching, archive and overrides",
+  "[runtime][settings]")
+{
+	using namespace Elv::Util;
+	SettingFlags flags = 0;
+	REQUIRE(parseSettingFlags("archive | latch", flags));
+	CHECK(hasSettingFlag(flags, SettingFlag::Archive));
+	CHECK(hasSettingFlag(flags, SettingFlag::Latch));
+	CHECK(parseSettingFlags("bogus", flags) == false);
+	CHECK(settingFlagNames(settingFlag(SettingFlag::Cheat)).size() == 1u);
+	RuntimeSettings settings;
+	REQUIRE(settings.declare("r_shadows", true, settingFlag(SettingFlag::Archive)));
+	REQUIRE(settings.declare("ui_scale", 1.0, settingFlag(SettingFlag::ReadOnly)));
+	REQUIRE(settings.declare("r_cheat", false,
+settingFlag(SettingFlag::Cheat) | settingFlag(SettingFlag::Archive)));
+	REQUIRE(settings.declare("r_mode", std::int64_t { 0 },
+settingFlag(SettingFlag::Latch) | settingFlag(SettingFlag::Archive)));
+	CHECK_FALSE(settings.declare("r_shadows", false));
+	CHECK(settings.getBool("r_shadows") == true);
+	CHECK(settings.set("ui_scale", 2.0) == SetResult::ReadOnly);
+	CHECK(settings.set("r_cheat", true) == SetResult::CheatBlocked);
+	settings.setCheatsEnabled(true);
+	CHECK(settings.set("r_cheat", true) == SetResult::Ok);
+	CHECK(settings.setFromString("r_shadows", "false") == SetResult::Ok);
+	CHECK(settings.setFromString("r_shadows", "maybe") == SetResult::InvalidValue);
+	CHECK(settings.set("r_mode", std::int64_t { 3 }) == SetResult::LatchedPending);
+	CHECK(settings.getInt("r_mode") == 0);
+	CHECK(settings.applyLatched() == 1u);
+	CHECK(settings.getInt("r_mode") == 3);
+	CHECK(settings.complete("r_").size() == 3u);
+	const std::string archive = settings.saveArchive();
+	CHECK(archive.find("ui_scale") == std::string::npos);
+	CHECK(archive.find("r_cheat \"true\"") != std::string::npos);
+	CHECK(archive.find("r_shadows \"false\"") != std::string::npos);
+	RuntimeSettings loaded;
+	REQUIRE(loaded.declare("r_shadows", true, settingFlag(SettingFlag::Archive)));
+	REQUIRE(loaded.declare("r_mode", std::int64_t { 0 },
+settingFlag(SettingFlag::Latch) | settingFlag(SettingFlag::Archive)));
+	loaded.setCheatsEnabled(true);
+	size_t applied = 0;
+	CHECK(loaded.loadArchive("r_shadows \"false\"\n# comment\nr_mode 5\n", &applied));
+	CHECK(applied == 2u);
+	CHECK(loaded.getBool("r_shadows") == false);
+	loaded.applyLatched();
+	CHECK(loaded.getInt("r_mode") == 5);
+	const std::array<std::string_view, 2> arguments { "--r_shadows=true", "--r_mode=7" };
+	CHECK(loaded.applyCommandLine(arguments) == 2u);
+	CHECK(loaded.getBool("r_shadows") == true);
+	CHECK_FALSE(loaded.loadArchive("malformed"));
+}
+
+TEST_CASE("Console executes built-ins and registered commands on quoted lines",
+  "[runtime][console]")
+{
+	using namespace Elv::Util;
+	RuntimeSettings settings;
+	REQUIRE(settings.declare("r_shadows", true, settingFlag(SettingFlag::Archive), "shadow toggle"));
+	Console console(&settings);
+	std::vector<std::string> lines;
+	const auto output = [&lines](std::string_view line) { lines.emplace_back(line); };
+	CHECK(console.execute("set r_shadows false", output));
+	REQUIRE(lines.size() == 1u);
+	CHECK(lines.back() == "r_shadows = false");
+	CHECK_FALSE(settings.getBool("r_shadows"));
+	CHECK(console.execute("get r_shadows", output));
+	CHECK(lines.back() == "r_shadows = false");
+	CHECK_FALSE(console.execute("set nope 1", output));
+	CHECK_FALSE(console.execute("nope", output));
+	CHECK(console.execute("  # comment", output));
+	CHECK(console.registerCommand("echo", "echo <text>",
+[](std::span<const std::string_view> args, const std::function<void(std::string_view)>& out) {
+			std::string joined;
+			for (std::string_view arg : args) {
+				if (!joined.empty())
+					joined.push_back(' ');
+				joined += std::string(arg);
+			}
+			out(joined);
+			return true;
+		}));
+	CHECK(console.execute("echo \"hello world\"", output));
+	CHECK(lines.back() == "hello world");
+	CHECK(console.commands() == std::vector<std::string> { "echo" });
+	CHECK(console.complete("ec") == std::vector<std::string> { "echo" });
+	CHECK(console.execute("help r_shadows", output));
+	CHECK(lines.back() == "r_shadows (bool): shadow toggle");
+}
+
+TEST_CASE("Log bus filters per sink and progress reports its lifecycle", "[log][sinks][progress]")
+{
+	using namespace Elv::Util;
+	LogBus bus;
+	MemoryLogSink all;
+	MemoryLogSink warnings;
+	MemoryLogSink network;
+	std::uint64_t callbackCount = 0;
+	CallbackLogSink callback([&callbackCount](const LogRecord&) { ++callbackCount; });
+	bus.addSink(all);
+	bus.addSink(warnings, LogSeverity::Warning);
+	bus.addSink(network, LogSeverity::Trace, "net");
+	bus.addSink(callback);
+	bus.log(LogSeverity::Info, "net", "info");
+	bus.log(LogSeverity::Warning, "net", "warn");
+	bus.log(LogSeverity::Error, "render", "error");
+	CHECK(all.records.size() == 3u);
+	CHECK(warnings.records.size() == 2u);
+	CHECK(network.records.size() == 2u);
+	CHECK(callbackCount == 3u);
+	CHECK(all.records[0].sequence == 1u);
+	CHECK(all.records[1].sequence == 2u);
+	CHECK(bus.recordCount() == 3u);
+	bus.setMinimum(LogSeverity::Warning);
+	bus.log(LogSeverity::Info, "net", "dropped");
+	bus.log(LogSeverity::Info, "net", "dropped");
+	CHECK(all.records.size() == 3u);
+	bus.log(LogSeverity::Warning, "render", "kept");
+	CHECK(all.records.size() == 4u);
+	CHECK(warnings.count(LogSeverity::Warning) == 2u);
+	CHECK(network.count("net") >= 1u);
+	CHECK(bus.removeSink(network));
+	CHECK_FALSE(bus.removeSink(network));
+	LogSeverity parsed = LogSeverity::Info;
+	CHECK(parseLogSeverity("warning", parsed));
+	CHECK(parsed == LogSeverity::Warning);
+	CHECK(logSeverityName(parsed) == "warning");
+
+	LogBus progressBus;
+	MemoryLogSink progressSink;
+	progressBus.addSink(progressSink, LogSeverity::Debug, "progress");
+	ProgressReporter reporter(&progressBus);
+	reporter.begin("load", 4u);
+	CHECK(reporter.isActive());
+	reporter.update(1u, "step");
+	CHECK(reporter.state().step == 1u);
+	CHECK(reporter.end("ok"));
+	CHECK_FALSE(reporter.end());
+	CHECK(progressSink.records.size() == 3u);
+	CHECK(progressSink.records.front().message.find("begin load 4") != std::string::npos);
+	reporter.begin("cancel", 2u);
+	reporter.requestCancel();
+	CHECK_FALSE(reporter.end());
+	CHECK(reporter.isCancelled());
+	CHECK(progressSink.records.back().severity == LogSeverity::Warning);
+}
+
+TEST_CASE("Subsystem hooks route subsystem.verb lines to handlers", "[log][hooks]")
+{
+	using namespace Elv::Util;
+	SubsystemCommands commands;
+	std::string received;
+	REQUIRE(commands.registerSubsystem("render",
+[&received](std::span<const std::string_view> args, const CommandOutput& output) {
+			for (std::string_view arg : args)
+				received += std::string(arg) + ";";
+			if (output)
+				output("ok");
+			return true;
+		}));
+	CHECK_FALSE(commands.registerSubsystem("bad.name", [](auto, const auto&) { return true; }));
+	std::vector<std::string> lines;
+	CHECK(commands.execute("render.stats 2 3",
+[&lines](std::string_view line) { lines.emplace_back(line); }));
+	CHECK(received == "2;3;");
+	CHECK(lines == std::vector<std::string> { "ok" });
+	CHECK_FALSE(commands.execute("audio.play"));
+	CHECK(commands.names() == std::vector<std::string> { "render" });
+	CHECK(commands.complete("re") == std::vector<std::string> { "render" });
+	CHECK(commands.unregisterSubsystem("render"));
+	LogBus bus;
+	MemoryLogSink sink;
+	bus.addSink(sink, LogSeverity::Trace, "console");
+	logOutput(bus, LogSeverity::Info)("hello");
+	REQUIRE(sink.records.size() == 1u);
+	CHECK(sink.records.front().message == "hello");
+}
+
+TEST_CASE("Replication roles gate RPCs and the scheduler starves fairly",
+  "[net][roles][budget]")
+{
+	using namespace Elv;
+	using namespace Elv::Net;
+	ReplicationRole role = ReplicationRole::None;
+	CHECK(parseReplicationRole("autonomousproxy", role));
+	CHECK(role == ReplicationRole::AutonomousProxy);
+	CHECK(replicationRoleName(role) == "autonomousproxy");
+	const NetId serverEntity = NetId::fromParts(1u, 1u);
+	const NetId clientEntity = NetId::fromParts(2u, 1u);
+	RoleTable roles;
+	roles.assign(serverEntity, ReplicationRole::Authority, ReplicationRole::SimulatedProxy);
+	roles.assign(clientEntity, ReplicationRole::AutonomousProxy, ReplicationRole::Authority, 7u);
+	CHECK(roles.isAuthority(serverEntity));
+	CHECK(roles.size() == 2u);
+	CHECK(roles.maySendRpc(serverEntity, RpcTarget::Multicast, 1u, true));
+	CHECK_FALSE(roles.maySendRpc(serverEntity, RpcTarget::Multicast, 1u, false));
+	CHECK(roles.maySendRpc(clientEntity, RpcTarget::Server, 7u, false));
+	CHECK_FALSE(roles.maySendRpc(clientEntity, RpcTarget::Others, 7u, false));
+	CHECK_FALSE(roles.maySendRpc(clientEntity, RpcTarget::Server, 8u, false));
+	CHECK_FALSE(roles.maySendRpc(NetId::fromParts(9u, 1u), RpcTarget::Server, 7u, true));
+
+	ReplicationScheduler scheduler(100);
+	const NetId a = NetId::fromParts(10u, 1u);
+	const NetId b = NetId::fromParts(11u, 1u);
+	const NetId spawned = NetId::fromParts(12u, 1u);
+	ReplicaCandidate candidateA { a, 1.0f, 60, false, false };
+	ReplicaCandidate candidateB { b, 1.0f, 50, false, false };
+	const std::array<ReplicaCandidate, 2> tie { candidateA, candidateB };
+	const ScheduleResult first = scheduler.schedule(tie);
+	CHECK(first.scheduled == std::vector<NetId> { a });
+	CHECK(first.starved == std::vector<NetId> { b });
+	CHECK(scheduler.starvation(b) == 1u);
+	const ScheduleResult second = scheduler.schedule(tie);
+	CHECK(second.scheduled == std::vector<NetId> { b });
+	CHECK(second.starved == std::vector<NetId> { a });
+	CHECK(scheduler.starvation(a) == 1u);
+	CHECK(scheduler.starvation(b) == 0u);
+	ReplicationScheduler spawnScheduler(80);
+	const std::array<ReplicaCandidate, 2> spawnTie {
+		ReplicaCandidate { a, 10.0f, 60, false, false },
+		ReplicaCandidate { spawned, 0.0f, 40, true, true } };
+	const ScheduleResult spawnResult = spawnScheduler.schedule(spawnTie);
+	REQUIRE(spawnResult.scheduled.size() == 1u);
+	CHECK(spawnResult.scheduled[0] == spawned);
+	CHECK(spawnResult.bytesUsed == 40u);
+	CHECK(spawnResult.starved == std::vector<NetId> { a });
+}
+
+TEST_CASE("Bunch coalescing keeps order and rejects oversize updates", "[net][coalesce]")
+{
+	using namespace Elv;
+	using namespace Elv::Net;
+	BunchCoalescer coalescer(10);
+	const NetId a = NetId::fromParts(1u, 1u);
+	const NetId b = NetId::fromParts(2u, 1u);
+	const NetId c = NetId::fromParts(3u, 1u);
+	const NetId d = NetId::fromParts(4u, 1u);
+	CHECK(coalescer.push(ReplicationUpdate { a, true, std::vector<std::byte>(4) }));
+	CHECK(coalescer.push(ReplicationUpdate { b, true, std::vector<std::byte>(4) }));
+	CHECK(coalescer.push(ReplicationUpdate { c, false, std::vector<std::byte>(3) }));
+	CHECK(coalescer.push(ReplicationUpdate { d, true, std::vector<std::byte>(4) }));
+	CHECK(coalescer.pendingCount() == 4u);
+	CHECK(coalescer.pendingBytes() == 15u);
+	CHECK_FALSE(coalescer.push(ReplicationUpdate { a, true, std::vector<std::byte>(11) }));
+	const std::vector<Bunch> bunches = coalescer.pack();
+	REQUIRE(bunches.size() == 3);
+	CHECK(bunches[0].reliable);
+	CHECK(bunches[0].entities == std::vector<NetId> { a, b });
+	CHECK(bunches[0].bytes.size() == 8u);
+	CHECK_FALSE(bunches[1].reliable);
+	CHECK(bunches[1].entities == std::vector<NetId> { c });
+	CHECK(bunches[2].reliable);
+	CHECK(bunches[2].entities == std::vector<NetId> { d });
+	CHECK(coalescer.pendingCount() == 0u);
+	CHECK(coalescer.pendingBytes() == 0u);
+}
+
+TEST_CASE("Animation notifies fire across intervals and loop wraps", "[asset][anim]")
+{
+	using namespace Lotte::Asset;
+	AnimationClipMetadata clip;
+	clip.clipName = "walk";
+	clip.durationSeconds = 1.0f;
+	clip.notifies = { { "step", 0.25f }, { "jump", 0.5f }, { "land", 0.0f } };
+	const std::vector<FiredNotify> fired = advanceAnimationNotifies(0.1f, 0.6f, clip, false);
+	REQUIRE(fired.size() == 2u);
+	CHECK(fired[0].name == "step");
+	CHECK(fired[1].name == "jump");
+	const std::vector<FiredNotify> wrap = advanceAnimationNotifies(0.6f, 0.1f, clip, true);
+	REQUIRE(wrap.size() == 1u);
+	CHECK(wrap[0].name == "land");
+	CHECK(advanceAnimationNotifies(0.5f, 0.5f, clip, false).empty());
+	const std::vector<FiredNotify> exclusive = advanceAnimationNotifies(0.25f, 0.5f, clip, false);
+	REQUIRE(exclusive.size() == 1u);
+	CHECK(exclusive[0].name == "jump");
+	const std::vector<FiredNotify> inclusive = advanceAnimationNotifies(0.0f, 0.25f, clip, false);
+	REQUIRE(inclusive.size() == 1u);
+	CHECK(inclusive[0].name == "step");
+	CHECK(advanceAnimationNotifies(0.6f, 0.1f, clip, false).empty());
+	AnimationClipMetadata empty;
+	CHECK(advanceAnimationNotifies(0.0f, 1.0f, empty, false).empty());
+}
+
+TEST_CASE("Mesh metadata selects LODs and finds attachment tags", "[asset][metadata]")
+{
+	using namespace Lotte::Asset;
+	MeshMetadata metadata;
+	metadata.name = "crate";
+	metadata.lods = { { 0u, "crate_hi", 10.0f }, { 1u, "crate_lo", 50.0f } };
+	MeshTag tag;
+	tag.name = "lid";
+	tag.position = glm::vec3(1.0f, 2.0f, 3.0f);
+	metadata.tags = { tag };
+	CHECK(selectMeshLod(metadata, 5.0f) == 0u);
+	CHECK(selectMeshLod(metadata, 10.0f) == 0u);
+	CHECK(selectMeshLod(metadata, 20.0f) == 1u);
+	CHECK(selectMeshLod(metadata, 500.0f) == 1u);
+	MeshMetadata empty;
+	CHECK(selectMeshLod(empty, 1.0f) == 0u);
+	const MeshTag* found = findMeshTag(metadata, "lid");
+	REQUIRE(found != nullptr);
+	CHECK(found->position == glm::vec3(1.0f, 2.0f, 3.0f));
+	CHECK(findMeshTag(metadata, "missing") == nullptr);
+	const glm::mat4 transform = meshTagTransform(tag);
+	CHECK(glm::vec3(transform[3]) == glm::vec3(1.0f, 2.0f, 3.0f));
+	CHECK(glm::length(glm::normalize(glm::vec3(transform[2])) - glm::vec3(0.0f, 0.0f, 1.0f))
+< 1e-4f);
+}
+
+TEST_CASE("Audio scene attenuates and pans voices around the listener", "[audio][listener]")
+{
+	using namespace Hrk;
+	AudioScene scene;
+	ListenerPose pose;
+	pose.position = glm::vec3 { 0.0f, 0.0f, 0.0f };
+	pose.forward = glm::vec3 { 0.0f, 0.0f, -1.0f };
+	pose.up = glm::vec3 { 0.0f, 1.0f, 0.0f };
+	scene.setListener(pose);
+	VoiceParameters params;
+	params.gain = 1.0f;
+	params.radius = 10.0f;
+	const std::uint64_t right = scene.playActorVoice(1u, 1u, glm::vec3 { 5.0f, 0.0f, 0.0f }, params);
+	REQUIRE(right != 0u);
+	CHECK(scene.gainOf(right) == Catch::Approx(0.5f));
+	CHECK(scene.panOf(right) == Catch::Approx(1.0f));
+	const std::uint64_t left = scene.playActorVoice(2u, 1u, glm::vec3 { -5.0f, 0.0f, 0.0f }, params);
+	CHECK(scene.panOf(left) == Catch::Approx(-1.0f));
+	CHECK(scene.gainOf(left) == Catch::Approx(0.5f));
+	CHECK(scene.moveActor(1u, glm::vec3 { 0.0f, 0.0f, 0.0f }));
+	CHECK(scene.gainOf(right) == Catch::Approx(1.0f));
+	CHECK(scene.panOf(right) == Catch::Approx(0.0f));
+	CHECK_FALSE(scene.moveActor(99u, glm::vec3 {}));
+	CHECK(scene.stopActor(1u) == 1u);
+	CHECK(scene.noteActorDestroyed(2u) == 1u);
+	CHECK(scene.voiceCount() == 0u);
+	CHECK(scene.gainOf(right) == 0.0f);
+}
+
+TEST_CASE("Audio scene bounds and steals actor voices", "[audio][voices]")
+{
+	using namespace Hrk;
+	AudioScene tiny(1);
+	VoiceParameters quiet;
+	quiet.priority = 0.0f;
+	VoiceParameters loud;
+	loud.priority = 5.0f;
+	CHECK(tiny.playActorVoice(0u, 1u, glm::vec3 {}) == 0u);
+	CHECK(tiny.playActorVoice(1u, 0u, glm::vec3 {}) == 0u);
+	const std::uint64_t first = tiny.playActorVoice(1u, 1u, glm::vec3 {}, quiet);
+	REQUIRE(first != 0u);
+	const std::uint64_t second = tiny.playActorVoice(2u, 2u, glm::vec3 {}, loud);
+	REQUIRE(second != 0u);
+	CHECK(tiny.voiceCount() == 1u);
+	CHECK(tiny.voices().front().actor == 2u);
+	CHECK(second > first);
+	tiny.setMaxVoices(0u);
+	CHECK(tiny.voiceCount() == 0u);
+	CHECK(tiny.playActorVoice(3u, 3u, glm::vec3 {}) == 0u);
+	AudioScene zero(0);
+	CHECK(zero.playActorVoice(1u, 1u, glm::vec3 {}) == 0u);
+	AudioScene scene;
+	VoiceParameters silent = quiet;
+	silent.radius = 0.0f;
+	const std::uint64_t s = scene.playActorVoice(5u, 1u, glm::vec3 { 1.0f, 0.0f, 0.0f }, silent);
+	CHECK(scene.gainOf(s) == 0.0f);
+	VoiceParameters far = quiet;
+	far.radius = 1.0f;
+	const std::uint64_t f = scene.playActorVoice(6u, 1u, glm::vec3 { 5.0f, 0.0f, 0.0f }, far);
+	CHECK(scene.gainOf(f) == 0.0f);
+}
+
+TEST_CASE("Wave smpl chunks expose loop points and wrap frame positions", "[audio][wave]")
+{
+	using namespace Hrk;
+	std::vector<std::byte> bytes(12 + 8 + 60, std::byte { 0 });
+	auto putTag = [&bytes](std::size_t offset, const char* tag) {
+		for (std::size_t i = 0; i < 4; ++i)
+			bytes[offset + i] = static_cast<std::byte>(tag[i]);
+	};
+	auto putLe = [&bytes](std::size_t offset, std::uint32_t value) {
+		for (std::size_t i = 0; i < 4; ++i)
+			bytes[offset + i] = static_cast<std::byte>((value >> (8 * i)) & 0xFFu);
+	};
+	putTag(0, "RIFF");
+	putLe(4, static_cast<std::uint32_t>(bytes.size() - 8));
+	putTag(8, "WAVE");
+	putTag(12, "smpl");
+	putLe(16, 60);
+	putLe(20 + 28, 1);
+	putLe(20 + 36 + 8, 100);
+	putLe(20 + 36 + 12, 199);
+	putLe(20 + 36 + 20, 0);
+	const WaveLoopInfo loop = parseWaveLoopInfo(bytes);
+	REQUIRE(loop.valid);
+	CHECK(loop.loopStart == 100u);
+	CHECK(loop.loopEnd == 200u);
+	CHECK(loop.loopCount == 0u);
+	CHECK(waveFrameAfterLoop(loop, 150, 1000) == 150u);
+	CHECK(waveFrameAfterLoop(loop, 250, 1000) == 150u);
+	CHECK(waveFrameAfterLoop(loop, 200, 1000) == 100u);
+	CHECK(waveFrameAfterLoop(loop, 160, 150) == 110u);
+	WaveLoopInfo invalid;
+	CHECK(waveFrameAfterLoop(invalid, 250, 1000) == 250u);
+	const std::vector<std::byte> notRiff(16, std::byte { 0 });
+	CHECK_FALSE(parseWaveLoopInfo(notRiff).valid);
+	CHECK_FALSE(parseWaveLoopInfo(bytes).loopEnd == 0u);
+}
+
+TEST_CASE("Input map tracks contexts, actions, axes and thresholds", "[input][mapping]")
+{
+	using namespace Elv::Input;
+	InputMap map;
+	REQUIRE(map.defineAction("jump", InputActionKind::Button));
+	REQUIRE(map.defineAction("move", InputActionKind::Axis));
+	REQUIRE(map.defineAction("fire", InputActionKind::Button));
+	REQUIRE(map.defineAction("scroll", InputActionKind::Axis));
+	CHECK_FALSE(map.defineAction("jump", InputActionKind::Button));
+	CHECK(map.bind("game", "jump", InputBinding { InputDevice::Key, 32, 1.0f }));
+	CHECK(map.bind("game", "move", InputBinding { InputDevice::GamepadAxis, 0, 1.0f }));
+	CHECK(map.bind("game", "move", InputBinding { InputDevice::Key, 68, -1.0f }));
+	CHECK_FALSE(map.bind("game", "missing", InputBinding { InputDevice::Key, 1, 1.0f }));
+	CHECK_FALSE(map.bind("game", "jump", InputBinding { InputDevice::Key, 32, 1.0f }));
+	map.apply(InputEvent { InputDevice::Key, 32, 1.0f });
+	CHECK_FALSE(map.state("jump")->pressed);
+	map.pushContext("game");
+	map.apply(InputEvent { InputDevice::Key, 32, 1.0f });
+	CHECK(map.state("jump")->pressed);
+	CHECK(map.state("jump")->justPressed);
+	CHECK(map.state("jump")->value == 1.0f);
+	map.apply(InputEvent { InputDevice::Key, 32, 1.0f });
+	CHECK_FALSE(map.state("jump")->justPressed);
+	map.apply(InputEvent { InputDevice::Key, 32, 0.0f });
+	CHECK(map.state("jump")->justReleased);
+	map.apply(InputEvent { InputDevice::GamepadAxis, 0, 0.5f });
+	CHECK(map.state("move")->value == Catch::Approx(0.5f));
+	CHECK(map.state("move")->pressed);
+	map.apply(InputEvent { InputDevice::Key, 68, 1.0f });
+	CHECK(map.state("move")->value == Catch::Approx(-0.5f));
+	map.popContext();
+	map.apply(InputEvent { InputDevice::Key, 68, 0.0f });
+	CHECK(map.state("move")->value == Catch::Approx(0.0f));
+
+	map.pushContext("game");
+	map.setThresholds(0.5f, 0.3f);
+	map.apply(InputEvent { InputDevice::Key, 32, 1.0f });
+	map.tick(0.3f);
+	CHECK_FALSE(map.state("jump")->holdTriggered);
+	map.tick(0.3f);
+	CHECK(map.state("jump")->holdTriggered);
+	map.tick(0.1f);
+	CHECK_FALSE(map.state("jump")->holdTriggered);
+	map.apply(InputEvent { InputDevice::Key, 32, 0.0f });
+	map.tick(0.1f);
+	map.apply(InputEvent { InputDevice::Key, 32, 1.0f });
+	map.apply(InputEvent { InputDevice::Key, 32, 0.0f });
+	map.tick(0.1f);
+	map.apply(InputEvent { InputDevice::Key, 32, 1.0f });
+	CHECK(map.state("jump")->doubleTap);
+
+	REQUIRE(map.bind("menu", "scroll", InputBinding { InputDevice::MouseWheel, 0, 1.0f }));
+	map.pushContext("menu");
+	map.apply(InputEvent { InputDevice::MouseWheel, 0, 2.0f });
+	CHECK(map.state("scroll")->value == Catch::Approx(2.0f));
+	map.apply(InputEvent { InputDevice::Key, 999, 0.0f });
+	CHECK(map.state("scroll")->value == Catch::Approx(0.0f));
+
+	REQUIRE(map.bind("game", "fire", InputBinding { InputDevice::Key, 32, 1.0f }));
+	const std::vector<std::string> conflicts = map.conflicts();
+	REQUIRE(conflicts.size() == 1u);
+	CHECK(conflicts.front() == "game key:32 -> fire,jump");
+	const std::string text = map.serialize();
+	InputMap restored;
+	REQUIRE(restored.defineAction("jump", InputActionKind::Button));
+	REQUIRE(restored.defineAction("move", InputActionKind::Axis));
+	REQUIRE(restored.defineAction("fire", InputActionKind::Button));
+	REQUIRE(restored.defineAction("scroll", InputActionKind::Axis));
+	REQUIRE(restored.deserialize(text));
+	CHECK(restored.bindingCount() == map.bindingCount());
+	CHECK(restored.serialize() == text);
+	CHECK_FALSE(restored.deserialize("game jump key 32 1 extra"));
+	CHECK_FALSE(restored.deserialize("game missing key 32 1"));
+	CHECK(restored.unbind("game", "jump", InputBinding { InputDevice::Key, 32, 1.0f }));
+	CHECK_FALSE(restored.unbind("game", "jump", InputBinding { InputDevice::Key, 32, 1.0f }));
+}
+
+TEST_CASE("Mesh-decals draw one indexed batch per material with the mesh shaders",
+  "[decals][mesh]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DecalMeshPass pass = DecalMeshPass::create(factory);
+	REQUIRE(pass.isValid());
+	REQUIRE_NOTHROW(embeddedShader("decal_mesh.vert"));
+	REQUIRE_NOTHROW(embeddedShader("decal_mesh.frag"));
+	DecalBatch batch;
+	batch.material = "stone";
+	DecalTriangle triangle;
+	triangle.a = glm::vec3(0.0f);
+	triangle.b = glm::vec3(1.0f, 0.0f, 0.0f);
+	triangle.c = glm::vec3(0.0f, 0.0f, 1.0f);
+	triangle.uvB = glm::vec2(1.0f, 0.0f);
+	triangle.uvC = glm::vec2(0.0f, 1.0f);
+	batch.triangles.push_back(triangle);
+	DecalBatch empty;
+	const std::array<DecalBatch, 2> batches { batch, empty };
+	CHECK(pass.record(commands, glm::mat4(1.0f), batches, 7u, 0.5f) == 1u);
+	std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindVertexBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindIndexBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
+	CHECK(pass.record(commands, glm::mat4(1.0f), std::span<const DecalBatch>(&empty, 1), 7u, 0.5f) == 0u);
+	ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
+}
+
+TEST_CASE("Portal pairs teleport the view and own per-depth targets", "[portal][teleport][targets]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	PortalPair pair;
+	pair.entry.centre = glm::vec3(0.0f);
+	pair.entry.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+	pair.entry.halfExtent = glm::vec2(1.0f);
+	pair.exit.centre = glm::vec3(10.0f, 0.0f, 0.0f);
+	pair.exit.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+	pair.exit.halfExtent = glm::vec2(1.0f);
+	const glm::mat4 transform = portalTransform(pair.entry, pair.exit);
+	const glm::vec3 centre = glm::vec3(transform * glm::fvec4(pair.entry.centre, 1.0f));
+	CHECK(glm::length(centre - pair.exit.centre) < 1e-4f);
+	const glm::vec3 normal = glm::normalize(glm::mat3(transform) * pair.entry.normal);
+	CHECK(glm::length(normal - glm::vec3(0.0f, 0.0f, -1.0f)) < 1e-4f);
+	Camera camera;
+	camera.setViewMatrix(glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f),
+glm::vec3(0.0f, 1.0f, 0.0f)));
+	camera.setPerspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	const std::vector<PortalChildView> views = buildPortalPairViews(camera, std::array<PortalPair, 1> { pair },
+PortalViewSettings { 1u });
+	REQUIRE(views.size() == 1u);
+	const PortalChildView& child = views.front();
+	CHECK(child.parent == -1);
+	CHECK(child.portal == 0u);
+	CHECK(glm::length(child.eye - glm::vec3(10.0f, 0.0f, -3.0f)) < 1e-4f);
+	const float side = glm::dot(glm::vec3(child.clipPlane), child.eye) + child.clipPlane.w;
+	CHECK(side >= 0.0f);
+	CHECK(buildPortalPairViews(camera, std::array<PortalPair, 1> { pair }, PortalViewSettings { 0u }).empty());
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	PortalViewTargets targets = PortalViewTargets::create(factory, 16, 16, 2);
+	REQUIRE(targets.isValid());
+	CHECK(targets.levelCount() == 2u);
+	CHECK(targets.colorImage(0) != 0u);
+	CHECK(targets.colorImage(1) != 0u);
+	CHECK(targets.colorImage(2) == 0u);
+	CHECK(targets.target(2u) == nullptr);
+	CHECK_THROWS(PortalViewTargets::create(factory, 0, 16, 1));
+	CHECK_THROWS(PortalViewTargets::create(factory, 16, 16, 0));
+}
+
+TEST_CASE("Mirror material flags produce portal surfaces", "[portal][material]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	Lotte::Material::MaterialDescription material;
+	CHECK_FALSE(isMirrorSurface(material));
+	CHECK_FALSE(portalSurfaceFromMaterial(material, glm::mat4(1.0f), glm::vec2(1.0f)).has_value());
+	material.surfaceFlags = Lotte::Material::surfaceFlag(Lotte::Material::SurfaceFlag::Mirror);
+	CHECK(isMirrorSurface(material));
+	const glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f));
+	const std::optional<PortalSurface> surface = portalSurfaceFromMaterial(material, model,
+glm::vec2(2.0f, 3.0f));
+	REQUIRE(surface.has_value());
+	CHECK(surface->centre == glm::vec3(1.0f, 2.0f, 3.0f));
+	CHECK(glm::length(surface->normal - glm::vec3(0.0f, 0.0f, 1.0f)) < 1e-4f);
+	CHECK(surface->kind == PortalKind::Mirror);
+	CHECK(surface->halfExtent == glm::vec2(2.0f, 3.0f));
+	CHECK_FALSE(portalSurfaceFromMaterial(material, model, glm::vec2(0.0f, 1.0f)).has_value());
+	material.surfaceFlags = Lotte::Material::surfaceFlag(Lotte::Material::SurfaceFlag::Portal);
+	const std::optional<PortalSurface> portal = portalSurfaceFromMaterial(material, model,
+glm::vec2(1.0f));
+	REQUIRE(portal.has_value());
+	CHECK(portal->kind == PortalKind::Portal);
+}
+
+TEST_CASE("Bézier tessellation pass records hull/domain patch draws", "[bezier][pipeline]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	TessellationPass pass = TessellationPass::create(factory);
+	REQUIRE(pass.isValid());
+	REQUIRE_NOTHROW(embeddedShader("bezier.vert"));
+	REQUIRE_NOTHROW(embeddedShader("bezier.hull"));
+	REQUIRE_NOTHROW(embeddedShader("bezier.domain"));
+	REQUIRE_NOTHROW(embeddedShader("bezier.frag"));
+	pass.record(commands, glm::mat4(1.0f), 4.0f, 9u, 0u, 2u);
+	std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawPatches) == 1u);
+	pass.record(commands, glm::mat4(1.0f), 4.0f, 9u, 0u, 0u);
+	ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::DrawPatches) == 1u);
+}
+
+TEST_CASE("Bézier patch topologies round-trip through the lmesh-family format",
+  "[bezier][asset]")
+{
+	using namespace Lotte::Gfx;
+	BezierTopology topology;
+	topology.patchesU = 1u;
+	topology.patchesV = 1u;
+	for (std::uint32_t row = 0; row < 4u; ++row)
+		for (std::uint32_t column = 0; column < 4u; ++column)
+			topology.controlPoints.emplace_back(float(column) * 0.5f, 0.0f, float(row) * 0.5f);
+	REQUIRE(topology.isValid());
+	Euph::Io::MemoryDevice device(Elv::Io::Mode::WRITE);
+	REQUIRE(writeBezierTopology(device, topology).ok());
+	std::vector<std::byte> bytes;
+	device.yield(bytes);
+	Euph::Io::MemoryDevice reader(Elv::Io::Mode::READ, std::move(bytes));
+	const BezierTopologyReadResult result = readBezierTopology(reader);
+	REQUIRE(result.ok());
+	REQUIRE(result.topology.has_value());
+	CHECK(result.topology->patchesU == 1u);
+	CHECK(result.topology->patchesV == 1u);
+	REQUIRE(result.topology->controlPoints.size() == 16u);
+	CHECK(glm::length(result.topology->controlPoints[15] - glm::vec3(1.5f, 0.0f, 1.5f))
+		< 1e-5f);
+	BezierTopology broken = topology;
+	broken.controlPoints.pop_back();
+	Euph::Io::MemoryDevice bad(Elv::Io::Mode::WRITE);
+	CHECK_FALSE(writeBezierTopology(bad, broken).ok());
+	std::vector<std::byte> junk(24, std::byte { 0 });
+	Euph::Io::MemoryDevice junkReader(Elv::Io::Mode::READ, std::move(junk));
+	CHECK_FALSE(readBezierTopology(junkReader).ok());
+}
+
+TEST_CASE("Hi-Z trace reference agrees with the pyramid and records a compute pass",
+  "[occlusion][hiztrace]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f),
+glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::mat4 viewProjection = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f)
+		* view;
+	Elv::Util::Aabb box;
+	box.minimum = glm::vec3(-0.2f);
+	box.maximum = glm::vec3(0.2f);
+	const std::array<Elv::Util::Aabb, 1> boxes { box };
+	const std::vector<float> farPixels(64, 1.0f);
+	const std::vector<float> nearPixels(64, 0.0f);
+	HierarchicalDepthBuffer farDepth(8, 8, DepthPolarity::ZeroIsNear,
+Elv::Util::ClipDepthRange::MinusOneToOne);
+	REQUIRE(farDepth.build(farPixels));
+	HierarchicalDepthBuffer nearDepth(8, 8, DepthPolarity::ZeroIsNear,
+Elv::Util::ClipDepthRange::MinusOneToOne);
+	REQUIRE(nearDepth.build(nearPixels));
+	CHECK(traceHiZ(farDepth, viewProjection, boxes)[0] == 0u);
+	CHECK(traceHiZ(nearDepth, viewProjection, boxes)[0] == 1u);
+	HierarchicalDepthBuffer unbuilt(8, 8, DepthPolarity::ZeroIsNear,
+Elv::Util::ClipDepthRange::MinusOneToOne);
+	CHECK(traceHiZ(unbuilt, viewProjection, boxes)[0] == 0u);
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	HiZTracePass pass = HiZTracePass::create(factory, 8, 64);
+	REQUIRE(pass.isValid());
+	CHECK(pass.record(commands, viewProjection, farDepth, boxes) == 1u);
+	std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	pass.recordReadback(commands, dummyReadback, nullptr);
+	ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::ReadBuffer) == 1u);
+	CHECK(pass.record(commands, viewProjection, unbuilt, boxes) == 0u);
+	CHECK_THROWS(HiZTracePass::create(factory, 0, 64));
+}

@@ -88,10 +88,11 @@ Elv::Net::HttpResponse HttpServer::makeErrorResponse(Elv::Net::HttpError error,
 	return response;
 }
 
-bool HttpServer::sendError(Io::Socket& socket, Elv::Net::HttpError error, std::string message) {
-	const std::string wire = Elv::Net::serializeResponse(makeErrorResponse(error, std::move(message)));
+bool HttpServer::sendError(Elv::Io::Device& stream, Elv::Net::HttpError error, std::string message) {
+	const std::string wire = Elv::Net::serializeResponse(makeErrorResponse(error, std::move(message)),
+		options_.bodyCodec.encode ? &options_.bodyCodec : nullptr);
 	std::string ignored;
-	const Elv::Net::HttpError writeError = HttpConnection::write(socket, wire, ignored);
+	const Elv::Net::HttpError writeError = HttpConnection::write(stream, wire, ignored);
 	if (writeError != Elv::Net::HttpError::None) {
 		report(writeError, ignored);
 		return false;
@@ -104,7 +105,8 @@ void HttpServer::report(Elv::Net::HttpError error, std::string message) {
 }
 
 bool HttpServerHooks::empty() const noexcept {
-	return !onConnection && !decodeRequest && !authorise && !decorateResponse && !keepAlive;
+	return !onConnection && !upgradeConnection && !decodeRequest && !authorise
+		&& !decorateResponse && !keepAlive;
 }
 
 void HttpServer::setHooks(HttpServerHooks hooks) { hooks_ = std::move(hooks); }
@@ -132,6 +134,28 @@ bool HttpServer::serveTcp() {
 		}
 	}
 
+	// An upgrade hook returns an owning `Device` (for example a TLS stream) that replaces the
+	// socket for the whole connection. A null or invalid result is a refused connection, not a
+	// silent fallback to plaintext.
+	std::unique_ptr<Elv::Io::Device> upgraded;
+	Elv::Io::Device* stream = &connection;
+	if (hooks_.upgradeConnection) {
+		try {
+			upgraded = hooks_.upgradeConnection(connection);
+		} catch (...) {
+			upgraded.reset();
+		}
+		if (!upgraded || !upgraded->isValid()) {
+			report(Elv::Net::HttpError::SocketError, "connection upgrade failed");
+			return true;
+		}
+		stream = upgraded.get();
+	}
+	const Elv::Net::HttpBodyCodec* decodeCodec = options_.bodyCodec.decode
+		? &options_.bodyCodec : nullptr;
+	const Elv::Net::HttpBodyCodec* encodeCodec = options_.bodyCodec.encode
+		? &options_.bodyCodec : nullptr;
+
 	// Bytes read past the previous request on this connection. Keep-alive is sequential: a
 	// pipelined request is carried over instead of being lost with the read buffer.
 	std::string carry;
@@ -139,7 +163,7 @@ bool HttpServer::serveTcp() {
 		Elv::Net::HttpRequest request;
 		std::string message;
 		const Elv::Net::HttpError readError = HttpConnection::readRequest(
-			connection, options_.limits, request, message, &carry);
+			*stream, options_.limits, request, message, &carry, decodeCodec);
 		if (readError != Elv::Net::HttpError::None) {
 			// A reused connection whose peer went away is a normal end, not a server failure.
 			if (exchange > 0 &&
@@ -147,7 +171,7 @@ bool HttpServer::serveTcp() {
 				return true;
 			}
 			report(readError, message);
-			return sendError(connection, readError, std::move(message));
+			return sendError(*stream, readError, std::move(message));
 		}
 
 		if (hooks_.decodeRequest) {
@@ -178,13 +202,13 @@ bool HttpServer::serveTcp() {
 				handled = handler_.handle(request, response);
 			} catch (const std::exception& exception) {
 				report(Elv::Net::HttpError::SocketError, exception.what());
-				return sendError(connection, Elv::Net::HttpError::SocketError, exception.what());
+				return sendError(*stream, Elv::Net::HttpError::SocketError, exception.what());
 			} catch (...) {
 				report(Elv::Net::HttpError::SocketError, "handler failure");
-				return sendError(connection, Elv::Net::HttpError::SocketError, "handler failure");
+				return sendError(*stream, Elv::Net::HttpError::SocketError, "handler failure");
 			}
 			if (!handled) {
-				return sendError(connection, Elv::Net::HttpError::InvalidArgument,
+				return sendError(*stream, Elv::Net::HttpError::InvalidArgument,
 					"handler rejected request");
 			}
 		}
@@ -217,8 +241,8 @@ bool HttpServer::serveTcp() {
 			response.body.clear();
 		}
 
-		const std::string wire = Elv::Net::serializeResponse(response);
-		const Elv::Net::HttpError writeError = HttpConnection::write(connection, wire, message);
+		const std::string wire = Elv::Net::serializeResponse(response, encodeCodec);
+		const Elv::Net::HttpError writeError = HttpConnection::write(*stream, wire, message);
 		if (writeError != Elv::Net::HttpError::None) {
 			report(writeError, message);
 			return false;
@@ -242,7 +266,8 @@ bool HttpServer::serveUdp() {
 	Elv::Net::HttpParseResult parsed;
 	Elv::Net::HttpParser::parseRequest(
 		std::string_view(reinterpret_cast<const char*>(buffer.data()), *received),
-		request, parsed, options_.limits);
+		request, parsed, options_.limits,
+		options_.bodyCodec.decode ? &options_.bodyCodec : nullptr);
 	Elv::Net::HttpResponse response;
 	if (parsed.status != Elv::Net::HttpParseStatus::Ok) {
 		const Elv::Net::HttpError error = parsed.status == Elv::Net::HttpParseStatus::Incomplete
@@ -272,7 +297,8 @@ bool HttpServer::serveUdp() {
 		}
 		response.body.clear();
 	}
-	const std::string wire = Elv::Net::serializeResponse(response);
+	const std::string wire = Elv::Net::serializeResponse(response,
+		options_.bodyCodec.encode ? &options_.bodyCodec : nullptr);
 	const auto payload = std::span<const std::byte>(
 		reinterpret_cast<const std::byte*>(wire.data()), wire.size());
 	const Elv::Net::NetError sendStatus = socket_->sendDatagram(from, payload);

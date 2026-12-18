@@ -36,6 +36,16 @@ struct WindowState {
 	bool textInputEnabled = false;
 	/** @brief True when a close was requested and not yet reported. */
 	bool quitRequested = false;
+	/** @brief Display and text scale; the 1:1 default until the backend reports something else. */
+	WindowScale scale {};
+	/** @brief Candidate-window anchor the host last reported, in client pixels. */
+	TextInputCursor textInputCursor {};
+	/** @brief Keyboard input language tag; a desktop default until the backend reports one. */
+	std::string inputLanguage { "en-US" };
+	/** @brief Owner window the host last asked for, or null. */
+	Window* owner = nullptr;
+	/** @brief True while the host asked for a modal window. */
+	bool modal = false;
 };
 
 /**

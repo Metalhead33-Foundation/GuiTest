@@ -27,11 +27,12 @@
 #include <Kaldi/KaldiOperation.hpp>
 #include <Kaldi/KldDevice.hpp>
 #include <memory_resource>
+#include <mutex>
 #include <span>
 #include <utility>
 #include <vector>
-#include <Elvavena/Util/ElvIdPool.hpp>
-#include <Elvavena/Util/ElvDoubleBufferedVector.hpp>
+#include <Elvavena/Util/Containers/ElvIdPool.hpp>
+#include <Elvavena/Util/Containers/ElvDoubleBufferedVector.hpp>
 
 namespace Kld {
 
@@ -162,11 +163,25 @@ public:
 
 private:
 	CommandBuffer cmdBuff;
+	/** @brief Shared handle pool for parallel recording, or null for the private base pool. */
+	HandleStore* sharedHandles_ = nullptr;
 
 public:
 	explicit CommandDispatcher(const HandleAllocator&  handleAlloc  = HandleAllocator(),
 							   const CommandAllocator& commandAlloc = CommandAllocator())
 		: HandleStore(handleAlloc), cmdBuff(commandAlloc)
+	{}
+
+	/**
+	 * @brief Creates a dispatcher backed by a shared handle pool.
+	 *
+	 * Worker dispatchers construct with the same `HandleStorage` instance so every resource id
+	 * they allocate is disjoint; the command vector itself remains single-threaded. The shared
+	 * storage must outlive every dispatcher and proxy referring to it.
+	 */
+	explicit CommandDispatcher(HandleStore& sharedHandles,
+							   const CommandAllocator& commandAlloc = CommandAllocator())
+	: HandleStore(), cmdBuff(commandAlloc), sharedHandles_(&sharedHandles)
 	{}
 
 	explicit CommandDispatcher(size_t reservedCommandBufferSize,
@@ -195,6 +210,45 @@ public:
 					  handleAlloc),
 		cmdBuff(reservedCommandBufferSize, commandAlloc)
 	{}
+
+	/** @brief Acquires a handle from the shared pool when one was supplied. */
+	[[nodiscard]] inline HandleId acquireId(ResourceHandleKind kind) {
+		return sharedHandles_ != nullptr ? sharedHandles_->acquireId(kind)
+						 : HandleStore::acquireId(kind);
+	}
+	/** @brief Acquires a batch of handles from the shared pool when one was supplied. */
+	inline void acquireIds(ResourceHandleKind kind, HandleId* out, size_t idCount) {
+		if (sharedHandles_ != nullptr) {
+			sharedHandles_->acquireIds(kind, out, idCount);
+		} else {
+			HandleStore::acquireIds(kind, out, idCount);
+		}
+	}
+	/** @brief Acquires a batch of handles via callback from the shared pool when supplied. */
+	template <typename Function>
+	inline void acquireIds(ResourceHandleKind kind, Function&& fun, size_t idCount) {
+		if (sharedHandles_ != nullptr) {
+			sharedHandles_->acquireIds(kind, std::forward<Function>(fun), idCount);
+		} else {
+			HandleStore::acquireIds(kind, std::forward<Function>(fun), idCount);
+		}
+	}
+	/** @brief Returns a handle to the shared pool when one was supplied. */
+	inline void freeId(ResourceHandleKind kind, HandleId id) {
+		if (sharedHandles_ != nullptr) {
+			sharedHandles_->freeId(kind, id);
+		} else {
+			HandleStore::freeId(kind, id);
+		}
+	}
+	/** @brief Returns a batch of handles to the shared pool when one was supplied. */
+	inline void freeIds(ResourceHandleKind kind, const HandleId* list, size_t idCount) {
+		if (sharedHandles_ != nullptr) {
+			sharedHandles_->freeIds(kind, list, idCount);
+		} else {
+			HandleStore::freeIds(kind, list, idCount);
+		}
+	}
 
 	const CommandBuffer& getCommandBuffer() const { return cmdBuff; }
 	CommandBuffer&       getCommandBuffer()       { return cmdBuff; }
@@ -861,22 +915,36 @@ OOP_DETAIL_HEADER
 	class DeferredDestroyQueue {
 	typedef CommandDispatcher<HandleAllocator, CommandAllocator> Dispatcher;
 	std::pmr::vector<DeferredDestroy> retirements;
+	mutable std::mutex mutex;
 public:
 	/** @brief Creates an empty deferred destruction queue. */
 	inline explicit DeferredDestroyQueue(std::pmr::memory_resource* resource = std::pmr::get_default_resource())
 		: retirements(resource) {}
 
-	/** @brief Adds a typed handle retirement request. */
-	inline void retire(ResourceHandleKind kind, HandleId id) { retirements.push_back({ kind, id }); }
-	/** @brief Returns the queued retirements. */
-	inline std::span<const DeferredDestroy> span() const { return { retirements.data(), retirements.size() }; }
+	/** @brief Adds a typed handle retirement request; safe to call from any worker thread. */
+	inline void retire(ResourceHandleKind kind, HandleId id) {
+		std::scoped_lock lock(mutex);
+		retirements.push_back({ kind, id });
+	}
+	/** @brief Returns the queued retirements; the span is only stable while the queue is quiescent. */
+	inline std::span<const DeferredDestroy> span() const {
+		std::scoped_lock lock(mutex);
+		return { retirements.data(), retirements.size() };
+	}
 	/** @brief Returns the number of queued retirements. */
-	inline size_t size() const { return retirements.size(); }
+	inline size_t size() const {
+		std::scoped_lock lock(mutex);
+		return retirements.size();
+	}
 	/** @brief Clears queued retirements without recording destroy commands. */
-	inline void clear() { retirements.clear(); }
+	inline void clear() {
+		std::scoped_lock lock(mutex);
+		retirements.clear();
+	}
 
 	/** @brief Records typed destroy commands into a live dispatcher. */
 	inline void flushInto(Dispatcher& destination) {
+		std::scoped_lock lock(mutex);
 		for (const DeferredDestroy& r : retirements) {
 			destination.freeId(r.kind, r.id);
 			switch (r.kind) {
@@ -892,7 +960,7 @@ public:
 				case ResourceHandleKind::Swapchain:       destination.push({ Opcode::DestroySwapchain,       { .opDestroySwapchain       = { r.id } } }); break;
 			}
 		}
-		clear();
+		retirements.clear();
 	}
 };
 

@@ -36,7 +36,7 @@
  * missing translation renders as `menu_new_game` rather than as an empty button.
  */
 #include <Euphemy/Config/EuphLib.hpp>
-#include <Elvavena/Util/ElvAllocatorBasic.hpp>
+#include <Elvavena/Util/Memory/ElvAllocatorBasic.hpp>
 #include <map>
 #include <string>
 #include <string_view>

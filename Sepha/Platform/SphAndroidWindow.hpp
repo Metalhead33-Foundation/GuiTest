@@ -41,10 +41,14 @@
  */
 #include <Sepha/Platform/SphWindowState.hpp>
 #include <Sepha/SphWindow.hpp>
+#include <Sepha/Platform/SphClipboard.hpp>
 #include <deque>
+#include <functional>
 #include <memory>
 
 namespace Sph {
+
+class AndroidClipboard;
 
 /** @brief A window wrapped around the surface an Android activity owns. */
 class MH_SEPHA_API AndroidWindow final : public Window
@@ -89,6 +93,17 @@ public:
 	Kld::SystemWindowInfo nativeWindowInfo() const override;
 	/** @brief Surface size in pixels. */
 	Extent clientSize() const override;
+	/** @brief The device density the host reported; `1.0` until it does. */
+	WindowScale scale() const override;
+	/**
+	 * @brief Records the device density the activity reported.
+	 * @param scale Density as a window scale; the device factor is normalised like any other.
+	 *
+	 * Android exposes no display density through the NDK surface, so the host passes the value
+	 * from its own configuration and the window reports it from then on and queues a
+	 * @ref Sph::WindowEventKind::ScaleChanged.
+	 */
+	void setScale(WindowScale scale);
 	/** @brief Bookkeeping only: the activity's layout decides the size. */
 	void resize(const Extent& size) override;
 	/** @brief Always `{0, 0}`: the surface fills the activity. */
@@ -113,6 +128,16 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief Installs the host's native drag hook (Java startDragAndDrop). */
+	void setNativeDragFunction(std::function<bool(const ClipboardPayload&, DragDropEffects)> function);
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
+	/** @brief Host-bridge clipboard adapter, created on first use. */
+	Clipboard* clipboard() override;
+	/** @brief Bookkeeping only: Android has no NDK owner/modal window API. */
+	void setOwner(Window* owner) override;
+	Window* owner() const override;
+	void setModal(bool modal) override;
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Drains one translated event. */
@@ -127,6 +152,9 @@ private:
 	struct Impl;
 	/** @brief NDK state that must not appear in this header. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief Clipboard adapter; created lazily by @ref clipboard. */
+	std::unique_ptr<AndroidClipboard> clipboard_;
+	std::function<bool(const ClipboardPayload&, DragDropEffects)> dragFunction_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

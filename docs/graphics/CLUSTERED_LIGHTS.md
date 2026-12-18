@@ -2,11 +2,12 @@
 
 *Projecting light volumes into a cluster grid, on the CPU and on the GPU*
 
-Status: revision 1 — 2026-11-28. The CPU pass is implemented in `Lotte/GFX/LteLightClusters.hpp`
-and `.cpp` and covered by `UnitTests '[lotte][clusters]'`; the GPU pass is the WGSL asset
-`UnitTests/shaders/light_cluster.comp.wgsl`, compiled offline by the same `naga` rule the other
-test shaders use and cross-compiled to GLSL by the suite. Nothing in the tree consumes either
-half yet — this note records the algorithm and the contract, not a finished renderer.
+Status: revision 3 — the CPU reference lives in `Lotte/GFX/LteLightClusters.hpp` and `.cpp`, and
+the GPU assignment is now dispatched by `Gfx::ClusterPass` (`GFX/LteClusterPass.hpp`) from the
+embedded `light_cluster.comp` WGSL module. `Sandbox/GltfSceneView` runs the compute pass every
+frame, binds its count/index storage buffers at set 3 slots 2 and 4, and the forward shader reads
+those lists in cluster mode 2. The CPU-packed RGBA8 map remains the fallback for a scene whose
+compute pipeline is unavailable.
 
 ## 1. Start from the question
 
@@ -18,20 +19,19 @@ half yet — this note records the algorithm and the contract, not a finished re
 | ask why the GPU order is not the CPU order | §5 |
 | know what is deliberately missing | §7 |
 
-## 2. What the legacy file did
+## 2. The scatter, and the four cases it gets wrong
 
-`Buzhum/Unreal/light.cpp` was a twenty-line scatter loop inside an Unreal project: for every
-light, project its bounds through the camera frustum, convert the result to tile indices, clamp
-them, and append the light's index to every tile it covered. Twenty lines, one pass over the
-lights, no (cluster, light) pair table. That efficiency is the whole point of the technique, and
-it is why the file was worth keeping rather than rewriting from a tutorial.
+The assignment is a short scatter loop: for every light, project its bounds through the camera
+frustum, convert the result to tile indices, clamp them, and append the light's index to every
+tile it covered. One pass over the lights, no (cluster, light) pair table. That efficiency is
+the whole point of the technique.
 
-It also had four defects that a tutorial would not have had, and each one is invisible until
-something specific goes wrong:
+Four edge cases are invisible until something specific goes wrong, and §3-§5 give the rule this
+implementation follows for each:
 
-| Defect | What it looks like at run time |
+| Edge case | What it looks like at run time |
 |---|---|
-| Depth was used raw in `z` while `x`/`y` were converted from `[-1, 1]` to `[0, 1]` | Correct on Unreal's zero-to-one depth; every light in the wrong slice on OpenGL/Vulkan |
+| Depth was used raw in `z` while `x`/`y` were converted from `[-1, 1]` to `[0, 1]` | Correct on zero-to-one depth; every light in the wrong slice on a minus-one-to-one backend |
 | The range end was `floor`ed and then clamped inclusively | The far edge of a light loses one cell, so a moving light flickers at cluster boundaries |
 | Capacity overflow wrote `count % perCell` | The light list holds `perCell` entries while the count keeps rising; a shader that trusts the count reads past the list |
 | A box crossing the eye plane divided by a `w` near zero | The light's extent explodes or becomes NaN; the light disappears, usually only when the camera is inside it |
@@ -59,15 +59,15 @@ is why "off-screen" needs no special case: it is an empty range.
 
 ## 4. Depth is a convention, not a number
 
-OpenGL and Vulkan clip space has `z` in `[-1, 1]`; Direct3D (and Unreal) has `[0, 1]`. A cluster
+OpenGL and Vulkan clip space has `z` in `[-1, 1]`; Direct3D has `[0, 1]`. A cluster
 grid is built on top of one of them, so `ClusterGrid::depthRange` states which, and the mapping
 uses it. Getting this wrong does not move lights slightly: it puts every light in the wrong
 half of the volume, which reads as "clustering is broken on this backend".
 
 The grid itself is a regular lattice in normalized device coordinates. Equal cells there are not
 equal cells in world space — a production renderer uses logarithmic depth slices so the near
-slice is thin — but the *assignment* algorithm is identical, so this port keeps the simple grid
-and says so instead of implying the slices are uniform.
+slice is thin — but the *assignment* algorithm is identical, so this implementation keeps the
+simple grid and says so instead of implying the slices are uniform.
 
 ## 5. The GPU pass, and where it may differ
 
@@ -85,7 +85,7 @@ but costs `clusters * lights` tests, which is what this technique exists to avoi
 
 The count invariant is the part that costs something on the GPU. A plain `atomicAdd` would give
 every invocation a unique slot, including the ones past the capacity — and then `counts` would
-exceed the list, which is the legacy defect with a different mechanism. The shader therefore
+exceed the list, which is the capacity defect of §2 with a different mechanism. The shader therefore
 loops on `atomicCompareExchangeWeak` until it either claims a slot or finds the cluster full.
 
 **Order is not part of the contract.** The CPU pass appends in light-index order; the GPU
@@ -101,7 +101,7 @@ correct-but-slow frame, while a missing light is a visible bug.
 
 ## 6. What the checks pin down
 
-`UnitTests/tests/LightClusterTests.cpp` fixes the four repairs: an identity projection maps the
+`UnitTests/tests/graphics/LightClusterTests.cpp` pins the four rules: an identity projection maps the
 clip volume onto the grid, a small box touches exactly one cell, a box outside the volume touches
 none, the depth convention decides the slices, an eye-plane box covers everything, and a full
 cluster drops instead of overwriting. `UnitTests '[shader][wgsl]'` compiles the compute shader
@@ -131,8 +131,7 @@ checked for *compilability* and for the mapping onto GLSL, not for pixels.
 - `Lotte/GFX/LteLightClusters.hpp` — the CPU contract, documented declaration by declaration.
 - `UnitTests/shaders/light_cluster.comp.wgsl` — the GPU half, compiled offline by the same rule
   as the other test shaders.
-- `UnitTests/tests/LightClusterTests.cpp` — the executable specification of the repairs.
-- [`SALVAGE.md`](../SALVAGE.md) — the decision log entry for the original `light.cpp`.
+- `UnitTests/tests/graphics/LightClusterTests.cpp` — the executable specification of the rules.
 - [`SHADERS.md`](SHADERS.md) — why a shader is compiled offline by a host tool rather than at
   run time, which is why the GPU half lives as an asset instead of as a string in the library.
 

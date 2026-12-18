@@ -4,8 +4,7 @@
  * @file HrkSampleLevelEffect.hpp
  * @brief Adapts a per-sample functor into a block-oriented @ref Hrk::Effect.
  *
- * Salvaged from `MhLib/Media/AdvancedAudio/FX/SampleLevelEffect.hpp` on the
- * `NewBeginning` branch. The original was an abstract class whose chart was
+ * The alternative is an abstract class whose chart is
  * `virtual float doSampleLevelEffect(float) const` - one *virtual call per
  * sample*, which defeats inlining and vectorization. Here the per-sample
  * operation is a template parameter instead, so the loop below is a plain

@@ -6,11 +6,37 @@
  *          scope only, so it is verified by review.
  */
 #include "SphCocoaWindow.hpp"
+#include "SphCocoaClipboard.hpp"
+#include <Sepha/Platform/SphScancode.hpp>
 #import <Cocoa/Cocoa.h>
 #include <cstdint>
 #include <deque>
 #include <stdexcept>
 #include <string>
+
+
+@interface SephaDraggingSource : NSObject <NSDraggingSource>
+@property (nonatomic, assign) NSDragOperation allowedOperations;
+@end
+@implementation SephaDraggingSource
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context
+{
+	(void)session;
+	(void)context;
+	return self.allowedOperations;
+}
+- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation
+{
+	(void)session;
+	(void)screenPoint;
+	(void)operation;
+}
+- (BOOL)ignoreModifierKeysForDraggingSession:(NSDraggingSession*)session
+{
+	(void)session;
+	return YES;
+}
+@end
 
 namespace Sph {
 namespace {
@@ -59,6 +85,101 @@ KeyCode keyCodeFromHardware(unsigned short key) noexcept
 		case 0x67: return KeyCode::F11;
 		case 0x6f: return KeyCode::F12;
 		default: return KeyCode::Unknown;
+	}
+}
+
+/** @brief Physical position of a macOS hardware key code. */
+Scancode scancodeFromHardware(unsigned short key) noexcept
+{
+	switch (key) {
+		case 0x00: return Scancode::A;
+		case 0x01: return Scancode::S;
+		case 0x02: return Scancode::D;
+		case 0x03: return Scancode::F;
+		case 0x04: return Scancode::H;
+		case 0x05: return Scancode::G;
+		case 0x06: return Scancode::Z;
+		case 0x07: return Scancode::X;
+		case 0x08: return Scancode::C;
+		case 0x09: return Scancode::V;
+		case 0x0B: return Scancode::B;
+		case 0x0C: return Scancode::Q;
+		case 0x0D: return Scancode::W;
+		case 0x0E: return Scancode::E;
+		case 0x0F: return Scancode::R;
+		case 0x10: return Scancode::Y;
+		case 0x11: return Scancode::T;
+		case 0x12: return Scancode::D1;
+		case 0x13: return Scancode::D2;
+		case 0x14: return Scancode::D3;
+		case 0x15: return Scancode::D4;
+		case 0x16: return Scancode::D6;
+		case 0x17: return Scancode::D5;
+		case 0x18: return Scancode::Equal;
+		case 0x19: return Scancode::D9;
+		case 0x1A: return Scancode::D7;
+		case 0x1B: return Scancode::Minus;
+		case 0x1C: return Scancode::D8;
+		case 0x1D: return Scancode::D0;
+		case 0x1E: return Scancode::RightBracket;
+		case 0x1F: return Scancode::O;
+		case 0x20: return Scancode::U;
+		case 0x21: return Scancode::LeftBracket;
+		case 0x22: return Scancode::I;
+		case 0x23: return Scancode::P;
+		case 0x24: return Scancode::Enter;
+		case 0x25: return Scancode::L;
+		case 0x26: return Scancode::J;
+		case 0x27: return Scancode::Apostrophe;
+		case 0x28: return Scancode::K;
+		case 0x29: return Scancode::Semicolon;
+		case 0x2A: return Scancode::Backslash;
+		case 0x2B: return Scancode::Comma;
+		case 0x2C: return Scancode::Slash;
+		case 0x2D: return Scancode::N;
+		case 0x2E: return Scancode::M;
+		case 0x2F: return Scancode::Period;
+		case 0x30: return Scancode::Tab;
+		case 0x31: return Scancode::Space;
+		case 0x32: return Scancode::Grave;
+		case 0x33: return Scancode::Backspace;
+		case 0x35: return Scancode::Escape;
+		case 0x36: return Scancode::RightSuper;
+		case 0x37: return Scancode::LeftSuper;
+		case 0x38: return Scancode::LeftShift;
+		case 0x39: return Scancode::CapsLock;
+		case 0x3A: return Scancode::LeftAlt;
+		case 0x3B: return Scancode::LeftControl;
+		case 0x3C: return Scancode::RightShift;
+		case 0x3D: return Scancode::RightAlt;
+		case 0x3E: return Scancode::RightControl;
+		case 0x47: return Scancode::NumLock;
+		case 0x4C: return Scancode::KpEnter;
+		case 0x60: return Scancode::F5;
+		case 0x61: return Scancode::F6;
+		case 0x62: return Scancode::F7;
+		case 0x63: return Scancode::F3;
+		case 0x64: return Scancode::F8;
+		case 0x65: return Scancode::F9;
+		case 0x67: return Scancode::F11;
+		case 0x6D: return Scancode::F10;
+		case 0x6E: return Scancode::Menu;
+		case 0x6F: return Scancode::F12;
+		case 0x72: return Scancode::Insert;
+		case 0x73: return Scancode::Home;
+		case 0x74: return Scancode::PageUp;
+		case 0x75: return Scancode::Delete;
+		case 0x76: return Scancode::F4;
+		case 0x77: return Scancode::End;
+		case 0x78: return Scancode::F2;
+		case 0x79: return Scancode::PageDown;
+		case 0x7A: return Scancode::F1;
+		case 0x7B: return Scancode::Left;
+		case 0x7C: return Scancode::Right;
+		case 0x7D: return Scancode::Down;
+		case 0x7E: return Scancode::Up;
+		case 0x7F: return Scancode::Pause;
+		default: return Scancode::Unknown;
 	}
 }
 
@@ -128,6 +249,8 @@ void appendUtf16(TextEvent& text, char32_t codepoint) noexcept
 @property (nonatomic, assign) void* owner;
 /** @brief Called when the window is asked to close. */
 @property (nonatomic, assign) void (*onClose)(void* owner);
+/** @brief Called when the window's backing scale changes. */
+@property (nonatomic, assign) void (*onScaleChange)(void* owner);
 @end
 
 @implementation SephaWindowDelegate
@@ -139,6 +262,13 @@ void appendUtf16(TextEvent& text, char32_t codepoint) noexcept
 	}
 	// `NO`: the host decides when to destroy the window, not AppKit.
 	return NO;
+}
+- (void)windowDidChangeBackingProperties:(NSNotification*)notification
+{
+	(void)notification;
+	if (self.onScaleChange != nullptr) {
+		self.onScaleChange(self.owner);
+	}
 }
 @end
 
@@ -162,6 +292,12 @@ struct CocoaWindow::Impl {
 	int lastPointerY = 0;
 	/** @brief True once a motion event has been seen. */
 	bool hasPointer = false;
+	/** @brief Owner window attached with `addChildWindow:`, or nil. */
+	NSWindow* ownerWindow = nil;
+	/** @brief Window this one is a modal sheet over, or nil. */
+	NSWindow* modalParent = nil;
+	/** @brief Active dragging source retained until the session ends. */
+	id draggingSource = nil;
 
 	/** @brief Translates one `NSEvent` into zero, one or two Sepha events. */
 	void translate(NSEvent* event);
@@ -190,6 +326,26 @@ void deliverCloseRequest(void* owner)
 	impl->ready.push_back(event);
 }
 
+/** @brief The delegate's C callback for a backing-scale change: updates the state and queues it. */
+void deliverScaleChange(void* owner)
+{
+	auto* impl = static_cast<CocoaWindow::Impl*>(owner);
+	if (impl == nullptr || impl->state == nullptr || impl->window == nil) {
+		return;
+	}
+	const WindowScale next = normaliseScale(WindowScale {
+		static_cast<float>([impl->window backingScaleFactor]), impl->state->scale.text });
+	if (next.device == impl->state->scale.device) {
+		return;
+	}
+	impl->state->scale = next;
+	Event event;
+	event.kind = EventKind::Window;
+	event.window.kind = WindowEventKind::ScaleChanged;
+	event.window.scale = next;
+	impl->ready.push_back(event);
+}
+
 }
 
 }
@@ -210,6 +366,10 @@ void CocoaWindow::Impl::translateKey(NSEvent* event, bool pressed)
 	Event keyEvent;
 	keyEvent.kind = EventKind::Key;
 	keyEvent.key.code = keyCodeFromHardware([event keyCode]);
+	keyEvent.key.scancode = scancodeFromHardware([event keyCode]);
+	if (keyEvent.key.scancode == Scancode::Unknown) {
+		keyEvent.key.scancode = scancodeFromKeyCode(keyEvent.key.code);
+	}
 	keyEvent.key.modifiers = modifiers;
 	keyEvent.key.pressed = pressed;
 	keyEvent.key.repeat = pressed && [event isARepeat] != 0;
@@ -342,6 +502,7 @@ void CocoaWindow::Impl::translate(NSEvent* event)
 			Event keyEvent;
 			keyEvent.kind = EventKind::Key;
 			keyEvent.key.code = key;
+			keyEvent.key.scancode = scancodeFromHardware([event keyCode]);
 			keyEvent.key.modifiers = modifiers;
 			keyEvent.key.pressed = pressed;
 			ready.push_back(keyEvent);
@@ -378,6 +539,59 @@ void CocoaWindow::Impl::translate(NSEvent* event)
 			ready.push_back(wheel);
 			break;
 		}
+		case NSEventTypeMagnify: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::Pinch;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			gesture.gesture.scale = 1.0f + static_cast<float>([event magnification]);
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
+		case NSEventTypeRotate: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::Rotate;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			// AppKit reports degrees; Sepha's rotation is radians.
+			gesture.gesture.rotation = static_cast<float>([event rotation]) * 0.017453292519943295f;
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
+		case NSEventTypeSwipe: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::Swipe;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			gesture.gesture.deltaX = static_cast<float>([event deltaX]);
+			gesture.gesture.deltaY = static_cast<float>([event deltaY]);
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
+		case NSEventTypeSmartMagnify: {
+			const NSPoint point = clientPoint(event);
+			Event gesture;
+			gesture.kind = EventKind::Gesture;
+			gesture.gesture.kind = GestureKind::DoubleTap;
+			gesture.gesture.x = static_cast<int>(point.x);
+			gesture.gesture.y = static_cast<int>(point.y);
+			gesture.gesture.fingers = 2;
+			gesture.gesture.modifiers = modifiersFromFlags([event modifierFlags]);
+			ready.push_back(gesture);
+			break;
+		}
 		default:
 			break;
 	}
@@ -400,6 +614,7 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	// AppKit measures in points and the descriptor asked in pixels, so divide by the scale of the
 	// screen the window will appear on.
 	const CGFloat scale = [[NSScreen mainScreen] backingScaleFactor];
+	state_.scale = normaliseScale(WindowScale { static_cast<float>(scale), 1.0f });
 	const CGFloat width =
 		static_cast<CGFloat>(state_.size.width > 0 ? state_.size.width : 1) / scale;
 	const CGFloat height =
@@ -421,6 +636,7 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	impl_->delegate = [[SephaWindowDelegate alloc] init];
 	impl_->delegate.owner = impl_.get();
 	impl_->delegate.onClose = &deliverCloseRequest;
+	impl_->delegate.onScaleChange = &deliverScaleChange;
 	[impl_->window setDelegate:impl_->delegate];
 
 	// One monitor sees this window's input without the host subclassing a view or touching its
@@ -430,7 +646,8 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 		| NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged
 		| NSEventMaskOtherMouseDragged | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
 		| NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown
-		| NSEventMaskOtherMouseUp | NSEventMaskScrollWheel;
+		| NSEventMaskOtherMouseUp | NSEventMaskScrollWheel | NSEventMaskMagnify
+		| NSEventMaskRotate | NSEventMaskSwipe | NSEventMaskSmartMagnify;
 	impl->monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
 							     handler:^NSEvent*(NSEvent* event) {
 		if ([event window] != impl->window) {
@@ -441,7 +658,9 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 		// window by its title bar and the frame's own handling still work.
 		const NSEventType type = [event type];
 		if (type == NSEventTypeKeyDown || type == NSEventTypeKeyUp
-		    || type == NSEventTypeFlagsChanged || type == NSEventTypeScrollWheel) {
+		    || type == NSEventTypeFlagsChanged || type == NSEventTypeScrollWheel
+		    || type == NSEventTypeMagnify || type == NSEventTypeRotate
+		    || type == NSEventTypeSwipe || type == NSEventTypeSmartMagnify) {
 			return nil;
 		}
 		return event;
@@ -451,11 +670,11 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	if (state_.position.x >= 0 && state_.position.y >= 0) {
 		move(state_.position);
 	}
-	if (state_.fullscreen) {
-		setFullscreen(true);
-	}
 	if (state_.visible) {
 		show();
+	}
+	if (state_.fullscreen) {
+		setFullscreen(true);
 	}
 }
 
@@ -474,6 +693,10 @@ CocoaWindow::~CocoaWindow()
 		[impl_->window close];
 		[impl_->window release];
 		impl_->window = nil;
+	}
+	if (impl_->draggingSource != nil) {
+		[impl_->draggingSource release];
+		impl_->draggingSource = nil;
 	}
 	if (impl_->delegate != nil) {
 		[impl_->delegate release];
@@ -522,6 +745,15 @@ Extent CocoaWindow::clientSize() const
 	const NSRect pixels = [content convertRectToBacking:[content bounds]];
 	return Extent { static_cast<int>(pixels.size.width),
 			static_cast<int>(pixels.size.height) };
+}
+
+WindowScale CocoaWindow::scale() const
+{
+	if (!isValid()) {
+		return state_.scale;
+	}
+	return normaliseScale(
+		WindowScale { static_cast<float>([impl_->window backingScaleFactor]), state_.scale.text });
 }
 
 void CocoaWindow::resize(const Extent& size)
@@ -625,6 +857,124 @@ void CocoaWindow::setCursorVisible(bool visible)
 	} else {
 		[NSCursor hide];
 	}
+}
+
+Clipboard* CocoaWindow::clipboard()
+{
+	if (!clipboard_)
+		clipboard_ = std::make_unique<CocoaClipboard>();
+	return clipboard_.get();
+}
+
+bool CocoaWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	if (!isValid() || impl_ == nullptr || impl_->window == nil)
+		return false;
+	NSView* view = [impl_->window contentView];
+	if (view == nil)
+		return false;
+	@autoreleasepool {
+		NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
+		bool wrote = false;
+		for (const ClipboardPayload::Entry& entry : payload.entries) {
+			if (entry.format == ClipboardFormatText) {
+				const std::string text = clipboardStringFromBytes(entry.data);
+				NSString* string = [NSString stringWithUTF8String:text.c_str()];
+				if (string != nil && [item setString:string forType:NSPasteboardTypeString])
+					wrote = true;
+				continue;
+			}
+			NSString* type = entry.format == ClipboardFormatPng ? NSPasteboardTypePNG
+				: [NSString stringWithUTF8String:entry.format.c_str()];
+			if (type == nil)
+				continue;
+			NSData* data = [NSData dataWithBytes:entry.data.data() length:entry.data.size()];
+			if (data != nil && [item setData:data forType:type])
+				wrote = true;
+		}
+		if (!wrote)
+			return false;
+		NSDraggingItem* draggingItem = [[[NSDraggingItem alloc] initWithPasteboardWriter:item] autorelease];
+		[draggingItem setDraggingFrame:NSMakeRect(0.0, 0.0, 1.0, 1.0) contents:nil];
+		NSArray* items = [NSArray arrayWithObject:draggingItem];
+		NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+			location:NSMakePoint(0.0, 0.0) modifierFlags:0
+			timestamp:[[NSProcessInfo processInfo] systemUptime]
+			windowNumber:[impl_->window windowNumber] context:nil eventNumber:0 clickCount:1 pressure:1.0f];
+		SephaDraggingSource* source = [[SephaDraggingSource alloc] init];
+		NSDragOperation operations = 0;
+		if ((allowedEffects & 1u) != 0)
+			operations |= NSDragOperationCopy;
+		if ((allowedEffects & 2u) != 0)
+			operations |= NSDragOperationMove;
+		if ((allowedEffects & 4u) != 0)
+			operations |= NSDragOperationLink;
+		source.allowedOperations = operations != 0 ? operations : NSDragOperationCopy;
+		if (impl_->draggingSource != nil) {
+			[impl_->draggingSource release];
+			impl_->draggingSource = nil;
+		}
+		impl_->draggingSource = [source retain];
+		NSDraggingSession* session = [view beginDraggingSessionWithItems:items event:event source:source];
+		[source release];
+		return session != nil;
+	}
+}
+
+void CocoaWindow::setOwner(Window* owner)
+{
+	state_.owner = owner;
+	if (impl_ == nullptr || impl_->window == nil)
+		return;
+	if (impl_->ownerWindow != nil) {
+		[impl_->ownerWindow removeChildWindow:impl_->window];
+		impl_->ownerWindow = nil;
+	}
+	if (owner != nullptr) {
+		const Kld::SystemWindowInfo info = owner->nativeWindowInfo();
+		NSWindow* parent = (__bridge NSWindow*)info.window;
+		if (parent != nil) {
+			[parent addChildWindow:impl_->window ordered:NSWindowAbove];
+			impl_->ownerWindow = parent;
+		}
+	}
+}
+
+Window* CocoaWindow::owner() const
+{
+	return state_.owner;
+}
+
+void CocoaWindow::setModal(bool modal)
+{
+	state_.modal = modal;
+	if (impl_ == nullptr || impl_->window == nil)
+		return;
+	if (modal) {
+		NSWindow* parent = impl_->ownerWindow;
+		if (parent == nil && state_.owner != nullptr) {
+			const Kld::SystemWindowInfo info = state_.owner->nativeWindowInfo();
+			parent = (__bridge NSWindow*)info.window;
+		}
+		if (parent != nil && impl_->modalParent == nil) {
+			[parent beginSheet:impl_->window completionHandler:nil];
+			impl_->modalParent = parent;
+		} else if (parent == nil) {
+			[impl_->window setLevel:NSModalPanelWindowLevel];
+		}
+	} else {
+		if (impl_->modalParent != nil) {
+			[impl_->modalParent endSheet:impl_->window];
+			impl_->modalParent = nil;
+		} else {
+			[impl_->window setLevel:NSNormalWindowLevel];
+		}
+	}
+}
+
+bool CocoaWindow::isModal() const
+{
+	return state_.modal;
 }
 
 void CocoaWindow::setTextInputEnabled(bool enabled)

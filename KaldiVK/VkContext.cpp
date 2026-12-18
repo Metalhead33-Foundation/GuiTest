@@ -7,7 +7,7 @@
  * (`vkEnumeratePhysicalDevices`, `vkCreateDevice`), then device level.
  */
 #include "VkContext.hpp"
-#include <Elvavena/Util/ElvDynamicLib.hpp>
+#include <Elvavena/Util/Core/ElvDynamicLib.hpp>
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>

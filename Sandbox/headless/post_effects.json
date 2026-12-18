@@ -1,0 +1,12 @@
+{
+    "//": "Post-chain capture: enable [Graphics] bDof=true and/or bWboit=true in overwrite/config.ini, start the scene, capture and quit. Run: ./Sandbox --headless --steps ../../../Sandbox/headless/post_effects.json --out /tmp/post-effects",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "wait": 4 },
+        { "frame": "post_effects" },
+        { "quit": true }
+    ]
+}

@@ -24,8 +24,13 @@ void Core::run(bool module)
 	registerGlobals(*global);
 	if(module) {
 		runToplevelModule("main.js");
+	} else {
+		// The entry point is a CommonJS module too. It is the same wrapper every other
+		// module gets, so a TypeScript build can emit `require()` calls from `import`
+		// statements in `main.ts` without a special entry-point path.
+		JS::RootedValue entryExports(cx.get());
+		compileAndExecuteCommonJSModule(entryExports, "main.js");
 	}
-	else compileAndExecuteScript(nullptr, "main.js");
 }
 
 std::string Core::GetJsFileAsString(JS::CallArgs& args) const {
@@ -210,8 +215,12 @@ bool Core::JsRequire(JSContext* cx, unsigned argc, JS::Value* vp) {
 		auto heart = CONTEXT_MAP[cx];
 		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 		std::string str0 = JsToNativeString(cx, args.get(0).toString());
+		// A relative specifier is resolved against the module that called `require()`, not
+		// against the working directory. The stack is what makes a nested require unambiguous:
+		// each executing module pushes its own name, and a nested require sees that name.
+		const std::string resolved = heart->resolveModuleName(heart->currentModuleName(), str0);
 		JS::RootedValue rval(cx);
-		heart->compileAndExecuteCommonJSModule(rval, str0);
+		heart->compileAndExecuteCommonJSModule(rval, resolved);
 		args.rval().set(rval);
 		return true;
 	}, cx, argc, vp);
@@ -285,6 +294,76 @@ static const std::vector<std::string> js_postfixes = {
 	".js",
 	".mjs"
 };
+std::string Core::normalizeModuleName(const std::string& name) const
+{
+	std::string normalized = name;
+	for (char& character : normalized) {
+		if (character == '\\') character = '/';
+	}
+	// The resource layer mounts scripts under `/scripts/`; a module name is always relative to
+	// that root. `require('/scripts/ui/menu')` is accepted as the same module as `ui/menu`.
+	if (normalized.starts_with("/scripts/")) {
+		normalized.erase(0, 9);
+	}
+	while (!normalized.empty() && normalized.front() == '/') {
+		normalized.erase(normalized.begin());
+	}
+	std::vector<std::string> parts;
+	std::size_t begin = 0;
+	while (begin <= normalized.size()) {
+		const std::size_t end = normalized.find('/', begin);
+		std::string part = normalized.substr(begin, end == std::string::npos
+			? std::string::npos : end - begin);
+		if (!part.empty() && part != ".") {
+			if (part == "..") {
+				if (parts.empty()) {
+					throw std::runtime_error("Module path escapes the script root: " + name);
+				}
+				parts.pop_back();
+			} else {
+				parts.push_back(std::move(part));
+			}
+		}
+		if (end == std::string::npos) break;
+		begin = end + 1;
+	}
+	std::string result;
+	for (const std::string& part : parts) {
+		if (!result.empty()) result.push_back('/');
+		result += part;
+	}
+	if (result.empty()) result = "main.js";
+	return result;
+}
+
+std::string Core::resolveModuleName(const std::string& caller, const std::string& specifier) const
+{
+	if (!specifier.starts_with("./") && !specifier.starts_with("../")
+		&& specifier != "." && specifier != "..") {
+		return normalizeModuleName(specifier);
+	}
+	const std::string normalizedCaller = caller.empty() ? std::string() : normalizeModuleName(caller);
+	const std::size_t slash = normalizedCaller.find_last_of('/');
+	const std::string directory = slash == std::string::npos ? std::string()
+		: normalizedCaller.substr(0, slash);
+	const std::string combined = directory.empty() ? specifier : directory + "/" + specifier;
+	return normalizeModuleName(combined);
+}
+
+std::string Core::currentModuleName() const
+{
+	return moduleStack.empty() ? std::string() : moduleStack.back();
+}
+
+std::string Core::moduleFileName(const std::string& name)
+{
+	std::string file = name;
+	if (!file.ends_with(".js") && !file.ends_with(".mjs")) {
+		file += ".js";
+	}
+	return "/scripts/" + file;
+}
+
 std::string Core::getCodeFromJsFile(const std::string &path, bool isRaw) const
 {
 	std::unique_ptr<Elv::Io::Device> iodev(nullptr);
@@ -373,46 +452,114 @@ bool Core::compileAndExecuteScript(JS::RootedValue *retval, const std::string &s
 
 bool Core::compileAndExecuteCommonJSModule(const std::string code, JS::RootedValue &retval, const std::string &moduleName)
 {
+	const std::string name = normalizeModuleName(moduleName);
+	// A module is a function, not a new global. Executing it in the caller's realm is
+	// what CommonJS specifies, and it is also what the wrapper classes require: they keep
+	// their native half in a reserved slot, and a cross-compartment wrapper has none. A
+	// module that created a `GUI.Button` in its own realm and handed it back would make
+	// every later property access cross a compartment boundary.
+	//
+	// The wrapper mirrors Node's `(function (exports, require, module, __filename,
+	// __dirname) { ... })`; `require` reads `moduleStack` so a relative specifier is
+	// resolved against this module rather than against the root.
 	JS::CompileOptions options(cx.get());
-	options.setFileAndLine(moduleName.c_str(), 1);
+	options.setFileAndLine(name.c_str(), 1);
 	options.setForceFullParse();
 	options.setForceStrictMode();
-	options.setModule();
 
-	// Create a new global object for the module execution context.
-	JS::RootedObject moduleGlobal(cx.get(), createGlobal());
-	JSAutoRealm ar(cx.get(), moduleGlobal);
-	registerGlobals(moduleGlobal);
-	// Define the exports object.
-	JS::RootedObject exportsObj(cx.get(), JS_NewPlainObject(cx.get()));
-	JS_DefineProperty(cx.get(), moduleGlobal, "exports", exportsObj, JSPROP_ENUMERATE);
-
-	JS::SourceText<mozilla::Utf8Unit> source;
-	if (!source.init(cx.get(), code.c_str(), code.length(), JS::SourceOwnership::Borrowed)) {
-		throw std::runtime_error("Code initialization failed!");
+	JS::RootedObject moduleObject(cx.get(), JS_NewPlainObject(cx.get()));
+	if (!moduleObject) throw Exception(cx.get());
+	JS::RootedObject exportsObject(cx.get(), JS_NewPlainObject(cx.get()));
+	if (!exportsObject) throw Exception(cx.get());
+	JS::RootedString moduleId(cx.get(), JS_NewStringCopyUTF8N(cx.get(),
+		JS::UTF8Chars(name.data(), name.size())));
+	const std::string fileName = moduleFileName(name);
+	const std::size_t lastSlash = fileName.find_last_of('/');
+	const std::string directoryName = lastSlash == std::string::npos
+		? std::string("/scripts") : fileName.substr(0, lastSlash);
+	JS::RootedString fileNameValue(cx.get(), JS_NewStringCopyUTF8N(cx.get(),
+		JS::UTF8Chars(fileName.data(), fileName.size())));
+	JS::RootedString directoryNameValue(cx.get(), JS_NewStringCopyUTF8N(cx.get(),
+		JS::UTF8Chars(directoryName.data(), directoryName.size())));
+	JS_DefineProperty(cx.get(), moduleObject, "exports", exportsObject, JSPROP_ENUMERATE);
+	JS_DefineProperty(cx.get(), moduleObject, "id", moduleId, JSPROP_ENUMERATE | JSPROP_READONLY);
+	JS_DefineProperty(cx.get(), moduleObject, "filename", fileNameValue,
+		JSPROP_ENUMERATE | JSPROP_READONLY);
+	// Registered *before* the body runs. A cyclic `require` then receives the partial
+	// `module.exports` instead of recompiling the module forever.
+	commonJsModules.insert_or_assign(name,
+		JS::PersistentRootedObject(cx.get(), moduleObject));
+	moduleStack.push_back(name);
+	try {
+		// The prefix has no newline of its own: line 1 of the module stays line 1 of the
+		// compiled wrapper, which is what an error message and a stack trace quote.
+		const std::string wrapped =
+			"(function (exports, require, module, __filename, __dirname) {" + code + "\n})";
+		JS::SourceText<mozilla::Utf8Unit> source;
+		if (!source.init(cx.get(), wrapped.c_str(), wrapped.length(), JS::SourceOwnership::Borrowed)) {
+			throw std::runtime_error("Code initialization failed!");
+		}
+		JS::RootedScript script(cx.get(), JS::Compile(cx.get(), options, source));
+		if (!script) {
+			throw Exception(cx.get());
+		}
+		JS::RootedValue factory(cx.get());
+		if (!JS_ExecuteScript(cx.get(), script, &factory)) {
+			throw Exception(cx.get());
+		}
+		if (JS_IsExceptionPending(cx.get())) throw Exception(cx.get());
+		JS::RootedValue requireValue(cx.get());
+		if (!JS_GetProperty(cx.get(), *global, "require", &requireValue)) {
+			throw Exception(cx.get());
+		}
+		JS::Value argv[5] = {
+			JS::ObjectValue(*exportsObject),
+			requireValue,
+			JS::ObjectValue(*moduleObject),
+			JS::StringValue(fileNameValue),
+			JS::StringValue(directoryNameValue)
+		};
+		JS::RootedValue result(cx.get());
+		JS::RootedObject thisObject(cx.get(), (global && *global) ? global->get() : nullptr);
+		if (!JS_CallFunctionValue(cx.get(), thisObject, factory,
+				JS::HandleValueArray::fromMarkedLocation(5, argv), &result)) {
+			throw Exception(cx.get());
+		}
+		if (JS_IsExceptionPending(cx.get())) throw Exception(cx.get());
+	} catch (...) {
+		// A module that threw is not loaded; the next `require` tries again.
+		moduleStack.pop_back();
+		commonJsModules.erase(name);
+		throw;
 	}
-
-	auto script = JS::RootedScript(cx.get(), JS::Compile(cx.get(),options,source));
-	if (!script) {
+	moduleStack.pop_back();
+	JS::RootedValue exported(cx.get());
+	if (!JS_GetProperty(cx.get(), moduleObject, "exports", &exported)) {
 		throw Exception(cx.get());
 	}
-	if (!JS_ExecuteScript(cx.get(), script)) {
-		throw Exception(cx.get());
-	}
-	if(JS_IsExceptionPending(cx.get())) throw Exception(cx.get());
-	retval.setObject(*exportsObj);
-	moduleRegistry.emplace(moduleName, JS::PersistentRootedObject(cx.get(), exportsObj));
+	// `module.exports = fn` is legal and is what a TypeScript function module emits.
+	retval.set(exported);
 	return true;
 }
 
 bool Core::compileAndExecuteCommonJSModule(const FileReadFunction& codereader, JS::RootedValue &retval, const std::string &moduleName)
 {
-	auto moduleFind = moduleRegistry.find(moduleName);
-	if(moduleFind != std::end(moduleRegistry)) {
-		retval.setObject(*moduleFind->second);
+	// `./menu`, `menu` and `/scripts/menu` are the same module; the file lookup already
+	// treats them alike, so the cache key has to as well.
+	const std::string name = normalizeModuleName(moduleName);
+	auto nativeFind = moduleRegistry.find(name);
+	if(nativeFind != std::end(moduleRegistry)) {
+		retval.setObject(*nativeFind->second);
 		return true;
 	}
-	return compileAndExecuteCommonJSModule(codereader(moduleName), retval, moduleName);
+	auto moduleFind = commonJsModules.find(name);
+	if(moduleFind != std::end(commonJsModules)) {
+		if (!JS_GetProperty(cx.get(), moduleFind->second, "exports", &retval)) {
+			throw Exception(cx.get());
+		}
+		return true;
+	}
+	return compileAndExecuteCommonJSModule(codereader(name), retval, name);
 }
 
 bool Core::compileAndExecuteCommonJSModule(JS::RootedValue &retval, const std::string &moduleName)

@@ -1,4 +1,5 @@
 #include "LteMml.hpp"
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 
 #include "LteHtmlEntities.hpp"
 #include "LteMarkupColour.hpp"
@@ -190,9 +191,7 @@ bool isPureTextTag(std::string_view key)
  */
 std::string compactTag(std::string_view tag)
 {
-	std::string lowered;
-	lowered.reserve(tag.size());
-	for (char c : tag) lowered.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+	const std::string lowered = Elv::Util::asciiLower(tag);
 
 	std::vector<std::string_view> tokens;
 	std::size_t index = 0;

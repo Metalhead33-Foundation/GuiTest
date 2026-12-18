@@ -287,8 +287,10 @@ partial keep is also possible - `ShaderGen` and `Lotte/Shaders/` need only `dxc`
 host without `naga` still produces an HLSL-only build (that is what Lotte itself uses).
 
 Forward, the parts that are deliberately missing are known and small: per-backend
-shader variants, a debug-info knob (`dxc -Zi`), and a driver-program-binary cache for
-Direct3D once `OpGetPipelineBinary` exists in the HAL.
+shader variants and a driver-program-binary cache for Direct3D once `OpGetPipelineBinary`
+exists in the HAL. The debug-info knob has landed: `ShaderGen --debug-info` appends
+`dxc -Zi` (and records `+ debug-info` in the toolchain tag); qmake exposes it as
+`SHADER_DEBUG=1` for a diagnostic Lotte build.
 
 ## References
 

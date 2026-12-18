@@ -4,10 +4,8 @@
  * @file LteGuiVertex.hpp
  * @brief GUI vertex formats and their Kaldi vertex descriptors.
  *
- * Salvaged from `Renderer/Shared/GuiVertexTypes.hpp` (`GuiTest-legacy`) and
- * `GFX/Advanced/MhHardwareAcceleratedGuiRenderer.hpp` (`NewBeginning`). The old
- * tree declared the descriptors as `static const` class members, which forced a
- * `.cpp` per vertex type and made the header non-header-only; here each type
+ * Declaring the descriptors as `static const` class members forces a `.cpp` per
+ * vertex type and makes the header non-header-only; here each type
  * exposes `getVertexDescriptor()` returning a function-local static, so the
  * array and descriptor are built once and the header stands alone.
  *

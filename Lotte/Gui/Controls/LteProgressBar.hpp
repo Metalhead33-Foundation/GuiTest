@@ -101,6 +101,14 @@ public:
 	void setTheme(const Theme* theme) noexcept { themedTheme = theme; }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief ProgressBar role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Fraction as a percentage value; Busy while the marquee runs. */
+	AccessibleInfo accessibleInfo() const override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Display-only: a click is not consumed. */

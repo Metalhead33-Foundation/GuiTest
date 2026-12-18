@@ -39,7 +39,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteButton.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <vector>
@@ -123,6 +123,9 @@ class MH_LOTTE_API RadioButton : public CheckBox {
 public:
 	/** @brief Creates an unchecked radio button. */
 	explicit RadioButton(ButtonStyle style = {}, CheckBoxStyle glyphStyle = {});
+
+	/** @brief RadioButton role; the check state and Activate/Toggle come from AbstractButton. */
+	AccessibleRole accessibleRole() const noexcept override;
 
 protected:
 	/** @brief The click logic: a checked radio button stays checked. */

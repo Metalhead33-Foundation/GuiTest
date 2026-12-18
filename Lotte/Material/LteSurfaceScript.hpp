@@ -18,7 +18,7 @@
  * the render state a legacy engine attached to a texture name. Physically based rendering
  * does not remove the need for those; it moves them out of the renderer into the tooling.
  * A surface script is the compact text form of the parts glTF leaves to the engine, and it
- * is *unified* with glTF by construction: both produce
+ * is *unified* with glTF and Assimp by construction: all three produce
  * [`MaterialDescription`](LteMaterialModel.hpp).
  *
  * @section lte_surface_script_grammar The grammar
@@ -71,6 +71,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -104,6 +105,8 @@ struct SurfaceScript {
 	std::string name;
 	/// @brief Flags the script set through `surfaceParm`.
 	SurfaceFlags surfaceFlags = 0;
+	/// @brief Legacy compatibility switches (`autosprite2`, `nomipmaps`, `tesssize`, ...).
+	LegacySurfaceOptions legacy;
 	/// @brief Authored render state.
 	RenderState state;
 	/// @brief Passes, in draw order.
@@ -116,16 +119,102 @@ struct SurfaceScript {
 	/// texture gets the default sampler. Writing `sampler` once at surface level is the
 	/// opt-in for a multi-stage material whose passes share one sampler.
 	std::optional<SamplerDescription> sampler;
-	/// @brief Script-local texture name table; stage indices index into this.
+	/// @brief Script-local texture name table; stage and slot indices index into this.
 	std::vector<std::string> texturePaths;
-	/// @brief The glTF extension parameters the script sets, if any.
+	/// @brief Named per-slot texture bindings (`textureSlot <slot> { ... }` blocks).
 	///
-	/// The descriptor language carries the *same* `MaterialExtensions` struct the glTF importer
-	/// fills, which is what §5.2's "an extension must extend the description, not fork it" means in
-	/// practice: one struct, two producers (an asset and a hand-written file), one material.
-	MaterialExtensions extensions;
+	/// Each binding owns its path index, sampler, texCoord set, UV transform and factor, which is
+	/// what lets a script author clearcoat normals, sheen roughness or transmission masks without
+	/// faking them as extra stages.
+	std::array<TextureBinding, TextureSlotCount> textures {};
+	/// @brief Additional texture-stack layers (`textureLayer <slot> <stack> { ... }` blocks).
+	std::vector<TextureLayer> textureLayers;
+	/// @brief Core base-colour factor; white means "the texture's own colour".
+	glm::vec4 baseColourFactor { 1.0f, 1.0f, 1.0f, 1.0f };
+	/// @brief Core metallic factor; a legacy script surface stays dielectric unless it says otherwise.
+	float metallicFactor = 0.0f;
+	/// @brief Core perceptual roughness factor; a legacy script surface is fully rough by default.
+	float roughnessFactor = 1.0f;
+	/// @brief Core emissive factor.
+	glm::vec3 emissiveFactor { 0.0f, 0.0f, 0.0f };
+	/// @brief Core emissive multiplier.
+	float emissiveStrength = 1.0f;
+	/// @brief Core normal-map scale.
+	float normalScale = 1.0f;
+	/// @brief Core occlusion strength.
+	float occlusionStrength = 1.0f;
+	/// @brief Legacy ambient colour (`AI_MATKEY_COLOR_AMBIENT`).
+	glm::vec3 ambientColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy Phong/Blinn specular colour (`AI_MATKEY_COLOR_SPECULAR`).
+	glm::vec3 specularColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy transparent colour (`AI_MATKEY_COLOR_TRANSPARENT`).
+	glm::vec3 transparentColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflective colour (`AI_MATKEY_COLOR_REFLECTIVE`).
+	glm::vec3 reflectiveColour { 0.0f, 0.0f, 0.0f };
+	/// @brief Legacy reflectivity scale (`AI_MATKEY_REFLECTIVITY`).
+	float reflectivity = 0.0f;
+	/// @brief Legacy Phong specular exponent (`AI_MATKEY_SHININESS`).
+	float shininess = 0.0f;
+	/// @brief Legacy specular strength multiplier (`AI_MATKEY_SHININESS_STRENGTH`).
+	float shininessStrength = 1.0f;
+	/// @brief Shading model the surface was authored for.
+	ShadingModel shadingModel = ShadingModel::Pbr;
+	/// @brief Clearcoat layer weight; `0` is no layer.
+	float clearcoatFactor = 0.0f;
+	/// @brief Clearcoat layer roughness.
+	float clearcoatRoughness = 0.0f;
+	/// @brief Clearcoat normal-map scale.
+	float clearcoatNormalScale = 1.0f;
+	/// @brief Sheen colour (linear).
+	glm::vec3 sheenColourFactor { 0.0f, 0.0f, 0.0f };
+	/// @brief Sheen roughness.
+	float sheenRoughness = 0.0f;
+	/// @brief Transmission fraction.
+	float transmissionFactor = 0.0f;
+	/// @brief Volume thickness in metres.
+	float thicknessFactor = 0.0f;
+	/// @brief Volume attenuation distance.
+	float attenuationDistance = std::numeric_limits<float>::infinity();
+	/// @brief Volume attenuation colour.
+	glm::vec3 attenuationColour { 1.0f, 1.0f, 1.0f };
+	/// @brief Index of refraction.
+	float ior = 1.5f;
+	/// @brief Iridescence layer weight.
+	float iridescenceFactor = 0.0f;
+	/// @brief Thin-film IOR.
+	float iridescenceIor = 1.3f;
+	/// @brief Lower thin-film thickness bound, nanometres.
+	float iridescenceThicknessMinimum = 100.0f;
+	/// @brief Upper thin-film thickness bound, nanometres.
+	float iridescenceThicknessMaximum = 400.0f;
+	/// @brief Anisotropy strength.
+	float anisotropyStrength = 0.0f;
+	/// @brief Anisotropy rotation in radians.
+	float anisotropyRotation = 0.0f;
+	/// @brief Dispersion strength.
+	float dispersion = 0.0f;
+	/// @brief Dielectric F0 multiplier.
+	float specularFactor = 1.0f;
+	/// @brief Dielectric F0 colour.
+	glm::vec3 specularColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Scattered transmission strength (`KHR_materials_scatter`).
+	float scatterStrength = 0.0f;
+	/// @brief Scattered transmission tint (linear RGB).
+	glm::vec3 multiscatterColourFactor { 1.0f, 1.0f, 1.0f };
+	/// @brief Scattered transmission anisotropy.
+	float scatterAnisotropy = 0.0f;
 	/// @brief Parallax/displacement height scale; `0` is flat.
 	float heightScale = 0.0f;
+	/// @brief Detail layer strength in `[0, 1]`; `0` disables the layer.
+	float detailStrength = 0.5f;
+	/// @brief Detail layer tiling multiplier, relative to the base UVs; positive.
+	float detailScale = 8.0f;
+	/// @brief Detail quality policy (`off`, `cheap`, `full`).
+	DetailQuality detailQuality = DetailQuality::Full;
+	/// @brief Macro-variation strength in `[0, 1]`.
+	float macroStrength = 0.5f;
+	/// @brief Macro-variation tiling multiplier.
+	float macroScale = 1.0f;
 
 	/**
 	 * @brief Returns the index of a texture path, appending it when it is new.

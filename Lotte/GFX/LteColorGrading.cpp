@@ -1,6 +1,9 @@
 #include <Lotte/GFX/LteColorGrading.hpp>
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteScreenSpace.hpp>
+#include <Elvavena/Util/Math/ElvDither.hpp>
+#include <Elvavena/Util/Math/ElvBlueNoise.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -72,7 +75,9 @@ struct LayoutBlock {
 } // namespace
 
 glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
-								const Euph::Media::Image::Clut* lut) const
+								const Euph::Media::Image::Clut* lut,
+								glm::ivec2 pixel,
+								std::uint32_t frame) const
 {
 	glm::fvec3 colour = hdr * exposure;
 	switch (toneMap) {
@@ -87,6 +92,9 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		case ToneMap::Hable:
 			colour = hable(colour);
 			break;
+		case ToneMap::Lottes:
+			colour = colour * (glm::fvec3(1.0f) + colour * 0.5f) / (glm::fvec3(1.0f) + colour);
+			break;
 	}
 	colour = saturate(colour);
 	if (lutEnabled && lut != nullptr && lut->valid() && lut->size() > 1) {
@@ -95,6 +103,24 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 	}
 	if (outputSrgb) {
 		colour = Lotte::Material::linearToSrgb(colour);
+	}
+	if (grain > 0.0f) {
+		const float luminance = Elv::Util::clamp01(
+			glm::dot(colour, glm::fvec3(0.2126f, 0.7152f, 0.0722f)));
+		const float amount = grain * (1.0f - luminance);
+		if (amount > 0.0f) {
+			const float offset = filmGrain(glm::fvec2(pixel), frame, amount);
+			colour = saturate(colour + glm::fvec3(offset));
+		}
+	}
+	if (dither && ditherMode != DitherMode::Off) {
+		if (ditherMode == DitherMode::BlueNoise) {
+			colour = Elv::Util::BlueNoiseDither::ditherUp(colour, pixel);
+		} else {
+			// The shader transcribes the same 4x4 table; `uint8_t` selects the 2047-denominator
+			// scaling the pixel path expects (`ElvDither.hpp`).
+			colour = Elv::Util::OrderedDither<std::uint8_t>::ditherUp(colour, pixel);
+		}
 	}
 	return colour;
 }
@@ -149,15 +175,23 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 						 lastSettings_.lutStrength != settings.lutStrength ||
 						 lastSettings_.toneMap != settings.toneMap ||
 						 lastSettings_.lutEnabled != settings.lutEnabled ||
-						 lastSettings_.outputSrgb != settings.outputSrgb;
+						 lastSettings_.outputSrgb != settings.outputSrgb ||
+						 lastSettings_.dither != settings.dither ||
+						 lastSettings_.ditherMode != settings.ditherMode ||
+						 lastSettings_.grain != settings.grain ||
+						 lastSettings_.grainFrame != settings.grainFrame;
 	if (changed) {
 		uniformData_ = std::make_shared<Uniforms>();
 		uniformData_->exposure = settings.exposure;
 		uniformData_->lutStrength = settings.lutStrength;
 		uniformData_->toneMap = static_cast<std::uint32_t>(settings.toneMap);
 		uniformData_->lutEnabled = settings.lutEnabled ? 1u : 0u;
-		uniformData_->flipV = conventions_.yDown() ? 1.0f : 0.0f;
+		uniformData_->flipV = conventions_.yDown() ? 0.0f : 1.0f;
 		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
+		uniformData_->dither = (settings.dither && settings.ditherMode != DitherMode::Off) ? 1.0f : 0.0f;
+		uniformData_->ditherMode = settings.ditherMode == DitherMode::BlueNoise ? 1.0f : 0.0f;
+		uniformData_->grain = std::max(settings.grain, 0.0f);
+		uniformData_->grainFrame = float(settings.grainFrame);
 		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
 		// that long.
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),

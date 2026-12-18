@@ -139,6 +139,51 @@ GpuAssetStreamer::GpuAssetStreamer(Euph::Asset::ResourceRegistry& resourceRegist
 		(void)commandHub.acquireId(Kld::ResourceHandleKind::Buffer);
 }
 
+void GpuAssetStreamer::setProgressCallback(GpuStreamProgressCallback callback)
+{
+	progressCallback = std::move(callback);
+	notifyProgress();
+}
+
+void GpuAssetStreamer::notifyProgress(Euph::Asset::AssetId lastAssetId,
+	GpuResidencyState lastState, GpuResourceKind lastKind)
+{
+	if (!progressCallback)
+		return;
+	GpuStreamProgress progress;
+	progress.totalResources = records.size();
+	progress.pendingUploads = uploadQueue.size();
+	progress.pendingDestroys = destroyQueue.size();
+	progress.usageBytes = currentUsage();
+	progress.budgetBytes = gpuBudgetBytes;
+	progress.lastAssetId = lastAssetId;
+	progress.lastState = lastState;
+	progress.lastKind = lastKind;
+	for (const auto& [id, record] : records) {
+		(void)id;
+		switch (record.state) {
+		case GpuResidencyState::Resident:
+		case GpuResidencyState::Evictable:
+			++progress.residentResources;
+			break;
+		case GpuResidencyState::QueuedUpload:
+		case GpuResidencyState::QueuedDestroy:
+			++progress.queuedResources;
+			break;
+		case GpuResidencyState::RecordedUpload:
+		case GpuResidencyState::RecordedDestroy:
+			++progress.recordedResources;
+			break;
+		case GpuResidencyState::Failed:
+			++progress.failedResources;
+			break;
+		default:
+			break;
+		}
+	}
+	progressCallback(progress);
+}
+
 GpuResourceRecord& GpuAssetStreamer::ensureRecord(Euph::Asset::AssetId id, GpuResourceKind kind)
 {
 	auto [it, inserted] = records.emplace(id, GpuResourceRecord {});
@@ -253,7 +298,22 @@ bool GpuAssetStreamer::recordTextureUpload(GpuCommandBatch& batch, GpuResourceRe
 		return false;
 	}
 
-	auto texture = KldOopDetail::createTexture2DFromDecodeTarget(*batch.commands, target.get(), std::max<std::uint8_t>(1, record.textureOptions.mipLevels), record.textureOptions.generateMipmaps);
+	// The caller asks for a full mip chain (`mipLevels` is an upper bound); clamp it to what
+	// the decoded dimensions can actually hold, otherwise `GL_TEXTURE_MAX_LEVEL` would name
+	// levels that do not exist and a backend might reject the texture.
+	std::uint8_t mipLevels = std::max<std::uint8_t>(1, record.textureOptions.mipLevels);
+	if (!target->getFrames().empty()) {
+		const Euph::Media::Image::Frame& frame = target->getFrames().front();
+		unsigned extent = std::max(frame.width, frame.height);
+		std::uint8_t levels = 1;
+		while (extent > 1 && levels < 32) {
+			extent = std::max(1u, extent / 2u);
+			++levels;
+		}
+		mipLevels = std::min(mipLevels, levels);
+	}
+	auto texture = KldOopDetail::createTexture2DFromDecodeTarget(*batch.commands, target.get(),
+			mipLevels, record.textureOptions.generateMipmaps && mipLevels > 1);
 	record.handle = texture.release();
 	record.gpuBytes = payload.bytes != 0 ? payload.bytes : decodeTargetBytes(*target);
 	record.state = GpuResidencyState::RecordedUpload;
@@ -347,7 +407,9 @@ bool GpuAssetStreamer::requestBuffer(Euph::Asset::AssetId id, BufferUploadOption
 	record.state = GpuResidencyState::QueuedUpload;
 	record.failureReason = GpuFailureReason::None;
 	record.failureMessage.clear();
-	return queueUpload(id);
+	const bool queued = queueUpload(id);
+	notifyProgress(id, record.state, record.kind);
+	return queued;
 }
 
 bool GpuAssetStreamer::requestTexture(Euph::Asset::AssetId id, TextureUploadOptions options, Euph::Asset::StreamPriority priority)
@@ -367,7 +429,28 @@ bool GpuAssetStreamer::requestTexture(Euph::Asset::AssetId id, TextureUploadOpti
 	record.state = GpuResidencyState::QueuedUpload;
 	record.failureReason = GpuFailureReason::None;
 	record.failureMessage.clear();
-	return queueUpload(id);
+	const bool queued = queueUpload(id);
+	notifyProgress(id, record.state, record.kind);
+	return queued;
+}
+
+std::size_t GpuAssetStreamer::requestDestroyAll()
+{
+	std::size_t queued = 0;
+	for (auto& [id, record] : records) {
+		(void)id;
+		if (record.handle == 0)
+			continue;
+		if (record.state == GpuResidencyState::QueuedDestroy
+			|| record.state == GpuResidencyState::RecordedDestroy)
+			continue;
+		record.pinned = false;
+		record.strongRefs = 0;
+		record.state = GpuResidencyState::QueuedDestroy;
+		if (queueDestroy(record.assetId))
+			++queued;
+	}
+	return queued;
 }
 
 bool GpuAssetStreamer::cancelUpload(Euph::Asset::AssetId id)
@@ -498,8 +581,27 @@ GpuCommandBatch GpuAssetStreamer::recordUploads(std::uint64_t maxUploadBytes, st
 			failRecord(*record, GpuFailureReason::BudgetExceeded, "GPU resource is larger than the configured budget");
 			continue;
 		}
-		if (recordedBytes + estimatedBytes > maxUploadBytes || projectedUsage + estimatedBytes > gpuBudgetBytes)
+		if (recordedBytes + estimatedBytes > maxUploadBytes)
 			continue;
+		// Make room before recording the create command: evicting first keeps the batch's command
+		// order (destroy old, create new) legal and lets the budget govern replacements instead of
+		// silently postponing an upload forever. Only `Evictable`, unpinned, unreferenced handles
+		// are candidates; the caller marks resources unused through `makeEvictable`.
+		if (projectedUsage + estimatedBytes > gpuBudgetBytes) {
+			for (GpuResourceRecord* candidate : evictionCandidates()) {
+				if (projectedUsage + estimatedBytes <= gpuBudgetBytes)
+					break;
+				const std::uint64_t candidateBytes = candidate->gpuBytes;
+				if (recordDestroy(batch, *candidate))
+					projectedUsage = projectedUsage > candidateBytes
+						? projectedUsage - candidateBytes : 0;
+			}
+		}
+		if (projectedUsage + estimatedBytes > gpuBudgetBytes) {
+			failRecord(*record, GpuFailureReason::BudgetExceeded,
+				"no evictable GPU resource can make room for this upload");
+			continue;
+		}
 
 		bool recorded = false;
 		switch (record->kind) {
@@ -514,6 +616,7 @@ GpuCommandBatch GpuAssetStreamer::recordUploads(std::uint64_t maxUploadBytes, st
 			removeQueuedUpload(record->assetId);
 		}
 	}
+	notifyProgress();
 	return batch;
 }
 
@@ -528,6 +631,7 @@ void GpuAssetStreamer::commitUploads(const GpuCommandBatch& batch)
 		record->failureReason = GpuFailureReason::None;
 		record->failureMessage.clear();
 	}
+	notifyProgress();
 }
 
 void GpuAssetStreamer::failUploads(const GpuCommandBatch& batch, GpuFailureReason reason, std::string message)
@@ -538,6 +642,7 @@ void GpuAssetStreamer::failUploads(const GpuCommandBatch& batch, GpuFailureReaso
 			continue;
 		failRecord(*record, reason, message);
 	}
+	notifyProgress();
 }
 
 GpuCommandBatch GpuAssetStreamer::recordEvictions(std::size_t maxDestroyCount, std::pmr::memory_resource* memory)
@@ -575,6 +680,7 @@ GpuCommandBatch GpuAssetStreamer::recordEvictions(std::size_t maxDestroyCount, s
 			++recordedCount;
 		}
 	}
+	notifyProgress();
 	return batch;
 }
 
@@ -591,6 +697,7 @@ void GpuAssetStreamer::commitEvictions(const GpuCommandBatch& batch)
 		record->failureReason = GpuFailureReason::None;
 		record->failureMessage.clear();
 	}
+	notifyProgress();
 }
 
 void GpuAssetStreamer::failEvictions(const GpuCommandBatch& batch, std::string message)
@@ -603,6 +710,7 @@ void GpuAssetStreamer::failEvictions(const GpuCommandBatch& batch, std::string m
 		record->failureReason = GpuFailureReason::BackendRejected;
 		record->failureMessage = message;
 	}
+	notifyProgress();
 }
 
 const GpuResourceRecord* GpuAssetStreamer::find(Euph::Asset::AssetId id) const

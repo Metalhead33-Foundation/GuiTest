@@ -38,20 +38,58 @@ include($$PWD/../extern/netsurf/netsurf.pri)
 
 SOURCES += \
     Asset/LteAssimpIO.cpp \
+    Asset/LteAssimpMaterial.cpp \
     Asset/LteAssimpMesh.cpp \
+    Asset/LteAnimationMetadata.cpp \
+    GFX/LteDecalMeshPass.cpp \
+    GFX/LtePortalConsumer.cpp \
+    GFX/LteTessellationPass.cpp \
+    GFX/LteHiZTrace.cpp \
+    GFX/LteOccluderPass.cpp \
+    GFX/LteDeferredDetail.cpp \
+    Gui/Controls/LteAssetPicker.cpp \
+    Material/LteLegacyOracle.cpp \
+    Gui/Core/LtePropertyModel.cpp \
+    Gui/Core/LtePropertyTransaction.cpp \
+    Gui/Controls/LtePropertyGrid.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
     GFX/LteKaldiContext.cpp \
     GFX/LteOcclusion.cpp \
     GFX/LteLightClusters.cpp \
+    GFX/LteClusterPass.cpp \
+    GFX/LteSsao.cpp \
+    GFX/LteSkybox.cpp \
+    GFX/LteTransmission.cpp \
+    GFX/LteInstancing.cpp \
     GFX/LtePipeline.cpp \
+    GFX/LtePipelineCache.cpp \
     GFX/LteResourceFactory.cpp \
     GFX/LteMeshData.cpp \
     GFX/LteMorphTarget.cpp \
     GFX/LteShadowMap.cpp \
     GFX/LteShadowCascades.cpp \
     GFX/LtePostChain.cpp \
+    GFX/LteReflection.cpp \
+    GFX/LteFroxelFog.cpp \
+    GFX/LteTaa.cpp \
+    GFX/LteBlur.cpp \
+    GFX/LteWboitPass.cpp \
+    GFX/LteDofPass.cpp \
+    GFX/LteMotionBlurPass.cpp \
+    GFX/LteParticles.cpp \
+    GFX/LteGpuCulling.cpp \
+    GFX/LteOcean.cpp \
+    GFX/LteProbeUpdate.cpp \
+    GFX/LteDecals.cpp \
+    GFX/LteBezier.cpp \
+    GFX/LteFlares.cpp \
+    GFX/LteWorldData.cpp \
+    GFX/LteProceduralMaterialTextures.cpp \
+    Procedural/LteMaterialGpu.cpp \
+    Procedural/LteIconGpu.cpp \
+    Procedural/LteIconGpuRenderer.cpp \
     GFX/LteMeshFormat.cpp \
     GFX/LtePingPong.cpp \
     GFX/LteColorGrading.cpp \
@@ -72,13 +110,28 @@ SOURCES += \
     Gui/Core/LteGuiRootNode.cpp \
     Gui/Core/LteTexturedWidget.cpp \
     Gui/Core/LteWidget.cpp \
+    Gui/Controls/LteTextureView.cpp \
     Gui/Core/LteKaldiGuiRenderer.cpp \
     Gui/Core/LteThemeDefinition.cpp \
+    Gui/Core/LteThemeRecipe.cpp \
     Gui/Controls/LteSlider.cpp \
+    Gui/Controls/LteAbstractSlider.cpp \
+    Gui/Core/LteDpiScale.cpp \
+    Gui/Core/LteThemeContrast.cpp \
+    Gui/Core/LteThemeColorScheme.cpp \
+    Gui/Core/LteValidation.cpp \
+    Gui/Core/LteDataObject.cpp \
+    Gui/Core/LteDragDrop.cpp \
+    Gui/Core/LteUiDispatcher.cpp \
+    Gui/Core/LteTimer.cpp \
+    Gui/Core/LteApplicationContext.cpp \
+    Gui/Core/LteMessageFilter.cpp \
+    Gui/Core/LteFormHost.cpp \
     Gui/Core/LteGuiViewport.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
     Gui/Controls/LteLabelAnimation.cpp \
+    Gui/Controls/LteWidgetAnimation.cpp \
     Gui/Controls/LteButton.cpp \
     Gui/Controls/LteCheckBox.cpp \
     Gui/Controls/LteScrollBar.cpp \
@@ -91,14 +144,23 @@ SOURCES += \
     Gui/Core/LteAnchorPanel.cpp \
     Gui/Core/LteLayoutPanel.cpp \
     Gui/Core/LteLayoutPass.cpp \
+    Gui/Core/LteLayoutTransaction.cpp \
+    Gui/Core/LteFlowLayout.cpp \
+    Gui/Core/LteTableLayout.cpp \
+    Gui/Core/LteTextMeasureCache.cpp \
     Gui/Controls/LteDial.cpp \
     Gui/Controls/LteTabber.cpp \
     Gui/Controls/LteDialog.cpp \
     Gui/Controls/LteComboBox.cpp \
+    Gui/Controls/LteAutoComplete.cpp \
+    Gui/Controls/LteErrorProvider.cpp \
+    Gui/Controls/LteFormValidator.cpp \
     Gui/Controls/LteListBox.cpp \
     Gui/Models/LteItemModel.cpp \
     Gui/Models/LteProxyModel.cpp \
     Gui/Controls/LteListView.cpp \
+    Gui/Controls/LteGrid.cpp \
+    Gui/Access/LteAccessible.cpp \
     Gui/Controls/LteMenu.cpp \
     Gui/Controls/LteMenuMergeCoordinator.cpp \
     Gui/Controls/LteMenuCommandRouter.cpp \
@@ -106,12 +168,18 @@ SOURCES += \
     Gui/Models/LteBinding.cpp \
     Gui/Models/LteSelectionModel.cpp \
     Gui/Models/LteSelectionScope.cpp \
+    Gui/Models/LteHierarchicalSelection.cpp \
     Gui/Core/LteSkinDraw.cpp \
     Gui/Controls/LtePopupHost.cpp \
     Gui/Controls/LteProgressBar.cpp \
+    Gui/Controls/LteLoadingScreen.cpp \
     Gui/Controls/LteGroupBox.cpp \
     Gui/Controls/LteTextInput.cpp \
     Gui/Controls/LteSpinBox.cpp \
+    Material/LteAtmosphere.cpp \
+    Material/LteProceduralMaterial.cpp \
+    Material/LteEnvironment.cpp \
+    Material/LteProbeGrid.cpp \
     Material/LteMaterialModel.cpp \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
@@ -122,7 +190,9 @@ SOURCES += \
     Procedural/LteMaterialLibrary.cpp \
     Procedural/LteShelfPack.cpp \
     Procedural/LteSurfaceCanvas.cpp \
+    Text/LteBidi.cpp \
     Text/LteCssStyle.cpp \
+    Text/LteRichDocument.cpp \
     Text/LteFontAtlas.cpp \
     Text/LteFontRepository.cpp \
     Text/LteHtmlEntities.cpp \
@@ -136,17 +206,36 @@ SOURCES += \
 
 HEADERS += \
     Asset/LteAssimpIO.hpp \
+    Asset/LteAssimpMaterial.hpp \
     Asset/LteAssimpMesh.hpp \
+    Asset/LteAnimationMetadata.hpp \
+    GFX/LteDecalMeshPass.hpp \
+    GFX/LtePortalConsumer.hpp \
+    GFX/LteTessellationPass.hpp \
+    GFX/LteHiZTrace.hpp \
+    GFX/LteOccluderPass.hpp \
+    GFX/LteDeferredDetail.hpp \
+    Gui/Controls/LteAssetPicker.hpp \
+    Material/LteLegacyOracle.hpp \
+    Gui/Core/LteLabelEdit.hpp \
+    Gui/Core/LtePropertyModel.hpp \
+    Gui/Core/LtePropertyTransaction.hpp \
+    Gui/Controls/LtePropertyGrid.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \
     GFX/LteClipSpaceConventions.hpp \
     GFX/LteImageConvert.hpp \
     GFX/LteKaldiContext.hpp \
     GFX/LteLightClusters.hpp \
+    GFX/LteClusterPass.hpp \
+    GFX/LteSsao.hpp \
+    GFX/LteSkybox.hpp \
+    GFX/LteTransmission.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \
     GFX/LteMorphTarget.hpp \
     GFX/LteShadowMap.hpp \
+    GFX/LteShadowStability.hpp \
     GFX/LteShadowCascades.hpp \
     GFX/LteScreenSpace.hpp \
     GFX/LteInstancing.hpp \
@@ -154,7 +243,28 @@ HEADERS += \
     GFX/LtePingPong.hpp \
     GFX/LteColorGrading.hpp \
     GFX/LtePostChain.hpp \
+    GFX/LteReflection.hpp \
+    GFX/LteFroxelFog.hpp \
+    GFX/LteTaa.hpp \
+    GFX/LteBlur.hpp \
+    GFX/LteWboitPass.hpp \
+    GFX/LteDofPass.hpp \
+    GFX/LteMotionBlurPass.hpp \
+    GFX/LteParticles.hpp \
+    GFX/LteLod.hpp \
+    GFX/LteGpuCulling.hpp \
+    GFX/LteOcean.hpp \
+    GFX/LteProbeUpdate.hpp \
+    GFX/LteDecals.hpp \
+    GFX/LteBezier.hpp \
+    GFX/LteFlares.hpp \
+    GFX/LteWorldData.hpp \
+    GFX/LteProceduralMaterialTextures.hpp \
+    Procedural/LteMaterialGpu.hpp \
+    Procedural/LteIconGpu.hpp \
+    Procedural/LteIconGpuRenderer.hpp \
     GFX/LteRenderTarget.hpp \
+    GFX/LteRenderSurface.hpp \
     GFX/LteCamera.hpp \
     GFX/LteForwardPass.hpp \
     GFX/LteMeshUpload.hpp \
@@ -162,6 +272,8 @@ HEADERS += \
     GFX/LteVertexFormat.hpp \
     GFX/LteOcclusion.hpp \
     GFX/LtePipeline.hpp \
+    GFX/LtePipelineCache.hpp \
+    GFX/LteRenderStateCache.hpp \
     GFX/LteResourceFactory.hpp \
     GFX/LteEmbeddedShader.hpp \
     GFX/LteFrameGraph.hpp \
@@ -171,20 +283,36 @@ HEADERS += \
     Gui/Core/LteCursor.hpp \
     Gui/Core/LteGuiRenderable.hpp \
     Gui/Core/LteGuiRootNode.hpp \
+    Gui/Core/LteDpiScale.hpp \
+    Gui/Access/LteAccessible.hpp \
+    Gui/Core/LteThemeContrast.hpp \
+    Gui/Core/LteThemeColorScheme.hpp \
+    Gui/Core/LteValidation.hpp \
+    Gui/Core/LteDataObject.hpp \
+    Gui/Core/LteDragDrop.hpp \
+    Gui/Core/LteUiDispatcher.hpp \
+    Gui/Core/LteTimer.hpp \
+    Gui/Core/LteApplicationContext.hpp \
+    Gui/Core/LteMessageFilter.hpp \
+    Gui/Core/LteFormHost.hpp \
     Gui/Core/LteTexturedWidget.hpp \
     Gui/Core/LteTheme.hpp \
     Gui/Core/LteWidget.hpp \
     Gui/Core/LteGuiRenderCache.hpp \
     Gui/Core/LteGuiRenderer.hpp \
+    Gui/Controls/LteTextureView.hpp \
     Gui/Core/LteGuiVertex.hpp \
     Gui/Core/LteKaldiGuiRenderer.hpp \
     Gui/Core/LteThemeDefinition.hpp \
+    Gui/Core/LteThemeRecipe.hpp \
     Gui/Controls/LteSlider.hpp \
+    Gui/Controls/LteAbstractSlider.hpp \
     Gui/Core/LteGuiViewport.hpp \
     Gui/Core/LteThemeCss.hpp \
     Gui/Core/LteKeyEvent.hpp \
     Gui/Controls/LteLabel.hpp \
     Gui/Controls/LteLabelAnimation.hpp \
+    Gui/Controls/LteWidgetAnimation.hpp \
     Gui/Controls/LteButton.hpp \
     Gui/Controls/LteCheckBox.hpp \
     Gui/Core/LteRangeValue.hpp \
@@ -198,12 +326,20 @@ HEADERS += \
     Gui/Core/LteAnchorPanel.hpp \
     Gui/Core/LteLayoutPanel.hpp \
     Gui/Core/LteLayoutPass.hpp \
+    Gui/Core/LteLayoutTransaction.hpp \
+    Gui/Core/LteFlowLayout.hpp \
+    Gui/Core/LteTableLayout.hpp \
+    Gui/Core/LteTextMeasureCache.hpp \
     Gui/Controls/LteTabber.hpp \
     Gui/Controls/LteDialog.hpp \
     Gui/Controls/LteComboBox.hpp \
+    Gui/Controls/LteAutoComplete.hpp \
+    Gui/Controls/LteErrorProvider.hpp \
+    Gui/Controls/LteFormValidator.hpp \
     Gui/Core/LteFocusRouter.hpp \
     Gui/Controls/LteListBox.hpp \
     Gui/Controls/LteListView.hpp \
+    Gui/Controls/LteGrid.hpp \
     Gui/Controls/LteMenu.hpp \
     Gui/Controls/LteMenuMergeCoordinator.hpp \
     Gui/Controls/LteMenuCommandRouter.hpp \
@@ -214,17 +350,26 @@ HEADERS += \
     Gui/Models/LteProxyModel.hpp \
     Gui/Models/LteSelectionModel.hpp \
     Gui/Models/LteSelectionScope.hpp \
+    Gui/Models/LteHierarchicalSelection.hpp \
     Gui/Core/LteSkinDraw.hpp \
     Gui/Controls/LtePopupHost.hpp \
     Gui/Controls/LteDial.hpp \
     Gui/Controls/LteProgressBar.hpp \
+    Gui/Controls/LteLoadingScreen.hpp \
     Gui/Controls/LteGroupBox.hpp \
     Gui/Controls/LteTextInput.hpp \
     Gui/Controls/LteSpinBox.hpp \
     Material/LteMaterialModel.hpp \
     Material/LteShading.hpp \
-    Material/LteMaterialExtensions.hpp \
+    Material/LteMaterialSurface.hpp \
+    Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
+    Material/LteLtc.hpp \
+    Material/LteAtmosphere.hpp \
+    Material/LteProceduralMaterial.hpp \
+    Material/LteDetail.hpp \
+    Material/LteEnvironment.hpp \
+    Material/LteProbeGrid.hpp \
     Material/LteTransparency.hpp \
     Material/LteSurfaceScript.hpp \
     Procedural/LteGuiAtlas.hpp \
@@ -238,6 +383,7 @@ HEADERS += \
     Procedural/LteShelfPack.hpp \
     Procedural/LteSurfaceCanvas.hpp \
     LteKld.hpp \
+    Text/LteBidi.hpp \
     Text/LteFontAtlas.hpp \
     Text/LteFontFace.hpp \
     Text/LteFontRepository.hpp \
@@ -289,11 +435,15 @@ win32: SHADERGEN = $$SHADERGEN.exe
 NAGA_CLI = naga
 !isEmpty(NAGA): NAGA_CLI = $$NAGA
 SHADER_STAMP = $$OUT_PWD/LotteShaders.cpp
+SHADERGEN_DEBUG_FLAG =
+!isEmpty(SHADER_DEBUG):!equals(SHADER_DEBUG, 0) {
+    SHADERGEN_DEBUG_FLAG = --debug-info
+}
 
 shadergen.target = $$SHADER_STAMP
 shadergen.commands = $$shell_quote($$SHADERGEN) \
     $$shell_quote($$PWD/Shaders/shaders.manifest) $$shell_quote($$OUT_PWD) \
-    --naga $$shell_quote($$NAGA_CLI)
+    --naga $$shell_quote($$NAGA_CLI) $$SHADERGEN_DEBUG_FLAG
 shadergen.depends = $$SHADERGEN $$PWD/Shaders/shaders.manifest \
     $$files($$PWD/Shaders/*.hlsl) $$files($$PWD/Shaders/*.wgsl)
 QMAKE_EXTRA_TARGETS += shadergen
@@ -304,21 +454,19 @@ SOURCES += $$SHADER_STAMP
 # on the include path of this project only (it is not part of the public API).
 INCLUDEPATH += $$OUT_PWD
 
-# --- glTF import: opt-in while the dependency question is open --------------------------
+# --- glTF import: enabled by default, opt-out for dependency-free builds ----------------
 #
-# `Asset/LteGltfIO.cpp` imports glTF 2.0 through [fastgltf](https://github.com/spnda/fastgltf),
-# and fastgltf is not a self-contained static library: it links `simdjson` and `simdutf`, and
-# the installed archive is 10.6 MB. Adopting three link-time dependencies into a graphics
-# library is a decision that has been **deferred indefinitely**, so the importer is a switch
-# and not a fact of the build:
+# `Asset/LteGltfIO.cpp` imports glTF 2.0 through [fastgltf](https://github.com/spnda/fastgltf).
+# It links `simdjson` and `simdutf`, both installed by the build host. The importer was opt-in
+# while that dependency was being evaluated; the first Sponza scene makes it part of the shipping
+# renderer, so it is now on by default. Set `GLTF=0` to build a Lotte without the importer (the
+# headers remain, the translation units and the three link-time dependencies do not).
 #
-#     qmake Lotte.pro GLTF=1          # then build as usual
+#     qmake Lotte.pro GLTF=0        # dependency-free build
 #
-# Without it, nothing here mentions fastgltf, `simdjson` or `simdutf`, and the library has no
-# glTF code in it at all - the header stays, the translation unit does not. The switch exists
-# because the importer is finished and tested: turning it on must be one word, not a port.
 # `docs/graphics/MATERIALS.md` §6 owns the reasoning and the alternative (our own reader).
-!isEmpty(GLTF) {
+isEmpty(GLTF): GLTF = 1
+!equals(GLTF, 0) {
     SOURCES += Asset/LteGltfIO.cpp
     SOURCES += Asset/LteGltfMesh.cpp
     HEADERS += Asset/LteGltfIO.hpp

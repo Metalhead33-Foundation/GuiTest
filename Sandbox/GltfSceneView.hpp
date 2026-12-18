@@ -1,0 +1,365 @@
+#ifndef SANDBOX_GLTFSCENEVIEW_HPP
+#define SANDBOX_GLTFSCENEVIEW_HPP
+/**
+ * @file GltfSceneView.hpp
+ * @brief The first asset-backed 3D surface: glTF import, CPU residency, GPU upload, draw.
+ *
+ * This is a `Gfx::RenderSurface`, like the reference-floor `SceneView`, so the shell presents it
+ * through the same root composition seam. The difference is inside: a glTF document is read
+ * through `Euph::Asset::StreamingScheduler`, textures are decoded through Euphemy's image codecs,
+ * and the GPU streamer owns the texture handles while `MeshData` owns the geometry bytes.
+ *
+ * @section sandbox_gltf_scene_view_pipeline The load pipeline
+ *
+ * 1. The source documents and their sidecar `.bin` files are catalogued and requested from the CPU
+ *    runtime.
+ * 2. The document bytes are parsed with `Asset::importGltf`; the runtime's `.bin` payload is moved
+ *    into `GltfAsset::buffers[0]` (a JSON import cannot fetch an external buffer through PhysFS).
+ * 3. Base-colour images referenced by the materials are requested as image assets and decoded
+ *    asynchronously. They are downsampled before they become resident, which keeps 4K Sponza maps
+ *    from consuming the whole machine.
+ * 4. Node transforms are baked into world-space vertices as each primitive is built. The forward
+ *    pass has no model matrix yet, so baking is the honest first step and keeps the shader path
+ *    unchanged.
+ * 5. Completed textures go through `GpuAssetStreamer`; geometry goes through `uploadMesh` because
+ *    a mesh is a vertex/index pair plus a layout, not one opaque buffer.
+ */
+#include <Lotte/LotteLib.hpp>
+#include <Lotte/Asset/LteGltfIO.hpp>
+#include <Lotte/Asset/LteGpuAssetStreamer.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteFrameGraph.hpp>
+#include <Lotte/GFX/LteClusterPass.hpp>
+#include <Lotte/GFX/LteLightClusters.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/GFX/LtePipelineCache.hpp>
+#include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
+#include <Lotte/GFX/LteRenderSurface.hpp>
+#include <Lotte/Procedural/LteMaterialGpu.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
+#include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteSkybox.hpp>
+#include <Lotte/GFX/LteShadowCascades.hpp>
+#include <Lotte/GFX/LteWriteableTexture2D.hpp>
+#include <Euphemy/Asset/EuphAssetRuntime.hpp>
+#include <Elvavena/Util/Concurrency/ElvThreadPool.hpp>
+#include <Elvavena/Util/Math/ElvBounds.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Elv {
+namespace Io {
+class System;
+}
+} // namespace Elv
+
+namespace Lotte {
+namespace Gfx {
+class KaldiContext;
+}
+} // namespace Lotte
+
+namespace Sandbox {
+
+struct SceneCamera;
+
+/** @brief A glTF scene rendered into an offscreen colour/depth target. */
+class GltfSceneView : public Lotte::Gfx::RenderSurface {
+public:
+	/** @brief One glTF document and the sidecar buffers it needs, aligned by glTF buffer index. */
+	struct SceneSource {
+		/** @brief Human label used in logs and errors. */
+		std::string label;
+		/** @brief Virtual directory the document and its image URIs resolve against (trailing slash). */
+		std::string directory;
+		/** @brief Virtual path of the `.gltf` document. */
+		std::string document;
+		/** @brief Virtual path per glTF buffer; an empty entry means an embedded/data-URI buffer. */
+		std::vector<std::string> buffers;
+	};
+	/** @brief One selectable scene: Sponza (two sources) or one glTF-Sample-Assets model. */
+	struct SceneDescription {
+		/** @brief Name shown in the scene selector. */
+		std::string name;
+		/** @brief Documents to load together. */
+		std::vector<SceneSource> sources;
+		/** @brief True for the hand-tuned Sponza demo (camera, sun balance, area-light fixture). */
+		bool sponza = false;
+	};
+
+	/**
+	 * @brief Enumerates the selectable scenes, with Sponza first.
+	 * @param io Mounted virtual filesystem.
+	 * @param root Virtual directory holding the glTF-Sample-Assets `Models` tree.
+	 * @return The Sponza demo followed by every model directory that carries a `glTF/*.gltf`.
+	 */
+	[[nodiscard]] static std::vector<SceneDescription> discoverScenes(Elv::Io::System& io,
+		const std::string& root = "/gltf_samples/Models");
+
+	/** @brief One loading-screen snapshot. */
+	struct Progress {
+		float fraction = 0.0f;
+		std::string stage;
+		std::string detail;
+		std::size_t assetsResident = 0;
+		std::size_t assetsTotal = 0;
+		std::size_t buildUnitsDone = 0;
+		std::size_t buildUnitsTotal = 0;
+		std::size_t texturesResident = 0;
+		std::size_t texturesTotal = 0;
+		std::uint64_t cpuBytes = 0;
+		std::uint64_t gpuBytes = 0;
+		std::uint64_t cpuBudget = 0;
+		std::uint64_t gpuBudget = 0;
+		bool ready = false;
+		bool failed = false;
+	};
+
+	GltfSceneView();
+	~GltfSceneView();
+	GltfSceneView(const GltfSceneView&) = delete;
+	GltfSceneView& operator=(const GltfSceneView&) = delete;
+
+	/**
+	 * @brief Creates the target, the pass and the load job for the configured scene.
+	 * @param context Kaldi context; must outlive the view.
+	 * @param io PhysFS-backed virtual filesystem; must outlive the view.
+	 * @param width,height Initial target size.
+	 * @param textureLimit Maximum decoded 3D-texture extent; the quality setting caps it.
+	 * @param scene Scene description from @ref discoverScenes.
+	 * @param antialias Anti-aliasing mode selected for the HDR chain.
+	 * @param hashedAlpha Enable stochastic alpha coverage for alpha-tested materials.
+	 * @param taa Enable the pre-bloom temporal anti-aliasing resolve and camera jitter.
+	 * @param proceduralMaterial Run the procedural material compute and texture-pack passes.
+	 * @param proceduralSize Procedural texture edge in pixels; clamped to at least 16.
+	 * @param proceduralParams Packed procedural recipe/style used when @p proceduralMaterial is set.
+	 * @param proceduralTerrain Compose the procedural material from `TerrainMaterialPass` layers.
+	 * @param wboit Enable the weighted-blended OIT resolve stage.
+	 * @param dof Enable the bounded depth-of-field stage.
+	 * @return The view; @ref error() says why it is invalid.
+	 */
+	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
+		Elv::Io::System& io, std::uint16_t width, std::uint16_t height,
+		std::uint32_t textureLimit, const SceneDescription& scene,
+		Lotte::Gfx::AntialiasMode antialias = Lotte::Gfx::AntialiasMode::Smaa,
+		bool hashedAlpha = false, bool taa = false, bool proceduralMaterial = false,
+		std::uint32_t proceduralSize = 128u,
+		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
+		bool proceduralTerrain = false, bool wboit = false, bool dof = false);
+
+	[[nodiscard]] bool isValid() const noexcept override;
+	[[nodiscard]] const std::string& error() const noexcept { return error_; }
+	[[nodiscard]] const Progress& progress() const noexcept { return progress_; }
+	[[nodiscard]] bool isReady() const noexcept { return progress_.ready; }
+	[[nodiscard]] bool failed() const noexcept { return progress_.failed; }
+
+	/** @brief Pumps I/O, geometry building and GPU upload; call once per frame while loading. */
+	void update(float deltaSeconds);
+
+	[[nodiscard]] glm::uvec2 size() const noexcept override
+	{
+		return glm::uvec2(target_.width(), target_.height());
+	}
+	void resize(glm::uvec2 targetSize) override;
+	void render() override;
+	[[nodiscard]] Kld::HandleId presentImage() const noexcept override
+	{
+		return target_.colorImage().id();
+	}
+	[[nodiscard]] std::uint64_t revision() const noexcept override { return revision_; }
+
+	[[nodiscard]] SceneCamera& camera() noexcept { return *camera_; }
+	[[nodiscard]] const SceneCamera& camera() const noexcept { return *camera_; }
+	[[nodiscard]] std::uint32_t triangles() const noexcept { return triangles_; }
+	[[nodiscard]] std::size_t drawCount() const noexcept { return draws_.size(); }
+	/** @brief The result of one screen-space pick through the scene camera. */
+	struct PickResult {
+		bool hit = false;
+		std::string node;
+		std::string material;
+		std::uint32_t primitive = 0;
+		glm::vec3 point { 0.0f };
+		float distance = 0.0f;
+	};
+	/**
+	 * @brief Casts the camera ray through a pixel and returns the nearest primitive bound hit.
+	 * @param pixel Pixel position, origin at the target's top-left corner.
+	 * @param viewport Target size in pixels.
+	 * @return The nearest hit, or a result with @ref PickResult::hit false.
+	 */
+	[[nodiscard]] PickResult pick(glm::fvec2 pixel, glm::fvec2 viewport) const;
+	/** @brief Name of the loaded scene, for the loading cover and status line. */
+	[[nodiscard]] const std::string& sceneName() const noexcept { return sceneName_; }
+	/** @brief Suggested walk speed in world units per second for this scene's scale. */
+	[[nodiscard]] float moveSpeed() const noexcept { return moveSpeed_; }
+
+
+private:
+	struct Source;
+	struct TextureRecord;
+	struct DrawItem;
+	struct MaterialTextures;
+	struct MaterialDraw;
+	struct BuildUnit;
+	struct AnimationChannelRuntime;
+	struct AnimationClipRuntime;
+	struct MaterialAnimationRuntime;
+	/** @brief One runtime scene node: the glTF hierarchy plus the primitives it owns. */
+	struct SceneNode {
+		std::string name;
+		glm::mat4 world { 1.0f };
+		glm::vec3 baseTranslation { 0.0f };
+		glm::quat baseRotation { 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 baseScale { 1.0f };
+		glm::vec3 localTranslation { 0.0f };
+		glm::quat localRotation { 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 localScale { 1.0f };
+		std::size_t sourceIndex = 0;
+		std::uint32_t documentNode = std::numeric_limits<std::uint32_t>::max();
+		std::uint32_t parent = std::numeric_limits<std::uint32_t>::max();
+		std::vector<std::uint32_t> children;
+		struct Item {
+			std::size_t draw = 0;
+			std::size_t item = 0;
+		};
+		std::vector<Item> items;
+		Elv::Util::Aabb bounds;
+	};
+
+	Lotte::Gfx::KaldiContext* context_ = nullptr;
+	Elv::Io::System* io_ = nullptr;
+	Lotte::Gfx::RenderTarget target_;
+	std::unique_ptr<Lotte::Gfx::HdrChain> hdr_;
+	Lotte::Gfx::GradeSettings grade_ {};
+	/// @brief Monotonic frame counter driving the animated film-grain seed.
+	std::uint32_t animFrame_ = 0u;
+	Lotte::Gfx::LinearFrameGraph frameGraph_;
+	Lotte::Gfx::ForwardPass pass_;
+	Lotte::Gfx::RenderTarget shadowTarget_;
+	Lotte::Gfx::DirectionalShadowMap shadowMap_;
+	Lotte::Gfx::ShadowPass shadowPass_;
+	/// @brief Cascade depth targets and their CPU light cameras.
+	std::array<Lotte::Gfx::RenderTarget, 3> shadowTargets_;
+	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
+	/// @brief One spot light shadow map (the first spot light in the scene).
+	Lotte::Gfx::RenderTarget spotShadowTarget_;
+	Lotte::Gfx::SpotShadowMap spotShadowMap_;
+	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
+	/// @brief First point light's six cube-shadow faces.
+	std::array<Lotte::Gfx::RenderTarget, 6> pointShadowTargets_;
+	Lotte::Gfx::PointShadowMap pointShadowMap_;
+	std::uint32_t pointLightIndex_ = Lotte::Material::NoIndex;
+	/// @brief CPU-assigned cluster light map: 16 x (8 x 24) RGBA8 texels.
+	Lotte::Gfx::WriteableTexture2D clusterMap_;
+	/// @brief GPU compute cluster assignment; used when the backend creates its pipeline.
+	Lotte::Gfx::ClusterPass clusterPass_;
+	Lotte::Gfx::SkyboxPass skybox_;
+	Lotte::Procedural::ProceduralMaterialPass proceduralPass_;
+	Lotte::Gfx::ProceduralMaterialTextures proceduralTextures_;
+	Lotte::Procedural::ProceduralMaterialParams proceduralParams_ {};
+	Lotte::Procedural::TerrainMaterialPass terrainPass_;
+	Lotte::Procedural::TerrainGpuParams terrainParams_ {};
+	std::vector<float> terrainElevation_;
+	bool proceduralMaterial_ = false;
+	bool proceduralTerrain_ = false;
+	bool proceduralReady_ = false;
+	std::uint32_t proceduralSize_ = 128u;
+	Lotte::Texture skyCube_;
+	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
+	std::uint32_t textureLimit_ = 1024u;
+	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
+	bool hashedAlpha_ = false;
+	bool taa_ = false;
+	glm::mat4 previousViewProjection_ { 1.0f };
+	std::unique_ptr<SceneCamera> camera_;
+	Lotte::Gfx::FrameUniforms frame_;
+	Lotte::Gfx::PunctualLightBlock lights_;
+	std::string error_;
+	std::uint64_t revision_ = 1u;
+	std::uint32_t triangles_ = 0;
+	std::string sceneName_ = "Sponza Demo";
+	bool sponza_ = true;
+	float moveSpeed_ = 16.0f;
+	float nearPlane_ = 0.1f;
+	float farPlane_ = 16384.0f;
+	float cascadeFarPlane_ = 80.0f;
+	float environmentIntensity_ = 0.3f;
+	float aoWorldRadius_ = 2.5f;
+	float aoBias_ = 0.02f;
+
+	Euph::Asset::AssetCatalog catalog_;
+	Euph::Asset::ResourceRegistry cpuRegistry_;
+	Euph::Asset::ResidencyManager residency_;
+	Elv::Util::ThreadPool pool_;
+	std::unique_ptr<Euph::Asset::StreamingScheduler> scheduler_;
+	Lotte::Asset::GpuAssetStreamer gpuStreamer_;
+
+	std::vector<Source> sources_;
+	std::vector<TextureRecord> textures_;
+	std::unordered_map<std::string, Euph::Asset::AssetId> textureByPath_;
+	std::unordered_map<Euph::Asset::AssetId, std::size_t> textureIndex_;
+	std::vector<std::unique_ptr<MaterialDraw>> draws_;
+	std::vector<SceneNode> sceneNodes_;
+	std::vector<std::uint32_t> sceneRoots_;
+	std::vector<BuildUnit> buildUnits_;
+	/// @brief Imported node/material keyframe tracks, built once the scene nodes exist.
+	std::vector<std::unique_ptr<AnimationClipRuntime>> animationClips_;
+	std::vector<std::unique_ptr<MaterialAnimationRuntime>> materialAnimations_;
+	bool animationsInitialized_ = false;
+	/// @brief Coalesces repeated material fixed-function state within a frame.
+	Lotte::Gfx::RenderStateCache renderStateCache_;
+	/// @brief Coalesces the low-visible-primitive diagnostic to one line per episode.
+	bool lowVisibilityLogged_ = false;
+	std::size_t buildCursor_ = 0;
+	bool geometryUploaded_ = false;
+
+	Progress progress_;
+	Euph::Asset::StreamProgress lastCpuProgress_;
+	Lotte::Asset::GpuStreamProgress lastGpuProgress_;
+	std::uint64_t cpuBudget_ = 1536ull << 20;
+	std::uint64_t gpuBudget_ = 768ull << 20;
+	std::uint64_t geometryGpuBytes_ = 0;
+
+	enum class Phase : std::uint8_t { Reading, Parsing, Building, Uploading, Ready, Failed };
+	Phase phase_ = Phase::Reading;
+	Euph::Asset::AssetId nextAssetId_ = 1;
+
+	void addSource(const std::string& label, const std::string& directory,
+		const std::string& document, const std::vector<std::string>& buffers);
+	void frameScene();
+	void requestSources();
+	void parseSources();
+	void createDrawsAndBuildUnits();
+	void collectLights();
+	void loadSkybox();
+	void buildClusterMap();
+	void buildFrameGraph();
+	void queueTextures();
+	void buildOneUnit();
+	void initializeAnimations();
+	void updateAnimations(float deltaSeconds);
+	void rebuildUnitVertices(Source& source, MaterialDraw& draw, BuildUnit& unit);
+	void pumpGpu();
+	void uploadGeometry();
+	void updateProgress();
+	void fail(std::string message);
+	[[nodiscard]] std::string resolveImagePath(const Source& source, const std::string& uri) const;
+	[[nodiscard]] Euph::Asset::AssetId textureForMaterial(const Source& source,
+		std::uint32_t materialIndex,
+		Lotte::Material::TextureSlot slot = Lotte::Material::TextureSlot::BaseColour);
+};
+
+} // namespace Sandbox
+
+#endif // SANDBOX_GLTFSCENEVIEW_HPP

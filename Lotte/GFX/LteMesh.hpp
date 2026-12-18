@@ -4,8 +4,7 @@
  * @file LteMesh.hpp
  * @brief Higher-level mesh concept over Kaldi vertex and index buffers.
  *
- * Salvaged from `MhLib/Media/GFX/MhMesh.hpp` on the `NewBeginning` branch, which
- * defined abstract `UnindexedMesh`/`IndexedMesh` classes with
+ * An earlier design used abstract `UnindexedMesh`/`IndexedMesh` classes with
  * `getVertexCount()`, `getNativeHandle()`, `ensureSize()`, and
  * `access(std::function<void(void*,size_t)>)` upload callbacks. That design
  * existed because every backend owned its own buffer object; Kaldi already

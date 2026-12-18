@@ -63,10 +63,11 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteLabelAnimation.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
+#include <Lotte/Gui/Core/LteTextMeasureCache.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Lotte/Text/LteTextAttributes.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -167,24 +168,29 @@ struct TextBlock {
 	TextRange selection {};
 	/** @brief Plate colour drawn behind @ref selection. */
 	glm::fvec4 selectionColour { 0.25f, 0.42f, 0.72f, 0.55f };
+	/**
+	 * @brief In-progress composition (IME pre-edit) drawn at @ref compositionOffset.
+	 *
+	 * Empty when the field is not composing. The painter draws it as text with an underline in
+	 * @ref compositionColour and places its cursor at @ref compositionCursor; the buffer itself
+	 * is untouched until the composition commits.
+	 */
+	std::string composition;
+	/** @brief Byte offset in @ref text where @ref composition appears, or @ref NoCaret. */
+	std::size_t compositionOffset = NoCaret;
+	/** @brief Byte offset inside @ref composition of the pre-edit cursor, or @ref NoCaret. */
+	std::size_t compositionCursor = NoCaret;
+	/** @brief Colour of the underline drawn beneath @ref composition. */
+	glm::fvec4 compositionColour { 0.85f, 0.85f, 0.95f, 0.9f };
 };
 
 /** @brief Callback that draws one @ref Lotte::Gui::TextBlock; see the file documentation. */
 using TextPainter = std::function<void(const TextBlock&, GuiRenderer&)>;
 
-/**
- * @brief Callback that measures a line of text without painting it.
- * @param text UTF-8 source text.
- * @param attributes Styling the text would be laid out with.
- * @return Width and height the text occupies, in the same pixels the painter draws in.
- *
- * Layout is the *host's* business, for the same reason painting is: the widget does not own a font,
- * and it must measure with exactly the face and size the painter will draw with or the box it
- * reserves is a guess. A widget that needs to fit text into a box - a column that must ellipsize, a
- * label that would like to size itself - asks the host through this, and a host that has no fonts
- * (a test) simply does not install one.
- */
-using TextMeasurer = std::function<glm::fvec2(const std::string&, const Text::TextAttributes&)>;
+// `TextMeasurer` - the host's measure callback - now lives next to `TextMeasureCache` in
+// `Lotte/Gui/Core/LteTextMeasureCache.hpp`, which this header includes.
+
+
 
 /**
  * @brief A display-only control: a colour, an atlas region, or a line of text.
@@ -326,6 +332,14 @@ public:
 	void setAnimationGraph(std::shared_ptr<LabelAnimationGraph> graph);
 	/** @brief The installed graph, or null. */
 	const std::shared_ptr<LabelAnimationGraph>& animationGraph() const noexcept { return labelGraph; }
+	///@}
+
+	/// @name Accessibility
+	///@{
+	/** @brief Label role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Label role and the text as name. */
+	AccessibleInfo accessibleInfo() const override;
 	///@}
 
 	/// @name Widget

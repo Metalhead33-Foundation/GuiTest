@@ -262,8 +262,15 @@ std::optional<Gfx::MeshData> buildPrimitive(const GltfAsset& asset, std::uint32_
 					*error = std::move(problem);
 				return std::nullopt;
 			}
-			const std::size_t components
+			std::size_t components
 				= Gfx::readAttribute(source, accessorType(accessor), scratchSpan);
+			// glTF allows COLOR_0 to be VEC3; the vertex layout stores RGBA8, so give the missing
+			// fourth component the glTF default alpha of 1 instead of rejecting the whole channel.
+			if (components == 3 && channel >= Gfx::VertexChannel::Colour0
+				&& channel <= Gfx::VertexChannel::Colour3) {
+				scratch[3] = 1.0f;
+				components = 4;
+			}
 			if (components != 0)
 				data.setVertexChannel(index, channel, scratchConst.first(components));
 		}

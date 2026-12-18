@@ -1,8 +1,10 @@
 #include "Lotte/Gui/Controls/LteComboBox.hpp"
+#include "Lotte/Gui/Controls/LteAutoComplete.hpp"
 #include "Lotte/Gui/Core/LteSkinDraw.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <Lotte/Text/LteUtf.hpp>
 
 namespace Lotte {
 namespace Gui {
@@ -113,8 +115,31 @@ void ComboBox::bindCurrentIndex(std::shared_ptr<BindingValue<int>> value)
 		}));
 }
 
+const std::string& ComboBox::currentText() const noexcept
+{
+	if (editableField && style.mode == ComboBoxMode::DropDown && freeTextActive)
+		return freeText;
+	return itemText(current);
+}
+
+void ComboBox::setEditable(bool value) noexcept
+{
+	editableField = value;
+	if (!value)
+		freeTextActive = false;
+}
+
+void ComboBox::setText(std::string value)
+{
+	if (!editableField || style.mode != ComboBoxMode::DropDown)
+		return;
+	freeText = std::move(value);
+	freeTextActive = true;
+}
+
 void ComboBox::applyCurrent(int index)
 {
+	freeTextActive = false;
 	const int clamped = index >= 0 && index < int(listWidget->itemCount()) ? index : -1;
 	if (clamped == current) {
 		return;
@@ -371,6 +396,36 @@ bool ComboBox::keyPress(const KeyEvent& event)
 		// falls back to Escape handling, which it does itself.
 		return false;
 	}
+	if (editableField && style.mode == ComboBoxMode::DropDown) {
+		if (event.code == KeyCode::Backspace) {
+			if (!freeTextActive) {
+				freeText = currentText();
+				freeTextActive = true;
+			}
+			if (!freeText.empty())
+				freeText.pop_back();
+			return true;
+		}
+		if (event.code == KeyCode::Enter && freeTextActive) {
+			textCommitted(this, freeText);
+			return true;
+		}
+		if (event.character >= 32 && !hasModifier(event.modifiers, KeyModifier::Control)
+			&& !hasModifier(event.modifiers, KeyModifier::Alt)) {
+			if (!freeTextActive) {
+				freeText = currentText();
+				freeTextActive = true;
+			}
+			if (event.character < 0x80)
+				freeText.push_back(static_cast<char>(event.character));
+			else
+				freeText += Lotte::Text::encodeUtf8(std::u32string(1, event.character));
+			return true;
+		}
+	}
+	if (typeAheadMode != 0 && event.character != 0 && typeAheadKey(event)) {
+		return true;
+	}
 	const int count = int(listWidget->itemCount());
 	if (count == 0) {
 		return false;
@@ -542,6 +597,118 @@ void ComboBox::iterateOverChildren(const ChildIterator& iterator)
 void ComboBox::iterateOverChildren(const ConstChildIterator& iterator) const
 {
 	(void)iterator;
+}
+
+AccessibleRole ComboBox::accessibleRole() const noexcept
+{
+	return AccessibleRole::ComboBox;
+}
+
+AccessibleInfo ComboBox::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.value = currentText();
+	if (isOpen()) {
+		info.states |= AccessibleStateFlag::Expanded;
+		info.actions.push_back(AccessibleAction::Collapse);
+	} else {
+		info.states |= AccessibleStateFlag::Collapsed;
+		info.actions.push_back(AccessibleAction::Expand);
+	}
+	return info;
+}
+
+bool ComboBox::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)row;
+	(void)column;
+	if (action == AccessibleAction::Expand) {
+		if (!isOpen()) {
+			open();
+		}
+		return true;
+	}
+	if (action == AccessibleAction::Collapse) {
+		if (isOpen()) {
+			close();
+		}
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
+void ComboBox::setAutoCompleteMode(AutoCompleteMode value)
+{
+	typeAheadMode = static_cast<std::uint8_t>(value);
+	typeAheadPrefix.clear();
+}
+
+AutoCompleteMode ComboBox::autoCompleteMode() const noexcept
+{
+	return static_cast<AutoCompleteMode>(typeAheadMode);
+}
+
+void ComboBox::clearTypeAhead() noexcept
+{
+	typeAheadPrefix.clear();
+}
+
+void ComboBox::onFocusChanged(bool value)
+{
+	Widget::onFocusChanged(value);
+	if (!value) {
+		typeAheadPrefix.clear();
+	}
+}
+
+bool ComboBox::typeAheadKey(const KeyEvent& event)
+{
+	// Printable ASCII only: a Control chord must reach the application, and a code point outside
+	// ASCII has no byte representation in the single-character search the items are matched with.
+	if (event.character < 0x20 || event.character > 0x7f) {
+		return false;
+	}
+	if (hasModifier(event.modifiers, KeyModifier::Control) || hasModifier(event.modifiers, KeyModifier::Alt)) {
+		return false;
+	}
+	const int count = int(listWidget->itemCount());
+	if (count == 0) {
+		return false;
+	}
+	const char typed = static_cast<char>(event.character);
+	// A repeated single character cycles through the items that start with it, the way a desktop
+	// list does; typing further characters narrows the search instead.
+	const bool cycle = typeAheadPrefix.size() == 1 && typeAheadPrefix[0] == typed;
+	std::string candidate = cycle ? typeAheadPrefix : typeAheadPrefix + typed;
+	const int start = cycle ? (current < 0 ? 0 : (current + 1) % count) : 0;
+	int found = -1;
+	for (int step = 0; step < count; ++step) {
+		const int index = (start + step) % count;
+		if (completionHasPrefix(listWidget->itemText(index), candidate, false)) {
+			found = index;
+			break;
+		}
+	}
+	if (found < 0 && !cycle && candidate.size() > 1) {
+		// "zx" with no match starts a fresh "x" search rather than leaving the buffer stuck.
+		candidate = std::string(1, typed);
+		for (int index = 0; index < count; ++index) {
+			if (completionHasPrefix(listWidget->itemText(index), candidate, false)) {
+				found = index;
+				break;
+			}
+		}
+	}
+	if (found < 0) {
+		typeAheadPrefix.clear();
+		// The key belonged to the search even when nothing matched; it must not fall through as
+		// an unhandled printable key.
+		return true;
+	}
+	typeAheadPrefix = candidate;
+	applyCurrent(found);
+	return true;
 }
 
 } // namespace Gui

@@ -1,5 +1,6 @@
 #include "ThemeDemo.hpp"
 #include <Lotte/Gui/Core/LteThemeCss.hpp>
+#include "GuiAtlasJson.hpp"
 #include "ThemeJson.hpp"
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteSurfaceCanvas.hpp>
@@ -75,6 +76,21 @@ ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
 	for (const Lotte::Gui::ThemeAtlasDefinition& entry : parsed.definition.atlases) {
 		if (entry.source != Lotte::Gui::ThemeAtlasSource::Procedural) continue;
 		Lotte::Procedural::GuiAtlasSettings settings = atlasSettingsFor(entry);
+		if (!entry.cachePath.empty()) {
+			LoadedGuiAtlas cached = loadGuiAtlasFiles(io, entry.cachePath + ".png",
+				entry.cachePath + ".json");
+			if (cached.ok && cached.manifestLoaded) {
+				load.atlas = std::make_shared<Lotte::Procedural::GuiAtlas>(
+					std::move(cached.atlas));
+				load.borderWidth = settings.bevelWidth;
+				return load;
+			}
+			if (problems != nullptr) {
+				problems->push_back("atlas '" + entry.alias + "' cache miss at '" +
+					entry.cachePath + "'");
+				problems->insert(problems->end(), cached.problems.begin(), cached.problems.end());
+			}
+		}
 		auto built = std::make_shared<Lotte::Procedural::GuiAtlas>(
 			Lotte::Procedural::buildGuiAtlas(settings));
 		if (built->image.getDimensions().width == 0 ||
@@ -92,7 +108,7 @@ ThemeAtlasLoad loadThemeAtlas(Elv::Io::System& io, const std::string& themePath,
 }
 
 int runThemeDemo(Elv::Io::System& io, const std::string& themePath,
-const std::string& outputDirectory)
+const std::string& outputDirectory, const Lotte::Gui::ThemeAppearance& appearance)
 {
 	std::error_code directoryError;
 	std::filesystem::create_directories(outputDirectory, directoryError);
@@ -106,7 +122,7 @@ const std::string& outputDirectory)
 		std::printf("theme demo: '%s' is empty or could not be read\n", themePath.c_str());
 		return 1;
 	}
-	const ThemeParseResult parsed = parseThemeJson(text);
+	ThemeParseResult parsed = parseThemeJson(text);
 	std::size_t elementCount = 0;
 	for (const auto& element : parsed.definition.elements) {
 		if (element.has_value()) ++elementCount;
@@ -117,6 +133,13 @@ const std::string& outputDirectory)
 		std::printf("  problem: %s\n", problem.c_str());
 	}
 	if (!parsed.ok) return 1;
+
+	// The appearance wraps the built theme below, so the styles CSS resolved are what gets
+	// repaired; the contrast table printed at the end is the headless acceptance check.
+	const Lotte::Gui::ThemeAppearance resolvedAppearance =
+		Lotte::Gui::resolveThemeAppearance(appearance, Lotte::Gui::SystemThemePreference {});
+	std::printf("appearance: %s%s\n", Lotte::Gui::themeColorModeName(resolvedAppearance.mode),
+		resolvedAppearance.highContrast ? ", high contrast" : "");
 
 	// Generate every procedural atlas and remember what was produced, so the resolver
 	// below can answer alias queries with a size even without a GPU.
@@ -145,6 +168,33 @@ const std::string& outputDirectory)
 			std::printf("atlas '%s': could not open '%s' for writing\n", atlas.alias.c_str(),
 			outputPath.c_str());
 		}
+		std::vector<std::string> manifestProblems;
+		const std::string manifestJson = guiAtlasManifestJson(*built, atlas, &manifestProblems,
+			parsed.hasRecipe ? &parsed.recipe : nullptr);
+		const std::string manifestPath = outputDirectory + "/" + atlas.alias + ".json";
+		std::string manifestError;
+		if (writeGuiAtlasManifestFile(manifestPath, manifestJson, manifestError)) {
+			std::printf("  manifest -> %s\n", manifestPath.c_str());
+		} else {
+			std::printf("  manifest: %s\n", manifestError.c_str());
+		}
+		for (const std::string& problem : manifestProblems) {
+			std::printf("  manifest problem: %s\n", problem.c_str());
+		}
+		const GuiAtlasManifestParseResult roundTrip = parseGuiAtlasManifest(manifestJson);
+		bool roundTripOk = roundTrip.ok && roundTrip.parts.size() == built->parts.size();
+		for (std::size_t index = 0; roundTripOk && index < built->parts.size(); ++index) {
+			const Lotte::Procedural::GuiAtlasRect& before = built->parts[index];
+			const Lotte::Procedural::GuiAtlasRect& after = roundTrip.parts[index];
+			roundTripOk = after.part == before.part && after.x == before.x && after.y == before.y
+				&& after.width == before.width && after.height == before.height
+				&& after.slice.left == before.slice.left && after.slice.top == before.slice.top
+				&& after.slice.right == before.slice.right && after.slice.bottom == before.slice.bottom;
+		}
+		if (!roundTripOk) {
+			std::printf("  manifest round-trip failed (%zu/%zu part(s))\n",
+				roundTrip.parts.size(), built->parts.size());
+		}
 		for (const Lotte::Procedural::GuiAtlasRect& rect : built->parts) {
 			std::printf("  %-16s %4u %4u %4u %4u\n",
 			Lotte::Procedural::guiAtlasPartName(rect.part), rect.x, rect.y,
@@ -155,7 +205,7 @@ const std::string& outputDirectory)
 
 	// Hand the theme a resolver over the generated atlases. The texture handle is a
 	// stand-in (1): this demo has no Kaldi device, it only proves the data path.
-	Lotte::Gui::DefinitionTheme theme(
+	Lotte::Gui::DefinitionTheme baseTheme(
 	parsed.definition, [&generated](std::string_view alias) -> std::optional<Lotte::Gui::ThemeAtlasBinding> {
 		const auto found = generated.find(std::string(alias));
 		if (found == generated.end()) return std::nullopt;
@@ -179,8 +229,24 @@ const std::string& outputDirectory)
 			result.height = rect->height;
 			return result;
 		};
+		binding.partTransform = [manifest](Lotte::Procedural::GuiAtlasPart part)
+			-> std::optional<Lotte::Gui::ThemePartTransform> {
+			const Lotte::Procedural::GuiAtlasRect* rect = manifest->find(part);
+			if (rect == nullptr) return std::nullopt;
+			Lotte::Gui::ThemePartTransform transform;
+			transform.flipHorizontal = rect->flipHorizontal;
+			transform.flipVertical = rect->flipVertical;
+			transform.tileHorizontal = rect->tileHorizontal;
+			transform.tileVertical = rect->tileVertical;
+			transform.sliceMirrorHorizontal = rect->sliceMirrorHorizontal;
+			transform.sliceMirrorVertical = rect->sliceMirrorVertical;
+			return transform;
+		};
 		return binding;
 	});
+	// The appearance is applied on top of the finished theme, so the repaired colours are the ones
+	// the queries below (and any widget) see.
+	Lotte::Gui::AppearanceTheme theme(baseTheme, resolvedAppearance);
 
 	// Prove the definition answers the interface questions the renderer will ask.
 	const Lotte::Gui::WidgetState states[2] = { 0, 0x7u };
@@ -201,6 +267,11 @@ const std::string& outputDirectory)
 	};
 	const Lotte::Gui::ThemeTextRole roles[] = { Lotte::Gui::ThemeTextRole::Heading,
 											   Lotte::Gui::ThemeTextRole::Label };
+	const Lotte::Gui::ThemeColourTokens tokens = theme.colourTokens();
+	// Classic asserts no surface, so the ratios against the scheme tokens are only meaningful in
+	// the modes that measure against them.
+	const bool assertedSurface = resolvedAppearance.highContrast
+		|| resolvedAppearance.mode == Lotte::Gui::ThemeColorMode::Dark;
 	for (const Lotte::Gui::ThemeTextRole role : roles) {
 		const Lotte::Text::TextAttributes style = theme.textStyle(role, 0u);
 		std::printf("  text role %-10s: %5.1f px  weight %4u  #%02x%02x%02x%s%s\n",
@@ -208,6 +279,13 @@ const std::string& outputDirectory)
 					unsigned(style.effectiveWeight()), channel(style.colour.r),
 					channel(style.colour.g), channel(style.colour.b),
 					style.italic ? " italic" : "", style.underline ? " underlined" : "");
+		if (assertedSurface) {
+			std::printf("    contrast: %.2f:1 on background, %.2f:1 on surface\n",
+						double(Lotte::Gui::contrastRatio(style.colour, tokens.background)),
+						double(Lotte::Gui::contrastRatio(style.colour, tokens.surface)));
+		} else {
+			std::printf("    contrast: not measured (classic keeps the theme as authored)\n");
+		}
 	}
 
 	// The icon catalogue can wear this same theme: the palette is read out of the atlas the

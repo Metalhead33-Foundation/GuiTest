@@ -8,6 +8,7 @@
  */
 
 #include <Lotte/LotteLib.hpp>
+#include <Elvavena/Util/Core/ElvStringUtil.hpp>
 #include <Elvavena/Io/ElvDataStream.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -104,12 +105,8 @@ using ImageFormatTag = std::array<char, ImageFormatLength>;
 inline void setImageFormatTag(ImageFormatTag& tag, std::string_view format)
 {
 	tag.fill('\0');
-	std::size_t begin = 0;
-	std::size_t end = format.size();
-	while (begin < end && std::isspace(static_cast<unsigned char>(format[begin]))) ++begin;
-	while (end > begin && std::isspace(static_cast<unsigned char>(format[end - 1]))) --end;
-
-	const std::size_t length = std::min(end - begin, ImageFormatLength - 1);
+	const std::string_view trimmed = Elv::Util::trim(format);
+	const std::size_t length = std::min(trimmed.size(), ImageFormatLength - 1);
 	if (length == 0) {
 		tag[0] = 'P';
 		tag[1] = 'N';
@@ -117,7 +114,7 @@ inline void setImageFormatTag(ImageFormatTag& tag, std::string_view format)
 		return;
 	}
 	for (std::size_t i = 0; i < length; ++i)
-		tag[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(format[begin + i])));
+		tag[i] = Elv::Util::asciiUpperChar(trimmed[i]);
 }
 
 /**
@@ -168,6 +165,21 @@ using PerCharacterKerning = std::unordered_map<std::uint32_t, glm::fvec2>;
 
 /** @brief Sparse kerning table keyed first by the first Unicode code point. */
 using KerningMap = std::unordered_map<std::uint32_t, PerCharacterKerning>;
+
+/**
+ * @brief One ligature substitution rule for a preprocessed face.
+ *
+ * The rule is a code-point sequence mapped to another code-point sequence whose
+ * glyphs must exist in the face. It is a runtime table because FontPacker's WODF
+ * format has no OpenType GSUB section; hosts can install tables for faces whose
+ * ligature glyphs are already present in the atlas.
+ */
+struct LigatureRule {
+	/** @brief Input code points to match, longest rules first when installed. */
+	std::u32string sequence;
+	/** @brief Replacement code points placed as glyphs. */
+	std::u32string replacement;
+};
 
 /** @brief Offset table entry used internally by the FontPacker binary format. */
 struct GlyphTOCEntry {
@@ -315,6 +327,8 @@ struct PreprocessedFontFace {
 	float midpointAdjustment = 1.0f;
 	/** @brief Sparse font kerning table keyed as first code point, second code point, offset. */
 	KerningMap kerning;
+	/** @brief Optional runtime ligature substitutions; empty means no substitution. */
+	std::vector<LigatureRule> ligatures;
 	/** @brief Stored glyph payloads keyed by Unicode code point. */
 	std::unordered_map<std::uint32_t, StoredCharacter> glyphs;
 

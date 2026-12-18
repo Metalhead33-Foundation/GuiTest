@@ -4,10 +4,9 @@
  * @file LteWidget.hpp
  * @brief Abstract widget base: state flags, geometry, visibility and signals.
  *
- * Salvaged from `GUI/MhWidget.{hpp,cpp}` on the `GuiTest-legacy2` tree. The class
- * had the right responsibilities - a bitmask of interaction states, a rectangle,
- * a hidden flag and two change notifications - but its implementation had three
- * problems that are fixed here:
+ * The class has four responsibilities - a bitmask of interaction states, a
+ * rectangle, a hidden flag and two change notifications - and its implementation
+ * fixes three problems the earlier one had:
  *
  * - `sigslot::signal` was used for the notifications. Lotte already has
  *   @ref Elv::Util::Signal, so the dependency is gone and listeners can use
@@ -31,14 +30,18 @@
  * class.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/Access/LteAccessible.hpp>
+#include <Lotte/Gui/Core/LteDataObject.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderable.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteLayout.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -294,6 +297,18 @@ public:
 	 * to opt in, the way a new control does when it is not given the selectable style.
 	 */
 	virtual bool selectable() const noexcept { return false; }
+	/**
+	 * @brief The widget that should receive focus for a press at @p point (widget-local).
+	 *
+	 * A leaf returns itself when it is selectable. A composite overrides this to find the deepest
+	 * focusable child under the pointer, which is what lets a `TextInput` inside a script-composed
+	 * widget take a mouse click without the scene knowing the composition.
+	 */
+	virtual Widget* focusTargetAt(const glm::fvec2& point)
+	{
+		(void)point;
+		return selectable() ? this : nullptr;
+	}
 	/** @brief Whether Tab stops here. A non-stop widget stays selectable, it is just stepped over. */
 	bool tabStop() const noexcept { return tabStop_; }
 	/** @brief Sets whether Tab stops here. */
@@ -328,6 +343,25 @@ public:
 	void setToolTipTitle(std::string title) { toolTipTitleText = std::move(title); }
 	/** @brief The title line of the hint, or an empty string. */
 	const std::string& toolTipTitle() const noexcept { return toolTipTitleText; }
+	///@name Validation state
+	///@{
+	/**
+	 * @brief Sets the validation error message this widget carries, or clears it with empty text.
+	 *
+	 * The widget owns the message because three consumers read the same fact: the error
+	 * decoration an `ErrorProvider` draws, the tooltip that replaces the hint while the widget is
+	 * invalid, and the accessibility tree (`Invalid` state plus `errorText`). Writing it here
+	 * keeps one copy that cannot disagree with itself. A message set by a widget's own editing
+	 * rules (a grid's refused commit) is reported the same way.
+	 */
+	void setErrorText(std::string text) { errorTextValue = std::move(text); }
+	/** @brief Clears the validation error message. */
+	void clearErrorText() { errorTextValue.clear(); }
+	/** @brief The current validation error message, or an empty string. */
+	const std::string& errorText() const noexcept { return errorTextValue; }
+	/** @brief True when the widget currently holds a validation error. */
+	bool hasError() const noexcept { return !errorTextValue.empty(); }
+	///@}
 	/**
 	 * @brief Keeps the hint on screen while the pointer rests, ignoring the auto-pop timer.
 	 * @param value True for a hint that never fades on its own.
@@ -392,6 +426,46 @@ public:
 	}
 	///@}
 
+	///@name Accessibility
+	///@{
+	/**
+	 * @brief The accessible role a control of this class reports.
+	 *
+	 * Unknown by default: a widget that has not been given an accessibility model still appears in
+	 * the tree, it just says nothing about what it is. See `LteAccessible.hpp` for the vocabulary.
+	 */
+	virtual AccessibleRole accessibleRole() const noexcept { return AccessibleRole::Unknown; }
+	/**
+	 * @brief What this widget reports about itself to an assistive technology.
+	 *
+	 * The base fills the role, the tooltip as description and the states the widget already
+	 * knows: Enabled (a non-selectable widget has no disabled state, so it always is), Focused
+	 * from @ref hasFocus, Focusable from @ref selectable() and Hidden from @ref hidden. A
+	 * control overrides this to add its name, value, extra states and the actions it accepts.
+	 */
+	virtual AccessibleInfo accessibleInfo() const;
+	/**
+	 * @brief Appends this widget's item children to an accessible tree node.
+	 *
+	 * Item children are model entries that are not widgets: a list row, a tree row, a grid cell.
+	 * The base appends nothing; a control that owns items overrides it and uses
+	 * @ref AccessibleNodeRef with a row and/or column.
+	 */
+	virtual void appendAccessibleChildren(std::vector<AccessibleNode>& out) const { (void)out; }
+	/**
+	 * @brief Performs an accessibility action on this widget or one of its items.
+	 * @param action The action requested.
+	 * @param row Item row for an item node, or `-1` for the widget itself.
+	 * @param column Item column for a cell node, or `-1`.
+	 * @return True when the widget did the action.
+	 *
+	 * The base answers @ref AccessibleAction::Activate by calling @ref activate();
+	 * @ref AccessibleAction::SetFocus is routed by @ref AccessibilitySession through the focus
+	 * router, so no widget needs to implement it.
+	 */
+	virtual bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1);
+	///@}
+
 	/**
 	 * @brief Modifiers the scene saw held when it delivered the last pointer event.
 	 *
@@ -443,6 +517,43 @@ public:
 		(void)offset;
 		return false;
 	}
+
+	///@name Drag and drop
+	///@{
+	/**
+	 * @brief A drag entered this widget: return the effects it accepts at @p point.
+	 * @param data Payload being dragged.
+	 * @param point Pointer position relative to @ref topLeft(), like `onClick`'s offset.
+	 *
+	 * Called by @ref Lotte::Gui::DragDropManager::dragMove when the pointer moves onto this widget.
+	 * Returning zero refuses the drag (nothing is highlighted, the hover effect is none).
+	 */
+	virtual DropEffects dragEnter(const DataObject& data, const glm::fvec2& point)
+	{
+		(void)data;
+		(void)point;
+		return 0;
+	}
+	/** @brief The drag moved inside this widget: return the effects it still accepts at @p point. */
+	virtual DropEffects dragOver(const DataObject& data, const glm::fvec2& point)
+	{
+		(void)data;
+		(void)point;
+		return 0;
+	}
+	/** @brief The drag left this widget, was cancelled, or its drop was refused. */
+	virtual void dragLeave() {}
+	/**
+	 * @brief The drag was dropped on this widget: perform the drop and return what was done.
+	 * @return The effect performed; zero refuses the drop (the manager treats it as cancelled).
+	 */
+	virtual DropEffects drop(const DataObject& data, const glm::fvec2& point)
+	{
+		(void)data;
+		(void)point;
+		return 0;
+	}
+	///@}
 
 	/**
 	 * @brief Delivers a key press to the widget.
@@ -523,6 +634,8 @@ private:
 	std::string toolTipText;
 	/** @brief The title line of the hint. */
 	std::string toolTipTitleText;
+	/** @brief Validation error message; see @ref setErrorText. */
+	std::string errorTextValue;
 	/** @brief Whether the hint ignores the auto-pop timer. */
 	bool toolTipAlways = false;
 	/** @brief The small mark beside the hint's title. */

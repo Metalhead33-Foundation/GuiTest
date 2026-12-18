@@ -1,0 +1,367 @@
+/**
+ * @file ShadowMapTests.cpp
+ * @brief The directional shadow map's CPU projection/PCF and its depth-only command stream.
+ */
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteShadowMap.hpp>
+#include <Lotte/GFX/LteShadowStability.hpp>
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+using namespace Lotte::Gfx;
+using Lotte::CommandBuffer;
+
+std::vector<Kld::GfxOp> writeOps(CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+std::size_t findOp(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	const auto found = std::find_if(ops.begin(), ops.end(),
+		[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; });
+	return static_cast<std::size_t>(std::distance(ops.begin(), found));
+}
+
+MeshData triangle()
+{
+	MeshData mesh { VertexLayoutBuilder {}.with(VertexChannel::Position).build() };
+	const float points[3][3] { { -1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, -1.0f },
+							   { 0.0f, 0.0f, 1.0f } };
+	for (const auto& point : points) {
+		const std::uint32_t vertex = mesh.pushVertex();
+		REQUIRE(mesh.setVertexChannel(vertex, VertexChannel::Position, point));
+	}
+	mesh.openSubmesh();
+	const std::uint32_t indices[3] { 0, 1, 2 };
+	mesh.appendIndices(indices);
+	mesh.closeSubmesh();
+	return mesh;
+}
+
+Pipeline shadowPipeline(const VertexLayout& layout)
+{
+	const auto& vertex = Lotte::Gfx::embeddedShader("shadow.vert");
+	const auto& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
+} // namespace
+
+TEST_CASE("A directional shadow map projects and filters a depth image", "[shadow][lotte]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.centre = glm::fvec3(0.0f);
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+	DirectionalShadowMap map(description);
+	REQUIRE(map.resolution() == 4u);
+	CHECK(map.depths().size() == 16u);
+
+	const glm::fvec4 centre = map.shadowCoordinate(glm::fvec3(0.0f));
+	CHECK(centre.x == Catch::Approx(0.5f));
+	CHECK(centre.y == Catch::Approx(0.5f));
+	CHECK(centre.z == Catch::Approx(0.5f).margin(0.01f));
+	CHECK(map.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(1.0f));
+
+	for (std::uint32_t y = 0; y < 4; ++y) {
+		for (std::uint32_t x = 0; x < 4; ++x) {
+			map.setDepth(x, y, 0.2f);
+		}
+	}
+	CHECK(map.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(0.0f));
+	CHECK(map.visibility(glm::fvec3(1000.0f), 1.0f) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("A directional shadow camera sits on the light side of its centre", "[shadow][direction]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.lightDirection = glm::fvec3(0.0f, 1.0f, 0.0f);
+	description.centre = glm::fvec3(0.0f);
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+	DirectionalShadowMap map(description);
+
+	const glm::fvec4 centre = map.shadowCoordinate(glm::fvec3(0.0f));
+	const glm::fvec4 towardsLight = map.shadowCoordinate(glm::fvec3(0.0f, 5.0f, 0.0f));
+	const glm::fvec4 awayFromLight = map.shadowCoordinate(glm::fvec3(0.0f, -5.0f, 0.0f));
+	// A caster towards the light is nearer the light camera, so its normalized depth is smaller.
+	CHECK(towardsLight.z < centre.z);
+	CHECK(awayFromLight.z > centre.z);
+	// The map's depth is the canonical Lotte `[0, 1]` (`RH_ZO`) form, not OpenGL's `[-1, 1]`:
+	// the GL backend rewrites clip Z in the vertex stage, so a `glm::ortho` matrix would be
+	// double-rewritten and make the interior read as shadowed.
+	const glm::fvec4 nearPlane = map.shadowCoordinate(glm::fvec3(0.0f, 19.9f, 0.0f));
+	const glm::fvec4 farPlane = map.shadowCoordinate(glm::fvec3(0.0f, -20.0f, 0.0f));
+	CHECK(centre.z >= 0.0f);
+	CHECK(centre.z <= 1.0f);
+	CHECK(nearPlane.z >= 0.0f);
+	CHECK(nearPlane.z < 0.01f);
+	CHECK(farPlane.z > 0.99f);
+	CHECK(farPlane.z <= 1.0f);
+
+	// Fill the map with that caster depth: the centre receiver must be shadowed.
+	for (std::uint32_t y = 0; y < description.resolution; ++y) {
+		for (std::uint32_t x = 0; x < description.resolution; ++x) {
+			map.setDepth(x, y, towardsLight.z);
+		}
+	}
+	CHECK(map.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A point shadow map writes six face cameras into the frame block",
+		"[shadow][point]")
+{
+	PointShadowMap map;
+	CHECK_FALSE(map.isValid());
+	PointShadowMapDescription description;
+	description.resolution = 512;
+	description.position = glm::vec3(1.0f, 2.0f, 3.0f);
+	description.range = 10.0f;
+	map.configure(description);
+	REQUIRE(map.isValid());
+
+	FrameUniforms frame;
+	map.applyTo(frame, 4u);
+	CHECK(frame.pointShadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.pointShadowParameters.y == Catch::Approx(1.0f / 512.0f));
+	CHECK(frame.pointShadowParameters.w == Catch::Approx(4.0f));
+	for (std::size_t face = 0; face < 6; ++face) {
+		CHECK(frame.pointViewProjection[face] == map.viewProjection(face));
+		CHECK(frame.pointViewProjection[face] != glm::mat4(1.0f));
+	}
+	// Opposite faces look in opposite directions: a point in front of +X must project in front of
+	// the +X camera and behind the -X camera.
+	const glm::vec4 world(description.position.x + 4.0f, description.position.y,
+		description.position.z, 1.0f);
+	const glm::vec4 positive = frame.pointViewProjection[0] * world;
+	const glm::vec4 negative = frame.pointViewProjection[1] * world;
+	CHECK(positive.w > 0.0f);
+	CHECK(negative.w < 0.0f);
+}
+
+TEST_CASE("A spot shadow map writes its perspective camera into the frame block", "[shadow][lotte]")
+{
+	SpotShadowMapDescription description;
+	description.resolution = 8;
+	description.position = glm::fvec3(0.0f, 2.0f, 0.0f);
+	description.direction = glm::fvec3(0.0f, -1.0f, 0.0f);
+	description.outerConeCosine = 0.5f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 20.0f;
+	description.normalBias = 0.002f;
+	SpotShadowMap map;
+	map.configure(description);
+	REQUIRE(map.isValid());
+	FrameUniforms frame;
+	map.applyTo(frame, 4u);
+	CHECK(frame.spotViewProjection == map.lightViewProjection());
+	CHECK(frame.spotShadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.spotShadowParameters.y == Catch::Approx(0.125f));
+	CHECK(frame.spotShadowParameters.z == Catch::Approx(0.002f));
+	CHECK(frame.spotShadowParameters.w == Catch::Approx(4.0f));
+}
+
+TEST_CASE("The shadow pass records a depth-only draw", "[shadow][lotte]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const MeshData mesh = triangle();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+
+	ShadowPass pass = ShadowPass::create(factory, shadowPipeline(mesh.vertexLayout()));
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 32;
+	targetDescription.height = 32;
+	targetDescription.depth = true;
+	const RenderTarget target = RenderTarget::create(factory, targetDescription);
+	REQUIRE(target.isValid());
+
+	pass.record(target, glm::mat4(1.0f), view, range);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	const std::size_t pipeline = findOp(ops, Kld::Opcode::BindPipeline);
+	const std::size_t uniform = findOp(ops, Kld::Opcode::BindUniformBuffer);
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(begin < ops.size());
+	REQUIRE(pipeline < ops.size());
+	REQUIRE(uniform < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(begin < pipeline);
+	CHECK(pipeline < uniform);
+	CHECK(uniform < draw);
+}
+
+TEST_CASE("The frame block carries the map's camera, texel size and biases", "[shadow][lotte]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0025f;
+	description.slopeBias = 0.01f;
+	DirectionalShadowMap map(description);
+
+	FrameUniforms frame;
+	map.applyTo(frame);
+	CHECK(frame.lightViewProjection == map.lightViewProjection());
+	CHECK(frame.shadowParameters.x == Catch::Approx(1.0f));
+	CHECK(frame.shadowParameters.y == Catch::Approx(0.25f));
+	CHECK(frame.shadowParameters.z == Catch::Approx(0.0025f));
+	CHECK(frame.shadowParameters.w == Catch::Approx(0.01f));
+	// A cascade index writes the corresponding matrix field, leaving the others alone.
+	const glm::mat4 first = frame.lightViewProjection;
+	map.applyTo(frame, 2u);
+	CHECK(frame.lightViewProjection == first);
+	CHECK(frame.lightViewProjection2 == map.lightViewProjection());
+	// Nothing else in the block moved: the map fills the shadow half of the frame, not the frame.
+	CHECK(frame.lightColour == glm::fvec4(1.0f, 1.0f, 1.0f, 0.0f));
+	CHECK(frame.viewProjection == glm::mat4(1.0f));
+
+	// A map that was never configured is not a lookup, and the shader's enable flag says so.
+	FrameUniforms blank;
+	DirectionalShadowMap empty;
+	empty.applyTo(blank);
+	CHECK(blank.shadowParameters.x == Catch::Approx(0.0f));
+}
+
+TEST_CASE("The reference visibility is what the shader transcribes", "[shadow][lotte]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+
+	// A caster in front of the receiver: every texel at 0.2 is nearer the light than the centre's
+	// depth, so the whole bilinear tap is occluded and the answer is exactly zero.
+	DirectionalShadowMap occluded(description);
+	for (std::uint32_t y = 0; y < description.resolution; ++y) {
+		for (std::uint32_t x = 0; x < description.resolution; ++x) {
+			occluded.setDepth(x, y, 0.2f);
+		}
+	}
+	CHECK(occluded.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(0.0f));
+	// The same map with the receiver in front of the caster is fully lit.
+	DirectionalShadowMap clear(description);
+	for (std::uint32_t y = 0; y < description.resolution; ++y) {
+		for (std::uint32_t x = 0; x < description.resolution; ++x) {
+			clear.setDepth(x, y, 0.9f);
+		}
+	}
+	CHECK(clear.visibility(glm::fvec3(0.0f), 1.0f) == Catch::Approx(1.0f));
+
+	// A single occluded texel takes only its bilinear weight, which is what makes the filter a
+	// fraction rather than a switch - the property the shader's bilinear 2x2 loop reproduces.
+	// Texel (1, 1) is one of the four texels around the origin receiver's half-texel position
+	// (weight 1/4), so it is the one to occlude.
+	DirectionalShadowMap single(description);
+	single.setDepth(1, 1, 0.1f);
+	const float coverage = single.visibility(glm::fvec3(0.0f), 1.0f);
+	CHECK(coverage < 1.0f);
+	CHECK(coverage == Catch::Approx(0.75f));
+}
+
+TEST_CASE("PCSS and VSM shadow quality tiers filter a depth map", "[shadow][pcss][vsm]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 16;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+	DirectionalShadowMap map(description);
+	const glm::vec3 receiver(0.0f);
+	const float receiverDepth = map.shadowCoordinate(receiver).z;
+	for (std::uint32_t y = 0; y < description.resolution; ++y)
+		for (std::uint32_t x = 0; x < description.resolution; ++x)
+			map.setDepth(x, y, receiverDepth - 0.1f);
+	CHECK(map.visibility(receiver, 1.0f) < 1.0f);
+	PcssSettings pcss;
+	pcss.blockerSearchRadius = 0.08f;
+	pcss.samples = 16u;
+	CHECK(map.visibilityPcss(receiver, 1.0f, pcss) == Catch::Approx(0.0f).margin(1e-3f));
+	VsmSettings vsm;
+	CHECK(map.visibilityVsm(receiver, 1.0f, vsm) < 0.1f);
+	map.clear();
+	CHECK(map.visibilityPcss(receiver, 1.0f, pcss) == Catch::Approx(1.0f));
+	CHECK(map.visibilityVsm(receiver, 1.0f, vsm) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("Shadow stability measures coverage and edge flicker over time", "[shadow][stability]")
+{
+	constexpr std::uint32_t width = 8;
+	constexpr std::uint32_t height = 4;
+	const std::size_t pixelCount = width * height;
+	std::vector<float> staticFrame(pixelCount, 0.8f);
+	for (std::uint32_t y = 0; y < height; ++y) {
+		for (std::uint32_t x = 0; x < width / 2; ++x)
+			staticFrame[std::size_t(y) * width + x] = 0.1f;
+	}
+	const std::vector<float> staticFrames[] { staticFrame, staticFrame, staticFrame };
+	const std::vector<std::span<const float>> staticSpans {
+		staticFrames[0], staticFrames[1], staticFrames[2]
+	};
+	const ShadowStabilityMetrics still =
+		measureShadowStability(staticSpans, width, height);
+	CHECK(still.frameCount == 3);
+	CHECK(still.minCoverage == Catch::Approx(0.5));
+	CHECK(still.maxCoverage == Catch::Approx(0.5));
+	CHECK(still.meanCoverage == Catch::Approx(0.5));
+	CHECK(still.edgeFlickerPixels == 0);
+	CHECK(still.meanTemporalRange == Catch::Approx(0.0));
+
+	// A boundary pixel that toggles between lit and shadowed while its neighbour is lit is a
+	// flickering edge pixel; the total coverage changes with it.
+	std::vector<float> frameA = staticFrame;
+	std::vector<float> frameB = staticFrame;
+	const std::size_t boundary = std::size_t(1) * width + (width / 2 - 1);
+	frameA[boundary] = 0.1f;
+	frameB[boundary] = 0.8f;
+	const std::vector<float> flickerFrames[] { frameA, frameB, frameA, frameB };
+	const std::vector<std::span<const float>> flickerSpans {
+		flickerFrames[0], flickerFrames[1], flickerFrames[2], flickerFrames[3]
+	};
+	const ShadowStabilityMetrics flickering =
+		measureShadowStability(flickerSpans, width, height);
+	CHECK(flickering.edgeFlickerPixels >= 1);
+	CHECK(flickering.edgeFlickerArea > 0.0);
+	CHECK(flickering.maxCoverage > flickering.minCoverage);
+	CHECK(flickering.meanTemporalRange > 0.0);
+
+	// Unusable input is reported as zero rather than read past the frame.
+	const std::vector<std::span<const float>> truncated { std::span<const float>(frameA.data(), 4) };
+	CHECK(measureShadowStability(truncated, width, height).frameCount == 0);
+}
+

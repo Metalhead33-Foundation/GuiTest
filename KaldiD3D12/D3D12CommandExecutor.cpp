@@ -8,6 +8,7 @@
  */
 #include "D3D12AbiShim.hpp"
 #include "D3D12CommandExecutor.hpp"
+#include "D3D12Modern.hpp"
 #include <D3DShaderCompiler.hpp>
 #include <Kaldi/KldDispatch.hpp>
 #include <algorithm>
@@ -240,6 +241,18 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options,
 							 sizeof(options)))) {
 			rasterizerOrderedViews_ = options.ROVsSupported == TRUE;
+			tiledResourcesTier_ = static_cast<std::uint32_t>(options.TiledResourcesTier);
+		}
+		D3D12::modern::FeatureDataOptions6 options6 {};
+		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options6,
+							 sizeof(options6)))) {
+			variableShadingRateTier_ = options6.VariableShadingRateTier;
+			additionalShadingRates_ = options6.AdditionalShadingRatesSupported == TRUE;
+		}
+		D3D12::modern::FeatureDataOptions7 options7 {};
+		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7,
+							 sizeof(options7)))) {
+			meshShaderTier_ = options7.MeshShaderTier;
 		}
 	}
 	vertexBindings_.resize(std::max<std::uint32_t>(capabilities_.maxVertexBuffers, 16));
@@ -303,16 +316,24 @@ void CommandExecutor::releaseAll() noexcept
 		release(entry.second.resource);
 	}
 	for (auto& entry : textures_) {
-		releaseTexture(entry.second);
+		release(entry.second.resource);
+		for (auto& heap : entry.second.tileHeaps) {
+			release(heap.second);
+		}
+		entry.second.tileHeaps.clear();
 	}
 	for (auto& entry : images_) {
-		releaseTexture(entry.second);
+		release(entry.second.resource);
+		for (auto& heap : entry.second.tileHeaps) {
+			release(heap.second);
+		}
+		entry.second.tileHeaps.clear();
 	}
 	for (auto& entry : pipelines_) {
-		releasePipeline(entry.second);
+		releasePipelineNow(entry.second);
 	}
 	for (auto& entry : computePipelines_) {
-		releasePipeline(entry.second);
+		releasePipelineNow(entry.second);
 	}
 	for (auto& entry : fences_) {
 		release(entry.second.fence);
@@ -337,7 +358,9 @@ void CommandExecutor::releaseAll() noexcept
 	}
 	release(depthStencilHeap_);
 	release(renderTargetHeap_);
+	release(mipPipeline_);
 	release(rootSignature_);
+	releaseRetiredAll();
 	buffers_.clear();
 	textures_.clear();
 	images_.clear();
@@ -354,6 +377,34 @@ void CommandExecutor::releaseAll() noexcept
 	boundFramebuffer_ = Kld::DefaultFramebuffer;
 	recording_ = false;
 	frameOpen_ = false;
+}
+
+void CommandExecutor::drainRetired() noexcept
+{
+	if (retired_.empty() || recording_) {
+		return;
+	}
+	for (std::size_t index = 0; index < frames_.size(); ++index) {
+		const FrameSlot& frame = frames_[index];
+		if (frame.fenceValue == 0) {
+			continue;
+		}
+		ID3D12Fence* frameFence = frameFences_[index];
+		if (frameFence != nullptr && frameFence->GetCompletedValue() < frame.fenceValue) {
+			return;
+		}
+	}
+	releaseRetiredAll();
+}
+
+void CommandExecutor::releaseRetiredAll() noexcept
+{
+	for (IUnknown* object : retired_) {
+		if (object != nullptr) {
+			object->Release();
+		}
+	}
+	retired_.clear();
 }
 
 Kld::HalStatus CommandExecutor::fail(Kld::HalStatusCode code, std::string message)
@@ -509,7 +560,11 @@ Kld::HalStatus CommandExecutor::submitCurrent(bool waitForCompletion)
 	if (!waitForCompletion) {
 		return Kld::HalOk;
 	}
-	return waitForSlot(frame);
+	const Kld::HalStatus waited = waitForSlot(frame);
+	if (waited.ok()) {
+		drainRetired();
+	}
+	return waited;
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE CommandExecutor::rangeStart(std::uint32_t frameSlot,
@@ -651,6 +706,7 @@ Kld::HalStatus CommandExecutor::process(std::span<const Kld::GfxOp> commands)
 	if (context_.device() == nullptr || context_.commandQueue() == nullptr) {
 		return fail(Kld::HalStatusCode::InitializationFailed, "the D3D12 device is not usable");
 	}
+	drainRetired();
 	if (commands.empty()) {
 		return Kld::HalOk;
 	}
@@ -959,8 +1015,38 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 			return failUnsupported("Direct3D's conservative rasterisation only overestimates");
 	}
 	if (op.shadingRate != Kld::ShadingRate::Default) {
-		return failUnsupported("per-draw shading rate needs a shading-rate image this executor "
-				       "does not create");
+		if (variableShadingRateTier_ == 0) {
+			return failUnsupported("this device does not report variable-rate-shading "
+					       "support (D3D12_FEATURE_D3D12_OPTIONS6)");
+		}
+		switch (op.shadingRate) {
+			case Kld::ShadingRate::Default:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x1);
+				break;
+			case Kld::ShadingRate::Rate1x1:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x1);
+				break;
+			case Kld::ShadingRate::Rate1x2:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x2);
+				break;
+			case Kld::ShadingRate::Rate2x1:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate2x1);
+				break;
+			case Kld::ShadingRate::Rate2x2:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate2x2);
+				break;
+			case Kld::ShadingRate::Rate4x4:
+				if (!additionalShadingRates_) {
+					return failUnsupported("this device does not report the "
+							       "additional 4x4 shading rate "
+							       "(D3D12_FEATURE_D3D12_OPTIONS6::"
+							       "AdditionalShadingRatesSupported)");
+				}
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate4x4);
+				break;
+		}
+	} else {
+		shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x1);
 	}
 	if (op.rasterizerOrderedViews && !rasterizerOrderedViews_) {
 		return failUnsupported("this device does not report rasterizer-ordered-view support "
@@ -1198,6 +1284,10 @@ Kld::HalStatus CommandExecutor::createSwapchain(const Kld::OpCreateSwapchain& op
 		return fail(Kld::HalStatusCode::InvalidCommand, "swapchain handle is already in use");
 	}
 	const Kld::SwapchainDescriptor& descriptor = *op.descriptor;
+	if (descriptor.colorFormat == Kld::TextureFormat::INVALID) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the swapchain descriptor needs a color format");
+	}
 	if (descriptor.nativeSurface != nullptr) {
 		return failUnsupported("D3D12 presents through the context's own swap chain; pass a null "
 				       "native surface");
@@ -1214,6 +1304,9 @@ Kld::HalStatus CommandExecutor::createSwapchain(const Kld::OpCreateSwapchain& op
 					 : static_cast<std::uint16_t>(context_.width());
 	object.height = descriptor.height != 0 ? descriptor.height
 					  : static_cast<std::uint16_t>(context_.height());
+	if (object.width == 0 || object.height == 0) {
+		return fail(Kld::HalStatusCode::InvalidCommand, "the swapchain extent is zero");
+	}
 	object.presentMode = descriptor.presentMode;
 	swapchains_.emplace(op.id, object);
 	return Kld::HalOk;
@@ -1251,6 +1344,27 @@ Kld::HalStatus CommandExecutor::resizeSwapchain(const Kld::OpResizeSwapchain& op
 	const auto found = swapchains_.find(op.id);
 	if (found == swapchains_.end()) {
 		return failInvalidHandle("swapchain", op.id);
+	}
+	for (std::uint32_t index = 0; index < op.imageBindingCount; ++index) {
+		const Kld::SwapchainImageBinding& binding = op.imageBindings[index];
+		if (binding.colorImage != 0 || binding.depthStencilImage != 0
+		    || binding.framebuffer != 0) {
+			return failUnsupported("D3D12 owns its back buffers; leave the swapchain image "
+					       "bindings zero");
+		}
+	}
+	// An explicit D3D12 swapchain is a validated view of the context's own DXGI swap chain, so
+	// resizing it resizes the real drawable and recreates the back-buffer views.
+	if (op.width != 0 && op.height != 0) {
+		const Kld::HalStatus waited = submitCurrent(true);
+		if (!waited.ok()) {
+			return waited;
+		}
+		if (!context_.resize(op.width, op.height)) {
+			return fail(Kld::HalStatusCode::SwapchainLost,
+				    "IDXGISwapChain::ResizeBuffers failed");
+		}
+		backBufferState_ = D3D12_RESOURCE_STATE_COMMON;
 	}
 	if (op.width != 0) {
 		found->second.width = op.width;
@@ -1425,7 +1539,7 @@ Kld::HalStatus CommandExecutor::destroyFence(const Kld::OpDestroyFence& op)
 	if (found == fences_.end()) {
 		return failInvalidHandle("fence", op.id);
 	}
-	release(found->second.fence);
+	retire(found->second.fence);
 	fences_.erase(found);
 	return Kld::HalOk;
 }
@@ -1527,8 +1641,8 @@ Kld::HalStatus CommandExecutor::destroyQueryPool(const Kld::OpDestroyQueryPool& 
 	if (found == queryPools_.end()) {
 		return failInvalidHandle("query pool", op.id);
 	}
-	release(found->second.readback);
-	release(found->second.heap);
+	retire(found->second.readback);
+	retire(found->second.heap);
 	queryPools_.erase(found);
 	return Kld::HalOk;
 }

@@ -9,7 +9,7 @@
  * `UnitTests/shaders/light_cluster.comp.wgsl` mirrors these functions line for line.
  */
 #include "LteLightClusters.hpp"
-#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>

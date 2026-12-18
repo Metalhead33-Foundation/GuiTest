@@ -8,7 +8,7 @@
  * It exposes types, functions, constants, and helpers used by clients
  * and backend implementations that include this module.
  */
-#include <Elvavena/Util/ElvUtilGlobals.hpp>
+#include <Elvavena/Util/Core/ElvUtilGlobals.hpp>
 
 #if defined(MH_SEPHA_EXPORT)
 #define MH_SEPHA_API MH33_API_EXPORT

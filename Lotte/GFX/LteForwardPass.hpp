@@ -25,10 +25,10 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (208 and 32 bytes) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (464 and 64 bytes; 864 with point-shadow matrices) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
- * alternative is one GPU buffer allocation per frame for a 208-byte payload.
+ * alternative is one GPU buffer allocation per frame for a 464-byte payload.
  *
  * The frame block holds the camera and the lights because those change per frame; the surface block
  * holds the material because that is what changes per draw. Splitting them is what lets a batching
@@ -78,13 +78,137 @@
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 
 namespace Lotte {
 namespace Gfx {
+
+class GraphicsPipelineCache;
+
+/**
+ * @brief The five material texture handles one draw binds.
+ *
+ * Zero means "use the pass's neutral fallback": white for base colour, metallic-roughness and
+ * occlusion, flat for the normal map, black for emission. Keeping the slots explicit is what lets
+ * the shader have one code path for textured and untextured materials.
+ */
+struct MaterialTextureHandles {
+	Kld::HandleId baseColour = 0;
+	Kld::HandleId metallicRoughness = 0;
+	Kld::HandleId normal = 0;
+	Kld::HandleId occlusion = 0;
+	Kld::HandleId emissive = 0;
+	/** @brief Height map bound at slot 33; `0` binds the black fallback (zero height). */
+	Kld::HandleId heightMap = 0;
+	Kld::HandleId clearcoat = 0;
+	Kld::HandleId clearcoatRoughness = 0;
+	Kld::HandleId clearcoatNormal = 0;
+	Kld::HandleId sheenColour = 0;
+	Kld::HandleId sheenRoughness = 0;
+	Kld::HandleId transmission = 0;
+	Kld::HandleId thickness = 0;
+	Kld::HandleId iridescence = 0;
+	Kld::HandleId iridescenceThickness = 0;
+	Kld::HandleId anisotropy = 0;
+	Kld::HandleId specular = 0;
+	Kld::HandleId specularColour = 0;
+	Kld::HandleId multiscatterColour = 0;
+	/** @brief Detail multiplier bound at slot 30; `0` binds the white fallback (identity). */
+	Kld::HandleId detail = 0;
+	/** @brief Macro-variation multiplier bound at slot 31; `0` binds the white fallback. */
+	Kld::HandleId macro = 0;
+	/** @brief Portal/mirror target colour bound at slot 32; `0` binds the white fallback. */
+	Kld::HandleId portal = 0;
+};
+
+/**
+ * @brief The extension factors the forward fragment shader reads, in its `b3` block layout.
+ *
+ * The factors travel separately from `Material::SurfaceConstants` so the base block stays the
+ * pinned 64-byte layout. The texture *channels* are sampled from the named slots directly; these
+ * values are the factors and ranges that modulate them.
+ */
+struct MaterialSurfaceUniforms {
+	glm::fvec4 clearcoat { 0.0f, 0.0f, 1.0f, 0.0f };      ///< factor, roughness, normal scale, unused
+	glm::fvec4 sheen { 0.0f, 0.0f, 0.0f, 0.0f };          ///< colour rgb, roughness
+	glm::fvec4 transmission { 0.0f, 0.0f, 0.0f, 0.0f };   ///< transmission, thickness, attenuationDistance, iridescence
+	glm::fvec4 attenuation { 1.0f, 1.0f, 1.0f, 0.0f };    ///< attenuation colour rgb, unused
+	glm::fvec4 iridescence { 1.3f, 100.0f, 400.0f, 0.0f };///< ior, thickness min, thickness max, unused
+	glm::fvec4 anisotropy { 0.0f, 0.0f, 0.0f, 0.0f };     ///< strength, rotation, unused, unused
+	glm::fvec4 specular { 1.0f, 1.0f, 1.0f, 1.0f };       ///< factor, colour rgb
+	glm::fvec4 surface { 1.5f, 0.0f, 0.0f, 0.0f };        ///< ior, dispersion, unused, unused
+	glm::fvec4 scatter { 1.0f, 1.0f, 1.0f, 0.0f };        ///< multiscatter colour rgb, strength
+	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
+	/** @brief Detail layer: `x` strength, `y` tiling scale, `z` quality (0 off, 1 cheap, 2 full), `w` reserved. */
+	glm::fvec4 detail { 0.5f, 8.0f, 2.0f, 0.0f };
+	/** @brief Macro layer: `x` strength, `y` tiling scale, `z/w` reserved. */
+	glm::fvec4 macro { 0.0f, 1.0f, 0.0f, 0.0f };
+	/** @brief Portal/mirror sampling: `x` enabled, `y/z` reciprocal target width/height, `w` reserved. */
+	glm::fvec4 portal { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// Per-slot affine UV rows: row0 = (a, b, offsetX, texCoordSet), row1 = (c, d, offsetY, 0).
+	/// Slots are indexed by `TextureSlot`; `HeightMap` (5) carries the identity.
+	glm::fvec4 uvRow0[Material::MaterialUniformSlotCount] {};
+	glm::fvec4 uvRow1[Material::MaterialUniformSlotCount] {};
+};
+static_assert(sizeof(MaterialSurfaceUniforms) == 848,
+			  "MaterialSurfaceUniforms must stay one 848-byte std140 uniform block");
+
+/**
+ * @brief Packs a material's core surface fields into the forward shader's factor block.
+ * @param material Material description to pack.
+ * @return The uniform values, including the derived feature mask.
+ */
+[[nodiscard]] MH_LOTTE_API MaterialSurfaceUniforms materialSurfaceUniforms(
+	const Material::MaterialDescription& material) noexcept;
+
+/**
+ * @brief One punctual light as the fragment shader consumes it.
+ *
+ * `positionRange.xyz` is world position, `w` intensity; `colourIntensity.rgb` is linear colour,
+ * `w` range; `directionKind.xyz` is the spot direction, `w` is 1 for a spot and 0 for a point;
+ * `cone.x/y` are the inner and outer cone cosines. Point lights leave the direction/cone unused.
+ */
+struct GpuPunctualLight {
+	glm::fvec4 positionRange { 0.0f, 0.0f, 0.0f, 0.0f };
+	glm::fvec4 colourIntensity { 1.0f, 1.0f, 1.0f, 1.0f };
+	glm::fvec4 directionKind { 0.0f, -1.0f, 0.0f, 0.0f };
+	glm::fvec4 cone { 1.0f, 1.0f, 0.0f, 0.0f };
+};
+
+/** @brief Maximum number of punctual lights one frame carries. */
+inline constexpr std::size_t MaxPunctualLights = 32;
+
+/// @brief Maximum number of rectangular area lights one frame carries.
+inline constexpr std::size_t MaxAreaLights = 8;
+
+/** @brief The punctual-light uniform block, kept separate from the frame block. */
+struct PunctualLightBlock {
+	std::array<glm::fvec4, MaxPunctualLights> positionRange {};
+	std::array<glm::fvec4, MaxPunctualLights> colourIntensity {};
+	std::array<glm::fvec4, MaxPunctualLights> directionKind {};
+	std::array<glm::fvec4, MaxPunctualLights> cone {};
+	std::array<glm::fvec4, MaxAreaLights> areaPositionWidth {};
+	std::array<glm::fvec4, MaxAreaLights> areaRightHeight {};
+	std::array<glm::fvec4, MaxAreaLights> areaUp {};
+	std::array<glm::fvec4, MaxAreaLights> areaColour {};
+	glm::uvec4 count { 0u, 0u, 0u, 0u };
+	glm::uvec4 areaCount { 0u, 0u, 0u, 0u };
+	/**
+	 * @brief Cluster selection: `x/y/z` grid dimensions, `w` mode
+	 *        (`0` = bounded array, `1` = CPU RGBA8 map, `2` = GPU compute lists).
+	 *
+	 * `w == 0` disables the cluster lookup and the shader falls back to the bounded array. That is
+	 * what a caller with no cluster map (the reference floor, a unit test) gets.
+	 */
+	glm::uvec4 clusterGrid { 0u, 0u, 0u, 0u };
+	/// @brief Target extent (x/y), per-cell capacity (z), y-down flip (w).
+	glm::fvec4 clusterViewport { 0.0f, 0.0f, 0.0f, 0.0f };
+};
 
 /**
  * @brief The per-frame uniform block: two matrices, then five `vec4`s.
@@ -103,11 +227,14 @@ struct FrameUniforms {
 	/// stage, so the matrix that projects a receiver into it belongs to the frame block rather than
 	/// to a block of its own - every draw in a frame shares one light camera.
 	glm::mat4 lightViewProjection { 1.0f };
+	/// @brief The second and third cascade's light cameras; the first is @ref lightViewProjection.
+	glm::mat4 lightViewProjection1 { 1.0f };
+	glm::mat4 lightViewProjection2 { 1.0f };
 	/// @brief Direction **towards** the light in world space; `w` unused.
 	glm::fvec4 lightDirection { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief Linear radiance of the directional light; `w` unused.
 	glm::fvec4 lightColour { 1.0f, 1.0f, 1.0f, 0.0f };
-	/// @brief Ambient radiance; `w` unused.
+	/// @brief Ambient radiance; `w` is the main-light shadow weight applied to the ambient term.
 	glm::fvec4 ambient { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief World-space camera position; `w` unused.
 	///
@@ -124,11 +251,32 @@ struct FrameUniforms {
 	 * a complete pipeline.
 	 */
 	glm::fvec4 shadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
+	/// @brief `x`/`y` are the first/second cascade far distances; `z` is count; `w` the blend band fraction.
+	glm::fvec4 shadowCascadeSplits { 1.0e9f, 1.0e9f, 1.0f, 0.0f };
+	/// @brief The first spot light's perspective shadow camera.
+	glm::mat4 spotViewProjection { 1.0f };
+	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
+	glm::fvec4 spotShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
+	/// @brief `rgb` fog colour, `a` density (1/world unit); zero disables it.
+	glm::fvec4 fogParameters { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief `x` environment cube enabled, `y` intensity, `z` diffuse mip, `w` max specular mip.
+	glm::fvec4 environmentParameters { 0.0f, 1.0f, 6.0f, 9.0f };
+	/// @brief The six face cameras of the first point light's cube shadow.
+	std::array<glm::mat4, 6> pointViewProjection {
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
+		glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f)
+	};
+	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
+	glm::fvec4 pointShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
+	/// @brief `x` hashed-alpha coverage enabled, `y` frame seed; `z/w` reserved.
+	glm::fvec4 alphaTestParameters { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Floating-origin translation added back to local-space vertex positions.
+	glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 208-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 208,
-			  "FrameUniforms must stay one 208-byte std140 uniform block");
+/// @brief The frame block must stay one 896-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 896,
+			  "FrameUniforms must stay one 896-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.
@@ -169,6 +317,8 @@ public:
 	 *        caller may drop its own copy afterwards.
 	 * @param skinned Declare the joint-palette storage buffer at slot 0 of set 3. The caller must
 	 *        then use the palette overload of @ref record; a non-skinned pass cannot bind one.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle instead of
+	 *        creating a private pipeline.
 	 * @return The pass.
 	 * @throws std::invalid_argument When @p pipeline has no shader binary.
 	 *
@@ -181,12 +331,83 @@ public:
 	 * fragment module reads them (see the file comment's shadow section).
 	 */
 	static ForwardPass create(ResourceFactory& factory, const Pipeline& pipeline,
-							  bool skinned = false);
+							  bool skinned = false,
+							  GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the Kaldi pipeline exists. */
-	[[nodiscard]] bool isValid() const noexcept { return pipelineHandle_.id() != 0; }
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return (cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id()) != 0;
+	}
+
+	/**
+	 * @brief Selects the cluster light map bound at sampled-texture slot 6.
+	 * @param texture RGBA8 texture whose texels pack four light indices plus a count; `0` binds the
+	 *        pass's black fallback and disables the lookup through `clusterGrid.w == 0`.
+	 *
+	 * The map is sampled with `Load`, because a cluster index is an integer payload and filtering
+	 * it would average neighbouring lists. The pixel format is RGBA8 and the shader decodes the
+	 * bytes, which avoids a second integer texture format on the GL path.
+	 */
+	void setClusterTexture(Kld::HandleId texture) noexcept { clusterTexture_ = texture; }
+
+	/**
+	 * @brief Selects the GPU cluster list buffers produced by `ClusterPass`.
+	 * @param countsBuffer  `uint` count per cluster, or `0` for the pass's zero fallback.
+	 * @param indicesBuffer packed indices, count-major, or `0` for the fallback.
+	 *
+	 * Both are storage buffers at set 3 (slots 2 and 4); the fragment shader reads them when
+	 * `clusterGrid.w == 2`. The legacy RGBA8 map at slot 6 remains available for a CPU producer.
+	 */
+	void setClusterBuffers(Kld::HandleId countsBuffer, Kld::HandleId indicesBuffer) noexcept
+	{
+		clusterCounts_ = countsBuffer;
+		clusterIndices_ = indicesBuffer;
+	}
+
+	/** @brief Selects the spot shadow depth image bound at sampled-texture slot 9. */
+	void setSpotShadowTexture(Kld::HandleId texture) noexcept { spotShadowTexture_ = texture; }
+
+	/**
+	 * @brief Selects the environment cubemap bound at sampled-texture slot 10.
+	 *
+	 * `0` binds the pass's black 1x1 cube; the shader also checks `FrameUniforms::environmentParameters.x`
+	 * so a frame without a sky falls back to the constant ambient term.
+	 */
+	void setEnvironmentTexture(Kld::HandleId texture) noexcept { environmentTexture_ = texture; }
+
+	/**
+	 * @brief Selects the six depth images of the first point light's cube shadow.
+	 *
+	 * Faces are in +X, -X, +Y, -Y, +Z, -Z order and bind at sampled-texture slots 11..16.
+	 * Zero entries bind the pass's fully-lit fallback.
+	 */
+	void setPointShadowTextures(const std::array<Kld::HandleId, 6>& textures) noexcept
+	{
+		pointShadowTextures_ = textures;
+	}
+
+	/**
+	 * @brief Uploads the punctual-light block used by subsequent draws.
+	 * @param lights Packed point/spot light array and count.
+	 *
+	 * The block is separate from the frame block because the vertex stage does not read it; that
+	 * keeps the vertex and fragment `FrameConstants` layouts identical.
+	 */
+	void setLights(const PunctualLightBlock& lights);
+	/**
+	 * @brief Selects the extension factor block used by subsequent draws.
+	 * @param materialSurface Factors and feature mask for the next material.
+	 *
+	 * The block is uploaded only when its values change, the same policy as the frame and surface
+	 * blocks, and a default block leaves every surface feature inert.
+	 */
+	void setMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
 	/** @brief The graphics pipeline handle the pass binds. */
-	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipelineHandle_.id(); }
+	[[nodiscard]] Kld::HandleId pipeline() const noexcept
+	{
+		return cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id();
+	}
 	/** @brief The per-frame uniform buffer bound at slot 0. */
 	[[nodiscard]] Kld::HandleId frameUniformBuffer() const noexcept { return frameBuffer_.id(); }
 	/** @brief The per-draw surface uniform buffer bound at slot 1. */
@@ -238,6 +459,45 @@ public:
 				const Material::SurfaceConstants& surface, const MeshView& mesh,
 				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
 				Kld::HandleId baseColourTexture, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one pass and one draw with the full glTF material texture set.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMap The shadow target's depth image, or `0`.
+	 * @param textures Base colour, metallic-roughness, normal, occlusion and emissive handles.
+	 * @param options Clear choices of the pass.
+	 *
+	 * Missing handles bind neutral fallbacks, so one shader path serves textured and untextured
+	 * materials without a material-specific shader permutation.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, Kld::HandleId shadowDepthMap,
+				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one draw with three cascade depth images.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMaps Cascade 0/1/2 depth images; a zero entry binds the fully-lit fallback.
+	 * @param textures Base colour, metallic-roughness, normal, occlusion and emissive handles.
+	 * @param options Clear choices of the pass.
+	 *
+	 * The shader selects a cascade by view distance and reads `lightViewProjection`,
+	 * `lightViewProjection1` or `lightViewProjection2` from the frame block. A caller with one map
+	 * passes it as entry 0 and zeros the other two.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
 
 	/**
 	 * @brief Records one pass and one draw into a target, without a shadow map.
@@ -303,27 +563,53 @@ private:
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
 	void uploadSurface(const Material::SurfaceConstants& surface);
+	/// @brief Rebuilds the punctual-light buffer when @p lights differs from the last upload.
+	void uploadLights(const PunctualLightBlock& lights);
+	/// @brief Rebuilds the material-surface factor buffer when it changed.
+	void uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
 	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
 	Kld::HandleId baseTexture(Kld::HandleId baseColourTexture);
+	/// @brief A neutral fallback for the metallic-roughness and occlusion slots.
+	Kld::HandleId whiteTexture(Kld::HandleId texture);
+	/// @brief A flat `(0, 0, 1)` fallback for the normal slot.
+	Kld::HandleId flatNormalTexture(Kld::HandleId texture);
+	/// @brief A black fallback for the emissive slot.
+	Kld::HandleId blackTexture(Kld::HandleId texture);
 	/// @brief Shared recording path; @p palette is null for an unskinned draw.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
-					Kld::HandleId shadowDepthMap, Kld::HandleId baseColourTexture,
+					const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+					const MaterialTextureHandles& textures,
 					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
 	/// @brief Owns the SPIR-V words and the vertex attributes the created pipeline points at.
 	Pipeline pipeline_;
 	Lotte::Pipeline pipelineHandle_;
+	Kld::HandleId cachedPipeline_ = 0;
 	Buffer frameBuffer_;
 	Buffer surfaceBuffer_;
 	/// @brief Payload of @ref frameBuffer_; `createBuffer` retains it until submission.
 	std::shared_ptr<FrameUniforms> frameData_;
 	/// @brief Payload of @ref surfaceBuffer_.
 	std::shared_ptr<Material::SurfaceConstants> surfaceData_;
+	/// @brief The separate `b2` light block.
+	Buffer lightsBuffer_;
+	/// @brief Payload of @ref lightsBuffer_.
+	std::shared_ptr<PunctualLightBlock> lightsData_;
+	bool hasLights_ = false;
+	PunctualLightBlock lastLights_ {};
+	/// @brief The separate material-surface factor block at binding 3.
+	Buffer materialSurfaceBuffer_;
+	std::shared_ptr<MaterialSurfaceUniforms> materialSurfaceData_;
+	bool hasMaterialSurface_ = false;
+	MaterialSurfaceUniforms lastMaterialSurface_ {};
+	/// @brief Neutral fallbacks for the iridescence-thickness and anisotropy slots.
+	std::optional<Texture> halfGrayFallback_;
+	std::optional<Texture> anisotropyFallback_;
 	bool hasFrame_ = false;
 	bool hasSurface_ = false;
 	FrameUniforms lastFrame_ {};
@@ -344,6 +630,29 @@ private:
 	std::optional<Texture> baseFallback_;
 	/// @brief What @ref baseFallback_'s texel points at.
 	std::shared_ptr<glm::fvec4> baseFallbackData_;
+	/// @brief 1x1 white texture for metallic-roughness and occlusion fallbacks.
+	std::optional<Texture> whiteFallback_;
+	/// @brief 1x1 flat normal `(0, 0, 1)` for normal-map fallback.
+	std::optional<Texture> flatNormalFallback_;
+	/// @brief 1x1 black texture for emissive fallback.
+	std::optional<Texture> blackFallback_;
+	/// @brief Cluster light map supplied by the scene, or 0 for the black fallback.
+	Kld::HandleId clusterTexture_ = 0;
+	/// @brief GPU cluster list buffers; 0 selects the pass-owned zero fallbacks.
+	Kld::HandleId clusterCounts_ = 0;
+	Kld::HandleId clusterIndices_ = 0;
+	/// @brief Spot shadow depth image, or 0 for the fully-lit fallback.
+	Kld::HandleId spotShadowTexture_ = 0;
+	/// @brief Environment cubemap for sky IBL, or 0 for the black fallback cube.
+	Kld::HandleId environmentTexture_ = 0;
+	/// @brief Six point-shadow depth images; zero entries use the fully-lit fallback.
+	std::array<Kld::HandleId, 6> pointShadowTextures_ {};
+	Sampler environmentSampler_;
+	Texture environmentFallback_;
+	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.
+	Buffer clusterCountsFallback_;
+	Buffer clusterIndicesFallback_;
+	Buffer paletteFallback_;
 };
 
 } // namespace Gfx

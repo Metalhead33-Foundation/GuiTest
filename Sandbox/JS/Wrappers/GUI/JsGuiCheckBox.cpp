@@ -93,11 +93,18 @@ bool js_gui_check_box_constructor(JSContext* cx, unsigned argc, JS::Value* vp)
 		JS::RootedObject object(cx,
 			JS_NewObjectWithGivenProto(cx, &CheckBoxClass.protoClass, *CheckBoxClass.prototype));
 		setNativePointer(object, new std::shared_ptr<Lotte::Gui::CheckBox>(checkBox));
+		JS_SetReservedSlot(object, 1,
+			JS::PrivateValue(static_cast<Lotte::Gui::Widget*>(checkBox.get())));
+		JS::RootedValue isWidget(cx, JS::BooleanValue(true));
+		JS_DefineProperty(cx, object, "__isWidget", isWidget,
+			JSPROP_READONLY | JSPROP_PERMANENT);
 		// `toggled` carries the widget as its first argument, which a script bound to one object
 		// does not need; the projection keeps `onChange(checked)` honest.
 		connectProjectedSignalToJS(cx, object, "onChange", checkBox->toggled,
 			[](Lotte::Gui::AbstractButton*, bool checked) { return checked; });
-		host->gui->addWidget(checkBox);
+		if (boolProperty(cx, options, "attach", true)) {
+			host->gui->addWidget(checkBox);
+		}
 		args.rval().setObject(*object);
 		return true;
 	}, cx, argc, vp);
@@ -237,7 +244,7 @@ void RegisterGuiCheckBoxClass(JSContext* cx, const JS::HandleObject& global,
 	CheckBoxClass.protoClass.name = "CheckBox";
 	// Foreground finalization: the finalizer releases a shared widget whose signal owns a
 	// JavaScript root.
-	CheckBoxClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(1);
+	CheckBoxClass.protoClass.flags = JSCLASS_HAS_RESERVED_SLOTS(2);
 	CheckBoxClass.prototype = std::make_unique<JS::RootedObject>(cx,
 		JS_NewObject(cx, &CheckBoxClass.protoClass));
 	CheckBoxClass.ps.push_back(JS_PSGS("checked", js_check_box_get_checked,

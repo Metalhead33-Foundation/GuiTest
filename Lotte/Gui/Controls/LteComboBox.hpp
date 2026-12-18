@@ -42,7 +42,7 @@
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <memory>
 #include <string>
@@ -50,6 +50,9 @@
 
 namespace Lotte {
 namespace Gui {
+
+/** @brief Completion mode vocabulary, shared with @ref AutoComplete (defined in `LteAutoComplete.hpp`). */
+enum class AutoCompleteMode : std::uint8_t;
 
 /** @brief How the combo presents its list. */
 enum class ComboBoxMode : std::uint8_t {
@@ -146,7 +149,15 @@ public:
 	/** @brief Selects @p index; out-of-range clears the selection. */
 	void setCurrentIndex(int index);
 	/** @brief The selected item's text, or an empty string. */
-	const std::string& currentText() const noexcept { return itemText(current); }
+	const std::string& currentText() const noexcept;
+	/** @brief The displayed value (free text when active, else the selected item). */
+	const std::string& text() const noexcept { return currentText(); }
+	/** @brief Enables free text in `DropDown` mode; disabling drops free text. */
+	void setEditable(bool value) noexcept;
+	/** @brief True when free text is accepted in `DropDown` mode. */
+	bool isEditable() const noexcept { return editableField; }
+	/** @brief Sets free text (editable `DropDown` mode only). */
+	void setText(std::string value);
 	/**
 	 * @brief Binds @ref currentIndex to an observable integer, in both directions.
 	 *
@@ -208,6 +219,35 @@ public:
 	const std::string& captionText() const noexcept { return currentText(); }
 	///@}
 
+	///@name Type-ahead
+	///@{
+	/**
+	 * @brief Enables type-ahead over the combo's own items (`AutoCompleteSource::ListItems`).
+	 *
+	 * A combo header is a button, not an editable field, so there is nothing to append or to
+	 * suggest with a caret: the mode's role here is the `ListItems` completion source - printable
+	 * keys accumulate a prefix and the first item that starts with it becomes current, and a
+	 * repeated single character cycles through the items that start with it. The mode names are
+	 * shared with @ref AutoComplete so a form can configure both with the same value; `None`
+	 * turns type-ahead off. Matching is ASCII case-insensitive.
+	 */
+	void setAutoCompleteMode(AutoCompleteMode value);
+	/** @brief The installed type-ahead mode. */
+	AutoCompleteMode autoCompleteMode() const noexcept;
+	/** @brief Clears the accumulated type-ahead prefix. */
+	void clearTypeAhead() noexcept;
+	///@}
+
+	/// @name Accessibility
+	///@{
+	/** @brief ComboBox role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Current text as value, Expanded/Collapsed, Expand or Collapse. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Expand opens, Collapse closes; other actions fall through to Widget. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief A press on the header toggles the list. */
@@ -221,8 +261,10 @@ public:
 	bool activate() override;
 	/** @brief The marker is the visible sign of focus, so the header needs no ring. */
 	bool wantsFocusRing() const noexcept override { return true; }
-	/** @brief Up/Down change the selection while closed; Enter opens. */
+	/** @brief Up/Down change the selection while closed; Enter opens; printable keys type ahead. */
 	bool keyPress(const KeyEvent& event) override;
+	/** @brief Clears the type-ahead prefix when the combo loses focus. */
+	void onFocusChanged(bool value) override;
 	/** @brief Lays the header out; the list is drawn by the popup host. */
 	void render(GuiRenderer& renderer) override;
 	/** @brief Yields the header. */
@@ -233,6 +275,8 @@ public:
 
 	/** @brief Emitted with the new index whenever the selection changes. */
 	Elv::Util::Signal<ComboBox*, int> currentChanged;
+	/** @brief Emitted when Enter commits free text in an editable combo. */
+	Elv::Util::Signal<ComboBox*, const std::string&> textCommitted;
 
 protected:
 	/** @brief No animation; the header and the list repaint on input only. */
@@ -247,6 +291,8 @@ private:
 	void layoutSimpleList();
 	/** @brief Updates the header caption and emits when @p index differs from the current one. */
 	void applyCurrent(int index);
+	/** @brief Handles one printable key for type-ahead; true when the key belongs to the search. */
+	bool typeAheadKey(const KeyEvent& event);
 
 	/** @brief True while the pointer is over the header. */
 	bool headerHover = false;
@@ -264,6 +310,16 @@ private:
 	bool opened = false;
 	/** @brief Selected index, or `-1`. */
 	int current = -1;
+	/** @brief Whether free text editing is enabled in DropDown mode. */
+	bool editableField = false;
+	/** @brief True while @ref freeText overrides the selected item. */
+	bool freeTextActive = false;
+	/** @brief Free text typed into an editable combo. */
+	std::string freeText;
+	/** @brief Type-ahead mode as its underlying value; zero is `None`. */
+	std::uint8_t typeAheadMode = 0;
+	/** @brief Printable characters typed since the last selection or focus loss. */
+	std::string typeAheadPrefix;
 	/** @brief Fallback look. */
 	ComboBoxStyle style;
 	/** @brief The caption painter, applied to the header and the rows. */

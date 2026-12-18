@@ -77,12 +77,14 @@
  * | the keyboard vocabulary | `KeyCode`, `KeyModifiers`, `KeyEvent` (`LteKeyEvent.hpp`) | SDL key codes inside Lotte |
  * | a caret/selection span | `TextRange` (`LteLabel.hpp`) | a private begin/length pair with its own clamping |
  * | the text output | `TextPainter` / `TextBlock` (`LteLabel.hpp`) | a text renderer here |
- * | glyph metrics for a click | `TextMeasurer` (`LteLabel.hpp`), the host's measure seam | a hard-coded character width |
+ * | glyph metrics for a click | `TextMeasurer` (`LteTextMeasureCache.hpp`), the host's measure seam | a hard-coded character width |
  * | the text storage | `std::string` (UTF-8), the text pipeline's input boundary | a UTF-32 buffer |
  * | the frame skin | `Theme::skin(ThemeElement::TextBox)` | a private frame layout |
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Text/LteTextAttributes.hpp>
 #include <Lotte/Gui/Models/LteBinding.hpp>
+#include <Lotte/Gui/Core/LteDataObject.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderer.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Controls/LteLabel.hpp>
@@ -91,7 +93,7 @@
 #include <Lotte/Gui/Controls/LteMenu.hpp>
 #include <Lotte/Gui/Controls/LtePopupHost.hpp>
 #include <Lotte/Text/LteWordBreak.hpp>
-#include <Elvavena/Util/ElvSignal.hpp>
+#include <Elvavena/Util/Core/ElvSignal.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -103,6 +105,14 @@
 
 namespace Lotte {
 namespace Gui {
+
+/** @brief The character set a field accepts, as a convenience over a custom filter. */
+enum class TextInputMode : std::uint8_t {
+	Text,        ///< Every printable character; the default.
+	Integer,     ///< An optional sign and decimal digits.
+	Decimal,     ///< An optional sign, digits and one decimal point.
+	Hexadecimal  ///< An optional sign, an optional `0x`, and hexadecimal digits.
+};
 
 /** @brief The look an editable field falls back to when no theme skin covers it. */
 struct TextInputStyle {
@@ -272,6 +282,23 @@ public:
 	void setTextMeasurer(TextMeasurer value) noexcept { measurer = std::move(value); }
 	/** @brief The measurer, empty when the field cannot map a pointer to a caret. */
 	const TextMeasurer& textMeasurer() const noexcept { return measurer; }
+	/** @brief True when @p text is a prefix-valid number in @p radix (and optional fraction). */
+	static bool isNumericCandidate(std::string_view text, int radix, bool fraction) noexcept;
+	/**
+	 * @brief Installs a filter for the text an edit would leave behind.
+	 *
+	 * The filter sees the whole candidate buffer, not one character, so a mode can allow a
+	 * transient `-`, `0x` or `.` while still rejecting a letter. A rejected edit leaves the buffer,
+	 * caret and undo history untouched. Programmatic `setText()` is not filtered.
+	 */
+	using InputFilter = std::function<bool(std::string_view)>;
+	void setInputFilter(InputFilter value) { inputFilter = std::move(value); mode = TextInputMode::Text; }
+	/** @brief The filter in force, empty when every printable character is accepted. */
+	const InputFilter& filter() const noexcept { return inputFilter; }
+	/** @brief Applies one of the built-in numeric modes; `Text` clears the filter. */
+	void setInputMode(TextInputMode value);
+	/** @brief The built-in mode last installed, or `Text` after a custom filter. */
+	TextInputMode inputMode() const noexcept { return mode; }
 	/**
 	 * @brief Installs a host dictionary segmenter for Ctrl+arrow and double-click.
 	 *
@@ -292,21 +319,76 @@ public:
 	/** @brief Replaces the selection (or the caret) with the host's clipboard text. */
 	void pasteFromClipboard();
 	/**
-	 * @brief Installs the host's clipboard service.
-	 * @param read Returns the clipboard's current text; may be empty.
-	 * @param write Stores text on the clipboard.
+	 * @brief Installs the host's clipboard service as a multi-format data-object pair.
 	 *
 	 * The field deliberately has no platform clipboard: Lotte has no windowing dependency, and a
-	 * clipboard is a service the application owns exactly like its text renderer. Passing empty
-	 * callables turns the chords off while leaving them consumed, so Control+C cannot fall through
-	 * to the page.
+	 * clipboard is a service the application owns exactly like its text renderer. Copy and cut
+	 * write a single @ref DataFormats::Text entry; paste reads the offered object and takes the
+	 * same format, so a multi-format clipboard holding rich text and an image still yields its
+	 * plain text. Passing empty callbacks turns the chords off while leaving them consumed, so
+	 * Control+C cannot fall through to the page.
+	 */
+	void setClipboard(Clipboard value) noexcept { clipboardService = std::move(value); }
+	/// @name Rich text
+	///@{
+	/// @brief Enables MML clipboard output/input alongside plain text.
+	void setRichText(bool enabled) noexcept { richTextMode = enabled; }
+	/// @brief True when MML clipboard formats are produced and preferred.
+	[[nodiscard]] bool isRichText() const noexcept { return richTextMode; }
+	/// @brief Attributes used when copying as MML.
+	void setRichTextAttributes(const Lotte::Text::TextAttributes& attributes)
+	{
+		richTextAttributes = attributes;
+	}
+	/// @brief Attributes used when copying as MML.
+	[[nodiscard]] const Lotte::Text::TextAttributes& richTextAttributesValue() const noexcept
+	{
+		return richTextAttributes;
+	}
+	///@}
+	/**
+	 * @brief Installs the text-only clipboard pair (wrapped in a @ref DataFormats::Text object).
+	 * @param read Returns the clipboard's current text; may be empty.
+	 * @param write Stores text on the clipboard.
 	 */
 	void setClipboard(std::function<std::string()> read,
-					  std::function<void(std::string_view)> write)
-	{
-		clipboardRead = std::move(read);
-		clipboardWrite = std::move(write);
-	}
+					  std::function<void(std::string_view)> write);
+	/** @brief The clipboard service in force. */
+	const Clipboard& clipboard() const noexcept { return clipboardService; }
+	///@}
+
+	/// @name Composition (IME)
+	///@{
+	/**
+	 * @brief Shows an in-progress composition (pre-edit) without editing the buffer.
+	 * @param text Pre-edit text, UTF-8; an empty string cancels the composition.
+	 * @param cursorBytes Caret offset inside @p text in bytes, or `-1` when the system reports none.
+	 *
+	 * The first non-empty call records the anchor: the selection that is active then (or the
+	 * caret when nothing is selected) is what a later commit replaces. Repeated calls replace the
+	 * pre-edit wholesale and keep the anchor. While composing, the buffer, the selection and the
+	 * caret are left exactly as they are; the pre-edit is drawn through the painted block.
+	 */
+	void setCompositionText(std::string_view text, int cursorBytes = -1);
+	/**
+	 * @brief Commits the composition, replacing the anchored range (or inserting at the caret).
+	 * @param committed Final text, UTF-8; empty cancels the composition instead.
+	 *
+	 * The edit goes through the input filter, `maxLength` and `readOnly`, and is one undo step.
+	 * A rejected edit (read-only or filter) leaves the buffer, selection and caret untouched.
+	 * With no composition active this behaves exactly like @ref insertText.
+	 */
+	void commitComposition(std::string_view committed);
+	/** @brief Ends the composition without touching the buffer, selection or caret. */
+	void cancelComposition();
+	/** @brief True while a pre-edit is shown. */
+	bool isComposing() const noexcept { return composing; }
+	/** @brief The pre-edit text, or an empty string when not composing. */
+	const std::string& compositionText() const noexcept { return compositionTextValue; }
+	/** @brief The pre-edit caret in bytes, or `-1` when the system reported none. */
+	int compositionCursor() const noexcept { return compositionCursorBytes; }
+	/** @brief Buffer byte offset where the pre-edit appears (the recorded anchor). */
+	std::size_t compositionOffset() const noexcept { return compositionBase; }
 	///@}
 
 	/// @name Appearance
@@ -355,6 +437,27 @@ public:
 	 * so pasting a multi-line string into a single-line field keeps its first line's text.
 	 */
 	void insertText(std::string_view text);
+	/**
+	 * @brief A hook that sees every key press before the field handles it.
+	 *
+	 * Returns true when the hook consumed the key. This is the seam a completion controller uses
+	 * to take Up/Down/Enter/Escape while a suggestion is showing or an appended suffix is
+	 * selected; the field itself owns no completion state, so the hook is empty by default and
+	 * every key behaves exactly as before.
+	 */
+	using KeyHook = std::function<bool(const KeyEvent&)>;
+	/** @brief Installs the key hook; empty removes it. */
+	void setKeyHook(KeyHook value) { keyHook_ = std::move(value); }
+	/** @brief The installed key hook, empty when none is set. */
+	const KeyHook& keyHook() const noexcept { return keyHook_; }
+	///@}
+
+	/// @name Accessibility
+	///@{
+	/** @brief TextInput role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief TextInput role, buffer as value, Editable or ReadOnly. */
+	AccessibleInfo accessibleInfo() const override;
 	///@}
 
 	/// @name Widget
@@ -383,6 +486,12 @@ public:
 	void onPointerMove(const glm::fvec2& offset) override;
 	/** @brief Draws the frame and hands the buffer (or the placeholder) to the painter. */
 	void render(GuiRenderer& renderer) override;
+	/** @brief Accepts a plain-text drag (Copy or Move) while the field is editable. */
+	DropEffects dragEnter(const DataObject& data, const glm::fvec2& point) override;
+	/** @brief Same acceptance as @ref dragEnter while the drag moves over the field. */
+	DropEffects dragOver(const DataObject& data, const glm::fvec2& point) override;
+	/** @brief Inserts the dropped text through @ref insertText; returns Copy or Move. */
+	DropEffects drop(const DataObject& data, const glm::fvec2& point) override;
 	/** @brief An editor answers the keys it owns, so it is a Tab stop. */
 	bool selectable() const noexcept override { return true; }
 	/** @brief The caret is the visible sign of focus; a ring around it would be a second one. */
@@ -409,16 +518,26 @@ public:
 	 * widget and nothing else because @ref selection is the answer.
 	 */
 	Elv::Util::Signal<TextInput*> selectionChanged;
+	/** @brief Emitted whenever the in-progress composition is set, committed or cancelled. */
+	Elv::Util::Signal<TextInput*> compositionChanged;
 
 protected:
 	/** @brief Advances the caret blink; a host calls it once per frame while the field is focused. */
 	void timedUpdate(float deltaSeconds) override;
 
 private:
+	bool richTextMode = false;
+	Lotte::Text::TextAttributes richTextAttributes;
 	/** @brief Replaces the buffer, clamps the caret and the anchor, and emits @ref textChanged. */
 	void assign(std::string value);
 	/** @brief Replaces the selection with @p text, or inserts it at the caret. */
 	void replaceSelection(std::string_view text);
+	/**
+	 * @brief Replaces `[begin, begin + count)` with @p text as one undo step.
+	 * @return True when the edit was applied; false when read-only, empty after filtering, or
+	 *         refused by the input filter (in which case nothing changed).
+	 */
+	bool replaceRange(std::size_t begin, std::size_t count, std::string_view text);
 	/** @brief Deletes the selected bytes; false when there was no selection. */
 	bool deleteSelection();
 	/** @brief Moves the caret; @p extend keeps @ref selectionAnchor where it is. */
@@ -514,12 +633,26 @@ private:
 	TextPainter painter;
 	/** @brief Host measurer a pointer press needs to find a caret; may be empty. */
 	TextMeasurer measurer;
+	/** @brief Candidate-buffer filter for an edit; empty accepts everything. */
+	InputFilter inputFilter;
+	/** @brief Key hook called at the top of @ref keyPress; empty consumes nothing. */
+	KeyHook keyHook_;
+	/** @brief The built-in mode behind @ref inputFilter. */
+	TextInputMode mode = TextInputMode::Text;
 	/** @brief Host dictionary segmenter; empty uses the Unicode range table. */
 	Lotte::Text::WordSegmenter wordSegmenter;
-	/** @brief Host clipboard reader; may be empty. */
-	std::function<std::string()> clipboardRead;
-	/** @brief Host clipboard writer; may be empty. */
-	std::function<void(std::string_view)> clipboardWrite;
+	/** @brief Host clipboard service; both directions may be empty. */
+	Clipboard clipboardService;
+	/** @brief True while a pre-edit composition is shown. */
+	bool composing = false;
+	/** @brief The pre-edit text currently shown. */
+	std::string compositionTextValue;
+	/** @brief Pre-edit caret offset in bytes, or `-1` when the system reported none. */
+	int compositionCursorBytes = -1;
+	/** @brief Buffer byte offset the composition was anchored at. */
+	std::size_t compositionBase = 0;
+	/** @brief Number of buffer bytes the composition anchor replaces. */
+	std::size_t compositionReplaceLength = 0;
 	/** @brief The pop-up surface the right-click menu opens on, or null. */
 	PopupHost* contextHost = nullptr;
 	/** @brief The Cut/Copy/Paste menu; created lazily and reused. */

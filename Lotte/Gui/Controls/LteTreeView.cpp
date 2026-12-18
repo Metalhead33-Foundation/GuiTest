@@ -4,6 +4,26 @@
 #include <algorithm>
 #include <utility>
 
+namespace {
+
+bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) noexcept
+{
+	if (text.size() < prefix.size())
+		return false;
+	for (std::size_t index = 0; index < prefix.size(); ++index) {
+		const unsigned char left = static_cast<unsigned char>(text[index]);
+		const unsigned char right = static_cast<unsigned char>(prefix[index]);
+		const auto lower = [](unsigned char value) {
+			return value >= 'A' && value <= 'Z' ? static_cast<unsigned char>(value - 'A' + 'a') : value;
+		};
+		if (lower(left) != lower(right))
+			return false;
+	}
+	return true;
+}
+
+} // namespace
+
 namespace Lotte {
 namespace Gui {
 
@@ -537,8 +557,7 @@ bool TreeView::typeAhead(std::string_view text)
 			return nullptr;
 		}
 		for (const VisibleRow& row : visibleRows) {
-			if (row.node != nullptr && row.node->text.size() >= prefix.size()
-				&& row.node->text.compare(0, prefix.size(), prefix) == 0) {
+			if (row.node != nullptr && startsWithIgnoreCase(row.node->text, prefix)) {
 				return row.node;
 			}
 		}
@@ -621,6 +640,13 @@ bool TreeView::onClick(const glm::fvec2& offset, std::uint8_t button, std::uint8
 	if (!getFlag(WidgetStateFlag::Enabled)) {
 		return true;
 	}
+	if (button == 0 && clicks >= 2 && labelEditable) {
+		const int row = indexAt(offset);
+		if (row >= 0 && row == currentIndex() && nodeAt(row) != nullptr) {
+			beginLabelEdit();
+			return true;
+		}
+	}
 	if (state == 0 && dragSourceNode != nullptr) {
 		const bool moved = drop();
 		suppressRelease = moved || true;
@@ -686,6 +712,18 @@ bool TreeView::keyPress(const KeyEvent& event)
 	if (!event.pressed) {
 		return ListBox::keyPress(event);
 	}
+	if (labelEdit.editing) {
+		switch (labelEdit.key(event)) {
+		case LabelEditState::Result::Commit:
+			commitLabelEdit();
+			return true;
+		case LabelEditState::Result::Cancel:
+			cancelLabelEdit();
+			return true;
+		default:
+			return true;
+		}
+	}
 	TreeNode* node = currentNode();
 	if (event.code == KeyCode::Escape) {
 		clearTypeAhead();
@@ -695,6 +733,9 @@ bool TreeView::keyPress(const KeyEvent& event)
 		setNodeCheckState(node, node->checkState == CheckState::Checked
 			? CheckState::Unchecked : CheckState::Checked);
 		return true;
+	}
+	if (event.code == KeyCode::Enter && labelEditable && node != nullptr) {
+		return beginLabelEdit();
 	}
 	if (event.character >= 32 && !hasModifier(event.modifiers, KeyModifier::Control)
 		&& !hasModifier(event.modifiers, KeyModifier::Alt)) {
@@ -734,6 +775,36 @@ bool TreeView::keyPress(const KeyEvent& event)
 		return true;
 	}
 	return ListBox::keyPress(event);
+}
+
+bool TreeView::beginLabelEdit()
+{
+	if (!labelEditable)
+		return false;
+	TreeNode* node = currentNode();
+	if (node == nullptr || currentIndex() < 0)
+		return false;
+	return labelEdit.begin(currentIndex(), node->text);
+}
+
+bool TreeView::commitLabelEdit()
+{
+	if (!labelEdit.editing)
+		return false;
+	const int row = labelEdit.row;
+	const std::string text = labelEdit.buffer;
+	TreeNode* node = nodeAt(row);
+	labelEdit.cancel();
+	if (node == nullptr)
+		return false;
+	node->text = text;
+	labelEdited(row);
+	return true;
+}
+
+void TreeView::cancelLabelEdit()
+{
+	labelEdit.cancel();
 }
 
 void TreeView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
@@ -843,12 +914,16 @@ void TreeView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 	}
 
 	const TextPainter& painter = rowPainter();
-	if (!painter || node->text.empty()) {
+	const bool editingThisRow = labelEdit.activeFor(index);
+	const std::string& caption = editingThisRow ? labelEdit.buffer : node->text;
+	if (!painter || caption.empty()) {
 		return;
 	}
 	TextBlock block;
-	block.text = node->text;
+	block.text = caption;
 	block.attributes = attributes;
+	if (editingThisRow)
+		block.attributes.underline = true;
 	if (hovered) {
 		block.attributes.colour = listStyle.itemTextHover;
 		block.attributes.underline = true;
@@ -857,6 +932,26 @@ void TreeView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 	block.bottomRight = glm::fvec2(std::max(bottomRight.x - listStyle.textPadding, x), maximumY);
 	block.align = LabelAlign::Left;
 	painter(block, renderer);
+}
+
+AccessibleRole TreeView::accessibleRole() const noexcept
+{
+	return AccessibleRole::Tree;
+}
+
+AccessibleRole TreeView::accessibleItemRole() const noexcept
+{
+	return AccessibleRole::TreeItem;
+}
+
+AccessibleStates TreeView::accessibleItemStates(int index) const
+{
+	AccessibleStates states = ListBox::accessibleItemStates(index);
+	const TreeNode* node = nodeAt(index);
+	if (node != nullptr && node->hasChildren()) {
+		states |= node->expanded ? AccessibleStateFlag::Expanded : AccessibleStateFlag::Collapsed;
+	}
+	return states;
 }
 
 } // namespace Gui

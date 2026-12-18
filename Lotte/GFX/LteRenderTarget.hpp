@@ -4,7 +4,9 @@
  * @file LteRenderTarget.hpp
  * @brief A colour (and optional depth) image plus the framebuffer and the scoped pass over it.
  *
- * This is seam §3.2 of `docs/graphics/RENDERING_ROADMAP.md`: `OpBeginRenderPass` has always
+ * `RenderTargetDescription::extraColorFormats` adds attachments 1..N for MRT; the HDR scene
+ * target uses attachment 1 for its world-space geometric normal and attachment 2 for ambient/
+ * indirect-only radiance. This is seam §3.2 of `docs/graphics/RENDERING_ROADMAP.md`: `OpBeginRenderPass` has always
  * existed in the HAL, but nothing in Lotte owned the *resources* a pass renders into, so a 3D
  * renderer had nowhere to begin. A `RenderTarget` is that ownership - the images, the
  * framebuffer that binds them, and the pass that brackets the draws - and a `RenderPassScope`
@@ -39,6 +41,7 @@
 #include <array>
 #include <memory>
 #include <cstdint>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -51,6 +54,15 @@ struct RenderTargetDescription {
 	std::uint16_t height = 0;
 	/** @brief Colour attachment format; `RGBA16F` is what an HDR chain starts with. */
 	Kld::TextureFormat colorFormat = Kld::TextureFormat::RGBA8U;
+	/**
+	 * @brief Additional colour attachment formats (MRT).
+	 *
+	 * Entry 0 is always @ref colorFormat; each entry here becomes attachment 1, 2, ... in order.
+	 * A normal/depth prepass or a deferred G-buffer uses these for its extra channels.
+	 */
+	std::vector<Kld::TextureFormat> extraColorFormats;
+	/// @brief Clear colours for the extra attachments; missing entries clear to transparent black.
+	std::vector<glm::fvec4> extraClearColors;
 	/** @brief Mip levels for the colour image; one unless the target is also a source. */
 	std::uint8_t mipLevels = 1;
 	/** @brief Declare the colour image sampleable (`IMAGE_USAGE_SAMPLED`). */
@@ -135,14 +147,19 @@ public:
 	/** @brief True when the colour image and the framebuffer exist. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
-		return framebuffer_.id() != 0 && color_.id() != 0;
+		return framebuffer_.id() != 0 && !colors_.empty() && colors_.front().id() != 0;
 	}
 	/** @brief Width in pixels. */
 	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
 	/** @brief Height in pixels. */
 	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
-	/** @brief The colour attachment image. */
-	[[nodiscard]] const Image& colorImage() const noexcept { return color_; }
+	/** @brief Number of colour attachments (1 for a normal target, more for MRT). */
+	[[nodiscard]] std::size_t colorAttachmentCount() const noexcept { return colors_.size(); }
+	/** @brief Colour attachment @p index; index 0 is the primary colour image. */
+	[[nodiscard]] const Image& colorImage(std::size_t index = 0) const noexcept
+	{
+		return colors_[index];
+	}
 	/** @brief The depth attachment image, or an invalid one when depth is disabled. */
 	[[nodiscard]] const Image& depthImage() const noexcept { return depth_; }
 	/** @brief The framebuffer handle a pass names. */
@@ -159,6 +176,10 @@ public:
 	 * @param options Per-pass clear choices; the values come from the description.
 	 * @return A scope that records `EndRenderPass` when destroyed.
 	 * @throws std::logic_error When the target is invalid.
+	 *
+	 * The pass begins with a scissor covering the whole framebuffer, so a clip rectangle left
+	 * over from another pass (the GUI renderer's widgets, the text pass) cannot clip this
+	 * target's clear or its draws.
 	 */
 	[[nodiscard]] RenderPassScope beginPass(CommandBuffer& commands,
 											const RenderPassOptions& options = {}) const;
@@ -167,12 +188,12 @@ private:
 	RenderTargetDescription description_;
 	std::uint16_t width_ = 0;
 	std::uint16_t height_ = 0;
-	Image color_;
 	Image depth_;
+	std::vector<Image> colors_;
 	Framebuffer framebuffer_;
 	// Shared and retained by the factory: `CreateFramebuffer` keeps this pointer, so the array
 	// has to survive both the move of the target and the target's own destruction.
-	std::shared_ptr<std::array<Kld::FramebufferAttachment, 2> > attachments_;
+	std::shared_ptr<std::vector<Kld::FramebufferAttachment> > attachments_;
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t attachmentCount_ = 0;
 };

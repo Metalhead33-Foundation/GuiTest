@@ -43,10 +43,15 @@ SOURCES += main.cpp sandbox.cpp \
     AppSystem.cpp \
     BspLevel.cpp \
     SceneView.cpp \
+    GltfSceneView.cpp \
+    RenderSurfaceView.cpp \
     GameSystem.cpp \
     GuiScene.cpp \
     Headless.cpp \
     IconDemo.cpp \
+    IconSetJson.cpp \
+    IconGpuView.cpp \
+    GuiAtlasJson.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
@@ -58,11 +63,14 @@ SOURCES += main.cpp sandbox.cpp \
     JS/Wrappers/GUI/JsGuiCheckBox.cpp \
     JS/Wrappers/GUI/JsGuiComboBox.cpp \
     JS/Wrappers/GUI/JsGuiMenuBar.cpp \
+    JS/Wrappers/GUI/JsGuiModels.cpp \
     JS/Wrappers/GUI/JsGuiSplitter.cpp \
     JS/Wrappers/GUI/JsGuiLabel.cpp \
     JS/Wrappers/GUI/JsGuiTextInput.cpp \
+    JS/Wrappers/GUI/JsGuiWidget.cpp \
     JS/Wrappers/GUI/JsGuiLayout.cpp \
     JS/Wrappers/GUI/JsGuiSlider.cpp \
+    JS/Wrappers/GUI/JsGuiDial.cpp \
     JS/Wrappers/GUI/JsGuiWrappers.cpp \
     JS/Wrappers/Io/JsIO.cpp \
     JS/Wrappers/Localization/JsLocalization.cpp \
@@ -72,17 +80,23 @@ HEADERS += sandbox.hpp \
     AppSystem.hpp \
     BspLevel.hpp \
     SceneView.hpp \
+    GltfSceneView.hpp \
+    RenderSurfaceView.hpp \
     AudioLock.hpp \
     GameSystem.hpp \
     GuiScene.hpp \
     Headless.hpp \
     IconDemo.hpp \
+    IconSetJson.hpp \
+    IconGpuView.hpp \
+    GuiAtlasJson.hpp \
     Log.hpp \
     LocalizationYaml.hpp \
     ThemeDemo.hpp \
     ThemeJson.hpp \
     ScriptHost.hpp \
     JS/JsCore.hpp \
+    JS/JsDelegate.hpp \
     JS/JsException.hpp \
     JS/JsUtil.hpp \
     JS/Wrappers/Audio/JsAudioPlayer.hpp \
@@ -90,11 +104,14 @@ HEADERS += sandbox.hpp \
     JS/Wrappers/GUI/JsGuiCheckBox.hpp \
     JS/Wrappers/GUI/JsGuiComboBox.hpp \
     JS/Wrappers/GUI/JsGuiMenuBar.hpp \
+    JS/Wrappers/GUI/JsGuiModels.hpp \
     JS/Wrappers/GUI/JsGuiSplitter.hpp \
     JS/Wrappers/GUI/JsGuiLabel.hpp \
     JS/Wrappers/GUI/JsGuiTextInput.hpp \
+    JS/Wrappers/GUI/JsGuiWidget.hpp \
     JS/Wrappers/GUI/JsGuiLayout.hpp \
     JS/Wrappers/GUI/JsGuiSlider.hpp \
+    JS/Wrappers/GUI/JsGuiDial.hpp \
     JS/Wrappers/GUI/JsGuiWrappers.hpp \
     JS/Wrappers/Io/JsIO.hpp \
     JS/Wrappers/Localization/JsLocalization.hpp \
@@ -108,9 +125,34 @@ CONFIG += file_copies
 cursorImages.files = $$files($$PWD/cursors/*.png)
 cursorImages.path = $$OUT_PWD/cursors
 COPIES += cursorImages
-js_scripts.files = $$files($$PWD/scripts/*.js)
-js_scripts.path = $$OUT_PWD/scripts
-COPIES += js_scripts
+# ─────────────────────────────────────────────────────────────────────────────
+# TypeScript -> JavaScript
+#
+# `scripts/*.ts` is the source of truth. `tsc` transpiles it into the CommonJS modules
+# `JS::Core` loads, in the shadow build's `scripts/` directory; the source tree never
+# gains a `.js` file. This is the same offline-tool model as the shader pipeline:
+# `tsc` comes from PATH (or from a local `npm install` in this directory) and is never
+# vendored. `qmake Sandbox.pro TSC=/path/to/tsc` overrides both choices.
+#
+# A custom target (not one rule per file) is deliberate: `tsc` type-checks the whole
+# project in one pass, so one invocation must see every source and every handwritten
+# `.d.ts` declaration.
+# ─────────────────────────────────────────────────────────────────────────────
+TSC = tsc
+exists($$PWD/node_modules/.bin/tsc): TSC = $$PWD/node_modules/.bin/tsc
+SANDBOX_TS_ROOT = $$PWD/scripts
+SANDBOX_TS_OUTPUT = $$OUT_PWD/scripts
+SANDBOX_TS_SOURCES = $$files($$SANDBOX_TS_ROOT/*.ts, true)
+SANDBOX_TS_SOURCES += $$SANDBOX_TS_ROOT/tsconfig.json
+sandbox_typescript.name = TypeScript $$SANDBOX_TS_ROOT
+sandbox_typescript.target = $$SANDBOX_TS_OUTPUT/main.js
+sandbox_typescript.depends = $$SANDBOX_TS_SOURCES
+sandbox_typescript.commands = $$QMAKE_MKDIR $$SANDBOX_TS_OUTPUT && cd $$PWD && $$quote($$TSC) -p $$SANDBOX_TS_ROOT/tsconfig.json --outDir $$SANDBOX_TS_OUTPUT
+sandbox_typescript.CONFIG += no_link target_predeps
+QMAKE_EXTRA_TARGETS += sandbox_typescript
+# `target_predeps` is a compiler-rule convention; an extra *target* needs the explicit
+# edge, or make never builds `main.js` (the stale copy from an earlier build would run).
+PRE_TARGETDEPS += $$SANDBOX_TS_OUTPUT/main.js
 # Localization documents travel with the executable: the script reads them through
 # PhysFS as `/localization/<language>/*.yml`. One copy rule per language keeps the
 # directory structure, because `$$files()` on a recursive glob would flatten it and
@@ -145,7 +187,27 @@ QMAKE_EXTRA_COMPILERS += sandbox_shader
 
 DISTFILES += \
     README.md \
-    scripts/main.js \
+    package.json \
+    scripts/main.ts \
+    scripts/tsconfig.json \
+    scripts/lib/localization.ts \
+    scripts/lib/layout.ts \
+    scripts/lib/module-path.ts \
+    scripts/audio/sound.ts \
+    scripts/ui/screens.ts \
+    scripts/ui/menu.ts \
+    scripts/ui/settings.ts \
+    scripts/ui/graphics.ts \
+    scripts/ui/models.ts \
+    scripts/ui/menu-bar.ts \
+    scripts/types/globals.d.ts \
+    scripts/types/config.d.ts \
+    scripts/types/localization.d.ts \
+    scripts/types/io.d.ts \
+    scripts/types/random.d.ts \
+    scripts/types/system.d.ts \
+    scripts/types/audio.d.ts \
+    scripts/types/gui.d.ts \
     shaders/offline_smoke.hlsl
 
 
