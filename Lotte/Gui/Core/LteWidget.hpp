@@ -31,6 +31,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Access/LteAccessible.hpp>
+#include <Lotte/Gui/Core/LteDataObject.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderable.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteLayout.hpp>
@@ -516,6 +517,43 @@ public:
 		(void)offset;
 		return false;
 	}
+
+	///@name Drag and drop
+	///@{
+	/**
+	 * @brief A drag entered this widget: return the effects it accepts at @p point.
+	 * @param data Payload being dragged.
+	 * @param point Pointer position relative to @ref topLeft(), like `onClick`'s offset.
+	 *
+	 * Called by @ref Lotte::Gui::DragDropManager::dragMove when the pointer moves onto this widget.
+	 * Returning zero refuses the drag (nothing is highlighted, the hover effect is none).
+	 */
+	virtual DropEffects dragEnter(const DataObject& data, const glm::fvec2& point)
+	{
+		(void)data;
+		(void)point;
+		return 0;
+	}
+	/** @brief The drag moved inside this widget: return the effects it still accepts at @p point. */
+	virtual DropEffects dragOver(const DataObject& data, const glm::fvec2& point)
+	{
+		(void)data;
+		(void)point;
+		return 0;
+	}
+	/** @brief The drag left this widget, was cancelled, or its drop was refused. */
+	virtual void dragLeave() {}
+	/**
+	 * @brief The drag was dropped on this widget: perform the drop and return what was done.
+	 * @return The effect performed; zero refuses the drop (the manager treats it as cancelled).
+	 */
+	virtual DropEffects drop(const DataObject& data, const glm::fvec2& point)
+	{
+		(void)data;
+		(void)point;
+		return 0;
+	}
+	///@}
 
 	/**
 	 * @brief Delivers a key press to the widget.

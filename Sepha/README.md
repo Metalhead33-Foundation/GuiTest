@@ -108,9 +108,12 @@ written and reviewed but *not compiled*; they need their own hosts. iOS has no b
       the real event handlers by fabricating input events; a window (the null one, or a native one)
       that accepts a queue of synthetic events would let that run through `pollEvent()` instead of
       beside it.
-- [ ] **Touch, gamepad, drag-and-drop and gestures** are not modelled. The application this replaces
-      has empty handlers for all of them; multi-touch on Android is the one that will be missed
-      first, because there the touch *is* the pointer.
+- [ ] **Touch, gamepad and gestures** are not modelled. Drag-and-drop negotiation *is* in the event
+      vocabulary now (`EventKind::DragEnter/DragOver/DragLeave/Drop`, a `DragEvent` carrying the
+      position and the allowed/proposed `DragDropEffect` masks, and the matching script commands),
+      but the OS adapters that fill it from a platform drag and own the data handle are not
+      written yet. The application this replaces has empty handlers for all of them; multi-touch on
+      Android is the one that will be missed first, because there the touch *is* the pointer.
 - [ ] **An Android integration example.** The backend takes a borrowed `ANativeWindow` and forwarded
       input events, which is the only shape a library can have - the activity hookup
       (`surfaceCreated`/`surfaceDestroyed`/`onInputEvent`) belongs to the host and is not written
@@ -137,8 +140,21 @@ Three input facilities landed together, because each one needs the other two to 
   binds `Scancode::W` and gets the same physical key on AZERTY; a text field keeps reading
   `KeyEvent::code` and `TextEvent`.
 - **Scripted input** (`Sph::InputScript`). A small text grammar - `key w down`, `text "hello"`,
-  `move`, `click`, `wheel`, `resize`, `wait`, `close` - parsed strictly (a bad line names its line
-  number) and replayed through `Window::injectEvent`. Replay is post-translation, so it proves what
-  a host does with an event without needing a display, which is what makes the demo and test paths
-  deterministic; the `Sepha/Platform/` tests that drive real server input are the ones that prove
-  the translation.
+  `textediting "pre" 2`, `move`, `click`, `wheel`, `dragenter 10 20 copy+move move`, `dragover`,
+  `dragleave`, `drop`, `language "hu-HU"`, `resize`, `wait`, `close` - parsed strictly (a bad line
+  names its line number) and replayed through `Window::injectEvent`. Replay is post-translation, so
+  it proves what a host does with an event without needing a display, which is what makes the demo
+  and test paths deterministic; the `Sepha/Platform/` tests that drive real server input are the
+  ones that prove the translation.
+- **Composition and input-language contract.** `TextEditingEvent` is a pre-edit update; an empty
+  pre-edit ends the composition without a commit, and a following `TextEvent` commits it (a host
+  adapter maps that pair to `Lotte::Gui::TextInput::setCompositionText()` and
+  `commitComposition()`). `Window::setTextInputCursor()` is the best-effort candidate-window
+  anchor (recorded by the null window), and `WindowEventKind::InputLanguageChanged` with a
+  `LanguageEvent` BCP-47 tag reports keyboard language changes, with `Window::inputLanguage()`
+  answering the current tag. The OS hooks behind the anchor (XIM spot location, Win32 IME, Wayland
+  `set_cursor_rectangle`) and behind the language event are still adapters to write.
+- **Owner and modality flags.** `Window::setOwner`/`owner()` and `Window::setModal`/`isModal()`
+  are best-effort virtuals: the defaults do nothing / answer false, the null window records them
+  in `WindowState`. The OS adapters (Win32 `EnableWindow`/`GWLP_HWNDPARENT`, X11
+  `WM_TRANSIENT_FOR` plus grab, Cocoa sheets/modal sessions) are deferred.

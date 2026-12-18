@@ -513,6 +513,9 @@ SOURCES += \
     tests/gui/widgets/GuiValidationTests.cpp \
     tests/gui/widgets/GuiErrorProviderTests.cpp \
     tests/gui/widgets/GuiAutoCompleteTests.cpp \
+    tests/gui/widgets/GuiDataObjectTests.cpp \
+    tests/gui/widgets/GuiDragDropTests.cpp \
+    tests/gui/widgets/GuiTextCompositionTests.cpp \
     tests/gui/layout/GuiAutoSizeTests.cpp \
     tests/gui/widgets/GuiComboBoxTests.cpp \
     tests/gui/widgets/GuiListBoxTests.cpp \
@@ -532,6 +535,7 @@ SOURCES += \
     tests/gui/core/GuiLayoutTransactionTests.cpp \
     tests/gui/core/GuiTextMeasureCacheTests.cpp \
     tests/gui/core/GuiWidgetTests.cpp \
+    tests/gui/core/GuiFormHostTests.cpp \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \
     tests/audio/HarukaAudioDeviceTests.cpp \
@@ -573,6 +577,7 @@ SOURCES += \
     tests/graphics/shaders/SpirvAsmModulesTests.cpp \
     tests/graphics/shaders/SpirvGraphTests.cpp \
     tests/platform/SephaTests.cpp \
+    tests/platform/SephaInputContractTests.cpp \
     tests/audio/SoundPlaybackTests.cpp \
     tests/elvavena/StreamBufferTests.cpp \
     tests/graphics/materials/SurfaceScriptTests.cpp \

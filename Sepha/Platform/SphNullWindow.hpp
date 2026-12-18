@@ -85,6 +85,18 @@ public:
 	void setTextInputEnabled(bool enabled) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
+	/** @brief Records @p cursor so a host/test can read back the candidate-window anchor. */
+	void setTextInputCursor(const TextInputCursor& cursor) override;
+	/** @brief The keyboard input language tag recorded in the window state. */
+	std::string_view inputLanguage() const override;
+	/** @brief Records @p owner so a host/test can read the ownership link back. */
+	void setOwner(Window* owner) override;
+	/** @brief The owner last recorded, or null. */
+	Window* owner() const override;
+	/** @brief Records the modality request; there is no native modality to apply. */
+	void setModal(bool modal) override;
+	/** @brief True when the host asked for a modal window. */
+	bool isModal() const override;
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Reports one @ref EventKind::Quit after @ref requestClose, then @c false. */
@@ -100,6 +112,10 @@ public:
 	bool isCursorVisible() const noexcept { return state_.cursorVisible; }
 	/** @brief Whether platform text input was last asked to be on. */
 	bool isTextInputEnabled() const noexcept { return state_.textInputEnabled; }
+	/** @brief The composition cursor the host last reported. */
+	const TextInputCursor& textInputCursor() const noexcept { return state_.textInputCursor; }
+	/** @brief Records the keyboard input language tag; see @ref Window::inputLanguage. */
+	void setInputLanguage(std::string_view language);
 
 private:
 	/** @brief Size, position, title and the mode flags, shared with every backend. */

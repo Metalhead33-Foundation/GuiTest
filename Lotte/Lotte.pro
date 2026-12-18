@@ -104,6 +104,11 @@ SOURCES += \
     Gui/Core/LteThemeContrast.cpp \
     Gui/Core/LteThemeColorScheme.cpp \
     Gui/Core/LteValidation.cpp \
+    Gui/Core/LteDataObject.cpp \
+    Gui/Core/LteDragDrop.cpp \
+    Gui/Core/LteUiDispatcher.cpp \
+    Gui/Core/LteMessageFilter.cpp \
+    Gui/Core/LteFormHost.cpp \
     Gui/Core/LteGuiViewport.cpp \
     Gui/Core/LteThemeCss.cpp \
     Gui/Controls/LteLabel.cpp \
@@ -246,6 +251,11 @@ HEADERS += \
     Gui/Core/LteThemeContrast.hpp \
     Gui/Core/LteThemeColorScheme.hpp \
     Gui/Core/LteValidation.hpp \
+    Gui/Core/LteDataObject.hpp \
+    Gui/Core/LteDragDrop.hpp \
+    Gui/Core/LteUiDispatcher.hpp \
+    Gui/Core/LteMessageFilter.hpp \
+    Gui/Core/LteFormHost.hpp \
     Gui/Core/LteTexturedWidget.hpp \
     Gui/Core/LteTheme.hpp \
     Gui/Core/LteWidget.hpp \

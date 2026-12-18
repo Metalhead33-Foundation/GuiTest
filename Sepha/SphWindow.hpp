@@ -58,8 +58,9 @@
  * worker thread creates its window there.
  *
  * @note Input modelled here is what a GUI and a game loop consume: keys, committed text, IME
- *       pre-edit, pointer motion, buttons and the wheel, plus the window events a host must
- *       react to (resize, move, focus, close, display scale). Touch, gamepad, drag-and-drop and
+ *       pre-edit, pointer motion, buttons, the wheel and drag-and-drop negotiation (position and
+ *       effects - the data handle is the host adapter's), plus the window events a host must
+ *       react to (resize, move, focus, close, display scale, input language). Touch, gamepad and
  *       gesture input are not modelled yet - see the module TODO list, and note that the
  *       application this replaces has empty handlers for all of them.
  */
@@ -73,6 +74,8 @@ namespace Sph {
 
 /** @brief Largest UTF-8 sequence a text event can carry, in bytes. */
 inline constexpr std::size_t maxTextBytes = 32;
+/** @brief Largest BCP-47 language tag a @ref LanguageEvent can carry, in bytes. */
+inline constexpr std::size_t maxLanguageBytes = 16;
 
 /** @brief Width and height of a drawable, in physical pixels. */
 struct Extent {
@@ -422,6 +425,14 @@ enum class MouseButton : std::uint8_t {
 	Extra2  /**< Second extra button ("forward"). */
 };
 
+/** @brief A keyboard input-language tag, such as `"en-US"` or `"zh-Hans-CN"`. */
+struct LanguageEvent {
+	/** @brief BCP-47 tag bytes; not null-terminated, @ref length is authoritative. */
+	char language[maxLanguageBytes] = {};
+	/** @brief Number of valid bytes in @ref language. */
+	std::uint8_t length = 0;
+};
+
 /** @brief What happened to the window itself. */
 enum class WindowEventKind : std::uint8_t {
 	Resized,    /**< The drawable changed size; @ref WindowEvent::size holds the new extent. */
@@ -431,7 +442,8 @@ enum class WindowEventKind : std::uint8_t {
 	Exposed,    /**< The drawable must be redrawn after being uncovered. */
 	Minimized,  /**< The window was iconified. */
 	Restored,   /**< The window came back from the iconified state. */
-	ScaleChanged /**< The display or text scale changed; @ref WindowEvent::scale holds the new value. */
+	ScaleChanged, /**< The display or text scale changed; @ref WindowEvent::scale holds the new value. */
+	InputLanguageChanged /**< The keyboard input language changed; @ref WindowEvent::language holds the tag. */
 };
 
 /** @brief One window-state change. */
@@ -444,6 +456,8 @@ struct WindowEvent {
 	Position position {};
 	/** @brief New display and text scale, valid for @ref WindowEventKind::ScaleChanged. */
 	WindowScale scale {};
+	/** @brief New keyboard input language, valid for @ref WindowEventKind::InputLanguageChanged. */
+	LanguageEvent language {};
 };
 
 /** @brief One key press or release. */
@@ -487,15 +501,39 @@ struct TextEvent {
  * @brief An in-progress composition (IME pre-edit), which has not been committed yet.
  *
  * A host shows it as an overlay or an underline under the caret; it is replaced wholesale by the
- * next pre-edit and replaced by a @ref TextEvent when the composition is accepted.
+ * next pre-edit and replaced by a @ref TextEvent when the composition is accepted. The lifecycle
+ * is the stream of events, not a flag:
+ *
+ * - a non-empty pre-edit starts or updates a composition;
+ * - an empty pre-edit (`length == 0`) ends a composition **without** a commit (a cancellation);
+ * - a @ref TextEvent after a non-empty pre-edit commits it (and is also how text arrives with
+ *   no composition at all).
+ *
+ * `Lotte::Gui::TextInput` mirrors exactly this pair with `setCompositionText()` and
+ * `commitComposition()`; a host adapter translates one into the other.
  */
 struct TextEditingEvent {
 	/** @brief UTF-8 bytes of the pre-edit string; not null-terminated. */
 	char text[maxTextBytes] = {};
-	/** @brief Number of valid bytes in @ref text. */
+	/** @brief Number of valid bytes in @ref text; zero ends the composition without a commit. */
 	std::uint8_t length = 0;
 	/** @brief Caret offset inside @ref text, in bytes; `-1` when the system reports none. */
 	std::int32_t cursor = -1;
+};
+
+/**
+ * @brief Where the system's candidate window should point while composing, in client pixels.
+ *
+ * The anchor is the caret's rectangle: an input method places its candidate list next to it.
+ * A backend with no candidate window ignores it; `setTextInputCursor()` is best-effort.
+ */
+struct TextInputCursor {
+	/** @brief Caret's left edge in client pixels. */
+	int x = 0;
+	/** @brief Caret's top edge in client pixels. */
+	int y = 0;
+	/** @brief Caret's height in pixels; zero means "the system's default". */
+	int height = 0;
 };
 
 /** @brief Pointer motion, in client coordinates with the origin at the top-left corner. */
@@ -547,14 +585,88 @@ struct MouseWheelEvent {
 	KeyModifiers modifiers = 0;
 };
 
+/** @brief One effect a drag-and-drop transfer can perform, as a bit. */
+enum class DragDropEffect : std::uint8_t {
+	None = 0,        /**< No effect; also the empty mask. */
+	Copy = 1u << 0,  /**< The data is copied to the target. */
+	Move = 1u << 1,  /**< The data is moved to the target. */
+	Link = 1u << 2   /**< A link to the data is created. */
+};
+
+/** @brief Bitmask of @ref DragDropEffect values. */
+using DragDropEffects = std::uint8_t;
+
+/** @brief Combines two effects. */
+inline constexpr DragDropEffects operator|(DragDropEffect left, DragDropEffect right) noexcept
+{
+	return static_cast<DragDropEffects>(static_cast<DragDropEffects>(left)
+		| static_cast<DragDropEffects>(right));
+}
+/** @brief Combines a mask with an effect. */
+inline constexpr DragDropEffects operator|(DragDropEffects left, DragDropEffect right) noexcept
+{
+	return static_cast<DragDropEffects>(left | static_cast<DragDropEffects>(right));
+}
+/** @brief True when @p effects contains @p effect. */
+inline constexpr bool hasDragDropEffect(DragDropEffects effects, DragDropEffect effect) noexcept
+{
+	return (effects & static_cast<DragDropEffects>(effect)) != 0;
+}
+
+/// @brief Name of one effect (`"copy"`, `"move"`, `"link"`), or `"none"` for an empty mask.
+inline const char* dragDropEffectName(DragDropEffect effect) noexcept
+{
+	switch (effect) {
+		case DragDropEffect::Copy: return "copy";
+		case DragDropEffect::Move: return "move";
+		case DragDropEffect::Link: return "link";
+		case DragDropEffect::None: break;
+	}
+	return "none";
+}
+
+/// @brief Parses one effect name; false and @ref DragDropEffect::None when unknown.
+inline bool parseDragDropEffect(std::string_view name, DragDropEffect& effect) noexcept
+{
+	if (name == "copy") { effect = DragDropEffect::Copy; return true; }
+	if (name == "move") { effect = DragDropEffect::Move; return true; }
+	if (name == "link") { effect = DragDropEffect::Link; return true; }
+	if (name == "none") { effect = DragDropEffect::None; return true; }
+	effect = DragDropEffect::None;
+	return false;
+}
+
+/**
+ * @brief One drag-and-drop event: where the pointer is and which effects are allowed.
+ *
+ * The data being dragged is not in this struct: an OS adapter hands the platform's own data
+ * handle to the host, which turns it into a `Lotte::Gui::DataObject` and drives
+ * `Lotte::Gui::DragDropManager`. This payload is the position and the effect negotiation the
+ * window layer owns.
+ */
+struct DragEvent {
+	/** @brief Horizontal position in client pixels. */
+	int x = 0;
+	/** @brief Vertical position in client pixels. */
+	int y = 0;
+	/** @brief Effects the drag source allows. */
+	DragDropEffects allowed = 0;
+	/** @brief Effect the source proposes for the current modifiers; zero when none. */
+	DragDropEffects proposed = 0;
+};
+
 /** @brief What one drained event is about; it selects the payload of @ref Event. */
 enum class EventKind : std::uint8_t {
 	None,        /**< Nothing, which @ref Window::pollEvent reports as @c false rather than as this. */
 	Quit,        /**< The window asked to be closed; the host should tear it down. */
-	Window,      /**< A @ref WindowEvent - resize, move, focus, expose, iconify or display scale. */
+	Window,      /**< A @ref WindowEvent - resize, move, focus, expose, iconify, display scale or language. */
 	Key,         /**< A @ref KeyEvent. */
 	Text,        /**< A @ref TextEvent - text that has been committed. */
 	TextEditing, /**< A @ref TextEditingEvent - an IME composition in progress. */
+	DragEnter,   /**< A drag entered the window; @ref Event::drag. */
+	DragOver,    /**< A drag moved over the window; @ref Event::drag. */
+	DragLeave,   /**< A drag left the window; @ref Event::drag. */
+	Drop,        /**< A drag was dropped in the window; @ref Event::drag. */
 	MouseMove,   /**< A @ref MouseMoveEvent. */
 	MouseButton, /**< A @ref MouseButtonEvent. */
 	MouseWheel   /**< A @ref MouseWheelEvent. */
@@ -584,6 +696,8 @@ struct Event {
 	TextEvent text;
 	/** @brief IME pre-edit, valid when @ref kind is @ref EventKind::TextEditing. */
 	TextEditingEvent textEditing;
+	/** @brief Drag/drop position and effects, valid for the drag event kinds. */
+	DragEvent drag;
 	/** @brief Pointer motion, valid when @ref kind is @ref EventKind::MouseMove. */
 	MouseMoveEvent mouseMove;
 	/** @brief Pointer button, valid when @ref kind is @ref EventKind::MouseButton. */
@@ -611,9 +725,11 @@ struct WindowDescriptor {
 /**
  * @brief The window contract: one drawable, one event stream, no graphics API.
  *
- * Every method is pure virtual on purpose, apart from the two whose absence must not stop a
- * backend from compiling: `setRelativePointerMode()` (best effort by nature) and `scale()`
- * (whose default is the honest answer of a 96-dpi display). The class holds no state and makes no
+ * Every method is pure virtual on purpose, apart from the best-effort ones whose absence must not
+ * stop a backend from compiling: `setRelativePointerMode()` (best effort by nature),
+ * `setTextInputCursor()` (candidate-window anchor), `scale()` (whose default is the honest answer
+ * of a 96-dpi display) and `inputLanguage()` (empty while the backend cannot tell). The class
+ * holds no state and makes no
  * decisions - what a window remembers, and which system call answers each question, is entirely
  * the backend's business - so a new platform is a new subclass in `Sepha/Platform/` and nothing
  * else changes. A host never names a backend type: it asks `Sph::createWindow()` for a
@@ -770,6 +886,47 @@ public:
 	 * @ref TextEvent on every backend. It means a multi-key composition cannot.
 	 */
 	virtual bool supportsTextComposition() const = 0;
+
+	/**
+	 * @brief Tells the system where the caret is while composing, for its candidate window.
+	 * @param cursor Caret rectangle in client pixels.
+	 *
+	 * Best-effort like `setRelativePointerMode()`: a backend with no candidate window ignores it,
+	 * and the null window records it. X11's XIM spot location, Win32's IME composition window and
+	 * Wayland's `set_cursor_rectangle` are the adapters that will consume it.
+	 */
+	virtual void setTextInputCursor(const TextInputCursor& cursor) { (void)cursor; }
+
+	/**
+	 * @brief The keyboard input language tag in force, such as `"en-US"`; empty when unknown.
+	 *
+	 * A change is reported as a @ref WindowEventKind::InputLanguageChanged window event carrying
+	 * the new tag; this answers what the tag is right now without waiting for an event.
+	 */
+	virtual std::string_view inputLanguage() const { return {}; }
+
+	/**
+	 * @brief Makes @p owner this window's owner: it stays above it and is minimised with it.
+	 * @param owner The owner window, or null to detach.
+	 *
+	 * Best-effort like the other optional window hints: a backend without owner support ignores
+	 * it, and the null window records it. Win32 (`GWLP_HWNDPARENT`), X11 (`WM_TRANSIENT_FOR`) and
+	 * Cocoa (sheet parent) are the OS adapters that consume it.
+	 */
+	virtual void setOwner(Window* owner) { (void)owner; }
+	/** @brief The owner last set with @ref setOwner, or null. */
+	virtual Window* owner() const { return nullptr; }
+
+	/**
+	 * @brief Makes this window modal over its owner: the owner accepts no input until it closes.
+	 * @param modal True for modal, false for modeless.
+	 *
+	 * The window-layer flag only; the input blocking over a moved window (Win32 `EnableWindow`,
+	 * X11 grab, Cocoa modal session) is the backend adapter's job.
+	 */
+	virtual void setModal(bool modal) { (void)modal; }
+	/** @brief True while this window was asked to be modal; false where the backend cannot tell. */
+	virtual bool isModal() const { return false; }
 
 	/**
 	 * @brief Feeds one already-translated event into this window's queue.

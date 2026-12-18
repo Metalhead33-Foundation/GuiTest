@@ -168,6 +168,20 @@ struct TextBlock {
 	TextRange selection {};
 	/** @brief Plate colour drawn behind @ref selection. */
 	glm::fvec4 selectionColour { 0.25f, 0.42f, 0.72f, 0.55f };
+	/**
+	 * @brief In-progress composition (IME pre-edit) drawn at @ref compositionOffset.
+	 *
+	 * Empty when the field is not composing. The painter draws it as text with an underline in
+	 * @ref compositionColour and places its cursor at @ref compositionCursor; the buffer itself
+	 * is untouched until the composition commits.
+	 */
+	std::string composition;
+	/** @brief Byte offset in @ref text where @ref composition appears, or @ref NoCaret. */
+	std::size_t compositionOffset = NoCaret;
+	/** @brief Byte offset inside @ref composition of the pre-edit cursor, or @ref NoCaret. */
+	std::size_t compositionCursor = NoCaret;
+	/** @brief Colour of the underline drawn beneath @ref composition. */
+	glm::fvec4 compositionColour { 0.85f, 0.85f, 0.95f, 0.9f };
 };
 
 /** @brief Callback that draws one @ref Lotte::Gui::TextBlock; see the file documentation. */

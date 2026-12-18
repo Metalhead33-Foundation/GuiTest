@@ -268,6 +268,28 @@ float asFloat(const Token& token, std::size_t line)
 				    + "` is not a number");
 }
 
+/** @brief Parses a `+`-separated list of drag effects, or throws naming the line. */
+DragDropEffects effectsFromToken(const Token& token, std::size_t line)
+{
+	DragDropEffects effects = 0;
+	std::string_view remaining = token.text;
+	while (!remaining.empty()) {
+		const std::size_t plus = remaining.find('+');
+		const std::string_view part = remaining.substr(0, plus);
+		DragDropEffect effect = DragDropEffect::None;
+		if (!parseDragDropEffect(part, effect)) {
+			throw std::invalid_argument("input script line " + std::to_string(line) + ": `"
+						    + std::string(part) + "` is not a drag effect");
+		}
+		effects = static_cast<DragDropEffects>(effects | static_cast<DragDropEffects>(effect));
+		if (plus == std::string_view::npos) {
+			break;
+		}
+		remaining = remaining.substr(plus + 1);
+	}
+	return effects;
+}
+
 }
 
 InputScript InputScript::parse(std::string_view text)
@@ -339,7 +361,39 @@ InputScript InputScript::parse(std::string_view text)
 				step.event.kind = EventKind::TextEditing;
 				std::memcpy(step.event.textEditing.text, bytes.data(), bytes.size());
 				step.event.textEditing.length = static_cast<std::uint8_t>(bytes.size());
+				// Optional pre-edit caret in bytes; a script has no IME, so omitting it keeps the
+				// default `-1` ("the system reports none").
+				if (tokens.size() >= 3) {
+					step.event.textEditing.cursor = asInt(tokens[2], lineNumber);
+				}
 			}
+		} else if (command == "dragenter" || command == "dragover" || command == "drop") {
+			requireTokens(tokens, 4, lineNumber);
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = command == "dragenter" ? EventKind::DragEnter
+				: (command == "dragover" ? EventKind::DragOver : EventKind::Drop);
+			step.event.drag.x = asInt(tokens[1], lineNumber);
+			step.event.drag.y = asInt(tokens[2], lineNumber);
+			step.event.drag.allowed = effectsFromToken(tokens[3], lineNumber);
+			if (tokens.size() >= 5) {
+				step.event.drag.proposed = effectsFromToken(tokens[4], lineNumber);
+			}
+		} else if (command == "dragleave") {
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::DragLeave;
+		} else if (command == "language") {
+			requireTokens(tokens, 2, lineNumber);
+			const std::string& tag = tokens[1].text;
+			if (tag.size() > maxLanguageBytes) {
+				throw std::invalid_argument("input script line " + std::to_string(lineNumber)
+					+ ": language tag does not fit in "
+					+ std::to_string(maxLanguageBytes) + " bytes");
+			}
+			step.kind = InputStep::Kind::Event;
+			step.event.kind = EventKind::Window;
+			step.event.window.kind = WindowEventKind::InputLanguageChanged;
+			std::memcpy(step.event.window.language.language, tag.data(), tag.size());
+			step.event.window.language.length = static_cast<std::uint8_t>(tag.size());
 		} else if (command == "move") {
 			requireTokens(tokens, 3, lineNumber);
 			step.kind = InputStep::Kind::Event;

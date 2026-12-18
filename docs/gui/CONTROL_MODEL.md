@@ -767,8 +767,9 @@ Deliberately not modelled: web views, date pickers and calendars, and the access
 layer. They are large, they are platform-shaped, and none of them is on the critical path to a
 usable in-game GUI.
 
-Done after the note first landed: the focus guard and the validation/error/completion slice
-(§20, §21).
+Done after the note first landed: the focus guard, the validation/error/completion slice
+(§20, §21), the composition/data-object/drag-and-drop contracts (§22) and the modal/dispatch/
+filter host (§23).
 
 ## 15. Scale is a mapping, not a pixel count
 
@@ -1004,6 +1005,69 @@ character restarts from the single character, and focus loss or `clearTypeAhead(
 prefix. OS candidate sources (file system, history, recently used) and an editable combo are
 deferred; a host adapter supplies them through the provider callback.
 
+## 22. A composition is an overlay; a transfer is a data object
+
+**Composition.** An IME pre-edit is not buffer text until it commits. `TextInput::setCompositionText()`
+records the anchor once (the selection's range, or the caret when nothing is selected) and then only
+replaces the pre-edit string and its byte cursor; the buffer, selection and caret do not move, and
+`textChanged` does not fire. `commitComposition(text)` clears the pre-edit and replaces that anchored
+range through the same filter, `maxLength` and history path as typing - one undo step, caret after
+the insertion, selection collapsed; an empty commit or `cancelComposition()` leaves the field
+untouched. `insertText`, `setText` and `clear` cancel a pre-edit first. The painted `TextBlock`
+carries `composition`, `compositionOffset` and `compositionCursor` (and hides the selection plate
+and block caret while composing), so a host painter draws the underline and its own cursor - the
+field never draws a glyph itself. Sepha's `TextEditingEvent` stream is the same lifecycle: non-empty
+pre-edit updates, an empty pre-edit ends without a commit, a following `TextEvent` commits. The
+candidate-window anchor (`Window::setTextInputCursor`) and the keyboard language event
+(`WindowEventKind::InputLanguageChanged`) are the rest of the window-layer contract.
+
+**Data object.** A transfer carries a `DataObject`: an ordered list of `(format, bytes)` entries with
+MIME-style format names (`DataFormats::Text`, `Mml`, `ImagePng`, `FileList`). `bestFormat(accepted)`
+is the negotiation - the receiver lists what it reads, best first, and gets the first offered
+match (an empty list takes the first offered format; no overlap is `std::nullopt`). `TextInput`'s
+clipboard is a `Clipboard { read, write }` pair of data-object callbacks; Copy writes one `Text`
+entry, Paste asks for `DataFormats::Text` and ignores the other formats. The old text-only callback
+pair is still accepted and simply wraps the text in a `Text` object.
+
+**Drag and drop.** `DragDropManager` holds the session. The host resolves the pointer to a widget
+and calls `dragMove(widget, localPoint)` / `drop(widget, localPoint)`; the manager calls the
+widget's `dragEnter`/`dragOver`/`dragLeave`/`drop` hooks. The hover effect is always
+`chooseDropEffect(allowed, targetAllowed, proposed)`: the intersection of what the source allows
+and the target accepts, then the proposed (modifier) effect if it survives, otherwise Copy > Move >
+Link. A target change leaves the old widget exactly once; a drop clamps what the target reports it
+performed to that hover effect, and a zero result is a cancellation (`dragLeave` plus `cancelled`).
+Sepha's `DragEvent` carries only the position and the allowed/proposed effect masks; the host
+adapter turns the platform's drag data into a `DataObject`.
+
+## 23. Modality is a stack, and work reaches the UI thread through a queue
+
+**The dispatcher.** A widget tree belongs to one thread. `UiDispatcher` is the queue that lets work
+started elsewhere reach it: `post()` is safe from any thread, `drain()` runs everything queued on
+the UI thread (including tasks posted while draining) and reports a throwing task to the error
+handler without stopping, and `invoke()` runs inline on the owner thread or posts and waits from
+another, rethrowing what the task threw. With no owner thread set, every calling thread counts as
+the UI thread - the honest default for a single-threaded host and for tests.
+
+**Filters.** `MessageFilterChain` holds `MessageFilter` callbacks that see a `HostMessage` (a kind
+plus the key/text/pointer/wheel/drag payload as a value) before the form does. Filters run in
+registration order over a snapshot; the first one returning true consumes the message. `add()`
+returns an id so a filter can be removed when its owner goes away.
+
+**The modal stack.** `FormHost` remembers the modals shown over the current page. `modalOwns()`
+answers whether a widget is the top modal or inside it - through `Widget::parent()` or through the
+composite's yielded subtree (a dialog's buttons are owned by value, not parented). `routeKey()`
+offers the key to the filter chain first and, with a modal open, routes it only when the focused
+widget is owned by the top modal; otherwise the key goes nowhere. The dialog's own focus scope
+(§19) still moves focus into it on `open()` and restores it on `close()`.
+
+**The nested loop.** `runModal(dialog, pump)` pushes the dialog, opens it and loops while it is
+open: each iteration calls the host's pump (which drains the window and forwards input; returning
+false aborts) and drains the dispatcher, so a task posted from another thread can close the
+dialog. Nested `runModal` calls - an inner dialog opened from the outer pump - stack and unwind one
+level at a time. The loop always restores the modal stack on exit and returns `Dialog::lastResult()`.
+Sepha carries the window-side flags the platform adapters will consume: `Window::setOwner`/`owner`
+and `setModal`/`isModal` (best-effort; the null window records them).
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
@@ -1013,8 +1077,10 @@ deferred; a host adapter supplies them through the provider callback.
   `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp`,
   `Lotte/Gui/Access/LteAccessible.hpp`, `Lotte/Gui/Core/LteValidation.hpp`,
   `Lotte/Gui/Controls/LteFormValidator.hpp`, `Lotte/Gui/Controls/LteErrorProvider.hpp`,
-  `Lotte/Gui/Controls/LteAutoComplete.hpp`, `Lotte/Gui/Controls/LteGrid.hpp` - the declarations
-  this note describes.
+  `Lotte/Gui/Controls/LteAutoComplete.hpp`, `Lotte/Gui/Core/LteDataObject.hpp`,
+  `Lotte/Gui/Core/LteDragDrop.hpp`, `Lotte/Gui/Core/LteUiDispatcher.hpp`,
+  `Lotte/Gui/Core/LteMessageFilter.hpp`, `Lotte/Gui/Core/LteFormHost.hpp`,
+  `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,
