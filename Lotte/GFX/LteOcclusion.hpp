@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <span>
 #include <vector>
+#include <functional>
 
 namespace Lotte {
 namespace Gfx {
@@ -295,21 +296,33 @@ private:
 class MH_LOTTE_API QueryOcclusionGate final : public OcclusionGate
 {
 public:
-	/// @brief Constructs an unwired gate.
+	/// @brief Constructs a gate with no query results.
 	QueryOcclusionGate() = default;
 
+	/// @brief Resets the result table for @p queryCount query slots.
+	void reset(std::size_t queryCount);
+	/// @brief Stores the GPU result of @p query (`true` = visible).
+	void setQueryResult(std::uint32_t query, bool visible);
+	/// @brief Drops every recorded result (start of a new frame).
+	void clearResults() noexcept;
+	/// @brief Number of queries with a resolved result.
+	[[nodiscard]] std::size_t resolvedCount() const noexcept { return resolved; }
+	/// @brief True once at least one query result is available.
+	[[nodiscard]] bool isReady() const noexcept override { return resolved > 0; }
 	/**
-	 * @brief Reports whether results are available.
-	 * @return Always false until the gate is wired to a query pool.
-	 */
-	[[nodiscard]] bool isReady() const noexcept override { return false; }
-
-	/**
-	 * @brief Tests one candidate.
-	 * @param bounds World-space bounds of the candidate; unused while unwired.
-	 * @return Always `Unknown`.
+	 * @brief Tests one candidate; bounds carry no query id, so this stays `Unknown`.
+	 * @param bounds World-space bounds of the candidate.
+	 * @return Always `Unknown`; use @ref testQuery for the query-pool answer.
 	 */
 	[[nodiscard]] OcclusionVerdict test(const Elv::Util::Aabb& bounds) const override;
+	/**
+	 * @brief Tests query @p query against its resolved result.
+	 * @return `Visible` for true, `Occluded` for false, `Unknown` when pending/out of range.
+	 */
+	[[nodiscard]] OcclusionVerdict testQuery(std::uint32_t query) const noexcept;
+private:
+	std::vector<std::int8_t> results; ///< -1 pending, 0 occluded, 1 visible.
+	std::size_t resolved = 0;
 };
 
 /** @brief One world-space triangle of the low-poly occluder set. */
@@ -356,6 +369,28 @@ struct OccluderTriangle {
 MH_LOTTE_API std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* gate,
 								   std::span<const Elv::Util::Aabb> boxes,
 								   std::span<std::uint32_t> visible) noexcept;
+
+/** @brief Window-depth image and Hi-Z pyramid produced by the occluder depth pass. */
+struct OccluderDepthImage {
+	std::vector<float> depth;       ///< Row-major window depth, row 0 at NDC +1.
+	HierarchicalDepthBuffer hierarchy; ///< Conservative Hi-Z chain over @ref depth.
+};
+
+/// @brief CPU reference of the GPU occluder depth pass: rasterise triangles, then build Hi-Z.
+[[nodiscard]] MH_LOTTE_API OccluderDepthImage buildOccluderDepthImage(
+		std::span<const OccluderTriangle> triangles, std::uint32_t width, std::uint32_t height,
+		const glm::mat4& viewProjection,
+		DepthPolarity polarity = DepthPolarity::ZeroIsNear,
+		Elv::Util::ClipDepthRange clipDepth = Elv::Util::ClipDepthRange::ZeroToOne);
+
+/** @brief Callback that fills @p depth (row-major, width * height) from a GPU readback. */
+using OccluderDepthReadback = std::function<bool(std::span<float> depth)>;
+
+/// @brief Runs a GPU depth readback and builds the pyramid; empty depth on readback failure.
+[[nodiscard]] MH_LOTTE_API OccluderDepthImage readbackOccluderDepthImage(
+		std::uint32_t width, std::uint32_t height, const OccluderDepthReadback& readback,
+		DepthPolarity polarity = DepthPolarity::ZeroIsNear,
+		Elv::Util::ClipDepthRange clipDepth = Elv::Util::ClipDepthRange::ZeroToOne);
 
 } // namespace Gfx
 } // namespace Lotte

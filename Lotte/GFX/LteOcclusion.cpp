@@ -352,5 +352,64 @@ std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* ga
 	return count;
 }
 
+void QueryOcclusionGate::reset(std::size_t queryCount)
+{
+	results.assign(queryCount, static_cast<std::int8_t>(-1));
+	resolved = 0;
+}
+
+void QueryOcclusionGate::setQueryResult(std::uint32_t query, bool visible)
+{
+	if (query >= results.size())
+		return;
+	if (results[query] < 0)
+		++resolved;
+	results[query] = visible ? 1 : 0;
+}
+
+void QueryOcclusionGate::clearResults() noexcept
+{
+	std::fill(results.begin(), results.end(), static_cast<std::int8_t>(-1));
+	resolved = 0;
+}
+
+OcclusionVerdict QueryOcclusionGate::testQuery(std::uint32_t query) const noexcept
+{
+	if (query >= results.size() || results[query] < 0)
+		return OcclusionVerdict::Unknown;
+	return results[query] != 0 ? OcclusionVerdict::Visible : OcclusionVerdict::Occluded;
+}
+
+OccluderDepthImage buildOccluderDepthImage(std::span<const OccluderTriangle> triangles,
+		std::uint32_t width, std::uint32_t height, const glm::mat4& viewProjection,
+		DepthPolarity polarity, Elv::Util::ClipDepthRange clipDepth)
+{
+	OccluderDepthImage image;
+	if (width == 0 || height == 0)
+		return image;
+	image.depth = rasterizeOccluderDepth(triangles, width, height, viewProjection, polarity, clipDepth);
+	image.hierarchy.reset(width, height, polarity, clipDepth);
+	image.hierarchy.build(image.depth);
+	return image;
+}
+
+OccluderDepthImage readbackOccluderDepthImage(std::uint32_t width, std::uint32_t height,
+		const OccluderDepthReadback& readback, DepthPolarity polarity,
+		Elv::Util::ClipDepthRange clipDepth)
+{
+	OccluderDepthImage image;
+	if (width == 0 || height == 0 || !readback)
+		return image;
+	image.depth.assign(std::size_t(width) * height,
+		polarity == DepthPolarity::ZeroIsNear ? 1.0f : 0.0f);
+	if (!readback(image.depth)) {
+		image.depth.clear();
+		return image;
+	}
+	image.hierarchy.reset(width, height, polarity, clipDepth);
+	image.hierarchy.build(image.depth);
+	return image;
+}
+
 } // namespace Gfx
 } // namespace Lotte

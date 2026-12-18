@@ -787,3 +787,8 @@ Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro`
 - `AssetPicker` filterable asset list; `[gui][assetpicker]`.
 - `DecalMeshPass` `DecalDepthState` records `OpSetDepthStencilState` and restores the opaque state; `[decals][mesh][depth]`.
 - Legacy `.lss` switches convert to pipeline state (`LegacyPipelineState`, `legacySampler`, `legacyAnimationTime`, `legacyTessellationLevel`, `TessellationPass::tessellationLevelFor`); `[surface][legacy][pipeline]`.
+
+- A8 completion: forward `MaterialSurfaceUniforms` carries detail quality (`detail.z`) and macro factors (`macro`), `MaterialTextureHandles::macro` binds slot 31 in `lambert.frag.hlsl`, and `proceduralDetailSettings`/`proceduralDetailSample`/`applyProceduralDetail` provide procedural detail generation; `[detail][forward]`, `[detail][procedural]`.
+- B2: `ReflectionFrame::hierarchy` enables Hi-Z verification of SSR candidate hits in `marchScreenSpaceReflection`; `[reflection][ssr][hiz]`.
+- B3: `QueryOcclusionGate` result table (`reset`/`setQueryResult`/`clearResults`/`testQuery`), `OccluderDepthImage` + `buildOccluderDepthImage` + `readbackOccluderDepthImage`; `[occlusion][query][occluder]`.
+- B4: `bindPortalConsumers` resolves mirror/portal materials to child-view targets and colour handles; `[portal][consumer][forward]`.

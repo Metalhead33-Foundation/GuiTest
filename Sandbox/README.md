@@ -954,3 +954,22 @@ here - the reproducible round-trip coverage lives in `UnitTests`.
 - Feel free to add scenarios that open windows, play audio or dump images. Nothing in `Sandbox` is
   built by the unit-test job.
 - Do **not** add reusable round-trip/regression checks here; put them in `UnitTests` instead.
+
+## GPU capture smoke scripts
+
+The `scripts/gpu-*.json` files are headless capture templates for the Wave 5 renderer closures:
+`gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json` and
+`gpu-ssr-detail.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
+`quit`) and write a PNG capture under the run's output directory. Run them without touching the
+developer display, for example:
+
+```sh
+cd build/Desktop-Debug
+DISPLAY=:99 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+    timeout 120 ./Sandbox/Sandbox --headless --steps ../../Sandbox/scripts/gpu-ssr-detail.json \
+    --out /tmp/gpu-capture
+```
+
+Each script captures the scene the Sandbox currently loads; a scenario whose GPU pass is content-
+dependent (decals, portals, Hi-Z/SSR) only draws when the loaded scene contains that content, so
+capture scripts verify the headless harness and pass wiring rather than every possible effect.

@@ -37,6 +37,7 @@
 #include <Sepha/Platform/SphWindowState.hpp>
 #include <deque>
 #include <Sepha/SphWindow.hpp>
+#include <Sepha/Platform/SphClipboard.hpp>
 #include <string>
 
 namespace Sph {
@@ -97,6 +98,16 @@ public:
 	void setModal(bool modal) override;
 	/** @brief True when the host asked for a modal window. */
 	bool isModal() const override;
+	/** @brief Returns the recording clipboard adapter. */
+	Clipboard* clipboard() override { return &clipboardService_; }
+	/** @brief Records the native drag payload and allowed effects. */
+	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
+	/** @brief Payload of the last @ref beginNativeDrag call. */
+	[[nodiscard]] const ClipboardPayload& lastDragPayload() const noexcept { return dragPayload_; }
+	/** @brief Allowed effects of the last @ref beginNativeDrag call. */
+	[[nodiscard]] DragDropEffects lastDragAllowed() const noexcept { return dragAllowed_; }
+	/** @brief True while the last native drag is still active. */
+	[[nodiscard]] bool nativeDragActive() const noexcept { return nativeDragActive_; }
 	/** @brief Queues an already-translated event for the next poll. */
 	void injectEvent(const Event& event) override;
 	/** @brief Reports one @ref EventKind::Quit after @ref requestClose, then @c false. */
@@ -128,6 +139,10 @@ private:
 	 * a scripted overlay on a real one.
 	 */
 	std::deque<Event> ready_;
+	NullClipboard clipboardService_;
+	ClipboardPayload dragPayload_;
+	DragDropEffects dragAllowed_ = 0;
+	bool nativeDragActive_ = false;
 };
 
 }

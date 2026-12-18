@@ -167,3 +167,5 @@ Three input facilities landed together, because each one needs the other two to 
 
 - `Access/SphAtSpi.*`: transport-neutral AT-SPI roles/states/object paths, flat `AtSpiTree` validation, `AtSpiTransport` + `RecordingAtSpiTransport`, and `AtSpiServer` (children, roles, interfaces, actions/events); `[sepha][atspi]`.
 - `Platform/SphClipboard.*`: format-to-bytes `ClipboardPayload`, `Clipboard` adapter contract and `NullClipboard` recorder; `[gui][richtext][a3]`.
+
+- Wave 5 adapters: `Platform/SphPlatformAdapters.*` (`applyNetWorkArea`, `parseSysfsPowerStatus`, clipboard URI/file-list path codecs), `Window::clipboard()` / `Window::beginNativeDrag` seams with `NullWindow` recording implementations, `ClipboardFormatFileList`; `[sepha][platform][adapter]`.

@@ -490,6 +490,7 @@ SOURCES += \
     tests/Wave3EngineTests.cpp \
     tests/Wave4EngineTests.cpp \
     tests/Wave5EngineTests.cpp \
+    tests/Wave5RendererTests.cpp \
     tests/graphics/FrameGraphTests.cpp \
     tests/kaldi/FormatTranslationTests.cpp \
     tests/gui/widgets/GuiGroupBoxTests.cpp \

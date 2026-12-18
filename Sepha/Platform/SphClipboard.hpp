@@ -22,6 +22,7 @@ inline constexpr const char* ClipboardFormatText = "text/plain;charset=utf-8";
 inline constexpr const char* ClipboardFormatMml = "text/mml";
 inline constexpr const char* ClipboardFormatPng = "image/png";
 inline constexpr const char* ClipboardFormatUriList = "text/uri-list";
+inline constexpr const char* ClipboardFormatFileList = "application/x-file-list";
 
 /** @brief Ordered format -> bytes clipboard payload. */
 struct ClipboardPayload {

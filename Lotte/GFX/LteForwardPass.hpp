@@ -116,6 +116,8 @@ struct MaterialTextureHandles {
 	Kld::HandleId multiscatterColour = 0;
 	/** @brief Detail multiplier bound at slot 30; `0` binds the white fallback (identity). */
 	Kld::HandleId detail = 0;
+	/** @brief Macro-variation multiplier bound at slot 31; `0` binds the white fallback. */
+	Kld::HandleId macro = 0;
 };
 
 /**
@@ -136,15 +138,17 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 surface { 1.5f, 0.0f, 0.0f, 0.0f };        ///< ior, dispersion, unused, unused
 	glm::fvec4 scatter { 1.0f, 1.0f, 1.0f, 0.0f };        ///< multiscatter colour rgb, strength
 	glm::uvec4 features { 0u, 0u, 0u, 0u };                ///< MaterialFeature mask
-	/** @brief Detail layer: `x` strength, `y` tiling scale, `z/w` reserved. */
-	glm::fvec4 detail { 0.5f, 8.0f, 0.0f, 0.0f };
+	/** @brief Detail layer: `x` strength, `y` tiling scale, `z` quality (0 off, 1 cheap, 2 full), `w` reserved. */
+	glm::fvec4 detail { 0.5f, 8.0f, 2.0f, 0.0f };
+	/** @brief Macro layer: `x` strength, `y` tiling scale, `z/w` reserved. */
+	glm::fvec4 macro { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// Per-slot affine UV rows: row0 = (a, b, offsetX, texCoordSet), row1 = (c, d, offsetY, 0).
 	/// Slots are indexed by `TextureSlot`; `HeightMap` (5) carries the identity.
 	glm::fvec4 uvRow0[Material::MaterialUniformSlotCount] {};
 	glm::fvec4 uvRow1[Material::MaterialUniformSlotCount] {};
 };
-static_assert(sizeof(MaterialSurfaceUniforms) == 816,
-			  "MaterialSurfaceUniforms must stay one 816-byte std140 uniform block");
+static_assert(sizeof(MaterialSurfaceUniforms) == 832,
+			  "MaterialSurfaceUniforms must stay one 832-byte std140 uniform block");
 
 /**
  * @brief Packs a material's core surface fields into the forward shader's factor block.

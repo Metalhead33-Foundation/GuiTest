@@ -1,4 +1,5 @@
 #include <Lotte/GFX/LteReflection.hpp>
+#include <Lotte/GFX/LteOcclusion.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <algorithm>
@@ -114,6 +115,14 @@ ReflectionResult marchScreenSpaceReflection(const ReflectionFrame& frame, glm::f
 		const float sceneDepth = frame.depthAt(uv);
 		if (sceneDepth < 0.999999f && rayDepth >= sceneDepth - hitTolerance
 			&& rayDepth <= sceneDepth + thickness) {
+			if (frame.hierarchy != nullptr && frame.hierarchy->isBuilt()) {
+				const float radius = std::max(thickness, 0.05f);
+				Elv::Util::Aabb box;
+				box.minimum = world - glm::vec3(radius);
+				box.maximum = world + glm::vec3(radius);
+				if (frame.hierarchy->test(box, frame.viewProjection) == OcclusionVerdict::Occluded)
+					continue;
+			}
 			result.hit = true;
 			result.uv = uv;
 			result.travelled = distance / maxDistance;

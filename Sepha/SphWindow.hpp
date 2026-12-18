@@ -743,6 +743,9 @@ struct WindowDescriptor {
  * @note A window does not present frames and does not know what renders into it; the
  *       `sph_window_no_present` section of this file says why that is deliberate.
  */
+class Clipboard;
+struct ClipboardPayload;
+
 class MH_SEPHA_API Window
 {
 public:
@@ -904,6 +907,16 @@ public:
 	 * the new tag; this answers what the tag is right now without waiting for an event.
 	 */
 	virtual std::string_view inputLanguage() const { return {}; }
+
+	/** @brief Platform clipboard adapter for this window, or null when none is wired. */
+	virtual Clipboard* clipboard() { return nullptr; }
+	/** @brief Starts a native drag of @p payload with @p allowedEffects; false when unsupported. */
+	virtual bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+	{
+		(void)payload;
+		(void)allowedEffects;
+		return false;
+	}
 
 	/**
 	 * @brief Makes @p owner this window's owner: it stays above it and is minimised with it.

@@ -44,6 +44,20 @@ MH_LOTTE_API void applyProceduralSample(const Procedural::ProceduralSample& samp
 		glm::fvec2 referencePosition = glm::fvec2(0.5f),
 		float referenceDistance = 0.0f);
 
+/// @brief Detail settings for a procedural recipe (strength and tiling scale, clamped).
+[[nodiscard]] MH_LOTTE_API DetailSettings proceduralDetailSettings(
+		const Procedural::ProceduralMaterialParams& params, float strength = 0.5f,
+		float scale = 8.0f) noexcept;
+/// @brief Evaluates the procedural detail multiplier at @p uv (use with @ref blendDetail).
+[[nodiscard]] MH_LOTTE_API glm::fvec3 proceduralDetailSample(
+		const Procedural::ProceduralMaterialParams& params, glm::fvec2 uv,
+		const DetailSettings& settings) noexcept;
+/// @brief Applies procedural detail settings to @p material's detail layer.
+MH_LOTTE_API void applyProceduralDetail(MaterialDescription& material,
+		const Procedural::ProceduralMaterialParams& params, float strength = 0.5f,
+		float scale = 8.0f) noexcept;
+
+
 } // namespace Material
 } // namespace Lotte
 

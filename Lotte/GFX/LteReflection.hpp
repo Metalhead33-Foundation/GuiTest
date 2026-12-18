@@ -180,13 +180,17 @@ struct ReflectionSettings {
 	float maxDistance = 10.0f;     ///< Maximum ray distance in world units.
 };
 
-/** @brief A CPU view of the scene colour/depth images and projection for the reflection march. */
+class HierarchicalDepthBuffer;
+
+/** @brief A CPU view of the scene colour/depth images, projection and optional Hi-Z pyramid. */
 struct ReflectionFrame {
 	glm::mat4 viewProjection { 1.0f }; ///< Projection that produced the depth image.
 	std::uint32_t width = 0;           ///< Image width.
 	std::uint32_t height = 0;          ///< Image height.
 	std::span<const float> depth;      ///< Row-major window depth, row 0 at top.
 	std::span<const glm::fvec3> colour; ///< Row-major linear scene colour.
+	/** @brief Optional Hi-Z pyramid used to reject candidate hits occluded at the sample; null skips it. */
+	const HierarchicalDepthBuffer* hierarchy = nullptr;
 
 	[[nodiscard]] float depthAt(glm::fvec2 uv) const noexcept;
 	[[nodiscard]] glm::fvec3 colourAt(glm::fvec2 uv) const noexcept;

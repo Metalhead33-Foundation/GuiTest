@@ -98,6 +98,8 @@
 // The detail layer: a tiling linear multiplier over the base albedo (slot 19 in the uv rows).
 // The pass binds a 1x1 white fallback when the material has none, so sampling it is always safe.
 [[vk::binding(30, 0)]] Texture2D<float4> detailTexture : register(t30);
+// The macro-variation layer: a low-frequency linear multiplier over the base albedo.
+[[vk::binding(31, 0)]] Texture2D<float4> macroTexture : register(t31);
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
@@ -114,7 +116,8 @@ struct MaterialSurfaceConstants {
     float4 surface;       // x ior, y dispersion
     float4 scatter;       // rgb multiscatter colour factor, a scatter strength
     uint4 features;       // MaterialFeature mask
-    float4 detail;        // x strength, y tiling scale, z/w reserved
+    float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
+    float4 macro;         // x strength, y tiling scale, z/w reserved
     float4 uvRow0[20];    // per slot: a, b, offset x, texCoord set
     float4 uvRow1[20];    // per slot: c, d, offset y, unused
 };
@@ -528,13 +531,21 @@ FragmentOutput main(VsOutput input) {
     // `Lotte::Material::blendDetail`, and the UVs are the slot-19 transform times the scale
     // (`detailUv`). The sample is a linear multiplier, never sRGB-decoded; strength 0 skips it
     // and the white fallback changes nothing, so a material without a detail map is untouched.
-    const float detailStrength = saturate(materialSurface.detail.x);
+    const float detailQuality = materialSurface.detail.z;
+    const float detailStrength = detailQuality >= 0.5 ? saturate(materialSurface.detail.x) : 0.0;
     if (detailStrength > 0.0) {
         const float2 detailCoordinates = uvFor(19u, input.uv, input.uv1)
             * materialSurface.detail.y;
         const float3 detailSample = max(detailTexture.Sample(materialSampler,
             detailCoordinates).rgb, 0.0);
         albedo *= lerp(float3(1.0, 1.0, 1.0), detailSample, detailStrength);
+    }
+    const float macroStrength = saturate(materialSurface.macro.x);
+    if (macroStrength > 0.0) {
+        const float2 macroCoordinates = input.uv * materialSurface.macro.y;
+        const float3 macroSample = max(macroTexture.Sample(materialSampler,
+            macroCoordinates).rgb, 0.0);
+        albedo *= lerp(float3(1.0, 1.0, 1.0), macroSample, macroStrength);
     }
     const float opacity = saturate(surface.baseColour.a * baseSample.a * input.colour.a);
     // Alpha test: an `AlphaTest` material writes depth and needs no order, but a rejected fragment

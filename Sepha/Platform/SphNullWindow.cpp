@@ -172,4 +172,12 @@ void NullWindow::requestClose()
 	state_.quitRequested = true;
 }
 
+bool NullWindow::beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects)
+{
+	dragPayload_ = payload;
+	dragAllowed_ = allowedEffects;
+	nativeDragActive_ = allowedEffects != 0 && !payload.empty();
+	return nativeDragActive_;
+}
+
 }

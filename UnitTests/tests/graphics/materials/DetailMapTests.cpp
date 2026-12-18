@@ -174,11 +174,12 @@ TEST_CASE("The .lss detail directive fills the slot, converts and round-trips",
 
 TEST_CASE("The forward pass packs and binds the detail layer", "[detail][forwardpass]")
 {
-	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 816u);
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 832u);
 	MaterialDescription material;
 	const Lotte::Gfx::MaterialSurfaceUniforms defaults =
 		Lotte::Gfx::materialSurfaceUniforms(material);
-	CHECK(defaults.detail == glm::fvec4(0.5f, 8.0f, 0.0f, 0.0f));
+	CHECK(defaults.detail == glm::fvec4(0.5f, 8.0f, 2.0f, 0.0f));
+	CHECK(defaults.macro == glm::fvec4(0.0f, 1.0f, 0.0f, 0.0f));
 	CHECK(defaults.uvRow0[19] == glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f));
 	CHECK(defaults.uvRow1[19] == glm::fvec4(0.0f, 1.0f, 0.0f, 0.0f));
 	CHECK((defaults.features.x & static_cast<std::uint32_t>(MaterialFeature::Detail)) == 0u);
@@ -192,7 +193,7 @@ TEST_CASE("The forward pass packs and binds the detail layer", "[detail][forward
 	binding.transform.scale = glm::fvec2(2.0f, 3.0f);
 	const Lotte::Gfx::MaterialSurfaceUniforms uniforms =
 		Lotte::Gfx::materialSurfaceUniforms(material);
-	CHECK(uniforms.detail == glm::fvec4(0.8f, 6.0f, 0.0f, 0.0f));
+	CHECK(uniforms.detail == glm::fvec4(0.8f, 6.0f, 2.0f, 0.0f));
 	CHECK(uniforms.uvRow0[19] == glm::fvec4(2.0f, 0.0f, 0.0f, 1.0f));
 	CHECK(uniforms.uvRow1[19] == glm::fvec4(0.0f, 3.0f, 0.0f, 0.0f));
 	CHECK((uniforms.features.x & static_cast<std::uint32_t>(MaterialFeature::Detail)) != 0u);

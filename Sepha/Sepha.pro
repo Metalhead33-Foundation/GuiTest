@@ -91,7 +91,8 @@ SOURCES += \
     Platform/SphNullWindow.cpp \
     Platform/SphPlatformServices.cpp \
     Access/SphAtSpi.cpp \
-    Platform/SphClipboard.cpp
+    Platform/SphClipboard.cpp \
+    Platform/SphPlatformAdapters.cpp
 
 HEADERS += \
     SephaLib.hpp \
@@ -104,7 +105,8 @@ HEADERS += \
     Platform/SphNullWindow.hpp \
     Platform/SphPlatformServices.hpp \
     Access/SphAtSpi.hpp \
-    Platform/SphClipboard.hpp
+    Platform/SphClipboard.hpp \
+    Platform/SphPlatformAdapters.hpp
 
 DISTFILES += \
     Sepha.pri \
