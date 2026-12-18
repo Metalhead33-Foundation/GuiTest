@@ -1,4 +1,5 @@
 #include <Haruka/Advanced/HrAudioScene.hpp>
+#include <Haruka/Advanced/HrkAcousticDsp.hpp>
 #include <Haruka/Advanced/HrkDoppler.hpp>
 #include <algorithm>
 #include <cmath>
@@ -284,6 +285,12 @@ void AudioScene::setDopplerFactor(float factor) noexcept
 	if (std::isfinite(factor)) {
 		dopplerFactor_ = std::max(0.0f, factor);
 	}
+}
+
+AcousticResponse AudioScene::acousticOf(std::uint64_t serial) const
+{
+	if (acousticSolver_ == nullptr || findVoice(serial) == nullptr) return AcousticResponse {};
+	return acousticSolver_->evaluate(makeAcousticQuery(*this, serial));
 }
 
 } // namespace Hrk

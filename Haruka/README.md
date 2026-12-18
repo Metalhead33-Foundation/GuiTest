@@ -44,8 +44,10 @@ device re-selection are in place.
 
 | Header | Contents |
 |---|---|
-| `HrAudioScene.hpp` / `.cpp` | Listener/source model over `glm::vec3`: `ListenerPose`, `VoiceParameters`, `ActorVoice`, `AudioScene` and the OpenAL-inspired `DistanceModel` curves (`None`, `Inverse`, `InverseClamped`, `Linear`, `LinearClamped`, `Exponent`, `ExponentClamped`, plus the legacy linear `radius` fade). Voices carry position, velocity, gain, priority, direction and cone angles; `playActorVoice` steals lowest-priority/oldest voices, `moveActor`/`setActorVelocity`/`advance` update motion, and `gainOf`/`panOf`/`coneGainOf`/`distanceOf`/`dopplerPitchOf`/`pitchOf` produce mixing parameters. `[audio][listener]`, `[audio][voices]`, `[audio][spatial]` |
+| `HrAudioScene.hpp` / `.cpp` | Listener/source model over `glm::vec3`: `ListenerPose`, `VoiceParameters`, `ActorVoice`, `AudioScene` and the OpenAL-inspired `DistanceModel` curves (`None`, `Inverse`, `InverseClamped`, `Linear`, `LinearClamped`, `Exponent`, `ExponentClamped`, plus the legacy linear `radius` fade). Voices carry position, velocity, gain, priority, direction and cone angles; `playActorVoice` steals lowest-priority/oldest voices, `moveActor`/`setActorVelocity`/`advance` update motion, `gainOf`/`panOf`/`coneGainOf`/`distanceOf`/`dopplerPitchOf`/`pitchOf` produce mixing parameters, and `setAcousticSolver()`/`acousticOf()` expose the host-supplied acoustic query seam. `[audio][listener]`, `[audio][voices]`, `[audio][spatial]` |
 | `HrkDoppler.hpp` / `.cpp` | `DopplerConfig`, `DopplerResult`, `computeDopplerShift()` and `dopplerPitch()`: OpenAL's projected-velocity formula with configurable speed of sound and Doppler factor |
+| `HrkSpatialRenderer.hpp` / `.cpp` | HRTF/binaural extension seam: `SpatialSourceState`/`SpatialRenderRequest`, `BinauralRenderer` (`configure`/`reset`/`render`), `makeSpatialRenderRequest()` and the `BinauralPanner` `ProxyPlayable` node that pulls a source through a host-supplied renderer and writes stereo interleaved or planar output |
+| `HrkAcousticDsp.hpp` / `.cpp` | Geometric-acoustics/occlusion extension seam: `AcousticQuery`, `AcousticResponse` (direct gain, direct lowpass/highpass cutoffs, reverb send, optional traced reflection `ImpulseResponse`), `GeometricAcoustics`, `NullGeometricAcoustics` and `makeAcousticQuery()`; the response values map directly onto `FX::BiquadFilter`, `FX::Reverb` and `FX::Convolver` |
 
 ### `FX/` - the effect chain
 
@@ -90,15 +92,15 @@ device re-selection are in place.
   and quality policy inside the mixer. The explicit `Resampler`, `MatrixPanner` and
   `SoundClip::conformTo()` helpers keep those choices visible; a higher-level component or
   the embedder can build a conforming mixer on top of them.
-- **The advanced scene is parametric.** `AudioScene` models listener/source poses,
-  distance curves, cones and Doppler; it does not own HRTF filters or ray-traced
-  occlusion. Those are embedder/extension policies built on the scene's outputs, not a
-  second mixer inside Haruka.
+- **The advanced scene is parametric, with explicit DSP seams.** `AudioScene` models
+  listener/source poses, distance curves, cones and Doppler; HRTF/binaural rendering and
+  ray-traced occlusion/reflections are host-supplied DSP through `BinauralRenderer` /
+  `BinauralPanner` and `GeometricAcoustics` / `AudioScene::acousticOf()`. There is no
+  built-in HRTF database or ray tracer, but no graph surgery or ad-hoc hook is needed to
+  plug one in: a renderer gets the block plus listener/source state, and a solver returns
+  direct gain/filter cutoffs, a reverb send and an optional reflection impulse response.
 
 ## TODOs and known gaps
 
-- [ ] HRTF and geometric acoustics/ray-traced occlusion are not built in; the advanced
-      scene is a parametric model, so a host that needs binaural or traced reflections
-      must supply that DSP.
 - [ ] The runtime re-selection path is covered by contract/API tests; a real
       hot-unplug/daemon-restart integration test is not part of CI.

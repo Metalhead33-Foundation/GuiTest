@@ -1,0 +1,84 @@
+#ifndef HRKACOUSTICDSP_HPP
+#define HRKACOUSTICDSP_HPP
+/**
+ * @file HrkAcousticDsp.hpp
+ * @brief Host-supplied geometric acoustics / ray-traced occlusion seam.
+ *
+ * `GeometricAcoustics` is the extension point for ray-traced occlusion, obstruction and
+ * reflection queries. An implementation answers one `AcousticQuery` with an
+ * `AcousticResponse`; the response's direct gain/filter cutoffs can be applied with the
+ * existing `FX::BiquadFilter`, `reverbSend` with `FX::Reverb` and the optional
+ * `reflectionImpulseResponse` with `FX::Convolver`. `AudioScene::setAcousticSolver()`
+ * installs the solver and `AudioScene::acousticOf()` queries it for a voice.
+ */
+#include <Haruka/HarukaLib.hpp>
+#include <Haruka/Advanced/HrAudioScene.hpp>
+#include <Haruka/FX/HrkImpulseResponse.hpp>
+#include <cstdint>
+
+namespace Hrk {
+
+/** @brief Listener/source snapshot passed to a @ref GeometricAcoustics solver. */
+struct AcousticQuery {
+	ListenerPose listener;       ///< Listener pose and velocity.
+	AudioActorId actor = 0;      ///< Actor identity of the source.
+	std::uint32_t sound = 0;     ///< Sound identity of the source.
+	glm::vec3 position { 0.0f }; ///< World-space source position.
+	glm::vec3 velocity { 0.0f }; ///< World-space source velocity.
+	glm::vec3 direction { 0.0f, 0.0f, -1.0f }; ///< Source orientation.
+	float gain = 1.0f;           ///< Parametric gain of the source before acoustics.
+	float distance = 0.0f;       ///< Listener-to-source distance in world units.
+};
+
+/** @brief Result of one geometric-acoustics query. */
+struct AcousticResponse {
+	float directGain = 1.0f;          ///< Linear gain of the direct path; 1 means unoccluded.
+	float directLowpassHz = 0.0f;     ///< Direct-path low-pass cutoff in Hz; 0 disables it.
+	float directHighpassHz = 0.0f;    ///< Direct-path high-pass cutoff in Hz; 0 disables it.
+	float reverbSend = 0.0f;          ///< Linear send into an algorithmic reverb; 0 is none.
+	scImpulseResponse reflectionImpulseResponse; ///< Optional traced reflection IR for convolution.
+};
+
+/**
+ * @brief Builds a query snapshot for one scene voice.
+ * @param scene Scene to query.
+ * @param serial Voice serial returned by @ref AudioScene::playActorVoice.
+ * @return Query populated from the listener and voice; unknown serials produce zero gain.
+ */
+[[nodiscard]] MH_HARUKA_API AcousticQuery makeAcousticQuery(const AudioScene& scene,
+	std::uint64_t serial);
+
+DEFINE_CLASS_WITH_POLYMORPHIC_ALLOCATOR(GeometricAcoustics)
+
+/** @brief Abstract host-supplied geometric acoustics / occlusion solver seam. */
+class MH_HARUKA_API GeometricAcoustics {
+public:
+	/** @brief Releases the solver through the base interface. */
+	virtual ~GeometricAcoustics() = default;
+
+	/**
+	 * @brief Evaluates occlusion, filtering and reflections for one source.
+	 * @param query Listener and source snapshot.
+	 * @return The direct-path, filter and reflection response for this query.
+	 *
+	 * Implementations are called on the audio/control thread and must not throw or block;
+	 * cache ray results and return them through @ref AcousticResponse.
+	 */
+	virtual AcousticResponse evaluate(const AcousticQuery& query) = 0;
+};
+
+DEFINE_CLASS_WITH_POLYMORPHIC_ALLOCATOR(NullGeometricAcoustics)
+
+/** @brief Default solver seam implementation: full direct path, no filters or reflections. */
+class MH_HARUKA_API NullGeometricAcoustics final : public GeometricAcoustics {
+public:
+	/** @brief Returns the unoccluded default response. */
+	AcousticResponse evaluate(const AcousticQuery& query) override
+	{
+		(void)query;
+		return AcousticResponse {};
+	}
+};
+
+} // namespace Hrk
+#endif // HRKACOUSTICDSP_HPP

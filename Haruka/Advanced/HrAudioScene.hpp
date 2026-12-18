@@ -23,6 +23,9 @@
 
 namespace Hrk {
 
+class GeometricAcoustics;
+struct AcousticResponse;
+
 /** @brief Actor identity a voice can follow. */
 using AudioActorId = std::uint64_t;
 
@@ -217,6 +220,17 @@ public:
 	void setMaxVoices(std::size_t maxVoices) noexcept;
 	/// @brief The voice cap.
 	[[nodiscard]] std::size_t maxVoices() const noexcept { return maxVoices_; }
+	/// @brief Installs a non-owning acoustic solver; null disables acoustic queries.
+	void setAcousticSolver(GeometricAcoustics* solver) noexcept { acousticSolver_ = solver; }
+	/// @brief Returns the installed acoustic solver, or null.
+	[[nodiscard]] GeometricAcoustics* acousticSolver() const noexcept { return acousticSolver_; }
+	/**
+	 * @brief Queries the installed acoustic solver for one voice.
+	 * @param serial Serial returned by @ref playActorVoice.
+	 * @return The solver's response; the default response when no solver is installed or
+	 *         the serial is unknown.
+	 */
+	[[nodiscard]] AcousticResponse acousticOf(std::uint64_t serial) const;
 
 private:
 	[[nodiscard]] const ActorVoice* findVoice(std::uint64_t serial) const noexcept;
@@ -225,6 +239,7 @@ private:
 	std::size_t maxVoices_ = 32;
 	std::uint64_t nextSerial_ = 1;
 	std::vector<ActorVoice> voices_;
+	GeometricAcoustics* acousticSolver_ = nullptr;
 	float speedOfSound_ = 343.3f;
 	float dopplerFactor_ = 1.0f;
 };

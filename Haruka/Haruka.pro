@@ -23,7 +23,9 @@ DEFINES += MH_HARUKA_EXPORT
 # Avoid build errors with no files:
 SOURCES +=  \
     Advanced/HrAudioScene.cpp \
+    Advanced/HrkAcousticDsp.cpp \
     Advanced/HrkDoppler.cpp \
+    Advanced/HrkSpatialRenderer.cpp \
     Core/HrkAmbisonicPanner.cpp \
     Core/HrkAudioError.cpp \
     Core/HrkMatrixPanner.cpp \
@@ -48,7 +50,9 @@ SOURCES +=  \
     IO/HrkSoundStreamer.cpp
 HEADERS += \
     Advanced/HrAudioScene.hpp \
+    Advanced/HrkAcousticDsp.hpp \
     Advanced/HrkDoppler.hpp \
+    Advanced/HrkSpatialRenderer.hpp \
     Core/HrkAmbisonicPanner.hpp \
     Core/HrkAudioError.hpp \
     Core/HrkAudioPacket.hpp \

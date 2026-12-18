@@ -12,7 +12,9 @@
 #include <Haruka/HarukaLib.hpp>
 
 #include <Haruka/Advanced/HrAudioScene.hpp>
+#include <Haruka/Advanced/HrkAcousticDsp.hpp>
 #include <Haruka/Advanced/HrkDoppler.hpp>
+#include <Haruka/Advanced/HrkSpatialRenderer.hpp>
 
 #include <Haruka/Core/HrkAmbisonicPanner.hpp>
 #include <Haruka/Core/HrkAudioError.hpp>

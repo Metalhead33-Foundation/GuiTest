@@ -463,3 +463,180 @@ TEST_CASE("AudioScene supports distance models, cones, Doppler and velocity inte
 	CHECK_FALSE(listenerScene.moveActor(99u, glm::vec3 {}));
 }
 
+
+namespace {
+
+/** @brief Minimal HRTF renderer used to pin the BinauralRenderer/BinauralPanner seam. */
+class TestBinauralRenderer final : public BinauralRenderer {
+public:
+	bool configure(SampleRate rate, ChannelCount channels, FrameCount frames) override
+	{
+		sampleRate = rate;
+		inputChannels = channels;
+		maxBlockFrames = frames;
+		return acceptConfiguration;
+	}
+	void reset() override { ++resets; }
+	FrameCount render(const SpatialRenderRequest& request, const float* input, float* left,
+		float* right, FrameCount frames) override
+	{
+		lastRequest = request;
+		++renderCalls;
+		for (uintptr_t frame = 0; frame < uintptr_t(frames.var); ++frame) {
+			const float sample = input[frame * uintptr_t(inputChannels.var)];
+			left[frame] = sample * request.source.gain;
+			right[frame] = -sample * request.source.gain;
+		}
+		return frames;
+	}
+	SampleRate sampleRate { 0 };
+	ChannelCount inputChannels { 0 };
+	FrameCount maxBlockFrames { 0 };
+	SpatialRenderRequest lastRequest;
+	int renderCalls = 0;
+	int resets = 0;
+	bool acceptConfiguration = true;
+};
+
+/** @brief Minimal acoustic solver used to pin the GeometricAcoustics seam. */
+class TestAcousticSolver final : public GeometricAcoustics {
+public:
+	AcousticResponse evaluate(const AcousticQuery& query) override
+	{
+		lastQuery = query;
+		++calls;
+		AcousticResponse response;
+		response.directGain = 0.25f;
+		response.directLowpassHz = 800.0f;
+		response.directHighpassHz = 120.0f;
+		response.reverbSend = 0.3f;
+		response.reflectionImpulseResponse = reflection;
+		return response;
+	}
+	AcousticQuery lastQuery;
+	int calls = 0;
+	scImpulseResponse reflection;
+};
+
+} // namespace
+
+TEST_CASE("BinauralPanner renders through a host-supplied BinauralRenderer seam",
+	"[haruka][audio][spatial]")
+{
+	AudioScene scene;
+	ListenerPose listener;
+	listener.position = glm::vec3 { 0.0f };
+	scene.setListener(listener);
+	VoiceParameters params;
+	params.radius = 10.0f;
+	const std::uint64_t serial = scene.playActorVoice(7u, 2u, glm::vec3 { 5.0f, 0.0f, 0.0f }, params);
+	REQUIRE(serial != 0u);
+
+	TestBinauralRenderer renderer;
+	ConstantPlayable source(0.5f);
+	BinauralPanner panner(ChannelCount(1), SampleRate(1000), FrameCount(8));
+	panner.setPlayable(&source);
+	REQUIRE(panner.setRenderer(&renderer));
+	CHECK(panner.isRendererReady());
+	CHECK(renderer.sampleRate == SampleRate(1000));
+	CHECK(renderer.inputChannels == ChannelCount(1));
+	CHECK(renderer.maxBlockFrames == FrameCount(8));
+
+	const SpatialRenderRequest request = makeSpatialRenderRequest(scene, serial);
+	CHECK(request.listener.position == glm::vec3 { 0.0f });
+	CHECK(request.source.actor == 7u);
+	CHECK(request.source.sound == 2u);
+	CHECK(request.source.gain == Catch::Approx(0.5f));
+	CHECK(request.source.dopplerPitch == Catch::Approx(1.0f));
+	panner.setRequest(request);
+	std::vector<float> interleaved(16, 0.0f);
+	Output packet { interleaved.data(), FrameCount(8), SampleRate(1000), ChannelCount(2),
+		InterleavingType::INTERLEAVED };
+	REQUIRE(panner.outputTo(packet).var == 8u);
+	CHECK(renderer.renderCalls == 1);
+	CHECK(renderer.lastRequest.source.actor == 7u);
+	for (uintptr_t frame = 0; frame < 8; ++frame) {
+		CHECK(interleaved[frame * 2] == Catch::Approx(0.25f).margin(1e-5f));
+		CHECK(interleaved[frame * 2 + 1] == Catch::Approx(-0.25f).margin(1e-5f));
+	}
+
+	std::vector<float> planar(16, 0.0f);
+	Output planarPacket { planar.data(), FrameCount(8), SampleRate(1000), ChannelCount(2),
+		InterleavingType::SEPARATE_CHANNELS };
+	REQUIRE(panner.outputTo(planarPacket).var == 8u);
+	for (uintptr_t frame = 0; frame < 8; ++frame) {
+		CHECK(planar[frame] == Catch::Approx(0.25f).margin(1e-5f));
+		CHECK(planar[8 + frame] == Catch::Approx(-0.25f).margin(1e-5f));
+	}
+	panner.reset();
+	CHECK(renderer.resets == 1);
+
+	Output wrongChannels { interleaved.data(), FrameCount(8), SampleRate(1000), ChannelCount(1),
+		InterleavingType::INTERLEAVED };
+	CHECK_THROWS_AS(panner.outputTo(wrongChannels), ChannelCountMismatchError);
+	Output wrongRate { interleaved.data(), FrameCount(8), SampleRate(48000), ChannelCount(2),
+		InterleavingType::INTERLEAVED };
+	CHECK_THROWS_AS(panner.outputTo(wrongRate), SamplerateMismatchError);
+
+	renderer.acceptConfiguration = false;
+	CHECK_FALSE(panner.setRenderer(&renderer));
+	CHECK_FALSE(panner.isRendererReady());
+	CHECK(panner.setRenderer(nullptr));
+	CHECK_FALSE(panner.isRendererReady());
+
+	AudioScene empty;
+	const SpatialRenderRequest missing = makeSpatialRenderRequest(empty, 123u);
+	CHECK(missing.source.gain == 0.0f);
+}
+
+
+TEST_CASE("AudioScene exposes the GeometricAcoustics query seam", "[haruka][audio][spatial]")
+{
+	AudioScene scene;
+	ListenerPose listener;
+	listener.position = glm::vec3 { 0.0f };
+	scene.setListener(listener);
+	VoiceParameters params;
+	params.radius = 10.0f;
+	const std::uint64_t serial = scene.playActorVoice(9u, 4u, glm::vec3 { 5.0f, 0.0f, 0.0f }, params);
+	REQUIRE(serial != 0u);
+
+	TestAcousticSolver solver;
+	solver.reflection = FX::createDelay(SampleRate(1000), FrameCount(2), 0.5f);
+	REQUIRE(solver.reflection != nullptr);
+	scene.setAcousticSolver(&solver);
+	CHECK(scene.acousticSolver() == &solver);
+	const AcousticQuery query = makeAcousticQuery(scene, serial);
+	CHECK(query.actor == 9u);
+	CHECK(query.sound == 4u);
+	CHECK(query.distance == Catch::Approx(5.0f));
+	CHECK(query.gain == Catch::Approx(0.5f));
+	CHECK(query.listener.position == glm::vec3 { 0.0f });
+
+	const AcousticResponse response = scene.acousticOf(serial);
+	CHECK(solver.calls == 1);
+	CHECK(solver.lastQuery.actor == 9u);
+	CHECK(response.directGain == Catch::Approx(0.25f));
+	CHECK(response.directLowpassHz == Catch::Approx(800.0f));
+	CHECK(response.directHighpassHz == Catch::Approx(120.0f));
+	CHECK(response.reverbSend == Catch::Approx(0.3f));
+	CHECK(response.reflectionImpulseResponse == solver.reflection);
+
+	const AcousticResponse missing = scene.acousticOf(999u);
+	CHECK(solver.calls == 1);
+	CHECK(missing.directGain == Catch::Approx(1.0f));
+	CHECK(missing.directLowpassHz == Catch::Approx(0.0f));
+
+	AudioScene noSolver;
+	CHECK(noSolver.acousticSolver() == nullptr);
+	const std::uint64_t other = noSolver.playActorVoice(1u, 1u, glm::vec3 { 1.0f, 0.0f, 0.0f });
+	CHECK(noSolver.acousticOf(other).directGain == Catch::Approx(1.0f));
+	NullGeometricAcoustics nullSolver;
+	CHECK(nullSolver.evaluate(makeAcousticQuery(scene, serial)).directGain == Catch::Approx(1.0f));
+	CHECK(makeAcousticQuery(noSolver, 999u).gain == Catch::Approx(0.0f));
+
+	scene.setAcousticSolver(nullptr);
+	CHECK(scene.acousticSolver() == nullptr);
+	CHECK(scene.acousticOf(serial).directGain == Catch::Approx(1.0f));
+}
+
