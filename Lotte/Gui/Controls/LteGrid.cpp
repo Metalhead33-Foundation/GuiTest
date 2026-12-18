@@ -1227,6 +1227,71 @@ void Grid::render(GuiRenderer& renderer)
 	}
 }
 
+AccessibleRole Grid::accessibleRole() const noexcept
+{
+	return AccessibleRole::Grid;
+}
+
+AccessibleInfo Grid::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	if (mode == SelectionMode::MultiSimple || mode == SelectionMode::MultiExtended) {
+		info.states |= AccessibleStateFlag::MultiSelectable;
+	}
+	return info;
+}
+
+void Grid::appendAccessibleChildren(std::vector<AccessibleNode>& out) const
+{
+	// cellRect answers only for cells the viewport (including the frozen bands) shows, so a
+	// virtual model with a million rows still produces a bounded node list.
+	const glm::fvec2 origin = glm::min(topLeft(), bottomRight());
+	const int rows = rowCount();
+	const int columns = columnCount();
+	for (int row = 0; row < rows; ++row) {
+		for (int column = 0; column < columns; ++column) {
+			glm::fvec2 cellTopLeft;
+			glm::fvec2 cellBottomRight;
+			if (!cellRect(row, column, cellTopLeft, cellBottomRight)) {
+				continue;
+			}
+			AccessibleNode node;
+			node.ref = AccessibleNodeRef { this, row, column };
+			node.role = AccessibleRole::GridCell;
+			node.name = cellText(row, column);
+			node.value = node.name;
+			node.states = AccessibleStateFlag::Selectable | AccessibleStateFlag::Editable;
+			if (isCellSelected(row, column)) {
+				node.states |= AccessibleStateFlag::Selected;
+			}
+			if (hasFocus() && current.row == row && current.column == column) {
+				node.states |= AccessibleStateFlag::Focused;
+			}
+			node.actions.push_back(AccessibleAction::Select);
+			node.actions.push_back(AccessibleAction::Activate);
+			node.topLeft = origin + cellTopLeft;
+			node.bottomRight = origin + cellBottomRight;
+			out.push_back(node);
+		}
+	}
+}
+
+bool Grid::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	if (action == AccessibleAction::Select || action == AccessibleAction::Activate) {
+		if (row < 0 || row >= rowCount() || column < 0 || column >= columnCount()) {
+			return false;
+		}
+		setCurrentCell(row, column);
+		if (action == AccessibleAction::Activate) {
+			beginEdit();
+		}
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte
 

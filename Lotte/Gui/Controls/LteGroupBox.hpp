@@ -158,6 +158,14 @@ public:
 	void setTheme(const Theme* theme) noexcept { themedTheme = theme; }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief GroupBox role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Title as name. */
+	AccessibleInfo accessibleInfo() const override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Containers do not consume clicks; the hit test belongs to the children. */

@@ -61,6 +61,16 @@ public:
 	float stopFraction(std::size_t index) const noexcept { return range.stopFraction(index); }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief Slider role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Slider role, value as text, Increment and Decrement. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Increment and Decrement move the value by one @ref step(). */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/** @brief Emitted with the new value whenever it changes. */
 	Elv::Util::Signal<float> valueChanged;
 

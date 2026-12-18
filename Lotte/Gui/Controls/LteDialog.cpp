@@ -3,6 +3,7 @@
  * @brief `Dialog`: the frame, the message and the result row.
  */
 #include <Lotte/Gui/Controls/LteDialog.hpp>
+#include <Lotte/Gui/Core/LteFocusRouter.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -86,13 +87,29 @@ void Dialog::buttonClicked(std::size_t index)
 
 void Dialog::open()
 {
+	if (focusRouter_ != nullptr) {
+		// Remember who had focus before the dialog becomes a scope; close() restores it.
+		previousFocus = focusRouter_->focused();
+	}
 	setHidden(false);
 	layout();
+	if (focusRouter_ != nullptr) {
+		for (const Entry& entry : buttons) {
+			if (entry.button != nullptr && focusRouter_->setFocus(entry.button.get())) {
+				break;
+			}
+		}
+	}
 }
 
 void Dialog::close()
 {
 	setHidden(true);
+	if (focusRouter_ != nullptr && previousFocus != nullptr) {
+		Widget* target = previousFocus;
+		previousFocus = nullptr;
+		focusRouter_->setFocus(target);
+	}
 }
 
 void Dialog::setDialogStyle(const DialogStyle& value)
@@ -204,6 +221,23 @@ void Dialog::iterateOverChildren(const ConstChildIterator& iterator) const
 
 void Dialog::timedUpdate(float)
 {
+}
+
+AccessibleRole Dialog::accessibleRole() const noexcept
+{
+	return AccessibleRole::Dialog;
+}
+
+AccessibleInfo Dialog::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.name = title();
+	info.description = message();
+	if (isOpen()) {
+		info.states |= AccessibleStateFlag::Modal;
+	}
+	return info;
 }
 
 } // namespace Gui

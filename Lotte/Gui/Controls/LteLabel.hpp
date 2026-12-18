@@ -320,6 +320,14 @@ public:
 	const std::shared_ptr<LabelAnimationGraph>& animationGraph() const noexcept { return labelGraph; }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief Label role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Label role and the text as name. */
+	AccessibleInfo accessibleInfo() const override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Display-only: a click is not consumed. */

@@ -134,5 +134,22 @@ void ProgressBar::timedUpdate(float deltaSeconds)
 	marqueePosition = std::fmod(marqueePosition + deltaSeconds * marqueeRate, 1.0f);
 }
 
+AccessibleRole ProgressBar::accessibleRole() const noexcept
+{
+	return AccessibleRole::ProgressBar;
+}
+
+AccessibleInfo ProgressBar::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	const int percent = static_cast<int>(fraction() * 100.0f + 0.5f);
+	info.value = std::to_string(percent) + "%";
+	if (marquee()) {
+		info.states |= AccessibleStateFlag::Busy;
+	}
+	return info;
+}
+
 } // namespace Gui
 } // namespace Lotte

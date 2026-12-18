@@ -208,6 +208,16 @@ public:
 	const std::string& captionText() const noexcept { return currentText(); }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief ComboBox role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Current text as value, Expanded/Collapsed, Expand or Collapse. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Expand opens, Collapse closes; other actions fall through to Widget. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief A press on the header toggles the list. */

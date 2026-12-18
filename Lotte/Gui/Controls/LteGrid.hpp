@@ -330,6 +330,18 @@ public:
 	void setTextMeasurer(TextMeasurer value);
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief Grid role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Grid role; MultiSelectable when the selection mode allows several cells. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief One GridCell node per visible cell; virtual rows off-screen are not listed. */
+	void appendAccessibleChildren(std::vector<AccessibleNode>& out) const override;
+	/** @brief Select sets the current cell; Activate also calls @ref beginEdit(). */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Selects the pressed cell, begins editing on a double click, sorts from the header. */

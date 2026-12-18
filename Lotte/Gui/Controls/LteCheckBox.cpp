@@ -286,5 +286,10 @@ void RadioGroup::uncheckOthers(AbstractButton* keep)
 	updating = false;
 }
 
+AccessibleRole RadioButton::accessibleRole() const noexcept
+{
+	return AccessibleRole::RadioButton;
+}
+
 } // namespace Gui
 } // namespace Lotte

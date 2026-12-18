@@ -382,6 +382,14 @@ public:
 	void insertText(std::string_view text);
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief TextInput role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief TextInput role, buffer as value, Editable or ReadOnly. */
+	AccessibleInfo accessibleInfo() const override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/**

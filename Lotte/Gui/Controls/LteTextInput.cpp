@@ -1187,5 +1187,19 @@ void TextInput::timedUpdate(float deltaSeconds)
 	}
 }
 
+AccessibleRole TextInput::accessibleRole() const noexcept
+{
+	return AccessibleRole::TextInput;
+}
+
+AccessibleInfo TextInput::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.value = buffer;
+	info.states |= readOnly ? AccessibleStateFlag::ReadOnly : AccessibleStateFlag::Editable;
+	return info;
+}
+
 } // namespace Gui
 } // namespace Lotte

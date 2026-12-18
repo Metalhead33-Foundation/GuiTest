@@ -229,6 +229,16 @@ public:
 	void setTheme(const Theme* theme, ThemeElement element = ThemeElement::Button) noexcept;
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief CheckBox when checkable, else Button; RadioButton overrides it. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief Caption as name, check state; Toggle when checkable, else Activate. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief Activate and Toggle go through @ref activate(). */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Press/release/click handling; see the file documentation for the order. */

@@ -248,5 +248,18 @@ void GroupBox::timedUpdate(float deltaSeconds)
 	(void)deltaSeconds;
 }
 
+AccessibleRole GroupBox::accessibleRole() const noexcept
+{
+	return AccessibleRole::GroupBox;
+}
+
+AccessibleInfo GroupBox::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.name = title();
+	return info;
+}
+
 } // namespace Gui
 } // namespace Lotte

@@ -335,5 +335,42 @@ void Button::paintFace(GuiRenderer& renderer)
 	renderer.render(quad);
 }
 
+AccessibleRole AbstractButton::accessibleRole() const noexcept
+{
+	return checkable ? AccessibleRole::CheckBox : AccessibleRole::Button;
+}
+
+AccessibleInfo AbstractButton::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.name = captionLabel.text();
+	if (checkable) {
+		info.states |= AccessibleStateFlag::Checkable;
+		if (checkedState == ButtonCheckState::Checked) {
+			info.states |= AccessibleStateFlag::Checked;
+		}
+		// One action, not two: Activate and Toggle are the same click for a checkable button, and
+		// listing both would let a client toggle twice.
+		info.actions.push_back(AccessibleAction::Toggle);
+	} else {
+		info.actions.push_back(AccessibleAction::Activate);
+	}
+	return info;
+}
+
+bool AbstractButton::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)row;
+	(void)column;
+	if (action == AccessibleAction::Activate) {
+		return activate();
+	}
+	if (action == AccessibleAction::Toggle && checkable) {
+		return activate();
+	}
+	return false;
+}
+
 } // namespace Gui
 } // namespace Lotte

@@ -30,6 +30,7 @@
  * class.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Lotte/Gui/Access/LteAccessible.hpp>
 #include <Lotte/Gui/Core/LteGuiRenderable.hpp>
 #include <Lotte/Gui/Core/LteKeyEvent.hpp>
 #include <Lotte/Gui/Core/LteLayout.hpp>
@@ -38,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Lotte {
 namespace Gui {
@@ -401,6 +403,46 @@ public:
 	{
 		return false;
 	}
+	///@}
+
+	///@name Accessibility
+	///@{
+	/**
+	 * @brief The accessible role a control of this class reports.
+	 *
+	 * Unknown by default: a widget that has not been given an accessibility model still appears in
+	 * the tree, it just says nothing about what it is. See `LteAccessible.hpp` for the vocabulary.
+	 */
+	virtual AccessibleRole accessibleRole() const noexcept { return AccessibleRole::Unknown; }
+	/**
+	 * @brief What this widget reports about itself to an assistive technology.
+	 *
+	 * The base fills the role, the tooltip as description and the states the widget already
+	 * knows: Enabled (a non-selectable widget has no disabled state, so it always is), Focused
+	 * from @ref hasFocus, Focusable from @ref selectable() and Hidden from @ref hidden. A
+	 * control overrides this to add its name, value, extra states and the actions it accepts.
+	 */
+	virtual AccessibleInfo accessibleInfo() const;
+	/**
+	 * @brief Appends this widget's item children to an accessible tree node.
+	 *
+	 * Item children are model entries that are not widgets: a list row, a tree row, a grid cell.
+	 * The base appends nothing; a control that owns items overrides it and uses
+	 * @ref AccessibleNodeRef with a row and/or column.
+	 */
+	virtual void appendAccessibleChildren(std::vector<AccessibleNode>& out) const { (void)out; }
+	/**
+	 * @brief Performs an accessibility action on this widget or one of its items.
+	 * @param action The action requested.
+	 * @param row Item row for an item node, or `-1` for the widget itself.
+	 * @param column Item column for a cell node, or `-1`.
+	 * @return True when the widget did the action.
+	 *
+	 * The base answers @ref AccessibleAction::Activate by calling @ref activate();
+	 * @ref AccessibleAction::SetFocus is routed by @ref AccessibilitySession through the focus
+	 * router, so no widget needs to implement it.
+	 */
+	virtual bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1);
 	///@}
 
 	/**

@@ -344,6 +344,22 @@ public:
 	const Theme* themedBy() const noexcept { return themedTheme; }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief The role one row reports: ListItem, TreeItem in a tree. */
+	virtual AccessibleRole accessibleItemRole() const noexcept;
+	/** @brief The state mask of one row: Selectable, Selected, Focused. */
+	virtual AccessibleStates accessibleItemStates(int index) const;
+	/** @brief List role. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief List role; MultiSelectable when the mode allows several rows. */
+	AccessibleInfo accessibleInfo() const override;
+	/** @brief One node per row with its row rectangle and selection state. */
+	void appendAccessibleChildren(std::vector<AccessibleNode>& out) const override;
+	/** @brief Select makes the row current; Activate also emits @ref activated. */
+	bool performAccessibleAction(AccessibleAction action, int row = -1, int column = -1) override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief Selects the row under the press, and follows the drag. */

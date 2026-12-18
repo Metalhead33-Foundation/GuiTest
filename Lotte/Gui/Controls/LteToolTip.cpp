@@ -481,6 +481,20 @@ void ToolTip::iterateOverChildren(const ConstChildIterator& iterator) const
 	(void)iterator;
 }
 
+AccessibleRole ToolTip::accessibleRole() const noexcept
+{
+	return AccessibleRole::ToolTip;
+}
+
+AccessibleInfo ToolTip::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.name = title().empty() ? text() : title();
+	info.value = text();
+	return info;
+}
+
 } // namespace Gui
 } // namespace Lotte
 

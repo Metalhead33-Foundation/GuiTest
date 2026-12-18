@@ -280,6 +280,16 @@ public:
 	void setTreeViewStyle(const TreeViewStyle& value) noexcept { treeStyle_ = value; }
 	///@}
 
+	/// @name Accessibility
+	///@{
+	/** @brief Tree role; rows are TreeItem nodes. */
+	AccessibleRole accessibleRole() const noexcept override;
+	/** @brief One row is a TreeItem. */
+	AccessibleRole accessibleItemRole() const noexcept override;
+	/** @brief Row states plus Expanded/Collapsed for a node with children. */
+	AccessibleStates accessibleItemStates(int index) const override;
+	///@}
+
 	/// @name Widget
 	///@{
 	/** @brief A press on the expander toggles; every other press is the list's. */

@@ -1091,5 +1091,70 @@ void ListBox::iterateOverChildren(const ConstChildIterator& iterator) const
 }
 
 
+AccessibleRole ListBox::accessibleRole() const noexcept
+{
+	return AccessibleRole::List;
+}
+
+AccessibleRole ListBox::accessibleItemRole() const noexcept
+{
+	return AccessibleRole::ListItem;
+}
+
+AccessibleStates ListBox::accessibleItemStates(int index) const
+{
+	AccessibleStates states = AccessibleStates(AccessibleStateFlag::Selectable);
+	if (isSelected(index)) {
+		states |= AccessibleStateFlag::Selected;
+	}
+	if (index == current && hasFocus()) {
+		states |= AccessibleStateFlag::Focused;
+	}
+	return states;
+}
+
+AccessibleInfo ListBox::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	if (mode == SelectionMode::MultiSimple || mode == SelectionMode::MultiExtended) {
+		info.states |= AccessibleStateFlag::MultiSelectable;
+	}
+	return info;
+}
+
+void ListBox::appendAccessibleChildren(std::vector<AccessibleNode>& out) const
+{
+	const int rows = rowCount();
+	for (int index = 0; index < rows; ++index) {
+		AccessibleNode node;
+		node.ref = AccessibleNodeRef { this, index, -1 };
+		node.role = accessibleItemRole();
+		node.name = rowText(index);
+		node.value = node.name;
+		node.states = accessibleItemStates(index);
+		node.actions.push_back(AccessibleAction::Select);
+		node.actions.push_back(AccessibleAction::Activate);
+		rowRect(index, node.topLeft, node.bottomRight);
+		out.push_back(node);
+	}
+}
+
+bool ListBox::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)column;
+	if (action == AccessibleAction::Select || action == AccessibleAction::Activate) {
+		if (row < 0 || row >= rowCount()) {
+			return false;
+		}
+		setCurrentIndex(row);
+		if (action == AccessibleAction::Activate) {
+			activated.emit(row);
+		}
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte

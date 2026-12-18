@@ -860,8 +860,9 @@ The 1.0 subset is deliberately bounded (the study's §6.1(4) scope decision):
   `headerData` are asked only for the cells and captions in view. There is no vector-backed row
   setter; `StringTableModel` is that model.
 - **Cell addressing.** `GridCell {row, column}`, `GridRange` (normalised inclusive rectangle),
-  `cellRect`, `headerRect`, `cellAt`, `cellIndex`, `cellText`. These are the hooks an
-  accessibility adapter will map when the accessibility contract (item 4) lands.
+  `cellRect`, `headerRect`, `cellAt`, `cellIndex`, `cellText`. These are the hooks the
+  accessibility model maps: `Grid::appendAccessibleChildren()` turns the visible cells into
+  `GridCell` nodes (see §19).
 - **Selection.** `SelectionMode` from `ListBox`: `NoSelection`, `One` (the current cell) and
   `MultiExtended` (a rectangle from the anchor to the current cell; Shift+click, Shift+arrows,
   drag). `MultiSimple` behaves as `One` in 1.0. With a proxy model the current and anchor cells
@@ -887,7 +888,51 @@ The 1.0 subset is deliberately bounded (the study's §6.1(4) scope decision):
 
 Deferred and recorded: variable row heights, column reordering, cell types beyond text,
 Ctrl-toggle disjoint selection, row/column selection modes, styled header sort arrows, themed
-skins (`ThemeElement::TableView`/`TableHeader` already exist), and the accessibility adapter.
+skins (`ThemeElement::TableView`/`TableHeader` already exist), and the OS accessibility adapter
+(the in-process cell nodes exist, see §19).
+
+## 19. Accessibility is a value tree over the widget tree
+
+An assistive technology needs the same facts a sighted user reads off the screen: role, name,
+value, states, the actions a control accepts, its rectangle and how nodes nest.
+`Gui/Access/LteAccessible.hpp` is that model as values - `AccessibleInfo` (what a widget says
+about itself), `AccessibleNode` (one snapshot node), `AccessibleNodeRef` (owner widget plus
+row/column for an item) - and `AccessibilitySession` is the live boundary an OS adapter
+(AT-SPI, UIA, NSAccessibility) talks to.
+
+- **Roles, states, actions.** `AccessibleRole` (`button`, `check-box`, `list-item`, `grid-cell`,
+  `tree-item`, ...), the `AccessibleStateFlag` mask (`enabled`, `focused`, `checked`, `selected`,
+  `expanded`, `editable`, `modal`, ...) and `AccessibleAction` (`activate`, `set-focus`,
+  `toggle`, `expand`, `collapse`, `increment`, `decrement`, `select`) each own a name table and
+  a parser, like every other enum in this stack.
+- **The recording tree.** `buildAccessibleTree(root)` walks the renderable tree into
+  `AccessibleNode` values: a widget contributes `accessibleInfo()` and its bounds, then item
+  nodes from `appendAccessibleChildren()`, then its widget children. Hidden subtrees are left
+  out. `findAccessibleNode()` and `flattenAccessibleTree()` are the query helpers the tests use.
+- **Item nodes without widgets.** A list row, tree row or grid cell is a model entry, not a
+  widget, so it is addressed by `AccessibleNodeRef {owner, row, column}`. `ListBox` emits one
+  node per row (`ListItem`, `TreeItem` in `TreeView`, with `Expanded`/`Collapsed` for branches),
+  and `Grid` one `GridCell` per *visible* cell - `cellRect()` answers only for cells in view, so
+  a virtual table stays bounded.
+- **Focus is not copied.** `AccessibilitySession` subscribes to `FocusRouter::focusChanged`,
+  and the snapshot's `Focused` bit comes from `Widget::hasFocus()` at build time. `SetFocus`
+  requests go back through the router. `notifySelectionChanged()`, `notifyValueChanged()`,
+  `notifyNameChanged()`, `notifyStateChanged()` and `announce()` are the outbound live-region
+  notifications, all on the session's one `event` signal.
+- **Dialog focus scope.** `Dialog::setFocusRouter()` makes `open()` remember
+  `router->focused()` and move focus to the first button; `close()` restores that widget,
+  whether the dialog was closed directly or by a button click. The snapshot carries `Modal`
+  while the dialog is open.
+- **Per-control models.** `AbstractButton` (Toggle when checkable, else Activate; Checkable /
+  Checked), `RadioButton`, `Label`, `TextInput` (value, Editable/ReadOnly), `ComboBox` (value,
+  Expanded/Collapsed, Expand/Collapse), `ListBox`/`ListView`/`TreeView`, `Grid`,
+  `AbstractSlider` (Increment/Decrement by `step()`), `ProgressBar`, `ToolTip`, `GroupBox` and
+  `Dialog`.
+- **Deferred.** The OS adapters (AT-SPI on Linux first, then UIA/NSAccessibility) consume
+  `snapshot()`/`event` and call `performAction()`/`setFocus()`; this slice fixes and tests the
+  contract in-process. Menu, tabber, splitter and scrollbar roles are follow-ups. The
+  `[gui][access]` tests pin the recording tree, keyboard traversal, notifications, item nodes
+  and the dialog scope.
 
 ## References
 
@@ -896,7 +941,8 @@ skins (`ThemeElement::TableView`/`TableHeader` already exist), and the accessibi
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
   `LteFlowLayout.hpp`, `LteTableLayout.hpp`, `LteLayoutTransaction.hpp`, `LteTextMeasureCache.hpp`,
   `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp`,
-  `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this note describes.
+  `Lotte/Gui/Access/LteAccessible.hpp`, `Lotte/Gui/Controls/LteGrid.hpp` - the declarations this
+  note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
   `LteSplitter.hpp`, `LteToolTip.hpp`, `LteTreeView.hpp`, `LteTreeModelAdapter.hpp`,
   `LteListView.hpp`, `LteCheckedListBox.hpp`, `LteCheckState.hpp`, `LteRangeValue.hpp`, `LteAbstractSlider.hpp`, `LteSlider.hpp`,

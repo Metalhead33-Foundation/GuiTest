@@ -133,6 +133,7 @@ SOURCES += \
     Gui/Models/LteProxyModel.cpp \
     Gui/Controls/LteListView.cpp \
     Gui/Controls/LteGrid.cpp \
+    Gui/Access/LteAccessible.cpp \
     Gui/Controls/LteMenu.cpp \
     Gui/Controls/LteMenuMergeCoordinator.cpp \
     Gui/Controls/LteMenuCommandRouter.cpp \
@@ -237,6 +238,7 @@ HEADERS += \
     Gui/Core/LteGuiRenderable.hpp \
     Gui/Core/LteGuiRootNode.hpp \
     Gui/Core/LteDpiScale.hpp \
+    Gui/Access/LteAccessible.hpp \
     Gui/Core/LteThemeContrast.hpp \
     Gui/Core/LteThemeColorScheme.hpp \
     Gui/Core/LteTexturedWidget.hpp \

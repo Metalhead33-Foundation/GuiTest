@@ -859,6 +859,26 @@ void TreeView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 	painter(block, renderer);
 }
 
+AccessibleRole TreeView::accessibleRole() const noexcept
+{
+	return AccessibleRole::Tree;
+}
+
+AccessibleRole TreeView::accessibleItemRole() const noexcept
+{
+	return AccessibleRole::TreeItem;
+}
+
+AccessibleStates TreeView::accessibleItemStates(int index) const
+{
+	AccessibleStates states = ListBox::accessibleItemStates(index);
+	const TreeNode* node = nodeAt(index);
+	if (node != nullptr && node->hasChildren()) {
+		states |= node->expanded ? AccessibleStateFlag::Expanded : AccessibleStateFlag::Collapsed;
+	}
+	return states;
+}
+
 } // namespace Gui
 } // namespace Lotte
 

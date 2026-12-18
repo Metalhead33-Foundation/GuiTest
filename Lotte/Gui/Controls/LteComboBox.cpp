@@ -544,5 +544,44 @@ void ComboBox::iterateOverChildren(const ConstChildIterator& iterator) const
 	(void)iterator;
 }
 
+AccessibleRole ComboBox::accessibleRole() const noexcept
+{
+	return AccessibleRole::ComboBox;
+}
+
+AccessibleInfo ComboBox::accessibleInfo() const
+{
+	AccessibleInfo info = Widget::accessibleInfo();
+	info.role = accessibleRole();
+	info.value = currentText();
+	if (isOpen()) {
+		info.states |= AccessibleStateFlag::Expanded;
+		info.actions.push_back(AccessibleAction::Collapse);
+	} else {
+		info.states |= AccessibleStateFlag::Collapsed;
+		info.actions.push_back(AccessibleAction::Expand);
+	}
+	return info;
+}
+
+bool ComboBox::performAccessibleAction(AccessibleAction action, int row, int column)
+{
+	(void)row;
+	(void)column;
+	if (action == AccessibleAction::Expand) {
+		if (!isOpen()) {
+			open();
+		}
+		return true;
+	}
+	if (action == AccessibleAction::Collapse) {
+		if (isOpen()) {
+			close();
+		}
+		return true;
+	}
+	return Widget::performAccessibleAction(action, row, column);
+}
+
 } // namespace Gui
 } // namespace Lotte
