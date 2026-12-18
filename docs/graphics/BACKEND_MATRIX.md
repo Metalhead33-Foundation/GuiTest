@@ -38,9 +38,9 @@ with a message, never a silent no-op and never a false success. `InvalidCommand`
 | `OpCopyImage2D` / `OpBlitImage2D` | yes | yes | yes | yes | yes |
 | `OpReadImage2D` / `...IntoBuffer` | yes | yes | yes | yes | yes |
 | `OpResolveImage2D` | yes | yes | yes | yes | yes |
-| `OpGenerateMipmaps` | yes | yes | yes | yes | **gap** (§7) |
+| `OpGenerateMipmaps` | yes | yes | yes | yes | yes |
 | `OpCreateSampler` | yes | yes | yes | yes | yes |
-| tiled/sparse resources (`OpBindTile`) | yes (ext) | yes (ext) | **gap** (§7) | API | **gap** (§7) |
+| tiled/sparse resources (`OpBindTile`) | yes (ext) | yes (ext) | **gap** (§7) | API | yes (ext) |
 | sampler feedback map | API | API | **gap** (§7) | API | API |
 
 `OpCreateTexture1D` is `API` on ES because there is no `GL_TEXTURE_1D` target in the ES
@@ -57,9 +57,9 @@ dialects at all; desktop GL has it in core.
 | `OpDrawIndirect` (incl. count > 1) | yes (4.3) | yes (3.1) | yes | yes | yes |
 | `OpDispatch` / indirect | yes | yes | yes | yes | yes |
 | `OpDrawPatches` (tessellation) | yes | yes (3.2) | yes (ext) | yes | yes |
-| `OpDispatchMesh` | yes (ext) | API | yes (ext) | API | **gap** (§7) |
+| `OpDispatchMesh` | yes (ext) | API | yes (ext) | API | yes (ext) |
 | conservative rasterisation | yes (ext) | **gap** (§7) | yes (ext) | API | API |
-| per-draw shading rate | API | API | yes (ext) | API | API |
+| per-draw shading rate | API | API | yes (ext) | API | yes (ext) |
 | rasterizer-ordered views | API | API | yes (ext) | API | yes (ext) |
 
 `HalCapabilities::supportsTessellation` (HAL 1.3) is the flag that answers "may I record
@@ -107,7 +107,7 @@ cover (see §6 for what those probes do run).
 | OpenGL ES (`KaldiGLES`) | yes, with the whole tree | — | — |
 | Vulkan (`KaldiVK`) | yes | device and command buffers, in the `[vk]` unit tests | — |
 | Direct3D 11 (`KaldiD3D11`) | the portable SPIR-V → HLSL half everywhere, the win32-gated executor against the vendored headers | **yes, under DXVK Native**: clear, draws, and a readback through the executor's own `ReadImage2D` | — (needs a Windows host) |
-| Direct3D 12 (`KaldiD3D12`) | same | **yes, headless under vkd3d-proton**: clear + readback, a PSO built from SPIR-V → HLSL → DXIL, a triangle draw, a compute dispatch | — (needs a Windows host) |
+| Direct3D 12 (`KaldiD3D12`) | same | **yes, headless under vkd3d-proton**: clear + readback, a PSO built from SPIR-V → HLSL → DXIL, a triangle draw, a compute dispatch, a mesh pipeline sampling a compute-generated mip, per-draw VRS, and tiled-resource mapping | — (needs a Windows host) |
 
 The two Direct3D runs are measurements, not supported configurations: they live in
 `docs/graphics/DIRECT3D_NATIVE.md` and in `/tmp` probes, never in the shipped tree. What
@@ -115,16 +115,18 @@ they prove is that the executor code *executes*, which is strictly more than a c
 
 ## 7. The open cells
 
-Five cells are `gap` rather than `API`, and each is a design item rather than a missing
+Two cells are `gap` rather than `API`, and each is a design item rather than a missing
 line:
 
 | Gap | Why it is not a small change | Seam it needs |
 |---|---|---|
 | Vulkan tiled/sparse resources | Sparse binding is not a command-buffer operation: the image needs `VK_IMAGE_CREATE_SPARSE_*` and the mapping is submitted through `vkQueueBindSparse`, a queue this context does not acquire. Device memory is allocated per tile. | A sparse queue in `VkContext` plus a `bindTile` that records into a sparse submission rather than the main one. |
-| Direct3D 11/12 tiled resources | D3D12 reserved resources need `CreateReservedResource`, `GetResourceTiling` and `UpdateTileMappings` against an upload buffer; D3D11 has no equivalent at all. DXVK and vkd3d refuse reserved resources, so the code could not even be smoke-tested on this host. | A `CreateTexture2D` variant that can produce a reserved resource, plus a Windows shim. |
-| Direct3D 12 mip generation | Every other backend has a one-call path (`glGenerateMipmap`, a `vkCmdBlitImage` chain, `GenerateMips`). D3D12 has none, so it needs a compute pass and therefore a helper shader — and Kaldi ships no built-in shaders. The honest alternative is the caller's own mip pass. | A decision about backend helper shaders, or a promise that callers bring theirs. |
-| Direct3D 12 mesh shaders | The PSO needs `MS`/`AS` stages and the command list needs `DispatchMesh`, which is `ID3D12GraphicsCommandList6`; the vendored header set stops before it. | Newer headers, a capability tier, and a test host. |
 | GLES conservative rasterisation | `NV_conservative_raster` is desktop-only and the ES dialect has no equivalent. It is listed as a gap because the API question ("is there an ES spelling?") is genuinely open, not because work is pending. | Nothing known — it may belong in the `API` column. |
+
+The former Direct3D 12 cells are now implemented: mip generation uses a cached internal
+compute PSO, mesh/amplification pipelines use pipeline-state streams and `DispatchMesh`,
+per-draw VRS uses `RSSetShadingRate`, and tiled resources use reserved resources with
+`GetResourceTiling`, per-tile heaps, `UpdateTileMappings` and `CopyTiles`.
 
 Everything else that returns `UnsupportedBaseline` is `API` or a per-format limit ("this
 format cannot be an attachment", "the extent exceeds the texture limit"), not missing

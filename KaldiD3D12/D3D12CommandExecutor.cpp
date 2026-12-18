@@ -8,6 +8,7 @@
  */
 #include "D3D12AbiShim.hpp"
 #include "D3D12CommandExecutor.hpp"
+#include "D3D12Modern.hpp"
 #include <D3DShaderCompiler.hpp>
 #include <Kaldi/KldDispatch.hpp>
 #include <algorithm>
@@ -240,6 +241,18 @@ CommandExecutor::CommandExecutor(Context& context, const Kld::HalCapabilities& c
 		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options,
 							 sizeof(options)))) {
 			rasterizerOrderedViews_ = options.ROVsSupported == TRUE;
+			tiledResourcesTier_ = static_cast<std::uint32_t>(options.TiledResourcesTier);
+		}
+		D3D12::modern::FeatureDataOptions6 options6 {};
+		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options6,
+							 sizeof(options6)))) {
+			variableShadingRateTier_ = options6.VariableShadingRateTier;
+			additionalShadingRates_ = options6.AdditionalShadingRatesSupported == TRUE;
+		}
+		D3D12::modern::FeatureDataOptions7 options7 {};
+		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7,
+							 sizeof(options7)))) {
+			meshShaderTier_ = options7.MeshShaderTier;
 		}
 	}
 	vertexBindings_.resize(std::max<std::uint32_t>(capabilities_.maxVertexBuffers, 16));
@@ -304,9 +317,17 @@ void CommandExecutor::releaseAll() noexcept
 	}
 	for (auto& entry : textures_) {
 		release(entry.second.resource);
+		for (auto& heap : entry.second.tileHeaps) {
+			release(heap.second);
+		}
+		entry.second.tileHeaps.clear();
 	}
 	for (auto& entry : images_) {
 		release(entry.second.resource);
+		for (auto& heap : entry.second.tileHeaps) {
+			release(heap.second);
+		}
+		entry.second.tileHeaps.clear();
 	}
 	for (auto& entry : pipelines_) {
 		releasePipelineNow(entry.second);
@@ -337,6 +358,7 @@ void CommandExecutor::releaseAll() noexcept
 	}
 	release(depthStencilHeap_);
 	release(renderTargetHeap_);
+	release(mipPipeline_);
 	release(rootSignature_);
 	releaseRetiredAll();
 	buffers_.clear();
@@ -993,8 +1015,38 @@ Kld::HalStatus CommandExecutor::setRasterizerState(const Kld::OpSetRasterizerSta
 			return failUnsupported("Direct3D's conservative rasterisation only overestimates");
 	}
 	if (op.shadingRate != Kld::ShadingRate::Default) {
-		return failUnsupported("per-draw shading rate needs a shading-rate image this executor "
-				       "does not create");
+		if (variableShadingRateTier_ == 0) {
+			return failUnsupported("this device does not report variable-rate-shading "
+					       "support (D3D12_FEATURE_D3D12_OPTIONS6)");
+		}
+		switch (op.shadingRate) {
+			case Kld::ShadingRate::Default:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x1);
+				break;
+			case Kld::ShadingRate::Rate1x1:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x1);
+				break;
+			case Kld::ShadingRate::Rate1x2:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x2);
+				break;
+			case Kld::ShadingRate::Rate2x1:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate2x1);
+				break;
+			case Kld::ShadingRate::Rate2x2:
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate2x2);
+				break;
+			case Kld::ShadingRate::Rate4x4:
+				if (!additionalShadingRates_) {
+					return failUnsupported("this device does not report the "
+							       "additional 4x4 shading rate "
+							       "(D3D12_FEATURE_D3D12_OPTIONS6::"
+							       "AdditionalShadingRatesSupported)");
+				}
+				shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate4x4);
+				break;
+		}
+	} else {
+		shadingRate_ = static_cast<std::uint32_t>(modern::ShadingRate::Rate1x1);
 	}
 	if (op.rasterizerOrderedViews && !rasterizerOrderedViews_) {
 		return failUnsupported("this device does not report rasterizer-ordered-view support "

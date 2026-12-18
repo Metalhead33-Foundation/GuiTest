@@ -29,7 +29,7 @@ win32 {
     SOURCES += D3D12Util.cpp D3D12Context.cpp D3D12Capabilities.cpp \
         D3D12CommandExecutor.cpp D3D12ExecutorResources.cpp D3D12ExecutorPipelines.cpp
     HEADERS += D3D12Util.hpp D3D12Context.hpp D3D12Capabilities.hpp \
-        D3D12CommandExecutor.hpp
+        D3D12CommandExecutor.hpp D3D12Modern.hpp
 }
 
 DISTFILES += \

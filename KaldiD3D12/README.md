@@ -20,7 +20,9 @@ described in [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATI
 The headless probe covers context/device creation, capability/feature probes, offscreen
 render-pass clear/load/dont-care readback, explicit swapchain acquire/resize/present/destroy
 and RAII cleanup. Destroy commands retire COM objects after the frame fences that may still
-reference them.
+reference them. The extended headless probe also runs a mesh-shader pipeline, samples a
+compute-generated mip, exercises per-draw variable-rate shading and maps a reserved tiled
+texture through `UpdateTileMappings`/`CopyTiles`.
 
 Requires [SPIRV-Cross](https://github.com/khronosgroup/spirv-cross) to be built with `cmake .. -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSPIRV_CROSS_SHARED=ON`.
 Otherwise, the compiler will complain about linking static SPIRV-Cross
@@ -48,9 +50,10 @@ compiled without Position-Independent Code (`-fPIC`)
 | `D3D12Context.hpp` / `.cpp` | `D3D12::Context`: factory, adapter pick, device, direct queue, flip-model swap chain, RTV heap, fence-based `waitForGpu()`, `present()` and `resize()`; **Windows only, validated headless through vkd3d-proton** |
 | `D3D12Util.hpp` / `D3D12Util.cpp` | `Kld::VertexDescriptor` -> owning `D3D12_INPUT_ELEMENT_DESC` layout, `DecodeTarget` -> `D3D12_SUBRESOURCE_DATA`; **Windows only** |
 | `D3D12CommandExecutor.hpp` / `.cpp` | The executor core: handle registries, the `KLD_DISPATCH_*` opcode table, the four-range root signature, per-frame descriptor heaps and upload ring, tracked resource states, frames, clears, swapchain views, fences, query pools and the transfer/readback handlers |
-| `D3D12ExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, compressed and decode-target uploads through the upload ring, samplers, images (RTV/DSV/UAV flags), framebuffers (persistent RTV/DSV heaps) |
-| `D3D12ExecutorPipelines.cpp` | PSO cache keyed by attachment formats and state, SPIR-V → HLSL → DXIL through DXC per stage, descriptor writes into the per-slot rings, every draw form, patch draws and compute dispatch |
+| `D3D12ExecutorResources.cpp` | Buffers, 1D/2D/3D/array/cube textures, compressed and decode-target uploads through the upload ring, compute-based mip generation, reserved tiled textures with per-tile heaps + `UpdateTileMappings`/`CopyTiles`, samplers, images (RTV/DSV/UAV flags), framebuffers (persistent RTV/DSV heaps) |
+| `D3D12ExecutorPipelines.cpp` | PSO cache keyed by attachment formats and state, SPIR-V → HLSL → DXIL through DXC per stage, pipeline-state-stream mesh/amplification PSOs, per-draw VRS, descriptor writes into the per-slot rings, every draw form, patch draws, `DispatchMesh` and compute dispatch |
 | `D3D12AbiShim.hpp` | The three methods whose ABI differs between the Windows SDK (return by value) and Wine/vkd3d-proton (out-parameter); `KALDI_D3D12_WINE_ABI` selects the Wine convention for a Linux harness |
+| `D3D12Modern.hpp` | Modern declarations the vendored header set predates (pipeline-state streams, `OPTIONS6`/`OPTIONS7`, shading rates, the heap parameter of `UpdateTileMappings`) plus vtable-slot wrappers; uses distinct names so a Windows SDK can provide the native declarations alongside it |
 | `D3D12Capabilities.hpp` / `.cpp` | `D3D12::probeCapabilities(ID3D12Device*)`: `D3D12_REQ_*` extents, MSAA quality levels, the always-available FL 11_0 feature set, BC1/BC3 `CheckFeatureSupport`; `D3D12::probeFeatureReport(ID3D12Device*)` answers the per-feature `D3D::FeatureStatus` table, with executed rows reporting `Supported` and unhandled rows `BackendPending`; **Windows only, validated headless through vkd3d-proton** |
 | `../KaldiD3DCommon/D3DUtil.*` | Euphemy `Format` and `Kld::PrimitiveType` -> `DXGI_FORMAT`, depth/compression queries, 256-byte alignment and mip-count helpers; Windows only |
 | `../KaldiD3DCommon/D3DSPirvShader.*` | SPIR-V (`Kld::ShaderBinaryDescriptor`) -> HLSL source (Shader Model 5.1 default, `D3D::direct3D12Options()`); portable |
@@ -59,7 +62,9 @@ Headers come from [`extern/directx-headers`](../extern/directx-headers)
 (<https://github.com/misyltoad/mingw-directx-headers>), the same flat, permissively licensed
 set the D3D11 backend uses: `<d3d12.h>` and `<dxgi1_4.h>` resolve to it, while the
 `<directx/d3d12.h>` spelling kept in the sources covers a Windows SDK or
-microsoft/DirectX-Headers layout.
+microsoft/DirectX-Headers layout. `D3D12Modern.hpp` supplies the post-header API surface the
+vendored snapshot lacks, so the same sources compile against both header sets and a Windows
+SDK's native declarations remain available.
 
 ## TODO
 
@@ -88,10 +93,14 @@ Open, each refused with its reason at run time until it lands:
       `streamOutputStride`, and the two commands call `SOSetTargets` around the session.
 - [x] Rasterizer-ordered views: accepted when `D3D12_FEATURE_D3D12_OPTIONS::ROVsSupported`; the
       ordering itself is shader-declared, exactly as in the Vulkan backend.
-- [ ] Mip generation (`OpGenerateTextureMipmaps`) needs a compute pass.
+- [x] Mip generation (`OpGenerateTextureMipmaps`): a cached internal compute PSO downsamples
+      each level through two typed UAV views of the texture, under `UNORDERED_ACCESS` state.
 - [x] Indirect draws/dispatch (`ExecuteIndirect` with a per-call command signature).
-- [ ] Mesh shaders (PSO stages `MS`/`AS`), VRS and tiled resources: each needs a feature tier this
-      backend does not query yet.
-- [ ] Tiled (`OpBindTile`) resources: reserved resources plus `UpdateTileMappings`.
+- [x] Mesh shaders (PSO stages `MS`/`AS` through a pipeline-state stream plus
+      `ID3D12GraphicsCommandList6::DispatchMesh`), per-draw VRS (`RSSetShadingRate`) and tiled
+      resources, each gated on its probed feature tier (`OPTIONS7::MeshShaderTier`,
+      `OPTIONS6::VariableShadingRateTier`, `OPTIONS::TiledResourcesTier`).
+- [x] Tiled (`OpBindTile`) resources: reserved resources, `GetResourceTiling`,
+      per-tile heaps with `UpdateTileMappings`, and `CopyTiles` from the source buffer.
 - [ ] Get the backend to compile against a real Windows toolchain and run on real hardware - the
       ABI shim exists precisely because a Linux harness speaks Wine's convention, not the SDK's.
