@@ -55,6 +55,44 @@ void Echo::process(const ModificationStream& stream)
 		std::size_t(std::llround(double(delaySeconds) * rate)), 1, capacity - 1);
 	const std::size_t extraDelay = std::clamp<std::size_t>(
 		std::size_t(std::llround(double(stereoDelaySeconds) * rate)), 0, capacity - 1);
+	if (twoTap) {
+		const std::size_t lrDelay = std::clamp<std::size_t>(
+			std::size_t(std::llround(double(lrDelaySeconds) * rate)), 0, capacity - 1);
+		const std::size_t secondDelay = std::min(capacity - 1, baseDelay + lrDelay);
+		const float pan = std::clamp(spread, -1.0f, 1.0f);
+		const float firstLeft = 0.5f * (1.0f + pan);
+		const float firstRight = 0.5f * (1.0f - pan);
+		const float secondLeft = 0.5f * (1.0f - pan);
+		const float secondRight = 0.5f * (1.0f + pan);
+		for (uintptr_t frame = 0; frame < frames; ++frame) {
+			float left = 0.0f;
+			float right = 0.0f;
+			float mono = 0.0f;
+			for (std::size_t channel = 0; channel < channels; ++channel) {
+				float* const line = lines.data() + channel * capacity;
+				std::size_t write = writeIndex[channel];
+				const std::size_t readFirst = (write + capacity - baseDelay) % capacity;
+				const std::size_t readSecond = (write + capacity - secondDelay) % capacity;
+				const float first = line[readFirst];
+				const float second = line[readSecond];
+				float damped = first * (1.0f - damping) + dampState[channel] * damping;
+				dampState[channel] = damped;
+				line[write] = src[channel * frames + frame] + damped * feedback;
+				writeIndex[channel] = (write + 1) % capacity;
+				mono += first + second;
+				left += first * firstLeft + second * secondLeft;
+				right += first * firstRight + second * secondRight;
+			}
+			if (channels == 1) {
+				dst[frame] = mono;
+			} else {
+				const float scale = 1.0f / float(channels);
+				dst[frame] = left * scale;
+				if (channels > 1) dst[frames + frame] = right * scale;
+			}
+		}
+		return;
+	}
 	for (std::size_t channel = 0; channel < channels; ++channel) {
 		const std::size_t delay = (channel == 1 && channels > 1)
 			? std::min(capacity - 1, baseDelay + extraDelay) : baseDelay;
@@ -95,6 +133,23 @@ void Echo::setStereoDelaySeconds(float seconds) noexcept
 		clamped = std::min(clamped, maxSeconds);
 	}
 	stereoDelaySeconds = clamped;
+}
+
+void Echo::setLrDelaySeconds(float seconds) noexcept
+{
+	float clamped = clampSeconds(seconds, lrDelaySeconds);
+	clamped = std::clamp(clamped, 0.0f, 0.404f);
+	if (sampleRate.var > 0) {
+		const float maxSeconds = float(capacity > 1 ? capacity - 1 : 1) / float(sampleRate.var);
+		clamped = std::min(clamped, maxSeconds);
+	}
+	lrDelaySeconds = clamped;
+}
+
+void Echo::setSpread(float amount) noexcept
+{
+	if (!std::isfinite(amount)) return;
+	spread = std::clamp(amount, -1.0f, 1.0f);
 }
 
 void Echo::setFeedback(float amount) noexcept

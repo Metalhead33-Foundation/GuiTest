@@ -47,6 +47,7 @@ struct ListenerPose {
 	glm::vec3 forward { 0.0f, 0.0f, -1.0f };      ///< Listener forward axis for panning.
 	glm::vec3 up { 0.0f, 1.0f, 0.0f };            ///< Listener up axis for panning.
 	glm::vec3 velocity { 0.0f };                  ///< Listener velocity in world units per second.
+	float gain = 1.0f;                            ///< Listener master gain (AL_GAIN equivalent).
 };
 
 /** @brief Per-voice playback and spatial parameters. */
@@ -83,6 +84,20 @@ struct VoiceParameters {
 	float dopplerFactor = 1.0f;
 	/** @brief Distance attenuation curve. */
 	DistanceModel distanceModel = DistanceModel::LegacyLinearRadius;
+	/** @brief Interpret position as an OpenAL source-relative offset (default false). */
+	bool sourceRelative = false;
+	/** @brief High-frequency cone gain outside the outer cone, in `[0, 1]`. */
+	float coneOuterGainHF = 1.0f;
+	/** @brief Whether cone HF directivity automatically filters the direct path. */
+	bool directFilterGainHFAuto = true;
+	/** @brief Whether reflected/reverb sends attenuate with distance/directivity. */
+	bool auxiliarySendFilterGainAuto = true;
+	/** @brief Whether reflected/reverb sends attenuate HF with source directivity. */
+	bool auxiliarySendFilterGainHFAuto = true;
+	/** @brief Multiplier on the EFX 0.994/m air-absorption coefficient. */
+	float airAbsorptionFactor = 0.0f;
+	/** @brief Additional reflected-path rolloff factor, in `[0, 10]`. */
+	float roomRolloffFactor = 0.0f;
 };
 
 /**
@@ -212,6 +227,38 @@ public:
 	void setDopplerFactor(float factor) noexcept;
 	/// @brief Global Doppler multiplier.
 	[[nodiscard]] float dopplerFactor() const noexcept { return dopplerFactor_; }
+	/**
+	 * @brief Sets how many metres one world distance unit represents.
+	 * @param metresPerUnit Positive scale used for air-absorption calculations.
+	 */
+	void setMetresPerUnit(float metresPerUnit) noexcept;
+	/// @brief World metres per scene distance unit; defaults to 1.
+	[[nodiscard]] float metresPerUnit() const noexcept { return metresPerUnit_; }
+	/**
+	 * @brief Returns the world-space source position after source-relative conversion.
+	 * @param serial Serial returned by @ref playActorVoice.
+	 * @return Effective world position, or `{0,0,0}` for an unknown serial.
+	 */
+	[[nodiscard]] glm::vec3 sourcePositionOf(std::uint64_t serial) const noexcept;
+	/**
+	 * @brief High-frequency cone directivity gain of a voice.
+	 * @param serial Serial returned by @ref playActorVoice.
+	 * @return `coneOuterGainHF` outside the cone, interpolated to 1 inside; 1 when
+	 *         direct HF auto-filtering is disabled; 0 for an unknown serial.
+	 */
+	[[nodiscard]] float coneGainHFOf(std::uint64_t serial) const noexcept;
+	/**
+	 * @brief Air-absorption high-frequency gain for a voice.
+	 * @param serial Serial returned by @ref playActorVoice.
+	 * @return `0.994^(distanceMetres * airAbsorptionFactor)`, or 1 when the factor is 0.
+	 */
+	[[nodiscard]] float airAbsorptionGainHFOf(std::uint64_t serial) const noexcept;
+	/**
+	 * @brief Additional reflected-path distance rolloff gain for a voice.
+	 * @param serial Serial returned by @ref playActorVoice.
+	 * @return Inverse-distance reflected gain, or 1 when `roomRolloffFactor` is 0.
+	 */
+	[[nodiscard]] float roomRolloffGainOf(std::uint64_t serial) const noexcept;
 	/// @brief Active voices in creation order (newest last).
 	[[nodiscard]] const std::vector<ActorVoice>& voices() const noexcept { return voices_; }
 	/// @brief Number of active voices.
@@ -242,6 +289,7 @@ private:
 	GeometricAcoustics* acousticSolver_ = nullptr;
 	float speedOfSound_ = 343.3f;
 	float dopplerFactor_ = 1.0f;
+	float metresPerUnit_ = 1.0f;
 };
 
 } // namespace Hrk

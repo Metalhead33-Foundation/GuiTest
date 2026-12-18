@@ -34,8 +34,11 @@ private:
 	std::pmr::vector<float> dampState;
 	float delaySeconds = 0.1f;
 	float stereoDelaySeconds = 0.0f;
+	float lrDelaySeconds = 0.1f;
+	float spread = -1.0f;
 	float feedback = 0.5f;
 	float damping = 0.5f;
+	bool twoTap = false;
 public:
 	/**
 	 * @brief Creates an echo effect.
@@ -64,11 +67,23 @@ public:
 	float getFeedback() const { return feedback; }
 	/** @brief Returns the feedback damping amount in `[0, 0.99]`. */
 	float getDamping() const { return damping; }
+	/** @brief Returns the delay between the first and second echo taps in seconds. */
+	float getLrDelaySeconds() const { return lrDelaySeconds; }
+	/** @brief Returns the two-tap pan spread in `[-1, 1]`. */
+	float getSpread() const { return spread; }
+	/** @brief Returns true when the two-tap EFX-style echo mode is active. */
+	bool isTwoTapEnabled() const { return twoTap; }
 
 	/** @brief Sets the delay between repeats in seconds; clamped to the line capacity. */
 	void setDelaySeconds(float seconds) noexcept;
 	/** @brief Sets the extra delay of the second channel in seconds; clamped to the line capacity. */
 	void setStereoDelaySeconds(float seconds) noexcept;
+	/** @brief Sets the delay between the first and second echo taps, clamped to `[0, 0.404]`. */
+	void setLrDelaySeconds(float seconds) noexcept;
+	/** @brief Sets the two-tap pan spread, clamped to `[-1, 1]`. */
+	void setSpread(float amount) noexcept;
+	/** @brief Enables or disables the two-tap echo mode (disabled by default for compatibility). */
+	void setTwoTapEnabled(bool enabled) noexcept { twoTap = enabled; }
 	/** @brief Sets the feedback amount, clamped to `[0, 1]`. */
 	void setFeedback(float amount) noexcept;
 	/** @brief Sets the high-frequency damping of the feedback path, clamped to `[0, 0.99]`. */

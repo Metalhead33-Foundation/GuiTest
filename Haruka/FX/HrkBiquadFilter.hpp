@@ -65,6 +65,9 @@ private:
 	BiquadCoefficients coefficients;
 	std::pmr::vector<float> state1;
 	std::pmr::vector<float> state2;
+	std::pmr::vector<double> doubleState1;
+	std::pmr::vector<double> doubleState2;
+	bool doublePrecision = false;
 	void updateCoefficients() noexcept;
 public:
 	/**
@@ -76,11 +79,13 @@ public:
 	 * @param q Initial quality factor.
 	 * @param gainDecibels Initial peak/shelf gain in dB.
 	 * @param memRes Memory resource for per-channel state.
+	 * @param doublePrecision Use double-precision filter state for extreme Q/low frequencies.
 	 */
 	explicit BiquadFilter(ChannelCount channels, SampleRate sampleRate,
 		BiquadType type = BiquadType::Lowpass, SampleRate cutoff = SampleRate(1000),
 		float q = 0.70710678f, float gainDecibels = 0.0f,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		std::pmr::memory_resource* memRes = std::pmr::get_default_resource(),
+		bool doublePrecision = false);
 
 	/** @brief Filters every channel plane or interleaved block in place. */
 	void process(const ModificationStream& stream) override;
@@ -114,6 +119,13 @@ public:
 	void setCoefficients(const BiquadCoefficients& newCoefficients) noexcept;
 	/** @brief Clears the filter history of every channel. */
 	void reset() noexcept;
+	/** @brief Returns true when double-precision state is active. */
+	[[nodiscard]] bool isDoublePrecision() const noexcept { return doublePrecision; }
+	/**
+	 * @brief Selects single- or double-precision filter state.
+	 * @param enabled True for double-precision state; changing it clears the filter state.
+	 */
+	void setDoublePrecision(bool enabled) noexcept;
 };
 
 } // namespace FX

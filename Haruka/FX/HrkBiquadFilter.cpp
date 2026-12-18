@@ -126,11 +126,14 @@ BiquadCoefficients makeBiquad(BiquadType type, SampleRate sampleRate, SampleRate
 
 BiquadFilter::BiquadFilter(ChannelCount channels, SampleRate rate, BiquadType initialType,
 	SampleRate initialCutoff, float initialQ, float initialGainDecibels,
-	std::pmr::memory_resource* memRes)
+	std::pmr::memory_resource* memRes, bool doublePrecisionState)
 	: channelCount(channels), sampleRate(rate), type(initialType), cutoff(initialCutoff),
 	  q(initialQ), gainDecibels(initialGainDecibels),
 	  state1(uintptr_t(channels.var), 0.0f, memRes),
-	  state2(uintptr_t(channels.var), 0.0f, memRes)
+	  state2(uintptr_t(channels.var), 0.0f, memRes),
+	  doubleState1(uintptr_t(channels.var), 0.0, memRes),
+	  doubleState2(uintptr_t(channels.var), 0.0, memRes),
+	  doublePrecision(doublePrecisionState)
 {
 	updateCoefficients();
 }
@@ -156,6 +159,26 @@ void BiquadFilter::process(const ModificationStream& stream)
 	const uintptr_t frames = uintptr_t(stream.frameCount.var);
 	const uintptr_t channels = uintptr_t(channelCount.var);
 	const BiquadCoefficients c = coefficients;
+	if (doublePrecision) {
+		const double b0 = double(c.b0), b1 = double(c.b1), b2 = double(c.b2);
+		const double a1 = double(c.a1), a2 = double(c.a2);
+		for (uintptr_t channel = 0; channel < channels; ++channel) {
+			const float* input = src + channel * frames;
+			float* output = dst + channel * frames;
+			double z1 = doubleState1[channel];
+			double z2 = doubleState2[channel];
+			for (uintptr_t frame = 0; frame < frames; ++frame) {
+				const double x = double(input[frame]);
+				const double y = b0 * x + z1;
+				z1 = b1 * x - a1 * y + z2;
+				z2 = b2 * x - a2 * y;
+				output[frame] = float(y);
+			}
+			doubleState1[channel] = z1;
+			doubleState2[channel] = z2;
+		}
+		return;
+	}
 	for (uintptr_t channel = 0; channel < channels; ++channel) {
 		const float* input = src + channel * frames;
 		float* output = dst + channel * frames;
@@ -208,6 +231,15 @@ void BiquadFilter::reset() noexcept
 {
 	std::fill(state1.begin(), state1.end(), 0.0f);
 	std::fill(state2.begin(), state2.end(), 0.0f);
+	std::fill(doubleState1.begin(), doubleState1.end(), 0.0);
+	std::fill(doubleState2.begin(), doubleState2.end(), 0.0);
+}
+
+void BiquadFilter::setDoublePrecision(bool enabled) noexcept
+{
+	if (doublePrecision == enabled) return;
+	doublePrecision = enabled;
+	reset();
 }
 
 } // namespace FX

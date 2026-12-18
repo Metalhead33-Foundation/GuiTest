@@ -44,12 +44,41 @@ int kernelLength(double normalizedTransition)
 	return std::max(length, 3);
 }
 
-/** @brief Blackman window coefficient for tap @a n of @a length taps. */
-double blackmanWindow(int n, int length)
+/** @brief Modified Bessel function of the first kind, order zero, for Kaiser windows. */
+double besselI0(double value)
+{
+	const double half = value * 0.5;
+	double term = 1.0;
+	double sum = 1.0;
+	for (int k = 1; k < 32; ++k) {
+		const double factor = half / double(k);
+		term *= factor * factor;
+		sum += term;
+		if (term < sum * 1e-15) break;
+	}
+	return sum;
+}
+
+/** @brief Window coefficient for tap @a n of @a length taps. */
+double windowValue(ImpulseWindow windowType, int n, int length, double kaiserBeta)
 {
 	const double denominator = double(length - 1);
 	const double x = double(n) / denominator;
-	return 0.42 - 0.5 * std::cos(2.0 * pi * x) + 0.08 * std::cos(4.0 * pi * x);
+	switch (windowType) {
+	case ImpulseWindow::Blackman:
+		return 0.42 - 0.5 * std::cos(2.0 * pi * x) + 0.08 * std::cos(4.0 * pi * x);
+	case ImpulseWindow::Hamming:
+		return 0.54 - 0.46 * std::cos(2.0 * pi * x);
+	case ImpulseWindow::Hann:
+		return 0.5 - 0.5 * std::cos(2.0 * pi * x);
+	case ImpulseWindow::Kaiser: {
+		const double beta = std::clamp(kaiserBeta, 0.0, 20.0);
+		const double ratio = 2.0 * x - 1.0;
+		const double argument = std::max(0.0, 1.0 - ratio * ratio);
+		return besselI0(beta * std::sqrt(argument)) / besselI0(beta);
+	}
+	}
+	return 1.0;
 }
 
 /** @brief Normalizes a kernel so its largest absolute tap becomes 1.0. */
@@ -69,14 +98,17 @@ void normalizeKernel(std::vector<float>& kernel)
  * @brief Builds a windowed-sinc low-pass kernel and normalizes its DC gain.
  * @param normalizedCutoff Cutoff as a fraction of the Nyquist frequency, in `(0,1)`.
  * @param length Odd kernel length.
+ * @param windowType Window function.
+ * @param kaiserBeta Kaiser beta parameter.
  */
-std::vector<float> makeLowpassKernel(double normalizedCutoff, int length)
+std::vector<float> makeLowpassKernel(double normalizedCutoff, int length,
+	ImpulseWindow windowType, double kaiserBeta)
 {
 	std::vector<float> kernel(std::size_t(length), 0.0f);
 	const double center = double(length - 1) / 2.0;
 	for (int n = 0; n < length; ++n) {
 		const double h = sinc(2.0 * normalizedCutoff * (double(n) - center));
-		kernel[std::size_t(n)] = float(h * blackmanWindow(n, length));
+		kernel[std::size_t(n)] = float(h * windowValue(windowType, n, length, kaiserBeta));
 	}
 	const double sum = std::accumulate(kernel.begin(), kernel.end(), 0.0);
 	if (sum != 0.0) {
@@ -89,10 +121,13 @@ std::vector<float> makeLowpassKernel(double normalizedCutoff, int length)
  * @brief Builds a high-pass kernel by spectral inversion of the low-pass kernel.
  * @param normalizedCutoff Cutoff as a fraction of the Nyquist frequency, in `(0,1)`.
  * @param length Odd kernel length.
+ * @param windowType Window function.
+ * @param kaiserBeta Kaiser beta parameter.
  */
-std::vector<float> makeHighpassKernel(double normalizedCutoff, int length)
+std::vector<float> makeHighpassKernel(double normalizedCutoff, int length,
+	ImpulseWindow windowType, double kaiserBeta)
 {
-	std::vector<float> kernel = makeLowpassKernel(normalizedCutoff, length);
+	std::vector<float> kernel = makeLowpassKernel(normalizedCutoff, length, windowType, kaiserBeta);
 	for (float& value : kernel) value = -value;
 	kernel[std::size_t((length - 1) / 2)] += 1.0f;
 	return kernel;
@@ -117,7 +152,8 @@ std::vector<float> convolve(const std::vector<float>& f, const std::vector<float
 	return out;
 }
 
-void fillSingleFilter(std::vector<float>& vec, FilterType type, double sampleRate, double cutoff, bool normalize)
+void fillSingleFilter(std::vector<float>& vec, FilterType type, double sampleRate, double cutoff,
+	bool normalize, ImpulseWindow windowType, double kaiserBeta)
 {
 	const double nyquist = sampleRate / 2.0;
 	if (!(nyquist > 0.0)) {
@@ -134,12 +170,16 @@ void fillSingleFilter(std::vector<float>& vec, FilterType type, double sampleRat
 		vec.clear();
 		return;
 	}
-	vec = (type == FilterType::Highpass) ? makeHighpassKernel(fc, length) : makeLowpassKernel(fc, length);
+	vec = (type == FilterType::Highpass)
+		? makeHighpassKernel(fc, length, windowType, kaiserBeta)
+		: makeLowpassKernel(fc, length, windowType, kaiserBeta);
 	if (normalize) normalizeKernel(vec);
 }
 
 /** @brief Builds a band kernel from a low-pass and a high-pass kernel. */
-void fillBandFilter(std::vector<float>& vec, FilterType type, double sampleRate, double lowCutoff, double highCutoff, bool normalize)
+void fillBandFilter(std::vector<float>& vec, FilterType type, double sampleRate,
+	double lowCutoff, double highCutoff, bool normalize, ImpulseWindow windowType,
+	double kaiserBeta)
 {
 	const double nyquist = sampleRate / 2.0;
 	if (!(nyquist > 0.0)) {
@@ -157,8 +197,8 @@ void fillBandFilter(std::vector<float>& vec, FilterType type, double sampleRate,
 		vec.clear();
 		return;
 	}
-	const std::vector<float> lowpass = makeLowpassKernel(fH, length);
-	const std::vector<float> highpass = makeHighpassKernel(fL, length);
+	const std::vector<float> lowpass = makeLowpassKernel(fH, length, windowType, kaiserBeta);
+	const std::vector<float> highpass = makeHighpassKernel(fL, length, windowType, kaiserBeta);
 	if (type == FilterType::Bandpass) {
 		vec = convolve(lowpass, highpass);
 	} else {
@@ -179,31 +219,41 @@ sImpulseResponse makeImpulseResponse(const std::vector<float>& kernel, SampleRat
 
 } // namespace
 
-sImpulseResponse createLowpassFilter(SampleRate inputSampleRate, SampleRate cutoffFrequency, bool normalize)
+sImpulseResponse createLowpassFilter(SampleRate inputSampleRate, SampleRate cutoffFrequency,
+	bool normalize, ImpulseWindow windowType, float kaiserBeta)
 {
 	std::vector<float> kernel;
-	fillSingleFilter(kernel, FilterType::Lowpass, double(inputSampleRate.var), double(cutoffFrequency.var), normalize);
+	fillSingleFilter(kernel, FilterType::Lowpass, double(inputSampleRate.var),
+		double(cutoffFrequency.var), normalize, windowType, double(kaiserBeta));
 	return makeImpulseResponse(kernel, inputSampleRate);
 }
 
-sImpulseResponse createHighpassFilter(SampleRate inputSampleRate, SampleRate cutoffFrequency, bool normalize)
+sImpulseResponse createHighpassFilter(SampleRate inputSampleRate, SampleRate cutoffFrequency,
+	bool normalize, ImpulseWindow windowType, float kaiserBeta)
 {
 	std::vector<float> kernel;
-	fillSingleFilter(kernel, FilterType::Highpass, double(inputSampleRate.var), double(cutoffFrequency.var), normalize);
+	fillSingleFilter(kernel, FilterType::Highpass, double(inputSampleRate.var),
+		double(cutoffFrequency.var), normalize, windowType, double(kaiserBeta));
 	return makeImpulseResponse(kernel, inputSampleRate);
 }
 
-sImpulseResponse createBandpassFilter(SampleRate inputSampleRate, SampleRate lowCutoff, SampleRate highCutoff, bool normalize)
+sImpulseResponse createBandpassFilter(SampleRate inputSampleRate, SampleRate lowCutoff,
+	SampleRate highCutoff, bool normalize, ImpulseWindow windowType, float kaiserBeta)
 {
 	std::vector<float> kernel;
-	fillBandFilter(kernel, FilterType::Bandpass, double(inputSampleRate.var), double(lowCutoff.var), double(highCutoff.var), normalize);
+	fillBandFilter(kernel, FilterType::Bandpass, double(inputSampleRate.var),
+		double(lowCutoff.var), double(highCutoff.var), normalize, windowType,
+		double(kaiserBeta));
 	return makeImpulseResponse(kernel, inputSampleRate);
 }
 
-sImpulseResponse createBandrejectFilter(SampleRate inputSampleRate, SampleRate lowCutoff, SampleRate highCutoff, bool normalize)
+sImpulseResponse createBandrejectFilter(SampleRate inputSampleRate, SampleRate lowCutoff,
+	SampleRate highCutoff, bool normalize, ImpulseWindow windowType, float kaiserBeta)
 {
 	std::vector<float> kernel;
-	fillBandFilter(kernel, FilterType::Bandreject, double(inputSampleRate.var), double(lowCutoff.var), double(highCutoff.var), normalize);
+	fillBandFilter(kernel, FilterType::Bandreject, double(inputSampleRate.var),
+		double(lowCutoff.var), double(highCutoff.var), normalize, windowType,
+		double(kaiserBeta));
 	return makeImpulseResponse(kernel, inputSampleRate);
 }
 

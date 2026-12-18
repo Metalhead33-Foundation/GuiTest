@@ -12,9 +12,11 @@
 #include <Haruka/HarukaLib.hpp>
 
 #include <Haruka/Advanced/HrAudioScene.hpp>
+#include <Haruka/Advanced/HrkAudioAccelerator.hpp>
 #include <Haruka/Advanced/HrkAcousticDsp.hpp>
 #include <Haruka/Advanced/HrkDoppler.hpp>
 #include <Haruka/Advanced/HrkSpatialRenderer.hpp>
+#include <Haruka/Advanced/HrkHrtfRenderer.hpp>
 
 #include <Haruka/Core/HrkAmbisonicPanner.hpp>
 #include <Haruka/Core/HrkAudioError.hpp>
@@ -28,6 +30,13 @@
 
 #include <Haruka/FX/HrkAudioEffect.hpp>
 #include <Haruka/FX/HrkBiquadFilter.hpp>
+#include <Haruka/FX/HrkChorus.hpp>
+#include <Haruka/FX/HrkCompressor.hpp>
+#include <Haruka/FX/HrkDistortion.hpp>
+#include <Haruka/FX/HrkEqualizer.hpp>
+#include <Haruka/FX/HrkFlanger.hpp>
+#include <Haruka/FX/HrkModulatedDelay.hpp>
+#include <Haruka/FX/HrkRingModulator.hpp>
 #include <Haruka/FX/HrkClampEffect.hpp>
 #include <Haruka/FX/HrkConvolver.hpp>
 #include <Haruka/FX/HrkCrushEffect.hpp>
@@ -46,6 +55,7 @@
 #include <Haruka/IO/HrkSoundBuffer.hpp>
 #include <Haruka/IO/HrkSoundSource.hpp>
 #include <Haruka/IO/HrkSoundStreamer.hpp>
+#include <Haruka/IO/HrHrtfDataset.hpp>
 #include <Haruka/IO/HrkWaveMetadata.hpp>
 
 #endif // HARUKA_HPP

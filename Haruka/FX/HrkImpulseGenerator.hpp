@@ -28,23 +28,39 @@
 namespace Hrk {
 namespace FX {
 
+/** @brief Windowing function for offline windowed-sinc kernels. */
+enum class ImpulseWindow : std::uint8_t {
+	Blackman, ///< Blackman window (default; strongest sidelobe suppression here).
+	Hamming,  ///< Hamming window.
+	Hann,     ///< Hann/raised-cosine window.
+	Kaiser    ///< Kaiser window with a configurable beta.
+};
+
 /**
- * @brief Builds a Blackman-windowed sinc low-pass impulse response.
+ * @brief Builds a windowed-sinc low-pass impulse response.
  * @param inputSampleRate Sample rate the response is generated for.
  * @param cutoffFrequency Filter cutoff in Hz.
  * @param normalize When true, scales the kernel so its largest tap is 1.0.
+ * @param window Window function; defaults to Blackman for compatibility.
+ * @param kaiserBeta Kaiser beta parameter; ignored by other windows.
  * @return A mono impulse response, or null when the arguments are degenerate.
  */
-MH_HARUKA_API sImpulseResponse createLowpassFilter(SampleRate inputSampleRate, SampleRate cutoffFrequency, bool normalize = false);
+MH_HARUKA_API sImpulseResponse createLowpassFilter(SampleRate inputSampleRate,
+	SampleRate cutoffFrequency, bool normalize = false,
+	ImpulseWindow window = ImpulseWindow::Blackman, float kaiserBeta = 8.0f);
 
 /**
  * @brief Builds a high-pass impulse response by spectral inversion of the low-pass kernel.
  * @param inputSampleRate Sample rate the response is generated for.
  * @param cutoffFrequency Filter cutoff in Hz.
  * @param normalize When true, scales the kernel so its largest tap is 1.0.
+ * @param window Window function; defaults to Blackman for compatibility.
+ * @param kaiserBeta Kaiser beta parameter; ignored by other windows.
  * @return A mono impulse response, or null when the arguments are degenerate.
  */
-MH_HARUKA_API sImpulseResponse createHighpassFilter(SampleRate inputSampleRate, SampleRate cutoffFrequency, bool normalize = false);
+MH_HARUKA_API sImpulseResponse createHighpassFilter(SampleRate inputSampleRate,
+	SampleRate cutoffFrequency, bool normalize = false,
+	ImpulseWindow window = ImpulseWindow::Blackman, float kaiserBeta = 8.0f);
 
 /**
  * @brief Builds a band-pass impulse response by convolving a low-pass and a high-pass kernel.
@@ -52,9 +68,13 @@ MH_HARUKA_API sImpulseResponse createHighpassFilter(SampleRate inputSampleRate, 
  * @param lowCutoff Lower band edge in Hz.
  * @param highCutoff Upper band edge in Hz.
  * @param normalize When true, scales the kernel so its largest tap is 1.0.
+ * @param window Window function; defaults to Blackman for compatibility.
+ * @param kaiserBeta Kaiser beta parameter; ignored by other windows.
  * @return A mono impulse response, or null when the arguments are degenerate.
  */
-MH_HARUKA_API sImpulseResponse createBandpassFilter(SampleRate inputSampleRate, SampleRate lowCutoff, SampleRate highCutoff, bool normalize = false);
+MH_HARUKA_API sImpulseResponse createBandpassFilter(SampleRate inputSampleRate,
+	SampleRate lowCutoff, SampleRate highCutoff, bool normalize = false,
+	ImpulseWindow window = ImpulseWindow::Blackman, float kaiserBeta = 8.0f);
 
 /**
  * @brief Builds a band-reject impulse response by summing the low-pass and high-pass kernels.
@@ -62,9 +82,13 @@ MH_HARUKA_API sImpulseResponse createBandpassFilter(SampleRate inputSampleRate, 
  * @param lowCutoff Lower rejected band edge in Hz.
  * @param highCutoff Upper rejected band edge in Hz.
  * @param normalize When true, scales the kernel so its largest tap is 1.0.
+ * @param window Window function; defaults to Blackman for compatibility.
+ * @param kaiserBeta Kaiser beta parameter; ignored by other windows.
  * @return A mono impulse response, or null when the arguments are degenerate.
  */
-MH_HARUKA_API sImpulseResponse createBandrejectFilter(SampleRate inputSampleRate, SampleRate lowCutoff, SampleRate highCutoff, bool normalize = false);
+MH_HARUKA_API sImpulseResponse createBandrejectFilter(SampleRate inputSampleRate,
+	SampleRate lowCutoff, SampleRate highCutoff, bool normalize = false,
+	ImpulseWindow window = ImpulseWindow::Blackman, float kaiserBeta = 8.0f);
 
 /**
  * @brief Builds a single-tap delay impulse response.

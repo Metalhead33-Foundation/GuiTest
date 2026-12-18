@@ -43,7 +43,19 @@ struct ReverbParameters {
 	float roomSize = 0.5f;          ///< Room size in `[0, 1]`; scales delay lengths.
 	float diffusion = 0.8f;         ///< Echo density in `[0, 1]`.
 	float gain = 1.0f;              ///< Wet output gain.
-	float earlyReflectionGain = 0.25f; ///< Early reflection level used by the IR generator.
+	float earlyReflectionGain = 0.25f; ///< Early reflection level used by both paths.
+	float density = 1.0f;           ///< Late-reverb modal density in `[0, 1]`.
+	float lateReverbGain = 1.0f;    ///< Late-reverb level relative to @ref gain.
+	float reflectionsDelaySeconds = 0.0f; ///< Early-reflection delay relative to direct.
+	float lateReverbDelaySeconds = 0.0f; ///< Late-reverb delay relative to first reflection.
+	float decayHfRatio = 1.0f;      ///< High-frequency T60 relative to @ref decaySeconds.
+	float decayLfRatio = 1.0f;      ///< Low-frequency T60 relative to @ref decaySeconds.
+	float hfReferenceHz = 5000.0f;  ///< High-frequency reference/decay split in Hz.
+	float lfReferenceHz = 250.0f;   ///< Low-frequency reference/decay split in Hz.
+	float modulationDepth = 0.0f;   ///< Late-reverb delay modulation depth in `[0, 1]`.
+	float modulationTimeSeconds = 0.25f; ///< Modulation period in seconds.
+	float echoDepth = 0.0f;         ///< Cyclic late-reverb echo depth in `[0, 1]`.
+	float echoTimeSeconds = 0.25f;  ///< Cyclic late-reverb echo period in seconds.
 };
 
 /**
@@ -88,7 +100,11 @@ private:
 		std::size_t write = 0;          ///< Next write position.
 		std::size_t length = 1;         ///< Active delay length.
 		float filterState = 0.0f;       ///< Damping low-pass state.
-		float feedback = 0.0f;          ///< Feedback coefficient derived from decay time.
+		float feedback = 0.0f;          ///< Mid-band feedback derived from decay time.
+		float feedbackLow = 0.0f;       ///< Low-band feedback derived from LF ratio.
+		float feedbackHigh = 0.0f;      ///< High-band feedback derived from HF ratio.
+		float lowBandState = 0.0f;      ///< Low-band splitter state.
+		float highBandState = 0.0f;     ///< High-band splitter state.
 	};
 	/** @brief Per-allpass circular delay. */
 	struct AllpassFilter {
@@ -101,14 +117,24 @@ private:
 	struct ChannelState {
 		std::pmr::vector<CombFilter> combs;       ///< Parallel damped combs.
 		std::pmr::vector<AllpassFilter> allpasses; ///< Series allpass diffusers.
-		std::pmr::vector<float> preDelay;         ///< Pre-delay line.
+		std::pmr::vector<float> preDelay;         ///< Pre-delay / early-tap history line.
 		std::size_t preWrite = 0;                 ///< Pre-delay write cursor.
+		std::pmr::vector<float> echoLine;         ///< Cyclic echo delay line.
+		std::size_t echoWrite = 0;                ///< Cyclic echo write cursor.
+		double modulationPhase = 0.0;             ///< Modulation LFO phase in turns.
 	};
 	ChannelCount channelCount;
 	SampleRate sampleRate;
 	ReverbParameters parameters;
 	std::pmr::vector<ChannelState> channels;
 	std::size_t preDelayFrames = 0;
+	std::size_t reflectionsDelayFrames = 0;
+	std::size_t lateDelayFrames = 0;
+	std::size_t echoDelayFrames = 0;
+	std::size_t maxEchoFrames = 0;
+	float lowSplitAlpha = 0.0f;
+	float highSplitAlpha = 0.0f;
+	float effectiveDamping = 0.5f;
 	void refreshDerived() noexcept;
 public:
 	/**

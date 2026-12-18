@@ -14,7 +14,7 @@ SpatialRenderRequest makeSpatialRenderRequest(const AudioScene& scene, std::uint
 		if (voice.serial != serial) continue;
 		request.source.actor = voice.actor;
 		request.source.sound = voice.sound;
-		request.source.position = voice.position;
+		request.source.position = scene.sourcePositionOf(serial);
 		request.source.velocity = voice.velocity;
 		request.source.direction = voice.parameters.direction;
 		request.source.gain = scene.gainOf(serial);
