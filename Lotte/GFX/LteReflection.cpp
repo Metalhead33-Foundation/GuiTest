@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -210,6 +211,103 @@ void ScreenSpaceReflectionPass::record(Kld::HandleId sceneColor, Kld::HandleId s
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
 	recordFullscreenDraw(commands);
+}
+
+namespace {
+
+/// @brief Reflection matrix across the plane `n·p + d = 0` (unit normal `n`).
+glm::mat4 mirrorMatrix(const glm::vec4& plane) noexcept
+{
+	const glm::vec3 normal = glm::vec3(plane);
+	glm::mat4 mirror(1.0f);
+	for (int row = 0; row < 3; ++row)
+		for (int column = 0; column < 3; ++column)
+			mirror[column][row] -= 2.0f * normal[row] * normal[column];
+	mirror[3] = glm::fvec4(-2.0f * plane.w * normal, 1.0f);
+	return mirror;
+}
+
+/// @brief True when @p portal is front-facing and at least one of its sample points is in view.
+bool portalVisible(const PortalSurface& portal, const glm::vec3& normal,
+		const glm::mat4& viewProjection, const glm::vec3& eye) noexcept
+{
+	if (glm::dot(normal, eye - portal.centre) <= 0.0f)
+		return false;
+	const glm::vec3 helper = std::abs(normal.y) < 0.999f
+		? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+	const glm::vec3 tangent = glm::normalize(glm::cross(helper, normal));
+	const glm::vec3 bitangent = glm::cross(normal, tangent);
+	std::array<glm::vec3, 5> samples {
+		portal.centre,
+		portal.centre + tangent * portal.halfExtent.x + bitangent * portal.halfExtent.y,
+		portal.centre - tangent * portal.halfExtent.x + bitangent * portal.halfExtent.y,
+		portal.centre + tangent * portal.halfExtent.x - bitangent * portal.halfExtent.y,
+		portal.centre - tangent * portal.halfExtent.x - bitangent * portal.halfExtent.y,
+	};
+	for (const glm::vec3& point : samples) {
+		const glm::vec4 clip = viewProjection * glm::fvec4(point, 1.0f);
+		if (clip.w <= 1e-6f)
+			continue;
+		const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+		if (std::abs(ndc.x) <= 1.0f && std::abs(ndc.y) <= 1.0f && std::abs(ndc.z) <= 1.0f)
+			return true;
+	}
+	return false;
+}
+
+} // namespace
+
+std::vector<PortalChildView> buildPortalViews(const Camera& camera,
+		std::span<const PortalSurface> portals, PortalViewSettings settings)
+{
+	std::vector<PortalChildView> views;
+	if (settings.maxDepth == 0 || portals.empty())
+		return views;
+	struct Work {
+		glm::mat4 viewProjection { 1.0f };
+		glm::vec3 eye { 0.0f };
+		std::int32_t parent = -1;
+		std::uint32_t depth = 0;
+		std::vector<std::uint32_t> path;
+	};
+	std::deque<Work> queue;
+	queue.push_back(Work { camera.viewProjection(), camera.position(), -1, 0, {} });
+	while (!queue.empty()) {
+		const Work work = std::move(queue.front());
+		queue.pop_front();
+		if (work.depth >= settings.maxDepth)
+			continue;
+		for (std::uint32_t index = 0; index < portals.size(); ++index) {
+			if (std::find(work.path.begin(), work.path.end(), index) != work.path.end())
+				continue;
+			const PortalSurface& portal = portals[static_cast<std::size_t>(index)];
+			if (glm::length(portal.normal) <= 1e-6f)
+				continue;
+			const glm::vec3 normal = glm::normalize(portal.normal);
+			if (!portalVisible(portal, normal, work.viewProjection, work.eye))
+				continue;
+			const glm::vec4 plane = glm::fvec4(normal, -glm::dot(normal, portal.centre));
+			PortalChildView child;
+			child.depth = work.depth;
+			child.parent = work.parent;
+			child.portal = index;
+			child.viewProjection = work.viewProjection * mirrorMatrix(plane);
+			child.clipPlane = (glm::dot(normal, work.eye) + plane.w) >= 0.0f ? plane : -plane;
+			child.eye = reflectAcrossPlane(work.eye, plane);
+			const std::int32_t childIndex = static_cast<std::int32_t>(views.size());
+			views.push_back(child);
+			Work next;
+			next.viewProjection = child.viewProjection;
+			next.eye = child.eye;
+			next.parent = childIndex;
+			next.depth = work.depth + 1;
+			next.path = work.path;
+			next.path.push_back(index);
+			if (next.depth < settings.maxDepth)
+				queue.push_back(std::move(next));
+		}
+	}
+	return views;
 }
 
 } // namespace Gfx

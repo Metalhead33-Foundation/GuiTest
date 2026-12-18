@@ -10,8 +10,12 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -33,6 +37,66 @@ struct DecalProjection {
 /** @brief World point to decal local coordinates; valid decals return `[-1, 1]` inside the box. */
 [[nodiscard]] MH_LOTTE_API glm::vec3 decalLocal(const DecalProjection& projection,
 		const glm::vec3& world) noexcept;
+
+/** @brief One world-space triangle of a surface a decal may be projected onto. */
+struct DecalSurfaceTriangle {
+	/** @brief The three corner positions. */
+	std::array<glm::vec3, 3> positions {};
+	/** @brief The triangle's world normal; faces away from the decal are rejected. */
+	glm::vec3 normal { 0.0f, 1.0f, 0.0f };
+	/** @brief True when the surface refuses decals (`SurfaceFlag::NoMarks`). */
+	bool noMarks = false;
+	/** @brief Material name the fragment is batched under. */
+	std::string material;
+};
+
+/** @brief One clipped, world-space decal triangle with its decal-local UVs. */
+struct DecalTriangle {
+	glm::vec3 a { 0.0f };
+	glm::vec3 b { 0.0f };
+	glm::vec3 c { 0.0f };
+	glm::vec2 uvA { 0.0f };
+	glm::vec2 uvB { 0.0f };
+	glm::vec2 uvC { 0.0f };
+};
+
+/** @brief The clipped triangles one surface contributes to a decal, with its material. */
+struct DecalFragment {
+	/** @brief Material name carried from the surface. */
+	std::string material;
+	/** @brief Clipped triangles; empty when the surface was rejected or outside the box. */
+	std::vector<DecalTriangle> triangles;
+};
+
+/** @brief A run of fragments sharing one material, in first-seen order. */
+struct DecalBatch {
+	/** @brief The material name, or empty for an unmerged fragment. */
+	std::string material;
+	/** @brief Concatenated triangles in fragment order. */
+	std::vector<DecalTriangle> triangles;
+};
+
+/**
+ * @brief Clips one surface triangle against the decal box and fans the result.
+ * @param projection Bounded decal volume from @ref projectDecal.
+ * @param surface Triangle to clip, with its normal, no-marks flag and material.
+ * @return The clipped triangles; empty for an invalid projection, a `noMarks` surface, a surface
+ *         facing away from the decal, or a triangle completely outside the box.
+ *
+ * Clipping happens in decal-local space against `[-1, 1]^3` with a convex polygon clip, then the
+ * polygon is returned to world space and fanned into triangles. UVs are the decal-local x/y mapped
+ * to `[0, 1]^2` (`0.5 * local + 0.5`).
+ */
+[[nodiscard]] MH_LOTTE_API DecalFragment clipDecalToSurface(const DecalProjection& projection,
+		const DecalSurfaceTriangle& surface);
+
+/**
+ * @brief Merges fragments into batches, one per non-empty material.
+ * @param fragments Fragments in source order.
+ * @return Batches in first-seen order; an empty-material fragment becomes its own batch.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<DecalBatch> batchDecalFragments(
+		std::span<const DecalFragment> fragments);
 
 /** @brief Records one fullscreen projected decal resolve into an `RGBA16F` target. */
 class MH_LOTTE_API DecalPass {

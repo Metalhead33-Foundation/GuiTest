@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteDecals.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -76,6 +77,112 @@ glm::vec3 decalLocal(const DecalProjection& projection, const glm::vec3& world) 
 	if (!projection.valid)
 		return glm::vec3(2.0f);
 	return glm::vec3(projection.worldToDecal * glm::fvec4(world, 1.0f));
+}
+
+namespace {
+
+/// @brief Clips a decal-local polygon against one box plane (`local[axis] * sign <= 1`).
+std::vector<glm::vec3> clipAgainstAxis(const std::vector<glm::vec3>& polygon, int axis, float sign)
+{
+	std::vector<glm::vec3> out;
+	if (polygon.empty())
+		return out;
+	out.reserve(polygon.size() + 1);
+	const std::size_t count = polygon.size();
+	for (std::size_t index = 0; index < count; ++index) {
+		const glm::vec3& current = polygon[index];
+		const glm::vec3& next = polygon[(index + 1) % count];
+		const float dc = current[axis] * sign - 1.0f;
+		const float dn = next[axis] * sign - 1.0f;
+		const bool insideCurrent = dc <= 0.0f;
+		const bool insideNext = dn <= 0.0f;
+		if (insideCurrent)
+			out.push_back(current);
+		if (insideCurrent != insideNext) {
+			const float t = dc / (dc - dn);
+			out.push_back(current + (next - current) * t);
+		}
+	}
+	return out;
+}
+
+} // namespace
+
+DecalFragment clipDecalToSurface(const DecalProjection& projection,
+		const DecalSurfaceTriangle& surface)
+{
+	DecalFragment fragment;
+	fragment.material = surface.material;
+	if (!projection.valid || surface.noMarks)
+		return fragment;
+	const float normalLength = glm::length(surface.normal);
+	if (normalLength <= 1e-6f)
+		return fragment;
+	if (glm::dot(surface.normal / normalLength, projection.normal) < 0.0f)
+		return fragment;
+	std::vector<glm::vec3> local;
+	local.reserve(3);
+	for (const glm::vec3& point : surface.positions)
+		local.push_back(decalLocal(projection, point));
+	for (int axis = 0; axis < 3 && !local.empty(); ++axis) {
+		local = clipAgainstAxis(local, axis, 1.0f);
+		if (!local.empty())
+			local = clipAgainstAxis(local, axis, -1.0f);
+		// A vertex lying exactly on a plane is emitted once as the edge's end and again as the
+		// next edge's start: drop consecutive duplicates so the fan has no degenerate triangles.
+		std::vector<glm::vec3> unique;
+		unique.reserve(local.size());
+		for (const glm::vec3& point : local) {
+			if (unique.empty() || glm::length(unique.back() - point) > 1e-6f)
+				unique.push_back(point);
+		}
+		if (unique.size() > 1 && glm::length(unique.front() - unique.back()) <= 1e-6f)
+			unique.pop_back();
+		local = std::move(unique);
+	}
+	if (local.size() < 3)
+		return fragment;
+	const glm::mat4 decalToWorld = glm::inverse(projection.worldToDecal);
+	std::vector<glm::vec3> world;
+	world.reserve(local.size());
+	std::vector<glm::vec2> uvs;
+	uvs.reserve(local.size());
+	for (const glm::vec3& point : local) {
+		world.push_back(glm::vec3(decalToWorld * glm::fvec4(point, 1.0f)));
+		uvs.emplace_back(point.x * 0.5f + 0.5f, point.y * 0.5f + 0.5f);
+	}
+	for (std::size_t index = 1; index + 1 < local.size(); ++index) {
+		DecalTriangle triangle;
+		triangle.a = world[0];
+		triangle.b = world[index];
+		triangle.c = world[index + 1];
+		triangle.uvA = uvs[0];
+		triangle.uvB = uvs[index];
+		triangle.uvC = uvs[index + 1];
+		fragment.triangles.push_back(triangle);
+	}
+	return fragment;
+}
+
+std::vector<DecalBatch> batchDecalFragments(std::span<const DecalFragment> fragments)
+{
+	std::vector<DecalBatch> batches;
+	for (const DecalFragment& fragment : fragments) {
+		if (fragment.triangles.empty())
+			continue;
+		if (fragment.material.empty()) {
+			batches.push_back(DecalBatch { fragment.material, fragment.triangles });
+			continue;
+		}
+		auto found = std::find_if(batches.begin(), batches.end(),
+			[&fragment](const DecalBatch& batch) { return batch.material == fragment.material; });
+		if (found == batches.end())
+			batches.push_back(DecalBatch { fragment.material, fragment.triangles });
+		else
+			found->triangles.insert(found->triangles.end(), fragment.triangles.begin(),
+				fragment.triangles.end());
+	}
+	return batches;
 }
 
 DecalPass::DecalPass() = default;

@@ -70,6 +70,8 @@ SOURCES += \
     GFX/LteProbeUpdate.cpp \
     GFX/LteDecals.cpp \
     GFX/LteBezier.cpp \
+    GFX/LteFlares.cpp \
+    GFX/LteWorldData.cpp \
     GFX/LteProceduralMaterialTextures.cpp \
     Procedural/LteMaterialGpu.cpp \
     Procedural/LteIconGpu.cpp \
@@ -224,6 +226,8 @@ HEADERS += \
     GFX/LteProbeUpdate.hpp \
     GFX/LteDecals.hpp \
     GFX/LteBezier.hpp \
+    GFX/LteFlares.hpp \
+    GFX/LteWorldData.hpp \
     GFX/LteProceduralMaterialTextures.hpp \
     Procedural/LteMaterialGpu.hpp \
     Procedural/LteIconGpu.hpp \

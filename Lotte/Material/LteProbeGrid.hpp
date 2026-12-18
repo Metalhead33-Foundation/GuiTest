@@ -15,10 +15,27 @@
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace Lotte {
 namespace Material {
+
+/**
+ * @brief Trilinear sample of a row-major world-aligned probe grid.
+ * @param minimum World-space minimum corner.
+ * @param maximum World-space maximum corner.
+ * @param counts Probe counts along x/y/z; zero on any axis yields `glm::vec3(0)`.
+ * @param values Probe values, flat row-major (`x + y*counts.x + z*counts.x*counts.y`).
+ * @param position Query position; clamped to the grid bounds.
+ * @return The interpolated value; `glm::vec3(0)` when the grid is empty or @p values is short.
+ *
+ * The one trilinear formula shared by @ref IrradianceProbeGrid and the baked lightgrid
+ * (`Lotte/GFX/LteWorldData.hpp`).
+ */
+[[nodiscard]] MH_LOTTE_API glm::vec3 sampleTrilinearGrid(const glm::vec3& minimum,
+		const glm::vec3& maximum, glm::uvec3 counts, std::span<const glm::vec3> values,
+		const glm::vec3& position) noexcept;
 
 class MH_LOTTE_API IrradianceProbeGrid final : public IrradianceField {
 public:

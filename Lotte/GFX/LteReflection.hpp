@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -55,6 +56,64 @@ struct PlanarReflection {
 /// @brief Reflects a world point across a plane as returned in @ref PlanarReflection::plane.
 [[nodiscard]] MH_LOTTE_API glm::vec3 reflectAcrossPlane(const glm::vec3& point,
 		const glm::vec4& plane) noexcept;
+
+/** @brief What a portal surface does when a view looks into it. */
+enum class PortalKind : std::uint8_t {
+	Portal, ///< A window into another view; one level of recursion is typical.
+	Mirror  ///< A mirror; reflects the scene, including other mirrors.
+};
+
+/** @brief One portal or mirror quad a view can create a child view through. */
+struct PortalSurface {
+	/** @brief World-space centre of the quad. */
+	glm::vec3 centre { 0.0f };
+	/** @brief Plane normal the quad faces; degenerate normals skip the portal. */
+	glm::vec3 normal { 0.0f, 0.0f, 1.0f };
+	/** @brief Quad half-extents along the plane's tangent and bitangent. */
+	glm::vec2 halfExtent { 0.5f, 0.5f };
+	/** @brief Mirror or one-way portal. */
+	PortalKind kind = PortalKind::Portal;
+};
+
+/** @brief Bounds for @ref buildPortalViews. */
+struct PortalViewSettings {
+	/** @brief How many child-view levels to build recursively; `0` builds nothing. */
+	std::uint32_t maxDepth = 3;
+};
+
+/** @brief One recursive child view produced by a portal or mirror. */
+struct PortalChildView {
+	/** @brief Always true for a produced view; a placeholder for future rejection records. */
+	bool valid = true;
+	/** @brief 0 for a view directly through a portal; each nested child adds one. */
+	std::uint32_t depth = 0;
+	/** @brief Index of the parent view in the returned vector, or `-1` for the root camera. */
+	std::int32_t parent = -1;
+	/** @brief Index of the @ref PortalSurface this view looks through. */
+	std::uint32_t portal = 0;
+	/** @brief `parentViewProjection * mirror(portal plane)`. */
+	glm::mat4 viewProjection { 1.0f };
+	/** @brief World clip plane `(n, d)`; positive side kept (the side the parent eye was on). */
+	glm::vec4 clipPlane { 0.0f, 0.0f, 0.0f, 1.0f };
+	/** @brief The virtual eye position (the parent eye reflected across the plane). */
+	glm::vec3 eye { 0.0f };
+};
+
+/**
+ * @brief Builds the recursive child-view set for a frame.
+ * @param camera Camera that sees the portals.
+ * @param portals Portal/mirror quads in the scene.
+ * @param settings Recursion bound.
+ * @return Child views in breadth-first order (depth by depth, portals in list order); empty when
+ *         @ref PortalViewSettings::maxDepth is zero or no portal is visible.
+ *
+ * A portal is visible to a view when it is front-facing (`dot(normal, eye - centre) > 0`), in
+ * front of the eye and at least one of its centre/corner points projects inside the clip volume.
+ * Each child mirrors its parent's view across the portal plane and clips at that plane; a portal
+ * already on a view's own ancestor path is skipped, so a mirror cannot reflect itself forever.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<PortalChildView> buildPortalViews(const Camera& camera,
+		std::span<const PortalSurface> portals, PortalViewSettings settings = {});
 
 /** @brief Settings for the bounded screen-space reflection march. */
 struct ReflectionSettings {
