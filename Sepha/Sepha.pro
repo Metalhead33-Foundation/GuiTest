@@ -88,7 +88,8 @@ unix:!macx:system(pkg-config --exists wayland-client wayland-egl xkbcommon wayla
 SOURCES += \
     SphInputScript.cpp \
     SphWindowFactory.cpp \
-    Platform/SphNullWindow.cpp
+    Platform/SphNullWindow.cpp \
+    Platform/SphPlatformServices.cpp
 
 HEADERS += \
     SephaLib.hpp \
@@ -98,7 +99,8 @@ HEADERS += \
     Platform/SphWindowState.hpp \
     Platform/SphDisplayScale.hpp \
     Platform/SphX11Keysyms.hpp \
-    Platform/SphNullWindow.hpp
+    Platform/SphNullWindow.hpp \
+    Platform/SphPlatformServices.hpp
 
 DISTFILES += \
     Sepha.pri \

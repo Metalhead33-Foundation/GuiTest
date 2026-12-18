@@ -1,0 +1,106 @@
+#include <Sepha/Platform/SphPlatformServices.hpp>
+#include <algorithm>
+
+namespace Sph {
+
+namespace {
+
+bool contains(const MonitorInfo& monitor, const Position& point) noexcept
+{
+	return point.x >= monitor.position.x && point.y >= monitor.position.y
+		&& point.x < monitor.position.x + monitor.size.width
+		&& point.y < monitor.position.y + monitor.size.height;
+}
+
+} // namespace
+
+const MonitorInfo* monitorForPoint(const std::vector<MonitorInfo>& monitors,
+		const Position& point) noexcept
+{
+	for (const MonitorInfo& monitor : monitors)
+		if (contains(monitor, point))
+			return &monitor;
+	for (const MonitorInfo& monitor : monitors)
+		if (monitor.primary)
+			return &monitor;
+	return monitors.empty() ? nullptr : &monitors.front();
+}
+
+bool fitsInWorkArea(const MonitorInfo& monitor, const Position& origin, const Extent& size) noexcept
+{
+	return origin.x >= monitor.workAreaPosition.x && origin.y >= monitor.workAreaPosition.y
+		&& origin.x + size.width <= monitor.workAreaPosition.x + monitor.workAreaSize.width
+		&& origin.y + size.height <= monitor.workAreaPosition.y + monitor.workAreaSize.height;
+}
+
+Position placeInWorkArea(const MonitorInfo& monitor, const Extent& windowSize,
+		const Position& preferred) noexcept
+{
+	Position result = preferred;
+	const int minX = monitor.workAreaPosition.x;
+	const int minY = monitor.workAreaPosition.y;
+	const int maxX = std::max(minX,
+monitor.workAreaPosition.x + monitor.workAreaSize.width - windowSize.width);
+	const int maxY = std::max(minY,
+monitor.workAreaPosition.y + monitor.workAreaSize.height - windowSize.height);
+	result.x = std::clamp(preferred.x, minX, maxX);
+	result.y = std::clamp(preferred.y, minY, maxY);
+	return result;
+}
+
+NullPlatformServices::NullPlatformServices()
+{
+	MonitorInfo monitor;
+	monitor.id = "primary";
+	monitor.name = "Primary";
+	monitor.position = Position { 0, 0 };
+	monitor.size = Extent { 1920, 1080 };
+	monitor.workAreaPosition = Position { 0, 0 };
+	monitor.workAreaSize = Extent { 1920, 1040 };
+	monitor.primary = true;
+	monitors_.push_back(monitor);
+	power_.source = PowerSource::Ac;
+	power_.batteryPercent = 1.0f;
+}
+
+void NullPlatformServices::setMonitors(std::vector<MonitorInfo> value)
+{
+	monitors_ = std::move(value);
+}
+
+void NullPlatformServices::queueDialogResult(NativeDialogResult value)
+{
+	queuedDialogResults_.push_back(std::move(value));
+}
+
+void NullPlatformServices::updateTrayItem(const TrayItem& item)
+{
+	for (TrayItem& existing : trayItems_)
+		if (existing.id == item.id) {
+			existing = item;
+			return;
+		}
+	trayItems_.push_back(item);
+}
+
+bool NullPlatformServices::removeTrayItem(std::string_view id)
+{
+	const auto found = std::find_if(trayItems_.begin(), trayItems_.end(),
+		[id](const TrayItem& item) { return item.id == id; });
+	if (found == trayItems_.end())
+		return false;
+	trayItems_.erase(found);
+	return true;
+}
+
+NativeDialogResult NullPlatformServices::showNativeDialog(const NativeDialogRequest& request)
+{
+	dialogRequests_.push_back(request);
+	if (queuedDialogResults_.empty())
+		return NativeDialogResult {};
+	NativeDialogResult result = std::move(queuedDialogResults_.front());
+	queuedDialogResults_.erase(queuedDialogResults_.begin());
+	return result;
+}
+
+} // namespace Sph

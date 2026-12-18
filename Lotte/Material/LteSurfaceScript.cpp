@@ -343,6 +343,41 @@ bool samplerFrom(const std::vector<Token>& arguments, SamplerDescription& sample
 }
 
 /**
+ * @brief Maps a legacy Quake compatibility keyword to @ref LegacySurfaceOptions.
+ * @param name Keyword/parameter text.
+ * @param legacy Options to set.
+ * @return True when @p name was a legacy switch.
+ */
+bool legacyParmFromName(std::string_view name, LegacySurfaceOptions& legacy)
+{
+	if (equalsIgnoreCase(name, "autosprite2")) {
+		legacy.autoSprite2 = true;
+		return true;
+	}
+	if (equalsIgnoreCase(name, "projectionShadow")) {
+		legacy.projectionShadow = true;
+		return true;
+	}
+	if (equalsIgnoreCase(name, "nomipmaps")) {
+		legacy.noMipmaps = true;
+		return true;
+	}
+	if (equalsIgnoreCase(name, "nopicmip")) {
+		legacy.noPicMip = true;
+		return true;
+	}
+	if (equalsIgnoreCase(name, "clampTime")) {
+		legacy.clampTime = true;
+		return true;
+	}
+	if (equalsIgnoreCase(name, "entityMergable")) {
+		legacy.entityMergable = true;
+		return true;
+	}
+	return false;
+}
+
+/**
  * @brief Applies one surface-level directive.
  * @param script Surface being filled.
  * @param tokens Whole line, keyword first.
@@ -372,6 +407,8 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 
 	if (matches(tokens[0], options, "surfaceParm", "surfaceparm")) {
 		if (!need(1))
+			return;
+		if (legacyParmFromName(arguments[0].text, script.legacy))
 			return;
 		SurfaceFlag flag;
 		if (!parseSurfaceFlag(arguments[0].text, flag)) {
@@ -779,6 +816,21 @@ void parseSurfaceDirective(SurfaceScript& script, const std::vector<Token>& toke
 		fail("'stage' must be followed by a block on the next line");
 		return;
 	}
+	if (legacyParmFromName(tokens[0].text, script.legacy))
+		return;
+	if (matches(tokens[0], options, "tesssize")) {
+		if (!need(1))
+			return;
+		float size = 0.0f;
+		if (!number(0, size))
+			return;
+		if (!(size > 0.0f)) {
+			fail("tesssize must be positive");
+			return;
+		}
+		script.legacy.tessSize = static_cast<std::uint32_t>(size + 0.5f);
+		return;
+	}
 	sink.report(line, "unknown directive '" + tokens[0].text + "'");
 }
 
@@ -1029,6 +1081,9 @@ void parseStageDirective(SurfaceScript& script, MaterialStage& stage,
 		fail("a stage cannot contain another stage");
 		return;
 	}
+	// Stage-scope legacy switches are normalised onto the surface's legacy block.
+	if (legacyParmFromName(tokens[0].text, script.legacy))
+		return;
 	sink.report(line, "unknown stage directive '" + tokens[0].text + "'");
 }
 
@@ -1520,6 +1575,7 @@ MaterialDescription toMaterial(const SurfaceScript& script, std::uint32_t script
 	MaterialDescription material;
 	material.name = script.name;
 	material.surfaceFlags = script.surfaceFlags;
+	material.legacy = script.legacy;
 	material.script = scriptIndex;
 	material.unlit = hasSurfaceFlag(script.surfaceFlags, SurfaceFlag::NoLighting);
 
@@ -1883,6 +1939,20 @@ void writeSurface(std::ostream& output, const SurfaceScript& script)
 		if (hasSurfaceFlag(script.surfaceFlags, flag))
 			output << "\tsurfaceParm " << surfaceFlagName(flag) << '\n';
 	}
+	if (script.legacy.autoSprite2)
+		output << "\tautosprite2\n";
+	if (script.legacy.projectionShadow)
+		output << "\tprojectionShadow\n";
+	if (script.legacy.noMipmaps)
+		output << "\tnomipmaps\n";
+	if (script.legacy.noPicMip)
+		output << "\tnopicmip\n";
+	if (script.legacy.clampTime)
+		output << "\tclampTime\n";
+	if (script.legacy.entityMergable)
+		output << "\tentityMergable\n";
+	if (script.legacy.tessSize != 0u)
+		output << "\ttesssize " << script.legacy.tessSize << '\n';
 	if (!script.editorImage.empty())
 		output << "\teditorImage \"" << script.editorImage << "\"\n";
 	if (script.sampler)

@@ -698,6 +698,25 @@ struct MaterialStage {
 	std::optional<bool> depthWrite;
 };
 
+/** @brief Legacy `.lss` compatibility switches that have no `SurfaceFlag` bit left. */
+struct LegacySurfaceOptions {
+	bool autoSprite2 = false;      ///< `autosprite2` stage: cylindrical camera-facing sprite.
+	bool projectionShadow = false; ///< `projectionShadow`: legacy shadow projection request.
+	bool noMipmaps = false;        ///< `nomipmaps` surface parameter.
+	bool noPicMip = false;         ///< `nopicmip` surface parameter (skip picmip reduction).
+	bool clampTime = false;        ///< `clampTime` stage: animation time clamped to `[0, 1]`.
+	bool entityMergable = false;   ///< `entityMergable`: static entity geometry may merge.
+	std::uint32_t tessSize = 0;    ///< `tesssize`: patch tessellation target, `0` when unset.
+	/// @brief True when any switch differs from the default.
+	[[nodiscard]] bool any() const noexcept
+	{
+		return autoSprite2 || projectionShadow || noMipmaps || noPicMip || clampTime
+			|| entityMergable || tessSize != 0u;
+	}
+	/// @brief Field-wise equality.
+	[[nodiscard]] bool operator==(const LegacySurfaceOptions& other) const noexcept = default;
+};
+
 /**
  * @brief The unified material: appearance, bindings and resolved state.
  *
@@ -859,6 +878,8 @@ struct MaterialDescription {
 	std::optional<SamplerDescription> samplerOverride;
 	/// @brief Surface flags from a script; `0` for a pure glTF material.
 	SurfaceFlags surfaceFlags = 0;
+	/// @brief Legacy `.lss` compatibility switches from a script.
+	LegacySurfaceOptions legacy;
 	/// @brief Index of the surface script this material was resolved from, or @ref NoIndex.
 	std::uint32_t script = NoIndex;
 	/// @brief Resolved fixed-function state.

@@ -686,6 +686,18 @@ bool TreeView::keyPress(const KeyEvent& event)
 	if (!event.pressed) {
 		return ListBox::keyPress(event);
 	}
+	if (labelEdit.editing) {
+		switch (labelEdit.key(event)) {
+		case LabelEditState::Result::Commit:
+			commitLabelEdit();
+			return true;
+		case LabelEditState::Result::Cancel:
+			cancelLabelEdit();
+			return true;
+		default:
+			return true;
+		}
+	}
 	TreeNode* node = currentNode();
 	if (event.code == KeyCode::Escape) {
 		clearTypeAhead();
@@ -695,6 +707,9 @@ bool TreeView::keyPress(const KeyEvent& event)
 		setNodeCheckState(node, node->checkState == CheckState::Checked
 			? CheckState::Unchecked : CheckState::Checked);
 		return true;
+	}
+	if (event.code == KeyCode::Enter && labelEditable && node != nullptr) {
+		return beginLabelEdit();
 	}
 	if (event.character >= 32 && !hasModifier(event.modifiers, KeyModifier::Control)
 		&& !hasModifier(event.modifiers, KeyModifier::Alt)) {
@@ -734,6 +749,36 @@ bool TreeView::keyPress(const KeyEvent& event)
 		return true;
 	}
 	return ListBox::keyPress(event);
+}
+
+bool TreeView::beginLabelEdit()
+{
+	if (!labelEditable)
+		return false;
+	TreeNode* node = currentNode();
+	if (node == nullptr || currentIndex() < 0)
+		return false;
+	return labelEdit.begin(currentIndex(), node->text);
+}
+
+bool TreeView::commitLabelEdit()
+{
+	if (!labelEdit.editing)
+		return false;
+	const int row = labelEdit.row;
+	const std::string text = labelEdit.buffer;
+	TreeNode* node = nodeAt(row);
+	labelEdit.cancel();
+	if (node == nullptr)
+		return false;
+	node->text = text;
+	labelEdited(row);
+	return true;
+}
+
+void TreeView::cancelLabelEdit()
+{
+	labelEdit.cancel();
 }
 
 void TreeView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec2& topLeft,
@@ -843,12 +888,16 @@ void TreeView::paintRowContent(GuiRenderer& renderer, int index, const glm::fvec
 	}
 
 	const TextPainter& painter = rowPainter();
-	if (!painter || node->text.empty()) {
+	const bool editingThisRow = labelEdit.activeFor(index);
+	const std::string& caption = editingThisRow ? labelEdit.buffer : node->text;
+	if (!painter || caption.empty()) {
 		return;
 	}
 	TextBlock block;
-	block.text = node->text;
+	block.text = caption;
 	block.attributes = attributes;
+	if (editingThisRow)
+		block.attributes.underline = true;
 	if (hovered) {
 		block.attributes.colour = listStyle.itemTextHover;
 		block.attributes.underline = true;

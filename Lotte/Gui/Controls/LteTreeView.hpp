@@ -55,6 +55,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Gui/Controls/LteCheckState.hpp>
 #include <Lotte/Gui/Controls/LteListBox.hpp>
+#include <Lotte/Gui/Core/LteLabelEdit.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -256,6 +257,26 @@ public:
 	const std::string& typeAheadBuffer() const noexcept { return typeBuffer; }
 	///@}
 
+	/// @name Label editing
+	///@{
+	/// @brief Enables Enter-to-edit of the current node's caption.
+	void setLabelEditable(bool enabled) noexcept { labelEditable = enabled; }
+	/// @brief True when the label edit gesture is enabled.
+	[[nodiscard]] bool isLabelEditable() const noexcept { return labelEditable; }
+	/// @brief Opens an edit on the current node; false without a current node or when disabled.
+	bool beginLabelEdit();
+	/// @brief Commits the buffer into the node's caption and emits @ref labelEdited.
+	bool commitLabelEdit();
+	/// @brief Drops the edit buffer without changing the node.
+	void cancelLabelEdit();
+	/// @brief True while an edit is open.
+	[[nodiscard]] bool isEditingLabel() const noexcept { return labelEdit.editing; }
+	/// @brief The text being edited, or an empty string.
+	[[nodiscard]] const std::string& labelEditText() const noexcept { return labelEdit.buffer; }
+	/// @brief Emitted with the visible row index after a committed label edit.
+	Elv::Util::Signal<int> labelEdited;
+	///@}
+
 	/// @name Expansion
 	///@{
 	/** @brief Whether @p node's children are unfolded. */
@@ -383,6 +404,10 @@ private:
 	TreeDropPosition dragDropPosition = TreeDropPosition::On;
 	/** @brief Type-ahead text accumulated since the last clear. */
 	std::string typeBuffer;
+	/** @brief Whether Enter starts an in-place edit of the current node. */
+	bool labelEditable = false;
+	/** @brief Edit buffer and row of the in-place label edit. */
+	LabelEditState labelEdit;
 };
 
 } // namespace Gui

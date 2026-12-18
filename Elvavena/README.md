@@ -151,3 +151,8 @@ limits of the current implementation:
       entry point (`fromString` throws), a `Snowflake` needs distinct
       `(datacenter, worker)` pairs per process, and a `FixedStack` frame reference must not
       outlive its `pop`.
+
+## Wave 4 additions
+
+- `Util/Runtime/ElvLaunchOptions.hpp` / `.cpp`: `LaunchOptions`, `parseUrlOptions`, `parseLaunchOptions`, `formatLaunchOptions`, `urlEncode`/`urlDecode` and `applyLaunchOptions` layered onto `RuntimeSettings`; `[runtime][url]`.
+- `Io/ElvVersionedArchive.hpp` / `.cpp`: `VersionedArchiveWriter`/`VersionedArchiveReader` with magic, format major/minor, package name, interned name table, dependencies (`name` + `version`), framed typed fields and `ArchiveStatus` error reporting; `[runtime][archive]`.

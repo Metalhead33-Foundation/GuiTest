@@ -10,9 +10,11 @@ INCLUDEPATH += $$PWD/..
 SOURCES += \
     Io/ElvDataSerializationSchema.cpp \
     Io/ElvIoDeviceProxy.cpp \
+    Io/ElvVersionedArchive.cpp \
     Net/ElvNetReplicationSchema.cpp \
     Net/ElvNetReplicationPolicy.cpp \
     Util/Runtime/ElvLogging.cpp \
+    Util/Runtime/ElvLaunchOptions.cpp \
     Util/Runtime/ElvSettings.cpp \
     Input/ElvInputMapping.cpp \
     Net/ElvNetSession.cpp \
@@ -37,6 +39,7 @@ HEADERS += \
     Io/ElvIoAsync.hpp \
     Io/ElvIoDevice.hpp \
     Io/ElvIoDeviceProxy.hpp \
+    Io/ElvVersionedArchive.hpp \
     Io/ElvIoSystem.hpp \
     Net/ElvDatagramTransport.hpp \
     Net/ElvLoopbackTransport.hpp \
@@ -57,6 +60,7 @@ HEADERS += \
     Net/ElvNetRpc.hpp \
     Net/ElvNetReplicationPolicy.hpp \
     Util/Runtime/ElvLogging.hpp \
+    Util/Runtime/ElvLaunchOptions.hpp \
     Util/Runtime/ElvSettings.hpp \
     Input/ElvInputMapping.hpp \
     Net/ElvNetSequence.hpp \

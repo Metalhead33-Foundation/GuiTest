@@ -158,3 +158,7 @@ Three input facilities landed together, because each one needs the other two to 
   are best-effort virtuals: the defaults do nothing / answer false, the null window records them
   in `WindowState`. The OS adapters (Win32 `EnableWindow`/`GWLP_HWNDPARENT`, X11
   `WM_TRANSIENT_FOR` plus grab, Cocoa sheets/modal sessions) are deferred.
+
+## Wave 4 additions
+
+- `Platform/SphPlatformServices.hpp` / `.cpp`: `PlatformServices` contract (monitors/work areas, power status, tray items, native dialog requests/results), `NullPlatformServices` recording implementation, and placement helpers `monitorForPoint`, `fitsInWorkArea`, `placeInWorkArea`; `[sepha][platform]`.

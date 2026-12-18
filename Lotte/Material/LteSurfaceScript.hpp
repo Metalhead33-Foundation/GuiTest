@@ -105,6 +105,8 @@ struct SurfaceScript {
 	std::string name;
 	/// @brief Flags the script set through `surfaceParm`.
 	SurfaceFlags surfaceFlags = 0;
+	/// @brief Legacy compatibility switches (`autosprite2`, `nomipmaps`, `tesssize`, ...).
+	LegacySurfaceOptions legacy;
 	/// @brief Authored render state.
 	RenderState state;
 	/// @brief Passes, in draw order.

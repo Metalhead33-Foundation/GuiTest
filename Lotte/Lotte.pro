@@ -45,6 +45,9 @@ SOURCES += \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
     GFX/LteHiZTrace.cpp \
+    Material/LteLegacyOracle.cpp \
+    Gui/Core/LtePropertyModel.cpp \
+    Gui/Controls/LtePropertyGrid.cpp \
     Asset/LteGpuAssetStreamer.cpp \
     Conf/LteBackendConfig.cpp \
     GFX/LteClipSpaceConventions.cpp \
@@ -200,6 +203,10 @@ HEADERS += \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \
     GFX/LteHiZTrace.hpp \
+    Material/LteLegacyOracle.hpp \
+    Gui/Core/LteLabelEdit.hpp \
+    Gui/Core/LtePropertyModel.hpp \
+    Gui/Controls/LtePropertyGrid.hpp \
     Asset/LteGpuAssetStreamer.hpp \
     Conf/LteBackendConfig.hpp \
     GFX/LteClipSpaceConventions.hpp \

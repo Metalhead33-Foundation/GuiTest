@@ -767,3 +767,11 @@ cd build/Desktop-Debug
 
 Do not edit source-tree Makefiles to fix Lotte build behavior; update the `.pro` or
 `.pri` files and regenerate. Do not create Makefiles in this folder.
+
+## Wave 4 additions
+
+- `Gui/Core/LtePropertyModel.hpp` / `.cpp`: `PropertyType`, `PropertyValue`, `PropertyDescriptor`, `PropertyChange` and `PropertyModel` (validated typed getters/setters, category ordering, read-only enforcement).
+- `Gui/Controls/LtePropertyGrid.hpp` / `.cpp`: `PropertyGrid`, a `ListBox` inspector over a model with Enter-to-edit, Space bool toggle, commit/cancel and `propertyChanged`; `[gui][property]`.
+- `Gui/Core/LteLabelEdit.hpp` and view additions: `LabelEditState` plus ListView incremental search/label edit and TreeView label edit (`setLabelEditable`, `beginLabelEdit`, `commitLabelEdit`, `cancelLabelEdit`, `labelEdited`); `[gui][listview][label]`, `[gui][treeview][label]`.
+- `Material/LteLegacyOracle.hpp` / `.cpp`: CPU oracle `legacyFogFactor`/`legacyFogColour`, `legacyVertexLight`, `sampleOracleTexture` and `rasterizeLegacyTriangle` (perspective-correct, nearest fetch, lightmap, `blendDetail`, fog); `[material][oracle]`.
+- `.lss` legacy compatibility: `LegacySurfaceOptions` on `SurfaceScript`/`MaterialDescription`, parser + writer support for `autosprite2`, `projectionShadow`, `nomipmaps`, `nopicmip`, `clampTime`, `tesssize <n>` and `entityMergable`; `[surface][legacy]`.
