@@ -120,6 +120,10 @@ SOURCES += \
     Gui/Core/LteAnchorPanel.cpp \
     Gui/Core/LteLayoutPanel.cpp \
     Gui/Core/LteLayoutPass.cpp \
+    Gui/Core/LteLayoutTransaction.cpp \
+    Gui/Core/LteFlowLayout.cpp \
+    Gui/Core/LteTableLayout.cpp \
+    Gui/Core/LteTextMeasureCache.cpp \
     Gui/Controls/LteDial.cpp \
     Gui/Controls/LteTabber.cpp \
     Gui/Controls/LteDialog.cpp \
@@ -265,6 +269,10 @@ HEADERS += \
     Gui/Core/LteAnchorPanel.hpp \
     Gui/Core/LteLayoutPanel.hpp \
     Gui/Core/LteLayoutPass.hpp \
+    Gui/Core/LteLayoutTransaction.hpp \
+    Gui/Core/LteFlowLayout.hpp \
+    Gui/Core/LteTableLayout.hpp \
+    Gui/Core/LteTextMeasureCache.hpp \
     Gui/Controls/LteTabber.hpp \
     Gui/Controls/LteDialog.hpp \
     Gui/Controls/LteComboBox.hpp \

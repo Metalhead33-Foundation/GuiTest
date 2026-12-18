@@ -77,7 +77,7 @@
  * | the keyboard vocabulary | `KeyCode`, `KeyModifiers`, `KeyEvent` (`LteKeyEvent.hpp`) | SDL key codes inside Lotte |
  * | a caret/selection span | `TextRange` (`LteLabel.hpp`) | a private begin/length pair with its own clamping |
  * | the text output | `TextPainter` / `TextBlock` (`LteLabel.hpp`) | a text renderer here |
- * | glyph metrics for a click | `TextMeasurer` (`LteLabel.hpp`), the host's measure seam | a hard-coded character width |
+ * | glyph metrics for a click | `TextMeasurer` (`LteTextMeasureCache.hpp`), the host's measure seam | a hard-coded character width |
  * | the text storage | `std::string` (UTF-8), the text pipeline's input boundary | a UTF-32 buffer |
  * | the frame skin | `Theme::skin(ThemeElement::TextBox)` | a private frame layout |
  */

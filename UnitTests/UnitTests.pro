@@ -521,6 +521,10 @@ SOURCES += \
     tests/gui/widgets/GuiSliderTests.cpp \
     tests/gui/core/GuiViewportTests.cpp \
     tests/gui/core/GuiDpiScaleTests.cpp \
+    tests/gui/core/GuiFlowLayoutTests.cpp \
+    tests/gui/core/GuiTableLayoutTests.cpp \
+    tests/gui/core/GuiLayoutTransactionTests.cpp \
+    tests/gui/core/GuiTextMeasureCacheTests.cpp \
     tests/gui/core/GuiWidgetTests.cpp \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \

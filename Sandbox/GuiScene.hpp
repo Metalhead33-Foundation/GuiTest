@@ -42,6 +42,7 @@
 #include <Lotte/Gui/Controls/LteTextInput.hpp>
 #include <Lotte/Gui/Core/LteTexturedWidget.hpp>
 #include <Lotte/Gui/Core/LteTheme.hpp>
+#include <Lotte/Gui/Core/LteTextMeasureCache.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
 #include <Lotte/Gui/Core/LteWidget.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
@@ -815,6 +816,8 @@ private:
 	 */
 	void paintSelection(const Lotte::Gui::TextBlock& block, Lotte::Gui::GuiRenderer& renderer);
 
+	/** @brief Cache in front of @ref measurer; declared first so it outlives the callback. */
+	std::unique_ptr<Lotte::Gui::TextMeasureCache> measureCache;
 	/** @brief Measures text for caret hit testing and for a selection plate; may be empty. */
 	Lotte::Gui::TextMeasurer measurer;
 

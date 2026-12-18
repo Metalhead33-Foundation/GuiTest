@@ -903,7 +903,16 @@ void GuiScene::refreshWidgetServices(Lotte::Gui::Widget& widget)
 
 void GuiScene::setTextMeasurer(Lotte::Gui::TextMeasurer value)
 {
-	measurer = std::move(value);
+	// Every preferred-size query and caret hit test goes through the measurer, and a layout pass
+	// asks again for the same captions; the cache in front of it keeps that from being a text
+	// layout per frame.
+	if (value) {
+		measureCache = std::make_unique<Lotte::Gui::TextMeasureCache>(std::move(value));
+		measurer = measureCache->measurer();
+	} else {
+		measureCache.reset();
+		measurer = {};
+	}
 	// Existing fields follow the scene, like they follow the theme: a measurer installed after a
 	// script created its field still makes the field's caret clickable.
 	for (const auto& widget : buttons) {

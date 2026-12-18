@@ -203,7 +203,8 @@ attributes it will draw with. Three rules keep it honest:
   as a different word.
 
 The same callback is what `AutoSize` needs, which is why it lives next to
-@ref Lotte::Gui::TextPainter rather than inside the view.
+@ref Lotte::Gui::TextMeasurer in `LteTextMeasureCache.hpp` (with the cache that wraps it) rather
+than inside the view.
 
 ### 4.4 AutoSize
 
@@ -820,11 +821,37 @@ zero, which is also what "give me the base style" means. So the policy belongs i
 `AbstractButton::captionColour()` starts from the theme's caption colour and runs
 `disabledForeground()` against its disabled face, instead of falling back to a fixed grey.
 
+## 17. Layout containers: flow, table, transactions and the measure cache
+
+Dock/anchor (`LayoutPanel`) answers "what takes an edge"; a toolbar and a settings matrix need two
+more containers, and a form that changes many properties at once needs a way to hold the layout
+pass while it does.
+
+- **`LteFlowLayout`** (`FlowLayout`) packs visible children left to right at their preferred size
+  (a zero axis falls back to the current size), wraps when the next child would pass the inner
+  right edge, sizes each row by its tallest child and offsets the row by `FlowAlignment` without
+  stretching children. `preferredSize()` is the single-row strip.
+- **`LteTableLayout`** (`TableLayout`) places cells at explicit `(column, row)` coordinates with
+  column and row spans. A `TableTrack` is `Auto` (largest preferred size of its cells),
+  `Absolute`, `Percent` of the inner extent, or `grow` (shares positive leftover by `weight`). A
+  spanning cell whose preference exceeds the tracks it covers distributes the shortfall over the
+  `Auto` tracks in its span, settling by increasing span. A cell places its child at the preferred
+  size clamped to the cell unless it is marked `fill`.
+- **`LteLayoutTransaction`** suspends every widget in a subtree through `Widget::suspendLayout()`,
+  makes `layoutTree()` a no-op for that root and its descendants while alive, and on the outermost
+  exit resumes with `layoutNow = false` and runs one `layoutTree()`. Nested transactions join the
+  outer one; the ancestry test walks both `Widget::parent()` and `Renderable::parentNode()`.
+- **`LteTextMeasureCache`** owns the `TextMeasurer` alias (moved out of `LteLabel.hpp` and next to
+  the cache) and remembers measurements keyed by text, family, size, effective weight and italic
+  - colour and decorations do not invalidate a measurement. Eviction is FIFO and bounded; capacity
+  zero disables it. The Sandbox scene wraps its host measurer in it.
+
 ## References
 
 - `Lotte/Gui/Core`: `LteGuiRenderable.hpp`, `LteWidget.hpp`, `LteSkinDraw.hpp`,
   `LteFocusRouter.hpp`, `LteControlPaint.hpp`, `LteKeyEvent.hpp`, `LteDockPanel.hpp`,
   `LteAnchorPanel.hpp`, `LteLayoutPanel.hpp`, `LteLayout.hpp`, `LteLayoutPass.hpp`,
+  `LteFlowLayout.hpp`, `LteTableLayout.hpp`, `LteLayoutTransaction.hpp`, `LteTextMeasureCache.hpp`,
   `LteDpiScale.hpp`, `LteGuiViewport.hpp`, `LteThemeContrast.hpp`, `LteThemeColorScheme.hpp` -
   the declarations this note describes.
 - `Lotte/Gui/Controls`: `LtePopupHost.hpp`, `LteMenu.hpp`, `LteListBox.hpp`, `LteComboBox.hpp`,
