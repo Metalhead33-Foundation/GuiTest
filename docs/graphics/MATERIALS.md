@@ -3,10 +3,11 @@
 *One material model, three border dialects (glTF, Assimp, the Quake-style surface script),
 and the divergences each of them records*
 
-Status: design note (revision 2 — 2026-12-15). It owns the unified material description,
-the Lotte surface script dialect and its divergence from Quake, the glTF 2.0 import and
-the dependency decision that currently keeps it switched off, the glTF 1.0 up-conversion
-plan, the full glTF PBR core/extension coverage matrix, and the animation/skin plan. The API
+Status: design note (revision 3 — 2026-12-19). It owns the unified material description,
+the Lotte surface script dialect and its tutorial (§3.3) and divergence from Quake, the
+glTF 2.0 import and the dependency decision that currently keeps it switched off, the
+glTF 1.0 up-conversion plan, the full glTF PBR core/extension coverage matrix, and the
+animation/skin plan. The API
 reference is the headers
 ([`LteMaterialModel.hpp`](../../Lotte/Material/LteMaterialModel.hpp),
 [`LteSurfaceScript.hpp`](../../Lotte/Material/LteSurfaceScript.hpp),
@@ -156,6 +157,8 @@ optional, and the literal word `wave` may precede it. The four kinds are Euphemy
 (`sine`, `triangle`, `sawtooth`, `square`) - the same enum the procedural recipes use, so a
 script's wave and a stripe recipe name one function, not two.
 
+A worked tour with nine complete surfaces - from a stone wall to a PBR panel - is in §3.3.
+
 ### 3.1 Texture paths, not texture names
 
 The dialect names textures by *path*; the model binds them by *index*. A script therefore
@@ -171,6 +174,397 @@ parses. One typo in a hand-written material file must not make the other twenty 
 disappear - but it must not pass silently either, which is why `parse()` returns false and
 the diagnostics accumulate. `ScriptParseOptions::strict` stops at the first problem for a
 converter that would rather fail fast.
+
+### 3.3 A tutorial in nine surfaces
+
+The tables above are the reference. This is the working half: nine complete surfaces, one
+idea apiece, each followed by what the parser and `toMaterial()` actually make of it. Every
+one can be pasted into a `.lss` file as it stands, and `SurfaceScriptTests.cpp` parses them
+on every run, so the manual cannot drift from the parser.
+
+Three ideas carry nearly all of it:
+
+- **A surface is state; a stage is a pass.** Everything before the first `stage` block
+  describes the surface as a whole - its flags, culling, depth policy, blending, queue and
+  sampler. A `stage` block describes one draw of it. Stages are drawn in file order, and the
+  `uvMod` and `deform` lists inside a stage are applied in the order they are written.
+- **A surface that says nothing is glTF's default surface**: back-face culled, depth-tested
+  with `lessOrEqual`, depth-writing, in the opaque queue, fog on, metallic `0`, roughness
+  `1`. Painted stone, not chrome - §4 explains why a legacy surface starts that way.
+- **Numbers are normalised.** Colours, factors and alphas are `[0, 1]` - `1 1 1` is white,
+  `0.5` is half. A waveform is the one composite value: a kind, a base, an amplitude, a
+  phase and a frequency, the trailing numbers optional (the order is in the paragraph above
+  §3.1). It evaluates to
+  `base + amplitude * waveform(kind, phase + frequency * t)`. The kinds are `sine` (or
+  `sin`), `triangle`, `sawtooth` and `square`, and the word `wave` may be written or left
+  out.
+
+#### 3.3.1 The smallest surface that draws anything
+
+```lss
+textures/base/wall_stone
+{
+    stage
+    {
+        texture "textures/base/wall_stone.tga"
+    }
+}
+```
+
+The name line is what a mesh or a map calls the surface; it becomes the material's name.
+`stage` opens one pass and `texture` binds one path. Nothing else is written, so every
+default applies: cull `back`, depth test and write on, the opaque queue, fog on, one stage.
+`toMaterial()` lifts that stage's texture into `TextureSlot::BaseColour`, so the forward pass
+sees a base colour map even though no `textureSlot` block was written.
+
+#### 3.3.2 Two passes: a base plus an additive glow
+
+```lss
+textures/sfx/teleporter
+{
+    surfaceParm noMarks
+    cull none
+    queue transparent
+
+    stage
+    {
+        texture "textures/sfx/teleporter_frame.tga"
+    }
+    stage
+    {
+        texture "textures/sfx/teleporter_glow.tga"
+        blend additive
+        depthWrite off
+        alphaGen wave sine 0.5 0.5 0 0.4
+    }
+}
+```
+
+- `surfaceParm noMarks` is a game flag, not renderer state: decals are not projected onto
+  the surface. It travels in `MaterialDescription::surfaceFlags` for gameplay to read.
+- `cull none` is `Kld::CullMode::NoCulling`, which `toMaterial()` also turns into
+  `doubleSided`.
+- `queue transparent` sorts the surface into the transparent queue, after the opaque pass.
+- The **first stage** is the frame. It writes depth, as the substrate of the effect should.
+- The **second stage** is the glow: `blend additive` (one, one) and `depthWrite off` are
+  stage-level overrides of the surface state, and `alphaGen wave sine 0.5 0.5 0 0.4` pulses
+  its alpha between 0 and 1 at 0.4 Hz.
+
+The surface's own state has no blend, so the material's `alphaMode` stays `Opaque`; the glow
+blends because its stage says so. If the whole surface is meant to count as blended - for
+pipelines and for sorting - put `blend additive` at surface level instead, where it also
+promotes the queue from `opaque` to `transparent`.
+
+#### 3.3.3 A scrolling, pulsing sky
+
+```lss
+textures/sfx/sky_clouds
+{
+    surfaceParm sky
+    surfaceParm noMarks
+    cull none
+    fog off
+    sampler bilinear repeat
+
+    stage
+    {
+        texture "textures/sfx/cloud_layer.tga"
+        uvMod scroll 0.02 0.01
+        uvMod scale 2 2
+        colourGen wave sine 0.75 0.25 0 0.1
+    }
+}
+```
+
+- `surfaceParm sky` marks the dome; `cull none` because it is seen from the inside, and
+  `fog off` because fogging a sky box is how the horizon turns grey.
+- `sampler bilinear repeat` is the surface's sampler: every stage that does not state its
+  own inherits it. One line instead of one per stage is the reason the directive exists
+  (§3.1 has the binding order: binding, then material, then default).
+- `uvMod scroll 0.02 0.01` then `uvMod scale 2 2`: the list is ordered, so the coordinates
+  are scrolled first and scaled afterwards. Scaling by 2 halves the apparent tile size.
+- `colourGen wave sine 0.75 0.25 0 0.1` breathes between 0.5 and 1.0 at one cycle per ten
+  seconds (`base 0.75`, `amplitude 0.25`, `phase 0`, `frequency 0.1`).
+
+A tint without a wave is `colourGen exact 0.6 0.8 1.0`; a flat alpha is
+`alphaGen constant 0.35`. `uvSource lightmap` or `uvSource environment` selects the
+light-map or a reflection coordinate set for the stage instead of the mesh's first UV set.
+
+#### 3.3.4 An animated liquid
+
+```lss
+textures/liquids/lava
+{
+    surfaceParm lava
+    surfaceParm noMarks
+    surfaceParm nonSolid
+
+    stage
+    {
+        textureAnimation "textures/liquids/lava_0.tga" "textures/liquids/lava_1.tga" "textures/liquids/lava_2.tga" "textures/liquids/lava_3.tga" 8
+        deform wave 3 sine 0 0.25 0 0.1
+        uvMod scroll 0.1 0.15
+        colourGen exact 1 0.55 0.2
+    }
+}
+```
+
+- `textureAnimation` replaces `texture` for an animated stage: a frame list and a rate in
+  frames per second. The paths join the same script-local path table as any `texture`, and
+  `resolveTexturePaths()` resolves all of them in one pass (§3.1); the stage's single
+  `texture` stays unbound.
+- `deform wave 3 sine 0 0.25 0 0.1` displaces the vertices by the waveform; `3` is the
+  spread - Quake's `div` for the waveform forms, the radius for `bulge` - stored on the
+  `Deform` for the vertex stage to consume. The sibling forms are
+  `deform normal <spread> <waveform>`, `deform bulge <spread>`,
+  `deform move <x> <y> <z> <waveform>` and `deform autoSprite`. A deformation is a *stage*
+  directive here, not a surface one, because a second pass over the same vertices may want
+  a different displacement.
+- `uvMod scroll 0.1 0.15` moves the texture itself, so the lava flows inside the mesh rather
+  than with it.
+- `colourGen exact 1 0.55 0.2` multiplies the texture by a constant orange glow.
+- `surfaceParm lava` and `surfaceParm nonSolid` are the gameplay side: damaging liquid that
+  collision ignores.
+
+#### 3.3.5 A banner that moves
+
+```lss
+textures/sfx/banner
+{
+    surfaceParm castShadow
+    surfaceParm noLighting
+    cull none
+
+    stage
+    {
+        texture "textures/sfx/banner.tga"
+        deform wave 4 triangle 0 0.15 0 2
+        uvMod turbulent 0.08 0 0
+    }
+}
+```
+
+- `surfaceParm noLighting` sets `MaterialDescription::unlit`: the surface is drawn as
+  texture times colour, and no light reaches it.
+- `surfaceParm castShadow` puts it in the shadow pass; `cull none` because a banner is two
+  triangles that are read from both sides.
+- `deform wave 4 triangle 0 0.15 0 2`: a triangle wave, spread 4, oscillating ±0.15 at
+  2 Hz. The waveform is `triangle`, so the motion reverses at the peaks instead of snapping
+  back like a sawtooth.
+- `uvMod turbulent 0.08 0 0`: the three numbers are the turbulent warp's scale and the two
+  legacy arguments Quake wrote after it; this dialect keeps the scale and the writer emits
+  `0 0` for the rest.
+
+#### 3.3.6 A decal: alpha test, polygon offset, the overlay queue
+
+```lss
+textures/sfx/bullet_hole
+{
+    surfaceParm noMarks
+    cull none
+    alphaTest greaterOrEqual 0.5
+    polygonOffset -1 -2
+    queue overlay 1
+
+    stage
+    {
+        texture "textures/sfx/bullet_hole.tga"
+    }
+}
+```
+
+- `alphaTest greaterOrEqual 0.5` discards fragments whose alpha is below 0.5. It is a
+  cut-out, not a blend: the fragment is either drawn or not, and the material's `alphaMode`
+  becomes `Mask` with `alphaCutoff` 0.5. No sorting is needed for a cut-out surface.
+- `polygonOffset -1 -2` pulls the decal towards the camera by a slope-scaled factor and a
+  constant, which is what stops it fighting the wall it lies on for depth. It is a material
+  property here because a decal is a material.
+- `queue overlay 1` draws it with the overlay queue and a bias of 1, which orders it among
+  the other overlays. `banner` and `portal` are accepted as Quake spellings of `overlay`
+  (§4).
+- `surfaceParm noMarks` keeps other decals off this one; `cull none` because a decal quad
+  can be seen from either side.
+
+#### 3.3.7 A glass pane: alpha blending
+
+```lss
+textures/base/window_glass
+{
+    surfaceParm trans
+    cull none
+    blend alpha
+    depthWrite off
+
+    stage
+    {
+        texture "textures/base/window_glass.tga"
+        alphaGen constant 0.35
+    }
+}
+```
+
+- `surfaceParm trans` is the Quake marker for a translucent surface; on its own it promotes
+  `alphaMode` to `Blend`.
+- `blend alpha` states the blend itself (source alpha, one minus source alpha). Two
+  consequences follow without writing them: the material's `alphaMode` is `Blend`, and the
+  parser moves the queue from `opaque` to `transparent`, because a blended surface drawn in
+  the opaque pass would be drawn before the wall behind it. A `queue` line is only needed to
+  choose a different queue or to set a bias.
+- `depthWrite off` keeps the pane from hiding the transparent surfaces drawn after it.
+- `alphaGen constant 0.35` makes the whole pane 35 % opaque regardless of the texture's own
+  alpha channel - the tint decides the glass, not the art.
+- `cull none` because a window is seen from both sides.
+
+The transparency checklist, in the order the questions come up: cut-out or blended? (the
+previous example or this one); `depthWrite off` for anything blended; the right queue; and a
+sampler of its own if the transparent surface tiles.
+
+#### 3.3.8 A PBR surface: named slots and the core factors
+
+```lss
+textures/pbr/rusted_metal
+{
+    baseColour 0.82 0.78 0.72
+    metallic 0.85
+    roughness 0.42
+    normalScale 1.2
+    occlusionStrength 0.8
+    parallax 0.02
+    detail "textures/pbr/rust_detail.png" 8 0.6
+    macro "textures/pbr/rust_macro.png" 0.25 0.4
+    clearcoat 0.15 0.1 0.7
+
+    textureSlot baseColour
+    {
+        texture "textures/pbr/rusted_metal_base.png"
+        sampler trilinear repeat
+    }
+    textureSlot metallicRoughness
+    {
+        texture "textures/pbr/rusted_metal_mr.png"
+    }
+    textureSlot normal
+    {
+        texture "textures/pbr/rusted_metal_normal.png"
+        factor 1.2
+    }
+    textureSlot heightMap
+    {
+        texture "textures/pbr/rusted_metal_height.png"
+    }
+    textureSlot occlusion
+    {
+        texture "textures/pbr/rusted_metal_ao.png"
+        factor 0.8
+    }
+}
+```
+
+- The scalar lines are the core metallic-roughness properties: `baseColour` (RGB, optional
+  A), `metallic`, `roughness`, `emissive`, `emissiveStrength`, `normalScale`,
+  `occlusionStrength`.
+- `parallax 0.02` is the height scale in tangent-space metres. When it is non-zero the
+  forward shader runs a bounded parallax-occlusion march on `TextureSlot::HeightMap` and
+  shifts the base UV (and everything sampled with it) before shading; with no height map
+  bound, the height is zero and the UV is untouched. That is why the example binds the
+  height map slot.
+- `detail "textures/pbr/rust_detail.png" 8 0.6` fills `TextureSlot::Detail` and sets the
+  tiling multiplier (8) and the strength (0.6). `macro ... 0.25 0.4` does the same for the
+  low-frequency `TextureSlot::Macro`. Both are multipliers over the base colour, white being
+  identity, so the art is authored as a neutral patch with the detail painted into it.
+- A `textureSlot <slot> { ... }` block binds one named slot. The vocabulary is the 19 glTF
+  PBR slots plus the legacy seven, and the block accepts `texture`, `sampler`, `texCoord`,
+  `uvTransform`, `factor`, `textureOp`, `textureMapping`, `mappingAxis`, `texFlags` and
+  `stack` - the same metadata a stage carries.
+- A `factor` on the `normal` or `occlusion` slot is that slot's scale: `toMaterial()` copies
+  the normal slot's factor into `normalScale` and the occlusion slot's factor into
+  `occlusionStrength`, so the factor in the block wins over the scalar line with the same
+  number. Here both say 1.2 and 0.8; the slot would win if they disagreed.
+- `clearcoat 0.15 0.1 0.7` is an extension family: factor, roughness, normal scale. The
+  others are `sheen <r> <g> <b> <roughness>`, `transmission <f>`, `ior <f>`,
+  `anisotropy <strength> <rotation>`, `dispersion <f>`, `specular <f> <r> <g> <b>`,
+  `iridescence <f> <ior> <min> <max>`, `volume <thickness> <distance> <r> <g> <b>` and
+  `scatter <f> <r> <g> <b> <anisotropy>` (§5.1 has the full property matrix). Their
+  textures are ordinary slots too: `textureSlot clearcoat`, `clearcoatNormal`,
+  `clearcoatRoughness`, `iridescenceThickness` and so on. `textureLayer <slot> <stack>`
+  adds a second stack layer on one slot, which is how a legacy multi-texture material
+  survives the trip.
+
+#### 3.3.9 A converted Quake material, and the writer as normaliser
+
+```lss
+textures/sfx/legacy_glow
+{
+    surfaceparm nomarks
+    sort banner
+    blendfunc add
+    stage
+    {
+        map textures/sfx/legacy_glow.tga
+        tcMod scroll 0 0.5
+        rgbGen identity
+        deformVertexes wave 2 sin 0 1 0 3
+    }
+}
+```
+
+Every line here is Quake's spelling, and it parses: keyword matching folds case
+(`surfaceparm`), and the words that are genuinely different are aliases accepted by default
+(`sort`, `blendfunc`, `map`, `tcMod`, `rgbGen`, `deformVertexes`). Turn them off with
+`ScriptParseOptions::allowLegacyKeywords = false` and the same file is diagnosed at `sort`
+and `map`, while `surfaceparm` still works because it is a spelling, not an alias.
+
+Writing the parsed surface back out is the conversion. `writeSurfaceScripts()` emits the
+canonical spelling in canonical order and drops what the model does not store (comments,
+and the `rgbGen identity` that is already the default):
+
+```text
+textures/sfx/legacy_glow
+{
+    surfaceParm noMarks
+    blendFunc add one one
+    queue overlay
+    stage
+    {
+        texture "textures/sfx/legacy_glow.tga"
+        uvMod scroll 0 0.5
+        deform wave 2 sine 0 1 0 3
+    }
+}
+```
+
+- `sort banner` became `queue overlay`: `banner` is a Quake sort name that maps onto the
+  overlay queue (§4), and the writer only writes what the model holds.
+- `blendfunc add` became `blendFunc add one one`, the explicit form of the additive preset.
+  The surface's blend also set its `alphaMode` to `Blend`.
+- `map`, `tcMod`, `rgbGen` and `deformVertexes` became `texture`, `uvMod`, `colourGen` and
+  `deform`, and `sin` is written `sine`.
+- The writer indents with tabs; the listing above uses four spaces per level.
+
+#### 3.3.10 When it goes wrong: diagnostics instead of silence
+
+A wrong line is reported with its line number and skipped; everything after it still
+parses, and `parseSurfaceScripts()` returns `false` because at least one diagnostic was
+produced. The message is always the same shape - the offending token in single quotes, and
+the directive that would have accepted it:
+
+| What was written | The diagnostic |
+|---|---|
+| `surfaceParm noSuchFlag` | `unknown surface flag 'noSuchFlag'` |
+| `cull sideways` | `unknown cull mode 'sideways'` |
+| `queue wobble` | `unknown render queue 'wobble'` |
+| `wat is this` | `unknown directive 'wat'` |
+| `blend one one one` | `blendFunc needs two or four factors` |
+| `texture` with no path | `'texture' needs 1 argument(s)` |
+| `uvMod turbulent 0.1` | `'uvMod' needs 4 argument(s)` |
+| a `stage` line with no brace | `'stage' must be followed by '{'` |
+| a `{` that is never closed | `unclosed block at the end of the file` |
+
+The commonest first mistake is a stage directive above the first `stage` block: `texture` is
+not a surface directive, so it is reported as `unknown directive 'texture'` and the stage
+that follows parses without it. The second is an unquoted path with a space in it, which
+splits one path into two tokens. `ScriptParseOptions::strict` turns the recovery off and
+stops at the first diagnostic, for a converter that would rather fail fast (§3.2).
 
 ## 4. Divergence from Quake 3 and Call of Duty
 
@@ -302,10 +696,10 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    `MaterialSurfaceUniforms`; `detail` (slot 19) is bound at sampled-texture slot 30 and its
    strength/scale travel in `MaterialSurfaceUniforms::detail` (`x`/`y`), blended by
    `lambert.frag.hlsl` with the same formula as `Lotte::Material::blendDetail`.
-2. **Texture authoring directives.** `textureSlot <slot> { texture ...; sampler ...; texCoord n;
-   uvTransform offsetX offsetY scaleX scaleY rotation; factor f; }` binds a path, sampler, UV
-   transform, coordinate set and factor to a named slot; `resolveTexturePaths()` resolves slot
-   paths and the canonical writer round-trips them.
+2. **Texture authoring directives.** A `textureSlot <slot> { ... }` block binds a path,
+   sampler, UV transform, coordinate set and factor to a named slot (`texture`, `sampler`,
+   `texCoord`, `uvTransform`, `factor`); `resolveTexturePaths()` resolves slot paths and the
+   canonical writer round-trips them.
 3. **Core factors/defaults.** Core `baseColour`, `metallic`, `roughness`, `emissive`,
    `emissiveStrength`, `normalScale`, `occlusionStrength` and the surface directives (including
    `clearcoat` normal scale, transmission/volume/IOR/iridescence/anisotropy/dispersion/specular)
@@ -692,7 +1086,7 @@ blur still needs a Sandbox velocity-texture producer. Those are recorded in
 
 | Suite | Covers |
 |---|---|
-| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler` extras and legacy/Assimp fields), the Quake aliases and their switch, diagnostic line numbers, recovery, a complete all-field `parse(write(parse(text)))` round trip, canonical texture-path ordering with comments dropped, script-to-material conversion, texture path resolution, the sampler resolution order, and the enum name tables |
+| `SurfaceScriptTests.cpp` | every surface and stage directive (including `sampler` extras and legacy/Assimp fields), the Quake aliases and their switch, diagnostic line numbers, recovery, a complete all-field `parse(write(parse(text)))` round trip, canonical texture-path ordering with comments dropped, script-to-material conversion, texture path resolution, the sampler resolution order, the enum name tables, and the nine example surfaces of the §3.3 tutorial (each parsed, diagnosed, and written as a fixed point) |
 | `VertexFormatTests.cpp` | primitive-type byte sizes against the Kaldi bitfield, offsets and stride for a channel set, packing (`F3x16`/`F2x16`/`UN8x4`), canonical ordering regardless of insertion order, channel override/removal, and that a copied or moved layout keeps its descriptor pointing at its own array |
 | `MeshDataTests.cpp` | channel packing round trips (including `F2x16` and `UN8x4` precision), refusal of a channel the layout lacks, submesh index/vertex ranges, stride-invariant vertex appends, half-float conversion |
 | `MeshFormatTests.cpp` | `.lmesh` round trip (layout, bytes, indices, submeshes, name), a foreign stream refused by magic, a layout-less mesh refused on write, and the zstd device composition |

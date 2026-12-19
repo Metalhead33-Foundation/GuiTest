@@ -17,7 +17,7 @@ itself is in the headers and in the [`Kaldi`](../modules/index.md) and
 | \subpage doc_clustered_lights | Projecting light volumes into a cluster grid: the scatter pass, the depth convention, the capacity/drop contract, and the CPU reference with its compute-shader twin. |
 | \subpage doc_culling | Bounds in Elvavena, the frustum planes and their depth convention, the ADL culler seam, and the two occlusion sources behind one gate. |
 | \subpage doc_frame_graph | What a frame graph is (and why it is not a scene graph), the linear scheduler that proves ordering, and what is deferred on purpose. |
-| \subpage doc_materials | One material *and mesh* pipeline with three border dialects — glTF 2.0, Assimp and the Quake-style `.lss` surface script — and the divergences each records. |
+| \subpage doc_materials | One material *and mesh* pipeline with three border dialects — glTF 2.0, Assimp and the Quake-style `.lss` surface script — its nine-example surface-script tutorial, and the divergences each records. |
 | \subpage doc_blur | The blur family and the ping-pong buffer every multi-pass effect needs: the box/Gaussian relation, Kawase downsampling and the bokeh exception. |
 | \subpage doc_texture_compression | Block-compressed formats from table to upload: the BCn/ETC/ASTC table, the DDS/PKM/KTX readers, and the per-API coverage matrix. |
 | \subpage doc_rendering_roadmap | What the renderer still needs, in the order it can be built, with the seam each family owns and the test that pins it. |

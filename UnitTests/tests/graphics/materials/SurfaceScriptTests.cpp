@@ -18,6 +18,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -927,4 +930,88 @@ textures/path_order
 	std::ostringstream writtenAgain;
 	writeSurfaceScripts(writtenAgain, second);
 	CHECK(writtenAgain.str() == written.str());
+}
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// @brief Reads a whole text file.
+/// @param path File to read.
+/// @return The file's contents, or an empty string when it cannot be opened.
+std::string readTextFile(const fs::path& path)
+{
+	std::ifstream stream(path, std::ios::binary);
+	if (!stream)
+		return {};
+	return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+/// @brief Every ```` ```lss ```` fenced block of a Markdown document, in file order.
+/// @param text The document.
+/// @return The blocks, without their fences.
+std::vector<std::string> lssBlocks(const std::string& text)
+{
+	std::vector<std::string> blocks;
+	std::string current;
+	bool inFence = false;
+	bool capture = false;
+	for (std::size_t at = 0; at <= text.size();) {
+		const std::size_t end = text.find('\n', at);
+		const std::string line =
+			text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+		if (line.rfind("```", 0) == 0) {
+			if (!inFence) {
+				inFence = true;
+				capture = line == "```lss";
+			} else {
+				inFence = false;
+				if (capture) {
+					blocks.push_back(current);
+					current.clear();
+				}
+				capture = false;
+			}
+		} else if (inFence && capture) {
+			current += line;
+			current += '\n';
+		}
+		if (end == std::string::npos)
+			break;
+		at = end + 1;
+	}
+	return blocks;
+}
+
+} // namespace
+
+TEST_CASE("The tutorial's example surfaces parse and write back canonically",
+		  "[material][script][docs]")
+{
+	// The `.lss` examples in `docs/graphics/MATERIALS.md` §3.3 are complete surfaces, and they
+	// are parsed here rather than trusted: a directive renamed in the parser must not leave the
+	// tutorial teaching a spelling that no longer works.
+	const fs::path note = fs::path(UNITTESTS_SOURCE_ROOT) / "docs" / "graphics" / "MATERIALS.md";
+	const std::vector<std::string> blocks = lssBlocks(readTextFile(note));
+	REQUIRE(blocks.size() >= 9);
+	for (const std::string& block : blocks) {
+		INFO("example: " << block.substr(0, block.find('\n')));
+		std::istringstream input(block);
+		std::vector<SurfaceScript> surfaces;
+		std::vector<ScriptDiagnostic> diagnostics;
+		REQUIRE(parseSurfaceScripts(input, surfaces, &diagnostics));
+		REQUIRE(diagnostics.empty());
+		REQUIRE(surfaces.size() == 1);
+		// The writer's output of an example must itself be a fixed point, so the canonical form
+		// the note shows for the converted Quake surface is the one the writer really produces.
+		std::ostringstream written;
+		writeSurfaceScripts(written, surfaces);
+		std::istringstream againInput(written.str());
+		std::vector<SurfaceScript> again;
+		REQUIRE(parseSurfaceScripts(againInput, again, &diagnostics));
+		REQUIRE(diagnostics.empty());
+		std::ostringstream writtenAgain;
+		writeSurfaceScripts(writtenAgain, again);
+		CHECK(writtenAgain.str() == written.str());
+	}
 }

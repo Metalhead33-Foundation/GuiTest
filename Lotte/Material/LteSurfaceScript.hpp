@@ -55,7 +55,9 @@
  * `clampmap` for `texture`) are accepted as *compatibility aliases* when
  * @ref Lotte::Material::ScriptParseOptions::allowLegacyKeywords is set, which is the
  * default. The keyword table, the divergence from Quake 3, and the reasons are in
- * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §3-§5.
+ * [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §3-§5; §3.3 of that note
+ * is a tutorial with nine complete surfaces, one per dialect feature, from a plain wall to a
+ * PBR panel and a converted Quake material.
  *
  * @section lte_surface_script_paths Texture paths
  *
