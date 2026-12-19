@@ -1,15 +1,17 @@
 # Texture budget and shader variants {#doc_texture_slots}
 
-*Packing channels against the 32-sampler ceiling, and the über-shader versus permutations*
+*Packing, array textures and permutations against the 32-sampler ceiling — and what deferred would change*
 
-Status: study note (revision 2 — 2026-12-19). Documentation only — it opens no work. It asks
-two questions and answers both with the numbers this tree can measure: **which texture inputs
-may share a texture** (packing rules, and what packing would actually free), and **whether the
-forward shader should stay one über-shader or split into permutations** — i.e. which of the
-two is the lesser evil. *Permutation* here means one module per feature combination, and the
-note takes both provenances the tree has: an **offline text compile** (`ShaderGen`, embedded
-words) and an **on-demand assembly of a node graph** (`SpirvAsm`, `SPIRV_ASM.md` — no
-compiler, the graph is data). Audience: whoever adds a surface feature or a texture slot.
+Status: study note (revision 3 — 2026-12-19). Documentation only — it opens no work. It asks
+two questions and answers both with the numbers this tree can measure: **how a surface with
+more maps than samplers is served** — the three levers are channel **packing**, **array
+textures** with a slice-index block, and **shader permutations** — and **whether the forward
+shader should stay one über-shader or split into permutations**, i.e. which of them is the
+lesser evil, and what changes if deferred arrives. *Permutation* here means one module per
+feature combination, and the note takes both provenances the tree has: an **offline text
+compile** (`ShaderGen`, embedded words) and an **on-demand assembly of a node graph**
+(`SpirvAsm`, `SPIRV_ASM.md` — no compiler, the graph is data). Audience: whoever adds a surface
+feature, a texture slot or a deferred path.
 
 ## 1. The ceiling, counted
 
@@ -178,9 +180,106 @@ free-channel rows compete for the same channels, so a real plan picks one per fe
   decoding. A material with every feature on will always need roughly a dozen colour and
   vector textures.
 
-## 6. The alternatives
+Packing is not the only lever for the same question: §6 examines array textures, which free
+more slots than either packing case without changing the asset.
 
-### 6.1 A: one über-shader with uniform branches (today)
+## 6. Array textures: one sampler, many maps
+
+The third lever does not merge channels at all. Put several maps in one `Texture2DArray`, give
+the material a small **index block** that says which slice each slot reads, and the shader
+keeps **one sampler** for the whole array, sampling `float3(uv, slice[slot])`. A sentinel
+(`-1`) means "this map is not bound", which is *stronger* than today's 1x1 fallback: a uniform
+branch on the sentinel skips the fetch instead of sampling a white texel.
+
+### 6.1 What the tree already has
+
+| Layer | State |
+|---|---|
+| HAL | `OpCreateTexture2DArray`, `OpUpdateTexture2DArray`, `Kld::TextureBindingType::ArrayTexture2D`; both ops exist on all five backends, and `BACKEND_MATRIX.md` lists `OpCreateTexture2DArray` as **yes** for GL, GLES, Vulkan, D3D11 and D3D12 |
+| Vulkan | `VK_IMAGE_VIEW_TYPE_2D_ARRAY` in `VkUtil`; `VkExecutorPipelines` checks that an `ArrayTexture2D` slot is bound to a 2D-array view |
+| OpenGL / GLES | `GL_TEXTURE_2D_ARRAY`, `glTexImage3D` per level, `glGenerateMipmap(GL_TEXTURE_2D_ARRAY)`; **compressed array formats are refused** ("the requested array format cannot be expressed in this GL dialect") |
+| Direct3D 11 / 12 | `createTexture2DArray` / `updateTexture2DArray` implemented per backend |
+| Lotte | **nothing yet**: `ResourceFactory` has no array call, no forward binding is `ArrayTexture2D`, and the material model has no slice index |
+
+So the HAL prerequisite is met on every backend; what is missing is Lotte's half: a factory
+call, an `ArrayTexture2D` binding, a per-material slice block in `MaterialSurfaceUniforms`,
+and a `Texture2DArray` sample with a *dynamic* layer coordinate (a dynamic layer is legal
+everywhere; unlike an array of *samplers*, it needs no dynamic-indexing capability).
+
+### 6.2 What a slice shares, and what it does not
+
+| Property | Channel packing (§4) | Array slices |
+|---|---|---|
+| Format / transfer function | one per texture | **one per array** — still rule 1: an sRGB map and a linear mask cannot share an array either |
+| Resolution, mip chain | one per texture | one per array: a 256 mask beside a 4096 colour map is padded to 4096 |
+| Wrap / filter / mip mode | one sampler | **one sampler** — still rule 3: a `CLAMP` map and a `REPEAT` map cannot share an array |
+| Per-slot UV transform | must be identical | **free** — the transform is uniform data (`uvRow0/uvRow1`), the slice is not |
+| Channel collisions | the merge problem | **none** — every slice is a whole texture |
+| Precision | per channel | one format per array: a 16F height map drags the array to 16F, or gets its own |
+| Block compression | one block per texture | per slice, but one format family and **refused on GL/GLES anyway** |
+| Lifetime / streaming | one texture | one allocation — slices are created, resized and freed together |
+| Samplers spent | 1 per merged group | **1 per array** |
+| Texture fetches spent | **fewer** (one fetch feeds several channels) | unchanged — nine slices are nine fetches |
+
+Two rows carry the whole comparison: arrays free *bindings* but not *fetches*, and they keep
+the per-slice UV transform that packing has to give up.
+
+### 6.3 What it would free
+
+| Array (one sampler each) | Slices | Slots → | Freed |
+|---|---|---|---|
+| Linear UNORM8 scalars | `Occlusion`, `Clearcoat`, `ClearcoatRoughness`, `SheenRoughness`, `Transmission`, `Thickness`, `Iridescence`, `IridescenceThickness`, `Specular` | 9 → 1 | 8 |
+| sRGB colour maps | `BaseColour` (opacity in A), `Emissive`, `SheenColour`, `SpecularColour`, `MultiscatterColour` | 5 → 1 | 4 |
+| Tangent-space normals | `Normal`, `ClearcoatNormal` | 2 → 1 | 1 |
+| Linear multipliers | `Detail`, `Macro` (different tiling, same format — arrays allow that) | 2 → 1 | 1 |
+
+What is left as a singleton: `MetallicRoughness` (G/B), `Anisotropy` (RG/B) and `HeightMap`
+(precision). So **21 material slots become 7** and the forward pass drops from 29 to 15 of 32 —
+more than packing can free, and with no authoring convention. *If the maps agree*: the grouping
+key is (format, resolution, sampler state), so a set whose colour maps are 2048² and masks are
+256² forms a separate array per bucket, or pads the small slices up to the big extent. The
+saving is bounded by the number of bucket classes, not by the map count.
+
+### 6.4 What it costs
+
+- **An index block.** One integer per material slot: 21 × 4 bytes (96 bytes padded) added to
+  `MaterialSurfaceUniforms` (848 today) or a small block of its own, re-uploaded per draw like
+  the rest of the surface block.
+- **An array planner.** The work moves from the author to the upload: group maps by (format,
+  resolution, sampler), allocate arrays, upload slices (`OpUpdateTexture2DArray`), and manage
+  residency — an array has to exist before the first draw that indexes it, and adding or
+  streaming a material later means a new array or a re-pack. This is a new subsystem, the
+  upload-time counterpart of §5's packer.
+- **Padding memory.** Every slice pays the largest extent and the full mip chain of its array.
+- **A dynamic layer coordinate.** The slice index travels in the texture coordinate, so each
+  fetch reads a uniform and an extra coordinate component; cheap, but not free, and some
+  drivers optimise a constant layer better.
+- **No compressed arrays on GL/GLES.** `createTexture2DArray` refuses block-compressed formats
+  there, so the colour and normal arrays would be uncompressed on the GL path (or stay
+  per-texture, which keeps their samplers).
+- **The fetches stay.** Nine slices are nine samples; packing nine scalar channels into three
+  RGBA textures is three.
+- **One sampler per array means one wrap/filter pair.** A material that mixes a `CLAMP` map
+  and a `REPEAT` map needs two arrays even when format and resolution agree.
+
+### 6.5 The three levers side by side
+
+| | Channel packing (§4–§5) | Array slices (§6) | Permutations (§7.2) |
+|---|---|---|---|
+| Samplers spent | 1 per merged group, and **fewer fetches** | 1 per array; fetches unchanged | only what the variant samples |
+| Authoring | the asset must be packed (glTF: ORM, clearcoat only) | none — grouping happens at upload | graph or feature key per material |
+| Per-slot UV transform | must be identical | free | free |
+| Format / resolution | per channel | one per array | free |
+| New machinery | a channel-routing convention | an array planner + an index block | `SpirvAsm` codegen + graph BRDF |
+| Moves the 32-sampler budget | yes | **yes, the most** | per material only |
+
+Arrays win on slots per unit of authoring effort; packing wins on fetch count and on being
+invisible to the asset; permutations win on the *per-material* budget and are the only one that
+lets a single material exceed the shared 32 without the others paying.
+
+## 7. The alternatives
+
+### 7.1 A: one über-shader with uniform branches (today)
 
 `lambert.frag.hlsl` declares all 21 material slots and branches on the values and the feature
 mask: `clearcoatFactor > 0`, `scatterStrength > 0 && transmissionFactor > 0`,
@@ -196,7 +295,7 @@ attachment set and blend/depth state — a Sponza frame is three `LotteForwardPa
 | No pipeline explosion, no first-use driver compile for a new material | The 32-sampler budget is **shared**: every program declares all 29 slots, so the feature *set* grows only by the three free slots or by packing |
 | The GL/Vulkan parity work (`docs/graphics/SHADERS.md`) is one module | The unused lobes still sit in the instruction stream; register pressure is the worst case's |
 
-### 6.2 B: permutations — a module per feature combination, assembled on demand
+### 7.2 B: permutations — a module per feature combination, assembled on demand
 
 `MaterialFeature` has 11 bits: Clearcoat, Sheen, Transmission, Volume, Iridescence,
 Anisotropy, Dispersion, Specular, Ior, Scatter, Detail. The extensions constrain them —
@@ -238,7 +337,7 @@ What it costs — this is where the graph path currently stands:
 | Pipelines, translations and caches | one pipeline per (variant, attachment set, state) created on first use; GL/GLES translate to GLSL per cache miss; Direct3D translates to HLSL and then *compiles* it to DXBC/DXIL per pipeline, with no bytecode cache |
 | The material model | every glTF/`.lss` material maps to a variant key *and*, eventually, to a graph: the factor block (`MaterialSurfaceUniforms`, 848 bytes, 20 uv rows) would need a graph-side model too |
 
-### 6.3 C: the hybrid (recommended)
+### 7.3 C: the hybrid (recommended)
 
 Split by *what changes*:
 
@@ -254,46 +353,86 @@ Split by *what changes*:
   per-material modules, assembled on demand, never a precompiled matrix of text modules.
 
 That is the status quo for the shipped glTF PBR set plus one rule for new features, one for
-the slot ceiling, and the designated exit (§7).
+the slot ceiling, and the designated exit (§9).
 
-## 7. Verdict: the lesser evil
+## 8. What deferred changes
 
-**Today: keep the über-shader, pack before you split. When the shared budget is exhausted:
-a graph-assembled permutation per material — not a precompiled matrix of text modules.**
+The roadmap puts deferred after forward+ (`RENDERING_ROADMAP.md` §5.5), requires `shade()` to be
+the same function in both paths (§3.3 of that note), and describes the intended G-buffer as
+albedo plus material flags in one target, roughness and metallic in the unused channels, depth
+for position reconstruction, alpha-tested opaque writing it, and blended transparency staying
+forward (§5.6). Inside that frame the three levers change rank:
+
+- **The G-buffer pass inherits the sampler ceiling unchanged.** A deferred material pass still
+  samples the material's maps to *write* the G-buffer, so 32 samplers per program still apply
+  there. What deferred removes is the *lighting* pass's access to material maps: it reads the
+  G-buffer, not the textures.
+- **A G-buffer can carry only a compact material.** Base colour, metallic, roughness, normal
+  and a flag word fit; clearcoat, sheen, transmission/volume, iridescence, anisotropy, scatter
+  and dispersion do not. The roadmap's answer is to keep in the forward path whatever the
+  G-buffer cannot hold (§5.6) — which splits the material set into a G-buffer class and a
+  forward class, a permutation by *class* rather than by feature mask.
+- **Arrays become the natural fit for a deferred-texturing resolve.** If the G-buffer stores a
+  material id and a later pass evaluates many materials in one program, every material's maps
+  can live in a few arrays and the id selects the slice block: one program, N materials, under
+  32 samplers. That is where arrays pay off most. Without deferred texturing — one draw per
+  material, as today — an array buys the same per-draw saving it buys now.
+- **Permutations become the natural fit for a material-id resolve's divergence.** The standard
+  cure for `switch (materialId)` divergence is to bin pixels by material and run a
+  per-material program: a graph-assembled permutation per material, the exit §9 already names.
+- **Packing is unchanged, and the G-buffer is the same problem again.** A compact G-buffer *is*
+  a channel-packing layout (albedo RGB, a scalar in A, normal z reconstructed) under the same
+  §4 rules: one transfer function per target, one precision, no channel collision.
+- **Detail, macro and anything that moves the surface stay a data problem.** §5.5 records that
+  a G-buffer cannot defer an effect that moves the surface (parallax wants UV and height), and
+  `LteDeferredDetail.hpp` records that the detail/macro resolve wants the base colour, the base
+  UV and both slot bindings at resolve time. Arrays do not remove that data — they turn "the
+  slot binding is available at resolve" into "the slice index is available at resolve", which
+  the index block of §6.4 already is.
+
+## 9. Verdict: the lesser evil
+
+**Today: keep the über-shader, and fold slots in this order — arrays first where the maps
+agree, packing where they cannot, a graph-assembled permutation only for a material that must
+go past the shared budget or for a deferred material-id resolve.**
 
 The argument, in one line each:
 
-- Packing raises the **shared** budget: 29/32 to 27/32 from the two glTF-schema packs alone,
-  to about 21/32 with a packer convention (§5). A per-material permutation removes the shared
-  budget altogether, because a variant declares only the samplers its own features sample.
-- A *precompiled* permutation matrix is the wrong shape: 896 reachable masks times 2 vertex
-  stages times 2 target sets is 3584 embedded modules, and it still only helps the simple
-  materials. Do not build it.
-- A *graph-assembled* permutation is the right shape: assembled when a material first needs
-  it, the graph is the material's own authored data — the Blender-style node material
-  `SpirvAsm` exists for — and it doubles as an authoring surface, not only an optimisation.
-  It is not available yet: `SpirvAsm/Graph/CodeGen` is a stub and the BRDF has to be
-  expressible as graph nodes before it can produce the forward shader.
-- So the order of moves: pack (§5) while the glTF PBR set fits in 32; keep uniform branches
-  for the lobes; keep permutations for interface changes (vertex inputs, attachment layout,
-  binding set); and when the feature set really outgrows the shared budget, build the graph
-  path rather than a text-module matrix.
+- The 32-slot budget is a per-program ceiling and all three levers move it differently. Arrays
+  free the most bindings with no authoring change (21 material slots to about 7 if format,
+  resolution and sampler agree, §6.3), at the price of an array planner and an index block.
+  Packing is invisible to the asset and reduces fetches, but needs a channel-routing
+  convention and only covers what glTF already packs for free (ORM, clearcoat: 29 to 27). A
+  per-material permutation is the only lever that lets one material exceed the shared budget.
+- A *precompiled* permutation matrix stays refused: 896 masks times 2 stages times 2 targets is
+  3584 embedded modules, and it still only helps the simple materials.
+- The permutation this note keeps is the **graph-assembled** one — assembled when a material
+  first needs it, the graph is the material's own data (`SpirvAsm`), and it doubles as an
+  authoring surface. It is not available yet: `SpirvAsm/Graph/CodeGen` is a stub and the BRDF
+  has to be expressible as graph nodes first.
+- So the order of moves: (1) the two glTF-schema merges (ORM, clearcoat) as one slot each — no
+  new machinery; (2) the array planner and the slice index block — the biggest slot lever;
+  (3) packing by convention (a channel-routing mask, §5) for what arrays cannot take: mixed
+  formats, mixed sampler states, compressed arrays on GL; (4) uniform branches for the lobes,
+  because they are values; (5) permutations for interface changes (vertex inputs, attachment
+  layout, binding set), and a graph-assembled per-material variant when a material must exceed
+  the shared budget — which is also the answer a deferred material-id resolve wants (§8).
 - A *single* material that needs more than 32 maps itself is a different problem: neither
-  packing nor permutations help it, and the answer is a second pass (split the surface over
-  two draws) — outside this note.
+  packing, arrays nor permutations help it, and the answer is a second pass (split the surface
+  over two draws) — outside this note.
 
-## 8. Signals that would change the verdict
+## 10. Signals that would change the verdict
 
 Each is cheap to measure, and any of them moves the balance between the two paths:
 
 - **`SpirvAsm` code generation lands** (`SPIRV_ASM.md` milestone v) and the graph can express
   a BRDF lobe: the cost of a graph permutation drops from "re-author the forward shader as a
-  graph" to "add node kinds", and the exit in §7 stops being future work.
+  graph" to "add node kinds", and the exit in §9 stops being future work.
 - **The shared budget runs out** — a feature that needs new slots with no legal merge (§5).
   The question then stops being "which channel can it share" and becomes "which materials
   should declare it at all".
 - **The variant count a real scene provokes**, measured rather than guessed (a scene touching
-  tens of masks, or hundreds?), for the assertion in §6.2 that on-demand assembly is cheap.
+  tens of masks, or hundreds?), for the assertion in §7.2 that on-demand assembly is cheap.
 - Profile evidence that the forward shader is instruction- or register-bound for simple
   materials (the unused lobes costing time on the measured hardware), not just
   binding-bound.
@@ -302,8 +441,18 @@ Each is cheap to measure, and any of them moves the balance between the two path
 - A backend without the 32-sampler cap becoming a target that pays for itself — descriptor
   indexing on a Vulkan profile above 1.0; the tree's SPIR-V 1.0 / Vulkan 1.0 floor is what
   keeps that door closed today.
+- **An array-texture path in Lotte** (a factory call, an `ArrayTexture2D` binding, a slice
+  index block): the HAL already has the ops on all five backends (§6.1), so this is the
+  cheapest move that moves the ceiling, and the moment it exists the order of moves in §9
+  starts with it rather than with packing.
+- **Compressed array textures on GL/GLES** (`createTexture2DArray` refuses them today): the
+  cost of the colour and normal arrays on the GL path drops from "uncompressed or per-texture"
+  to "compressed like everything else".
+- **Deferred texturing lands** (a material id in the G-buffer and a resolve pass over many
+  materials): the per-material sampler budget and the slice index block become the default
+  rather than an optimisation (§8).
 
-## 9. References
+## 11. References
 
 - `Shaders/lambert.frag.hlsl` - the 29 sampled-texture bindings, the per-draw uniform blocks
   and the uniform branches the study counts.
@@ -326,9 +475,22 @@ Each is cheap to measure, and any of them moves the balance between the two path
   the sampler ceiling this study spends.
 - [`SHADER_CACHE.md`](SHADER_CACHE.md) - the per-driver program cache and what a pipeline
   actually costs at first use.
-- [`MATERIALS.md`](MATERIALS.md) - the glTF extension matrix, the feature dependencies §6.2
+- [`MATERIALS.md`](MATERIALS.md) - the glTF extension matrix, the feature dependencies §7.2
   uses and the named texture slots.
 - [`TEXTURE_COMPRESSION.md`](TEXTURE_COMPRESSION.md) - the block formats behind §4 rule 6.
+- `Kaldi/KaldiOperation.hpp` - `OpCreateTexture2DArray`, `OpUpdateTexture2DArray` and
+  `TextureBindingType::ArrayTexture2D`, the array vocabulary §6.1 counts on.
+- `KaldiGLCommon/GlExecutorResources.cpp` (array creation, the refusal of compressed array
+  formats), `KaldiGLCommon/GlExecutorMapping.hpp` (`GL_TEXTURE_2D_ARRAY`),
+  `KaldiVK/VkExecutorResources.cpp`, `KaldiVK/VkExecutorPipelines.cpp` (2D-array view check),
+  `KaldiD3D11/D3D11ExecutorResources.cpp`, `KaldiD3D12/D3D12ExecutorResources.cpp` - the five
+  backends' array-texture implementations.
+- [`BACKEND_MATRIX.md`](BACKEND_MATRIX.md) - `OpCreateTexture2DArray` answered yes on all five.
+- [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) §5.5 and §5.6 - the deferred stance (after
+  forward+, one shared `shade()`, the compact G-buffer, transparency staying forward) that §8
+  reads.
+- `GFX/LteDeferredDetail.hpp` - the deferred detail/macro resolve contract (`base colour`,
+  `base UV`, slot bindings retained for the resolve).
 - [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) - §5.2 (lighting and the BRDF ladder, where the
   material feature mask is introduced) and §5.3 (shadows, including the point-shadow atlas
   that freed five bindings).
