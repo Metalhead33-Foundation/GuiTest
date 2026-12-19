@@ -68,13 +68,17 @@ They are not the same currency, and the whole study turns on that.
     (`lotte-spirv-graph/1`, `SpirvAsm/Graph/Graph.hpp`). The graph-to-module step
     (`SpirvAsm/Graph/CodeGen.hpp`) is the one piece still a stub (milestone v).
 
-  Either way the module reaches every backend: Vulkan and both Direct3D backends consume the
-  SPIR-V directly; the GL and GLES backends translate *any* SPIR-V module with SPIRV-Cross at
-  pipeline creation (`KaldiGLCommon/GlSpirvShader`, linked into `KaldiGL`/`KaldiGLES`, with
-  the `GlslCacheCallbacks` cache keyed on the words). The variant then pays one pipeline per
-  attachment set and state (`GraphicsPipelineCache::acquire` only hashes and creates), and a
-  GLSL translation per GL cache miss. What it buys is a module that declares **only the
-  samplers its own features sample**.
+  Either way the module reaches every backend, because **SPIR-V is the one language all five
+  accept** — only Vulkan consumes it directly. The others translate it at pipeline creation
+  (`SHADERS.md` §2): GL and GLES through SPIRV-Cross to GLSL (`KaldiGLCommon/GlSpirvShader`,
+  linked into `KaldiGL`/`KaldiGLES`, with the `GlslCacheCallbacks` cache keyed on the words),
+  and Direct3D 11/12 through SPIRV-Cross to HLSL (`D3D::spirvToHlsl`) followed by a real
+  HLSL compile to DXBC/DXIL (`D3D::compileHlsl`; `d3dcompiler_47` or `dxcompiler` on Windows,
+  the vkd3d/DXC libraries under the Linux harness — no bytecode cache there). So the variant
+  pays one pipeline per attachment set and state (`GraphicsPipelineCache::acquire` only
+  hashes and creates), plus a GLSL translation per GL cache miss, plus an HLSL compile per
+  pipeline on Direct3D. What it buys is a module that declares **only the samplers its own
+  features sample**.
 
 So the two currencies hurt in different places. A slot is a fixed *per-program* budget: 32
 combined samplers, and the program of every material must fit in it. A permutation splits that
@@ -231,7 +235,7 @@ What it costs — this is where the graph path currently stands:
 | Graph → SPIR-V code generation | `SpirvAsm/Graph/CodeGen` is a stub that refuses; milestone (v) of `SPIRV_ASM.md` is "not started, not designed" |
 | Expressing the BRDF as a graph | the model has six node kinds (`Output`, `Constant`, `Time`, `Add`, `Multiply`, `TextureSample`), no control flow, no mutable state, no descriptor assignment and no coercion beyond `Colour`↔`Vec4`; the nine lobes, the shadow lookups and the clustered light loop of `lambert.frag.hlsl` would all have to be node kinds or library subgraphs |
 | A per-variant reference | `[shading]` pins *one* transcription of the BRDF against the CPU model; a graph turns that into a reference per node kind plus a graph-level check |
-| Pipelines, translations and caches | one pipeline per (variant, attachment set, state) created on first use; GL/GLES also translate to GLSL per cache miss |
+| Pipelines, translations and caches | one pipeline per (variant, attachment set, state) created on first use; GL/GLES translate to GLSL per cache miss; Direct3D translates to HLSL and then *compiles* it to DXBC/DXIL per pipeline, with no bytecode cache |
 | The material model | every glTF/`.lss` material maps to a variant key *and*, eventually, to a graph: the factor block (`MaterialSurfaceUniforms`, 848 bytes, 20 uv rows) would need a graph-side model too |
 
 ### 6.3 C: the hybrid (recommended)
