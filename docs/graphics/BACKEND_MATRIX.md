@@ -1,4 +1,4 @@
-# The cross-backend support matrix {#doc_backend_matrix}
+# Backend matrix {#doc_backend_matrix}
 
 *What every Kaldi backend implements, what it refuses, and what proves it*
 

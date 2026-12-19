@@ -17,36 +17,14 @@
 - I/O abstractions
 - Various convenient utility classes based off .NET and Qt
 
-The documentation is a tree, not a pile of files. This page is the overview; `docs/`
-holds the design reasoning and one page per module; the headers are the API reference.
-A module page (`<Module>/README.md`) is the source of truth for **what exists and what
-is still a TODO**, and every note under `docs/` says which kind of claim it makes
-(contract, guide, study, status report or history).
+The documentation is a tree, not a pile of files. This page is the overview; the headers
+are the API reference and \subpage docs_index is the documentation tree — the design notes,
+one page per module, and the rules they are written under. A module page
+(`<Module>/README.md`) is the source of truth for **what exists and what is still a TODO**.
 
-## Documentation map
+## Overview
 
-| Entry point | What it is |
-|---|---|
-| \subpage docs_index | The documentation tree: the design notes, the module pages and the rules they follow |
-| [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) | The comment policy (Qt/Javadoc Doxygen), the note tree, and the checks that keep both honest |
-| [`docs/modules/index.md`](docs/modules/index.md) | One page per module: status, implemented surface, TODOs |
-| [`docs/graphics/index.md`](docs/graphics/index.md) | The Kaldi walkthrough and the shader pipeline |
-| [`docs/text/index.md`](docs/text/index.md) | The MML specification and the CSS-for-MML study |
-| [`docs/networking/index.md`](docs/networking/index.md) | The netcode foundation, the HTTP layer and the platform I/O seams |
-
-Render the reference (headers plus every note) into the shadow build tree:
-
-```sh
-doxygen Doxyfile
-$BROWSER build/doxygen/html/index.html
-```
-
-The output goes to `build/doxygen/`, never into the source tree. CI renders the same
-site and publishes it in [`.github/workflows/doxygen.yml`](.github/workflows/doxygen.yml);
-a Doxygen warning becomes an annotation on the run, because the default render is
-expected to be warning-free ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §8).
-
-## Repository layout
+### Repository layout
 
 | Path | What it is |
 |---|---|
@@ -56,8 +34,8 @@ expected to be warning-free ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §
 | `Kaldi/` | The graphics HAL/RHI: the command vocabulary, HAL 1.0–1.2, the recording facade, the backend C ABI |
 | `KaldiGL/`, `KaldiGLES/`, `KaldiVK/` | The OpenGL, OpenGL ES and Vulkan backends (complete executors) |
 | `KaldiGLCommon/`, `KaldiD3DCommon/` | Shared sources compiled into the GL family and the D3D family (no library) |
-| `KaldiD3D11/`, `KaldiD3D12/` | The Direct3D backends: device ownership and capability probes; no command executor yet |
-| `Lotte/` | The graphics/GUI layer above Kaldi: shader compilation, GPU asset streaming, font/vector formats, rich text, geometry batches, GUI base |
+| `KaldiD3D11/`, `KaldiD3D12/` | The Direct3D backends: device ownership, capability probes and the command executor, validated on Linux through DXVK Native and vkd3d-proton |
+| `Lotte/` | The graphics/GUI layer above Kaldi: GPU asset streaming, font/vector formats, rich text, geometry batches, GUI base and the first renderer passes. Shaders are compiled offline by `ShaderGen` and embedded |
 | `Sepha/` | The window layer: the abstract `Window` contract, the per-system backends, the null window and the factory - the hand-rolled replacement for a third-party windowing library |
 | `UnitTests/` | The Catch2 suite — the automated gate, including the documentation-tree checks |
 | `Sandbox/` | The manual playground; hardcoded paths and experiments are allowed here and it gates nothing |
@@ -65,7 +43,7 @@ expected to be warning-free ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §
 | `extern/` | Submodules (doxygen-awesome-css theme, directx-headers, dxvk, vkd3d-proton, …); never documented by this project. `extern/netsurf/` holds the CSS engine (libcss + libparserutils + libwapcaplet) and is built by its own buildsystem into `build/`, so the engine is the pinned checkout rather than the host copy |
 | `build/` | Shadow build output — **every** generated artefact goes here, never into the source tree |
 
-## Module status
+### Module status
 
 This is the short version; each module's page has the detailed "implemented vs TODO"
 list, and the headers are the API reference.
@@ -76,9 +54,9 @@ list, and the headers are the API reference.
 | [Euphemy](Euphemy/README.md) | Implemented, small gaps | File/memory/socket/temp devices, UDP `DatagramTransport` over `EuphSocket`, minimal HTTP client/server over TCP/UDP, epoll/kqueue/WSAPoll pollers, eventfd/pipe/socket-pair wakeups, optional io_uring and IOCP completion wrappers (accept/connect/fixed buffers), zstd + crypto proxies, PNG/JPEG/TGA/WebP encode+decode, GIF/DDS decode, sound files, module rendering, resampling, convolution, config, optional PMR arenas, CPU asset runtime | `BufferDevice::isValid()` stub; GIF/DDS encoders; WinSock/IPv6/kqueue CI; `select(2)` fallback; `sendmsg` buffer rings |
 | [Haruka](Haruka/README.md) | Implemented | Pull-based `Playable` graph, mixer, matrix/ambisonic panners, resampler, sound/module streamers (using Elvavena's `ContiguousRingBuffer`), in-memory sources, dry/wet effect chain (clamp, crush, biquads, modulated-delay chorus/flanger, compressor, 4-band equalizer, distortion, ring modulator, feedback echo with two-tap mode, algorithmic/convolution reverb, convolver, windowed impulse synthesis, wet ramps/automatic makeup), advanced listener/source scene with distance models, cones, Doppler, listener gain, source-relative/air/room controls, `.mhr` `MinPHR02`/`MinPHR03` HRTF loader + `HrtfRenderer`, host-supplied binaural/geometric-acoustics seams (`BinauralRenderer`/`BinauralPanner`, `GeometricAcoustics`), optional `AudioAccelerator` factory seam, optional PortAudio output device with verified routing and runtime reconnect, and the `Haruka.hpp` umbrella header | No bundled ray tracer (host DSP behind the seams); GPU acceleration deferred behind `AudioAccelerator`; HRTF renderer rejects sample-rate mismatches rather than resampling; a hot-unplug integration test is not part of CI; PortAudio is the deliberate platform backend and `Mixer` stays format-strict by design |
 | [Kaldi](Kaldi/README.md) | Contract + facade implemented | HAL 1.0/1.1/1.2 contract, 98-opcode command vocabulary, header-only recording facade, merge/deferred-destroy helpers, `KldNativeWindow.hpp` (the `Kld::SystemWindowInfo` window descriptor every backend reads; Kaldi links no windowing library) and `KldConfig.hpp` (backend configuration contract) | Swapchain/render-pass RAII proxies; tests for the facade; a portable capability fallback |
-| [KaldiGL](KaldiGL/README.md), [KaldiGLES](KaldiGLES/README.md), [KaldiVK](KaldiVK/README.md), [KaldiD3D11](KaldiD3D11/README.md), [KaldiD3D12](KaldiD3D12/README.md) | GL/GLES: working; Vulkan: working, HAL 1.2; D3D11/D3D12: stubs | Shared library target and C ABI exports; real context/device creation (GL/GLES: EGL or GLX, WGL on Windows; Vulkan: instance/surface/device/queues; D3D11/D3D12: device + swap chain, unverified); format/vertex-input/sampler translation tables (`KaldiGLCommon/GlUtil`, `KaldiVK/VkUtil`, `KaldiD3DCommon/D3DUtil`); SPIR-V → GLSL/HLSL cross-compilation; complete GL/GLES and Vulkan `processCommandQueue` implementations (GL names retired by the driver, Vulkan with three frames in flight, fence-driven retirement and a descriptor ring); explicit swapchain objects on GL/GLES and Vulkan; Vulkan debug labels via `VK_EXT_debug_utils` | Direct3D 11/12 command translation; Vulkan depth/stencil readback; verification of the Windows-only halves |
+| [KaldiGL](KaldiGL/README.md), [KaldiGLES](KaldiGLES/README.md), [KaldiVK](KaldiVK/README.md), [KaldiD3D11](KaldiD3D11/README.md), [KaldiD3D12](KaldiD3D12/README.md) | Complete executors; D3D11/D3D12 validated on Linux through DXVK Native and vkd3d-proton | Shared library target and C ABI exports; real context/device creation (GL/GLES: EGL or GLX, WGL on Windows; Vulkan: instance/surface/device/queues; D3D11/D3D12: device + swap chain); format/vertex-input/sampler translation tables (`KaldiGLCommon/GlUtil`, `KaldiVK/VkUtil`, `KaldiD3DCommon/D3DUtil`); SPIR-V → GLSL/HLSL cross-compilation; complete `processCommandQueue` implementations (GL names retired by the driver, Vulkan with three frames in flight, fence-driven retirement and a descriptor ring); explicit swapchain objects on GL/GLES and Vulkan; Vulkan debug labels via `VK_EXT_debug_utils` | Mesh shaders, VRS, ROV, sampler feedback, tile mapping and tiled resources (see [`docs/graphics/BACKEND_MATRIX.md`](docs/graphics/BACKEND_MATRIX.md)); Vulkan depth/stencil readback; verification on native Windows |
 | [KaldiGLCommon](KaldiGLCommon/README.md), [KaldiD3DCommon](KaldiD3DCommon/README.md) | Shared sources (no library) | GL/GLES and D3D11/D3D12 common helpers: context layer (`Context`, `ContextConfig`, EGL/GLX), format tables, texture uploads, vertex layouts, SPIR-V cross-compilers, chained through a `.pri` | Nothing pending; grows with each backend |
-| [Lotte](Lotte/README.md) | Partial | Kaldi facade aliases, GPU asset streaming, the FontPacker font/vector formats, the rich-text pipeline, geometry batches and the GUI hierarchy. **No shader compiler**: its modules are compiled offline by [`ShaderGen`](ShaderGen/README.md) and embedded in the library (see [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md)) | The forward pass's material texture bindings; a scene loop and the Sandbox frame that shows the 3D renderer; fixed-function state keyed on the material |
+| [Lotte](Lotte/README.md) | Partial | Kaldi facade aliases, GPU asset streaming, the FontPacker font/vector formats, the rich-text pipeline, geometry batches, the GUI hierarchy, and the first renderer passes (camera, render target, Lambert forward pass). **No shader compiler**: its modules are compiled offline by [`ShaderGen`](ShaderGen/README.md) and embedded in the library (see [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md)) | The forward pass's material texture bindings; a scene loop and the Sandbox frame that shows the 3D renderer; fixed-function state keyed on the material |
 | [Sepha](Sepha/README.md) | Partial | The window layer: the abstract `Sph::Window` contract (drawable, events, keyboard/mouse/text input, fullscreen, cursor) with its input vocabulary, the platform-independent `NullWindow`, `createWindow()` picking native-else-null, and **five backends**: X11 (Xlib) and XCB validated against a live server including a `libKaldiGL` frame read back through X, plus Win32, Cocoa and Android written and reviewed. Produces the `Kld::SystemWindowInfo` a Kaldi backend is created from, and takes nothing else from Kaldi | Build Win32/Cocoa/Android on their own platforms; Wayland; X11 composition (XIM); physical-key scancodes; scripted input for the application headless mode |
 | [ShaderGen](ShaderGen/README.md) | Implemented (experiment) | The offline shader compiler: a console tool that drives `dxc` (HLSL) or `naga` (WGSL), validates and optimizes the modules with SPIRV-Tools, and generates the `const std::uint32_t` tables Lotte links. Build-time only; neither compiler is vendored | Nothing pending; a WGSL manifest entry needs `naga` on `PATH` |
 | [SpirvAsm](SpirvAsm/README.md) | Implemented (experiment, milestones i-iv) | Programmatic SPIR-V assembly: modules built in `uint32_t` from code - no compiler, no text input - plus the node-graph model and its JSON round trip that a future editor and code generator will use (see [`docs/graphics/SPIRV_ASM.md`](docs/graphics/SPIRV_ASM.md)) | Milestone v (the editor itself) and the first shipped consumer outside the suite |
@@ -86,7 +64,7 @@ list, and the headers are the API reference.
 | [Sandbox](Sandbox/README.md) | Manual playground | Ad-hoc scenarios: GPU asset streamer, async I/O, image dumps, audio effects, text pipeline, signals, geometry batches, netcode loopback replication | Grows as needed by hand; not part of the gate |
 
 
-## Building
+### Building
 
 This is a qmake project. Makefiles are generated artifacts; keep every build product
 inside `build/`.
@@ -125,7 +103,7 @@ They are looked up on `PATH` and every build rule has an override
 compilers are host tools rather than dependencies is in
 [`docs/graphics/OFFLINE_SHADERS.md`](docs/graphics/OFFLINE_SHADERS.md).
 
-## Testing
+### Testing
 
 ```sh
 cd build/Desktop-Debug
@@ -141,7 +119,21 @@ module README is a page listed in [`docs/modules/index.md`](docs/modules/index.m
 that `## References` is the last section of every note
 ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §11).
 
-## Long-term plans
+### Rendering the documentation
+
+Render the reference (headers plus every note) into the shadow build tree:
+
+```sh
+doxygen Doxyfile
+$BROWSER build/doxygen/html/index.html
+```
+
+The output goes to `build/doxygen/`, never into the source tree. CI renders the same
+site and publishes it in [`.github/workflows/doxygen.yml`](.github/workflows/doxygen.yml);
+a Doxygen warning becomes an annotation on the run, because the default render is
+expected to be warning-free ([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §8).
+
+### Long-term plans
 
 - Developing Haruka
 - Development of the various Kaldi backends

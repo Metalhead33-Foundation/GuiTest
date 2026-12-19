@@ -83,6 +83,25 @@ std::string titleId(const fs::path& note)
 	return {};
 }
 
+/// @brief Extracts the visible title text from a note's `# Title` line.
+/// @param note Markdown file to inspect.
+/// @return The title without its `{#id}`, or an empty string when there is no title line.
+std::string titleText(const fs::path& note)
+{
+	std::ifstream stream(note);
+	std::string line;
+	while (std::getline(stream, line)) {
+		if (line.rfind("# ", 0) != 0)
+			continue;
+		const std::size_t open = line.rfind("{#");
+		std::string text = open == std::string::npos ? line.substr(2) : line.substr(2, open - 2);
+		while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+			text.pop_back();
+		return text;
+	}
+	return {};
+}
+
 /// @brief Reads the id from a module README's `\page <id> <Title>` line.
 /// @param readme Module README to inspect.
 /// @return The page id, or an empty string when the line is absent.
@@ -571,6 +590,11 @@ TEST_CASE("References is the last section of every note", "[docs][references]")
 	}
 	REQUIRE_FALSE(notes.empty());
 	for (const fs::path& note : notes) {
+		// A folder index is a list of its children, not a note: it has no sections at all
+		// (the next test case checks that), so it has no reference list to place. Every note
+		// has one, and it is the last section (`docs/DOCUMENTATION.md` §11.2).
+		if (note.filename() == "index.md")
+			continue;
 		std::ifstream stream(note);
 		std::string line;
 		std::string lastHeading;
@@ -580,6 +604,73 @@ TEST_CASE("References is the last section of every note", "[docs][references]")
 		}
 		INFO("note: " << fs::relative(note, sourceRoot()).string());
 		REQUIRE(isReferencesHeading(lastHeading));
+	}
+}
+
+
+TEST_CASE("An index page has no sections of its own", "[docs]")
+{
+	// Doxygen puts a page's `##` headings into the navigation tree as children of that page:
+	// an index page that grows sections shows `1. …`, `2. …` and `References` between itself
+	// and its notes, which is what the tree is written to avoid (docs/DOCUMENTATION.md §11).
+	for (const fs::path& index : indexPages()) {
+		std::ifstream stream(index);
+		std::string line;
+		std::size_t lineNumber = 0;
+		while (std::getline(stream, line)) {
+			++lineNumber;
+			const std::size_t first = line.find_first_not_of(" \t");
+			if (first == std::string::npos || line.compare(first, 3, "## ") != 0)
+				continue;
+			INFO("index: " << fs::relative(index, sourceRoot()).string());
+			INFO("line: " << lineNumber);
+			FAIL_CHECK("an index page has no sections: it lists its children in \\subpage rows");
+		}
+	}
+}
+
+TEST_CASE("Every index page is listed in the docs index", "[docs]")
+{
+	// A folder node that no index names becomes a child of the main page instead of a child
+	// of `Documentation` - the `gui` node sat beside `docs` for exactly this reason.
+	const std::set<std::string> rows = subpageRows(sourceRoot() / "docs" / "index.md");
+	for (const std::string& folder : kNoteFolders) {
+		if (folder.empty())
+			continue;
+		const std::string id = "docs_" + folder + "_index";
+		INFO("folder: " << folder);
+		REQUIRE(rows.count(id) == 1);
+	}
+	REQUIRE(rows.count("docs_modules_index") == 1);
+	const std::string readme = readFile(sourceRoot() / "README.md");
+	REQUIRE(readme.find("\\subpage docs_index") != std::string::npos);
+}
+
+TEST_CASE("Every note title is short and unadorned", "[docs][titles]")
+{
+	// The `# Title` line is what the generated sidebar shows, so it stays a name: at most 40
+	// characters, and no Markdown emphasis - Doxygen renders the title verbatim, so a bold
+	// title shows its asterisks in the tree (docs/DOCUMENTATION.md §11.2).
+	constexpr std::size_t kMaxTitleLength = 40;
+	std::vector<fs::path> documents{ sourceRoot() / "README.md" };
+	for (const fs::path& index : indexPages())
+		documents.push_back(index);
+	for (const std::string& folder : kNoteFolders) {
+		for (const fs::path& note : markdownFiles(sourceRoot() / "docs" / folder))
+			documents.push_back(note);
+	}
+	for (const std::string& page : kExternalPages)
+		documents.push_back(sourceRoot() / page);
+	for (const fs::path& module : moduleFolders())
+		documents.push_back(module / "README.md");
+
+	for (const fs::path& document : documents) {
+		const std::string title = titleText(document);
+		INFO("document: " << fs::relative(document, sourceRoot()).string());
+		REQUIRE_FALSE(title.empty());
+		REQUIRE(title.size() <= kMaxTitleLength);
+		REQUIRE(title.find('*') == std::string::npos);
+		REQUIRE(title.find('`') == std::string::npos);
 	}
 }
 

@@ -1,4 +1,6 @@
-# Offline shaders: no compiler in the frontend {#doc_offline_shaders}
+# Offline shaders {#doc_offline_shaders}
+
+*No compiler in the frontend: what the experiment changed, measured and kept*
 
 Status: **experiment, implemented and verified on `offline-shaders-experiment`**
 (2026-11-28). This note records what the branch changed, what it measured, and what it

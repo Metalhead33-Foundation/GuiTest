@@ -1,6 +1,7 @@
-# Shader provenance: which languages can sing in which backend {#doc_shader_provenance}
+# Shader provenance {#doc_shader_provenance}
 
-*Every toolchain that can emit Vulkan SPIR-V, measured against this tree's five targets*
+*Which languages can sing in which backend: every toolchain that can emit Vulkan SPIR-V,
+measured against this tree's five targets*
 
 Status: study (revision 5 — 2026-11-30). Audience: anyone choosing an authoring
 language, adding a backend, or wondering whether a favourite compiler is viable here.

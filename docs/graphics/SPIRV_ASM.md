@@ -1,4 +1,4 @@
-# Programmatic SPIR-V assembly {#doc_spirv_asm}
+# SPIR-V assembly {#doc_spirv_asm}
 
 *Building shader modules in `uint32_t` from code - no text in, no compiler anywhere*
 

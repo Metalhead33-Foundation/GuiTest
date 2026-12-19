@@ -1,4 +1,4 @@
-# The frame graph {#doc_frame_graph}
+# Frame graph {#doc_frame_graph}
 
 *Passes, resources and dependencies - the interface, and the stub that proves the ordering*
 

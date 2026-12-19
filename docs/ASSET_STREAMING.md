@@ -1,4 +1,4 @@
-# Asset streaming and world data {#doc_asset_streaming}
+# Asset streaming {#doc_asset_streaming}
 
 *Where the engine's responsibility for assets ends and a game's world begins*
 
@@ -132,7 +132,8 @@ They are **application or tooling policy**, not engine schema:
 
 - [`index.md`](index.md) — the documentation root this note belongs to.
 - [`REUSE.md`](REUSE.md) — the reuse-before-invention rule and the header inventory.
-- [`PLATFORM.md`](PLATFORM.md) — device, async I/O and streaming-buffer contracts.
+- [`networking/PLATFORM.md`](networking/PLATFORM.md) — device, async I/O and streaming-buffer
+  contracts.
 - `Euphemy/Asset/EuphAssetRuntime.hpp` — CPU asset catalog, dependency, residency and
   streaming runtime.
 - `Lotte/Asset/LteGpuAssetStreamer.hpp` — GPU upload, residency budget and command batch

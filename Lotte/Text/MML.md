@@ -1,4 +1,6 @@
-# **MML** - *Metalhead33's Markup Language* {#doc_mml}
+# MML {#doc_mml}
+
+*Metalhead33's Markup Language: the specification and the CSS integration study*
 
 > This is the language specification; `LteMml.hpp` is the parser,
 > `LteHtmlEntities.hpp` the character reference table, and `LteMarkupColour.hpp`

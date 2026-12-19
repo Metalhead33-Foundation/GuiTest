@@ -1,6 +1,7 @@
-# Render surfaces and the GUI compositor {#doc_gui_render_surfaces}
+# Render surfaces {#doc_gui_render_surfaces}
 
-*How a 3D scene or any other produced image reaches a widget without a paint callback*
+*How a 3D scene or any other produced image reaches a widget without a paint callback, and
+the GUI compositor that places it*
 
 Status: guide (revision 1 — 2026-12-13). Audience: anyone adding a viewport, a live preview,
 a cached icon or a full-screen scene that has to share a frame with the interface. It describes

@@ -1,6 +1,6 @@
-# Putting a screen together {#doc_gui_tutorial}
+# GUI tutorial {#doc_gui_tutorial}
 
-*A worked screen: the canvas, the two arrays, roles, and the pop-up surface*
+*Putting a screen together: the canvas, the two arrays, roles, and the pop-up surface*
 
 Status: guide (revision 1 — 2026-12-13). Audience: someone writing their first screen
 against Lotte's GUI through the sandbox. It walks through one settings row and the chrome

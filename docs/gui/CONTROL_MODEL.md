@@ -1,4 +1,4 @@
-# The GUI control model {#doc_gui_control_model}
+# Control model {#doc_gui_control_model}
 
 *The tree, the pop-up surface, the list model and the input rules a widget is built under*
 

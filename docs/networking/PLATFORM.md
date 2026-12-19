@@ -1,4 +1,6 @@
-# Platform I/O wrappers and streaming buffers {#doc_platform}
+# Platform I/O {#doc_platform}
+
+*Readiness and completion, the wakeup seam, and the streaming ring buffers*
 
 This note records the OS-facing sidequest that sits beside the netcode milestones:
 portable readiness pollers, completion wrappers, and the contiguous ring buffer
@@ -151,18 +153,18 @@ LD_LIBRARY_PATH=Elvavena:Euphemy:Lotte:Haruka:Sepha:KaldiVK ./UnitTests/UnitTest
 ## References
 
 - [`index.md`](index.md) — the documentation tree this note is a child of.
-- [`../Elvavena/Io/ElvEventPoller.hpp`](../Elvavena/Io/ElvEventPoller.hpp),
-  [`../Elvavena/Io/ElvEventLoopWakeup.hpp`](../Elvavena/Io/ElvEventLoopWakeup.hpp) and
-  [`../Elvavena/Io/ElvAsyncCompletion.hpp`](../Elvavena/Io/ElvAsyncCompletion.hpp) — the
+- [`../../Elvavena/Io/ElvEventPoller.hpp`](../../Elvavena/Io/ElvEventPoller.hpp),
+  [`../../Elvavena/Io/ElvEventLoopWakeup.hpp`](../../Elvavena/Io/ElvEventLoopWakeup.hpp) and
+  [`../../Elvavena/Io/ElvAsyncCompletion.hpp`](../../Elvavena/Io/ElvAsyncCompletion.hpp) — the
   three portable seams.
-- [`../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp)
+- [`../../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp`](../../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp)
   — the command/timer loop and its cancellation token.
-- [`../Euphemy/Platform/EuphEventPollerFactory.hpp`](../Euphemy/Platform/EuphEventPollerFactory.hpp)
+- [`../../Euphemy/Platform/EuphEventPollerFactory.hpp`](../../Euphemy/Platform/EuphEventPollerFactory.hpp)
   — the factory that selects the concrete poller and wakeup.
-- [`../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../Elvavena/Util/Containers/ElvRingBuffer.hpp) and
-  [`../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp`](../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp)
+- [`../../Elvavena/Util/Containers/ElvRingBuffer.hpp`](../../Elvavena/Util/Containers/ElvRingBuffer.hpp) and
+  [`../../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp`](../../Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp)
   — the two buffer contracts compared in this note.
-- [`../UnitTests/tests/platform/PlatformWrappersTests.cpp`](../UnitTests/tests/platform/PlatformWrappersTests.cpp)
+- [`../../UnitTests/tests/platform/PlatformWrappersTests.cpp`](../../UnitTests/tests/platform/PlatformWrappersTests.cpp)
   — the pollers, pollers-vs-completion split and ring buffers as executable spec.
 - \ref mod_elvavena and \ref mod_euphemy — the module pages for the two halves.
 

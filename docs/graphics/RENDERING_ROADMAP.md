@@ -1,4 +1,4 @@
-# Rendering Roadmap {#doc_rendering_roadmap}
+# Rendering roadmap {#doc_rendering_roadmap}
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 

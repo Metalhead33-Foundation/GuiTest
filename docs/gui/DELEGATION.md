@@ -1,6 +1,7 @@
-# Implementing a C++ interface in TypeScript {#doc_gui_delegation}
+# Delegation {#doc_gui_delegation}
 
-*Models, composites, and the bridge between a virtual call and a script method*
+*Implementing a C++ interface in TypeScript: models, composites, and the bridge between a
+virtual call and a script method*
 
 Status: guide (revision 2 — 2026-12-13). Audience: anyone adding a script-driven control or
 another abstract class the sandbox should be able to implement. It describes the two

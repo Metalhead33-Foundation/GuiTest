@@ -1,4 +1,6 @@
-# Minimal HTTP over the GuiTest sockets {#doc_http}
+# HTTP {#doc_http}
+
+*The deliberately minimal HTTP/1.1 layer over the GuiTest sockets*
 
 This page documents the deliberately small HTTP layer added on top of
 `Euph::Io::Socket`. It is a wire-format and connection scaffold, not a web

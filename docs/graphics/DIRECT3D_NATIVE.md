@@ -1,4 +1,4 @@
-# Direct3D on a Linux host {#doc_direct3d_native}
+# Direct3D on Linux {#doc_direct3d_native}
 
 *Running our own D3D11 and D3D12 backends on Linux, through DXVK Native and vkd3d-proton*
 

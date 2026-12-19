@@ -1,11 +1,11 @@
-# Documentation {#doc_documentation}
+# Documentation policy {#doc_documentation}
 
 *The Comment Policy in the Headers, the Module Pages, and the Note Tree*
 
-Status: policy note (revision 3 — 2026-12-18). Every header outside `extern/` and
+Status: policy note (revision 4 — 2026-12-19). Every header outside `extern/` and
 `build/` is covered by §4–§7; the Markdown note tree is part of the generated site with
-five index pages (`docs/`, `graphics/`, `text/`, `networking/`, `modules/`), stable page
-ids, and §11 carries the rule that **References is always the last section**. Revision
+six index pages (`docs/`, plus `graphics/`, `gui/`, `text/`, `networking/`, `modules/`),
+stable page ids, and §11 carries the rules that keep the sidebar readable. Revision
 history lives in git.
 Audience: anyone adding or editing a header, a note or a module README, or reviewing a
 change that touches one.
@@ -39,7 +39,7 @@ tree. It contains no engine behaviour.
 
 | Location | Role | Owns |
 |---|---|---|
-| `README.md` | The main page: overview, documentation map, repository layout, status table, build and test recipes | The one-paragraph answer to "what is this project" |
+| `README.md` | The main page: overview, repository layout, status table, build and test recipes | The one-paragraph answer to "what is this project" |
 | `<Module>/README.md` | A module page: purpose, build/consumption facts, implemented surface, TODOs and known gaps | **What exists and what is missing** in that module |
 | Header files | The API and design reference, in Doxygen comments | The contract of every declaration |
 | `docs/*.md` | Cross-cutting notes: policy, guides, studies, history | The reasoning a header comment cannot carry |
@@ -336,15 +336,16 @@ visible on the run rather than silently ignored.
 
 The site renders the Markdown notes as pages. Doxygen nests a page only when another page
 names it with `\subpage`; without that every note is a *sibling* at the top level, which is
-what a flat tree is. The hierarchy is therefore built by five index pages:
+what a flat tree is. The hierarchy is therefore built by six index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The six notes in `docs/` (`ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PLATFORM.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) plus the five folder nodes |
-| [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The Kaldi tutorial and the shader pipeline note |
-| [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
-| [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note, and the platform I/O note (which lives in `docs/`) |
+| [`index.md`](index.md) | `docs_index` | The five folder nodes plus the five notes that live in `docs/` (`ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
+| [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The fifteen graphics notes |
+| [`gui/index.md`](gui/index.md) | `docs_gui_index` | The four GUI notes |
 | [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the seventeen `<Module>/README.md` files |
+| [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note and the platform I/O note |
+| [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
 
 A note declares its own id on the title line, and its folder's index lists that id in a
 `\subpage` row:
@@ -358,25 +359,26 @@ which produces:
 
 ```text
 MhLib                     (README.md, the main page)
-├── Documentation map, Repository layout, …   (the README's own sections)
-└── docs                   (docs/index.md)
-    ├── Asset streaming, Documentation, Platform I/O, Procedural, Reuse, Scripting …  (notes in docs/)
-    ├── graphics           (docs/graphics/index.md)
+├── Overview              (the README's own sections, grouped)
+└── Documentation         (docs/index.md)
+    ├── Asset streaming, Documentation policy, Procedural content, Reuse before invention, Scripting the sandbox
+    ├── Graphics          (docs/graphics/index.md)
     │   ├── Using Kaldi
-    │   └── Shader pipeline
-    ├── gui                (docs/gui/index.md)
-    │   ├── Putting a screen together
+    │   ├── Shader pipeline
+    │   └── …             (fifteen notes in all)
+    ├── GUI               (docs/gui/index.md)
+    │   ├── GUI tutorial
     │   ├── Control model
-    │   ├── Implementing a C++ interface in TypeScript
-    │   └── Render surfaces and the GUI compositor
-    ├── modules            (docs/modules/index.md)
+    │   ├── Delegation
+    │   └── Render surfaces
+    ├── Modules           (docs/modules/index.md)
     │   ├── Elvavena, Euphemy, Haruka, Kaldi, …
     │   └── UnitTests, Sandbox
-    ├── networking         (docs/networking/index.md)
+    ├── Networking        (docs/networking/index.md)
     │   ├── Netcode foundation
-    │   ├── Minimal HTTP
-    │   └── Platform I/O wrappers
-    └── text               (docs/text/index.md)
+    │   ├── HTTP
+    │   └── Platform I/O
+    └── Text              (docs/text/index.md)
         └── MML (specification + CSS study)
 ```
 
@@ -384,6 +386,18 @@ MhLib                     (README.md, the main page)
 its `# Title` line, and add one row to its folder's index. **Adding a folder** takes one
 more: `<folder>/index.md` with its own `{#docs_<folder>_index}` id, a `\subpage` row in
 `docs/index.md`, and a row in the `[docs]` test's list of index pages.
+
+Two properties of the tree follow from how the index pages are written, and both are
+failures that only the sidebar shows:
+
+- **An index page has no sections of its own.** Doxygen adds every `##` heading of a page
+  to the navigation tree as a child of that page, so a numbered index page puts `1. …`,
+  `2. …` and `References` between the page and its notes. An index is a title, a subtitle,
+  an intro and link tables — nothing to expand.
+- **A note is named by exactly one index page.** `\subpage` is what sets the parent, and the
+  first page Doxygen reads wins: a note repeated in `docs/index.md` and in its folder's
+  index hangs off `docs` instead of its folder. `docs/index.md` names the five folders and
+  the notes that live in `docs/` itself — nothing else.
 
 
 ### 11.1 Not every page can be a README.md
@@ -416,17 +430,19 @@ Doxygen site reaches the same page through the `modules` node.
 
 ### 11.2 House rules for a note
 
-- **Keep the title short.** The `# Title` is what the sidebar and the page tree show, so
-  it stays a name, not a paragraph. Put the qualifying detail on the italic subtitle line
-  right below it. A title longer than roughly sixty characters is a table-of-contents
-  defect.
+- **Keep the title short, and put the detail in the subtitle.** The `# Title` is what the
+  sidebar and the page tree show, so it stays a name, not a sentence: at most 40 characters,
+  with no Markdown emphasis in it (the sidebar renders the title verbatim, asterisks and
+  all). The qualifying detail belongs on the italic subtitle line right below it.
+  `UnitTests '[docs]'` fails a title that is longer than that or that carries markup.
 - **Front matter keeps one revision.** The `Status:` line names the current revision and
   the current state; earlier revision notes are git history, not a growing preface. Do
   not append a `Revision N — …` chain to the next edit: replace the previous summary.
-- **References is always the last section.** In every note, in every folder. A reference
-  list that is not last is a navigation defect, because a reader who reaches the final
-  heading and still has no links has to scroll back to find them. An appendix or a
-  post-mortem goes **before** it — never after — and the note's §1 map says so.
+- **References is always the last section.** In every note. (A folder index has no sections
+  at all — see §11 — so there is no reference list to place.) A reference list that is not
+  last is a navigation defect, because a reader who reaches the final heading and still has
+  no links has to scroll back to find them. An appendix or a post-mortem goes **before** it
+  — never after — and the note's §1 map says so.
 - **A note owns one question.** If two notes answer the same question for different
   slices, the older slice is *history* and belongs in a historical record, not in a new
   file. The MML page is the deliberate exception: its CSS integration study is part of
@@ -438,16 +454,22 @@ Doxygen site reaches the same page through the `modules` node.
 
 `UnitTests "[docs]"` fails when:
 
-- a note in `docs/`, `docs/graphics/`, `docs/text/` or `docs/networking/` has no `{#id}`
-  on its title line;
+- a note in `docs/` or in one of its folders (`graphics/`, `gui/`, `text/`, `networking/`)
+  has no `{#id}` on its title line;
+- a note title is longer than 40 characters, or carries Markdown emphasis instead of a
+  subtitle (§11.2);
 - a note is missing from its folder's index — the silent failure, because it would still
   build, as a sibling of the whole sub-tree;
+- a folder index is not named by `docs/index.md` — the other silent failure: without that
+  row the folder node hangs off the main page instead of under `Documentation`;
 - an index names an id that no page declares (a typo Doxygen would drop without
   complaint);
 - a module `README.md` has no `\page mod_<folder> …` line, or its id does not match its
   folder name, or the page is not listed in `docs/modules/index.md`;
 - two pages declare the same id;
 - a note under `docs/` puts any `##` section after its `## References`;
+- an index page (`index.md` in `docs/` or in a folder) grows a `##` section of its own
+  (§11);
 - **a Markdown table is malformed** — and this is the one that fails *silently* in every
   other gate. A blank line inside a table (the classic two-chunk edit), a row with a
   different cell count than its header, a block whose second line is not a `---` delimiter

@@ -1,6 +1,7 @@
-# Shader pipeline: HLSL or WGSL → SPIR-V, offline {#doc_shaders}
+# Shader pipeline {#doc_shaders}
 
-*What the engine authors, what compiles it, and why nothing compiles at run time*
+*HLSL or WGSL → SPIR-V, offline: what the engine authors, what compiles it, and why nothing
+compiles at run time*
 
 Status: policy (revision 3 — 2026-11-28, branch `offline-shaders-experiment`). The
 shading language is a **build-time** decision and there are two of them: **HLSL**,

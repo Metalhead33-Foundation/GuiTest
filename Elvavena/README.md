@@ -88,7 +88,7 @@ protocol and the interfaces; the OS socket implementation lives in Euphemy.
 | `ElvHttp.hpp` / `.cpp` | Minimal HTTP/1.1 method/header/request/response types, parser and serializer; `Content-Length` framing, limits, HEAD body suppression, explicit incomplete/error status, and the optional `HttpBodyCodec` seam for chunked transfer, content coding or JSON body serialization |
 
 `docs/networking/NETCODE.md` records the layer boundaries, the wire contract and the remaining
-milestones. `docs/PLATFORM.md` records the event-poller/completion-wrapper split and
+milestones. `docs/networking/PLATFORM.md` records the event-poller/completion-wrapper split and
 the two ring-buffer contracts.
 
 Session encryption/authentication and NAT traversal are defined here as seams

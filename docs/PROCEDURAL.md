@@ -1,6 +1,6 @@
-# Procedural textures, noise and themes {#doc_procedural}
+# Procedural content {#doc_procedural}
 
-*Why the noise, the Voronoi, the GUI forge and the theme schema are shaped the way they are*
+*Textures, noise, the GUI forge and the theme schema: why they are shaped the way they are*
 
 Status: policy note (revision 4 - 2026-12-13). It owns the JSON rule, the "enums over
 strings" rule, the output pipeline and its non-goals, the

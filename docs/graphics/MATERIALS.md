@@ -1,6 +1,7 @@
-# Materials, surface scripts and glTF {#doc_materials}
+# Materials {#doc_materials}
 
-*One material model, three border dialects, and the divergences each of them records*
+*One material model, three border dialects (glTF, Assimp, the Quake-style surface script),
+and the divergences each of them records*
 
 Status: design note (revision 2 — 2026-12-15). It owns the unified material description,
 the Lotte surface script dialect and its divergence from Quake, the glTF 2.0 import and

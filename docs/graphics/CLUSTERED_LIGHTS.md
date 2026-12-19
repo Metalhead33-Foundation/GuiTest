@@ -1,4 +1,4 @@
-# Clustered light assignment {#doc_clustered_lights}
+# Clustered lights {#doc_clustered_lights}
 
 *Projecting light volumes into a cluster grid, on the CPU and on the GPU*
 

@@ -435,7 +435,7 @@ failure this section exists to catch.
 | [`EuphEpollPoller.hpp`](../Euphemy/Platform/EuphEpollPoller.hpp) | `EpollPoller` | what is the Linux `EventPoller`? |
 | [`EuphEventLoopWakeup.hpp`](../Euphemy/Platform/EuphEventLoopWakeup.hpp) | `WakeupEvent` | what is the platform wakeup primitive? |
 | [`EuphEventPollerFactory.hpp`](../Euphemy/Platform/EuphEventPollerFactory.hpp) | `PollerBackend`, `AsyncIoBackend`, `createEventPoller`, `selectAsyncIoBackend` | which poller and async backend should this platform use? |
-| [`EuphIoUring.hpp`](../Euphemy/Platform/EuphIoUring.hpp) | `IoUring`, `IoUringOptions`, `FutexDomain` | what wraps io_uring? (the module README and `docs/PLATFORM.md` say what it covers) |
+| [`EuphIoUring.hpp`](../Euphemy/Platform/EuphIoUring.hpp) | `IoUring`, `IoUringOptions`, `FutexDomain` | what wraps io_uring? (the module README and `docs/networking/PLATFORM.md` say what it covers) |
 | [`EuphIocp.hpp`](../Euphemy/Platform/EuphIocp.hpp) | `Iocp`, `IocpCompletion` | what wraps Windows I/O completion ports? |
 | [`EuphKqueuePoller.hpp`](../Euphemy/Platform/EuphKqueuePoller.hpp) | `KqueuePoller` | what is the BSD/macOS `EventPoller`? |
 | [`EuphSelectPoller.hpp`](../Euphemy/Platform/EuphSelectPoller.hpp) | `SelectPoller` | what is the portable `select(2)` floor? |
