@@ -458,7 +458,9 @@ and any further filter/bias selection remain measured work, not assumptions.
   screen-space trace, local thickness/volume integration, refraction and parallax/POM; it is
   not a general scene ray tracer, a BVH traversal, secondary visibility or a hardware ray
   pipeline. See [`MATERIALS.md`](MATERIALS.md) §5.1 for the glTF transmission/volume/dispersion
-  mapping onto this policy.
+  mapping onto this policy. Straight planar mirrors - the one case screen space cannot answer,
+  because the mirror reflects the viewer - have their own plan in @ref doc_mirrors (a reflected
+  camera and a clip plane, still without ray tracing).
 
 ### 5.5 Global illumination
 

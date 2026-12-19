@@ -693,7 +693,8 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
    (the first `MaterialUniformSlotCount = 20` are the forward-pass uniform slots), name tables and
    `textureSlotChannelContract()`, kept in sync with the forward-pass binding slots. Per-slot
    `KHR_texture_transform` affine maps and `texCoord` set selection are carried in
-   `MaterialSurfaceUniforms`; `detail` (slot 19) is bound at sampled-texture slot 30 and its
+   `MaterialSurfaceUniforms`; `detail` (slot 19) is bound at sampled-texture slot 30 (what the
+   slots cost and which channels may share a texture is @ref doc_texture_slots) and its
    strength/scale travel in `MaterialSurfaceUniforms::detail` (`x`/`y`), blended by
    `lambert.frag.hlsl` with the same formula as `Lotte::Material::blendDetail`.
 2. **Texture authoring directives.** A `textureSlot <slot> { ... }` block binds a path,

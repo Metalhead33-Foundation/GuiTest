@@ -1,0 +1,213 @@
+# Planar mirrors {#doc_mirrors}
+
+*Straight mirrors: a reflected camera, a clip plane, and the pieces already in the tree*
+
+Status: plan note (revision 1 — 2026-12-19). Documentation only — nothing in §3 is
+implemented beyond what §2 lists as existing. It answers one question: **how a straight
+mirror — one that reflects the viewer and the world behind the camera — is produced without
+ray tracing**, and which seams own each part. Audience: whoever records the mirror passes in
+a host, and whoever extends `Gfx::ForwardPass`.
+
+## 1. Why screen space cannot answer this
+
+SSR/SSPR (`Shaders/ssr.frag.hlsl`, `marchScreenSpaceReflection`) marches a reflected ray
+against the opaque depth buffer *on screen*. Two things are outside that buffer:
+
+- **the viewer.** A mirror facing the camera reflects the camera — the player's body, the
+  first-person weapon, everything standing behind the eye. None of it is on screen when the
+  mirror fragment is shaded;
+- **anything off-screen** — a wider field of view, a different viewpoint, an occluder's far
+  side.
+
+The screen-space hit therefore falls back to the environment cube or the entry colour for
+exactly the geometry a straight mirror exists to show. The roadmap records the boundary in
+`RENDERING_ROADMAP.md` §5.4 ("screen-space effects cannot see off-screen geometry or the
+back of an occluder ... not a claim of a dynamic reflection probe").
+
+Without tracing rays, the only mechanism that shows the viewer is a **second view of the
+scene from the mirrored camera**: the planar reflection. The reflection of a planar mirror is
+an exact, closed-form transform — reflect the camera across the mirror plane, render the
+scene from there, clip at the mirror's plane — so it shows everything in front of the mirror
+including the viewer, at the cost of one scene pass per visible mirror level.
+
+## 2. What already exists
+
+The tree carries every piece the plan needs *except the recording*:
+
+| Piece | Where | What it provides |
+|---|---|---|
+| Mirror camera | `GFX/LteReflection.hpp` | `PlanarReflection`, `planarReflection(camera, planePoint, planeNormal)`: plane `(n, d)`, world mirror matrix, `virtualView`, `virtualProjection`, `virtualViewProjection`, `virtualEye`, `virtualForward` |
+| Mirror surfaces | `Material/LteMaterialModel.hpp` | `SurfaceFlag::Portal` (`1u << 15`) and `SurfaceFlag::Mirror` (`1u << 16`), parsed from a `.lss` surface script as `portal` / `mirror` |
+| Material to quad | `GFX/LtePortalConsumer.hpp` | `isMirrorSurface()`, `portalSurfaceFromMaterial(material, modelMatrix, halfExtent)` returns a `PortalSurface` whose `kind` is `Mirror` when the flag is set |
+| Child views | `GFX/LteReflection.hpp` | `buildPortalViews(camera, portals, {maxDepth})` returns `PortalChildView` records: `viewProjection` (parent * mirror), `clipPlane` (kept side = the parent eye's side), `eye`, `depth`, `parent`, `portal`; an ancestor list stops a mirror reflecting itself forever |
+| Targets | `GFX/LteReflection.hpp` | `PortalViewTargets::create(factory, width, height, levels)`: one `RGBA16F` colour-plus-depth target per view depth, `colorImage(level)` |
+| Binding | `GFX/LtePortalConsumer.hpp` | `PortalConsumerBinding` and `bindPortalConsumers()`: material to `targetLevel`, `viewProjection`, `colourTarget` |
+| Forward sampling | `GFX/LteForwardPass.cpp`, `Shaders/lambert.frag.hlsl` | sampled-texture slot 32 is the portal/mirror target (`textures.portal`, white fallback); `materialSurface.portal.x` enables the branch and `.y`/`.z` carry `1/width`, `1/height`; the fragment samples the target at its own screen position and replaces the surface colour |
+| Tests | `UnitTests` | `[reflection][planar]`, `[portal][mirror]`, `[portal][teleport][targets]`, `[portal][material]`, `[portal][consumer][forward]` |
+
+So the *math* (the reflected camera), the *description* (a flagged mirror quad), the *views*
+(recursive and clipped) and the *sampling* (a per-draw screen-space target on the mirror
+surface) exist and are CPU-tested. What is missing is the recording: nobody renders a scene
+into `PortalViewTargets` yet, the Sandbox never sets `textures.portal`, and the shader's
+portal branch has never been exercised on a GPU. This matches the open item the roadmap
+lists for §5.10: "per-view scene culling and recording the child passes into the targets".
+
+## 3. The shape of the plan
+
+### 3.1 Three steps per frame
+
+1. **Collect.** Every draw whose material carries `SurfaceFlag::Mirror` becomes a
+   `PortalSurface` — `portalSurfaceFromMaterial` builds it from the model matrix (local `+Z`
+   is the mirror normal, the translation is the centre) and the quad's half-extent.
+2. **Plan.** One `buildPortalViews(camera, portals, {maxDepth})` call returns the child views
+   breadth-first: depth 0 is the mirror seen directly from the camera, depth 1 is a mirror
+   seen *inside* a mirror, and so on. Each view carries the `viewProjection` to render with
+   and the `clipPlane` to clip against.
+3. **Record and bind.** For every view at depth `d`, render the opaque scene (the same
+   forward pass and the same MRT) with the child `viewProjection` into
+   `PortalViewTargets::target(d)`, clipped at the view's `clipPlane`. In the main pass, give
+   each mirror draw `textures.portal = targets.colorImage(level)` from its
+   `PortalConsumerBinding::targetLevel`.
+
+The main pass needs no new shader branch: the mirror is an ordinary material draw, and the
+portal branch already replaces its colour with the sampled target.
+
+### 3.2 The clip plane is the one real decision
+
+Everything on the parent eye's side of the mirror plane must not be drawn into the
+reflection: the mirror surface itself, and any geometry between the mirror and the eye.
+
+- **Recommended: an oblique near plane.** Fold the `clipPlane` into the child view's
+  projection by replacing the near row with the plane's clip-space form (the classic
+  Lengyel construction). It is CPU-only — nothing new in the HAL, no shader change — and it
+  keeps the depth buffer ordering the remaining geometry correctly. The cost is depth
+  precision *inside* the reflection, which only the reflection pass itself reads.
+- **Alternative: a clip distance.** Write the plane to `SV_ClipDistance` / `gl_ClipDistance`
+  in the vertex stage. It composes cleanly with several planes, but needs a clip-plane channel
+  in the HAL and a vertex-shader variant, and the reflection's own depth is the thing it
+  would degrade.
+- **Not an option: clearing the occluded region.** It only works for the mirror's own quad,
+  never for geometry that straddles the plane.
+
+### 3.3 The winding flips with a reflection
+
+The mirror matrix has determinant `-1`, so a child view rendered with
+`viewProjection * mirror` sees every triangle with its winding reversed. The child pass must
+declare the **opposite** front face — `conventions().frontFace(Kld::FrontFace::Clockwise)`
+where the main pass declares `CounterClockwise` — or draw two-sided. Because a front-face
+declaration now means the same thing on all five backends (`GFX/LteClipSpaceConventions.hpp`),
+one flipped declaration covers OpenGL, OpenGL ES, Vulkan and both Direct3D backends. Getting
+this wrong is invisible on a flat matte mirror and turns a thin two-sided mesh inside out.
+
+### 3.4 Two conventions the screen-space sampling still owes
+
+`lambert.frag.hlsl` samples the portal target at `input.position.xy * materialSurface.portal.yz`:
+the fragment's own pixel over the target size. That is exactly the planar-reflection answer,
+because the child view's projection maps the mirror plane to the same pixels. Two details are
+still open and both fit in fields that already exist:
+
+- **Origin.** `input.position.xy` is `SV_Position`: top-left on Vulkan and Direct3D,
+  **bottom-left** (`gl_FragCoord`) on OpenGL. The uv needs the same y-up-flag flip the
+  depth-reconstructing post passes do (`texelSize.z` there, `skyParameters.y` on the skybox).
+  `materialSurface.portal.w` is reserved and can carry the flag without touching the block's
+  848-byte layout.
+- **Sampler.** The branch samples with `materialSampler` (linear mipmap and repeat). A
+  reflection target wants clamp-to-edge and no mip chain — a dedicated clamp sampler in the
+  binding table, or a one-level target, is the cheap answer.
+
+### 3.5 Resolution, recursion and budget
+
+- **Resolution.** `PortalViewTargets` takes its own extent. A mirror is usually a fraction of
+  the screen; half resolution per level is the plan's default, and it halves the fill cost of
+  the extra scene pass.
+- **Recursion.** `PortalViewSettings::maxDepth` defaults to 3. Depth 0 covers a mirror facing
+  the camera; depth 1 pays one more scene pass per reflecting mirror; depth 2 and beyond exist
+  for a corridor of facing mirrors and belong to per-scene authoring, not to the default.
+- **Budget.** A frame with `k` visible child views costs `k + 1` scene renders. A host that
+  wants a hard bound should cap the mirrors entered at depth 0 (nearest or largest on
+  screen), not the depth.
+- **What is shared.** Shadow maps, the environment cube and the cluster light map are
+  view-independent and are reused untouched. A mirror view does not need its own SSAO,
+  transmission resolve or temporal AA history: those are screen-space passes over the main
+  view.
+
+### 3.6 Where the passes sit, and what they must not see
+
+- The mirror passes render the **opaque** scene into the portal target and must not recurse
+  into the post chain: the reflection is sampled linearly by the mirror surface and goes
+  through the main frame's own bloom, tonemap, AA and grading exactly once.
+- A mirror surface is drawn twice: in a child view (reflecting *another* mirror) and in the
+  main pass. The ancestor exclusion in `buildPortalViews` already bounds recursion and
+  removes the mirror's own entry.
+- **SSR and planar mirrors are alternatives for one surface, not layers.** The portal branch
+  replaces the surface colour, so a mirror does not also run the SSR march. A mirror with no
+  child view (off-screen, or beyond the depth budget) should fall back to the SSR result or
+  the environment cube instead of the white placeholder — a branch choice, not a new pass.
+- **Transmission** is a screen-space refraction over the main view and is unaffected. A
+  transmissive surface seen *in* a mirror appears only if the child view runs its own
+  resolve; it does not, and that limit belongs in the material notes rather than in a
+  workaround.
+
+### 3.7 What the plan explicitly does not do
+
+- **No ray tracing** (`RENDERING_ROADMAP.md` §8): no BVH, no secondary rays, no hardware ray
+  pipeline.
+- **No curved mirrors.** A non-planar reflective surface stays SSR plus the environment
+  cube; planar reflection is a property of a plane.
+- **No dynamic reflection probes** for non-planar environments — a separate question (a
+  captured cube per probe volume) with its own note.
+- **No blurred planar reflection** in the first cut: the child target is one mip, sampled
+  linearly. A rough mirror would need a blurred copy (@ref doc_blur is the family) and a
+  roughness-to-mip mapping.
+
+## 4. Work list
+
+| # | Item | Seam | What would pin it |
+|---|---|---|---|
+| 1 | Oblique near-plane projection from `PortalChildView::clipPlane` | `GFX/LteReflection.hpp` | a CPU case: a point behind the plane is outside the clip volume, a point in front is inside |
+| 2 | Child-view recording: traverse the scene per view, cull against the child `viewProjection`, draw into `PortalViewTargets::target(depth)` with the winding flipped | host (`Sandbox/GltfSceneView.cpp`) and `Gfx::ForwardPass` | a GPU seam: the mirror quad's target colour equals the scene rendered from the mirrored camera |
+| 3 | Bind `textures.portal` per mirror draw from `PortalConsumerBinding::colourTarget`; the `portal.y/z` scale is already set by `ForwardPass::record` | `Gfx::ForwardPass` | `[portal][consumer][forward]` records the binding today; the GPU half needs a captured frame |
+| 4 | `portal.w` y-up flag and a clamp sampler for the portal branch | `Shaders/lambert.frag.hlsl`, `LteForwardPass.cpp` | the GL/Vulkan capture pair that pins the screen-space passes |
+| 5 | Host mirror budget: visible mirrors at depth 0, half resolution, fallback to SSR or the environment on bail | host | a `--headless` capture with two facing mirrors |
+| 6 | Document the `mirror` / `portal` surface flags in the `.lss` surface-script notes | `docs/graphics/MATERIALS.md` | the surface-script reference matrix in `MATERIALS.md` |
+
+Items 1, 3, 4 and 6 are small. Item 2 is the plan's real work; item 5 is a policy choice
+that belongs to whoever owns the frame budget.
+
+## 5. Alternatives considered and refused
+
+| Alternative | Why not |
+|---|---|
+| Screen-space reflection only (today's `ssr.frag.hlsl`) | It cannot see the viewer or anything off-screen — the case a straight mirror exists for |
+| Ray tracing / path tracing | Ruled out by the roadmap §8: no hardware ray pipeline and no BVH |
+| Cube-map capture per mirror at load time | Static; a mirror that shows the viewer needs a per-frame view, and a cube per mirror is six passes instead of one |
+| A second, mirrored copy of the scene geometry | Doubles every mirror's geometry and breaks for dynamic objects; the reflected camera is one matrix |
+| A per-mirror projection matrix in the material block instead of a screen-space uv | More uniform data per mirror draw; the child view shares the parent's pixel grid, so the screen uv is free |
+
+## 6. References
+
+- `GFX/LteReflection.hpp` / `.cpp` - `PlanarReflection`, `PortalSurface`, `PortalChildView`,
+  `buildPortalViews`, `PortalViewTargets`, `marchScreenSpaceReflection`,
+  `ScreenSpaceReflectionPass`.
+- `GFX/LtePortalConsumer.hpp` / `.cpp` - `isMirrorSurface`, `portalSurfaceFromMaterial`,
+  `PortalConsumerBinding`, `bindPortalConsumers`.
+- `GFX/LteForwardPass.hpp` / `.cpp` - `MaterialTextureHandles::portal`, the `portal.y/z` scale
+  the pass writes, and sampled-texture slot 32.
+- `Shaders/lambert.frag.hlsl` - the `materialSurface.portal.x` branch and the screen-space
+  sample.
+- `GFX/LteClipSpaceConventions.hpp` - the front-face declaration that the mirrored view flips.
+- `Material/LteMaterialModel.hpp` - `SurfaceFlag::Mirror`, `SurfaceFlag::Portal`.
+- [`RENDERING_ROADMAP.md`](RENDERING_ROADMAP.md) - §5.4 (reflections and the screen-space
+  boundary), the portals-and-mirrors rows of the status tables (what is Partial and what is
+  open), §8 (ray tracing refused).
+- [`SHADERS.md`](SHADERS.md) - the fullscreen-pass and y-flip conventions that §3.4 reuses.
+- [`MATERIALS.md`](MATERIALS.md) - the material model and the `.lss` surface script.
+- `UnitTests/tests/graphics/ReflectionTests.cpp`, `UnitTests/tests/graphics/RendererGeometryTests.cpp`,
+  `UnitTests/tests/EngineServicesTests.cpp`, `UnitTests/tests/RendererAdvancedTests.cpp` -
+  the `[reflection][planar]` and `[portal]` tests named in §2.
+- Lengyel, *Oblique View Frustum Depth Projection and Clipping* - the near-plane construction
+  §3.2 recommends.
+
+
+
+

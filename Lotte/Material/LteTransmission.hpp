@@ -135,6 +135,12 @@ struct RefractionFrame {
 			result.uv = uv;
 			result.travelled = distance / travel;
 			result.colour = frame.colourAt(uv);
+			// The first background the ray reaches is what is seen through the surface. Keeping
+			// the furthest accepted sample instead let a `thickness` that is large against the
+			// screen (KHR_materials_volume is in scene units: ABeautifulGame's orb declares
+			// 0.22 around a 0.022-wide ball) carry the sample to the far side of the frame, which
+			// is what turned a glass ball's refraction into an upside-down copy of the picture.
+			break;
 		}
 	}
 	if (!result.hit)

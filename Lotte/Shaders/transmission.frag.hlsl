@@ -85,6 +85,13 @@ TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld
             result.colour = opaqueColor.SampleLevel(resolveSampler,
                 sampleUvOf(sampleTopLeft), 0).rgb;
             result.travelled = distance / max(thickness, 1e-4);
+            // The *first* background the ray reaches is what is seen through the surface; the
+            // loop used to keep overwriting the colour with every later step, so the last and
+            // furthest sample won. `thickness` is a scene-unit length: the ABeautifulGame pawn
+            // orbs declare 0.22 around a 0.022-wide ball, which projects to more than a fifth of
+            // the frame per step - so "the last sample" was the opposite side of the screen and
+            // the orb showed an upside-down jumble of the frame instead of what lies behind it.
+            break;
         }
     }
     return result;

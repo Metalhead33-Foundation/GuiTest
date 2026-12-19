@@ -2,7 +2,7 @@
 
 *The Kaldi walkthrough, the shader pipeline, and the passes a renderer is built on*
 
-Status: index (revision 16 — 2026-12-19). Fifteen notes cover the graphics stack; the API
+Status: index (revision 17 — 2026-12-19). Seventeen notes cover the graphics stack; the API
 itself is in the headers and in the [`Kaldi`](../modules/index.md) and
 [`Lotte`](../modules/index.md) module pages. Start with the Kaldi tutorial.
 
@@ -18,9 +18,11 @@ itself is in the headers and in the [`Kaldi`](../modules/index.md) and
 | \subpage doc_culling | Bounds in Elvavena, the frustum planes and their depth convention, the ADL culler seam, and the two occlusion sources behind one gate. |
 | \subpage doc_frame_graph | What a frame graph is (and why it is not a scene graph), the linear scheduler that proves ordering, and what is deferred on purpose. |
 | \subpage doc_materials | One material *and mesh* pipeline with three border dialects — glTF 2.0, Assimp and the Quake-style `.lss` surface script — its nine-example surface-script tutorial, and the divergences each records. |
+| \subpage doc_texture_slots | What the forward shader's 29 sampled-texture slots cost, which channels may share a texture, and the über-shader versus graph-assembled permutations. |
 | \subpage doc_blur | The blur family and the ping-pong buffer every multi-pass effect needs: the box/Gaussian relation, Kawase downsampling and the bokeh exception. |
 | \subpage doc_texture_compression | Block-compressed formats from table to upload: the BCn/ETC/ASTC table, the DDS/PKM/KTX readers, and the per-API coverage matrix. |
 | \subpage doc_rendering_roadmap | What the renderer still needs, in the order it can be built, with the seam each family owns and the test that pins it. |
+| \subpage doc_mirrors | Straight planar mirrors without ray tracing: the reflected camera, the clip plane, the winding flip, and the pieces already in the tree. |
 | \subpage doc_direct3d_native | Running the D3D11 and D3D12 backends on a Linux host through DXVK Native and vkd3d-proton. |
 | \subpage doc_backend_matrix | Which HAL command works on which of the five backends, what refuses it, and what proves each "yes". |
 

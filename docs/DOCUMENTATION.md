@@ -341,7 +341,7 @@ what a flat tree is. The hierarchy is therefore built by six index pages:
 | Index page | Id | Children |
 |---|---|---|
 | [`index.md`](index.md) | `docs_index` | The five folder nodes plus the five notes that live in `docs/` (`ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
-| [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The fifteen graphics notes |
+| [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The seventeen graphics notes |
 | [`gui/index.md`](gui/index.md) | `docs_gui_index` | The four GUI notes |
 | [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the seventeen `<Module>/README.md` files |
 | [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note and the platform I/O note |
@@ -365,7 +365,7 @@ MhLib                     (README.md, the main page)
     ├── Graphics          (docs/graphics/index.md)
     │   ├── Using Kaldi
     │   ├── Shader pipeline
-    │   └── …             (fifteen notes in all)
+    │   └── …             (seventeen notes in all)
     ├── GUI               (docs/gui/index.md)
     │   ├── GUI tutorial
     │   ├── Control model
