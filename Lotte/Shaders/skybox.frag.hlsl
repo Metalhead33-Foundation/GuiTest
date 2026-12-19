@@ -8,9 +8,9 @@
 [[vk::binding(0, 1)]] SamplerState skySampler : register(s0);
 [[vk::binding(1, 1)]] SamplerState atmosphereSampler : register(s1);
 
-cbuffer SkyConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer SkyConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
-    float4 skyParameters;        // x intensity, yzw padding
+    float4 skyParameters;        // x intensity, y y-up flag (1 on OpenGL, 0 on Vulkan), zw padding
     float4 atmosphereParameters; // x enabled, yzw sun direction
 };
 
@@ -26,10 +26,12 @@ float3 srgbToLinear(float3 value) {
 }
 
 float4 main(VsOutput input) : SV_Target {
-    // The fullscreen vertex writes canonical clip space (+y up) and its uv has (0,0) at
-    // top-left, so this is the matching NDC coordinate. A y-down backend mirrors the projection
-    // and the triangle together, so the ray still agrees with the camera.
-    const float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
+    // The fullscreen vertex writes canonical clip space (+y up) without a backend rewrite, so the
+    // attribute uv counts up from the bottom on a y-down backend. `skyParameters.y` is the y-up
+    // flag: flipping into a top-left uv there keeps the view ray pointing up - without it the
+    // Vulkan sky samples the cube's lower hemisphere and comes out black.
+    const float2 uv = skyParameters.y > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     // The engine uses a zero-to-one depth range: near plane is clip z = 0, far plane z = 1.
     const float4 nearPoint = mul(inverseViewProjection, float4(ndc, 0.0, 1.0));
     const float4 farPoint = mul(inverseViewProjection, float4(ndc, 1.0, 1.0));

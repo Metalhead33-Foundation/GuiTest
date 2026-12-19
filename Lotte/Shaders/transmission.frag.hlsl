@@ -13,7 +13,7 @@
 [[vk::binding(6, 0)]] Texture2D<float4> volumeData : register(t6);
 [[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
 
-[[vk::binding(0, 0)]] cbuffer TransmissionConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer TransmissionConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     column_major float4x4 viewProjection;
     float4 cameraPosition;
@@ -88,7 +88,10 @@ TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld
 }
 
 float4 main(VsOutput input) : SV_Target {
-    const float2 entryUv = input.uv;
+    // `texelSize.z` is the y-up flag: on a y-down backend the fullscreen triangle's attribute uv
+    // counts up from the bottom, so it is flipped into the top-left uv `worldAt` and `sampleUvOf`
+    // expect; the texel read flips the other way round inside `sampleUvOf`.
+    const float2 entryUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
     const float2 entrySampleUv = sampleUvOf(entryUv);
     const float4 opaqueAtEntry = opaqueColor.SampleLevel(resolveSampler, entrySampleUv, 0);
     const float entrySurfaceDepth = surfaceDepth.SampleLevel(resolveSampler, entrySampleUv, 0);

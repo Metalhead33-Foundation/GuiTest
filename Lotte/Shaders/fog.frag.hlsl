@@ -3,7 +3,7 @@
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(0, 1)]] SamplerState fogSampler : register(s0);
 
-[[vk::binding(0, 0)]] cbuffer FogConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer FogConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     float4 cameraPosition;
     float4 parameters;    // x density, y anisotropy, z max distance
@@ -25,11 +25,15 @@ float henyeyGreenstein(float cosTheta, float anisotropy) {
 }
 
 float4 main(VsOutput input) : SV_Target {
+    // `texelSize.z` is the y-up flag: on a y-down backend the fullscreen triangle's attribute uv
+    // counts up from the bottom and has to be flipped into the top-left uv the world
+    // reconstruction below assumes. The texel read then flips the other way round.
+    const float2 topLeftUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
     const float2 sampleUv = texelSize.z > 0.5
-        ? float2(input.uv.x, 1.0 - input.uv.y) : input.uv;
+        ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
     const float3 colour = sceneColour.SampleLevel(fogSampler, sampleUv, 0).rgb;
     const float depth = sceneDepth.SampleLevel(fogSampler, sampleUv, 0);
-    const float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
+    const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
     const float4 clip = float4(ndc, depth, 1.0);
     const float4 world = mul(inverseViewProjection, clip);
     const float3 worldPosition = world.xyz / max(world.w, 1e-6);

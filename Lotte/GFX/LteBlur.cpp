@@ -159,7 +159,7 @@ BlurPass BlurPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.horizontalData_->sigma = effectiveSigma(settings);
 	pass.horizontalData_->kind = settings.kind == BlurKind::Gaussian ? 1.0f : 0.0f;
 	pass.horizontalData_->direction = 0.0f;
-	pass.horizontalData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.horizontalData_->flipV = 1.0f;
 	pass.verticalData_ = std::make_shared<Uniforms>(*pass.horizontalData_);
 	pass.verticalData_->direction = 1.0f;
 	pass.horizontalUniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),

@@ -159,6 +159,22 @@ static_assert(sizeof(MaterialSurfaceUniforms) == 848,
 			  "MaterialSurfaceUniforms must stay one 848-byte std140 uniform block");
 
 /**
+ * @brief Sampled-texture slots the forward shader declares, one per bound texture.
+ *
+ * A GL fragment stage has `GL_MAX_TEXTURE_IMAGE_UNITS` sampler units - 32 on every profile this
+ * tree targets and the hard ceiling of NVidia's driver - and the SPIR-V -> GLSL translation
+ * turns every statically used image into one combined sampler, so the number of declared
+ * slots *is* the number of samplers. The pass therefore declares
+ * `ForwardPassSampledTextureSlotCount` slots and the layout's `static_assert` plus
+ * `UnitTests '[forwardpass]'` keep the table from outgrowing
+ * `ForwardPassSampledTextureSlotLimit`. The six point-shadow faces were folded into one atlas
+ * (`Gfx::PointShadowAtlasColumns` x `Gfx::PointShadowAtlasRows`) for exactly this reason.
+ */
+inline constexpr std::uint32_t ForwardPassSampledTextureSlotLimit = 32;
+/// @brief Rows of the pass's sampled-texture table: 0..11 and 17..33 of the shader's slots.
+inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 29;
+
+/**
  * @brief Packs a material's core surface fields into the forward shader's factor block.
  * @param material Material description to pack.
  * @return The uniform values, including the derived feature mask.
@@ -377,15 +393,15 @@ public:
 	void setEnvironmentTexture(Kld::HandleId texture) noexcept { environmentTexture_ = texture; }
 
 	/**
-	 * @brief Selects the six depth images of the first point light's cube shadow.
+	 * @brief Selects the depth image of the first point light's cube shadow atlas.
 	 *
-	 * Faces are in +X, -X, +Y, -Y, +Z, -Z order and bind at sampled-texture slots 11..16.
-	 * Zero entries bind the pass's fully-lit fallback.
+	 * The six faces (+X, -X, +Y, -Y, +Z, -Z) live as tiles of one 2D depth target at sampled
+	 * texture slot 11, `Gfx::PointShadowAtlasColumns` by `Gfx::PointShadowAtlasRows` tiles
+	 * row-major from the target's top-left (`Gfx::pointShadowAtlasTile`). One binding instead
+	 * of six is what keeps the fragment stage inside the 32-sampler limit. `0` binds the
+	 * pass's fully-lit fallback.
 	 */
-	void setPointShadowTextures(const std::array<Kld::HandleId, 6>& textures) noexcept
-	{
-		pointShadowTextures_ = textures;
-	}
+	void setPointShadowAtlas(Kld::HandleId atlas) noexcept { pointShadowAtlas_ = atlas; }
 
 	/**
 	 * @brief Uploads the punctual-light block used by subsequent draws.
@@ -645,8 +661,8 @@ private:
 	Kld::HandleId spotShadowTexture_ = 0;
 	/// @brief Environment cubemap for sky IBL, or 0 for the black fallback cube.
 	Kld::HandleId environmentTexture_ = 0;
-	/// @brief Six point-shadow depth images; zero entries use the fully-lit fallback.
-	std::array<Kld::HandleId, 6> pointShadowTextures_ {};
+	/// @brief Point-shadow face atlas depth image, or 0 for the fully-lit fallback.
+	Kld::HandleId pointShadowAtlas_ = 0;
 	Sampler environmentSampler_;
 	Texture environmentFallback_;
 	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.

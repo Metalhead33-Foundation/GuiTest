@@ -3,7 +3,7 @@
 [[vk::binding(1, 0)]] Texture2D<float4> velocityTexture : register(t1);
 [[vk::binding(0, 1)]] SamplerState blurSampler : register(s0);
 
-cbuffer MotionBlurConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer MotionBlurConstants : register(b0) {
     float4 parameters; // x scale, y maxVelocityPixels, z samples, w flipV
     float4 texelSize;  // x/y one texel, z/w reserved
 };

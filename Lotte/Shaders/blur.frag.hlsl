@@ -6,7 +6,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> colourTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState blurSampler : register(s0);
 
-cbuffer BlurConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer BlurConstants : register(b0) {
     float2 texelSize;
     float radius;
     float sigma;

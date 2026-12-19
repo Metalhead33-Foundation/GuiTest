@@ -1,5 +1,5 @@
 // Mesh-decal vertex stage: transforms a clipped world-space decal triangle and passes its UV.
-[[vk::binding(0, 0)]] cbuffer DecalMeshConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer DecalMeshConstants : register(b0) {
     column_major float4x4 viewProjection;
     float4 parameters; // x opacity, y/z/w reserved
 };

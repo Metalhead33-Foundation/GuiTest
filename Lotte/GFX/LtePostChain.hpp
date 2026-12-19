@@ -373,7 +373,7 @@ private:
 		glm::fvec2 texelSize { 1.0f, 1.0f };   ///< One texel of the source.
 		float threshold = 0.1f;                ///< Flat-neighbourhood cutoff.
 		float maxBlend = 0.5f;                 ///< Largest blend applied.
-		float flipV = 0.0f;                    ///< 1 on a y-down backend.
+		float flipV = 0.0f;                    ///< 1 flips the sampled v (the resolve always does).
 		float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Keeps the block 32 bytes.
 	};
 	static_assert(sizeof(Uniforms) == 32, "the AA block must stay one 32-byte uniform block");
@@ -473,7 +473,7 @@ private:
 		float threshold = 0.1f;                ///< Relative luma threshold.
 		float thresholdMin = 0.0312f;          ///< Absolute luma floor.
 		float maxBlend = 0.5f;                 ///< Largest blend applied.
-		float flipV = 0.0f;                    ///< 1 on a y-down backend.
+		float flipV = 0.0f;                    ///< 1 flips the sampled v (the resolve always does).
 		float padding[2] { 0.0f, 0.0f };       ///< Keeps the block 32 bytes.
 	};
 	static_assert(sizeof(Uniforms) == 32, "the FXAA block must stay one 32-byte uniform block");

@@ -6,7 +6,7 @@
 [[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
 [[vk::binding(0, 1)]] SamplerState ssrSampler : register(s0);
 
-[[vk::binding(0, 0)]] cbuffer SsrConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer SsrConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     column_major float4x4 viewProjection;
     float4 cameraPosition;
@@ -31,7 +31,7 @@ float3 worldAt(float2 topLeftUv, float depth) {
 }
 
 float4 main(VsOutput input) : SV_Target {
-    const float2 entryUv = input.uv;
+    const float2 entryUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
     const float entryDepth = sceneDepth.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0);
     const float3 entry = sceneColour.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0).rgb;
     if (entryDepth >= 0.999999) {

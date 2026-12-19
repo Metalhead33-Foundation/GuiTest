@@ -1,6 +1,6 @@
 // Bezier domain (tess-evaluation) stage: evaluates the bicubic patch with the same Bernstein
 // basis as `Gfx::evaluateBezierPatch` and writes world position, normal and (u, v).
-[[vk::binding(0, 0)]] cbuffer BezierConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer BezierConstants : register(b0) {
     column_major float4x4 viewProjection;
     float4 tessellation;
 };

@@ -8,7 +8,7 @@
 [[vk::binding(1, 0)]] Texture2D<float4> accumulatedTexture : register(t1);
 [[vk::binding(0, 1)]] SamplerState bloomSampler : register(s0);
 
-cbuffer BloomConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer BloomConstants : register(b0) {
     float2 texelSize;
     float threshold;
     float softKnee;
@@ -24,7 +24,10 @@ struct VsOutput {
 };
 
 float4 main(VsOutput input) : SV_Target {
-    const float3 current = levelTexture.SampleLevel(bloomSampler, input.uv, 0).rgb;
-    const float3 accumulated = accumulatedTexture.SampleLevel(bloomSampler, input.uv, 0).rgb;
+    // v flipped, like every fullscreen pass: the final combine is also the copy of the scene that
+    // the tonemap reads, so an unflipped sample here turned the whole frame upside down on Vulkan.
+    const float2 uv = float2(input.uv.x, 1.0 - input.uv.y);
+    const float3 current = levelTexture.SampleLevel(bloomSampler, uv, 0).rgb;
+    const float3 accumulated = accumulatedTexture.SampleLevel(bloomSampler, uv, 0).rgb;
     return float4(current * (1.0 - weight) + accumulated * weight, 1.0);
 }

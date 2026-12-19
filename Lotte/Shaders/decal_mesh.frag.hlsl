@@ -1,7 +1,7 @@
 // Mesh-decal fragment stage: samples the decal texture and scales alpha by the opacity parameter.
 [[vk::binding(0, 0)]] Texture2D<float4> decalTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState decalSampler : register(s0);
-[[vk::binding(0, 0)]] cbuffer DecalMeshConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer DecalMeshConstants : register(b0) {
     column_major float4x4 viewProjection;
     float4 parameters;
 };

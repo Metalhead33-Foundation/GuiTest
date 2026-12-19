@@ -333,10 +333,15 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
 - **Point and spot shadows** - *First spot and six-face point shadows rendered.* A spot light uses
   one perspective `SpotShadowMap` and the same depth-only `ShadowPass`; the forward shader samples
   it for the first spot light, selected by `spotShadowParameters.w`. `PointShadowMap` now builds
-  the six 90-degree face cameras, the sandbox renders the first point light's faces into six 512
-  depth targets, and the shader picks the face by the largest component of `world - lightPosition`,
-  binding the faces at slots 11..16. Remaining: per-light spot arrays (beyond the first spot),
-  cube arrays, culling the face passes by the light volume, and the quality tiers below.
+  the six 90-degree face cameras, the sandbox renders the first point light's faces into the 3x2
+  tile atlas one 1536x1024 depth target holds (`Gfx::PointShadowAtlasColumns` x
+  `PointShadowAtlasRows`, `Gfx::pointShadowAtlasTile`), and the shader picks the face by the
+  largest component of `world - lightPosition`, sampling slot 11. One binding instead of six
+  faces at slots 11..16 is what keeps the forward fragment shader inside the 32-sampler ceiling a
+  GL fragment stage enforces (`ForwardPassSampledTextureSlotCount` is 29; `lambert.frag.hlsl`
+  would otherwise declare 34 combined samplers and NVidia refuses the program with *profile
+  doesn't support more than 32 samplers*). Remaining: per-light spot arrays (beyond the first
+  spot), cube arrays, culling the face passes by the light volume, and the quality tiers below.
 - **Stencil shadow volumes** - *Deferred, kept for the era table (§6)*. `DEPTH24_STENCIL8`
   exists and `glStencilOpSeparate`-style face ops are in the HAL, so shadow volumes are
   implementable; they lose to shadow maps on fill rate once a scene has more than a couple of

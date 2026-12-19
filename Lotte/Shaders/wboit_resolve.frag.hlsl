@@ -4,7 +4,7 @@
 [[vk::binding(2, 0)]] Texture2D<float4> revealageTexture : register(t2);
 [[vk::binding(0, 1)]] SamplerState wboitSampler : register(s0);
 
-cbuffer WboitConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer WboitConstants : register(b0) {
     float flipV;
     float wboitPadding0;
     float wboitPadding1;

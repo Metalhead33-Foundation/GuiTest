@@ -644,12 +644,17 @@ private:
 	/**
 	 * @brief Allocates one descriptor set from the current frame slot's ring.
 	 *
-	 * Existing pools are tried first; when a frame needs more sets than the base
-	 * pool holds, a new pool is created from @p sizes and appended to the slot.
-	 * @p sizes is the pipeline's per-kind requirement, already widened.
+	 * Existing pools are tried first; when none of them can satisfy @p layout (a pool
+	 * created for an earlier pipeline lacks the descriptor types this one declares),
+	 * a new pool is created from @p sizes and appended to the slot. Every failure from
+	 * an existing pool is treated as "not this pool" - NVIDIA reports a pool that is
+	 * full for the layout as `VK_ERROR_OUT_OF_DEVICE_MEMORY`, not as
+	 * `VK_ERROR_OUT_OF_POOL_MEMORY`. @p sizes is the pipeline's per-kind requirement.
+	 * When the call returns `VK_NULL_HANDLE`, @p failure holds the failing `VkResult`.
 	 */
 	VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout,
-					      const std::vector<VkDescriptorPoolSize>& sizes);
+					      const std::vector<VkDescriptorPoolSize>& sizes,
+					      VkResult* failure = nullptr);
 	Kld::HalStatus prepareDraw(VkPipelineObject*& object, bool lines, bool patches = false);
 	VkStencilOpState toStencilState(const Kld::StencilFaceState& state) const;
 	VkPipelineState currentPipelineState(bool lines) const;

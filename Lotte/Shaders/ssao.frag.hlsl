@@ -12,7 +12,7 @@
 [[vk::binding(3, 0)]] Texture2D<float4> sceneAmbient : register(t3);
 [[vk::binding(0, 1)]] SamplerState aoSampler : register(s0);
 
-[[vk::binding(0, 0)]] cbuffer AoConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer AoConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     column_major float4x4 viewProjection;
     float4 parameters; // x maximum pixel radius, y strength, z world bias, w sample count
@@ -32,13 +32,18 @@ float3 worldAt(float2 topLeftUv, float depth) {
 }
 
 float4 main(VsOutput input) : SV_Target {
+    // The fullscreen triangle writes canonical (+y up) positions, so on a y-down backend the
+    // attribute uv counts up from the bottom. `texelSize.z` is the y-up flag (1 on OpenGL, 0 on
+    // Vulkan): when it is clear the attribute is flipped into the top-left uv `worldAt` and the
+    // neighbour offsets below assume. `sampleUv` then reads the matching texel.
+    const float2 topLeftUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
     const float2 sampleUv = texelSize.z > 0.5
-        ? float2(input.uv.x, 1.0 - input.uv.y) : input.uv;
+        ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
     const float centreDepth = sceneDepth.SampleLevel(aoSampler, sampleUv, 0);
     if (centreDepth >= 0.999999) {
         return float4(sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb, 1.0);
     }
-    const float3 centreWorld = worldAt(input.uv, centreDepth);
+    const float3 centreWorld = worldAt(topLeftUv, centreDepth);
     const float4 normalSample = sceneNormal.SampleLevel(aoSampler, sampleUv, 0);
     const float3 rawNormal = normalSample.rgb * 2.0 - 1.0;
     const float3 centreNormal = dot(rawNormal, rawNormal) > 1e-6
@@ -72,7 +77,7 @@ float4 main(VsOutput input) : SV_Target {
     float occlusion = 0.0;
     [loop] for (uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
         const float2 offset = offsets[sampleIndex] * texelSize.xy * pixelRadius;
-        const float2 neighbourTopLeft = input.uv + offset;
+        const float2 neighbourTopLeft = topLeftUv + offset;
         if (any(neighbourTopLeft < float2(0.0, 0.0)) || any(neighbourTopLeft > float2(1.0, 1.0))) {
             continue;
         }

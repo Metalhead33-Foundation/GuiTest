@@ -13,7 +13,7 @@
 
 [[vk::binding(0, 3)]] StructuredBuffer<float4> skinColumns : register(t0);
 
-[[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
     column_major float4x4 lightViewProjection1;

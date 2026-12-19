@@ -215,9 +215,13 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
-	// Two sampled units since the material texture step: the shadow map at slot 0 and the optional
-	// base-colour texture at slot 1 (a 1x1 white fallback when the material has none).
-	REQUIRE(op.bindingLayout->sampledTextureCount == 33);
+	// The table is one sampled slot per (image, sampler) pair the GL translation emits, and a GL
+	// fragment stage has at most 32 sampler units - which is why the six point-shadow faces are
+	// one atlas binding (slot 11) rather than six.
+	REQUIRE(op.bindingLayout->sampledTextureCount
+		== Lotte::Gfx::ForwardPassSampledTextureSlotCount);
+	REQUIRE(Lotte::Gfx::ForwardPassSampledTextureSlotCount
+		<= Lotte::Gfx::ForwardPassSampledTextureSlotLimit);
 	REQUIRE(op.bindingLayout->sampledTextures != nullptr);
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
@@ -234,25 +238,28 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 		CHECK(op.bindingLayout->sampledTextures[slot].type ==
 			Kld::TextureBindingType::Texture2D);
 	}
-	// The environment cube and its sampler, then the first point light's six cube-shadow faces.
+	// The environment cube and its sampler, then the point light's face atlas - one binding for
+	// all six faces, so slots 12..16 are not declared at all.
 	CHECK(op.bindingLayout->sampledTextures[10].slot == 10);
 	CHECK(op.bindingLayout->sampledTextures[10].type == Kld::TextureBindingType::TextureCube);
 	CHECK(op.bindingLayout->samplers[6].slot == 6);
-	for (std::uint32_t slot = 11; slot < 17; ++slot) {
-		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
-		CHECK(op.bindingLayout->sampledTextures[slot].type ==
+	CHECK(op.bindingLayout->sampledTextures[11].slot == 11);
+	CHECK(op.bindingLayout->sampledTextures[11].type == Kld::TextureBindingType::Texture2D);
+	CHECK(op.bindingLayout->sampledTextures[11].stages == Kld::ShaderStage::Fragment);
+	// The named glTF extension texture slots occupy 17..29, the detail layer binds at 30, macro at
+	// 31, portal at 32 and the parallax height field at 33 - one row per slot, index + 5.
+	CHECK(op.bindingLayout->sampledTextures[12].slot == 17);
+	for (std::uint32_t index = 12; index < 29; ++index) {
+		CHECK(op.bindingLayout->sampledTextures[index].slot == index + 5);
+		CHECK(op.bindingLayout->sampledTextures[index].type ==
 			Kld::TextureBindingType::Texture2D);
+		CHECK(op.bindingLayout->sampledTextures[index].stages ==
+			Kld::ShaderStage::Fragment);
 	}
-	// The named glTF extension texture slots occupy 17..29, and the detail layer binds at 30.
-	for (std::uint32_t slot = 17; slot < 30; ++slot) {
-		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
-		CHECK(op.bindingLayout->sampledTextures[slot].type ==
-			Kld::TextureBindingType::Texture2D);
-		CHECK(op.bindingLayout->sampledTextures[slot].stages == Kld::ShaderStage::Fragment);
-	}
-	CHECK(op.bindingLayout->sampledTextures[30].slot == 30);
-	CHECK(op.bindingLayout->sampledTextures[30].type == Kld::TextureBindingType::Texture2D);
-	CHECK(op.bindingLayout->sampledTextures[30].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->sampledTextures[25].slot == 30);
+	CHECK(op.bindingLayout->sampledTextures[26].slot == 31);
+	CHECK(op.bindingLayout->sampledTextures[27].slot == 32);
+	CHECK(op.bindingLayout->sampledTextures[28].slot == 33);
 
 	// The nearest-filter sampler the depth comparison needs.
 	const Kld::GfxOp* sampler = nullptr;
@@ -338,14 +345,10 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
-		// Environment cubemap and sampler, then the six point-shadow faces, then the cluster map.
+		// Environment cubemap and sampler, then the point-shadow face atlas (one binding for
+		// all six faces), then the cluster map.
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
-		Kld::Opcode::BindTexture,
-		Kld::Opcode::BindTexture,
-		Kld::Opcode::BindTexture,
-		Kld::Opcode::BindTexture,
-		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindUniformBuffer,

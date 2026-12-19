@@ -9,7 +9,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> levelTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState bloomSampler : register(s0);
 
-cbuffer BloomConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer BloomConstants : register(b0) {
     float2 texelSize;
     float threshold;
     float softKnee;
@@ -25,10 +25,13 @@ struct VsOutput {
 };
 
 float4 main(VsOutput input) : SV_Target {
+    // v flipped: the fullscreen triangle is canonical (+y up), so a y-down backend would
+    // otherwise mirror every level of the chain.
+    const float2 uv = float2(input.uv.x, 1.0 - input.uv.y);
     const float2 offset = texelSize * 0.5;
-    const float3 topLeft = levelTexture.SampleLevel(bloomSampler, input.uv + float2(-offset.x, -offset.y), 0).rgb;
-    const float3 topRight = levelTexture.SampleLevel(bloomSampler, input.uv + float2(offset.x, -offset.y), 0).rgb;
-    const float3 bottomLeft = levelTexture.SampleLevel(bloomSampler, input.uv + float2(-offset.x, offset.y), 0).rgb;
-    const float3 bottomRight = levelTexture.SampleLevel(bloomSampler, input.uv + float2(offset.x, offset.y), 0).rgb;
+    const float3 topLeft = levelTexture.SampleLevel(bloomSampler, uv + float2(-offset.x, -offset.y), 0).rgb;
+    const float3 topRight = levelTexture.SampleLevel(bloomSampler, uv + float2(offset.x, -offset.y), 0).rgb;
+    const float3 bottomLeft = levelTexture.SampleLevel(bloomSampler, uv + float2(-offset.x, offset.y), 0).rgb;
+    const float3 bottomRight = levelTexture.SampleLevel(bloomSampler, uv + float2(offset.x, offset.y), 0).rgb;
     return float4((topLeft + topRight + bottomLeft + bottomRight) * 0.25, 1.0);
 }

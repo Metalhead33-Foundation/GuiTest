@@ -162,6 +162,76 @@ TEST_CASE("A point shadow map writes six face cameras into the frame block",
 	CHECK(negative.w < 0.0f);
 }
 
+TEST_CASE("The point shadow face atlas tiles the six faces row-major", "[shadow][point][atlas]")
+{
+	// The forward shader samples all six faces through one binding, inside the 32-sampler ceiling
+	// of a GL fragment stage, and indexes the tiles as `(face % Columns, face / Columns)`. The
+	// tile table the depth pass renders into must agree with that formula.
+	REQUIRE(PointShadowAtlasColumns * PointShadowAtlasRows == PointShadowFaceCount);
+	const std::uint16_t tileSize = 512;
+	for (std::size_t face = 0; face < PointShadowFaceCount; ++face) {
+		const PixelRect tile = pointShadowAtlasTile(face, tileSize);
+		CHECK(tile.width == Catch::Approx(float(tileSize)));
+		CHECK(tile.height == Catch::Approx(float(tileSize)));
+		CHECK(tile.x == Catch::Approx(float(face % PointShadowAtlasColumns) * tileSize));
+		CHECK(tile.y == Catch::Approx(float(face / PointShadowAtlasColumns) * tileSize));
+		CHECK(tile.right() <= float(tileSize * PointShadowAtlasColumns));
+		CHECK(tile.bottom() <= float(tileSize * PointShadowAtlasRows));
+	}
+	// An out-of-range face or a zero tile has no rectangle.
+	CHECK(pointShadowAtlasTile(PointShadowFaceCount, tileSize).width == Catch::Approx(0.0f));
+	CHECK(pointShadowAtlasTile(0, 0).height == Catch::Approx(0.0f));
+}
+
+TEST_CASE("A tile record restricts the viewport and the scissor to the tile", "[shadow][point][atlas]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const MeshData mesh = triangle();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	const MeshDrawRange range = drawRangesOf(mesh).front();
+
+	ShadowPass pass = ShadowPass::create(factory, shadowPipeline(mesh.vertexLayout()));
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 96;
+	targetDescription.height = 64;
+	targetDescription.depth = true;
+	const RenderTarget atlas = RenderTarget::create(factory, targetDescription);
+	REQUIRE(atlas.isValid());
+
+	const PixelRect tile { 32.0f, 0.0f, 32.0f, 32.0f };
+	pass.record(atlas, tile, glm::mat4(1.0f), view, range);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTriangles);
+	REQUIRE(begin < ops.size());
+	REQUIRE(draw < ops.size());
+	// The scissor recorded *before* `BeginRenderPass` is `RenderTarget::beginPass`'s whole-target
+	// reset; the tile scope lives inside the pass, so scan forward from there.
+	std::size_t viewport = ops.size();
+	std::size_t scissor = ops.size();
+	for (std::size_t index = begin; index < draw; ++index) {
+		if (viewport == ops.size() && ops[index].opcode == Kld::Opcode::SetViewport)
+			viewport = index;
+		if (scissor == ops.size() && ops[index].opcode == Kld::Opcode::SetScissor)
+			scissor = index;
+	}
+	REQUIRE(viewport < ops.size());
+	REQUIRE(scissor < ops.size());
+	// The target is 64 rows tall and the HAL's rectangle origin is bottom-left, so the top row of
+	// tiles sits at y = 32. Viewport and scissor agree: a caster must not spill into the
+	// neighbouring faces.
+	CHECK(ops[viewport].opt.opSetViewport.x == Catch::Approx(32.0f));
+	CHECK(ops[viewport].opt.opSetViewport.y == Catch::Approx(32.0f));
+	CHECK(ops[viewport].opt.opSetViewport.width == Catch::Approx(32.0f));
+	CHECK(ops[viewport].opt.opSetViewport.height == Catch::Approx(32.0f));
+	CHECK(ops[scissor].opt.opSetScissor.x == 32);
+	CHECK(ops[scissor].opt.opSetScissor.y == 32);
+	CHECK(ops[scissor].opt.opSetScissor.width == 32u);
+	CHECK(ops[scissor].opt.opSetScissor.height == 32u);
+}
+
 TEST_CASE("A spot shadow map writes its perspective camera into the frame block", "[shadow][lotte]")
 {
 	SpotShadowMapDescription description;

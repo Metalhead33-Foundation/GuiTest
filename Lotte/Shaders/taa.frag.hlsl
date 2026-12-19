@@ -5,7 +5,7 @@
 [[vk::binding(2, 0)]] Texture2D<float> sceneDepth : register(t2);
 [[vk::binding(0, 1)]] SamplerState taaSampler : register(s0);
 
-[[vk::binding(0, 0)]] cbuffer TaaConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer TaaConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     column_major float4x4 previousViewProjection;
     float4 parameters; // x history weight, y reset
@@ -29,7 +29,11 @@ float3 worldAt(float2 topLeftUv, float depth) {
 }
 
 float4 main(VsOutput input) : SV_Target {
-    const float2 sampleUv = sampleUvOf(input.uv);
+    // `texelSize.z` is the y-up flag: on a y-down backend the fullscreen triangle's attribute uv
+    // counts up from the bottom, so it is flipped into the top-left uv `worldAt` and `sampleUvOf`
+    // expect.
+    const float2 topLeftUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 sampleUv = sampleUvOf(topLeftUv);
     const float3 current = currentColor.SampleLevel(taaSampler, sampleUv, 0).rgb;
     if (parameters.y > 0.5) {
         return float4(current, 1.0);
@@ -49,7 +53,7 @@ float4 main(VsOutput input) : SV_Target {
     const float depth = sceneDepth.SampleLevel(taaSampler, sampleUv, 0);
     float3 history = current;
     if (depth < 1.0) {
-        const float3 world = worldAt(input.uv, depth);
+        const float3 world = worldAt(topLeftUv, depth);
         const float4 previousClip = mul(previousViewProjection, float4(world, 1.0));
         if (previousClip.w > 1e-5) {
             const float3 ndc = previousClip.xyz / previousClip.w;

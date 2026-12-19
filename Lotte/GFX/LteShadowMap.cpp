@@ -257,6 +257,20 @@ void PointShadowMap::configure(const PointShadowMapDescription& description)
 	valid_ = true;
 }
 
+PixelRect pointShadowAtlasTile(std::size_t face, std::uint16_t tileSize) noexcept
+{
+	if (face >= PointShadowFaceCount || tileSize == 0) {
+		return PixelRect {};
+	}
+	// Row-major from the atlas's top-left cell: the forward shader indexes the same cell as
+	// `(face % Columns, face / Columns)`.
+	const std::size_t column = face % PointShadowAtlasColumns;
+	const std::size_t row = face / PointShadowAtlasColumns;
+	const float edge = static_cast<float>(tileSize);
+	return PixelRect { static_cast<float>(column) * edge, static_cast<float>(row) * edge,
+			   edge, edge };
+}
+
 void PointShadowMap::applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept
 {
 	frame.pointViewProjection = viewProjections;
@@ -356,9 +370,17 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 	recordInternal(target, lightViewProjection, mesh, range, &palette, options);
 }
 
+void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
+						const glm::mat4& lightViewProjection, const MeshView& mesh,
+						const MeshDrawRange& range, const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile);
+}
+
 void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 						const MeshView& mesh, const MeshDrawRange& range,
-						UploadedSkinPalette* palette, const RenderPassOptions& options)
+						UploadedSkinPalette* palette, const RenderPassOptions& options,
+						const PixelRect* tile)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ShadowPass: the pass is invalid");
@@ -394,10 +416,18 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 
 	RenderPassScope pass = target.beginPass(commands, options);
 	const float height = static_cast<float>(target.height());
-	const PixelRect viewport = factory_->conventions().halRect(
-		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
+	const PixelRect pixels = tile != nullptr
+		? *tile
+		: PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height };
+	const PixelRect viewport = factory_->conventions().halRect(pixels, height);
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 							  0.0f, 1.0f);
+	// `beginPass` resets the scissor to the whole target; when the draw is a tile of an atlas the
+	// scissor has to match the viewport, or a caster would spill into the neighbouring faces.
+	KldOopDetail::setScissor(commands, static_cast<std::int32_t>(std::lround(viewport.x)),
+				 static_cast<std::int32_t>(std::lround(viewport.y)),
+				 static_cast<std::uint32_t>(std::lround(viewport.width)),
+				 static_cast<std::uint32_t>(std::lround(viewport.height)));
 	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline() } } });
 	Lotte::Gfx::recordBind(commands, mesh);
 	commands.push({ Kld::Opcode::BindUniformBuffer,

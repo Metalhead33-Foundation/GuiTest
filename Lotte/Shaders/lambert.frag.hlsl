@@ -12,7 +12,7 @@
 // Linearity: the inputs are linear radiance, the output is linear radiance. Gamma, tonemap and
 // dithering happen once, in the composite pass (`Gfx::ColorGradingPass`), never here.
 
-[[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
     column_major float4x4 lightViewProjection1;
@@ -35,7 +35,7 @@
 
 // Punctual lights live in their own block because only the fragment stage reads them.
 // The four arrays match `Gfx::PunctualLightBlock`, member for member.
-[[vk::binding(2, 0)]] cbuffer LightConstants : register(b2) {
+[[vk::binding(2, 2)]] cbuffer LightConstants : register(b2) {
     float4 punctualPositionRange[32];   // xyz position, w intensity
     float4 punctualColourIntensity[32]; // rgb colour, w range
     float4 punctualDirectionKind[32];   // xyz spot direction, w 1 for spot
@@ -61,12 +61,12 @@
 [[vk::binding(8, 0)]] Texture2D<float> shadowMap2 : register(t10);
 [[vk::binding(9, 0)]] Texture2D<float> spotShadowMap : register(t11);
 [[vk::binding(10, 0)]] TextureCube<float4> environmentCube : register(t12);
-[[vk::binding(11, 0)]] Texture2D<float> pointShadowMap0 : register(t13);
-[[vk::binding(12, 0)]] Texture2D<float> pointShadowMap1 : register(t14);
-[[vk::binding(13, 0)]] Texture2D<float> pointShadowMap2 : register(t15);
-[[vk::binding(14, 0)]] Texture2D<float> pointShadowMap3 : register(t16);
-[[vk::binding(15, 0)]] Texture2D<float> pointShadowMap4 : register(t17);
-[[vk::binding(16, 0)]] Texture2D<float> pointShadowMap5 : register(t18);
+// The point light's six 90-degree face maps packed into one 3x2 atlas (slot 11): one sampled
+// texture instead of six. Every OpenGL profile caps the fragment stage at 32 samplers, and this
+// module's slot table sits at that ceiling - the faces used to be six bindings (11..16). The
+// tiles are laid out row-major from the target's top-left, which is the order
+// `Gfx::pointShadowAtlasTile` renders them in; `pointVisibility` remaps the face uv into its cell.
+[[vk::binding(11, 0)]] Texture2D<float> pointShadowAtlas : register(t13);
 [[vk::binding(0, 1)]] SamplerState shadowSampler : register(s0);
 [[vk::binding(6, 1)]] SamplerState environmentSampler : register(s3);
 
@@ -126,7 +126,7 @@ struct MaterialSurfaceConstants {
     float4 uvRow0[20];    // per slot: a, b, offset x, texCoord set
     float4 uvRow1[20];    // per slot: c, d, offset y, unused
 };
-[[vk::binding(3, 0)]] cbuffer MaterialSurface : register(b3) { MaterialSurfaceConstants materialSurface; };
+[[vk::binding(3, 2)]] cbuffer MaterialSurface : register(b3) { MaterialSurfaceConstants materialSurface; };
 
 // `Gfx::Material::SurfaceConstants`, member for member: the base-colour factor (rgb) and opacity
 // (a), a flag word whose `x` is "unlit", then the surface parameters - `x` metallic, `y` perceptual
@@ -137,7 +137,7 @@ struct SurfaceConstants {
     float4 surfaceParameters;
     float4 emissive;
 };
-[[vk::binding(1, 0)]] cbuffer Surface : register(b1) { SurfaceConstants surface; };
+[[vk::binding(1, 2)]] cbuffer Surface : register(b1) { SurfaceConstants surface; };
 
 struct VsOutput {
     float4 position : SV_Position;
@@ -393,24 +393,16 @@ float pointVisibility(float3 world, float3 lightPosition, float nDotL, uint ligh
     const float2 texelPosition = clamp(uv / texel - 0.5, float2(0.0, 0.0), texelMax);
     const float2 base = floor(texelPosition);
     const float2 blend = texelPosition - base;
+    // Row-major from the atlas's top-left cell, expressed in uv space where v grows upward: the
+    // tile of face f starts at column `f % 3` and row `f / 3`, so its v offset is 1 - row / 2.
+    // `sampleUv` stays a half texel inside the cell, so the nearest fetch never leaves the tile.
+    const float2 tile = float2(float(face % 3u), 1.0 - float(face / 3u));
     float lit = 0.0;
     [unroll] for (int y = 0; y < 2; ++y) {
         [unroll] for (int x = 0; x < 2; ++x) {
             const float2 sampleUv = (base + float2(x, y) + 0.5) * texel;
-            float stored = 1.0;
-            if (face == 0u) {
-                stored = pointShadowMap0.SampleLevel(shadowSampler, sampleUv, 0);
-            } else if (face == 1u) {
-                stored = pointShadowMap1.SampleLevel(shadowSampler, sampleUv, 0);
-            } else if (face == 2u) {
-                stored = pointShadowMap2.SampleLevel(shadowSampler, sampleUv, 0);
-            } else if (face == 3u) {
-                stored = pointShadowMap3.SampleLevel(shadowSampler, sampleUv, 0);
-            } else if (face == 4u) {
-                stored = pointShadowMap4.SampleLevel(shadowSampler, sampleUv, 0);
-            } else {
-                stored = pointShadowMap5.SampleLevel(shadowSampler, sampleUv, 0);
-            }
+            const float2 atlasUv = (tile + sampleUv) / float2(3.0, 2.0);
+            const float stored = pointShadowAtlas.SampleLevel(shadowSampler, atlasUv, 0);
             const float wx = x == 0 ? 1.0 - blend.x : blend.x;
             const float wy = y == 0 ? 1.0 - blend.y : blend.y;
             lit += wx * wy * (compare <= stored ? 1.0 : 0.0);

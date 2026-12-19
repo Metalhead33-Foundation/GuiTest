@@ -39,6 +39,7 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
@@ -240,9 +241,40 @@ struct PointShadowMapDescription {
 	float slopeBias = 0.003f;
 };
 
+/// @brief Number of faces of one point light's cube shadow (+X, -X, +Y, -Y, +Z, -Z).
+inline constexpr std::size_t PointShadowFaceCount = 6;
+
+/**
+ * @brief Columns of the point-shadow face atlas the forward shader samples as one texture.
+ *
+ * The six faces are rendered as tiles of one 2D depth target instead of six separate maps,
+ * because the fragment stage of a GL program has at most 32 sampler units and `lambert.frag`
+ * sits at that ceiling: six face bindings pushed it to 34. `lambert.frag.hlsl` remaps the face
+ * uv into the cell `(face % Columns, face / Columns)` with `v` growing upward, which is the
+ * same tiling @ref pointShadowAtlasTile hands the depth pass.
+ */
+inline constexpr std::uint32_t PointShadowAtlasColumns = 3;
+/// @brief Rows of the same atlas: `Columns * Rows == PointShadowFaceCount`.
+inline constexpr std::uint32_t PointShadowAtlasRows = 2;
+
+static_assert(PointShadowAtlasColumns * PointShadowAtlasRows == PointShadowFaceCount,
+	      "the point-shadow atlas must hold every face of the cube, and no more");
+
+/**
+ * @brief The tile of one face inside the point-shadow atlas, in top-left pixels.
+ * @param face Face index in +X, -X, +Y, -Y, +Z, -Z order; faces are laid out row-major from
+ *        the atlas's top-left cell.
+ * @param tileSize Edge length of one square face tile in pixels; zero when @p face is out of
+ *        range.
+ * @return The tile rectangle; an empty rectangle for an invalid face.
+ */
+[[nodiscard]] MH_LOTTE_API PixelRect pointShadowAtlasTile(std::size_t face,
+							  std::uint16_t tileSize) noexcept;
+
 class MH_LOTTE_API PointShadowMap {
 public:
 	PointShadowMap() = default;
+	/** @brief Builds the six 90-degree face cameras and the lookup constants. */
 	void configure(const PointShadowMapDescription& description);
 	[[nodiscard]] bool isValid() const noexcept { return valid_; }
 	/// @brief World-to-clip matrix for face @p face (+X,-X,+Y,-Y,+Z,-Z order).
@@ -334,10 +366,35 @@ public:
 				const MeshView& mesh, const MeshDrawRange& range,
 				UploadedSkinPalette& palette, const RenderPassOptions& options = {});
 
+	/**
+	 * @brief Records one depth-only pass into a rectangular tile of @p target.
+	 *
+	 * The viewport and the scissor are both restricted to @p tile, in the target's top-left
+	 * pixels - that is how the six faces of one point light share a single atlas target
+	 * (`pointShadowAtlasTile`), so the forward shader samples all six through one binding
+	 * instead of six, inside the 32-sampler ceiling of a GL fragment stage.
+	 *
+	 * Kaldi's attachment clear covers the whole image, not the viewport, so a caller that
+	 * records the tiles one after the other passes `clearDepth = false` (and `clearColor =
+	 * false`) for every tile after the first: the first tile's pass clears the atlas, the
+	 * rest load it. Everything else - one uniform block, one mesh, one indexed draw - is
+	 * identical to the whole-target overload.
+	 * @param target Target whose depth attachment becomes the atlas.
+	 * @param tile Tile rectangle in top-left pixels.
+	 * @param lightViewProjection Light camera matrix of this face.
+	 * @param mesh Static caster mesh.
+	 * @param range Submesh range to draw.
+	 * @param options Clear choices.
+	 */
+	void record(const RenderTarget& target, const PixelRect& tile,
+				const glm::mat4& lightViewProjection, const MeshView& mesh,
+				const MeshDrawRange& range, const RenderPassOptions& options = {});
+
 private:
 	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 			const MeshView& mesh, const MeshDrawRange& range,
-			UploadedSkinPalette* palette, const RenderPassOptions& options);
+			UploadedSkinPalette* palette, const RenderPassOptions& options,
+			const PixelRect* tile = nullptr);
 
 	struct ShadowUniforms {
 		glm::mat4 lightViewProjection { 1.0f };

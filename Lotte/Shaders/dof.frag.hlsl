@@ -3,7 +3,7 @@
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(0, 1)]] SamplerState dofSampler : register(s0);
 
-cbuffer DofConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer DofConstants : register(b0) {
     float4 lens;      // x focusDistance, y aperture, z focalLength, w maxCoC
     float4 texelSize; // x/y one texel, z flipV, w maxSamples
     float4 depthParams; // x near, y far, z/w reserved

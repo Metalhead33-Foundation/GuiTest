@@ -44,8 +44,27 @@ The consequences that matter when authoring a shader:
 - **Bindings are explicit, and they are the Kaldi → Vulkan mapping.** In HLSL that is
   `[[vk::binding(0, 0)]]` (textures, set 0) and `[[vk::binding(0, 1)]]` (samplers,
   set 1); in WGSL `@group(g) @binding(b)`. Group/set 0 holds sampled textures, 1
-  samplers, 3 storage buffers, with the portable slot number as the binding (the table
-  is in \ref mod_kaldivk). Nothing auto-shifts; the attribute is the contract.
+  samplers, 2 uniform buffers, 3 storage buffers, with the portable slot number as the
+  binding (the table is in \ref mod_kaldivk). Nothing auto-shifts; the attribute is the
+  contract. **A `cbuffer` must therefore declare `[[vk::binding(slot, 2)]]`** - an
+  undeclared `register(bN)` compiles into set 0 at binding `N`, which is where the
+  sampled textures live, so the descriptor a draw binds there is an image view: Vulkan
+  reads the "uniform block" out of an image descriptor, the scene's transforms come out
+  as zeroes and the frame is black (the driver-side symptom is an MMU fault at address 0,
+  `Xid 31`). The whole tree carried that bug until the cbuffers were moved to set 2;
+  `UnitTests "[embedded]"` plus a reflection check of the embedded modules is what keeps
+  them there.
+- **A fullscreen pass flips its sampled `v`.** `grade.fullscreen` writes canonical
+  (`+y` up) clip positions and is never rewritten per backend, so the attribute `uv`
+  counts up from the bottom on a y-down backend (Vulkan) and from the top on a y-up one
+  (OpenGL). The fragment stage compensates on the *texture coordinate*, not on the
+  position: the image-space post passes (`grading`, `fxaa`, `smaa`, `blur`, `wboit`,
+  `dof`, `motion_blur`, the three `bloom` passes) sample `float2(uv.x, 1 - uv.y)`; the
+  passes that reconstruct world positions from depth (`ssao`, `fog`, `transmission`,
+  `taa`, `ssr`) first turn the attribute into a top-left uv (`texelSize.z` is the y-up
+  flag, 1 on OpenGL) and sample from there; the skybox does the same with
+  `skyParameters.y`. Getting one of them wrong shows up as a vertically inverted 3D
+  frame while the 2D interface stays upright, because the GUI draws in pixel space.
 - **Locations are the vertex descriptor indices.** `@location(0)` / `TEXCOORD0` map to
   the first attribute of `Kld::VertexDescriptor::descriptors`, because the GL and
   Vulkan backends address attributes by location and only the Direct3D input layout

@@ -11,7 +11,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> sceneTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState bloomSampler : register(s0);
 
-cbuffer BloomConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer BloomConstants : register(b0) {
     float2 texelSize; // one texel of the level's source
     float threshold;
     float softKnee;
@@ -27,7 +27,11 @@ struct VsOutput {
 };
 
 float4 main(VsOutput input) : SV_Target {
-    const float3 colour = max(sceneTexture.SampleLevel(bloomSampler, input.uv, 0).rgb, 0.0);
+    // The fullscreen triangle writes canonical (+y up) positions, so the attribute uv counts up
+    // from the bottom on a y-down backend: every fullscreen pass samples with v flipped, which
+    // is what keeps the picture upright on both APIs.
+    const float2 uv = float2(input.uv.x, 1.0 - input.uv.y);
+    const float3 colour = max(sceneTexture.SampleLevel(bloomSampler, uv, 0).rgb, 0.0);
     const float brightness = max(colour.r, max(colour.g, colour.b));
     if (brightness <= threshold) {
         return float4(0.0, 0.0, 0.0, 1.0);

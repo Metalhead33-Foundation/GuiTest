@@ -74,6 +74,9 @@ void SkyboxPass::prepare(const glm::mat4& inverseViewProjection, float intensity
 	uniformData_ = std::make_shared<SkyboxUniforms>();
 	uniformData_->inverseViewProjection = inverseViewProjection;
 	uniformData_->skyParameters.x = intensity;
+	// The y-up flag the fragment shader uses to turn the fullscreen triangle's attribute uv into
+	// a top-left uv: 1 on OpenGL, 0 on Vulkan, where the attribute counts up from the bottom.
+	uniformData_->skyParameters.y = conventions_.yDown() ? 0.0f : 1.0f;
 	uniformData_->atmosphereParameters = atmosphereState;
 	if (uniforms_.id() == 0) {
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),

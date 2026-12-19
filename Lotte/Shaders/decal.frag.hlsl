@@ -4,7 +4,7 @@
 [[vk::binding(2, 0)]] Texture2D<float4> decalTexture : register(t2);
 [[vk::binding(0, 1)]] SamplerState decalSampler : register(s0);
 
-cbuffer DecalConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer DecalConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     column_major float4x4 worldToDecal;
     float4 parameters; // x opacity, y fade, z/w reserved

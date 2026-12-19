@@ -320,10 +320,12 @@ Kld::HalStatus CommandExecutor::submitCurrent(bool wait)
 		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 		submitInfo.commandBufferCount = 1;
 		submitInfo.pCommandBuffers = &commandBuffer_;
-		if (vkQueueSubmit(context_.graphicsQueue(), 1, &submitInfo, slot.fence)
-		    != VK_SUCCESS) {
+		const VkResult submitResult =
+			vkQueueSubmit(context_.graphicsQueue(), 1, &submitInfo, slot.fence);
+		if (submitResult != VK_SUCCESS) {
 			recording_ = false;
-			return fail(Kld::HalStatusCode::BackendError, "vkQueueSubmit failed");
+			return fail(Kld::HalStatusCode::BackendError,
+				    std::string("vkQueueSubmit failed: ") + resultName(submitResult));
 		}
 		slot.pending = true;
 		recording_ = false;

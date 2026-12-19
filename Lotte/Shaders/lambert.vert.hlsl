@@ -13,7 +13,7 @@
 // The world position is passed through because GGX needs a view vector; the geometry is already in
 // world space, so `position` *is* the world position - there is no inverse to compute.
 
-[[vk::binding(0, 0)]] cbuffer FrameConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
     column_major float4x4 lightViewProjection1;

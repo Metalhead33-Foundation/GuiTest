@@ -4,7 +4,7 @@
 // the depth attachment and nothing else. The skinned variant is `shadow_skinned.vert.hlsl`, which
 // adds the same palette binding at slot 0 of set 3 that `lambert_skinned.vert` uses.
 
-[[vk::binding(0, 0)]] cbuffer ShadowConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer ShadowConstants : register(b0) {
     column_major float4x4 lightViewProjection;
     float4 worldOrigin; // xyz floating-origin translation added back to local positions
 };

@@ -103,7 +103,7 @@ struct ForwardPass::Layout {
 	 * mapping Kaldi's backend documents. The texture is declared even when no map is bound, because
 	 * a declarative layout cannot be conditional per frame - `shadowParameters.x` gates the fetch.
 	 */
-	std::array<Kld::SampledTextureBindingLayout, 33> sampledTextures { {
+	std::array<Kld::SampledTextureBindingLayout, ForwardPassSampledTextureSlotCount> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// The material texture slots (`[[vk::binding(1, 0)]]` ... `(5, 0)`). Every slot is
@@ -133,18 +133,11 @@ struct ForwardPass::Layout {
 		// Environment cubemap for sky IBL.
 		Kld::SampledTextureBindingLayout { 10, Kld::TextureBindingType::TextureCube, 1,
 										   Kld::ShaderStage::Fragment },
-		// First point light's six cube-shadow faces.
+		// The first point light's six face maps, packed into one 3x2 atlas (`pointShadowAtlas`, the
+		// `Gfx::PointShadowAtlasColumns` x `Gfx::PointShadowAtlasRows` tile grid). Six separate
+		// bindings pushed the module over the 32-sampler fragment-stage ceiling every GL profile
+		// enforces; the atlas leaves the pass at `ForwardPassSampledTextureSlotCount` samplers.
 		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
-		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
-		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
-		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
-		Kld::SampledTextureBindingLayout { 15, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
-		Kld::SampledTextureBindingLayout { 16, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		// Named extension texture slots: one binding per TextureSlot beyond the core five.
 		Kld::SampledTextureBindingLayout { 17, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
@@ -166,7 +159,14 @@ struct ForwardPass::Layout {
 									   Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 32, Kld::TextureBindingType::Texture2D, 1,
 									   Kld::ShaderStage::Fragment },
+		// The height field for the parallax offset (`[[vk::binding(33, 0)]]`); a 1x1 black fallback
+		// reads zero and leaves the base uv untouched.
+		Kld::SampledTextureBindingLayout { 33, Kld::TextureBindingType::Texture2D, 1,
+									   Kld::ShaderStage::Fragment },
 	} };
+	static_assert(ForwardPassSampledTextureSlotCount <= ForwardPassSampledTextureSlotLimit,
+		      "the forward shader cannot declare more sampled textures than a GL fragment "
+		      "stage has sampler units");
 	std::array<Kld::SamplerBindingLayout, 7> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
@@ -685,13 +685,12 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 10, environment, Kld::TextureBindingType::TextureCube } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6, environmentSampler_.id() } } });
-	// Six point-shadow depth faces. Each missing face gets the pass's 1.0 depth fallback.
-	for (std::uint32_t face = 0; face < pointShadowTextures_.size(); ++face) {
-		const Kld::HandleId faceShadow = pointShadowTextures_[face] != 0
-			? pointShadowTextures_[face] : depthFallback;
-		commands.push({ Kld::Opcode::BindTexture,
-			{ .opBindTexture = { 11u + face, faceShadow, Kld::TextureBindingType::Texture2D } } });
-	}
+	// The point-shadow face atlas (slot 11): one 2D depth image holding the six 3x2 face
+	// tiles. Without an atlas the 1x1 "fully lit" fallback keeps the descriptor valid; the
+	// shader's `pointShadowParameters.x` gate decides whether it is sampled at all.
+	const Kld::HandleId pointAtlas = pointShadowAtlas_ != 0 ? pointShadowAtlas_ : depthFallback;
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 11u, pointAtlas, Kld::TextureBindingType::Texture2D } } });
 	// Cluster light map. It is sampled with `Load`, so it needs a texture binding but no sampler;
 	// a zero handle uses the black fallback and `clusterGrid.w == 0` keeps the fallback loop.
 	commands.push({ Kld::Opcode::BindTexture,

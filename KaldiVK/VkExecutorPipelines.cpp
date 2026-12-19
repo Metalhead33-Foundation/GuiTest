@@ -729,7 +729,8 @@ Kld::HalStatus CommandExecutor::bindIndexBuffer(const Kld::OpBindIndexBuffer& op
 }
 
 VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout layout,
-						       const std::vector<VkDescriptorPoolSize>& sizes)
+						       const std::vector<VkDescriptorPoolSize>& sizes,
+						       VkResult* failure)
 {
 	const VkDevice device = context_.device();
 	FrameSlot& slot = frames_[currentSlot_];
@@ -744,8 +745,16 @@ VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout lay
 		if (result == VK_SUCCESS) {
 			return set;
 		}
-		if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) {
-			return VK_NULL_HANDLE;
+		// A pool that cannot satisfy this layout is *full for this layout*: it was sized
+		// for the pipelines that ran before it, and a later pipeline (the forward pass
+		// needs uniform buffers, texture and sampler descriptors the text/GUI pools never
+		// declared) asks for a descriptor type it has none of. The specification names
+		// `VK_ERROR_OUT_OF_POOL_MEMORY`/`VK_ERROR_FRAGMENTED_POOL` for that, but NVIDIA
+		// reports `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead, so *every* failure from an
+		// existing pool falls through to the next pool and finally to a widened one
+		// rather than aborting a frame the widened pool would have served.
+		if (failure != nullptr) {
+			*failure = result;
 		}
 	}
 	// The frame needs more sets than its pools hold: widen the requirement and
@@ -763,12 +772,20 @@ VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout lay
 	poolInfo.poolSizeCount = static_cast<std::uint32_t>(widened.size());
 	poolInfo.pPoolSizes = widened.data();
 	VkDescriptorPool pool = VK_NULL_HANDLE;
-	if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS) {
+	const VkResult poolResult = vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool);
+	if (poolResult != VK_SUCCESS) {
+		if (failure != nullptr) {
+			*failure = poolResult;
+		}
 		return VK_NULL_HANDLE;
 	}
 	slot.descriptorPools.push_back(pool);
 	allocate.descriptorPool = pool;
-	if (vkAllocateDescriptorSets(device, &allocate, &set) != VK_SUCCESS) {
+	const VkResult allocResult = vkAllocateDescriptorSets(device, &allocate, &set);
+	if (allocResult != VK_SUCCESS) {
+		if (failure != nullptr) {
+			*failure = allocResult;
+		}
 		return VK_NULL_HANDLE;
 	}
 	return set;
@@ -792,11 +809,14 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 		if (slots.empty()) {
 			continue;
 		}
+		VkResult failure = VK_SUCCESS;
 		const VkDescriptorSet set = allocateDescriptorSet(object.setLayouts[kind],
-								 object.poolSizes);
+								 object.poolSizes, &failure);
 		if (set == VK_NULL_HANDLE) {
 			return fail(Kld::HalStatusCode::AllocationFailed,
-				    "vkCreateDescriptorPool/vkAllocateDescriptorSets failed");
+				    std::string("vkCreateDescriptorPool/vkAllocateDescriptorSets"
+						" failed: ")
+					    + resultName(failure));
 		}
 		std::vector<VkDescriptorImageInfo> images;
 		std::vector<VkDescriptorBufferInfo> ranges;

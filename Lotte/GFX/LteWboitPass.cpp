@@ -89,7 +89,7 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	pass.result_ = RenderTarget::create(factory, description);
 
 	pass.uniformData_ = std::make_shared<Uniforms>();
-	pass.uniformData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.uniformData_->flipV = 1.0f;
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
 	return pass;

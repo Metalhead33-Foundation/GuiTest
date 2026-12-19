@@ -10,7 +10,7 @@
 [[vk::binding(1, 0)]] Texture3D<float4> gradLut : register(t1);
 [[vk::binding(0, 1)]] SamplerState gradeSampler : register(s0);
 
-cbuffer GradeConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer GradeConstants : register(b0) {
     float exposure;
     float lutStrength;
     uint toneMap;

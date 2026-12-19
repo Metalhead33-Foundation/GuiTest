@@ -509,18 +509,22 @@ Kld::HalStatus CommandExecutor::clearDepthStencilAttachment(
 	}
 	std::uint32_t width = swapchainExtent_.width;
 	std::uint32_t height = swapchainExtent_.height;
-	if (boundFramebuffer_ != Kld::DefaultFramebuffer) {
-		if (VkFramebufferObject* target = framebuffer(boundFramebuffer_)) {
-			width = target->width;
-			height = target->height;
-		}
+	// Clearing a stencil aspect on a depth-only attachment (X8_D24 is what
+	// DEPTH_COMPONENT24 maps to) is an invalid call, and the driver is free to drop the whole
+	// clear with it - which left every shadow map uncleared and the scene unlit. The
+	// framebuffer already knows whether its depth attachment has a stencil channel.
+	const VkFramebufferObject* target = boundFramebuffer_ != Kld::DefaultFramebuffer
+		? framebuffer(boundFramebuffer_) : nullptr;
+	if (target != nullptr) {
+		width = target->width;
+		height = target->height;
 	}
 	VkClearAttachment clear {};
 	clear.aspectMask = 0;
 	if (op.clearDepth) {
 		clear.aspectMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
 	}
-	if (op.clearStencil) {
+	if (op.clearStencil && (target == nullptr || target->hasStencil)) {
 		clear.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
 	}
 	if (clear.aspectMask == 0) {

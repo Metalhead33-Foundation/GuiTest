@@ -1,5 +1,5 @@
 // Bezier hull (tess-control) stage: 16 control points per patch, integer quad partitioning.
-[[vk::binding(0, 0)]] cbuffer BezierConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer BezierConstants : register(b0) {
     column_major float4x4 viewProjection;
     float4 tessellation; // x segments per edge, y/z/w reserved
 };

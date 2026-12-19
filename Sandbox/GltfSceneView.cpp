@@ -45,6 +45,9 @@ using Lotte::Gfx::VertexLayout;
 /// @brief `pi` is not used, but the camera's pitch clamp mirrors the floor scene.
 constexpr float kPitchLimit = 1.5533431f;
 
+/// @brief Edge length of one point-shadow face tile; the atlas is that times its 3x2 grid.
+constexpr std::uint16_t pointShadowFaceSize = 512;
+
 /** @brief The shader/pipeline layout used by the asset pass. */
 VertexLayout sceneLayout()
 {
@@ -509,14 +512,15 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		return view;
 	}
 	Lotte::Gfx::RenderTargetDescription pointShadowDescription = shadowDescription;
-	pointShadowDescription.width = 512;
-	pointShadowDescription.height = 512;
-	for (Lotte::Gfx::RenderTarget& target : view->pointShadowTargets_) {
-		target = Lotte::Gfx::RenderTarget::create(context.resources(), pointShadowDescription);
-		if (!target.isValid()) {
-			view->fail("a point shadow target could not be created");
-			return view;
-		}
+	pointShadowDescription.width = static_cast<std::uint16_t>(pointShadowFaceSize
+		* Lotte::Gfx::PointShadowAtlasColumns);
+	pointShadowDescription.height = static_cast<std::uint16_t>(pointShadowFaceSize
+		* Lotte::Gfx::PointShadowAtlasRows);
+	view->pointShadowAtlas_ = Lotte::Gfx::RenderTarget::create(context.resources(),
+		pointShadowDescription);
+	if (!view->pointShadowAtlas_.isValid()) {
+		view->fail("the point shadow atlas could not be created");
+		return view;
 	}
 	view->clusterMap_ = Lotte::Gfx::WriteableTexture2D::create(context.resources(), 16, 8 * 24);
 	if (!view->clusterMap_.isValid()) {
@@ -1276,7 +1280,7 @@ void GltfSceneView::collectLights()
 	for (std::uint32_t index = 0; index < punctual; ++index) {
 		if (lights_.directionKind[index].w <= 0.5f) {
 			Lotte::Gfx::PointShadowMapDescription point;
-			point.resolution = 512;
+			point.resolution = pointShadowFaceSize;
 			point.position = glm::vec3(lights_.positionRange[index]);
 			point.range = lights_.colourIntensity[index].w > 0.0f
 				? lights_.colourIntensity[index].w : 8.0f;
@@ -2414,15 +2418,11 @@ void GltfSceneView::render()
 	}
 	if (pointShadowMap_.isValid() && pointLightIndex_ != Lotte::Material::NoIndex) {
 		pointShadowMap_.applyTo(frame_, pointLightIndex_);
-		std::array<Kld::HandleId, 6> pointMaps {};
-		for (std::size_t face = 0; face < pointShadowTargets_.size(); ++face) {
-			pointMaps[face] = pointShadowTargets_[face].isValid()
-				? pointShadowTargets_[face].depthImage().id() : Kld::HandleId{ 0 };
-		}
-		pass_.setPointShadowTextures(pointMaps);
+		pass_.setPointShadowAtlas(pointShadowAtlas_.isValid()
+			? pointShadowAtlas_.depthImage().id() : Kld::HandleId{ 0 });
 	} else {
 		frame_.pointShadowParameters = glm::fvec4(0.0f);
-		pass_.setPointShadowTextures({});
+		pass_.setPointShadowAtlas(0);
 	}
 
 	// A render pass is a state change, not a stack. The host restores depth/blend for the GUI after
@@ -2576,12 +2576,15 @@ void GltfSceneView::render()
 			(void)clearPass;
 		}
 	}
-	if (pointShadowMap_.isValid()) {
-		for (std::size_t face = 0; face < pointShadowTargets_.size(); ++face) {
-			const Lotte::Gfx::RenderTarget& target = pointShadowTargets_[face];
-			if (!target.isValid())
-				continue;
-			bool firstFace = true;
+	if (pointShadowMap_.isValid() && pointShadowAtlas_.isValid()) {
+		// The six face cameras draw into the tiles of one atlas target, in the order
+		// `pointShadowAtlasTile` lays them out (row-major from the top-left). The first tile's
+		// pass clears the whole attachment, so every later tile loads - Kaldi's attachment clear
+		// is not restricted to the viewport.
+		bool firstTile = true;
+		for (std::size_t face = 0; face < Lotte::Gfx::PointShadowFaceCount; ++face) {
+			const Lotte::Gfx::PixelRect tile =
+				Lotte::Gfx::pointShadowAtlasTile(face, pointShadowFaceSize);
 			for (const auto& holder : draws_) {
 				const MaterialDraw& draw = *holder;
 				if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid())
@@ -2589,21 +2592,22 @@ void GltfSceneView::render()
 				const MeshView mesh = draw.uploaded->view(*draw.mesh);
 				for (const DrawItem& item : draw.items) {
 					Lotte::Gfx::RenderPassOptions shadowOptions;
-					shadowOptions.clearColor = firstFace;
-					shadowOptions.clearDepth = firstFace;
-					shadowPass_.record(target, pointShadowMap_.viewProjection(face), mesh,
-						item.range, shadowOptions);
-					firstFace = false;
+					shadowOptions.clearColor = firstTile;
+					shadowOptions.clearDepth = firstTile;
+					shadowPass_.record(pointShadowAtlas_, tile,
+						pointShadowMap_.viewProjection(face), mesh, item.range,
+						shadowOptions);
+					firstTile = false;
 				}
 			}
-			if (firstFace) {
-				Lotte::Gfx::RenderPassOptions clearShadow;
-				clearShadow.clearColor = true;
-				clearShadow.clearDepth = true;
-				Lotte::Gfx::RenderPassScope clearPass = target.beginPass(commands,
-					clearShadow);
-				(void)clearPass;
-			}
+		}
+		if (firstTile) {
+			Lotte::Gfx::RenderPassOptions clearShadow;
+			clearShadow.clearColor = true;
+			clearShadow.clearDepth = true;
+			Lotte::Gfx::RenderPassScope clearPass = pointShadowAtlas_.beginPass(commands,
+				clearShadow);
+			(void)clearPass;
 		}
 	}
 	};

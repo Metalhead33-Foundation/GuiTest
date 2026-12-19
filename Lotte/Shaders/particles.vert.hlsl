@@ -2,7 +2,7 @@
 // Particle data is four float4s per instance: position+age, velocity+lifetime, colour+size,
 // reserved. A four-vertex quad's indexed vertex ids select the corner.
 [[vk::binding(0, 3)]] StructuredBuffer<float4> particleData : register(t0);
-[[vk::binding(0, 0)]] cbuffer ParticleCamera : register(b0) {
+[[vk::binding(0, 2)]] cbuffer ParticleCamera : register(b0) {
     column_major float4x4 viewProjection;
     float4 cameraRight;
     float4 cameraUp;

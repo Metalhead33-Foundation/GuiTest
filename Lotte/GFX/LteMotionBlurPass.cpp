@@ -128,7 +128,7 @@ MotionBlurPass MotionBlurPass::create(ResourceFactory& factory, std::uint16_t wi
 	pass.uniformData_ = std::make_shared<Uniforms>();
 	pass.uniformData_->parameters = glm::fvec4(settings.scale, settings.maxVelocityPixels,
 		float(std::min<std::uint32_t>(settings.samples, 32u)),
-		conventions.yDown() ? 1.0f : 0.0f);
+		1.0f);
 	pass.uniformData_->texelSize = glm::fvec4(1.0f / float(width), 1.0f / float(height),
 		0.0f, 0.0f);
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),

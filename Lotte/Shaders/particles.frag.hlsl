@@ -1,7 +1,7 @@
 // Soft-particle fragment stage: fade against the opaque scene depth.
 [[vk::binding(0, 0)]] Texture2D<float> sceneDepthTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState particleSampler : register(s0);
-[[vk::binding(1, 0)]] cbuffer ParticleFade : register(b1) {
+[[vk::binding(1, 2)]] cbuffer ParticleFade : register(b1) {
     float4 fadeParameters; // x fadeDistance
 };
 

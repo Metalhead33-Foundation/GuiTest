@@ -116,7 +116,7 @@ DofPass DofPass::create(ResourceFactory& factory, std::uint16_t width, std::uint
 	pass.uniformData_->lens = glm::fvec4(settings.focusDistance, settings.aperture,
 		settings.focalLength, settings.maxCircleOfConfusion);
 	pass.uniformData_->texelSize = glm::fvec4(1.0f / float(width), 1.0f / float(height),
-		conventions.yDown() ? 1.0f : 0.0f, float(settings.maxSamples));
+		1.0f, float(settings.maxSamples));
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
 	return pass;

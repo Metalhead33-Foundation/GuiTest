@@ -625,7 +625,7 @@ SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 		glm::fvec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
 	pass.uniformData_->threshold = settings.threshold;
 	pass.uniformData_->maxBlend = std::clamp(settings.maxBlend, 0.0f, 0.5f);
-	pass.uniformData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.uniformData_->flipV = 1.0f;
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
 										  pass.uniformData_);
@@ -690,7 +690,7 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.uniformData_->threshold = settings.threshold;
 	pass.uniformData_->thresholdMin = settings.thresholdMin;
 	pass.uniformData_->maxBlend = std::clamp(settings.maxBlend, 0.0f, 0.5f);
-	pass.uniformData_->flipV = conventions.yDown() ? 1.0f : 0.0f;
+	pass.uniformData_->flipV = 1.0f;
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
 										  pass.uniformData_);

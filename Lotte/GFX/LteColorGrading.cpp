@@ -186,6 +186,11 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->lutStrength = settings.lutStrength;
 		uniformData_->toneMap = static_cast<std::uint32_t>(settings.toneMap);
 		uniformData_->lutEnabled = settings.lutEnabled ? 1u : 0u;
+		// The composite is the last fullscreen pass that reads the HDR scene, and its polarity is
+		// the y-up one: `flipV` is 1 on OpenGL and 0 on Vulkan, the same convention the
+		// depth-reconstructing passes use (`LteSsao`, `LteTransmission`). The two backends render
+		// the scene pixel-identically with it - an inverted value turns the 3D frame upside down
+		// while the 2D interface stays upright.
 		uniformData_->flipV = conventions_.yDown() ? 0.0f : 1.0f;
 		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
 		uniformData_->dither = (settings.dither && settings.ditherMode != DitherMode::Off) ? 1.0f : 0.0f;

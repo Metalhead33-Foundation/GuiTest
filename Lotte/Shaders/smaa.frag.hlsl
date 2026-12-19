@@ -13,7 +13,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> colourTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
 
-cbuffer SmaaConstants : register(b0) {
+[[vk::binding(0, 2)]] cbuffer SmaaConstants : register(b0) {
     float2 texelSize;
     float threshold;
     float maxBlend;
