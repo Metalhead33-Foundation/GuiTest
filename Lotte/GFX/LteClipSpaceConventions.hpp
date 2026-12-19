@@ -14,9 +14,12 @@
  * | Question | Vulkan | OpenGL / OpenGL ES / Direct3D |
  * |---|---|---|
  * | Which end of the framebuffer is clip `y = +1`? | the bottom | the top |
- * | Which clip-space winding is front, for the same picture? | the opposite one | - |
  * | Depth range in clip space | `[0, 1]` | `[0, 1]` (the backend rewrites `z`) |
  * | Viewport/scissor rectangle origin | bottom-left after the backend's flip | bottom-left |
+ *
+ * Winding is *not* in that table: both APIs name it as it is seen on screen, and the y row the
+ * mirror changes already restores the picture, so the two effects cancel and the declaration is
+ * the same everywhere. See `frontFace`.
  *
  * @section lte_clip_space_contract The canonical Lotte space
  *
@@ -32,7 +35,7 @@
  *   projection to `ClipSpaceConventions::projection`.
  * - **Winding** - declare front faces the way the projection places them on screen
  *   (`CounterClockwise` for the usual case) and pass the value through
- *   `ClipSpaceConventions::frontFace`.
+ *   `ClipSpaceConventions::frontFace`, which returns it unchanged on every backend.
  * - **Rectangles** - give viewport and scissor rectangles in top-left pixels and
  *   pass them through `ClipSpaceConventions::halRect`.
  *
@@ -167,13 +170,16 @@ public:
 			       float farPlane) const noexcept;
 
 	/**
-	 * @brief 3D: keeps a declared winding meaning the same thing on screen.
+	 * @brief 3D: the winding to hand to Kaldi's rasterizer state for a declared front face.
 	 * @param declared Winding of front faces as the y-up projection would produce it.
-	 * @return The winding to hand to Kaldi's rasterizer state.
+	 * @return The same winding on every backend; the declaration is not swapped.
 	 *
-	 * Mirroring the projection for a y-down backend also mirrors the triangle order,
-	 * so the declared winding has to be swapped with it; otherwise back faces become
-	 * front faces on Vulkan only.
+	 * OpenGL and Vulkan both define the winding *as it appears on screen* - OpenGL inside a y-up
+	 * window, Vulkan inside its y-down framebuffer - so the mirror `projection()` applies for a
+	 * y-down backend already cancels the difference. Swapping the declaration as well makes
+	 * Vulkan cull the faces OpenGL keeps: the Sponza floor rendered its underside, the normals
+	 * pointed into the building and the scene came out dark. The function stays as the call site
+	 * for that question - keep routing winding through it.
 	 */
 	Kld::FrontFace frontFace(Kld::FrontFace declared) const noexcept;
 

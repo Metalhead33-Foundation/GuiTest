@@ -291,8 +291,14 @@ Kld::HalStatus CommandExecutor::ensureRecording()
 		return fail(Kld::HalStatusCode::BackendError, "vkResetCommandPool failed");
 	}
 	slot.staging.cursor = 0;
-	for (VkDescriptorPool pool : slot.descriptorPools) {
-		(void)vkResetDescriptorPool(context_.device(), pool, 0);
+	for (DescriptorPoolSlot& pooled : slot.descriptorPools) {
+		if (pooled.pool == VK_NULL_HANDLE) {
+			continue;
+		}
+		(void)vkResetDescriptorPool(context_.device(), pooled.pool, 0);
+		// Resetting the pool frees every set it handed out, so its capacity is back in full.
+		pooled.setsRemaining = pooled.maxSets;
+		pooled.remaining = pooled.capacity;
 	}
 	commandPool_ = slot.pool;
 	commandBuffer_ = slot.commands;
@@ -606,9 +612,9 @@ void CommandExecutor::releaseFrameSlot(FrameSlot& slot) noexcept
 		vmaDestroyBuffer(memory_.handle(), slot.staging.buffer, slot.staging.allocation);
 		slot.staging = StagingRing {};
 	}
-	for (VkDescriptorPool pool : slot.descriptorPools) {
-		if (pool != VK_NULL_HANDLE) {
-			vkDestroyDescriptorPool(device, pool, nullptr);
+	for (DescriptorPoolSlot& pooled : slot.descriptorPools) {
+		if (pooled.pool != VK_NULL_HANDLE) {
+			vkDestroyDescriptorPool(device, pooled.pool, nullptr);
 		}
 	}
 	slot.descriptorPools.clear();

@@ -449,13 +449,31 @@ private:
 	 * recorded here are freed when *this* slot's fence signals, not when the whole
 	 * device goes idle.
 	 */
+	/**
+	 * @brief One descriptor pool of the slot's ring plus the capacity it was created with.
+	 *
+	 * The pool is never asked for a set it cannot hold. Vulkan requires a driver to answer that
+	 * with `VK_ERROR_OUT_OF_POOL_MEMORY`, but the validation layer reports the attempt as an
+	 * error even when the executor handles it, and NVIDIA answers it with
+	 * `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead. Tracking the remaining counts per type (they reset
+	 * together with the pool in `ensureRecording`) keeps the allocator away from pools that are
+	 * full for the layout it is about to allocate for.
+	 */
+	struct DescriptorPoolSlot {
+		VkDescriptorPool pool = VK_NULL_HANDLE;
+		std::uint32_t maxSets = 0;
+		std::uint32_t setsRemaining = 0;
+		std::map<VkDescriptorType, std::uint32_t> capacity;
+		std::map<VkDescriptorType, std::uint32_t> remaining;
+	};
+
 	struct FrameSlot {
 		VkCommandPool pool = VK_NULL_HANDLE;
 		VkCommandBuffer commands = VK_NULL_HANDLE;
 		VkFence fence = VK_NULL_HANDLE;
 		/** @brief True between `vkQueueSubmit` and the fence wait. */
 		bool pending = false;
-		std::vector<VkDescriptorPool> descriptorPools;
+		std::vector<DescriptorPoolSlot> descriptorPools;
 		std::vector<DeferredDestroy> deferred;
 		/** @brief Upload ring whose slices live as long as this slot's work. */
 		StagingRing staging;
@@ -644,15 +662,21 @@ private:
 	/**
 	 * @brief Allocates one descriptor set from the current frame slot's ring.
 	 *
-	 * Existing pools are tried first; when none of them can satisfy @p layout (a pool
-	 * created for an earlier pipeline lacks the descriptor types this one declares),
-	 * a new pool is created from @p sizes and appended to the slot. Every failure from
-	 * an existing pool is treated as "not this pool" - NVIDIA reports a pool that is
-	 * full for the layout as `VK_ERROR_OUT_OF_DEVICE_MEMORY`, not as
-	 * `VK_ERROR_OUT_OF_POOL_MEMORY`. @p sizes is the pipeline's per-kind requirement.
-	 * When the call returns `VK_NULL_HANDLE`, @p failure holds the failing `VkResult`.
+	 * @param layout The set layout the allocation is for.
+	 * @param need Descriptors of each type one set of @p layout takes (`std::map` keyed by
+	 *        `VkDescriptorType`); the ring only asks pools whose recorded capacity covers it, so
+	 *        a pool sized for an earlier pipeline is never probed.
+	 * @param sizes The pipeline's per-kind requirement, widened when a new pool has to be
+	 *        appended to the slot.
+	 * @param failure When the call returns `VK_NULL_HANDLE`, receives the failing `VkResult`.
+	 *
+	 * A pool the bookkeeping believed sufficient can still refuse (NVIDIA reports a pool that
+	 * lacks the requested descriptor type as `VK_ERROR_OUT_OF_DEVICE_MEMORY`, not as
+	 * `VK_ERROR_OUT_OF_POOL_MEMORY`); it is retired for the slot and the next pool, or a fresh
+	 * widened one, is tried.
 	 */
 	VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout,
+					      const std::map<VkDescriptorType, std::uint32_t>& need,
 					      const std::vector<VkDescriptorPoolSize>& sizes,
 					      VkResult* failure = nullptr);
 	Kld::HalStatus prepareDraw(VkPipelineObject*& object, bool lines, bool patches = false);

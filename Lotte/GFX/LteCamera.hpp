@@ -134,6 +134,18 @@ public:
 	[[nodiscard]] glm::mat4 unjitteredProjectionMatrix() const noexcept;
 	/** @brief The canonical (y-up, `[0, 1]`) projection, before the backend adaptation. */
 	[[nodiscard]] const glm::mat4& canonicalProjection() const noexcept { return projection_; }
+	/**
+	 * @brief `canonicalProjection() * viewMatrix()`, with any sub-pixel jitter applied.
+	 *
+	 * The screen-space passes - SSAO, transmission, fog, TAA, SSR and the skybox - unproject the
+	 * depth buffer into world space and project rays back onto the screen. Both halves must run
+	 * in *canonical* clip space (`+y` up, `[0, 1]` depth, no backend mirror): that is the space a
+	 * top-left uv maps into and the space the depth attachment stores. Feeding them
+	 * `viewProjection()` instead mirrors the reconstruction on a y-down backend, which shows up
+	 * as upside-down screen-space reflections (and misplaced AO/refraction) on Vulkan only. The
+	 * jitter is included, so the reconstruction agrees with the frame that was rasterised.
+	 */
+	[[nodiscard]] glm::mat4 canonicalViewProjection() const noexcept;
 
 	/**
 	 * @brief Sets a sub-pixel NDC projection jitter for temporal anti-aliasing.

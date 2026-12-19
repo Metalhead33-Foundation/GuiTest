@@ -349,6 +349,23 @@ void CommandExecutor::endActiveRenderPass()
 	}
 	if (recording_) {
 		vkCmdEndRenderPass(commandBuffer_);
+		// A render pass's own subpass dependency orders work *inside* the pass; anything that
+		// samples the attachment afterwards - the next pass that reads a shadow map someone just
+		// wrote, a post pass sampling the scene target - needs a barrier of its own. Without it
+		// the sampled read is unordered against the attachment writes: on OpenGL the driver
+		// inserts that sync, on Vulkan the shadow maps came back as zeroes and the whole scene was
+		// in shadow. Every attachment lives in GENERAL, so a memory barrier is all that is needed.
+		VkMemoryBarrier barrier {};
+		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+			| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+		vkCmdPipelineBarrier(commandBuffer_,
+				     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+					     | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+					     | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+				     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0,
+				     nullptr);
 	}
 	activePass_ = VK_NULL_HANDLE;
 	activeFramebuffer_ = VK_NULL_HANDLE;

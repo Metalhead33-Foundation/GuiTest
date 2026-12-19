@@ -281,7 +281,8 @@ private:
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	bool hashedAlpha_ = false;
 	bool taa_ = false;
-	glm::mat4 previousViewProjection_ { 1.0f };
+	/// @brief Previous frame's unjittered canonical view-projection for temporal AA history.
+	glm::mat4 previousCanonicalViewProjection_ { 1.0f };
 	std::unique_ptr<SceneCamera> camera_;
 	Lotte::Gfx::FrameUniforms frame_;
 	Lotte::Gfx::PunctualLightBlock lights_;

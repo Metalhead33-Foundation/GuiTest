@@ -145,6 +145,18 @@ glm::mat4 Camera::projectionMatrix() const noexcept
 		: toMinusOneToOne(canonical);
 }
 
+glm::mat4 Camera::canonicalViewProjection() const noexcept
+{
+	glm::mat4 jittered = projection_;
+	if (jitter_.x != 0.0f || jitter_.y != 0.0f) {
+		glm::mat4 jitter(1.0f);
+		jitter[3][0] = jitter_.x;
+		jitter[3][1] = jitter_.y;
+		jittered = jitter * jittered;
+	}
+	return jittered * view_;
+}
+
 glm::mat4 Camera::viewProjection() const noexcept
 {
 	return projectionMatrix() * view_;

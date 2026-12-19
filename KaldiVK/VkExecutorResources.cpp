@@ -236,6 +236,7 @@ void CommandExecutor::recordStagingToBuffer(const StagingSlice& slice,
 					   const VkBufferObject& object, std::uint32_t offset,
 					   std::uint32_t size) noexcept
 {
+	endActiveRenderPass();
 	VkBufferCopy copy {};
 	copy.srcOffset = slice.offset;
 	copy.dstOffset = offset;
@@ -247,6 +248,7 @@ void CommandExecutor::recordStagingToBuffer(const StagingSlice& slice,
 void CommandExecutor::recordBufferToStaging(const VkBufferObject& object, std::uint32_t offset,
 					   std::uint32_t size, const StagingSlice& slice) noexcept
 {
+	endActiveRenderPass();
 	VkBufferCopy copy {};
 	copy.srcOffset = offset;
 	copy.dstOffset = slice.offset;
@@ -487,6 +489,7 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 
 Kld::HalStatus CommandExecutor::ensureImageLayout(VkTextureObject& object)
 {
+	endActiveRenderPass();
 	if (object.layout == VK_IMAGE_LAYOUT_GENERAL) {
 		return Kld::HalOk;
 	}
@@ -597,6 +600,7 @@ Kld::HalStatus CommandExecutor::uploadImageLevel(VkTextureObject& object, std::u
 						 std::uint16_t height, const void* data,
 						 std::uint32_t rowPitch, std::uint32_t byteSize)
 {
+	endActiveRenderPass();
 	if (data == nullptr || width == 0 || height == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "the upload has no pixel data or extent");
 	}
@@ -669,6 +673,7 @@ Kld::HalStatus CommandExecutor::uploadImage(VkTextureObject& object, const void*
 
 Kld::HalStatus CommandExecutor::generateMips(VkTextureObject& object)
 {
+	endActiveRenderPass();
 	if (object.levels <= 1) {
 		return Kld::HalOk;
 	}
@@ -729,6 +734,7 @@ Kld::HalStatus CommandExecutor::blitImages(VkTextureObject& source, std::uint16_
 					    std::uint16_t destinationX, std::uint16_t destinationY,
 					    std::uint16_t width, std::uint16_t height)
 {
+	endActiveRenderPass();
 	if (source.aspect != VK_IMAGE_ASPECT_COLOR_BIT
 	    || destination.aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
 		return failUnsupported("blitting depth/stencil images is not implemented");
@@ -1753,7 +1759,12 @@ Kld::HalStatus CommandExecutor::createFramebuffer(const Kld::OpCreateFramebuffer
 	object.height = op.height;
 	object.hasDepth = depth != nullptr && !stencilOnly;
 	object.samples = samples;
-	object.hasStencil = depth != nullptr;
+	// Only a depth/stencil format carries a stencil aspect (`DEPTH_COMPONENT24` maps to
+	// `X8_D24`, which has none). Clearing or testing stencil on it is an invalid call that the
+	// driver may answer by dropping the whole attachment clear - which is how the shadow maps
+	// once stayed uncleared.
+	object.hasStencil = depth != nullptr
+		&& (depth->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
 	if (vkCreateRenderPass(context_.device(), &passInfo, nullptr, &object.renderPass)
 	    != VK_SUCCESS) {
 		return fail(Kld::HalStatusCode::BackendError, "vkCreateRenderPass failed");

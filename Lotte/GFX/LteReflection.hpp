@@ -184,7 +184,8 @@ class HierarchicalDepthBuffer;
 
 /** @brief A CPU view of the scene colour/depth images, projection and optional Hi-Z pyramid. */
 struct ReflectionFrame {
-	glm::mat4 viewProjection { 1.0f }; ///< Projection that produced the depth image.
+	/// @brief Canonical (`+y` up, `[0, 1]` depth) view-projection that produced the depth image.
+	glm::mat4 viewProjection { 1.0f };
 	std::uint32_t width = 0;           ///< Image width.
 	std::uint32_t height = 0;          ///< Image height.
 	std::span<const float> depth;      ///< Row-major window depth, row 0 at top.
@@ -236,7 +237,10 @@ public:
 	 * @param sceneColor Linear HDR scene colour.
 	 * @param sceneDepth Sampleable scene depth.
 	 * @param sceneNormal Encoded world-space geometric normal (`normal * 0.5 + 0.5`).
-	 * @param inverseViewProjection Inverse of the current view-projection.
+	 * @param inverseViewProjection Inverse of the **canonical** (y-up, `[0, 1]`-depth) view-projection
+	 *        (`Gfx::Camera::canonicalViewProjection()`). The shader unprojects depth and re-projects
+	 *        march points in canonical clip space, so a backend-mirrored matrix turns the
+	 *        reflection upside down on a y-down backend.
 	 * @param cameraPosition World-space camera position.
 	 * @param settings Step bounds and tolerances.
 	 * @param width Output width in pixels.

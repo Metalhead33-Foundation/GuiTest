@@ -609,11 +609,16 @@ public:
 	 * @param grade Exposure, curve and CLUT strength (`GradeSettings`, §5.10).
 	 * @param output Final target; receives display-referred, AA-resolved colour.
 	 * @param lut Optional 3D colour table; `0` binds the grading pass's identity cube.
-	 * @param inverseViewProjection Inverse of the frame's view-projection, used by the optional
-	 *        depth-only AO stage and by the transmission resolve. The identity disables AO even
-	 *        when the description enabled it.
+	 * @param inverseViewProjection Inverse of the frame's **canonical** view-projection
+	 *        (`Gfx::Camera::canonicalViewProjection()`: `+y` up, `[0, 1]` depth, not the
+	 *        backend-mirrored one). The screen-space stages reconstruct world positions from the
+	 *        depth buffer, which lives in canonical clip space - a mirrored matrix puts them
+	 *        upside down on a y-down backend. Used by the optional depth-only AO stage, the
+	 *        transmission resolve, fog and temporal AA; the identity disables AO even when the
+	 *        description enabled it.
 	 * @param cameraPosition World-space camera position for the screen-space transmission pass.
-	 * @param previousViewProjection Previous frame's unjittered view-projection for temporal AA.
+	 * @param previousViewProjection Previous frame's unjittered **canonical** view-projection for
+	 *        temporal AA.
 	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage; `0`
 	 *        skips motion blur and falls back to the previous stage's colour.
 	 * @throws std::logic_error When the chain or @p output is invalid.

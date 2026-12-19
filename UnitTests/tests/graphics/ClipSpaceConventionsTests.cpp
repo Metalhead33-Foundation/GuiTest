@@ -152,7 +152,7 @@ TEST_CASE("Built projections are y-up with a [0, 1] depth range", "[gui][clip-sp
 	CHECK(toNdc(ortho, glm::vec3(8.0f, 0.0f, -1.0f)).x == Catch::Approx(1.0f));
 }
 
-TEST_CASE("Winding is swapped together with a mirrored projection", "[gui][clip-space]")
+TEST_CASE("A front-face declaration means the same thing on every backend", "[gui][clip-space]")
 {
 	const ClipSpaceConventions vulkan = ClipSpaceConventions::fromYAxis(Kld::ClipSpaceYAxis::Down);
 	const ClipSpaceConventions gl = ClipSpaceConventions::fromYAxis(Kld::ClipSpaceYAxis::Up);
@@ -160,9 +160,11 @@ TEST_CASE("Winding is swapped together with a mirrored projection", "[gui][clip-
 	CHECK(gl.frontFace(Kld::FrontFace::CounterClockwise) == Kld::FrontFace::CounterClockwise);
 	CHECK(gl.frontFace(Kld::FrontFace::Clockwise) == Kld::FrontFace::Clockwise);
 
-	// Mirroring y reverses the triangle order, so the declaration has to follow it.
-	CHECK(vulkan.frontFace(Kld::FrontFace::CounterClockwise) == Kld::FrontFace::Clockwise);
-	CHECK(vulkan.frontFace(Kld::FrontFace::Clockwise) == Kld::FrontFace::CounterClockwise);
+	// Both APIs name the winding as it is *seen on screen* and `projection()` already mirrors y
+	// to restore the picture, so the declaration is not swapped. Swapping it made the Vulkan
+	// scene draw its back faces: a floor with a downward normal and no sun.
+	CHECK(vulkan.frontFace(Kld::FrontFace::CounterClockwise) == Kld::FrontFace::CounterClockwise);
+	CHECK(vulkan.frontFace(Kld::FrontFace::Clockwise) == Kld::FrontFace::Clockwise);
 }
 
 TEST_CASE("Top-left rectangles become HAL bottom-left rectangles", "[gui][clip-space]")

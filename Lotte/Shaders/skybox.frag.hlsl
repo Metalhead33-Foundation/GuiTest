@@ -33,6 +33,8 @@ float4 main(VsOutput input) : SV_Target {
     const float2 uv = skyParameters.y > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
     const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     // The engine uses a zero-to-one depth range: near plane is clip z = 0, far plane z = 1.
+    // `inverseViewProjection` is the canonical (un-mirrored) view-projection: the ray is built from
+    // a top-left uv in canonical clip space, so a backend-mirrored matrix flips the sky on Vulkan.
     const float4 nearPoint = mul(inverseViewProjection, float4(ndc, 0.0, 1.0));
     const float4 farPoint = mul(inverseViewProjection, float4(ndc, 1.0, 1.0));
     const float3 direction = normalize(farPoint.xyz / farPoint.w - nearPoint.xyz / nearPoint.w);

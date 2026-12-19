@@ -440,7 +440,13 @@ SHADERGEN_DEBUG_FLAG =
     SHADERGEN_DEBUG_FLAG = --debug-info
 }
 
-shadergen.target = $$SHADER_STAMP
+# `shadergen.target` is spelled *relatively* on purpose. qmake writes the `SOURCES` entry and the
+# object rule's prerequisite as `LotteShaders.cpp`, so an absolute `target` would give make two
+# different files for the same path: a regenerated `LotteShaders.cpp` would then be noticed by the
+# link rule (`PRE_TARGETDEPS` below, absolute) but not by `LotteShaders.o` - the object stayed
+# stale until a second `make` ran. The recipe itself runs in $$OUT_PWD, so the relative name is the
+# same file, and with one spelling make sees one target and rebuilds the object in the same pass.
+shadergen.target = LotteShaders.cpp
 shadergen.commands = $$shell_quote($$SHADERGEN) \
     $$shell_quote($$PWD/Shaders/shaders.manifest) $$shell_quote($$OUT_PWD) \
     --naga $$shell_quote($$NAGA_CLI) $$SHADERGEN_DEBUG_FLAG

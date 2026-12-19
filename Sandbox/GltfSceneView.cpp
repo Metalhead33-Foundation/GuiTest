@@ -2351,13 +2351,17 @@ void GltfSceneView::render()
 	camera.lookAt(eye, eye + camera_->forward(), camera_->up());
 	const float aspect = float(target_.width()) / float(target_.height() > 0 ? target_.height() : 1);
 	camera.setPerspective(camera_->fovY, aspect, nearPlane_, farPlane_);
-	const glm::mat4 unjitteredViewProjection = camera.viewProjection();
+	const glm::mat4 unjitteredCanonicalViewProjection = camera.canonicalViewProjection();
 	if (taa_) {
 		const glm::fvec2 jitter = Lotte::Gfx::haltonJitter(animFrame_, 8u);
 		camera.setProjectionJitterPixels(jitter,
 			glm::fvec2(float(target_.width()), float(target_.height())));
 	}
 	frame_.viewProjection = camera.viewProjection();
+	// The screen-space passes (skybox, SSAO, transmission, fog, TAA, SSR) unproject the depth
+	// buffer into canonical (+y up) clip space, so they take the canonical view-projection, never
+	// the backend-mirrored `frame_.viewProjection` - a mirrored matrix flips them on Vulkan.
+	const glm::mat4 canonicalViewProjection = camera.canonicalViewProjection();
 	frame_.cameraPosition = glm::fvec4(eye, 0.0f);
 	frame_.alphaTestParameters = hashedAlpha_
 		? glm::fvec4(1.0f, float(animFrame_ % 64u), 0.0f, 0.0f)
@@ -2646,7 +2650,7 @@ void GltfSceneView::render()
 	if (skybox_.isValid() && skyCube_.id() != 0) {
 		// The uniform buffer is created/updated before the pass opens: Kaldi, like Vulkan,
 		// forbids resource creation inside a render pass.
-		skybox_.prepare(glm::inverse(frame_.viewProjection));
+		skybox_.prepare(glm::inverse(canonicalViewProjection));
 		Lotte::Gfx::RenderPassOptions skyOptions;
 		skyOptions.clearColor = false;
 		skyOptions.clearDepth = false;
@@ -2835,9 +2839,9 @@ void GltfSceneView::render()
 
 	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
 	// root presents. This is the single place the linear pipeline becomes display-referred.
-	hdr_->resolve(grade_, target_, 0, glm::inverse(frame_.viewProjection),
-		glm::vec3(frame_.cameraPosition), previousViewProjection_);
-	previousViewProjection_ = unjitteredViewProjection;
+	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
+		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_);
+	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
 	};
 
 	const std::span<const std::uint32_t> order = frameGraph_.executionOrder();

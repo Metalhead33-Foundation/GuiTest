@@ -263,6 +263,7 @@ Kld::HalStatus CommandExecutor::readQueryResults(const Kld::OpReadQueryResults& 
 
 Kld::HalStatus CommandExecutor::copyBuffer(const Kld::OpCopyBuffer& op)
 {
+	endActiveRenderPass();
 	VkBufferObject* source = buffer(op.source);
 	VkBufferObject* destination = buffer(op.destination);
 	if (source == nullptr) {
@@ -292,6 +293,7 @@ Kld::HalStatus CommandExecutor::copyBuffer(const Kld::OpCopyBuffer& op)
 
 Kld::HalStatus CommandExecutor::copyBufferToImage2D(const Kld::OpCopyBufferToImage2D& op)
 {
+	endActiveRenderPass();
 	VkBufferObject* source = buffer(op.sourceBuffer);
 	VkTextureObject* destination = image(op.destinationImage);
 	if (source == nullptr) {
@@ -346,6 +348,7 @@ Kld::HalStatus CommandExecutor::copyBufferToImage2D(const Kld::OpCopyBufferToIma
 
 Kld::HalStatus CommandExecutor::copyImage2DToBuffer(const Kld::OpCopyImage2DToBuffer& op)
 {
+	endActiveRenderPass();
 	VkTextureObject* source = image(op.sourceImage);
 	VkBufferObject* destination = buffer(op.destinationBuffer);
 	if (source == nullptr) {
@@ -399,6 +402,7 @@ Kld::HalStatus CommandExecutor::copyImage2DToBuffer(const Kld::OpCopyImage2DToBu
 
 Kld::HalStatus CommandExecutor::copyImage2D(const Kld::OpCopyImage2D& op)
 {
+	endActiveRenderPass();
 	VkTextureObject* source = image(op.sourceImage);
 	VkTextureObject* destination = image(op.destinationImage);
 	if (source == nullptr) {
@@ -455,6 +459,7 @@ Kld::HalStatus CommandExecutor::copyImage2D(const Kld::OpCopyImage2D& op)
 
 Kld::HalStatus CommandExecutor::readBuffer(const Kld::OpReadBuffer& op)
 {
+	endActiveRenderPass();
 	VkBufferObject* object = buffer(op.buffer);
 	if (object == nullptr) {
 		return failInvalidHandle("buffer", op.buffer);
@@ -498,6 +503,7 @@ Kld::HalStatus CommandExecutor::readBuffer(const Kld::OpReadBuffer& op)
 
 Kld::HalStatus CommandExecutor::readImage2D(const Kld::OpReadImage2D& op)
 {
+	endActiveRenderPass();
 	VkTextureObject* object = image(op.image);
 	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
@@ -567,6 +573,7 @@ Kld::HalStatus CommandExecutor::readImage2D(const Kld::OpReadImage2D& op)
 Kld::HalStatus CommandExecutor::readDepthStencilImage2D(const Kld::OpReadImage2D& op,
 							VkTextureObject& object)
 {
+	endActiveRenderPass();
 	const bool hasDepth = (object.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
 	const bool hasStencil = (object.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
 	const std::uint32_t depthTexel = hasDepth ? aspectTexelSize(object.format, false) : 0;

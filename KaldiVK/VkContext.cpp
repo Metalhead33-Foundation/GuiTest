@@ -190,6 +190,16 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 			extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 			debugUtils_ = true;
 		}
+		// Optional: the property/feature query extension the device extensions below are built on
+		// (`VK_EXT_transform_feedback`, `VK_EXT_conservative_rasterization`,
+		// `VK_KHR_fragment_shading_rate`, `VK_EXT_fragment_shader_interlock` all require it on the
+		// *instance*, and this backend reads their feature structs through
+		// `vkGetPhysicalDeviceFeatures2KHR`). Without it those device extensions cannot be enabled.
+		const bool instanceProperties2 =
+			instanceExtensionAvailable(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+		if (instanceProperties2) {
+			extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+		}
 
 		std::vector<const char*> layers;
 		if (config_.enableValidation && instanceLayerAvailable("VK_LAYER_KHRONOS_validation")) {
@@ -290,18 +300,64 @@ Context::Context(const Kld::SystemWindowInfo& window, const ContextConfig& confi
 		// entry points they define. Anything the device does *not* offer stays absent from
 		// `deviceExtensions_`, which is what makes the matching command report
 		// `HalStatusCode::UnsupportedBaseline` instead of calling a null function pointer.
+		//
+		// Vulkan requires a device extension's own prerequisites to be enabled beside it:
+		// the four below are built on `VK_KHR_get_physical_device_properties2` (the *instance*
+		// extension enabled above) and `VK_EXT_mesh_shader` on `VK_KHR_spirv_1_4`. Enabling one
+		// without them is a validation error and leaves the extension without its guaranteed
+		// entry points.
+		const auto enableDeviceExtension = [&deviceExtensions, this](const char* name) {
+			deviceExtensions.push_back(name);
+			deviceExtensions_.emplace_back(name);
+		};
 		static constexpr const char* kOptionalDeviceExtensions[] = {
-			VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME,
-			VK_EXT_MESH_SHADER_EXTENSION_NAME,
-			VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME,
-			VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME,
-			VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME
+			VK_KHR_STORAGE_BUFFER_STORAGE_CLASS_EXTENSION_NAME
 		};
 		for (const char* name : kOptionalDeviceExtensions) {
+			// The shader modules declare `SPV_KHR_storage_buffer_storage_class` (dxc emits it for
+			// the Vulkan 1.0 target), so a device that offers the extension must enable it or
+			// `vkCreateShaderModule` is allowed to reject the module.
 			if (deviceExtensionAvailable(physicalDevice_, name)) {
-				deviceExtensions.push_back(name);
-				deviceExtensions_.emplace_back(name);
+				enableDeviceExtension(name);
 			}
+		}
+		if (instanceProperties2) {
+			static constexpr const char* kPropertyDependentExtensions[] = {
+				VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME,
+				VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME,
+				VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME
+			};
+			for (const char* name : kPropertyDependentExtensions) {
+				if (deviceExtensionAvailable(physicalDevice_, name)) {
+					enableDeviceExtension(name);
+				}
+			}
+			// `VK_KHR_fragment_shading_rate` also requires `VK_KHR_create_renderpass2` beside it,
+			// which in turn requires `VK_KHR_multiview` and `VK_KHR_maintenance2` - all four are
+			// enabled together or not at all. glad's `vulkan.h` snapshot predates them (only
+			// their *names* are needed here, no entry point of any is called), so the strings are
+			// spelled out.
+			static constexpr const char* kShadingRateExtensions[] = {
+				"VK_KHR_maintenance2",
+				"VK_KHR_multiview",
+				"VK_KHR_create_renderpass2",
+				VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME
+			};
+			bool shadingRateAvailable = true;
+			for (const char* name : kShadingRateExtensions) {
+				shadingRateAvailable = shadingRateAvailable
+					&& deviceExtensionAvailable(physicalDevice_, name);
+			}
+			if (shadingRateAvailable) {
+				for (const char* name : kShadingRateExtensions) {
+					enableDeviceExtension(name);
+				}
+			}
+			// `VK_EXT_mesh_shader` is deliberately *not* enabled: it requires `VK_KHR_spirv_1_4`,
+			// which requires a Vulkan 1.1 device, and this context is a Vulkan 1.0 profile
+			// (`ContextConfig::apiVersion`, glad and VMA all pin 1.0). `meshShaderAvailable()`
+			// therefore stays false and `OpCreatePipeline` refuses the mesh/amplification stages
+			// with `UnsupportedBaseline` instead of enabling an extension it cannot legally use.
 		}
 
 		// Enable every optional feature the device offers. Vulkan validates

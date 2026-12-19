@@ -24,6 +24,9 @@ struct VsOutput {
     float2 uv : TEXCOORD0;
 };
 
+// Unprojects a top-left uv + depth into world space. `inverseViewProjection` is the (un-mirrored)
+// canonical view-projection (`Gfx::Camera::canonicalViewProjection`): a backend-mirrored matrix
+// would flip the reconstruction on a y-down backend.
 float3 worldAt(float2 topLeftUv, float depth) {
     const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
     const float4 clip = float4(ndc, depth, 1.0);

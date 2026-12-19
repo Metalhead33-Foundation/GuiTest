@@ -729,6 +729,7 @@ Kld::HalStatus CommandExecutor::bindIndexBuffer(const Kld::OpBindIndexBuffer& op
 }
 
 VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout layout,
+						       const std::map<VkDescriptorType, std::uint32_t>& need,
 						       const std::vector<VkDescriptorPoolSize>& sizes,
 						       VkResult* failure)
 {
@@ -739,20 +740,42 @@ VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout lay
 	allocate.descriptorSetCount = 1;
 	allocate.pSetLayouts = &layout;
 	VkDescriptorSet set = VK_NULL_HANDLE;
-	for (VkDescriptorPool pool : slot.descriptorPools) {
-		allocate.descriptorPool = pool;
+	// Only pools whose recorded capacity covers @p need are asked. A pool created for an earlier
+	// pipeline (the text/GUI passes size theirs for one texture and one sampler) has no uniform
+	// buffer descriptors at all, and probing it is a validation error even though the driver is
+	// supposed to answer with `VK_ERROR_OUT_OF_POOL_MEMORY` - NVIDIA answers
+	// `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead.
+	const auto fits = [&need](const DescriptorPoolSlot& pooled) {
+		if (pooled.setsRemaining == 0) {
+			return false;
+		}
+		for (const auto& entry : need) {
+			const auto found = pooled.remaining.find(entry.first);
+			if (found == pooled.remaining.end() || found->second < entry.second) {
+				return false;
+			}
+		}
+		return true;
+	};
+	const auto consume = [&need](DescriptorPoolSlot& pooled) {
+		--pooled.setsRemaining;
+		for (const auto& entry : need) {
+			pooled.remaining[entry.first] -= entry.second;
+		}
+	};
+	for (DescriptorPoolSlot& pooled : slot.descriptorPools) {
+		if (!fits(pooled)) {
+			continue;
+		}
+		allocate.descriptorPool = pooled.pool;
 		const VkResult result = vkAllocateDescriptorSets(device, &allocate, &set);
 		if (result == VK_SUCCESS) {
+			consume(pooled);
 			return set;
 		}
-		// A pool that cannot satisfy this layout is *full for this layout*: it was sized
-		// for the pipelines that ran before it, and a later pipeline (the forward pass
-		// needs uniform buffers, texture and sampler descriptors the text/GUI pools never
-		// declared) asks for a descriptor type it has none of. The specification names
-		// `VK_ERROR_OUT_OF_POOL_MEMORY`/`VK_ERROR_FRAGMENTED_POOL` for that, but NVIDIA
-		// reports `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead, so *every* failure from an
-		// existing pool falls through to the next pool and finally to a widened one
-		// rather than aborting a frame the widened pool would have served.
+		// The pool refused a set the bookkeeping thought it could hold: retire it for this slot
+		// rather than asking it again on every draw, and fall through to a fresh pool.
+		pooled.setsRemaining = 0;
 		if (failure != nullptr) {
 			*failure = result;
 		}
@@ -779,7 +802,15 @@ VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout lay
 		}
 		return VK_NULL_HANDLE;
 	}
-	slot.descriptorPools.push_back(pool);
+	DescriptorPoolSlot entry;
+	entry.pool = pool;
+	entry.maxSets = poolInfo.maxSets;
+	entry.setsRemaining = poolInfo.maxSets;
+	for (const VkDescriptorPoolSize& size : widened) {
+		entry.capacity[size.type] = size.descriptorCount;
+	}
+	entry.remaining = entry.capacity;
+	slot.descriptorPools.push_back(std::move(entry));
 	allocate.descriptorPool = pool;
 	const VkResult allocResult = vkAllocateDescriptorSets(device, &allocate, &set);
 	if (allocResult != VK_SUCCESS) {
@@ -788,6 +819,7 @@ VkDescriptorSet CommandExecutor::allocateDescriptorSet(VkDescriptorSetLayout lay
 		}
 		return VK_NULL_HANDLE;
 	}
+	consume(slot.descriptorPools.back());
 	return set;
 }
 
@@ -809,8 +841,19 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 		if (slots.empty()) {
 			continue;
 		}
+		// One set of this kind asks for the slots it declares; the pool ring is checked against
+		// exactly those counts (the pipeline's `poolSizes` cover every kind together).
+		std::map<VkDescriptorType, std::uint32_t> need;
+		const VkDescriptorType kindType = kind == 0 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+			: kind == 1			   ? VK_DESCRIPTOR_TYPE_SAMPLER
+			: kind == 2			   ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+			: kind == 3			   ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+							   : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+		for (const VkDescriptorSlot& slot : slots) {
+			need[kindType] += slot.count;
+		}
 		VkResult failure = VK_SUCCESS;
-		const VkDescriptorSet set = allocateDescriptorSet(object.setLayouts[kind],
+		const VkDescriptorSet set = allocateDescriptorSet(object.setLayouts[kind], need,
 								 object.poolSizes, &failure);
 		if (set == VK_NULL_HANDLE) {
 			return fail(Kld::HalStatusCode::AllocationFailed,

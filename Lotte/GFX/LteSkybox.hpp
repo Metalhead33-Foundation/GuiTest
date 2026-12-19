@@ -54,7 +54,14 @@ public:
 	/** @brief True when the pipeline and sampler exist. */
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
 
-	/** @brief Prepares the per-frame uniform buffer; must be called outside a render pass. */
+	/**
+	 * @brief Prepares the per-frame uniform buffer; must be called outside a render pass.
+	 * @param inverseViewProjection Inverse of the frame's **canonical** view-projection
+	 *        (`Gfx::Camera::canonicalViewProjection()`). The shader builds the view ray in
+	 *        canonical (`+y` up) clip space from a top-left uv, so a backend-mirrored matrix would
+	 *        flip the sky on Vulkan.
+	 * @param intensity Sky radiance multiplier.
+	 */
 	void prepare(const glm::mat4& inverseViewProjection, float intensity = 1.0f);
 	/** @brief Enables the precomputed atmosphere LUT term and stores the sun direction. */
 	void prepareAtmosphere(const glm::vec3& sunDirection, bool enabled = true) noexcept;

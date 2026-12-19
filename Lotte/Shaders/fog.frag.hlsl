@@ -35,6 +35,8 @@ float4 main(VsOutput input) : SV_Target {
     const float depth = sceneDepth.SampleLevel(fogSampler, sampleUv, 0);
     const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
     const float4 clip = float4(ndc, depth, 1.0);
+    // `inverseViewProjection` is the un-mirrored canonical view-projection, like the other
+    // screen-space passes: a backend-mirrored matrix flips the reconstruction on Vulkan.
     const float4 world = mul(inverseViewProjection, clip);
     const float3 worldPosition = world.xyz / max(world.w, 1e-6);
     const float3 toPoint = worldPosition - cameraPosition.xyz;

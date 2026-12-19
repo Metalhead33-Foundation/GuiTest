@@ -62,11 +62,13 @@ glm::mat4 ClipSpaceConventions::orthographic(float left, float right, float bott
 
 Kld::FrontFace ClipSpaceConventions::frontFace(Kld::FrontFace declared) const noexcept
 {
-	if (!yDown()) {
-		return declared;
-	}
-	return declared == Kld::FrontFace::CounterClockwise ? Kld::FrontFace::Clockwise
-							   : Kld::FrontFace::CounterClockwise;
+	// The same declaration on every backend. Both APIs name the winding as it is *seen on screen*
+	// (OpenGL in a y-up window, Vulkan in its y-down framebuffer), and the mirrored y row that
+	// `projection()` applies already restores the picture, so the two flips cancel: a triangle that
+	// is front-facing on OpenGL is front-facing on Vulkan for the same declared winding. Swapping
+	// here as well made Vulkan cull exactly the faces OpenGL keeps - the Sponza floor showed its
+	// underside, every surface's normal pointed into the building and the scene came out dark.
+	return declared;
 }
 
 PixelRect ClipSpaceConventions::halRect(PixelRect topLeft, float targetHeight) const noexcept

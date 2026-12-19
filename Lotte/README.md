@@ -106,7 +106,7 @@ experiment (what it measured, deleted and kept) and
 | `GFX/LteResourceFactory.hpp` / `.cpp` | `ResourceFactory` - the one place Lotte allocates Kaldi handles through `Kld::oop_detail`: `createTexture2D` (raw pixels, `DecodeTarget`, or a shared `DecodeTarget` the factory retains), `createBuffer`, `createSampler`, `createPipeline`, `createImage2D`, `createFramebuffer`, plus `retain()`/`submit()` for the payload lifetime Kaldi requires. It also hands out `conventions()`, the backend's resolved clip-space/winding/depth conventions, so renderers never read capabilities themselves |
 | `GFX/LteWriteableTexture2D.hpp` / `.cpp` | `WriteableTexture2D` - CPU RGBA8 surface mirrored by a Kaldi texture with a dirty rectangle: `setPixel`, `fill`, `blitRgba8` (atlas stamping), `resize`, and `recordUpdate()` which records one `UpdateTexture2D` per dirty row (one for a full-width rectangle) |
 | `GFX/LteImageConvert.hpp` | Header-only Euphemy → GUI conversion: `Rgba8Image`, `toRgba8()` for the 8-bit `RGBA/BGRA/RGB/BGR/RG/R` layouts, and `isRgba8Convertible()` |
-| `GFX/LteClipSpaceConventions.hpp` / `.cpp` | `ClipSpaceConventions` - the single place that knows how a backend interprets clip space, and the fix for the whole family of "everything is upside down on Vulkan" bugs: `pixelToClip()` (2D, top-left pixels), `projection()`/`perspective()`/`orthographic()` (3D, y-up `[0,1]` depth adapted per backend), `frontFace()` (winding follows a mirrored projection) and `halRect()` (top-left pixels → the HAL's bottom-left viewport/scissor rectangles). Renderers get it from `ResourceFactory::conventions()` |
+| `GFX/LteClipSpaceConventions.hpp` / `.cpp` | `ClipSpaceConventions` - the single place that knows how a backend interprets clip space, and the fix for the whole family of "everything is upside down on Vulkan" bugs: `pixelToClip()` (2D, top-left pixels), `projection()`/`perspective()`/`orthographic()` (3D, y-up `[0,1]` depth adapted per backend), `frontFace()` (the front-face declaration for culled geometry; identical on every backend - both APIs name winding as seen on screen and the y mirror already restores the picture) and `halRect()` (top-left pixels → the HAL's bottom-left viewport/scissor rectangles). Renderers get it from `ResourceFactory::conventions()` |
 | `GFX/LteImageConvert.hpp` | The GUI's RGBA8 name, aliased onto `Euph::Media::Image::Image2D<PixelRGBA_U8>`; `toRgba8` delegates to Euphemy's converter and only turns `std::nullopt` into an exception. `blitOver()` is the atlas-stamping compositor the two procedural atlas builders share. The struct and the format switch it used to own are gone (`docs/REUSE.md` §5.2) |
 | `GFX/LteImageDecode.hpp` / `.cpp` | `decodeImagePayload()` - one encoded image payload (as a `WODF` glyph or a `WODI` mip stores it) decoded to `Rgba8Image`, dispatching through `ImagePayloadFormat`/`parseImagePayloadFormat` on the FontPacker tag. The body of what used to be `LteFontAtlas.cpp`'s private `decodePayload()`, shared with the icon payload reader |
 | `GFX/LtePingPong.hpp` / `.cpp` | `PingPong<T>` - two identically shaped buffers with a `read()`/`write()` pair and a `swap()` that moves no data, plus `createPingPongTexture()` (two `CreateTexture2D`s with the same description) and `isValid()` overloads for the texture and image cases. The prerequisite of every multi-pass effect (`docs/graphics/BLUR.md` §1) |
@@ -131,13 +131,13 @@ experiment (what it measured, deleted and kept) and
 
 #### Backend conventions are not a caller concern
 
-Kaldi reports `HalCapabilities::clipSpaceYAxis` (HAL 1.2) because Vulkan's clip space is y-down while OpenGL's and Direct3D's is y-up. Everything that follows from that difference - the 2D pixel transform, a 3D projection matrix, the front-face winding a mirrored projection reverses, and the top-left versus bottom-left origin of viewport/scissor rectangles - is resolved once, in `Gfx::ClipSpaceConventions`, and handed to renderers by `ResourceFactory::conventions()`:
+Kaldi reports `HalCapabilities::clipSpaceYAxis` (HAL 1.2) because Vulkan's clip space is y-down while OpenGL's and Direct3D's is y-up. Everything that follows from that difference - the 2D pixel transform, a 3D projection matrix, and the top-left versus bottom-left origin of viewport/scissor rectangles - is resolved once, in `Gfx::ClipSpaceConventions`, and handed to renderers by `ResourceFactory::conventions()`:
 
 | What you have | What you call | What you never think about |
 |---|---|---|
 | A GUI position in pixels | `space.pixelToClip(position, targetSize)` | Vulkan drawing it upside down |
 | Camera parameters, or an existing y-up `[0, 1]` projection | `space.perspective(fovY, aspect, near, far)`, `space.orthographic(...)`, `space.projection(matrix)` | projection handedness |
-| A front-face declaration for culled 3D geometry | `space.frontFace(Kld::FrontFace::CounterClockwise)` | winding after a mirror |
+| A front-face declaration for culled 3D geometry | `space.frontFace(Kld::FrontFace::CounterClockwise)` | that it is the same winding on every backend |
 | A sub-rectangle coming from a layout (a 3D view inside a 2D frame) | `space.halRect({x, y, width, height}, targetHeight)` | the HAL measuring rectangles from the bottom |
 
 The canonical space is fixed and documented in the header: **2D** is top-left pixels with `+y` down and `z = 0`; **3D** is right-handed with `+y` up and depth in `[0, 1]` (the `_ZO` convention, which Vulkan wants directly and the GL backend rewrites in the shader). A game therefore never mentions a backend, a renderer never reads capabilities, and a `[-1, 1]`-depth projection is the only way to break it - which is why the builders exist instead of a bare matrix multiply. `ResourceFactory::setDevice()` refreshes the conventions when the backend is selected late.
@@ -517,7 +517,7 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       [`docs/graphics/MATERIALS.md`](../docs/graphics/MATERIALS.md)) and so does the whole CPU mesh
       pipeline. The portability work a 3D renderer needs is already done:
       `GFX/LteClipSpaceConventions` supplies the projection builders (y-up `[0,1]` depth, adapted
-      per backend), the winding compensation and the top-left pixel rectangle conversion.
+      per backend), the front-face declaration and the top-left pixel rectangle conversion.
       **The plan is written down, not implied**:
       [`docs/graphics/RENDERING_ROADMAP.md`](../docs/graphics/RENDERING_ROADMAP.md) names the
       seams, the tiers and the test each feature family ships with.
