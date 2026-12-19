@@ -1189,3 +1189,16 @@ year instead of a URL.
 - The two tutorial collections the low-hanging fruit was scoped from:
   <https://learnopengl.com/> (lighting, shadows, PBR and IBL, deferred shading, HDR and bloom,
   OIT, instancing) and <https://ogldev.org/> (skybox, particles, picking, SSAO).
+- Garrett Gunnell, *AcerolaFX* and *AcerolaFX-Godot* - reference implementations of the tier-2
+  post chain (bloom, auto exposure, bokeh depth of field, GTAO) and the blur family:
+  <https://github.com/GarrettGunnell/AcerolaFX>,
+  <https://github.com/GarrettGunnell/AcerolaFX-Godot>.
+- Garrett Gunnell, *Water* - the FFT ocean (JONSWAP spectrum, radix-2 IFFT, displacement/slope/
+  foam) and the analytic water and atmosphere shaders of §5.9:
+  <https://github.com/GarrettGunnell/Water>.
+- Garrett Gunnell, *Shell-Texturing* - the shell-layer fur reference for §5.1:
+  <https://github.com/GarrettGunnell/Shell-Texturing>.
+- Garrett Gunnell, *Grass* - GPU-instanced chunked grass with a compute cull and distance LOD for
+  §5.8: <https://github.com/GarrettGunnell/Grass>.
+- Garrett Gunnell, *Post-Processing* - the Unity post-processing catalogue (bloom, DoG, Kuwahara,
+  tonemapping curves, lens flare): <https://github.com/GarrettGunnell/Post-Processing>.

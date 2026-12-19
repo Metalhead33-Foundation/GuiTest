@@ -231,7 +231,9 @@ buffer could be written, tested and reviewed before any blur existed.
 - Marius Bjørge (ARM), *Bandwidth-Efficient Rendering*, SIGGRAPH 2015 course notes - the
   mobile-oriented treatment of post-processing bandwidth and the origin of several of these
   figures: <https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/siggraph2015_2D00_mmg_2D00_marius_2D00_notes.pdf>
-- Garrett Gunnell, *AcerolaFX* (Godot post-processing effects) - reference implementations of the
-  Kawase and bokeh blurs: <https://github.com/GarrettGunnell/AcerolaFX>
+- Garrett Gunnell, *AcerolaFX* (ReShade HDR post-processing) - reference implementations of the
+  bloom, separable blur and bokeh blurs: <https://github.com/GarrettGunnell/AcerolaFX>
+- Garrett Gunnell, *AcerolaFX-Godot* (Godot post-processing effects) - reference implementations of
+  the Kawase and dual-Kawase blurs: <https://github.com/GarrettGunnell/AcerolaFX-Godot>
 - Jorge Jimenez, *Next Generation Post Processing in Call of Duty: Advanced Warfare*,
   SIGGRAPH 2014 - the bloom/tonemap chain the blur feeds.
