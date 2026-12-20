@@ -60,7 +60,10 @@ KaldiContext::KaldiContext(const Kld::SystemWindowInfo& window, std::uint16_t wi
 			backendVersion_ = version;
 		}
 	}
-	const MhRenderingDeviceCreationInfo creation { width, height };
+	MhRenderingDeviceCreationInfo creation {};
+	creation.width = width;
+	creation.height = height;
+	creation.tenBitOutput = settings.tenBitOutput;
 	handle_ = createDevice(&window, &creation);
 	if (handle_ == nullptr) {
 		std::string message = "KaldiContext: '" + settings.backendLibrary +

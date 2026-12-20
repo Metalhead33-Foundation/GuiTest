@@ -368,6 +368,10 @@ void GameSystem::startGraphics()
 		// against, and it has no device-memory pool of its own to exhaust. The configuration still
 		// selects another one (`libKaldiVK.so`, `libKaldiGLES.so`) when it names one.
 		std::string(config.getString("Graphics", "sBackendLibrary", "libKaldiGL.so"));
+	// 10-bit output is an opt-in (`[Graphics] bTenBitOutput`): forwarded to the backend as
+	// `MhRenderingDeviceCreationInfo::tenBitOutput`, which only a backend whose surface offers a
+	// ten-bit format honours (`HalCapabilities::presentationFormat` reports what was got).
+	settings.tenBitOutput = config.getBool("Graphics", "bTenBitOutput", false);
 	// The configuration parses numbers in base 10, so the packed colour travels as a
 	// string: "0xAARRGGBB" or "AARRGGBB", whichever reads better in the ini file.
 	const std::string clearColorText { config.getString("Graphics", "sClearColor", "0xFF102030") };
@@ -398,6 +402,14 @@ void GameSystem::startGraphics()
 			static_cast<unsigned>(packedColor));
 		Sandbox::log("[shadercache] backend artefact store: %s",
 			kaldi->hasShaderCache() ? "attached" : "not available");
+		if (kaldi->device() != nullptr) {
+			const Kld::HalCapabilities& capabilities = kaldi->device()->capabilities();
+			Sandbox::log("Presentation: %s, ten-bit storage images: %s (bTenBitOutput=%s)",
+				capabilities.presentationFormat == Kld::TextureFormat::RGB10A2U
+					? "RGB10A2U (10-bit)" : "8-bit",
+				capabilities.supportsTenBitStorageImage ? "supported" : "not supported",
+				settings.tenBitOutput ? "true" : "false");
+		}
 		Lotte::Gui::KaldiGuiRendererSettings guiSettings;
 		guiSettings.viewportWidth = std::uint16_t(width);
 		guiSettings.viewportHeight = std::uint16_t(height);

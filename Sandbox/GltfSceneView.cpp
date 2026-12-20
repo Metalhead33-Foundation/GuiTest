@@ -450,7 +450,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::RenderTargetDescription description;
 	description.width = width;
 	description.height = height;
-	description.colorFormat = Kld::TextureFormat::RGBA8U;
+	// 10-bit output (opt-in `[Graphics] bTenBitOutput`, honoured by the backend as
+	// `HalCapabilities::presentationFormat`): the display target, the chain's LDR stage and the
+	// grade's dither step agree on the format, and only when the device both presents ten bits and
+	// can store to the format - every post pass writes its destination as a storage image.
+	const bool tenBit = context.device() != nullptr
+		&& context.device()->capabilities().presentationFormat == Kld::TextureFormat::RGB10A2U
+		&& context.device()->capabilities().supportsTenBitStorageImage;
+	const Kld::TextureFormat outputFormat =
+		tenBit ? Kld::TextureFormat::RGB10A2U : Kld::TextureFormat::RGBA8U;
+	description.colorFormat = outputFormat;
 	description.depth = false;
 	description.sampleable = true;
 	description.clearColor = glm::fvec4(0.02f, 0.025f, 0.035f, 1.0f);
@@ -462,6 +471,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::HdrChainDescription hdrDescription;
 	hdrDescription.width = width;
 	hdrDescription.height = height;
+	hdrDescription.outputFormat = outputFormat;
 	hdrDescription.antialias = view->antialias_;
 	hdrDescription.taa.enabled = view->taa_;
 	hdrDescription.aoEnabled = true;
@@ -497,6 +507,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->grade_.outputSrgb = true;
 	view->grade_.lutEnabled = false;
 	view->grade_.grain = 0.02f;
+	view->grade_.ditherDepth = tenBit ? Lotte::Gfx::DitherDepth::TenBit
+									  : Lotte::Gfx::DitherDepth::EightBit;
 
 	const Lotte::Gfx::VertexLayout layout = sceneLayout();
 	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");

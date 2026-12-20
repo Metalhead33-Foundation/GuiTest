@@ -124,8 +124,14 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		}
 	}
 	if (dither && ditherMode != DitherMode::Off) {
+		const bool tenBit = ditherDepth == DitherDepth::TenBit;
 		if (ditherMode == DitherMode::BlueNoise) {
-			colour = Elv::Util::BlueNoiseDither::ditherUp(colour, pixel);
+			colour = Elv::Util::BlueNoiseDither::ditherUp(colour, pixel,
+				Elv::Util::BlueNoiseDither::stepForBits(tenBit ? 10u : 8u));
+		} else if (tenBit) {
+			// The 10-bit table: the same 4x4 pattern with the 8191 denominator
+			// `OrderedDither<std::uint16_t, 1023>::MAX` derives from ten bits (`ElvDither.hpp`).
+			colour = Elv::Util::OrderedDither<std::uint16_t, 1023>::ditherUp(colour, pixel);
 		} else {
 			// The shader transcribes the same 4x4 table; `uint8_t` selects the 2047-denominator
 			// scaling the pixel path expects (`ElvDither.hpp`).
@@ -186,6 +192,7 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 						 lastSettings_.outputSrgb != settings.outputSrgb ||
 						 lastSettings_.dither != settings.dither ||
 						 lastSettings_.ditherMode != settings.ditherMode ||
+						 lastSettings_.ditherDepth != settings.ditherDepth ||
 						 lastSettings_.grain != settings.grain ||
 						 lastSettings_.grainFrame != settings.grainFrame ||
 						 lastWidth_ != width || lastHeight_ != height ||
@@ -205,6 +212,14 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->srgbEncode = settings.outputSrgb ? 1.0f : 0.0f;
 		uniformData_->dither = (settings.dither && settings.ditherMode != DitherMode::Off) ? 1.0f : 0.0f;
 		uniformData_->ditherMode = settings.ditherMode == DitherMode::BlueNoise ? 1.0f : 0.0f;
+		// The dither step matches the target's precision (`DitherDepth`): the 8-bit table's
+		// 2047 denominator and the 255 step, or their 10-bit counterparts - the same numbers
+		// `GradeSettings::shade` uses, taken from the same Elvavena constants.
+		const bool tenBit = settings.ditherDepth == DitherDepth::TenBit;
+		uniformData_->ditherScale = tenBit
+			? Elv::Util::OrderedDither<std::uint16_t, 1023>::MAX_RECIPROCAL
+			: Elv::Util::OrderedDither<std::uint8_t>::MAX_RECIPROCAL;
+		uniformData_->noiseStep = Elv::Util::BlueNoiseDither::stepForBits(tenBit ? 10u : 8u);
 		uniformData_->grain = std::max(settings.grain, 0.0f);
 		uniformData_->grainFrame = float(settings.grainFrame);
 		uniformData_->autoExposure = autoExposure ? 1.0f : 0.0f;

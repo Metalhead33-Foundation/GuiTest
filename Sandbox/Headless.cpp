@@ -460,15 +460,32 @@ bool captureWindowPng(Sph::Window& window, const std::string& path, std::string&
 	// Braces, not parentheses: `Type target(w, h)` is a function declaration to a C++ parser.
 	Lotte::Gfx::Rgba8Image target{unsigned(windowWidth), unsigned(windowHeight)};
 	auto pixels = target.getPixels();
+	// The pixel layout is the *visual's*: a 24/32-bit visual holds 0x00RRGGBB, a 30-bit one (a
+	// ten-bit presentation, `[Graphics] bTenBitOutput`) packs ten bits per channel behind its own
+	// masks. Decode through the image's masks and scale each channel to eight bits, so a capture
+	// of either visual is the same picture.
+	const auto channelToByte = [](unsigned long pixel, unsigned long mask) -> std::uint8_t {
+		if (mask == 0ul) {
+			return 0u;
+		}
+		unsigned shift = 0u;
+		while (((mask >> shift) & 1ul) == 0ul) {
+			++shift;
+		}
+		const unsigned long field = (pixel & mask) >> shift;
+		const unsigned long maximum = mask >> shift;
+		return maximum == 0ul ? 0u
+							  : std::uint8_t((field * 255ul + maximum / 2ul) / maximum);
+	};
 	for (int y = 0; y < windowHeight; ++y) {
 		for (int x = 0; x < windowWidth; ++x) {
-			// ZPixmap on a 24/32-bit visual holds 0x00RRGGBB. The channels are copied as they are:
-			// this is a screenshot, not a colour-space decision.
+			// The channels are copied as they are: this is a screenshot, not a colour-space
+			// decision.
 			const unsigned long pixel = XGetPixel(image, x, y);
 			auto& out = pixels[std::size_t(y) * std::size_t(windowWidth) + std::size_t(x)];
-			out.r = std::uint8_t((pixel >> 16) & 0xFFu);
-			out.g = std::uint8_t((pixel >> 8) & 0xFFu);
-			out.b = std::uint8_t(pixel & 0xFFu);
+			out.r = channelToByte(pixel, image->red_mask);
+			out.g = channelToByte(pixel, image->green_mask);
+			out.b = channelToByte(pixel, image->blue_mask);
 			out.a = 255u;
 		}
 	}

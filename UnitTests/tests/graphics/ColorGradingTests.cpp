@@ -207,6 +207,40 @@ TEST_CASE("Blue-noise dither is deterministic and can be selected independently"
 	CHECK(settings.shade(colour, nullptr, glm::ivec2(3, 7)) == colour);
 }
 
+TEST_CASE("The dither step follows the output depth: ten bits quarter the offset",
+	  "[grading][dither]")
+{
+	GradeSettings eight;
+	eight.outputSrgb = false;
+	eight.toneMap = ToneMap::None;
+	GradeSettings ten = eight;
+	ten.ditherDepth = Lotte::Gfx::DitherDepth::TenBit;
+	const glm::fvec3 colour(0.25f, 0.5f, 0.75f);
+
+	// The +8 table cell: 8/2047 on an 8-bit target, 8/8191 on a 10-bit one - the quarter step.
+	const glm::fvec3 eightShift = eight.shade(colour, nullptr, glm::ivec2(1, 0));
+	const glm::fvec3 tenShift = ten.shade(colour, nullptr, glm::ivec2(1, 0));
+	CHECK(eightShift.x - colour.x == Catch::Approx(8.0f / 2047.0f));
+	CHECK(tenShift.x - colour.x == Catch::Approx(8.0f / 8191.0f));
+	CHECK(tenShift.x - colour.x == Catch::Approx((eightShift.x - colour.x) / 4.0f).margin(1e-6f));
+
+	// Blue noise: the offset spacing is the 10-bit LSB (1/1023) instead of the 8-bit one (1/255),
+	// so the same threshold moves the colour by 255/1023 of the amount.
+	eight.ditherMode = Lotte::Gfx::DitherMode::BlueNoise;
+	ten.ditherMode = Lotte::Gfx::DitherMode::BlueNoise;
+	const float eightNoise = eight.shade(colour, nullptr, glm::ivec2(3, 7)).x - colour.x;
+	const float tenNoise = ten.shade(colour, nullptr, glm::ivec2(3, 7)).x - colour.x;
+	CHECK(std::abs(eightNoise) <= 0.5f / 255.0f + 1e-6f);
+	CHECK(std::abs(tenNoise) <= 0.5f / 1023.0f + 1e-6f);
+	CHECK(tenNoise == Catch::Approx(eightNoise * 255.0f / 1023.0f).margin(1e-7f));
+
+	// With dithering off both depths return the same colour.
+	eight.dither = false;
+	ten.dither = false;
+	CHECK(eight.shade(colour, nullptr, glm::ivec2(1, 0))
+		== ten.shade(colour, nullptr, glm::ivec2(1, 0)));
+}
+
 TEST_CASE("Film grain is luminance-scaled, animated and disabled at zero", "[grading][grain]")
 {
 	GradeSettings settings;

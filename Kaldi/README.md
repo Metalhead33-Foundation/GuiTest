@@ -15,9 +15,9 @@ the raw tagged-union API and the object-oriented facade side by side, with a com
 textured triangle, and explains the retirement, lifetime and threading contracts.
 
 **Status: all five backends implement the command queue.** The command vocabulary (103
-opcodes), the HAL 1.0/1.1/1.2/1.3 contract, and the header-only recording facade are usable
+opcodes), the HAL 1.0/1.1/1.2/1.3/1.4 contract, and the header-only recording facade are usable
 today. `KaldiGL`, `KaldiGLES`, `KaldiVK`, `KaldiD3D11` and `KaldiD3D12` implement
-`processCommandQueue()` and probe `HalCapabilities` (all report HAL 1.3; the GL family and
+`processCommandQueue()` and probe `HalCapabilities` (all report HAL 1.4; the GL family and
 Vulkan backends are validated on this host, and the Direct3D 11/12 executors are compiled and
 exercised on Linux through DXVK Native / vkd3d-proton as documented in
 [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md)). The Direct3D
@@ -140,6 +140,8 @@ Parallel recording support is deliberately conservative. A shared `HandleAllocat
 | Vulkan | the bottom of the framebuffer | `ClipSpaceYAxis::Down` |
 
 Any renderer that builds clip-space positions itself - a 2D UI whose vertices are pixels, or a 3D projection matrix - must consult this value. Assuming one convention makes the same vertex data render vertically flipped on the other backend; that is exactly what happened to Lotte's first cursor draw on Vulkan while the OpenGL path was already correct. The field is zero-initialised to `Up`, so a consumer that never sees a probed device keeps the pre-1.2 assumption.
+
+HAL 1.4 (`KaldiHalVersion1_4`) adds the two facts a ten-bit output needs: `HalCapabilities::presentationFormat` (the default framebuffer's texel format - `INVALID` means "not reported", treat it as `RGBA8U`; `RGB10A2U` is ten bits per channel) and `HalCapabilities::supportsTenBitStorageImage` (whether `RGB10A2U` can be bound as a storage image, which the compute post chain needs). The request side is `DeviceConfig::tenBitOutput` / `MhRenderingDeviceCreationInfo::tenBitOutput`. Only the Vulkan backend selects a ten-bit swapchain (`Vk::chooseSurfaceFormat`: `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with `SRGB_NONLINEAR`); the GL family and both Direct3D backends translate the format (`GlUtil`, `D3DUtil`) but report an 8-bit presentation, so the flag degrades cleanly.
 
 ## Facade model
 

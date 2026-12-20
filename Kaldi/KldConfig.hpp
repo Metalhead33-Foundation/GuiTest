@@ -120,6 +120,15 @@ struct DeviceConfig {
 	bool vsync = true;
 	/** @brief Prefer an sRGB swapchain/render target when the API offers one. */
 	bool srgbFramebuffer = true;
+	/**
+	 * @brief Prefer a 10-bit presentation (`RGB10A2U`) when the backend and the surface offer it.
+	 *
+	 * Off by default: an 8-bit surface is what every device has, and a 10-bit swapchain needs an
+	 * API that can request one (Vulkan's surface formats, a Direct3D flip-model swapchain, a
+	 * 30-bit window visual). The backend reports what it got through
+	 * `HalCapabilities::presentationFormat`; see `docs/graphics/RENDERING_ROADMAP.md` §5.7.
+	 */
+	bool tenBitOutput = false;
 	/** @brief Maximum texture anisotropy (`0` disables anisotropic filtering). */
 	float maxAnisotropy = 0.0f;
 	/** @brief Generate mip chains for uploaded textures unless the asset provides them. */
@@ -230,6 +239,8 @@ inline std::span<const ConfigField> commonConfigFields() noexcept
 		  "Present with vsync." },
 		{ "bSrgbFramebuffer", ConfigValueType::BoolValue, 0, 0, "true", nullptr,
 		  "Use an sRGB swapchain/render target when available." },
+		{ "bTenBitOutput", ConfigValueType::BoolValue, 0, 0, "false", nullptr,
+		  "Prefer a 10-bit presentation (RGB10A2U) when the backend and the surface offer it." },
 		{ "fMaxAnisotropy", ConfigValueType::FloatValue, 0, 16, "0", nullptr,
 		  "Maximum texture anisotropy; 0 disables anisotropic filtering." },
 		{ "bGenerateMipmaps", ConfigValueType::BoolValue, 0, 0, "true", nullptr,

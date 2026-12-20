@@ -26,8 +26,12 @@
     float grainFrame;     // 32: frame seed for the interleaved-gradient grain
     float ditherMode;     // 36: 0 ordered table, 1 blue-noise threshold
     float autoExposure;   // 40: 1 multiplies exposureTexture.g into the exposure
-    float gradePadding1;  // 44
-    float4 targetRect;    // x/y one destination texel, z/w destination size (64 bytes)
+    float ditherScale;    // 44: ordered table reciprocal (1/2047, or 1/8191 for a 10-bit target)
+    float noiseStep;      // 48: blue-noise offset spacing (1/255, or 1/1023 for a 10-bit target)
+    float gradePadding1;  // 52
+    float gradePadding2;  // 56
+    float gradePadding3;  // 60
+    float4 targetRect;    // x/y one destination texel, z/w destination size (80 bytes)
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
@@ -73,8 +77,8 @@ float3 linearToSrgb(float3 linearValue) {
 }
 
 // The 4x4 ordered-dither table from `Elv::Util::OrderedDither<std::uint8_t>` (scaled by the
-// 1/2047 reciprocal the pixel path uses). The same table is walked by `GradeSettings::shade`,
-// so a CPU test and the composite stay one arithmetic.
+// reciprocal the pixel path uses: 1/2047 for an 8-bit target, 1/8191 for a 10-bit one). The same
+// table is walked by `GradeSettings::shade`, so a CPU test and the composite stay one arithmetic.
 float3 orderedDither(float3 colour, int2 pixel) {
     static const float table[4][4] = {
         { 0.0, 8.0, -2.0, 10.0 },
@@ -82,7 +86,7 @@ float3 orderedDither(float3 colour, int2 pixel) {
         { -3.0, 11.0, -1.0, 9.0 },
         { 15.0, -7.0, 13.0, -5.0 }
     };
-    const float threshold = table[pixel.y % 4][pixel.x % 4] / 2047.0;
+    const float threshold = table[pixel.y % 4][pixel.x % 4] * ditherScale;
     return saturate(colour + threshold);
 }
 
@@ -95,7 +99,7 @@ float blueNoiseThreshold(int2 pixel) {
 }
 
 float3 blueNoiseDither(float3 colour, int2 pixel) {
-    const float offset = (blueNoiseThreshold(pixel) - 0.5) / 255.0;
+    const float offset = (blueNoiseThreshold(pixel) - 0.5) * noiseStep;
     return saturate(colour + offset);
 }
 

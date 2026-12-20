@@ -32,14 +32,13 @@ Kld::HalStatus CommandExecutor::createSwapchainObjects(VkSwapchainKHR oldSwapcha
 	}
 	std::vector<VkSurfaceFormatKHR> formats(formatCount);
 	vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, formats.data());
+	// The same selection `probeCapabilities` reports as `HalCapabilities::presentationFormat`:
+	// 10-bit when the capability says so, the 8-bit RGBA/BGRA pair otherwise.
 	VkSurfaceFormatKHR chosen = formats.front();
-	for (const VkSurfaceFormatKHR& candidate : formats) {
-		if ((candidate.format == VK_FORMAT_R8G8B8A8_UNORM
-		     || candidate.format == VK_FORMAT_B8G8R8A8_UNORM)
-		    && candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-			chosen = candidate;
-			break;
-		}
+	const int chosenIndex = chooseSurfaceFormat(formats,
+		capabilities_.presentationFormat == Kld::TextureFormat::RGB10A2U);
+	if (chosenIndex >= 0) {
+		chosen = formats[static_cast<std::size_t>(chosenIndex)];
 	}
 	swapchainFormat_ = chosen.format;
 

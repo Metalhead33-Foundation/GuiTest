@@ -77,6 +77,20 @@ enum class DitherMode : std::uint32_t {
 	BlueNoise = 2 ///< Deterministic interleaved-gradient blue-noise threshold.
 };
 
+/**
+ * @brief The precision of the target the composite writes, and therefore its dither step.
+ *
+ * One step of an 8-bit target is `1/255`; of a 10-bit target (`RGB10A2U`) `1/1023`. A dither
+ * tuned for 8 bits quantised into a 10-bit target is four times too coarse - visible as noise in
+ * smooth gradients - so the two travel together: the caller that chooses a 10-bit output target
+ * (`HdrChainDescription::outputFormat`, `HalCapabilities::presentationFormat`) sets the matching
+ * @ref DitherDepth here.
+ */
+enum class DitherDepth : std::uint32_t {
+	EightBit = 0, ///< 8-bit target (`RGBA8U`): the 255-step dither.
+	TenBit = 1    ///< 10-bit target (`RGB10A2U`): the 1023-step dither.
+};
+
 /** @brief The grade constants, in the layout the shader's uniform block expects. */
 struct GradeSettings {
 	/** @brief Multiplier applied to the HDR colour before the curve. */
@@ -93,6 +107,8 @@ struct GradeSettings {
 	bool dither = true;
 	/** @brief Dither pattern: ordered table (default) or deterministic blue-noise threshold. */
 	DitherMode ditherMode = DitherMode::Ordered;
+	/** @brief Precision of the dither's step: the target's own (@ref DitherDepth). */
+	DitherDepth ditherDepth = DitherDepth::EightBit;
 	/** @brief Film-grain amplitude in display-referred units; `0` disables it. */
 	float grain = 0.0f;
 	/** @brief Frame seed for the animated interleaved-gradient grain. */
@@ -191,12 +207,20 @@ private:
 		float ditherMode = 0.0f;
 		/// @brief 1 samples the 1x1 exposure image at slot 2 and multiplies its `g` in.
 		float autoExposure = 0.0f;
+		/// @brief Reciprocal of the ordered table's quantiser: 1/2047 (8-bit) or 1/8191 (10-bit).
+		float ditherScale = 1.0f / 2047.0f;
+		/// @brief Blue-noise offset spacing: 1/255 (8-bit) or 1/1023 (10-bit).
+		float noiseStep = 1.0f / 255.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding = 0.0f;
+		float padding1 = 0.0f;
+		/// @brief Unused, keeps the block 16-byte aligned for the backends.
+		float padding2 = 0.0f;
+		/// @brief Unused, keeps `targetRect` at its 16-byte offset.
+		float padding3 = 0.0f;
 		/// @brief x/y one destination texel, z/w destination size.
 		glm::fvec4 targetRect { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 64, "the grade block must stay one 64-byte uniform block");
+	static_assert(sizeof(Uniforms) == 80, "the grade block must stay one 80-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
 	Lotte::ComputePipeline pipeline_;

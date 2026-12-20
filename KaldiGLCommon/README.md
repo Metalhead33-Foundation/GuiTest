@@ -186,7 +186,8 @@ Keys written by the GL provider (all Euphemy-typed, so the file is self-describi
 | `iGlScreen` | -1-15 | -1 | X11 screen for GLX |
 
 `iWidth`, `iHeight`, `iFramesInFlight`, `sPresentMode`, `bVSync`, `bSrgbFramebuffer`,
-`fMaxAnisotropy` and `bGenerateMipmaps` are shared with the other backends through
+`bTenBitOutput` (parsed and ignored: the GL visual belongs to the window, so the backend reports
+8-bit), `fMaxAnisotropy` and `bGenerateMipmaps` are shared with the other backends through
 `Kld::commonConfigFields()`, and `UnitTests` covers the round-trip (defaults written,
 values clamped, text re-parsed).
 

@@ -902,6 +902,14 @@ opened directly by the font loader.
   previous view-projection when the caller passes none. Capture with
   `Sandbox/scripts/gpu-motionblur.json` (a static camera writes zero velocity, so the capture
   shows the stage running rather than a blur).
+- `bTenBitOutput` (default `false`) is the opt-in for a 10-bit presentation: it travels to the
+  backend as `MhRenderingDeviceCreationInfo::tenBitOutput`, and the view uses a ten-bit output
+  target (display target `RGB10A2U`, `HdrChainDescription::outputFormat`, `DitherDepth::TenBit`)
+  only when the device reports both `HalCapabilities::presentationFormat` = `RGB10A2U` and
+  `supportsTenBitStorageImage`. On an 8-bit device - and on the GL backend, whose visual belongs
+  to the window - the request degrades to 8-bit and the startup `Presentation:` log line says
+  so. The X11 capture decodes through the visual's channel masks, so a 30-bit visual captures
+  like a 24-bit one.
 - `bProbes` (default `false`) adds an irradiance probe grid: `ProbeUpdatePass` fills a fixed
   8 x 4 x 8 grid over the scene each frame from the frame ambient and one point light, and the
   forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)

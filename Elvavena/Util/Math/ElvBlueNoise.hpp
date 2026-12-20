@@ -36,6 +36,16 @@ struct BlueNoiseDither {
 	/** @brief Eight-bit spacing of the zero-mean dither offset. */
 	static constexpr float step = 1.0f / 255.0f;
 
+	/**
+	 * @brief Spacing of the zero-mean offset for an output of @p bits bits per channel.
+	 * @param bits Target precision (8 for `RGBA8U`, 10 for `RGB10A2U`).
+	 * @return `1 / (2^bits - 1)` - the step of one least significant bit.
+	 */
+	[[nodiscard]] static constexpr float stepForBits(unsigned bits) noexcept
+	{
+		return 1.0f / static_cast<float>((1u << bits) - 1u);
+	}
+
 	/// @brief Dithers one channel with a zero-mean threshold offset.
 	[[nodiscard]] static float ditherUp(float value, const glm::ivec2& coords) noexcept
 	{
@@ -45,6 +55,19 @@ struct BlueNoiseDither {
 	/// @brief Dithers three channels with the same pixel threshold.
 	[[nodiscard]] static glm::fvec3 ditherUp(const glm::fvec3& value,
 			const glm::ivec2& coords) noexcept
+	{
+		return ditherUp(value, coords, step);
+	}
+
+	/**
+	 * @brief Dithers three channels with an explicit offset spacing.
+	 * @param value Display-referred colour.
+	 * @param coords Pixel coordinate.
+	 * @param step Offset spacing; @ref stepForBits of the output's precision. The composite mirrors
+	 *        this as the `noiseStep` uniform, so a 10-bit target dithers at its own LSB.
+	 */
+	[[nodiscard]] static glm::fvec3 ditherUp(const glm::fvec3& value, const glm::ivec2& coords,
+			float step) noexcept
 	{
 		const float offset = (threshold(coords) - 0.5f) * step;
 		return glm::clamp(value + glm::fvec3(offset), glm::fvec3(0.0f), glm::fvec3(1.0f));

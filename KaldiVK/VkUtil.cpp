@@ -179,6 +179,7 @@ VkFormat translateToVkFormat(Format format) noexcept
 		case Format::RGB555: return VK_FORMAT_UNDEFINED;  // only B5G5R5A1 exists
 		case Format::RGB444: return VK_FORMAT_UNDEFINED;  // only B4G4R4A4 exists
 		case Format::RGBA444: return VK_FORMAT_R4G4B4A4_UNORM_PACK16;
+		case Format::RGB10A2U: return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 		case Format::DEPTH_COMPONENT16: return VK_FORMAT_D16_UNORM;
 		case Format::DEPTH_COMPONENT24: return VK_FORMAT_X8_D24_UNORM_PACK32;
 		case Format::DEPTH_COMPONENT32: return VK_FORMAT_X8_D24_UNORM_PACK32; // no 32-bit UNORM depth
@@ -572,6 +573,36 @@ void transferBarrier(VkCommandBuffer commandBuffer) noexcept
 	vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
 			     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0,
 			     nullptr);
+}
+
+int chooseSurfaceFormat(std::span<const VkSurfaceFormatKHR> formats, bool tenBit) noexcept
+{
+	const auto qualifies = [](const VkSurfaceFormatKHR& candidate, bool wantTenBit) {
+		if (candidate.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+			return false;
+		}
+		if (wantTenBit) {
+			return candidate.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+		}
+		return candidate.format == VK_FORMAT_R8G8B8A8_UNORM
+			|| candidate.format == VK_FORMAT_B8G8R8A8_UNORM;
+	};
+	const auto pick = [&formats, &qualifies](bool wantTenBit) {
+		for (std::size_t index = 0; index < formats.size(); ++index) {
+			if (qualifies(formats[index], wantTenBit)) {
+				return static_cast<int>(index);
+			}
+		}
+		return -1;
+	};
+	if (tenBit) {
+		const int tenBitFormat = pick(true);
+		if (tenBitFormat >= 0) {
+			return tenBitFormat;
+		}
+	}
+	// The 8-bit preference, and the fallback of a 10-bit request the surface cannot meet.
+	return pick(false);
 }
 
 } // namespace Vk

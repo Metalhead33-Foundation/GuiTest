@@ -96,6 +96,7 @@ cover (see §6 for what those probes do run).
 | `OpResetQueryPool` / `OpGetQueryResults` | yes | yes | yes | yes | yes |
 | `OpBeginFrame` / `OpEndFrame` / `OpPresent` | yes | yes | yes | yes | yes |
 | explicit swapchain objects | yes | yes | yes | yes | yes |
+| ten-bit presentation (`RGB10A2U`, opt-in `bTenBitOutput`) | no - 8-bit reported | no - 8-bit reported | yes - `A2B10G10R10_UNORM_PACK32` when the surface offers it | format translates, 8-bit reported | format translates, 8-bit reported |
 | `OpPushDebugLabel` | yes (ext) | yes (ext) | yes (ext) | yes | yes |
 
 

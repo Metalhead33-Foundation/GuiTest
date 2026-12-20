@@ -244,7 +244,12 @@ Kld::HalCapabilities probeCapabilities() noexcept
 #else
 	capabilities.supportsTessellation = glVersionAtLeast(version, 4, 0);
 #endif
-	capabilities.version = Kld::KaldiHalVersion1_3;
+	// Ten-bit output (HAL 1.4): not offered here. The default framebuffer's format is the window
+	// visual's, which the windowing layer - not this backend - chooses, so `presentationFormat`
+	// stays `INVALID` (8-bit) and `supportsTenBitStorageImage` stays false. The format itself
+	// translates (`GlUtil`: GL_RGB10_A2 with GL_UNSIGNED_INT_2_10_10_10_REV), so a caller can use
+	// an `RGB10A2U` render target; it just cannot present it as ten bits through this path.
+	capabilities.version = Kld::KaldiHalVersion1_4;
 
 	return capabilities;
 }

@@ -637,8 +637,8 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   (<https://github.com/GarrettGunnell/AcerolaFX>, <https://bruop.github.io/exposure/>,
   <https://alextardif.com/HistogramLuminance.html>), with our single
   `targetLuminance`/`exposureScale` pair replacing the camera-model calibration.
-- **VDR and quantisation** - *Ordered and blue-noise dithering wired; 10-bit swapchain remains
-  the last metre.* HDR content stored in an 8-bit target bands; the fixes are dithering against the
+- **VDR and quantisation** - *Ordered and blue-noise dithering wired; 10-bit output landed as an
+  opt-in, unvalidated on an 8-bit device.* HDR content stored in an 8-bit target bands; the fixes are dithering against the
   output bit depth and, where the display supports it, a 10-bit swapchain. Lottes' VDR talk treats
   the whole chain - HDR render, filmic curve, dither, display encoding - as one pipeline, which is
   why the tonemap, the dither and the output encoding are specified *together* here rather than as
@@ -646,10 +646,24 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   `Elv::Util::BlueNoiseDither` is the deterministic interleaved-gradient threshold; `GradeSettings`
   selects them with `DitherMode::Ordered`/`BlueNoise`/`Off` (`dither` remains the master switch),
   `ColorGradingPass` mirrors the choice in its shader and `GradeSettings::shade` mirrors it on the
-  CPU. `[grading][dither]` pins both modes and switching. A 10-bit swapchain format is still not
-  representable in the current `TextureFormat` vocabulary, which has no 10-bit enumerator; it
-  therefore remains unvalidated on this 8-bit device and needs a HAL format addition across the
-  backends before it can be requested.
+  CPU. `[grading][dither]` pins both modes, switching and the depth rule. 10-bit output landed as
+  an opt-in and stays unvalidated on this 8-bit device: `Format::RGB10A2U` (packed R10G10B10A2,
+  `Euphemy/Media/Image/EuphImageType.hpp`) is the enumerator, `DeviceConfig::tenBitOutput`
+  (`[Graphics] bTenBitOutput`, forwarded as `MhRenderingDeviceCreationInfo::tenBitOutput`) asks
+  for it, and HAL 1.4 reports `HalCapabilities::presentationFormat` (what the default framebuffer
+  presents with, `INVALID` = 8-bit) and `supportsTenBitStorageImage` - the post chain writes its
+  targets through storage images, and Vulkan strips the storage usage for a format without
+  `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT`. Vulkan selects `VK_FORMAT_A2B10G10R10_UNORM_PACK32` with
+  `SRGB_NONLINEAR` through `Vk::chooseSurfaceFormat` when the surface offers it and the opt-in is
+  set; the GL family and both Direct3D backends translate the format (`GL_RGB10_A2` with
+  `GL_UNSIGNED_INT_2_10_10_10_REV`, `DXGI_FORMAT_R10G10B10A2_UNORM`) but report an 8-bit
+  presentation (a GL visual belongs to the window; the Direct3D 11 chain is bit-blt).
+  `GradeSettings::ditherDepth` (`DitherDepth::TenBit`) quarters the dither offset to the ten-bit
+  LSB - `ditherScale`/`noiseStep` in the 80-byte grade block, the CPU twin on
+  `OrderedDither<std::uint16_t, 1023>` and `BlueNoiseDither::stepForBits` - and
+  `HdrChainDescription::outputFormat` selects an `RGB10A2U` LDR target. The Sandbox gates on both
+  capabilities (`bTenBitOutput` off by default) and decodes its X11 capture through the visual's
+  channel masks.
 - **Bloom** - *Done (tier 2, cheap and enormous).* `Gfx::BloomPass` records the bright pass into a
   half-resolution `RGBA16F` level and halves from there, then walks back up with a 0.5/0.5
   combine per level. The construction is deliberately energy-conserving - an area average down, a
@@ -716,7 +730,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   view-projection, 3x3 neighbourhood clamping and `resolveTemporal`/`haltonJitter` references
   (`[screenspace][taa]`, `[postchain][taa]`). MSAA/SSAA remain deferred: Kaldi has the
   multisample image and resolve ops, but Lotte has no multisampled `RenderTarget` pass yet
-  (§3.2); 10-bit output remains unvalidated on an 8-bit device.
+  (§3.2); 10-bit output is an opt-in (§5.7) that remains unvalidated on an 8-bit device.
 
 ### 5.8 Geometry, scale and picking
 
@@ -977,7 +991,7 @@ replaced it, and where it lives in this note.
 | Portals and mirrors | Occlusion queries and Hi-Z against a low-poly occluder depth (§5.11); planar reflections for a floor | **Partial**: software occluder rasterizer, planar-reflection math, bounded SSR reference/pass and the recursive portal/mirror child-view builder landed; GPU Hi-Z trace, a mirror material consumer and GPU occluder/query path open (§5.11, §5.4) |
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
 | Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 (**landed**: CPU convolution/prefilter/LUT, uploaded to cubes + LUT texture and sampled by the forward shader; a GPU prefilter pass is the next quality step) |
-| 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 (ordered + blue-noise dither landed; 10-bit blocked by missing HDR format enumerator) |
+| 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 (ordered + blue-noise dither landed; 10-bit output opt-in landed, unvalidated on this 8-bit device) |
 | Fixed-function fog | Froxel volumetrics and light shafts | **Partial**: bounded fullscreen volumetric fog + CPU froxel seam landed; cluster-grid compute open (§5.9) |
 | Multitexture (D3D7 era) | A material graph with a surface script dialect | **Done** ([`MATERIALS.md`](MATERIALS.md)) |
 | Sprite billboards and CPU particle updates | GPU particles with a compute update | §5.9 (**landed**: CPU reference + HLSL compute upload + `DrawIndexedIndirect` billboard seam, `[particles]`) |
@@ -1218,7 +1232,7 @@ means the contract is written down here but the code does not exist yet, with th
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoVariant` + `computeSsaoVariant`/`computeHbaoOcclusion`/`computeSaoOcclusion`/`computeGtaoOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`, `ssao.comp.hlsl`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the GPU shader still runs the base estimate; the HBAO/SAO/GTAO variants are CPU references only | `Lotte/GFX/LteSsao.*`, `Shaders/ssao.comp.hlsl` |
 | reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass`, `Gfx::PlanarReflection`/`marchScreenSpaceReflection`/`ScreenSpaceReflectionPass` (`LteReflection.hpp`), `Gfx::DepthHierarchyPass` (`LteDepthHierarchy.hpp/.cpp`, `depth_hierarchy.comp.hlsl`) and the Hi-Z traversal both twins share (`marchHierarchy`, `ssr.comp.hlsl`'s `traceHierarchy`, chain at slot 5); a separate transmissive-surface MRT target and forward transmission/volume records | `[transmission]`, `[reflection]`, `[reflection][ssr][hiz]` | the transmission march (SSPR) still walks its own bounded screen-space steps; the reflection pass keeps its entry-colour fallback, with no hardware ray tracing | `GFX/LteReflection.*`, `GFX/LteDepthHierarchy.*`, `Sandbox/GltfSceneView.*` |
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended`, `compositeWeightedBlended`, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::WboitPass` (`LteWboitPass.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[transparency][wboit]`, `[forwardpass]`, `[taa]` | layered/stochastic WBOIT quality and a caller-side transparent queue run; caller temporal quality tiers | — |
-| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::VelocityPass` (`velocity.comp.hlsl`, `reprojection_common.hlsl`), optional `FroxelFogPass`, `WboitPass`/`DofPass`/`BokehDofPass`/`AutoExposurePass`/`MotionBlurPass`/`LensFlarePass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[occlusion][flare][lensflare]` | **10-bit output** (no 10-bit `TextureFormat` enumerator; unvalidated on the 8-bit device - a HAL format addition across the five backends), full SMAA (precomputed area/search textures) | `Kaldi` HAL, `Lotte/GFX/LtePostChain.*` |
+| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`, `HdrChainDescription::outputFormat`), ordered/blue-noise dither with the depth rule (`GradeSettings`, `DitherMode`, `DitherDepth`) and film grain, FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::VelocityPass` (`velocity.comp.hlsl`, `reprojection_common.hlsl`), optional `FroxelFogPass`, `WboitPass`/`DofPass`/`BokehDofPass`/`AutoExposurePass`/`MotionBlurPass`/`LensFlarePass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[occlusion][flare][lensflare]` | **10-bit output is opt-in and unvalidated on this 8-bit device** (`Format::RGB10A2U`, `DeviceConfig::tenBitOutput`, `HalCapabilities::presentationFormat`/`supportsTenBitStorageImage` at HAL 1.4, `Vk::chooseSurfaceFormat` on Vulkan, `DitherDepth`, `HdrChainDescription::outputFormat`; GL/GLES/D3D translate the format and report 8-bit), full SMAA (precomputed area/search textures) | `Kaldi` HAL, `Lotte/GFX/LtePostChain.*`, `Lotte/GFX/LteColorGrading.*` |
 | auto exposure (§5.7) | `ExposureSettings`, `luminanceBin`, `buildExposureHistogram`, `weightedLogAverageLuminance`, `adaptExposure`, `exposureForLuminance` (`GFX/LteAutoExposure.hpp`), `Gfx::AutoExposurePass` (`exposure_histogram.comp`, `exposure_adapt.comp`), `ExposureState`/`decodeExposureReadback`/`AutoExposurePass::recordReadback`, `HdrChain::exposureImage`/`recordExposureReadback`, optional in `HdrChain`, `ColorGradingPass` exposure slot | `[exposure]`, `[postchain][exposure]` | — (a HUD or eye-adaptation readout reads the 1x1 state back through `OpReadImage2D` and decodes `r`/`g`; the exposure remains a `GradeSettings` multiplier at the composite) | `Lotte/GFX/LteAutoExposure.*` |
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `bokehKernelOffsets`/`bokehFill`/`bokehGatherPixel`/`bokehDofImage`/`BokehDofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes and the near/far bokeh gather are landed | — |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`); `Kld::VertexStepMode::Instance` + `VertexDescriptor::instanceStride` (`KldVertexFormat.hpp`), `VertexLayoutBuilder::withInstance` (`LteVertexFormat.hpp`) | `[instancing]`, `[vertexformat]`, `[format][vulkan]` | the per-instance SSBO binding (`InstanceBuffer` path) and the instanced draw; the per-instance vertex stream is used by `ShellPass` and `GrassDraw` | — |

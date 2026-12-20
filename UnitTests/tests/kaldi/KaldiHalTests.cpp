@@ -89,6 +89,20 @@ TEST_CASE("The HAL 1.3 additions are additive only", "[kaldi][capabilities]")
 	CHECK(Kld::KaldiHalVersion1_3.minor > Kld::KaldiHalVersion1_2.minor);
 }
 
+TEST_CASE("The HAL 1.4 additions are additive only", "[kaldi][capabilities]")
+{
+	CHECK(Kld::KaldiHalVersion1_4.major == 1);
+	CHECK(Kld::KaldiHalVersion1_4.minor == 4);
+	CHECK(Kld::KaldiHalVersion1_4.patch == 0);
+	// A 1.4 backend still reads as "at least 1.0..1.3" to every version comparison.
+	CHECK(Kld::KaldiHalVersion1_4.major == Kld::KaldiHalVersion1_3.major);
+	CHECK(Kld::KaldiHalVersion1_4.minor > Kld::KaldiHalVersion1_3.minor);
+	// Zero-initialised capabilities keep the 8-bit defaults: no format reported, no ten-bit storage.
+	const Kld::HalCapabilities capabilities = Kld::halCapabilitiesNone();
+	CHECK(capabilities.presentationFormat == Kld::TextureFormat::INVALID);
+	CHECK_FALSE(capabilities.supportsTenBitStorageImage);
+}
+
 TEST_CASE("The HAL 1.2 additions are additive only", "[kaldi][capabilities]")
 {
 	CHECK(Kld::KaldiHalVersion1_2.major == 1);

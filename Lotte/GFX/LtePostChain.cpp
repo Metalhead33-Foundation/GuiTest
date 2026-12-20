@@ -802,7 +802,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	RenderTargetDescription ldr;
 	ldr.width = description.width;
 	ldr.height = description.height;
-	ldr.colorFormat = Kld::TextureFormat::RGBA8U;
+	ldr.colorFormat = description.outputFormat;
 	ldr.depth = false;
 	ldr.sampleable = true;
 	chain.ldr_ = RenderTarget::create(factory, ldr);

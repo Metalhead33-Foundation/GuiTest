@@ -195,7 +195,19 @@ enum class Format : uint8_t {
 	DEPTH_COMPONENT32F = DEPTH_COMPONENT32 + 1,///< 32-bit floating-point depth component.
 	DEPTH24_STENCIL8 = DEPTH_COMPONENT32F + 1,///< 24-bit depth + 8-bit stencil.
 	DEPTH32F_STENCIL8 = DEPTH24_STENCIL8 + 1, ///< 32-bit floating-point depth + 8-bit stencil.
-	STENCIL_INDEX8 = DEPTH32F_STENCIL8 + 1	///< 8-bit stencil index.
+	STENCIL_INDEX8 = DEPTH32F_STENCIL8 + 1,	///< 8-bit stencil index.
+	/**
+	 * @brief 32-bit packed `R10G10B10A2` UNORM: 10-bit red, green and blue in the low 30 bits,
+	 *        2-bit alpha in the top two.
+	 *
+	 * The one standard colour format that cannot be spelled `ST_<channels> | SC_<component>`,
+	 * because its channels are not one width: a packed special like `RGB565`. It is a
+	 * render-target and presentation format - the post chain's 10-bit output and the opt-in
+	 * 10-bit swapchain (`docs/graphics/RENDERING_ROADMAP.md` §5.7) - and has no `PixelFormat`
+	 * decode type. The same packing is `DXGI_FORMAT_R10G10B10A2_UNORM`,
+	 * `VK_FORMAT_A2B10G10R10_UNORM_PACK32` and `GL_RGB10_A2`.
+	 */
+	RGB10A2U = STENCIL_INDEX8 + 1
 };
 
 /**
@@ -412,6 +424,7 @@ inline constexpr std::size_t pixelByteSize(Format format) {
 		case Format::RGB565: return sizeof(uint16_t);
 		case Format::RGB555: return sizeof(uint16_t);
 		case Format::RGBA444: return sizeof(uint16_t);
+		case Format::RGB10A2U: return sizeof(uint32_t);
 		default: return 0;
 	}
 }

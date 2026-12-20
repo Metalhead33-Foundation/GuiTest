@@ -511,6 +511,16 @@ struct HdrChainDescription {
 	std::uint16_t width = 0;
 	/// @brief Scene height in pixels; must be non-zero.
 	std::uint16_t height = 0;
+	/**
+	 * @brief Texel format of the display-referred LDR target (the AA source); `RGBA8U` by default.
+	 *
+	 * `RGB10A2U` opts the chain's LDR stage into a 10-bit output - the matching choice to a 10-bit
+	 * presentation (`HalCapabilities::presentationFormat`). Set @ref GradeSettings::ditherDepth to
+	 * @ref DitherDepth::TenBit alongside it so the dither step matches the target, and check
+	 * `HalCapabilities::supportsTenBitStorageImage`: every pass of the chain writes its
+	 * destination through a storage image.
+	 */
+	Kld::TextureFormat outputFormat = Kld::TextureFormat::RGBA8U;
 	/// @brief Bright-pass and mip-chain settings.
 	BloomSettings bloom;
 	/// @brief AA resolve settings for the morphological pass.

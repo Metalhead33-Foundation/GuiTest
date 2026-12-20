@@ -429,6 +429,16 @@ TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passe
 	CHECK(chain.ldrTarget().description().colorFormat == Kld::TextureFormat::RGBA8U);
 	CHECK_FALSE(chain.ldrTarget().description().depth);
 
+	// The LDR target takes the described output format: `RGB10A2U` is the opt-in for a 10-bit
+	// output, paired with `GradeSettings::ditherDepth = DitherDepth::TenBit` and a device whose
+	// `HalCapabilities::supportsTenBitStorageImage` is set. The HDR scene target stays half-float.
+	HdrChainDescription tenBitDescription = description;
+	tenBitDescription.outputFormat = Kld::TextureFormat::RGB10A2U;
+	HdrChain tenBitChain = HdrChain::create(factory, tenBitDescription);
+	REQUIRE(tenBitChain.isValid());
+	CHECK(tenBitChain.ldrTarget().description().colorFormat == Kld::TextureFormat::RGB10A2U);
+	CHECK(tenBitChain.sceneTarget().description().colorFormat == Kld::TextureFormat::RGBA16F);
+
 	// The mip chain halves from the scene's extents.
 	CHECK(chain.bloom().levelCount() == 3);
 	CHECK(chain.bloom().levelWidth(0) == 16);

@@ -56,13 +56,16 @@ const char* Device::apiName() const noexcept
 
 MhRenderingDeviceHandle kld_create_rendering_device(const Kld::SystemWindowInfo* window_info, const MhRenderingDeviceCreationInfo* creationInfo)
 {
-	(void)creationInfo; // The swapchain derives its extent from the surface.
 	if (window_info == nullptr) {
 		vkLastError = "kld_create_rendering_device: window_info is null";
 		return nullptr;
 	}
 	try {
-		return reinterpret_cast<MhRenderingDeviceHandle>(new Vk::Device(*window_info));
+		// The swapchain derives its extent from the surface; the one creation flag this backend
+		// reads is the 10-bit presentation opt-in (`ContextConfig::tenBitOutput`).
+		Vk::ContextConfig config;
+		config.tenBitOutput = creationInfo != nullptr && creationInfo->tenBitOutput;
+		return reinterpret_cast<MhRenderingDeviceHandle>(new Vk::Device(*window_info, config));
 	} catch (const std::exception& error) {
 		vkLastError = error.what();
 		return nullptr;
