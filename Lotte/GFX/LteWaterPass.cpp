@@ -58,6 +58,28 @@ struct WaterPipelineLayout {
 	Kld::PipelineBindingLayout binding {};
 };
 
+/// @brief Builds one pipeline layout for the shared vertex stage and @p fragmentShader.
+std::shared_ptr<WaterPipelineLayout> makeWaterLayout(ResourceFactory& factory,
+	const char* fragmentShader)
+{
+	auto layout = std::make_shared<WaterPipelineLayout>();
+	layout->binaries[0] = embeddedShader("water.vert").descriptor();
+	layout->binaries[1] = embeddedShader(fragmentShader).descriptor();
+	const VertexLayout vertexLayout =
+		VertexLayoutBuilder {}.with(VertexChannel::Position).build();
+	layout->attributes.assign(vertexLayout.attributes().begin(), vertexLayout.attributes().end());
+	layout->vertexInput.stride = vertexLayout.stride();
+	layout->vertexInput.descriptors = layout->attributes;
+	layout->binding.uniformBuffers = layout->uniformBuffers.data();
+	layout->binding.uniformBufferCount = 4u;
+	layout->binding.sampledTextures = layout->textures.data();
+	layout->binding.sampledTextureCount = 11u;
+	layout->binding.samplers = layout->samplers.data();
+	layout->binding.samplerCount = 4u;
+	factory.retain(layout);
+	return layout;
+}
+
 } // namespace
 
 MeshData waterGridMesh(std::uint32_t divisions, float extent)
@@ -111,23 +133,12 @@ WaterPass WaterPass::create(ResourceFactory& factory)
 			"the water block must stay one 160-byte uniform block");
 	WaterPass pass;
 	pass.factory_ = &factory;
-	auto layout = std::make_shared<WaterPipelineLayout>();
-	layout->binaries[0] = embeddedShader("water.vert").descriptor();
-	layout->binaries[1] = embeddedShader("water.frag").descriptor();
-	const VertexLayout vertexLayout =
-		VertexLayoutBuilder {}.with(VertexChannel::Position).build();
-	layout->attributes.assign(vertexLayout.attributes().begin(), vertexLayout.attributes().end());
-	layout->vertexInput.stride = vertexLayout.stride();
-	layout->vertexInput.descriptors = layout->attributes;
-	layout->binding.uniformBuffers = layout->uniformBuffers.data();
-	layout->binding.uniformBufferCount = 4u;
-	layout->binding.sampledTextures = layout->textures.data();
-	layout->binding.sampledTextureCount = 11u;
-	layout->binding.samplers = layout->samplers.data();
-	layout->binding.samplerCount = 4u;
-	factory.retain(layout);
+	const auto layout = makeWaterLayout(factory, "water.frag");
 	pass.pipeline_ = factory.createPipeline("LotteWater", layout->binaries.data(), 2u,
 		&layout->vertexInput, &layout->binding);
+	const auto surfaceLayout = makeWaterLayout(factory, "water_surface.frag");
+	pass.surfacePipeline_ = factory.createPipeline("LotteWaterSurface",
+		surfaceLayout->binaries.data(), 2u, &surfaceLayout->vertexInput, &surfaceLayout->binding);
 	pass.frameData_ = std::make_shared<FrameUniforms>();
 	pass.frameBuffer_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.frameData_.get(), pass.frameData_);
@@ -135,7 +146,10 @@ WaterPass WaterPass::create(ResourceFactory& factory)
 	pass.constantsBuffer_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(WaterConstants)), Kld::BUFFER_USAGE_UNIFORM,
 		pass.constantsData_.get(), pass.constantsData_);
-	pass.waterSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+	// Trilinear: the cascade arrays carry the mip chain `OceanFftPass` generates, and both the
+	// vertex stage (`SampleLevel` at `cascade + displacement.w`) and the fragment stage
+	// (`Sample`) read it.
+	pass.waterSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
 		Kld::SamplerWrapping::REPEAT);
 	pass.environmentSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
 		Kld::SamplerWrapping::CLAMP_TO_EDGE);
@@ -170,12 +184,26 @@ WaterPass WaterPass::create(ResourceFactory& factory)
 
 bool WaterPass::isValid() const noexcept
 {
-	return factory_ != nullptr && pipeline_.id() != 0;
+	return factory_ != nullptr && pipeline_.id() != 0 && surfacePipeline_.id() != 0;
 }
 
 void WaterPass::record(const RenderTarget& target, const FrameUniforms& frame,
 		Kld::HandleId displacementTexture, Kld::HandleId slopeTexture, const MeshView& mesh,
 		const MeshDrawRange& range, const WaterDrawOptions& options)
+{
+	recordWater(target, frame, displacementTexture, slopeTexture, mesh, range, options, false);
+}
+
+void WaterPass::recordSurface(const RenderTarget& target, const FrameUniforms& frame,
+		Kld::HandleId displacementTexture, Kld::HandleId slopeTexture, const MeshView& mesh,
+		const MeshDrawRange& range, const WaterDrawOptions& options)
+{
+	recordWater(target, frame, displacementTexture, slopeTexture, mesh, range, options, true);
+}
+
+void WaterPass::recordWater(const RenderTarget& target, const FrameUniforms& frame,
+		Kld::HandleId displacementTexture, Kld::HandleId slopeTexture, const MeshView& mesh,
+		const MeshDrawRange& range, const WaterDrawOptions& options, bool surface)
 {
 	if (!isValid()) {
 		throw std::logic_error("WaterPass: the pass is invalid");
@@ -198,7 +226,8 @@ void WaterPass::record(const RenderTarget& target, const FrameUniforms& frame,
 		1.0f / oceanCascadePatchSize(1u, ocean), 1.0f / oceanCascadePatchSize(2u, ocean),
 		1.0f / oceanCascadePatchSize(3u, ocean));
 	constantsData_->displacement = glm::fvec4(settings.displacementScale,
-		settings.displacementFadeDistance, settings.displacementDepthAttenuation, 0.0f);
+		settings.displacementFadeDistance, settings.displacementDepthAttenuation,
+		options.vertexLodBias);
 	constantsData_->normal = glm::fvec4(settings.normalStrength, settings.normalDepthAttenuation,
 		settings.foamDepthAttenuation, settings.foamStrength);
 	constantsData_->scatter = glm::fvec4(settings.scatterStrength,
@@ -229,7 +258,8 @@ void WaterPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	stateCache_.reset();
 	stateCache_.record(commands, state,
 		factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise));
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindPipeline,
+		{ .opBindPipeline = { (surface ? surfacePipeline_ : pipeline_).id() } } });
 	recordBind(commands, mesh);
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, frameBuffer_.id(), 0,

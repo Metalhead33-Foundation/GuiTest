@@ -67,6 +67,25 @@ struct OceanSpectrumSettings {
 	float shortWavesFade = 0.01f; ///< Short-wave fade length, in `1/world units`.
 };
 
+/**
+ * @brief One wind sea, partitioned across the cascades by @ref oceanCascadeSpectra.
+ *
+ * The JONSWAP shape (`alpha`, `gamma`), the directional spread (`spreadBlend`, `swell`,
+ * `windDirection`) and the two cascade-relative picks: `peakFactor` puts each cascade's spectral
+ * peak at a multiple of its own lowest band frequency `omega(2 pi / patch_c)`, and
+ * `shortWavesFade` scales the short-wave fade as a multiple of `1 / k_nyquist` so every cascade
+ * tapers out before the finest wavenumber its grid can carry.
+ */
+struct OceanWindSea {
+	float alpha = 0.0032f;       ///< JONSWAP `alpha`; 0.0081 is a fully developed gale.
+	float gamma = 3.3f;          ///< JONSWAP peak enhancement (`>= 1`).
+	float spreadBlend = 0.5f;    ///< 0 = `cos²` spread, 1 = Donelan-Banner.
+	float swell = 0.5f;          ///< Swell weighting of the spread power.
+	float windDirection = 0.0f;  ///< Spread centre `atan2(kz, kx)`, radians.
+	float peakFactor = 1.5f;     ///< Peak `omega` as a multiple of the cascade's lowest band `omega`.
+	float shortWavesFade = 1.5f; ///< Short-wave fade as a multiple of `1 / k_nyquist`.
+};
+
 /** @brief Wind, patch, spectrum and assemble parameters for the deterministic spectra. */
 struct OceanSettings {
 	// The reference pair's fields; unchanged.
@@ -145,6 +164,22 @@ const OceanSettings& settings) noexcept;
  */
 [[nodiscard]] MH_LOTTE_API glm::fvec2 initialSpectrumCoefficient(std::uint32_t u, std::uint32_t v,
 std::uint32_t cascade, const OceanSettings& settings);
+
+/**
+ * @brief Builds one spectrum per cascade so the four cascades partition one wind sea.
+ *
+ * Cascade `c` covers wavenumbers `[2 pi / patch_c, N / 2 * 2 pi / patch_c]` (`N` =
+ * `settings.size`). Its JONSWAP peak sits at `sea.peakFactor * omega(2 pi / patch_c)` - the
+ * cascade's lowest band frequency, so its band lies mostly on the `omega^-5` tail and adjacent
+ * cascades overlap without any one of them dominating - and `sea.shortWavesFade` becomes
+ * `sea.shortWavesFade / k_nyquist` with `k_nyquist = N / 2 * 2 pi / patch_c`, so the cascade tapers
+ * out toward its own Nyquist wavenumber instead of ringing on the grid.
+ * @param settings Gravity, depth, patch size, grid size and cascade count.
+ * @param sea Wind sea, spread and the two cascade-relative picks.
+ * @return The four cascade spectra; entry `c` is for `settings.spectrum[c]`.
+ */
+[[nodiscard]] MH_LOTTE_API std::array<OceanSpectrumSettings, 4> oceanCascadeSpectra(
+		const OceanSettings& settings, const OceanWindSea& sea = {}) noexcept;
 
 /** @brief The four complex fields of one evolved texel, packed as `ocean_evolve.comp` writes them. */
 struct OceanSpectrumTexel {
@@ -257,14 +292,15 @@ static_assert(sizeof(OceanFftBlock) == 208, "the ocean block must match ocean_co
 /**
  * @brief The FFT-ocean compute recorder: spectrum, evolution, radix-2 FFT and assemble.
  *
- * Owns the intermediate storage buffers (`h0` and the 8 complex channels), the uniform block and
- * the outputs: a `RGBA32F` displacement array (xyz displacement, w foam), an `RG32F` slope array
- * (one layer per cascade), the `R32F` buoyancy target (cascade 0's `displacement.y`) and the
- * `R32F` foam array the diffusion writes. One @ref record call records six dispatches -
- * `ocean_spectrum.comp`, `ocean_evolve.comp`, `ocean_fft.comp` twice (rows, then columns),
- * `ocean_assemble.comp` (all cascades in one dispatch, layered storage images) and
- * `ocean_foam.comp` (the 4-neighbour diffusion into the foam array) - and ends with one
- * `recordImageBarrier` per output.
+ * Owns the intermediate storage buffers (`h0` and the 8 complex channels), the uniform blocks
+ * (one copy per distinct block, see @ref kBlockCount) and the outputs: a `RGBA32F` displacement
+ * array (xyz displacement, w foam), an `RG32F` slope array (one layer per cascade), the `R32F`
+ * buoyancy target (cascade 0's `displacement.y`) and the `R32F` foam array the diffusion writes.
+ * One @ref record call records six dispatches - `ocean_spectrum.comp`, `ocean_evolve.comp`,
+ * `ocean_fft.comp` twice (rows, then columns), `ocean_assemble.comp` (all cascades in one
+ * dispatch, layered storage images) and `ocean_foam.comp` (the 4-neighbour diffusion into the
+ * foam array) - generates the arrays' mip chains and ends with one `recordImageBarrier` per
+ * output.
  *
  * The FFT transforms `2 * cascades * N` lines of `N` texels; its group is `256` threads with a
  * `float4[2][256]` groupshared buffer (8 KiB, inside the 32 KiB Direct3D 11 SM 5 budget), so
@@ -310,6 +346,15 @@ public:
 	}
 	/** @brief The `R32F` foam array `ocean_foam.comp` diffuses into (`cascadeCount()` layers). */
 	[[nodiscard]] Kld::HandleId foamTexture() const noexcept { return foam_.imageHandle(); }
+	/**
+	 * @brief The complex planes after the two FFT passes, as `ocean_evolve.comp` laid them out.
+	 *
+	 * `(cascade * 2 + plane) * N * N` `float4` texels, two complex pairs each: the real parts are
+	 * the spatial fields `ocean_assemble.comp` reads. Exposed for diagnostics (a readback that
+	 * compares the GPU transform against `Elv::Util::fft2D`); the water passes sample the arrays,
+	 * not this buffer.
+	 */
+	[[nodiscard]] Kld::HandleId spectrumBuffer() const noexcept { return spectrum_.id(); }
 
 	/**
 	 * @brief Records the six dispatches and the barriers that publish their outputs.
@@ -321,6 +366,19 @@ public:
 	void record(CommandBuffer& commands, const OceanSettings& settings);
 
 private:
+	/**
+	 * @brief One uniform buffer per distinct `OceanFftBlock` a dispatch reads.
+	 *
+	 * A recorded `UpdateBufferObject` carries the pointer to the uploaded bytes and the backend
+	 * reads it at submit time, not at record time. One block mutated before each dispatch would
+	 * therefore upload the last dispatch's values to every one of them: the FFT's column pass
+	 * would run as a second row pass (and that is exactly what happened before the copies
+	 * existed - the cascade arrays held a spectrum transformed along one axis only). Each copy
+	 * has its own buffer bound at offset 0: `glBindBufferRange` needs the offset to be a multiple
+	 * of `GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT` (16 on llvmpipe, 64 on Mesa hardware, 256 on
+	 * NVIDIA), so packing the copies into one buffer would fail on most real drivers.
+	 */
+	static constexpr std::uint32_t kBlockCount = 5u;
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t size_ = 0;
 	std::uint32_t cascades_ = 0;
@@ -332,12 +390,12 @@ private:
 	Lotte::ComputePipeline foamPipeline_;
 	Buffer initialSpectrum_;
 	Buffer spectrum_;
-	Buffer block_;
+	std::array<Buffer, kBlockCount> blocks_;
 	StorageTextureArray displacement_;
 	StorageTextureArray slopes_;
 	StorageTextureArray foam_;
 	StorageTarget buoyancy_;
-	std::shared_ptr<OceanFftBlock> blockData_;
+	std::array<std::shared_ptr<OceanFftBlock>, kBlockCount> blockData_;
 };
 
 } // namespace Gfx

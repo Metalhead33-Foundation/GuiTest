@@ -372,6 +372,29 @@ glm::fvec2 initialSpectrumCoefficient(std::uint32_t u, std::uint32_t v, std::uin
 	return glm::fvec2(gauss2.x, gauss1.y) * amplitude;
 }
 
+std::array<OceanSpectrumSettings, 4> oceanCascadeSpectra(const OceanSettings& settings,
+	const OceanWindSea& sea) noexcept
+{
+	std::array<OceanSpectrumSettings, 4> spectra {};
+	const float size = float(std::max(settings.size, 1u));
+	const float peakFactor = std::max(sea.peakFactor, 0.0f);
+	const float fade = std::max(sea.shortWavesFade, 0.0f);
+	for (std::uint32_t cascade = 0u; cascade < spectra.size(); ++cascade) {
+		const float deltaK = kOceanTwoPi / oceanCascadePatchSize(cascade, settings);
+		const float nyquist = 0.5f * size * deltaK;
+		OceanSpectrumSettings& spectrum = spectra[cascade];
+		spectrum.scale = 1.0f;
+		spectrum.angle = sea.windDirection;
+		spectrum.spreadBlend = std::clamp(sea.spreadBlend, 0.0f, 1.0f);
+		spectrum.swell = std::max(sea.swell, 0.0f);
+		spectrum.alpha = std::max(sea.alpha, 0.0f);
+		spectrum.peakOmega = peakFactor * dispersion(deltaK, settings);
+		spectrum.gamma = std::max(sea.gamma, 1.0f);
+		spectrum.shortWavesFade = fade / std::max(nyquist, 1.0e-6f);
+	}
+	return spectra;
+}
+
 OceanSpectrumTexel evolveSpectrum(glm::fvec2 h0, glm::fvec2 h0Conjugate, glm::fvec2 k, float time,
 	const OceanSettings& settings) noexcept
 {
@@ -574,9 +597,12 @@ OceanFftPass OceanFftPass::create(ResourceFactory& factory, std::uint32_t size,
 	pass.factory_ = &factory;
 	pass.size_ = size;
 	pass.cascades_ = cascades;
-	pass.blockData_ = std::make_shared<OceanFftBlock>();
-	pass.block_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(OceanFftBlock)),
-		Kld::BUFFER_USAGE_UNIFORM, pass.blockData_.get(), pass.blockData_);
+	for (std::uint32_t index = 0; index < kBlockCount; ++index) {
+		pass.blockData_[index] = std::make_shared<OceanFftBlock>();
+		pass.blocks_[index] = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(OceanFftBlock)), Kld::BUFFER_USAGE_UNIFORM,
+			pass.blockData_[index].get(), pass.blockData_[index]);
+	}
 	pass.initialSpectrum_ = factory.createBuffer(h0Bytes, Kld::BUFFER_USAGE_STORAGE);
 	pass.spectrum_ = factory.createBuffer(spectrumBytes, Kld::BUFFER_USAGE_STORAGE);
 	pass.spectrumPipeline_ = makeOceanKernel(factory, "ocean_spectrum.comp",
@@ -597,6 +623,14 @@ OceanFftPass OceanFftPass::create(ResourceFactory& factory, std::uint32_t size,
 	displacementDescription.height = static_cast<std::uint16_t>(size);
 	displacementDescription.layers = static_cast<std::uint16_t>(cascades);
 	displacementDescription.format = Kld::TextureFormat::RGBA32F;
+	// A mip chain per array: the vertex stage displaces the mesh from a fixed lattice and the
+	// fragment stage samples the slopes and foam per pixel, so both need the filtered levels or
+	// the fine cascades alias (a slowly rotating moire on the vertices, pixelated foam).
+	std::uint8_t mipLevels = 1;
+	for (std::uint32_t extent = size; extent > 1u; extent /= 2u) {
+		++mipLevels;
+	}
+	displacementDescription.mipLevels = mipLevels;
 	pass.displacement_ = StorageTextureArray::create(factory, displacementDescription);
 	StorageTextureArrayDescription slopeDescription = displacementDescription;
 	slopeDescription.format = Kld::TextureFormat::RG32F;
@@ -638,33 +672,42 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 	const std::uint32_t blockBytes = static_cast<std::uint32_t>(sizeof(OceanFftBlock));
 	const std::uint32_t groups = (size_ + 7u) / 8u;
 
-	blockData_->ocean = glm::fvec4(settings.gravity, settings.depth, settings.lowCutoff,
-		settings.highCutoff);
-	blockData_->timing = glm::fvec4(settings.frameTime, settings.repeatTime, settings.choppiness,
-		foamPrimed_ ? 1.0f : 0.0f);
-	blockData_->foam = glm::fvec4(settings.foamDecay, settings.foamAdd, settings.foamThreshold,
-		settings.foamBias);
-	blockData_->layout = glm::uvec4(size_, cascades_, settings.seed, 0u);
-	blockData_->patch = glm::fvec4(settings.patchSize, std::clamp(settings.foamDiffusion, 0.0f, 1.0f),
-		0.0f, 0.0f);
-	for (std::uint32_t cascade = 0; cascade < 4u; ++cascade) {
-		const OceanSpectrumSettings& spectrum = settings.spectrum[cascade];
-		blockData_->spectrum[cascade].shape = glm::fvec4(spectrum.scale, spectrum.angle,
-			spectrum.spreadBlend, spectrum.swell);
-		blockData_->spectrum[cascade].waves = glm::fvec4(spectrum.alpha, spectrum.peakOmega,
-			spectrum.gamma, spectrum.shortWavesFade);
+	// Every copy carries this frame's settings; only the FFT copies differ (`layout.w` selects
+	// rows or columns). See `kBlockCount`: the backend reads the upload's bytes at submit time,
+	// so each dispatch needs its own buffer.
+	for (std::uint32_t index = 0; index < kBlockCount; ++index) {
+		OceanFftBlock& block = *blockData_[index];
+		block.ocean = glm::fvec4(settings.gravity, settings.depth, settings.lowCutoff,
+			settings.highCutoff);
+		block.timing = glm::fvec4(settings.frameTime, settings.repeatTime, settings.choppiness,
+			foamPrimed_ ? 1.0f : 0.0f);
+		block.foam = glm::fvec4(settings.foamDecay, settings.foamAdd, settings.foamThreshold,
+			settings.foamBias);
+		block.layout = glm::uvec4(size_, cascades_, settings.seed, 0u);
+		block.patch = glm::fvec4(settings.patchSize,
+			std::clamp(settings.foamDiffusion, 0.0f, 1.0f), 0.0f, 0.0f);
+		for (std::uint32_t cascade = 0; cascade < 4u; ++cascade) {
+			const OceanSpectrumSettings& spectrum = settings.spectrum[cascade];
+			block.spectrum[cascade].shape = glm::fvec4(spectrum.scale, spectrum.angle,
+				spectrum.spreadBlend, spectrum.swell);
+			block.spectrum[cascade].waves = glm::fvec4(spectrum.alpha, spectrum.peakOmega,
+				spectrum.gamma, spectrum.shortWavesFade);
+		}
 	}
-	const auto uploadBlock = [&]() { block_.update(0, blockBytes, blockData_.get()); };
-	const auto bindBlock = [&]() {
+	// Copies: 0 = initial spectrum, 1 = evolve, 2 = FFT rows, 3 = FFT columns, 4 = assemble/foam.
+	blockData_[3]->layout.w = 1u;
+	for (std::uint32_t index = 0; index < kBlockCount; ++index) {
+		blocks_[index].update(0, blockBytes, blockData_[index].get());
+	}
+	const auto bindBlock = [&](std::uint32_t index) {
 		commands.push({ Kld::Opcode::BindUniformBuffer,
-				{ .opBindUniformBuffer = { 0, block_.id(), 0, blockBytes } } });
+				{ .opBindUniformBuffer = { 0, blocks_[index].id(), 0, blockBytes } } });
 	};
 
 	// 1. The initial spectrum h0(k), one texel per (u, v) and cascade.
-	uploadBlock();
 	commands.push({ Kld::Opcode::BindComputePipeline,
 			{ .opBindComputePipeline = { spectrumPipeline_.id() } } });
-	bindBlock();
+	bindBlock(0u);
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 			{ .opBindStorageBuffer = { 0, initialSpectrum_.id(), 0, h0Bytes,
 					Kld::StorageAccess::ReadWrite } } });
@@ -672,10 +715,9 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 			{ .opDispatchCompute = { groups, groups, 1u } } });
 
 	// 2. The conjugate pair becomes the evolved displacement/slope pairs.
-	uploadBlock();
 	commands.push({ Kld::Opcode::BindComputePipeline,
 			{ .opBindComputePipeline = { evolvePipeline_.id() } } });
-	bindBlock();
+	bindBlock(1u);
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 			{ .opBindStorageBuffer = { 0, initialSpectrum_.id(), 0, h0Bytes,
 					Kld::StorageAccess::ReadOnly } } });
@@ -687,11 +729,10 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 
 	// 3. The radix-2 FFT: rows (direction 0), then columns (direction 1); one group per line.
 	for (std::uint32_t direction = 0; direction < 2u; ++direction) {
-		blockData_->layout.w = direction;
-		uploadBlock();
 		commands.push({ Kld::Opcode::BindComputePipeline,
 				{ .opBindComputePipeline = { fftPipeline_.id() } } });
-		bindBlock();
+		// Copy 2 has `layout.w == 0` (rows), copy 3 `layout.w == 1` (columns).
+		bindBlock(2u + direction);
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 				{ .opBindStorageBuffer = { 0, spectrum_.id(), 0, spectrumBytes,
 						Kld::StorageAccess::ReadWrite } } });
@@ -700,11 +741,9 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 	}
 
 	// 4. Assemble every cascade in one dispatch: the outputs are layered storage images.
-	blockData_->layout.w = 0u;
-	uploadBlock();
 	commands.push({ Kld::Opcode::BindComputePipeline,
 			{ .opBindComputePipeline = { assemblePipeline_.id() } } });
-	bindBlock();
+	bindBlock(4u);
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 			{ .opBindStorageBuffer = { 0, spectrum_.id(), 0, spectrumBytes,
 					Kld::StorageAccess::ReadOnly } } });
@@ -721,7 +760,7 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 	// array the water shader samples.
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { foamPipeline_.id() } } });
-	bindBlock();
+	bindBlock(4u);
 	recordBindStorageImage(commands, displacement_.imageHandle(), 0u, 0u, true,
 		Kld::StorageAccess::ReadOnly);
 	recordBindStorageImage(commands, foam_.imageHandle(), 1u, 0u, true,
@@ -729,7 +768,13 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 	commands.push({ Kld::Opcode::DispatchCompute,
 		{ .opDispatchCompute = { groups, groups, 1u } } });
 
-	// 6. Publish the outputs to the vertex and fragment stages that sample them.
+	// 6. The filtered levels of the three arrays: level 0 is what the compute dispatches wrote,
+	// the rest is generated here so a sampler reads the cascade at the resolution it needs.
+	displacement_.generateMipmaps();
+	slopes_.generateMipmaps();
+	foam_.generateMipmaps();
+
+	// 7. Publish the outputs to the vertex and fragment stages that sample them.
 	const std::array<Kld::HandleId, 4> outputs {
 		displacement_.imageHandle(), slopes_.imageHandle(), buoyancy_.imageHandle(),
 		foam_.imageHandle()

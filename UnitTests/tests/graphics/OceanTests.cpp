@@ -17,6 +17,7 @@
 #include <Elvavena/Util/Math/ElvFft.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -71,6 +72,26 @@ OceanSettings testSettings(std::uint32_t size)
 		spectrum = OceanSpectrumSettings {};
 	}
 	return settings;
+}
+
+/// @brief Inverse FFT of both complex pairs packed in each `float4` (the shader's FFT layout).
+std::vector<glm::fvec4> inverseFftPair(std::vector<glm::fvec4> packed, std::uint32_t size)
+{
+	const std::size_t count = packed.size();
+	std::vector<glm::fvec2> first(count);
+	std::vector<glm::fvec2> second(count);
+	for (std::size_t index = 0; index < count; ++index) {
+		first[index] = glm::fvec2(packed[index].x, packed[index].y);
+		second[index] = glm::fvec2(packed[index].z, packed[index].w);
+	}
+	REQUIRE(Elv::Util::fft2D(first, size, Elv::Util::FftDirection::Inverse));
+	REQUIRE(Elv::Util::fft2D(second, size, Elv::Util::FftDirection::Inverse));
+	std::vector<glm::fvec4> result(count);
+	for (std::size_t index = 0; index < count; ++index) {
+		result[index] = glm::fvec4(first[index].x, first[index].y, second[index].x,
+			second[index].y);
+	}
+	return result;
 }
 
 } // namespace
@@ -182,6 +203,108 @@ TEST_CASE("JONSWAP peaks at peakOmega and the spectrum is zero outside the cutof
 	CHECK(oceanCascadePatchSize(3u, settings) == Catch::Approx(settings.patchSize * 0.125f));
 }
 
+TEST_CASE("oceanCascadeSpectra partitions one wind sea across the four cascades",
+	"[ocean][spectrum]")
+{
+	OceanSettings settings = testSettings(64u);
+	OceanWindSea sea;
+	sea.alpha = 0.0162f;
+	sea.gamma = 2.7f;
+	sea.spreadBlend = 0.35f;
+	sea.swell = 0.8f;
+	sea.windDirection = 0.6f;
+	sea.peakFactor = 2.6f;
+	sea.shortWavesFade = 0.9f;
+	const std::array<OceanSpectrumSettings, 4> spectra = oceanCascadeSpectra(settings, sea);
+	for (std::uint32_t cascade = 0u; cascade < spectra.size(); ++cascade) {
+		const OceanSpectrumSettings& spectrum = spectra[cascade];
+		const float deltaK = 6.283185307179586f / oceanCascadePatchSize(cascade, settings);
+		const float nyquist = 0.5f * float(settings.size) * deltaK;
+		// The peak sits at peakFactor times the cascade's own lowest band frequency...
+		CHECK(spectrum.peakOmega == Catch::Approx(sea.peakFactor * dispersion(deltaK, settings)));
+		// ...which rises with every cascade: the bands are staggered, not identical.
+		if (cascade > 0u) {
+			CHECK(spectrum.peakOmega > spectra[cascade - 1u].peakOmega);
+		}
+		// The fade tapers at 1 / k_nyquist: exp(-shortWavesFade^2) at the band's top.
+		CHECK(spectrum.shortWavesFade == Catch::Approx(sea.shortWavesFade / nyquist));
+		CHECK(shortWavesFade(nyquist, spectrum)
+			== Catch::Approx(std::exp(-sea.shortWavesFade * sea.shortWavesFade)).margin(1.0e-3f));
+		CHECK(spectrum.alpha == Catch::Approx(sea.alpha));
+		CHECK(spectrum.gamma == Catch::Approx(sea.gamma));
+		CHECK(spectrum.spreadBlend == Catch::Approx(sea.spreadBlend));
+		CHECK(spectrum.swell == Catch::Approx(sea.swell));
+		CHECK(spectrum.angle == Catch::Approx(sea.windDirection));
+		CHECK(spectrum.scale == Catch::Approx(1.0f));
+	}
+	// Out-of-range inputs clamp rather than produce NaN: a negative fade gives no fade, a zero
+	// gamma becomes one, and a zero peak factor puts the peak at zero.
+	OceanWindSea clamped;
+	clamped.gamma = 0.0f;
+	clamped.peakFactor = 0.0f;
+	clamped.shortWavesFade = -2.0f;
+	clamped.spreadBlend = 4.0f;
+	const std::array<OceanSpectrumSettings, 4> edge = oceanCascadeSpectra(settings, clamped);
+	for (const OceanSpectrumSettings& spectrum : edge) {
+		CHECK(spectrum.gamma == Catch::Approx(1.0f));
+		CHECK(spectrum.peakOmega == 0.0f);
+		CHECK(spectrum.shortWavesFade == 0.0f);
+		CHECK(spectrum.spreadBlend == Catch::Approx(1.0f));
+		CHECK(std::isfinite(spectrum.alpha));
+	}
+	// The sea is neither flat nor a storm: at 16 the summed four-cascade field has a finite
+	// height with an rms below one patch unit and a slope rms well under 1.
+	OceanSettings small = testSettings(16u);
+	small.frameTime = 0.3f;
+	small.seed = 3u;
+	small.spectrum = oceanCascadeSpectra(small, sea);
+	double heightSquared = 0.0;
+	double slopeSquared = 0.0;
+	std::size_t texels = 0;
+	for (std::uint32_t cascade = 0u; cascade < 4u; ++cascade) {
+		const std::size_t count = std::size_t(small.size) * small.size;
+		std::vector<glm::fvec2> h0(count);
+		for (std::uint32_t v = 0; v < small.size; ++v) {
+			for (std::uint32_t u = 0; u < small.size; ++u) {
+				h0[std::size_t(v) * small.size + u] =
+					initialSpectrumCoefficient(u, v, cascade, small);
+			}
+		}
+		const float deltaK = 6.283185307179586f / oceanCascadePatchSize(cascade, small);
+		const float half = 0.5f * float(small.size);
+		std::vector<glm::fvec4> displacementPair(count, glm::fvec4(0.0f));
+		std::vector<glm::fvec4> slopePair(count, glm::fvec4(0.0f));
+		for (std::uint32_t v = 0; v < small.size; ++v) {
+			for (std::uint32_t u = 0; u < small.size; ++u) {
+				const std::size_t index = std::size_t(v) * small.size + u;
+				const glm::fvec2 k((float(u) - half) * deltaK, (float(v) - half) * deltaK);
+				const glm::fvec2 other =
+					h0[std::size_t((small.size - v) % small.size) * small.size
+						+ ((small.size - u) % small.size)];
+				const OceanSpectrumTexel evolved = evolveSpectrum(h0[index],
+					glm::fvec2(other.x, -other.y), k, small.frameTime, small);
+				displacementPair[index] = evolved.displacementPair;
+				slopePair[index] = evolved.slopePair;
+			}
+		}
+		const OceanCascadeMaps maps = assembleOceanMaps(inverseFftPair(displacementPair, small.size),
+			inverseFftPair(slopePair, small.size), {}, small.size, small);
+		REQUIRE(maps.displacement.size() == count);
+		for (std::size_t index = 0; index < count; ++index) {
+			heightSquared += double(maps.displacement[index].y) * maps.displacement[index].y;
+			slopeSquared += double(maps.slopes[index].x) * maps.slopes[index].x
+				+ double(maps.slopes[index].y) * maps.slopes[index].y;
+			++texels;
+		}
+	}
+	const double heightRms = std::sqrt(heightSquared / double(texels));
+	const double slopeRms = std::sqrt(slopeSquared / double(texels) / 2.0);
+	CHECK(heightRms > 1.0e-3);
+	CHECK(heightRms < 1.0);
+	CHECK(slopeRms > 1.0e-3);
+	CHECK(slopeRms < 1.0);
+}
+
 TEST_CASE("The evolved spectrum loops at repeatTime", "[ocean][fft]")
 {
 	OceanSettings settings = testSettings(8u);
@@ -225,29 +348,6 @@ TEST_CASE("oceanHeightAt samples the inverse DFT at any grid position", "[ocean]
 	CHECK(std::isfinite(oceanHeightAt(spectrum, 2.5f, 1.25f)));
 }
 
-namespace {
-
-/// @brief Inverse FFT of both complex pairs packed in each `float4` (the shader's FFT layout).
-std::vector<glm::fvec4> inverseFftPair(std::vector<glm::fvec4> packed, std::uint32_t size)
-{
-	const std::size_t count = packed.size();
-	std::vector<glm::fvec2> first(count);
-	std::vector<glm::fvec2> second(count);
-	for (std::size_t index = 0; index < count; ++index) {
-		first[index] = glm::fvec2(packed[index].x, packed[index].y);
-		second[index] = glm::fvec2(packed[index].z, packed[index].w);
-	}
-	REQUIRE(Elv::Util::fft2D(first, size, Elv::Util::FftDirection::Inverse));
-	REQUIRE(Elv::Util::fft2D(second, size, Elv::Util::FftDirection::Inverse));
-	std::vector<glm::fvec4> result(count);
-	for (std::size_t index = 0; index < count; ++index) {
-		result[index] = glm::fvec4(first[index].x, first[index].y, second[index].x,
-			second[index].y);
-	}
-	return result;
-}
-
-} // namespace
 
 TEST_CASE("The assemble step applies parity, Jacobian, slopes, foam and buoyancy",
 	"[ocean][assemble]")
@@ -377,12 +477,17 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	CHECK(pass.displacementTexture() != 0);
 	CHECK(pass.slopeTexture() != 0);
 	CHECK(pass.buoyancyTarget() != 0);
+	// The transform output buffer (diagnostics/readback) is its own storage buffer.
+	CHECK(pass.spectrumBuffer() != 0u);
+	CHECK(pass.spectrumBuffer() != pass.displacementTexture());
+	CHECK(pass.spectrumBuffer() != pass.slopeTexture());
 	CHECK(pass.displacementTexture() != pass.slopeTexture());
 	CHECK(pass.foamTexture() != 0u);
 	CHECK(pass.foamTexture() != pass.displacementTexture());
 	CHECK(pass.foamTexture() != pass.slopeTexture());
 
-	// The two output arrays carry STORAGE usage so compute can write their layers.
+	// The three output arrays carry STORAGE usage so compute can write their layers, and a full
+	// mip chain (16 -> 1 is five levels) so the vertex and fragment stages read a filtered level.
 	const std::vector<Kld::GfxOp> created = writeOps(commands);
 	const std::vector<Kld::GfxOp> arrays = opsOf(created, Kld::Opcode::CreateTexture2DArray);
 	REQUIRE(arrays.size() == 3u);
@@ -390,6 +495,7 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 		CHECK((op.opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
 		CHECK(op.opt.opCreateTexture2DArray.layers == 4);
 		CHECK(op.opt.opCreateTexture2DArray.width == 16);
+		CHECK(op.opt.opCreateTexture2DArray.mipLevels == 5);
 	}
 
 	OceanSettings settings = testSettings(16u);
@@ -405,17 +511,45 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 6u); // 1 + 2 + 2 + 1
 	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 5u);
 	CHECK(countOps(ops, Kld::Opcode::ImageBarrier) == 4u);
+	// The filtered levels of the three arrays are generated after the dispatches, before the
+	// publish barriers.
+	CHECK(countOps(ops, Kld::Opcode::GenerateTextureMipmaps) == 3u);
 
-	// The five uploads share the pass's block; after the first record it says "no foam carried".
+	// Five block copies in five buffers (the backend reads an upload's bytes at submit time, so
+	// the dispatches cannot share one block - and ranges of one buffer would need the offset to
+	// be a multiple of GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT): 0 spectrum, 1 evolve, 2 FFT rows,
+	// 3 FFT columns, 4 assemble + foam. After the first record they all say "no foam carried".
 	std::vector<Kld::GfxOp> updates = opsOf(ops, Kld::Opcode::UpdateBufferObject);
 	REQUIRE(updates.size() == 5u);
-	const auto* block = static_cast<const OceanFftBlock*>(updates[0].opt.opUpdateBufferObject.data);
-	REQUIRE(block != nullptr);
-	CHECK(block->layout.x == 16u);
-	CHECK(block->layout.y == 4u);
-	CHECK(block->layout.z == 5u);
-	CHECK(block->timing.x == Catch::Approx(1.5f));
-	CHECK(block->timing.w == 0.0f);
+	for (std::size_t index = 0; index < 5u; ++index) {
+		CHECK(updates[index].opt.opUpdateBufferObject.size == sizeof(OceanFftBlock));
+		const auto* block =
+			static_cast<const OceanFftBlock*>(updates[index].opt.opUpdateBufferObject.data);
+		REQUIRE(block != nullptr);
+		CHECK(block->layout.x == 16u);
+		CHECK(block->layout.y == 4u);
+		CHECK(block->layout.z == 5u);
+		CHECK(block->timing.x == Catch::Approx(1.5f));
+		CHECK(block->timing.w == 0.0f);
+		// Only the column FFT copy asks for the column transform.
+		CHECK(block->layout.w == (index == 3u ? 1u : 0u));
+	}
+	// The six dispatches bind their block buffers in dispatch order, each at offset 0; the foam
+	// dispatch (5) reuses the assemble buffer (4).
+	std::vector<Kld::GfxOp> blockBinds = opsOf(ops, Kld::Opcode::BindUniformBuffer);
+	REQUIRE(blockBinds.size() == 6u);
+	const std::uint32_t expectedBlock[6] { 0u, 1u, 2u, 3u, 4u, 4u };
+	for (std::size_t index = 0; index < 6u; ++index) {
+		const Kld::OpBindUniformBuffer& bind = blockBinds[index].opt.opBindUniformBuffer;
+		CHECK(bind.offset == 0u);
+		CHECK(bind.size == sizeof(OceanFftBlock));
+		CHECK(bind.buffer == updates[expectedBlock[index]].opt.opUpdateBufferObject.id);
+	}
+	// The five copies are five distinct buffers.
+	for (std::size_t index = 1; index < 5u; ++index) {
+		CHECK(updates[index].opt.opUpdateBufferObject.id
+			!= updates[index - 1u].opt.opUpdateBufferObject.id);
+	}
 
 	// The assemble dispatch binds the arrays layered and the buoyancy target as one 2D slice; the
 	// foam diffusion reads the displacement array and writes the foam array, both layered.
@@ -449,10 +583,14 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	std::vector<Kld::GfxOp> second(all.begin() + secondBefore, all.end());
 	std::vector<Kld::GfxOp> secondUpdates = opsOf(second, Kld::Opcode::UpdateBufferObject);
 	REQUIRE(secondUpdates.size() == 5u);
-	const auto* secondBlock =
-	static_cast<const OceanFftBlock*>(secondUpdates[0].opt.opUpdateBufferObject.data);
-	REQUIRE(secondBlock != nullptr);
-	CHECK(secondBlock->timing.w == 1.0f);
+	const auto* secondFirst =
+		static_cast<const OceanFftBlock*>(secondUpdates[0].opt.opUpdateBufferObject.data);
+	const auto* secondColumns =
+		static_cast<const OceanFftBlock*>(secondUpdates[3].opt.opUpdateBufferObject.data);
+	REQUIRE(secondFirst != nullptr);
+	REQUIRE(secondColumns != nullptr);
+	CHECK(secondFirst->timing.w == 1.0f);
+	CHECK(secondColumns->layout.w == 1u);
 
 	// Size and cascade mismatches throw, as does an invalid pass.
 	OceanSettings smaller = settings;
@@ -464,6 +602,9 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	OceanFftPass invalid;
 	CHECK_FALSE(invalid.isValid());
 	CHECK_THROWS(invalid.record(commands, settings));
+	// A storage array with no mip chain refuses the mip generation rather than recording a no-op.
+	StorageTextureArray invalidArray;
+	CHECK_THROWS(invalidArray.generateMipmaps());
 }
 
 namespace {
@@ -509,7 +650,13 @@ TEST_CASE("The water material twins blend normal, Fresnel, scatter and foam", "[
 		== glm::fvec3(0.0f));
 	const glm::fvec3 scatter = waterSubsurface(normal, light, view, 1.0f, sun, settings);
 	const float scatterWeight = settings.scatterStrength + settings.scatterShadowStrength;
-	CHECK(nearVec3(scatter, sun * settings.scatterColour * scatterWeight));
+	// The bubble term is `bubbleDensity * bubbleColour` on top of the scatter colour's sum.
+	CHECK(nearVec3(scatter, sun * (settings.scatterColour * scatterWeight
+		+ settings.bubbleColour * settings.bubbleDensity)));
+	WaterSettings noBubbles = settings;
+	noBubbles.bubbleDensity = 0.0f;
+	CHECK(nearVec3(waterSubsurface(normal, light, view, 1.0f, sun, noBubbles),
+		sun * settings.scatterColour * scatterWeight));
 	// Radiance: F = 1 is the environment, F = 0 the scatter plus specular, foam wins last.
 	const glm::fvec3 environment(0.5f, 0.6f, 0.7f);
 	const glm::fvec3 specular(0.1f, 0.1f, 0.1f);
@@ -637,6 +784,35 @@ TEST_CASE("WaterPass records one draw with the cascade arrays and the shadow slo
 	REQUIRE(mappedBlock != nullptr);
 	CHECK(mappedBlock->counts.y == 1u);
 	CHECK(mappedBlock->surface.w == 0.75f);
+	// The surface prepass (`recordSurface`): same mesh and constants, the surface pipeline, and
+	// the vertex LOD bias lands in `displacement.w` for the vertex stage.
+	CHECK(block->displacement.w == 0.0f);
+	const std::size_t surfaceBefore = writeOps(commands).size();
+	WaterDrawOptions surfaceOptions = options;
+	surfaceOptions.vertexLodBias = 1.5f;
+	pass.recordSurface(target, frame, 41u, 42u, uploaded.view(grid), ranges.front(),
+		surfaceOptions);
+	const std::vector<Kld::GfxOp> surfaceOps = opsSince(commands, surfaceBefore);
+	CHECK(countOps(surfaceOps, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(surfaceOps, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(surfaceOps, Kld::Opcode::DrawIndexedTriangles) == 1u);
+	CHECK(countOps(surfaceOps, Kld::Opcode::BindSampler) == 3u);
+	const std::vector<Kld::GfxOp> surfaceUpdates =
+		opsOf(surfaceOps, Kld::Opcode::UpdateBufferObject);
+	REQUIRE(surfaceUpdates.size() == 2u);
+	const auto* surfaceBlock =
+		static_cast<const WaterConstants*>(surfaceUpdates[1].opt.opUpdateBufferObject.data);
+	REQUIRE(surfaceBlock != nullptr);
+	CHECK(surfaceBlock->displacement.w == Catch::Approx(1.5f));
+	CHECK(surfaceBlock->cascadeTiles.x == Catch::Approx(1.0f / 100.0f));
+	// The surface prepass validates its inputs exactly like the shading pass.
+	CHECK_THROWS(pass.recordSurface(target, frame, 0u, 0u, uploaded.view(grid), ranges.front()));
+	RenderTarget invalidSurfaceTarget;
+	CHECK_THROWS(pass.recordSurface(invalidSurfaceTarget, frame, 41u, 42u, uploaded.view(grid),
+		ranges.front()));
+	const std::size_t surfaceEmptyBefore = writeOps(commands).size();
+	pass.recordSurface(target, frame, 41u, 42u, uploaded.view(grid), MeshDrawRange {});
+	CHECK(writeOps(commands).size() == surfaceEmptyBefore);
 }
 
 TEST_CASE("The foam diffusion spreads a spike periodically and leaves a flat field alone",

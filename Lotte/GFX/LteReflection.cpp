@@ -144,12 +144,16 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 	pass.conventions_ = conventions;
 	struct Layout {
 	Kld::ShaderBinaryDescriptor shader {};
-	std::array<Kld::SampledTextureBindingLayout, 3> textures { {
+	std::array<Kld::SampledTextureBindingLayout, 5> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
@@ -166,7 +170,7 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 };
 	auto layout = std::make_shared<Layout>();
 	layout->binding.sampledTextures = layout->textures.data();
-	layout->binding.sampledTextureCount = 3;
+	layout->binding.sampledTextureCount = 5;
 	layout->binding.samplers = layout->samplers.data();
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
@@ -183,13 +187,20 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 	pass.uniformData_ = std::make_shared<Uniforms>();
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
+	// The "no surface" fallbacks: a depth of 1 never beats the opaque depth, so the entry stays
+	// the opaque pixel when the caller has no surface prepass to pass in.
+	pass.surfaceNormalFallback_ = factory.createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1,
+		pass.neutralNormal_.data());
+	pass.surfaceDepthFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1, 1,
+		pass.whiteDepth_.data());
 	return pass;
 }
 
 void ScreenSpaceReflectionPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 		Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
 		const glm::vec3& cameraPosition, const ReflectionSettings& settings,
-		std::uint16_t width, std::uint16_t height, Kld::HandleId destination)
+		std::uint16_t width, std::uint16_t height, Kld::HandleId destination,
+		Kld::HandleId surfaceNormal, Kld::HandleId surfaceDepth)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("ScreenSpaceReflectionPass: the pass is invalid");
@@ -214,6 +225,14 @@ void ScreenSpaceReflectionPass::record(Kld::HandleId sceneColor, Kld::HandleId s
 		{ .opBindTexture = { 1, sceneDepth, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 2, sceneNormal, Kld::TextureBindingType::Texture2D } } });
+	const Kld::HandleId surfaceNormalTexture = surfaceNormal != 0u
+		? surfaceNormal : surfaceNormalFallback_->id();
+	const Kld::HandleId surfaceDepthTexture = surfaceDepth != 0u
+		? surfaceDepth : surfaceDepthFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 3, surfaceNormalTexture, Kld::TextureBindingType::Texture2D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 4, surfaceDepthTexture, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

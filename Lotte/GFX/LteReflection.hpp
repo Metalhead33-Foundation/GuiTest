@@ -16,8 +16,10 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -246,11 +248,18 @@ public:
 	 * @param width Output width in pixels.
 	 * @param height Output height in pixels.
 	 * @param destination Storage-capable output image (a render target's colour image).
+	 * @param surfaceNormal Optional encoded world-space normal of a surface drawn in front of the
+	 *        opaque scene (`WaterPass::recordSurface`'s colour attachment); `0` means none.
+	 * @param surfaceDepth Optional depth of that surface (`WaterPass::recordSurface`'s depth
+	 *        attachment, same size as the output); `0` means none. Where it is nearer than
+	 *        @p sceneDepth the trace starts from that surface, while hits are still tested against
+	 *        @p sceneDepth - that is what lets a water surface reflect the geometry above it.
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 			Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
 			const glm::vec3& cameraPosition, const ReflectionSettings& settings,
-			std::uint16_t width, std::uint16_t height, Kld::HandleId destination);
+			std::uint16_t width, std::uint16_t height, Kld::HandleId destination,
+			Kld::HandleId surfaceNormal = 0, Kld::HandleId surfaceDepth = 0);
 
 private:
 	struct Uniforms {
@@ -271,6 +280,10 @@ private:
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
 	ClipSpaceConventions conventions_;
+	std::optional<Texture> surfaceNormalFallback_;
+	std::optional<Texture> surfaceDepthFallback_;
+	std::array<std::uint8_t, 4> neutralNormal_ { 128u, 128u, 255u, 255u };
+	std::array<float, 1> whiteDepth_ { 1.0f };
 };
 
 } // namespace Gfx

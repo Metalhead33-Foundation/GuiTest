@@ -5,9 +5,11 @@
 //
 // Foam comes from `OceanFftPass::foamTexture()` (`ocean_foam.comp`'s diffused `R32F` array, slot 16)
 // when `counts.y` says one is bound, else from the displacement array's alpha. A screen-space
-// reflection target (slot 17, `ScreenSpaceReflectionPass`) is sampled at the pixel's screen UV and
-// added to the environment weighted by `surface.w`; when none is bound the slot holds a 1x1 black
-// texel and the strength is zero.
+// reflection target (slot 17, `ScreenSpaceReflectionPass`) is sampled at the pixel's screen UV:
+// alpha 1 is a traced hit and replaces the environment reflection scaled by `surface.w`, alpha 0
+// is a miss and keeps the sky cube; when none is bound the slot holds a 1x1 black texel and the
+// strength is zero. Every cascade array is read through `Sample`, so the mip chain `OceanFftPass`
+// generates filters the slopes and the foam that a single level would alias at grazing angles.
 #include "pbr_shading.hlsl"
 #include "shadow_visibility.hlsl"
 #include "water_common.hlsl"
@@ -24,6 +26,7 @@ struct VsOutput {
     float4 position : SV_Position;
     [[vk::location(0)]] float3 worldPosition : TEXCOORD0;
     [[vk::location(1)]] float fade : TEXCOORD1;
+    [[vk::location(2)]] float2 surfaceXZ : TEXCOORD2;
 };
 
 float4 main(VsOutput input) : SV_Target {
@@ -32,7 +35,10 @@ float4 main(VsOutput input) : SV_Target {
     float foamField = 0.0;
     float height = 0.0;
     for (uint cascade = 0u; cascade < cascades; ++cascade) {
-        const float2 uv = input.worldPosition.xz * water.cascadeTiles[cascade];
+        // The cascade fields live on the undisplaced lattice (`surfaceXZ`); sampling them at the
+        // displaced position feeds the choppy horizontal displacement back into the lookup and
+        // warps the slopes and foam into rings wherever the displacement map pinches.
+        const float2 uv = input.surfaceXZ * water.cascadeTiles[cascade];
         const float4 displacementFoam =
             displacementTextures.Sample(waterSampler, float3(uv, cascade));
         slopes += slopeTextures.Sample(waterSampler, float3(uv, cascade)).xy;
@@ -68,15 +74,32 @@ float4 main(VsOutput input) : SV_Target {
     const float3 subsurface = waterSubsurface(normal, lightDir, viewDir, height, sunIrradiance);
     float3 environment = ambient.rgb;
     if (environmentParameters.x > 0.5) {
-        const float mip = water.surface.y * max(environmentParameters.w, 0.0);
-        environment = environmentCube.SampleLevel(environmentSampler,
-            reflect(-viewDir, normal), mip).rgb * environmentParameters.y;
+        const float3 reflectionDirection = reflect(-viewDir, normal);
+        // Two mip selectors, whichever blurs more: the surface roughness, and the angle the
+        // reflection vector sweeps across one pixel (the rippled normal makes a compact bright
+        // spot of the sky alias into speckle when sampled at a fixed level - the reference's
+        // `texCUBE` picks its level from the same screen-space derivatives). `faceWidth` is the
+        // cube face size: a full mip chain has `w + 1` levels, so `2^w` texels across 90 degrees
+        // and a level `k` texel subtends `(pi / 2) * 2^(k - w)` radians.
+        const float faceWidth = exp2(max(environmentParameters.w, 0.0));
+        const float cone = max(length(ddx(reflectionDirection)), length(ddy(reflectionDirection)));
+        const float derivativeLod = log2(max(cone, 1e-6) * faceWidth / 1.5708);
+        const float roughnessLod = water.surface.y * max(environmentParameters.w, 0.0);
+        const float mip = clamp(max(derivativeLod, roughnessLod), 0.0,
+            max(environmentParameters.w, 0.0));
+        // The sky cube holds sRGB-encoded texels (`skybox.comp.hlsl` linearizes its own sample the
+        // same way); sampling it raw turned the orange halo around the sun into a washed-out
+        // white patch on the water.
+        environment = srgbToLinear(
+            environmentCube.SampleLevel(environmentSampler, reflectionDirection, mip).rgb)
+            * environmentParameters.y;
     }
     environment *= water.surface.x;
-    float3 reflection = float3(0.0, 0.0, 0.0);
     if (water.surface.w > 0.0) {
         const float2 screenUv = input.position.xy * water.texelSize.xy;
-        reflection = reflectionTexture.Sample(waterSampler, screenUv).rgb * water.surface.w;
+        const float4 traced = reflectionTexture.Sample(waterSampler, screenUv);
+        // A traced hit replaces the sky reflection; a miss falls back to the cube sampled above.
+        environment = lerp(environment, traced.rgb * water.surface.w, saturate(traced.a));
     }
-    return float4(waterRadiance(fresnel, environment, reflection, subsurface, specular, foam), 1.0);
+    return float4(waterRadiance(fresnel, environment, subsurface, specular, foam), 1.0);
 }

@@ -12,6 +12,17 @@
  * Fresnel/GGX, environment, subsurface scatter and foam are the fragment stage's, transcribing
  * `Material/LteWater.hpp`.
  *
+ * `recordSurface` is the matching surface prepass: the same vertex stage and mesh drawn with
+ * `water_surface.frag` into a small colour + depth target, writing the encoded meso world normal
+ * and the surface depth. `ScreenSpaceReflectionPass` marches from those two images when the
+ * caller passes them (the water itself cannot be in the opaque depth/colour the reflection pass
+ * reads), so the water's trace hits the scene geometry instead of stopping at the far plane.
+ *
+ * The cascade arrays carry a mip chain (`OceanFftPass` generates it): the vertex stage samples
+ * `cascade + displacement.w` levels down (the level whose texels match the vertex lattice) and
+ * the fragment stage filters per pixel through `Sample`, so the fine cascades neither alias into
+ * vertex moire nor turn the foam pixelated.
+ *
  * @section lte_water_pass_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
@@ -48,7 +59,8 @@ namespace Gfx {
 /** @brief The water pass's uniform block, member for member with `water_common.hlsl` (160 bytes). */
 struct WaterConstants {
 	glm::fvec4 cascadeTiles { 0.01f, 0.02f, 0.04f, 0.08f }; ///< `1 / patch_c` per cascade.
-	glm::fvec4 displacement { 1.0f, 500.0f, 1.0f, 0.0f };   ///< x scale, y fade distance, z fade attenuation
+	/// x scale, y fade distance, z fade attenuation, w vertex LOD bias (`WaterDrawOptions::vertexLodBias`).
+	glm::fvec4 displacement { 1.0f, 500.0f, 1.0f, 0.0f };
 	glm::fvec4 normal { 1.0f, 1.0f, 1.0f, 1.0f };          ///< x strength, y depth att., z foam depth att., w foam strength
 	glm::fvec4 scatter { 0.5f, 0.5f, 0.5f, 0.0f };         ///< x strength, y wave-peak, z shadow, w bubble density
 	glm::fvec4 surface { 1.0f, 0.05f, 0.25f, 0.0f };       ///< x environment strength, y roughness, z foam roughness, w reflection strength
@@ -64,6 +76,14 @@ static_assert(sizeof(WaterConstants) == 160, "the water block must match water_c
 struct WaterDrawOptions {
 	std::uint32_t cascades = 4u;     ///< Cascade layers to sum, `1..4`.
 	float patchSize = 100.0f;        ///< World size of cascade 0's patch (cascade `c` covers `patchSize / 2^c`).
+	/**
+	 * @brief Vertex-stage LOD bias added to the cascade index: `log2(vertexSpacing / texelWorld_0)`.
+	 *
+	 * The vertex stage displaces the mesh from a fixed vertex lattice, so it reads cascade `c` at
+	 * mip `c + bias` where the filtered texel matches the lattice. `0` matches a mesh whose
+	 * vertex spacing equals cascade 0's texel; leave it `0` when the cascade arrays have no mips.
+	 */
+	float vertexLodBias = 0.0f;
 	Material::WaterSettings settings {}; ///< Appearance parameters.
 	Kld::HandleId environmentCube = 0;   ///< `TextureCube`; `0` uses the ambient colour instead.
 	Kld::HandleId foamTexture = 0;       ///< `R32F` foam array (`OceanFftPass::foamTexture`); `0` sums the displacement alpha.
@@ -123,9 +143,34 @@ public:
 			Kld::HandleId displacementTexture, Kld::HandleId slopeTexture, const MeshView& mesh,
 			const MeshDrawRange& range, const WaterDrawOptions& options = {});
 
+	/**
+	 * @brief Records the surface prepass: the same displaced grid drawn with `water_surface.frag`.
+	 *
+	 * Writes the encoded meso world normal (`normal * 0.5 + 0.5`) into @p target's colour
+	 * attachment and the surface depth into its depth attachment, with the same vertex stage
+	 * and constants as @ref record so the two passes agree pixel for pixel. The caller opens the
+	 * pass with `options.pass` (clear colour and depth for a fresh surface target).
+	 *
+	 * Both calls upload the pass's shared frame/constant buffers, and a recorded upload is read
+	 * at submit time: when one frame records the surface prepass and the shading pass together,
+	 * both must pass the same block values (the surface pass only differs in `options.pass`, which
+	 * is not part of the block).
+	 * @param target Colour + depth target that receives the encoded normal and the depth.
+	 * @param frame,displacementTexture,slopeTexture,mesh,range,options As @ref record.
+	 * @throws std::logic_error When the pass, the target, the arrays or the mesh are invalid.
+	 */
+	void recordSurface(const RenderTarget& target, const FrameUniforms& frame,
+			Kld::HandleId displacementTexture, Kld::HandleId slopeTexture, const MeshView& mesh,
+			const MeshDrawRange& range, const WaterDrawOptions& options = {});
+
 private:
+	void recordWater(const RenderTarget& target, const FrameUniforms& frame,
+			Kld::HandleId displacementTexture, Kld::HandleId slopeTexture, const MeshView& mesh,
+			const MeshDrawRange& range, const WaterDrawOptions& options, bool surface);
+
 	ResourceFactory* factory_ = nullptr;
 	Lotte::Pipeline pipeline_;
+	Lotte::Pipeline surfacePipeline_;
 	Buffer frameBuffer_;
 	Buffer constantsBuffer_;
 	Sampler waterSampler_;

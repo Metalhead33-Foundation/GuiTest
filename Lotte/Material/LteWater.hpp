@@ -42,16 +42,27 @@ struct WaterSettings {
 	float normalDepthAttenuation = 1.0f;        ///< Depth exponent blending the flat normal in.
 	float foamDepthAttenuation = 1.0f;          ///< Depth exponent for the foam blend.
 	float foamStrength = 1.0f;                  ///< Foam field multiplier.
-	float scatterStrength = 0.5f;               ///< View-facing subsurface scatter.
-	float wavePeakScatterStrength = 0.5f;       ///< Wave-crest subsurface scatter.
+	float scatterStrength = 1.0f;               ///< View-facing subsurface scatter.
+	float wavePeakScatterStrength = 1.0f;       ///< Wave-crest subsurface scatter.
 	float scatterShadowStrength = 0.5f;         ///< Shadowed subsurface term.
-	float bubbleDensity = 0.0f;                 ///< Bubble colour weight.
+	float bubbleDensity = 1.0f;                 ///< Bubble colour weight.
 	float environmentStrength = 1.0f;           ///< Environment reflection multiplier.
-	float roughness = 0.05f;                    ///< GGX roughness of the water surface.
-	float foamRoughness = 0.25f;                ///< Roughness added by the foam.
-	glm::fvec3 scatterColour { 0.05f, 0.25f, 0.30f }; ///< Subsurface scatter tint.
-	glm::fvec3 bubbleColour { 0.10f, 0.20f, 0.22f };  ///< Bubble tint.
-	glm::fvec3 foamColour { 0.85f, 0.90f, 0.92f };    ///< Foam tint.
+	/// GGX roughness of the water surface; the reference scene of Acerola's `FFTWater.shader`
+	/// (`Assets/Scenes/SampleScene.unity`) uses 0.075 against its sun/water balance.
+	float roughness = 0.075f;
+	float foamRoughness = 0.0f;                 ///< Roughness added by the foam (reference: none).
+	/**
+	 * @brief Subsurface scatter tint, calibrated to the sun irradiance of the scene.
+	 *
+	 * These are the reference scene's values (`SampleScene.unity`: `scatter` 0.016/0.0736/0.16,
+	 * `bubble` 0/0.02/0.016) rather than an arbitrary bright cyan: the scatter is a dark teal at
+	 * a few percent of the sky, which is what leaves the Fresnel-weighted sky reflection visible
+	 * at grazing angles instead of drowning it. A caller with a brighter sun irradiance than the
+	 * reference's (1, 0.694, 0.32) scales these down to match.
+	 */
+	glm::fvec3 scatterColour { 0.016f, 0.0736f, 0.16f };
+	glm::fvec3 bubbleColour { 0.0f, 0.02f, 0.016f };   ///< Bubble tint.
+	glm::fvec3 foamColour { 0.6f, 0.5568f, 0.492f };   ///< Foam tint (reference `foam`).
 };
 
 /// @brief Water's normal-incidence Fresnel reflectance, `((eta - 1) / (eta + 1))^2` for eta 1.33.

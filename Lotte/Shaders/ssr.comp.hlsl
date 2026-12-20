@@ -1,9 +1,18 @@
 // Bounded screen-space reflection, mirroring `Lotte::Gfx::marchScreenSpaceReflection`.
 // The pass writes the reflected scene colour (alpha 1 on a hit, 0 when the entry colour is the
 // fallback); there is no hardware ray tracing.
+//
+// `sceneColour`/`sceneDepth`/`sceneNormal` are the opaque scene the ray is tested against. The
+// optional `surfaceNormal`/`surfaceDepth` pair (an alpha surface drawn beforehand, e.g.
+// `WaterPass::recordSurface`) supplies the entry point where it lies in front of the opaque scene:
+// the trace then starts at that surface's world position and normal while the hits are still
+// tested against the opaque depth, so a water reflection can hit the geometry above the waterline
+// without self-intersecting the water itself. A 1x1 depth-1 fallback means "no surface".
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(2, 0)]] Texture2D<float4> sceneNormal : register(t2);
+[[vk::binding(3, 0)]] Texture2D<float4> surfaceNormal : register(t3);
+[[vk::binding(4, 0)]] Texture2D<float> surfaceDepth : register(t4);
 [[vk::binding(0, 1)]] SamplerState ssrSampler : register(s0);
 
 [[vk::binding(0, 2)]] cbuffer SsrConstants : register(b0) {
@@ -39,12 +48,17 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     }
     const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
     const float2 entryUv = texelSize.z > 0.5 ? uv0 : float2(uv0.x, 1.0 - uv0.y);
-    const float entryDepth = sceneDepth.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0);
+    const float opaqueDepth = sceneDepth.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0);
+    const float surface = surfaceDepth.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0);
+    const bool surfaceEntry = surface < opaqueDepth;
+    const float entryDepth = surfaceEntry ? surface : opaqueDepth;
     const float3 entry = sceneColour.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0).rgb;
     if (entryDepth >= 0.999999) {
         destinationImage[pixel] = float4(entry, 0.0); return;
     }
-    const float4 normalSample = sceneNormal.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0);
+    const float4 normalSample = surfaceEntry
+        ? surfaceNormal.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0)
+        : sceneNormal.SampleLevel(ssrSampler, sampleUvOf(entryUv), 0);
     const float3 rawNormal = normalSample.rgb * 2.0 - 1.0;
     const float3 normal = dot(rawNormal, rawNormal) > 1e-6
         ? normalize(rawNormal) : float3(0.0, 1.0, 0.0);

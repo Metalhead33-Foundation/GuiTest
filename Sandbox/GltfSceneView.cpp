@@ -610,6 +610,18 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		reflection.sampleable = true;
 		view->reflectionTarget_.emplace(
 			Lotte::Gfx::RenderTarget::create(context.resources(), reflection));
+		// The water surface prepass target: the encoded meso normal in the colour attachment and
+		// the surface depth in the depth attachment, so `ScreenSpaceReflectionPass` can march
+		// from the water pixels against the opaque scene (`WaterPass::recordSurface`).
+		Lotte::Gfx::RenderTargetDescription reflectionSurface;
+		reflectionSurface.width = width;
+		reflectionSurface.height = height;
+		reflectionSurface.colorFormat = Kld::TextureFormat::RGBA16F;
+		reflectionSurface.depth = true;
+		reflectionSurface.sampleable = true;
+		reflectionSurface.storage = false;
+		view->reflectionSurface_.emplace(
+			Lotte::Gfx::RenderTarget::create(context.resources(), reflectionSurface));
 		view->waterGridData_.emplace(Lotte::Gfx::waterGridMesh(64u, 100.0f));
 		view->waterGridMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
 			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->waterGridData_));
@@ -617,6 +629,30 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->oceanSettings_.size = 64u;
 		view->oceanSettings_.cascades = 4u;
 		view->oceanSettings_.patchSize = 100.0f;
+		// One wind sea partitioned across the four cascades: a steep short chop (`alpha` 0.0162
+		// in the JONSWAP sense, peaks 2.6x each cascade's lowest band frequency so the dominant
+		// wave of cascade 0 is ~10 units long instead of the 96-unit swell of the default
+		// spectrum, and a short-wave fade of 0.9 / k_nyquist so the band tapers toward the grid's
+		// finest wavenumber). The defaults are a 0.0081 gale swell with peak omega 0.8: shared by
+		// all four cascades it put a ~5-unit, 96-unit-long swell on every layer at once, which
+		// sampled on the 1.56-unit vertex lattice aliased into slowly rotating stretched triangles
+		// and collected foam where the Jacobian folded.
+		Lotte::Gfx::OceanWindSea sea;
+		sea.alpha = 0.0162f;
+		sea.peakFactor = 2.6f;
+		sea.shortWavesFade = 0.9f;
+		sea.windDirection = 0.6f;
+		view->oceanSettings_.spectrum = Lotte::Gfx::oceanCascadeSpectra(view->oceanSettings_, sea);
+		// Foam from the Jacobian, with the reference scene's thresholds (`SampleScene.unity`:
+		// `foamBias` 0.85, `foamThreshold` 0, `foamAdd` 0.1, `foamDecayRate` 0.0175) instead of
+		// the defaults that needed a Jacobian below -0.5 - i.e. a folded surface - to foam at all.
+		// Diffusion 0: the reference leaves `CS_AccumulateFoam` a stub, so its foam stays the
+		// crisp Jacobian field; a per-frame 4-neighbour blur turned it into soft blobs.
+		view->oceanSettings_.foamBias = 0.85f;
+		view->oceanSettings_.foamThreshold = 0.0f;
+		view->oceanSettings_.foamAdd = 0.1f;
+		view->oceanSettings_.foamDecay = 0.0175f;
+		view->oceanSettings_.foamDiffusion = 0.0f;
 		view->waterEnabled_ = view->oceanPass_.isValid() && view->waterPass_.isValid()
 			&& view->waterGridMesh_->isValid() && !view->waterGridRanges_.empty();
 		if (!view->waterEnabled_)
@@ -650,11 +686,12 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->camera_->pitch = 0.1956f;
 	}
 	if (view->waterViewer_) {
-		// Float just above the surface and look across the 100-unit grid; the fallback sun and
-		// sky light it, and `frameScene` keeps this camera (there are no bounds to frame).
-		view->camera_->position = glm::fvec3(3.0f, 2.2f, 14.0f);
-		view->camera_->yaw = -0.2f;
-		view->camera_->pitch = -0.10f;
+		// Float above the surface and look across the 100-unit grid, towards the sky's sun (the
+		// bright blob of the sky cube sits almost due +X, 14.6 degrees up); `frameScene` keeps
+		// this camera (there are no bounds to frame) and the branches below give the viewer its sun.
+		view->camera_->position = glm::fvec3(-12.0f, 3.0f, 8.0f);
+		view->camera_->yaw = 1.45f;
+		view->camera_->pitch = -0.14f;
 		view->camera_->fovY = 0.95f;
 	}
 	// Sky-to-floor fallback sun: the glTF SUN node has intensity zero, so it must not overwrite
@@ -679,6 +716,17 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->frame_.fogParameters = glm::fvec4(0.68f, 0.73f, 0.82f, 0.0f);
 		view->environmentIntensity_ = 0.65f;
 		view->grade_.exposure = 1.0f;
+	}
+	if (view->waterViewer_) {
+		// An open sea under the sunset sky: the sun is the cube's own bright blob (the white spot on
+		// the +X face, 14.6 degrees up), so the GGX lobe's glitter path and the sky reflection's sun
+		// line up into one path. A light in a different direction than the sky's sun made the blob's
+		// reflection show up as stray white discs on whatever wave face happened to mirror it. The
+		// sky cube is LDR, so the environment is taken at full strength here
+		// (`environmentIntensity_` 1) rather than the 0.65 the lit Sample Assets use.
+		view->frame_.lightDirection = glm::normalize(glm::fvec4(0.9679f, 0.2515f, 0.0246f, 0.0f));
+		view->frame_.lightColour = glm::fvec4(3.4f, 2.9f, 2.2f, 0.0f);
+		view->environmentIntensity_ = 1.0f;
 	}
 
 	view->residency_.setBudget(Euph::Asset::BudgetKind::CpuBytes, view->cpuBudget_);
@@ -3033,10 +3081,12 @@ void GltfSceneView::render()
 	}
 	// The water surface (`bWater`): the `OceanFftPass` cascade arrays, the sky cube as the
 	// environment, the diffused foam array and the screen-space reflection target (slot 17).
-	// The reflection resolve reads the opaque scene colour/depth/encoded normal written above,
-	// so it runs here - after the opaque and grass draws and before the water draw, which is a
-	// compute dispatch outside any render pass (the forward, grass and water recorders open and
-	// close their own passes).
+	// The order matters: (1) the water surface prepass writes the meso normal + depth into
+	// `reflectionSurface_`; (2) the reflection resolve reads the opaque scene colour/depth/encoded
+	// normal written above plus that surface pair, so its rays start at the water and hit the
+	// scene; (3) the shading pass draws the water over the opaque scene with the resolve bound.
+	// The resolve is a compute dispatch outside any render pass (the forward, grass and water
+	// recorders open and close their own passes).
 	if (waterEnabled_ && waterPass_.isValid() && oceanPass_.isValid() && waterGridMesh_
 			&& waterGridMesh_->isValid() && !waterGridRanges_.empty()) {
 		Lotte::Gfx::WaterDrawOptions waterOptions;
@@ -3044,7 +3094,32 @@ void GltfSceneView::render()
 		waterOptions.patchSize = oceanSettings_.patchSize;
 		waterOptions.environmentCube = skyCube_.id();
 		waterOptions.foamTexture = oceanPass_.foamTexture();
-		if (reflectionPass_.isValid() && reflectionTarget_.has_value()) {
+		// `WaterSettings` carries the reference scene's scatter/bubble tints against its sun
+		// irradiance (1, 0.694, 0.32). This frame's sun (`frame_.lightColour`) is brighter, and
+		// the scatter term is `sunIrradiance * tint`: dividing the tints by the sun keeps the
+		// scatter radiance at the reference's balance against the Fresnel-weighted sky reflection
+		// (without it the scatter drowned the reflection and the surface read as flat cyan).
+		{
+			const glm::fvec3 sun(std::max(frame_.lightColour.x, 1.0e-3f),
+				std::max(frame_.lightColour.y, 1.0e-3f), std::max(frame_.lightColour.z, 1.0e-3f));
+			const Lotte::Material::WaterSettings reference {};
+			waterOptions.settings.scatterColour = reference.scatterColour / sun;
+			waterOptions.settings.bubbleColour = reference.bubbleColour / sun;
+		}
+		// The vertex lattice (100 units / 64 cells = 1.5625) equals cascade 0's texel
+		// (100 / 64): the vertex stage reads cascade c at mip c. Expressed as the bias the
+		// shader adds: log2(spacing / texel_0).
+		const float texel0 = oceanSettings_.patchSize / float(oceanSettings_.size);
+		const float vertexSpacing = 100.0f / 64.0f;
+		waterOptions.vertexLodBias = std::log2(std::max(vertexSpacing / texel0, 1.0e-3f));
+		const bool traceReflection = reflectionPass_.isValid() && reflectionTarget_.has_value()
+			&& reflectionSurface_.has_value();
+		if (traceReflection) {
+			Lotte::Gfx::WaterDrawOptions surfaceOptions = waterOptions;
+			surfaceOptions.pass = Lotte::Gfx::RenderPassOptions { true, true };
+			waterPass_.recordSurface(*reflectionSurface_, frame_, oceanPass_.displacementTexture(),
+				oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
+				waterGridRanges_.front(), surfaceOptions);
 			Lotte::Gfx::ReflectionSettings reflectionSettings;
 			reflectionSettings.maxSteps = 32u;
 			reflectionSettings.stepLength = 0.35f;
@@ -3055,7 +3130,8 @@ void GltfSceneView::render()
 				hdr_->sceneTarget().depthImage().id(), hdr_->sceneTarget().colorImage(1).id(),
 				glm::inverse(canonicalViewProjection), glm::vec3(frame_.cameraPosition),
 				reflectionSettings, reflectionTarget_->width(), reflectionTarget_->height(),
-				reflectionTarget_->colorImage().id());
+				reflectionTarget_->colorImage().id(), reflectionSurface_->colorImage().id(),
+				reflectionSurface_->depthImage().id());
 			waterOptions.reflectionTexture = reflectionTarget_->colorImage().id();
 			waterOptions.reflectionStrength = 0.7f;
 		}

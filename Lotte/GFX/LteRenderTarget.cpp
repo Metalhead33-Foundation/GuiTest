@@ -226,6 +226,14 @@ void StorageTextureArray::bindStorage(std::uint32_t slot, Kld::StorageAccess acc
 	texture_.bindStorage(slot, 0, 0, access, true);
 }
 
+void StorageTextureArray::generateMipmaps() const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTextureArray: the target is invalid");
+	}
+	texture_.generateMipmaps();
+}
+
 void StorageTextureArray::bindStorageLayer(std::uint32_t slot, std::uint16_t layer,
 		Kld::StorageAccess access) const
 {

@@ -134,7 +134,35 @@ TEST_CASE("A screen-space reflection pass records one bounded fullscreen draw",
 	}) == 1);
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
 		return op.opcode == Kld::Opcode::BindTexture;
-	}) == 3);
+	}) == 5);
+	// Without a surface pair the "no surface" fallbacks take slots 3 (normal) and 4 (depth).
+	std::vector<Kld::GfxOp> textures;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindTexture) {
+			textures.push_back(op);
+		}
+	}
+	REQUIRE(textures.size() == 5u);
+	CHECK(textures[3].opt.opBindTexture.slot == 3u);
+	CHECK(textures[3].opt.opBindTexture.texture != 0u);
+	CHECK(textures[4].opt.opBindTexture.slot == 4u);
+	CHECK(textures[4].opt.opBindTexture.texture != 0u);
+	// A surface pair (`WaterPass::recordSurface`) replaces both fallbacks.
+	const std::size_t surfaceBefore = writeOps(commands).size();
+	pass.record(1, 2, 3, glm::inverse(glm::mat4(1.0f)), glm::vec3(0.0f), ReflectionSettings {},
+		32, 16, 4, 51, 52);
+	const std::vector<Kld::GfxOp> surfaceAll = writeOps(commands);
+	const std::vector<Kld::GfxOp> surfaceOps(
+		surfaceAll.begin() + static_cast<std::ptrdiff_t>(surfaceBefore), surfaceAll.end());
+	std::vector<Kld::GfxOp> surfaceTextures;
+	for (const Kld::GfxOp& op : surfaceOps) {
+		if (op.opcode == Kld::Opcode::BindTexture) {
+			surfaceTextures.push_back(op);
+		}
+	}
+	REQUIRE(surfaceTextures.size() == 5u);
+	CHECK(surfaceTextures[3].opt.opBindTexture.texture == 51u);
+	CHECK(surfaceTextures[4].opt.opBindTexture.texture == 52u);
 	CHECK_THROWS(empty.record(1, 2, 3, glm::mat4(1.0f), glm::vec3(0.0f), ReflectionSettings {},
 		32, 16, 4));
 }

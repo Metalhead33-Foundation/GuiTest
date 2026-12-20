@@ -914,12 +914,24 @@ opened directly by the font loader.
 - `bWater` (default `false`) adds the FFT ocean and the water surface: `OceanFftPass` (the six
   dispatches of `ocean_spectrum/evolve/fft/assemble/foam.comp`) recorded at the start of the scene
   pass, then `WaterPass` over a 64 x 64 `waterGridMesh` after the geometry, sampling the cascade
-  arrays, the diffused foam array, the sky cube as the environment and - after the opaque scene
-  and before the water draw - a `ScreenSpaceReflectionPass` resolve of the opaque colour, depth
-  and encoded normal bound as the reflection at slot 17. Capture with
+  arrays, the diffused foam array, the sky cube as the environment and the screen-space reflection
+  at slot 17. The cascade spectra come from `oceanCascadeSpectra` (`OceanWindSea`: alpha 0.0162,
+  peak 2.6x each cascade's lowest band frequency, fade 0.9 / k_nyquist) instead of four identical
+  default spectra, the foam thresholds are the reference scene's (bias 0.85, add 0.1, decay
+  0.0175, diffusion 0), the vertex stage reads the arrays' mip chain at `cascade + vertexLodBias`
+  and the fragment stage samples them at the undisplaced parameter coordinates (`surfaceXZ`). The
+  reflection is traced in two steps: `WaterPass::recordSurface` draws the grid's encoded meso
+  normal and depth into a small target, then `ScreenSpaceReflectionPass` marches from those water
+  pixels against the opaque colour/depth/normal, so the water reflects the scene geometry; the
+  resolve is bound as the reflection at slot 17 (a miss keeps the sky cube). Capture with
   `Sandbox/scripts/gpu-water.json`. The built-in **Water Viewer** scene (`sScene=Water Viewer`,
   capture `Sandbox/scripts/gpu-water-viewer.json`) is the same water stage with no glTF model:
-  the ocean grid alone under the sky cube and the fallback sun.
+  the ocean grid alone under the sky cube, with the sun set to the cube's own bright blob (the
+  spot on its +X face, ~14.6 degrees up) and the camera looking across the grid towards it, so
+  the GGX glitter path and the sky reflection's sun coincide. Its sky reflection linearizes the
+  cube sample (`srgbToLinear`, as the skybox pass does) and picks the larger of the roughness mip
+  and a derivative-based mip for the reflection vector - the cube's compact sun otherwise breaks
+  into aliased white patches on the ripples.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses

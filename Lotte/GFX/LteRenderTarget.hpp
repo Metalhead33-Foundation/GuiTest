@@ -363,6 +363,16 @@ public:
 	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return texture_.id(); }
 
 	/**
+	 * @brief Records `GenerateTextureMipmaps` for the whole array (level 0 to the last level).
+	 *
+	 * The array must have been created with more than one mip level; a sampler with a mipmap
+	 * filter then reads the filtered levels, which is what keeps a compute-written field from
+	 * aliasing when the vertex or fragment stage samples it finer than its texel grid.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void generateMipmaps() const;
+
+	/**
 	 * @brief Binds the whole array as a layered storage image (`RWTexture2DArray`).
 	 * @param slot Storage-image slot the shader declares.
 	 * @param access Access the shader will use; `ReadWrite` for a target read back as well.

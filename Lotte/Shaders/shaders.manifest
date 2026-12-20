@@ -117,3 +117,4 @@ grass_shadow.vert   hlsl      vertex     main   grass_shadow.vert.hlsl
 grass_shadow.frag   hlsl      fragment   main   grass_shadow.frag.hlsl
 water.vert          hlsl      vertex     main   water.vert.hlsl
 water.frag          hlsl      fragment   main   water.frag.hlsl
+water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl

@@ -318,6 +318,8 @@ private:
 	/// @brief Screen-space reflections over the opaque scene for the water surface (slot 17).
 	Lotte::Gfx::ScreenSpaceReflectionPass reflectionPass_;
 	std::optional<Lotte::Gfx::RenderTarget> reflectionTarget_;
+	/// @brief Water surface prepass: encoded meso normal (colour) + surface depth (depth attachment).
+	std::optional<Lotte::Gfx::RenderTarget> reflectionSurface_;
 	Lotte::Gfx::OceanSettings oceanSettings_ {};
 	std::optional<Lotte::Gfx::MeshData> waterGridData_;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> waterGridMesh_;
