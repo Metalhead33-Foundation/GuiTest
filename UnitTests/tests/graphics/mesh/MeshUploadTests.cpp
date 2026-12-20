@@ -147,3 +147,16 @@ TEST_CASE("recordBind records the vertex and index bindings", "[mesh][upload]")
 	CHECK(ops[1].opcode == Kld::Opcode::BindIndexBuffer);
 	CHECK(ops[1].opt.opBindIndexBuffer.buffer == uploaded.view(mesh).indexBuffer);
 }
+
+TEST_CASE("recordBindVertexStream builds one vertex stream binding", "[mesh][upload]")
+{
+	CommandBuffer commands;
+	recordBindVertexStream(commands, 91, 4, 1, 1);
+	const std::vector<Kld::GfxOp> ops = readOps(commands);
+	REQUIRE(ops.size() == 1);
+	CHECK(ops[0].opcode == Kld::Opcode::BindVertexBuffer);
+	CHECK(ops[0].opt.opBindVertexBuffer.binding == 1);
+	CHECK(ops[0].opt.opBindVertexBuffer.buffer == Kld::HandleId(91));
+	CHECK(ops[0].opt.opBindVertexBuffer.stride == 4);
+	CHECK(ops[0].opt.opBindVertexBuffer.instanceDivisor == 1);
+}

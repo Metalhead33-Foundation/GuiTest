@@ -281,16 +281,18 @@ Kld::HalStatus CommandExecutor::makeVertexArray(GlPipelineObject& object,
 		return Kld::HalOk; // A pipeline without vertex input (fullscreen pass, compute-like).
 	}
 	object.stride = descriptor->stride;
+	object.instanceStride = descriptor->instanceStride;
 	object.attributes = copyAttributes(*descriptor);
 	glGenVertexArrays(1, &object.vao);
 	if (object.vao == 0) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenVertexArrays returned no name");
 	}
 	glBindVertexArray(object.vao);
-	const Kld::VertexDescriptor applied {
-		object.stride, std::span<const Kld::AttributeDescriptor>(object.attributes.data(),
-									 object.attributes.size())
-	};
+	Kld::VertexDescriptor applied {};
+	applied.stride = object.stride;
+	applied.descriptors = std::span<const Kld::AttributeDescriptor>(object.attributes.data(),
+							 object.attributes.size());
+	applied.instanceStride = object.instanceStride;
 	const bool complete = applyVertexDescriptor(applied, 0);
 	glBindVertexArray(currentVertexArray_ != 0 ? currentVertexArray_ : defaultVertexArray_);
 	if (!complete) {

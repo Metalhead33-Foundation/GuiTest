@@ -36,6 +36,14 @@
  * order, and why a shader is authored for a layout (the pipeline cache keys on the layout
  * anyway).
  *
+ * Per-instance channels (`withInstance()`) are appended after every per-vertex channel, in the
+ * same canonical order, so a layout with N vertex channels and M instance channels puts the
+ * instance attributes at locations N..N+M-1 and their offsets start again at 0 inside the
+ * instance record. The builder records the two strides separately:
+ * `VertexLayout::stride()`/`descriptor().stride` is the per-vertex stream (bound at vertex
+ * binding 0), `VertexLayout::instanceStride()`/`descriptor().instanceStride` is the per-instance
+ * stream (bound at vertex binding 1 with `OpBindVertexBuffer{ instanceDivisor = 1 }`).
+ *
  * @section lte_vertex_format_custom What is deliberately *not* a channel
  *
  * The generic bits (`Custom0`-`Custom3`) exist so an importer can carry a stream this header
@@ -45,9 +53,11 @@
  * - **No 10-10-10-2 / 11-11-10 packing.** Kaldi's @ref Kld::PrimitiveType has no packed
  *   normal format yet, and inventing one here would be a backend change disguised as a
  *   header. When it lands in Kaldi, one `with(channel, format)` call opts in.
- * - **No morph-target or per-instance channels.** Morph targets are deferred (see
- *   [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §8.2) and per-instance
- *   data is a separate stream with its own divisor, not a vertex channel.
+ * - **No morph-target channels.** Morph targets are deferred (see
+ *   [`docs/graphics/MATERIALS.md`](../../docs/graphics/MATERIALS.md) §8.2). Per-instance channels
+ *   *are* here: `Kld::VertexStepMode::Instance` makes a channel read the per-instance stream
+ *   (vertex binding 1) with its own stride and a step rate of 1, which is `withInstance()` on the
+ *   builder below.
  * - **No automatic stream splitting.** Kaldi models one vertex buffer per bind; when
  *   multi-stream descriptors exist, this builder grows a stream index per channel.
  */
@@ -219,6 +229,15 @@ class MH_LOTTE_API VertexLayout
 	[[nodiscard]] std::size_t stride() const noexcept { return description.stride; }
 
 	/**
+	 * @brief Byte size of one instance record.
+	 * @return The per-instance stream stride; `0` when the layout has no instance attribute.
+	 */
+	[[nodiscard]] std::size_t instanceStride() const noexcept
+	{
+		return description.instanceStride;
+	}
+
+	/**
 	 * @brief Whether the layout has any attribute.
 	 * @return True when @ref attributes is not empty.
 	 */
@@ -270,6 +289,24 @@ class MH_LOTTE_API VertexLayoutBuilder
 	VertexLayoutBuilder& with(VertexChannel channel, Kld::PrimitiveType format);
 
 	/**
+	 * @brief Adds a per-instance channel with its default format.
+	 * @param channel Channel to add to the per-instance stream.
+	 * @return This builder.
+	 *
+	 * The attribute is appended after every per-vertex channel and carries
+	 * `Kld::VertexStepMode::Instance`; its offset is measured in the instance record.
+	 */
+	VertexLayoutBuilder& withInstance(VertexChannel channel);
+
+	/**
+	 * @brief Adds a per-instance channel with an explicit format.
+	 * @param channel Channel to add to the per-instance stream.
+	 * @param format Portable element format.
+	 * @return This builder.
+	 */
+	VertexLayoutBuilder& withInstance(VertexChannel channel, Kld::PrimitiveType format);
+
+	/**
 	 * @brief Removes a channel.
 	 * @param channel Channel to remove.
 	 * @return This builder.
@@ -279,9 +316,16 @@ class MH_LOTTE_API VertexLayoutBuilder
 	/**
 	 * @brief Tests for a channel.
 	 * @param channel Channel to test.
-	 * @return True when the channel will be in the layout.
+	 * @return True when the channel will be in the per-vertex stream.
 	 */
 	[[nodiscard]] bool contains(VertexChannel channel) const;
+
+	/**
+	 * @brief Tests for a per-instance channel.
+	 * @param channel Channel to test.
+	 * @return True when the channel will be in the per-instance stream.
+	 */
+	[[nodiscard]] bool containsInstance(VertexChannel channel) const;
 
 	/**
 	 * @brief The channels in the order they were added.
@@ -295,13 +339,16 @@ class MH_LOTTE_API VertexLayoutBuilder
 
 	/**
 	 * @brief Builds the layout.
-	 * @return A layout that owns its attribute array, in canonical channel order.
+	 * @return A layout that owns its attribute array: per-vertex channels in canonical order,
+	 *         then the per-instance channels in canonical order, with both strides derived.
 	 */
 	[[nodiscard]] VertexLayout build() const;
 
   private:
 	/// @brief Channels in insertion order; `build()` sorts them.
 	std::vector<std::pair<VertexChannel, Kld::PrimitiveType>> channels;
+	/// @brief Per-instance channels in insertion order; `build()` sorts and appends them.
+	std::vector<std::pair<VertexChannel, Kld::PrimitiveType>> instanceChannels;
 };
 
 } // namespace Gfx

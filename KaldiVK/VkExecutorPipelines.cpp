@@ -216,12 +216,14 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 		stage.pName = "main";
 		stages.push_back(stage);
 	}
-	VkVertexInputBindingDescription vertexBinding {};
+	std::vector<VkVertexInputBindingDescription> vertexBindings;
 	std::vector<VkVertexInputAttributeDescription> attributes;
 	if (!object.attributes.empty() && object.stride != 0) {
-		vertexBinding.binding = 0;
-		vertexBinding.stride = static_cast<std::uint32_t>(object.stride);
-		vertexBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+		Kld::VertexDescriptor descriptor {};
+		descriptor.stride = object.stride;
+		descriptor.descriptors = object.attributes;
+		descriptor.instanceStride = object.instanceStride;
+		vertexBindings = toVkVertexBindings(descriptor);
 		for (std::size_t location = 0; location < object.attributes.size(); ++location) {
 			const VkFormat format = translateToVkFormat(object.attributes[location].type);
 			if (format == VK_FORMAT_UNDEFINED) {
@@ -231,7 +233,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 			}
 			VkVertexInputAttributeDescription attribute {};
 			attribute.location = static_cast<std::uint32_t>(location);
-			attribute.binding = 0;
+			attribute.binding = object.attributes[location].step
+						    == Kld::VertexStepMode::Instance
+				? 1u
+				: 0u;
 			attribute.format = format;
 			attribute.offset = static_cast<std::uint32_t>(object.attributes[location].offset);
 			attributes.push_back(attribute);
@@ -239,8 +244,10 @@ Kld::HalStatus CommandExecutor::createGraphicsVariant(VkPipelineObject& object,
 	}
 	VkPipelineVertexInputStateCreateInfo vertexInput {};
 	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-	vertexInput.vertexBindingDescriptionCount = attributes.empty() ? 0 : 1;
-	vertexInput.pVertexBindingDescriptions = attributes.empty() ? nullptr : &vertexBinding;
+	vertexInput.vertexBindingDescriptionCount =
+		attributes.empty() ? 0 : static_cast<std::uint32_t>(vertexBindings.size());
+	vertexInput.pVertexBindingDescriptions =
+		vertexBindings.empty() ? nullptr : vertexBindings.data();
 	vertexInput.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
 	vertexInput.pVertexAttributeDescriptions = attributes.empty() ? nullptr : attributes.data();
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly {};
@@ -420,8 +427,18 @@ Kld::HalStatus CommandExecutor::createPipeline(const Kld::OpCreatePipeline& op)
 	}
 	if (op.vertexInput != nullptr) {
 		object.stride = op.vertexInput->stride;
+		object.instanceStride = op.vertexInput->instanceStride;
 		object.attributes.assign(op.vertexInput->descriptors.begin(),
 					op.vertexInput->descriptors.end());
+		const bool hasInstances = std::any_of(object.attributes.begin(), object.attributes.end(),
+						      [](const Kld::AttributeDescriptor& attribute) {
+							      return attribute.step
+								     == Kld::VertexStepMode::Instance;
+						      });
+		if (hasInstances && object.instanceStride == 0) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "an instance attribute needs a non-zero VertexDescriptor::instanceStride");
+		}
 	}
 	// Vulkan fixes the patch size at pipeline creation, so it is validated here rather than per
 	// draw: a value above 32 is outside both the HAL and the specification.

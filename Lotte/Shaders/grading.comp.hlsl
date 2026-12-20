@@ -7,6 +7,7 @@
 // exposure -> tonemap -> LUT, because a grading table is built for display-referred values.
 
 #include "luminance.hlsl"
+#include "procedural_noise.hlsl"
 
 [[vk::binding(0, 0)]] Texture2D<float4> sceneTexture : register(t0);
 [[vk::binding(1, 0)]] Texture3D<float4> gradLut : register(t1);
@@ -98,23 +99,13 @@ float3 blueNoiseDither(float3 colour, int2 pixel) {
     return saturate(colour + offset);
 }
 
-// Mirrors `Material::interleavedGradientNoise`: a deterministic animated [0, 1) hash.
-float interleavedGradientNoise(float2 screenPosition, uint frame) {
-    const float frameOffset = float(frame % 64u) * 0.61803398875;
-    const float inner = 0.06711056 * screenPosition.x +
-                        0.00583715 * screenPosition.y + frameOffset;
-    const float wrapped = inner - floor(inner);
-    const float value = 52.9829189 * wrapped;
-    return value - floor(value);
-}
-
 float3 filmGrain(float3 colour, int2 pixel, uint frame, float strength) {
     const float luminance = saturate(rec709Luminance(colour));
     const float amount = max(strength, 0.0) * (1.0 - luminance);
     if (amount <= 0.0) {
         return colour;
     }
-    const float noise = interleavedGradientNoise(float2(pixel), frame);
+    const float noise = procInterleavedGradientNoise(float2(pixel), frame);
     return saturate(colour + (noise - 0.5) * 2.0 * amount);
 }
 

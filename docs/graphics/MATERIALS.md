@@ -957,9 +957,11 @@ Three consequences are worth stating, because they are the decisions:
   greyscale masks into one RGBA attribute.
 
 What is deliberately absent: packed formats Kaldi cannot express yet (10-10-10-2 normals, an
-11-11-10), morph-target channels, per-instance streams (they need a divisor, not a channel)
-and multi-stream descriptors (one buffer binding, as Kaldi models it). Each is a change to
-one small layer, not a redesign.
+11-11-10), morph-target channels and arbitrary N-stream descriptors. Per-instance channels are
+no longer absent: `Kld::VertexStepMode::Instance` puts an attribute on the per-instance stream
+(vertex binding 1, `VertexDescriptor::instanceStride`, step rate 1) and
+`VertexLayoutBuilder::withInstance` builds one. Each remaining item is a change to one small
+layer, not a redesign.
 
 ### 8.2 Morph targets: the seam landed, the shader path is deferred
 

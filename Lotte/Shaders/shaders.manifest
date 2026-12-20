@@ -97,3 +97,5 @@ bezier.frag         hlsl      fragment   main   bezier.frag.hlsl
 hiz_trace.comp      hlsl      compute    main   hiz_trace.comp.hlsl
 occluder.vert       hlsl      vertex     main   occluder.vert.hlsl
 occluder.frag       hlsl      fragment   main   occluder.frag.hlsl
+shell.vert          hlsl      vertex     main   shell.vert.hlsl
+shell.frag          hlsl      fragment   main   shell.frag.hlsl

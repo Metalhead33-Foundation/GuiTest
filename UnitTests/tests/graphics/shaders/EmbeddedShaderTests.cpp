@@ -77,6 +77,8 @@ constexpr RequiredModule requiredModules[] = {
 	{ "bokeh_composite.comp", Kld::ShaderStage::Compute },
 	{ "exposure_histogram.comp", Kld::ShaderStage::Compute },
 	{ "exposure_adapt.comp", Kld::ShaderStage::Compute },
+	{ "shell.vert", Kld::ShaderStage::Vertex },
+	{ "shell.frag", Kld::ShaderStage::Fragment },
 	{ "motion_blur.comp", Kld::ShaderStage::Compute },
 	{ "wboit.resolve", Kld::ShaderStage::Compute },
 	{ "ssao.comp", Kld::ShaderStage::Compute },

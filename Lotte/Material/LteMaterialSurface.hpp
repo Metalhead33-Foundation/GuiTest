@@ -27,6 +27,7 @@
  * |---|---|---|
  * | the parameters | `MaterialDescription`, `MaterialFeature` (`LteMaterialModel.hpp`) | a second material property struct |
  * | the base BRDF | `shadePbr`, `MaterialSample`, `SurfaceInputs`, `LightSet` (`LteShading.hpp`) | a second shading entry point |
+ * | the shell layers, strand mask and AO | `ShellSettings`, `shellOffset`, `shellOpacity`, `shellLayerOffset`, `shellStrandCoverage`, `shellAmbientOcclusion`, `shellShade` (`LteShell.hpp`, re-included here) | a second shell model in the surface header |
  * | the lobes' building blocks | `ggxAlpha`, `distributionGgx`, `visibilitySmithGgx`, `fresnelSchlick`, `shadingNormal` | a second GGX |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  * | vectors | `glm` | a hand-rolled vector type |
@@ -37,6 +38,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteShell.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -346,40 +348,6 @@ template <typename HeightAt>
 		result.occlusion = Elv::Util::clamp01(1.0f - occluded * settings.selfShadowStrength);
 	}
 	return result;
-}
-
-/** @brief Shell-texture presentation settings for fur/foliage style layers. */
-struct ShellSettings {
-	std::uint32_t layers = 8; ///< Number of shell layers; outermost is `layers - 1`.
-	float thickness = 0.05f;  ///< Total normal-direction thickness of the shell stack.
-	float density = 0.5f;     ///< Density of the shell volume; scales coverage.
-};
-
-/** @brief World-space offset of shell @p layer along @p normal. */
-[[nodiscard]] inline glm::vec3 shellOffset(const glm::vec3& normal, std::uint32_t layer,
-					   std::uint32_t layerCount, float thickness) noexcept
-{
-	if (layerCount <= 1u) return glm::vec3(0.0f);
-	const float t = float(std::min(layer, layerCount - 1u)) / float(layerCount - 1u);
-	return normal * (std::max(thickness, 0.0f) * t);
-}
-
-/**
- * @brief Shell coverage from a volume-height sample.
- * @param heightSample Height/volume sample in `[0, 1]`.
- * @param layer Shell index, @param layerCount Total shell layers.
- * @param settings Shell density and stack shape.
- * @return Opacity in `[0, 1]`; lower layers retain more volume than outer tips.
- */
-[[nodiscard]] inline float shellOpacity(float heightSample, std::uint32_t layer,
-					std::uint32_t layerCount,
-					const ShellSettings& settings = {}) noexcept
-{
-	if (layerCount <= 1u) return 0.0f;
-	const float layerFraction = float(layer) / float(layerCount - 1u);
-	const float volume = Elv::Util::clamp01(heightSample);
-	const float density = std::max(settings.density, 0.0f);
-	return Elv::Util::clamp01((volume * density) - layerFraction * (1.0f - volume));
 }
 
 /** @brief Per-channel IORs produced by the dispersion parameter. */

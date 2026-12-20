@@ -12,6 +12,9 @@
 // Linearity: the inputs are linear radiance, the output is linear radiance. Gamma, tonemap and
 // dithering happen once, in the composite pass (`Gfx::ColorGradingPass`), never here.
 
+#include "pbr_shading.hlsl"
+#include "procedural_noise.hlsl"
+
 [[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
     column_major float4x4 lightViewProjection; // the shadow map's camera (step 4)
@@ -157,48 +160,6 @@ float2 uvFor(uint slot, float2 uv0, float2 uv1) {
     const float2 uv = row0.w > 0.5 ? uv1 : uv0;
     return float2(row0.x * uv.x + row0.y * uv.y + row0.z,
                   row1.x * uv.x + row1.y * uv.y + row1.z);
-}
-
-// 1/pi: a Lambertian BRDF is albedo/pi, which is what makes a white surface under a uniform white
-// environment return the environment's radiance instead of pi times it.
-static const float kPiInverse = 0.3183098861837907;
-// The exponent on the clamped cosine of the diffuse term. 1 is Lambert; GGX does not raise it, and
-// keeping the constant keeps the `[shading]` comparison honest.
-static const float kLambertExponent = 1.0;
-// glTF's 4% reflectance for a dielectric: F0's value when metallic is 0.
-static const float kDielectricF0 = 0.04;
-// The roughness floor: alpha = roughness * roughness, and a zero alpha is an infinite mirror peak.
-static const float kMinRoughness = 0.045;
-
-// GGX's alpha from perceptual roughness, squared and clamped (`Material::ggxAlpha`).
-float ggxAlpha(float roughness) {
-    const float clamped = clamp(roughness, kMinRoughness, 1.0);
-    return clamped * clamped;
-}
-
-// The GGX normal distribution (`Material::distributionGgx`).
-float distributionGgx(float nDotH, float alpha) {
-    const float a2 = alpha * alpha;
-    const float d = nDotH * nDotH * (a2 - 1.0) + 1.0;
-    return a2 / (3.141592653589793 * d * d);
-}
-
-// The height-correlated Smith visibility, already divided by 4 N.L N.V
-// (`Material::visibilitySmithGgx`).
-float visibilitySmithGgx(float nDotV, float nDotL, float alpha) {
-    const float oneMinusA2 = 1.0 - alpha * alpha;
-    const float vSquare = nDotV * nDotV * oneMinusA2 + alpha * alpha;
-    const float lSquare = nDotL * nDotL * oneMinusA2 + alpha * alpha;
-    return 0.5 / (nDotL * sqrt(vSquare) + nDotV * sqrt(lSquare));
-}
-
-// Schlick's Fresnel (`Material::fresnelSchlick`). The fifth power is written as five multiplies so
-// the module's only `pow` is the diffuse cosine's: `[shading]` reads that exponent and checks it
-// against `kLambertExponent`, and a second `pow` would make the check read the wrong one.
-float3 fresnelSchlick(float vDotH, float3 f0) {
-    const float oneMinus = 1.0 - vDotH;
-    const float f = oneMinus * oneMinus * oneMinus * oneMinus * oneMinus;
-    return f0 + (1.0 - f0) * f;
 }
 
 // A tangent frame derived from the normal, for meshes without a tangent stream. Picking the axis
@@ -422,11 +383,6 @@ float2 integrateBrdf(float nDotV, float roughness) {
     return float2(-1.04, 1.04) * a004 + float2(r.z, r.w);
 }
 
-float3 srgbToLinear(float3 value) {
-    // Base colour and emission are authored in sRGB; the lighting math is linear.
-    return pow(saturate(value), 2.2);
-}
-
 // Two-wave thin-film tint, matching `Material::thinFilmTint`.
 float3 thinFilmTint(float thicknessNanometres, float ior) {
     const float thickness = max(thicknessNanometres, 0.0);
@@ -511,14 +467,6 @@ float sheenVisibility(float nDotL, float nDotV) {
     return 1.0 / max(4.0 * (nDotL + nDotV - nDotL * nDotV), 0.001);
 }
 
-float interleavedGradientNoise(float2 screenPosition, uint frame) {
-    const float frameOffset = float(frame % 64u) * 0.61803398875;
-    const float inner = 0.06711056 * screenPosition.x + 0.00583715 * screenPosition.y + frameOffset;
-    const float wrapped = inner - floor(inner);
-    const float value = 52.9829189 * wrapped;
-    return value - floor(value);
-}
-
 FragmentOutput main(VsOutput input) {
     // Bounded parallax-occlusion march: the CPU reference is
     // `Lotte::Material::parallaxOcclusion`; the height map is slot 5 and surface.w carries
@@ -578,7 +526,7 @@ FragmentOutput main(VsOutput input) {
         if (alphaTestParameters.x > 0.5) {
             const float cutoff = saturate(surface.surfaceParameters.w);
             const float coverage = saturate((opacity - cutoff) / max(1.0 - cutoff, 1e-5));
-            if (coverage <= 0.0 || interleavedGradientNoise(input.position.xy,
+            if (coverage <= 0.0 || procInterleavedGradientNoise(input.position.xy,
                     uint(alphaTestParameters.y + 0.5)) >= coverage) {
                 discard;
             }

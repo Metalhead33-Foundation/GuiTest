@@ -119,6 +119,22 @@ enum PrimitiveType : uint8_t {
 	SN32x4 = ( SIZE_4 | TYPE_SINT | IS_NORMALIZED )
 };
 
+/**
+ * @brief Whether an attribute advances once per vertex or once per instance.
+ *
+ * `Instance` attributes read from the per-instance stream (vertex binding 1) and advance by the
+ * stride of one instance record instead of one vertex; the draw's `instanceCount` and
+ * `firstInstance` (`OpDrawTrianglesInstanced` / `OpDrawIndexedTrianglesInstanced`) drive them.
+ * The step rate is always 1 - the only rate Vulkan, Direct3D and the GL family express the same
+ * way (`VkVertexInputBindingDescription::inputRate` has no rate field). The field is additive and
+ * available on every HAL version: a descriptor whose attributes are all `Vertex` behaves exactly
+ * as before, and no backend gates it on a capability or version query.
+ */
+enum class VertexStepMode : uint8_t {
+	Vertex,   ///< One element per vertex, read from the stream bound at vertex binding 0.
+	Instance, ///< One element per instance, read from the stream bound at vertex binding 1.
+};
+
 /** @brief Describes one vertex attribute within a vertex buffer binding. */
 struct AttributeDescriptor {
 	/** @brief API-facing semantic name, primarily relevant to Direct3D input layouts. */
@@ -127,20 +143,31 @@ struct AttributeDescriptor {
 	unsigned SemanticIndex;
 	/** @brief Portable element format translated to each backend's native vertex format. */
 	PrimitiveType type;
-	/** @brief Byte offset of the attribute inside one vertex. */
+	/** @brief Byte offset of the attribute inside one vertex (or one instance record). */
 	uintptr_t offset;
+	/** @brief Per-vertex or per-instance stepping; defaults to per-vertex. */
+	VertexStepMode step = VertexStepMode::Vertex;
 };
 /**
- * @brief Describes the stride and attributes for one vertex buffer layout.
+ * @brief Describes the strides and attributes for one vertex buffer layout.
  *
  * VertexDescriptor instances are intended to be long-lived, often static,
  * because command payloads store raw pointers to them until backend submission.
+ *
+ * The descriptor models two streams: the per-vertex stream bound at vertex binding 0 with
+ * @ref stride, and - when any attribute carries `step == VertexStepMode::Instance` - the
+ * per-instance stream bound at vertex binding 1 with @ref instanceStride. Bind the instance
+ * stream with `OpBindVertexBuffer{ binding = 1, instanceDivisor = 1 }`; Direct3D takes the stride
+ * from that command as well, while Vulkan bakes the binding description into the pipeline object
+ * at creation, which is why @ref instanceStride is part of the descriptor.
  */
 struct VertexDescriptor {
-	/** @brief Byte size of one complete vertex. */
+	/** @brief Byte size of one complete vertex (vertex binding 0). */
 	size_t stride;
-	/** @brief Externally owned span of attribute descriptors. */
+	/** @brief Externally owned span of attribute descriptors, in location order. */
 	std::span<const AttributeDescriptor> descriptors;
+	/** @brief Byte size of one instance record (vertex binding 1); `0` when there is no instance stream. */
+	size_t instanceStride = 0;
 };
 
 }

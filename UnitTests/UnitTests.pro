@@ -465,6 +465,7 @@ SOURCES += \
     tests/game/BspLevelTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
     tests/graphics/AutoExposureTests.cpp \
+    tests/graphics/ShellTests.cpp \
     tests/graphics/materials/MaterialSeamTests.cpp \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \

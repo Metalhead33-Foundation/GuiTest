@@ -80,6 +80,7 @@ SOURCES += \
     GFX/LteDofPass.cpp \
     GFX/LteBokehDof.cpp \
     GFX/LteAutoExposure.cpp \
+    GFX/LteShellPass.cpp \
     GFX/LteMotionBlurPass.cpp \
     GFX/LteParticles.cpp \
     GFX/LteGpuCulling.cpp \
@@ -255,6 +256,7 @@ HEADERS += \
     GFX/LteDofPass.hpp \
     GFX/LteBokehDof.hpp \
     GFX/LteAutoExposure.hpp \
+    GFX/LteShellPass.hpp \
     GFX/LteMotionBlurPass.hpp \
     GFX/LteParticles.hpp \
     GFX/LteLod.hpp \
@@ -368,6 +370,7 @@ HEADERS += \
     Material/LteMaterialModel.hpp \
     Material/LteShading.hpp \
     Material/LteMaterialSurface.hpp \
+    Material/LteShell.hpp \
     Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
     Material/LteLtc.hpp \

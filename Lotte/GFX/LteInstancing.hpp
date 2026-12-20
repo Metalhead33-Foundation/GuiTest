@@ -10,7 +10,7 @@
  *
  * | Family | Seam | Why it is data |
  * |---|---|---|
- * | instancing | `InstanceRecord`, `instanceTexels` | `Kld::VertexDescriptor` has no per-instance step mode (§5.8), so per-instance data rides in an SSBO or a texture - and that needs a layout, not a pipeline |
+ * | instancing | `InstanceRecord`, `instanceTexels` | one record layout for the SSBO/texture path and the per-instance vertex stream (`Kld::VertexStepMode::Instance`, `VertexDescriptor::instanceStride`); the SSBO stays because a GPU-driven renderer reads it inside a shader |
  * | LOD | `screenSpaceError`, `selectLod` | the choice of mesh is CPU work from a mesh's bounds and the camera; `.lmesh` already stores one mesh per file |
  * | large worlds | `FloatingOrigin` | subtracting the camera's translation before upload is one function, and it is what keeps a 32-bit float's mantissa where the geometry is |
  *

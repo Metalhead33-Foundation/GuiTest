@@ -43,10 +43,12 @@ Pipeline::Pipeline() = default;
 
 Pipeline::Pipeline(std::vector<ShaderBinary> shaderBinaries,
 				   std::vector<Kld::AttributeDescriptor> attributes,
-				   std::size_t stride)
+				   std::size_t stride,
+				   std::size_t instanceStride)
 	: shaderBinaries_(std::move(shaderBinaries))
 	, attributes_(std::move(attributes))
 	, stride_(stride)
+	, instanceStride_(instanceStride)
 {
 }
 
@@ -55,13 +57,16 @@ Kld::VertexDescriptor Pipeline::vertexInput() const noexcept
 	Kld::VertexDescriptor descriptor{};
 	descriptor.stride = stride_;
 	descriptor.descriptors = std::span<const Kld::AttributeDescriptor>(attributes_.data(), attributes_.size());
+	descriptor.instanceStride = instanceStride_;
 	return descriptor;
 }
 
-void Pipeline::setVertexAttributes(std::vector<Kld::AttributeDescriptor> attributes, std::size_t stride)
+void Pipeline::setVertexAttributes(std::vector<Kld::AttributeDescriptor> attributes, std::size_t stride,
+								   std::size_t instanceStride)
 {
 	attributes_ = std::move(attributes);
 	stride_ = stride;
+	instanceStride_ = instanceStride;
 }
 
 std::vector<Kld::ShaderBinaryDescriptor> Pipeline::shaderDescriptors() const

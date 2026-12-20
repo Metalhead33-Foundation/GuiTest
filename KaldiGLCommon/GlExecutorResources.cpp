@@ -141,8 +141,10 @@ Kld::HalStatus CommandExecutor::createVertexArray(const Kld::OpCreateVertexArray
 		return fail(Kld::HalStatusCode::AllocationFailed, "glGenVertexArrays returned no name");
 	}
 	glBindVertexArray(object.name);
-	const Kld::VertexDescriptor descriptor { op.descriptor->stride,
-						 op.descriptor->descriptors.first(op.elementCount) };
+	Kld::VertexDescriptor descriptor {};
+	descriptor.stride = op.descriptor->stride;
+	descriptor.descriptors = op.descriptor->descriptors.first(op.elementCount);
+	descriptor.instanceStride = op.descriptor->instanceStride;
 	(void)applyVertexDescriptor(descriptor, 0);
 	glBindVertexArray(currentVertexArray_ != 0 ? currentVertexArray_ : defaultVertexArray_);
 	// Kaldi 1.0 has no BindVertexArrayObject opcode: pipelines own the VAO they

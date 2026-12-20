@@ -94,6 +94,40 @@ TEST_CASE("VkUtil maps Kaldi vertex formats and builds attribute descriptions", 
 	CHECK(translated[0].offset == 0);
 	CHECK(translated[1].location == 1);
 	CHECK(translated[1].offset == 12);
+
+	// A descriptor with only per-vertex attributes declares one binding, input rate VERTEX.
+	const std::vector<VkVertexInputBindingDescription> single = Vk::toVkVertexBindings(descriptor);
+	REQUIRE(single.size() == 1);
+	CHECK(single[0].binding == 0);
+	CHECK(single[0].inputRate == VK_VERTEX_INPUT_RATE_VERTEX);
+
+	// An instance attribute moves to binding 1 with the instance stride and input rate INSTANCE.
+	std::vector<Kld::AttributeDescriptor> instanced = attributes;
+	Kld::AttributeDescriptor shell = attribute("TEXCOORD", Kld::PrimitiveType::F32x1, 0);
+	shell.SemanticIndex = 3;
+	shell.step = Kld::VertexStepMode::Instance;
+	instanced.push_back(shell);
+	Kld::VertexDescriptor withInstance {};
+	withInstance.stride = 20;
+	withInstance.descriptors = instanced;
+	withInstance.instanceStride = 4;
+	const std::vector<VkVertexInputBindingDescription> bindings = Vk::toVkVertexBindings(withInstance);
+	REQUIRE(bindings.size() == 2);
+	CHECK(bindings[0].binding == 0);
+	CHECK(bindings[0].stride == 20);
+	CHECK(bindings[0].inputRate == VK_VERTEX_INPUT_RATE_VERTEX);
+	CHECK(bindings[1].binding == 1);
+	CHECK(bindings[1].stride == 4);
+	CHECK(bindings[1].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE);
+	const std::vector<VkVertexInputAttributeDescription> perInstance =
+		Vk::toVkVertexAttributes(withInstance);
+	REQUIRE(perInstance.size() == 3);
+	CHECK(perInstance[0].binding == 0);
+	CHECK(perInstance[1].binding == 0);
+	CHECK(perInstance[2].binding == 1);
+	CHECK(perInstance[2].location == 2);
+	CHECK(perInstance[2].format == VK_FORMAT_R32_SFLOAT);
+	CHECK(perInstance[2].offset == 0);
 }
 
 TEST_CASE("VkUtil maps sampler state, usage and synchronisation metadata", "[format][vulkan]")

@@ -61,9 +61,16 @@ The consequences that matter when authoring a shader:
   `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
   `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
   `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
-  `decal.comp` and `skybox.comp`. A shared `luminance.hlsl` include holds the one Rec. 709 dot
-  product the grading, bloom, AA, bokeh and histogram stages transcribe (the CPU twin is
-  `Elv::Util::rec709Luminance`). The module writes its
+  `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
+  `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
+  use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
+  functions shared by `lambert.frag` and the shell `shell.frag`), `procedural_noise.hlsl` (the
+  cell hash and `procInterleavedGradientNoise` the forward, grading and shell stages use), and
+  `shell_common.hlsl` (`ShellConstants` plus the shell layer/coverage/AO formulas). The only
+  non-compute stages are the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned,
+  shadow, decal, occluder, bezier and particle pairs, `gui.*`, `text.*`) and the shell pair
+  (`shell.vert`/`shell.frag`, draw attributes at locations 0..2 plus a per-instance attribute at
+  location 3). The compute module writes its
   destination through a storage image in **set 4**
   (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) and dispatches an 8 x 8 grid; there is no
   `grade.fullscreen` vertex stage left. The old fullscreen triangle's attribute `uv` at memory

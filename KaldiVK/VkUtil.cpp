@@ -7,6 +7,7 @@
  * table's internal consistency, not driver behaviour.
  */
 #include "VkUtil.hpp"
+#include <algorithm>
 
 namespace Vk {
 
@@ -321,6 +322,25 @@ VkVertexInputBindingDescription toVkVertexBinding(const Kld::VertexDescriptor& d
 	return binding;
 }
 
+std::vector<VkVertexInputBindingDescription> toVkVertexBindings(const Kld::VertexDescriptor& descriptor)
+{
+	std::vector<VkVertexInputBindingDescription> bindings;
+	bindings.push_back(toVkVertexBinding(descriptor));
+	const bool hasInstances = std::any_of(descriptor.descriptors.begin(),
+						  descriptor.descriptors.end(),
+						  [](const Kld::AttributeDescriptor& attribute) {
+							  return attribute.step == Kld::VertexStepMode::Instance;
+						  });
+	if (hasInstances) {
+		VkVertexInputBindingDescription instance{};
+		instance.binding = 1;
+		instance.stride = static_cast<uint32_t>(descriptor.instanceStride);
+		instance.inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+		bindings.push_back(instance);
+	}
+	return bindings;
+}
+
 std::vector<VkVertexInputAttributeDescription> toVkVertexAttributes(const Kld::VertexDescriptor& descriptor)
 {
 	std::vector<VkVertexInputAttributeDescription> attributes;
@@ -329,7 +349,7 @@ std::vector<VkVertexInputAttributeDescription> toVkVertexAttributes(const Kld::V
 		const Kld::AttributeDescriptor& attribute = descriptor.descriptors[location];
 		VkVertexInputAttributeDescription translated{};
 		translated.location = static_cast<uint32_t>(location);
-		translated.binding = 0;
+		translated.binding = attribute.step == Kld::VertexStepMode::Instance ? 1u : 0u;
 		translated.format = translateToVkFormat(attribute.type);
 		translated.offset = static_cast<uint32_t>(attribute.offset);
 		attributes.push_back(translated);

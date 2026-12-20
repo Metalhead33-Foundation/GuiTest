@@ -128,10 +128,13 @@ public:
 	 * @param shaderBinaries Compiled stages; at least one should be present.
 	 * @param attributes Attribute descriptors describing the vertex stream.
 	 * @param stride Byte size of one vertex.
+	 * @param instanceStride Byte size of one instance record; `0` when no attribute is
+	 *        `Kld::VertexStepMode::Instance`.
 	 */
 	Pipeline(std::vector<ShaderBinary> shaderBinaries,
 			 std::vector<Kld::AttributeDescriptor> attributes,
-			 std::size_t stride);
+			 std::size_t stride,
+			 std::size_t instanceStride = 0);
 
 	/** @brief The compiled stages. */
 	const std::vector<ShaderBinary>& shaderBinaries() const noexcept { return shaderBinaries_; }
@@ -147,7 +150,8 @@ public:
 	Kld::VertexDescriptor vertexInput() const noexcept;
 
 	/** @brief Replaces the vertex attribute list used by vertexInput(). */
-	void setVertexAttributes(std::vector<Kld::AttributeDescriptor> attributes, std::size_t stride);
+	void setVertexAttributes(std::vector<Kld::AttributeDescriptor> attributes, std::size_t stride,
+							 std::size_t instanceStride = 0);
 
 	/**
 	 * @brief Builds the descriptor array Kaldi's create-pipeline command expects.
@@ -164,6 +168,7 @@ private:
 	std::vector<ShaderBinary> shaderBinaries_;
 	std::vector<Kld::AttributeDescriptor> attributes_;
 	std::size_t stride_ = 0;
+	std::size_t instanceStride_ = 0;
 };
 
 }

@@ -320,6 +320,8 @@ struct VkPipelineObject {
 	std::vector<VkShaderStageFlagBits> stages;
 	std::vector<Kld::AttributeDescriptor> attributes;
 	std::size_t stride = 0;
+	/// @brief Stride of the per-instance stream (binding 1); `0` when no attribute is `Instance`.
+	std::size_t instanceStride = 0;
 	std::map<VkRenderPass, std::map<VkPipelineState, VkPipeline>> variants;
 	/**
 	 * @brief Control points per patch, or zero for a pipeline that does not tessellate.

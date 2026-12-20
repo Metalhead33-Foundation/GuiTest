@@ -26,10 +26,12 @@ InputLayout makeInputLayout(const Kld::VertexDescriptor& descriptor, const char*
 		element.SemanticName = layout.semantics_.back().c_str();
 		element.SemanticIndex = attribute.SemanticIndex;
 		element.Format = D3D::translateToDxgiFormat(attribute.type);
-		element.InputSlot = 0;
+		const bool instance = attribute.step == Kld::VertexStepMode::Instance;
+		element.InputSlot = instance ? 1u : 0u;
 		element.AlignedByteOffset = static_cast<UINT>(attribute.offset);
-		element.InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
-		element.InstanceDataStepRate = 0;
+		element.InputSlotClass = instance ? D3D11_INPUT_PER_INSTANCE_DATA
+						  : D3D11_INPUT_PER_VERTEX_DATA;
+		element.InstanceDataStepRate = instance ? 1u : 0u;
 		layout.elements_.push_back(element);
 	}
 	return layout;

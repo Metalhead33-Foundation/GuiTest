@@ -229,6 +229,8 @@ struct GlPipelineObject {
 	std::vector<Kld::AttributeDescriptor> attributes;
 	/** @brief Byte size of one vertex. */
 	std::size_t stride = 0;
+	/** @brief Byte size of one instance record (binding 1); `0` when there is none. */
+	std::size_t instanceStride = 0;
 	/** @brief True when the pipeline declared a vertex input. */
 	bool hasVertexInput = false;
 	/** @brief Patch control points the pipeline was built for, or 0 when it does not tessellate. */

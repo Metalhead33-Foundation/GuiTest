@@ -51,11 +51,13 @@ PipelineKey pipelineKeyFor(const Pipeline& pipeline, const Kld::PipelineBindingL
 	}
 	const Kld::VertexDescriptor vertex = pipeline.vertexInput();
 	key.vertexHash = mix(key.vertexHash, vertex.stride);
+	key.vertexHash = mix(key.vertexHash, vertex.instanceStride);
 	for (const Kld::AttributeDescriptor& attribute : vertex.descriptors) {
 		key.vertexHash = mix(key.vertexHash, hashString(attribute.SemanticName));
 		key.vertexHash = mix(key.vertexHash, attribute.SemanticIndex);
 		key.vertexHash = mix(key.vertexHash, static_cast<std::uint64_t>(attribute.type));
 		key.vertexHash = mix(key.vertexHash, attribute.offset);
+		key.vertexHash = mix(key.vertexHash, static_cast<std::uint64_t>(attribute.step));
 	}
 	if (binding != nullptr) {
 		for (std::uint32_t i = 0; i < binding->uniformBufferCount; ++i) {

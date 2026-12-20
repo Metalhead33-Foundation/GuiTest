@@ -243,11 +243,18 @@ void VertexLayout::rebind() noexcept
 {
 	description.descriptors = entries;
 	std::size_t stride = 0;
+	std::size_t instanceStride = 0;
 	for (const Kld::AttributeDescriptor& attribute : entries) {
-		stride = std::max<std::size_t>(stride,
-									   attribute.offset + primitiveTypeSize(attribute.type));
+		const std::size_t end = attribute.offset + primitiveTypeSize(attribute.type);
+		if (attribute.step == Kld::VertexStepMode::Instance) {
+			instanceStride = std::max(instanceStride, end);
+		} else {
+			stride = std::max(stride, end);
+		}
 	}
 	description.stride = (stride + (kAttributeAlignment - 1)) & ~(kAttributeAlignment - 1);
+	description.instanceStride =
+		(instanceStride + (kAttributeAlignment - 1)) & ~(kAttributeAlignment - 1);
 }
 
 VertexLayoutBuilder& VertexLayoutBuilder::with(VertexChannel channel)
@@ -268,6 +275,24 @@ VertexLayoutBuilder& VertexLayoutBuilder::with(VertexChannel channel,
 	return *this;
 }
 
+VertexLayoutBuilder& VertexLayoutBuilder::withInstance(VertexChannel channel)
+{
+	return withInstance(channel, defaultChannelFormat(channel));
+}
+
+VertexLayoutBuilder& VertexLayoutBuilder::withInstance(VertexChannel channel,
+													   Kld::PrimitiveType format)
+{
+	for (std::pair<VertexChannel, Kld::PrimitiveType>& entry : instanceChannels) {
+		if (entry.first == channel) {
+			entry.second = format;
+			return *this;
+		}
+	}
+	instanceChannels.emplace_back(channel, format);
+	return *this;
+}
+
 VertexLayoutBuilder& VertexLayoutBuilder::without(VertexChannel channel)
 {
 	channels.erase(std::remove_if(channels.begin(), channels.end(),
@@ -282,6 +307,12 @@ bool VertexLayoutBuilder::contains(VertexChannel channel) const
 					   [channel](const auto& entry) { return entry.first == channel; });
 }
 
+bool VertexLayoutBuilder::containsInstance(VertexChannel channel) const
+{
+	return std::any_of(instanceChannels.begin(), instanceChannels.end(),
+					   [channel](const auto& entry) { return entry.first == channel; });
+}
+
 VertexLayout VertexLayoutBuilder::build() const
 {
 	std::array<Kld::PrimitiveType, VertexChannelCount> formats {};
@@ -290,7 +321,7 @@ VertexLayout VertexLayoutBuilder::build() const
 		formats[static_cast<std::size_t>(entry.first)] = entry.second;
 
 	std::vector<Kld::AttributeDescriptor> attributes;
-	attributes.reserve(channels.size());
+	attributes.reserve(channels.size() + instanceChannels.size());
 	std::size_t offset = 0;
 	for (std::size_t index = 0; index < VertexChannelCount; ++index) {
 		const Kld::PrimitiveType format = formats[index];
@@ -305,6 +336,29 @@ VertexLayout VertexLayoutBuilder::build() const
 		attributes.push_back(attribute);
 		offset += primitiveTypeSize(format);
 		offset = (offset + (kAttributeAlignment - 1)) & ~(kAttributeAlignment - 1);
+	}
+
+	// The per-instance stream is appended after every per-vertex attribute: locations are
+	// descriptor indices, and an instance channel's offset starts again at 0 in its own record.
+	std::array<Kld::PrimitiveType, VertexChannelCount> instanceFormats {};
+	instanceFormats.fill(Kld::PrimitiveType::INVALID);
+	for (const auto& entry : instanceChannels)
+		instanceFormats[static_cast<std::size_t>(entry.first)] = entry.second;
+	std::size_t instanceOffset = 0;
+	for (std::size_t index = 0; index < VertexChannelCount; ++index) {
+		const Kld::PrimitiveType format = instanceFormats[index];
+		if (format == Kld::PrimitiveType::INVALID)
+			continue;
+		const auto channel = static_cast<VertexChannel>(index);
+		Kld::AttributeDescriptor attribute {};
+		attribute.SemanticName = channelSemanticName(channel);
+		attribute.SemanticIndex = channelSemanticIndex(channel);
+		attribute.type = format;
+		attribute.offset = instanceOffset;
+		attribute.step = Kld::VertexStepMode::Instance;
+		attributes.push_back(attribute);
+		instanceOffset += primitiveTypeSize(format);
+		instanceOffset = (instanceOffset + (kAttributeAlignment - 1)) & ~(kAttributeAlignment - 1);
 	}
 	return VertexLayout(std::move(attributes));
 }

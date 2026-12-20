@@ -528,6 +528,8 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor)
 			continue;
 #else
 			glVertexAttribLPointer(index, size, GL_DOUBLE, stride, offset);
+			glVertexAttribDivisor(index,
+					      attribute.step == Kld::VertexStepMode::Instance ? 1u : 0u);
 			glEnableVertexAttribArray(index);
 			continue;
 #endif
@@ -541,6 +543,7 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor)
 		} else {
 			glVertexAttribPointer(index, size, type, normalized ? GL_TRUE : GL_FALSE, stride, offset);
 		}
+		glVertexAttribDivisor(index, attribute.step == Kld::VertexStepMode::Instance ? 1u : 0u);
 		glEnableVertexAttribArray(index);
 	}
 	return supported;
@@ -591,7 +594,10 @@ bool applyVertexDescriptor(const Kld::VertexDescriptor& vertexDescriptor, GLuint
 		} else {
 			glVertexAttribFormat(index, size, type, normalized ? GL_TRUE : GL_FALSE, offset);
 		}
-		glVertexAttribBinding(index, binding);
+		// Per-instance attributes read the stream at binding + 1; its divisor 1 is set by the
+		// recorded `OpBindVertexBuffer{ binding = 1, instanceDivisor = 1 }`.
+		const bool instance = attribute.step == Kld::VertexStepMode::Instance;
+		glVertexAttribBinding(index, instance ? binding + 1u : binding);
 		glEnableVertexAttribArray(index);
 	}
 	return supported;

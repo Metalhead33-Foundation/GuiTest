@@ -219,13 +219,20 @@ from §1.
   the triangles and gets correct parallax, self-occlusion and silhouettes - SPOM is its
   single-layer approximation with one height map instead of a volume, and naming it matters
   because it is the escape route when a silhouette artefact cannot be tuned away.
-- **Shell textures** - *Planned (tier 6, needs instancing)*. The classical use is fur and
-  foliage: draw `N` copies of the mesh, offset each along the normal, alpha-test against a
-  per-shell texture (a shell volume, not a flat map). Our vocabulary already has the pieces -
-  an instanced draw, an `alphaMode::AlphaTest` material, a height/volume texture - and the
-  instance index selects the shell. It is fill-rate bound, not feature bound, so it is a
-  *content* decision rather than an engine one; it is listed here so it is not mistaken for
-  a new pipeline.
+- **Shell textures** - *Done (tier 6)*. `Material::LteShell.hpp` owns the model: `ShellSettings`
+  (extended with the Acerola fields, defaults preserved), `shellLayerHeight`, `shellLayerOffset`
+  (normal extrusion plus curvature displacement), `shellStrandSeed` (the Euphemy cell hash),
+  `shellStrandCoverage` (a continuous radial strand mask), `shellAmbientOcclusion`,
+  `shellLayerCountForDistance` and `shellShade` (`shadePbr` with only the ambient half scaled by
+  the AO). `Gfx::ShellPass` (`GFX/LteShellPass.hpp`) records **one instanced draw** of the mesh:
+  `shell.vert.hlsl` extrudes each instance along the normal by the layer height, `shell.frag.hlsl`
+  evaluates the strand coverage (discard, or hashed alpha when `alphaTestParameters.x` is on) and
+  lights the layer through `pbr_shading.hlsl`. The shell index rides a per-instance vertex
+  attribute (location 3, `TEXCOORD3`), which is what the new `Kld::VertexStepMode::Instance` and
+  `Kld::VertexDescriptor::instanceStride` stream exist for; the pass sets `Cull Off` through
+  `RenderStateCache`. Pinned by `[shell][material]`, `[shell][pass]` and `[shell][shader]`; the
+  shadow extrusion (`recordShadow`) is the bounded follow-up. It is fill-rate bound, not feature
+  bound - a content decision on top of `ShellSettings` - so it does not grow the chain.
 - **Displacement and tessellation** - *Planned, and **not** blocked by the platform, and no
   longer blocked by the API either.* All five targets have the tessellation stages: GL 4.5 and
   D3D11 by core, Vulkan 1.0 through the `tessellationShader` feature, and GLES through **3.2**,
@@ -646,12 +653,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 
 ### 5.8 Geometry, scale and picking
 
-- **Instancing** - *Ready at the draw level (tier 4); the record is placed* as `InstanceRecord`/`instanceTexels` (§10). The HAL already has
-  `OpDrawTrianglesInstanced` and `OpDrawIndexedTrianglesInstanced`, and
-  `Kld::VertexDescriptor` has **no per-instance step mode**: per-instance data therefore rides
-  in an SSBO or texture indexed by `instanceID`, which is the modern idiom anyway and the same
-  buffer a GPU-driven renderer wants. glTF's `EXT_mesh_gpu_instancing` and the importer's
-  `GltfNode::instanced` flag already say which nodes are candidates.
+- **Instancing** - *Ready at the draw level (tier 4); the record is placed* as `InstanceRecord`/`instanceTexels` (§10), and the HAL now has a **per-instance vertex step mode**: `Kld::VertexStepMode::Instance` on an `AttributeDescriptor` reads the per-instance stream at vertex binding 1 (`Kld::VertexDescriptor::instanceStride`, bound with `OpBindVertexBuffer{ binding = 1, instanceDivisor = 1 }`), implemented on Vulkan, GL/GLES, D3D11 and D3D12. `Gfx::ShellPass` is its first consumer (the per-instance shell index); the `InstanceBuffer` SSBO path stays because a GPU-driven renderer wants per-instance data readable inside a shader, which a vertex stream is not. glTF's `EXT_mesh_gpu_instancing` and the importer's `GltfNode::instanced` flag already say which nodes are candidates.
 - **Batching** - *Partly there.* The GUI renderer already batches by pipeline and flushes on
   texture change; the 3D equivalent is per-material and per-mesh merges, which is a *content
   pipeline* task (`.lmesh` stores one vertex/index pair per mesh with submeshes) more than a
@@ -1048,7 +1050,8 @@ reason.
 |---|---|---|---|
 | normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | the forward shader applies the normal map with a tangent/derivative frame; parallax remains separate |
 | texture mipmaps and quality (§5.1) | `TextureUploadOptions`, backend `GenerateTextureMipmaps`, `[Graphics] uTextureSize` | `[forwardpass]`, headless asset run | texture compression and a streaming policy beyond the decoded-size cap |
-| parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialSurface.hpp`, `LteMaterialModel.hpp`) | `[extensions][parallax]` | steep-parallax/POM marches, shell layers, and patch topology in `MeshData` for displacement |
+| parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialSurface.hpp`, `LteMaterialModel.hpp`), `Material::LteShell.hpp` + `Gfx::ShellPass` (`GFX/LteShellPass.hpp`, `shell.vert`/`shell.frag`) | `[extensions][parallax]`, `[shell][material]`, `[shell][pass]` | steep-parallax/POM marches, shell shadows (`recordShadow`), and patch topology in `MeshData` for displacement |
+| shell texturing (§5.1) | `ShellSettings`, `shellLayerHeight`, `shellLayerOffset`, `shellStrandSeed`, `shellStrandCoverage`, `shellAmbientOcclusion`, `shellLayerCountForDistance`, `shellShade` (`Material/LteShell.hpp`); `Gfx::ShellPass` (`GFX/LteShellPass.hpp`, `shell.vert`, `shell.frag`, `shell_common.hlsl`, `pbr_shading.hlsl`); per-instance stream via `Kld::VertexStepMode::Instance` | `[shell][material]`, `[shell][pass]`, `[shell][shader]`, `[vertexformat]`, `[format][vulkan]` | shell shadow extrusion (`recordShadow`), anisotropic strand bent normals; the strand mask is procedural, not a shell-volume asset |
 | BSDF beyond metallic-roughness (§5.2) | Core `MaterialDescription` fields, `MaterialFeature` (including `Ior`), `MaterialTextureSamples`, `MaterialSurfaceSample`, `shadeMaterial`, `thinFilmTint`, `volumeTransmittance`, `dispersionIor`, `distributionGgxAnisotropic` (`LteMaterialModel.hpp`, `LteMaterialSurface.hpp`), `Gfx::TransmissionPass` + `Material::marchScreenSpaceRefraction` (`LteTransmission.hpp`) | `[material][extensions]`, `[extensions][shading]`, `[transmission]` | further energy/quality tuning; the screen-space march is bounded and falls back on misses |
 | the descriptor language (§5.2, §5.10) | `SurfaceScript` core surface fields, `SurfaceScript::textures` (26 named slots: 19 PBR + 7 legacy) and `textureLayers`, core factor directives, legacy Phong fields and the `textureSlot`/`textureLayer` authoring blocks, with their canonical writer | `[material][script]` | per-binding GPU sampler selection is model-complete; the forward shader currently binds the shared material sampler for the extra slots |
 | point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader now has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light |
