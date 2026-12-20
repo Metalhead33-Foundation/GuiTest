@@ -641,6 +641,21 @@ TEST_CASE("The water material twins blend normal, Fresnel, scatter and foam", "[
 	CHECK(waterFoam(1.0f, 1.0f, settings) == Catch::Approx(1.0f));
 	CHECK(waterFoam(1.0f, 0.0f, settings) == 0.0f);
 	CHECK(waterFoam(2.0f, 1.0f, settings) == Catch::Approx(1.0f));
+	// Foam combines across cascades as a coverage union, not a sum: bounded by 1, and two
+	// saturated layers stay 1 instead of doubling, while zero is the identity.
+	CHECK(waterFoamCombine(0.0f, 0.0f) == 0.0f);
+	CHECK(waterFoamCombine(0.3f, 0.0f) == Catch::Approx(0.3f));
+	CHECK(waterFoamCombine(0.0f, 0.3f) == Catch::Approx(0.3f));
+	CHECK(waterFoamCombine(0.5f, 0.5f) == Catch::Approx(0.75f));
+	CHECK(waterFoamCombine(1.0f, 0.6f) == Catch::Approx(1.0f));
+	CHECK(waterFoamCombine(0.4f, 0.4f) < 0.4f + 0.4f);
+	CHECK(waterFoamCombine(0.3f, 0.6f) == Catch::Approx(waterFoamCombine(0.6f, 0.3f)));
+	// Four saturated cascades stay at 1 rather than summing to 4.
+	float unionFoam = 0.0f;
+	for (int cascade = 0; cascade < 4; ++cascade) {
+		unionFoam = waterFoamCombine(unionFoam, 1.0f);
+	}
+	CHECK(unionFoam == Catch::Approx(1.0f));
 	// Subsurface: no sun, no scatter; a flat normal facing the light has the view and shadow terms.
 	const glm::fvec3 normal(0.0f, 1.0f, 0.0f);
 	const glm::fvec3 light(0.0f, 1.0f, 0.0f);

@@ -42,10 +42,12 @@ float4 main(VsOutput input) : SV_Target {
         const float4 displacementFoam =
             displacementTextures.Sample(waterSampler, float3(uv, cascade));
         slopes += slopeTextures.Sample(waterSampler, float3(uv, cascade)).xy;
+        // Foam is a coverage per cascade: combine it as a union (`waterFoamCombine`), not a sum.
         if (water.counts.y > 0u) {
-            foamField += foamTextures.Sample(waterSampler, float3(uv, cascade)).x;
+            foamField = waterFoamCombine(foamField,
+                foamTextures.Sample(waterSampler, float3(uv, cascade)).x);
         } else {
-            foamField += displacementFoam.a;
+            foamField = waterFoamCombine(foamField, displacementFoam.a);
         }
         height += displacementFoam.y;
     }

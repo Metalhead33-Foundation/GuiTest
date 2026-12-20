@@ -108,6 +108,16 @@ constexpr float kWaterF0 = 0.02f;
 		* waterDepthWeight(depth, settings.foamDepthAttenuation);
 }
 
+/// @brief Combines two cascades' foam coverages into one field (`1 - (1 - a)(1 - b)`).
+///
+/// The twin of `waterFoamCombine` in `water_common.hlsl`. Foam is a coverage per cascade, so the
+/// cascades combine as a union, not a sum: summing four fields that each saturate turns the
+/// surface into solid foam colour.
+[[nodiscard]] inline float waterFoamCombine(float accumulated, float sample) noexcept
+{
+	return Elv::Util::clamp01(accumulated + sample * (1.0f - accumulated));
+}
+
 /** @brief The subsurface scatter radiance: wave-peak, view, shadowed and bubble terms. */
 [[nodiscard]] inline glm::fvec3 waterSubsurface(const glm::fvec3& normal, const glm::fvec3& lightDir,
 		const glm::fvec3& viewDir, float height, const glm::fvec3& sunIrradiance,

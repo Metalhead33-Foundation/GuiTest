@@ -49,6 +49,13 @@ float waterFoam(float foamField, float depth) {
     return saturate(foamField * water.normal.w) * waterDepthWeight(depth, water.normal.z);
 }
 
+// Combines two cascades' foam coverage into one field (`1 - (1 - a)(1 - b)`): the coverage union,
+// not the sum. Summing four saturating fields exceeded 1 almost everywhere (the reference sums,
+// but its gentler sea rarely saturates a layer), so the surface turned solid foam colour.
+float waterFoamCombine(float accumulated, float sample) {
+    return saturate(accumulated + sample * (1.0 - accumulated));
+}
+
 float3 waterSubsurface(float3 normal, float3 lightDir, float3 viewDir, float height,
                        float3 sunIrradiance) {
     const float nDotL = max(dot(normal, lightDir), 0.0);

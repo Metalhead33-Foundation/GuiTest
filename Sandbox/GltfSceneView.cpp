@@ -643,13 +643,18 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		sea.shortWavesFade = 0.9f;
 		sea.windDirection = 0.6f;
 		view->oceanSettings_.spectrum = Lotte::Gfx::oceanCascadeSpectra(view->oceanSettings_, sea);
-		// Foam from the Jacobian, with the reference scene's thresholds (`SampleScene.unity`:
-		// `foamBias` 0.85, `foamThreshold` 0, `foamAdd` 0.1, `foamDecayRate` 0.0175) instead of
-		// the defaults that needed a Jacobian below -0.5 - i.e. a folded surface - to foam at all.
+		// Foam from the Jacobian. `foamBias` - `foamThreshold` is the Jacobian below which a texel
+		// foams (`ocean_assemble.comp`: `biased = max(0, foamBias - jacobian)` gated by
+		// `biased > foamThreshold`). The reference scene uses 0.85 / 0, but its sea is far
+		// gentler: on this alpha 0.0162 chop 35 % of texels dip below 0.85 in cascades 0 and 1,
+		// the per-cascade equilibrium `foamAdd * biased / (1 - exp(-foamDecay))` saturates, and
+		// the water turns solid foam colour within ~2 s. At 0.55 / 0.05 only Jacobians below 0.5
+		// foam (~5 % of texels), so the whitecrests stay crests. `foamAdd` and `foamDecay` are the
+		// reference's (`SampleScene.unity`: 0.1, 0.0175), per frame like the reference.
 		// Diffusion 0: the reference leaves `CS_AccumulateFoam` a stub, so its foam stays the
 		// crisp Jacobian field; a per-frame 4-neighbour blur turned it into soft blobs.
-		view->oceanSettings_.foamBias = 0.85f;
-		view->oceanSettings_.foamThreshold = 0.0f;
+		view->oceanSettings_.foamBias = 0.55f;
+		view->oceanSettings_.foamThreshold = 0.05f;
 		view->oceanSettings_.foamAdd = 0.1f;
 		view->oceanSettings_.foamDecay = 0.0175f;
 		view->oceanSettings_.foamDiffusion = 0.0f;

@@ -917,9 +917,12 @@ opened directly by the font loader.
   arrays, the diffused foam array, the sky cube as the environment and the screen-space reflection
   at slot 17. The cascade spectra come from `oceanCascadeSpectra` (`OceanWindSea`: alpha 0.0162,
   peak 2.6x each cascade's lowest band frequency, fade 0.9 / k_nyquist) instead of four identical
-  default spectra, the foam thresholds are the reference scene's (bias 0.85, add 0.1, decay
-  0.0175, diffusion 0), the vertex stage reads the arrays' mip chain at `cascade + vertexLodBias`
-  and the fragment stage samples them at the undisplaced parameter coordinates (`surfaceXZ`). The
+  default spectra, the foam thresholds are calibrated to this steeper sea (bias 0.55, threshold
+  0.05, add 0.1, decay 0.0175, diffusion 0; the reference scene's bias 0.85 foams 35 % of texels
+  here and the sea turns to milk within ~2 s), the vertex stage reads the arrays' mip chain at
+  `cascade + vertexLodBias` and the fragment stage samples them at the undisplaced parameter
+  coordinates (`surfaceXZ`). Foam combines across cascades as a coverage union
+  (`waterFoamCombine`), not a sum. The
   reflection is traced in two steps: `WaterPass::recordSurface` draws the grid's encoded meso
   normal and depth into a small target, then `ScreenSpaceReflectionPass` marches from those water
   pixels against the opaque colour/depth/normal, so the water reflects the scene geometry; the
