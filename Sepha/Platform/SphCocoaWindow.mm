@@ -13,6 +13,7 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 
 @interface SephaDraggingSource : NSObject <NSDraggingSource>
@@ -36,6 +37,145 @@
 	(void)session;
 	return YES;
 }
+@end
+
+typedef void (*SephaTextInputCallback)(void* owner, const char* utf8, int32_t caret);
+
+/**
+ * @brief The `NSTextInputClient` view: AppKit resolves dead keys and input methods through it.
+ *
+ * The window's local event monitor calls `interpretKeyEvents:` on it for a key press while text
+ * input is enabled; `insertText:` delivers the committed text and `setMarkedText:` the pre-edit,
+ * both forwarded to the owning `CocoaWindow::Impl` through the two C callbacks.
+ */
+@interface SephaInputView : NSView <NSTextInputClient>
+@property (nonatomic, assign) void* owner;
+@property (nonatomic, assign) SephaTextInputCallback preeditCallback;
+@property (nonatomic, assign) SephaTextInputCallback commitCallback;
+@property (nonatomic, assign) NSRect caretRect;
+- (void)clearMarkedText;
+@end
+
+@implementation SephaInputView {
+	NSMutableString* _marked;
+}
+
+- (BOOL)acceptsFirstResponder
+{
+	return YES;
+}
+
+- (BOOL)hasMarkedText
+{
+	return _marked != nil && [_marked length] > 0;
+}
+
+- (NSRange)markedRange
+{
+	return [self hasMarkedText] ? NSMakeRange(0, [_marked length]) : NSMakeRange(NSNotFound, 0);
+}
+
+- (NSRange)selectedRange
+{
+	return NSMakeRange([self hasMarkedText] ? [_marked length] : 0, 0);
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange
+        replacementRange:(NSRange)replacementRange
+{
+	(void)selectedRange;
+	(void)replacementRange;
+	NSString* text = [string isKindOfClass:[NSAttributedString class]] ? [string string]
+		: (NSString*)string;
+	if (_marked == nil) {
+		_marked = [[NSMutableString alloc] init];
+	}
+	[_marked setString:text != nil ? text : @""];
+	const char* utf8 = [text UTF8String];
+	if (self.preeditCallback != nullptr) {
+		self.preeditCallback(self.owner, utf8 != nullptr ? utf8 : "",
+static_cast<int32_t>(utf8 != nullptr ? std::strlen(utf8) : 0));
+	}
+}
+
+- (void)unmarkText
+{
+	if ([self hasMarkedText] && self.preeditCallback != nullptr) {
+		self.preeditCallback(self.owner, "", -1);
+	}
+	[self clearMarkedText];
+}
+
+- (void)clearMarkedText
+{
+	if (_marked != nil) {
+		[_marked setString:@""];
+	}
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange
+{
+	(void)replacementRange;
+	NSString* text = [string isKindOfClass:[NSAttributedString class]] ? [string string]
+		: (NSString*)string;
+	const char* utf8 = [text UTF8String];
+	if (self.commitCallback != nullptr && utf8 != nullptr) {
+		self.commitCallback(self.owner, utf8, -1);
+	}
+	[self clearMarkedText];
+}
+
+- (void)doCommandBySelector:(SEL)selector
+{
+	// Named keys already reach the host as `Key` events from the event monitor; nothing to add.
+	(void)selector;
+}
+
+- (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText
+{
+	return @[];
+}
+
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range
+		actualRange:(NSRangePointer)actualRange
+{
+	(void)range;
+	(void)actualRange;
+	return nil;
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point
+{
+	(void)point;
+	return NSNotFound;
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange
+{
+	(void)range;
+	(void)actualRange;
+	NSWindow* window = [self window];
+	if (window == nil) {
+		return NSZeroRect;
+	}
+	NSRect rect = self.caretRect;
+	if (rect.size.width <= 0.0 || rect.size.height <= 0.0) {
+		rect = NSMakeRect(0.0, [self bounds].size.height - 16.0, 1.0, 16.0);
+	}
+	// View coordinates are top-left in Sepha's convention and bottom-left in AppKit's.
+	const NSRect flipped = NSMakeRect(rect.origin.x,
+[self bounds].size.height - rect.origin.y - rect.size.height, rect.size.width,
+rect.size.height);
+	const NSRect inWindow = [self convertRect:flipped toView:nil];
+	return [window convertRectToScreen:inWindow];
+}
+
+- (void)dealloc
+{
+	[_marked release];
+	[super dealloc];
+}
+
 @end
 
 namespace Sph {
@@ -282,6 +422,16 @@ struct CocoaWindow::Impl {
 	SephaWindowDelegate* delegate = nil;
 	/** @brief The token `removeMonitor:` needs. */
 	id monitor = nil;
+	/** @brief The `NSTextInputClient` view overlaid on the content view. */
+	SephaInputView* inputView = nil;
+	/** @brief Pre-edit sink for @ref inputView (a C function so the view needs no C++ type). */
+	static void onInputPreedit(void* owner, const char* utf8, std::int32_t caret);
+	/** @brief Commit sink for @ref inputView. */
+	static void onInputCommit(void* owner, const char* utf8, std::int32_t caret);
+	/** @brief Queues a `TextEditing` event for @p text and @p caret (empty cancels the composition). */
+	void queuePreedit(std::string_view text, std::int32_t caret);
+	/** @brief Queues one `Text` event per UTF-8 code point of @p utf8. */
+	void queueText(std::string_view utf8);
 	/** @brief Owning object's state. */
 	WindowState* state = nullptr;
 	/** @brief Translated events waiting for the host. */
@@ -360,6 +510,75 @@ NSPoint CocoaWindow::Impl::clientPoint(NSEvent* event) const
 	return NSMakePoint(point.x, bounds.size.height - point.y);
 }
 
+void CocoaWindow::Impl::onInputPreedit(void* owner, const char* utf8, std::int32_t caret)
+{
+	auto* self = static_cast<Impl*>(owner);
+	if (self == nullptr) {
+		return;
+	}
+	self->queuePreedit(utf8 != nullptr ? std::string_view(utf8) : std::string_view(), caret);
+}
+
+void CocoaWindow::Impl::onInputCommit(void* owner, const char* utf8, std::int32_t)
+{
+	auto* self = static_cast<Impl*>(owner);
+	if (self == nullptr || utf8 == nullptr) {
+		return;
+	}
+	self->queuePreedit({}, -1);
+	self->queueText(utf8);
+}
+
+void CocoaWindow::Impl::queuePreedit(std::string_view text, std::int32_t caret)
+{
+	Event event;
+	event.kind = EventKind::TextEditing;
+	std::size_t length = text.size();
+	if (length > maxTextBytes) {
+		length = maxTextBytes;
+		while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xc0u) == 0x80u) {
+			--length;
+		}
+	}
+	if (length > 0) {
+		std::memcpy(event.textEditing.text, text.data(), length);
+	}
+	event.textEditing.length = static_cast<std::uint8_t>(length);
+	event.textEditing.cursor = caret;
+	ready.push_back(event);
+}
+
+void CocoaWindow::Impl::queueText(std::string_view utf8)
+{
+	std::size_t offset = 0;
+	while (offset < utf8.size()) {
+		const unsigned char lead = static_cast<unsigned char>(utf8[offset]);
+		std::size_t length = 1;
+		if ((lead & 0x80u) == 0) {
+			length = 1;
+		} else if ((lead & 0xE0u) == 0xC0u) {
+			length = 2;
+		} else if ((lead & 0xF0u) == 0xE0u) {
+			length = 3;
+		} else if ((lead & 0xF8u) == 0xF0u) {
+			length = 4;
+		}
+		if (offset + length > utf8.size()) {
+			length = utf8.size() - offset;
+		}
+		if (length > maxTextBytes) {
+			length = maxTextBytes;
+		}
+		Event event;
+		event.kind = EventKind::Text;
+		std::memcpy(event.text.text, utf8.data() + offset, length);
+		event.text.text[length] = '\0';
+		event.text.length = static_cast<std::uint8_t>(length);
+		ready.push_back(event);
+		offset += length;
+	}
+}
+
 void CocoaWindow::Impl::translateKey(NSEvent* event, bool pressed)
 {
 	const KeyModifiers modifiers = modifiersFromFlags([event modifierFlags]);
@@ -393,6 +612,12 @@ void CocoaWindow::Impl::translateKey(NSEvent* event, bool pressed)
 	// Command and Control are chords. Option is how a layout reaches a symbol, so it still types.
 	if ((modifiers & static_cast<KeyModifiers>(KeyModifier::Super)) != 0
 	    || (modifiers & static_cast<KeyModifiers>(KeyModifier::Control)) != 0) {
+		return;
+	}
+	if (inputView != nil) {
+		// AppKit's input context resolves dead keys and input methods through the
+		// `NSTextInputClient` view: `insertText:` commits, `setMarkedText:` marks the pre-edit.
+		[inputView interpretKeyEvents:[NSArray arrayWithObject:event]];
 		return;
 	}
 	// `characters` is the composed string: dead keys and input methods are already resolved.
@@ -638,6 +863,18 @@ CocoaWindow::CocoaWindow(const WindowDescriptor& descriptor)
 	impl_->delegate.onClose = &deliverCloseRequest;
 	impl_->delegate.onScaleChange = &deliverScaleChange;
 	[impl_->window setDelegate:impl_->delegate];
+
+	// The `NSTextInputClient` view: a transparent subview over the content view that receives
+	// `interpretKeyEvents:` so AppKit's input context can hand over marked text and commits.
+	if (NSView* content = [impl_->window contentView]) {
+		SephaInputView* view = [[SephaInputView alloc] initWithFrame:[content bounds]];
+		[view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+		[view setOwner:impl_.get()];
+		[view setPreeditCallback:&CocoaWindow::Impl::onInputPreedit];
+		[view setCommitCallback:&CocoaWindow::Impl::onInputCommit];
+		[content addSubview:view];
+		impl_->inputView = view;
+	}
 
 	// One monitor sees this window's input without the host subclassing a view or touching its
 	// responder chain.
@@ -980,16 +1217,23 @@ bool CocoaWindow::isModal() const
 void CocoaWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
-	// `NSEvent.characters` always carries the composition; this flag only decides whether it
-	// becomes a TextEvent. Marked text for an in-progress composition would need an
-	// `NSTextInputClient`, which is on the module TODO list.
+	if (!enabled && impl_ != nullptr && impl_->inputView != nil) {
+		[impl_->inputView unmarkText];
+	}
+}
+
+void CocoaWindow::setTextInputCursor(const TextInputCursor& cursor)
+{
+	if (impl_ == nullptr || impl_->inputView == nil) {
+		return;
+	}
+	[impl_->inputView setCaretRect:NSMakeRect(cursor.x, cursor.y, 1.0,
+							  cursor.height > 0 ? cursor.height : 16.0)];
 }
 
 bool CocoaWindow::supportsTextComposition() const
 {
-	// Composition needs an `NSTextInputClient` implementation, which this backend does
-	// not have yet.
-	return false;
+	return impl_ != nullptr && impl_->inputView != nil;
 }
 
 void CocoaWindow::injectEvent(const Event& event)

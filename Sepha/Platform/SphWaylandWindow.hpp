@@ -89,10 +89,14 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Gates @ref TextEvent delivery. */
 	void setTextInputEnabled(bool enabled) override;
-	/** @brief Always false here: this backend has no input method wired up. */
+	/** @brief True when the compositor offered `zwp_text_input_v3` (the IM is the compositor's). */
 	bool supportsTextComposition() const override;
 	/** @brief Starts a Wayland data-device drag of @p payload using the last input serial. */
 	bool beginNativeDrag(const ClipboardPayload& payload, DragDropEffects allowedEffects) override;
+	/** @brief The data-device selection adapter (`wl_data_device.set_selection` / `wl_data_offer`). */
+	Clipboard* clipboard() override;
+	/** @brief Places the input method's candidate window next to the caret (`zwp_text_input_v3`). */
+	void setTextInputCursor(const TextInputCursor& cursor) override;
 	/** @brief Sets or clears the parent toplevel (`xdg_toplevel.set_parent`). */
 	void setOwner(Window* owner) override;
 	Window* owner() const override;
@@ -109,10 +113,14 @@ public:
 	void requestClose() override;
 
 private:
+	/** @brief The `Clipboard` adapter over the data-device selection. */
+	class WaylandClipboard;
 	/** @brief Protocol objects, the xkb state and the event queue. */
 	struct Impl;
 	/** @brief Wayland and xkbcommon state that must not appear in this header. */
 	std::unique_ptr<Impl> impl_;
+	/** @brief The clipboard adapter, created on first @ref clipboard() call. */
+	std::unique_ptr<Clipboard> clipboard_;
 	/** @brief Size, position, title and the mode flags. */
 	WindowState state_;
 };

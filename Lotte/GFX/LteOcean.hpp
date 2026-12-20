@@ -89,6 +89,7 @@ struct OceanSettings {
 	float foamDecay = 0.01f;                 ///< Per-frame foam decay (`exp(-decay)`).
 	float foamAdd = 0.5f;                    ///< Foam added per unit of biased Jacobian.
 	float foamThreshold = 0.5f;              ///< Biased Jacobian above which foam is added.
+	float foamDiffusion = 0.5f;              ///< 4-neighbour diffusion rate of the foam field, `[0, 1]`.
 	float frameTime = 0.0f;                  ///< Phase clock (period `repeatTime`).
 	float repeatTime = 200.0f;               ///< Loop period of the quantised dispersion.
 	std::uint32_t seed = 0u;                 ///< Seed of the initial-spectrum hash.
@@ -188,6 +189,22 @@ std::span<const float> previousFoam, std::uint32_t size, const OceanSettings& se
 /** @brief The inverse-DFT height at fractional grid coordinates `(x, z)` in texel units. */
 [[nodiscard]] MH_LOTTE_API float oceanHeightAt(const OceanSpectrum& spectrum, float x, float z);
 
+/**
+ * @brief The CPU reference for `ocean_foam.comp`: a conservative periodic 4-neighbour diffusion.
+ * @param foam Foam field, row-major `size * size` values in `[0, 1]`.
+ * @param size Grid side length.
+ * @param rate Blend toward the neighbour mean, clamped to `[0, 1]`; `0` leaves the field as is.
+ * @return The diffused field (`size * size` values); empty when @p size is zero or @p foam is
+ *         shorter than `size * size`.
+ *
+ * `out = lerp(centre, mean(left, right, up, down), rate)`, clamped to `[0, 1]`, with the
+ * neighbours wrapped modulo @p size because the FFT field is periodic. This pass is an extension
+ * beyond the reference: Acerola's `CS_AccumulateFoam` is a stub in the reference commit, the
+ * temporal foam carry-over stays in @ref assembleOceanMaps.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<float> diffuseOceanFoam(std::span<const float> foam,
+		std::uint32_t size, float rate);
+
 /** @brief Records the spectrum upload and inverse-DFT compute dispatch. */
 class MH_LOTTE_API OceanComputePass {
 public:
@@ -232,7 +249,7 @@ struct OceanFftBlock {
 	glm::fvec4 timing { 0.0f, 200.0f, 1.0f, 0.0f };  ///< x frameTime, y repeatTime, z choppiness, w foam carry flag
 	glm::fvec4 foam { 0.01f, 0.5f, 0.5f, 0.0f };     ///< x foamDecay, y foamAdd, z foamThreshold, w foamBias
 	glm::uvec4 layout { 64u, 4u, 0u, 0u };           ///< x size N, y cascades, z seed, w fft direction (0 rows, 1 columns)
-	glm::fvec4 patch { 100.0f, 0.0f, 0.0f, 0.0f };   ///< x patchSize of cascade 0, yzw reserved
+	glm::fvec4 patch { 100.0f, 0.5f, 0.0f, 0.0f };   ///< x patchSize of cascade 0, y foamDiffusion, z/w reserved
 	std::array<OceanSpectrumBlock, 4> spectrum {};   ///< Per cascade.
 };
 static_assert(sizeof(OceanFftBlock) == 208, "the ocean block must match ocean_common.hlsl");
@@ -241,11 +258,13 @@ static_assert(sizeof(OceanFftBlock) == 208, "the ocean block must match ocean_co
  * @brief The FFT-ocean compute recorder: spectrum, evolution, radix-2 FFT and assemble.
  *
  * Owns the intermediate storage buffers (`h0` and the 8 complex channels), the uniform block and
- * the three outputs: a `RGBA32F` displacement array (xyz displacement, w foam), an `RG32F` slope
- * array (one layer per cascade) and the `R32F` buoyancy target (cascade 0's `displacement.y`).
- * One @ref record call records five dispatches - `ocean_spectrum.comp`, `ocean_evolve.comp`,
- * `ocean_fft.comp` twice (rows, then columns) and `ocean_assemble.comp` (all cascades in one
- * dispatch, layered storage images) - and ends with one `recordImageBarrier` per output.
+ * the outputs: a `RGBA32F` displacement array (xyz displacement, w foam), an `RG32F` slope array
+ * (one layer per cascade), the `R32F` buoyancy target (cascade 0's `displacement.y`) and the
+ * `R32F` foam array the diffusion writes. One @ref record call records six dispatches -
+ * `ocean_spectrum.comp`, `ocean_evolve.comp`, `ocean_fft.comp` twice (rows, then columns),
+ * `ocean_assemble.comp` (all cascades in one dispatch, layered storage images) and
+ * `ocean_foam.comp` (the 4-neighbour diffusion into the foam array) - and ends with one
+ * `recordImageBarrier` per output.
  *
  * The FFT transforms `2 * cascades * N` lines of `N` texels; its group is `256` threads with a
  * `float4[2][256]` groupshared buffer (8 KiB, inside the 32 KiB Direct3D 11 SM 5 budget), so
@@ -289,9 +308,11 @@ public:
 	{
 		return buoyancy_.imageHandle();
 	}
+	/** @brief The `R32F` foam array `ocean_foam.comp` diffuses into (`cascadeCount()` layers). */
+	[[nodiscard]] Kld::HandleId foamTexture() const noexcept { return foam_.imageHandle(); }
 
 	/**
-	 * @brief Records the five dispatches and the barriers that publish their outputs.
+	 * @brief Records the six dispatches and the barriers that publish their outputs.
 	 * @param commands Command buffer that receives the dispatches (outside any render pass).
 	 * @param settings Field settings; `size` and `cascades` must match the pass.
 	 * @throws std::logic_error When the pass is invalid.
@@ -308,11 +329,13 @@ private:
 	Lotte::ComputePipeline evolvePipeline_;
 	Lotte::ComputePipeline fftPipeline_;
 	Lotte::ComputePipeline assemblePipeline_;
+	Lotte::ComputePipeline foamPipeline_;
 	Buffer initialSpectrum_;
 	Buffer spectrum_;
 	Buffer block_;
 	StorageTextureArray displacement_;
 	StorageTextureArray slopes_;
+	StorageTextureArray foam_;
 	StorageTarget buoyancy_;
 	std::shared_ptr<OceanFftBlock> blockData_;
 };

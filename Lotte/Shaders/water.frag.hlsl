@@ -2,12 +2,20 @@
 // Schlick Fresnel, GGX sun specular, the environment reflection, subsurface scatter and foam -
 // transcribing `Material/LteWater.hpp`. Direct light uses the shared `shadowVisibility`
 // (`shadow_visibility.hlsl`), so the water reads the same cascades as the forward pass.
+//
+// Foam comes from `OceanFftPass::foamTexture()` (`ocean_foam.comp`'s diffused `R32F` array, slot 16)
+// when `counts.y` says one is bound, else from the displacement array's alpha. A screen-space
+// reflection target (slot 17, `ScreenSpaceReflectionPass`) is sampled at the pixel's screen UV and
+// added to the environment weighted by `surface.w`; when none is bound the slot holds a 1x1 black
+// texel and the strength is zero.
 #include "pbr_shading.hlsl"
 #include "shadow_visibility.hlsl"
 #include "water_common.hlsl"
 
 [[vk::binding(14, 0)]] Texture2DArray<float4> displacementTextures : register(t14);
 [[vk::binding(15, 0)]] Texture2DArray<float2> slopeTextures : register(t15);
+[[vk::binding(16, 0)]] Texture2DArray<float> foamTextures : register(t16);
+[[vk::binding(17, 0)]] Texture2D<float4> reflectionTexture : register(t17);
 [[vk::binding(10, 0)]] TextureCube<float4> environmentCube : register(t12);
 [[vk::binding(1, 1)]] SamplerState waterSampler : register(s1);
 [[vk::binding(6, 1)]] SamplerState environmentSampler : register(s3);
@@ -28,7 +36,11 @@ float4 main(VsOutput input) : SV_Target {
         const float4 displacementFoam =
             displacementTextures.Sample(waterSampler, float3(uv, cascade));
         slopes += slopeTextures.Sample(waterSampler, float3(uv, cascade)).xy;
-        foamField += displacementFoam.a;
+        if (water.counts.y > 0u) {
+            foamField += foamTextures.Sample(waterSampler, float3(uv, cascade)).x;
+        } else {
+            foamField += displacementFoam.a;
+        }
         height += displacementFoam.y;
     }
     const float depthWeight = waterDepthWeight(input.fade, water.normal.y);
@@ -61,5 +73,10 @@ float4 main(VsOutput input) : SV_Target {
             reflect(-viewDir, normal), mip).rgb * environmentParameters.y;
     }
     environment *= water.surface.x;
-    return float4(waterRadiance(fresnel, environment, subsurface, specular, foam), 1.0);
+    float3 reflection = float3(0.0, 0.0, 0.0);
+    if (water.surface.w > 0.0) {
+        const float2 screenUv = input.position.xy * water.texelSize.xy;
+        reflection = reflectionTexture.Sample(waterSampler, screenUv).rgb * water.surface.w;
+    }
+    return float4(waterRadiance(fresnel, environment, reflection, subsurface, specular, foam), 1.0);
 }

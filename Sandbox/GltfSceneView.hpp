@@ -33,6 +33,8 @@
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteGrass.hpp>
+#include <Lotte/GFX/LteOcean.hpp>
+#include <Lotte/GFX/LteWaterPass.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
@@ -151,6 +153,8 @@ public:
 	 * @param dof Enable the bounded depth-of-field stage.
 	 * @param grass Add a chunked grass field (`bGrass`): scatter, compaction, the main draws and
 	 *        the cascade shadow draws.
+	 * @param water Add the FFT ocean and the water surface (`bWater`): `OceanFftPass` plus
+	 *        `WaterPass` over a `waterGridMesh` follows the scene colour.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -161,7 +165,7 @@ public:
 		std::uint32_t proceduralSize = 128u,
 		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
 		bool proceduralTerrain = false, bool wboit = false, bool dof = false,
-		bool grass = false);
+		bool grass = false, bool water = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -292,6 +296,14 @@ private:
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> grassQuadMesh_;
 	std::vector<Lotte::Gfx::MeshDrawRange> grassBladeRanges_;
 	std::vector<Lotte::Gfx::MeshDrawRange> grassQuadRanges_;
+	/// @brief FFT ocean and water surface (`bWater`).
+	bool waterEnabled_ = false;
+	Lotte::Gfx::OceanFftPass oceanPass_;
+	Lotte::Gfx::WaterPass waterPass_;
+	Lotte::Gfx::OceanSettings oceanSettings_ {};
+	std::optional<Lotte::Gfx::MeshData> waterGridData_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> waterGridMesh_;
+	std::vector<Lotte::Gfx::MeshDrawRange> waterGridRanges_;
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
 	std::uint32_t textureLimit_ = 1024u;

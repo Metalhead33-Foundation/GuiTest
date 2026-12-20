@@ -18,6 +18,9 @@
 #if defined(MH_SEPHA_HAS_FRACTIONAL_SCALE)
 #include "fractional-scale-v1-client-protocol.h"
 #endif
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+#include "text-input-unstable-v3-client-protocol.h"
+#endif
 #include <unistd.h>
 #include <cstdint>
 #include <cstring>
@@ -25,6 +28,7 @@
 #include <poll.h>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Sph {
@@ -50,6 +54,82 @@ KeyModifiers modifiersFromXkb(xkb_state* state) noexcept
 	if (active(XKB_MOD_NAME_ALT)) modifiers |= static_cast<KeyModifiers>(KeyModifier::Alt);
 	if (active(XKB_MOD_NAME_LOGO)) modifiers |= static_cast<KeyModifiers>(KeyModifier::Super);
 	return modifiers;
+}
+
+/** @brief Writes all of @p bytes to @p fd and closes it (the data-source `send` contract). */
+void writeClipboardFd(int fd, const std::vector<std::uint8_t>& bytes)
+{
+	std::size_t offset = 0;
+	while (offset < bytes.size()) {
+		const ssize_t written = write(fd, bytes.data() + offset, bytes.size() - offset);
+		if (written > 0)
+			offset += static_cast<std::size_t>(written);
+		else if (written < 0 && errno == EINTR)
+			continue;
+		else
+			break;
+	}
+	close(fd);
+}
+
+/** @brief The bytes a data source serves when a peer asks for @p mimeType. */
+std::vector<std::uint8_t> clipboardBytesForMime(const ClipboardPayload& payload, const char* mimeType)
+{
+	if (mimeType == nullptr)
+		return {};
+	const std::string mime(mimeType);
+	if (mime == "text/plain;charset=utf-8" || mime == "text/plain" || mime == "UTF8_STRING")
+		return payload.bytes(ClipboardFormatText);
+	return payload.bytes(mime);
+}
+
+/** @brief The MIME type a payload format is offered under on Wayland. */
+std::string mimeForFormat(const std::string& format)
+{
+	if (format == ClipboardFormatText)
+		return "text/plain;charset=utf-8";
+	return format;
+}
+
+/**
+ * @brief Reads a pipe the clipboard owner writes into, dispatching the connection while it waits.
+ *
+ * The receive request has to be flushed first; the owner answers asynchronously, so the read end
+ * is polled with a short timeout (2 s in total) while the display connection is dispatched.
+ */
+std::vector<std::uint8_t> readClipboardFd(wl_display* display, int fd)
+{
+	std::vector<std::uint8_t> bytes;
+	std::uint8_t buffer[4096] {};
+	int idlePolls = 0;
+	while (idlePolls < 100) {
+		pollfd entry {};
+		entry.fd = fd;
+		entry.events = POLLIN;
+		const int ready = poll(&entry, 1, 20);
+		if (ready > 0 && (entry.revents & (POLLIN | POLLHUP)) != 0) {
+			const ssize_t count = read(fd, buffer, sizeof(buffer));
+			if (count > 0) {
+				bytes.insert(bytes.end(), buffer, buffer + count);
+				idlePolls = 0;
+				continue;
+			}
+			if (count == 0)
+				break;
+			if (errno != EINTR && errno != EAGAIN)
+				break;
+		} else if (ready == 0) {
+			++idlePolls;
+			if (display != nullptr) {
+				wl_display_dispatch_pending(display);
+				wl_display_flush(display);
+			}
+		} else if (errno != EINTR) {
+			break;
+		}
+	}
+	close(fd);
+	return bytes;
 }
 
 }
@@ -132,6 +212,38 @@ struct WaylandWindow::Impl {
 	bool dragging = false;
 	/** @brief Last serial seen on an input event; `start_drag` needs it. */
 	std::uint32_t lastInputSerial = 0;
+	/** @brief A data offer announced by `data_offer`, before `selection` or `enter` decides what it is. */
+	wl_data_offer* pendingOffer = nullptr;
+	/** @brief MIME types of @ref pendingOffer. */
+	std::vector<std::string> pendingMimes;
+	/** @brief The selection offer the compositor sent last; null when the clipboard is empty. */
+	wl_data_offer* selectionOffer = nullptr;
+	/** @brief MIME types @ref selectionOffer advertises. */
+	std::vector<std::string> selectionMimes;
+	/** @brief The source this client published as the selection while it owns the clipboard. */
+	wl_data_source* selectionSource = nullptr;
+	/** @brief What @ref selectionSource serves. */
+	ClipboardPayload selectionPayload;
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	/** @brief The `zwp_text_input_manager_v3` global, when the compositor offers one. */
+	zwp_text_input_manager_v3* textInputManager = nullptr;
+	/** @brief The seat's text-input object. */
+	zwp_text_input_v3* textInput = nullptr;
+	/** @brief Pre-edit text waiting for the protocol's `done` state commit. */
+	std::string pendingPreedit;
+	/** @brief Caret offset inside @ref pendingPreedit, in bytes; `-1` when unknown. */
+	std::int32_t pendingPreeditCursor = -1;
+	/** @brief Commit text waiting for `done`. */
+	std::string pendingCommit;
+	/** @brief True while a non-empty pre-edit is shown. */
+	bool preeditActive = false;
+#endif
+	/** @brief True when @p mime is offered by the current selection. */
+	[[nodiscard]] bool hasSelectionMime(std::string_view mime) const noexcept;
+	/** @brief Queues a `TextEditing` event for @p text and @p caret (an empty text ends it). */
+	void queuePreedit(std::string_view text, std::int32_t caret);
+	/** @brief Queues one `Text` event per UTF-8 code point of @p utf8. */
+	void queueText(std::string_view utf8);
 
 	/** @brief Marks the surface configured and emits the new extent. */
 	void applyConfigure(int32_t width, int32_t height);
@@ -175,7 +287,19 @@ struct WaylandWindow::Impl {
 	static void onDataMotion(void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t);
 	static void onDataDrop(void*, wl_data_device*);
 	static void onDataSelection(void*, wl_data_device*, wl_data_offer*);
+	static void onOfferMime(void*, wl_data_offer*, const char*);
+	static void onSelectionSourceSend(void*, wl_data_source*, const char*, std::int32_t);
+	static void onSelectionSourceCancelled(void*, wl_data_source*);
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	static void onTextInputEnter(void*, zwp_text_input_v3*, wl_surface*);
+	static void onTextInputLeave(void*, zwp_text_input_v3*, wl_surface*);
+	static void onTextInputPreedit(void*, zwp_text_input_v3*, const char*, std::int32_t, std::int32_t);
+	static void onTextInputCommit(void*, zwp_text_input_v3*, const char*);
+	static void onTextInputDelete(void*, zwp_text_input_v3*, std::uint32_t, std::uint32_t);
+	static void onTextInputDone(void*, zwp_text_input_v3*, std::uint32_t);
+#endif
 	void ensureDataDevice();
+	void ensureTextInput();
 	static void onKeyboardKeymap(void*, wl_keyboard*, std::uint32_t, std::int32_t, std::uint32_t);
 	static void onKeyboardEnter(void*, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*);
 	static void onKeyboardLeave(void*, wl_keyboard*, std::uint32_t, wl_surface*);
@@ -227,8 +351,16 @@ struct WaylandWindow::Impl {
 	static const wl_touch_listener touchListener;
 	/** @brief The `wl_data_source` listener table (drag source). */
 	static const wl_data_source_listener dataSourceListener;
-	/** @brief The `wl_data_device` listener table (incoming offers are discarded). */
+	/** @brief The `wl_data_device` listener table (drag offers discarded, selection kept). */
 	static const wl_data_device_listener dataDeviceListener;
+	/** @brief The `wl_data_offer` listener table (MIME list). */
+	static const wl_data_offer_listener offerListener;
+	/** @brief The `wl_data_source` listener table of the selection source. */
+	static const wl_data_source_listener selectionSourceListener;
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	/** @brief The `zwp_text_input_v3` listener table. */
+	static const zwp_text_input_v3_listener textInputListener;
+#endif
 };
 
 const wl_registry_listener WaylandWindow::Impl::registryListener = {
@@ -268,6 +400,17 @@ const wl_data_device_listener WaylandWindow::Impl::dataDeviceListener = {
 	&WaylandWindow::Impl::onDataOffer, &WaylandWindow::Impl::onDataEnter,
 	&WaylandWindow::Impl::onDataLeave, &WaylandWindow::Impl::onDataMotion,
 	&WaylandWindow::Impl::onDataDrop, &WaylandWindow::Impl::onDataSelection };
+const wl_data_offer_listener WaylandWindow::Impl::offerListener = {
+	&WaylandWindow::Impl::onOfferMime, nullptr, nullptr };
+const wl_data_source_listener WaylandWindow::Impl::selectionSourceListener = {
+	nullptr, &WaylandWindow::Impl::onSelectionSourceSend,
+	&WaylandWindow::Impl::onSelectionSourceCancelled, nullptr, nullptr, nullptr };
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+const zwp_text_input_v3_listener WaylandWindow::Impl::textInputListener = {
+	&WaylandWindow::Impl::onTextInputEnter, &WaylandWindow::Impl::onTextInputLeave,
+	&WaylandWindow::Impl::onTextInputPreedit, &WaylandWindow::Impl::onTextInputCommit,
+	&WaylandWindow::Impl::onTextInputDelete, &WaylandWindow::Impl::onTextInputDone };
+#endif
 
 void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, std::uint32_t name,
 					   const char* interface, std::uint32_t version)
@@ -293,6 +436,12 @@ void WaylandWindow::Impl::onRegistryGlobal(void* data, wl_registry* registry, st
 		self->dataDeviceManager = static_cast<wl_data_device_manager*>(wl_registry_bind(
 			registry, name, &wl_data_device_manager_interface, bindVersion));
 		self->ensureDataDevice();
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	} else if (std::strcmp(interface, zwp_text_input_manager_v3_interface.name) == 0) {
+		self->textInputManager = static_cast<zwp_text_input_manager_v3*>(
+			wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, 1));
+		self->ensureTextInput();
+#endif
 	} else if (std::strcmp(interface, wl_output_interface.name) == 0) {
 		// Version 2 is where `scale` appears; a higher bind would promise name/description the
 		// backend does not use.
@@ -705,6 +854,27 @@ void WaylandWindow::Impl::ensureDataDevice()
 	dataDevice = wl_data_device_manager_get_data_device(dataDeviceManager, seat);
 	if (dataDevice != nullptr)
 		wl_data_device_add_listener(dataDevice, &dataDeviceListener, this);
+	ensureTextInput();
+}
+
+void WaylandWindow::Impl::ensureTextInput()
+{
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	if (textInput != nullptr || textInputManager == nullptr || seat == nullptr)
+		return;
+	textInput = zwp_text_input_manager_v3_get_text_input(textInputManager, seat);
+	if (textInput != nullptr)
+		zwp_text_input_v3_add_listener(textInput, &textInputListener, this);
+#endif
+}
+
+bool WaylandWindow::Impl::hasSelectionMime(std::string_view mime) const noexcept
+{
+	for (const std::string& entry : selectionMimes) {
+		if (entry == mime)
+			return true;
+	}
+	return false;
 }
 
 void WaylandWindow::Impl::onDataSourceTarget(void*, wl_data_source*, const char*)
@@ -764,18 +934,143 @@ void WaylandWindow::Impl::onDataSourceAction(void*, wl_data_source*, std::uint32
 {
 }
 
-void WaylandWindow::Impl::onDataOffer(void*, wl_data_device*, wl_data_offer* offer)
+void WaylandWindow::Impl::onDataOffer(void* data, wl_data_device*, wl_data_offer* offer)
 {
+	Impl* self = from(data);
+	// The offer is announced before `selection` (clipboard) or `enter` (drag) says what it is.
+	// Keep it here with its MIME listener; the two consumers take or destroy it.
+	if (self->pendingOffer != nullptr)
+		wl_data_offer_destroy(self->pendingOffer);
+	self->pendingOffer = offer;
+	self->pendingMimes.clear();
+	if (offer != nullptr)
+		wl_data_offer_add_listener(offer, &offerListener, self);
+}
+
+void WaylandWindow::Impl::onOfferMime(void* data, wl_data_offer* offer, const char* mimeType)
+{
+	Impl* self = from(data);
+	if (mimeType == nullptr || offer == nullptr)
+		return;
+	if (offer == self->pendingOffer)
+		self->pendingMimes.emplace_back(mimeType);
+	else if (offer == self->selectionOffer)
+		self->selectionMimes.emplace_back(mimeType);
+}
+
+void WaylandWindow::Impl::onDataEnter(void* data, wl_data_device*, std::uint32_t, wl_surface*,
+			wl_fixed_t, wl_fixed_t, wl_data_offer* offer)
+{
+	Impl* self = from(data);
+	// Incoming drags stay unsupported (the drag-source path is `start_drag` / `beginNativeDrag`).
+	if (self->pendingOffer != nullptr && self->pendingOffer == offer) {
+		self->pendingOffer = nullptr;
+		self->pendingMimes.clear();
+	}
 	if (offer != nullptr)
 		wl_data_offer_destroy(offer);
 }
 
-void WaylandWindow::Impl::onDataEnter(void*, wl_data_device*, std::uint32_t, wl_surface*,
-			wl_fixed_t, wl_fixed_t, wl_data_offer* offer)
+void WaylandWindow::Impl::onDataSelection(void* data, wl_data_device*, wl_data_offer* offer)
 {
-	if (offer != nullptr)
-		wl_data_offer_destroy(offer);
+	Impl* self = from(data);
+	if (self->selectionOffer != nullptr && self->selectionOffer != offer)
+		wl_data_offer_destroy(self->selectionOffer);
+	self->selectionOffer = offer;
+	self->selectionMimes.clear();
+	if (offer != nullptr && offer == self->pendingOffer) {
+		self->selectionMimes = self->pendingMimes;
+		self->pendingOffer = nullptr;
+		self->pendingMimes.clear();
+	}
 }
+
+void WaylandWindow::Impl::onSelectionSourceSend(void* data, wl_data_source*, const char* mimeType,
+			std::int32_t fd)
+{
+	Impl* self = from(data);
+	writeClipboardFd(fd, clipboardBytesForMime(self->selectionPayload, mimeType));
+}
+
+void WaylandWindow::Impl::onSelectionSourceCancelled(void* data, wl_data_source* source)
+{
+	Impl* self = from(data);
+	if (source != nullptr)
+		wl_data_source_destroy(source);
+	if (self->selectionSource == source)
+		self->selectionSource = nullptr;
+}
+
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+void WaylandWindow::Impl::onTextInputEnter(void* data, zwp_text_input_v3*, wl_surface*)
+{
+	Impl* self = from(data);
+	if (self->textInput != nullptr && self->state != nullptr && self->state->textInputEnabled) {
+		zwp_text_input_v3_enable(self->textInput);
+		zwp_text_input_v3_commit(self->textInput);
+	}
+}
+
+void WaylandWindow::Impl::onTextInputLeave(void* data, zwp_text_input_v3*, wl_surface*)
+{
+	Impl* self = from(data);
+	self->pendingPreedit.clear();
+	self->pendingCommit.clear();
+	self->pendingPreeditCursor = -1;
+	// A leave ends an in-progress composition: an empty pre-edit is the cancel event.
+	if (self->preeditActive) {
+		self->preeditActive = false;
+		self->queuePreedit({}, -1);
+	}
+}
+
+void WaylandWindow::Impl::onTextInputPreedit(void* data, zwp_text_input_v3*, const char* text,
+		std::int32_t cursorBegin, std::int32_t cursorEnd)
+{
+	Impl* self = from(data);
+	self->pendingPreedit = text != nullptr ? text : "";
+	self->pendingPreeditCursor = cursorEnd >= 0 ? cursorEnd : cursorBegin;
+}
+
+void WaylandWindow::Impl::onTextInputCommit(void* data, zwp_text_input_v3*, const char* text)
+{
+	Impl* self = from(data);
+	self->pendingCommit = text != nullptr ? text : "";
+}
+
+void WaylandWindow::Impl::onTextInputDelete(void*, zwp_text_input_v3*, std::uint32_t, std::uint32_t)
+{
+	// `delete_surrounding_text` asks the text widget to erase around the caret; the widget model
+	// owns that edit and there is no event kind for it in the window contract.
+}
+
+void WaylandWindow::Impl::onTextInputDone(void* data, zwp_text_input_v3*, std::uint32_t)
+{
+	Impl* self = from(data);
+	// The protocol double-buffers state: `done` is where the pre-edit and commit collected above
+	// become visible.
+	if (!self->pendingCommit.empty()) {
+		if (self->preeditActive) {
+			self->preeditActive = false;
+			self->queuePreedit({}, -1);
+		}
+		self->queueText(self->pendingCommit);
+		self->pendingCommit.clear();
+		self->pendingPreedit.clear();
+		self->pendingPreeditCursor = -1;
+		return;
+	}
+	if (self->pendingPreedit.empty()) {
+		if (self->preeditActive) {
+			self->preeditActive = false;
+			self->queuePreedit({}, -1);
+		}
+		return;
+	}
+	self->preeditActive = true;
+	self->queuePreedit(self->pendingPreedit, self->pendingPreeditCursor);
+}
+#endif
 
 void WaylandWindow::Impl::onDataLeave(void*, wl_data_device*)
 {
@@ -787,12 +1082,6 @@ void WaylandWindow::Impl::onDataMotion(void*, wl_data_device*, std::uint32_t, wl
 
 void WaylandWindow::Impl::onDataDrop(void*, wl_data_device*)
 {
-}
-
-void WaylandWindow::Impl::onDataSelection(void*, wl_data_device*, wl_data_offer* offer)
-{
-	if (offer != nullptr)
-		wl_data_offer_destroy(offer);
 }
 
 void WaylandWindow::Impl::applyConfigure(int32_t width, int32_t height)
@@ -846,6 +1135,12 @@ void WaylandWindow::Impl::handleKey(std::uint32_t key, bool pressed)
 	    || x11::chordConsumesText(modifiers) || xkbState == nullptr) {
 		return;
 	}
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	// With `zwp_text_input_v3` bound the compositor's input method delivers the text through
+	// `commit_string`; emitting the xkb characters as well would type everything twice.
+	if (textInput != nullptr)
+		return;
+#endif
 	// The compositor's keymap is what turns a code into text, so xkbcommon is asked directly: that
 	// is what makes a non-Latin layout, a dead key or a compose sequence type correctly.
 	char utf8[maxTextBytes] = {};
@@ -860,6 +1155,52 @@ void WaylandWindow::Impl::handleKey(std::uint32_t key, bool pressed)
 	textEvent.kind = EventKind::Text;
 	textEvent.text = text;
 	ready.push_back(textEvent);
+}
+
+void WaylandWindow::Impl::queuePreedit(std::string_view text, std::int32_t caret)
+{
+	Event event;
+	event.kind = EventKind::TextEditing;
+	std::size_t length = text.size();
+	if (length > maxTextBytes) {
+		length = maxTextBytes;
+		// Never cut a UTF-8 sequence in half.
+		while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xc0u) == 0x80u)
+			--length;
+	}
+	if (length > 0)
+		std::memcpy(event.textEditing.text, text.data(), length);
+	event.textEditing.length = static_cast<std::uint8_t>(length);
+	event.textEditing.cursor = caret;
+	ready.push_back(event);
+}
+
+void WaylandWindow::Impl::queueText(std::string_view utf8)
+{
+	std::size_t offset = 0;
+	while (offset < utf8.size()) {
+		const unsigned char lead = static_cast<unsigned char>(utf8[offset]);
+		std::size_t length = 1;
+		if ((lead & 0x80u) == 0)
+			length = 1;
+		else if ((lead & 0xE0u) == 0xC0u)
+			length = 2;
+		else if ((lead & 0xF0u) == 0xE0u)
+			length = 3;
+		else if ((lead & 0xF8u) == 0xF0u)
+			length = 4;
+		if (offset + length > utf8.size())
+			length = utf8.size() - offset;
+		if (length > maxTextBytes)
+			length = maxTextBytes;
+		Event event;
+		event.kind = EventKind::Text;
+		std::memcpy(event.text.text, utf8.data() + offset, length);
+		event.text.text[length] = '\0';
+		event.text.length = static_cast<std::uint8_t>(length);
+		ready.push_back(event);
+		offset += length;
+	}
 }
 
 void WaylandWindow::Impl::handleButton(std::uint32_t button, bool pressed)
@@ -1224,16 +1565,132 @@ bool WaylandWindow::isModal() const
 	return state_.modal;
 }
 
+/// @brief The `Clipboard` adapter over `wl_data_device`: `set_selection` writes, the selection
+///        offer (received through a pipe) reads.
+class WaylandWindow::WaylandClipboard final : public Clipboard {
+public:
+	explicit WaylandClipboard(Impl* impl) : impl_(impl) {}
+
+	ClipboardPayload read() override
+	{
+		ClipboardPayload payload;
+		if (impl_ == nullptr || impl_->selectionOffer == nullptr || impl_->display == nullptr)
+			return payload;
+		// A fixed preference order: the richest representation the host knows.
+		static constexpr const char* Requests[] = { "text/plain;charset=utf-8", "text/plain",
+			"UTF8_STRING", "text/uri-list", "image/png" };
+		for (const char* mime : Requests) {
+			if (!impl_->hasSelectionMime(mime))
+				continue;
+			int fds[2] { -1, -1 };
+			if (pipe(fds) != 0)
+				break;
+			wl_data_offer_receive(impl_->selectionOffer, mime, fds[1]);
+			close(fds[1]);
+			wl_display_flush(impl_->display);
+			std::vector<std::uint8_t> bytes = readClipboardFd(impl_->display, fds[0]);
+			if (bytes.empty())
+				continue;
+			const std::string name(mime);
+			const std::string format = name == "text/plain;charset=utf-8" || name == "text/plain"
+					|| name == "UTF8_STRING" ? std::string(ClipboardFormatText) : name;
+			payload.setBytes(format, std::move(bytes));
+			break;
+		}
+		return payload;
+	}
+
+	bool write(const ClipboardPayload& payload) override
+	{
+		if (impl_ == nullptr || impl_->dataDevice == nullptr || impl_->dataDeviceManager == nullptr)
+			return false;
+		if (impl_->selectionSource != nullptr) {
+			wl_data_source_destroy(impl_->selectionSource);
+			impl_->selectionSource = nullptr;
+		}
+		wl_data_source* source = wl_data_device_manager_create_data_source(impl_->dataDeviceManager);
+		if (source == nullptr)
+			return false;
+		impl_->selectionSource = source;
+		impl_->selectionPayload = payload;
+		wl_data_source_add_listener(source, &Impl::selectionSourceListener, impl_);
+		for (const ClipboardPayload::Entry& entry : payload.entries)
+			wl_data_source_offer(source, mimeForFormat(entry.format).c_str());
+		wl_data_device_set_selection(impl_->dataDevice, source, impl_->lastInputSerial);
+		if (impl_->display != nullptr)
+			wl_display_flush(impl_->display);
+		return true;
+	}
+
+	void pump() override
+	{
+		if (impl_ != nullptr && impl_->display != nullptr) {
+			wl_display_dispatch_pending(impl_->display);
+			wl_display_flush(impl_->display);
+		}
+	}
+
+private:
+	Impl* impl_ = nullptr;
+};
+
+Clipboard* WaylandWindow::clipboard()
+{
+	if (impl_ == nullptr)
+		return nullptr;
+	if (!clipboard_)
+		clipboard_ = std::make_unique<WaylandClipboard>(impl_.get());
+	return clipboard_.get();
+}
+
 void WaylandWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	if (impl_ != nullptr && impl_->textInput != nullptr) {
+		if (enabled) {
+			zwp_text_input_v3_enable(impl_->textInput);
+			impl_->pendingPreedit.clear();
+			impl_->pendingCommit.clear();
+			impl_->preeditActive = false;
+		} else {
+			zwp_text_input_v3_disable(impl_->textInput);
+			if (impl_->preeditActive) {
+				impl_->preeditActive = false;
+				impl_->queuePreedit({}, -1);
+			}
+		}
+		zwp_text_input_v3_commit(impl_->textInput);
+		if (impl_->display != nullptr)
+			wl_display_flush(impl_->display);
+	}
+#endif
 }
 
 bool WaylandWindow::supportsTextComposition() const
 {
-	// Composition needs `zwp_text_input_v3`, which this backend has not bound.
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	return impl_ != nullptr && impl_->textInput != nullptr;
+#else
 	return false;
+#endif
 }
+
+void WaylandWindow::setTextInputCursor(const TextInputCursor& cursor)
+{
+#if defined(MH_SEPHA_HAS_TEXT_INPUT)
+	if (impl_ == nullptr || impl_->textInput == nullptr)
+		return;
+	const std::int32_t height = cursor.height > 0 ? cursor.height : 16;
+	zwp_text_input_v3_set_cursor_rectangle(impl_->textInput, cursor.x, cursor.y, 1, height);
+	zwp_text_input_v3_commit(impl_->textInput);
+	if (impl_->display != nullptr)
+		wl_display_flush(impl_->display);
+#else
+	(void)cursor;
+#endif
+}
+
 
 void WaylandWindow::injectEvent(const Event& event)
 {

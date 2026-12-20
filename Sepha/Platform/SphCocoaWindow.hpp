@@ -97,6 +97,8 @@ public:
 	void setCursorVisible(bool visible) override;
 	/** @brief Gates @ref Sph::TextEvent delivery, as on every other backend. */
 	void setTextInputEnabled(bool enabled) override;
+	/** @brief Moves the caret rectangle the input method anchors its candidate window to. */
+	void setTextInputCursor(const TextInputCursor& cursor) override;
 	/** @brief Always false here: this backend has no input method wired up. */
 	bool supportsTextComposition() const override;
 	/** @brief The Cocoa clipboard adapter, created on first use. */

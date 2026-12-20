@@ -896,6 +896,11 @@ opened directly by the font loader.
   a 64 x 64 procedural field, the chunk cull, the vote/compact passes and one indexed-indirect
   draw per LOD, plus the depth-only `recordShadow` into the directional cascades. Capture with
   `Sandbox/scripts/gpu-grass.json`.
+- `bWater` (default `false`) adds the FFT ocean and the water surface: `OceanFftPass` (the six
+  dispatches of `ocean_spectrum/evolve/fft/assemble/foam.comp`) recorded at the start of the scene
+  pass, then `WaterPass` over a 64 x 64 `waterGridMesh` after the geometry, sampling the cascade
+  arrays, the diffused foam array and the sky cube as the environment. Capture with
+  `Sandbox/scripts/gpu-water.json`.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses

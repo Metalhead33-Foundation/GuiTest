@@ -10,17 +10,18 @@
 
 #include "frame_constants.hlsl"
 
-// `Gfx::WaterConstants`, member for member (144 bytes).
+// `Gfx::WaterConstants`, member for member (160 bytes).
 struct WaterBlock {
     float4 cascadeTiles;  // 1 / patch_c per cascade: uv = worldXZ * tile
     float4 displacement;  // x scale, y fade distance, z fade attenuation, w reserved
     float4 normal;        // x strength, y depth attenuation, z foam depth attenuation, w foam strength
     float4 scatter;       // x strength, y wave-peak, z shadow, w bubble density
-    float4 surface;       // x environment strength, y roughness, z foam roughness, w reserved
+    float4 surface;       // x environment strength, y roughness, z foam roughness, w reflection strength
     float4 scatterColour; // rgb scatter colour, a reserved
     float4 bubbleColour;  // rgb bubble colour, a reserved
     float4 foamColour;    // rgb foam colour, a reserved
-    uint4 counts;         // x cascades, yzw reserved
+    uint4 counts;         // x cascades, y foam texture bound, z/w reserved
+    float4 texelSize;     // x/y inverse target extents (screen-space reflection uv), z/w reserved
 };
 [[vk::binding(1, 2)]] cbuffer WaterBlockConstants : register(b1) { WaterBlock water; };
 
@@ -66,6 +67,12 @@ float3 waterRadiance(float fresnel, float3 environment, float3 subsurface, float
                      float foam) {
     const float3 radiance = (1.0 - fresnel) * subsurface + specular + fresnel * environment;
     return lerp(max(radiance, float3(0.0, 0.0, 0.0)), water.foamColour.rgb, saturate(foam));
+}
+
+// The screen-space reflection variant: `reflection` is added to the environment before the weight.
+float3 waterRadiance(float fresnel, float3 environment, float3 reflection, float3 subsurface,
+                     float3 specular, float foam) {
+    return waterRadiance(fresnel, environment + reflection, subsurface, specular, foam);
 }
 
 #endif // LOTTE_WATER_COMMON_HLSL

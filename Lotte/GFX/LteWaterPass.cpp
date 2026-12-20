@@ -25,7 +25,7 @@ struct WaterPipelineLayout {
 		Kld::UniformBufferBindingLayout { 1, static_cast<std::uint32_t>(sizeof(WaterConstants)),
 			Kld::ShaderStage::Fragment },
 	} };
-	std::array<Kld::SampledTextureBindingLayout, 9> textures { {
+	std::array<Kld::SampledTextureBindingLayout, 11> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 7, Kld::TextureBindingType::Texture2D, 1,
@@ -43,6 +43,10 @@ struct WaterPipelineLayout {
 		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::ArrayTexture2D, 1,
 			Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 15, Kld::TextureBindingType::ArrayTexture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 16, Kld::TextureBindingType::ArrayTexture2D, 1,
+			Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 17, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SamplerBindingLayout, 4> samplers { {
@@ -103,8 +107,8 @@ WaterPass& WaterPass::operator=(WaterPass&&) noexcept = default;
 
 WaterPass WaterPass::create(ResourceFactory& factory)
 {
-	static_assert(sizeof(WaterConstants) == 144,
-			"the water block must stay one 144-byte uniform block");
+	static_assert(sizeof(WaterConstants) == 160,
+			"the water block must stay one 160-byte uniform block");
 	WaterPass pass;
 	pass.factory_ = &factory;
 	auto layout = std::make_shared<WaterPipelineLayout>();
@@ -118,7 +122,7 @@ WaterPass WaterPass::create(ResourceFactory& factory)
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
 	layout->binding.uniformBufferCount = 4u;
 	layout->binding.sampledTextures = layout->textures.data();
-	layout->binding.sampledTextureCount = 9u;
+	layout->binding.sampledTextureCount = 11u;
 	layout->binding.samplers = layout->samplers.data();
 	layout->binding.samplerCount = 4u;
 	factory.retain(layout);
@@ -155,6 +159,12 @@ WaterPass WaterPass::create(ResourceFactory& factory)
 	// A 1x1 "fully lit" depth texel keeps the shadow bindings valid without a map.
 	pass.shadowFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1, 1,
 		pass.whiteDepth_.data());
+	// A 1x1 zero foam texel and a 1x1 black reflection texel keep those bindings valid when the
+	// caller has no foam array or no screen-space reflection target.
+	pass.foamFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1, 1,
+		pass.zeroFoam_.data());
+	pass.reflectionFallback_ = factory.createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1,
+		pass.blackPixels_.data());
 	return pass;
 }
 
@@ -194,11 +204,15 @@ void WaterPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	constantsData_->scatter = glm::fvec4(settings.scatterStrength,
 		settings.wavePeakScatterStrength, settings.scatterShadowStrength, settings.bubbleDensity);
 	constantsData_->surface = glm::fvec4(settings.environmentStrength, settings.roughness,
-		settings.foamRoughness, 0.0f);
+		settings.foamRoughness, options.reflectionStrength);
 	constantsData_->scatterColour = glm::fvec4(settings.scatterColour, 0.0f);
 	constantsData_->bubbleColour = glm::fvec4(settings.bubbleColour, 0.0f);
 	constantsData_->foamColour = glm::fvec4(settings.foamColour, 0.0f);
-	constantsData_->counts = glm::uvec4(cascades, 0u, 0u, 0u);
+	constantsData_->counts = glm::uvec4(cascades, options.foamTexture != 0u ? 1u : 0u, 0u, 0u);
+	constantsData_->texelSize = glm::fvec4(
+		target.width() > 0 ? 1.0f / static_cast<float>(target.width()) : 0.0f,
+		target.height() > 0 ? 1.0f / static_cast<float>(target.height()) : 0.0f,
+		0.0f, 0.0f);
 	*frameData_ = frame;
 	frameBuffer_.update(0, static_cast<std::uint32_t>(sizeof(FrameUniforms)), frameData_.get());
 	constantsBuffer_.update(0, static_cast<std::uint32_t>(sizeof(WaterConstants)),
@@ -232,6 +246,15 @@ void WaterPass::record(const RenderTarget& target, const FrameUniforms& frame,
 		? options.environmentCube : environmentFallback_->id();
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 10, environment, Kld::TextureBindingType::TextureCube } } });
+	// The foam array (`OceanFftPass::foamTexture()` when bound, else a 1x1 zero fallback) and the
+	// screen-space reflection target (else a 1x1 black fallback, with a zero strength).
+	const Kld::HandleId foam = options.foamTexture != 0u ? options.foamTexture : foamFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 16, foam, Kld::TextureBindingType::ArrayTexture2D } } });
+	const Kld::HandleId reflection = options.reflectionTexture != 0u
+		? options.reflectionTexture : reflectionFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 17, reflection, Kld::TextureBindingType::Texture2D } } });
 	const Kld::HandleId shadow = options.shadowMap != 0 ? options.shadowMap : shadowFallback_->id();
 	const Kld::HandleId shadow1 = options.shadowMap1 != 0 ? options.shadowMap1 : shadowFallback_->id();
 	const Kld::HandleId shadow2 = options.shadowMap2 != 0 ? options.shadowMap2 : shadowFallback_->id();

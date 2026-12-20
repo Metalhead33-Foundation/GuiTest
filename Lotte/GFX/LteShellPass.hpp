@@ -14,7 +14,7 @@
  *
  * The CPU half of the look is `Material/LteShell.hpp` (`shellLayerOffset`,
  * `shellStrandCoverage`, `shellAmbientOcclusion`, `shellShade`); the fragment stage transcribes
- * those and `Material::shadePbr` through `pbr_shading.hlsl`. @ref recordShadow records the same
+ * those and `Material::shadePbr` through `pbr_shading.hlsl`. `recordShadow` records the same
  * shell extrusion into a shadow cascade with `shell_shadow.vert`/`shell_shadow.frag`, a depth-only
  * pipeline whose fragment stage keeps the identical strand-coverage cut.
  *

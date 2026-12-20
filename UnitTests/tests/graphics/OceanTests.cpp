@@ -41,6 +41,14 @@ std::size_t countOps(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
 		[opcode](const Kld::GfxOp& op) { return op.opcode == opcode; }));
 }
 
+/// @brief The write-buffer ops recorded after @p before.
+std::vector<Kld::GfxOp> opsSince(Lotte::CommandBuffer& commands, std::size_t before)
+{
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	return before < all.size() ? std::vector<Kld::GfxOp>(all.begin() + before, all.end())
+							   : std::vector<Kld::GfxOp> {};
+}
+
 std::vector<Kld::GfxOp> opsOf(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
 {
 	std::vector<Kld::GfxOp> selected;
@@ -370,11 +378,14 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	CHECK(pass.slopeTexture() != 0);
 	CHECK(pass.buoyancyTarget() != 0);
 	CHECK(pass.displacementTexture() != pass.slopeTexture());
+	CHECK(pass.foamTexture() != 0u);
+	CHECK(pass.foamTexture() != pass.displacementTexture());
+	CHECK(pass.foamTexture() != pass.slopeTexture());
 
 	// The two output arrays carry STORAGE usage so compute can write their layers.
 	const std::vector<Kld::GfxOp> created = writeOps(commands);
 	const std::vector<Kld::GfxOp> arrays = opsOf(created, Kld::Opcode::CreateTexture2DArray);
-	REQUIRE(arrays.size() == 2u);
+	REQUIRE(arrays.size() == 3u);
 	for (const Kld::GfxOp& op : arrays) {
 		CHECK((op.opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
 		CHECK(op.opt.opCreateTexture2DArray.layers == 4);
@@ -388,12 +399,12 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	pass.record(commands, settings);
 	std::vector<Kld::GfxOp> all = writeOps(commands);
 	std::vector<Kld::GfxOp> ops(all.begin() + before, all.end());
-	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 5u);
-	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 5u);
-	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 5u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 6u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 6u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 6u);
 	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 6u); // 1 + 2 + 2 + 1
-	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 3u);
-	CHECK(countOps(ops, Kld::Opcode::ImageBarrier) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 5u);
+	CHECK(countOps(ops, Kld::Opcode::ImageBarrier) == 4u);
 
 	// The five uploads share the pass's block; after the first record it says "no foam carried".
 	std::vector<Kld::GfxOp> updates = opsOf(ops, Kld::Opcode::UpdateBufferObject);
@@ -406,18 +417,25 @@ TEST_CASE("OceanFftPass records five dispatches and publishes its three outputs"
 	CHECK(block->timing.x == Catch::Approx(1.5f));
 	CHECK(block->timing.w == 0.0f);
 
-	// The assemble dispatch binds the arrays layered and the buoyancy target as one 2D slice.
+	// The assemble dispatch binds the arrays layered and the buoyancy target as one 2D slice; the
+	// foam diffusion reads the displacement array and writes the foam array, both layered.
 	std::vector<Kld::GfxOp> binds = opsOf(ops, Kld::Opcode::BindStorageImage);
-	REQUIRE(binds.size() == 3u);
+	REQUIRE(binds.size() == 5u);
 	CHECK(binds[0].opt.opBindStorageImage.image == pass.displacementTexture());
 	CHECK(binds[0].opt.opBindStorageImage.layered);
 	CHECK(binds[1].opt.opBindStorageImage.image == pass.slopeTexture());
 	CHECK(binds[1].opt.opBindStorageImage.layered);
 	CHECK(binds[2].opt.opBindStorageImage.image == pass.buoyancyTarget());
 	CHECK(binds[2].opt.opBindStorageImage.layered == false);
+	CHECK(binds[3].opt.opBindStorageImage.image == pass.displacementTexture());
+	CHECK(binds[3].opt.opBindStorageImage.layered);
+	CHECK(binds[3].opt.opBindStorageImage.access == Kld::StorageAccess::ReadOnly);
+	CHECK(binds[4].opt.opBindStorageImage.image == pass.foamTexture());
+	CHECK(binds[4].opt.opBindStorageImage.layered);
+	CHECK(binds[4].opt.opBindStorageImage.access == Kld::StorageAccess::WriteOnly);
 	// One barrier per output, compute write to vertex/fragment read.
 	std::vector<Kld::GfxOp> barriers = opsOf(ops, Kld::Opcode::ImageBarrier);
-	REQUIRE(barriers.size() == 3u);
+	REQUIRE(barriers.size() == 4u);
 	for (const Kld::GfxOp& barrier : barriers) {
 		CHECK(barrier.opt.opImageBarrier.oldState == Kld::ResourceState::ShaderWrite);
 		CHECK(barrier.opt.opImageBarrier.newState == Kld::ResourceState::ShaderRead);
@@ -499,6 +517,10 @@ TEST_CASE("The water material twins blend normal, Fresnel, scatter and foam", "[
 		environment));
 	CHECK(nearVec3(waterRadiance(0.0f, environment, scatter, specular, 0.0f, settings), scatter + specular));
 	CHECK(nearVec3(waterRadiance(0.5f, environment, scatter, specular, 1.0f, settings), settings.foamColour));
+	// The reflection overload adds the screen-space reflection into the environment before F.
+	CHECK(nearVec3(waterRadiance(1.0f, environment, glm::fvec3(0.2f), scatter, glm::fvec3(0.0f),
+		0.0f, settings),
+		environment + glm::fvec3(0.2f)));
 	// Negative radiance is clamped before the foam mix.
 	CHECK(waterRadiance(0.5f, glm::fvec3(-10.0f), glm::fvec3(-10.0f), glm::fvec3(0.0f), 0.0f,
 			  settings)
@@ -562,7 +584,7 @@ TEST_CASE("WaterPass records one draw with the cascade arrays and the shadow slo
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == 0u);
 	const std::vector<Kld::GfxOp> textures = opsOf(ops, Kld::Opcode::BindTexture);
-	REQUIRE(textures.size() == 8u);
+	REQUIRE(textures.size() == 10u);
 	CHECK(textures[0].opt.opBindTexture.slot == 14u);
 	CHECK(textures[0].opt.opBindTexture.texture == 41u);
 	CHECK(textures[0].opt.opBindTexture.type == Kld::TextureBindingType::ArrayTexture2D);
@@ -572,11 +594,17 @@ TEST_CASE("WaterPass records one draw with the cascade arrays and the shadow slo
 	CHECK(textures[2].opt.opBindTexture.slot == 10u);
 	CHECK(textures[2].opt.opBindTexture.type == Kld::TextureBindingType::TextureCube);
 	CHECK(textures[2].opt.opBindTexture.texture != 0u);
+	CHECK(textures[3].opt.opBindTexture.slot == 16u);
+	CHECK(textures[3].opt.opBindTexture.type == Kld::TextureBindingType::ArrayTexture2D);
+	CHECK(textures[3].opt.opBindTexture.texture != 0u); // 1x1 zero foam fallback
+	CHECK(textures[4].opt.opBindTexture.slot == 17u);
+	CHECK(textures[4].opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
+	CHECK(textures[4].opt.opBindTexture.texture != 0u); // 1x1 black reflection fallback
 	const std::uint32_t shadowSlots[5] { 0u, 7u, 8u, 9u, 11u };
 	for (std::size_t index = 0; index < 5u; ++index) {
-		CHECK(textures[3u + index].opt.opBindTexture.slot == shadowSlots[index]);
-		CHECK(textures[3u + index].opt.opBindTexture.texture != 0u);
-		CHECK(textures[3u + index].opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
+		CHECK(textures[5u + index].opt.opBindTexture.slot == shadowSlots[index]);
+		CHECK(textures[5u + index].opt.opBindTexture.texture != 0u);
+		CHECK(textures[5u + index].opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
 	}
 	const std::vector<Kld::GfxOp> updates = opsOf(ops, Kld::Opcode::UpdateBufferObject);
 	REQUIRE(updates.size() == 2u);
@@ -587,4 +615,62 @@ TEST_CASE("WaterPass records one draw with the cascade arrays and the shadow slo
 	CHECK(block->cascadeTiles.z == Catch::Approx(1.0f / 25.0f));
 	CHECK(block->cascadeTiles.w == Catch::Approx(1.0f / 12.5f));
 	CHECK(block->counts.x == 3u);
+	CHECK(block->counts.y == 0u); // no foam texture bound: the shader sums the displacement alpha
+	CHECK(block->surface.w == 0.0f); // no reflection strength
+	CHECK(block->texelSize.x == Catch::Approx(1.0f / 64.0f));
+	CHECK(block->texelSize.y == Catch::Approx(1.0f / 32.0f));
+	// A foam array and a reflection target take slots 16 and 17 and set their flags.
+	const std::size_t foamBefore = writeOps(commands).size();
+	WaterDrawOptions withMaps = options;
+	withMaps.foamTexture = 51u;
+	withMaps.reflectionTexture = 52u;
+	withMaps.reflectionStrength = 0.75f;
+	pass.record(target, frame, 41u, 42u, uploaded.view(grid), ranges.front(), withMaps);
+	const std::vector<Kld::GfxOp> mapped = opsSince(commands, foamBefore);
+	const std::vector<Kld::GfxOp> mappedTextures = opsOf(mapped, Kld::Opcode::BindTexture);
+	REQUIRE(mappedTextures.size() == 10u);
+	CHECK(mappedTextures[3].opt.opBindTexture.texture == 51u);
+	CHECK(mappedTextures[4].opt.opBindTexture.texture == 52u);
+	const std::vector<Kld::GfxOp> mappedUpdates = opsOf(mapped, Kld::Opcode::UpdateBufferObject);
+	const auto* mappedBlock =
+		static_cast<const WaterConstants*>(mappedUpdates[1].opt.opUpdateBufferObject.data);
+	REQUIRE(mappedBlock != nullptr);
+	CHECK(mappedBlock->counts.y == 1u);
+	CHECK(mappedBlock->surface.w == 0.75f);
+}
+
+TEST_CASE("The foam diffusion spreads a spike periodically and leaves a flat field alone",
+		  "[ocean][foam]")
+{
+	const std::uint32_t size = 4u;
+	const std::vector<float> flat(16u, 0.25f);
+	const std::vector<float> unchanged = diffuseOceanFoam(flat, size, 0.0f);
+	REQUIRE(unchanged.size() == 16u);
+	for (const float value : unchanged) {
+		CHECK(value == Catch::Approx(0.25f));
+	}
+	for (const float value : diffuseOceanFoam(flat, size, 1.0f)) {
+		CHECK(value == Catch::Approx(0.25f));
+	}
+	// A spike at (0, 0): the centre becomes its neighbours' mean, the four wrapped neighbours a
+	// quarter of the spike.
+	std::vector<float> spike(16u, 0.0f);
+	spike[0] = 1.0f;
+	const std::vector<float> spread = diffuseOceanFoam(spike, size, 1.0f);
+	CHECK(spread[0] == Catch::Approx(0.0f));
+	CHECK(spread[1] == Catch::Approx(0.25f));
+	CHECK(spread[3] == Catch::Approx(0.25f));
+	CHECK(spread[4] == Catch::Approx(0.25f));
+	CHECK(spread[12] == Catch::Approx(0.25f));
+	CHECK(spread[2] == Catch::Approx(0.0f));
+	CHECK(spread[5] == Catch::Approx(0.0f));
+	// Half the rate is the halfway blend.
+	const std::vector<float> half = diffuseOceanFoam(spike, size, 0.5f);
+	CHECK(half[1] == Catch::Approx(0.125f));
+	CHECK(half[0] == Catch::Approx(0.5f));
+	// The rate clamps to [0, 1], and a short or zero-sized input returns empty.
+	CHECK(diffuseOceanFoam(spike, size, 2.0f)[1] == Catch::Approx(0.25f));
+	CHECK(diffuseOceanFoam(spike, size, -1.0f)[0] == Catch::Approx(1.0f));
+	CHECK(diffuseOceanFoam(std::span<const float>(spike).first(8), size, 0.5f).empty());
+	CHECK(diffuseOceanFoam(spike, 0u, 0.5f).empty());
 }

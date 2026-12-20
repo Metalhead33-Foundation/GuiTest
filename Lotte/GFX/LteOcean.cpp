@@ -469,6 +469,29 @@ float oceanHeightAt(const OceanSpectrum& spectrum, float x, float z)
 	return height;
 }
 
+std::vector<float> diffuseOceanFoam(std::span<const float> foam, std::uint32_t size, float rate)
+{
+	if (size == 0u || foam.size() < std::size_t(size) * size) {
+		return {};
+	}
+	const float blend = std::clamp(rate, 0.0f, 1.0f);
+	std::vector<float> result(std::size_t(size) * size, 0.0f);
+	for (std::uint32_t y = 0; y < size; ++y) {
+		for (std::uint32_t x = 0; x < size; ++x) {
+			const std::uint32_t left = (x + size - 1u) % size;
+			const std::uint32_t right = (x + 1u) % size;
+			const std::uint32_t up = (y + size - 1u) % size;
+			const std::uint32_t down = (y + 1u) % size;
+			const float centre = foam[std::size_t(y) * size + x];
+			const float mean = 0.25f * (foam[std::size_t(y) * size + left]
+				+ foam[std::size_t(y) * size + right] + foam[std::size_t(up) * size + x]
+				+ foam[std::size_t(down) * size + x]);
+			result[std::size_t(y) * size + x] = Elv::Util::clamp01(centre + (mean - centre) * blend);
+		}
+	}
+	return result;
+}
+
 
 namespace {
 
@@ -500,7 +523,7 @@ struct OceanKernelLayout {
 Lotte::ComputePipeline makeOceanKernel(ResourceFactory& factory, const char* shaderName,
 	const char* debugName, std::uint32_t storageCount, Kld::StorageAccess firstAccess,
 	std::uint32_t firstBytes, Kld::StorageAccess secondAccess, std::uint32_t secondBytes,
-	std::uint32_t imageCount)
+	std::uint32_t imageCount, Kld::StorageAccess secondImageAccess = Kld::StorageAccess::ReadWrite)
 {
 	auto layout = std::make_shared<OceanKernelLayout>();
 	layout->shader = embeddedShader(shaderName).descriptor();
@@ -518,6 +541,7 @@ Lotte::ComputePipeline makeOceanKernel(ResourceFactory& factory, const char* sha
 		layout->binding.storageBufferCount = 2u;
 	}
 	if (imageCount > 0u) {
+		layout->images[1].access = secondImageAccess;
 		layout->binding.storageImages = layout->images.data();
 		layout->binding.storageImageCount = imageCount;
 	}
@@ -565,6 +589,9 @@ OceanFftPass OceanFftPass::create(ResourceFactory& factory, std::uint32_t size,
 	pass.assemblePipeline_ = makeOceanKernel(factory, "ocean_assemble.comp",
 		"LotteOceanAssemble", 1u, Kld::StorageAccess::ReadOnly, spectrumBytes,
 		Kld::StorageAccess::ReadOnly, 0u, 3u);
+	pass.foamPipeline_ = makeOceanKernel(factory, "ocean_foam.comp", "LotteOceanFoam", 0u,
+		Kld::StorageAccess::ReadOnly, 0u, Kld::StorageAccess::ReadOnly, 0u, 2u,
+		Kld::StorageAccess::WriteOnly);
 	StorageTextureArrayDescription displacementDescription;
 	displacementDescription.width = static_cast<std::uint16_t>(size);
 	displacementDescription.height = static_cast<std::uint16_t>(size);
@@ -574,6 +601,9 @@ OceanFftPass OceanFftPass::create(ResourceFactory& factory, std::uint32_t size,
 	StorageTextureArrayDescription slopeDescription = displacementDescription;
 	slopeDescription.format = Kld::TextureFormat::RG32F;
 	pass.slopes_ = StorageTextureArray::create(factory, slopeDescription);
+	StorageTextureArrayDescription foamDescription = displacementDescription;
+	foamDescription.format = Kld::TextureFormat::R32F;
+	pass.foam_ = StorageTextureArray::create(factory, foamDescription);
 	StorageTargetDescription buoyancyDescription;
 	buoyancyDescription.width = static_cast<std::uint16_t>(size);
 	buoyancyDescription.height = static_cast<std::uint16_t>(size);
@@ -585,8 +615,9 @@ OceanFftPass OceanFftPass::create(ResourceFactory& factory, std::uint32_t size,
 bool OceanFftPass::isValid() const noexcept
 {
 	return factory_ != nullptr && spectrumPipeline_.id() != 0 && evolvePipeline_.id() != 0
-	&& fftPipeline_.id() != 0 && assemblePipeline_.id() != 0 && displacement_.isValid()
-	&& slopes_.isValid() && buoyancy_.isValid();
+	&& fftPipeline_.id() != 0 && assemblePipeline_.id() != 0 && foamPipeline_.id() != 0
+	&& displacement_.isValid() && slopes_.isValid() && foam_.isValid()
+	&& buoyancy_.isValid();
 }
 
 
@@ -614,7 +645,8 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 	blockData_->foam = glm::fvec4(settings.foamDecay, settings.foamAdd, settings.foamThreshold,
 		settings.foamBias);
 	blockData_->layout = glm::uvec4(size_, cascades_, settings.seed, 0u);
-	blockData_->patch = glm::fvec4(settings.patchSize, 0.0f, 0.0f, 0.0f);
+	blockData_->patch = glm::fvec4(settings.patchSize, std::clamp(settings.foamDiffusion, 0.0f, 1.0f),
+		0.0f, 0.0f);
 	for (std::uint32_t cascade = 0; cascade < 4u; ++cascade) {
 		const OceanSpectrumSettings& spectrum = settings.spectrum[cascade];
 		blockData_->spectrum[cascade].shape = glm::fvec4(spectrum.scale, spectrum.angle,
@@ -685,9 +717,22 @@ void OceanFftPass::record(CommandBuffer& commands, const OceanSettings& settings
 	commands.push({ Kld::Opcode::DispatchCompute,
 			{ .opDispatchCompute = { groups, groups, 1u } } });
 
-	// 5. Publish the outputs to the vertex and fragment stages that sample them.
-	const std::array<Kld::HandleId, 3> outputs {
-		displacement_.imageHandle(), slopes_.imageHandle(), buoyancy_.imageHandle()
+	// 5. The foam diffusion: the assembled foam field (displacement alpha) spreads into the foam
+	// array the water shader samples.
+	commands.push({ Kld::Opcode::BindComputePipeline,
+		{ .opBindComputePipeline = { foamPipeline_.id() } } });
+	bindBlock();
+	recordBindStorageImage(commands, displacement_.imageHandle(), 0u, 0u, true,
+		Kld::StorageAccess::ReadOnly);
+	recordBindStorageImage(commands, foam_.imageHandle(), 1u, 0u, true,
+		Kld::StorageAccess::WriteOnly);
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { groups, groups, 1u } } });
+
+	// 6. Publish the outputs to the vertex and fragment stages that sample them.
+	const std::array<Kld::HandleId, 4> outputs {
+		displacement_.imageHandle(), slopes_.imageHandle(), buoyancy_.imageHandle(),
+		foam_.imageHandle()
 	};
 	for (const Kld::HandleId handle : outputs) {
 		recordImageBarrier(commands, handle, Kld::ResourceState::ShaderWrite,

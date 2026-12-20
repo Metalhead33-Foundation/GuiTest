@@ -9,6 +9,7 @@
  */
 #include "SphXcbWindow.hpp"
 #include "SphXcbClipboard.hpp"
+#include "SphXcbXim.hpp"
 #include "SphDisplayScale.hpp"
 #include <Sepha/Platform/SphX11Keysyms.hpp>
 #include <Sepha/Platform/SphTextCompose.hpp>
@@ -166,6 +167,16 @@ struct XcbWindow::Impl {
 	std::deque<Event> ready;
 	/** @brief Dead-key composition used when XIM is not available. */
 	TextCompose compose;
+	/** @brief Screen index the connection was opened on (XIM needs it). */
+	int screenNumber = 0;
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	/** @brief The XIM client, created once the window id exists. */
+	std::unique_ptr<XcbXim> xim;
+#endif
+	/** @brief Creates the XIM client and wires commit/preedit to the event queue. */
+	void ensureXim();
+	/** @brief Queues one `Text` event per UTF-8 code point of @p utf8. */
+	void queueText(std::string_view utf8);
 	/** @brief Last keycode seen, for detectable auto-repeat. */
 	unsigned lastKeycode = 0;
 	/** @brief True when the last key event was a press. */
@@ -222,7 +233,64 @@ struct XcbWindow::Impl {
 void XcbWindow::Impl::pump(WindowState& state)
 {
 	while (RawEvent raw { xcb_poll_for_event(connection) }) {
+#if defined(MH_SEPHA_HAS_IMDKIT)
+		if (xim && xim->isValid()) {
+			// The input method sees every event first; a consumed event (a trigger key, an edit to
+			// the pre-edit) never reaches the key translation. Key events the IM does not consume
+			// are forwarded to it, which is how XIM learns about filter keys.
+			if (xim->filterEvent(raw.get())) {
+				continue;
+			}
+			const std::uint8_t type = raw->response_type & 0x7fu;
+			if (type == XCB_KEY_PRESS || type == XCB_KEY_RELEASE) {
+				xim->forwardEvent(raw.get());
+			}
+		}
+#endif
 		translate(*raw, state);
+	}
+}
+
+void XcbWindow::Impl::ensureXim()
+{
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	if (xim || connection == nullptr || window == XCB_WINDOW_NONE) {
+		return;
+	}
+	XcbXim::Callbacks callbacks;
+	callbacks.commit = [this](std::string_view utf8) { queueText(utf8); };
+	callbacks.preedit = [this](std::string_view utf8, std::int32_t caret) {
+		emitPreeditString(utf8, caret);
+	};
+	xim = XcbXim::create(connection, screenNumber, window, std::move(callbacks));
+#endif
+}
+
+void XcbWindow::Impl::queueText(std::string_view utf8)
+{
+	std::size_t offset = 0;
+	while (offset < utf8.size()) {
+		const unsigned char lead = static_cast<unsigned char>(utf8[offset]);
+		std::size_t length = 1;
+		if ((lead & 0x80u) == 0)
+			length = 1;
+		else if ((lead & 0xE0u) == 0xC0u)
+			length = 2;
+		else if ((lead & 0xF0u) == 0xE0u)
+			length = 3;
+		else if ((lead & 0xF8u) == 0xF0u)
+			length = 4;
+		if (offset + length > utf8.size())
+			length = utf8.size() - offset;
+		if (length > maxTextBytes)
+			length = maxTextBytes;
+		Event event;
+		event.kind = EventKind::Text;
+		std::memcpy(event.text.text, utf8.data() + offset, length);
+		event.text.text[length] = '\0';
+		event.text.length = static_cast<std::uint8_t>(length);
+		ready.push_back(event);
+		offset += length;
 	}
 }
 
@@ -331,6 +399,13 @@ void XcbWindow::Impl::translateKey(const xcb_key_press_event_t& event, bool pres
 	if (!pressed || x11::chordConsumesText(modifiers) || !state.textInputEnabled) {
 		return;
 	}
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	// With the XIM client open the input method delivers the committed text; the xkb characters
+	// and the dead-key compose below would type everything twice.
+	if (xim && xim->isValid()) {
+		return;
+	}
+#endif
 	if (compose.available()) {
 		const ComposeStatus status = compose.feed(static_cast<std::uint32_t>(keysym));
 		if (status == ComposeStatus::Composing) {
@@ -586,6 +661,11 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		}
 		case XCB_FOCUS_IN: {
+#if defined(MH_SEPHA_HAS_IMDKIT)
+			if (xim) {
+				xim->setFocus(true);
+			}
+#endif
 			Event event;
 			event.kind = EventKind::Window;
 			event.window.kind = WindowEventKind::FocusGained;
@@ -593,6 +673,11 @@ void XcbWindow::Impl::translate(const xcb_generic_event_t& raw, WindowState& sta
 			break;
 		}
 		case XCB_FOCUS_OUT: {
+#if defined(MH_SEPHA_HAS_IMDKIT)
+			if (xim) {
+				xim->setFocus(false);
+			}
+#endif
 			Event event;
 			event.kind = EventKind::Window;
 			event.window.kind = WindowEventKind::FocusLost;
@@ -676,6 +761,7 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 {
 	int screenNumber = 0;
 	impl_->connection = xcb_connect(nullptr, &screenNumber);
+	impl_->screenNumber = screenNumber;
 	if (impl_->connection == nullptr || xcb_connection_has_error(impl_->connection) != 0) {
 		throw std::runtime_error(
 			"Sph::XcbWindow: cannot connect to the X server (is DISPLAY set, and the server running?)");
@@ -711,6 +797,7 @@ XcbWindow::XcbWindow(const WindowDescriptor& descriptor)
 			  static_cast<std::uint16_t>(state_.size.height > 0 ? state_.size.height : 1),
 			  0, XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT, mask, values);
 
+	impl_->ensureXim();
 	impl_->symbols = xcb_key_symbols_alloc(impl_->connection);
 	impl_->wmProtocols = internAtom(impl_->connection, "WM_PROTOCOLS");
 	impl_->wmDelete = internAtom(impl_->connection, "WM_DELETE_WINDOW");
@@ -1122,14 +1209,27 @@ void XcbWindow::setRelativePointerMode(bool enabled)
 void XcbWindow::setTextInputEnabled(bool enabled)
 {
 	state_.textInputEnabled = enabled;
-	if (!enabled && impl_ != nullptr) {
-		impl_->compose.reset();
+	if (impl_ != nullptr) {
+		if (enabled) {
+			impl_->ensureXim();
+		} else {
+			impl_->compose.reset();
+		}
 	}
 }
 
 bool XcbWindow::supportsTextComposition() const
 {
-	return impl_ != nullptr && impl_->compose.available();
+	if (impl_ == nullptr) {
+		return false;
+	}
+#if defined(MH_SEPHA_HAS_IMDKIT)
+	// An XIM client is a real input method; the dead-key table is the fallback when there is none.
+	if (impl_->xim && impl_->xim->isValid()) {
+		return true;
+	}
+#endif
+	return impl_->compose.available();
 }
 
 void XcbWindow::injectEvent(const Event& event)

@@ -45,19 +45,20 @@
 namespace Lotte {
 namespace Gfx {
 
-/** @brief The water pass's uniform block, member for member with `water_common.hlsl` (144 bytes). */
+/** @brief The water pass's uniform block, member for member with `water_common.hlsl` (160 bytes). */
 struct WaterConstants {
 	glm::fvec4 cascadeTiles { 0.01f, 0.02f, 0.04f, 0.08f }; ///< `1 / patch_c` per cascade.
 	glm::fvec4 displacement { 1.0f, 500.0f, 1.0f, 0.0f };   ///< x scale, y fade distance, z fade attenuation
 	glm::fvec4 normal { 1.0f, 1.0f, 1.0f, 1.0f };          ///< x strength, y depth att., z foam depth att., w foam strength
 	glm::fvec4 scatter { 0.5f, 0.5f, 0.5f, 0.0f };         ///< x strength, y wave-peak, z shadow, w bubble density
-	glm::fvec4 surface { 1.0f, 0.05f, 0.25f, 0.0f };       ///< x environment strength, y roughness, z foam roughness
+	glm::fvec4 surface { 1.0f, 0.05f, 0.25f, 0.0f };       ///< x environment strength, y roughness, z foam roughness, w reflection strength
 	glm::fvec4 scatterColour { 0.05f, 0.25f, 0.30f, 0.0f }; ///< rgb scatter colour
 	glm::fvec4 bubbleColour { 0.10f, 0.20f, 0.22f, 0.0f };  ///< rgb bubble colour
 	glm::fvec4 foamColour { 0.85f, 0.90f, 0.92f, 0.0f };    ///< rgb foam colour
-	glm::uvec4 counts { 4u, 0u, 0u, 0u };                  ///< x cascades, yzw reserved
+	glm::uvec4 counts { 4u, 0u, 0u, 0u };                  ///< x cascades, y foam texture bound, z/w reserved
+	glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };       ///< x/y inverse target extents, z/w reserved
 };
-static_assert(sizeof(WaterConstants) == 144, "the water block must match water_common.hlsl");
+static_assert(sizeof(WaterConstants) == 160, "the water block must match water_common.hlsl");
 
 /** @brief Per-call choices for @ref WaterPass::record. */
 struct WaterDrawOptions {
@@ -65,6 +66,9 @@ struct WaterDrawOptions {
 	float patchSize = 100.0f;        ///< World size of cascade 0's patch (cascade `c` covers `patchSize / 2^c`).
 	Material::WaterSettings settings {}; ///< Appearance parameters.
 	Kld::HandleId environmentCube = 0;   ///< `TextureCube`; `0` uses the ambient colour instead.
+	Kld::HandleId foamTexture = 0;       ///< `R32F` foam array (`OceanFftPass::foamTexture`); `0` sums the displacement alpha.
+	Kld::HandleId reflectionTexture = 0; ///< Screen-space reflection target; `0` binds a 1x1 black fallback.
+	float reflectionStrength = 0.0f;     ///< Multiplier of `reflectionTexture` added to the environment.
 	Kld::HandleId shadowMap = 0;         ///< Cascade 0 shadow map; `0` binds a 1x1 fallback.
 	Kld::HandleId shadowMap1 = 0;        ///< Cascade 1 shadow map.
 	Kld::HandleId shadowMap2 = 0;        ///< Cascade 2 shadow map.
@@ -129,6 +133,10 @@ private:
 	Sampler shadowSampler_;
 	std::optional<Texture> environmentFallback_;
 	std::optional<Texture> shadowFallback_;
+	std::optional<Texture> foamFallback_;
+	std::optional<Texture> reflectionFallback_;
+	std::array<float, 1> zeroFoam_ { 0.0f };
+	std::array<std::uint8_t, 4> blackPixels_ { 0u, 0u, 0u, 255u };
 	std::array<std::uint8_t, 4> blackPixel_ { 0u, 0u, 0u, 255u };
 	std::array<float, 1> whiteDepth_ { 1.0f };
 	std::shared_ptr<FrameUniforms> frameData_;

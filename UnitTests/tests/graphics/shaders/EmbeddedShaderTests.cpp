@@ -86,6 +86,7 @@ constexpr RequiredModule requiredModules[] = {
 	{ "ocean_evolve.comp", Kld::ShaderStage::Compute },
 	{ "ocean_fft.comp", Kld::ShaderStage::Compute },
 	{ "ocean_assemble.comp", Kld::ShaderStage::Compute },
+	{ "ocean_foam.comp", Kld::ShaderStage::Compute },
 	{ "water.vert", Kld::ShaderStage::Vertex },
 	{ "water.frag", Kld::ShaderStage::Fragment },
 	{ "grass_cull.comp", Kld::ShaderStage::Compute },

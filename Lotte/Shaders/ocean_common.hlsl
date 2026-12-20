@@ -23,7 +23,7 @@ struct OceanFftBlock {
     float4 timing;  // x frameTime, y repeatTime, z choppiness, w foam carry flag
     float4 foam;    // x foamDecay, y foamAdd, z foamThreshold, w foamBias
     uint4 layout;   // x size N, y cascades, z seed, w fft direction (0 rows, 1 columns)
-    float4 patch;   // x patchSize of cascade 0, yzw reserved
+    float4 patch;   // x patchSize of cascade 0, y foamDiffusion, z/w reserved
     OceanSpectrumBlock spectrum[4];
 };
 [[vk::binding(0, 2)]] cbuffer OceanBlock : register(b0) { OceanFftBlock ocean; };

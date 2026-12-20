@@ -125,6 +125,26 @@ constexpr float kWaterF0 = 0.02f;
 		Elv::Util::clamp01(foam));
 }
 
+/**
+ * @brief The Fresnel-weighted mix with a screen-space reflection added to the environment.
+ * @param fresnel Fresnel reflectance for the view angle (`waterFresnel`).
+ * @param environment Environment reflection radiance.
+ * @param reflection Screen-space reflection radiance, already scaled by the reflection strength;
+ *        added to @p environment before the Fresnel weight.
+ * @param subsurface Subsurface scatter plus sun specular (`waterSubsurface`).
+ * @param specular GGX sun specular term.
+ * @param foam Foam coverage in `[0, 1]`; `1` returns the foam colour.
+ * @param settings Foam colour.
+ * @return `(1 - F) subsurface + specular + F (environment + reflection)`, floored at zero and
+ *         mixed with the foam colour.
+ */
+[[nodiscard]] inline glm::fvec3 waterRadiance(float fresnel, const glm::fvec3& environment,
+		const glm::fvec3& reflection, const glm::fvec3& subsurface, const glm::fvec3& specular,
+		float foam, const WaterSettings& settings) noexcept
+{
+	return waterRadiance(fresnel, environment + reflection, subsurface, specular, foam, settings);
+}
+
 } // namespace Material
 } // namespace Lotte
 

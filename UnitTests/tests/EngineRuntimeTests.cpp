@@ -19,6 +19,7 @@
 #include <Lotte/Material/LteMaterialModel.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <Sepha/Platform/SphPlatformServices.hpp>
+#include <Sepha/Platform/SphAndroidPlatformServices.hpp>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -521,4 +522,62 @@ TEST_CASE("Tree views edit node labels and keep type-ahead", "[gui][treeview][la
 	CHECK(rootB->text == "Beta");
 	CHECK(tree.keyPress(makeKey(Lotte::Gui::KeyCode::Unknown, 'A')));
 	CHECK(tree.currentNode() == rootA.get());
+}
+
+TEST_CASE("createPlatformServices returns an adapter and the Android bridge replays its providers",
+  "[sepha][platform][factory]")
+{
+	using namespace Sph;
+	const std::unique_ptr<PlatformServices> services = createPlatformServices();
+	REQUIRE(services != nullptr);
+	(void)services->powerStatus();
+	(void)services->monitors();
+	TrayItem item;
+	item.id = "platform-tray";
+	services->updateTrayItem(item);
+	CHECK(services->removeTrayItem("platform-tray"));
+	CHECK_FALSE(services->removeTrayItem("platform-tray"));
+
+	AndroidPlatformServices android;
+	REQUIRE(android.monitors().size() == 1u);
+	CHECK(android.monitors()[0].primary);
+	CHECK(android.powerStatus().source == PowerSource::Unknown);
+	android.setMonitorProvider([] {
+		MonitorInfo monitor;
+		monitor.id = "bridge";
+		monitor.primary = true;
+		monitor.size = Extent { 1280, 720 };
+		monitor.workAreaSize = monitor.size;
+		return std::vector<MonitorInfo> { monitor };
+	});
+	android.setPowerProvider([] {
+		PowerStatus status;
+		status.source = PowerSource::Battery;
+		status.batteryPercent = 0.5f;
+		status.charging = true;
+		return status;
+	});
+	android.setDialogHandler([](const NativeDialogRequest& request) {
+		NativeDialogResult result;
+		result.accepted = request.kind == NativeDialogKind::FileOpen;
+		result.paths.push_back("picked");
+		return result;
+	});
+	CHECK(android.monitors()[0].id == "bridge");
+	CHECK(android.monitors()[0].size.width == 1280);
+	CHECK(android.powerStatus().source == PowerSource::Battery);
+	CHECK(android.powerStatus().charging);
+	NativeDialogRequest request;
+	request.kind = NativeDialogKind::FileOpen;
+	const NativeDialogResult picked = android.showNativeDialog(request);
+	CHECK(picked.accepted);
+	REQUIRE(picked.paths.size() == 1u);
+	CHECK(picked.paths[0] == "picked");
+	request.kind = NativeDialogKind::Message;
+	CHECK_FALSE(android.showNativeDialog(request).accepted);
+	TrayItem androidItem;
+	androidItem.id = "android-tray";
+	android.updateTrayItem(androidItem);
+	CHECK(android.trayItems().size() == 1u);
+	CHECK(android.removeTrayItem("android-tray"));
 }

@@ -118,7 +118,8 @@ Surface directives:
 | `wireframe <on\|off>` | rasterise as wireframe (`RenderState::wireframe`) |
 | `colourWriteMask <0..15>` | the four `Kld::COLOR_WRITE_*` write bits (`0x0f` is all) |
 | `scatter <strength> [<r> <g> <b> [<anisotropy>]]` | `KHR_materials_scatter` thin-surface multiscatter tint |
-| `detail "<path>" <scale> [<strength>]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
+| `detail "<path>" <scale> [<strength> [<quality>]]` | the tiling detail multiplier over the base colour: fills `TextureSlot::Detail` and `detailScale`/`detailStrength`/`detailQuality` (`strength` defaults to `0.5`, clamped to `[0, 1]`; `scale` must be positive; `quality` is `off`, `cheap` or `full`, default `full`). The canonical writer emits the path here and adds a `textureSlot detail { ... }` block only when the binding carries extra metadata |
+| `macro "<path>" <scale> [<strength>]` | the low-frequency macro variation layer: fills `TextureSlot::Macro` and `macroScale`/`macroStrength` (same defaults and clamps as `detail`); the writer emits it as a path line, with a slot block only for metadata |
 | `editorImage "<path>"` | tool-only preview; never loaded by the renderer |
 | `stage { ... }` | one rendering pass |
 
@@ -566,6 +567,18 @@ that follows parses without it. The second is an unquoted path with a space in i
 splits one path into two tokens. `ScriptParseOptions::strict` turns the recovery off and
 stops at the first diagnostic, for a converter that would rather fail fast (§3.2).
 
+### 3.4 Pass-level materials: shell, grass, water
+
+Three material models under `Lotte/Material/` are **not** `.lss` surfaces and are not converted from
+one: they are pass-level models a renderer owns, each with a CPU reference its shaders transcribe.
+`Material::LteShell` (shell texturing: thickness, strand mask, AO, LOD), the grass field settings
+(`GFX/LteGrass.hpp`) and `Material::LteWater` (FFT ocean surface: meso normal, Fresnel, subsurface
+scatter, foam, reflection) are configured through their passes' option structs (`ShellPass`,
+`GrassDraw`, `WaterPass`), not through a material script. A `.lss` file describes a glTF-style
+surface the forward pass draws; the shell, grass and water draws have their own uniform blocks. No
+`.lss` directive exists for them, and none is needed: they are one material each, not a surface
+language.
+
 ## 4. Divergence from Quake 3 and Call of Duty
 
 The dialect is *Quake-shaped*, not Quake. What was kept, what changed, and what was
@@ -584,11 +597,12 @@ becomes folklore:
 | `deformVertexes wave/normal/bulge/move/autosprite` | `deform`, same five | Kept: they are the cheap animation vocabulary that a shader-based renderer still wants for sprites and banners |
 | `animMap <fps> <frames>` | `textureAnimation <frames> <fps>` | Same thing, one order. Both orders parse, because both exist in the wild |
 | `qer_editorimage` | `editorImage` | Tooling only; kept because a converter needs somewhere to put it |
-| `gl_*` extensions, `nopicmip`, `nomipmaps`, `tessSize`, `surfaceSprite`, `entityMergable` | **dropped** | OpenGL 1.x extensions and engine hints for a fixed-function pipeline. `nopicmip` is a property of the texture asset now, `entityMergable` is what the batching key decides |
+| `gl_*` extensions, `surfaceSprite` | **dropped** | OpenGL 1.x extensions and the sprite hint have no meaning in a shader pipeline |
+| `nopicmip`, `nomipmaps`, `tessSize`, `entityMergable`, `projectionShadow`, `clampTime` | **recorded as state** (`LegacySurfaceOptions`, `.lss` surface/stage directives) | A converted asset should not silently lose its engine hints: the script keeps the switches and `LegacyPipelineState` turns them into pipeline-facing state (sampler mip policy, tessellation level, animation time clamp, billboard flag), so a renderer can honour or ignore them by name |
 | `q3map_*` directives | **dropped** | Map *compiler* directives (light, lightmap scale, terrain...). They are not runtime data at all; a map converter writes them to its own settings |
 | `videomap`, `tcGen environment` cubemap | **dropped as written**, `uvSource environment` exists | A shader samples a reflection; a `videomap` played a video through texture units. The environment *source* is the honest equivalent and is implemented as a UV source, not as the GL1 cubemap hack |
 | `lightmap` stage, `fogparms`, `skyparms`, `portal` | **state only, machinery deferred** | The model can express "this pass samples the light map" and "this surface is a portal", but there is no light-map pass, no sky renderer and no portal renderer yet. Recording the vocabulary without pretending to implement it is the point |
-| `deformVertexes autosprite2` | **dropped** | Camera-aligned quads along the view axis; `autoSprite` covers the case that matters |
+| `deformVertexes autosprite2` | `autosprite2` stage switch (recorded in `LegacySurfaceOptions`) | Kept as the billboard flag `LegacyPipelineState::billboard`; `autoSprite` remains the generic deform |
 
 Two deliberate *additions*: `depthTest`/`depthWrite`/`alphaTest` are surface-level, not
 global, because a material that cannot state its own depth policy forces every caller to

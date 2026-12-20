@@ -374,7 +374,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa,
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
-	bool proceduralTerrain, bool wboit, bool dof, bool grass)
+	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -572,6 +572,21 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 			&& !view->grassQuadRanges_.empty();
 		if (!view->grassEnabled_)
 			Sandbox::log("Grass: the field could not be created; bGrass is ignored");
+	}
+	if (water) {
+		view->oceanPass_ = Lotte::Gfx::OceanFftPass::create(context.resources(), 64u, 4u);
+		view->waterPass_ = Lotte::Gfx::WaterPass::create(context.resources());
+		view->waterGridData_.emplace(Lotte::Gfx::waterGridMesh(64u, 100.0f));
+		view->waterGridMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->waterGridData_));
+		view->waterGridRanges_ = Lotte::Gfx::drawRangesOf(*view->waterGridData_);
+		view->oceanSettings_.size = 64u;
+		view->oceanSettings_.cascades = 4u;
+		view->oceanSettings_.patchSize = 100.0f;
+		view->waterEnabled_ = view->oceanPass_.isValid() && view->waterPass_.isValid()
+			&& view->waterGridMesh_->isValid() && !view->waterGridRanges_.empty();
+		if (!view->waterEnabled_)
+			Sandbox::log("Water: the ocean pass could not be created; bWater is ignored");
 	}
 	view->skybox_ = Lotte::Gfx::SkyboxPass::create(context.resources(),
 		context.resources().conventions());
@@ -2657,6 +2672,13 @@ void GltfSceneView::render()
 	};
 
 	const auto recordScene = [&] {
+	// The FFT ocean dispatches (`bWater`): spectrum, evolution, the two FFT passes, assemble and
+	// the foam diffusion, recorded outside any render pass so the arrays are ready when the water
+	// draw samples them.
+	if (waterEnabled_ && oceanPass_.isValid()) {
+		oceanSettings_.frameTime = float(animFrame_) / 60.0f;
+		oceanPass_.record(commands, oceanSettings_);
+	}
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader
 	// consumes the packed map from sampled-texture slot 6.
 	buildClusterMap();
@@ -2838,6 +2860,19 @@ void GltfSceneView::render()
 		grassDraw_.record(hdr_->sceneTarget(), frame_, grassSurface, camera, grassScatter_,
 			grassChunks_, grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(),
 			grassQuadMesh_->view(*grassQuadData_), grassQuadRanges_.front(), grassOptions);
+	}
+	// The water surface (`bWater`): the `OceanFftPass` cascade arrays, the sky cube as the
+	// environment, the diffused foam array and no screen-space reflection target in this view.
+	if (waterEnabled_ && waterPass_.isValid() && oceanPass_.isValid() && waterGridMesh_
+			&& waterGridMesh_->isValid() && !waterGridRanges_.empty()) {
+		Lotte::Gfx::WaterDrawOptions waterOptions;
+		waterOptions.cascades = oceanSettings_.cascades;
+		waterOptions.patchSize = oceanSettings_.patchSize;
+		waterOptions.environmentCube = skyCube_.id();
+		waterOptions.foamTexture = oceanPass_.foamTexture();
+		waterPass_.record(hdr_->sceneTarget(), frame_, oceanPass_.displacementTexture(),
+			oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
+			waterGridRanges_.front(), waterOptions);
 	}
 	// A low visible count is the signature of either a near-plane fill or a culling error.
 	// Report it once per episode with the camera position so the log can distinguish them.
