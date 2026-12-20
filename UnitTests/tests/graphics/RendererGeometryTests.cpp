@@ -9,6 +9,7 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteDecals.hpp>
 #include <Lotte/GFX/LteFlares.hpp>
+#include <Lotte/GFX/LteLensFlare.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
@@ -419,6 +420,125 @@ TEST_CASE("Flare visibility projects, fades, scales and occludes against the dep
 	CHECK(many[0].visible);
 	CHECK_FALSE(many[1].visible);
 	CHECK_FALSE(many[2].visible);
+}
+
+TEST_CASE("The image-space lens-flare layer adds ghosts, a halo and a streak over the screen list",
+	"[occlusion][flare][lensflare]")
+{
+	// The cubic window: 1 at the centre, 0.5 at half the radius, 0 at and beyond the radius, and
+	// zero for a degenerate radius.
+	CHECK(flareWindow(0.0f, 0.0f, 1.0f) == Catch::Approx(1.0f));
+	CHECK(flareWindow(0.5f, 0.0f, 1.0f) == Catch::Approx(0.5f));
+	CHECK(flareWindow(1.0f, 0.0f, 1.0f) == Catch::Approx(0.0f));
+	CHECK(flareWindow(3.0f, 0.0f, 1.0f) == Catch::Approx(0.0f));
+	CHECK(flareWindow(0.0f, 0.0f, 0.0f) == 0.0f);
+
+	ScreenFlare flare;
+	flare.ndc = glm::vec2(0.5f, 0.0f);
+	flare.sizePixels = 40.0f;
+	flare.visibility = 1.0f;
+	flare.colour = glm::vec3(1.0f, 0.5f, 0.25f);
+	flare.visible = true;
+	constexpr std::uint32_t width = 800;
+	constexpr std::uint32_t height = 400;
+	const glm::vec2 lightUv = flare.ndc * 0.5f + glm::vec2(0.5f);
+
+	// Zero cases: no flares, an invisible flare, zero visibility and zero intensity.
+	CHECK(lensFlareLayer({}, lightUv, width, height) == glm::vec3(0.0f));
+	ScreenFlare invisible = flare;
+	invisible.visible = false;
+	CHECK(lensFlareLayer(spanOf(invisible), lightUv, width, height) == glm::vec3(0.0f));
+	invisible.visible = true;
+	invisible.visibility = 0.0f;
+	CHECK(lensFlareLayer(spanOf(invisible), lightUv, width, height) == glm::vec3(0.0f));
+	LensFlareLookSettings dark;
+	dark.intensity = 0.0f;
+	CHECK(lensFlareLayer(spanOf(flare), lightUv, width, height, dark) == glm::vec3(0.0f));
+
+	// The scene passes through and the layer adds on top.
+	const glm::vec3 scene(0.2f, 0.4f, 0.6f);
+	const glm::vec3 atLight = lensFlareLayer(spanOf(flare), lightUv, width, height);
+	CHECK(glm::length(lensFlarePixel(scene, spanOf(flare), lightUv, width, height)
+		- (scene + atLight)) < 1e-6f);
+
+	// Linearity in intensity, visibility and colour.
+	LensFlareLookSettings doubled;
+	doubled.intensity = 2.0f;
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), lightUv, width, height, doubled)
+		- atLight * 2.0f) < 1e-5f);
+	ScreenFlare halfVisibility = flare;
+	halfVisibility.visibility = 0.5f;
+	CHECK(glm::length(lensFlareLayer(spanOf(halfVisibility), lightUv, width, height)
+		- atLight * 0.5f) < 1e-5f);
+	ScreenFlare recoloured = flare;
+	recoloured.colour = flare.colour * glm::vec3(0.5f, 2.0f, 1.0f);
+	CHECK(glm::length(lensFlareLayer(spanOf(recoloured), lightUv, width, height)
+		- atLight * glm::vec3(0.5f, 2.0f, 1.0f)) < 1e-5f);
+
+	// Ghosts only: one ghost halfway to the centre. With aspect 2 the light sits at (0.5, 0)
+	// height units, so the ghost is at (0.25, 0) - uv (0.625, 0.5) - and the light itself is
+	// outside the ghost disc.
+	LensFlareLookSettings ghostOnly;
+	ghostOnly.ghostCount = 1;
+	ghostOnly.ghostSpacing = 0.5f;
+	ghostOnly.haloWeight = 0.0f;
+	ghostOnly.streakWeight = 0.0f;
+	const glm::vec2 ghostUv(0.5f + 0.25f / 2.0f, 0.5f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), ghostUv, width, height, ghostOnly)
+		- flare.colour) < 1e-5f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), lightUv, width, height, ghostOnly)) < 1e-6f);
+
+	// Halo only: a ring of radius 0.3 around the screen centre, zero at the centre and beyond
+	// the ring's half-width.
+	LensFlareLookSettings haloOnly;
+	haloOnly.ghostCount = 0;
+	haloOnly.haloWeight = 1.0f;
+	haloOnly.haloRadius = 0.3f;
+	haloOnly.haloThickness = 0.1f;
+	haloOnly.streakWeight = 0.0f;
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.5f, 0.8f), width, height, haloOnly)
+		- flare.colour) < 1e-4f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.5f, 0.5f), width, height, haloOnly))
+		< 1e-6f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.5f, 0.95f), width, height, haloOnly))
+		< 1e-6f);
+
+	// Streak only: a horizontal band through the light, half full weight at half the length and
+	// zero beyond it or above the band.
+	LensFlareLookSettings streakOnly;
+	streakOnly.ghostCount = 0;
+	streakOnly.haloWeight = 0.0f;
+	streakOnly.streakWeight = 1.0f;
+	streakOnly.streakLength = 0.4f;
+	streakOnly.streakWidth = 0.05f;
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), lightUv, width, height, streakOnly)
+		- flare.colour) < 1e-5f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.5f + 0.3f / 2.0f, 0.5f), width,
+		height, streakOnly) - flare.colour * 0.5f) < 1e-4f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.975f, 0.5f), width, height,
+		streakOnly)) < 1e-6f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.65f, 0.6f), width, height,
+		streakOnly)) < 1e-6f);
+
+	// Caps: the layer ignores flares past MaximumFlares and ghosts past MaximumGhosts.
+	const std::vector<ScreenFlare> crowd(LensFlareLookSettings::MaximumFlares + 5, flare);
+	const std::vector<ScreenFlare> full(LensFlareLookSettings::MaximumFlares, flare);
+	CHECK(glm::length(lensFlareLayer(crowd, lightUv, width, height)
+		- lensFlareLayer(full, lightUv, width, height)) < 1e-5f);
+	LensFlareLookSettings many = LensFlareLookSettings {};
+	many.ghostCount = 1000;
+	LensFlareLookSettings capped = LensFlareLookSettings {};
+	capped.ghostCount = LensFlareLookSettings::MaximumGhosts;
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), lightUv, width, height, many)
+		- lensFlareLayer(spanOf(flare), lightUv, width, height, capped)) < 1e-5f);
+
+	// Superposition: two flares contribute the sum of their own layers.
+	ScreenFlare other = flare;
+	other.ndc = glm::vec2(-0.5f, 0.0f);
+	const std::array<ScreenFlare, 2> pair { flare, other };
+	CHECK(glm::length(lensFlareLayer(pair, ghostUv, width, height, ghostOnly)
+		- (lensFlareLayer(spanOf(flare), ghostUv, width, height, ghostOnly)
+			+ lensFlareLayer(spanOf(other), ghostUv, width, height, ghostOnly))) < 1e-5f);
 }
 
 TEST_CASE("A lightgrid field samples trilinearly and converts into a probe grid", "[lightgrid]")

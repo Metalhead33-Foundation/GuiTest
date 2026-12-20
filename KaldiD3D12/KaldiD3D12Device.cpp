@@ -1,7 +1,7 @@
 #include "KaldiD3D12Device.hpp"
 #include <stdexcept>
 #include <string>
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MH_KALDI_D3D_NATIVE)
 #include "D3D12Capabilities.hpp"
 #include "D3D12CommandExecutor.hpp"
 #include "D3D12Context.hpp"
@@ -18,15 +18,25 @@ Device::Device() = default;
 
 Device::Device(const Kld::SystemWindowInfo& window)
 {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(MH_KALDI_D3D_NATIVE)
 	(void)window;
 	throw std::runtime_error(
 		"KaldiD3D12: the Direct3D 12 backend is only available on Windows");
+#else
+#if defined(MH_KALDI_D3D_NATIVE)
+	// vkd3d-proton has no usable DXGI swap-chain handoff on Linux
+	// (`docs/graphics/DIRECT3D_NATIVE.md`), so the native build creates an offscreen context and
+	// accepts the window descriptor without using it.
+	(void)window;
+	ContextConfig config;
+	config.offscreen = true;
+	context_ = new Context(nullptr, config);
 #else
 	if (window.window == nullptr) {
 		throw std::invalid_argument("KaldiD3D12: the window descriptor has no Win32 handle");
 	}
 	context_ = new Context(window.window);
+#endif
 	try {
 		capabilities_ = probeCapabilities(context_->device());
 		executor_ = new CommandExecutor(*context_, capabilities_);
@@ -42,7 +52,7 @@ Device::Device(const Kld::SystemWindowInfo& window)
 
 Device::~Device()
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MH_KALDI_D3D_NATIVE)
 	// The executor holds command lists, heaps and views into the device the context owns, so it
 	// must be destroyed before the context, just like the Direct3D 11 device.
 	delete executor_;
@@ -59,8 +69,8 @@ const Kld::HalCapabilities& Device::capabilities() const noexcept
 
 Kld::HalStatus Device::processCommandQueue(std::span<const Kld::GfxOp> commands)
 {
-#ifdef _WIN32
-	// `CommandExecutor` is only defined in a Windows translation unit.
+#if defined(_WIN32) || defined(MH_KALDI_D3D_NATIVE)
+	// `CommandExecutor` is only defined in a backend translation unit.
 	if (executor_ != nullptr) {
 		return executor_->process(commands);
 	}

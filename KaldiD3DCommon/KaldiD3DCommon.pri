@@ -7,7 +7,10 @@
 #                                    run-time HLSL compiler bridge (SPIRV-Cross plus
 #                                    dlopen/LoadLibrary, so any host compiles them)
 #   KALDID3D_COMMON_WIN32_SOURCES  - DXGI format tables, needs <dxgiformat.h>
-#                                    from extern/directx-headers (or the Windows SDK)
+#                                    from extern/directx-headers (or the Windows SDK);
+#                                    the Linux DXVK Native / vkd3d-proton blocks of the two
+#                                    backends compile them too (they put that include dir on
+#                                    the path)
 #
 # Consumers must add:
 #

@@ -18,9 +18,10 @@
  * `D3D12::CommandExecutor`, which owns the command lists, descriptor rings, upload
  * ring and the fence-checked retirement queue for destroyed COM objects.
  *
- * @note `KaldiD3D12.pro` compiles the Direct3D translation units inside a `win32`
- * scope; on this Linux host they are compiled and exercised headless through
- * vkd3d-proton as described in `docs/graphics/DIRECT3D_NATIVE.md`.
+ * @note `KaldiD3D12.pro` compiles the Direct3D translation units on Windows, and on Linux too
+ * when the meson-built vkd3d-proton install exists under `build/` (`CONFIG += kaldi_d3d_native`,
+ * `MH_KALDI_D3D_NATIVE`). The native build always creates an offscreen context: vkd3d-proton has
+ * no usable DXGI swap-chain handoff on Linux (`docs/graphics/DIRECT3D_NATIVE.md`).
  */
 #include <Kaldi/KldDevice.hpp>
 #include "KldImplLib.h"

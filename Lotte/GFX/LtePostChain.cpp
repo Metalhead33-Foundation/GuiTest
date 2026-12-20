@@ -841,6 +841,10 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
 			description.motionBlur, chain.conventions_);
 	}
+	if (description.lensFlareEnabled) {
+		chain.lensFlare_ = LensFlarePass::create(factory, description.width, description.height,
+			description.lensFlare, chain.conventions_);
+	}
 	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
 									 description.bloom);
 	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
@@ -853,7 +857,8 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 
 void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
 	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
-	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture, float deltaSeconds)
+	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture, float deltaSeconds,
+	std::span<const ScreenFlare> screenFlares)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -936,6 +941,15 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		description_.autoExposure.enabled && autoExposure_.isValid()
 		? autoExposure_.exposureImage()
 		: Kld::HandleId(0);
+
+	// 0d1. Optional image-space lens flare. It runs after the exposure measurement - a flare is an
+	//      optical artifact and must not move the exposure - and before bloom, so the bright pass
+	//      sees the flare layer like any other radiance.
+	if (description_.lensFlareEnabled && lensFlare_.isValid() && !screenFlares.empty()) {
+		lensFlare_.setFlares(screenFlares);
+		lensFlare_.record(sceneColour);
+		sceneColour = lensFlare_.resultImage();
+	}
 
 	// 1. Bloom, from the (possibly AO-modulated, transmission-resolved and temporally resolved)
 	//    scene colour image.
@@ -1129,6 +1143,20 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		adaptPass.reads = { histogramId };
 		adaptPass.writes = { exposureId };
 		graph.addPass(adaptPass);
+	}
+
+	if (description_.lensFlareEnabled) {
+		FrameGraphResourceDesc lensFlare;
+		lensFlare.name = "lensflare";
+		lensFlare.kind = FrameGraphResourceKind::RenderTarget;
+		lensFlare.bytes = sceneBytes;
+		const FrameGraphResourceId lensFlareId = graph.declareResource(lensFlare);
+		FrameGraphPassDesc lensFlarePass;
+		lensFlarePass.name = "lensflare";
+		lensFlarePass.reads = { bloomInputId };
+		lensFlarePass.writes = { lensFlareId };
+		graph.addPass(lensFlarePass);
+		bloomInputId = lensFlareId;
 	}
 
 	FrameGraphPassDesc bloomPass;

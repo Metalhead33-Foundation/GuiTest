@@ -14,6 +14,7 @@ backend.
 | `D3DShaderCompiler.hpp` / `.cpp` / `D3DShaderCompilerDxc.hpp` | HLSL source -> shader bytecode through the *platform's* compiler, loaded at run time: `d3dcompiler_47` for DXBC, and `dxcompiler` (through a three-vtable `IDxcCompiler3` prefix, so no `dxcapi.h` is needed) for the DXIL path `preferDxil` asks for. The DXC profile map upgrades SM 5.x profiles to SM 6.0 and keeps the mesh/amplification profiles at `ms_6_5`/`as_6_5`. A host with neither reports the probe list instead of failing obscurely |
 | `KaldiD3DCommon.pri` | Include path plus `$$KALDID3D_COMMON_SOURCES` / `$$KALDID3D_COMMON_WIN32_SOURCES` / `$$KALDID3D_COMMON_HEADERS` |
 | `D3DFeatureLevel.hpp` | Direct3D feature levels, the per-feature expressibility table and the five-way `FeatureStatus` reduction (header-only, no D3D headers needed) |
+| `NativeWin32Shim.hpp` | The four Win32 calls the backends make that DXVK Native does not supply (`GetClientRect`, `CreateEvent`, `CloseHandle`, `WaitForSingleObjectEx`); force-included (`-include`) by the `linux` blocks of `KaldiD3D11.pro`/`KaldiD3D12.pro` when the meson-built DXVK Native / vkd3d-proton installs exist under `build/` — see [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md) |
 
 `D3DShaderCompiler.cpp` is the second portable unit: it reaches `D3DCompile` through
 `dlopen`/`LoadLibrary`, so a Linux harness can supply a compiler without Kaldi linking one.
@@ -22,9 +23,11 @@ Which compiler a process has is a property of the host, not of the shader, so th
 HLSL is wrong".
 
 `D3DSPirvShader.cpp` deliberately touches no Direct3D API, so it compiles (and is tested)
-on every host. `D3DUtil.cpp` needs `<dxgiformat.h>` and is therefore only built inside a
-`win32` scope. `D3D11Util`/`D3D12Util` live in their own backends because
-`D3D11_INPUT_ELEMENT_DESC` and `D3D12_INPUT_ELEMENT_DESC` are different types.
+on every host. `D3DUtil.cpp` needs `<dxgiformat.h>` and is therefore built inside a
+`win32` scope, and inside the `linux` native blocks of `KaldiD3D11.pro`/`KaldiD3D12.pro` too
+(they put `extern/directx-headers` on the include path). `D3D11Util`/`D3D12Util` live in their
+own backends because `D3D11_INPUT_ELEMENT_DESC` and `D3D12_INPUT_ELEMENT_DESC` are different
+types.
 
 The input is HLSL authored at Shader Model 4/5 level, compiled to Vulkan SPIR-V 1.0 by
 `dxc` at build time (through the `ShaderGen` subproject); this cross-compiler's Shader

@@ -629,15 +629,22 @@ first, because it reuses the forward surface function of §3.3 unchanged.
 - **Motion blur** - *Planned (tier 3); the reprojection is placed (§10)* as `velocityOf`.
   Camera-only is a one-line start (reproject and filter along the velocity); per-object blur needs a velocity buffer, i.e. depth plus the previous
   view-projection, which means the camera keeps one frame of history.
-- **Lens flare (image-space)** - *Planned (tier 3, optional look pass); the analytic visibility seam
-  is placed (§10) as `LensFlare`/`resolveScreenFlares`.* `Gfx::LteFlares` answers "is this light
-  visible, where, how big and how occluded" against the depth pyramid; the image-space pass is the
-  *look* over that list: a procedural ghost ring, halo and streak generator drawn per screen flare
-  (Acerola's Post-Processing `Lens Flare/AcerolaLensFlare.shader` builds its ghosts from a small
-  circle/hexagon generator weighted by the light's colour and the screen-edge fade), composited
-  before the tonemap or inside the graded pass. It is deliberately not part of the bounded core: it
-  consumes the `ScreenFlare` list `resolveScreenFlares` already returns, so it adds no new
-  visibility machinery and stays optional.
+- **Lens flare (image-space)** - *Rendered as an optional look pass; the visibility half is
+  `Gfx::LteFlares` (§10).* `LensFlare`/`resolveScreenFlares` answer "is this light visible, where,
+  how big and how occluded" against the depth pyramid; `Gfx::LteLensFlare`
+  (`GFX/LteLensFlare.hpp`, `Shaders/lens_flare.comp.hlsl`) is the *look* over that list: per visible
+  `ScreenFlare`, `ghostCount` soft discs mirrored along the light-to-centre axis, a halo ring around
+  the screen centre and a horizontal anamorphic streak, all through Acerola's cubic window
+  (`flareWindow`, the `WindowCubic` of `AcerolaLensFlare.shader`) and added to the scene in HDR.
+  `LensFlareLookSettings` holds the look, `lensFlareLayer`/`lensFlarePixel` are the CPU reference and
+  `LensFlarePass` is the compute recorder; `HdrChain` records it as the optional `lensflare` node
+  between the exposure measurement and bloom (the flare layer moves neither the exposure nor
+  escapes the bloom). It is deliberately not part of the bounded core: it consumes the
+  `ScreenFlare` list `resolveScreenFlares` already returns, so it adds no new visibility machinery
+  and stays off by default (`HdrChainDescription::lensFlareEnabled`). The reference's angular noise
+  mask for the streak and its per-ghost chromatic aberration are not implemented -
+  `[occlusion][flare][lensflare]` pins the window, the zero cases, linearity, the ghost axis, the
+  halo ring and the streak band.
 - **Film grain** - *Rendered in the composite.* The hash is `Gfx::filmGrain` over
   `Material::interleavedGradientNoise`, and `GradeSettings::grain` / `grainFrame` feed it through
   `ColorGradingPass` after the sRGB curve and before the ordered dither. It is luminance-scaled
@@ -1123,8 +1130,8 @@ reason.
 | decals, detail, Bézier (§5.10 additions) | `projectDecal`/`decalLocal`/`DecalPass` + `clipDecalToSurface`/`batchDecalFragments` + `DecalMeshPass` (`LteDecals.hpp`, `LteDecalMeshPass.hpp`, HLSL `decal.comp`, `decal_mesh.*`), `detailUv`/`blendDetail` (`LteDetail.hpp`), `TextureSlot::Detail` + `.lss` `detail "<path>" <scale> [<strength>]` + forward slot 30 on `materialSampler` + `MaterialSurfaceUniforms::detail` (`lambert.frag.hlsl`), `BezierPatch`/`evaluateBezierPatch`/`recordBezierDraw` + `BezierTopology`/`patchAt`/`bezierPatchLevel`/`tessellateBezierSurface` (`LteBezier.hpp`), `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `writeBezierTopology`/`readBezierTopology` (`LteMeshFormat.*`) | `[decals]`, `[decals][clip]`, `[decals][mesh]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`, `[detail][tessellation]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | a macro-variation layer beyond the detail map; GPU tessellation smoke captures in Sandbox |
 | portals and mirrors (§5.10) | `planarReflection`/`reflectAcrossPlane`, `PortalSurface`/`PortalKind`/`PortalChildView`/`buildPortalViews`, `PortalPair`/`portalTransform`/`buildPortalPairViews`, `PortalViewTargets` (`LteReflection.hpp`), and the material consumer `isMirrorSurface`/`portalSurfaceFromMaterial` (`LtePortalConsumer.hpp`) | `[reflection][planar]`, `[reflection][ssr]`, `[portal][mirror]`, `[portal][teleport]`, `[portal][targets]`, `[portal][material]` | per-view scene culling and recording the child passes into the targets |
 | world data — lightgrid, fog volumes, sky shells (§5.9–5.10) | `LightgridField` via shared `Material::sampleTrilinearGrid` (`LteProbeGrid.hpp`), `FogVolumeScene`/`bakeFogVolume`, `SkyShell`/`sampleSkyShell` (`LteWorldData.hpp`) | `[lightgrid]`, `[fog][volume]`, `[sky][shell]` | binary asset formats, per-zone baked lighting, cloud animation textures and GPU uploads |
-| occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `OccluderTriangle`/`rasterizeOccluderDepth`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`); `LensFlare`/`resolveScreenFlares` (`GFX/LteFlares.hpp`); `traceHiZ`/`HiZTracePass` + `hiz_trace.comp` (`GFX/LteHiZTrace.hpp`); `OccluderDepthPass` (`GFX/LteOccluderPass.*`), `bindPortalConsumers` (`GFX/LtePortalConsumer.*`) | `[lotte][occlusion]`, `[occlusion][flare]`, `[occlusion][hiztrace]`, `[occlusion][query][occluder]`, `[portal][consumer][forward]` | the image-space flare look pass (planned, §5.7); SSR's bounded march remains un-upgraded to the Hi-Z trace |
-| lens flare (image-space) | `LensFlare`, `FlareSettings`, `ScreenFlare`, `screenEdgeFade`, `resolveScreenFlares` (`GFX/LteFlares.hpp`) | `[occlusion][flare]` | **planned**: the image-space flare pass (A-PP `AcerolaLensFlare.shader` ghosts/halos over the resolved `ScreenFlare` list), optional look pass (§5.7) |
+| occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `OccluderTriangle`/`rasterizeOccluderDepth`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`); `LensFlare`/`resolveScreenFlares` (`GFX/LteFlares.hpp`); `traceHiZ`/`HiZTracePass` + `hiz_trace.comp` (`GFX/LteHiZTrace.hpp`); `OccluderDepthPass` (`GFX/LteOccluderPass.*`), `bindPortalConsumers` (`GFX/LtePortalConsumer.*`) | `[lotte][occlusion]`, `[occlusion][flare]`, `[occlusion][hiztrace]`, `[occlusion][query][occluder]`, `[portal][consumer][forward]` | SSR's bounded march remains un-upgraded to the Hi-Z trace; the flare look pass is the next row |
+| lens flare (image-space) | `LensFlare`, `FlareSettings`, `ScreenFlare`, `screenEdgeFade`, `resolveScreenFlares` (`GFX/LteFlares.hpp`); the look pass `LensFlareLookSettings`, `flareWindow`, `lensFlareLayer`, `lensFlarePixel`, `LensFlarePass` + `lens_flare.comp.hlsl` (`GFX/LteLensFlare.hpp/.cpp`) | `[occlusion][flare]`, `[occlusion][flare][lensflare]` | optional chain node `lensflare` between the exposure measurement and bloom; the reference's angular noise-mask streak and per-ghost chromatic aberration are not implemented, and there is no Sandbox light sprite yet |
 | volumetric fog (§5.9) | `FogSettings`, `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.comp.hlsl`) | `[fog]` | cluster-grid compute froxel fill; the current composite integrates bounded view rays |
 
 **Not on this list, on purpose.** Hardware ray tracing, mesh shaders and tessellation-as-a-feature

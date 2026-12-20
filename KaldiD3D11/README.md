@@ -10,17 +10,21 @@ Direct3D 11 backend for the Kaldi graphics HAL (see [Kaldi](../Kaldi/README.md))
 DXVK Native.** `D3D11::Device` owns a `D3D11::Context` (the `ID3D11Device`, its
 immediate context and the swap chain), probes real capabilities through
 `D3D11::probeCapabilities()`, and submits commands to `D3D11::CommandExecutor`.
-On non-Windows hosts the windowed constructor throws and the device stays detached
-(`hasContext() == false`, no capabilities); the C ABI reports the reason through
-`kld_get_last_error_message()`.
+On non-Windows hosts without the DXVK Native build outputs the windowed constructor throws
+and the device stays detached (`hasContext() == false`, no capabilities); the C ABI reports
+the reason through `kld_get_last_error_message()`.
 
 The Direct3D translation units (`D3D11Context.cpp`, `D3D11Capabilities.cpp`,
 `D3D11Util.cpp`, `D3D11CommandExecutor.cpp`, `D3D11ExecutorResources.cpp`,
-`D3D11ExecutorPipelines.cpp`) remain gated behind `win32` in the shipping `.pro`.
-They compile and run on Linux against DXVK Native headers and `libdxvk_d3d11` as
-described in [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md);
-the probe covers context/swapchain creation, capabilities, render-pass clear/load/dont-care
-readback, explicit swapchain acquire/resize/present/destroy and the default frame path.
+`D3D11ExecutorPipelines.cpp`) are compiled by the `win32` block of the `.pro` and, when the
+meson-built DXVK Native install exists under `build/`, by its `linux` block too: the same units
+compile against the DXVK Native headers and `libdxvk_d3d11` with
+`KaldiD3DCommon/NativeWin32Shim.hpp` force-included and `MH_KALDI_D3D_NATIVE`/`DXVK_WSI_XCB`
+defined, so the ordinary build compile-checks and links the whole backend. The windowed
+constructor then turns an XCB window descriptor into the `dxvk_xcb_window` the context takes.
+The execution probe of [`docs/graphics/DIRECT3D_NATIVE.md`](../docs/graphics/DIRECT3D_NATIVE.md)
+covers context/swapchain creation, capabilities, render-pass clear/load/dont-care readback,
+explicit swapchain acquire/resize/present/destroy and the default frame path.
 
 Requires [SPIRV-Cross](https://github.com/khronosgroup/spirv-cross) to be built with `cmake .. -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSPIRV_CROSS_SHARED=ON`.
 Otherwise, the compiler will complain about linking static SPIRV-Cross
@@ -34,7 +38,7 @@ compiled without Position-Independent Code (`-fPIC`)
 |---|---|
 | qmake target | `KaldiD3D11` (`TEMPLATE = lib`, shared, C++20, no Qt) |
 | Export macro | `MH_KALDI_IMPL_EXPORT` while building, `MH_KALDI_IMPL_API` for consumers |
-| Files | `KaldiD3D11Device.*`, `KldImplLib.h`, `D3D11Util.*`, `D3D11Capabilities.*` (win32 only), plus the shared sources from `KaldiD3DCommon` |
+| Files | `KaldiD3D11Device.*`, `KldImplLib.h`, `D3D11Util.*`, `D3D11Capabilities.*` (win32; also the Linux DXVK Native build), plus the shared sources from `KaldiD3DCommon` |
 | Depends on | Kaldi headers via `include(../Kaldi.pri)`; links `spirv-cross-core` and `spirv-cross-hlsl` for SPIR-V to HLSL cross-compilation (a backend concern, not a Kaldi or Euphemy dependency) |
 | Platform | Windows (Direct3D 11); the portable `.so` stub target is still generated on other hosts |
 
