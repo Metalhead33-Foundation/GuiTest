@@ -149,5 +149,52 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	return RenderPassScope(commands);
 }
 
+StorageTarget::StorageTarget() = default;
+StorageTarget::~StorageTarget() = default;
+StorageTarget::StorageTarget(StorageTarget&&) noexcept = default;
+StorageTarget& StorageTarget::operator=(StorageTarget&&) noexcept = default;
+
+StorageTarget StorageTarget::create(ResourceFactory& factory,
+		const StorageTargetDescription& description)
+{
+	if (description.width == 0 || description.height == 0) {
+		throw std::invalid_argument("StorageTarget: zero extents");
+	}
+	StorageTarget target;
+	target.width_ = description.width;
+	target.height_ = description.height;
+	target.format_ = description.format;
+	// Storage for the compute writer and sampled for every later reader: the two intents are
+	// declared up front so no backend has to guess what the image will be bound as.
+	target.image_ = factory.createImage2D(description.format, description.width,
+		description.height, description.mipLevels,
+		std::uint32_t(Kld::IMAGE_USAGE_STORAGE) | std::uint32_t(Kld::IMAGE_USAGE_SAMPLED));
+	return target;
+}
+
+void StorageTarget::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTarget: the target is invalid");
+	}
+	image_.bindStorage(slot, 0, 0, access);
+}
+
+void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
+		Kld::ResourceState oldState, Kld::ResourceState newState,
+		std::uint32_t sourceStages, std::uint32_t destinationStages,
+		std::uint32_t sourceAccess, std::uint32_t destinationAccess)
+{
+	Kld::OpImageBarrier barrier {};
+	barrier.image = image;
+	barrier.oldState = oldState;
+	barrier.newState = newState;
+	barrier.sourceStages = sourceStages;
+	barrier.destinationStages = destinationStages;
+	barrier.sourceAccess = sourceAccess;
+	barrier.destinationAccess = destinationAccess;
+	commands.push({ Kld::Opcode::ImageBarrier, { .opImageBarrier = barrier } });
+}
+
 } // namespace Gfx
 } // namespace Lotte

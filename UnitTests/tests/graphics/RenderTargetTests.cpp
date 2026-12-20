@@ -236,3 +236,53 @@ TEST_CASE("A render target refuses an empty description", "[rendertarget][gfx]")
 	CHECK_FALSE(empty.isValid());
 	CHECK_THROWS(empty.beginPass(commands));
 }
+
+TEST_CASE("A storage target records its image and an explicit image barrier", "[rendertarget][storage]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::StorageTarget::create(factory, Lotte::Gfx::StorageTargetDescription {}));
+
+	Lotte::Gfx::StorageTargetDescription description;
+	description.width = 16;
+	description.height = 8;
+	Lotte::Gfx::StorageTarget target = Lotte::Gfx::StorageTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.width() == 16);
+	CHECK(target.height() == 8);
+	CHECK(target.format() == Kld::TextureFormat::RGBA16F);
+	CHECK(target.imageHandle() != 0);
+
+	target.bindStorage(0, Kld::StorageAccess::WriteOnly);
+	Lotte::Gfx::recordImageBarrier(commands, target.imageHandle(),
+			Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateImage2D) == 1u);
+	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateImage2D);
+	REQUIRE(create != nullptr);
+	CHECK((create->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((create->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+
+	const Kld::GfxOp* bind = findOp(ops, Kld::Opcode::BindStorageImage);
+	REQUIRE(bind != nullptr);
+	CHECK(bind->opt.opBindStorageImage.slot == 0u);
+	CHECK(bind->opt.opBindStorageImage.image == target.imageHandle());
+	CHECK(bind->opt.opBindStorageImage.access == Kld::StorageAccess::WriteOnly);
+
+	const Kld::GfxOp* barrier = findOp(ops, Kld::Opcode::ImageBarrier);
+	REQUIRE(barrier != nullptr);
+	CHECK(barrier->opt.opImageBarrier.image == target.imageHandle());
+	CHECK(barrier->opt.opImageBarrier.oldState == Kld::ResourceState::ShaderWrite);
+	CHECK(barrier->opt.opImageBarrier.newState == Kld::ResourceState::ShaderRead);
+	CHECK(barrier->opt.opImageBarrier.sourceStages == Kld::PIPELINE_STAGE_COMPUTE_SHADER);
+	CHECK(barrier->opt.opImageBarrier.destinationStages == Kld::PIPELINE_STAGE_FRAGMENT_SHADER);
+	CHECK(barrier->opt.opImageBarrier.sourceAccess == Kld::ACCESS_SHADER_WRITE);
+	CHECK(barrier->opt.opImageBarrier.destinationAccess == Kld::ACCESS_SHADER_READ);
+
+	Lotte::Gfx::StorageTarget empty;
+	CHECK_FALSE(empty.isValid());
+	CHECK_THROWS(empty.bindStorage(0));
+}

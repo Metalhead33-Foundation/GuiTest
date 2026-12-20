@@ -75,6 +75,7 @@ SOURCES += \
     GFX/LteFroxelFog.cpp \
     GFX/LteTaa.cpp \
     GFX/LteBlur.cpp \
+    GFX/LteDualKawase.cpp \
     GFX/LteWboitPass.cpp \
     GFX/LteDofPass.cpp \
     GFX/LteMotionBlurPass.cpp \
@@ -247,6 +248,7 @@ HEADERS += \
     GFX/LteFroxelFog.hpp \
     GFX/LteTaa.hpp \
     GFX/LteBlur.hpp \
+    GFX/LteDualKawase.hpp \
     GFX/LteWboitPass.hpp \
     GFX/LteDofPass.hpp \
     GFX/LteMotionBlurPass.hpp \

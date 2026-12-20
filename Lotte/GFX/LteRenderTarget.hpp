@@ -32,6 +32,18 @@
  * both intents up front. Whether a *sampled* binding reaches an image handle is a pipeline
  * question the backends answer differently; this class records the intent and does not pretend
  * to be a texture.
+ *
+ * @section lte_render_target_storage Compute-written targets
+ *
+ * A pass with no rasterizer state - a compute pass writing a storage image - does not own a
+ * framebuffer or a render pass. `StorageTarget` is the other half of this seam: an image created
+ * with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, bound through `Image::bindStorage` and read
+ * back as an ordinary sampled texture by the next pass. `recordImageBarrier` records the one HAL
+ * dependency such a write needs (`OpImageBarrier`, with the compute stage and shader-access
+ * masks); OpenGL's dispatcher already inserts a conservative barrier after every dispatch and
+ * Direct3D 12 transitions on the bind, but Vulkan keeps every image in `GENERAL` and needs the
+ * explicit dependency. A compute result that a fragment pass samples is therefore a
+ * `StorageTarget`; a fragment result is still a `RenderTarget`.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -197,6 +209,94 @@ private:
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t attachmentCount_ = 0;
 };
+
+/** @brief Everything a storage-image target needs to know at creation time. */
+struct StorageTargetDescription {
+	/** @brief Width in pixels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Height in pixels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Texel format; `RGBA16F` for an HDR chain. */
+	Kld::TextureFormat format = Kld::TextureFormat::RGBA16F;
+	/** @brief Mip levels; one for a compute target that is only written and sampled at level 0. */
+	std::uint8_t mipLevels = 1;
+};
+
+/**
+ * @brief An image a compute pass writes and a later pass samples.
+ *
+ * Move-only, like `RenderTarget`: the image proxy owns its Kaldi handle and records its own
+ * destroy command. Created with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so it can be bound
+ * with @ref bindStorage and also bound as a sampled texture by any later pass.
+ */
+class MH_LOTTE_API StorageTarget {
+public:
+	/** @brief Creates an empty, invalid target. */
+	StorageTarget();
+	~StorageTarget();
+	StorageTarget(const StorageTarget&) = delete;
+	StorageTarget& operator=(const StorageTarget&) = delete;
+	StorageTarget(StorageTarget&&) noexcept;
+	StorageTarget& operator=(StorageTarget&&) noexcept;
+
+	/**
+	 * @brief Creates the storage image.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents, format and mip count.
+	 * @return The target.
+	 * @throws std::invalid_argument When the description has zero extents.
+	 */
+	static StorageTarget create(ResourceFactory& factory,
+			const StorageTargetDescription& description);
+
+	/** @brief True when the image handle exists. */
+	[[nodiscard]] bool isValid() const noexcept { return image_.id() != 0; }
+	/** @brief Width in pixels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Height in pixels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief Texel format. */
+	[[nodiscard]] Kld::TextureFormat format() const noexcept { return format_; }
+	/** @brief The image proxy, for a sampled binding or a handle. */
+	[[nodiscard]] const Image& image() const noexcept { return image_; }
+	/** @brief The image handle, for `BindTexture` and `recordImageBarrier`. */
+	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return image_.id(); }
+
+	/**
+	 * @brief Records `BindStorageImage` for this target at @p slot.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use; `WriteOnly` for a destination.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void bindStorage(std::uint32_t slot, Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
+
+private:
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA16F;
+	Image image_;
+};
+
+/**
+ * @brief Records one explicit image dependency (`OpImageBarrier`).
+ * @param commands Dispatcher that receives the command.
+ * @param image Image handle to synchronise.
+ * @param oldState State the image is leaving; documentation for backends that track it.
+ * @param newState State the image is entering.
+ * @param sourceStages `Kld::PIPELINE_STAGE_*` bitmask that produced the write.
+ * @param destinationStages `Kld::PIPELINE_STAGE_*` bitmask that consumes it.
+ * @param sourceAccess `Kld::ACCESS_*` bitmask of the write.
+ * @param destinationAccess `Kld::ACCESS_*` bitmask of the read.
+ *
+ * The command is a memory dependency, not a layout change: every backend keeps its images in one
+ * general layout. OpenGL's dispatcher already inserts `glMemoryBarrier` after a dispatch, and
+ * Direct3D 12 transitions on the bind, so this is what makes a compute write visible to a
+ * following compute or fragment read on Vulkan without relying on those backends' shortcuts.
+ */
+MH_LOTTE_API void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
+		Kld::ResourceState oldState, Kld::ResourceState newState,
+		std::uint32_t sourceStages, std::uint32_t destinationStages,
+		std::uint32_t sourceAccess, std::uint32_t destinationAccess);
 
 } // namespace Gfx
 } // namespace Lotte
