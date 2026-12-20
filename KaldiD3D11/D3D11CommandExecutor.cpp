@@ -1016,6 +1016,9 @@ Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
 	TextureObject* object = image(op.image);
 	if (object == nullptr) {
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	const bool touchesUav = op.oldState == Kld::ResourceState::ShaderWrite

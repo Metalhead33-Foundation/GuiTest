@@ -749,16 +749,28 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   both are LUTs, so the offline pipeline can own the expensive part. It pairs with the skybox
   pass and with a directional light, and it is the one place where "physically based" changes
   the *look* of the whole scene rather than one surface.
-- **FFT fBm for water** - *Planned (tier 6); named, not placed (§10), because the FFT is a
-  compute pass and a CPU twin would be a second ocean implementation.* Tessendorf's ocean: a
-  spectrum (`h0(k)`) evolved
-  by a phase term per time step, an inverse FFT per component to get a height field and its
-  slopes, then a normal map and a displacement. The FFT is a compute shader - `LteLightClusters`
-  already proves compute plus an offline-compiled WGSL module works here - and the CPU
-  reference is the *forward* DFT on a small grid (8x8, 16x16), which is exactly the kind of
-  parity test this tree uses: the same spectrum, the same phase, the same numbers, two
-  implementations. `EuphNoise` fBm is the fallback for the same shader when compute is not
-  available, and it is also the reference the FFT version is compared against.
+- **FFT ocean** - *Rendered (tier 6).* `GFX/LteOcean.hpp/.cpp` holds the reference pair
+  (`buildOceanSpectrum`, `inverseDftHeights`, `forwardDft`, `OceanComputePass`) and, alongside it,
+  the production FFT ocean of Acerola's `FFTWater.compute` (MIT): the JONSWAP + TMA spectrum with
+  a Donelan-Banner / `cos²` spread (`OceanSpectrumSettings`, `jonswapSpectrum`, `tmaCorrection`,
+  `directionalSpread`, `shortWavesFade`), the box-Muller initial spectrum `h0(k)` from
+  `EuphNoise::cellRandom2D` (`initialSpectrumCoefficient`), the conjugate-pair evolution with a
+  dispersion quantised to `2π / repeatTime` (`evolveSpectrum`, periodic at `repeatTime`), the
+  radix-2 inverse FFT (`Elv::Util::fft2D` from `Elvavena/Util/Math/ElvFft.hpp`) and the
+  Jacobian/slope/foam/buoyancy assemble step (`assembleOceanMaps`). The inverse is
+  **unnormalised** - the parity oracle `inverseDftHeights` is too - while `forwardDft` keeps its
+  `1/N²`. `OceanFftPass` records five dispatches (`ocean_spectrum.comp`, `ocean_evolve.comp`,
+  `ocean_fft.comp` twice - rows then columns, one group per line, `float4[2][256]` groupshared at
+  8 KiB - and `ocean_assemble.comp` over layered storage images) into a `RGBA32F` displacement
+  array, a `RG32F` slope array and an `R32F` buoyancy target, which needed the array-texture
+  path in Kaldi and Lotte (`createTexture2DArray`, `StorageTextureArray`, array `usage`,
+  layer-aware `OpBindStorageImage`). `Gfx::WaterPass` (`water.vert`/`water.frag`,
+  `Material/LteWater.hpp`, `water_common.hlsl`) samples the arrays by layer, applies the distance
+  fade, meso normal, Schlick Fresnel, GGX sun specular, environment reflection, subsurface
+  scatter and foam, and shares `shadow_visibility.hlsl` with the forward shader. Pinned by
+  `[elvavena][fft]`, `[kaldi][facade][array]`, `[rendertarget][array]`, `[ocean][fft]`,
+  `[ocean][assemble]`, `[ocean][pass]`, `[ocean][material]`, `[ocean][water]`. Foam diffusion,
+  screen-space reflection and a Sandbox capture remain.
 - **Particles** - *Planned (tier 6); named, not placed (§10), because the update is a compute
   pass and the draw is indirect.* GPU-simulated billboards or points with a compute update,
   a sorted or unsorted draw (additive blending is inherently order-independent; alpha-blended
@@ -1097,7 +1109,7 @@ reason.
 | GPU-driven draws (§5.8) | `cullInstances` + `GpuCullPass` (`LteGpuCulling.hpp`): HLSL `gpu_cull.comp.hlsl` (`procClipBoxVisible` in `clip_volume.hlsl`) writes `DrawIndexedIndirectCommand` records, `recordDraw` emits the indirect draw; `CullOptions` (NDC margin, distance limit) extended from the clip-space vote, CPU twin `cullInstances(viewProjection, camera, ..., options)` | `[culling][gpu]`, `[elvavena][frustum]` | compacting cull (vote/scan/compact + `InterlockedAdd` args): Vulkan 1.0 has no base-instance draw, so multi-instance GPU draws need either a compacted index list or a vertex-stage visibility test |
 | chunked grass field (§5.8) | `GrassFieldSettings`, `GrassInstance`, `GrassChunk`, `GrassField`, `initialiseGrassField` (callable + height-map `bilinearSample` overload), `grassChunkIndex`, `buildGrassChunks`, `grassChunkCullInstances`, `cullGrassInstances`, `grassLodForDistance`, `grassLodChain`, `grassWindOffset`, `grassBladeMesh`, `grassQuadMesh`, `GrassScatterPass` (`grass_scatter.comp`), `GrassDraw` (`grass.vert`, `grass.frag`, `grass_common.hlsl`, `frame_constants.hlsl`) (`GFX/LteGrass.hpp/.cpp`) | `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]` | compacting cull (culled blades still run the vertex stage), grass shadow pass, Sandbox `bGrass` key + capture; the strand mask is procedural, no blade atlas |
 | sky and environment (§5.9) | the `EnvironmentLight` seam above, `AtmosphereSettings`/`atmosphereScattering`/`AtmosphereLut` (`LteAtmosphere.hpp`), `SkyboxPass` optional atmosphere LUT term | `[ibl]`, `[ibl][prefilter]`, `[atmosphere]` | the cubemap capture/prefilter GPU upload and a full multi-scattering sky model |
-| water (§5.9) | `buildOceanSpectrum`/`inverseDftHeights`/`forwardDft` + `OceanComputePass` (`LteOcean.hpp`, HLSL `ocean.comp.hlsl`) | `[ocean]` | a production radix FFT and ocean material integration; the small forward-DFT reference and compute seam are landed |
+| water (§5.9) | `OceanSpectrumSettings`, `tmaCorrection`/`jonswapSpectrum`/`directionalSpread`/`shortWavesFade`/`dispersion`/`dispersionDerivative`/`quantisedDispersion`/`initialSpectrumCoefficient`/`evolveSpectrum`/`assembleOceanMaps`/`oceanHeightAt` (`GFX/LteOcean.hpp`), `Elv::Util::fft1D`/`fft2D` (`Elvavena/Util/Math/ElvFft.hpp`), `OceanFftPass` (`ocean_spectrum.comp`, `ocean_evolve.comp`, `ocean_fft.comp`, `ocean_assemble.comp`, `ocean_common.hlsl`) over `StorageTextureArray`s; `WaterPass` (`GFX/LteWaterPass.*`, `water.vert`/`water.frag`/`water_common.hlsl`), `Material::WaterSettings`/`waterFresnel`/`waterNormalFromSlopes`/`waterSubsurface`/`waterRadiance` (`Material/LteWater.hpp`); the reference pair `buildOceanSpectrum`/`inverseDftHeights`/`forwardDft` + `OceanComputePass` (`ocean.comp.hlsl`) is kept | `[ocean]`, `[ocean][fft]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][material]`, `[ocean][water]`, `[elvavena][fft]` | foam diffusion (`CS_AccumulateFoam`), screen-space reflection, a Sandbox water scene/capture |
 | particles (§5.9) | `Particle`/`ParticlePool` CPU integration, `softParticleFade`, `ParticlesPass` HLSL compute update + indirect billboard draw | `[particles]` | a production spawn/emitter system and material integration; the compute/indirect seam is landed |
 | decals, detail, Bézier (§5.10 additions) | `projectDecal`/`decalLocal`/`DecalPass` + `clipDecalToSurface`/`batchDecalFragments` + `DecalMeshPass` (`LteDecals.hpp`, `LteDecalMeshPass.hpp`, HLSL `decal.comp`, `decal_mesh.*`), `detailUv`/`blendDetail` (`LteDetail.hpp`), `TextureSlot::Detail` + `.lss` `detail "<path>" <scale> [<strength>]` + forward slot 30 on `materialSampler` + `MaterialSurfaceUniforms::detail` (`lambert.frag.hlsl`), `BezierPatch`/`evaluateBezierPatch`/`recordBezierDraw` + `BezierTopology`/`patchAt`/`bezierPatchLevel`/`tessellateBezierSurface` (`LteBezier.hpp`), `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `writeBezierTopology`/`readBezierTopology` (`LteMeshFormat.*`) | `[decals]`, `[decals][clip]`, `[decals][mesh]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`, `[detail][tessellation]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | a macro-variation layer beyond the detail map; GPU tessellation smoke captures in Sandbox |
 | portals and mirrors (§5.10) | `planarReflection`/`reflectAcrossPlane`, `PortalSurface`/`PortalKind`/`PortalChildView`/`buildPortalViews`, `PortalPair`/`portalTransform`/`buildPortalPairViews`, `PortalViewTargets` (`LteReflection.hpp`), and the material consumer `isMirrorSurface`/`portalSurfaceFromMaterial` (`LtePortalConsumer.hpp`) | `[reflection][planar]`, `[reflection][ssr]`, `[portal][mirror]`, `[portal][teleport]`, `[portal][targets]`, `[portal][material]` | per-view scene culling and recording the child passes into the targets |
@@ -1123,7 +1135,7 @@ row names what is missing and the owner to pick it up in.
 | IBL GPU upload and forward fetch | upload the generated cubemap mips/BRDF LUT to Kaldi resources and bind them in the forward shader instead of the CPU seam | `Lotte/Material/LteEnvironment.*`, `Shaders/lambert.frag.hlsl` |
 | Probe-grid forward binding | the compute fill exists (`ProbeUpdatePass`); the forward shader still reads the constant ambient term rather than a probe storage/texture binding | `Lotte/Material/LteProbeGrid.*`, `GFX/LteProbeUpdate.*`, `Shaders/lambert.frag.hlsl` |
 | Radiance-cascade multi-bounce quality | single-pass probe fill is bounded; cascaded/occlusion-aware update and GPU budget are open | `GFX/LteProbeUpdate.*` |
-| Production ocean | a radix FFT and ocean material integration on top of the small DFT compute seam | `GFX/LteOcean.*`, `Shaders/ocean.comp.hlsl` |
+| Ocean refinement | foam diffusion (`CS_AccumulateFoam`), screen-space reflection and a Sandbox water scene/capture on top of the landed FFT ocean and `WaterPass` | `GFX/LteOcean.*`, `GFX/LteWaterPass.*`, `Shaders/ocean_*.comp.hlsl`, `Shaders/water.*.hlsl` |
 | Decal batching and material binding | CPU clipping/batching and `DecalMeshPass` (one indexed draw per batch) are in; depth-test state, texture-slot binding from materials and multi-decal overlap ordering are open | `GFX/LteDecals.*`, `GFX/LteDecalMeshPass.*`, `Shaders/decal*.hlsl` |
 | Tessellation modules | CPU reference, hull/domain shaders, `TessellationPass` and the `LBP1` patch file are in; a `MeshData` patch section and Sandbox capture smoke test are open | `GFX/LteBezier.*`, `GFX/LteTessellationPass.*`, `GFX/LteMeshFormat.*` |
 | Procedural material GPU texture upload | `ProceduralMaterialTextures` packs the sample buffer into five forward-material images and `ProceduralMaterialCache` reuses identical sets; a general scene-wide material-assignment policy beyond the Sandbox override remains open | `GFX/LteProceduralMaterialTextures.*`, `Sandbox/GltfSceneView.*` |

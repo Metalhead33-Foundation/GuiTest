@@ -199,6 +199,7 @@ The strongest next move is probably not to add every modern GPU concept. It is t
 - [x] Explore and document future thread-safe command recording options.
 - [x] Add low-level transfer and readback commands with POD callback payloads.
 - [x] Add cube maps, 2D texture arrays, multisampled images, resolve commands, storage bindings, and instanced draws as HAL primitives.
+- [x] Array textures take an `IMAGE_USAGE_*` mask on `OpCreateTexture2DArray` (`IMAGE_USAGE_STORAGE` makes the layers compute-writable), and `OpBindStorageImage` binds one array slice (`layer`) or the whole array as a layered view (`layered`) on every backend.
 - [x] Add command-buffer facade helpers for transfer/readback and advanced resource commands.
 - [x] Define Kaldi HAL versioning and backend-reported v1.0 capability limits.
 - [x] Define portable backend status reporting for initialization, unsupported baselines, invalid commands/handles/states, allocation failures, swapchain loss, and shader/pipeline creation failures.

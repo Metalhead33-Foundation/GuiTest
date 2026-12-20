@@ -688,7 +688,7 @@ Kld::HalStatus CommandExecutor::bufferBarrier(const Kld::OpBufferBarrier& op)
 
 Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
-	if (image(op.image) == nullptr) {
+	if (image(op.image) == nullptr && texture(op.image) == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	glMemoryBarrier(barrierBits(op.destinationStages, op.destinationAccess));

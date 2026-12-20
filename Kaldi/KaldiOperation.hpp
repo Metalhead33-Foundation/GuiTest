@@ -563,6 +563,14 @@ struct OpCreateTexture2DArray {
 	uint16_t layers;
 	/** @brief Documents the pixels declaration. */
 	const void* pixels;
+	/**
+	 * @brief `IMAGE_USAGE_*` bitmask; `0` is a sampled-only array.
+	 *
+	 * Transfer usage is added by the backends unconditionally, so `IMAGE_USAGE_SAMPLED` is the
+	 * default meaning and `IMAGE_USAGE_STORAGE` is what makes an array a compute target
+	 * (`OpBindStorageImage` on its layers).
+	 */
+	uint32_t usage;
 };
 /** @brief Uploads a rectangular region into one 2D array texture layer. */
 struct OpUpdateTexture2DArray {
@@ -1327,14 +1335,23 @@ struct OpBindStorageBuffer {
 struct OpBindStorageImage {
 	/** @brief Documents the slot declaration. */
 	uint32_t slot;
-	/** @brief Documents the image declaration. */
+	/** @brief Image or texture handle; an array texture must have STORAGE usage. */
 	HandleId image;
-	/** @brief Documents the mipLevel declaration. */
+	/** @brief Mip level bound (`0` for a compute target). */
 	uint8_t mipLevel;
-	/** @brief Documents the layer declaration. */
+	/** @brief 2D array slice bound when `layered` is false; ignored when it is true. */
 	uint16_t layer;
 	/** @brief Documents the access declaration. */
 	StorageAccess access;
+	/**
+	 * @brief True to bind the whole 2D array as a layered view (`RWTexture2DArray`), false to bind
+	 *        the single 2D slice @ref layer as a `RWTexture2D`.
+	 *
+	 * The slice form writes a 2D array one layer at a time; the layered form is what a kernel
+	 * whose output is declared `RWTexture2DArray` binds. Both are ignored by images that have no
+	 * array layers.
+	 */
+	bool layered;
 };
 
 /** @brief Binds a vertex buffer range. */

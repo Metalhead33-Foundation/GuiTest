@@ -681,14 +681,56 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	VkTextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// An array texture is a texture, not an image: a compute kernel writes it through its
+		// storage usage, so the lookup falls through to the texture table.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	if (object->samples != VK_SAMPLE_COUNT_1_BIT) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "a multisampled image cannot be bound as a storage image");
 	}
-	boundStorageImages_[op.slot] = BoundImage { op.image, op.mipLevel, op.layer, op.access, true };
+	if ((object->usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the image was not created with STORAGE usage");
+	}
+	if (!op.layered && object->imageType == VK_IMAGE_TYPE_2D && op.layer >= object->layers) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the storage image layer is outside the array");
+	}
+	boundStorageImages_[op.slot] =
+		BoundImage { op.image, op.mipLevel, op.layer, op.access, true, op.layered };
 	return Kld::HalOk;
+}
+
+VkImageView CommandExecutor::sliceView(VkTextureObject& object, std::uint8_t mipLevel,
+		std::uint16_t layer)
+{
+	const std::uint32_t key = (std::uint32_t(mipLevel) << 16) | std::uint32_t(layer);
+	for (const auto& entry : object.sliceViews) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	VkImageViewCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	info.image = object.image;
+	info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	info.format = object.format;
+	info.subresourceRange.aspectMask = object.aspect;
+	info.subresourceRange.baseMipLevel = mipLevel;
+	info.subresourceRange.levelCount = 1;
+	info.subresourceRange.baseArrayLayer = std::min<std::uint32_t>(layer,
+		object.layers > 0 ? object.layers - 1 : 0);
+	info.subresourceRange.layerCount = 1;
+	VkImageView view = VK_NULL_HANDLE;
+	if (vkCreateImageView(context_.device(), &info, nullptr, &view) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	object.sliceViews.emplace_back(key, view);
+	return view;
 }
 
 Kld::HalStatus CommandExecutor::bindVertexBuffer(const Kld::OpBindVertexBuffer& op)
@@ -943,9 +985,23 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 						}
 						if (kind == 4 && slotIndex < 32
 						    && boundStorageImages_[slotIndex].valid) {
-							if (VkTextureObject* bound = image(
-								boundStorageImages_[slotIndex].image)) {
-								info.imageView = bound->view;
+							const BoundImage& imageState = boundStorageImages_[slotIndex];
+							VkTextureObject* bound = image(imageState.image);
+							if (bound == nullptr) {
+								bound = texture(imageState.image);
+							}
+							if (bound != nullptr) {
+								// A single slice of a 2D array (or a nonzero mip) needs its own 2D view;
+								// a layered bind uses the array view the texture already owns.
+								if (!imageState.layered
+								    && (bound->layers > 1 || imageState.mipLevel != 0)) {
+									const VkImageView slice = sliceView(*bound,
+										imageState.mipLevel, imageState.layer);
+									info.imageView = slice != VK_NULL_HANDLE ? slice
+										: bound->view;
+								} else {
+									info.imageView = bound->view;
+								}
 							}
 						}
 					}

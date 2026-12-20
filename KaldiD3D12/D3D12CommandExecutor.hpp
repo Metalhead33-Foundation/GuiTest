@@ -127,6 +127,8 @@ struct TextureObject {
 	bool depthTarget = false;
 	/** @brief True when the object can be a storage image. */
 	bool storage = false;
+	/** @brief True when the object was created by `CreateTexture2DArray`. */
+	bool arrayTexture = false;
 	/** @brief True when the texture was created with `ALLOW_UNORDERED_ACCESS`. */
 	bool unorderedAccess = false;
 	/** @brief Tiled (sparse) texture flag. */

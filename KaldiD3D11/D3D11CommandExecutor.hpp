@@ -105,6 +105,12 @@ struct TextureObject {
 	bool threeDimensional = false;
 	/** @brief True when the resource was created as a tiled (sparse) reservation. */
 	bool tiled = false;
+	/** @brief True when the resource was created by `CreateTexture2DArray`. */
+	bool arrayTexture = false;
+	/** @brief True when the object has `IMAGE_USAGE_STORAGE` (an array's UAVs are per layer). */
+	bool storage = false;
+	/** @brief Per-`(layered << 24 | mip << 16 | layer)` UAVs for an array texture. */
+	std::vector<std::pair<std::uint32_t, ID3D11UnorderedAccessView*>> layerUavs;
 };
 
 /** @brief One sampler state. */

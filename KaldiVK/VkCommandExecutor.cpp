@@ -383,6 +383,11 @@ void CommandExecutor::flushDeferred(std::vector<DeferredDestroy>& list) noexcept
 		if (entry.view_ != VK_NULL_HANDLE) {
 			vkDestroyImageView(context_.device(), entry.view_, nullptr);
 		}
+		for (const VkImageView view : entry.views_) {
+			if (view != VK_NULL_HANDLE) {
+				vkDestroyImageView(context_.device(), view, nullptr);
+			}
+		}
 		if (entry.image_ != VK_NULL_HANDLE || entry.imageAllocation_ != VK_NULL_HANDLE) {
 			vmaDestroyImage(memory_.handle(), entry.image_, entry.imageAllocation_);
 		}

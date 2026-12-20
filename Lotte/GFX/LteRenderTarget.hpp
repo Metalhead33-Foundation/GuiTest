@@ -300,6 +300,95 @@ private:
 	Image image_;
 };
 
+/** @brief Everything a storage-array target needs to know at creation time. */
+struct StorageTextureArrayDescription {
+	/** @brief Slice width in texels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Slice height in texels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Array layers; at least one. */
+	std::uint16_t layers = 1;
+	/** @brief Texel format; `RGBA32F` for a field a compute pass writes and a shader reads. */
+	Kld::TextureFormat format = Kld::TextureFormat::RGBA32F;
+	/** @brief Mip levels; one for a compute target that is only written and sampled at level 0. */
+	std::uint8_t mipLevels = 1;
+};
+
+/**
+ * @brief A 2D array texture a compute pass writes and a later pass samples as `Texture2DArray`.
+ *
+ * The array form of `StorageTarget`: created through `ResourceFactory::createTexture2DArray`
+ * with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so @ref bindStorage binds the whole array as
+ * `RWTexture2DArray` (one dispatch writes every layer) and @ref bindStorageLayer binds one slice
+ * as `RWTexture2D`; the same handle is sampled by the next pass with
+ * `BindTexture{..., TextureBindingType::ArrayTexture2D}`.
+ *
+ * @section lte_storage_texture_array_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the create/destroy command | `KldOopDetail::createTexture2DArray` through `ResourceFactory` | a second array proxy |
+ * | the storage binding op | `BindStorageImage` with `layer`/`layered` (Kaldi) | a per-layer texture set |
+ * | the barrier | `recordImageBarrier` on the texture handle | a second barrier path |
+ */
+class MH_LOTTE_API StorageTextureArray {
+public:
+	StorageTextureArray();
+	~StorageTextureArray();
+	StorageTextureArray(const StorageTextureArray&) = delete;
+	StorageTextureArray& operator=(const StorageTextureArray&) = delete;
+	StorageTextureArray(StorageTextureArray&&) noexcept;
+	StorageTextureArray& operator=(StorageTextureArray&&) noexcept;
+
+	/**
+	 * @brief Creates the array texture.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents, layers, format and mip count.
+	 * @throws std::invalid_argument When an extent or the layer count is zero.
+	 */
+	[[nodiscard]] static StorageTextureArray create(ResourceFactory& factory,
+			const StorageTextureArrayDescription& description);
+
+	/** @brief True when the texture handle exists. */
+	[[nodiscard]] bool isValid() const noexcept { return texture_.id() != 0; }
+	/** @brief Slice width in texels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Slice height in texels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief Array layer count. */
+	[[nodiscard]] std::uint16_t layers() const noexcept { return layers_; }
+	/** @brief Texel format. */
+	[[nodiscard]] Kld::TextureFormat format() const noexcept { return format_; }
+	/** @brief The texture handle, for `BindTexture{ArrayTexture2D}` and `recordImageBarrier`. */
+	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return texture_.id(); }
+
+	/**
+	 * @brief Binds the whole array as a layered storage image (`RWTexture2DArray`).
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use; `ReadWrite` for a target read back as well.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void bindStorage(std::uint32_t slot,
+			Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
+	/**
+	 * @brief Binds one 2D slice as a storage image (`RWTexture2D`).
+	 * @param slot Storage-image slot the shader declares.
+	 * @param layer Slice index; must be below @ref layers.
+	 * @param access Access the shader will use.
+	 * @throws std::logic_error When the target is invalid.
+	 * @throws std::invalid_argument When @p layer is outside the array.
+	 */
+	void bindStorageLayer(std::uint32_t slot, std::uint16_t layer,
+			Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
+
+private:
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	std::uint16_t layers_ = 0;
+	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA32F;
+	Lotte::Texture texture_;
+};
+
 /**
  * @brief Records one explicit image dependency (`OpImageBarrier`).
  * @param commands Dispatcher that receives the command.
@@ -330,6 +419,19 @@ MH_LOTTE_API void recordImageBarrier(CommandBuffer& commands, Kld::HandleId imag
  */
 MH_LOTTE_API void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
 		std::uint32_t slot, Kld::StorageAccess access = Kld::StorageAccess::WriteOnly);
+
+/**
+ * @brief Records one compute write binding (`BindStorageImage`) of an array texture.
+ * @param commands Dispatcher that receives the command.
+ * @param image Texture handle; an array needs `IMAGE_USAGE_STORAGE`.
+ * @param slot Storage-image slot the shader declares.
+ * @param layer Slice bound when @p layered is false; ignored when it is true.
+ * @param layered True to bind the whole array as `RWTexture2DArray`, false for `RWTexture2D`.
+ * @param access Access the shader will use.
+ */
+MH_LOTTE_API void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
+		std::uint32_t slot, std::uint16_t layer, bool layered,
+		Kld::StorageAccess access = Kld::StorageAccess::WriteOnly);
 
 } // namespace Gfx
 } // namespace Lotte

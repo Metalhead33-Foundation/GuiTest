@@ -135,6 +135,8 @@ struct VkTextureObject {
 	bool compressed = false;
 	/** @brief True when the image was created with `CUBE_COMPATIBLE`. */
 	bool cube = false;
+	/** @brief Per-`(mip << 16 | layer)` single-slice views created by sliceView. */
+	std::vector<std::pair<std::uint32_t, VkImageView>> sliceViews;
 };
 
 /**
@@ -389,6 +391,7 @@ private:
 		VkImage image_ = VK_NULL_HANDLE;
 		VmaAllocation imageAllocation_ = VK_NULL_HANDLE;
 		VkImageView view_ = VK_NULL_HANDLE;
+		std::vector<VkImageView> views_;
 		VkSampler sampler_ = VK_NULL_HANDLE;
 		VkFramebuffer framebuffer_ = VK_NULL_HANDLE;
 		VkRenderPass renderPass_ = VK_NULL_HANDLE;
@@ -830,7 +833,10 @@ private:
 		std::uint16_t layer = 0;
 		Kld::StorageAccess access = Kld::StorageAccess::ReadOnly;
 		bool valid = false;
+		bool layered = false;
 	};
+	/** @brief Returns (and caches) a 2D view of one mip level and array slice. */
+	VkImageView sliceView(VkTextureObject& object, std::uint8_t mipLevel, std::uint16_t layer);
 	std::vector<VertexBinding> vertexBindings_;
 	IndexBinding indexBinding_;
 	BoundTexture boundTextures_[64] {};

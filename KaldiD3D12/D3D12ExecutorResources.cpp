@@ -669,8 +669,10 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	object.height = op.height;
 	object.layers = op.layers;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
+	object.arrayTexture = true;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	D3D12_HEAP_PROPERTIES heap = heapProps(D3D12_HEAP_TYPE_DEFAULT);
-	D3D12_RESOURCE_DESC desc = textureDesc(object, false, false, false);
+	D3D12_RESOURCE_DESC desc = textureDesc(object, false, false, object.storage);
 	if (FAILED(context_.device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
 							 D3D12_RESOURCE_STATE_COMMON, nullptr,
 							 IID_PPV_ARGS(&object.resource)))) {

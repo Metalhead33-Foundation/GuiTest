@@ -110,6 +110,24 @@ public:
 				const void* pixels = nullptr, TextureCreateOptions options = {});
 
 	/**
+	 * @brief Creates a 2D array texture and records the create command.
+	 * @param format Texel format of @p pixels (and of the array).
+	 * @param width,height Slice extents in texels; both must be non-zero.
+	 * @param layers Number of array layers; must be non-zero.
+	 * @param pixels Optional initial content, `width * height * layers` texels, layer 0 first.
+	 * @param options Mip configuration.
+	 * @param usage `Kld::IMAGE_USAGE_*` bitmask; add `IMAGE_USAGE_STORAGE` to make the array a
+	 *        compute target (`StorageTextureArray` does that for you).
+	 * @return The owning texture proxy; `Texture::update2DArray` uploads one layer.
+	 *
+	 * @warning @p pixels must stay valid until @ref submit() when it is not null.
+	 */
+	Texture createTexture2DArray(Kld::TextureFormat format, std::uint16_t width,
+			std::uint16_t height, std::uint16_t layers, const void* pixels = nullptr,
+			TextureCreateOptions options = {},
+			std::uint32_t usage = Kld::IMAGE_USAGE_SAMPLED);
+
+	/**
 	 * @brief Creates a 3D texture and records the create command.
 	 * @param format Voxel format; `RGBA8U` for a colour lookup table.
 	 * @param width Width in voxels.

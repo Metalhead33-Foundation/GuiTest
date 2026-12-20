@@ -602,16 +602,22 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	GlTextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// An array texture is a texture, not an image: a compute kernel writes it through its
+		// storage usage, so the lookup falls through to the texture table.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	if (object->multisampled) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "a multisampled image cannot be bound as a storage image");
 	}
-	// Kaldi has no "layer is an array slice vs. whole layer" flag; single-layer
-	// binding is the conservative interpretation.
-	glBindImageTexture(op.slot, object->name, op.mipLevel, GL_FALSE, op.layer,
-			   detail::storageAccess(op.access), object->internalFormat);
+	// `layered` binds every layer as one `image2DArray`; the slice form binds layer `op.layer` as
+	// an `image2D`, which is what GL's `glBindImageTexture` layer argument does.
+	glBindImageTexture(op.slot, object->name, op.mipLevel, op.layered ? GL_TRUE : GL_FALSE,
+			   op.layered ? 0u : op.layer, detail::storageAccess(op.access),
+			   object->internalFormat);
 	return Kld::HalOk;
 }
 

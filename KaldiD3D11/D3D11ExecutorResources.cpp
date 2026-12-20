@@ -84,6 +84,10 @@ ID3D11ShaderResourceView* createSrv(ID3D11Device* device, ID3D11Resource* resour
 
 void CommandExecutor::releaseTexture(TextureObject& object) noexcept
 {
+	for (auto& entry : object.layerUavs) {
+		releaseCom(entry.second);
+	}
+	object.layerUavs.clear();
 	releaseCom(object.uav);
 	releaseCom(object.dsv);
 	releaseCom(object.rtv);
@@ -596,8 +600,12 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 		return fail(Kld::HalStatusCode::InvalidCommand, "texture handle is zero or already in use");
 	}
 	const std::uint32_t levels = op.mipLevels > 0 ? op.mipLevels : 1;
-	const Texture2DPlan plan = planTexture2D(op.width, op.height, op.layers, levels, format, false,
-						 false, false, 1);
+	const bool storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
+	Texture2DPlan plan = planTexture2D(op.width, op.height, op.layers, levels, format, false,
+					   false, false, 1);
+	if (storage) {
+		plan.desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+	}
 	TextureObject object;
 	object.format = format;
 	object.euphemyFormat = op.format;
@@ -605,23 +613,23 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	object.height = op.height;
 	object.layers = op.layers;
 	object.levels = levels;
+	object.arrayTexture = true;
+	object.storage = storage;
 	ID3D11Texture2D* texture2D = nullptr;
 	if (FAILED(context_.device()->CreateTexture2D(&plan.desc, nullptr, &texture2D))) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "CreateTexture2D (array) failed");
 	}
 	object.resource = texture2D;
+	// Every array gets an explicit 2D-array shader-resource view: a `Texture2DArray` shader
+	// binding needs the array view dimension even when the array has a single layer.
 	D3D11_SHADER_RESOURCE_VIEW_DESC view {};
 	view.Format = format;
-	if (op.layers > 1) {
-		view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-		view.Texture2DArray.MostDetailedMip = 0;
-		view.Texture2DArray.MipLevels = levels;
-		view.Texture2DArray.FirstArraySlice = 0;
-		view.Texture2DArray.ArraySize = op.layers;
-		object.srv = createSrv(context_.device(), object.resource, &view);
-	} else {
-		object.srv = createSrv(context_.device(), object.resource, nullptr);
-	}
+	view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+	view.Texture2DArray.MostDetailedMip = 0;
+	view.Texture2DArray.MipLevels = levels;
+	view.Texture2DArray.FirstArraySlice = 0;
+	view.Texture2DArray.ArraySize = op.layers;
+	object.srv = createSrv(context_.device(), object.resource, &view);
 	if (op.pixels != nullptr) {
 		context_.deviceContext()->UpdateSubresource(object.resource, 0, nullptr, op.pixels,
 							op.width * 4u, op.width * op.height * 4u);

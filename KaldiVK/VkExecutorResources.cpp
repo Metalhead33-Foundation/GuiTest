@@ -80,6 +80,11 @@ std::uint32_t alignUp(std::uint32_t value, std::uint32_t alignment) noexcept
 /** @brief Destroys the Vulkan objects of a partially or fully built image. */
 void destroyImageObjects(VmaAllocator allocator, VkDevice device, VkTextureObject& object) noexcept
 {
+	for (const auto& entry : object.sliceViews) {
+		if (entry.second != VK_NULL_HANDLE) {
+			vkDestroyImageView(device, entry.second, nullptr);
+		}
+	}
 	if (object.view != VK_NULL_HANDLE) {
 		vkDestroyImageView(device, object.view, nullptr);
 	}
@@ -1138,7 +1143,9 @@ Kld::HalStatus CommandExecutor::createTexture2DArray(const Kld::OpCreateTexture2
 	object.height = op.height;
 	object.layers = op.layers;
 	object.levels = op.mipLevels > 0 ? op.mipLevels : 1;
-	Kld::HalStatus status = createImageStorage(object, VK_IMAGE_USAGE_SAMPLED_BIT);
+	const VkImageUsageFlags extraUsage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0
+		? VkImageUsageFlags(VK_IMAGE_USAGE_STORAGE_BIT) : VkImageUsageFlags(0);
+	Kld::HalStatus status = createImageStorage(object, VK_IMAGE_USAGE_SAMPLED_BIT | extraUsage);
 	if (!status.ok()) {
 		return status;
 	}
@@ -1170,6 +1177,9 @@ Kld::HalStatus CommandExecutor::destroyTexture(const Kld::OpDestroy& op)
 	}
 	DeferredDestroy deferred {};
 	deferred.view_ = found->second.view;
+	for (const auto& entry : found->second.sliceViews) {
+		deferred.views_.push_back(entry.second);
+	}
 	deferred.image_ = found->second.image;
 	deferred.imageAllocation_ = found->second.allocation;
 	defer(deferred);

@@ -42,6 +42,19 @@ Texture ResourceFactory::createTexture2D(Kld::TextureFormat format, std::uint16_
 			width, height, pixels);
 }
 
+Texture ResourceFactory::createTexture2DArray(Kld::TextureFormat format, std::uint16_t width,
+					std::uint16_t height, std::uint16_t layers, const void* pixels,
+					TextureCreateOptions options, std::uint32_t usage)
+{
+	requireTextureExtents(width, height);
+	if (layers == 0) {
+		throw std::invalid_argument("ResourceFactory: a texture array needs at least one layer");
+	}
+	return KldOopDetail::createTexture2DArray(*commands_, format,
+			std::max<std::uint8_t>(1, options.mipLevels), options.generateMipmaps, width, height,
+			layers, pixels, usage);
+}
+
 Texture ResourceFactory::createTexture3D(Kld::TextureFormat format, std::uint16_t width,
 					 std::uint16_t height, std::uint16_t depth,
 					 const void* pixels, TextureCreateOptions options)

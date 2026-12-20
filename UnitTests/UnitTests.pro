@@ -467,6 +467,7 @@ SOURCES += \
     tests/graphics/AutoExposureTests.cpp \
     tests/graphics/ShellTests.cpp \
     tests/graphics/GrassTests.cpp \
+    tests/graphics/OceanTests.cpp \
     tests/graphics/materials/MaterialSeamTests.cpp \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \
@@ -487,6 +488,7 @@ SOURCES += \
     tests/gui/core/CursorTests.cpp \
     tests/meta/DocumentationTests.cpp \
     tests/elvavena/ElvavenaUtilTests.cpp \
+    tests/elvavena/ElvFftTests.cpp \
     tests/elvavena/FixedPointStringTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \

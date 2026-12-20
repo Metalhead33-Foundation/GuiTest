@@ -82,6 +82,7 @@ SOURCES += \
     GFX/LteAutoExposure.cpp \
     GFX/LteShellPass.cpp \
     GFX/LteGrass.cpp \
+    GFX/LteWaterPass.cpp \
     GFX/LteMotionBlurPass.cpp \
     GFX/LteParticles.cpp \
     GFX/LteGpuCulling.cpp \
@@ -259,6 +260,7 @@ HEADERS += \
     GFX/LteAutoExposure.hpp \
     GFX/LteShellPass.hpp \
     GFX/LteGrass.hpp \
+    GFX/LteWaterPass.hpp \
     GFX/LteMotionBlurPass.hpp \
     GFX/LteParticles.hpp \
     GFX/LteLod.hpp \
@@ -373,6 +375,7 @@ HEADERS += \
     Material/LteShading.hpp \
     Material/LteMaterialSurface.hpp \
     Material/LteShell.hpp \
+    Material/LteWater.hpp \
     Material/LteTransmission.hpp \
     Material/LteLighting.hpp \
     Material/LteLtc.hpp \

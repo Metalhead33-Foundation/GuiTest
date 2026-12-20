@@ -306,3 +306,43 @@ TEST_CASE("The render-pass scope brackets exactly once", "[kaldi][facade]")
 	CHECK(ops[0].opcode == Kld::Opcode::BeginRenderPass);
 	CHECK(ops[1].opcode == Kld::Opcode::EndRenderPass);
 }
+
+TEST_CASE("Array textures record their usage and their layer-aware storage bindings",
+		  "[kaldi][facade][array]")
+{
+	Kld::CommandDispatcher<> dispatcher;
+	const std::uint32_t usage = Kld::IMAGE_USAGE_SAMPLED | Kld::IMAGE_USAGE_STORAGE;
+	auto texture = Kld::OopFacade::createTexture2DArray(dispatcher, Kld::TextureFormat::RGBA32F, 1,
+		false, 16, 16, 4, nullptr, usage);
+	const Kld::HandleId id = texture.id();
+	dispatcher.getCommandBuffer().swapBuffers();
+	std::vector<Kld::GfxOp> ops = readBufferOf(dispatcher);
+	REQUIRE(ops.size() == 1);
+	CHECK(ops[0].opcode == Kld::Opcode::CreateTexture2DArray);
+	CHECK(ops[0].opt.opCreateTexture2DArray.id == id);
+	CHECK(ops[0].opt.opCreateTexture2DArray.width == 16);
+	CHECK(ops[0].opt.opCreateTexture2DArray.height == 16);
+	CHECK(ops[0].opt.opCreateTexture2DArray.layers == 4);
+	CHECK(ops[0].opt.opCreateTexture2DArray.usage == usage);
+
+	const float pixels[4] { 1.0f, 2.0f, 3.0f, 4.0f };
+	texture.update2DArray(Kld::TextureFormat::RGBA32F, 0, 2, 0, 0, 1, 1, pixels);
+	texture.bindStorage(0, 0, 0, Kld::StorageAccess::ReadWrite, true);
+	texture.bindStorage(1, 0, 3, Kld::StorageAccess::WriteOnly, false);
+	texture.bind(0, Kld::TextureBindingType::ArrayTexture2D);
+	dispatcher.getCommandBuffer().swapBuffers();
+	ops = readBufferOf(dispatcher);
+	REQUIRE(ops.size() == 4);
+	CHECK(ops[0].opcode == Kld::Opcode::UpdateTexture2DArray);
+	CHECK(ops[0].opt.opUpdateTexture2DArray.layer == 2);
+	CHECK(ops[0].opt.opUpdateTexture2DArray.pixels == pixels);
+	CHECK(ops[1].opcode == Kld::Opcode::BindStorageImage);
+	CHECK(ops[1].opt.opBindStorageImage.image == id);
+	CHECK(ops[1].opt.opBindStorageImage.layered);
+	CHECK(ops[1].opt.opBindStorageImage.layer == 0u);
+	CHECK(ops[2].opcode == Kld::Opcode::BindStorageImage);
+	CHECK(ops[2].opt.opBindStorageImage.layered == false);
+	CHECK(ops[2].opt.opBindStorageImage.layer == 3u);
+	CHECK(ops[3].opcode == Kld::Opcode::BindTexture);
+	CHECK(ops[3].opt.opBindTexture.type == Kld::TextureBindingType::ArrayTexture2D);
+}

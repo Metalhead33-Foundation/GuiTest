@@ -422,6 +422,7 @@ OOP_DETAIL_HEADER struct oop_detail {
 		inline void blitTo(HandleId destination, uint16_t sourceX, uint16_t sourceY, uint16_t destinationX, uint16_t destinationY, uint16_t width, uint16_t height) const { owner->push({ Opcode::BlitTexture2D, { .opBlitTexture2D = { resourceId, destination, sourceX, sourceY, destinationX, destinationY, width, height } } }); }
 		inline void generateMipmaps() const { owner->push({ Opcode::GenerateTextureMipmaps, { .opGenerateTextureMipmaps = { resourceId } } }); }
 		inline void bind(uint32_t slot, TextureBindingType type) const { owner->push({ Opcode::BindTexture, { .opBindTexture = { slot, resourceId, type } } }); }
+		inline void bindStorage(uint32_t slot, uint8_t mipLevel, uint16_t layer, StorageAccess access, bool layered = false) const { owner->push({ Opcode::BindStorageImage, { .opBindStorageImage = { slot, resourceId, mipLevel, layer, access, layered } } }); }
 		inline void transition(ResourceState oldState, ResourceState newState, uint32_t sourceStages, uint32_t destinationStages) const { owner->push({ Opcode::TransitionResource, { .opTransitionResource = { resourceId, ResourceKind::Texture, oldState, newState, sourceStages, destinationStages } } }); }
 	};
 
@@ -454,7 +455,7 @@ OOP_DETAIL_HEADER struct oop_detail {
 		inline void copyFromBuffer(HandleId sourceBuffer, uint32_t bufferOffset, uint32_t bufferRowPitch, uint8_t mipLevel, uint16_t layer, uint16_t x, uint16_t y, uint16_t width, uint16_t height) const { owner->push({ Opcode::CopyBufferToImage2D, { .opCopyBufferToImage2D = { sourceBuffer, resourceId, bufferOffset, bufferRowPitch, mipLevel, layer, x, y, width, height } } }); }
 		inline void copyToBuffer(HandleId destinationBuffer, uint32_t bufferOffset, uint32_t bufferRowPitch, uint8_t mipLevel, uint16_t layer, uint16_t x, uint16_t y, uint16_t width, uint16_t height) const { owner->push({ Opcode::CopyImage2DToBuffer, { .opCopyImage2DToBuffer = { resourceId, destinationBuffer, bufferOffset, bufferRowPitch, mipLevel, layer, x, y, width, height } } }); }
 		inline void read2D(uint8_t mipLevel, uint16_t layer, uint16_t x, uint16_t y, uint16_t width, uint16_t height, ImageReadbackCallback callback, void* userData) const { owner->push({ Opcode::ReadImage2D, { .opReadImage2D = { resourceId, mipLevel, layer, x, y, width, height, callback, userData } } }); }
-		inline void bindStorage(uint32_t slot, uint8_t mipLevel, uint16_t layer, StorageAccess access) const { owner->push({ Opcode::BindStorageImage, { .opBindStorageImage = { slot, resourceId, mipLevel, layer, access } } }); }
+		inline void bindStorage(uint32_t slot, uint8_t mipLevel, uint16_t layer, StorageAccess access, bool layered = false) const { owner->push({ Opcode::BindStorageImage, { .opBindStorageImage = { slot, resourceId, mipLevel, layer, access, layered } } }); }
 		inline void barrier(const OpImageBarrier& barrier) const { owner->push({ Opcode::ImageBarrier, { .opImageBarrier = barrier } }); }
 		inline void transition(ResourceState oldState, ResourceState newState, uint32_t sourceStages, uint32_t destinationStages) const { owner->push({ Opcode::TransitionResource, { .opTransitionResource = { resourceId, ResourceKind::Image, oldState, newState, sourceStages, destinationStages } } }); }
 	};
@@ -730,9 +731,9 @@ OOP_DETAIL_HEADER struct oop_detail {
 		d.push({ Opcode::CreateTextureCube, { .opCreateTextureCube = { id, format, mipLevels, generateMipmaps, size } } });
 		return Texture(id, &d);
 	}
-	static inline Texture createTexture2DArray(Dispatcher& d, TextureFormat format, uint8_t mipLevels, bool generateMipmaps, uint16_t width, uint16_t height, uint16_t layers, const void* pixels = nullptr) {
+	static inline Texture createTexture2DArray(Dispatcher& d, TextureFormat format, uint8_t mipLevels, bool generateMipmaps, uint16_t width, uint16_t height, uint16_t layers, const void* pixels = nullptr, uint32_t usage = 0) {
 		const HandleId id = d.acquireId(ResourceHandleKind::Texture);
-		d.push({ Opcode::CreateTexture2DArray, { .opCreateTexture2DArray = { id, format, mipLevels, generateMipmaps, width, height, layers, pixels } } });
+		d.push({ Opcode::CreateTexture2DArray, { .opCreateTexture2DArray = { id, format, mipLevels, generateMipmaps, width, height, layers, pixels, usage } } });
 		return Texture(id, &d);
 	}
 	static inline Image createImage2D(Dispatcher& d, TextureFormat format, uint16_t width, uint16_t height, uint8_t mipLevels, uint32_t usage) {

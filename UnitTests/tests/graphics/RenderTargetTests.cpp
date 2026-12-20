@@ -286,3 +286,70 @@ TEST_CASE("A storage target records its image and an explicit image barrier", "[
 	CHECK_FALSE(empty.isValid());
 	CHECK_THROWS(empty.bindStorage(0));
 }
+
+TEST_CASE("A storage array records its layers, its layered bind and its slice bind",
+		  "[rendertarget][array]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::StorageTextureArray::create(factory,
+		Lotte::Gfx::StorageTextureArrayDescription {}));
+	Lotte::Gfx::StorageTextureArrayDescription emptyLayers;
+	emptyLayers.width = 8;
+	emptyLayers.height = 8;
+	emptyLayers.layers = 0;
+	CHECK_THROWS(Lotte::Gfx::StorageTextureArray::create(factory, emptyLayers));
+
+	Lotte::Gfx::StorageTextureArrayDescription description;
+	description.width = 16;
+	description.height = 8;
+	description.layers = 4;
+	Lotte::Gfx::StorageTextureArray array =
+		Lotte::Gfx::StorageTextureArray::create(factory, description);
+	REQUIRE(array.isValid());
+	CHECK(array.width() == 16);
+	CHECK(array.height() == 8);
+	CHECK(array.layers() == 4);
+	CHECK(array.format() == Kld::TextureFormat::RGBA32F);
+	CHECK(array.imageHandle() != 0);
+
+	array.bindStorage(0, Kld::StorageAccess::ReadWrite);
+	array.bindStorageLayer(1, 2, Kld::StorageAccess::WriteOnly);
+	CHECK_THROWS(array.bindStorageLayer(1, 4));
+	Lotte::Gfx::recordBindStorageImage(commands, array.imageHandle(), 2, 0, true,
+		Kld::StorageAccess::WriteOnly);
+	Lotte::Gfx::recordImageBarrier(commands, array.imageHandle(),
+		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER, Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateTexture2DArray) == 1u);
+	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateTexture2DArray);
+	REQUIRE(create != nullptr);
+	CHECK(create->opt.opCreateTexture2DArray.layers == 4);
+	CHECK((create->opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((create->opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+
+	std::vector<Kld::GfxOp> binds;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindStorageImage) {
+			binds.push_back(op);
+		}
+	}
+	REQUIRE(binds.size() == 3u);
+	// The whole-array bind is layered; the slice bind names layer 2 and is not layered.
+	CHECK(binds[0].opt.opBindStorageImage.slot == 0u);
+	CHECK(binds[0].opt.opBindStorageImage.layered);
+	CHECK(binds[0].opt.opBindStorageImage.access == Kld::StorageAccess::ReadWrite);
+	CHECK(binds[1].opt.opBindStorageImage.slot == 1u);
+	CHECK(binds[1].opt.opBindStorageImage.layered == false);
+	CHECK(binds[1].opt.opBindStorageImage.layer == 2u);
+	CHECK(binds[2].opt.opBindStorageImage.slot == 2u);
+	CHECK(binds[2].opt.opBindStorageImage.layered);
+
+	Lotte::Gfx::StorageTextureArray invalid;
+	CHECK_FALSE(invalid.isValid());
+	CHECK_THROWS(invalid.bindStorage(0));
+	CHECK_THROWS(invalid.bindStorageLayer(0, 0));
+}

@@ -627,13 +627,30 @@ Kld::HalStatus CommandExecutor::bindTexture(const Kld::OpBindTexture& op)
 	if (handle.ptr == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "no sampled texture descriptor available");
 	}
-	if (object->cube) {
+	if (op.type == Kld::TextureBindingType::ArrayTexture2D && !object->arrayTexture) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "the texture was not created as a 2D array");
+	}
+	if (object->arrayTexture && op.type != Kld::TextureBindingType::ArrayTexture2D) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "a 2D array texture must be bound as ArrayTexture2D");
+	}
+	if (object->cube || object->arrayTexture) {
 		D3D12_SHADER_RESOURCE_VIEW_DESC view {};
 		view.Format = object->format;
-		view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
 		view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-		view.TextureCube.MostDetailedMip = 0;
-		view.TextureCube.MipLevels = object->levels;
+		if (object->cube) {
+			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+			view.TextureCube.MostDetailedMip = 0;
+			view.TextureCube.MipLevels = object->levels;
+		} else {
+			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+			view.Texture2DArray.MostDetailedMip = 0;
+			view.Texture2DArray.MipLevels = object->levels;
+			view.Texture2DArray.FirstArraySlice = 0;
+			view.Texture2DArray.ArraySize = object->layers;
+			view.Texture2DArray.PlaneSlice = 0;
+		}
 		context_.device()->CreateShaderResourceView(object->resource, &view, handle);
 	} else {
 		context_.device()->CreateShaderResourceView(object->resource, nullptr, handle);
@@ -731,6 +748,11 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	TextureObject* object = image(op.image);
 	if (object == nullptr) {
+		// An array texture is a texture, not an image: a compute kernel writes it through its
+		// storage usage, so the lookup falls through to the texture table.
+		object = texture(op.image);
+	}
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
 	if (!object->storage) {
@@ -747,9 +769,19 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	D3D12_UNORDERED_ACCESS_VIEW_DESC view {};
 	view.Format = object->format;
-	view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-	view.Texture2D.MipSlice = op.mipLevel;
-	view.Texture2D.PlaneSlice = 0;
+	if (object->arrayTexture) {
+		view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+		view.Texture2DArray.MipSlice = op.mipLevel;
+		view.Texture2DArray.FirstArraySlice = op.layered ? 0u
+			: std::min<std::uint32_t>(op.layer,
+				object->layers > 0 ? object->layers - 1 : 0);
+		view.Texture2DArray.ArraySize = op.layered ? object->layers : 1u;
+		view.Texture2DArray.PlaneSlice = 0;
+	} else {
+		view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		view.Texture2D.MipSlice = op.mipLevel;
+		view.Texture2D.PlaneSlice = 0;
+	}
 	context_.device()->CreateUnorderedAccessView(object->resource, nullptr, &view, handle);
 	return Kld::HalOk;
 }

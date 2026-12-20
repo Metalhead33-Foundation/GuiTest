@@ -194,6 +194,50 @@ void StorageTarget::bindStorage(std::uint32_t slot, Kld::StorageAccess access) c
 	image_.bindStorage(slot, 0, 0, access);
 }
 
+StorageTextureArray::StorageTextureArray() = default;
+StorageTextureArray::~StorageTextureArray() = default;
+StorageTextureArray::StorageTextureArray(StorageTextureArray&&) noexcept = default;
+StorageTextureArray& StorageTextureArray::operator=(StorageTextureArray&&) noexcept = default;
+
+StorageTextureArray StorageTextureArray::create(ResourceFactory& factory,
+		const StorageTextureArrayDescription& description)
+{
+	if (description.width == 0 || description.height == 0 || description.layers == 0) {
+		throw std::invalid_argument("StorageTextureArray: zero extents or layers");
+	}
+	StorageTextureArray target;
+	target.width_ = description.width;
+	target.height_ = description.height;
+	target.layers_ = description.layers;
+	target.format_ = description.format;
+	TextureCreateOptions options;
+	options.mipLevels = description.mipLevels;
+	target.texture_ = factory.createTexture2DArray(description.format, description.width,
+			description.height, description.layers, nullptr, options,
+			std::uint32_t(Kld::IMAGE_USAGE_STORAGE) | std::uint32_t(Kld::IMAGE_USAGE_SAMPLED));
+	return target;
+}
+
+void StorageTextureArray::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTextureArray: the target is invalid");
+	}
+	texture_.bindStorage(slot, 0, 0, access, true);
+}
+
+void StorageTextureArray::bindStorageLayer(std::uint32_t slot, std::uint16_t layer,
+		Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTextureArray: the target is invalid");
+	}
+	if (layer >= layers_) {
+		throw std::invalid_argument("StorageTextureArray: the layer is outside the array");
+	}
+	texture_.bindStorage(slot, 0, layer, access, false);
+}
+
 void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
 		Kld::ResourceState oldState, Kld::ResourceState newState,
 		std::uint32_t sourceStages, std::uint32_t destinationStages,
@@ -214,7 +258,14 @@ void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
 		std::uint32_t slot, Kld::StorageAccess access)
 {
 	commands.push({ Kld::Opcode::BindStorageImage,
-		{ .opBindStorageImage = { slot, image, 0, 0, access } } });
+		{ .opBindStorageImage = { slot, image, 0, 0, access, false } } });
+}
+
+void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image, std::uint32_t slot,
+		std::uint16_t layer, bool layered, Kld::StorageAccess access)
+{
+	commands.push({ Kld::Opcode::BindStorageImage,
+		{ .opBindStorageImage = { slot, image, 0, layer, access, layered } } });
 }
 
 } // namespace Gfx
