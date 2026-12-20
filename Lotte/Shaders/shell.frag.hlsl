@@ -52,28 +52,11 @@ float4 main(VsOutput input) : SV_Target {
     const float3 albedo = saturate(srgbToLinear(baseSample.rgb) * surface.baseColour.rgb);
     const float metallic = saturate(surface.surfaceParameters.x);
     const float roughness = saturate(surface.surfaceParameters.y);
-    const float3 n = normalize(input.normal);
-    const float3 l = normalize(lightDirection.xyz);
-    const float3 v = normalize(cameraPosition.xyz - input.worldPosition);
-    const float3 h = normalize(v + l);
-    const float nDotL = saturate(dot(n, l));
-    const float nDotV = saturate(dot(n, v));
-    const float nDotH = saturate(dot(n, h));
-    const float vDotH = saturate(dot(v, h));
-    const float alpha = ggxAlpha(roughness);
-    const float3 f0 = lerp(float3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
-
-    // Direct light: `(diffuse + specular) * (N·L * lightColour)` of `shadePbr`, with no shadow map.
-    float3 direct = float3(0.0, 0.0, 0.0);
-    if (nDotL > 0.0 && nDotV > 0.0) {
-        const float3 f = fresnelSchlick(vDotH, f0);
-        const float3 specular = f * (distributionGgx(nDotH, alpha)
-            * visibilitySmithGgx(nDotV, nDotL, alpha));
-        const float3 diffuse = (float3(1.0, 1.0, 1.0) - f) * (1.0 - metallic) * albedo * kPiInverse;
-        direct = (diffuse + specular) * (nDotL * lightColour.rgb);
-    }
-    // Ambient: `albedo * (1 - metallic) * ambient` scaled by the shell AO (`shellShade`).
+    // The radiance is `Material::shadePbr`'s one-sun core (`shadeDirectionalPbr`, shared with
+    // `grass.frag`): direct light plus the ambient term scaled by the shell AO (`shellShade`).
     const float ambientOcclusion = shellAmbientOcclusion(input.shellLayer, layerCount);
-    const float3 ambientRadiance = albedo * (1.0 - metallic) * ambient.rgb * ambientOcclusion;
-    return float4(direct + ambientRadiance, 1.0);
+    const float3 radiance = shadeDirectionalPbr(albedo, metallic, roughness, input.normal,
+        cameraPosition.xyz - input.worldPosition, lightDirection.xyz, lightColour.rgb, ambient.rgb,
+        ambientOcclusion);
+    return float4(radiance, 1.0);
 }

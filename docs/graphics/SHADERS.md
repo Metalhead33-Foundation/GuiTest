@@ -66,11 +66,19 @@ The consequences that matter when authoring a shader:
   use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
   functions shared by `lambert.frag` and the shell `shell.frag`), `procedural_noise.hlsl` (the
   cell hash and `procInterleavedGradientNoise` the forward, grading and shell stages use), and
-  `shell_common.hlsl` (`ShellConstants` plus the shell layer/coverage/AO formulas). The only
-  non-compute stages are the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned,
-  shadow, decal, occluder, bezier and particle pairs, `gui.*`, `text.*`) and the shell pair
-  (`shell.vert`/`shell.frag`, draw attributes at locations 0..2 plus a per-instance attribute at
-  location 3). The compute module writes its
+  `shell_common.hlsl` (`ShellConstants` plus the shell layer/coverage/AO formulas),
+  `clip_volume.hlsl` (`procClipBoxVisible`, the GPU twin of `Elv::Util::clipBoxVisible`, shared
+  by `gpu_cull.comp`), `frame_constants.hlsl` (the `FrameUniforms` block, included by
+  `shell_common.hlsl` and the grass stages) and `grass_common.hlsl` (`GrassInstance`,
+  `GrassConstants`, used by `grass.vert`/`grass.frag`). `pbr_shading.hlsl` also owns
+  `shadeDirectionalPbr` - the one-sun core of `Material::shadePbr` that `shell.frag` and
+  `grass.frag` share. The only non-compute stages are the geometry/UI ones
+  (`lambert.vert`/`lambert.frag`, the skinned, shadow, decal, occluder, bezier and particle
+  pairs, `gui.*`, `text.*`), the shell pair (`shell.vert`/`shell.frag`, draw attributes at
+  locations 0..2 plus a per-instance attribute at location 3) and the grass pair
+  (`grass.vert`/`grass.frag`, blade mesh channels at locations 0..2, instanced over the
+  `grass_scatter.comp` storage buffer with the `GpuCullPass` visibility buffer). The compute
+  module writes its
   destination through a storage image in **set 4**
   (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) and dispatches an 8 x 8 grid; there is no
   `grade.fullscreen` vertex stage left. The old fullscreen triangle's attribute `uv` at memory

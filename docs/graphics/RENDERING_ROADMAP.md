@@ -658,14 +658,38 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   texture change; the 3D equivalent is per-material and per-mesh merges, which is a *content
   pipeline* task (`.lmesh` stores one vertex/index pair per mesh with submeshes) more than a
   renderer task. Merging draw calls by material is the first win and needs no new vocabulary.
-- **GPU-driven draws** - *Planned (tier 6); named, not placed (§10).* Indirect draws exist in
-  the HAL
-  (`OpDrawIndexedIndirect`) and the culler already produces per-object decisions on the CPU.
-  The GPU-driven version is a compute pass that writes the argument buffer, so it waits for
-  tier 5's buffers to exist and for the culler's output to be uploaded rather than consumed.
-- **LOD** - *Planned (tier 6); the selection seam is placed (§10) as `screenSpaceError` and
-  `selectLod`, both keyed on the projected size of a mesh's bounding sphere, and the chain
-  producer is still open.* The visible problem is the same one mipmapping solved for textures:
+- **GPU-driven draws** - *Vote landed (tier 6); compaction open.* Indirect draws exist in the
+  HAL (`OpDrawIndexedIndirect`), and `GpuCullPass` (`GFX/LteGpuCulling.hpp`) now performs the
+  compute vote: `gpu_cull.comp.hlsl` uses the shared `procClipBoxVisible` rule
+  (`clip_volume.hlsl`, the GPU twin of `Elv::Util::clipBoxVisible` in `ElvFrustum.hpp`) with an
+  optional NDC margin (`CullOptions::ndcMargin`, `0.2` -> `-1.2..1.2`) and an optional
+  box-to-camera distance limit, writes the visibility list and one
+  `DrawIndexedIndirectCommand` per instance, and `recordDraw` emits the indirect draw. The CPU
+  twin `cullInstances(viewProjection, camera, instances, CullOptions)` applies the same rules
+  through `clipBoxVisible`/`squaredDistance` and matches it (`[culling][gpu]`). Local instance
+  base addressing is still missing on the Vulkan 1.0 baseline (`firstInstance` is not available),
+  so a GPU-driven *multi-instance* draw is either one command over a compacted index list or a
+  vertex-stage visibility test - the grass draw below takes the second; the compaction shader is
+  the recorded follow-up.
+- **Chunked grass field** - *Done (tier 6).* `GFX/LteGrass.hpp/.cpp` is the §5.8 content
+  producer: `GrassFieldSettings`, the 32-byte `GrassInstance`, the grid-ordered `GrassChunk`
+  table with `Elv::Util::Aabb` bounds, the deterministic CPU scatter
+  (`initialiseGrassField`, `EuphNoise` gradient jitter + `cellRandom2D` hash, height maps through
+  `Elv::Util::bilinearSample`), `grassChunkIndex`/`buildGrassChunks`,
+  `grassChunkCullInstances`/`cullGrassInstances` (the `GpuCullPass` vote with the margin and the
+  distance limit), `grassLodForDistance`/`grassLodChain` (`screenSpaceError`, `LodChain`,
+  `LodSelector` hysteresis), `grassWindOffset` (root pinned, scrolling `latticeGradient2D`
+  field) and the blade/quad mesh builders. The GPU path is `GrassScatterPass`
+  (`grass_scatter.comp.hlsl`), the chunk vote through `GpuCullPass`, and `GrassDraw`
+  (`grass.vert.hlsl`/`grass.frag.hlsl`): one instanced draw per LOD mesh over the whole scatter
+  buffer, with the vertex stage collapsing hidden chunks and the other LOD's distance half and the
+  fragment stage using `shadeDirectionalPbr` (`pbr_shading.hlsl`) plus hashed alpha. Pinned by
+  `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`,
+  `[grass][pass]`.
+- **LOD** - *Selection seam and a content producer landed (tier 6); the mesh generator is still
+  open.* `screenSpaceError` and `selectLod` are keyed on the projected size of a mesh's bounding
+  sphere, `LodChain`/`LodSelector` add hysteresis/debounce and `GrassDraw` is the first consumer
+  (`grassLodForDistance` for the shader predicate, `grassLodChain` for the selector). The visible problem is the same one mipmapping solved for textures:
   as the camera recedes (especially at a small window), subpixel triangles, normal and
   specular detail break into fizzing geometry instead of resolving to a stable silhouette. MSAA
   only affects edge coverage and TAA only temporally reuses shading; neither replaces a lower
@@ -1066,11 +1090,12 @@ reason.
 | HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass`, optional `WboitPass`/`DofPass`/`BokehDofPass`/`AutoExposurePass`/`MotionBlurPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]` | 10-bit output (no 10-bit format enumerator; unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
 | auto exposure (§5.7) | `ExposureSettings`, `luminanceBin`, `buildExposureHistogram`, `weightedLogAverageLuminance`, `adaptExposure`, `exposureForLuminance` (`GFX/LteAutoExposure.hpp`), `Gfx::AutoExposurePass` (`exposure_histogram.comp`, `exposure_adapt.comp`), optional in `HdrChain`, `ColorGradingPass` exposure slot | `[exposure]`, `[postchain][exposure]` | GPU readback of the 1x1 state for a HUD/eye-adaptation readout; the exposure remains a `GradeSettings` multiplier at the composite |
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `bokehKernelOffsets`/`bokehFill`/`bokehGatherPixel`/`bokehDofImage`/`BokehDofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes and the near/far bokeh gather are landed |
-| instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
-| LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`), abstract `LodChain`/`LodSelector` (`GFX/LteLod.hpp`) with hysteresis/debounce and shadow-bias hook | `[instancing][lod]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides |
+| instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`); `Kld::VertexStepMode::Instance` + `VertexDescriptor::instanceStride` (`KldVertexFormat.hpp`), `VertexLayoutBuilder::withInstance` (`LteVertexFormat.hpp`) | `[instancing]`, `[vertexformat]`, `[format][vulkan]` | the per-instance SSBO binding and the instanced draw; the per-instance vertex stream is used by `ShellPass` and `GrassDraw` |
+| LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`), abstract `LodChain`/`LodSelector` (`GFX/LteLod.hpp`) with hysteresis/debounce and shadow-bias hook, `grassLodForDistance`/`grassLodChain` (`GFX/LteGrass.hpp`) | `[instancing][lod]`, `[grass][lod]`, `[grass][mesh]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides |
 | 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`); Sandbox `GltfSceneView::pick` reports the nearest primitive bound hit | `[ray][picking]` | no selection outline; the pick seam is complete |
 | large worlds (§5.8) | `FloatingOrigin`, `floatingOrigin` (`GFX/LteInstancing.hpp`), `FrameUniforms::worldOrigin` re-added in forward/skinned shaders, `ShadowPass::setWorldOrigin` | `[instancing][largeworld]`, `[world][large]` | uploading local-space geometry and a production scene origin manager; the shader/block seam is landed |
-| GPU-driven draws (§5.8) | `cullInstances` + `GpuCullPass` (`LteGpuCulling.hpp`): HLSL `gpu_cull.comp.hlsl` writes `DrawIndexedIndirectCommand` records, `recordDraw` emits the indirect draw | `[culling][gpu]` | a production instance-scene binding and multi-draw argument packing |
+| GPU-driven draws (§5.8) | `cullInstances` + `GpuCullPass` (`LteGpuCulling.hpp`): HLSL `gpu_cull.comp.hlsl` (`procClipBoxVisible` in `clip_volume.hlsl`) writes `DrawIndexedIndirectCommand` records, `recordDraw` emits the indirect draw; `CullOptions` (NDC margin, distance limit) extended from the clip-space vote, CPU twin `cullInstances(viewProjection, camera, ..., options)` | `[culling][gpu]`, `[elvavena][frustum]` | compacting cull (vote/scan/compact + `InterlockedAdd` args): Vulkan 1.0 has no base-instance draw, so multi-instance GPU draws need either a compacted index list or a vertex-stage visibility test |
+| chunked grass field (§5.8) | `GrassFieldSettings`, `GrassInstance`, `GrassChunk`, `GrassField`, `initialiseGrassField` (callable + height-map `bilinearSample` overload), `grassChunkIndex`, `buildGrassChunks`, `grassChunkCullInstances`, `cullGrassInstances`, `grassLodForDistance`, `grassLodChain`, `grassWindOffset`, `grassBladeMesh`, `grassQuadMesh`, `GrassScatterPass` (`grass_scatter.comp`), `GrassDraw` (`grass.vert`, `grass.frag`, `grass_common.hlsl`, `frame_constants.hlsl`) (`GFX/LteGrass.hpp/.cpp`) | `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]` | compacting cull (culled blades still run the vertex stage), grass shadow pass, Sandbox `bGrass` key + capture; the strand mask is procedural, no blade atlas |
 | sky and environment (§5.9) | the `EnvironmentLight` seam above, `AtmosphereSettings`/`atmosphereScattering`/`AtmosphereLut` (`LteAtmosphere.hpp`), `SkyboxPass` optional atmosphere LUT term | `[ibl]`, `[ibl][prefilter]`, `[atmosphere]` | the cubemap capture/prefilter GPU upload and a full multi-scattering sky model |
 | water (§5.9) | `buildOceanSpectrum`/`inverseDftHeights`/`forwardDft` + `OceanComputePass` (`LteOcean.hpp`, HLSL `ocean.comp.hlsl`) | `[ocean]` | a production radix FFT and ocean material integration; the small forward-DFT reference and compute seam are landed |
 | particles (§5.9) | `Particle`/`ParticlePool` CPU integration, `softParticleFade`, `ParticlesPass` HLSL compute update + indirect billboard draw | `[particles]` | a production spawn/emitter system and material integration; the compute/indirect seam is landed |

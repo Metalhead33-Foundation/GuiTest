@@ -1,0 +1,29 @@
+// `Gfx::FrameUniforms` (`Lotte/GFX/LteForwardPass.hpp`), member for member (896 bytes): the block
+// `frameUniformsOf(camera, lights)` fills and the shell and grass pass-level shaders upload.
+// Included by `shell_common.hlsl`, `grass.vert.hlsl` and `grass.frag.hlsl` so the layout exists
+// once; `lambert.vert`/`lambert.frag` still carry their own copies from before the include.
+#ifndef LOTTE_FRAME_CONSTANTS_HLSL
+#define LOTTE_FRAME_CONSTANTS_HLSL
+
+[[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
+    column_major float4x4 viewProjection;
+    column_major float4x4 lightViewProjection;
+    column_major float4x4 lightViewProjection1;
+    column_major float4x4 lightViewProjection2;
+    float4 lightDirection;      // xyz: direction towards the light, world space
+    float4 lightColour;         // rgb: radiance along lightDirection
+    float4 ambient;             // rgb: radiance added regardless of orientation
+    float4 cameraPosition;      // xyz: eye position, world space
+    float4 shadowParameters;    // x enabled, y one texel, z normal bias, w slope bias
+    float4 shadowCascadeSplits; // x/y first/second far, z count, w blend band fraction
+    column_major float4x4 spotViewProjection;
+    float4 spotShadowParameters;
+    float4 fogParameters;
+    float4 environmentParameters;
+    column_major float4x4 pointViewProjection[6];
+    float4 pointShadowParameters;
+    float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed
+    float4 worldOrigin;         // xyz floating-origin translation added back to local positions
+};
+
+#endif // LOTTE_FRAME_CONSTANTS_HLSL

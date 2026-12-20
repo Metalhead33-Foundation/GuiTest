@@ -81,6 +81,7 @@ SOURCES += \
     GFX/LteBokehDof.cpp \
     GFX/LteAutoExposure.cpp \
     GFX/LteShellPass.cpp \
+    GFX/LteGrass.cpp \
     GFX/LteMotionBlurPass.cpp \
     GFX/LteParticles.cpp \
     GFX/LteGpuCulling.cpp \
@@ -257,6 +258,7 @@ HEADERS += \
     GFX/LteBokehDof.hpp \
     GFX/LteAutoExposure.hpp \
     GFX/LteShellPass.hpp \
+    GFX/LteGrass.hpp \
     GFX/LteMotionBlurPass.hpp \
     GFX/LteParticles.hpp \
     GFX/LteLod.hpp \

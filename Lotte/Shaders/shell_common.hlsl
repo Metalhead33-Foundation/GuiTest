@@ -11,28 +11,7 @@
 
 #include "procedural_noise.hlsl"
 
-// `Gfx::FrameUniforms`, member for member (896 bytes): the shell pass uploads the same block the
-// forward pass does, so `frameUniformsOf(camera, lights)` can fill it.
-[[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
-    column_major float4x4 viewProjection;
-    column_major float4x4 lightViewProjection;
-    column_major float4x4 lightViewProjection1;
-    column_major float4x4 lightViewProjection2;
-    float4 lightDirection;      // xyz: direction towards the light, world space
-    float4 lightColour;         // rgb: radiance along lightDirection
-    float4 ambient;             // rgb: radiance added regardless of orientation
-    float4 cameraPosition;      // xyz: eye position, world space
-    float4 shadowParameters;    // x enabled, y one texel, z normal bias, w slope bias
-    float4 shadowCascadeSplits; // x/y first/second far, z count, w blend band fraction
-    column_major float4x4 spotViewProjection;
-    float4 spotShadowParameters;
-    float4 fogParameters;
-    float4 environmentParameters;
-    column_major float4x4 pointViewProjection[6];
-    float4 pointShadowParameters;
-    float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed
-    float4 worldOrigin;         // xyz floating-origin translation added back to local positions
-};
+#include "frame_constants.hlsl"
 
 // `Gfx::ShellPass`'s ShellUniforms, member for member (64 bytes).
 struct ShellConstants {

@@ -56,4 +56,35 @@ float3 srgbToLinear(float3 value) {
     return pow(saturate(value), 2.2);
 }
 
+// One directional light plus the ambient term: the core of `Material::shadePbr` (`LteShading.hpp`),
+// shared by `shell.frag` and `grass.frag` so the two passes that are not the full forward shader do
+// not keep a second copy of the GGX evaluation.
+//
+// `(diffuse + specular) * (N.L * lightColour) + albedo * (1 - metallic) * ambient *
+// ambientOcclusion`, with `n`, `v`, `l` normalized here. The forward shader's `lambert.frag` adds
+// the shadow visibility and the punctual/IBL stacks on top of the same building blocks; this helper
+// is the bounded "one sun + ambient" subset the pass-level shaders use.
+float3 shadeDirectionalPbr(float3 albedo, float metallic, float roughness, float3 n, float3 v,
+                           float3 l, float3 lightColour, float3 ambient, float ambientOcclusion) {
+    const float3 normal = normalize(n);
+    const float3 view = normalize(v);
+    const float3 light = normalize(l);
+    const float3 halfVector = normalize(view + light);
+    const float nDotL = saturate(dot(normal, light));
+    const float nDotV = saturate(dot(normal, view));
+    const float nDotH = saturate(dot(normal, halfVector));
+    const float vDotH = saturate(dot(view, halfVector));
+    const float alpha = ggxAlpha(roughness);
+    const float3 f0 = lerp(float3(kDielectricF0, kDielectricF0, kDielectricF0), albedo, metallic);
+    float3 direct = float3(0.0, 0.0, 0.0);
+    if (nDotL > 0.0 && nDotV > 0.0) {
+        const float3 f = fresnelSchlick(vDotH, f0);
+        const float3 specular = f * (distributionGgx(nDotH, alpha)
+            * visibilitySmithGgx(nDotV, nDotL, alpha));
+        const float3 diffuse = (float3(1.0, 1.0, 1.0) - f) * (1.0 - metallic) * albedo * kPiInverse;
+        direct = (diffuse + specular) * (nDotL * lightColour);
+    }
+    return direct + albedo * (1.0 - metallic) * ambient * ambientOcclusion;
+}
+
 #endif // LOTTE_PBR_SHADING_HLSL

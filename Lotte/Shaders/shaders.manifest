@@ -99,3 +99,6 @@ occluder.vert       hlsl      vertex     main   occluder.vert.hlsl
 occluder.frag       hlsl      fragment   main   occluder.frag.hlsl
 shell.vert          hlsl      vertex     main   shell.vert.hlsl
 shell.frag          hlsl      fragment   main   shell.frag.hlsl
+grass_scatter.comp  hlsl      compute    main   grass_scatter.comp.hlsl
+grass.vert          hlsl      vertex     main   grass.vert.hlsl
+grass.frag          hlsl      fragment   main   grass.frag.hlsl

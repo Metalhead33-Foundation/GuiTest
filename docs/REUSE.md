@@ -328,7 +328,7 @@ failure this section exists to catch.
 | [`r128.h`](../Elvavena/Util/Serialization/r128.h) | `R128`, `r128*` | where is 128-bit (64.64) arithmetic, for a value a 64-bit integer cannot hold? |
 | [`ElvFixedStack.hpp`](../Elvavena/Util/Containers/ElvFixedStack.hpp) | `FixedStack` | how do I get frame scratch with LIFO lifetime and no allocation? |
 | [`ElvFreelist.hpp`](../Elvavena/Util/Memory/ElvFreelist.hpp) | `FixedFreeListAllocator`, `StaticFreeListAllocator`, `DynamicFreeListAllocator`, `ContiguousFreeListAllocator`, `FreelistMemoryManager` | which free-list allocator fits this lifetime? |
-| [`ElvFrustum.hpp`](../Elvavena/Util/Math/ElvFrustum.hpp) | `Frustum`, `ClipDepthRange`, `cullByFrustum` | how do I extract planes and cull a span of volumes generically? |
+| [`ElvFrustum.hpp`](../Elvavena/Util/Math/ElvFrustum.hpp) | `Frustum`, `ClipDepthRange`, `cullByFrustum`, `clipBoxVisible` (the padded clip-space box vote) | how do I extract planes, cull a span of volumes generically, or vote a box against the clip volume with an NDC margin? |
 | [`ElvFuzzy.hpp`](../Elvavena/Util/Math/ElvFuzzy.hpp) | `fuzzy`, `FuzzyLogicalOperatorPolicy` | how do I compare floats with a tolerance, and combine those answers? |
 | [`ElvHeapArray.hpp`](../Elvavena/Util/Memory/ElvHeapArray.hpp) | `UniqueHeapArray`, `SharedHeapArray` | how do I own a heap array whose size is only known at runtime? |
 | [`ElvIdPool.hpp`](../Elvavena/Util/Containers/ElvIdPool.hpp) | `IdPool` | how do I hand out and recycle ids across threads? |

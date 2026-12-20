@@ -330,7 +330,8 @@ context.endFrame();
 | `GFX/LteShellPass.hpp` / `.cpp` | `ShellPass` (`shell.vert`/`shell.frag`): one indexed instanced draw over a world-space mesh, `instanceCount = shellLayerCountForDistance(...)`, the shell index as a per-instance vertex attribute at location 3 (`ShellPass::create` owns the `maxLayers`-float stream, bound at binding 1 with divisor 1 through `recordBindVertexStream`), `Cull Off` via `RenderStateCache`, frame/shell/material uniform blocks and a lazy 1x1 white base-colour fallback; `[shell][pass]` and `[shell][shader]` |
 | `GFX/LteMotionBlurPass.hpp` / `.cpp` | Bounded velocity-channel motion blur (`motionBlurPixel`, `MotionBlurPass`); `[postchain][motionblur]` |
 | `GFX/LteParticles.hpp` / `.cpp` | `Particle`/`ParticlePool` CPU integration and recycling, `softParticleFade`, and `ParticlesPass`: HLSL compute update (`particles.comp.hlsl`) + indirect indexed billboard draw (`[particles]`) |
-| `GFX/LteGpuCulling.hpp` / `.cpp` | `cullInstances` CPU reference and `GpuCullPass`: HLSL `gpu_cull.comp.hlsl` writes `DrawIndexedIndirectCommand` records (`[culling][gpu]`) |
+| `GFX/LteGpuCulling.hpp` / `.cpp` | `cullInstances` CPU reference (world-space frustum planes, and the clip-space vote overload `cullInstances(viewProjection, camera, instances, CullOptions)` built on `Elv::Util::clipBoxVisible` + `squaredDistance`) and `GpuCullPass`: HLSL `gpu_cull.comp.hlsl` (`procClipBoxVisible` in `clip_volume.hlsl`) writes `DrawIndexedIndirectCommand` records, `CullOptions` adds the NDC margin and the distance limit (`[culling][gpu]`) |
+| `GFX/LteGrass.hpp` / `.cpp` | The chunked grass field: `GrassFieldSettings`/`GrassInstance`/`GrassChunk`/`GrassField`, `initialiseGrassField` (callable or height-map via `Elv::Util::bilinearSample`, `EuphNoise` jitter + `cellRandom2D` hash), `grassChunkIndex`/`buildGrassChunks` (grid-ordered table with `Elv::Util::Aabb` bounds and instance runs), `grassChunkCullInstances`/`cullGrassInstances` (the `GpuCullPass` vote), `grassLodForDistance`/`grassLodChain` (`screenSpaceError`, `LodChain`, `LodSelector` hysteresis), `grassWindOffset` and `grassBladeMesh`/`grassQuadMesh`; `GrassScatterPass` (`grass_scatter.comp`) and `GrassDraw` (`grass.vert`/`grass.frag`, one instanced draw per LOD with the vertex stage collapsing hidden chunks and wrong-LOD instances, `shadeDirectionalPbr` + hashed alpha in the fragment stage); `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]` |
 | `GFX/LteOcean.hpp` / `.cpp` | Deterministic `buildOceanSpectrum`, `inverseDftHeights`, `forwardDft` and HLSL `ocean.comp.hlsl` compute dispatch (`[ocean]`) |
 | `GFX/LteProbeUpdate.hpp` / `.cpp` | `updateProbeGrid` CPU reference and `ProbeUpdatePass` HLSL compute fill (`[gi][probes]`) |
 | `GFX/LteDecals.hpp` / `.cpp` | Bounded projected `DecalProjection`, `decalLocal` and `DecalPass` (`decal.comp.hlsl`), plus the world-decal clip/batch CPU layer: `DecalSurfaceTriangle`, `DecalTriangle`, `DecalFragment`, `DecalBatch`, `clipDecalToSurface` (rejects invalid projections, `noMarks` and back-facing surfaces, clips a triangle against the decal box in local space with Sutherland-Hodgman, fans the polygon back to world space with UVs `0.5*local+0.5`) and `batchDecalFragments` (merge by non-empty material in first-seen order); pinned by `[decals][clip]` |
@@ -671,11 +672,15 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         unvalidated on 8-bit devices (§5.7).
   - [~] **Geometry and scale**: `InstanceBuffer` uploads the per-instance `RGBA32F` SSBO and
         `recordInstancedDraw` emits `OpDrawIndexedTrianglesInstanced`; `batchSubmeshesByMaterial`
-        groups by material; `GpuCullPass` records compute-driven indirect draws; `LodChain`/
-        `LodSelector`/`LodMeshChain` and `FloatingOrigin`/`FrameUniforms::worldOrigin` cover LOD
-        selection and camera-relative worlds; `Elv::Util::Ray` + `Camera::rayThroughPixel` +
-        `GltfSceneView::pick` cover 3D picking. The automatic LOD simplifier and a production
-        instance-scene binding remain (§5.8).
+        groups by material; `GpuCullPass` records compute-driven indirect draws (with the padded
+        clip vote and distance limit in `CullOptions`); `LodChain`/`LodSelector`/`LodMeshChain`
+        and `FloatingOrigin`/`FrameUniforms::worldOrigin` cover LOD selection and camera-relative
+        worlds; `Elv::Util::Ray` + `Camera::rayThroughPixel` + `GltfSceneView::pick` cover 3D
+        picking. The chunked grass field (`GFX/LteGrass.hpp`, `[grass][...]`) is the first
+        content producer on top of those seams: scatter compute, chunk cull, distance LOD and
+        wind, drawn as one instanced draw per LOD with a vertex-stage visibility/LOD collapse
+        (compaction, the grass shadow pass and a Sandbox `bGrass` key remain). The automatic LOD
+        simplifier and a production instance-scene binding remain (§5.8).
   - [~] **Sky, water and particles**: skybox and cubemaps (which double as the IBL source),
         a precomputed atmosphere, FFT-based fBm for water (a compute shader with a forward-DFT
         CPU reference, exactly the light-cluster pattern), GPU particles, and froxel

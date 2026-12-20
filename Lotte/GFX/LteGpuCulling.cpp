@@ -2,10 +2,34 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <stdexcept>
 
 namespace Lotte {
 namespace Gfx {
+
+namespace {
+
+CullIndirectCommand cullCommandFor(const CullInstance& instance) noexcept
+{
+	CullIndirectCommand command;
+	command.indexCount = instance.draw.x;
+	command.instanceCount = instance.draw.y;
+	command.firstIndex = instance.draw.z;
+	command.baseVertex = static_cast<std::int32_t>(instance.draw.w);
+	command.firstInstance = 0u;
+	return command;
+}
+
+Elv::Util::Aabb cullBoxFor(const CullInstance& instance) noexcept
+{
+	Elv::Util::Aabb box;
+	box.minimum = glm::vec3(instance.minimum);
+	box.maximum = glm::vec3(instance.maximum);
+	return box;
+}
+
+} // namespace
 
 GpuCullResult cullInstances(const Elv::Util::Frustum& frustum,
 		std::span<const CullInstance> instances)
@@ -17,14 +41,31 @@ GpuCullResult cullInstances(const Elv::Util::Frustum& frustum,
 	const std::size_t count = Elv::Util::cullByFrustum(frustum, instances, indices);
 	result.visible.assign(indices.begin(), indices.begin() + std::ptrdiff_t(count));
 	for (std::size_t i = 0; i < count; ++i) {
-		const CullInstance& instance = instances[indices[i]];
-		CullIndirectCommand command;
-		command.indexCount = instance.draw.x;
-		command.instanceCount = instance.draw.y;
-		command.firstIndex = instance.draw.z;
-		command.baseVertex = static_cast<std::int32_t>(instance.draw.w);
-		command.firstInstance = 0u;
-		result.commands.push_back(command);
+		result.commands.push_back(cullCommandFor(instances[indices[i]]));
+	}
+	return result;
+}
+
+GpuCullResult cullInstances(const glm::mat4& viewProjection, const glm::vec3& cameraPosition,
+		std::span<const CullInstance> instances, const CullOptions& options)
+{
+	GpuCullResult result;
+	result.visible.reserve(instances.size());
+	result.commands.reserve(instances.size());
+	const float distanceLimit = options.cullDistance > 0.0f ? options.cullDistance : 0.0f;
+	const float distanceSquared = distanceLimit * distanceLimit;
+	for (std::size_t index = 0; index < instances.size(); ++index) {
+		const CullInstance& instance = instances[index];
+		const Elv::Util::Aabb box = cullBoxFor(instance);
+		if (!Elv::Util::clipBoxVisible(viewProjection, box, options.ndcMargin)) {
+			continue;
+		}
+		if (distanceLimit > 0.0f
+				&& Elv::Util::squaredDistance(box, cameraPosition) > distanceSquared) {
+			continue;
+		}
+		result.visible.push_back(static_cast<std::uint32_t>(index));
+		result.commands.push_back(cullCommandFor(instance));
 	}
 	return result;
 }
@@ -85,6 +126,12 @@ GpuCullPass GpuCullPass::create(ResourceFactory& factory, std::uint32_t maxInsta
 void GpuCullPass::record(CommandBuffer& commands, const glm::mat4& viewProjection,
 		std::span<const CullInstance> instances)
 {
+	record(commands, viewProjection, instances, CullOptions {});
+}
+
+void GpuCullPass::record(CommandBuffer& commands, const glm::mat4& viewProjection,
+		std::span<const CullInstance> instances, const CullOptions& options)
+{
 	if (!isValid())
 		return;
 	instanceData_.assign(maxInstances_, CullInstance {});
@@ -92,6 +139,13 @@ void GpuCullPass::record(CommandBuffer& commands, const glm::mat4& viewProjectio
 	std::copy_n(instances.begin(), count, instanceData_.begin());
 	settingsData_.viewProjection = viewProjection;
 	settingsData_.parameters.x = maxInstances_;
+	// The padded vote and the distance cull travel as float bits in the two reserved words; the
+	// shader reads them back with `asfloat` and compares with the same rules as the CPU twin.
+	settingsData_.parameters.z = std::bit_cast<std::uint32_t>(
+		options.ndcMargin > 0.0f ? options.ndcMargin : 0.0f);
+	settingsData_.parameters.w = std::bit_cast<std::uint32_t>(
+		options.cullDistance > 0.0f ? options.cullDistance : 0.0f);
+	settingsData_.cameraPosition = glm::fvec4(options.cameraPosition, 0.0f);
 	const std::uint32_t instanceBytes = maxInstances_
 		* static_cast<std::uint32_t>(sizeof(CullInstance));
 	const std::uint32_t visibleBytes = maxInstances_
