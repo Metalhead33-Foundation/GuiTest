@@ -6,13 +6,16 @@
  *        lights, the image-based-lighting seam and the probe seam.
  *
  * `Material::LightSet` (`LteShading.hpp`) holds the sun and the ambient term, which is everything
- * tier 0 needs. The families above it each add a *kind* of light, and each one is a seam rather than
+ * tier 0 needs. A *list* of punctual lights is not a `LightSet` member - this header includes
+ * `LteShading.hpp`, not the other way round - but a `std::span<const PunctualLight>` the caller
+ * hands to `shadePunctualLights`, which is the CPU twin of the shader's punctual loop.
+ * The families above it each add a *kind* of light, and each one is a seam rather than
  * a new shading model - §5.2's rule that "everything from Blinn-Phong to Cook-Torrance is a variant
  * of this one function" applies to light types too:
  *
  * | Family | Seam | Reference |
  * |---|---|---|
- * | point and spot lights (§5.2) | `PunctualLight`, `incidentLight` | inverse-square with a range window and a spot cone |
+ * | point and spot lights (§5.2) | `PunctualLight`, `incidentLight`, `shadePunctual`, `shadePunctualLights` | inverse-square with a range window and a spot cone |
  * | area lights (§5.2, LTC) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` | the solid angle of a rectangle and a representative-point approximation |
  * | image-based lighting (§5.2) | `EnvironmentLight` | the split-sum approximation, with `integrateBrdf` |
  * | irradiance probes and GI (§5.5) | `IrradianceField` | a constant field, the white-furnace reference every probe implementation is checked against |
@@ -44,6 +47,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 
 namespace Lotte {
 namespace Material {
@@ -262,6 +266,10 @@ struct AreaLight {
  * @param light Point/spot light.
  * @param material Metallic-roughness pair.
  * @return GGX radiance; zero outside the light's range or cone.
+ *
+ * `SurfaceInputs::shadow` is the **directional** term's visibility: `lambert.frag.hlsl` scales the
+ * sun by its cascade map and every punctual light by its own point/spot map, so a punctual light
+ * must not inherit the sun's shadow and the field is neutralised here.
  */
 [[nodiscard]] inline glm::vec3 shadePunctual(const SurfaceInputs& surface,
 					      const PunctualLight& light,
@@ -269,10 +277,43 @@ struct AreaLight {
 {
 	const IncidentLight incident = incidentLight(light, surface.worldPosition);
 	if (incident.radiance == glm::vec3(0.0f)) return glm::vec3(0.0f);
+	SurfaceInputs lit = surface;
+	lit.shadow = 1.0f;
 	LightSet set;
 	set.directional.direction = incident.direction;
 	set.directional.colour = incident.radiance;
-	return shadePbr(surface, set, material);
+	return shadePbr(lit, set, material);
+}
+
+/**
+ * @brief Sums @ref shadePunctual over a list of lights: the CPU twin of the shader's punctual loop.
+ * @param surface Fragment inputs.
+ * @param lights The lights one fragment has to consider: the cluster list of its cell
+ *        (`assignLightsToClusters` in `GFX/LteLightClusters.hpp`), or the bounded array when no
+ *        cluster grid is bound (`clusterGrid.w == 0` in `lambert.frag.hlsl`).
+ * @param material Metallic-roughness pair.
+ * @return The sum over @p lights; zero for an empty list.
+ *
+ * The twin of the `for (slot = 0; slot < lightCount; ++slot)` loop in `lambert.frag.hlsl`: every
+ * light is @ref shadePunctual (inverse-square, range window, spot cone, the shipping GGX lobe) and
+ * the contributions add, with no normalisation. An **unlit** surface contributes nothing here:
+ * @ref shade / @ref shadePbr already return `surface.albedo` for it, so a caller composing
+ * `shadePbr(...) + shadePunctualLights(...)` does not get the albedo twice. The shader's per-light
+ * `pointVisibility`/`spotVisibility` shadow factors are not part of this reference - the CPU half
+ * of those maps is `PointShadowMap`/`SpotShadowMap` (`GFX/LteShadowMap.hpp`).
+ */
+[[nodiscard]] inline glm::vec3 shadePunctualLights(const SurfaceInputs& surface,
+						   std::span<const PunctualLight> lights,
+						   const MaterialSample& material) noexcept
+{
+	if (surface.unlit) {
+		return glm::vec3(0.0f);
+	}
+	glm::vec3 total(0.0f);
+	for (const PunctualLight& light : lights) {
+		total += shadePunctual(surface, light, material);
+	}
+	return total;
 }
 
 [[nodiscard]] inline glm::vec3 areaLightSpecular(const AreaLight& light,

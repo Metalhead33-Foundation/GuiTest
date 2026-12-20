@@ -143,6 +143,22 @@ float exposureForLuminance(float luminance, const ExposureSettings& settings) no
 	return scale * target / std::max(luminance, 1e-6f);
 }
 
+ExposureState decodeExposureReadback(const void* data, std::uint32_t size) noexcept
+{
+	ExposureState state;
+	if (data == nullptr || size < 2u * static_cast<std::uint32_t>(sizeof(float))) {
+		return state;
+	}
+	const float* values = static_cast<const float*>(data);
+	if (!std::isfinite(values[0]) || !std::isfinite(values[1])) {
+		return state;
+	}
+	state.luminance = values[0];
+	state.exposure = values[1];
+	state.valid = true;
+	return state;
+}
+
 struct AutoExposurePass::HistogramUniforms {
 	/// @brief x/y one source texel, z/w source size.
 	glm::fvec4 sourceRect { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -281,6 +297,16 @@ void AutoExposurePass::record(Kld::HandleId sourceImage, float deltaSeconds)
 		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 	exposure_.swap();
 	resetPending_ = false;
+}
+
+void AutoExposurePass::recordReadback(CommandBuffer& commands,
+		Kld::ImageReadbackCallback callback, void* userData) const
+{
+	if (callback == nullptr || !isValid()) {
+		return;
+	}
+	commands.push({ Kld::Opcode::ReadImage2D, { .opReadImage2D = {
+		exposure_.read().imageHandle(), 0u, 0u, 0u, 0u, 1u, 1u, callback, userData } } });
 }
 
 } // namespace Gfx

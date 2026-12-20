@@ -619,6 +619,28 @@ public:
 	/** @brief The chain's description. */
 	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
 	/**
+	 * @brief The 1x1 `RGBA32F` exposure state the last @ref resolve wrote (`r` luminance, `g`
+	 *        exposure), or `0` when @ref HdrChainDescription::autoExposure is disabled.
+	 */
+	[[nodiscard]] Kld::HandleId exposureImage() const noexcept
+	{
+		return description_.autoExposure.enabled && autoExposure_.isValid()
+			? autoExposure_.exposureImage()
+			: Kld::HandleId(0);
+	}
+	/**
+	 * @brief Records the readback of @ref exposureImage for a HUD or eye-adaptation readout.
+	 * @param commands Command buffer to append the `OpReadImage2D` to.
+	 * @param callback Receives the `RGBA32F` pixel bytes; decode them with
+	 *        @ref decodeExposureReadback.
+	 * @param userData Passed through to @p callback unchanged.
+	 *
+	 * Call it after @ref resolve - the state image then holds the adaptation this frame wrote. A
+	 * null callback or a chain without auto exposure records nothing.
+	 */
+	void recordExposureReadback(CommandBuffer& commands, Kld::ImageReadbackCallback callback,
+			void* userData) const;
+	/**
 	 * @brief Replaces the AO stage's scene-scale settings for subsequent resolves.
 	 * @param settings Radius/strength/bias/world-radius; the default Sponza-scale values are
 	 *        only meaningful for a scene measured in tens of units.

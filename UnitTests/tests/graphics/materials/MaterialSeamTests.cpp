@@ -17,7 +17,9 @@
 #include <Lotte/Material/LteShading.hpp>
 #include <Lotte/Material/LteSurfaceScript.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
+#include <array>
 #include <cmath>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -702,5 +704,56 @@ TEST_CASE("Blinn-Phong, punctual/area shading and the LTC table have references"
 	const LtcMatrix ltcMatrix = LtcTable::defaultTable().lookup(0.5f, 0.5f);
 	CHECK(std::isfinite(ltcMatrix.magnitude.x));
 	CHECK(ltcMatrix.matrix[0][0] > 0.0f);
+}
+
+TEST_CASE("Punctual lights shade as a set and ignore the sun's shadow",
+	  "[material][lighting][punctual]")
+{
+	const SurfaceInputs surface = whiteSurface();
+	const MaterialSample material;
+	PunctualLight above;
+	above.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	above.colour = glm::vec3(1.0f);
+	above.range = 10.0f;
+	const std::array<PunctualLight, 1> one { above };
+	const std::array<PunctualLight, 2> two { above, above };
+
+	// The set is the shader's punctual loop: empty contributes nothing, one light is
+	// `shadePunctual`, two lights add.
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(), material) == glm::vec3(0.0f));
+	const glm::vec3 single = shadePunctual(surface, above, material);
+	CHECK(single.x > 0.0f);
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(one), material).x
+		== Catch::Approx(single.x));
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(two), material).x
+		== Catch::Approx(single.x * 2.0f));
+
+	// A light whose range cuts it off contributes zero, so the set stays zero.
+	PunctualLight far = above;
+	far.range = 0.1f;
+	CHECK(shadePunctualLights(surface, std::span<const PunctualLight>(&far, 1u), material)
+		== glm::vec3(0.0f));
+
+	// A spot pointed at the surface lights it; pointed away it is outside its cone.
+	PunctualLight spot = above;
+	spot.kind = LightKind::Spot;
+	spot.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	CHECK(shadePunctual(surface, spot, material).x > 0.0f);
+	spot.direction = glm::vec3(0.0f, 1.0f, 0.0f);
+	CHECK(shadePunctual(surface, spot, material) == glm::vec3(0.0f));
+
+	// `SurfaceInputs::shadow` is the sun's visibility: a punctual light must not inherit it.
+	SurfaceInputs shadowed = surface;
+	shadowed.shadow = 0.0f;
+	CHECK(shadePunctual(shadowed, above, material).x == Catch::Approx(single.x));
+	CHECK(shadePunctualLights(shadowed, std::span<const PunctualLight>(one), material).x
+		== Catch::Approx(single.x));
+
+	// An unlit surface contributes nothing per light: `shade`/`shadePbr` already return the albedo.
+	SurfaceInputs unlit = surface;
+	unlit.unlit = true;
+	unlit.albedo = glm::vec3(0.25f, 0.5f, 0.75f);
+	CHECK(shadePunctualLights(unlit, std::span<const PunctualLight>(two), material)
+		== glm::vec3(0.0f));
 }
 

@@ -59,6 +59,21 @@ const Kld::GfxOp* findTextureAt(const std::vector<Kld::GfxOp>& ops, std::uint32_
 	return nullptr;
 }
 
+void dummyImageReadback(const void*, std::uint32_t, std::uint16_t, std::uint16_t, std::uint32_t,
+		void*)
+{
+}
+
+const Kld::GfxOp* findOp(const std::vector<Kld::GfxOp>& ops, Kld::Opcode opcode)
+{
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == opcode) {
+			return &op;
+		}
+	}
+	return nullptr;
+}
+
 } // namespace
 
 TEST_CASE("Auto exposure maps luminance into the log histogram bins", "[exposure]")
@@ -274,9 +289,52 @@ TEST_CASE("The auto exposure pass records the histogram, adapt and their barrier
 	CHECK(secondImage != firstImage);
 	pass.record(10, 1.0f / 60.0f);
 	CHECK(pass.exposureImage() == firstImage);
+
+	// The 1x1 state readback: one ReadImage2D of the state image the adapt dispatch wrote.
+	const std::size_t readbackBefore = writeOps(commands).size();
+	pass.recordReadback(commands, dummyImageReadback, nullptr);
+	const std::vector<Kld::GfxOp> readbackOps = opsSince(commands, readbackBefore);
+	REQUIRE(countOps(readbackOps, Kld::Opcode::ReadImage2D) == 1u);
+	const Kld::GfxOp* readback = findOp(readbackOps, Kld::Opcode::ReadImage2D);
+	REQUIRE(readback != nullptr);
+	CHECK(readback->opt.opReadImage2D.image == pass.exposureImage());
+	CHECK(readback->opt.opReadImage2D.width == 1u);
+	CHECK(readback->opt.opReadImage2D.height == 1u);
+	// A null callback records nothing.
+	const std::size_t nullBefore = writeOps(commands).size();
+	pass.recordReadback(commands, nullptr, nullptr);
+	CHECK(opsSince(commands, nullBefore).empty());
+
 	AutoExposurePass empty;
 	CHECK_FALSE(empty.isValid());
 	CHECK_THROWS(empty.record(1, 0.016f));
+	const std::size_t emptyBefore = writeOps(commands).size();
+	empty.recordReadback(commands, dummyImageReadback, nullptr);
+	CHECK(opsSince(commands, emptyBefore).empty());
+}
+
+TEST_CASE("The 1x1 exposure readback decodes r as luminance and g as exposure", "[exposure]")
+{
+	const std::array<float, 4> state { 0.25f, 0.72f, 0.0f, 1.0f };
+	const std::uint32_t bytes = std::uint32_t(state.size() * sizeof(float));
+	const ExposureState decoded = decodeExposureReadback(state.data(), bytes);
+	CHECK(decoded.valid);
+	CHECK(decoded.luminance == Catch::Approx(0.25f));
+	CHECK(decoded.exposure == Catch::Approx(0.72f));
+	// The pair is the contract `exposureImage` documents: `g` is the exposure `r` derives.
+	ExposureSettings settings;
+	CHECK(decoded.exposure == Catch::Approx(exposureForLuminance(decoded.luminance, settings))
+		.margin(1e-4f));
+
+	// Null, short or non-finite readbacks are invalid and stay at the neutral {0, 1}.
+	const std::array<float, 4> nanState { std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f, 1.0f };
+	for (const ExposureState& invalid : { decodeExposureReadback(nullptr, bytes),
+			decodeExposureReadback(state.data(), 4u), decodeExposureReadback(state.data(), 0u),
+			decodeExposureReadback(nanState.data(), bytes) }) {
+		CHECK_FALSE(invalid.valid);
+		CHECK(invalid.luminance == 0.0f);
+		CHECK(invalid.exposure == 1.0f);
+	}
 }
 
 TEST_CASE("The HDR chain records and plans the auto exposure stage when enabled",
@@ -348,4 +406,22 @@ TEST_CASE("The HDR chain records and plans the auto exposure stage when enabled"
 	REQUIRE(slot2 != nullptr);
 	CHECK(slot2->opt.opBindTexture.texture != Kld::HandleId(0));
 	CHECK(slot2->opt.opBindTexture.type == Kld::TextureBindingType::Texture2D);
+
+	// The chain hands the 1x1 state image out and records its readback for a HUD readout.
+	CHECK(chain.exposureImage() != Kld::HandleId(0));
+	CHECK(plain.exposureImage() == Kld::HandleId(0));
+	const std::size_t exposureReadbackBefore = writeOps(commands).size();
+	chain.recordExposureReadback(commands, dummyImageReadback, nullptr);
+	const std::vector<Kld::GfxOp> exposureReadbackOps =
+		opsSince(commands, exposureReadbackBefore);
+	REQUIRE(countOps(exposureReadbackOps, Kld::Opcode::ReadImage2D) == 1u);
+	const Kld::GfxOp* exposureReadback = findOp(exposureReadbackOps, Kld::Opcode::ReadImage2D);
+	REQUIRE(exposureReadback != nullptr);
+	CHECK(exposureReadback->opt.opReadImage2D.image == chain.exposureImage());
+	CHECK(exposureReadback->opt.opReadImage2D.width == 1u);
+	CHECK(exposureReadback->opt.opReadImage2D.height == 1u);
+	// A chain without auto exposure records nothing.
+	const std::size_t plainReadbackBefore = writeOps(commands).size();
+	plain.recordExposureReadback(commands, dummyImageReadback, nullptr);
+	CHECK(opsSince(commands, plainReadbackBefore).empty());
 }

@@ -27,6 +27,7 @@
  * | the 1x1 exposure image | `StorageTarget` (`GFX/LteRenderTarget.hpp`) | a second compute-target wrapper |
  * | write visibility | `recordImageBarrier` and `Buffer::barrier` (`OpImageBarrier`/`OpBufferBarrier`) | a private barrier path |
  * | pipelines, sampler, buffers | `ResourceFactory` (`GFX/LteResourceFactory.hpp`) | a second resource cache |
+ * | reading the 1x1 state back | `OpReadImage2D` with the callback contract `LteOccluderPass::recordReadback` uses | a second download path |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -195,6 +196,29 @@ struct ExposureHistogramShape {
 		const ExposureSettings& settings) noexcept;
 
 /**
+ * @brief The 1x1 state an exposure readback delivers: `r` adapted luminance, `g` derived exposure.
+ *
+ * The twin of the channel contract @ref AutoExposurePass::exposureImage documents, without the
+ * GPU: a HUD or an eye-adaptation readout decodes the bytes it read back into these two numbers.
+ */
+struct ExposureState {
+	float luminance = 0.0f; ///< The adapted luminance the adapt dispatch wrote to `r`.
+	float exposure = 1.0f;  ///< The derived exposure multiplier it wrote to `g`.
+	bool valid = false;     ///< False when the readback was empty or short, or held a non-finite value.
+};
+
+/**
+ * @brief Decodes the bytes of the 1x1 `RGBA32F` exposure readback into an @ref ExposureState.
+ * @param data The readback bytes: `r`, `g`, `b`, `a` as floats, row-major (16 bytes for one pixel).
+ * @param size Size of @p data in bytes.
+ * @return The state; `valid` is false when @p data is null or shorter than the two floats, or
+ *         either of them is not finite, and the state then stays at the neutral `{0, 1}` so a
+ *         readout shows "no adaptation" rather than a NaN.
+ */
+[[nodiscard]] MH_LOTTE_API ExposureState decodeExposureReadback(const void* data,
+		std::uint32_t size) noexcept;
+
+/**
  * @brief The histogram auto exposure pass.
  *
  * Owns the tile-histogram `uint` buffer, a ping-pong pair of 1x1 `RGBA32F` state images and the
@@ -259,6 +283,20 @@ public:
 	 * @throws std::logic_error When the pass is invalid.
 	 */
 	void record(Kld::HandleId sourceImage, float deltaSeconds);
+
+	/**
+	 * @brief Records the readback of the 1x1 state the last @ref record wrote.
+	 * @param commands Command buffer to append the `OpReadImage2D` to.
+	 * @param callback Receives the `RGBA32F` pixel bytes (16 bytes, one row); decode them with
+	 *        @ref decodeExposureReadback.
+	 * @param userData Passed through to @p callback unchanged.
+	 *
+	 * Call it after @ref record in the same frame: @ref exposureImage is then the state image the
+	 * adapt dispatch wrote, which is what a HUD/eye-adaptation readout wants. A null callback or
+	 * an invalid pass records nothing.
+	 */
+	void recordReadback(CommandBuffer& commands, Kld::ImageReadbackCallback callback,
+			void* userData) const;
 
 private:
 	struct HistogramUniforms;

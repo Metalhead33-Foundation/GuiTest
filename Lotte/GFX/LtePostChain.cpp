@@ -986,6 +986,15 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		smaa_.record(ldr_.colorImage().id(), output.colorImage().id());
 }
 
+void HdrChain::recordExposureReadback(CommandBuffer& commands, Kld::ImageReadbackCallback callback,
+		void* userData) const
+{
+	if (callback == nullptr || !description_.autoExposure.enabled || !autoExposure_.isValid()) {
+		return;
+	}
+	autoExposure_.recordReadback(commands, callback, userData);
+}
+
 void HdrChain::buildPlan(LinearFrameGraph& graph) const
 {
 	graph.reset();
