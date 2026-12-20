@@ -1,4 +1,4 @@
-// `Gfx::FrameUniforms` (`Lotte/GFX/LteForwardPass.hpp`), member for member (896 bytes): the block
+// `Gfx::FrameUniforms` (`Lotte/GFX/LteForwardPass.hpp`), member for member (944 bytes): the block
 // `frameUniformsOf(camera, lights)` fills and the shell and grass pass-level shaders upload.
 // Included by `shell_common.hlsl`, `grass.vert.hlsl` and `grass.frag.hlsl` so the layout exists
 // once; `lambert.vert`/`lambert.frag` still carry their own copies from before the include.
@@ -24,6 +24,9 @@
     float4 pointShadowParameters;
     float4 alphaTestParameters; // x hashed-alpha enabled, y frame seed
     float4 worldOrigin;         // xyz floating-origin translation added back to local positions
+    float4 probeBoundsMin;      // xyz probe grid minimum, w 1 when a probe grid is bound
+    float4 probeBoundsMax;      // xyz probe grid maximum
+    float4 probeCounts;         // xyz probe counts; a zero count disables the probe lookup
 };
 
 #endif // LOTTE_FRAME_CONSTANTS_HLSL

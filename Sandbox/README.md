@@ -890,8 +890,21 @@ opened directly by the font loader.
   `Sandbox/headless/icon_compute.json`.
 - `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
   depth-of-field stages in `HdrChainDescription`; capture with
-  `Sandbox/headless/post_effects.json`. Motion blur still needs a Sandbox velocity-texture
-  producer, and the fog stage has a separate runtime issue so it is not exposed from Sandbox yet.
+  `Sandbox/headless/post_effects.json`.
+- `bFog` (default `false`) enables the bounded froxel-fog composite (`HdrChainDescription::fog`,
+  `FroxelFogPass`, `fog.comp.hlsl`): a homogeneous exponential fog over a bounded view ray with
+  Henyey-Greenstein scattering, ordered before TAA in the chain. Capture with
+  `Sandbox/scripts/gpu-fog.json`.
+- `bMotionBlur` (default `false`) enables the bounded motion-blur stage; `HdrChain` supplies the
+  velocity texture itself (`VelocityPass`, `velocity.comp.hlsl`) from the scene depth and the
+  previous view-projection when the caller passes none. Capture with
+  `Sandbox/scripts/gpu-motionblur.json` (a static camera writes zero velocity, so the capture
+  shows the stage running rather than a blur).
+- `bProbes` (default `false`) adds an irradiance probe grid: `ProbeUpdatePass` fills a fixed
+  8 x 4 x 8 grid over the scene each frame from the frame ambient and one point light, and the
+  forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)
+  samples it trilinearly for the diffuse ambient term instead of the constant `ambient` (or the
+  sky cube's diffuse sample). Capture with `Sandbox/scripts/gpu-probes.json`.
 - `bGrass` (default `false`) adds the chunked grass field (`GrassScatterPass` + `GrassDraw`):
   a 64 x 64 procedural field, the chunk cull, the vote/compact passes and one indexed-indirect
   draw per LOD, plus the depth-only `recordShadow` into the directional cascades. Capture with
@@ -899,7 +912,9 @@ opened directly by the font loader.
 - `bWater` (default `false`) adds the FFT ocean and the water surface: `OceanFftPass` (the six
   dispatches of `ocean_spectrum/evolve/fft/assemble/foam.comp`) recorded at the start of the scene
   pass, then `WaterPass` over a 64 x 64 `waterGridMesh` after the geometry, sampling the cascade
-  arrays, the diffused foam array and the sky cube as the environment. Capture with
+  arrays, the diffused foam array, the sky cube as the environment and - after the opaque scene
+  and before the water draw - a `ScreenSpaceReflectionPass` resolve of the opaque colour, depth
+  and encoded normal bound as the reflection at slot 17. Capture with
   `Sandbox/scripts/gpu-water.json`.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.

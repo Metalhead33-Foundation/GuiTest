@@ -18,7 +18,9 @@
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
 #include <Lotte/Material/LteTransparency.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -191,6 +193,39 @@ TEST_CASE("Motion blur is an identity for zero velocity and blurs along a vector
 	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
 	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
 	CHECK_THROWS(MotionBlurPass().record(1, 2));
+
+	// The internal velocity producer: a static camera reprojects to zero, a far-plane depth to
+	// zero, and a previous camera to the right leaves the point moved right in screen space.
+	const glm::mat4 projection = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	const glm::mat4 current = projection * glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f),
+		glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::mat4 inverse = glm::inverse(current);
+	const glm::vec4 clip = current * glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
+	const glm::fvec2 uv = glm::fvec2(clip.x, clip.y) / clip.w * 0.5f + 0.5f;
+	const float depth = clip.z / clip.w;
+	CHECK(depth > 0.0f);
+	CHECK(depth < 1.0f);
+	CHECK(glm::length(screenVelocity(depth, inverse, current, uv)) < 1e-4f);
+	CHECK(glm::length(screenVelocity(1.0f, inverse, current, uv)) < 1e-6f);
+	// The previous camera sits half a unit to the right and still looks along -z, so the same
+	// world point projects left of centre in the previous frame and the velocity points right.
+	const glm::mat4 moved = projection * glm::lookAt(glm::vec3(0.5f, 0.0f, 3.0f),
+		glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::fvec2 shifted = screenVelocity(depth, inverse, moved, uv);
+	CHECK(shifted.x > 1e-4f);
+	CHECK(std::abs(shifted.y) < 1e-4f);
+
+	CommandBuffer velocityCommands;
+	Lotte::Gfx::ResourceFactory velocityFactory(velocityCommands);
+	CHECK_THROWS(VelocityPass::create(velocityFactory, 0, 16));
+	VelocityPass velocityPass = VelocityPass::create(velocityFactory, 16, 16);
+	REQUIRE(velocityPass.isValid());
+	velocityPass.record(30, current, moved);
+	const std::vector<Kld::GfxOp> velocityOps = writeOps(velocityCommands);
+	CHECK(countOps(velocityOps, Kld::Opcode::BindTexture) == 1u);
+	CHECK(countOps(velocityOps, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(velocityOps, Kld::Opcode::BindStorageImage) == 1u);
+	CHECK_THROWS(VelocityPass().record(1, current, moved));
 }
 
 TEST_CASE("Particles integrate, expire, recycle and record a compute plus indirect draw",

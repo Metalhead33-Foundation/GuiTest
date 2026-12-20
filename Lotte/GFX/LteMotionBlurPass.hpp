@@ -77,6 +77,55 @@ private:
 	ClipSpaceConventions conventions_;
 };
 
+/**
+ * @brief Produces the screen-space velocity texture @ref MotionBlurPass consumes from depth.
+ *
+ * `Shaders/velocity.comp.hlsl` is the GPU twin of @ref screenVelocity (`GFX/LteScreenSpace.hpp`):
+ * every non-far pixel's world position is reprojected through the previous view-projection and
+ * `currentUv - previousUv` is written into an `RG16F` target. `HdrChain` records this pass itself
+ * when motion blur is enabled and the caller supplies no velocity texture of its own.
+ */
+class MH_LOTTE_API VelocityPass {
+public:
+	VelocityPass();
+	~VelocityPass();
+	VelocityPass(const VelocityPass&) = delete;
+	VelocityPass& operator=(const VelocityPass&) = delete;
+	VelocityPass(VelocityPass&&) noexcept;
+	VelocityPass& operator=(VelocityPass&&) noexcept;
+
+	[[nodiscard]] static VelocityPass create(ResourceFactory& factory, std::uint16_t width,
+			std::uint16_t height, ClipSpaceConventions conventions = {});
+	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0 && velocity_.isValid(); }
+	[[nodiscard]] Kld::HandleId resultImage() const noexcept { return velocity_.colorImage().id(); }
+	[[nodiscard]] const RenderTarget& resultTarget() const noexcept { return velocity_; }
+
+	/**
+	 * @brief Records one velocity resolve from @p sceneDepth into @ref resultTarget.
+	 * @param sceneDepth Depth image in the canonical `[0, 1]` range; far pixels write zero.
+	 * @param inverseViewProjection Inverse of the current **canonical** view-projection.
+	 * @param previousViewProjection Previous frame's unjittered canonical view-projection.
+	 */
+	void record(Kld::HandleId sceneDepth, const glm::mat4& inverseViewProjection,
+			const glm::mat4& previousViewProjection);
+
+private:
+	struct Uniforms {
+		glm::mat4 inverseViewProjection { 1.0f };
+		glm::mat4 previousViewProjection { 1.0f };
+		glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };
+	};
+	static_assert(sizeof(Uniforms) == 144, "the velocity block must stay 144 bytes");
+
+	ResourceFactory* factory_ = nullptr;
+	Lotte::ComputePipeline pipeline_;
+	Sampler sampler_;
+	RenderTarget velocity_;
+	Buffer uniforms_;
+	std::shared_ptr<Uniforms> uniformData_;
+	ClipSpaceConventions conventions_;
+};
+
 } // namespace Gfx
 } // namespace Lotte
 

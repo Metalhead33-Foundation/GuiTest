@@ -66,6 +66,9 @@ struct ShellSettings {
 	float aoBias = 0.0f;               ///< Additive AO bias (in-scattering/fog lift at the base).
 	float lodDistance = 25.0f;         ///< Beyond this view distance the layer count is halved.
 	std::uint32_t minLayers = 2;       ///< Floor the LOD halving never goes below.
+	/// @brief How far the shading normal tilts towards the strand tip at the outermost layer
+	///        (`0` keeps the geometric normal); see @ref shellBentNormal.
+	float bentNormalStrength = 0.0f;
 };
 
 /**
@@ -110,6 +113,42 @@ struct ShellSettings {
 		* std::max(settings.displacementStrength, 0.0f);
 	return normal * (std::max(settings.thickness, 0.0f) * height)
 		+ displacementDirection * displacement;
+}
+
+/**
+ * @brief World-space shading normal of shell @p layer, tilted towards the strand tip.
+ * @param normal Unit vertex normal (the extrusion direction).
+ * @param displacementDirection Direction the strands bend towards (same vector as
+ *        @ref shellLayerOffset); its component along @p normal is removed.
+ * @param layer Shell index; @param layerCount Total shell layers.
+ * @param settings `bentNormalStrength` scales the tilt; the shell height (`shellLayerHeight`)
+ *        scales it per layer, so the base (layer 0) keeps the geometric normal.
+ * @return `normalize(normal + tip * bentNormalStrength * h)` where `tip` is the normalized
+ *         component of @p displacementDirection perpendicular to @p normal; @p normal when the
+ *         strength is zero, the height is zero or the tip direction is degenerate.
+ *
+ * The anisotropic strand normal: a fur strand is a cone, not a plane, so its shading normal
+ * follows the tip rather than the base surface. The shader twin is `shellBentNormal` in
+ * `Shaders/shell_common.hlsl`; a CPU caller copies the result into
+ * `SurfaceInputs::geometricNormal` before calling @ref shellShade.
+ */
+[[nodiscard]] inline glm::vec3 shellBentNormal(const glm::vec3& normal,
+		const glm::vec3& displacementDirection, std::uint32_t layer, std::uint32_t layerCount,
+		const ShellSettings& settings = {}) noexcept
+{
+	const float strength = std::max(settings.bentNormalStrength, 0.0f);
+	if (strength <= 0.0f || layerCount <= 1u) {
+		return normal;
+	}
+	const float height = shellLayerHeight(layer, layerCount, settings);
+	const glm::vec3 tip = displacementDirection - normal * glm::dot(normal, displacementDirection);
+	const float tipLength = glm::length(tip);
+	if (!(height > 0.0f) || !(tipLength > 1e-6f)) {
+		return normal;
+	}
+	const glm::vec3 bent = normal + (tip / tipLength) * (strength * height);
+	const float length = glm::length(bent);
+	return length > 1e-6f ? bent / length : normal;
 }
 
 /**

@@ -131,6 +131,38 @@ TEST_CASE("Shell layers rise from zero with the attenuation exponent", "[shell][
 	CHECK(mid.y == Catch::Approx(0.05f * t4));
 }
 
+TEST_CASE("Shell bent normals tilt towards the strand tip with height", "[shell][material]")
+{
+	const glm::vec3 normal(0.0f, 1.0f, 0.0f);
+	const glm::vec3 bend(1.0f, 0.0f, 0.0f);
+	ShellSettings settings;
+	settings.layers = 8;
+	// Strength 0 is the geometric normal at every layer.
+	CHECK(shellBentNormal(normal, bend, 4, settings.layers, settings) == normal);
+	settings.bentNormalStrength = 0.5f;
+	// The base layer (height 0) and the degenerate cases keep the normal.
+	CHECK(shellBentNormal(normal, bend, 0, settings.layers, settings) == normal);
+	CHECK(shellBentNormal(normal, bend, 4, 1, settings) == normal);
+	CHECK(shellBentNormal(normal, normal, 4, settings.layers, settings) == normal);
+	// The tip tilts towards the displacement direction and stays unit length; an outer layer
+	// tilts more than a middle one, and the normal component shrinks.
+	const glm::vec3 tip = shellBentNormal(normal, bend, settings.layers - 1, settings.layers,
+		settings);
+	const glm::vec3 middle = shellBentNormal(normal, bend, 4, settings.layers, settings);
+	CHECK(glm::length(tip) == Catch::Approx(1.0f));
+	CHECK(tip.x > middle.x);
+	CHECK(middle.x > 0.0f);
+	CHECK(tip.y < 1.0f);
+	CHECK(tip.y > 0.0f);
+	// Only the component of the direction perpendicular to the normal tilts it.
+	const glm::vec3 mixed(1.0f, 1.0f, 0.0f);
+	const glm::vec3 along = shellBentNormal(normal, mixed, settings.layers - 1, settings.layers,
+		settings);
+	CHECK(along.x == Catch::Approx(tip.x));
+	CHECK(along.y == Catch::Approx(tip.y));
+	CHECK(along.z == Catch::Approx(0.0f));
+}
+
 TEST_CASE("Shell strand coverage is deterministic and radial", "[shell][material]")
 {
 	ShellSettings settings;

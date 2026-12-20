@@ -97,6 +97,7 @@ constexpr RequiredModule requiredModules[] = {
 	{ "shell_shadow.frag", Kld::ShaderStage::Fragment },
 	{ "motion_blur.comp", Kld::ShaderStage::Compute },
 	{ "lens_flare.comp", Kld::ShaderStage::Compute },
+	{ "velocity.comp", Kld::ShaderStage::Compute },
 	{ "wboit.resolve", Kld::ShaderStage::Compute },
 	{ "ssao.comp", Kld::ShaderStage::Compute },
 	{ "fog.comp", Kld::ShaderStage::Compute },

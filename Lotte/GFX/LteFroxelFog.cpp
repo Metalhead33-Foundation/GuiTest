@@ -178,7 +178,6 @@ void FroxelFogPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("FroxelFogPass: the pass is invalid");
-	uniformData_ = std::make_shared<Uniforms>();
 	uniformData_->inverseViewProjection = inverseViewProjection;
 	uniformData_->cameraPosition = glm::fvec4(cameraPosition, 0.0f);
 	uniformData_->parameters = glm::fvec4(std::max(settings.density, 0.0f),
@@ -190,8 +189,9 @@ void FroxelFogPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	uniformData_->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
 		height > 0 ? 1.0f / float(height) : 0.0f,
 		conventions_.yDown() ? 0.0f : 1.0f, 0.0f);
-	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
-		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
+	// The buffer is created in `create`; every frame only rewrites its contents (creating a new
+	// buffer per frame would leak one uniform buffer per frame).
+	uniforms_.update(0, static_cast<std::uint32_t>(sizeof(Uniforms)), uniformData_.get());
 	CommandBuffer& commands = factory_->commands();
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });

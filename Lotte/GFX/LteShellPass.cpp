@@ -61,7 +61,7 @@ struct ShellShadowLayout {
 struct ShellPass::ShellUniforms {
 	glm::fvec4 shellShape { 0.05f, 1.0f, 1.0f, 0.0f };    ///< thickness, heightAttenuation, curvature, displacement
 	glm::fvec4 shellStrand { 0.5f, 0.2f, 1.0f, 0.5f };    ///< density, noiseMin, noiseMax, strandThickness
-	glm::fvec4 shellAo { 2.0f, 0.0f, 8.0f, 0.0f };        ///< aoAttenuation, aoBias, layerCount, reserved
+	glm::fvec4 shellAo { 2.0f, 0.0f, 8.0f, 0.0f };        ///< aoAttenuation, aoBias, layerCount, bentNormalStrength
 	glm::fvec4 shellDirection { 0.0f, 0.0f, 0.0f, 0.0f }; ///< curvature displacement direction (world), w reserved
 };
 
@@ -192,7 +192,8 @@ void ShellPass::record(const RenderTarget& target, const FrameUniforms& frame,
 										settings.curvature, settings.displacementStrength);
 	shellData_->shellStrand = glm::fvec4(settings.density, settings.noiseMin, settings.noiseMax,
 										 settings.strandThickness);
-	shellData_->shellAo = glm::fvec4(settings.aoAttenuation, settings.aoBias, float(layers), 0.0f);
+	shellData_->shellAo = glm::fvec4(settings.aoAttenuation, settings.aoBias, float(layers),
+			settings.bentNormalStrength);
 	shellData_->shellDirection = glm::fvec4(options.displacementDirection, 0.0f);
 	shellBuffer_.update(0, static_cast<std::uint32_t>(sizeof(ShellUniforms)), shellData_.get());
 	*surfaceData_ = surface;
@@ -273,7 +274,8 @@ void ShellPass::recordShadow(const RenderTarget& shadowTarget, const glm::mat4& 
 										settings.curvature, settings.displacementStrength);
 	shellData_->shellStrand = glm::fvec4(settings.density, settings.noiseMin, settings.noiseMax,
 										 settings.strandThickness);
-	shellData_->shellAo = glm::fvec4(settings.aoAttenuation, settings.aoBias, float(layers), 0.0f);
+	shellData_->shellAo = glm::fvec4(settings.aoAttenuation, settings.aoBias, float(layers),
+			settings.bentNormalStrength);
 	shellData_->shellDirection = glm::fvec4(options.displacementDirection, 0.0f);
 	shellBuffer_.update(0, static_cast<std::uint32_t>(sizeof(ShellUniforms)), shellData_.get());
 	*shadowProjection_ = lightViewProjection;

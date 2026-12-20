@@ -238,28 +238,35 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 		CHECK(op.bindingLayout->sampledTextures[slot].type ==
 			Kld::TextureBindingType::Texture2D);
 	}
-	// The environment cube and its sampler, then the point light's face atlas - one binding for
-	// all six faces, so slots 12..16 are not declared at all.
+	// The environment cube and its sampler, then the point light's face atlas.
 	CHECK(op.bindingLayout->sampledTextures[10].slot == 10);
 	CHECK(op.bindingLayout->sampledTextures[10].type == Kld::TextureBindingType::TextureCube);
 	CHECK(op.bindingLayout->samplers[6].slot == 6);
 	CHECK(op.bindingLayout->sampledTextures[11].slot == 11);
 	CHECK(op.bindingLayout->sampledTextures[11].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[11].stages == Kld::ShaderStage::Fragment);
+	// The precomputed IBL set at 12..14: the irradiance cube, the prefiltered cube and the
+	// split-sum BRDF LUT.
+	CHECK(op.bindingLayout->sampledTextures[12].slot == 12);
+	CHECK(op.bindingLayout->sampledTextures[12].type == Kld::TextureBindingType::TextureCube);
+	CHECK(op.bindingLayout->sampledTextures[13].slot == 13);
+	CHECK(op.bindingLayout->sampledTextures[13].type == Kld::TextureBindingType::TextureCube);
+	CHECK(op.bindingLayout->sampledTextures[14].slot == 14);
+	CHECK(op.bindingLayout->sampledTextures[14].type == Kld::TextureBindingType::Texture2D);
 	// The named glTF extension texture slots occupy 17..29, the detail layer binds at 30, macro at
-	// 31, portal at 32 and the parallax height field at 33 - one row per slot, index + 5.
-	CHECK(op.bindingLayout->sampledTextures[12].slot == 17);
-	for (std::uint32_t index = 12; index < 29; ++index) {
-		CHECK(op.bindingLayout->sampledTextures[index].slot == index + 5);
+	// 31, portal at 32 and the parallax height field at 33 - one row per slot, index + 2 from 15.
+	CHECK(op.bindingLayout->sampledTextures[15].slot == 17);
+	for (std::uint32_t index = 15; index < 32; ++index) {
+		CHECK(op.bindingLayout->sampledTextures[index].slot == index + 2);
 		CHECK(op.bindingLayout->sampledTextures[index].type ==
 			Kld::TextureBindingType::Texture2D);
 		CHECK(op.bindingLayout->sampledTextures[index].stages ==
 			Kld::ShaderStage::Fragment);
 	}
-	CHECK(op.bindingLayout->sampledTextures[25].slot == 30);
-	CHECK(op.bindingLayout->sampledTextures[26].slot == 31);
-	CHECK(op.bindingLayout->sampledTextures[27].slot == 32);
-	CHECK(op.bindingLayout->sampledTextures[28].slot == 33);
+	CHECK(op.bindingLayout->sampledTextures[28].slot == 30);
+	CHECK(op.bindingLayout->sampledTextures[29].slot == 31);
+	CHECK(op.bindingLayout->sampledTextures[30].slot == 32);
+	CHECK(op.bindingLayout->sampledTextures[31].slot == 33);
 
 	// The nearest-filter sampler the depth comparison needs.
 	const Kld::GfxOp* sampler = nullptr;
@@ -345,17 +352,23 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
-		// Environment cubemap and sampler, then the point-shadow face atlas (one binding for
-		// all six faces), then the cluster map.
+		// Environment cubemap and sampler, the precomputed IBL set (irradiance cube, prefiltered
+		// cube, BRDF LUT at slots 12..14), the point-shadow face atlas (one binding for all six
+		// faces), then the cluster map.
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
-		// The palette fallback, cluster counts and cluster indices are storage buffers in set 3.
+		// The palette fallback, cluster counts, cluster indices and the probe grid are storage
+		// buffers in set 3.
+		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
@@ -536,6 +549,62 @@ TEST_CASE("A skinned pass uploads the palette and binds it before the draw", "[f
 	CHECK(storage.buffer == palette.bufferHandle());
 	CHECK(storage.size == palette.sizeBytes());
 	CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+}
+
+TEST_CASE("The probe grid is bound at storage slot 5 and the constant ambient is the fallback",
+		"[forwardpass][probes]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(!ranges.empty());
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+
+	// No probe buffer set: the pass binds its zeroed fallback at slot 5 with the fallback size.
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, uploaded.view(mesh),
+		ranges.front());
+	{
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		bool found = false;
+		for (const Kld::GfxOp& op : ops) {
+			if (op.opcode == Kld::Opcode::BindStorageBuffer
+					&& op.opt.opBindStorageBuffer.slot == 5u) {
+				found = true;
+				CHECK(op.opt.opBindStorageBuffer.size
+					== ForwardPassProbeLimit * sizeof(glm::fvec4));
+				CHECK(op.opt.opBindStorageBuffer.access == Kld::StorageAccess::ReadOnly);
+			}
+		}
+		CHECK(found);
+	}
+
+	// With a probe buffer, slot 5 binds that handle and its byte size.
+	const std::size_t before = writeOps(commands).size();
+	pass.setProbeBuffer(4242, 256);
+	FrameUniforms probeFrame = frameFromPlusZ();
+	probeFrame.probeBoundsMin = glm::fvec4(-1.0f, 0.0f, -1.0f, 1.0f);
+	probeFrame.probeBoundsMax = glm::fvec4(1.0f, 2.0f, 1.0f, 0.0f);
+	probeFrame.probeCounts = glm::fvec4(4.0f, 2.0f, 4.0f, 0.0f);
+	pass.record(target, probeFrame, Lotte::Material::SurfaceConstants {}, uploaded.view(mesh),
+		ranges.front());
+	{
+		const std::vector<Kld::GfxOp> ops = writeOps(commands);
+		bool found = false;
+		for (std::size_t index = before; index < ops.size(); ++index) {
+			const Kld::GfxOp& op = ops[index];
+			if (op.opcode == Kld::Opcode::BindStorageBuffer
+					&& op.opt.opBindStorageBuffer.slot == 5u) {
+				found = true;
+				CHECK(op.opt.opBindStorageBuffer.buffer == 4242u);
+				CHECK(op.opt.opBindStorageBuffer.size == 256u);
+			}
+		}
+		CHECK(found);
+	}
 }
 
 TEST_CASE("A non-skinned pass refuses a palette", "[forwardpass][skin]")

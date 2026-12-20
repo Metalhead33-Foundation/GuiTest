@@ -30,7 +30,10 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.pointViewProjection == right.pointViewProjection &&
 		left.pointShadowParameters == right.pointShadowParameters &&
 		left.alphaTestParameters == right.alphaTestParameters &&
-		left.worldOrigin == right.worldOrigin;
+		left.worldOrigin == right.worldOrigin &&
+		left.probeBoundsMin == right.probeBoundsMin &&
+		left.probeBoundsMax == right.probeBoundsMax &&
+		left.probeCounts == right.probeCounts;
 }
 
 /// @brief True when two surface blocks carry the same values.
@@ -139,6 +142,15 @@ struct ForwardPass::Layout {
 		// enforces; the atlas leaves the pass at `ForwardPassSampledTextureSlotCount` samplers.
 		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
+		// Precomputed IBL (`Material::CubemapEnvironment`): irradiance cube, prefiltered cube,
+		// BRDF LUT. `environmentParameters.x > 1.5` selects the set; the sky-cube approximation
+		// stays at slot 10 for `x == 1`.
+		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::TextureCube, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::TextureCube, 1,
+										   Kld::ShaderStage::Fragment },
+		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::Texture2D, 1,
+										   Kld::ShaderStage::Fragment },
 		// Named extension texture slots: one binding per TextureSlot beyond the core five.
 		Kld::SampledTextureBindingLayout { 17, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 18, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Fragment },
@@ -191,7 +203,7 @@ struct ForwardPass::Layout {
 	 * compute-list paths. A non-skinned pass binds a 1-word palette fallback at slot 0, which costs
 	 * one descriptor and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 3> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 4> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		Kld::StorageBufferBindingLayout { 2,
@@ -200,6 +212,10 @@ struct ForwardPass::Layout {
 		Kld::StorageBufferBindingLayout { 4,
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
 						   * MaxPunctualLights),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		// The probe grid (`ProbeUpdatePass::probeBuffer()`): `float4` per probe, `ForwardPassProbeLimit`.
+		Kld::StorageBufferBindingLayout { 5,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 	} };
 	/// @brief The layout the pipeline is created with.
@@ -351,6 +367,13 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 		Kld::BUFFER_USAGE_STORAGE);
 	pass.paletteFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
+	// A zeroed probe grid keeps the slot-5 binding valid for callers that set no probe buffer;
+	// the shader's `probeBoundsMin.w`/`probeCounts.x` gate keeps the constant ambient term active.
+	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(ForwardPassProbeLimit,
+		glm::fvec4(0.0f));
+	pass.probeFallback_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
+		Kld::BUFFER_USAGE_STORAGE, pass.probeFallbackData_->data(), pass.probeFallbackData_);
 	// A zero-light block is the steady-state default for callers that never set one (the floor
 	// scene), and it gives every draw a valid `b2` binding.
 	pass.uploadLights(PunctualLightBlock {});
@@ -685,6 +708,20 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 10, environment, Kld::TextureBindingType::TextureCube } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6, environmentSampler_.id() } } });
+	// Precomputed IBL (slots 12, 13, 14): the irradiance cube, the prefiltered cube and the
+	// BRDF LUT, all sampled with the environment sampler. Zero handles bind the pass's black
+	// cube / black 1x1 fallback; the shader's `environmentParameters.x > 1.5` gate decides.
+	const Kld::HandleId irradiance = irradianceCube_ != 0 ? irradianceCube_
+		: environmentFallback_.id();
+	const Kld::HandleId prefiltered = prefilteredCube_ != 0 ? prefilteredCube_
+		: environmentFallback_.id();
+	const Kld::HandleId brdfLut = brdfLut_ != 0 ? brdfLut_ : blackFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 12u, irradiance, Kld::TextureBindingType::TextureCube } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 13u, prefiltered, Kld::TextureBindingType::TextureCube } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 14u, brdfLut, Kld::TextureBindingType::Texture2D } } });
 	// The point-shadow face atlas (slot 11): one 2D depth image holding the six 3x2 face
 	// tiles. Without an atlas the 1x1 "fully lit" fallback keeps the descriptor valid; the
 	// shader's `pointShadowParameters.x` gate decides whether it is sampled at all.
@@ -735,6 +772,14 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
 								   * MaxPunctualLights),
 											   Kld::StorageAccess::ReadOnly } } });
+	const bool hasProbeBuffer = probeBuffer_ != 0 && probeBytes_ != 0;
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 5,
+												hasProbeBuffer ? probeBuffer_ : probeFallback_.id(), 0,
+												hasProbeBuffer ? probeBytes_
+															   : static_cast<std::uint32_t>(
+																	 sizeof(glm::fvec4) * ForwardPassProbeLimit),
+												Kld::StorageAccess::ReadOnly } } });
 	Lotte::Gfx::recordDraw(commands, mesh, range);
 	// `pass` records `EndRenderPass` here, after the draw and before the caller's next command.
 }

@@ -42,6 +42,14 @@
 // pipeline. `Texture2D<float>` reads the depth attachment as a single channel; a comparison sampler
 // would be a filterable-depth format, which is a later tier (`GFX/LteShadowMap.hpp`).
 [[vk::binding(10, 0)]] TextureCube<float4> environmentCube : register(t12);
+// The precomputed IBL set (`Material::CubemapEnvironment` uploaded by the caller): the
+// clamped-cosine irradiance cube (slot 12), the GGX-prefiltered radiance cube with one mip per
+// roughness level (slot 13) and the split-sum BRDF LUT (slot 14), all sampled with
+// `environmentSampler`. `environmentParameters.x` selects the set: `0` no environment, `1` the
+// sky-cube approximation above, `2` or more the prefiltered set.
+[[vk::binding(12, 0)]] TextureCube<float4> irradianceCube : register(t10);
+[[vk::binding(13, 0)]] TextureCube<float4> prefilteredCube : register(t11);
+[[vk::binding(14, 0)]] Texture2D<float4> brdfLutTexture : register(t13);
 // The point light's six 90-degree face maps packed into one 3x2 atlas (slot 11): one sampled
 // texture instead of six. Every OpenGL profile caps the fragment stage at 32 samplers, and this
 // module's slot table sits at that ceiling - the faces used to be six bindings (11..16). The
@@ -86,6 +94,10 @@
 [[vk::binding(6, 0)]] Texture2D<float4> clusterLights : register(t6);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> clusterCountBuffer : register(t7);
 [[vk::binding(4, 3)]] StructuredBuffer<uint> clusterIndexBuffer : register(t8);
+// The irradiance probe grid (`Gfx::IrradianceProbeGrid` through `Gfx::ProbeUpdatePass`): one
+// `float4` per probe (rgb irradiance), x-major. Read when `probeBoundsMin.w > 0.5` and
+// `probeCounts.x > 0.5`; the constant `ambient` term (or the sky cube) is the fallback.
+[[vk::binding(5, 3)]] StructuredBuffer<float4> probeIrradiance : register(t9);
 [[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
 
 struct MaterialSurfaceConstants {
@@ -240,6 +252,50 @@ float charlieSheen(float roughness, float nDotH) {
 
 float sheenVisibility(float nDotL, float nDotV) {
     return 1.0 / max(4.0 * (nDotL + nDotV - nDotL * nDotV), 0.001);
+}
+
+// Prefiltered specular radiance from the bound environment: the GGX-prefiltered cube when the
+// prefiltered set is bound (`environmentParameters.x > 1.5`), the sky cube at @p mip otherwise.
+float3 environmentSample(float3 direction, float mip) {
+    return environmentParameters.x > 1.5
+        ? prefilteredCube.SampleLevel(environmentSampler, direction, mip).rgb
+        : environmentCube.SampleLevel(environmentSampler, direction, mip).rgb;
+}
+
+// One probe of the grid, x-major: `(z * cy + y) * cx + x` - the index `probe_update.comp.hlsl`
+// writes.
+float3 probeAt(uint x, uint y, uint z, uint cx, uint cy) {
+    return probeIrradiance[(z * cy + y) * cx + x].rgb;
+}
+
+// Trilinear probe-grid lookup, mirroring `Lotte::Material::sampleTrilinearGrid`
+// (`Material/LteProbeGrid.hpp`): clamp to the grid bounds, floor the fractional coordinate and
+// mix the eight corners.
+float3 sampleProbeIrradiance(float3 worldPosition) {
+    const uint3 counts = uint3(max(probeCounts.xyz, 1.0) + 0.5);
+    const float3 extent = probeBoundsMax.xyz - probeBoundsMin.xyz;
+    const float3 normalized = float3(
+        extent.x > 0.0 ? (worldPosition.x - probeBoundsMin.x) / extent.x : 0.0,
+        extent.y > 0.0 ? (worldPosition.y - probeBoundsMin.y) / extent.y : 0.0,
+        extent.z > 0.0 ? (worldPosition.z - probeBoundsMin.z) / extent.z : 0.0);
+    const float3 coordinate = saturate(normalized) * float3(
+        counts.x > 1u ? float(counts.x - 1u) : 0.0,
+        counts.y > 1u ? float(counts.y - 1u) : 0.0,
+        counts.z > 1u ? float(counts.z - 1u) : 0.0);
+    const uint3 low = uint3(floor(coordinate));
+    const uint3 high = min(low + uint3(1u, 1u, 1u), counts - uint3(1u, 1u, 1u));
+    const float3 fraction = coordinate - float3(low);
+    const float3 c00 = lerp(probeAt(low.x, low.y, low.z, counts.x, counts.y),
+        probeAt(high.x, low.y, low.z, counts.x, counts.y), fraction.x);
+    const float3 c10 = lerp(probeAt(low.x, high.y, low.z, counts.x, counts.y),
+        probeAt(high.x, high.y, low.z, counts.x, counts.y), fraction.x);
+    const float3 c01 = lerp(probeAt(low.x, low.y, high.z, counts.x, counts.y),
+        probeAt(high.x, low.y, high.z, counts.x, counts.y), fraction.x);
+    const float3 c11 = lerp(probeAt(low.x, high.y, high.z, counts.x, counts.y),
+        probeAt(high.x, high.y, high.z, counts.x, counts.y), fraction.x);
+    const float3 y0 = lerp(c00, c10, fraction.y);
+    const float3 y1 = lerp(c01, c11, fraction.y);
+    return lerp(y0, y1, fraction.z);
 }
 
 FragmentOutput main(VsOutput input) {
@@ -457,9 +513,17 @@ FragmentOutput main(VsOutput input) {
     float3 ambientRadiance;
     float3 sheenAmbientLight;
     float3 scatterAmbientLight;
+    // The probe grid, when bound (`probeBoundsMin.w` and `probeCounts.x`), replaces the diffuse
+    // irradiance of both paths below; the sky cube's specular term is unaffected.
+    const bool probesActive = probeBoundsMin.w > 0.5 && probeCounts.x > 0.5;
+    const bool prefilteredEnvironment = environmentParameters.x > 1.5;
     if (environmentParameters.x > 0.5) {
-        const float3 skyIrradiance = environmentCube.SampleLevel(
-            environmentSampler, shadingN, environmentParameters.z).rgb;
+        const float3 skyIrradiance = prefilteredEnvironment
+            ? irradianceCube.SampleLevel(environmentSampler, shadingN, 0).rgb
+            : environmentCube.SampleLevel(environmentSampler, shadingN,
+                environmentParameters.z).rgb;
+        const float3 diffuseIrradiance = probesActive
+            ? sampleProbeIrradiance(input.worldPosition) : skyIrradiance;
         const float mip = roughness * environmentParameters.w;
         float3 prefiltered;
         if (anisotropyStrength > 0.001 && alphaT > alphaB + 1e-4) {
@@ -481,41 +545,45 @@ FragmentOutput main(VsOutput input) {
                 // Seven Gaussian-weighted taps along the anisotropic tangent approximate the
                 // elongated PMREM footprint; alpha_t sets the angular spread.
                 const float spread = sqrt(max(alphaT, 0.0)) * 0.8;
-                prefiltered = environmentCube.SampleLevel(environmentSampler, reflection, mip).rgb
+                prefiltered = environmentSample( reflection, mip)
                     * 0.22;
-                prefiltered += environmentCube.SampleLevel(environmentSampler,
-                    normalize(reflection + axis * (spread * 0.5)), mip).rgb * 0.16;
-                prefiltered += environmentCube.SampleLevel(environmentSampler,
-                    normalize(reflection - axis * (spread * 0.5)), mip).rgb * 0.16;
-                prefiltered += environmentCube.SampleLevel(environmentSampler,
-                    normalize(reflection + axis * spread), mip).rgb * 0.09;
-                prefiltered += environmentCube.SampleLevel(environmentSampler,
-                    normalize(reflection - axis * spread), mip).rgb * 0.09;
-                prefiltered += environmentCube.SampleLevel(environmentSampler,
-                    normalize(reflection + axis * (spread * 1.5)), mip).rgb * 0.04;
-                prefiltered += environmentCube.SampleLevel(environmentSampler,
-                    normalize(reflection - axis * (spread * 1.5)), mip).rgb * 0.04;
+                prefiltered += environmentSample(
+                    normalize(reflection + axis * (spread * 0.5)), mip) * 0.16;
+                prefiltered += environmentSample(
+                    normalize(reflection - axis * (spread * 0.5)), mip) * 0.16;
+                prefiltered += environmentSample(
+                    normalize(reflection + axis * spread), mip) * 0.09;
+                prefiltered += environmentSample(
+                    normalize(reflection - axis * spread), mip) * 0.09;
+                prefiltered += environmentSample(
+                    normalize(reflection + axis * (spread * 1.5)), mip) * 0.04;
+                prefiltered += environmentSample(
+                    normalize(reflection - axis * (spread * 1.5)), mip) * 0.04;
             } else {
-                prefiltered = environmentCube.SampleLevel(environmentSampler, reflection, mip).rgb;
+                prefiltered = environmentSample( reflection, mip);
             }
         } else {
             const float3 reflection = reflect(-v, shadingN);
-            prefiltered = environmentCube.SampleLevel(environmentSampler, reflection, mip).rgb;
+            prefiltered = environmentSample( reflection, mip);
         }
-        const float2 brdf = integrateBrdf(nDotV, roughness);
-        const float3 diffuseIbl = albedo * (1.0 - metallic) * skyIrradiance *
+        const float2 brdf = prefilteredEnvironment
+            ? brdfLutTexture.SampleLevel(environmentSampler, float2(roughness, nDotV), 0).xy
+            : integrateBrdf(nDotV, roughness);
+        const float3 diffuseIbl = albedo * (1.0 - metallic) * diffuseIrradiance *
             environmentParameters.y;
         const float3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y) *
             environmentParameters.y;
         ambientRadiance = diffuseIbl + specularIbl;
-        sheenAmbientLight = max(skyIrradiance * environmentParameters.y,
+        sheenAmbientLight = max(diffuseIrradiance * environmentParameters.y,
             float3(0.25, 0.25, 0.25)) * 0.35;
-        scatterAmbientLight = skyIrradiance * environmentParameters.y;
+        scatterAmbientLight = diffuseIrradiance * environmentParameters.y;
     } else {
-        ambientRadiance = albedo * (1.0 - metallic) *
-            ambient.rgb * (0.75 + 0.35 * shadingN.y);
-        sheenAmbientLight = max(ambient.rgb, float3(0.25, 0.25, 0.25)) * 0.35;
-        scatterAmbientLight = ambient.rgb;
+        const float3 constantAmbient = ambient.rgb * (0.75 + 0.35 * shadingN.y);
+        const float3 diffuseIrradiance = probesActive
+            ? sampleProbeIrradiance(input.worldPosition) : constantAmbient;
+        ambientRadiance = albedo * (1.0 - metallic) * diffuseIrradiance;
+        sheenAmbientLight = max(diffuseIrradiance, float3(0.25, 0.25, 0.25)) * 0.35;
+        scatterAmbientLight = diffuseIrradiance;
     }
     const float sheenRim = pow(1.0 - nDotV, 5.0) * (0.5 + 0.5 * sheenRoughness);
     ambientRadiance += sheenColour * sheenRim * sheenAmbientLight;

@@ -62,4 +62,24 @@ float shellAmbientOcclusion(float layer, float layerCount) {
     return saturate(pow(height, max(shell.shellAo.x, 0.0)) + shell.shellAo.y);
 }
 
+// `shellBentNormal`: normalize(normal + tip * strength * h), with the tip the component of
+// `shellDirection` perpendicular to the normal. `shell.shellAo.w` carries the strength (0 keeps
+// the geometric normal); the base layer (h == 0) always keeps it.
+float3 shellBentNormal(float3 normal, float layer, float layerCount) {
+    const float strength = max(shell.shellAo.w, 0.0);
+    if (strength <= 0.0 || layerCount <= 1.0) {
+        return normal;
+    }
+    const float height = shellLayerHeight(layer, layerCount);
+    const float3 direction = shell.shellDirection.xyz;
+    const float3 tip = direction - normal * dot(normal, direction);
+    const float tipLength = length(tip);
+    if (!(height > 0.0) || !(tipLength > 1e-6)) {
+        return normal;
+    }
+    const float3 bent = normal + (tip / tipLength) * (strength * height);
+    const float bentLength = length(bent);
+    return bentLength > 1e-6 ? bent / bentLength : normal;
+}
+
 #endif // LOTTE_SHELL_COMMON_HLSL

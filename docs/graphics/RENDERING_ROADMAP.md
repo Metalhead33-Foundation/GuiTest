@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 9 — 2026-12-15). **Documentation only.** It plans the feature
+Status: roadmap note (revision 10 — 2026-12-20). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it
 waits for (§3), and says which of the five shader targets constrains it. Revision 4 recorded the
@@ -17,7 +17,19 @@ the Sandbox's scene picker across the mounted glTF sample assets. Revision 8 rec
 bilinear-weighted PCF shift, transparent render-queue ordering, sampled node/material animation
 and the CPU/GPU budget eviction path. Revision 9 documents the shadow-stability candidates, the
 automatic-LOD direction, the full glTF PBR extension coverage matrix and the KTX2 /
-`KHR_texture_basisu` gate. §10 is the inventory.
+`KHR_texture_basisu` gate. **Revision 10 is the status audit**: every per-family status line in
+§5 that still said "planned" or "deferred" for something the tree already renders was corrected
+(shell shadows, POM march, tessellation, DOF/bokeh, motion blur, grass compaction, floating
+origin, atmosphere, particles, ocean foam/SSR/capture, occluder pass, ray casting), and the
+seam inventory (§10) is now the **single** open-items table - it absorbed the former §11 pickup
+list as its "Still open" and "Owner" columns, and §11 is only a pointer to it. §5's status lines
+name the §10 row they belong to, so a feature's state is stated once. In the same revision the
+§10 rows for the motion-blur velocity producer (`VelocityPass`), the forward probe binding
+(`ForwardPass::setProbeBuffer`, slot 5), the IBL cube/LUT upload (`setEnvironmentIbl`, slots
+12..14), the froxel-fog Sandbox stage (`bFog`), the shell bent normals (`shellBentNormal`), the
+`MeshData::patches()` stream (`buildBezierPatchStream`) and the Sandbox water SSR target were
+closed, and the §5.4 SSAO status was corrected (CPU variants in, GPU shader still the base
+estimate).
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
 The three seams §3 names are now all in the tree, and §7 records what each one owns: a camera
@@ -56,9 +68,9 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `Lotte/Material/LteMaterialModel.hpp` | One `MaterialDescription` with glTF's metallic-roughness inputs (`baseColourFactor`, `metallicFactor`, `roughnessFactor`, `emissiveFactor`, `emissiveStrength`, `normalScale`, `occlusionStrength`), the alpha mode and cutoff, double-sidedness, `unlit`, a render queue, and a fully resolved `RenderState` (blend, depth, stencil, cull, polygon offset). A PBR shader's inputs are **already parsed**; nothing has to be re-derived from an asset. |
 | `Material/LteSurfaceScript.hpp` | A text dialect producing the same description, including a render queue and a bias, so a forward or deferred pipeline reads one queue model, not two. |
 | `GFX/LteMeshData.hpp`, `GFX/LteMeshUpload.hpp` | Vertices, indices, submeshes and `Kld::VertexDescriptor`s; upload records buffer creations and yields `MeshDrawRange`s. |
-| `GFX/LteSkinPalette.hpp` | A joint palette as an SSBO (and the `RGBA32F` texel form), so skinned geometry can be drawn once a shader reads it. |
-| `GFX/LteLightClusters.hpp` | Light-to-cell assignment: a CPU reference pass **and** a WGSL compute shader compiled offline, with capacity and drop accounting. A clustered forward or deferred renderer consumes the same grid. |
-| `GFX/LteOcclusion.hpp` | A conservative depth pyramid over a previous depth image with the polarity rule for reverse-Z, plus the gate seam a renderer culls through. It is the hierarchy half of §5.11's occlusion method - the low-poly occluder pass that fills it is the part that is still missing - and SSAO, SSR and a depth-aware upsampler want exactly this input. |
+| `GFX/LteSkinPalette.hpp` | A joint palette as an SSBO (and the `RGBA32F` texel form): the skinned vertex and shadow shaders read it (`lambert_skinned.vert`, `shadow_skinned.vert`). |
+| `GFX/LteLightClusters.hpp` | Light-to-cell assignment: a CPU reference pass **and** a compute shader compiled offline, with capacity and drop accounting. A clustered forward or deferred renderer consumes the same grid. |
+| `GFX/LteOcclusion.hpp` | A conservative depth pyramid over a previous depth image with the polarity rule for reverse-Z, plus the gate seam a renderer culls through. `GFX/LteOccluderPass.*` (`OccluderDepthPass`) fills it from a low-poly occluder stream; SSAO, SSR and a depth-aware upsampler want exactly this input. |
 | `GFX/LteFrameGraph.hpp` | Passes, reads/writes, producer binding, hazard reporting, cycle refusal. A post-processing chain is a graph; this is the scheduler that proves it. |
 | `GFX/LtePostChain.hpp` | The tier-2 chain, as passes: an `RGBA16F` scene target plus an `RGBA8U` display intermediate, the bloom mip chain (energy-conserving by construction, with a CPU reference), the tonemap + CLUT composite it reuses from `LteColorGrading`, and a one-pass morphological AA. `HdrChain::buildPlan` hands the four passes to `LinearFrameGraph`, so the post chain is a plan rather than a sequence of calls. |
 | `GFX/LteShadowMap.hpp` | The directional shadow map: the light camera, the world-to-shadow projection, the bilinear-weighted PCF reference and the depth-only pass - plus `applyTo(FrameUniforms&)`/`applyTo(FrameUniforms&, cascade)`, which are the halves the forward fragment shader reads. The sandbox renders three cascade maps and one perspective spot map. |
@@ -74,7 +86,8 @@ This table is inventory, not intent. Each row is a measured fact about the tree 
 | `KaldiGLCommon/GlContext.hpp`, `GlSpirvShader.hpp` | The ES target is a **3.2** context: `defaultContextConfig()` and the config defaults both say 3/2, `EglContext` passes the `MAJOR`/`MINOR` pair (only the pre-`KHR_create_context` fallback can say just "3.x"), and `defaultGlslOptions()` hands the ES dialect `#version 320 es`. So ESSL 3.20 is the floor for the ES backend, not 3.10: image atomics, the sample variables and the tessellation stages are core there rather than `#extension`-gated, which is what several families in §5 rely on. |
 | `ShaderGen` + `docs/graphics/SHADER_PROVENANCE.md` | An offline compiler step and a measured matrix of what each producer emits for Vulkan 1.0, GL 4.5, GLES 3.2, D3D11 SM 5.0 and D3D12. Every "is this shader feature available?" question has a recorded answer. |
 | `Euphemy/Util/EuphNoise.hpp` | Structured noise patterns and fBm on the CPU - the reference an FFT ocean or a cloud texture is compared against. |
-| `Elvavena/Util/Math/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. Ray casting is *not* among the bounds primitives - picking (§5.8) adds it. |
+| `Elvavena/Util/Math/ElvBounds.hpp`, `ElvFrustum.hpp` | AABB/sphere volumes, the Gribb-Hartmann frustum and an ADL `classify` extension point the culler uses without knowing the world representation. |
+| `Elvavena/Util/Math/ElvRay.hpp` | `Ray`, `RayHit`, `intersects`/`intersect` against the bounds primitives - the seam 3D picking (§5.8) and the Sandbox picker sit on. |
 
 ## 3. The three missing seams
 
@@ -183,11 +196,13 @@ from §1.
 - **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
   same TBN with a different source; there is no reason to ship it separately, and the uniform
   "bump" is a normal map that a tool generated.
-- **Parallax mapping and silhouette POM (SPOM)** - *Seam placed (§10).* The description now
-  carries both inputs (`TextureSlot::HeightMap` and `heightScale`), and
-  `Material::parallaxOffset` is the single-step reference the shader transcribes. Parallax is
-  one extra sample; POM is a bounded march (8-32 steps) in UV space with a binary refinement,
-  and that march is the next rung. **Plain POM is not the target, though.** It moves the shading and
+- **Parallax mapping and silhouette POM (SPOM)** - *Bounded POM march rendered; the SPOM extras
+  remain (§10).* The description carries both inputs (`TextureSlot::HeightMap` and `heightScale`);
+  `Material::parallaxOffset` is the single-step reference and `ParallaxSettings` /
+  `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`) the bounded-march reference, with
+  silhouette clipping, self-shading and a convergence tolerance already in the CPU struct.
+  `lambert.frag.hlsl` runs the 8-step lerp-refined march over the height map (slot 5) - the
+  shipped march, not a next rung. **Plain POM is not the target, though.** It moves the shading and
   leaves the silhouette where the triangles are, so relief that should overhang clings to its
   base outline and reads as a decal the moment the view gets grazing. The intended technique -
   SilPOM in the games that shipped it, SPOM in the shader references - adds four
@@ -231,25 +246,30 @@ from §1.
   attribute (location 3, `TEXCOORD3`), which is what the new `Kld::VertexStepMode::Instance` and
   `Kld::VertexDescriptor::instanceStride` stream exist for; the pass sets `Cull Off` through
   `RenderStateCache`. Pinned by `[shell][material]`, `[shell][pass]` and `[shell][shader]`; the
-  shadow extrusion (`recordShadow`) is the bounded follow-up. It is fill-rate bound, not feature
+  shadow extrusion (`ShellPass::recordShadow`, `shell_shadow.vert/.frag`) is in as well. The
+  strand bent normals (`shellBentNormal` / `ShellSettings::bentNormalStrength`, shader twin in
+  `shell_common.hlsl`, used by `shell.frag.hlsl`) are in as well. It is fill-rate bound, not feature
   bound - a content decision on top of `ShellSettings` - so it does not grow the chain.
-- **Displacement and tessellation** - *Planned, and **not** blocked by the platform, and no
-  longer blocked by the API either.* All five targets have the tessellation stages: GL 4.5 and
-  D3D11 by core, Vulkan 1.0 through the `tessellationShader` feature, and GLES through **3.2**,
-  where `EXT_tessellation_shader` became core - ESSL 3.20 accepts `layout(vertices = 3) out`
-  with no `#extension` line, which was verified against the same glslang the provenance study
-  uses (ESSL 3.10 rejects it unless the extension is requested). Kaldi carries
-  `ShaderStage::TessControl`/`TessEvaluation`, `OpDrawPatches` runs them on patch-list topology,
-  and `OpCreatePipeline::patchControlPoints` states the patch size where Vulkan needs it
-  (pipeline creation) rather than only where OpenGL does (per draw). The GL and Vulkan executors
-  both translate the draw. The capability gap this note used to record is closed: HAL **1.3**
-  adds `HalCapabilities::supportsTessellation`, filled from the GL/ES version gate, the Vulkan
-  `tessellationShader` feature and the Direct3D feature level (11_0 and up), so a renderer can ask
-  before it records. What is still **ours**: `MeshData` and the vertex vocabulary have no patch
-  topology or per-patch attributes, and whether displacement is the right look for a level is an
-  art decision. So it stays planned behind the surface work,
-  and the cheaper first step remains a compute pre-pass or baking subdivision into the `.lmesh`
-  pipeline.
+- **Displacement and tessellation** - *Pass, shaders and patch topology rendered; the
+  `MeshData` patch-stream wiring remains (§10).* All five targets have the tessellation stages:
+  GL 4.5 and D3D11 by core, Vulkan 1.0 through the `tessellationShader` feature, and GLES
+  through **3.2**, where `EXT_tessellation_shader` became core - ESSL 3.20 accepts
+  `layout(vertices = 3) out` with no `#extension` line, which was verified against the same
+  glslang the provenance study uses (ESSL 3.10 rejects it unless the extension is requested).
+  Kaldi carries `ShaderStage::TessControl`/`TessEvaluation`, `OpDrawPatches` runs them on
+  patch-list topology, and `OpCreatePipeline::patchControlPoints` states the patch size where
+  Vulkan needs it (pipeline creation) rather than only where OpenGL does (per draw); the GL and
+  Vulkan executors both translate the draw, and `HalCapabilities::supportsTessellation` (HAL 1.3)
+  lets a renderer ask before it records. In the tree: `BezierPatch`/`evaluateBezierPatch`/
+  `recordBezierDraw`/`bezierPatchLevel`/`tessellateBezierSurface` (`GFX/LteBezier.hpp`),
+  `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `MeshPatch` + `MeshData::patches()`
+  (`GFX/LteMeshData.hpp`), the `LBP1` patch file (`writeBezierTopology`/`readBezierTopology`,
+  `GFX/LteMeshFormat.*`) and the `gpu-tessellation.json` capture template.
+  `buildBezierPatchStream` (`GFX/LteBezier.hpp`) turns `MeshData::patches()` into the
+  control-point vertex and patch-index streams the pass draws (16 vertices / 16 indices per
+  patch), and `TessellationPass::record` binds the vertex stream at vertex binding 0. What is
+  still **ours** is whether displacement is the right look for a level - an art decision; the
+  cheaper alternative remains baking subdivision into the `.lmesh` pipeline.
 
 ### 5.2 Lighting and the BRDF ladder
 
@@ -429,7 +449,8 @@ and any further filter/bias selection remain measured work, not assumptions.
 
 ### 5.4 Ambient occlusion and reflections
 
-- **SSAO family** - *Rendered with MRT normals; HBAO/SAO/GTAO remain the quality tiers.*
+- **SSAO family** - *Rendered with MRT normals; the HBAO/SAO/GTAO CPU references are in, the
+  shader still runs the base estimate.*
   `DepthNormalSource` is the normal source and `computeOcclusion` is the Crytek-style reference;
   `Gfx::SsaoPass` records the post pass before bloom. The forward pass is an MRT producer:
   attachment 0 is linear HDR colour, attachment 1 stores the world-space **geometric normal**
@@ -443,7 +464,10 @@ and any further filter/bias selection remain measured work, not assumptions.
   camera's large near/far ratio. The forward pass can additionally scale the ambient term by the
   main-light shadow visibility (`FrameUniforms::ambient.w`) so roof-shadowed recesses lose sky
   fill. The variants - horizon-based (HBAO), scaled-obscurance (SAO) and ground-truth-based
-  (GTAO) - replace that estimate rather than a caller.
+  (GTAO) - replace that estimate rather than a caller; `SsaoVariant`,
+  `computeSsaoVariant`/`computeHbaoOcclusion`/`computeSaoOcclusion`/`computeGtaoOcclusion`
+  (`GFX/LteScreenSpace.hpp`) are the CPU references, and `ssao.comp.hlsl` still implements the
+  base estimate (§10).
 - **The depth pyramid is the multi-resolution one.** `LteOcclusion` builds a mip chain that
   stores the *farthest* depth per level (conservative for occlusion testing). SAO's
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
@@ -500,13 +524,18 @@ pixel.
   first implementation should be the public 2D case (a flat canvas, visible noise and cascades)
   before any 3D probe grid, and it should land after tier 5 has produced a frame-cost baseline;
   otherwise "GI costs a frame" has no denominator.
-- **Probe grid storage landed (CPU seam):** `Material/LteProbeGrid.hpp/.cpp` provides
-  `IrradianceProbeGrid`, a bounded world-space probe grid implementing the existing
+- **Probe grid landed, compute update and forward binding included:** `Material/LteProbeGrid.hpp/.cpp`
+  provides `IrradianceProbeGrid`, a bounded world-space probe grid implementing the existing
   `IrradianceField` contract. Probes are written through `setProbe`, sampled with trilinear
   interpolation and bounds clamping, and an empty/invalid grid returns its configured fallback;
-  `[gi][probes]` pins interpolation, clamping and fallback. The runtime radiance-cascade/probe
-  update and the forward-shader probe binding remain the GPU compute work; the grid is a data
-  seam, not a baked level asset.
+  `[gi][probes]` pins interpolation, clamping and fallback. `ProbeUpdatePass` (`GFX/LteProbeUpdate.hpp`,
+  `probe_update.comp`) fills the grid on the GPU into a `float4`-per-probe storage buffer, and
+  the forward shader reads that buffer at storage-buffer slot 5 (`ForwardPass::setProbeBuffer`):
+  `sampleProbeIrradiance` in `lambert.frag.hlsl` mirrors `Material::sampleTrilinearGrid` and
+  replaces the diffuse ambient term when `FrameUniforms::probeBoundsMin.w`/`probeCounts.x` are
+  set, with the constant `ambient` (or the sky cube) as the fallback. Sandbox `bProbes` +
+  `gpu-probes.json` exercise it. Radiance-cascade multi-bounce quality stays the open GPU work;
+  the grid is a data seam, not a baked level asset.
 - **The alternatives, and why they are not first:** probe grids with octahedral depth (DDGI) and
   L2 spherical harmonics from a cubemap. Baked lightmaps are **not** on the list: the project
   targets open worlds, and a per-level bake that has to run before a level can ship is exactly
@@ -621,14 +650,27 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   exposure) is a tuning change, not a new structure; the primitives it is assembled from -
   separable box/Gaussian, Kawase downsampling, and the ping-pong buffer every multi-pass blur
   needs - are worked through in [`BLUR.md`](BLUR.md).
-- **Depth of field with bokeh** - *Planned (tier 2, after bloom); the circle of confusion is
-  placed (§10)* as `circleOfConfusion` and `DofSettings`. A circle of confusion from depth, a scatter-as-gather blur with a polygonal or golden-angle kernel for the bokeh shape,
-  and a tiled gather for wide apertures at playable cost. It needs a depth buffer at full
-  resolution *after* transparency, which is the constraint that puts it late: a transparent
-  surface should blur differently from opaque geometry behind it.
-- **Motion blur** - *Planned (tier 3); the reprojection is placed (§10)* as `velocityOf`.
-  Camera-only is a one-line start (reproject and filter along the velocity); per-object blur needs a velocity buffer, i.e. depth plus the previous
-  view-projection, which means the camera keeps one frame of history.
+- **Depth of field with bokeh** - *Rendered: bounded DOF and near/far bokeh gather (§10).*
+  `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `bokehKernelOffsets` and
+  `bokehFill`/`bokehGatherPixel`/`bokehDofImage` are the CPU references
+  (`GFX/LteScreenSpace.hpp`); `Gfx::DofPass` (`dof.comp.hlsl`) and `Gfx::BokehDofPass`
+  (`bokeh_coc.comp`, `bokeh_fill.comp`, `bokeh_gather.comp`, `bokeh_composite.comp`) are the
+  compute recorders, optional stages of `HdrChain` after TAA (`[postchain][dof]`,
+  `[postchain][dof][bokeh]`). Both read the full-resolution depth after transparency, which is
+  why they sit where they do. Production-quality bokeh reconstruction stays a quality tier.
+- **Motion blur** - *Rendered: bounded per-pixel blur plus the velocity producer (§10).*
+  `Gfx::MotionBlurPass` (`motion_blur.comp.hlsl`) filters the scene colour along the
+  screen-space velocity texture it is handed (clamped segment, up to 32 samples), and
+  `Gfx::motionBlurPixel` is the CPU twin (`[postchain][motionblur]`). The velocity texture is
+  produced by `Gfx::VelocityPass` (`velocity.comp.hlsl`): it unprojects the scene depth through
+  the shared `reprojection_common.hlsl` helpers (`worldAt`/`sampleUvOf` are the same ones TAA
+  uses), reprojects through the previous view-projection and writes `currentUv - previousUv`
+  into an `RG16F` target; `Gfx::screenVelocity` is its CPU twin, and `Gfx::velocityOf` the
+  underlying reprojection reference. `HdrChain::resolve` uses a caller-supplied velocity texture
+  when one is passed and otherwise records `VelocityPass` itself, skipping the stage on a first
+  frame (`previousViewProjection` identity). Sandbox `bMotionBlur` + `gpu-motionblur.json`
+  expose it. Per-object blur still needs per-object velocities in the buffer; the seam is the
+  same texture.
 - **Lens flare (image-space)** - *Rendered as an optional look pass; the visibility half is
   `Gfx::LteFlares` (§10).* `LensFlare`/`resolveScreenFlares` answer "is this light visible, where,
   how big and how occluded" against the depth pyramid; `Gfx::LteLensFlare`
@@ -674,7 +716,8 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   texture change; the 3D equivalent is per-material and per-mesh merges, which is a *content
   pipeline* task (`.lmesh` stores one vertex/index pair per mesh with submeshes) more than a
   renderer task. Merging draw calls by material is the first win and needs no new vocabulary.
-- **GPU-driven draws** - *Vote landed (tier 6); compaction open.* Indirect draws exist in the
+- **GPU-driven draws** - *Vote and grass compaction landed (tier 6); general multi-instance
+  compaction open (§10).* Indirect draws exist in the
   HAL (`OpDrawIndexedIndirect`), and `GpuCullPass` (`GFX/LteGpuCulling.hpp`) now performs the
   compute vote: `gpu_cull.comp.hlsl` uses the shared `procClipBoxVisible` rule
   (`clip_volume.hlsl`, the GPU twin of `Elv::Util::clipBoxVisible` in `ElvFrustum.hpp`) with an
@@ -685,8 +728,10 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   through `clipBoxVisible`/`squaredDistance` and matches it (`[culling][gpu]`). Local instance
   base addressing is still missing on the Vulkan 1.0 baseline (`firstInstance` is not available),
   so a GPU-driven *multi-instance* draw is either one command over a compacted index list or a
-  vertex-stage visibility test - the grass draw below takes the second; the compaction shader is
-  the recorded follow-up.
+  vertex-stage visibility test. The grass field below is the compaction consumer
+  (`grass_cull.comp` votes and scans, `grass_compact.comp` compacts into one index list per
+  LOD, `GrassDraw` emits one `DrawIndexedIndirect` per LOD); the same shape for general
+  multi-mesh instancing is the recorded follow-up.
 - **Chunked grass field** - *Done (tier 6).* `GFX/LteGrass.hpp/.cpp` is the §5.8 content
   producer: `GrassFieldSettings`, the 32-byte `GrassInstance`, the grid-ordered `GrassChunk`
   table with `Elv::Util::Aabb` bounds, the deterministic CPU scatter
@@ -745,10 +790,12 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   world-space ray from a screen point, and `[ray][picking]` pins the slab test and the
   inside-the-volume cases. `GltfSceneView::pick` now maps a pixel ray to the nearest primitive
   bound and reports its node/material; no selection outline is rendered.
-- **Large worlds** - *Planned (tier 6); the origin is placed (§10)* as `FloatingOrigin`.
-  Camera-relative rendering (subtract the camera
-  translation on the CPU, add it back in the shader) and a floating origin for anything past a
-  few kilometres. The clip-space conventions already hold one depth convention across
+- **Large worlds** - *Floating origin rendered; local-space geometry upload and a scene origin
+  manager remain (§10).* `FloatingOrigin`/`floatingOrigin` (`GFX/LteInstancing.hpp`) are the
+  CPU seam; `FrameUniforms::worldOrigin` is re-added in the forward and skinned shaders and
+  `ShadowPass::setWorldOrigin` carries the origin into the shadow cascades, so a world far from
+  the origin renders correctly relative to the camera (`[instancing][largeworld]`,
+  `[world][large]`). The clip-space conventions already hold one depth convention across
   backends, which is the part that usually breaks first.
 
 ### 5.9 Sky, water and particles
@@ -761,10 +808,14 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   IBL at texture slot 10: the diffuse term samples a high mip along the shading normal and the
   specular term samples the reflection vector at a roughness-selected mip with `integrateBrdf`.
   The offline clamped-cosine convolution and GGX prefilter remain the asset pipeline's job.
-- **Atmosphere** - *Planned (tier 6).* Preetham/Hosek or Bruneton's precomputed scattering;
-  both are LUTs, so the offline pipeline can own the expensive part. It pairs with the skybox
-  pass and with a directional light, and it is the one place where "physically based" changes
-  the *look* of the whole scene rather than one surface.
+- **Atmosphere** - *Single-scattering LUT rendered; a full multi-scattering model remains
+  (§10).* `AtmosphereSettings`, `atmosphereScattering` and `AtmosphereLut`
+  (`Material/LteAtmosphere.hpp`) build the sky LUT on the CPU, and `SkyboxPass` takes an
+  optional atmosphere LUT texture at slot 1 (`atmosphereParameters`: enabled, sun direction) so
+  the sky and the directional light share one scattering function (`[atmosphere]`). It is the
+  one place where "physically based" changes the *look* of the whole scene rather than one
+  surface; the sky-driven IBL upload has since landed (see §10 row "IBL"), the full Bruneton
+  multi-scattering is the remainder.
 - **FFT ocean** - *Rendered (tier 6).* `GFX/LteOcean.hpp/.cpp` holds the reference pair
   (`buildOceanSpectrum`, `inverseDftHeights`, `forwardDft`, `OceanComputePass`) and, alongside it,
   the production FFT ocean of Acerola's `FFTWater.compute` (MIT): the JONSWAP + TMA spectrum with
@@ -785,20 +836,25 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   fade, meso normal, Schlick Fresnel, GGX sun specular, environment reflection, subsurface
   scatter and foam, and shares `shadow_visibility.hlsl` with the forward shader. Pinned by
   `[elvavena][fft]`, `[kaldi][facade][array]`, `[rendertarget][array]`, `[ocean][fft]`,
-  `[ocean][assemble]`, `[ocean][pass]`, `[ocean][material]`, `[ocean][water]`. Foam diffusion,
-  screen-space reflection and a Sandbox capture remain.
-- **Particles** - *Planned (tier 6); named, not placed (§10), because the update is a compute
-  pass and the draw is indirect.* GPU-simulated billboards or points with a compute update,
-  a sorted or unsorted draw (additive blending is inherently order-independent; alpha-blended
-  smoke is exactly what WBOIT's weight function exists for), and a soft-particle fade against
-  the depth buffer.
+  `[ocean][assemble]`, `[ocean][pass]`, `[ocean][material]`, `[ocean][water]`. Foam diffusion
+  (`ocean_foam.comp`, `diffuseOceanFoam`), the reflection slot (`WaterPass` slot 17) and the
+  Sandbox `bWater` capture (`gpu-water.json`) have since landed (§10); the reference
+  `CS_AccumulateFoam` stays a stub, and the Sandbox water binds the `ScreenSpaceReflectionPass`
+  target at slot 17 as well as the sky cube.
+- **Particles** - *Compute update and indirect billboard draw rendered (§10).* `Particle` /
+  `ParticlePool` (`GFX/LteParticles.hpp`) integrate on the CPU as the reference,
+  `softParticleFade` softens the against-depth edge, and `ParticlesPass` is the HLSL compute
+  update + `DrawIndexedIndirect` billboard draw (`particles.comp/vert/frag`, `[particles]`).
+  A production spawn/emitter system and material integration stay open (additive blending is
+  inherently order-independent; alpha-blended smoke is what WBOIT's weight function exists for).
 - **Volumetric fog and light shafts** - *Bounded fullscreen composite and CPU froxel seam landed;
   cluster-grid compute remains open.* `Gfx::FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`,
   `Shaders/fog.comp.hlsl`) integrates extinction and the Henyey-Greenstein directional phase along
   each bounded view ray; `integrateFogSegment`, `fogTransmittance`, `henyeyGreenstein` and the
   trilinearly sampled `FroxelVolume` are the CPU reference (`[fog]`). The fog stage is optional
-  and ordered before TAA in `HdrChain`. The cluster-grid compute volume that fills per-cell
-  froxels remains the next step; the clustered-light code is the direct ancestor for it.
+  and ordered before TAA in `HdrChain`; Sandbox exposes it as `bFog` (`gpu-fog.json`). The
+  cluster-grid compute volume that fills per-cell froxels remains the next step; the
+  clustered-light code is the direct ancestor for it.
 
 ### 5.10 Colour grading (the CLUT, and why 3D textures are already fine)
 
@@ -877,7 +933,7 @@ replaced it, and where it lives in this note.
 | BSP tree with a precomputed PVS | Frustum culling plus a hierarchical occlusion gate | **Done** ([`CULLING.md`](CULLING.md)) |
 | Portals and mirrors | Occlusion queries and Hi-Z against a low-poly occluder depth (§5.11); planar reflections for a floor | **Partial**: software occluder rasterizer, planar-reflection math, bounded SSR reference/pass and the recursive portal/mirror child-view builder landed; GPU Hi-Z trace, a mirror material consumer and GPU occluder/query path open (§5.11, §5.4) |
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
-| Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 (**CPU convolution/prefilter/LUT landed**; GPU asset upload/LUT fetch open) |
+| Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 (**landed**: CPU convolution/prefilter/LUT, uploaded to cubes + LUT texture and sampled by the forward shader; a GPU prefilter pass is the next quality step) |
 | 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 (ordered + blue-noise dither landed; 10-bit blocked by missing HDR format enumerator) |
 | Fixed-function fog | Froxel volumetrics and light shafts | **Partial**: bounded fullscreen volumetric fog + CPU froxel seam landed; cluster-grid compute open (§5.9) |
 | Multitexture (D3D7 era) | A material graph with a surface script dialect | **Done** ([`MATERIALS.md`](MATERIALS.md)) |
@@ -1089,50 +1145,61 @@ what - so a technique that needs a feature no producer can emit fails a test ins
 review. When a family ships, its line here changes status and gains the name of the file that
 tests it; that is the contract of §1, and it is why the status words are worth writing down.
 
-## 10. The seam inventory
+## 10. The seam inventory and open items
 
-**Every non-rejected family in §5 now has a named home in the tree.** This section is the index:
-one row per family, the type that *is* its seam, the test that pins the contract, and - honestly -
-what is still missing. A seam is placed only when it has an implementation for the degenerate case
-and a test, so "placed" means "a caller can program against it today and a backend can grow behind
-it"; "named" means the contract is written down here but the code does not exist yet, with the
-reason.
+**Every non-rejected family in §5 has a named home in the tree.** This section is the index and
+the single open-items table: one row per family, the type that *is* its seam, the tests that pin
+the contract, what is still missing (the pickup list) and the owner to pick it up in. Revision 10
+absorbed the former §11 pickup list into the last two columns, so a feature's state is written
+here once: a §5 status line names its row, and a card that closes an item edits its row (seam,
+test tag, open cell, owner) instead of adding a second list elsewhere.
 
-| Family (§) | Seam placed | Pinned by | Still open |
-|---|---|---|---|
-| normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | the forward shader applies the normal map with a tangent/derivative frame; parallax remains separate |
-| texture mipmaps and quality (§5.1) | `TextureUploadOptions`, backend `GenerateTextureMipmaps`, `[Graphics] uTextureSize` | `[forwardpass]`, headless asset run | texture compression and a streaming policy beyond the decoded-size cap |
-| parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialSurface.hpp`, `LteMaterialModel.hpp`), `Material::LteShell.hpp` + `Gfx::ShellPass` (`GFX/LteShellPass.hpp`, `shell.vert`/`shell.frag`) | `[extensions][parallax]`, `[shell][material]`, `[shell][pass]` | steep-parallax/POM marches, shell shadows (`recordShadow`), and patch topology in `MeshData` for displacement |
-| shell texturing (§5.1) | `ShellSettings`, `shellLayerHeight`, `shellLayerOffset`, `shellStrandSeed`, `shellStrandCoverage`, `shellAmbientOcclusion`, `shellLayerCountForDistance`, `shellShade` (`Material/LteShell.hpp`); `Gfx::ShellPass` (`GFX/LteShellPass.hpp`, `shell.vert`, `shell.frag`, `shell_common.hlsl`, `pbr_shading.hlsl`); per-instance stream via `Kld::VertexStepMode::Instance` | `[shell][material]`, `[shell][pass]`, `[shell][shader]`, `[vertexformat]`, `[format][vulkan]` | shell shadow extrusion (`recordShadow`), anisotropic strand bent normals; the strand mask is procedural, not a shell-volume asset |
-| BSDF beyond metallic-roughness (§5.2) | Core `MaterialDescription` fields, `MaterialFeature` (including `Ior`), `MaterialTextureSamples`, `MaterialSurfaceSample`, `shadeMaterial`, `thinFilmTint`, `volumeTransmittance`, `dispersionIor`, `distributionGgxAnisotropic` (`LteMaterialModel.hpp`, `LteMaterialSurface.hpp`), `Gfx::TransmissionPass` + `Material::marchScreenSpaceRefraction` (`LteTransmission.hpp`) | `[material][extensions]`, `[extensions][shading]`, `[transmission]` | further energy/quality tuning; the screen-space march is bounded and falls back on misses |
-| the descriptor language (§5.2, §5.10) | `SurfaceScript` core surface fields, `SurfaceScript::textures` (26 named slots: 19 PBR + 7 legacy) and `textureLayers`, core factor directives, legacy Phong fields and the `textureSlot`/`textureLayer` authoring blocks, with their canonical writer | `[material][script]` | per-binding GPU sampler selection is model-complete; the forward shader currently binds the shared material sampler for the extra slots |
-| point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader now has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light |
-| area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` (`Material/LteLighting.hpp`) + forward area loop | `[lighting][area]` | the 64x64 LTC matrix tables (offline data); the rendered specular half is the representative-point approximation |
-| IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `CubemapImage`/`convolveIrradiance`/`prefilterRadiance`/`BrdfLut`/`CubemapEnvironment` (`Material/LteEnvironment.hpp`), `Gfx::SkyboxPass`, forward environment cube binding | `[ibl]`, `[ibl][prefilter]` | GPU upload of the convolved/prefiltered cubes and the forward shader's BRDF LUT fetch; runtime sampling of the skybox mips is rendered |
-| probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`), `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `updateProbeGrid`/`ProbeUpdatePass` (`GFX/LteProbeUpdate.hpp`, HLSL `probe_update.comp`) | `[gi]`, `[gi][probes]` | the forward-shader probe binding, radiance-cascade multi-bounce quality and GPU budget |
-| cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `selectCascade`, `computeCascades` (`GFX/LteShadowCascades.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`) | `[cascades]`, `[shadow][stability]` | atlas layout; numeric capture baseline/selection of further bias/filter tiers (§5.3) |
-| point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers and the camera-motion shadow-stability study (§5.3) wait on a measurement |
-| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
-| reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass`, `Gfx::PlanarReflection`/`marchScreenSpaceReflection`/`ScreenSpaceReflectionPass` (`LteReflection.hpp`); a separate transmissive-surface MRT target and forward transmission/volume records | `[transmission]`, `[reflection]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer` and a mirror material consumer; the pass uses a bounded screen-space march with entry-colour fallback, with no hardware ray tracing |
-| transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended`, `compositeWeightedBlended`, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::WboitPass` (`LteWboitPass.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[transparency][wboit]`, `[forwardpass]`, `[taa]` | layered/stochastic WBOIT quality and a caller-side transparent queue run; caller temporal quality tiers |
-| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass`, optional `WboitPass`/`DofPass`/`BokehDofPass`/`AutoExposurePass`/`MotionBlurPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]` | 10-bit output (no 10-bit format enumerator; unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
-| auto exposure (§5.7) | `ExposureSettings`, `luminanceBin`, `buildExposureHistogram`, `weightedLogAverageLuminance`, `adaptExposure`, `exposureForLuminance` (`GFX/LteAutoExposure.hpp`), `Gfx::AutoExposurePass` (`exposure_histogram.comp`, `exposure_adapt.comp`), optional in `HdrChain`, `ColorGradingPass` exposure slot | `[exposure]`, `[postchain][exposure]` | GPU readback of the 1x1 state for a HUD/eye-adaptation readout; the exposure remains a `GradeSettings` multiplier at the composite |
-| depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `bokehKernelOffsets`/`bokehFill`/`bokehGatherPixel`/`bokehDofImage`/`BokehDofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes and the near/far bokeh gather are landed |
-| instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`); `Kld::VertexStepMode::Instance` + `VertexDescriptor::instanceStride` (`KldVertexFormat.hpp`), `VertexLayoutBuilder::withInstance` (`LteVertexFormat.hpp`) | `[instancing]`, `[vertexformat]`, `[format][vulkan]` | the per-instance SSBO binding and the instanced draw; the per-instance vertex stream is used by `ShellPass` and `GrassDraw` |
-| LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`), abstract `LodChain`/`LodSelector` (`GFX/LteLod.hpp`) with hysteresis/debounce and shadow-bias hook, `grassLodForDistance`/`grassLodChain` (`GFX/LteGrass.hpp`) | `[instancing][lod]`, `[grass][lod]`, `[grass][mesh]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides |
-| 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`); Sandbox `GltfSceneView::pick` reports the nearest primitive bound hit | `[ray][picking]` | no selection outline; the pick seam is complete |
-| large worlds (§5.8) | `FloatingOrigin`, `floatingOrigin` (`GFX/LteInstancing.hpp`), `FrameUniforms::worldOrigin` re-added in forward/skinned shaders, `ShadowPass::setWorldOrigin` | `[instancing][largeworld]`, `[world][large]` | uploading local-space geometry and a production scene origin manager; the shader/block seam is landed |
-| GPU-driven draws (§5.8) | `cullInstances` + `GpuCullPass` (`LteGpuCulling.hpp`): HLSL `gpu_cull.comp.hlsl` (`procClipBoxVisible` in `clip_volume.hlsl`) writes `DrawIndexedIndirectCommand` records, `recordDraw` emits the indirect draw; `CullOptions` (NDC margin, distance limit) extended from the clip-space vote, CPU twin `cullInstances(viewProjection, camera, ..., options)` | `[culling][gpu]`, `[elvavena][frustum]` | the grass field's vote/scan/compact + `InterlockedAdd` indirect args (`grass_cull.comp`, `grass_compact.comp`) is the consumer; general multi-mesh instancing still has no base-instance draw on Vulkan 1.0 |
-| chunked grass field (§5.8) | `GrassFieldSettings`, `GrassInstance`, `GrassChunk`, `GrassField`, `initialiseGrassField` (callable + height-map `bilinearSample` overload), `grassChunkIndex`, `buildGrassChunks`, `grassChunkCullInstances`, `cullGrassInstances`, `grassLodForDistance`, `grassLodChain`, `grassWindOffset`, `grassBladeMesh`, `grassQuadMesh`, `GrassScatterPass` (`grass_scatter.comp`), `GrassDraw` (`grass.vert`, `grass.frag`, `grass_common.hlsl`, `frame_constants.hlsl`) with the vote/scan compaction (`grass_cull.comp`, `grass_compact.comp`, `compactGrassInstances`, one `DrawIndexedIndirect` per LOD over the compact lists) and the depth-only `recordShadow` (`grass_shadow.vert`/`.frag`), Sandbox `bGrass` + `gpu-grass.json` (`GFX/LteGrass.hpp/.cpp`); `ShellPass::recordShadow` (`shell_shadow.vert`/`.frag`) is the sibling | `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`, `[shell][shadow]` | the strand mask is procedural (no blade atlas); a terrain-conforming Sandbox grass scene is open |
-| sky and environment (§5.9) | the `EnvironmentLight` seam above, `AtmosphereSettings`/`atmosphereScattering`/`AtmosphereLut` (`LteAtmosphere.hpp`), `SkyboxPass` optional atmosphere LUT term | `[ibl]`, `[ibl][prefilter]`, `[atmosphere]` | the cubemap capture/prefilter GPU upload and a full multi-scattering sky model |
-| water (§5.9) | `OceanSpectrumSettings`, `tmaCorrection`/`jonswapSpectrum`/`directionalSpread`/`shortWavesFade`/`dispersion`/`dispersionDerivative`/`quantisedDispersion`/`initialSpectrumCoefficient`/`evolveSpectrum`/`assembleOceanMaps`/`oceanHeightAt` (`GFX/LteOcean.hpp`), `Elv::Util::fft1D`/`fft2D` (`Elvavena/Util/Math/ElvFft.hpp`), `OceanFftPass` (`ocean_spectrum.comp`, `ocean_evolve.comp`, `ocean_fft.comp`, `ocean_assemble.comp`, `ocean_foam.comp`, `ocean_common.hlsl`) over `StorageTextureArray`s; `WaterPass` (`GFX/LteWaterPass.*`, `water.vert`/`water.frag`/`water_common.hlsl`; foam slot 16, reflection slot 17) with the `waterRadiance` reflection overload, `diffuseOceanFoam`, `Material::WaterSettings`/`waterFresnel`/`waterNormalFromSlopes`/`waterSubsurface`/`waterRadiance` (`Material/LteWater.hpp`), Sandbox `bWater` + `gpu-water.json`; the reference pair `buildOceanSpectrum`/`inverseDftHeights`/`forwardDft` + `OceanComputePass` (`ocean.comp.hlsl`) is kept | `[ocean]`, `[ocean][fft]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][foam]`, `[ocean][material]`, `[ocean][water]`, `[elvavena][fft]` | the reference `CS_AccumulateFoam` is a stub (the diffusion is our extension); ray-traced reflections stay out of scope; the Sandbox water binds the sky cube, not an SSR target |
-| particles (§5.9) | `Particle`/`ParticlePool` CPU integration, `softParticleFade`, `ParticlesPass` HLSL compute update + indirect billboard draw | `[particles]` | a production spawn/emitter system and material integration; the compute/indirect seam is landed |
-| decals, detail, Bézier (§5.10 additions) | `projectDecal`/`decalLocal`/`DecalPass` + `clipDecalToSurface`/`batchDecalFragments` + `DecalMeshPass` (`LteDecals.hpp`, `LteDecalMeshPass.hpp`, HLSL `decal.comp`, `decal_mesh.*`), `detailUv`/`blendDetail` (`LteDetail.hpp`), `TextureSlot::Detail` + `.lss` `detail "<path>" <scale> [<strength>]` + forward slot 30 on `materialSampler` + `MaterialSurfaceUniforms::detail` (`lambert.frag.hlsl`), `BezierPatch`/`evaluateBezierPatch`/`recordBezierDraw` + `BezierTopology`/`patchAt`/`bezierPatchLevel`/`tessellateBezierSurface` (`LteBezier.hpp`), `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `writeBezierTopology`/`readBezierTopology` (`LteMeshFormat.*`) | `[decals]`, `[decals][clip]`, `[decals][mesh]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`, `[detail][tessellation]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | a macro-variation layer beyond the detail map; GPU tessellation smoke captures in Sandbox |
-| portals and mirrors (§5.10) | `planarReflection`/`reflectAcrossPlane`, `PortalSurface`/`PortalKind`/`PortalChildView`/`buildPortalViews`, `PortalPair`/`portalTransform`/`buildPortalPairViews`, `PortalViewTargets` (`LteReflection.hpp`), and the material consumer `isMirrorSurface`/`portalSurfaceFromMaterial` (`LtePortalConsumer.hpp`) | `[reflection][planar]`, `[reflection][ssr]`, `[portal][mirror]`, `[portal][teleport]`, `[portal][targets]`, `[portal][material]` | per-view scene culling and recording the child passes into the targets |
-| world data — lightgrid, fog volumes, sky shells (§5.9–5.10) | `LightgridField` via shared `Material::sampleTrilinearGrid` (`LteProbeGrid.hpp`), `FogVolumeScene`/`bakeFogVolume`, `SkyShell`/`sampleSkyShell` (`LteWorldData.hpp`) | `[lightgrid]`, `[fog][volume]`, `[sky][shell]` | binary asset formats, per-zone baked lighting, cloud animation textures and GPU uploads |
-| occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `OccluderTriangle`/`rasterizeOccluderDepth`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`); `LensFlare`/`resolveScreenFlares` (`GFX/LteFlares.hpp`); `traceHiZ`/`HiZTracePass` + `hiz_trace.comp` (`GFX/LteHiZTrace.hpp`); `OccluderDepthPass` (`GFX/LteOccluderPass.*`), `bindPortalConsumers` (`GFX/LtePortalConsumer.*`) | `[lotte][occlusion]`, `[occlusion][flare]`, `[occlusion][hiztrace]`, `[occlusion][query][occluder]`, `[portal][consumer][forward]` | SSR's bounded march remains un-upgraded to the Hi-Z trace; the flare look pass is the next row |
-| lens flare (image-space) | `LensFlare`, `FlareSettings`, `ScreenFlare`, `screenEdgeFade`, `resolveScreenFlares` (`GFX/LteFlares.hpp`); the look pass `LensFlareLookSettings`, `flareWindow`, `lensFlareLayer`, `lensFlarePixel`, `LensFlarePass` + `lens_flare.comp.hlsl` (`GFX/LteLensFlare.hpp/.cpp`) | `[occlusion][flare]`, `[occlusion][flare][lensflare]` | optional chain node `lensflare` between the exposure measurement and bloom; the reference's angular noise-mask streak and per-ghost chromatic aberration are not implemented, and there is no Sandbox light sprite yet |
-| volumetric fog (§5.9) | `FogSettings`, `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.comp.hlsl`) | `[fog]` | cluster-grid compute froxel fill; the current composite integrates bounded view rays |
+A seam is placed only when it has an implementation for the degenerate case and a test, so
+"placed" means "a caller can program against it today and a backend can grow behind it"; "named"
+means the contract is written down here but the code does not exist yet, with the reason.
+
+| Family (§) | Seam placed | Pinned by | Still open (pickup list) | Owner |
+|---|---|---|---|---|
+| normal mapping, bump (§5.1) | `Material::shadingNormal`, `decodeNormalSample` (`Material/LteShading.hpp`) | `[shading][normal]` | — (the forward shader applies the normal map with a tangent/derivative frame) | — |
+| texture mipmaps and quality (§5.1) | `TextureUploadOptions`, backend `GenerateTextureMipmaps`, `[Graphics] uTextureSize` | `[forwardpass]`, headless asset run | texture compression and a streaming policy beyond the decoded-size cap | `Lotte/GFX/LteMeshUpload.*`, `Sandbox/GltfSceneView.*` |
+| parallax, POM, shells, displacement (§5.1) | `Material::parallaxOffset`, `ParallaxSettings`/`parallaxOcclusion`, `TextureSlot::HeightMap`, `MaterialDescription::heightScale` (`Material/LteMaterialSurface.hpp`, `LteMaterialModel.hpp`), the 8-step march in `lambert.frag.hlsl`, `Material/LteShell.hpp` + `Gfx::ShellPass` (`shell.vert`/`shell.frag`, `recordShadow` + `shell_shadow.*`), `BezierPatch`/`TessellationPass` + `bezier.{vert,hull,domain,frag}`, `MeshPatch`/`MeshData::patches()`, `BezierPatchStream`/`buildBezierPatchStream`, `LBP1` (`writeBezierTopology`/`readBezierTopology`) | `[extensions][parallax]`, `[shell][material]`, `[shell][pass]`, `[shell][shadow]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | the SPOM extras (silhouette clip, curvature horizon, self-shadow, the marched depth answer) and GPU tessellation smoke captures in Sandbox | `Lotte/Material/LteMaterialSurface.hpp`, `Shaders/lambert.frag.hlsl`, `GFX/LteBezier.*`, `GFX/LteTessellationPass.*` |
+| shell texturing (§5.1) | `ShellSettings` (including `bentNormalStrength`), `shellLayerHeight`, `shellLayerOffset`, `shellBentNormal`, `shellStrandSeed`, `shellStrandCoverage`, `shellAmbientOcclusion`, `shellLayerCountForDistance`, `shellShade` (`Material/LteShell.hpp`); `Gfx::ShellPass` (`shell.vert`, `shell.frag`, `shell_common.hlsl`, `pbr_shading.hlsl`); per-instance stream via `Kld::VertexStepMode::Instance` | `[shell][material]`, `[shell][pass]`, `[shell][shader]`, `[vertexformat]`, `[format][vulkan]` | the strand mask is procedural, not a shell-volume asset | `Lotte/Material/LteShell.hpp`, `Shaders/shell.frag.hlsl` |
+| BSDF beyond metallic-roughness (§5.2) | Core `MaterialDescription` fields, `MaterialFeature` (including `Ior`), `MaterialTextureSamples`, `MaterialSurfaceSample`, `shadeMaterial`, `thinFilmTint`, `volumeTransmittance`, `dispersionIor`, `distributionGgxAnisotropic` (`LteMaterialModel.hpp`, `LteMaterialSurface.hpp`), `Gfx::TransmissionPass` + `Material::marchScreenSpaceRefraction` (`LteTransmission.hpp`) | `[material][extensions]`, `[extensions][shading]`, `[transmission]` | further energy/quality tuning; the screen-space march is bounded and falls back on misses | — |
+| the descriptor language (§5.2, §5.10) | `SurfaceScript` core surface fields, `SurfaceScript::textures` (26 named slots: 19 PBR + 7 legacy) and `textureLayers`, core factor directives, legacy Phong fields and the `textureSlot`/`textureLayer` authoring blocks, with their canonical writer | `[material][script]` | per-binding GPU sampler selection is model-complete; the forward shader currently binds the shared material sampler for the extra slots | `Lotte/GFX/LteForwardPass.*` |
+| point/spot lights (§5.2) | `PunctualLight`, `rangeAttenuation`, `spotConeFactor`, `incidentLight` (`Material/LteLighting.hpp`) | `[lighting]` | the forward shader has the bounded array and the cluster-map consumer; `LightSet` still carries one directional light | — |
+| area lights, LTC (§5.2) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` (`Material/LteLighting.hpp`) + forward area loop | `[lighting][area]` | the 64x64 LTC matrix tables (offline data); the rendered specular half is the representative-point approximation | `Lotte/Material/LteLighting.hpp` |
+| IBL (§5.2, §5.9) | `EnvironmentLight`, `ConstantEnvironment`, `integrateBrdf`, `shadeEnvironment` (`Material/LteLighting.hpp`), `CubemapImage`/`convolveIrradiance`/`prefilterRadiance`/`BrdfLut`/`CubemapEnvironment` (`Material/LteEnvironment.hpp`), `Gfx::SkyboxPass`, forward environment cube binding (`environmentCube`, split-sum) and the precomputed set: `ForwardPass::setEnvironmentIbl` at sampled-texture slots 12 (irradiance cube), 13 (prefiltered cube) and 14 (BRDF LUT), selected by `environmentParameters.x > 1.5` in `lambert.frag.hlsl` (`environmentSample`, LUT fetch), uploaded by the Sandbox from the sky faces (`buildEnvironmentIbl`) | `[ibl]`, `[ibl][prefilter]`, `[forwardpass]` | a GPU prefilter path (the convolution/prefilter is one CPU pass at load) and the full multi-scattering sky model | `Lotte/Material/LteEnvironment.*`, `Shaders/lambert.frag.hlsl`, `Sandbox/GltfSceneView.*` |
+| probes, GI (§5.5) | `IrradianceField`, `ConstantIrradiance`, `shadeIrradiance` (`Material/LteLighting.hpp`), `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `updateProbeGrid`/`ProbeUpdatePass` (`GFX/LteProbeUpdate.hpp`, HLSL `probe_update.comp`), the forward probe binding (`ForwardPass::setProbeBuffer` slot 5, `FrameUniforms::probeBoundsMin/Max/probeCounts`, `sampleProbeIrradiance` in `lambert.frag.hlsl`) | `[gi]`, `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the probe update is the one-pass ambient-plus-point-light fill | `GFX/LteProbeUpdate.*`, `Material/LteProbeGrid.*`, `Shaders/lambert.frag.hlsl` |
+| cascaded shadow maps (§5.3) | `CascadeView`, `CascadeSettings`, `cascadeSplits`, `cascadeCorners`, `snapToTexel`, `selectCascade`, `computeCascades` (`GFX/LteShadowCascades.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`) | `[cascades]`, `[shadow][stability]` | atlas layout; numeric capture baseline/selection of further bias/filter tiers (§5.3) | — |
+| point/spot shadows, PCSS/VSM (§5.3) | `DirectionalShadowMap`, `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`) | `[shadow][point]` | per-light spot/cube arrays beyond the first spot and first point light; the quality tiers and the camera-motion shadow-stability study (§5.3) wait on a measurement | `Lotte/GFX/LteForwardPass.*`, `Shaders/lambert.frag.hlsl` |
+| SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoVariant` + `computeSsaoVariant`/`computeHbaoOcclusion`/`computeSaoOcclusion`/`computeGtaoOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`, `ssao.comp.hlsl`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the GPU shader still runs the base estimate; the HBAO/SAO/GTAO variants are CPU references only | `Lotte/GFX/LteSsao.*`, `Shaders/ssao.comp.hlsl` |
+| reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass`, `Gfx::PlanarReflection`/`marchScreenSpaceReflection`/`ScreenSpaceReflectionPass` (`LteReflection.hpp`); a separate transmissive-surface MRT target and forward transmission/volume records | `[transmission]`, `[reflection]` | **Hi-Z SSR/SSPR over `HierarchicalDepthBuffer`** - the pass still uses the bounded screen-space march (the Sandbox water binds its target at slot 17); the pass keeps its entry-colour fallback, with no hardware ray tracing | `GFX/LteReflection.*`, `GFX/LteHiZTrace.*`, `Sandbox/GltfSceneView.*` |
+| transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended`, `compositeWeightedBlended`, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::WboitPass` (`LteWboitPass.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[transparency][wboit]`, `[forwardpass]`, `[taa]` | layered/stochastic WBOIT quality and a caller-side transparent queue run; caller temporal quality tiers | — |
+| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::VelocityPass` (`velocity.comp.hlsl`, `reprojection_common.hlsl`), optional `FroxelFogPass`, `WboitPass`/`DofPass`/`BokehDofPass`/`AutoExposurePass`/`MotionBlurPass`/`LensFlarePass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[occlusion][flare][lensflare]` | **10-bit output** (no 10-bit `TextureFormat` enumerator; unvalidated on the 8-bit device - a HAL format addition across the five backends), full SMAA (precomputed area/search textures) | `Kaldi` HAL, `Lotte/GFX/LtePostChain.*` |
+| auto exposure (§5.7) | `ExposureSettings`, `luminanceBin`, `buildExposureHistogram`, `weightedLogAverageLuminance`, `adaptExposure`, `exposureForLuminance` (`GFX/LteAutoExposure.hpp`), `Gfx::AutoExposurePass` (`exposure_histogram.comp`, `exposure_adapt.comp`), optional in `HdrChain`, `ColorGradingPass` exposure slot | `[exposure]`, `[postchain][exposure]` | GPU readback of the 1x1 state for a HUD/eye-adaptation readout; the exposure remains a `GradeSettings` multiplier at the composite | `Lotte/GFX/LteAutoExposure.*` |
+| depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `bokehKernelOffsets`/`bokehFill`/`bokehGatherPixel`/`bokehDofImage`/`BokehDofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes and the near/far bokeh gather are landed | — |
+| instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`); `Kld::VertexStepMode::Instance` + `VertexDescriptor::instanceStride` (`KldVertexFormat.hpp`), `VertexLayoutBuilder::withInstance` (`LteVertexFormat.hpp`) | `[instancing]`, `[vertexformat]`, `[format][vulkan]` | the per-instance SSBO binding (`InstanceBuffer` path) and the instanced draw; the per-instance vertex stream is used by `ShellPass` and `GrassDraw` | — |
+| LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`), abstract `LodChain`/`LodSelector` (`GFX/LteLod.hpp`) with hysteresis/debounce and shadow-bias hook, `grassLodForDistance`/`grassLodChain` (`GFX/LteGrass.hpp`) | `[instancing][lod]`, `[grass][lod]`, `[grass][mesh]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides | `GFX/LteMeshFormat.*` |
+| 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`); Sandbox `GltfSceneView::pick` reports the nearest primitive bound hit | `[ray][picking]` | no selection outline; the pick seam is complete | — |
+| large worlds (§5.8) | `FloatingOrigin`, `floatingOrigin` (`GFX/LteInstancing.hpp`), `FrameUniforms::worldOrigin` re-added in forward/skinned shaders, `ShadowPass::setWorldOrigin` | `[instancing][largeworld]`, `[world][large]` | uploading local-space geometry and a production scene origin manager; the shader/block seam is landed | — |
+| GPU-driven draws (§5.8) | `cullInstances` + `GpuCullPass` (`LteGpuCulling.hpp`): HLSL `gpu_cull.comp.hlsl` (`procClipBoxVisible` in `clip_volume.hlsl`) writes `DrawIndexedIndirectCommand` records, `recordDraw` emits the indirect draw; `CullOptions` (NDC margin, distance limit) extended from the clip-space vote, CPU twin `cullInstances(viewProjection, camera, ..., options)` | `[culling][gpu]`, `[elvavena][frustum]` | the grass field's vote/scan/compact + `InterlockedAdd` indirect args (`grass_cull.comp`, `grass_compact.comp`) is the consumer; general multi-mesh instancing still has no base-instance draw on Vulkan 1.0 | `GFX/LteGpuCulling.*` |
+| chunked grass field (§5.8) | `GrassFieldSettings`, `GrassInstance`, `GrassChunk`, `GrassField`, `initialiseGrassField` (callable + height-map `bilinearSample` overload), `grassChunkIndex`, `buildGrassChunks`, `grassChunkCullInstances`, `cullGrassInstances`, `grassLodForDistance`, `grassLodChain`, `grassWindOffset`, `grassBladeMesh`, `grassQuadMesh`, `GrassScatterPass` (`grass_scatter.comp`), `GrassDraw` (`grass.vert`, `grass.frag`, `grass_common.hlsl`, `frame_constants.hlsl`) with the vote/scan compaction (`grass_cull.comp`, `grass_compact.comp`, `compactGrassInstances`, one `DrawIndexedIndirect` per LOD over the compact lists) and the depth-only `recordShadow` (`grass_shadow.vert`/`.frag`), Sandbox `bGrass` + `gpu-grass.json` (`GFX/LteGrass.hpp/.cpp`); `ShellPass::recordShadow` (`shell_shadow.vert`/`.frag`) is the sibling | `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`, `[shell][shadow]` | the strand mask is procedural (no blade atlas); a terrain-conforming Sandbox grass scene is open | `Sandbox/GltfSceneView.*` |
+| sky and environment (§5.9) | the `EnvironmentLight` seam above, `AtmosphereSettings`/`atmosphereScattering`/`AtmosphereLut` (`LteAtmosphere.hpp`), `SkyboxPass` optional atmosphere LUT term | `[ibl]`, `[ibl][prefilter]`, `[atmosphere]` | the cubemap capture/prefilter GPU upload and a full multi-scattering sky model | `Lotte/Material/LteAtmosphere.*`, `Lotte/GFX/LteSkybox.*` |
+| water (§5.9) | `OceanSpectrumSettings`, `tmaCorrection`/`jonswapSpectrum`/`directionalSpread`/`shortWavesFade`/`dispersion`/`dispersionDerivative`/`quantisedDispersion`/`initialSpectrumCoefficient`/`evolveSpectrum`/`assembleOceanMaps`/`oceanHeightAt` (`GFX/LteOcean.hpp`), `Elv::Util::fft1D`/`fft2D` (`Elvavena/Util/Math/ElvFft.hpp`), `OceanFftPass` (`ocean_spectrum.comp`, `ocean_evolve.comp`, `ocean_fft.comp`, `ocean_assemble.comp`, `ocean_foam.comp`, `ocean_common.hlsl`) over `StorageTextureArray`s; `WaterPass` (`GFX/LteWaterPass.*`, `water.vert`/`water.frag`/`water_common.hlsl`; foam slot 16, reflection slot 17) with the `waterRadiance` reflection overload, `diffuseOceanFoam`, `Material::WaterSettings`/`waterFresnel`/`waterNormalFromSlopes`/`waterSubsurface`/`waterRadiance` (`Material/LteWater.hpp`), Sandbox `bWater` + `gpu-water.json`; the reference pair `buildOceanSpectrum`/`inverseDftHeights`/`forwardDft` + `OceanComputePass` (`ocean.comp.hlsl`) is kept | `[ocean]`, `[ocean][fft]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][foam]`, `[ocean][material]`, `[ocean][water]`, `[elvavena][fft]` | the Sandbox water binds the `ScreenSpaceReflectionPass` target at slot 17 (recorded over the opaque scene before the water draw); the reference `CS_AccumulateFoam` is a stub (the diffusion is our extension); ray-traced reflections stay out of scope | `Sandbox/GltfSceneView.*`, `GFX/LteWaterPass.*` |
+| particles (§5.9) | `Particle`/`ParticlePool` CPU integration, `softParticleFade`, `ParticlesPass` HLSL compute update + indirect billboard draw | `[particles]` | a production spawn/emitter system and material integration; the compute/indirect seam is landed | — |
+| decals, detail, Bézier (§5.10 additions) | `projectDecal`/`decalLocal`/`DecalPass` + `clipDecalToSurface`/`batchDecalFragments` + `DecalMeshPass` (`LteDecals.hpp`, `LteDecalMeshPass.hpp`, HLSL `decal.comp`, `decal_mesh.*`), `detailUv`/`blendDetail` (`LteDetail.hpp`), `TextureSlot::Detail` + `.lss` `detail "<path>" <scale> [<strength>]` + forward slot 30 on `materialSampler` + `MaterialSurfaceUniforms::detail` (`lambert.frag.hlsl`), `BezierPatch`/`evaluateBezierPatch`/`recordBezierDraw` + `BezierTopology`/`patchAt`/`bezierPatchLevel`/`tessellateBezierSurface` (`LteBezier.hpp`), `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `writeBezierTopology`/`readBezierTopology` (`LteMeshFormat.*`) | `[decals]`, `[decals][clip]`, `[decals][mesh]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`, `[detail][tessellation]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | decal texture-slot binding from materials and multi-decal overlap ordering; a macro-variation layer beyond the detail map; GPU tessellation smoke captures in Sandbox | `GFX/LteDecals.*`, `GFX/LteDecalMeshPass.*`, `Shaders/decal*.hlsl` |
+| portals and mirrors (§5.10) | `planarReflection`/`reflectAcrossPlane`, `PortalSurface`/`PortalKind`/`PortalChildView`/`buildPortalViews`, `PortalPair`/`portalTransform`/`buildPortalPairViews`, `PortalViewTargets` (`LteReflection.hpp`), and the material consumer `isMirrorSurface`/`portalSurfaceFromMaterial` (`LtePortalConsumer.hpp`) | `[reflection][planar]`, `[reflection][ssr]`, `[portal][mirror]`, `[portal][teleport]`, `[portal][targets]`, `[portal][material]` | per-view scene culling and recording the child passes into the targets | `Lotte/GFX/LteReflection.*` |
+| world data — lightgrid, fog volumes, sky shells (§5.9–5.10) | `LightgridField` via shared `Material::sampleTrilinearGrid` (`LteProbeGrid.hpp`), `FogVolumeScene`/`bakeFogVolume`, `SkyShell`/`sampleSkyShell` (`LteWorldData.hpp`) | `[lightgrid]`, `[fog][volume]`, `[sky][shell]` | binary asset formats, per-zone baked lighting, cloud animation textures and GPU uploads | `GFX/LteWorldData.*` |
+| occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `OccluderTriangle`/`rasterizeOccluderDepth`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`); `LensFlare`/`resolveScreenFlares` (`GFX/LteFlares.hpp`); `traceHiZ`/`HiZTracePass` + `hiz_trace.comp` (`GFX/LteHiZTrace.hpp`); `OccluderDepthPass` (`GFX/LteOccluderPass.*`), `bindPortalConsumers` (`GFX/LtePortalConsumer.*`) | `[lotte][occlusion]`, `[occlusion][flare]`, `[occlusion][hiztrace]`, `[occlusion][query][occluder]`, `[portal][consumer][forward]` | SSR's bounded march remains un-upgraded to the Hi-Z trace; the flare look pass is the next row | `GFX/LteOcclusion.*`, `GFX/LteHiZTrace.*` |
+| lens flare (image-space) | `LensFlare`, `FlareSettings`, `ScreenFlare`, `screenEdgeFade`, `resolveScreenFlares` (`GFX/LteFlares.hpp`); the look pass `LensFlareLookSettings`, `flareWindow`, `lensFlareLayer`, `lensFlarePixel`, `LensFlarePass` + `lens_flare.comp.hlsl` (`GFX/LteLensFlare.hpp/.cpp`) | `[occlusion][flare]`, `[occlusion][flare][lensflare]` | optional chain node `lensflare` between the exposure measurement and bloom; the reference's angular noise-mask streak and per-ghost chromatic aberration are not implemented, and there is no Sandbox light sprite yet | `GFX/LteLensFlare.*`, `Sandbox/GltfSceneView.*` |
+| volumetric fog (§5.9) | `FogSettings`, `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.comp.hlsl`), Sandbox `bFog` + `Sandbox/scripts/gpu-fog.json` | `[fog]` | cluster-grid compute froxel fill; the current composite integrates one bounded view ray per pixel | `GFX/LteFroxelFog.*`, `Shaders/fog.comp.hlsl` |
+| procedural materials, terrain, icon compute (§5.10) | `ProceduralMaterialTextures`/`ProceduralMaterialCache`, `TerrainMaterialPass` (`Procedural/LteMaterialGpu.*`), `IconGpuRenderer` (roles/Cut, EDT, blurred normals, material fills, painter, shadows/glow, patterns/extrusion, cube faces/dish/emblem/ray-cast/halo) | `[procedural]`, `[procedural][materials]`, `[procedural][materials][terrain]`, `[procedural][icon][gpu]` | a general scene-wide material-assignment policy beyond the Sandbox override; a custom `SurfaceMaterial` callback still needs pre-baking or the CPU path | `GFX/LteProceduralMaterialTextures.*`, `Procedural/LteMaterialGpu.*`, `Procedural/LteIconGpuRenderer.*` |
+
+**The Sandbox** exposes the optional stages as config keys and headless capture templates in
+`Sandbox/scripts`: `bProceduralMaterial`/`sProceduralRecipe=terrain`/`uProceduralSize`,
+`bIconCompute`/`sIconStyle`/`uIconSize`, `bDof`, `bWboit`, `bGrass` (`gpu-grass.json`), `bWater`
+(`gpu-water.json`) and the tessellation template; motion blur still needs a velocity-texture
+producer and the froxel-fog stage is not exposed (see their rows).
 
 **Not on this list, on purpose.** Hardware ray tracing, mesh shaders and tessellation-as-a-feature
 are refused or deferred in §8 with the reason, and §6 records the rest of the era table. A rejected
@@ -1144,22 +1211,13 @@ every "named" row names what is missing instead of shipping an interface nobody 
 
 ## 11. Remaining integration gaps (pickup list)
 
-These seams exist and are tested, but their production integration is deliberately open. Each
-row names what is missing and the owner to pick it up in.
+The pickup list is the **"Still open (pickup list)" and "Owner" columns of §10** - the single
+inventory. This section is kept as a pointer so references to "§11" stay valid: a card that
+closes an open item edits its §10 row (seam, test tag, open cell, owner) rather than adding a
+second list here.
 
-| Gap | What is missing | Pickup owner |
-|---|---|---|
-| IBL GPU upload and forward fetch | upload the generated cubemap mips/BRDF LUT to Kaldi resources and bind them in the forward shader instead of the CPU seam | `Lotte/Material/LteEnvironment.*`, `Shaders/lambert.frag.hlsl` |
-| Probe-grid forward binding | the compute fill exists (`ProbeUpdatePass`); the forward shader still reads the constant ambient term rather than a probe storage/texture binding | `Lotte/Material/LteProbeGrid.*`, `GFX/LteProbeUpdate.*`, `Shaders/lambert.frag.hlsl` |
-| Radiance-cascade multi-bounce quality | single-pass probe fill is bounded; cascaded/occlusion-aware update and GPU budget are open | `GFX/LteProbeUpdate.*` |
-| Ocean refinement | the foam diffusion (`ocean_foam.comp`), the reflection slot (`WaterPass` slot 17, `ScreenSpaceReflectionPass` target) and the Sandbox `bWater` scene with `gpu-water.json` are in; the Sandbox water still binds the sky cube rather than the SSR target, and hardware ray tracing stays out of scope | `GFX/LteOcean.*`, `GFX/LteWaterPass.*`, `Shaders/ocean_*.comp.hlsl`, `Shaders/water.*.hlsl` |
-| Decal batching and material binding | CPU clipping/batching, `DecalMeshPass` (one indexed draw per batch) and `DecalDepthState` (`SetDepthStencilState` record/restore) are in; texture-slot binding from materials and multi-decal overlap ordering are open | `GFX/LteDecals.*`, `GFX/LteDecalMeshPass.*`, `Shaders/decal*.hlsl` |
-| Tessellation modules | CPU reference, hull/domain shaders, `TessellationPass`, the `LBP1` patch file and the `gpu-tessellation.json` capture template are in; a `MeshData` patch section is open | `GFX/LteBezier.*`, `GFX/LteTessellationPass.*`, `GFX/LteMeshFormat.*` |
-| Procedural material GPU texture upload | `ProceduralMaterialTextures` packs the sample buffer into five forward-material images and `ProceduralMaterialCache` reuses identical sets; a general scene-wide material-assignment policy beyond the Sandbox override remains open | `GFX/LteProceduralMaterialTextures.*`, `Sandbox/GltfSceneView.*` |
-| Procedural terrain and GUI compute | `TerrainMaterialPass` composes packed layers against a caller-owned elevation buffer and `IconGpuRenderer` runs the full compute icon compositor (roles/Cut, EDT, blurred normals, built-in material fills, full painter, whole-stack shadows/glow, patterns/extrusion, cube faces/dish/emblem/ray-cast/halo); a custom `SurfaceMaterial` callback still needs pre-baking or the CPU path | `Procedural/LteMaterialGpu.*`, `Procedural/LteIconGpuRenderer.*` |
-| Sandbox config/captures | procedural material/terrain (`bProceduralMaterial`, `sProceduralRecipe=terrain`, `uProceduralSize`), icon compute (`bIconCompute`, `sIconStyle`, `uIconSize`) and DOF/WBOIT (`bDof`, `bWboit`), grass (`bGrass`) and the water surface (`bWater`, `OceanFftPass` + `WaterPass`) have config keys and headless captures (`gpu-grass.json`, `gpu-water.json`); motion blur still needs a velocity-texture producer, and the froxel-fog stage has a separate runtime crash so it is not exposed | `Sandbox/README.md`, `Sandbox/GltfSceneView.*`, `Sandbox/IconGpuView.*` |
-| 10-bit output | `TextureFormat` has no 10-bit HDR enumerator; unvalidated on the 8-bit device | Kaldi HAL |
-| GPU Hi-Z SSR and occluder depth | flares and `HiZTracePass` consume the depth pyramid, the mirror material consumer, `PortalViewTargets` and `bindPortalConsumers` exist, SSR candidate hits are verified against `ReflectionFrame::hierarchy`, and the query-pool gate and `OccluderDepthPass` are in; SSR itself still uses the bounded screen-space march | `GFX/LteReflection.*`, `GFX/LteOcclusion.*`, `GFX/LteFlares.*`, `GFX/LteHiZTrace.*` |
+Rows are ordered by family, not by effort. The smallest bounded pickups currently listed are the
+decal material binding (row "decals, detail, Bézier").
 
 ## References
 

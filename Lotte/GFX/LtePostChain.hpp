@@ -600,7 +600,7 @@ public:
 		&& (!description_.dofEnabled || dof_.isValid())
 		&& (!description_.bokehEnabled || bokeh_.isValid())
 		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
-		&& (!description_.motionBlurEnabled || motionBlur_.isValid())
+		&& (!description_.motionBlurEnabled || (motionBlur_.isValid() && velocity_.isValid()))
 		&& (!description_.lensFlareEnabled || lensFlare_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
@@ -647,8 +647,10 @@ public:
 	 * @param cameraPosition World-space camera position for the screen-space transmission pass.
 	 * @param previousViewProjection Previous frame's unjittered **canonical** view-projection for
 	 *        temporal AA.
-	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage; `0`
-	 *        skips motion blur and falls back to the previous stage's colour.
+	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage. `0`
+	 *        lets the chain produce one itself (`VelocityPass`, from depth and
+	 *        @p previousViewProjection); a first frame (`previousViewProjection` identity) skips
+	 *        the stage and keeps the previous stage's colour.
 	 * @param deltaSeconds Frame time in seconds for the optional histogram auto exposure; `0`
 	 *        freezes a non-reset adaptation (the first frame and @ref resetHistory seed from the
 	 *        measured luminance).
@@ -688,8 +690,8 @@ public:
 	 *
 	 * The resources are the scene target, the bloom result, the LDR intermediate and the frame's
 	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`; optional stages add
-	 * their own nodes (`transmission`, `wboit`, `fog`, `taa`, `dof`, `bokeh`, `motionblur`,
-	 * `lensflare`) and
+	 * their own nodes (`transmission`, `wboit`, `fog`, `taa`, `dof`, `bokeh`, `velocity`,
+	 * `motionblur`, `lensflare`) and
 	 * auto exposure adds `exposure.histogram` -> `exposure.adapt` before bloom, with the tonemap
 	 * reading the `exposure` resource. Compiling the graph is the caller's job, because only the
 	 * caller knows whether it wants the hazard plan or the alias plan as well -
@@ -724,6 +726,7 @@ private:
 	BokehDofPass bokeh_;
 	AutoExposurePass autoExposure_;
 	MotionBlurPass motionBlur_;
+	VelocityPass velocity_;
 	LensFlarePass lensFlare_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};

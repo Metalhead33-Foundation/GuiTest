@@ -657,6 +657,40 @@ TEST_CASE("Bézier tessellation pass records hull/domain patch draws", "[bezier]
 	pass.record(commands, glm::mat4(1.0f), 4.0f, 9u, 0u, 0u);
 	ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::DrawPatches) == 1u);
+
+	// `MeshData::patches()` becomes the control-point streams the pass draws: 16 vertices and
+	// 16 indices per patch, the indices `16 * patch + i`.
+	MeshData patchMesh { VertexLayoutBuilder {}.with(VertexChannel::Position).build() };
+	MeshPatch patch;
+	for (std::size_t corner = 0; corner < 16u; ++corner)
+		patch.controlPoints[corner] = glm::vec3(float(corner % 4u), 0.0f, float(corner / 4u));
+	patchMesh.addPatch(patch);
+	patchMesh.addPatch(patch);
+	const BezierPatchStream stream = buildBezierPatchStream(patchMesh.patches());
+	REQUIRE(stream.isValid());
+	CHECK(stream.patchCount == 2u);
+	CHECK(stream.vertices.size() == 32u);
+	CHECK(stream.indices.size() == 32u);
+	CHECK(stream.vertices[16] == patch.controlPoints[0]);
+	CHECK(stream.indices[0] == 0u);
+	CHECK(stream.indices[15] == 15u);
+	CHECK(stream.indices[16] == 16u);
+	CHECK(stream.indices[31] == 31u);
+	CHECK_FALSE(buildBezierPatchStream({}).isValid());
+
+	// With a control-point vertex buffer the pass binds it at binding 0 before the patch draw.
+	pass.record(commands, glm::mat4(1.0f), 4.0f, 9u, 0u, 2u, 0u, 0, 55u, 12u);
+	ops = writeOps(commands);
+	bool boundVertexStream = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindVertexBuffer) {
+			boundVertexStream = true;
+			CHECK(op.opt.opBindVertexBuffer.binding == 0u);
+			CHECK(op.opt.opBindVertexBuffer.buffer == 55u);
+			CHECK(op.opt.opBindVertexBuffer.stride == 12u);
+		}
+	}
+	CHECK(boundVertexStream);
 }
 
 TEST_CASE("Bézier patch topologies round-trip through the lmesh-family format",

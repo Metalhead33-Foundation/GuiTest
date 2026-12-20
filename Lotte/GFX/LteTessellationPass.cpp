@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteTessellationPass.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Kaldi/KldVertexFormat.hpp>
 #include <array>
@@ -56,7 +57,8 @@ TessellationPass TessellationPass::create(ResourceFactory& factory)
 
 void TessellationPass::record(CommandBuffer& commands, const glm::mat4& viewProjection,
 		float tessLevel, Kld::HandleId indexBuffer, std::uint32_t firstPatch,
-		std::uint32_t patchCount, std::uint32_t firstIndex, std::int32_t baseVertex)
+		std::uint32_t patchCount, std::uint32_t firstIndex, std::int32_t baseVertex,
+		Kld::HandleId vertexBuffer, std::uint32_t vertexStride)
 {
 	if (!isValid() || patchCount == 0u)
 		return;
@@ -66,6 +68,9 @@ void TessellationPass::record(CommandBuffer& commands, const glm::mat4& viewProj
 	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer, { .opBindUniformBuffer = {
 0, uniforms_.id(), 0, static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	if (vertexBuffer != 0) {
+		recordBindVertexStream(commands, vertexBuffer, vertexStride);
+	}
 	commands.push({ Kld::Opcode::DrawPatches, { .opDrawPatches = {
 indexBuffer, firstIndex, baseVertex, firstPatch, patchCount, 16u } } });
 }

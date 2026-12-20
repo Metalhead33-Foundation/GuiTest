@@ -46,10 +46,15 @@ public:
 	 * @param patchCount Number of patches to draw; zero records nothing.
 	 * @param firstIndex First index of the draw.
 	 * @param baseVertex Base vertex added to every index.
+	 * @param vertexBuffer Control-point vertex buffer to bind at vertex binding 0, or `0` when
+	 *        the caller has already bound it (the pipeline's vertex input is one `POSITION`
+	 *        `F32x3`, the layout `buildBezierPatchStream` produces).
+	 * @param vertexStride Byte stride of @p vertexBuffer; `12` for `glm::vec3` positions.
 	 */
 	void record(CommandBuffer& commands, const glm::mat4& viewProjection, float tessLevel,
 			Kld::HandleId indexBuffer, std::uint32_t firstPatch, std::uint32_t patchCount,
-			std::uint32_t firstIndex = 0, std::int32_t baseVertex = 0);
+			std::uint32_t firstIndex = 0, std::int32_t baseVertex = 0,
+			Kld::HandleId vertexBuffer = 0, std::uint32_t vertexStride = 12u);
 
 private:
 	struct Uniforms {

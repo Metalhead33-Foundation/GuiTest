@@ -241,5 +241,23 @@ void recordBezierDraw(CommandBuffer& commands, Kld::HandleId pipeline,
 			points } } });
 }
 
+BezierPatchStream buildBezierPatchStream(std::span<const MeshPatch> patches)
+{
+	BezierPatchStream stream;
+	stream.patchCount = static_cast<std::uint32_t>(patches.size());
+	if (patches.empty()) {
+		return stream;
+	}
+	stream.vertices.reserve(patches.size() * 16u);
+	stream.indices.reserve(patches.size() * 16u);
+	for (std::size_t patch = 0; patch < patches.size(); ++patch) {
+		for (std::size_t corner = 0; corner < 16u; ++corner) {
+			stream.vertices.push_back(patches[patch].controlPoints[corner]);
+			stream.indices.push_back(static_cast<std::uint32_t>(patch * 16u + corner));
+		}
+	}
+	return stream;
+}
+
 } // namespace Gfx
 } // namespace Lotte

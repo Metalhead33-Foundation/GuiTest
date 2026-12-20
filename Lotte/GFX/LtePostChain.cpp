@@ -838,6 +838,8 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 			description.height, description.autoExposure, chain.conventions_);
 	}
 	if (description.motionBlurEnabled) {
+		chain.velocity_ = VelocityPass::create(factory, description.width, description.height,
+			chain.conventions_);
 		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
 			description.motionBlur, chain.conventions_);
 	}
@@ -926,8 +928,18 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		bokeh_.record(sceneColour, scene_.depthImage().id());
 		sceneColour = bokeh_.resultImage();
 	}
-	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityTexture != 0) {
-		motionBlur_.record(sceneColour, velocityTexture);
+	// 0c1. Optional motion blur. The velocity texture is the caller's when one is supplied;
+	//      otherwise the chain produces it from the scene depth and the previous view-projection
+	//      (`VelocityPass`), and skips the stage on a first frame (identity previous projection)
+	//      rather than reprojecting through it.
+	Kld::HandleId velocityImage = velocityTexture;
+	if (description_.motionBlurEnabled && velocityImage == 0 && velocity_.isValid()
+			&& previousViewProjection != glm::mat4(1.0f)) {
+		velocity_.record(scene_.depthImage().id(), inverseViewProjection, previousViewProjection);
+		velocityImage = velocity_.resultImage();
+	}
+	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityImage != 0) {
+		motionBlur_.record(sceneColour, velocityImage);
 		sceneColour = motionBlur_.resultImage();
 	}
 
@@ -1104,6 +1116,17 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		bloomInputId = bokehId;
 	}
 	if (description_.motionBlurEnabled) {
+		FrameGraphResourceDesc velocity;
+		velocity.name = "velocity";
+		velocity.kind = FrameGraphResourceKind::RenderTarget;
+		velocity.bytes = std::uint32_t(description_.width) * description_.height * 4u;
+		const FrameGraphResourceId velocityId = graph.declareResource(velocity);
+		FrameGraphPassDesc velocityPass;
+		velocityPass.name = "velocity";
+		velocityPass.queue = FrameGraphQueue::Compute;
+		velocityPass.reads = { sceneId };
+		velocityPass.writes = { velocityId };
+		graph.addPass(velocityPass);
 		FrameGraphResourceDesc motionBlur;
 		motionBlur.name = "motionblur";
 		motionBlur.kind = FrameGraphResourceKind::RenderTarget;

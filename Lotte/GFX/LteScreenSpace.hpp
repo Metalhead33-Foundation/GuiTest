@@ -471,6 +471,36 @@ struct TaaSettings {
 }
 
 /**
+ * @brief The velocity one depth pixel reconstructs, in the uv units @ref MotionBlurPass consumes.
+ *
+ * The GPU twin is `Shaders/velocity.comp.hlsl`: unproject @p uv with @p inverseViewProjection,
+ * reproject the world point with @p previousViewProjection and subtract. A far-plane depth
+ * (`>= 1`, the cleared depth) or a point clip behind the previous eye returns exactly zero, so a
+ * sky pixel and a first frame never blur.
+ * @param depth Depth at @p uv in the canonical `[0, 1]` range.
+ * @param inverseViewProjection Inverse of the current **canonical** view-projection.
+ * @param previousViewProjection Previous frame's unjittered canonical view-projection.
+ * @param uv NDC-up screen coordinate (y up, `(0, 0)` bottom-left) - the space @ref velocityOf uses.
+ * @return `uv - previousUv`, in the units a texture coordinate uses rather than NDC.
+ */
+[[nodiscard]] inline glm::fvec2 screenVelocity(float depth, const glm::mat4& inverseViewProjection,
+		const glm::mat4& previousViewProjection, const glm::fvec2& uv) noexcept
+{
+	if (depth >= 1.0f) {
+		return glm::fvec2(0.0f);
+	}
+	const glm::fvec4 clip = inverseViewProjection
+		* glm::fvec4(uv.x * 2.0f - 1.0f, uv.y * 2.0f - 1.0f, depth, 1.0f);
+	const glm::fvec3 world = glm::vec3(clip) / std::max(clip.w, 1e-6f);
+	const glm::fvec4 previousClip = previousViewProjection * glm::fvec4(world, 1.0f);
+	if (previousClip.w <= 1e-6f) {
+		return glm::fvec2(0.0f);
+	}
+	const glm::fvec2 previousUv = glm::fvec2(previousClip) / previousClip.w * 0.5f + 0.5f;
+	return uv - previousUv;
+}
+
+/**
  * @brief One sub-pixel jitter offset for temporal anti-aliasing.
  * @param frame Frame index; reduced modulo the sequence length.
  * @param sequenceLength Frames in the sequence; `0` or `1` gives a zero offset.

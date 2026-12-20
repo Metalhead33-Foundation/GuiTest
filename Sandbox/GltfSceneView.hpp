@@ -37,6 +37,8 @@
 #include <Lotte/GFX/LteWaterPass.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
+#include <Lotte/GFX/LteProbeUpdate.hpp>
+#include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteProceduralMaterialTextures.hpp>
 #include <Lotte/GFX/LteRenderSurface.hpp>
@@ -155,6 +157,13 @@ public:
 	 *        the cascade shadow draws.
 	 * @param water Add the FFT ocean and the water surface (`bWater`): `OceanFftPass` plus
 	 *        `WaterPass` over a `waterGridMesh` follows the scene colour.
+	 * @param motionBlur Enable the bounded motion-blur stage (`bMotionBlur`); `HdrChain` produces
+	 *        the velocity texture itself (`VelocityPass`) from the scene depth and the previous
+	 *        view-projection.
+	 * @param probes Enable the irradiance probe grid (`bProbes`): `ProbeUpdatePass` fills a fixed
+	 *        world-space grid per frame and the forward shader samples it for its ambient term
+	 *        (storage-buffer slot 5, bound through `ForwardPass::setProbeBuffer`).
+	 * @param fog Enable the bounded froxel-fog composite (`bFog`) in `HdrChainDescription::fog`.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -165,7 +174,8 @@ public:
 		std::uint32_t proceduralSize = 128u,
 		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
 		bool proceduralTerrain = false, bool wboit = false, bool dof = false,
-		bool grass = false, bool water = false);
+		bool grass = false, bool water = false, bool motionBlur = false, bool probes = false,
+		bool fog = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -300,12 +310,30 @@ private:
 	bool waterEnabled_ = false;
 	Lotte::Gfx::OceanFftPass oceanPass_;
 	Lotte::Gfx::WaterPass waterPass_;
+	/// @brief Screen-space reflections over the opaque scene for the water surface (slot 17).
+	Lotte::Gfx::ScreenSpaceReflectionPass reflectionPass_;
+	std::optional<Lotte::Gfx::RenderTarget> reflectionTarget_;
 	Lotte::Gfx::OceanSettings oceanSettings_ {};
 	std::optional<Lotte::Gfx::MeshData> waterGridData_;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> waterGridMesh_;
 	std::vector<Lotte::Gfx::MeshDrawRange> waterGridRanges_;
+	/// @brief Probe-grid ambient (`bProbes`): `ProbeUpdatePass` over a fixed world-space grid.
+	bool probesEnabled_ = false;
+	std::optional<Lotte::Gfx::ProbeUpdatePass> probePass_;
+	glm::fvec3 probeBoundsMin_ { -30.0f, -15.0f, -30.0f };
+	glm::fvec3 probeBoundsMax_ { 30.0f, 20.0f, 30.0f };
+	glm::uvec3 probeCounts_ { 8u, 4u, 8u };
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
+	/// @brief CPU-preprocessed IBL uploaded from the sky faces (`buildEnvironmentIbl`).
+	Lotte::Texture irradianceCube_;
+	Lotte::Texture prefilteredCube_;
+	Lotte::Texture brdfLut_;
+	bool environmentIbl_ = false;
+	std::uint32_t environmentMips_ = 1u;
+	/// @brief Half-float payloads behind the IBL uploads: Kaldi reads them at submit time, so
+	///        they have to outlive the frame that recorded the update.
+	std::vector<std::shared_ptr<std::vector<std::uint16_t>>> iblUploads_;
 	std::uint32_t textureLimit_ = 1024u;
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	bool hashedAlpha_ = false;
@@ -373,6 +401,8 @@ private:
 	void createDrawsAndBuildUnits();
 	void collectLights();
 	void loadSkybox();
+	/// @brief Convolves/prefilters the uploaded sky faces and uploads the IBL cubes + BRDF LUT.
+	void buildEnvironmentIbl(std::uint32_t faceSize);
 	void buildClusterMap();
 	void buildFrameGraph();
 	void queueTextures();

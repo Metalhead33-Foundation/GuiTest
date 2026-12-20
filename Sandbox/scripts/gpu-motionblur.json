@@ -1,0 +1,26 @@
+{
+  "//": "Motion blur capture: set [Graphics] bMotionBlur=1 and a non-fullscreen 1280x800 [Video] window (the built-in Xvfb is 1280x800), click New Game (640,270), wait for the scene, capture and quit. The chain produces its own velocity texture from the scene depth; a static camera writes zero velocity, so the frame shows the stage at rest rather than a blur.",
+  "steps": [
+    {
+      "wait": 8
+    },
+    {
+      "move": [640, 270]
+    },
+    {
+      "click": [640, 270]
+    },
+    {
+      "waitScene": true
+    },
+    {
+      "wait": 6
+    },
+    {
+      "frame": "motionblur"
+    },
+    {
+      "quit": true
+    }
+  ]
+}

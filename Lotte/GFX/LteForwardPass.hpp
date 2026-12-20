@@ -171,8 +171,10 @@ static_assert(sizeof(MaterialSurfaceUniforms) == 848,
  * (`Gfx::PointShadowAtlasColumns` x `Gfx::PointShadowAtlasRows`) for exactly this reason.
  */
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotLimit = 32;
-/// @brief Rows of the pass's sampled-texture table: 0..11 and 17..33 of the shader's slots.
-inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 29;
+/// @brief Rows of the pass's sampled-texture table: 0..14 and 17..33 of the shader's slots.
+inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 32;
+/// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`).
+inline constexpr std::uint32_t ForwardPassProbeLimit = 1024;
 
 /**
  * @brief Packs a material's core surface fields into the forward shader's factor block.
@@ -288,11 +290,22 @@ struct FrameUniforms {
 	glm::fvec4 alphaTestParameters { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief Floating-origin translation added back to local-space vertex positions.
 	glm::fvec4 worldOrigin { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief The probe grid the fragment shader's ambient term reads (`IrradianceProbeGrid`).
+	 *
+	 * `xyz` is the grid's world-space minimum; `w` is `1` when a probe grid is bound, and the
+	 * shader falls back to the constant `ambient` term (or the sky cube) while it is `0`.
+	 */
+	glm::fvec4 probeBoundsMin { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Probe grid world-space maximum (`xyz`); `w` reserved.
+	glm::fvec4 probeBoundsMax { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Probe counts along x/y/z; `w` reserved. A zero count disables the grid lookup.
+	glm::fvec4 probeCounts { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
-/// @brief The frame block must stay one 896-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 896,
-			  "FrameUniforms must stay one 896-byte std140 uniform block");
+/// @brief The frame block must stay one 944-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 944,
+			  "FrameUniforms must stay one 944-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.
@@ -391,6 +404,38 @@ public:
 	 * so a frame without a sky falls back to the constant ambient term.
 	 */
 	void setEnvironmentTexture(Kld::HandleId texture) noexcept { environmentTexture_ = texture; }
+
+	/**
+	 * @brief Selects the precomputed IBL set at sampled-texture slots 12, 13 and 14.
+	 *
+	 * `irradianceCube` is the clamped-cosine irradiance cube (`Material::convolveIrradiance`,
+	 * slot 12), `prefilteredCube` the GGX-prefiltered radiance cube with one mip per roughness
+	 * level (`Material::prefilterRadiance`, slot 13) and `brdfLut` the split-sum table
+	 * (`Material::generateBrdfLut`, slot 14, sampled with `environmentSampler`). The shader uses
+	 * the set when `FrameUniforms::environmentParameters.x > 1.5`; a zero handle binds the
+	 * pass's black cube / black 1x1 and the sky-cube approximation stays active at `x == 1`.
+	 */
+	void setEnvironmentIbl(Kld::HandleId irradianceCube, Kld::HandleId prefilteredCube,
+			Kld::HandleId brdfLut) noexcept
+	{
+		irradianceCube_ = irradianceCube;
+		prefilteredCube_ = prefilteredCube;
+		brdfLut_ = brdfLut;
+	}
+
+	/**
+	 * @brief Selects the `float4`-per-probe storage buffer bound at storage-buffer slot 5.
+	 *
+	 * Pass `ProbeUpdatePass::probeBuffer()` and its byte size; `0` binds the pass's zeroed
+	 * fallback of @ref ForwardPassProbeLimit probes. The shader reads the buffer only when
+	 * `FrameUniforms::probeBoundsMin.w > 0.5` and `probeCounts.x > 0.5`, so the binding is
+	 * always valid and the constant ambient path stays the default.
+	 */
+	void setProbeBuffer(Kld::HandleId buffer, std::uint32_t bytes) noexcept
+	{
+		probeBuffer_ = buffer;
+		probeBytes_ = bytes;
+	}
 
 	/**
 	 * @brief Selects the depth image of the first point light's cube shadow atlas.
@@ -661,14 +706,24 @@ private:
 	Kld::HandleId spotShadowTexture_ = 0;
 	/// @brief Environment cubemap for sky IBL, or 0 for the black fallback cube.
 	Kld::HandleId environmentTexture_ = 0;
+	/// @brief Precomputed IBL set (irradiance cube, prefiltered cube, BRDF LUT); 0 = fallbacks.
+	Kld::HandleId irradianceCube_ = 0;
+	Kld::HandleId prefilteredCube_ = 0;
+	Kld::HandleId brdfLut_ = 0;
 	/// @brief Point-shadow face atlas depth image, or 0 for the fully-lit fallback.
 	Kld::HandleId pointShadowAtlas_ = 0;
+	/// @brief Probe grid storage buffer and its byte size; 0 selects the zeroed fallback.
+	Kld::HandleId probeBuffer_ = 0;
+	std::uint32_t probeBytes_ = 0;
 	Sampler environmentSampler_;
 	Texture environmentFallback_;
 	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.
 	Buffer clusterCountsFallback_;
 	Buffer clusterIndicesFallback_;
 	Buffer paletteFallback_;
+	/// @brief Zeroed probe grid bound when the caller sets no probe buffer.
+	Buffer probeFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> probeFallbackData_;
 };
 
 } // namespace Gfx

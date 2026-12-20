@@ -6,9 +6,11 @@
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
+#include <Lotte/GFX/LteMeshData.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace Lotte {
@@ -155,6 +157,38 @@ struct BezierTessellation {
 /** @brief Evaluates the patch's geometric normal at `(u, v)`, or `(0, 1, 0)` when degenerate. */
 [[nodiscard]] MH_LOTTE_API glm::vec3 bezierNormal(const BezierPatch& patch, float u,
 		float v) noexcept;
+
+/**
+ * @brief The control-point vertex and patch index streams `Gfx::TessellationPass` consumes.
+ *
+ * `MeshPatch` keeps patches separate from the triangle vertex blob (`MeshData::patches()`);
+ * this is the bridge to the draw: every patch becomes 16 consecutive `POSITION` vertices
+ * (mirroring `bezier.vert.hlsl`, 12 bytes each) and 16 indices `16 * patch + i`, so patch `p`
+ * occupies vertex slice `16p .. 16p + 15` and `firstPatch`/`patchCount` select the run.
+ */
+struct BezierPatchStream {
+	/** @brief 16 control points per patch, unshared (`POSITION`, 12 bytes per vertex). */
+	std::vector<glm::vec3> vertices;
+	/** @brief 16 indices per patch: `16 * patch + i`. */
+	std::vector<std::uint32_t> indices;
+	/** @brief Number of patches in the stream. */
+	std::uint32_t patchCount = 0;
+	/** @brief True when both streams hold exactly 16 entries per patch. */
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return patchCount > 0u
+			&& vertices.size() == std::size_t(patchCount) * 16u
+			&& indices.size() == std::size_t(patchCount) * 16u;
+	}
+};
+
+/**
+ * @brief Builds the tessellation streams from a mesh's patch list.
+ * @param patches `MeshData::patches()` (or any `MeshPatch` list in mesh-local space).
+ * @return The vertex/index streams; empty when @p patches is empty.
+ */
+[[nodiscard]] MH_LOTTE_API BezierPatchStream buildBezierPatchStream(
+		std::span<const MeshPatch> patches);
 
 /** @brief Records one `OpDrawPatches` tessellated draw; `controlPoints` defaults to 16. */
 void recordBezierDraw(CommandBuffer& commands, Kld::HandleId pipeline,

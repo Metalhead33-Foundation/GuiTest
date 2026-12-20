@@ -1,5 +1,6 @@
 // Temporal anti-aliasing: clamp the reprojected previous colour to the current 3x3 neighbourhood
 // and blend it with the current HDR colour. The CPU twin is `Lotte::Gfx::resolveTemporal`.
+#include "reprojection_common.hlsl"
 [[vk::binding(0, 0)]] Texture2D<float4> currentColor : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float4> historyColor : register(t1);
 [[vk::binding(2, 0)]] Texture2D<float> sceneDepth : register(t2);
@@ -14,18 +15,14 @@
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
+// `reprojectionSampleUv` / `reprojectionWorldAt` are shared with the velocity producer
+// (`velocity.comp.hlsl`); the wrappers keep this shader's call sites unchanged.
 float2 sampleUvOf(float2 topLeftUv) {
-    return texelSize.z > 0.5 ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
+    return reprojectionSampleUv(topLeftUv, texelSize.z);
 }
 
-// Unprojects a top-left uv + depth into world space. `inverseViewProjection` is the (un-mirrored)
-// canonical view-projection (`Gfx::Camera::canonicalViewProjection`): a backend-mirrored matrix
-// would flip the reconstruction on a y-down backend.
 float3 worldAt(float2 topLeftUv, float depth) {
-    const float2 ndc = float2(topLeftUv.x * 2.0 - 1.0, 1.0 - topLeftUv.y * 2.0);
-    const float4 clip = float4(ndc, depth, 1.0);
-    const float4 world = mul(inverseViewProjection, clip);
-    return world.xyz / max(world.w, 1e-6);
+    return reprojectionWorldAt(topLeftUv, depth, inverseViewProjection);
 }
 
 [numthreads(8, 8, 1)]

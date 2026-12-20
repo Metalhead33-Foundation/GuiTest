@@ -11,6 +11,7 @@
 #include <Lotte/GFX/LteImageDecode.hpp>
 #include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/Material/LteEnvironment.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
@@ -374,7 +375,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa,
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
-	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water)
+	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
+	bool fog)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -459,6 +461,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.sampleCount = 24;
 	hdrDescription.wboitEnabled = wboit;
 	hdrDescription.dofEnabled = dof;
+	hdrDescription.motionBlurEnabled = motionBlur;
+	if (fog) {
+		hdrDescription.fog.enabled = true;
+		hdrDescription.fog.density = 0.015f;
+		hdrDescription.fog.anisotropy = 0.6f;
+		hdrDescription.fog.maxDistance = 64.0f;
+		hdrDescription.fog.scattering = glm::fvec3(0.7f, 0.8f, 0.9f);
+		hdrDescription.fog.lightDirection = glm::fvec3(0.35f, 0.8f, 0.45f);
+		hdrDescription.fog.lightColour = glm::fvec3(1.0f, 0.95f, 0.85f);
+	}
 	view->hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context.resources(), hdrDescription));
 	if (!view->hdr_ || !view->hdr_->isValid()) {
@@ -576,6 +588,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	if (water) {
 		view->oceanPass_ = Lotte::Gfx::OceanFftPass::create(context.resources(), 64u, 4u);
 		view->waterPass_ = Lotte::Gfx::WaterPass::create(context.resources());
+		view->reflectionPass_ = Lotte::Gfx::ScreenSpaceReflectionPass::create(
+			context.resources(), context.resources().conventions());
+		Lotte::Gfx::RenderTargetDescription reflection;
+		reflection.width = width;
+		reflection.height = height;
+		reflection.colorFormat = Kld::TextureFormat::RGBA16F;
+		reflection.depth = false;
+		reflection.sampleable = true;
+		view->reflectionTarget_.emplace(
+			Lotte::Gfx::RenderTarget::create(context.resources(), reflection));
 		view->waterGridData_.emplace(Lotte::Gfx::waterGridMesh(64u, 100.0f));
 		view->waterGridMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
 			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->waterGridData_));
@@ -587,6 +609,22 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 			&& view->waterGridMesh_->isValid() && !view->waterGridRanges_.empty();
 		if (!view->waterEnabled_)
 			Sandbox::log("Water: the ocean pass could not be created; bWater is ignored");
+	}
+	if (probes) {
+		// A fixed world-space grid; the ambient of each probe comes from the frame's ambient term
+		// and one point light above the grid, and `lambert.frag.hlsl` samples the buffer
+		// trilinearly through `FrameUniforms::probeBoundsMin/Max/Counts` at storage slot 5.
+		Lotte::Material::IrradianceProbeGrid grid(view->probeBoundsMin_, view->probeBoundsMax_,
+			view->probeCounts_);
+		view->probePass_.emplace(Lotte::Gfx::ProbeUpdatePass::create(context.resources(), grid));
+		view->probesEnabled_ = view->probePass_->isValid();
+		if (view->probesEnabled_) {
+			view->pass_.setProbeBuffer(view->probePass_->probeBuffer(),
+				view->probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+		} else {
+			view->probePass_.reset();
+			Sandbox::log("Probes: the probe update pass could not be created; bProbes is ignored");
+		}
 	}
 	view->skybox_ = Lotte::Gfx::SkyboxPass::create(context.resources(),
 		context.resources().conventions());
@@ -2146,6 +2184,89 @@ void GltfSceneView::loadSkybox()
 	skyCube_.generateMipmaps();
 	Sandbox::log("Skybox: loaded %s (%ux%u faces, %u mip level(s))", path.c_str(),
 		faceSize, faceSize, mipLevels);
+	buildEnvironmentIbl(faceSize);
+}
+
+void GltfSceneView::buildEnvironmentIbl(std::uint32_t faceSize)
+{
+	// The sky faces are linear RGBA8 radiance; build a `CubemapImage` from them and run the CPU
+	// preprocessing once (`Material/LteEnvironment`): the clamped-cosine irradiance cube, the
+	// GGX-prefiltered radiance mip chain and the split-sum BRDF LUT. The forward shader samples
+	// the set instead of the sky cube when `environmentParameters.x > 1.5`.
+	if (faceSize == 0 || context_ == nullptr)
+		return;
+	Lotte::Material::CubemapImage source;
+	source.size = faceSize;
+	for (std::size_t face = 0; face < 6; ++face) {
+		const std::vector<std::uint8_t>& bytes = skyFaceData_[face];
+		if (bytes.size() < std::size_t(faceSize) * faceSize * 4u)
+			return;
+		source.faces[face].resize(std::size_t(faceSize) * faceSize);
+		for (std::size_t texel = 0; texel < source.faces[face].size(); ++texel) {
+			source.faces[face][texel] = glm::vec3(float(bytes[texel * 4u + 0u]),
+				float(bytes[texel * 4u + 1u]), float(bytes[texel * 4u + 2u])) / 255.0f;
+		}
+	}
+	if (!source.valid())
+		return;
+	const Lotte::Material::CubemapImage irradiance = Lotte::Material::convolveIrradiance(
+		source, 16u, 32u);
+	const std::vector<Lotte::Material::CubemapImage> prefiltered =
+		Lotte::Material::prefilterRadiance(source, 5u, 64u, 32u);
+	const Lotte::Material::BrdfLut lut = Lotte::Material::generateBrdfLut(64u, 64u);
+	if (!irradiance.valid() || prefiltered.empty() || lut.size == 0u)
+		return;
+
+	Lotte::CommandBuffer& commands = context_->resources().commands();
+	static const Kld::TextureCubeFace faces[6] = { Kld::TextureCubeFace::PositiveX,
+		Kld::TextureCubeFace::NegativeX, Kld::TextureCubeFace::PositiveY,
+		Kld::TextureCubeFace::NegativeY, Kld::TextureCubeFace::PositiveZ,
+		Kld::TextureCubeFace::NegativeZ };
+	// RGBA16F payload per face: half-float `toHalfFloat` (`LteMeshData.hpp`), one 8-byte texel.
+	// Kaldi reads the pixel pointers at submit time, so every upload's buffer is kept alive in
+	// `iblUploads_` rather than reusing one local vector.
+	const auto uploadFace = [&](Lotte::Texture& cube, const Lotte::Material::CubemapImage& image,
+			std::uint8_t mip) {
+		for (std::size_t face = 0; face < 6; ++face) {
+			auto payload = std::make_shared<std::vector<std::uint16_t>>(
+				std::size_t(image.size) * image.size * 4u);
+			for (std::size_t texel = 0; texel < std::size_t(image.size) * image.size; ++texel) {
+				const glm::vec3& radiance = image.faces[face][texel];
+				(*payload)[texel * 4u + 0u] = Lotte::Gfx::toHalfFloat(radiance.x);
+				(*payload)[texel * 4u + 1u] = Lotte::Gfx::toHalfFloat(radiance.y);
+				(*payload)[texel * 4u + 2u] = Lotte::Gfx::toHalfFloat(radiance.z);
+				(*payload)[texel * 4u + 3u] = Lotte::Gfx::toHalfFloat(1.0f);
+			}
+			cube.updateCubeFace(faces[face], Kld::TextureFormat::RGBA16F, mip, 0, 0,
+				static_cast<std::uint16_t>(image.size), static_cast<std::uint16_t>(image.size),
+				payload->data());
+			iblUploads_.push_back(std::move(payload));
+		}
+	};
+	const std::uint8_t mipLevels = static_cast<std::uint8_t>(prefiltered.size());
+	irradianceCube_ = Lotte::KldOopDetail::createTextureCube(commands,
+		Kld::TextureFormat::RGBA16F, 1u, false, static_cast<std::uint16_t>(irradiance.size));
+	uploadFace(irradianceCube_, irradiance, 0u);
+	prefilteredCube_ = Lotte::KldOopDetail::createTextureCube(commands,
+		Kld::TextureFormat::RGBA16F, mipLevels, false,
+		static_cast<std::uint16_t>(prefiltered.front().size));
+	for (std::size_t level = 0; level < prefiltered.size(); ++level)
+		uploadFace(prefilteredCube_, prefiltered[level], static_cast<std::uint8_t>(level));
+	auto lutTexels = std::make_shared<std::vector<std::uint16_t>>(lut.texels.size() * 4u);
+	for (std::size_t texel = 0; texel < lut.texels.size(); ++texel) {
+		(*lutTexels)[texel * 4u + 0u] = Lotte::Gfx::toHalfFloat(lut.texels[texel].x);
+		(*lutTexels)[texel * 4u + 1u] = Lotte::Gfx::toHalfFloat(lut.texels[texel].y);
+		(*lutTexels)[texel * 4u + 2u] = Lotte::Gfx::toHalfFloat(0.0f);
+		(*lutTexels)[texel * 4u + 3u] = Lotte::Gfx::toHalfFloat(1.0f);
+	}
+	brdfLut_ = Lotte::KldOopDetail::createTexture2D(commands, Kld::TextureFormat::RGBA16F, 1u,
+		false, static_cast<std::uint16_t>(lut.size), static_cast<std::uint16_t>(lut.size),
+		lutTexels->data());
+	iblUploads_.push_back(std::move(lutTexels));
+	environmentMips_ = prefiltered.size();
+	environmentIbl_ = irradianceCube_.id() != 0 && prefilteredCube_.id() != 0 && brdfLut_.id() != 0;
+	Sandbox::log("IBL: irradiance %u, prefiltered %ux%u with %u mip(s), BRDF LUT %u",
+		irradiance.size, prefiltered.front().size, prefiltered.front().size, mipLevels, lut.size);
 }
 
 void GltfSceneView::buildClusterMap()
@@ -2332,6 +2453,8 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	if (hdr_) {
 		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
+		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
+		hdrDescription.motionBlur = hdr_->description().motionBlur;
 	}
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
@@ -2413,13 +2536,28 @@ void GltfSceneView::render()
 	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {
 		pass_.setEnvironmentTexture(skyCube_.id());
-		// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
-		// specular samples the same chain at roughness * 9. The intensity (0.3) keeps the sky
-		// ambient well below the direct sun so the shadowed side aisles read as shade.
-		frame_.environmentParameters = glm::fvec4(1.0f, environmentIntensity_, 6.0f, 9.0f);
+		if (environmentIbl_) {
+			// The preprocessed set (`buildEnvironmentIbl`): convoluted irradiance, the
+			// prefiltered radiance mip chain and the BRDF LUT; `x = 2` selects it and `w` is the
+			// last roughness mip (`environmentSample` maps roughness to the mip chain).
+			pass_.setEnvironmentIbl(irradianceCube_.id(), prefilteredCube_.id(), brdfLut_.id());
+			frame_.environmentParameters = glm::fvec4(2.0f, environmentIntensity_, 0.0f,
+				float(environmentMips_ - 1u));
+		} else {
+			// Mip 6 of the 512 cube (~8 px per face) is a cheap diffuse irradiance proxy;
+			// specular samples the same chain at roughness * 9. The intensity (0.3) keeps the
+			// sky ambient well below the direct sun so the shadowed side aisles read as shade.
+			frame_.environmentParameters = glm::fvec4(1.0f, environmentIntensity_, 6.0f, 9.0f);
+		}
 	} else {
 		pass_.setEnvironmentTexture(0);
+		pass_.setEnvironmentIbl(0, 0, 0);
 		frame_.environmentParameters = glm::fvec4(0.0f, 1.0f, 6.0f, 9.0f);
+	}
+	if (probesEnabled_ && probePass_) {
+		frame_.probeBoundsMin = glm::fvec4(probeBoundsMin_, 1.0f);
+		frame_.probeBoundsMax = glm::fvec4(probeBoundsMax_, 0.0f);
+		frame_.probeCounts = glm::fvec4(probeCounts_, 0.0f);
 	}
 
 	// Three camera-following, texel-snapped cascades share separate 1024 depth targets. The shader
@@ -2679,6 +2817,18 @@ void GltfSceneView::render()
 		oceanSettings_.frameTime = float(animFrame_) / 60.0f;
 		oceanPass_.record(commands, oceanSettings_);
 	}
+	// The probe grid (`bProbes`): one compute dispatch before the render pass fills the `float4`
+	// probes from the frame's ambient term and one point light; the forward shader reads the
+	// buffer at storage slot 5.
+	if (probesEnabled_ && probePass_) {
+		Lotte::Gfx::ProbeUpdateSettings probeSettings;
+		probeSettings.ambient = glm::vec3(frame_.ambient);
+		probeSettings.lightPosition = glm::vec3(frame_.cameraPosition)
+			+ glm::normalize(glm::vec3(frame_.lightDirection)) * 20.0f;
+		probeSettings.lightColour = glm::vec3(frame_.lightColour);
+		probeSettings.lightRange = 60.0f;
+		probePass_->record(commands, probeSettings);
+	}
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader
 	// consumes the packed map from sampled-texture slot 6.
 	buildClusterMap();
@@ -2862,7 +3012,11 @@ void GltfSceneView::render()
 			grassQuadMesh_->view(*grassQuadData_), grassQuadRanges_.front(), grassOptions);
 	}
 	// The water surface (`bWater`): the `OceanFftPass` cascade arrays, the sky cube as the
-	// environment, the diffused foam array and no screen-space reflection target in this view.
+	// environment, the diffused foam array and the screen-space reflection target (slot 17).
+	// The reflection resolve reads the opaque scene colour/depth/encoded normal written above,
+	// so it runs here - after the opaque and grass draws and before the water draw, which is a
+	// compute dispatch outside any render pass (the forward, grass and water recorders open and
+	// close their own passes).
 	if (waterEnabled_ && waterPass_.isValid() && oceanPass_.isValid() && waterGridMesh_
 			&& waterGridMesh_->isValid() && !waterGridRanges_.empty()) {
 		Lotte::Gfx::WaterDrawOptions waterOptions;
@@ -2870,6 +3024,21 @@ void GltfSceneView::render()
 		waterOptions.patchSize = oceanSettings_.patchSize;
 		waterOptions.environmentCube = skyCube_.id();
 		waterOptions.foamTexture = oceanPass_.foamTexture();
+		if (reflectionPass_.isValid() && reflectionTarget_.has_value()) {
+			Lotte::Gfx::ReflectionSettings reflectionSettings;
+			reflectionSettings.maxSteps = 32u;
+			reflectionSettings.stepLength = 0.35f;
+			reflectionSettings.hitTolerance = 0.02f;
+			reflectionSettings.thickness = 0.1f;
+			reflectionSettings.maxDistance = 60.0f;
+			reflectionPass_.record(hdr_->sceneTarget().colorImage().id(),
+				hdr_->sceneTarget().depthImage().id(), hdr_->sceneTarget().colorImage(1).id(),
+				glm::inverse(canonicalViewProjection), glm::vec3(frame_.cameraPosition),
+				reflectionSettings, reflectionTarget_->width(), reflectionTarget_->height(),
+				reflectionTarget_->colorImage().id());
+			waterOptions.reflectionTexture = reflectionTarget_->colorImage().id();
+			waterOptions.reflectionStrength = 0.7f;
+		}
 		waterPass_.record(hdr_->sceneTarget(), frame_, oceanPass_.displacementTexture(),
 			oceanPass_.slopeTexture(), waterGridMesh_->view(*waterGridData_),
 			waterGridRanges_.front(), waterOptions);

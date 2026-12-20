@@ -55,7 +55,10 @@ float4 main(VsOutput input) : SV_Target {
     // The radiance is `Material::shadePbr`'s one-sun core (`shadeDirectionalPbr`, shared with
     // `grass.frag`): direct light plus the ambient term scaled by the shell AO (`shellShade`).
     const float ambientOcclusion = shellAmbientOcclusion(input.shellLayer, layerCount);
-    const float3 radiance = shadeDirectionalPbr(albedo, metallic, roughness, input.normal,
+    // The strand tip bends the shading normal towards the displacement direction
+    // (`shellBentNormal`); `bentNormalStrength` 0 leaves the geometric normal untouched.
+    const float3 shadingNormal = shellBentNormal(input.normal, input.shellLayer, layerCount);
+    const float3 radiance = shadeDirectionalPbr(albedo, metallic, roughness, shadingNormal,
         cameraPosition.xyz - input.worldPosition, lightDirection.xyz, lightColour.rgb, ambient.rgb,
         ambientOcclusion);
     return float4(radiance, 1.0);
