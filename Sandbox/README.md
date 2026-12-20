@@ -112,13 +112,15 @@ loading cover), and the live scene overlays a smoothed frames-per-second readout
 screen.
 
 `Game > sScene` stores the scene chosen from the picker. The list comes from `System.scenes()`:
-`GltfSceneView::discoverScenes` puts **Sponza Demo** first and then every mounted
-`glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or directly in the model
-folder), parsing each document's buffer list so multi-buffer and data-URI models load as well as
-single-buffer ones. `Continue Game` starts disabled and becomes enabled only after New Game
-actually creates a scene; Esc pauses the running scene instead of destroying it, the menu comes
-back with Continue enabled, and Esc again or Continue resumes it. `New Game` from the paused
-menu replaces the parked scene with the newly selected one.
+`GltfSceneView::discoverScenes` puts **Sponza Demo** first, then the built-in **Water Viewer**
+(`SceneDescription::waterViewer`: no glTF sources at all - just the FFT ocean and the 100-unit
+water grid, with the water stage forced on and its own camera floating above the surface), and
+then every mounted `glTF-Sample-Assets/Models` directory that has a `.gltf` under `glTF/` (or
+directly in the model folder), parsing each document's buffer list so multi-buffer and data-URI
+models load as well as single-buffer ones. `Continue Game` starts disabled and becomes enabled
+only after New Game actually creates a scene; Esc pauses the running scene instead of destroying
+it, the menu comes back with Continue enabled, and Esc again or Continue resumes it. `New Game`
+from the paused menu replaces the parked scene with the newly selected one.
 
 `Sandbox.pro` runs `tsc` into the shadow build's `scripts/` directory; there is no
 copy-the-JavaScript rule left. A local `npm install` in this directory installs the pinned
@@ -915,7 +917,9 @@ opened directly by the font loader.
   arrays, the diffused foam array, the sky cube as the environment and - after the opaque scene
   and before the water draw - a `ScreenSpaceReflectionPass` resolve of the opaque colour, depth
   and encoded normal bound as the reflection at slot 17. Capture with
-  `Sandbox/scripts/gpu-water.json`.
+  `Sandbox/scripts/gpu-water.json`. The built-in **Water Viewer** scene (`sScene=Water Viewer`,
+  capture `Sandbox/scripts/gpu-water-viewer.json`) is the same water stage with no glTF model:
+  the ocean grid alone under the sky cube and the fallback sun.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses

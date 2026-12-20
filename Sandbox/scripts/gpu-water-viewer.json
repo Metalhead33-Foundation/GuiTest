@@ -1,0 +1,26 @@
+{
+  "//": "Water Viewer capture: set [Game] sScene=Water Viewer and a non-fullscreen 1280x800 [Video] window (the built-in Xvfb is 1280x800), click New Game (640,270), wait for the scene, capture and quit. The Water Viewer is the built-in scene with no glTF model: the FFT ocean, the 100-unit water grid, the sky cube environment and the screen-space reflection target.",
+  "steps": [
+    {
+      "wait": 8
+    },
+    {
+      "move": [640, 270]
+    },
+    {
+      "click": [640, 270]
+    },
+    {
+      "waitScene": true
+    },
+    {
+      "wait": 10
+    },
+    {
+      "frame": "water-viewer"
+    },
+    {
+      "quit": true
+    }
+  ]
+}

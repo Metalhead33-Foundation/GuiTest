@@ -1935,7 +1935,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 		const bool wboit = config.getBool("Graphics", "bWboit", false);
 		const bool dof = config.getBool("Graphics", "bDof", false);
 		const bool grass = config.getBool("Graphics", "bGrass", false);
-		const bool water = config.getBool("Graphics", "bWater", false);
+		const bool water = config.getBool("Graphics", "bWater", false) || scene.waterViewer;
 		const bool motionBlur = config.getBool("Graphics", "bMotionBlur", false);
 		const bool probes = config.getBool("Graphics", "bProbes", false);
 		const bool fog = config.getBool("Graphics", "bFog", false);

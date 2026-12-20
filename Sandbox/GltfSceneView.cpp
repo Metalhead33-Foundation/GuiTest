@@ -310,6 +310,13 @@ std::vector<GltfSceneView::SceneDescription> GltfSceneView::discoverScenes(Elv::
 		{ "/pkg_a_curtains/NewSponza_Curtains_glTF.bin" } });
 	scenes.push_back(std::move(sponza));
 
+	// The built-in Water Viewer: no glTF sources at all, just the FFT ocean and the water grid
+	// (`GltfSceneView::create` forces the water stage on for it and keeps its own camera).
+	SceneDescription waterViewer;
+	waterViewer.name = "Water Viewer";
+	waterViewer.waterViewer = true;
+	scenes.push_back(std::move(waterViewer));
+
 	std::string base = root;
 	while (base.size() > 1u && base.back() == '/')
 		base.pop_back();
@@ -426,8 +433,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 				? "terrain compute pack enabled" : "compute pack enabled") : "pass creation failed",
 			view->proceduralSize_, view->proceduralReady_ ? "" : " (using scene textures)");
 	}
+	// The built-in Water Viewer is the water scene: the FFT ocean and the grid without a model.
+	if (scene.waterViewer) {
+		water = true;
+	}
 	view->sceneName_ = scene.name.empty() ? std::string("Scene") : scene.name;
 	view->sponza_ = scene.sponza;
+	view->waterViewer_ = scene.waterViewer;
 	if (view->textureLimit_ > 1024u) {
 		// 2K+ textures are 4x the decoded bytes. Raise the scene budgets so the quality setting
 		// actually loads instead of stopping at the 768 MiB default with a missing-texture frame.
@@ -636,6 +648,14 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->camera_->fovY = 1.021226f;
 		view->camera_->yaw = 1.7574f;
 		view->camera_->pitch = 0.1956f;
+	}
+	if (view->waterViewer_) {
+		// Float just above the surface and look across the 100-unit grid; the fallback sun and
+		// sky light it, and `frameScene` keeps this camera (there are no bounds to frame).
+		view->camera_->position = glm::fvec3(3.0f, 2.2f, 14.0f);
+		view->camera_->yaw = -0.2f;
+		view->camera_->pitch = -0.10f;
+		view->camera_->fovY = 0.95f;
 	}
 	// Sky-to-floor fallback sun: the glTF SUN node has intensity zero, so it must not overwrite
 	// this fallback, and its stored rotation corresponds to roughly this high sky direction once
@@ -1773,7 +1793,7 @@ void GltfSceneView::rebuildUnitVertices(Source& source, MaterialDraw& draw, Buil
 
 void GltfSceneView::frameScene()
 {
-	if (sponza_ || !camera_)
+	if (sponza_ || waterViewer_ || !camera_)
 		return;
 	Elv::Util::Aabb bounds;
 	for (const auto& holder : draws_) {

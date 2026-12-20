@@ -102,6 +102,11 @@ public:
 		std::vector<SceneSource> sources;
 		/** @brief True for the hand-tuned Sponza demo (camera, sun balance, area-light fixture). */
 		bool sponza = false;
+		/**
+		 * @brief True for the built-in Water Viewer: no glTF sources at all, just the FFT ocean
+		 *        and the 64 x 64 water grid (`bWater` is forced on for this entry).
+		 */
+		bool waterViewer = false;
 	};
 
 	/**
@@ -348,6 +353,8 @@ private:
 	std::uint32_t triangles_ = 0;
 	std::string sceneName_ = "Sponza Demo";
 	bool sponza_ = true;
+	/// @brief Built-in water viewer (`SceneDescription::waterViewer`): no glTF sources.
+	bool waterViewer_ = false;
 	float moveSpeed_ = 16.0f;
 	float nearPlane_ = 0.1f;
 	float farPlane_ = 16384.0f;
