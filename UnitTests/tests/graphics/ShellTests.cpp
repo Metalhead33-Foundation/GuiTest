@@ -399,3 +399,57 @@ TEST_CASE("The shell vertex stage names its inputs for the layout's locations", 
 	CHECK(hlsl.find("POSITION") != std::string::npos);
 	CHECK(hlsl.find("viewProjection") != std::string::npos);
 }
+
+TEST_CASE("ShellPass records a depth-only shadow draw with the same layer count", "[shell][shadow]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	ShellPass pass = ShellPass::create(factory, 16);
+	const MeshData mesh = shellQuad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(ranges.size() == 1);
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 64;
+	targetDescription.height = 64;
+	const RenderTarget shadowTarget = RenderTarget::create(factory, targetDescription);
+	const FrameUniforms frame;
+	ShellSettings settings;
+	settings.layers = 8;
+
+	ShellPass invalid;
+	CHECK_THROWS(invalid.recordShadow(shadowTarget, glm::mat4(1.0f), frame, uploaded.view(mesh),
+		ranges.front(), settings));
+	RenderTarget invalidTarget;
+	CHECK_THROWS(pass.recordShadow(invalidTarget, glm::mat4(1.0f), frame, uploaded.view(mesh),
+		ranges.front(), settings));
+	const std::size_t emptyBefore = writeOps(commands).size();
+	pass.recordShadow(shadowTarget, glm::mat4(1.0f), frame, MeshView {}, MeshDrawRange {},
+		settings);
+	CHECK(writeOps(commands).size() == emptyBefore);
+
+	const std::size_t before = writeOps(commands).size();
+	pass.recordShadow(shadowTarget, glm::mat4(1.0f), frame, uploaded.view(mesh), ranges.front(),
+		settings);
+	const std::vector<Kld::GfxOp> ops = opsSince(commands, before);
+	REQUIRE(countOps(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == 1u);
+	const Kld::GfxOp* draw = findOp(ops, Kld::Opcode::DrawIndexedTrianglesInstanced);
+	REQUIRE(draw != nullptr);
+	CHECK(draw->opt.opDrawIndexedTrianglesInstanced.instanceCount == 8u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 1u);
+	const Kld::GfxOp* raster = findOp(ops, Kld::Opcode::SetRasterizerState);
+	REQUIRE(raster != nullptr);
+	CHECK(raster->opt.opSetRasterizerState.cullMode == Kld::CullMode::NoCulling);
+	bool streamBound = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindVertexBuffer && op.opt.opBindVertexBuffer.binding == 1u) {
+			streamBound = op.opt.opBindVertexBuffer.buffer == pass.instanceStream()
+				&& op.opt.opBindVertexBuffer.instanceDivisor == 1u;
+		}
+	}
+	CHECK(streamBound);
+}

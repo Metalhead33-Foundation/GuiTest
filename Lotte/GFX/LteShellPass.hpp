@@ -14,8 +14,9 @@
  *
  * The CPU half of the look is `Material/LteShell.hpp` (`shellLayerOffset`,
  * `shellStrandCoverage`, `shellAmbientOcclusion`, `shellShade`); the fragment stage transcribes
- * those and `Material::shadePbr` through `pbr_shading.hlsl`. Shadows from the shells
- * (`recordShadow`) are not part of this bounded pass yet.
+ * those and `Material::shadePbr` through `pbr_shading.hlsl`. @ref recordShadow records the same
+ * shell extrusion into a shadow cascade with `shell_shadow.vert`/`shell_shadow.frag`, a depth-only
+ * pipeline whose fragment stage keeps the identical strand-coverage cut.
  *
  * @section lte_shell_pass_reuse What this is built from
  *
@@ -111,11 +112,28 @@ public:
 			const MeshDrawRange& range, const Material::ShellSettings& settings,
 			const ShellDrawOptions& options = {});
 
+	/**
+	 * @brief Records the depth-only shell draw into one shadow cascade.
+	 * @param shadowTarget The cascade's depth target.
+	 * @param lightViewProjection The light camera's combined view-projection.
+	 * @param frame The frame block (the alpha-test parameters of the coverage cut).
+	 * @param mesh World-space mesh to instance; no draw when it has no indices.
+	 * @param range Index range; its `instanceCount` is replaced by the LOD layer count.
+	 * @param settings Shell shape, strand mask and LOD (AO is unused by a depth pass).
+	 * @param options View distance (layer count), displacement direction and pass options.
+	 * @throws std::logic_error When the pass or @p shadowTarget is invalid.
+	 */
+	void recordShadow(const RenderTarget& shadowTarget, const glm::mat4& lightViewProjection,
+			const FrameUniforms& frame, const MeshView& mesh, const MeshDrawRange& range,
+			const Material::ShellSettings& settings, const ShellDrawOptions& options = {});
+
 private:
 	struct ShellUniforms;
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t maxLayers_ = 0;
 	Lotte::Pipeline pipeline_;
+	Lotte::Pipeline shadowPipeline_;
+	Buffer shadowProjectionBuffer_;
 	Buffer frameBuffer_;
 	Buffer shellBuffer_;
 	Buffer surfaceBuffer_;
@@ -124,6 +142,7 @@ private:
 	std::optional<Texture> whiteFallback_;
 	std::array<std::uint8_t, 4> whitePixels_ { 255u, 255u, 255u, 255u };
 	std::shared_ptr<FrameUniforms> frameData_;
+	std::shared_ptr<glm::mat4> shadowProjection_;
 	std::shared_ptr<ShellUniforms> shellData_;
 	std::shared_ptr<Material::SurfaceConstants> surfaceData_;
 	RenderStateCache stateCache_;

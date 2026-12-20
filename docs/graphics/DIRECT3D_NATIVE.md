@@ -281,6 +281,44 @@ code links them: `KaldiD3D11`/`KaldiD3D12` still target the Windows SDK, with
 the backends really need (§3), that the D3D11 capability probe reports the spec limits on a real
 implementation, and that the D3D12 swap-chain handoff is the piece not yet demonstrated.
 
+## 9. Array textures and layered storage images (checked, not probed)
+
+The ocean FFT (`GFX/LteOcean.hpp`) writes its per-cascade displacement/slope arrays through
+`OpBindStorageImage` with the new `layered` flag (or a single `layer` slice), and `Lotte`'s
+`StorageTextureArray` / `ResourceFactory::createTexture2DArray` sit on top. The Direct3D halves of
+that path were added after the probes of §6/§7; what is reproducible here is a **compile check of
+the six executor translation units** against the vendored headers, which is what catches the
+D3D-specific mistakes (new descriptor fields, enum names, the SRV/UAV dimension enums):
+
+```bash
+cd /home/legacy/programok/System/GuiTest
+# D3D11: DXVK Native headers + a tiny Win32 shim (GetClientRect/CreateEvent/CloseHandle/WaitForSingleObjectEx)
+for f in D3D11ExecutorPipelines D3D11ExecutorResources D3D11CommandExecutor; do
+  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DDXVK_WSI_XCB -include /tmp/win32_native_shim.h \
+    -I. -Ibuild/dxvk-native/install/include/dxvk -IKaldiD3D11 -IKaldiD3DCommon KaldiD3D11/$f.cpp
+done
+# D3D12: the vendored directx-headers + the Wine ABI shim
+for f in D3D12ExecutorPipelines D3D12ExecutorResources D3D12CommandExecutor; do
+  env /usr/bin/g++ -std=gnu++2a -fsyntax-only -DKALDI_D3D12_WINE_ABI -include /tmp/win32_native_shim.h \
+    -Iextern/directx-headers -Ibuild/dxvk-native/install/include/dxvk -I. -IKaldiD3D12 -IKaldiD3DCommon \
+    KaldiD3D12/$f.cpp
+done
+```
+
+`/tmp/win32_native_shim.h` is the §3 shim (the two structure layouts DXVK's native `windows.h` does
+not carry). All six units compile clean (the only diagnostics are pre-existing `-Wnarrowing`
+warnings in `updateTexture2D` / `copyBufferToImage2D`, untouched by the array work).
+
+What the array path is, per backend: `OpCreateTexture2DArray::usage` adds
+`D3D11_BIND_UNORDERED_ACCESS` / `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS` and
+`IMAGE_USAGE_STORAGE` enables the compute path; `bindStorageImage` creates a
+`TEXTURE2DARRAY` UAV over one slice (`FirstArraySlice = layer`, `ArraySize = 1`) or the whole array
+(`FirstArraySlice = 0`, `ArraySize = layers`) in D3D12, and a cached per-`(layer, layered)` UAV
+(`arrayUav`) in D3D11; `bindTexture` requires `ArrayTexture2D` for arrays and builds an explicit
+`TEXTURE2DARRAY` SRV; `imageBarrier` accepts texture handles as well as image handles. A probe
+that runs those handlers under DXVK Native / vkd3d-proton (the §6/§7 shape) is the next step, not
+yet done; nothing here changes §8.
+
 ## References
 
 - [`extern/dxvk/include/native/wsi/native_xcb.h`](../../extern/dxvk/include/native/wsi/native_xcb.h)

@@ -29,9 +29,10 @@
  *   `grassChunkIndex`), collapses the blade into the clip volume when its chunk is hidden or when
  *   the instance belongs to the *other* LOD's distance half, and bends it by the wind field.
  *
- * Compaction (vote/scan/compact with an `InterlockedAdd` on the indirect instance count) is the
- * recorded follow-up: it is the only way to also skip the vertex work of culled and wrong-LOD
- * instances without a base-instance draw.
+ * Compaction is landed: `grass_cull.comp` votes (chunk visibility from `GpuCullPass`, the LOD half
+ * from `grassLodForDistance`) and `grass_compact.comp` prefix-scans 256-thread blocks and reserves
+ * the near/far lists with an `InterlockedAdd` on the indirect `instanceCount`, so culled and
+ * wrong-LOD blades never reach the vertex stage; the draws are one `DrawIndexedIndirect` per LOD.
  *
  * @section lte_grass_reuse What this is built from
  *
@@ -462,6 +463,70 @@ template <typename HeightAt>
 }
 
 /**
+ * @brief `grass_common.hlsl`'s GrassCullSettings, member for member (80 bytes): the vote's input.
+ */
+struct GrassCullSettings {
+	glm::fvec4 field { 0.0f };  ///< x fieldMinX, y fieldMinZ, z extent, w chunkSize.
+	glm::fvec4 lod { 0.0f };    ///< x lodDistance, y nearEnabled, z farEnabled, w reserved.
+	glm::fvec4 camera { 0.0f }; ///< xyz eye position, w reserved.
+	glm::uvec4 counts { 0u };   ///< x chunkCount, y instanceCount, z seed, w reserved.
+	glm::uvec4 limits { 0u };   ///< x maxInstances, yzw reserved.
+};
+static_assert(sizeof(GrassCullSettings) == 80, "GrassCullSettings must match grass_common.hlsl");
+
+/** @brief The compacted instance lists per LOD: indices into the scatter buffer. */
+struct GrassInstanceLists {
+	std::vector<std::uint32_t> near; ///< Instance indices the near mesh draws.
+	std::vector<std::uint32_t> far;  ///< Instance indices the far mesh draws.
+};
+
+/**
+ * @brief The CPU reference for the compaction (`grass_cull.comp` + `grass_compact.comp`).
+ * @param instances Scattered instances, in buffer order.
+ * @param visibleChunks `GpuCullPass`'s visibility buffer: the chunk id when visible, `0xFFFFFFFF`
+ *        when not; one entry per chunk in grid order.
+ * @param settings Field settings (`chunkSize`, `lodDistance`, `seed`).
+ * @param cameraPosition World-space eye position the LOD split is measured from.
+ * @param nearEnabled,farEnabled Whether the near/far LOD mesh is drawn at all.
+ * @return The near and far index lists, in instance order.
+ *
+ * The vote is `grass_cull.comp`'s: a hidden chunk culls the instance; a visible instance goes to
+ * the far list when @ref grassLodForDistance says `1` and to the near list otherwise; an LOD whose
+ * mesh is not drawn drops its instances. The GPU writes the same *set* in an unspecified block
+ * order (`grass_compact.comp` reserves block ranges with `InterlockedAdd`), while this reference
+ * keeps instance order.
+ */
+[[nodiscard]] inline GrassInstanceLists compactGrassInstances(
+		std::span<const GrassInstance> instances, std::span<const std::uint32_t> visibleChunks,
+		const GrassFieldSettings& settings, const glm::vec3& cameraPosition,
+		bool nearEnabled = true, bool farEnabled = true)
+{
+	GrassInstanceLists lists;
+	lists.near.reserve(instances.size());
+	lists.far.reserve(instances.size());
+	const std::uint32_t chunkCount = grassChunkCount(settings);
+	for (std::uint32_t index = 0; index < instances.size(); ++index) {
+		const GrassInstance& instance = instances[index];
+		const glm::uvec2 chunk = grassChunkIndex(glm::vec3(instance.position), settings);
+		const std::uint32_t chunkId = chunk.y * chunkCount + chunk.x;
+		const bool visible = chunkId < visibleChunks.size()
+			&& visibleChunks[chunkId] != 0xFFFFFFFFu;
+		if (!visible) {
+			continue;
+		}
+		const float distance = glm::length(glm::vec3(instance.position) - cameraPosition);
+		if (grassLodForDistance(distance, settings) == 1u) {
+			if (farEnabled) {
+				lists.far.push_back(index);
+			}
+		} else if (nearEnabled) {
+			lists.near.push_back(index);
+		}
+	}
+	return lists;
+}
+
+/**
  * @brief The two-level LOD chain in screen-space-error form, for `LodSelector`.
  * @param settings Field settings (`lodDistance`).
  * @param fovYRadians Vertical field of view.
@@ -661,12 +726,47 @@ public:
 			const MeshView& farMesh, const MeshDrawRange& farRange,
 			const GrassDrawOptions& options = {});
 
+	/**
+	 * @brief Records the depth-only grass draw into one shadow cascade.
+	 * @param shadowTarget The cascade's depth target.
+	 * @param lightViewProjection The light camera's combined view-projection.
+	 * @param lightPosition World-space eye position the chunk cull is measured from.
+	 * @param frame The frame block (the alpha-test parameters of the coverage cut).
+	 * @param surface The material's block (`baseColour.a` scales the texture's alpha).
+	 * @param scatter The scatter pass whose instance buffer the blades read.
+	 * @param chunks Chunk table from @ref buildGrassChunks.
+	 * @param mesh,range Blade mesh and range to cast; the vote keeps every instance of a visible
+	 *        chunk in one list (the shadow has a single mesh, no LOD split).
+	 * @param options Wind time and base-colour texture; `pass` controls the depth load.
+	 * @throws std::logic_error When the pass, the scatter or the target is invalid.
+	 * @throws std::invalid_argument When the field exceeds the cull/binding capacity.
+	 */
+	void recordShadow(const RenderTarget& shadowTarget, const glm::mat4& lightViewProjection,
+			const glm::vec3& lightPosition, const FrameUniforms& frame,
+			const Material::SurfaceConstants& surface, const GrassScatterPass& scatter,
+			std::span<const GrassChunk> chunks, const MeshView& mesh, const MeshDrawRange& range,
+			const GrassDrawOptions& options = {});
+
 private:
 	struct Constants;
 	ResourceFactory* factory_ = nullptr;
 	std::uint32_t maxInstances_ = 0;
 	std::uint32_t maxChunks_ = 0;
 	Lotte::Pipeline pipeline_;
+	Lotte::Pipeline shadowPipeline_;
+	Lotte::ComputePipeline cullPipeline_;
+	Lotte::ComputePipeline compactPipeline_;
+	Buffer shadowProjectionBuffer_;
+	Buffer cullSettingsBuffer_;
+	Buffer votesBuffer_;
+	Buffer nearIndicesBuffer_;
+	Buffer farIndicesBuffer_;
+	Buffer nearArgsBuffer_;
+	Buffer farArgsBuffer_;
+	std::shared_ptr<glm::mat4> shadowProjection_;
+	std::shared_ptr<GrassCullSettings> cullSettingsData_;
+	std::array<std::uint32_t, 5> nearArgs_ {};
+	std::array<std::uint32_t, 5> farArgs_ {};
 	Buffer frameBuffer_;
 	Buffer constantsBuffer_;
 	Buffer surfaceBuffer_;

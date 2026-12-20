@@ -35,6 +35,26 @@ struct ShellLayout {
 	Kld::PipelineBindingLayout binding {};
 };
 
+/// @brief Heap layout block of the depth-only shadow pipeline (`shell_shadow.vert`/`.frag`).
+///
+/// Uniform 0 is the frame block (the fragment stage's alpha-test parameters), uniform 1 the shell
+/// block (the vertex extrapolation and the fragment coverage cut) and uniform 3 the cascade's
+/// light camera; there are no sampled textures or samplers (the cut is procedural).
+struct ShellShadowLayout {
+	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
+	std::vector<Kld::AttributeDescriptor> attributes;
+	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::UniformBufferBindingLayout, 4> uniformBuffers { {
+		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
+			Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 1, 64u, Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 1, 64u, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+			Kld::ShaderStage::Vertex },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
 } // namespace
 
 /// @brief `shell_common.hlsl`'s ShellConstants, member for member (64 bytes).
@@ -95,7 +115,27 @@ ShellPass ShellPass::create(ResourceFactory& factory, std::uint32_t maxLayers)
 											static_cast<std::uint32_t>(layout->binaries.size()),
 											&layout->vertexInput, &layout->binding);
 
+	auto shadowLayout = std::make_shared<ShellShadowLayout>();
+	shadowLayout->binaries[0] = embeddedShader("shell_shadow.vert").descriptor();
+	shadowLayout->binaries[1] = embeddedShader("shell_shadow.frag").descriptor();
+	shadowLayout->attributes.assign(layout->attributes.begin(), layout->attributes.end());
+	shadowLayout->vertexInput.stride = layout->vertexInput.stride;
+	shadowLayout->vertexInput.descriptors = shadowLayout->attributes;
+	shadowLayout->vertexInput.instanceStride = layout->vertexInput.instanceStride;
+	shadowLayout->binding.uniformBuffers = shadowLayout->uniformBuffers.data();
+	shadowLayout->binding.uniformBufferCount =
+		static_cast<std::uint32_t>(shadowLayout->uniformBuffers.size());
+	factory.retain(shadowLayout);
+	pass.shadowPipeline_ = factory.createPipeline("LotteShellShadow",
+			shadowLayout->binaries.data(),
+			static_cast<std::uint32_t>(shadowLayout->binaries.size()),
+			&shadowLayout->vertexInput, &shadowLayout->binding);
+
 	pass.frameData_ = std::make_shared<FrameUniforms>();
+	pass.shadowProjection_ = std::make_shared<glm::mat4>(1.0f);
+	pass.shadowProjectionBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_UNIFORM,
+		pass.shadowProjection_.get(), pass.shadowProjection_);
 	pass.frameBuffer_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 											 Kld::BUFFER_USAGE_UNIFORM, pass.frameData_.get(),
 											 pass.frameData_);
@@ -122,7 +162,8 @@ ShellPass ShellPass::create(ResourceFactory& factory, std::uint32_t maxLayers)
 
 bool ShellPass::isValid() const noexcept
 {
-	return factory_ != nullptr && pipeline_.id() != 0 && instanceStream_.id() != 0;
+	return factory_ != nullptr && pipeline_.id() != 0 && shadowPipeline_.id() != 0
+		&& instanceStream_.id() != 0;
 }
 
 void ShellPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -202,6 +243,70 @@ void ShellPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, baseColour, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	MeshDrawRange draw = range;
+	draw.instanceCount = layers;
+	Gfx::recordDrawInstanced(commands, mesh, draw, 0u);
+}
+
+void ShellPass::recordShadow(const RenderTarget& shadowTarget, const glm::mat4& lightViewProjection,
+						const FrameUniforms& frame, const MeshView& mesh, const MeshDrawRange& range,
+						const Material::ShellSettings& settings, const ShellDrawOptions& options)
+{
+	if (!isValid()) {
+		throw std::logic_error("ShellPass: the pass is invalid");
+	}
+	if (!shadowTarget.isValid()) {
+		throw std::logic_error("ShellPass: the shadow target is invalid");
+	}
+	if (!mesh.isValid() || range.indexCount == 0) {
+		return;
+	}
+	const std::uint32_t layers = std::min(
+		Material::shellLayerCountForDistance(options.viewDistance, settings), maxLayers_);
+	if (layers == 0) {
+		return;
+	}
+
+	*frameData_ = frame;
+	frameBuffer_.update(0, static_cast<std::uint32_t>(sizeof(FrameUniforms)), frameData_.get());
+	shellData_->shellShape = glm::fvec4(settings.thickness, settings.heightAttenuation,
+										settings.curvature, settings.displacementStrength);
+	shellData_->shellStrand = glm::fvec4(settings.density, settings.noiseMin, settings.noiseMax,
+										 settings.strandThickness);
+	shellData_->shellAo = glm::fvec4(settings.aoAttenuation, settings.aoBias, float(layers), 0.0f);
+	shellData_->shellDirection = glm::fvec4(options.displacementDirection, 0.0f);
+	shellBuffer_.update(0, static_cast<std::uint32_t>(sizeof(ShellUniforms)), shellData_.get());
+	*shadowProjection_ = lightViewProjection;
+	shadowProjectionBuffer_.update(0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
+								shadowProjection_.get());
+
+	CommandBuffer& commands = factory_->commands();
+	RenderPassScope pass = shadowTarget.beginPass(commands, options.pass);
+	const float height = static_cast<float>(shadowTarget.height());
+	const PixelRect viewport = factory_->conventions().halRect(
+		PixelRect { 0.0f, 0.0f, static_cast<float>(shadowTarget.width()), height }, height);
+	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
+							  0.0f, 1.0f);
+
+	Material::RenderState state;
+	state.cull = Kld::CullMode::NoCulling;
+	stateCache_.reset();
+	stateCache_.record(commands, state,
+					   factory_->conventions().frontFace(Kld::FrontFace::CounterClockwise));
+
+	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { shadowPipeline_.id() } } });
+	Gfx::recordBind(commands, mesh);
+	recordBindVertexStream(commands, instanceStream_.id(),
+							   static_cast<std::uint32_t>(sizeof(float)), 1u, 1u);
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 0, frameBuffer_.id(), 0,
+											   static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 1, shellBuffer_.id(), 0,
+											   static_cast<std::uint32_t>(sizeof(ShellUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 3, shadowProjectionBuffer_.id(), 0,
+											   static_cast<std::uint32_t>(sizeof(glm::mat4)) } } });
 	MeshDrawRange draw = range;
 	draw.instanceCount = layers;
 	Gfx::recordDrawInstanced(commands, mesh, draw, 0u);

@@ -32,6 +32,7 @@
 #include <Lotte/GFX/LteClusterPass.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
+#include <Lotte/GFX/LteGrass.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
@@ -54,6 +55,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -147,6 +149,8 @@ public:
 	 * @param proceduralTerrain Compose the procedural material from `TerrainMaterialPass` layers.
 	 * @param wboit Enable the weighted-blended OIT resolve stage.
 	 * @param dof Enable the bounded depth-of-field stage.
+	 * @param grass Add a chunked grass field (`bGrass`): scatter, compaction, the main draws and
+	 *        the cascade shadow draws.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -156,7 +160,8 @@ public:
 		bool hashedAlpha = false, bool taa = false, bool proceduralMaterial = false,
 		std::uint32_t proceduralSize = 128u,
 		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
-		bool proceduralTerrain = false, bool wboit = false, bool dof = false);
+		bool proceduralTerrain = false, bool wboit = false, bool dof = false,
+		bool grass = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -275,6 +280,18 @@ private:
 	bool proceduralTerrain_ = false;
 	bool proceduralReady_ = false;
 	std::uint32_t proceduralSize_ = 128u;
+	/// @brief Chunked grass field (`bGrass`): scatter, draw, LOD meshes and the chunk table.
+	bool grassEnabled_ = false;
+	Lotte::Gfx::GrassScatterPass grassScatter_;
+	Lotte::Gfx::GrassDraw grassDraw_;
+	Lotte::Gfx::GrassFieldSettings grassSettings_ {};
+	std::vector<Lotte::Gfx::GrassChunk> grassChunks_;
+	std::optional<Lotte::Gfx::MeshData> grassBladeData_;
+	std::optional<Lotte::Gfx::MeshData> grassQuadData_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> grassBladeMesh_;
+	std::unique_ptr<Lotte::Gfx::UploadedMesh> grassQuadMesh_;
+	std::vector<Lotte::Gfx::MeshDrawRange> grassBladeRanges_;
+	std::vector<Lotte::Gfx::MeshDrawRange> grassQuadRanges_;
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
 	std::uint32_t textureLimit_ = 1024u;

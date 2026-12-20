@@ -443,30 +443,51 @@ TEST_CASE("GrassDraw records the chunk cull and one instanced draw per LOD", "[g
 		GrassDrawOptions {});
 	const std::vector<Kld::GfxOp> ops = opsSince(commands, before);
 
-	// The cull dispatch first, then one pass per LOD, each with one instanced draw over every
-	// scattered instance and Cull Off.
-	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	// The chunk cull, the vote and the compaction scan, then one pass per LOD, each with one
+	// indexed-indirect draw over its compact instance list and Cull Off.
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 3u);
 	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 2u);
 	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 2u);
 	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 2u);
 	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 6u);
-	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 8u); // 4 cull + 2 per draw pass
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 20u); // 4 cull + 4 vote + 6 compact + 3 per draw
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
 	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 2u);
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 0u);
-	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == 2u);
-	std::vector<std::uint32_t> instanceCounts;
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedIndirect) == 2u);
+	std::vector<Kld::HandleId> indirectBuffers;
 	for (const Kld::GfxOp& op : ops) {
 		if (op.opcode == Kld::Opcode::SetRasterizerState) {
 			CHECK(op.opt.opSetRasterizerState.cullMode == Kld::CullMode::NoCulling);
 		}
-		if (op.opcode == Kld::Opcode::DrawIndexedTrianglesInstanced) {
-			instanceCounts.push_back(op.opt.opDrawIndexedTrianglesInstanced.instanceCount);
+		if (op.opcode == Kld::Opcode::DrawIndexedIndirect) {
+			CHECK(op.opt.opDrawIndexedIndirect.drawCount == 1u);
+			CHECK(op.opt.opDrawIndexedIndirect.stride == 20u);
+			CHECK(op.opt.opDrawIndexedIndirect.offset == 0u);
+			indirectBuffers.push_back(op.opt.opDrawIndexedIndirect.buffer);
 		}
 	}
-	REQUIRE(instanceCounts.size() == 2u);
-	CHECK(instanceCounts[0] == 16u);
-	CHECK(instanceCounts[1] == 16u);
+	REQUIRE(indirectBuffers.size() == 2u);
+	CHECK(indirectBuffers[0] != indirectBuffers[1]);
+	// The two 20-byte argument uploads carry the mesh's range with a zero instance count; the
+	// compaction shader's InterlockedAdd fills the count on the GPU.
+	std::vector<std::array<std::uint32_t, 5>> args;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::UpdateBufferObject
+				&& op.opt.opUpdateBufferObject.size == 20u) {
+			const auto* words = static_cast<const std::uint32_t*>(op.opt.opUpdateBufferObject.data);
+			REQUIRE(words != nullptr);
+			args.push_back(std::array<std::uint32_t, 5> { words[0], words[1], words[2], words[3],
+				words[4] });
+		}
+	}
+	REQUIRE(args.size() == 2u);
+	CHECK(args[0][0] == bladeRanges.front().indexCount);
+	CHECK(args[0][1] == 0u);
+	CHECK(args[1][0] == quadRanges.front().indexCount);
+	CHECK(args[1][1] == 0u);
 
 	// A near-only mesh records one pass and one draw.
 	const std::size_t nearBefore = writeOps(commands).size();
@@ -474,7 +495,7 @@ TEST_CASE("GrassDraw records the chunk cull and one instanced draw per LOD", "[g
 		blade.view(bladeMesh), bladeRanges.front(), MeshView {}, MeshDrawRange {},
 		GrassDrawOptions {});
 	const std::vector<Kld::GfxOp> nearOps = opsSince(commands, nearBefore);
-	CHECK(countOps(nearOps, Kld::Opcode::DrawIndexedTrianglesInstanced) == 1u);
+	CHECK(countOps(nearOps, Kld::Opcode::DrawIndexedIndirect) == 1u);
 	CHECK(countOps(nearOps, Kld::Opcode::BeginRenderPass) == 1u);
 }
 
@@ -534,4 +555,123 @@ TEST_CASE("Grass draw rejects invalid inputs and skips empty ranges", "[grass][p
 	draw.record(target, frame, Lotte::Material::SurfaceConstants {}, camera, scatter, chunks,
 		MeshView {}, MeshDrawRange {}, MeshView {}, MeshDrawRange {}, GrassDrawOptions {});
 	CHECK(opsSince(commands, before).empty());
+}
+
+TEST_CASE("Grass compaction splits visible chunks into near and far index lists", "[grass][compact]")
+{
+	GrassFieldSettings settings;
+	settings.dimension = 8;     // 64 instances
+	settings.cellSize = 0.5f;   // extent 4
+	settings.chunkSize = 2.0f;  // 2 x 2 chunks
+	settings.lodDistance = 0.6f;
+	settings.cullMargin = 0.0f;
+	settings.cullDistance = 0.0f;
+	std::vector<GrassInstance> instances =
+		initialiseGrassField(settings, [](float, float) { return 0.0f; });
+	const std::vector<GrassChunk> chunks = buildGrassChunks(instances, settings);
+	REQUIRE(chunks.size() == 4u);
+	CHECK(instances.size() == 64u);
+
+	// All chunks visible: every instance lands in exactly one list, split at the LOD distance.
+	std::vector<std::uint32_t> visible(4u);
+	for (std::uint32_t id = 0; id < 4u; ++id) {
+		visible[id] = id;
+	}
+	const glm::vec3 camera(0.0f, 0.0f, 0.0f);
+	const GrassInstanceLists all = compactGrassInstances(instances, visible, settings, camera);
+	CHECK(all.near.size() + all.far.size() == instances.size());
+	for (std::uint32_t index = 0; index < instances.size(); ++index) {
+		const float distance = glm::length(glm::vec3(instances[index].position) - camera);
+		const bool far = grassLodForDistance(distance, settings) == 1u;
+		const auto& list = far ? all.far : all.near;
+		CHECK(std::find(list.begin(), list.end(), index) != list.end());
+	}
+
+	// Hiding a chunk drops its instances from both lists.
+	std::vector<std::uint32_t> hidden = visible;
+	hidden[0] = 0xFFFFFFFFu;
+	const GrassInstanceLists masked = compactGrassInstances(instances, hidden, settings, camera);
+	const std::size_t chunk0Count = chunks[0].count;
+	CHECK(chunk0Count > 0u);
+	CHECK(masked.near.size() + masked.far.size() == instances.size() - chunk0Count);
+
+	// A missing LOD mesh drops its half.
+	const GrassInstanceLists nearOnly =
+		compactGrassInstances(instances, visible, settings, camera, true, false);
+	CHECK(nearOnly.far.empty());
+	CHECK(nearOnly.near.size() == all.near.size());
+	const GrassInstanceLists farOnly =
+		compactGrassInstances(instances, visible, settings, camera, false, true);
+	CHECK(farOnly.near.empty());
+	CHECK(farOnly.far.size() == all.far.size());
+
+	// A non-positive lod distance keeps everything in the near list.
+	GrassFieldSettings noFar = settings;
+	noFar.lodDistance = 0.0f;
+	const GrassInstanceLists single = compactGrassInstances(instances, visible, noFar, camera);
+	CHECK(single.near.size() == instances.size());
+	CHECK(single.far.empty());
+
+	// A short visibility span hides the chunks it does not cover.
+	const GrassInstanceLists truncated =
+		compactGrassInstances(instances, std::span<const std::uint32_t>(visible).first(1), settings,
+			camera);
+	CHECK(truncated.near.size() + truncated.far.size() == chunks[0].count);
+}
+
+TEST_CASE("GrassDraw records a depth-only shadow draw over the visible chunks", "[grass][shadow]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	GrassFieldSettings settings;
+	settings.dimension = 4;
+	settings.cellSize = 0.5f;
+	settings.chunkSize = 2.0f;
+	GrassScatterPass scatter = GrassScatterPass::create(factory, 16u);
+	scatter.record(settings);
+	std::vector<GrassInstance> instances =
+		initialiseGrassField(settings, [](float, float) { return 0.0f; });
+	const std::vector<GrassChunk> chunks = buildGrassChunks(instances, settings);
+	const MeshData bladeMesh = grassBladeMesh(3u);
+	const UploadedMesh blade = uploadMesh(commands, bladeMesh);
+	const std::vector<MeshDrawRange> bladeRanges = drawRangesOf(bladeMesh);
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 64;
+	targetDescription.height = 64;
+	const RenderTarget shadowTarget = RenderTarget::create(factory, targetDescription);
+	GrassDraw draw = GrassDraw::create(factory, 64u, 4u);
+	const FrameUniforms frame;
+
+	GrassDraw invalid;
+	CHECK_THROWS(invalid.recordShadow(shadowTarget, glm::mat4(1.0f), glm::vec3(0.0f), frame,
+		Lotte::Material::SurfaceConstants {}, scatter, chunks, blade.view(bladeMesh),
+		bladeRanges.front()));
+	RenderTarget invalidTarget;
+	CHECK_THROWS(draw.recordShadow(invalidTarget, glm::mat4(1.0f), glm::vec3(0.0f), frame,
+		Lotte::Material::SurfaceConstants {}, scatter, chunks, blade.view(bladeMesh),
+		bladeRanges.front()));
+	// An empty mesh range records nothing.
+	const std::size_t emptyBefore = writeOps(commands).size();
+	draw.recordShadow(shadowTarget, glm::mat4(1.0f), glm::vec3(0.0f), frame,
+		Lotte::Material::SurfaceConstants {}, scatter, chunks, MeshView {}, MeshDrawRange {});
+	CHECK(writeOps(commands).size() == emptyBefore);
+
+	const std::size_t before = writeOps(commands).size();
+	draw.recordShadow(shadowTarget, glm::mat4(1.0f), glm::vec3(2.0f, 8.0f, 2.0f), frame,
+		Lotte::Material::SurfaceConstants {}, scatter, chunks, blade.view(bladeMesh),
+		bladeRanges.front(), GrassDrawOptions {});
+	const std::vector<Kld::GfxOp> ops = opsSince(commands, before);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 16u); // 4 cull + 4 vote + 6 compact + 2 draw
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedIndirect) == 1u);
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::SetRasterizerState)
+			CHECK(op.opt.opSetRasterizerState.cullMode == Kld::CullMode::NoCulling);
+	}
 }

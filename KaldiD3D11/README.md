@@ -70,6 +70,7 @@ why a real Windows toolchain is still the authority for the COM declarations.
 - [x] Implement `CommandExecutor` (handle registries, create/bind/draw translation, SPIR-V -> HLSL) and wire it into `Device::processCommandQueue()`.
 - [x] Prove the executor on a Linux host: `docs/graphics/DIRECT3D_NATIVE.md` §7 runs it under DXVK Native and reads a cleared texel back through its own framebuffer path.
 - [x] Stream-out capture: `OpCreatePipeline::streamOutputVaryings` (a `StreamOutputVarying` array, one component range per semantic) becomes a `CreateGeometryShaderWithStreamOutput` over the pipeline's own geometry stage - or over a pass-through one when it has none - and `OpBeginStreamOutput` calls `SOSetTargets` plus the primitives-written query. The stride is the declared one, or the sum of the captured widths when the caller leaves it zero.
+- [x] Array textures with `IMAGE_USAGE_STORAGE` (`OpCreateTexture2DArray::usage`, `TEXTURE2DARRAY` SRV) and layered/per-slice storage binding (`OpBindStorageImage::layered`, cached per-layer UAVs in `arrayUav`); syntax-checked on Linux against DXVK Native headers (`docs/graphics/DIRECT3D_NATIVE.md` §9).
 - [ ] Tile mapping (`OpBindTile`): needs `GetResourceTiling` + `ID3D11DeviceContext2::UpdateTiles`; the resource creation path already refuses `tiled` with a named reason.
 - [x] Create the `ID3D11Device`/`ID3D11DeviceContext` and an `IDXGISwapChain` from the `Kld::SystemWindowInfo` HWND.
 - [x] Feed `D3D::spirvToHlsl()` output through `D3DCompile` (or `dxc`) and create the shader objects.

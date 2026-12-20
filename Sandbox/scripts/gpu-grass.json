@@ -1,0 +1,26 @@
+{
+  "//": "Grass capture: set [Graphics] bGrass=1 and a non-fullscreen 1280x800 [Video] window (the built-in Xvfb is 1280x800), click New Game (640,270), wait for the scene, capture and quit.",
+  "steps": [
+    {
+      "wait": 8
+    },
+    {
+      "move": [640, 270]
+    },
+    {
+      "click": [640, 270]
+    },
+    {
+      "waitScene": true
+    },
+    {
+      "wait": 6
+    },
+    {
+      "frame": "grass"
+    },
+    {
+      "quit": true
+    }
+  ]
+}

@@ -1934,6 +1934,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 		const bool proceduralMaterial = proceduralEnabled || proceduralTerrain;
 		const bool wboit = config.getBool("Graphics", "bWboit", false);
 		const bool dof = config.getBool("Graphics", "bDof", false);
+		const bool grass = config.getBool("Graphics", "bGrass", false);
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -1956,7 +1957,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
-			proceduralTerrain, wboit, dof);
+			proceduralTerrain, wboit, dof, grass);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

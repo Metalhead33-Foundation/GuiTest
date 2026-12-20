@@ -374,7 +374,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	Lotte::Gfx::AntialiasMode antialias, bool hashedAlpha, bool taa,
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
-	bool proceduralTerrain, bool wboit, bool dof)
+	bool proceduralTerrain, bool wboit, bool dof, bool grass)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -543,6 +543,35 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	if (!view->shadowPass_.isValid()) {
 		view->fail("the shadow pass could not be created");
 		return view;
+	}
+	if (grass) {
+		Lotte::Gfx::GrassFieldSettings grassSettings;
+		grassSettings.dimension = 64u;
+		grassSettings.cellSize = 0.25f;
+		grassSettings.chunkSize = 4.0f;
+		grassSettings.lodDistance = 20.0f;
+		grassSettings.cullDistance = 60.0f;
+		view->grassSettings_ = grassSettings;
+		std::vector<Lotte::Gfx::GrassInstance> instances = Lotte::Gfx::initialiseGrassField(
+			grassSettings, [](float, float) { return 0.0f; });
+		view->grassChunks_ = Lotte::Gfx::buildGrassChunks(instances, grassSettings);
+		view->grassScatter_ = Lotte::Gfx::GrassScatterPass::create(context.resources(), 4096u);
+		view->grassDraw_ = Lotte::Gfx::GrassDraw::create(context.resources(), 4096u, 64u);
+		view->grassBladeData_.emplace(Lotte::Gfx::grassBladeMesh(3u));
+		view->grassQuadData_.emplace(Lotte::Gfx::grassQuadMesh());
+		view->grassBladeMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->grassBladeData_));
+		view->grassQuadMesh_ = std::make_unique<Lotte::Gfx::UploadedMesh>(
+			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->grassQuadData_));
+		view->grassBladeRanges_ = Lotte::Gfx::drawRangesOf(*view->grassBladeData_);
+		view->grassQuadRanges_ = Lotte::Gfx::drawRangesOf(*view->grassQuadData_);
+		view->grassScatter_.record(grassSettings);
+		view->grassEnabled_ = view->grassScatter_.isValid() && view->grassDraw_.isValid()
+			&& view->grassBladeMesh_->isValid() && view->grassQuadMesh_->isValid()
+			&& !view->grassChunks_.empty() && !view->grassBladeRanges_.empty()
+			&& !view->grassQuadRanges_.empty();
+		if (!view->grassEnabled_)
+			Sandbox::log("Grass: the field could not be created; bGrass is ignored");
 	}
 	view->skybox_ = Lotte::Gfx::SkyboxPass::create(context.resources(),
 		context.resources().conventions());
@@ -2554,6 +2583,17 @@ void GltfSceneView::render()
 			Lotte::Gfx::RenderPassScope clearPass = target.beginPass(commands, clearShadow);
 			(void)clearPass;
 		}
+		if (grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid()
+				&& !grassChunks_.empty() && grassBladeMesh_ && grassBladeMesh_->isValid()
+				&& !grassBladeRanges_.empty()) {
+			Lotte::Material::SurfaceConstants grassSurface;
+			grassSurface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f);
+			Lotte::Gfx::GrassDrawOptions grassOptions;
+			grassOptions.time = float(animFrame_) / 60.0f;
+			grassDraw_.recordShadow(target, shadowMaps_[cascade].lightViewProjection(), eye, frame_,
+				grassSurface, grassScatter_, grassChunks_,
+				grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(), grassOptions);
+		}
 	}
 	if (spotShadowMap_.isValid() && spotShadowTarget_.isValid()) {
 		bool firstSpot = true;
@@ -2784,6 +2824,21 @@ void GltfSceneView::render()
 		drawReference(reference.draw, reference.item);
 	for (const VisibleRef& reference : transparentRefs)
 		drawReference(reference.draw, reference.item);
+	// The grass field's main draws: the compaction was recorded per view already (the shadow
+	// cascades above and here), so this records the cull, the vote, the scan and the two
+	// indexed-indirect draws over the scene colour.
+	if (grassEnabled_ && grassDraw_.isValid() && grassScatter_.isValid() && !grassChunks_.empty()
+			&& grassBladeMesh_ && grassQuadMesh_ && grassBladeMesh_->isValid()
+			&& grassQuadMesh_->isValid() && !grassBladeRanges_.empty() && !grassQuadRanges_.empty()) {
+		Lotte::Material::SurfaceConstants grassSurface;
+		grassSurface.baseColour = glm::fvec4(1.0f, 1.0f, 1.0f, 1.0f);
+		grassSurface.surfaceParameters = glm::fvec4(0.0f, 0.85f, 1.0f, 0.0f);
+		Lotte::Gfx::GrassDrawOptions grassOptions;
+		grassOptions.time = float(animFrame_) / 60.0f;
+		grassDraw_.record(hdr_->sceneTarget(), frame_, grassSurface, camera, grassScatter_,
+			grassChunks_, grassBladeMesh_->view(*grassBladeData_), grassBladeRanges_.front(),
+			grassQuadMesh_->view(*grassQuadData_), grassQuadRanges_.front(), grassOptions);
+	}
 	// A low visible count is the signature of either a near-plane fill or a culling error.
 	// Report it once per episode with the camera position so the log can distinguish them.
 	if (drawnItems <= 2) {

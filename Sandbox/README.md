@@ -892,6 +892,10 @@ opened directly by the font loader.
   depth-of-field stages in `HdrChainDescription`; capture with
   `Sandbox/headless/post_effects.json`. Motion blur still needs a Sandbox velocity-texture
   producer, and the fog stage has a separate runtime issue so it is not exposed from Sandbox yet.
+- `bGrass` (default `false`) adds the chunked grass field (`GrassScatterPass` + `GrassDraw`):
+  a 64 x 64 procedural field, the chunk cull, the vote/compact passes and one indexed-indirect
+  draw per LOD, plus the depth-only `recordShadow` into the directional cascades. Capture with
+  `Sandbox/scripts/gpu-grass.json`.
 - `uTextureSize` caps the decoded size of 3D-scene textures (512, 1024 or 2048). The 2K tier
   raises the scene's CPU/GPU budgets so the textures fit; it is a per-scene-launch setting.
 - `sClearColor` is a packed `0xAARRGGBB` **string**, not a `u` key: the configuration parses
@@ -958,8 +962,8 @@ here - the reproducible round-trip coverage lives in `UnitTests`.
 ## GPU capture smoke scripts
 
 The `scripts/gpu-*.json` files are headless capture templates for the advanced renderer passes:
-`gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json` and
-`gpu-ssr-detail.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
+`gpu-decal-depth.json`, `gpu-tessellation.json`, `gpu-portal.json`, `gpu-hiz-trace.json`,
+`gpu-ssr-detail.json`, `gpu-grass.json` and `gpu-water.json`. They follow the `Headless` step format (`waitScene`, `wait`, `frame`,
 `quit`) and write a PNG capture under the run's output directory. Run them without touching the
 developer display, for example:
 
