@@ -36,6 +36,7 @@
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -103,13 +104,16 @@ struct GradeSettings {
 	 * @param lut Optional table; ignored unless @ref lutEnabled is set.
 	 * @param pixel Pixel coordinate for the ordered-dither and film-grain fetches.
 	 * @param frame Animation frame for the film-grain hash.
+	 * @param adaptedExposure Optional auto-exposure multiplier (`g` of the 1x1 exposure image the
+	 *        shader samples); when present the effective exposure is `exposure * *adaptedExposure`.
 	 * @return Display-referred colour in `[0, 1]`, dithered/grainy when enabled.
 	 */
 	[[nodiscard]] MH_LOTTE_API glm::fvec3 shade(
 		const glm::fvec3& hdr,
 		const Euph::Media::Image::Clut* lut = nullptr,
 		glm::ivec2 pixel = glm::ivec2(0),
-		std::uint32_t frame = 0) const;
+		std::uint32_t frame = 0,
+		std::optional<float> adaptedExposure = std::nullopt) const;
 };
 
 /**
@@ -149,6 +153,9 @@ public:
 	 * @param destination Storage-capable destination image (a render target's colour image).
 	 * @param width Destination width in pixels; @param height Destination height in pixels.
 	 * @param lut 3D texture holding the colour cube; `0` binds the pass's identity fallback.
+	 * @param exposureImage Optional 1x1 `RGBA32F` image whose `g` is an auto-exposure multiplier
+	 *        (`AutoExposurePass::exposureImage()`); `0` binds the pass's neutral fallback and
+	 *        multiplies by `GradeSettings::exposure` alone.
 	 *
 	 * The cube edge is **not** a parameter: the shader reads it from the bound texture
 	 * (`GetDimensions`), so a size that disagrees with the table cannot shift the grade by half a
@@ -162,7 +169,8 @@ public:
 	 * dispatcher, which is a use-after-free the first test run found the hard way.
 	 */
 	void record(Kld::HandleId scene, const GradeSettings& settings, Kld::HandleId destination,
-			std::uint16_t width, std::uint16_t height, Kld::HandleId lut = 0);
+			std::uint16_t width, std::uint16_t height, Kld::HandleId lut = 0,
+			Kld::HandleId exposureImage = 0);
 
 private:
 	struct Uniforms {
@@ -181,8 +189,10 @@ private:
 		float grainFrame = 0.0f;
 		/// @brief 0 ordered, 1 blue-noise threshold.
 		float ditherMode = 0.0f;
+		/// @brief 1 samples the 1x1 exposure image at slot 2 and multiplies its `g` in.
+		float autoExposure = 0.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
-		float padding[2] { 0.0f, 0.0f };
+		float padding = 0.0f;
 		/// @brief x/y one destination texel, z/w destination size.
 		glm::fvec4 targetRect { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
@@ -197,10 +207,15 @@ private:
 	/// @brief Backing store of `fallbackLut_`: the upload payload points into it, so it must
 	/// outlive submission exactly like the texture does.
 	std::optional<Euph::Media::Image::Clut> fallbackClut_;
+	/// @brief Neutral 1x1 exposure image bound at slot 2 when no auto exposure is supplied.
+	std::optional<Texture> fallbackExposure_;
+	/// @brief Backing store of `fallbackExposure_`: `r` 0.18 luminance, `g` 1 exposure.
+	std::array<float, 4> fallbackExposurePixels_ { 0.18f, 1.0f, 0.0f, 1.0f };
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
 	GradeSettings lastSettings_ {};
 	bool hasUniforms_ = false;
+	bool lastAutoExposure_ = false;
 	std::uint16_t lastWidth_ = 0;
 	std::uint16_t lastHeight_ = 0;
 	ClipSpaceConventions conventions_;

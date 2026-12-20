@@ -5,6 +5,7 @@
 #include <Lotte/GFX/LteScreenSpace.hpp>
 #include <Elvavena/Util/Math/ElvDither.hpp>
 #include <Elvavena/Util/Math/ElvBlueNoise.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -58,10 +59,12 @@ glm::fvec3 hable(const glm::fvec3& colour) noexcept
 
 /// @brief Heap layout block: the pipeline op keeps pointers into it until submission.
 struct LayoutBlock {
-	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 3> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture3D, 1,
+										   Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
@@ -82,9 +85,12 @@ struct LayoutBlock {
 glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 								const Euph::Media::Image::Clut* lut,
 								glm::ivec2 pixel,
-								std::uint32_t frame) const
+								std::uint32_t frame,
+								std::optional<float> adaptedExposure) const
 {
-	glm::fvec3 colour = hdr * exposure;
+	const float effectiveExposure =
+		exposure * (adaptedExposure ? std::max(*adaptedExposure, 0.0f) : 1.0f);
+	glm::fvec3 colour = hdr * effectiveExposure;
 	switch (toneMap) {
 		case ToneMap::None:
 			break;
@@ -110,8 +116,7 @@ glm::fvec3 GradeSettings::shade(const glm::fvec3& hdr,
 		colour = Lotte::Material::linearToSrgb(colour);
 	}
 	if (grain > 0.0f) {
-		const float luminance = Elv::Util::clamp01(
-			glm::dot(colour, glm::fvec3(0.2126f, 0.7152f, 0.0722f)));
+		const float luminance = Elv::Util::clamp01(Elv::Util::rec709Luminance(colour));
 		const float amount = grain * (1.0f - luminance);
 		if (amount > 0.0f) {
 			const float offset = filmGrain(glm::fvec2(pixel), frame, amount);
@@ -167,12 +172,13 @@ ColorGradingPass ColorGradingPass::create(ResourceFactory& factory, ClipSpaceCon
 
 void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings,
 							  Kld::HandleId destination, std::uint16_t width, std::uint16_t height,
-							  Kld::HandleId lut)
+							  Kld::HandleId lut, Kld::HandleId exposureImage)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ColorGradingPass: the pass is invalid");
 	}
 	CommandBuffer& commands = factory_->commands();
+	const bool autoExposure = exposureImage != 0;
 	const bool changed = !hasUniforms_ || lastSettings_.exposure != settings.exposure ||
 						 lastSettings_.lutStrength != settings.lutStrength ||
 						 lastSettings_.toneMap != settings.toneMap ||
@@ -182,7 +188,8 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 						 lastSettings_.ditherMode != settings.ditherMode ||
 						 lastSettings_.grain != settings.grain ||
 						 lastSettings_.grainFrame != settings.grainFrame ||
-						 lastWidth_ != width || lastHeight_ != height;
+						 lastWidth_ != width || lastHeight_ != height ||
+						 lastAutoExposure_ != autoExposure;
 	if (changed) {
 		uniformData_ = std::make_shared<Uniforms>();
 		uniformData_->exposure = settings.exposure;
@@ -200,6 +207,7 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		uniformData_->ditherMode = settings.ditherMode == DitherMode::BlueNoise ? 1.0f : 0.0f;
 		uniformData_->grain = std::max(settings.grain, 0.0f);
 		uniformData_->grainFrame = float(settings.grainFrame);
+		uniformData_->autoExposure = autoExposure ? 1.0f : 0.0f;
 		uniformData_->targetRect = glm::fvec4(1.0f / float(width), 1.0f / float(height),
 										 float(width), float(height));
 		// The block's bytes must outlive submission; createBuffer retains the payload for exactly
@@ -210,6 +218,7 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		lastSettings_ = settings;
 		lastWidth_ = width;
 		lastHeight_ = height;
+		lastAutoExposure_ = autoExposure;
 		hasUniforms_ = true;
 	}
 
@@ -226,6 +235,15 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 		}
 		lut = fallbackLut_->id();
 	}
+	// A declared sampled texture needs a descriptor even when auto exposure is off, so slot 2 is
+	// always bound: the caller's 1x1 state image, or a neutral one (exposure multiplier 1).
+	if (exposureImage == 0) {
+		if (!fallbackExposure_) {
+			fallbackExposure_.emplace(factory_->createTexture2D(Kld::TextureFormat::RGBA32F, 1, 1,
+															   fallbackExposurePixels_.data()));
+		}
+		exposureImage = fallbackExposure_->id();
+	}
 
 	commands.push({ Kld::Opcode::BindComputePipeline,
 					{ .opBindComputePipeline = { pipeline_.id() } } });
@@ -233,6 +251,8 @@ void ColorGradingPass::record(Kld::HandleId scene, const GradeSettings& settings
 					{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 1, lut, Kld::TextureBindingType::Texture3D } } });
+	commands.push({ Kld::Opcode::BindTexture,
+					{ .opBindTexture = { 2, exposureImage, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

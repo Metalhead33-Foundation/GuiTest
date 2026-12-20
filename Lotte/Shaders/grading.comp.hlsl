@@ -6,8 +6,11 @@
 // Order matters and is the one §5.7 of docs/graphics/RENDERING_ROADMAP.md specifies:
 // exposure -> tonemap -> LUT, because a grading table is built for display-referred values.
 
+#include "luminance.hlsl"
+
 [[vk::binding(0, 0)]] Texture2D<float4> sceneTexture : register(t0);
 [[vk::binding(1, 0)]] Texture3D<float4> gradLut : register(t1);
+[[vk::binding(2, 0)]] Texture2D<float4> exposureTexture : register(t2);
 [[vk::binding(0, 1)]] SamplerState gradeSampler : register(s0);
 
 [[vk::binding(0, 2)]] cbuffer GradeConstants : register(b0) {
@@ -21,7 +24,7 @@
     float grain;          // 28: film-grain amplitude, 0 disables
     float grainFrame;     // 32: frame seed for the interleaved-gradient grain
     float ditherMode;     // 36: 0 ordered table, 1 blue-noise threshold
-    float gradePadding0;  // 40
+    float autoExposure;   // 40: 1 multiplies exposureTexture.g into the exposure
     float gradePadding1;  // 44
     float4 targetRect;    // x/y one destination texel, z/w destination size (64 bytes)
 };
@@ -106,7 +109,7 @@ float interleavedGradientNoise(float2 screenPosition, uint frame) {
 }
 
 float3 filmGrain(float3 colour, int2 pixel, uint frame, float strength) {
-    const float luminance = saturate(dot(colour, float3(0.2126, 0.7152, 0.0722)));
+    const float luminance = saturate(rec709Luminance(colour));
     const float amount = max(strength, 0.0) * (1.0 - luminance);
     if (amount <= 0.0) {
         return colour;
@@ -130,7 +133,12 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         uv.y = 1.0 - uv.y;
     }
 
-    float3 colour = sceneTexture.Sample(gradeSampler, uv).rgb * exposure;
+    float exposureValue = exposure;
+    if (autoExposure > 0.5) {
+        // The 1x1 state image: r adapted luminance, g derived exposure (`AutoExposurePass`).
+        exposureValue *= exposureTexture.SampleLevel(gradeSampler, float2(0.5, 0.5), 0).g;
+    }
+    float3 colour = sceneTexture.Sample(gradeSampler, uv).rgb * exposureValue;
 
     if (toneMap == 1) {
         colour = tonemapReinhard(colour);

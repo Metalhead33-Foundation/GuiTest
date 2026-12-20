@@ -529,6 +529,15 @@ TEST_CASE("The HDR chain inserts the bokeh gather when enabled", "[postchain][do
 	withBokeh.bokehEnabled = true;
 	HdrChain chain = HdrChain::create(factory, withBokeh);
 	REQUIRE(chain.isValid());
+	LinearFrameGraph bokehGraph;
+	chain.buildPlan(bokehGraph);
+	bool sawBokehNode = false;
+	for (const FrameGraphPassDesc& pass : bokehGraph.passes()) {
+		if (pass.name == "bokeh") {
+			sawBokehNode = true;
+		}
+	}
+	CHECK(sawBokehNode);
 
 	RenderTargetDescription outputDescription;
 	outputDescription.width = 32;

@@ -9,6 +9,7 @@
  * and backend implementations that include this module.
  */
 #include <cstdint>
+#include <cmath>
 #include <type_traits>
 #include <Elvavena/Util/Math/ElvNormDenorm.hpp>
 namespace Elv {
@@ -114,6 +115,27 @@ inline constexpr float smoothStep(float edge0, float edge1, float value) noexcep
 	float t = (value - edge0) / span;
 	t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
 	return t * t * (3.0f - 2.0f * t);
+}
+
+/**
+ * @brief Exponential approach of @p current towards @p target with a time constant.
+ * @param current Value to move from (the previous frame's state).
+ * @param target Value to converge to (the new measurement).
+ * @param dt Elapsed time in seconds; zero or negative leaves @p current untouched.
+ * @param timeConstant Time to cover ~63% of the remaining gap, in seconds; clamped to a small
+ *        positive value so a zero or negative constant does not divide by zero.
+ * @return `current + (target - current) * (1 - exp(-dt / timeConstant))`.
+ *
+ * The frame-rate independent smoother: a fixed per-frame weight is wrong at another refresh
+ * rate, while this is the exact solution of `dx/dt = (target - x) / tau`. `Gfx::adaptExposure`
+ * (`GFX/LteAutoExposure.hpp`) is its exposure-specific caller; the shader transcribes the same
+ * arithmetic for the GPU half.
+ */
+inline float exponentialSmooth(float current, float target, float dt, float timeConstant) noexcept {
+	if (!(dt > 0.0f)) return current;
+	const float tau = timeConstant > 1e-4f ? timeConstant : 1e-4f;
+	const float blend = 1.0f - std::exp(-dt / tau);
+	return current + (target - current) * blend;
 }
 
 }

@@ -464,6 +464,7 @@ SOURCES += \
     tests/graphics/Ktx2Tests.cpp \
     tests/game/BspLevelTests.cpp \
     tests/graphics/ColorGradingTests.cpp \
+    tests/graphics/AutoExposureTests.cpp \
     tests/graphics/materials/MaterialSeamTests.cpp \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \

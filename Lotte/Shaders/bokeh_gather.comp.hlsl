@@ -3,6 +3,8 @@
 // `fieldAndDepth.x` selects the ramp (0 near, 1 far). Samples follow the deterministic aperture
 // kernel, are rejected by the spillage rule (a smaller CoC at a nearer depth), and are weighted by
 // `pow(luminance, karis.x) + karis.y` so a bright specular does not dominate its neighbours.
+#include "luminance.hlsl"
+
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(2, 0)]] Texture2D<float4> cocTexture : register(t2);
@@ -94,8 +96,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     }
     const uint count = (uint)clamp(cocLimits.y, 1.0, 64.0);
     const uint effective = count < 2 ? 1 : (count / 2) * 2;
-    const float centreLuma = max(dot(max(centre, float3(0.0, 0.0, 0.0)),
-        float3(0.2126, 0.7152, 0.0722)), 0.0);
+    const float centreLuma = max(rec709Luminance(max(centre, float3(0.0, 0.0, 0.0))), 0.0);
     const float centreWeight =
         max(pow(centreLuma, max(karis.x, 0.0)) + max(karis.y, 0.0), 1e-5);
     float3 sum = centre * centreWeight;
@@ -113,8 +114,8 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         if (sampleWeight < baseWeight && sampleDepth < centreDepth) {
             continue;
         }
-        const float luma = max(dot(max(sampleColour, float3(0.0, 0.0, 0.0)),
-            float3(0.2126, 0.7152, 0.0722)), 0.0);
+        const float luma =
+            max(rec709Luminance(max(sampleColour, float3(0.0, 0.0, 0.0))), 0.0);
         const float weight =
             max(pow(luma, max(karis.x, 0.0)) + max(karis.y, 0.0), 1e-5);
         sum += sampleColour * weight;

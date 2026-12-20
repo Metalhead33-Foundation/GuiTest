@@ -77,6 +77,7 @@
 #include <Lotte/GFX/LteWboitPass.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
 #include <Lotte/GFX/LteBokehDof.hpp>
+#include <Lotte/GFX/LteAutoExposure.hpp>
 #include <Lotte/GFX/LteMotionBlurPass.hpp>
 #include <glm/glm.hpp>
 #include <array>
@@ -543,6 +544,8 @@ struct HdrChainDescription {
 	MotionBlurSettings motionBlur;
 	/// @brief Enables @ref motionBlur when a velocity texture is supplied to @ref HdrChain::resolve.
 	bool motionBlurEnabled = false;
+	/// @brief Optional histogram auto exposure measured before bloom; disabled by default.
+	ExposureSettings autoExposure;
 };
 
 /**
@@ -591,6 +594,7 @@ public:
 		&& (!description_.wboitEnabled || wboit_.isValid())
 		&& (!description_.dofEnabled || dof_.isValid())
 		&& (!description_.bokehEnabled || bokeh_.isValid())
+		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
 		&& (!description_.motionBlurEnabled || motionBlur_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
@@ -616,7 +620,11 @@ public:
 	void setSsaoSettings(const SsaoSettings& settings) noexcept { description_.ao = settings; }
 
 	/** @brief Clears temporal history on the next resolve (resize, teleport, scene change). */
-	void resetHistory() noexcept { taa_.resetHistory(); }
+	void resetHistory() noexcept
+	{
+		taa_.resetHistory();
+		autoExposure_.resetHistory();
+	}
 
 	/**
 	 * @brief Records bloom, the tonemap composite and the AA resolve.
@@ -635,16 +643,22 @@ public:
 	 *        temporal AA.
 	 * @param velocityTexture Optional screen-space velocity image for the motion-blur stage; `0`
 	 *        skips motion blur and falls back to the previous stage's colour.
+	 * @param deltaSeconds Frame time in seconds for the optional histogram auto exposure; `0`
+	 *        freezes a non-reset adaptation (the first frame and @ref resetHistory seed from the
+	 *        measured luminance).
 	 * @throws std::logic_error When the chain or @p output is invalid.
 	 *
 	 * The scene must already have been drawn into @ref sceneTarget() this frame; the method does
 	 * not open a pass on it, so a caller may record the scene and the resolve into one submission.
+	 * When @ref HdrChainDescription::autoExposure is enabled, the histogram and adapt passes run
+	 * on the final pre-bloom scene colour and the grading pass multiplies the derived exposure
+	 * into `GradeSettings::exposure`; the histogram never modifies the scene image.
 	 */
 	void resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut = 0,
 		const glm::mat4& inverseViewProjection = glm::mat4(1.0f),
 		const glm::vec3& cameraPosition = glm::vec3(0.0f),
 		const glm::mat4& previousViewProjection = glm::mat4(1.0f),
-		Kld::HandleId velocityTexture = 0);
+		Kld::HandleId velocityTexture = 0, float deltaSeconds = 0.0f);
 
 	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
 	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
@@ -662,9 +676,12 @@ public:
 	 * @param graph Graph to reset and rebuild; its previous contents are dropped.
 	 *
 	 * The resources are the scene target, the bloom result, the LDR intermediate and the frame's
-	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`. Compiling the graph is
-	 * the caller's job, because only the caller knows whether it wants the hazard plan or the alias
-	 * plan as well - `docs/graphics/FRAME_GRAPH.md` §5 records what a graph still defers.
+	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`; optional stages add
+	 * their own nodes (`transmission`, `wboit`, `fog`, `taa`, `dof`, `bokeh`, `motionblur`) and
+	 * auto exposure adds `exposure.histogram` -> `exposure.adapt` before bloom, with the tonemap
+	 * reading the `exposure` resource. Compiling the graph is the caller's job, because only the
+	 * caller knows whether it wants the hazard plan or the alias plan as well -
+	 * `docs/graphics/FRAME_GRAPH.md` §5 records what a graph still defers.
 	 */
 	void buildPlan(LinearFrameGraph& graph) const;
 
@@ -693,6 +710,7 @@ private:
 	WboitPass wboit_;
 	DofPass dof_;
 	BokehDofPass bokeh_;
+	AutoExposurePass autoExposure_;
 	MotionBlurPass motionBlur_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};

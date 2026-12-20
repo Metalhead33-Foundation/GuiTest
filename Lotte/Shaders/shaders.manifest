@@ -49,6 +49,8 @@ bokeh_coc.comp      hlsl      compute    main   bokeh_coc.comp.hlsl
 bokeh_fill.comp     hlsl      compute    main   bokeh_fill.comp.hlsl
 bokeh_gather.comp   hlsl      compute    main   bokeh_gather.comp.hlsl
 bokeh_composite.comp hlsl     compute    main   bokeh_composite.comp.hlsl
+exposure_histogram.comp hlsl  compute    main   exposure_histogram.comp.hlsl
+exposure_adapt.comp hlsl      compute    main   exposure_adapt.comp.hlsl
 motion_blur.comp    hlsl      compute    main   motion_blur.comp.hlsl
 particles.comp      hlsl      compute    main   particles.comp.hlsl
 particles.vert      hlsl      vertex     main   particles.vert.hlsl

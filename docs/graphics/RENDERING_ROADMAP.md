@@ -577,6 +577,21 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   after the HDR target, so the choice is data (a quality tier) and not a rewrite. The CPU
   reference implements the same curve, which makes "this pixel should be grey 0.5" testable -
   `UnitTests '[grading]'` and `'[postchain]'` pin the curve at fixed inputs.
+- **Auto exposure** - *Done (tier 2, histogram).* `Gfx::AutoExposurePass` (`GFX/LteAutoExposure`)
+  logs luminance into a 256-bin histogram per tile (`exposure_histogram.comp`, 2x2 box-averaged
+  half-resolution samples, a `groupshared uint[256]` per 8x8 group), merges the tiles with a
+  256-thread reduction (`exposure_adapt.comp`), adapts the weighted log average with
+  `1 - exp(-dt / tau)` and writes a 1x1 `RGBA32F` state image (`r` adapted luminance, `g` derived
+  exposure). `HdrChainDescription::autoExposure` opts the chain in: the passes measure the final
+  pre-bloom colour (they never modify it) and `ColorGradingPass` multiplies the derived exposure
+  into `GradeSettings::exposure` through its optional slot-2 exposure image; `GradeSettings::shade`
+  takes the same multiplier as an optional argument, so the CPU twin stays exact. `luminanceBin`,
+  `buildExposureHistogram`, `weightedLogAverageLuminance`, `adaptExposure` and
+  `exposureForLuminance` are pinned by `[exposure]`, the chain wiring by `[postchain][exposure]`;
+  disabled leaves every grade number unchanged. The method is AcerolaFX's
+  (<https://github.com/GarrettGunnell/AcerolaFX>, <https://bruop.github.io/exposure/>,
+  <https://alextardif.com/HistogramLuminance.html>), with our single
+  `targetLuminance`/`exposureScale` pair replacing the camera-model calibration.
 - **VDR and quantisation** - *Ordered and blue-noise dithering wired; 10-bit swapchain remains
   the last metre.* HDR content stored in an 8-bit target bands; the fixes are dithering against the
   output bit depth and, where the display supports it, a 10-bit swapchain. Lottes' VDR talk treats
@@ -1045,7 +1060,8 @@ reason.
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
 | reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass`, `Gfx::PlanarReflection`/`marchScreenSpaceReflection`/`ScreenSpaceReflectionPass` (`LteReflection.hpp`); a separate transmissive-surface MRT target and forward transmission/volume records | `[transmission]`, `[reflection]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer` and a mirror material consumer; the pass uses a bounded screen-space march with entry-colour fallback, with no hardware ray tracing |
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended`, `compositeWeightedBlended`, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::WboitPass` (`LteWboitPass.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[transparency][wboit]`, `[forwardpass]`, `[taa]` | layered/stochastic WBOIT quality and a caller-side transparent queue run; caller temporal quality tiers |
-| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass`, optional `WboitPass`/`DofPass`/`BokehDofPass`/`MotionBlurPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | 10-bit output (no 10-bit format enumerator; unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
+| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass`, optional `WboitPass`/`DofPass`/`BokehDofPass`/`AutoExposurePass`/`MotionBlurPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]` | 10-bit output (no 10-bit format enumerator; unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
+| auto exposure (§5.7) | `ExposureSettings`, `luminanceBin`, `buildExposureHistogram`, `weightedLogAverageLuminance`, `adaptExposure`, `exposureForLuminance` (`GFX/LteAutoExposure.hpp`), `Gfx::AutoExposurePass` (`exposure_histogram.comp`, `exposure_adapt.comp`), optional in `HdrChain`, `ColorGradingPass` exposure slot | `[exposure]`, `[postchain][exposure]` | GPU readback of the 1x1 state for a HUD/eye-adaptation readout; the exposure remains a `GradeSettings` multiplier at the composite |
 | depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `bokehKernelOffsets`/`bokehFill`/`bokehGatherPixel`/`bokehDofImage`/`BokehDofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes and the near/far bokeh gather are landed |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
 | LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`), abstract `LodChain`/`LodSelector` (`GFX/LteLod.hpp`) with hysteresis/debounce and shadow-bias hook | `[instancing][lod]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides |
@@ -1193,6 +1209,9 @@ year instead of a URL.
   post chain (bloom, auto exposure, bokeh depth of field, GTAO) and the blur family:
   <https://github.com/GarrettGunnell/AcerolaFX>,
   <https://github.com/GarrettGunnell/AcerolaFX-Godot>.
+- B. Bruop, *Auto Exposure* - <https://bruop.github.io/exposure/> - and A. Tardif,
+  *Histogram Luminance* - <https://alextardif.com/HistogramLuminance.html> - the log-luminance
+  histogram and the weighted log-average exposure the auto exposure stage follows.
 - Garrett Gunnell, *Water* - the FFT ocean (JONSWAP spectrum, radix-2 IFFT, displacement/slope/
   foam) and the analytic water and atmosphere shaders of §5.9:
   <https://github.com/GarrettGunnell/Water>.

@@ -58,8 +58,12 @@ The consequences that matter when authoring a shader:
   whose vertex stage only emitted the full-screen triangle is now a compute shader: `blur.comp`,
   the three `bloom.*` stages, `grade.composite`, `smaa.resolve`, `fxaa.resolve`, `taa.comp`,
   `dof.comp`, the four bokeh stages (`bokeh_coc.comp`, `bokeh_fill.comp`, `bokeh_gather.comp`,
-  `bokeh_composite.comp`), `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`,
-  `transmission.resolve`, `ssr.comp`, `decal.comp` and `skybox.comp`. The module writes its
+  `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
+  `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
+  `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
+  `decal.comp` and `skybox.comp`. A shared `luminance.hlsl` include holds the one Rec. 709 dot
+  product the grading, bloom, AA, bokeh and histogram stages transcribe (the CPU twin is
+  `Elv::Util::rec709Luminance`). The module writes its
   destination through a storage image in **set 4**
   (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) and dispatches an 8 x 8 grid; there is no
   `grade.fullscreen` vertex stage left. The old fullscreen triangle's attribute `uv` at memory

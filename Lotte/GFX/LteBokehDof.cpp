@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteBokehDof.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,8 +27,7 @@ float polygonScale(float angle, float rotation, std::uint32_t lines) noexcept
 
 float luminanceOf(const glm::fvec3& colour) noexcept
 {
-	return std::max(glm::dot(glm::max(colour, glm::fvec3(0.0f)),
-			glm::fvec3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+	return std::max(Elv::Util::rec709Luminance(glm::max(colour, glm::fvec3(0.0f))), 0.0f);
 }
 
 } // namespace

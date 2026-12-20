@@ -8,6 +8,8 @@
 // The curve is the reference's, term for term (`Gfx::BloomPyramid`, `bloomPrefilter`), which
 // `UnitTests '[bloom]'` pins on the CPU side; nothing here executes in the test suite.
 
+#include "luminance.hlsl"
+
 [[vk::binding(0, 0)]] Texture2D<float4> sceneTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState bloomSampler : register(s0);
 
@@ -47,7 +49,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         contribution = max(soft, contribution);
     }
     if (physical > 0.5) {
-        const float luma = max(dot(colour, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+        const float luma = max(rec709Luminance(colour), 1e-4);
         destinationImage[pixel] = float4(colour * (contribution / brightness / sqrt(luma)), 1.0);
         return;
     }

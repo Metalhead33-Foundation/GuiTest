@@ -10,6 +10,8 @@
 // "one AA"; the precomputed area/search textures of full SMAA are three passes and a quality tier,
 // and `GFX/LtePostChain.hpp` says so rather than letting the class name claim more than it does.
 
+#include "luminance.hlsl"
+
 [[vk::binding(0, 0)]] Texture2D<float4> colourTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
 
@@ -26,7 +28,7 @@
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float luma(float3 colour) {
-    return dot(colour, float3(0.2126, 0.7152, 0.0722));
+    return rec709Luminance(colour);
 }
 
 [numthreads(8, 8, 1)]

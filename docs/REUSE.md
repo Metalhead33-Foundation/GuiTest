@@ -227,7 +227,8 @@ so a reviewer can recognise it on sight.
 | [`ElvIntegralIterator.hpp`](../Elvavena/Util/Containers/ElvIntegralIterator.hpp) | you loop over a count (channels, samples, slots) | an `int` loop with an invented index typedef |
 | [`ElvLaunchOptions.hpp`](../Elvavena/Util/Runtime/ElvLaunchOptions.hpp) | `LaunchOptions` | how do I parse launch URL/command-line options into typed values? |
 | [`ElvLogging.hpp`](../Elvavena/Util/Runtime/ElvLogging.hpp) | `LogSeverity`, `LogRecord`, `LogSink`, `MemoryLogSink`, `CallbackLogSink`, `LogBus`, `ProgressState`, `ProgressReporter`, `SubsystemCommands` | how do I route log records, progress and subsystem commands without a logging library? |
-| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `div_ceil` | a private `clamp`, a `* 255 + 0.5`, a hand-rolled smoothstep |
+| [`ElvLuminance.hpp`](../Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | a `0.2126 r + 0.7152 g + 0.0722 b` in every caller |
+| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth`, `div_ceil` | a private `clamp`, a `* 255 + 0.5`, a hand-rolled smoothstep, a per-frame lerp weight |
 | [`ElvNormDenorm.hpp`](../Elvavena/Util/Math/ElvNormDenorm.hpp) | a value becomes a normalized float, or a float becomes a quantised value | `/ 255` and `* 255` inside a pixel or colour type |
 | [`ElvSpanHelpers.hpp`](../Elvavena/Util/Containers/ElvSpanHelpers.hpp) | you iterate a 2D/3D span, transform in place, or wrap a raw range | nested loops with `y * width + x` |
 | [`ElvStringUtil.hpp`](../Elvavena/Util/Core/ElvStringUtil.hpp) | you trim whitespace, fold ASCII case, or compare case-insensitively | a private `trim` loop or `std::tolower` lambda |
@@ -334,7 +335,8 @@ failure this section exists to catch.
 | [`ElvIntegralIterator.hpp`](../Elvavena/Util/Containers/ElvIntegralIterator.hpp) | `IntegralIterator`, `IntegralIterable` | how do I `for` over a count without inventing an index type? |
 | [`ElvInterpolation.hpp`](../Elvavena/Util/Math/ElvInterpolation.hpp) | `Interpolation`, `BilinearWeights`, `TrilinearWeights`, `blerp`, `tlerp`, `bilinearSample`, `trilinearSample` | how do I interpolate values or sample an image with edge rules? |
 | [`ElvIntrusiveArray.hpp`](../Elvavena/Util/Memory/ElvIntrusiveArray.hpp) | `IntrusiveArray`, `roundUpAlignment` | how do I share one ref-counted array slab between handles? |
-| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `div_ceil`, `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep` | what are the small numeric helpers (and the unorm spellings that forward)? |
+| [`ElvLuminance.hpp`](../Elvavena/Util/Math/ElvLuminance.hpp) | `rec709Luminance` | what is the linear-RGB Rec. 709 luminance of a colour? |
+| [`ElvMathUtil.hpp`](../Elvavena/Util/Math/ElvMathUtil.hpp) | `div_ceil`, `clamp01`, `toUnorm8`, `fromUnorm8`, `smoothStep`, `exponentialSmooth` | what are the small numeric helpers (and the unorm spellings that forward)? |
 | [`ElvNormDenorm.hpp`](../Elvavena/Util/Math/ElvNormDenorm.hpp) | `Rounding`, `_fnorm_fdenorm`, `_dnorm_ddenorm`, `fnormalize`/`fdenormalize`, `dnormalize`/`ddenormalize`, `normalizing_cast` | how does a value become a normalized float and back, and how is it rounded? |
 | [`ElvObserv.hpp`](../Elvavena/Util/Core/ElvObserv.hpp) | `Observer`, `Observable`, `Progress`, `NotifyPropertyChanged` | how do I notify dependents when a value changes? |
 | [`ElvPollingEventLoop.hpp`](../Elvavena/Util/Concurrency/ElvPollingEventLoop.hpp) | `PollingEventLoop` | how do I run a loop over an `EventPoller` with a wakeup handle? |

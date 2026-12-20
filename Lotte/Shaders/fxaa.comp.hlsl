@@ -6,6 +6,8 @@
 // `clamp01(difference / range) * clamp01(maxBlend)`. A flat or sub-threshold neighbourhood returns
 // the centre bit for bit. No temporal history and no MSAA are involved.
 
+#include "luminance.hlsl"
+
 [[vk::binding(0, 0)]] Texture2D<float4> colourTexture : register(t0);
 [[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
 
@@ -22,7 +24,7 @@
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float luma(float3 colour) {
-    return dot(colour, float3(0.2126, 0.7152, 0.0722));
+    return rec709Luminance(colour);
 }
 
 [numthreads(8, 8, 1)]

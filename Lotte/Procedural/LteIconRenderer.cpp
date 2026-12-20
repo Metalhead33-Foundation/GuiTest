@@ -11,6 +11,7 @@
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteShelfPack.hpp>
 #include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <Euphemy/Util/EuphNoise.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -625,7 +626,7 @@ struct PartTones {
 /// @brief Rec. 709 luminance of a linear-ish colour, used only for ordering.
 float luminanceOf(const glm::fvec3& colour)
 {
-	return 0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b;
+	return Elv::Util::rec709Luminance(colour);
 }
 
 /**

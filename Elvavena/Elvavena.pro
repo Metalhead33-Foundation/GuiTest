@@ -109,6 +109,7 @@ HEADERS += \
     Util/Containers/ElvIntegralIterator.hpp \
     Util/Math/ElvInterpolation.hpp \
     Util/Memory/ElvIntrusiveArray.hpp \
+    Util/Math/ElvLuminance.hpp \
     Util/Math/ElvMathUtil.hpp \
     Util/Math/ElvNormDenorm.hpp \
     Util/Core/ElvObserv.hpp \

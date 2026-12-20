@@ -115,10 +115,11 @@ TEST_CASE("The pass records a two-texture compute pipeline and its dispatch",
 	REQUIRE(pipeline != nullptr);
 	const Kld::PipelineBindingLayout* layout = pipeline->opt.opCreateComputePipeline.bindingLayout;
 	REQUIRE(layout != nullptr);
-	REQUIRE(layout->sampledTextureCount == 2);
+	REQUIRE(layout->sampledTextureCount == 3);
 	REQUIRE(layout->sampledTextures != nullptr);
 	CHECK(layout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
 	CHECK(layout->sampledTextures[1].type == Kld::TextureBindingType::Texture3D);
+	CHECK(layout->sampledTextures[2].type == Kld::TextureBindingType::Texture2D);
 	CHECK(layout->samplerCount == 1);
 	CHECK(layout->uniformBufferCount == 1);
 	CHECK(layout->storageImageCount == 1);
@@ -146,13 +147,14 @@ TEST_CASE("The pass records a two-texture compute pipeline and its dispatch",
 	CHECK(findOp(recorded, Kld::Opcode::BindStorageImage) != nullptr);
 	CHECK(findOp(recorded, Kld::Opcode::ImageBarrier) != nullptr);
 
-	// Slot 0 is the scene; slot 1 is always a 3D texture, even without a table.
+	// Slot 0 is the scene; slot 1 is always a 3D texture, even without a table; slot 2 is the
+	// 1x1 exposure image, which falls back to a neutral one when no auto exposure is supplied.
 	const auto countTextures = [&recorded](Kld::TextureBindingType type) {
 		return std::count_if(recorded.begin(), recorded.end(), [type](const Kld::GfxOp& op) {
 			return op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.type == type;
 		});
 	};
-	CHECK(countTextures(Kld::TextureBindingType::Texture2D) == 1);
+	CHECK(countTextures(Kld::TextureBindingType::Texture2D) == 2);
 	CHECK(countTextures(Kld::TextureBindingType::Texture3D) == 1);
 }
 

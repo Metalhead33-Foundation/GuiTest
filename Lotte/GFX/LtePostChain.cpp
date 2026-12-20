@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LtePostChain.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Elvavena/Util/Math/ElvInterpolation.hpp>
+#include <Elvavena/Util/Math/ElvLuminance.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,13 +15,11 @@ namespace {
 
 /// @brief Weight of the current level in the combine walk; the accumulator takes `1 - this`.
 constexpr float kCombineWeight = 0.5f;
-/// @brief Rec. 709 luma weights: the proxy both the energy sum and the AA edge test use.
-constexpr glm::fvec3 kLumaWeights { 0.2126f, 0.7152f, 0.0722f };
 
 /// @brief Rec. 709 luma of a colour; the quantity both the bright pass and the AA edge test use.
 float luminance(const glm::fvec3& colour) noexcept
 {
-	return glm::dot(colour, kLumaWeights);
+	return Elv::Util::rec709Luminance(colour);
 }
 
 /// @brief Bilinear fetch with the clamped edge rule, through the tree's one sampler.
@@ -103,7 +102,7 @@ glm::fvec3 bloomPrefilter(const glm::fvec3& hdr, const BloomSettings& settings) 
 			soft = soft * soft / (4.0f * knee + 1e-5f);
 			contribution = std::max(soft, contribution);
 		}
-		const float luma = std::max(glm::dot(hdr, glm::fvec3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+		const float luma = std::max(Elv::Util::rec709Luminance(hdr), 1e-4f);
 		return hdr * (contribution / brightness / std::sqrt(luma));
 	}
 	const glm::fvec3 colour = glm::max(hdr, glm::fvec3(0.0f));
@@ -834,6 +833,10 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		chain.bokeh_ = BokehDofPass::create(factory, description.width, description.height,
 			description.bokeh, chain.conventions_);
 	}
+	if (description.autoExposure.enabled) {
+		chain.autoExposure_ = AutoExposurePass::create(factory, description.width,
+			description.height, description.autoExposure, chain.conventions_);
+	}
 	if (description.motionBlurEnabled) {
 		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
 			description.motionBlur, chain.conventions_);
@@ -850,7 +853,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 
 void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, Kld::HandleId lut,
 	const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
-	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture)
+	const glm::mat4& previousViewProjection, Kld::HandleId velocityTexture, float deltaSeconds)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("HdrChain: the chain is invalid");
@@ -858,7 +861,6 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	if (!output.isValid()) {
 		throw std::logic_error("HdrChain: the output target is invalid");
 	}
-	CommandBuffer& commands = factory_->commands();
 
 	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
 	// scene target itself stays untouched because a pass may not sample the image it writes.
@@ -924,6 +926,17 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		sceneColour = motionBlur_.resultImage();
 	}
 
+	// 0d. Optional histogram auto exposure. It measures the final pre-bloom colour and the grading
+	//     pass multiplies the derived exposure into `GradeSettings::exposure`; the scene image
+	//     itself is untouched.
+	if (description_.autoExposure.enabled && autoExposure_.isValid()) {
+		autoExposure_.record(sceneColour, deltaSeconds);
+	}
+	const Kld::HandleId exposureImage =
+		description_.autoExposure.enabled && autoExposure_.isValid()
+		? autoExposure_.exposureImage()
+		: Kld::HandleId(0);
+
 	// 1. Bloom, from the (possibly AO-modulated, transmission-resolved and temporally resolved)
 	//    scene colour image.
 	//    Every level is its own pass, so the chain is a graph of passes rather than one shader -
@@ -934,10 +947,11 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//    writes the caller's target directly; otherwise it writes the LDR intermediate.
 	if (description_.antialias == AntialiasMode::None) {
 		grade_.record(bloom, grade, output.colorImage().id(), output.width(), output.height(),
-				lut);
+				lut, exposureImage);
 		return;
 	}
-	grade_.record(bloom, grade, ldr_.colorImage().id(), ldr_.width(), ldr_.height(), lut);
+	grade_.record(bloom, grade, ldr_.colorImage().id(), ldr_.width(), ldr_.height(), lut,
+			exposureImage);
 
 	// 3. The selected AA resolve, dispatched into the caller's target.
 	if (description_.antialias == AntialiasMode::Fxaa)
@@ -1062,6 +1076,19 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		graph.addPass(dofPass);
 		bloomInputId = dofId;
 	}
+	if (description_.bokehEnabled) {
+		FrameGraphResourceDesc bokeh;
+		bokeh.name = "bokeh";
+		bokeh.kind = FrameGraphResourceKind::RenderTarget;
+		bokeh.bytes = sceneBytes;
+		const FrameGraphResourceId bokehId = graph.declareResource(bokeh);
+		FrameGraphPassDesc bokehPass;
+		bokehPass.name = "bokeh";
+		bokehPass.reads = { bloomInputId };
+		bokehPass.writes = { bokehId };
+		graph.addPass(bokehPass);
+		bloomInputId = bokehId;
+	}
 	if (description_.motionBlurEnabled) {
 		FrameGraphResourceDesc motionBlur;
 		motionBlur.name = "motionblur";
@@ -1076,6 +1103,34 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		bloomInputId = motionBlurId;
 	}
 
+	FrameGraphResourceId exposureId {};
+	if (description_.autoExposure.enabled) {
+		const ExposureHistogramShape histogramShape = exposureHistogramShape(
+			description_.width, description_.height, description_.autoExposure);
+		FrameGraphResourceDesc histogram;
+		histogram.name = "exposureHistogram";
+		histogram.kind = FrameGraphResourceKind::Buffer;
+		histogram.bytes = histogramShape.tileBufferBytes();
+		const FrameGraphResourceId histogramId = graph.declareResource(histogram);
+		FrameGraphResourceDesc exposure;
+		exposure.name = "exposure";
+		exposure.kind = FrameGraphResourceKind::Texture;
+		exposure.bytes = 16;
+		exposureId = graph.declareResource(exposure);
+		FrameGraphPassDesc histogramPass;
+		histogramPass.name = "exposure.histogram";
+		histogramPass.queue = FrameGraphQueue::Compute;
+		histogramPass.reads = { bloomInputId };
+		histogramPass.writes = { histogramId };
+		graph.addPass(histogramPass);
+		FrameGraphPassDesc adaptPass;
+		adaptPass.name = "exposure.adapt";
+		adaptPass.queue = FrameGraphQueue::Compute;
+		adaptPass.reads = { histogramId };
+		adaptPass.writes = { exposureId };
+		graph.addPass(adaptPass);
+	}
+
 	FrameGraphPassDesc bloomPass;
 	bloomPass.name = "bloom";
 	bloomPass.reads = { bloomInputId };
@@ -1085,6 +1140,9 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 	FrameGraphPassDesc tonemapPass;
 	tonemapPass.name = "tonemap";
 	tonemapPass.reads = { bloomId };
+	if (description_.autoExposure.enabled) {
+		tonemapPass.reads.push_back(exposureId);
+	}
 	tonemapPass.writes = { hasAntialias ? ldrId : outputId };
 	if (!hasAntialias)
 		tonemapPass.sideEffects = true;
