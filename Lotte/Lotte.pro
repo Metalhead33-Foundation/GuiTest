@@ -45,6 +45,7 @@ SOURCES += \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
     GFX/LteHiZTrace.cpp \
+    GFX/LteDepthHierarchy.cpp \
     GFX/LteOccluderPass.cpp \
     GFX/LteDeferredDetail.cpp \
     Gui/Controls/LteAssetPicker.cpp \
@@ -220,6 +221,7 @@ HEADERS += \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \
     GFX/LteHiZTrace.hpp \
+    GFX/LteDepthHierarchy.hpp \
     GFX/LteOccluderPass.hpp \
     GFX/LteDeferredDetail.hpp \
     Gui/Controls/LteAssetPicker.hpp \

@@ -173,10 +173,11 @@ private:
 	std::vector<RenderTarget> targets_;
 };
 
-/** @brief Settings for the bounded screen-space reflection march. */
+/** @brief Settings for the screen-space reflection march (bounded, or Hi-Z over a pyramid). */
 struct ReflectionSettings {
-	std::uint32_t maxSteps = 24;   ///< Hard bound on samples per reflected ray.
-	float stepLength = 0.05f;      ///< World-space length per screen-space step.
+	std::uint32_t maxSteps = 24;   ///< Hard bound on iterations per reflected ray: samples in the
+								   ///< bounded march, samples plus tile skips in the Hi-Z traversal.
+	float stepLength = 0.05f;      ///< World-space length of the shortest step; a tile skip is never shorter.
 	float hitTolerance = 0.01f;    ///< Depth margin below the ray for a surface hit.
 	float thickness = 0.05f;       ///< Maximum depth difference behind the surface.
 	float maxDistance = 10.0f;     ///< Maximum ray distance in world units.
@@ -192,7 +193,14 @@ struct ReflectionFrame {
 	std::uint32_t height = 0;          ///< Image height.
 	std::span<const float> depth;      ///< Row-major window depth, row 0 at top.
 	std::span<const glm::fvec3> colour; ///< Row-major linear scene colour.
-	/** @brief Optional Hi-Z pyramid used to reject candidate hits occluded at the sample; null skips it. */
+	/**
+	 * @brief Optional Hi-Z pyramid built from @p depth; null runs the bounded march.
+	 *
+	 * With a built hierarchy @ref marchScreenSpaceReflection traverses it: a tile of the
+	 * pyramid's nearest-depth channel that the ray passes entirely in front of is skipped in one
+	 * iteration, so the same iteration budget reaches farther than fixed steps. Build the
+	 * pyramid from this frame's @p depth image - its level 0 is the depth the traversal tests.
+	 */
 	const HierarchicalDepthBuffer* hierarchy = nullptr;
 
 	[[nodiscard]] float depthAt(glm::fvec2 uv) const noexcept;
@@ -215,6 +223,18 @@ struct ReflectionResult {
  * @param direction Unit reflected world direction.
  * @param settings Bounds and tolerances.
  * @return The hit or the entry colour fallback; never throws.
+ *
+ * Two traversals share one hit criterion (`rayDepth` inside `[scene - hitTolerance, scene +
+ * thickness]`, `travelled` as a fraction of `maxDistance`, the entry colour on a miss):
+ *
+ * - **bounded**: uniform world-space steps of `stepLength`, one depth sample per iteration;
+ * - **Hi-Z** (when @p frame carries a built `hierarchy`): at the sample, the coarsest tile of the
+ *   pyramid's nearest-depth channel that the ray passes in front of for the whole crossing is
+ *   skipped in one iteration; where no tile can be skipped the bounded step of `stepLength` is
+ *   taken. A hit needs the ray to be within `hitTolerance` of a depth in the tile and every depth
+ *   in the tile is at least its nearest value, so the ray being in front of `nearest -
+ *   hitTolerance` at both ends of the crossing (the depth is monotone along the segment) proves
+ *   the tile empty for the ray.
  */
 [[nodiscard]] MH_LOTTE_API ReflectionResult marchScreenSpaceReflection(
 		const ReflectionFrame& frame, glm::fvec2 entryUv, const glm::vec3& entryWorld,
@@ -254,12 +274,19 @@ public:
 	 *        attachment, same size as the output); `0` means none. Where it is nearer than
 	 *        @p sceneDepth the trace starts from that surface, while hits are still tested against
 	 *        @p sceneDepth - that is what lets a water surface reflect the geometry above it.
+	 * @param hierarchy Optional nearest-depth Hi-Z chain (`DepthHierarchyPass::imageHandle()`,
+	 *        built from @p sceneDepth this frame); `0` runs the bounded uniform-step march.
+	 * @param hierarchyLevels Level count of @p hierarchy (`DepthHierarchyPass::levelCount()`);
+	 *        ignored when @p hierarchy is `0`. With a chain bound the shader traverses it
+	 *        (`ssr.comp.hlsl`: `traceHierarchy`), the GPU twin of `marchScreenSpaceReflection`'s
+	 *        Hi-Z path.
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 			Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
 			const glm::vec3& cameraPosition, const ReflectionSettings& settings,
 			std::uint16_t width, std::uint16_t height, Kld::HandleId destination,
-			Kld::HandleId surfaceNormal = 0, Kld::HandleId surfaceDepth = 0);
+			Kld::HandleId surfaceNormal = 0, Kld::HandleId surfaceDepth = 0,
+			Kld::HandleId hierarchy = 0, std::uint32_t hierarchyLevels = 0);
 
 private:
 	struct Uniforms {
@@ -270,9 +297,11 @@ private:
 		glm::fvec4 parameters { 0.05f, 0.01f, 0.05f, 24.0f };
 		/// x/y one texel, z y-flip, w max distance.
 		glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 10.0f };
+		/// x level count of the Hi-Z chain, y 1 to traverse it, z/w reserved.
+		glm::fvec4 hierarchyInfo { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 176,
-				  "reflection uniforms must stay a 176-byte std140 block");
+	static_assert(sizeof(Uniforms) == 192,
+				  "reflection uniforms must stay a 192-byte std140 block");
 
 	ResourceFactory* factory_ = nullptr;
 	Lotte::ComputePipeline pipeline_;
@@ -282,6 +311,7 @@ private:
 	ClipSpaceConventions conventions_;
 	std::optional<Texture> surfaceNormalFallback_;
 	std::optional<Texture> surfaceDepthFallback_;
+	std::optional<Texture> hierarchyFallback_;
 	std::array<std::uint8_t, 4> neutralNormal_ { 128u, 128u, 255u, 255u };
 	std::array<float, 1> whiteDepth_ { 1.0f };
 };

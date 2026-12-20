@@ -101,7 +101,7 @@ TEST_CASE("Procedural materials derive a tiling detail multiplier", "[detail][pr
 	CHECK(material.detail.quality == DetailQuality::Off);
 }
 
-TEST_CASE("Screen-space reflection rejects hits the Hi-Z pyramid marks occluded",
+TEST_CASE("Screen-space reflection traverses a Hi-Z pyramid built from the same depth",
   "[reflection][ssr][hiz]")
 {
 	using namespace Lotte::Gfx;
@@ -120,23 +120,24 @@ TEST_CASE("Screen-space reflection rejects hits the Hi-Z pyramid marks occluded"
 	settings.hitTolerance = 0.01f;
 	settings.thickness = 0.05f;
 	settings.maxDistance = 2.0f;
-	const ReflectionResult hit = marchScreenSpaceReflection(frame, glm::fvec2(0.5f, 0.5f),
-glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), settings);
-	REQUIRE(hit.hit);
-	CHECK(hit.colour == glm::fvec3(1.0f, 0.0f, 0.0f));
+	const glm::vec3 entry(0.0f);
+	const glm::vec3 direction(0.0f, 0.0f, 1.0f);
+	const ReflectionResult bounded = marchScreenSpaceReflection(frame, glm::fvec2(0.5f, 0.5f),
+		entry, direction, settings);
+	REQUIRE(bounded.hit);
+	CHECK(bounded.colour == glm::fvec3(1.0f, 0.0f, 0.0f));
 
-	HierarchicalDepthBuffer open(size, size, DepthPolarity::ZeroIsNear);
-	REQUIRE(open.build(depth));
-	frame.hierarchy = &open;
-	CHECK(marchScreenSpaceReflection(frame, glm::fvec2(0.5f, 0.5f), glm::vec3(0.0f),
-glm::vec3(0.0f, 0.0f, 1.0f), settings).hit);
-
-	std::vector<float> nearDepth(size * size, 0.05f);
-	HierarchicalDepthBuffer occluder(size, size, DepthPolarity::ZeroIsNear);
-	REQUIRE(occluder.build(nearDepth));
-	frame.hierarchy = &occluder;
-	CHECK_FALSE(marchScreenSpaceReflection(frame, glm::fvec2(0.5f, 0.5f), glm::vec3(0.0f),
-glm::vec3(0.0f, 0.0f, 1.0f), settings).hit);
+	HierarchicalDepthBuffer pyramid(size, size, DepthPolarity::ZeroIsNear);
+	REQUIRE(pyramid.build(depth));
+	frame.hierarchy = &pyramid;
+	// The ray looks straight down the view axis: it does not move on screen, so no tile can be
+	// skipped and the traversal falls back to the bounded steps - and finds the same hit.
+	const ReflectionResult hiz = marchScreenSpaceReflection(frame, glm::fvec2(0.5f, 0.5f),
+		entry, direction, settings);
+	REQUIRE(hiz.hit);
+	CHECK(hiz.uv == bounded.uv);
+	CHECK(hiz.travelled == Catch::Approx(bounded.travelled));
+	CHECK(hiz.colour == bounded.colour);
 }
 
 TEST_CASE("Query occlusion gate resolves results and occluder depth builds a pyramid",

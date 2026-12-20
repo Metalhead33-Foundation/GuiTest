@@ -102,6 +102,34 @@ TEST_CASE("occlusion: the mip chain keeps the farthest depth", "[lotte][occlusio
 	REQUIRE(reverse.conservativeDepth(2, 0, 0) == Catch::Approx(0.25f));
 }
 
+TEST_CASE("occlusion: the mip chain keeps the nearest depth too", "[lotte][occlusion]")
+{
+	// The same build fills both channels: the nearest is the min over the tile, the farthest the
+	// max - the value a Hi-Z ray march reads against the one the occlusion test reads.
+	HierarchicalDepthBuffer buffer(4, 4, DepthPolarity::ZeroIsNear);
+	std::vector<float> depth(16, 0.9f);
+	depth[5] = 0.5f;
+	REQUIRE(buffer.build(depth));
+	REQUIRE(buffer.nearestDepth(0, 1, 1) == Catch::Approx(0.5f));
+	REQUIRE(buffer.nearestDepth(1, 0, 0) == Catch::Approx(0.5f));
+	REQUIRE(buffer.conservativeDepth(1, 0, 0) == Catch::Approx(0.9f));
+	REQUIRE(buffer.nearestDepth(2, 0, 0) == Catch::Approx(0.5f));
+	// A tile the near texel does not touch keeps its own depth in both channels.
+	REQUIRE(buffer.nearestDepth(1, 1, 1) == Catch::Approx(0.9f));
+
+	// Reverse-Z mirrors the polarity: the nearest is the larger value.
+	HierarchicalDepthBuffer reverse(4, 4, DepthPolarity::ZeroIsFar);
+	std::vector<float> reverseDepth(16, 0.1f);
+	reverseDepth[5] = 0.75f;
+	REQUIRE(reverse.build(reverseDepth));
+	REQUIRE(reverse.nearestDepth(1, 0, 0) == Catch::Approx(0.75f));
+	REQUIRE(reverse.conservativeDepth(1, 0, 0) == Catch::Approx(0.1f));
+
+	// Out-of-range reads answer zero, like `conservativeDepth`.
+	CHECK(buffer.nearestDepth(9, 0, 0) == 0.0f);
+	CHECK(buffer.nearestDepth(0, 9, 0) == 0.0f);
+}
+
 TEST_CASE("occlusion: a box behind the wall is hidden, and the hole keeps it visible",
 		  "[lotte][occlusion]")
 {

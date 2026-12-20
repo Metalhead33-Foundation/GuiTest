@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -19,6 +20,141 @@ glm::fvec2 topLeftUvOf(const glm::vec4& clip) noexcept
 {
 	const glm::vec3 ndc = glm::vec3(clip) / clip.w;
 	return glm::fvec2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+}
+
+/// @brief The texel a top-left UV falls in, clamped to the image (`ReflectionFrame::depthAt`'s rule).
+glm::uvec2 pixelOf(const glm::fvec2& uv, std::uint32_t width, std::uint32_t height) noexcept
+{
+	if (width == 0u || height == 0u)
+		return glm::uvec2(0u);
+	const std::uint32_t x = std::min(static_cast<std::uint32_t>(
+		std::clamp(uv.x, 0.0f, 1.0f) * float(width)), width - 1u);
+	const std::uint32_t y = std::min(static_cast<std::uint32_t>(
+		std::clamp(uv.y, 0.0f, 1.0f) * float(height)), height - 1u);
+	return glm::uvec2(x, y);
+}
+
+/**
+ * @brief World distance at which the clipped ray leaves its current tile of one mip level.
+ * @param origin Clip-space position of the entry (`viewProjection * (entryWorld, 1)`).
+ * @param slope Clip-space direction per world unit (`viewProjection * (direction, 0)`).
+ * @param distance Current world distance along the ray.
+ * @param tilesX,tilesY Tile counts of the level (`HierarchicalDepthBuffer::width/height`).
+ * @return The exit distance (strictly greater than @p distance), or a negative value when the
+ *         projection does not leave the tile: a ray that does not move on screen, or one leaving
+ *         the screen, has no tile to skip.
+ *
+ * `ndc = (origin.xy + slope.xy * d) / (origin.w + slope.w * d)`, so the boundary `k` an axis
+ * crosses solves `origin + slope * d = k (origin.w + slope.w * d)`. The sign of
+ * `slope.x * origin.w - origin.x * slope.w` is the sign of the projected ray's motion in that
+ * axis (the numerator of the derivative is constant in @p distance).
+ */
+float cellExitDistance(const glm::fvec4& origin, const glm::fvec4& slope, float distance,
+		std::uint32_t tilesX, std::uint32_t tilesY) noexcept
+{
+	const glm::fvec4 clip = origin + slope * distance;
+	if (!(clip.w > 1.0e-5f) || tilesX == 0u || tilesY == 0u)
+		return -1.0f;
+	const glm::fvec2 uv = topLeftUvOf(clip);
+	const float dNdcX = slope.x * origin.w - origin.x * slope.w;
+	const float dNdcY = slope.y * origin.w - origin.y * slope.w;
+	float exit = std::numeric_limits<float>::infinity();
+	if (std::abs(dNdcX) > 1.0e-12f) {
+		const float cell = std::min(std::floor(uv.x * float(tilesX)), float(tilesX - 1u));
+		const float edge = (dNdcX > 0.0f ? cell + 1.0f : cell) / float(tilesX);
+		const float ndc = edge * 2.0f - 1.0f;
+		const float denominator = slope.x - ndc * slope.w;
+		if (std::abs(denominator) > 1.0e-12f) {
+			const float crossed = (ndc * origin.w - origin.x) / denominator;
+			if (crossed > distance)
+				exit = std::min(exit, crossed);
+		}
+	}
+	if (std::abs(dNdcY) > 1.0e-12f) {
+		const float cell = std::min(std::floor(uv.y * float(tilesY)), float(tilesY - 1u));
+		// uv.y grows as ndc.y shrinks: a positive ndc.y derivative leaves through the top edge.
+		const float edge = (dNdcY > 0.0f ? cell : cell + 1.0f) / float(tilesY);
+		const float ndc = 1.0f - edge * 2.0f;
+		const float denominator = slope.y - ndc * slope.w;
+		if (std::abs(denominator) > 1.0e-12f) {
+			const float crossed = (ndc * origin.w - origin.y) / denominator;
+			if (crossed > distance)
+				exit = std::min(exit, crossed);
+		}
+	}
+	return std::isfinite(exit) ? exit : -1.0f;
+}
+
+/// @brief The Hi-Z traversal: the bounded march with the empty tiles skipped.
+ReflectionResult marchHierarchy(const ReflectionFrame& frame, const glm::fvec2& entryUv,
+		const glm::vec3& entryWorld, const glm::vec3& direction,
+		const ReflectionSettings& settings, const HierarchicalDepthBuffer& hierarchy)
+{
+	ReflectionResult result;
+	result.uv = glm::clamp(entryUv, glm::fvec2(0.0f), glm::fvec2(1.0f));
+	result.colour = frame.colourAt(result.uv);
+	const std::uint32_t steps = std::max<std::uint32_t>(settings.maxSteps, 1u);
+	const float stepLength = std::max(settings.stepLength, 1.0e-4f);
+	const float maxDistance = std::max(settings.maxDistance, stepLength);
+	const float hitTolerance = std::max(settings.hitTolerance, 0.0f);
+	const float thickness = std::max(settings.thickness, 0.0f);
+
+	// A world-space segment is affine in clip space, so `origin + slope * distance` is the exact
+	// projection of the point at `distance` along the reflected ray.
+	const glm::fvec4 origin = frame.viewProjection * glm::fvec4(entryWorld, 1.0f);
+	const glm::fvec4 slope = frame.viewProjection * glm::fvec4(direction, 0.0f);
+	const std::uint32_t maxLevel = hierarchy.levelCount() > 0u ? hierarchy.levelCount() - 1u : 0u;
+
+	float distance = std::min(stepLength, maxDistance);
+	for (std::uint32_t step = 0u; step < steps; ++step) {
+		const glm::fvec4 clip = origin + slope * distance;
+		if (!(clip.w > 1.0e-5f))
+			break;
+		const glm::fvec2 uv = topLeftUvOf(clip);
+		if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
+			break;
+		const float rayDepth = clip.z / clip.w;
+		// Level 0 of the pyramid is the depth image, so the hit criterion is the bounded march's.
+		const glm::uvec2 texel = pixelOf(uv, hierarchy.width(), hierarchy.height());
+		const float sceneDepth = hierarchy.nearestDepth(0u, texel.x, texel.y);
+		if (sceneDepth < 0.999999f && rayDepth >= sceneDepth - hitTolerance
+			&& rayDepth <= sceneDepth + thickness) {
+			result.hit = true;
+			result.uv = uv;
+			result.travelled = distance / maxDistance;
+			result.colour = frame.colourAt(uv);
+			return result;
+		}
+		if (distance >= maxDistance)
+			break;
+		// Skip the coarsest tile the ray passes in front of for the whole crossing. A hit needs the
+		// ray to be within `hitTolerance` of some depth in the tile, and every depth in the tile
+		// is at least the tile's nearest value, so a ray in front of `nearest - hitTolerance` at
+		// both ends of the crossing is in front of everything inside it: the depth is monotone
+		// along the segment, so the endpoints bracket it. No exit (a ray that does not move on
+		// screen, or leaves it) means no skip and the bounded step is taken.
+		float advance = stepLength;
+		for (std::uint32_t level = maxLevel; level >= 1u; --level) {
+			const glm::uvec2 tile = pixelOf(uv, hierarchy.width(level), hierarchy.height(level));
+			const float tileNearest = hierarchy.nearestDepth(level, tile.x, tile.y);
+			if (!(rayDepth < tileNearest - hitTolerance))
+				continue;
+			const float exit = cellExitDistance(origin, slope, distance, hierarchy.width(level),
+					hierarchy.height(level));
+			if (!(exit > distance))
+				continue;
+			const float clampedExit = std::min(exit, maxDistance);
+			const glm::fvec4 exitClip = origin + slope * clampedExit;
+			if (!(exitClip.w > 1.0e-5f))
+				continue;
+			if (exitClip.z / exitClip.w < tileNearest - hitTolerance) {
+				advance = std::max(advance, clampedExit - distance);
+				break;
+			}
+		}
+		distance = std::min(distance + advance, maxDistance);
+	}
+	return result;
 }
 
 } // namespace
@@ -88,6 +224,8 @@ ReflectionResult marchScreenSpaceReflection(const ReflectionFrame& frame, glm::f
 		const glm::vec3& entryWorld, const glm::vec3& direction,
 		const ReflectionSettings& settings)
 {
+	if (frame.hierarchy != nullptr && frame.hierarchy->isBuilt())
+		return marchHierarchy(frame, entryUv, entryWorld, direction, settings, *frame.hierarchy);
 	ReflectionResult result;
 	result.uv = glm::clamp(entryUv, glm::fvec2(0.0f), glm::fvec2(1.0f));
 	result.colour = frame.colourAt(result.uv);
@@ -111,14 +249,6 @@ ReflectionResult marchScreenSpaceReflection(const ReflectionFrame& frame, glm::f
 		const float sceneDepth = frame.depthAt(uv);
 		if (sceneDepth < 0.999999f && rayDepth >= sceneDepth - hitTolerance
 			&& rayDepth <= sceneDepth + thickness) {
-			if (frame.hierarchy != nullptr && frame.hierarchy->isBuilt()) {
-				const float radius = std::max(thickness, 0.05f);
-				Elv::Util::Aabb box;
-				box.minimum = world - glm::vec3(radius);
-				box.maximum = world + glm::vec3(radius);
-				if (frame.hierarchy->test(box, frame.viewProjection) == OcclusionVerdict::Occluded)
-					continue;
-			}
 			result.hit = true;
 			result.uv = uv;
 			result.travelled = distance / maxDistance;
@@ -144,7 +274,7 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 	pass.conventions_ = conventions;
 	struct Layout {
 	Kld::ShaderBinaryDescriptor shader {};
-	std::array<Kld::SampledTextureBindingLayout, 5> textures { {
+	std::array<Kld::SampledTextureBindingLayout, 6> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
@@ -155,12 +285,14 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
+		Kld::UniformBufferBindingLayout { 0, 192, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::StorageImageBindingLayout, 1> images { {
 		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
@@ -170,7 +302,7 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 };
 	auto layout = std::make_shared<Layout>();
 	layout->binding.sampledTextures = layout->textures.data();
-	layout->binding.sampledTextureCount = 5;
+	layout->binding.sampledTextureCount = 6;
 	layout->binding.samplers = layout->samplers.data();
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
@@ -193,6 +325,10 @@ ScreenSpaceReflectionPass ScreenSpaceReflectionPass::create(ResourceFactory& fac
 		pass.neutralNormal_.data());
 	pass.surfaceDepthFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1, 1,
 		pass.whiteDepth_.data());
+	// The "no Hi-Z chain" fallback: slot 5 is bound to a 1x1 depth-1 texture and `hierarchyInfo.y`
+	// is 0, so the shader takes the bounded march.
+	pass.hierarchyFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1, 1,
+		pass.whiteDepth_.data());
 	return pass;
 }
 
@@ -200,7 +336,8 @@ void ScreenSpaceReflectionPass::record(Kld::HandleId sceneColor, Kld::HandleId s
 		Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
 		const glm::vec3& cameraPosition, const ReflectionSettings& settings,
 		std::uint16_t width, std::uint16_t height, Kld::HandleId destination,
-		Kld::HandleId surfaceNormal, Kld::HandleId surfaceDepth)
+		Kld::HandleId surfaceNormal, Kld::HandleId surfaceDepth, Kld::HandleId hierarchy,
+		std::uint32_t hierarchyLevels)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("ScreenSpaceReflectionPass: the pass is invalid");
@@ -214,6 +351,9 @@ void ScreenSpaceReflectionPass::record(Kld::HandleId sceneColor, Kld::HandleId s
 	uniformData_->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
 		height > 0 ? 1.0f / float(height) : 0.0f,
 		conventions_.yDown() ? 0.0f : 1.0f, std::max(settings.maxDistance, settings.stepLength));
+	// The Hi-Z chain is opt-in per record call: no handle (or no levels) keeps the bounded march.
+	uniformData_->hierarchyInfo = glm::fvec4(float(hierarchyLevels),
+		hierarchy != 0u && hierarchyLevels > 0u ? 1.0f : 0.0f, 0.0f, 0.0f);
 	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 	CommandBuffer& commands = factory_->commands();
@@ -233,6 +373,10 @@ void ScreenSpaceReflectionPass::record(Kld::HandleId sceneColor, Kld::HandleId s
 		{ .opBindTexture = { 3, surfaceNormalTexture, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 4, surfaceDepthTexture, Kld::TextureBindingType::Texture2D } } });
+	const Kld::HandleId hierarchyTexture = hierarchy != 0u && hierarchyLevels > 0u
+		? hierarchy : hierarchyFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 5, hierarchyTexture, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

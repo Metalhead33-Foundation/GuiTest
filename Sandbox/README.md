@@ -925,7 +925,10 @@ opened directly by the font loader.
   (`waterFoamCombine`), not a sum. The
   reflection is traced in two steps: `WaterPass::recordSurface` draws the grid's encoded meso
   normal and depth into a small target, then `ScreenSpaceReflectionPass` marches from those water
-  pixels against the opaque colour/depth/normal, so the water reflects the scene geometry; the
+  pixels against the opaque colour/depth/normal, so the water reflects the scene geometry. The
+  resolve runs on the nearest-depth Hi-Z chain `DepthHierarchyPass` builds from the scene depth
+  each frame (one dispatch per level, `reflectionHierarchy_`), so the ray skips the tiles it
+  passes in front of and the 32-iteration budget reaches the far end of `maxDistance`; the
   resolve is bound as the reflection at slot 17 (a miss keeps the sky cube). Capture with
   `Sandbox/scripts/gpu-water.json`. The built-in **Water Viewer** scene (`sScene=Water Viewer`,
   capture `Sandbox/scripts/gpu-water-viewer.json`) is the same water stage with no glTF model:

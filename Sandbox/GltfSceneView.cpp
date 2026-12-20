@@ -602,6 +602,14 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->waterPass_ = Lotte::Gfx::WaterPass::create(context.resources());
 		view->reflectionPass_ = Lotte::Gfx::ScreenSpaceReflectionPass::create(
 			context.resources(), context.resources().conventions());
+		// The Hi-Z chain the reflection pass skips empty tiles with, built from the scene depth
+		// each frame (`DepthHierarchyPass::record`): the whole march then reaches the far end of
+		// `maxDistance` within the same iteration budget.
+		view->reflectionHierarchy_ = Lotte::Gfx::DepthHierarchyPass::create(context.resources(),
+			width, height);
+		if (!view->reflectionHierarchy_.isValid()) {
+			Sandbox::log("Water: the depth hierarchy could not be created; the bounded march runs");
+		}
 		Lotte::Gfx::RenderTargetDescription reflection;
 		reflection.width = width;
 		reflection.height = height;
@@ -3131,12 +3139,18 @@ void GltfSceneView::render()
 			reflectionSettings.hitTolerance = 0.02f;
 			reflectionSettings.thickness = 0.1f;
 			reflectionSettings.maxDistance = 60.0f;
+			// The Hi-Z chain first: one dispatch per level over the scene depth the resolve reads.
+			if (reflectionHierarchy_.isValid()) {
+				reflectionHierarchy_.record(hdr_->sceneTarget().depthImage().id());
+			}
 			reflectionPass_.record(hdr_->sceneTarget().colorImage().id(),
 				hdr_->sceneTarget().depthImage().id(), hdr_->sceneTarget().colorImage(1).id(),
 				glm::inverse(canonicalViewProjection), glm::vec3(frame_.cameraPosition),
 				reflectionSettings, reflectionTarget_->width(), reflectionTarget_->height(),
 				reflectionTarget_->colorImage().id(), reflectionSurface_->colorImage().id(),
-				reflectionSurface_->depthImage().id());
+				reflectionSurface_->depthImage().id(),
+				reflectionHierarchy_.isValid() ? reflectionHierarchy_.imageHandle() : 0u,
+				reflectionHierarchy_.levelCount());
 			waterOptions.reflectionTexture = reflectionTarget_->colorImage().id();
 			waterOptions.reflectionStrength = 0.7f;
 		}

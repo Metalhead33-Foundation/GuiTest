@@ -118,3 +118,4 @@ grass_shadow.frag   hlsl      fragment   main   grass_shadow.frag.hlsl
 water.vert          hlsl      vertex     main   water.vert.hlsl
 water.frag          hlsl      fragment   main   water.frag.hlsl
 water_surface.frag  hlsl      fragment   main   water_surface.frag.hlsl
+depth_hierarchy.comp hlsl     compute    main   depth_hierarchy.comp.hlsl
