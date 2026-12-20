@@ -76,6 +76,7 @@
 #include <Lotte/GFX/LteTransmission.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
+#include <Lotte/GFX/LteBokehDof.hpp>
 #include <Lotte/GFX/LteMotionBlurPass.hpp>
 #include <glm/glm.hpp>
 #include <array>
@@ -230,9 +231,11 @@ struct BloomUniforms {
 	float threshold = 1.0f;              ///< Bright-pass threshold.
 	float softKnee = 0.5f;               ///< Bright-pass knee width.
 	float weight = 0.5f;                 ///< Weight of the current level in the combine.
-	float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Keeps the block 32 bytes.
+	float padding[3] { 0.0f, 0.0f, 0.0f }; ///< Shader `physical` plus two pad floats.
+	/// @brief x/y one destination texel, z/w destination size: the dispatch's own grid.
+	glm::fvec4 targetRect { 1.0f, 1.0f, 1.0f, 1.0f };
 };
-static_assert(sizeof(BloomUniforms) == 32, "the bloom block must stay one 32-byte uniform block");
+static_assert(sizeof(BloomUniforms) == 48, "the bloom block must stay one 48-byte uniform block");
 
 /**
  * @brief Records the bloom mip chain into one `RGBA16F` target pair per level.
@@ -299,15 +302,15 @@ private:
 					 Kld::HandleId source1);
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline prefilterPipeline_;
-	Lotte::Pipeline downsamplePipeline_;
-	Lotte::Pipeline combinePipeline_;
+	Lotte::ComputePipeline prefilterPipeline_;
+	Lotte::ComputePipeline downsamplePipeline_;
+	Lotte::ComputePipeline combinePipeline_;
 	/// @brief Level targets of the downsample walk; the combine walk reads them.
 	std::array<RenderTarget, BloomSettings::MaximumLevels> downPoly_;
 	/// @brief Level targets of the combine walk; each holds one level's accumulated result.
 	std::array<RenderTarget, BloomSettings::MaximumLevels> upPoly_;
 	Sampler sampler_;
-	/// @brief One 32-byte block per level; created once, so a frame allocates no buffer.
+	/// @brief One 48-byte block per level; created once, so a frame allocates no buffer.
 	std::array<Buffer, BloomSettings::MaximumLevels> buffers_;
 	std::array<std::shared_ptr<BloomUniforms>, BloomSettings::MaximumLevels> bufferData_;
 	/// @brief Full-resolution scene-plus-bloom image the tonemap reads.
@@ -319,11 +322,12 @@ private:
 };
 
 /**
- * @brief Records the one-pass AA resolve from a display-referred image into whatever pass is open.
+ * @brief Records the one-pass AA resolve from a display-referred image into a storage image.
  *
- * `record` draws three vertices, so the caller brackets it with its own target's pass. That is the
- * same contract as `ColorGradingPass`, and it is what makes the pass usable both as the last stage
- * of @ref HdrChain and inside an application's own final pass.
+ * `record` dispatches a compute grid, so the destination must be a storage-capable image (a
+ * `RenderTarget` colour attachment qualifies; see `GFX/LteRenderTarget.hpp`). That is the same
+ * contract as `ColorGradingPass`, and it is what makes the pass usable both as the last stage of
+ * @ref HdrChain and inside an application's own final pass.
  */
 class MH_LOTTE_API SmaaPass {
 public:
@@ -355,17 +359,18 @@ public:
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
-	/** @brief The graphics pipeline handle the pass binds. */
+	/** @brief The compute pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
 	/** @brief The settings the block was built from. */
 	[[nodiscard]] const SmaaSettings& settings() const noexcept { return settings_; }
 
 	/**
-	 * @brief Records one fullscreen resolve.
+	 * @brief Records one resolve dispatch.
 	 * @param source Display-referred colour image to resolve (a render target's colour image).
+	 * @param destination Storage-capable destination image (a render target's colour image).
 	 * @throws std::logic_error When the pass is invalid.
 	 */
-	void record(Kld::HandleId source);
+	void record(Kld::HandleId source, Kld::HandleId destination);
 
 private:
 	/// @brief The block the shader reads, std140-aligned to 32 bytes.
@@ -379,7 +384,7 @@ private:
 	static_assert(sizeof(Uniforms) == 32, "the AA block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
@@ -411,7 +416,7 @@ struct FxaaSettings {
  * @param settings Thresholds and maximum blend.
  * @return The resolved colour; the input pixel itself when the neighbourhood is flat or sub-threshold.
  *
- * The rule is the one `fxaa.frag.hlsl` implements: compare the centre with its four cardinal
+ * The rule is the one `fxaa.comp.hlsl` implements: compare the centre with its four cardinal
  * neighbours, take their Rec. 709 luma range, classify the edge axis from the second difference,
  * choose the neighbour with the larger luma difference, and blend towards it by
  * `clamp01(difference / range) * clamp01(maxBlend)`. It is the cheap luma-edge FXAA family, not a
@@ -454,17 +459,18 @@ public:
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
-	/** @brief The graphics pipeline handle the pass binds. */
+	/** @brief The compute pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
 	/** @brief The settings the block was built from. */
 	[[nodiscard]] const FxaaSettings& settings() const noexcept { return settings_; }
 
 	/**
-	 * @brief Records one fullscreen FXAA resolve.
+	 * @brief Records one FXAA resolve dispatch.
 	 * @param source Display-referred colour image to resolve (a render target's colour image).
+	 * @param destination Storage-capable destination image (a render target's colour image).
 	 * @throws std::logic_error When the pass is invalid.
 	 */
-	void record(Kld::HandleId source);
+	void record(Kld::HandleId source, Kld::HandleId destination);
 
 private:
 	/// @brief The block the shader reads, std140-aligned to 32 bytes.
@@ -479,10 +485,13 @@ private:
 	static_assert(sizeof(Uniforms) == 32, "the FXAA block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
+	/// @brief The source extents the dispatch grid is computed from.
+	std::uint32_t width_ = 0;
+	std::uint32_t height_ = 0;
 	FxaaSettings settings_ {};
 	ClipSpaceConventions conventions_;
 };
@@ -526,6 +535,10 @@ struct HdrChainDescription {
 	DofSettings dof;
 	/// @brief Enables @ref dof.
 	bool dofEnabled = false;
+	/// @brief Optional near/far bokeh depth of field after DOF; disabled by default.
+	BokehSettings bokeh;
+	/// @brief Enables @ref bokeh.
+	bool bokehEnabled = false;
 	/// @brief Optional per-pixel motion blur after TAA/DOF; disabled by default.
 	MotionBlurSettings motionBlur;
 	/// @brief Enables @ref motionBlur when a velocity texture is supplied to @ref HdrChain::resolve.
@@ -577,6 +590,7 @@ public:
 					&& transmissionSurface_.isValid()))
 		&& (!description_.wboitEnabled || wboit_.isValid())
 		&& (!description_.dofEnabled || dof_.isValid())
+		&& (!description_.bokehEnabled || bokeh_.isValid())
 		&& (!description_.motionBlurEnabled || motionBlur_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
@@ -678,6 +692,7 @@ private:
 	TransmissionPass transmission_;
 	WboitPass wboit_;
 	DofPass dof_;
+	BokehDofPass bokeh_;
 	MotionBlurPass motionBlur_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};

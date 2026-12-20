@@ -5,6 +5,7 @@
  */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <Lotte/GFX/LteBokehDof.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteLod.hpp>
@@ -117,7 +118,8 @@ TEST_CASE("The WBOIT pass records three texture bindings and a resolve draw",
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 3u);
 	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 1u);
 	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 1u);
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
 	Lotte::Gfx::WboitPass empty;
 	CHECK_THROWS(empty.record(1));
 }
@@ -152,7 +154,8 @@ TEST_CASE("DOF is an identity at focus and blurs outside it", "[postchain][dof]"
 	pass.record(10, 11);
 	const std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
 	CHECK_THROWS(DofPass().record(1, 2));
 }
 
@@ -185,7 +188,8 @@ TEST_CASE("Motion blur is an identity for zero velocity and blurs along a vector
 	pass.record(20, 21);
 	const std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 2u);
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
 	CHECK_THROWS(MotionBlurPass().record(1, 2));
 }
 
@@ -320,6 +324,167 @@ TEST_CASE("The LOD selector delegates thresholds and applies hysteresis/debounce
 	CHECK(debounced.select(chain, 10.0f) == 2u);
 	debounced.reset();
 	CHECK(debounced.current() == 0u);
+}
+
+TEST_CASE("Bokeh DOF splits the circle of confusion and dilates it", "[postchain][dof][bokeh]")
+{
+	BokehSettings settings;
+	settings.focusDistance = 10.0f;
+	settings.focusRange = 4.0f;
+	const BokehCoc atFocus = bokehCocSplit(10.0f, settings);
+	CHECK(atFocus.near == 0.0f);
+	CHECK(atFocus.far == 0.0f);
+	const BokehCoc nearSide = bokehCocSplit(8.0f, settings);
+	CHECK(nearSide.near == Catch::Approx(0.5f));
+	CHECK(nearSide.far == 0.0f);
+	const BokehCoc farSide = bokehCocSplit(12.0f, settings);
+	CHECK(farSide.near == 0.0f);
+	CHECK(farSide.far == Catch::Approx(0.5f));
+	CHECK(bokehCocSplit(-1.0f, settings, true).far == 1.0f);
+	settings.focusRange = 0.0f;
+	CHECK(bokehCocSplit(9.0f, settings).near == 1.0f);
+	CHECK(bokehCocSplit(11.0f, settings).far == 1.0f);
+
+	BokehSettings circle;
+	circle.maxSamples = 16;
+	const std::vector<glm::fvec2> disc = bokehKernelOffsets(circle);
+	REQUIRE(disc.size() == 16u);
+	for (std::size_t i = 0; i < disc.size(); i += 2) {
+		CHECK(disc[i].x == Catch::Approx(-disc[i + 1].x));
+		CHECK(disc[i].y == Catch::Approx(-disc[i + 1].y));
+		CHECK(glm::length(disc[i]) <= 1.0f + 1e-4f);
+	}
+	CHECK(bokehKernelOffsets(circle) == disc);
+	circle.maxSamples = 0;
+	CHECK(bokehKernelOffsets(circle).empty());
+	circle.maxSamples = 100;
+	CHECK(bokehKernelOffsets(circle).size() <= 64u);
+
+	for (const BokehShape shape : { BokehShape::Square, BokehShape::Diamond,
+			BokehShape::Hexagon, BokehShape::Octagon, BokehShape::Star }) {
+		BokehSettings shaped;
+		shaped.shape = shape;
+		shaped.maxSamples = 24;
+		shaped.rotationDegrees = 15.0f;
+		const std::vector<glm::fvec2> offsets = bokehKernelOffsets(shaped);
+		REQUIRE(offsets.size() == 24u);
+		for (std::size_t i = 0; i < offsets.size(); i += 2) {
+			CHECK(offsets[i].x == Catch::Approx(-offsets[i + 1].x));
+			CHECK(offsets[i].y == Catch::Approx(-offsets[i + 1].y));
+			CHECK(glm::length(offsets[i]) <= 1.0f + 1e-4f);
+		}
+	}
+
+	// The separable max runs the same arithmetic as a brute-force window max.
+	const std::uint32_t width = 7;
+	const std::uint32_t height = 5;
+	std::vector<float> values(std::size_t(width) * height, 0.0f);
+	values[std::size_t(2) * width + 3] = 1.0f;
+	values[std::size_t(4) * width + 1] = 0.75f;
+	const std::uint32_t radius = 2;
+	const std::vector<float> filled = bokehFill(values, width, height, radius);
+	REQUIRE(filled.size() == values.size());
+	for (std::uint32_t y = 0; y < height; ++y) {
+		for (std::uint32_t x = 0; x < width; ++x) {
+			float expected = 0.0f;
+			for (int dy = -int(radius); dy <= int(radius); ++dy) {
+				for (int dx = -int(radius); dx <= int(radius); ++dx) {
+					const int sx = std::clamp(int(x) + dx, 0, int(width) - 1);
+					const int sy = std::clamp(int(y) + dy, 0, int(height) - 1);
+					expected = std::max(expected, values[std::size_t(sy) * width + sx]);
+				}
+			}
+			CHECK(filled[std::size_t(y) * width + x] == Catch::Approx(expected));
+		}
+	}
+	CHECK(bokehFill(values, width, height, 0) == values);
+	CHECK(bokehFill({}, width, height, 1).empty());
+}
+
+TEST_CASE("Bokeh DOF gathers near and far fields and composites them", "[postchain][dof][bokeh]")
+{
+	const std::uint32_t width = 9;
+	const std::uint32_t height = 9;
+	std::vector<glm::fvec3> colour(std::size_t(width) * height, glm::fvec3(0.0f));
+	std::vector<float> depth(std::size_t(width) * height, 50.0f);
+	colour[std::size_t(4) * width + 4] = glm::fvec3(1.0f);
+	BokehSettings settings;
+	settings.focusDistance = 10.0f;
+	settings.focusRange = 5.0f;
+	settings.maxCircleOfConfusion = 4.0f;
+	settings.maxSamples = 16;
+
+	// A sharp foreground texel is blurred into its far neighbours and reduced at the centre.
+	const glm::fvec3 farCentre = bokehGatherPixel(colour, depth, width, height, 4, 4, settings);
+	CHECK(farCentre.x < 1.0f);
+	CHECK(farCentre.x > 0.9f);
+	const glm::fvec3 farNeighbour =
+		bokehGatherPixel(colour, depth, width, height, 5, 4, settings);
+	CHECK(farNeighbour.x > 0.5f);
+	// The spillage rule keeps a sharp near texel from leaking into the far background corner.
+	std::vector<glm::fvec3> twoPlane(std::size_t(width) * height, glm::fvec3(0.0f));
+	std::vector<float> twoPlaneDepth(std::size_t(width) * height, 50.0f);
+	twoPlane[std::size_t(4) * width + 4] = glm::fvec3(1.0f);
+	twoPlaneDepth[std::size_t(4) * width + 4] = 7.0f;
+	const glm::fvec3 nearPixel =
+		bokehGatherPixel(twoPlane, twoPlaneDepth, width, height, 4, 4, settings);
+	CHECK(nearPixel.x > 0.5f);
+	const glm::fvec3 corner =
+		bokehGatherPixel(twoPlane, twoPlaneDepth, width, height, 0, 0, settings);
+	CHECK(corner.x == Catch::Approx(0.0f));
+
+	// At the focus plane both ramps are zero, so the gather is the identity.
+	std::vector<float> focused(std::size_t(width) * height, 10.0f);
+	focused[std::size_t(4) * width + 4] = 10.0f;
+	const glm::fvec3 identity =
+		bokehGatherPixel(colour, focused, width, height, 4, 4, settings);
+	CHECK(identity.x == Catch::Approx(1.0f));
+	// Each field can be switched off independently.
+	BokehSettings farOnly = settings;
+	farOnly.nearField = false;
+	CHECK(bokehGatherPixel(twoPlane, twoPlaneDepth, width, height, 4, 4, farOnly).x
+		== Catch::Approx(1.0f));
+	BokehSettings nearOnly = settings;
+	nearOnly.farField = false;
+	CHECK(bokehGatherPixel(colour, depth, width, height, 4, 4, nearOnly).x
+		== Catch::Approx(1.0f));
+	CHECK(bokehGatherPixel(colour, depth, width, height, 0, 0, nearOnly).x
+		== Catch::Approx(0.0f));
+
+	const std::vector<glm::fvec3> image = bokehDofImage(twoPlane, twoPlaneDepth, width, height,
+		settings);
+	REQUIRE(image.size() == twoPlane.size());
+	CHECK(image[std::size_t(4) * width + 4] == nearPixel);
+	CHECK(bokehDofImage({}, {}, width, height, settings).empty());
+}
+
+TEST_CASE("Bokeh DOF pass records eight compute dispatches", "[postchain][dof][bokeh]")
+{
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	BokehSettings settings;
+	CHECK_THROWS(BokehDofPass::create(factory, 0, 16));
+	CHECK_THROWS(BokehDofPass::create(factory, 16, 0));
+	BokehDofPass pass = BokehDofPass::create(factory, 16, 16, settings);
+	REQUIRE(pass.isValid());
+	CHECK(pass.resultImage() != 0);
+	CHECK(pass.resultTarget().width() == 16);
+	CHECK(BokehDofPass::dispatchCount() == 8u);
+	CHECK(pass.settings().maxSamples == settings.maxSamples);
+	pass.record(10, 11, glm::fvec2(0.1f, 1000.0f));
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 8u);
+	CHECK(countOps(ops, Kld::Opcode::ImageBarrier) == 8u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 8u);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 15u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 8u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 8u);
+	CHECK(countOps(ops, Kld::Opcode::UpdateBufferObject) == 3u);
+	CHECK_THROWS(BokehDofPass().record(1, 2));
+	for (const char* name : { "bokeh_coc.comp", "bokeh_fill.comp", "bokeh_gather.comp",
+			"bokeh_composite.comp" }) {
+		CHECK(findEmbeddedShader(name) != nullptr);
+	}
 }
 
 

@@ -48,15 +48,17 @@ public:
 	 * @param settings AO radius/strength/bias.
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
+	 * @param destination Storage-capable output image (a render target's colour image).
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth, Kld::HandleId sceneNormal,
 		Kld::HandleId sceneAmbient, const glm::mat4& inverseViewProjection,
-		const SsaoSettings& settings, std::uint16_t width, std::uint16_t height);
+		const SsaoSettings& settings, std::uint16_t width, std::uint16_t height,
+		Kld::HandleId destination);
 
 private:
 	struct Uniforms;
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

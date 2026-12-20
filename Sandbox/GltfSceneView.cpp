@@ -2648,13 +2648,10 @@ void GltfSceneView::render()
 	// The sky sits between the clear and the opaque geometry. It has no depth test or write, so
 	// the scene's interiors cover it and only openings and the exterior reveal the cube-map.
 	if (skybox_.isValid() && skyCube_.id() != 0) {
-		// The uniform buffer is created/updated before the pass opens: Kaldi, like Vulkan,
-		// forbids resource creation inside a render pass.
+		// The skybox is a compute dispatch into the scene colour image, recorded between the
+		// clear pass and the forward draws - not inside a render pass, because compute work
+		// cannot run inside one.
 		skybox_.prepare(glm::inverse(canonicalViewProjection));
-		Lotte::Gfx::RenderPassOptions skyOptions;
-		skyOptions.clearColor = false;
-		skyOptions.clearDepth = false;
-		Lotte::Gfx::RenderPassScope skyPass = hdr_->sceneTarget().beginPass(commands, skyOptions);
 		skybox_.record(hdr_->sceneTarget(), skyCube_.id());
 	}
 

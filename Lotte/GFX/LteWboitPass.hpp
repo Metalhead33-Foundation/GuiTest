@@ -77,13 +77,15 @@ public:
 private:
 	struct Uniforms {
 		float flipV = 0.0f;
-		float padding[3] { 0.0f, 0.0f, 0.0f };
+		float targetTexelX = 0.0f;
+		float targetTexelY = 0.0f;
+		float padding = 0.0f;
 	};
 	static_assert(sizeof(Uniforms) == 16,
 			"the WBOIT block must stay one 16-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	RenderTarget accumulation_;
 	RenderTarget revealage_;

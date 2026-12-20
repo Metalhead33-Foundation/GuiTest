@@ -79,6 +79,16 @@ struct RenderTargetDescription {
 	std::uint8_t mipLevels = 1;
 	/** @brief Declare the colour image sampleable (`IMAGE_USAGE_SAMPLED`). */
 	bool sampleable = true;
+	/**
+	 * @brief Declare the colour images storage-writable (`IMAGE_USAGE_STORAGE`).
+	 *
+	 * A framebuffer effect is a compute pass, and a compute pass writes a storage image; the
+	 * result must still be readable by the next pass as a sampled texture. The flag defaults to
+	 * true so a pass can write any colour target through @ref RenderTarget::bindStorage without
+	 * per-target bookkeeping; depth images are never storage. Backends that follow Vulkan's
+	 * per-format feature tables may strip the usage for a format that cannot be a storage image.
+	 */
+	bool storage = true;
 	/** @brief Create a depth attachment. */
 	bool depth = true;
 	/** @brief Depth attachment format; ignored when @ref depth is false. */
@@ -196,6 +206,19 @@ public:
 	[[nodiscard]] RenderPassScope beginPass(CommandBuffer& commands,
 											const RenderPassOptions& options = {}) const;
 
+	/**
+	 * @brief Records `BindStorageImage` for colour attachment @p colorIndex at @p slot.
+	 * @param commands Dispatcher that receives the command.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use; `WriteOnly` for a compute destination.
+	 * @param colorIndex Which colour attachment to bind; 0 is the primary colour image.
+	 * @throws std::logic_error When the target is invalid, @p colorIndex is out of range, or the
+	 *         target was created with `storage == false`.
+	 */
+	void bindStorage(CommandBuffer& commands, std::uint32_t slot,
+			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly,
+			std::size_t colorIndex = 0) const;
+
 private:
 	RenderTargetDescription description_;
 	std::uint16_t width_ = 0;
@@ -297,6 +320,16 @@ MH_LOTTE_API void recordImageBarrier(CommandBuffer& commands, Kld::HandleId imag
 		Kld::ResourceState oldState, Kld::ResourceState newState,
 		std::uint32_t sourceStages, std::uint32_t destinationStages,
 		std::uint32_t sourceAccess, std::uint32_t destinationAccess);
+
+/**
+ * @brief Records one compute write binding (`BindStorageImage`) for an image handle.
+ * @param commands Dispatcher that receives the command.
+ * @param image Image handle; it must have been created with storage usage.
+ * @param slot Storage-image slot the shader declares.
+ * @param access Access the shader will use; `WriteOnly` for a destination.
+ */
+MH_LOTTE_API void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
+		std::uint32_t slot, Kld::StorageAccess access = Kld::StorageAccess::WriteOnly);
 
 } // namespace Gfx
 } // namespace Lotte

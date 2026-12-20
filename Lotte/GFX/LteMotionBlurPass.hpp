@@ -68,7 +68,7 @@ private:
 			"the motion-blur block must stay one 32-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	RenderTarget result_;
 	Buffer uniforms_;

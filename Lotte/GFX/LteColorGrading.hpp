@@ -139,13 +139,15 @@ public:
 
 	/** @brief True when the pipeline and the sampler exist. */
 	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
-	/** @brief The graphics pipeline handle the pass binds. */
+	/** @brief The compute pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept { return pipeline_.id(); }
 
 	/**
-	 * @brief Records one composite draw.
+	 * @brief Records one composite dispatch.
 	 * @param scene Scene target: a texture, or a render target's colour image.
 	 * @param settings Grade constants; identical settings reuse the existing buffer.
+	 * @param destination Storage-capable destination image (a render target's colour image).
+	 * @param width Destination width in pixels; @param height Destination height in pixels.
 	 * @param lut 3D texture holding the colour cube; `0` binds the pass's identity fallback.
 	 *
 	 * The cube edge is **not** a parameter: the shader reads it from the bound texture
@@ -159,7 +161,8 @@ public:
 	 * Handing a second factory in here produced resources whose owning proxies outlived their
 	 * dispatcher, which is a use-after-free the first test run found the hard way.
 	 */
-	void record(Kld::HandleId scene, const GradeSettings& settings, Kld::HandleId lut = 0);
+	void record(Kld::HandleId scene, const GradeSettings& settings, Kld::HandleId destination,
+			std::uint16_t width, std::uint16_t height, Kld::HandleId lut = 0);
 
 private:
 	struct Uniforms {
@@ -180,11 +183,13 @@ private:
 		float ditherMode = 0.0f;
 		/// @brief Unused, keeps the block 16-byte aligned for the backends.
 		float padding[2] { 0.0f, 0.0f };
+		/// @brief x/y one destination texel, z/w destination size.
+		glm::fvec4 targetRect { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 48, "the grade block must stay one 48-byte uniform block");
+	static_assert(sizeof(Uniforms) == 64, "the grade block must stay one 64-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	/// @brief Identity 3D cube bound at slot 1 when no LUT is supplied (a declared binding
 	/// must always have a descriptor, even when the shader never samples it).
@@ -196,6 +201,8 @@ private:
 	std::shared_ptr<Uniforms> uniformData_;
 	GradeSettings lastSettings_ {};
 	bool hasUniforms_ = false;
+	std::uint16_t lastWidth_ = 0;
+	std::uint16_t lastHeight_ = 0;
 	ClipSpaceConventions conventions_;
 };
 

@@ -21,10 +21,7 @@
     float4 texelSize;  // x/y one texel, z y-flip, w unused
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 struct TraceResult {
     float3 colour;
@@ -97,27 +94,34 @@ TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld
     return result;
 }
 
-float4 main(VsOutput input) : SV_Target {
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize.xy, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
     // `texelSize.z` is the y-up flag: on a y-down backend the fullscreen triangle's attribute uv
     // counts up from the bottom, so it is flipped into the top-left uv `worldAt` and `sampleUvOf`
     // expect; the texel read flips the other way round inside `sampleUvOf`.
-    const float2 entryUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 entryUv = texelSize.z > 0.5 ? uv0 : float2(uv0.x, 1.0 - uv0.y);
     const float2 entrySampleUv = sampleUvOf(entryUv);
     const float4 opaqueAtEntry = opaqueColor.SampleLevel(resolveSampler, entrySampleUv, 0);
     const float entrySurfaceDepth = surfaceDepth.SampleLevel(resolveSampler, entrySampleUv, 0);
     if (entrySurfaceDepth >= 0.999999) {
-        return float4(opaqueAtEntry.rgb, 1.0);
+        destinationImage[pixel] = float4(opaqueAtEntry.rgb, 1.0); return;
     }
     const float opaqueDepthEntry = opaqueDepth.SampleLevel(resolveSampler, entrySampleUv, 0);
     if (opaqueDepthEntry < entrySurfaceDepth) {
         // An opaque surface is in front of this transmissive fragment.
-        return float4(opaqueAtEntry.rgb, 1.0);
+        destinationImage[pixel] = float4(opaqueAtEntry.rgb, 1.0); return;
     }
     const float4 reflected = surfaceColor.SampleLevel(resolveSampler, entrySampleUv, 0);
     const float4 transmissionInfo = transmissionData.SampleLevel(resolveSampler, entrySampleUv, 0);
     const float transmission = saturate(transmissionInfo.r);
     if (transmission <= 0.001) {
-        return float4(reflected.rgb, 1.0);
+        destinationImage[pixel] = float4(reflected.rgb, 1.0); return;
     }
 
     const float3 centreWorld = worldAt(entryUv, entrySurfaceDepth);
@@ -158,5 +162,5 @@ float4 main(VsOutput input) : SV_Target {
         transmittance = pow(attenuationColour, float3(ratio, ratio, ratio));
     }
     const float3 resolved = reflected.rgb + transmission * refracted * transmittance;
-    return float4(resolved, 1.0);
+    destinationImage[pixel] = float4(resolved, 1.0);
 }

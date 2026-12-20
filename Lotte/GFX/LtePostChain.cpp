@@ -79,23 +79,6 @@ std::vector<glm::fvec3> tentUpsample(const std::vector<glm::fvec3>& source, std:
 	return result;
 }
 
-/// @brief The top-left viewport of one target, in the HAL's coordinates.
-void setTargetViewport(CommandBuffer& commands, const RenderTarget& target,
-					   const ClipSpaceConventions& conventions)
-{
-	const float height = static_cast<float>(target.height());
-	const PixelRect viewport = conventions.halRect(
-		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
-	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
-							  0.0f, 1.0f);
-}
-
-/// @brief Fullscreen triangle, from `SV_VertexID`: three vertices, no buffer.
-void recordFullscreenDraw(CommandBuffer& commands)
-{
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
-}
-
 /// @brief Half of @p value, floored at 1 - a level is never empty.
 std::uint16_t halve(std::uint16_t value) noexcept
 {
@@ -357,26 +340,30 @@ glm::fvec3 fxaaResolve(std::span<const glm::fvec3> ldr, std::uint32_t width, std
  * layout pointers stay valid while the pipelines exist.
  */
 struct BloomPass::Layout {
+	Kld::ShaderBinaryDescriptor prefilter {};
+	Kld::ShaderBinaryDescriptor downsample {};
+	Kld::ShaderBinaryDescriptor combine {};
 	std::array<Kld::SampledTextureBindingLayout, 1> single { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SampledTextureBindingLayout, 2> dual { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(BloomUniforms)),
-										  Kld::ShaderStage::Fragment },
+										  Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::ShaderBinaryDescriptor, 2> prefilter {};
-	std::array<Kld::ShaderBinaryDescriptor, 2> downsample {};
-	std::array<Kld::ShaderBinaryDescriptor, 2> combine {};
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
 	Kld::PipelineBindingLayout singleBinding {};
 	Kld::PipelineBindingLayout dualBinding {};
 };
@@ -402,33 +389,23 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	layout->singleBinding.samplerCount = 1;
 	layout->singleBinding.uniformBuffers = layout->uniformBuffers.data();
 	layout->singleBinding.uniformBufferCount = 1;
+	layout->singleBinding.storageImages = layout->images.data();
+	layout->singleBinding.storageImageCount = 1;
 	layout->dualBinding = layout->singleBinding;
 	layout->dualBinding.sampledTextures = layout->dual.data();
 	layout->dualBinding.sampledTextureCount = 2;
 
-	// One fullscreen vertex module for all three pipelines: the triangle is the same, only the
-	// fragment stage differs, and a second copy of it would be exactly the duplication `REUSE.md`
-	// refuses.
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const auto buildBinaries = [&vertex](std::array<Kld::ShaderBinaryDescriptor, 2>& target,
-										 const char* fragmentName) {
-		const EmbeddedShader& fragment = embeddedShader(fragmentName);
-		target[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-		target[1] =
-			Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
-	};
-	buildBinaries(layout->prefilter, "bloom.prefilter");
-	buildBinaries(layout->downsample, "bloom.downsample");
-	buildBinaries(layout->combine, "bloom.combine");
+	layout->prefilter = embeddedShader("bloom.prefilter").descriptor();
+	layout->downsample = embeddedShader("bloom.downsample").descriptor();
+	layout->combine = embeddedShader("bloom.combine").descriptor();
 	factory.retain(layout);
 
-	pass.prefilterPipeline_ = factory.createPipeline("LotteBloomPrefilter", layout->prefilter.data(),
-													 2, nullptr, &layout->singleBinding);
-	pass.downsamplePipeline_ =
-		factory.createPipeline("LotteBloomDownsample", layout->downsample.data(), 2, nullptr,
-							   &layout->singleBinding);
-	pass.combinePipeline_ = factory.createPipeline("LotteBloomCombine", layout->combine.data(), 2,
-												   nullptr, &layout->dualBinding);
+	pass.prefilterPipeline_ = factory.createComputePipeline("LotteBloomPrefilter",
+		&layout->prefilter, &layout->singleBinding);
+	pass.downsamplePipeline_ = factory.createComputePipeline("LotteBloomDownsample",
+		&layout->downsample, &layout->singleBinding);
+	pass.combinePipeline_ = factory.createComputePipeline("LotteBloomCombine",
+		&layout->combine, &layout->dualBinding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -455,6 +432,10 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 		block->softKnee = settings.softKnee;
 		block->padding[0] = settings.physical ? 1.0f : 0.0f;
 		block->weight = kCombineWeight;
+		block->targetRect = glm::fvec4(
+			1.0f / static_cast<float>(description.width),
+			1.0f / static_cast<float>(description.height),
+			static_cast<float>(description.width), static_cast<float>(description.height));
 		pass.bufferData_[level] = block;
 		pass.buffers_[level] = factory.createBuffer(
 			static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
@@ -473,6 +454,9 @@ BloomPass BloomPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	pass.composite_ = RenderTarget::create(factory, composite);
 	pass.compositeData_ = std::make_shared<BloomUniforms>();
 	pass.compositeData_->weight = std::clamp(settings.intensity, 0.0f, 1.0f);
+	pass.compositeData_->targetRect = glm::fvec4(1.0f / static_cast<float>(width),
+		1.0f / static_cast<float>(height), static_cast<float>(width),
+		static_cast<float>(height));
 	pass.compositeBuffer_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(BloomUniforms)), Kld::BUFFER_USAGE_UNIFORM,
 		pass.compositeData_.get(), pass.compositeData_);
@@ -496,12 +480,10 @@ void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::Hand
 	const bool combining = pipeline == 2;
 	const RenderTarget& target = combining ? upPoly_[level] : downPoly_[level];
 	CommandBuffer& commands = factory_->commands();
-	RenderPassScope pass = target.beginPass(commands);
-	setTargetViewport(commands, target,
-					  factory_->conventions());
-	const Lotte::Pipeline& handle =
+	const Lotte::ComputePipeline& handle =
 		combining ? combinePipeline_ : (pipeline == 0 ? prefilterPipeline_ : downsamplePipeline_);
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { handle.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { handle.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source0, Kld::TextureBindingType::Texture2D } } });
 	if (combining) {
@@ -515,7 +497,15 @@ void BloomPass::recordLevel(std::uint8_t level, std::uint8_t pipeline, Kld::Hand
 					{ .opBindUniformBuffer = { 0, buffers_[level].id(), 0,
 											   static_cast<std::uint32_t>(
 												   sizeof(BloomUniforms)) } } });
-	recordFullscreenDraw(commands);
+	target.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(target.width()) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(target.height()) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+					{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, target.colorImage().id(), Kld::ResourceState::ShaderWrite,
+					   Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+					   Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 Kld::HandleId BloomPass::record(Kld::HandleId scene)
@@ -543,10 +533,8 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 	// intensity, in a full-resolution target, so the tonemap sees the complete radiance image.
 	{
 		CommandBuffer& commands = factory_->commands();
-		RenderPassScope pass = composite_.beginPass(commands);
-		setTargetViewport(commands, composite_, factory_->conventions());
-		commands.push({ Kld::Opcode::BindPipeline,
-			{ .opBindPipeline = { combinePipeline_.id() } } });
+		commands.push({ Kld::Opcode::BindComputePipeline,
+			{ .opBindComputePipeline = { combinePipeline_.id() } } });
 		commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { 0, scene, Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindTexture,
@@ -556,7 +544,16 @@ Kld::HandleId BloomPass::record(Kld::HandleId scene)
 		commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 0, compositeBuffer_.id(), 0,
 				static_cast<std::uint32_t>(sizeof(BloomUniforms)) } } });
-		recordFullscreenDraw(commands);
+		composite_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+		const std::uint32_t groupsX = (std::uint32_t(composite_.width()) + 7u) / 8u;
+		const std::uint32_t groupsY = (std::uint32_t(composite_.height()) + 7u) / 8u;
+		commands.push({ Kld::Opcode::DispatchCompute,
+			{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+		recordImageBarrier(commands, composite_.colorImage().id(),
+			Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+			Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+			Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 	}
 	bloomTexture_ = composite_.colorImage().id();
 	return bloomTexture_;
@@ -566,17 +563,21 @@ namespace {
 
 /// @brief The heap block `SmaaPass`'s create command keeps pointers into until submission.
 struct AntiAliasLayout {
+	Kld::ShaderBinaryDescriptor shader {};
 	std::array<Kld::SampledTextureBindingLayout, 1> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-										   Kld::ShaderStage::Fragment },
+										   Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 0, 32, Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+										 Kld::ShaderStage::Compute, 1 },
+	} };
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -607,16 +608,15 @@ SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = 1;
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = 1;
 
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("smaa.resolve");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	layout->binaries[1] =
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	const EmbeddedShader& compute = embeddedShader("smaa.resolve");
+	layout->shader = compute.descriptor();
 	factory.retain(layout);
 
-	pass.pipeline_ = factory.createPipeline("LotteSmaaResolve", layout->binaries.data(), 2, nullptr,
-											&layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteSmaaResolve", &layout->shader,
+												&layout->binding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -632,20 +632,29 @@ SmaaPass SmaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	return pass;
 }
 
-void SmaaPass::record(Kld::HandleId source)
+void SmaaPass::record(Kld::HandleId source, Kld::HandleId destination)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SmaaPass: the pass is invalid");
 	}
 	CommandBuffer& commands = factory_->commands();
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	recordFullscreenDraw(commands);
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (width_ + 7u) / 8u;
+	const std::uint32_t groupsY = (height_ + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+					{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+					   Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+					   Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 FxaaPass::FxaaPass() = default;
@@ -663,6 +672,8 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	pass.factory_ = &factory;
 	pass.settings_ = settings;
 	pass.conventions_ = conventions;
+	pass.width_ = width;
+	pass.height_ = height;
 
 	auto layout = std::make_shared<AntiAliasLayout>();
 	layout->binding.sampledTextures = layout->textures.data();
@@ -671,16 +682,15 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = 1;
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = 1;
 
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("fxaa.resolve");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	layout->binaries[1] =
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	const EmbeddedShader& compute = embeddedShader("fxaa.resolve");
+	layout->shader = compute.descriptor();
 	factory.retain(layout);
 
-	pass.pipeline_ = factory.createPipeline("LotteFxaaResolve", layout->binaries.data(), 2, nullptr,
-											&layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteFxaaResolve", &layout->shader,
+												&layout->binding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -697,20 +707,29 @@ FxaaPass FxaaPass::create(ResourceFactory& factory, std::uint16_t width, std::ui
 	return pass;
 }
 
-void FxaaPass::record(Kld::HandleId source)
+void FxaaPass::record(Kld::HandleId source, Kld::HandleId destination)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("FxaaPass: the pass is invalid");
 	}
 	CommandBuffer& commands = factory_->commands();
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+					{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 					{ .opBindTexture = { 0, source, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 					{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 											   static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	recordFullscreenDraw(commands);
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (width_ + 7u) / 8u;
+	const std::uint32_t groupsY = (height_ + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+					{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+					   Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+					   Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+					   Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 HdrChain::HdrChain() = default;
@@ -811,6 +830,10 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		chain.dof_ = DofPass::create(factory, description.width, description.height,
 			description.dof, chain.conventions_);
 	}
+	if (description.bokehEnabled) {
+		chain.bokeh_ = BokehDofPass::create(factory, description.width, description.height,
+			description.bokeh, chain.conventions_);
+	}
 	if (description.motionBlurEnabled) {
 		chain.motionBlur_ = MotionBlurPass::create(factory, description.width, description.height,
 			description.motionBlur, chain.conventions_);
@@ -842,13 +865,10 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	Kld::HandleId sceneColour = scene_.colorImage().id();
 	if (description_.aoEnabled && ssao_.isValid() && ssaoTarget_.isValid()
 		&& inverseViewProjection != glm::mat4(1.0f)) {
-		{
-			RenderPassScope pass = ssaoTarget_.beginPass(commands);
-			setTargetViewport(commands, ssaoTarget_, conventions_);
-			ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
-				scene_.colorImage(1).id(), scene_.colorImage(2).id(), inverseViewProjection,
-				description_.ao, ssaoTarget_.width(), ssaoTarget_.height());
-		}
+		ssao_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+			scene_.colorImage(1).id(), scene_.colorImage(2).id(), inverseViewProjection,
+			description_.ao, ssaoTarget_.width(), ssaoTarget_.height(),
+			ssaoTarget_.colorImage().id());
 		sceneColour = ssaoTarget_.colorImage().id();
 	}
 
@@ -856,19 +876,15 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// colour, depth, geometric normal and the two forward MRT records and writes a separate
 	// resolved scene-colour target (a pass may not sample the image it writes).
 	if (description_.transmissionEnabled && transmission_.isValid() && transmissionTarget_.isValid()) {
-		{
-			RenderPassScope pass = transmissionTarget_.beginPass(commands);
-			setTargetViewport(commands, transmissionTarget_, conventions_);
-			transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
-				transmissionSurface_.colorImage().id(),
-				transmissionSurface_.depthImage().id(),
-				transmissionSurface_.colorImage(1).id(),
-				transmissionSurface_.colorImage(3).id(),
-				transmissionSurface_.colorImage(4).id(),
-				inverseViewProjection, cameraPosition,
-				description_.transmission, transmissionTarget_.width(),
-				transmissionTarget_.height());
-		}
+		transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
+			transmissionSurface_.colorImage().id(),
+			transmissionSurface_.depthImage().id(),
+			transmissionSurface_.colorImage(1).id(),
+			transmissionSurface_.colorImage(3).id(),
+			transmissionSurface_.colorImage(4).id(),
+			inverseViewProjection, cameraPosition,
+			description_.transmission, transmissionTarget_.width(),
+			transmissionTarget_.height(), transmissionTarget_.colorImage().id());
 		sceneColour = transmissionTarget_.colorImage().id();
 	}
 
@@ -882,12 +898,9 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// 0b2. Optional bounded fog composite. It writes a separate scene target so the pass never
 	// samples the image it writes; the fogged colour feeds TAA and bloom.
 	if (description_.fog.enabled && fog_.isValid() && fogTarget_.isValid()) {
-		{
-			RenderPassScope pass = fogTarget_.beginPass(commands);
-			setTargetViewport(commands, fogTarget_, conventions_);
-			fog_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
-				cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height());
-		}
+		fog_.record(sceneColour, scene_.depthImage().id(), inverseViewProjection,
+			cameraPosition, description_.fog, fogTarget_.width(), fogTarget_.height(),
+			fogTarget_.colorImage().id());
 		sceneColour = fogTarget_.colorImage().id();
 	}
 
@@ -902,6 +915,10 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		dof_.record(sceneColour, scene_.depthImage().id());
 		sceneColour = dof_.resultImage();
 	}
+	if (description_.bokehEnabled && bokeh_.isValid()) {
+		bokeh_.record(sceneColour, scene_.depthImage().id());
+		sceneColour = bokeh_.resultImage();
+	}
 	if (description_.motionBlurEnabled && motionBlur_.isValid() && velocityTexture != 0) {
 		motionBlur_.record(sceneColour, velocityTexture);
 		sceneColour = motionBlur_.resultImage();
@@ -913,30 +930,20 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	//    which is what `buildPlan` describes.
 	const Kld::HandleId bloom = bloom_.record(sceneColour);
 
-	// 2. Tonemap + exposure + the CLUT. The grading pass records no pass bracket of its own
-	//    (`GFX/LteColorGrading.hpp`), so the chain opens it. With no AA selected the composite
+	// 2. Tonemap + exposure + the CLUT as a compute dispatch. With no AA selected the composite
 	//    writes the caller's target directly; otherwise it writes the LDR intermediate.
 	if (description_.antialias == AntialiasMode::None) {
-		RenderPassScope pass = output.beginPass(commands);
-		setTargetViewport(commands, output, conventions_);
-		grade_.record(bloom, grade, lut);
+		grade_.record(bloom, grade, output.colorImage().id(), output.width(), output.height(),
+				lut);
 		return;
 	}
-	{
-		RenderPassScope pass = ldr_.beginPass(commands);
-		setTargetViewport(commands, ldr_, conventions_);
-		grade_.record(bloom, grade, lut);
-	}
+	grade_.record(bloom, grade, ldr_.colorImage().id(), ldr_.width(), ldr_.height(), lut);
 
-	// 3. The selected AA resolve, into the caller's target.
-	{
-		RenderPassScope pass = output.beginPass(commands);
-		setTargetViewport(commands, output, conventions_);
-		if (description_.antialias == AntialiasMode::Fxaa)
-			fxaa_.record(ldr_.colorImage().id());
-		else
-			smaa_.record(ldr_.colorImage().id());
-	}
+	// 3. The selected AA resolve, dispatched into the caller's target.
+	if (description_.antialias == AntialiasMode::Fxaa)
+		fxaa_.record(ldr_.colorImage().id(), output.colorImage().id());
+	else
+		smaa_.record(ldr_.colorImage().id(), output.colorImage().id());
 }
 
 void HdrChain::buildPlan(LinearFrameGraph& graph) const

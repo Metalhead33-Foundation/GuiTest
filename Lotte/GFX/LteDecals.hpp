@@ -123,12 +123,14 @@ private:
 		glm::mat4 inverseViewProjection { 1.0f };
 		glm::mat4 worldToDecal { 1.0f };
 		glm::fvec4 parameters { 1.0f, 0.1f, 0.0f, 0.0f };
+		/// @brief x/y one destination texel, z/w destination size.
+		glm::fvec4 targetRect { 1.0f, 1.0f, 1.0f, 1.0f };
 	};
-	static_assert(sizeof(Uniforms) == 144,
-			"the decal block must stay one 144-byte uniform block");
+	static_assert(sizeof(Uniforms) == 160,
+			"the decal block must stay one 160-byte uniform block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	RenderTarget result_;
 	Buffer uniforms_;

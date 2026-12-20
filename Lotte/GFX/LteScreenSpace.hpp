@@ -297,6 +297,108 @@ struct DofSettings {
 	return std::min(coc, std::max(settings.maxCircleOfConfusion, 0.0f));
 }
 
+/**
+ * @brief The aperture shapes the near/far bokeh gather can use.
+ *
+ * Circle is a golden-angle disc; the polygonal shapes sample crossed line sets (0/90, 45/135,
+ * and three or four lines for the hexagon, octagon and star), matching the crossed-line kernel
+ * family of AcerolaFX's bokeh blur (MIT, <https://github.com/GarrettGunnell/AcerolaFX>).
+ */
+enum class BokehShape : std::uint8_t {
+	Circle,   ///< Golden-angle disc.
+	Square,   ///< Crossed lines at 0 and 90 degrees.
+	Diamond,  ///< Crossed lines at 45 and 135 degrees.
+	Hexagon,  ///< Three crossed lines with the polygon radial profile.
+	Octagon,  ///< Four crossed lines with the polygon radial profile.
+	Star      ///< Four crossed lines with alternating long and short radii.
+};
+
+/**
+ * @brief Split near/far bokeh depth-of-field settings.
+ *
+ * The richer sibling of @ref DofSettings. One signed depth is split into disjoint near and far
+ * circle-of-confusion ramps around an in-focus band, with an aperture shape and Karis weighting.
+ * @ref DofSettings and @ref circleOfConfusion stay untouched for the bounded pass.
+ */
+struct BokehSettings {
+	/// @brief Distance in world units at the centre of the in-focus band.
+	float focusDistance = 10.0f;
+	/// @brief Half-width of the in-focus band in world units; `0` is a hard step.
+	float focusRange = 5.0f;
+	/// @brief Lens aperture; larger is blurrier.
+	float aperture = 0.02f;
+	/// @brief Focal length in world units.
+	float focalLength = 0.05f;
+	/// @brief Largest circle of confusion, in pixels.
+	float maxCircleOfConfusion = 8.0f;
+	/// @brief Per-pixel gather bound, clamped to `1..64`.
+	std::uint32_t maxSamples = 32;
+	/// @brief Aperture shape of the gather kernel.
+	BokehShape shape = BokehShape::Circle;
+	/// @brief Kernel rotation in degrees.
+	float rotationDegrees = 0.0f;
+	/// @brief Karis weight exponent on sample luminance.
+	float karisExponent = 1.0f;
+	/// @brief Karis weight bias, so a black sample still has a small weight.
+	float karisBias = 0.0f;
+	/// @brief Max-filter radius on the CoC before the gather.
+	std::uint32_t cocFillRadius = 4;
+	/// @brief Box-blur radius on the CoC after the max filter.
+	std::uint32_t cocBlurRadius = 2;
+	/// @brief Enables the near-field composite.
+	bool nearField = true;
+	/// @brief Enables the far-field composite.
+	bool farField = true;
+};
+
+/** @brief The near and far circle-of-confusion weights for one fragment. */
+struct BokehCoc {
+	float near = 0.0f; ///< Near ramp: 1 at `focus - range`, 0 at `focus`.
+	float far = 0.0f;  ///< Far ramp: 0 at `focus`, 1 at `focus + range`.
+};
+
+/**
+ * @brief Splits one view-space depth into disjoint near and far CoC ramps.
+ * @param depth View-space depth in world units.
+ * @param settings Focus distance, focus range and the lens parameters.
+ * @param skyAtInfinity When true, a non-positive or non-finite depth maps to far = 1.
+ * @return Both weights in `[0, 1]`; exactly zero at the focus plane, disjoint away from it, and a
+ *         hard step when `focusRange` is zero.
+ */
+[[nodiscard]] inline BokehCoc bokehCocSplit(float depth, const BokehSettings& settings,
+		bool skyAtInfinity = false) noexcept
+{
+	BokehCoc coc;
+	if (!std::isfinite(depth) || !(depth > 0.0f)) {
+		if (skyAtInfinity) {
+			coc.far = 1.0f;
+		}
+		return coc;
+	}
+	const float focus = std::max(settings.focusDistance, 0.0f);
+	const float range = std::max(settings.focusRange, 0.0f);
+	if (range <= 1e-6f) {
+		coc.near = depth < focus ? 1.0f : 0.0f;
+		coc.far = depth > focus ? 1.0f : 0.0f;
+		return coc;
+	}
+	coc.near = std::clamp((focus - depth) / range, 0.0f, 1.0f);
+	coc.far = std::clamp((depth - focus) / range, 0.0f, 1.0f);
+	return coc;
+}
+
+/** @brief Converts the bounded lens settings to a @ref BokehSettings with the same lens. */
+[[nodiscard]] inline BokehSettings bokehSettingsFromDof(const DofSettings& dof) noexcept
+{
+	BokehSettings bokeh;
+	bokeh.focusDistance = dof.focusDistance;
+	bokeh.aperture = dof.aperture;
+	bokeh.focalLength = dof.focalLength;
+	bokeh.maxCircleOfConfusion = dof.maxCircleOfConfusion;
+	bokeh.maxSamples = dof.maxSamples;
+	return bokeh;
+}
+
 
 /** @brief Temporal anti-aliasing parameters and the CPU reference's blend rule. */
 struct TaaSettings {
@@ -324,7 +426,7 @@ struct TaaSettings {
 }
 
 /**
- * @brief The CPU twin of `taa.frag`: clamp history, then blend it with the current colour.
+ * @brief The CPU twin of `taa.comp`: clamp history, then blend it with the current colour.
  * @param current Current frame colour.
  * @param history Previous resolved colour.
  * @param minimum Current 3x3 neighbourhood minimum.

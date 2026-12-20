@@ -214,7 +214,8 @@ TEST_CASE("Decals project into a bounded box and record their resolve", "[decals
 	pass.record(10, 11, 12, glm::mat4(1.0f), projection);
 	const std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 3u);
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
 }
 
 TEST_CASE("Detail blending preserves white and the Bézier seam records patches",

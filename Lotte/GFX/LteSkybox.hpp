@@ -23,15 +23,17 @@ namespace Lotte {
 namespace Gfx {
 
 /**
- * @brief The skybox constants, matching `skybox.frag.hlsl`'s cbuffer.
+ * @brief The skybox constants, matching `skybox.comp.hlsl`'s cbuffer.
  */
 struct SkyboxUniforms {
 	glm::mat4 inverseViewProjection { 1.0f };
 	glm::fvec4 skyParameters { 1.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief `x` atmosphere enabled, `yz` sun direction (world space), `w` reserved.
 	glm::fvec4 atmosphereParameters { 0.0f, 0.0f, 1.0f, 0.0f };
+	/// @brief x/y one destination texel, z/w destination size.
+	glm::fvec4 targetRect { 1.0f, 1.0f, 1.0f, 1.0f };
 };
-static_assert(sizeof(SkyboxUniforms) == 96, "SkyboxUniforms must match the std140 block");
+static_assert(sizeof(SkyboxUniforms) == 112, "SkyboxUniforms must match the std140 block");
 
 /** @brief Records the fullscreen cube-map skybox draw. Move-only. */
 class MH_LOTTE_API SkyboxPass {
@@ -77,7 +79,7 @@ public:
 
 private:
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Lotte::Sampler sampler_;
 	Lotte::Sampler atmosphereSampler_;
 	std::optional<Texture> atmosphereFallback_;

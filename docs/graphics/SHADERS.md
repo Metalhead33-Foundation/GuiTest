@@ -54,17 +54,27 @@ The consequences that matter when authoring a shader:
   `Xid 31`). The whole tree carried that bug until the cbuffers were moved to set 2;
   `UnitTests "[embedded]"` plus a reflection check of the embedded modules is what keeps
   them there.
-- **A fullscreen pass flips its sampled `v`.** `grade.fullscreen` writes canonical
-  (`+y` up) clip positions and is never rewritten per backend, so the attribute `uv`
-  counts up from the bottom on a y-down backend (Vulkan) and from the top on a y-up one
-  (OpenGL). The fragment stage compensates on the *texture coordinate*, not on the
-  position: the image-space post passes (`grading`, `fxaa`, `smaa`, `blur`, `wboit`,
-  `dof`, `motion_blur`, the three `bloom` passes) sample `float2(uv.x, 1 - uv.y)`; the
-  passes that reconstruct world positions from depth (`ssao`, `fog`, `transmission`,
-  `taa`, `ssr`) first turn the attribute into a top-left uv (`texelSize.z` is the y-up
-  flag, 1 on OpenGL) and sample from there; the skybox does the same with
-  `skyParameters.y`. Getting one of them wrong shows up as a vertically inverted 3D
-  frame while the 2D interface stays upright, because the GUI draws in pixel space.
+- **A framebuffer effect is a compute dispatch, not a fullscreen fragment pass.** Every effect
+  whose vertex stage only emitted the full-screen triangle is now a compute shader: `blur.comp`,
+  the three `bloom.*` stages, `grade.composite`, `smaa.resolve`, `fxaa.resolve`, `taa.comp`,
+  `dof.comp`, the four bokeh stages (`bokeh_coc.comp`, `bokeh_fill.comp`, `bokeh_gather.comp`,
+  `bokeh_composite.comp`), `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`,
+  `transmission.resolve`, `ssr.comp`, `decal.comp` and `skybox.comp`. The module writes its
+  destination through a storage image in **set 4**
+  (`[[vk::binding(0, 4)]] RWTexture2D<float4>`) and dispatches an 8 x 8 grid; there is no
+  `grade.fullscreen` vertex stage left. The old fullscreen triangle's attribute `uv` at memory
+  texel `(x, y)` was `((x + 0.5) / W, 1 - (y + 0.5) / H)` on **both** APIs (its `+y` landed on
+  the high row index on OpenGL and Vulkan alike), so each compute shader starts from that same
+  `uv0` and keeps the pass's existing flip flag (`texelSize.z` / `flipV` / `skyParameters.y`, 1
+  on the y-up backend) for the passes that unproject depth. That preserves the previous
+  per-backend picture bit for bit; getting a flag wrong still shows up as a vertically inverted
+  3D frame while the 2D interface stays upright, because the GUI draws in pixel space. A pass
+  that writes into a caller-supplied target (`ColorGradingPass`, the two AA passes, SSAO, fog,
+  transmission, SSR and the skybox) takes the storage-capable destination image as an explicit
+  `record` argument; every `RenderTarget` colour attachment is created with
+  `IMAGE_USAGE_STORAGE` (`GFX/LteRenderTarget.hpp`) so any colour target can be a dispatch
+  destination, and `recordBindStorageImage` / `RenderTarget::bindStorage` are the two seams that
+  bind it.
 - **Locations are the vertex descriptor indices.** `@location(0)` / `TEXCOORD0` map to
   the first attribute of `Kld::VertexDescriptor::descriptors`, because the GL and
   Vulkan backends address attributes by location and only the Direct3D input layout

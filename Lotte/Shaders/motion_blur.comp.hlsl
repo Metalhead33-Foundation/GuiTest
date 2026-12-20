@@ -8,13 +8,17 @@
     float4 texelSize;  // x/y one texel, z/w reserved
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
-float4 main(VsOutput input) : SV_Target {
-    const float2 uv = parameters.w > 0.5 ? float2(input.uv.x, 1.0 - input.uv.y) : input.uv;
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize.xy, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
+    const float2 uv = parameters.w > 0.5 ? float2(uv0.x, 1.0 - uv0.y) : uv0;
     float2 velocity = velocityTexture.SampleLevel(blurSampler, uv, 0).xy * parameters.x;
     float2 pixelVelocity = velocity / max(texelSize.xy, float2(1e-6, 1e-6));
     const float maxPixels = max(parameters.y, 0.0);
@@ -24,7 +28,8 @@ float4 main(VsOutput input) : SV_Target {
     }
     velocity = pixelVelocity * texelSize.xy;
     if (dot(velocity, velocity) <= 1e-10) {
-        return float4(sceneColour.SampleLevel(blurSampler, uv, 0).rgb, 1.0);
+        destinationImage[pixel] = float4(sceneColour.SampleLevel(blurSampler, uv, 0).rgb, 1.0);
+        return;
     }
     const int taps = clamp(int(parameters.z + 0.5), 1, 32);
     const float2 halfVelocity = velocity * 0.5;
@@ -35,5 +40,5 @@ float4 main(VsOutput input) : SV_Target {
             float2(0.0, 0.0), float2(1.0, 1.0));
         sum += sceneColour.SampleLevel(blurSampler, sampleUv, 0).rgb;
     }
-    return float4(sum / float(taps), 1.0);
+    destinationImage[pixel] = float4(sum / float(taps), 1.0);
 }

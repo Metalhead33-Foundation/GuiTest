@@ -102,7 +102,8 @@ TEST_CASE("The LUT fetch blends by strength and bypasses cleanly", "[grading][gf
 	CHECK(disabled.shade(glm::fvec3(0.25f, 0.5f, 0.75f), &table).y == Catch::Approx(0.5f));
 }
 
-TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx]")
+TEST_CASE("The pass records a two-texture compute pipeline and its dispatch",
+		  "[grading][gfx]")
 {
 	Lotte::CommandBuffer commands;
 	Lotte::Gfx::ResourceFactory factory(commands);
@@ -110,9 +111,9 @@ TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx
 	REQUIRE(pass.isValid());
 
 	const std::vector<Kld::GfxOp> creation = writeOps(commands);
-	const Kld::GfxOp* pipeline = findOp(creation, Kld::Opcode::CreatePipeline);
+	const Kld::GfxOp* pipeline = findOp(creation, Kld::Opcode::CreateComputePipeline);
 	REQUIRE(pipeline != nullptr);
-	const Kld::PipelineBindingLayout* layout = pipeline->opt.opCreatePipeline.bindingLayout;
+	const Kld::PipelineBindingLayout* layout = pipeline->opt.opCreateComputePipeline.bindingLayout;
 	REQUIRE(layout != nullptr);
 	REQUIRE(layout->sampledTextureCount == 2);
 	REQUIRE(layout->sampledTextures != nullptr);
@@ -120,25 +121,30 @@ TEST_CASE("The pass records a two-texture pipeline and its draw", "[grading][gfx
 	CHECK(layout->sampledTextures[1].type == Kld::TextureBindingType::Texture3D);
 	CHECK(layout->samplerCount == 1);
 	CHECK(layout->uniformBufferCount == 1);
+	CHECK(layout->storageImageCount == 1);
 	CHECK(findOp(creation, Kld::Opcode::CreateSampler) != nullptr);
 
-	// One frame: the scene at slot 0, the LUT at slot 1, one sampler, the block, three vertices.
+	// One frame: the scene at slot 0, the LUT at slot 1, one sampler, the block, one storage
+	// image and a 2 x 2 dispatch grid for the 16 x 16 destination.
 	// Recording goes through the pass's own factory, so the commands land in `commands`.
 	GradeSettings settings;
 	settings.outputSrgb = false;
 	settings.toneMap = ToneMap::Aces;
-	pass.record(Kld::HandleId(42), settings);
+	pass.record(Kld::HandleId(42), settings, Kld::HandleId(43), 16, 16);
 	const std::vector<Kld::GfxOp> recorded = writeOps(commands);
 
-	const Kld::GfxOp* pipelineBind = findOp(recorded, Kld::Opcode::BindPipeline);
+	const Kld::GfxOp* pipelineBind = findOp(recorded, Kld::Opcode::BindComputePipeline);
 	REQUIRE(pipelineBind != nullptr);
-	CHECK(pipelineBind->opt.opBindPipeline.id == pass.pipeline());
+	CHECK(pipelineBind->opt.opBindComputePipeline.id == pass.pipeline());
 	CHECK(findOp(recorded, Kld::Opcode::BindSampler) != nullptr);
 	CHECK(findOp(recorded, Kld::Opcode::BindUniformBuffer) != nullptr);
-	const Kld::GfxOp* draw = findOp(recorded, Kld::Opcode::DrawTriangles);
-	REQUIRE(draw != nullptr);
-	CHECK(draw->opt.opDrawTriangles.vertexCount == 3);
-	CHECK(draw->opt.opDrawTriangles.vertexOffset == 0);
+	const Kld::GfxOp* dispatch = findOp(recorded, Kld::Opcode::DispatchCompute);
+	REQUIRE(dispatch != nullptr);
+	CHECK(dispatch->opt.opDispatchCompute.groupCountX == 2u);
+	CHECK(dispatch->opt.opDispatchCompute.groupCountY == 2u);
+	CHECK(dispatch->opt.opDispatchCompute.groupCountZ == 1u);
+	CHECK(findOp(recorded, Kld::Opcode::BindStorageImage) != nullptr);
+	CHECK(findOp(recorded, Kld::Opcode::ImageBarrier) != nullptr);
 
 	// Slot 0 is the scene; slot 1 is always a 3D texture, even without a table.
 	const auto countTextures = [&recorded](Kld::TextureBindingType type) {

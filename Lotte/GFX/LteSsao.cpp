@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteSsao.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -11,11 +12,6 @@ namespace Lotte {
 namespace Gfx {
 
 namespace {
-
-void recordFullscreenDraw(CommandBuffer& commands)
-{
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
-}
 
 } // namespace
 
@@ -31,24 +27,27 @@ struct SsaoPass::Uniforms {
 namespace {
 
 struct Layout {
-	std::shared_ptr<Lotte::Gfx::Pipeline> shader;
+	Kld::ShaderBinaryDescriptor shader {};
 	std::array<Kld::SampledTextureBindingLayout, 4> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-									   Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-									   Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
-									   Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1,
-									   Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Compute },
 	} };
-	Kld::VertexDescriptor vertexInput {};
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
+	} };
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -65,25 +64,20 @@ SsaoPass SsaoPass::create(ResourceFactory& factory, ClipSpaceConventions convent
 	pass.factory_ = &factory;
 	pass.conventions_ = conventions;
 
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("ssao.frag");
+	const EmbeddedShader& compute = embeddedShader("ssao.comp");
 	auto layout = std::make_shared<Layout>();
-	layout->shader = std::make_shared<Lotte::Gfx::Pipeline>(
-		std::vector<ShaderBinary> { ShaderBinary(vertex.stage, vertex.wordSpan()),
-			ShaderBinary(fragment.stage, fragment.wordSpan()) },
-		std::vector<Kld::AttributeDescriptor> {}, 0);
+	layout->shader = compute.descriptor();
 	layout->binding.sampledTextures = layout->sampled.data();
 	layout->binding.sampledTextureCount = static_cast<std::uint32_t>(layout->sampled.size());
 	layout->binding.samplers = layout->samplers.data();
 	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = static_cast<std::uint32_t>(layout->uniforms.size());
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = static_cast<std::uint32_t>(layout->images.size());
 	factory.retain(layout);
-	auto descriptors = std::make_shared<std::vector<Kld::ShaderBinaryDescriptor>>(
-		layout->shader->shaderDescriptors());
-	factory.retain(descriptors);
-	pass.pipeline_ = factory.createPipeline("LotteSsaoPass", descriptors->data(),
-		static_cast<std::uint32_t>(descriptors->size()), &layout->vertexInput, &layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteSsaoPass", &layout->shader,
+		&layout->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::NEAREST,
 		Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.uniformData_ = std::make_shared<Uniforms>();
@@ -95,7 +89,8 @@ SsaoPass SsaoPass::create(ResourceFactory& factory, ClipSpaceConventions convent
 void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	Kld::HandleId sceneNormal, Kld::HandleId sceneAmbient,
 	const glm::mat4& inverseViewProjection,
-	const SsaoSettings& settings, std::uint16_t width, std::uint16_t height)
+	const SsaoSettings& settings, std::uint16_t width, std::uint16_t height,
+	Kld::HandleId destination)
 {
 	static_assert(sizeof(Uniforms) == 160,
 				  "SsaoPass uniforms must stay a 160-byte std140 block");
@@ -114,7 +109,8 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 	CommandBuffer& commands = factory_->commands();
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
@@ -127,7 +123,15 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 								  static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	recordFullscreenDraw(commands);
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(width) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(height) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+		Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 } // namespace Gfx

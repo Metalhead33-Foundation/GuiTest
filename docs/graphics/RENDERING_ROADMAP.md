@@ -302,7 +302,7 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
      specular/IOR F0, anisotropic GGX and dispersion IOR helpers.
    - `.lss` carries the same core directives plus `textureSlot` blocks; `LteGltfIO` is the only
      place that reads `KHR_materials_*` names into those fields.
-   - `GFX::TransmissionPass` and `Shaders/transmission.frag.hlsl` perform the bounded
+   - `GFX::TransmissionPass` and `Shaders/transmission.comp.hlsl` perform the bounded
      screen-space refraction/dispersion/volume resolve over scene colour, depth, normal and two
      forward MRT records; the CPU contract is `Material/LteTransmission.hpp`.
    - The complete core and extension matrix (fields, texture channels, import/reference/shader
@@ -442,9 +442,9 @@ and any further filter/bias selection remain measured work, not assumptions.
   multi-resolution variant wants exactly such a chain to test coarse neighbourhoods first, so
   the pyramid built for culling gets reused rather than duplicated.
 - **Reflections and refractions** - *Policy: screen-space only; bounded transmission/refraction
-  is placed (`GFX/LteTransmission.hpp/.cpp`, `Shaders/transmission.frag.hlsl`), planar-reflection
+  is placed (`GFX/LteTransmission.hpp/.cpp`, `Shaders/transmission.comp.hlsl`), planar-reflection
   math and a bounded screen-space reflection reference/pass are placed
-  (`GFX/LteReflection.hpp/.cpp`, `Shaders/ssr.frag.hlsl`), while the Hi-Z GPU march and a mirror
+  (`GFX/LteReflection.hpp/.cpp`, `Shaders/ssr.comp.hlsl`), while the Hi-Z GPU march and a mirror
   material consumer remain open (§10).* Reflection and
   refraction of any kind use the opaque scene colour and depth buffer; hardware ray tracing
   and full path tracing are forbidden (§8). **SSR/SSPR** marches a ray against the opaque depth
@@ -525,7 +525,7 @@ transparent fragments find an order.
 - **Hashed alpha testing** - *Hashed forward path and temporal resolve landed (§10).*
   `hashedAlpha` and `interleavedGradientNoise` are the reference, with coverage equal to alpha;
   the forward shader opts into the hash behind `[Graphics] bHashedAlpha`, and `TaaPass`
-  (`GFX/LteTaa.hpp/.cpp`, `Shaders/taa.frag.hlsl`) provides the pre-bloom history/jitter resolve
+  (`GFX/LteTaa.hpp/.cpp`, `Shaders/taa.comp.hlsl`) provides the pre-bloom history/jitter resolve
   with a 3x3 neighbourhood clamp. The weighted-blended OIT pass remains open; hashed alpha still
   wants a temporal quality tier in its caller (not every pipeline enables TAA).
 - **Weighted blended OIT** - *Seam placed (§10), and the default answer.*
@@ -615,8 +615,8 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   `[grading][grain]` pins the amplitude, animation and zero-strength bypass.
 - **Anti-aliasing** - *FXAA opt-in, plus the existing one-pass morphological resolve.* The chain
   can record `AntialiasMode::None`, `AntialiasMode::Smaa` (the original morphological pass:
-  `Gfx::SmaaPass`, `Shaders/smaa.frag.hlsl`, CPU reference `Gfx::smaaResolve`) or
-  `AntialiasMode::Fxaa` (`Gfx::FxaaPass`, `Shaders/fxaa.frag.hlsl`, CPU reference
+  `Gfx::SmaaPass`, `Shaders/smaa.comp.hlsl`, CPU reference `Gfx::smaaResolve`) or
+  `AntialiasMode::Fxaa` (`Gfx::FxaaPass`, `Shaders/fxaa.comp.hlsl`, CPU reference
   `Gfx::fxaaResolve`). FXAA is the requested cheap luma-edge filter: it compares the centre with
   its four cardinal neighbours, classifies the edge axis from the second difference and blends
   toward the stronger neighbour by `clamp01(difference / range) * maxBlend`; flat or sub-threshold
@@ -725,7 +725,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   the depth buffer.
 - **Volumetric fog and light shafts** - *Bounded fullscreen composite and CPU froxel seam landed;
   cluster-grid compute remains open.* `Gfx::FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`,
-  `Shaders/fog.frag.hlsl`) integrates extinction and the Henyey-Greenstein directional phase along
+  `Shaders/fog.comp.hlsl`) integrates extinction and the Henyey-Greenstein directional phase along
   each bounded view ray; `integrateFogSegment`, `fogTransmittance`, `henyeyGreenstein` and the
   trilinearly sampled `FroxelVolume` are the CPU reference (`[fog]`). The fog stage is optional
   and ordered before TAA in `HdrChain`. The cluster-grid compute volume that fills per-cell
@@ -1045,8 +1045,8 @@ reason.
 | SSAO family (§5.4) | `DepthNormalSource`, `PlaneDepthSource`, `computeOcclusion`, `SsaoSettings` (`GFX/LteScreenSpace.hpp`) + `Gfx::SsaoPass` (`GFX/LteSsao.hpp`) + MRT normal/ambient attachments | `[screenspace][ssao]`, `[rendertarget][mrt]` | the HBAO/SAO/GTAO variants, which replace the estimate rather than a caller |
 | reflections and refractions (§5.4) | `Material::marchScreenSpaceRefraction`, `compositeTransmission` (`LteTransmission.hpp`), `Gfx::TransmissionPass`, `Gfx::PlanarReflection`/`marchScreenSpaceReflection`/`ScreenSpaceReflectionPass` (`LteReflection.hpp`); a separate transmissive-surface MRT target and forward transmission/volume records | `[transmission]`, `[reflection]` | Hi-Z SSR/SSPR over `HierarchicalDepthBuffer` and a mirror material consumer; the pass uses a bounded screen-space march with entry-colour fallback, with no hardware ray tracing |
 | transparency (§5.6) | `TransparencyQueue`, `hashedAlpha`, `interleavedGradientNoise`, `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `resolveWeightedBlended`, `compositeWeightedBlended`, `Gfx::TaaPass` (`LteTaa.hpp`), `Gfx::WboitPass` (`LteWboitPass.hpp`); hashed alpha opt-in wired in the forward shader behind `[Graphics] bHashedAlpha` | `[transparency]`, `[transparency][wboit]`, `[forwardpass]`, `[taa]` | layered/stochastic WBOIT quality and a caller-side transparent queue run; caller temporal quality tiers |
-| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass`, optional `WboitPass`/`DofPass`/`MotionBlurPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][motionblur]` | 10-bit output (no 10-bit format enumerator; unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
-| depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes are landed |
+| HDR, tonemap, bloom, AA (§5.7) | `Gfx::HdrChain` (`GFX/LtePostChain.hpp`), ordered/blue-noise dither and film grain (`GradeSettings`, `DitherMode`), FXAA/SMAA passes, `Gfx::TaaPass` (`LteTaa.hpp`), optional `FroxelFogPass`, optional `WboitPass`/`DofPass`/`BokehDofPass`/`MotionBlurPass` | `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[fog]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | 10-bit output (no 10-bit format enumerator; unvalidated on the 8-bit device); full SMAA/prefiltered temporal quality |
+| depth of field, motion blur, grain, TAA (§5.7) | `circleOfConfusion`, `DofSettings`, `BokehSettings`, `bokehCocSplit`, `velocityOf`, `haltonJitter`, `filmGrain` (`GFX/LteScreenSpace.hpp`), `dofPixel`/`DofPass`, `bokehKernelOffsets`/`bokehFill`/`bokehGatherPixel`/`bokehDofImage`/`BokehDofPass`, `motionBlurPixel`/`MotionBlurPass` | `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][motionblur]` | production-quality bokeh/velocity reconstruction; the bounded passes and the near/far bokeh gather are landed |
 | instancing (§5.8) | `InstanceRecord`, `instanceTexels` (`GFX/LteInstancing.hpp`) | `[instancing]` | the per-instance SSBO binding and the instanced draw; the HAL's draws are already there |
 | LOD (§5.8) | `screenSpaceError`, `selectLod` (`GFX/LteInstancing.hpp`), abstract `LodChain`/`LodSelector` (`GFX/LteLod.hpp`) with hysteresis/debounce and shadow-bias hook | `[instancing][lod]` | the `.lmesh` producer side for multiple meshes per node; automatic simplifier with artist overrides |
 | 3D picking (§5.8) | `Elv::Util::Ray`, `RayHit`, `intersects`, `intersect` (`Elvavena/Util/Math/ElvRay.hpp`); Sandbox `GltfSceneView::pick` reports the nearest primitive bound hit | `[ray][picking]` | no selection outline; the pick seam is complete |
@@ -1055,11 +1055,11 @@ reason.
 | sky and environment (§5.9) | the `EnvironmentLight` seam above, `AtmosphereSettings`/`atmosphereScattering`/`AtmosphereLut` (`LteAtmosphere.hpp`), `SkyboxPass` optional atmosphere LUT term | `[ibl]`, `[ibl][prefilter]`, `[atmosphere]` | the cubemap capture/prefilter GPU upload and a full multi-scattering sky model |
 | water (§5.9) | `buildOceanSpectrum`/`inverseDftHeights`/`forwardDft` + `OceanComputePass` (`LteOcean.hpp`, HLSL `ocean.comp.hlsl`) | `[ocean]` | a production radix FFT and ocean material integration; the small forward-DFT reference and compute seam are landed |
 | particles (§5.9) | `Particle`/`ParticlePool` CPU integration, `softParticleFade`, `ParticlesPass` HLSL compute update + indirect billboard draw | `[particles]` | a production spawn/emitter system and material integration; the compute/indirect seam is landed |
-| decals, detail, Bézier (§5.10 additions) | `projectDecal`/`decalLocal`/`DecalPass` + `clipDecalToSurface`/`batchDecalFragments` + `DecalMeshPass` (`LteDecals.hpp`, `LteDecalMeshPass.hpp`, HLSL `decal.frag`, `decal_mesh.*`), `detailUv`/`blendDetail` (`LteDetail.hpp`), `TextureSlot::Detail` + `.lss` `detail "<path>" <scale> [<strength>]` + forward slot 30 on `materialSampler` + `MaterialSurfaceUniforms::detail` (`lambert.frag.hlsl`), `BezierPatch`/`evaluateBezierPatch`/`recordBezierDraw` + `BezierTopology`/`patchAt`/`bezierPatchLevel`/`tessellateBezierSurface` (`LteBezier.hpp`), `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `writeBezierTopology`/`readBezierTopology` (`LteMeshFormat.*`) | `[decals]`, `[decals][clip]`, `[decals][mesh]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`, `[detail][tessellation]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | a macro-variation layer beyond the detail map; GPU tessellation smoke captures in Sandbox |
+| decals, detail, Bézier (§5.10 additions) | `projectDecal`/`decalLocal`/`DecalPass` + `clipDecalToSurface`/`batchDecalFragments` + `DecalMeshPass` (`LteDecals.hpp`, `LteDecalMeshPass.hpp`, HLSL `decal.comp`, `decal_mesh.*`), `detailUv`/`blendDetail` (`LteDetail.hpp`), `TextureSlot::Detail` + `.lss` `detail "<path>" <scale> [<strength>]` + forward slot 30 on `materialSampler` + `MaterialSurfaceUniforms::detail` (`lambert.frag.hlsl`), `BezierPatch`/`evaluateBezierPatch`/`recordBezierDraw` + `BezierTopology`/`patchAt`/`bezierPatchLevel`/`tessellateBezierSurface` (`LteBezier.hpp`), `TessellationPass` + `bezier.{vert,hull,domain,frag}.hlsl`, `writeBezierTopology`/`readBezierTopology` (`LteMeshFormat.*`) | `[decals]`, `[decals][clip]`, `[decals][mesh]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`, `[detail][tessellation]`, `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]` | a macro-variation layer beyond the detail map; GPU tessellation smoke captures in Sandbox |
 | portals and mirrors (§5.10) | `planarReflection`/`reflectAcrossPlane`, `PortalSurface`/`PortalKind`/`PortalChildView`/`buildPortalViews`, `PortalPair`/`portalTransform`/`buildPortalPairViews`, `PortalViewTargets` (`LteReflection.hpp`), and the material consumer `isMirrorSurface`/`portalSurfaceFromMaterial` (`LtePortalConsumer.hpp`) | `[reflection][planar]`, `[reflection][ssr]`, `[portal][mirror]`, `[portal][teleport]`, `[portal][targets]`, `[portal][material]` | per-view scene culling and recording the child passes into the targets |
 | world data — lightgrid, fog volumes, sky shells (§5.9–5.10) | `LightgridField` via shared `Material::sampleTrilinearGrid` (`LteProbeGrid.hpp`), `FogVolumeScene`/`bakeFogVolume`, `SkyShell`/`sampleSkyShell` (`LteWorldData.hpp`) | `[lightgrid]`, `[fog][volume]`, `[sky][shell]` | binary asset formats, per-zone baked lighting, cloud animation textures and GPU uploads |
 | occlusion culling (§5.11) | `HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes`, `OccluderTriangle`/`rasterizeOccluderDepth`, `QueryOcclusionGate` (`GFX/LteOcclusion.hpp`); `LensFlare`/`resolveScreenFlares` (`GFX/LteFlares.hpp`); `traceHiZ`/`HiZTracePass` + `hiz_trace.comp` (`GFX/LteHiZTrace.hpp`) | `[lotte][occlusion]`, `[occlusion][flare]`, `[occlusion][hiztrace]` | GPU occluder depth pass/readback; the query-pool gate; Hi-Z usage inside SSR |
-| volumetric fog (§5.9) | `FogSettings`, `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.frag.hlsl`) | `[fog]` | cluster-grid compute froxel fill; the current composite integrates bounded view rays |
+| volumetric fog (§5.9) | `FogSettings`, `henyeyGreenstein`, `fogTransmittance`, `integrateFogSegment`, `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.comp.hlsl`) | `[fog]` | cluster-grid compute froxel fill; the current composite integrates bounded view rays |
 
 **Not on this list, on purpose.** Hardware ray tracing, mesh shaders and tessellation-as-a-feature
 are refused or deferred in §8 with the reason, and §6 records the rest of the era table. A rejected

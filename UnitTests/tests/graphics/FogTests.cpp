@@ -105,15 +105,18 @@ TEST_CASE("The fog pass records one fullscreen composite", "[fog][gfx][lotte]")
 	FroxelFogPass pass = FroxelFogPass::create(factory);
 	REQUIRE(pass.isValid());
 	const std::size_t before = writeOps(commands).size();
-	pass.record(1, 2, glm::inverse(glm::mat4(1.0f)), glm::vec3(0.0f), FogSettings {}, 32, 16);
+	pass.record(1, 2, glm::inverse(glm::mat4(1.0f)), glm::vec3(0.0f), FogSettings {}, 32, 16, 3);
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(
 		all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
-		return op.opcode == Kld::Opcode::DrawTriangles;
+		return op.opcode == Kld::Opcode::DispatchCompute;
+	}) == 1);
+	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
+		return op.opcode == Kld::Opcode::BindStorageImage;
 	}) == 1);
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
 		return op.opcode == Kld::Opcode::BindTexture;
 	}) == 2);
-	CHECK_THROWS(empty.record(1, 2, glm::mat4(1.0f), glm::vec3(0.0f), FogSettings {}, 32, 16));
+	CHECK_THROWS(empty.record(1, 2, glm::mat4(1.0f), glm::vec3(0.0f), FogSettings {}, 32, 16, 3));
 }

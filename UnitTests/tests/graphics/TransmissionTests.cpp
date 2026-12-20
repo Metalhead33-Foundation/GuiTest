@@ -112,14 +112,14 @@ TEST_CASE("The transmission pass records its five inputs and one fullscreen draw
 	Lotte::Gfx::TransmissionPass pass = Lotte::Gfx::TransmissionPass::create(factory);
 	REQUIRE(pass.isValid());
 	pass.record(1, 2, 3, 4, 5, 6, 7, glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 2.0f),
-		Lotte::Gfx::TransmissionSettings {}, 64, 32);
+		Lotte::Gfx::TransmissionSettings {}, 64, 32, 8);
 	std::vector<Kld::GfxOp> ops;
 	commands.getCommandBuffer().onWriteBuffer(
 		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
 	std::size_t textures = 0;
 	std::size_t samplers = 0;
 	std::size_t uniforms = 0;
-	std::size_t draws = 0;
+	std::size_t dispatches = 0;
 	for (const Kld::GfxOp& op : ops) {
 		if (op.opcode == Kld::Opcode::BindTexture)
 			++textures;
@@ -128,11 +128,11 @@ TEST_CASE("The transmission pass records its five inputs and one fullscreen draw
 		else if (op.opcode == Kld::Opcode::BindUniformBuffer) {
 			++uniforms;
 			CHECK(op.opt.opBindUniformBuffer.size == 176u);
-		} else if (op.opcode == Kld::Opcode::DrawTriangles)
-			++draws;
+		} else if (op.opcode == Kld::Opcode::DispatchCompute)
+			++dispatches;
 	}
 	CHECK(textures == 7u);
 	CHECK(samplers == 1u);
 	CHECK(uniforms == 1u);
-	CHECK(draws == 1u);
+	CHECK(dispatches == 1u);
 }

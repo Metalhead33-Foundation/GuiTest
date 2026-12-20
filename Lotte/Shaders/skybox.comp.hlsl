@@ -12,12 +12,10 @@
     column_major float4x4 inverseViewProjection;
     float4 skyParameters;        // x intensity, y y-up flag (1 on OpenGL, 0 on Vulkan), zw padding
     float4 atmosphereParameters; // x enabled, yzw sun direction
+    float4 targetRect;           // x/y one destination texel, z/w destination size
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float3 srgbToLinear(float3 value) {
     return float3(value.x <= 0.04045 ? value.x / 12.92 : pow((value.x + 0.055) / 1.055, 2.4),
@@ -25,12 +23,19 @@ float3 srgbToLinear(float3 value) {
                   value.z <= 0.04045 ? value.z / 12.92 : pow((value.z + 0.055) / 1.055, 2.4));
 }
 
-float4 main(VsOutput input) : SV_Target {
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(targetRect.z + 0.5, targetRect.w + 0.5);
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * targetRect.x, 1.0 - (pixel.y + 0.5) * targetRect.y);
     // The fullscreen vertex writes canonical clip space (+y up) without a backend rewrite, so the
     // attribute uv counts up from the bottom on a y-down backend. `skyParameters.y` is the y-up
     // flag: flipping into a top-left uv there keeps the view ray pointing up - without it the
     // Vulkan sky samples the cube's lower hemisphere and comes out black.
-    const float2 uv = skyParameters.y > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 uv = skyParameters.y > 0.5 ? uv0 : float2(uv0.x, 1.0 - uv0.y);
     const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     // The engine uses a zero-to-one depth range: near plane is clip z = 0, far plane z = 1.
     // `inverseViewProjection` is the canonical (un-mirrored) view-projection: the ray is built from
@@ -46,5 +51,5 @@ float4 main(VsOutput input) : SV_Target {
             float2(viewZenith, sunZenith), 0).rgb;
         colour += atmosphere;
     }
-    return float4(colour, 1.0);
+    destinationImage[pixel] = float4(colour, 1.0);
 }

@@ -245,11 +245,12 @@ public:
 	 * @param settings Step bounds and tolerances.
 	 * @param width Output width in pixels.
 	 * @param height Output height in pixels.
+	 * @param destination Storage-capable output image (a render target's colour image).
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 			Kld::HandleId sceneNormal, const glm::mat4& inverseViewProjection,
 			const glm::vec3& cameraPosition, const ReflectionSettings& settings,
-			std::uint16_t width, std::uint16_t height);
+			std::uint16_t width, std::uint16_t height, Kld::HandleId destination);
 
 private:
 	struct Uniforms {
@@ -265,7 +266,7 @@ private:
 				  "reflection uniforms must stay a 176-byte std140 block");
 
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

@@ -12,10 +12,7 @@
     float4 texelSize;  // x/y one texel, z y-flip flag
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float2 sampleUvOf(float2 topLeftUv) {
     return texelSize.z > 0.5 ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
@@ -31,15 +28,23 @@ float3 worldAt(float2 topLeftUv, float depth) {
     return world.xyz / max(world.w, 1e-6);
 }
 
-float4 main(VsOutput input) : SV_Target {
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize.xy, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
     // `texelSize.z` is the y-up flag: on a y-down backend the fullscreen triangle's attribute uv
     // counts up from the bottom, so it is flipped into the top-left uv `worldAt` and `sampleUvOf`
     // expect.
-    const float2 topLeftUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 topLeftUv = texelSize.z > 0.5 ? uv0 : float2(uv0.x, 1.0 - uv0.y);
     const float2 sampleUv = sampleUvOf(topLeftUv);
     const float3 current = currentColor.SampleLevel(taaSampler, sampleUv, 0).rgb;
     if (parameters.y > 0.5) {
-        return float4(current, 1.0);
+        destinationImage[pixel] = float4(current, 1.0);
+        return;
     }
 
     float3 minimum = current;
@@ -69,5 +74,5 @@ float4 main(VsOutput input) : SV_Target {
 
     const float3 clamped = clamp(history, minimum, maximum);
     const float weight = clamp(parameters.x, 0.0, 0.98);
-    return float4(lerp(current, clamped, weight), 1.0);
+    destinationImage[pixel] = float4(lerp(current, clamped, weight), 1.0);
 }

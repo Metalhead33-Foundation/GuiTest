@@ -93,8 +93,11 @@ TEST_CASE("A blur pass is invalid until created and refuses empty extents", "[bl
 	commands.getCommandBuffer().onWriteBuffer(
 		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
-		return op.opcode == Kld::Opcode::DrawTriangles;
+		return op.opcode == Kld::Opcode::DispatchCompute;
 	}) == 2);
+	CHECK(opCount(ops, Kld::Opcode::BindComputePipeline) == 2);
+	CHECK(opCount(ops, Kld::Opcode::BindStorageImage) == 2);
+	CHECK(opCount(ops, Kld::Opcode::ImageBarrier) == 2);
 }
 
 TEST_CASE("Dual-Kawase level extents and settings clamp", "[blur][kawase]")

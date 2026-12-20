@@ -1,6 +1,8 @@
 #include <Lotte/GFX/LteSkybox.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <array>
+#include <algorithm>
 #include <stdexcept>
 
 namespace Lotte {
@@ -9,21 +11,25 @@ namespace Gfx {
 namespace {
 
 struct Layout {
+	Kld::ShaderBinaryDescriptor shader {};
 	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::TextureCube, 1,
-						   Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-						   Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 2> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
-		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
-						  Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
+	} };
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -41,10 +47,8 @@ SkyboxPass SkyboxPass::create(ResourceFactory& factory, ClipSpaceConventions con
 	pass.conventions_ = conventions;
 
 	auto layout = std::make_shared<Layout>();
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("skybox.frag");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount };
-	layout->binaries[1] = Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount };
+	const EmbeddedShader& compute = embeddedShader("skybox.comp");
+	layout->shader = compute.descriptor();
 	layout->binding.sampledTextures = layout->sampled.data();
 	layout->binding.sampledTextureCount = static_cast<std::uint32_t>(layout->sampled.size());
 	layout->binding.samplers = layout->samplers.data();
@@ -52,10 +56,12 @@ SkyboxPass SkyboxPass::create(ResourceFactory& factory, ClipSpaceConventions con
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
 	layout->binding.uniformBufferCount =
 		static_cast<std::uint32_t>(layout->uniformBuffers.size());
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = static_cast<std::uint32_t>(layout->images.size());
 	factory.retain(layout);
 
-	pass.pipeline_ = factory.createPipeline("LotteSkybox", layout->binaries.data(),
-						2, nullptr, &layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteSkybox", &layout->shader,
+				&layout->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR_MIPMAP_LINEAR,
 					      Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.atmosphereSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
@@ -117,31 +123,15 @@ void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::Han
 		return;
 	}
 	CommandBuffer& commands = factory_->commands();
-	const float height = static_cast<float>(target.height());
-	const PixelRect viewport = conventions_.halRect(
-		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
-	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
-				  0.0f, 1.0f);
+	// The destination extent belongs to the frame, not to the pass: put it into the block the
+	// prepare() call built, so one uniform buffer serves every target size.
+	uniformData_->targetRect = glm::fvec4(1.0f / static_cast<float>(target.width()),
+		1.0f / static_cast<float>(target.height()), static_cast<float>(target.width()),
+		static_cast<float>(target.height()));
+	uniforms_.update(0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)), uniformData_.get());
 
-	// The scene pass left a material cull state behind; the fullscreen triangle is not a
-	// material and must draw with culling, depth and blending off.
-	Kld::OpSetRasterizerState raster {};
-	raster.cullMode = Kld::CullMode::NoCulling;
-	raster.frontFace = conventions_.frontFace(Kld::FrontFace::CounterClockwise);
-	raster.polygonMode = Kld::PolygonMode::Fill;
-	commands.push({ Kld::Opcode::SetRasterizerState, { .opSetRasterizerState = raster } });
-	Kld::OpSetDepthStencilState depthOff {};
-	depthOff.depthTestEnabled = false;
-	depthOff.depthWriteEnabled = false;
-	depthOff.depthCompare = Kld::CompareOp::AlwaysPass;
-	depthOff.stencilTestEnabled = false;
-	commands.push({ Kld::Opcode::SetDepthStencilState, { .opSetDepthStencilState = depthOff } });
-	Kld::OpSetBlendState blendOff {};
-	blendOff.enabled = false;
-	blendOff.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
-	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = blendOff } });
-
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { 0, cube, Kld::TextureBindingType::TextureCube } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
@@ -154,7 +144,21 @@ void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::Han
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 						   static_cast<std::uint32_t>(sizeof(SkyboxUniforms)) } } });
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
+	target.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(target.width()) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(target.height()) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	// The skybox is written before the forward pass opens a render pass on the same target:
+	// the barrier names the colour-attachment stage as well as the sampler stages so the
+	// attachment load is ordered after the compute store.
+	recordImageBarrier(commands, target.colorImage().id(), Kld::ResourceState::ShaderWrite,
+		Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER
+			| Kld::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT,
+		Kld::ACCESS_SHADER_WRITE,
+		Kld::ACCESS_SHADER_READ | Kld::ACCESS_COLOR_ATTACHMENT_READ
+			| Kld::ACCESS_COLOR_ATTACHMENT_WRITE);
 }
 
 } // namespace Gfx

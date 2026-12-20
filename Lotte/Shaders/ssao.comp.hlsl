@@ -19,10 +19,7 @@
     float4 texelSize;  // x/y one texel, z y-flip, w world-space radius
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 // Unprojects a top-left uv + depth into world space. `inverseViewProjection` is the (un-mirrored)
 // canonical view-projection (`Gfx::Camera::canonicalViewProjection`): a backend-mirrored matrix
@@ -34,17 +31,24 @@ float3 worldAt(float2 topLeftUv, float depth) {
     return world.xyz / max(world.w, 1e-6);
 }
 
-float4 main(VsOutput input) : SV_Target {
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize.xy, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
     // The fullscreen triangle writes canonical (+y up) positions, so on a y-down backend the
     // attribute uv counts up from the bottom. `texelSize.z` is the y-up flag (1 on OpenGL, 0 on
     // Vulkan): when it is clear the attribute is flipped into the top-left uv `worldAt` and the
     // neighbour offsets below assume. `sampleUv` then reads the matching texel.
-    const float2 topLeftUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 topLeftUv = texelSize.z > 0.5 ? uv0 : float2(uv0.x, 1.0 - uv0.y);
     const float2 sampleUv = texelSize.z > 0.5
         ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
     const float centreDepth = sceneDepth.SampleLevel(aoSampler, sampleUv, 0);
     if (centreDepth >= 0.999999) {
-        return float4(sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb, 1.0);
+        destinationImage[pixel] = float4(sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb, 1.0); return;
     }
     const float3 centreWorld = worldAt(topLeftUv, centreDepth);
     const float4 normalSample = sceneNormal.SampleLevel(aoSampler, sampleUv, 0);
@@ -113,5 +117,5 @@ float4 main(VsOutput input) : SV_Target {
     const float3 direct = max(colour - ambient, 0.0);
     // AO scales indirect/ambient radiance only: sunlit surfaces keep their direct highlight
     // contrast while walls, crevices and recesses under the arches darken properly.
-    return float4(direct + ambient * ao, 1.0);
+    destinationImage[pixel] = float4(direct + ambient * ao, 1.0);
 }

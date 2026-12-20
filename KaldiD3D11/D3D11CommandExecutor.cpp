@@ -1014,9 +1014,22 @@ Kld::HalStatus CommandExecutor::bufferBarrier(const Kld::OpBufferBarrier& op)
 
 Kld::HalStatus CommandExecutor::imageBarrier(const Kld::OpImageBarrier& op)
 {
-	if (image(op.image) == nullptr) {
+	TextureObject* object = image(op.image);
+	if (object == nullptr) {
 		return failInvalidHandle("image", op.image);
 	}
+	const bool touchesUav = op.oldState == Kld::ResourceState::ShaderWrite
+		|| op.oldState == Kld::ResourceState::ShaderReadWrite
+		|| op.newState == Kld::ResourceState::ShaderWrite
+		|| op.newState == Kld::ResourceState::ShaderReadWrite;
+	if (touchesUav && object->uav == nullptr) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			"the image was not created with STORAGE usage");
+	}
+	// D3D11 has no barrier API: the runtime tracks UAV, render-target and shader-resource
+	// hazards and inserts the required barrier before the next draw or dispatch. The op is
+	// validated (the image exists, and a UAV state names a storage image) and accepted, so one
+	// recorded stream runs unchanged on D3D11 and D3D12.
 	return Kld::HalOk;
 }
 

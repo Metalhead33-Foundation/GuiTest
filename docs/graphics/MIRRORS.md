@@ -10,7 +10,7 @@ a host, and whoever extends `Gfx::ForwardPass`.
 
 ## 1. Why screen space cannot answer this
 
-SSR/SSPR (`Shaders/ssr.frag.hlsl`, `marchScreenSpaceReflection`) marches a reflected ray
+SSR/SSPR (`Shaders/ssr.comp.hlsl`, `marchScreenSpaceReflection`) marches a reflected ray
 against the opaque depth buffer *on screen*. Two things are outside that buffer:
 
 - **the viewer.** A mirror facing the camera reflects the camera — the player's body, the
@@ -178,7 +178,7 @@ that belongs to whoever owns the frame budget.
 
 | Alternative | Why not |
 |---|---|
-| Screen-space reflection only (today's `ssr.frag.hlsl`) | It cannot see the viewer or anything off-screen — the case a straight mirror exists for |
+| Screen-space reflection only (today's `ssr.comp.hlsl`) | It cannot see the viewer or anything off-screen — the case a straight mirror exists for |
 | Ray tracing / path tracing | Ruled out by the roadmap §8: no hardware ray pipeline and no BVH |
 | Cube-map capture per mirror at load time | Static; a mirror that shows the viewer needs a per-frame view, and a cube per mirror is six passes instead of one |
 | A second, mirrored copy of the scene geometry | Doubles every mirror's geometry and breaks for dynamic objects; the reflected camera is one matrix |

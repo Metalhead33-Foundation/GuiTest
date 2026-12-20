@@ -1,6 +1,7 @@
 #include <Lotte/GFX/LteFroxelFog.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,11 +13,6 @@ namespace Gfx {
 namespace {
 
 constexpr float kPi = 3.141592653589793f;
-
-void recordFullscreenDraw(CommandBuffer& commands)
-{
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
-}
 
 } // namespace
 
@@ -134,21 +130,25 @@ FroxelFogPass FroxelFogPass::create(ResourceFactory& factory, ClipSpaceConventio
 	pass.factory_ = &factory;
 	pass.conventions_ = conventions;
 	struct Layout {
-		std::array<Kld::SampledTextureBindingLayout, 2> textures { {
-			Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-				Kld::ShaderStage::Fragment },
-			Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-				Kld::ShaderStage::Fragment },
-		} };
-		std::array<Kld::SamplerBindingLayout, 1> samplers { {
-			Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
-		} };
-		std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-			Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Fragment },
-		} };
-		Kld::VertexDescriptor vertexInput {};
-		Kld::PipelineBindingLayout binding {};
-	};
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 2> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
 	auto layout = std::make_shared<Layout>();
 	layout->binding.sampledTextures = layout->textures.data();
 	layout->binding.sampledTextureCount = 2;
@@ -156,15 +156,13 @@ FroxelFogPass FroxelFogPass::create(ResourceFactory& factory, ClipSpaceConventio
 	layout->binding.samplerCount = 1;
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = 1;
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("fog.frag");
-	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {
-		Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words, vertex.wordCount },
-		Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words, fragment.wordCount },
-	};
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = 1;
+	const EmbeddedShader& compute = embeddedShader("fog.comp");
+	layout->shader = compute.descriptor();
 	factory.retain(layout);
-	pass.pipeline_ = factory.createPipeline("LotteFroxelFog", binaries.data(), 2,
-		&layout->vertexInput, &layout->binding);
+	pass.pipeline_ = factory.createComputePipeline("LotteFroxelFog", &layout->shader,
+		&layout->binding);
 	pass.sampler_ =
 		factory.createSampler(Kld::SamplerFiltering::LINEAR, Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.uniformData_ = std::make_shared<Uniforms>();
@@ -175,7 +173,8 @@ FroxelFogPass FroxelFogPass::create(ResourceFactory& factory, ClipSpaceConventio
 
 void FroxelFogPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 		const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
-		const FogSettings& settings, std::uint16_t width, std::uint16_t height)
+		const FogSettings& settings, std::uint16_t width, std::uint16_t height,
+		Kld::HandleId destination)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("FroxelFogPass: the pass is invalid");
@@ -194,7 +193,8 @@ void FroxelFogPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 	CommandBuffer& commands = factory_->commands();
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
@@ -203,7 +203,15 @@ void FroxelFogPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	recordFullscreenDraw(commands);
+	recordBindStorageImage(commands, destination, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(width) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(height) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, destination, Kld::ResourceState::ShaderWrite,
+		Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 } // namespace Gfx

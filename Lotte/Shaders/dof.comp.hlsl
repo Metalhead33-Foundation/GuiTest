@@ -9,10 +9,7 @@
     float4 depthParams; // x near, y far, z/w reserved
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float circleOfConfusion(float depth) {
     if (!(depth > 0.0) || !(lens.x > 0.0)) return 0.0;
@@ -29,12 +26,22 @@ float linearDepth(float windowDepth) {
     return nearPlane * farPlane / max(farPlane - windowDepth * (farPlane - nearPlane), 1e-4);
 }
 
-float4 main(VsOutput input) : SV_Target {
-    const float2 uv = texelSize.z > 0.5 ? float2(input.uv.x, 1.0 - input.uv.y) : input.uv;
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize.xy, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
+    const float2 uv = texelSize.z > 0.5 ? float2(uv0.x, 1.0 - uv0.y) : uv0;
     const float3 centre = sceneColour.SampleLevel(dofSampler, uv, 0).rgb;
     const float depth = linearDepth(sceneDepth.SampleLevel(dofSampler, uv, 0));
     const float radius = circleOfConfusion(depth);
-    if (radius <= 1e-3) return float4(centre, 1.0);
+    if (radius <= 1e-3) {
+        destinationImage[pixel] = float4(centre, 1.0);
+        return;
+    }
     const int taps = clamp(int(texelSize.w + 0.5), 1, 32);
     const float goldenAngle = 2.39996323;
     float3 sum = centre;
@@ -47,5 +54,5 @@ float4 main(VsOutput input) : SV_Target {
         sum += sceneColour.SampleLevel(dofSampler, sampleUv, 0).rgb;
         weightSum += 1.0;
     }
-    return float4(sum / weightSum, 1.0);
+    destinationImage[pixel] = float4(sum / weightSum, 1.0);
 }

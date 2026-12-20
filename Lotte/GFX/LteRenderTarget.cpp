@@ -64,14 +64,16 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 
 	const std::uint32_t sampled =
 		description.sampleable ? std::uint32_t(Kld::IMAGE_USAGE_SAMPLED) : 0u;
+	const std::uint32_t storage =
+		description.storage ? std::uint32_t(Kld::IMAGE_USAGE_STORAGE) : 0u;
 	target.colors_.reserve(1u + description.extraColorFormats.size());
 	target.colors_.push_back(factory.createImage2D(
 		description.colorFormat, description.width, description.height, description.mipLevels,
-		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled));
+		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage));
 	for (const Kld::TextureFormat format : description.extraColorFormats) {
 		target.colors_.push_back(factory.createImage2D(
 			format, description.width, description.height, 1,
-			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled));
+			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage));
 	}
 	for (std::size_t index = 0; index < target.colors_.size(); ++index) {
 		target.attachments_->push_back(Kld::FramebufferAttachment {
@@ -149,6 +151,18 @@ RenderPassScope RenderTarget::beginPass(CommandBuffer& commands,
 	return RenderPassScope(commands);
 }
 
+void RenderTarget::bindStorage(CommandBuffer& commands, std::uint32_t slot,
+		Kld::StorageAccess access, std::size_t colorIndex) const
+{
+	if (!isValid() || colorIndex >= colors_.size()) {
+		throw std::logic_error("RenderTarget: the target or colour attachment is invalid");
+	}
+	if (!description_.storage) {
+		throw std::logic_error("RenderTarget: the target was created without storage usage");
+	}
+	recordBindStorageImage(commands, colors_[colorIndex].id(), slot, access);
+}
+
 StorageTarget::StorageTarget() = default;
 StorageTarget::~StorageTarget() = default;
 StorageTarget::StorageTarget(StorageTarget&&) noexcept = default;
@@ -194,6 +208,13 @@ void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
 	barrier.sourceAccess = sourceAccess;
 	barrier.destinationAccess = destinationAccess;
 	commands.push({ Kld::Opcode::ImageBarrier, { .opImageBarrier = barrier } });
+}
+
+void recordBindStorageImage(CommandBuffer& commands, Kld::HandleId image,
+		std::uint32_t slot, Kld::StorageAccess access)
+{
+	commands.push({ Kld::Opcode::BindStorageImage,
+		{ .opBindStorageImage = { slot, image, 0, 0, access } } });
 }
 
 } // namespace Gfx

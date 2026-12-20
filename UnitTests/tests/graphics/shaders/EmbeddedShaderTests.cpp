@@ -40,8 +40,8 @@ constexpr std::uint32_t spirvMagic = 0x07230203u;
 /**
  * @brief One module every renderer needs, and the stage it must be compiled for.
  *
- * The stage is written down rather than inferred from the name: `grade.fullscreen` is a *vertex*
- * module whose name carries no `.vert`, and inferring it made that one silently uncheckable.
+ * The stage is written down rather than inferred from the name: `smaa.resolve` is a *compute*
+ * module whose name carries no `.comp`, and inferring it made a stage silently uncheckable.
  */
 struct RequiredModule {
 	std::string_view name; ///< The name `embeddedShader()` is called with.
@@ -61,13 +61,24 @@ constexpr RequiredModule requiredModules[] = {
 	{ "lambert.frag", Kld::ShaderStage::Fragment },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
 	{ "shadow.frag", Kld::ShaderStage::Fragment },
-	// The HDR chain: one fullscreen vertex stage and the fragment stages it feeds.
-	{ "grade.fullscreen", Kld::ShaderStage::Vertex },
-	{ "grade.composite", Kld::ShaderStage::Fragment },
-	{ "bloom.prefilter", Kld::ShaderStage::Fragment },
-	{ "bloom.downsample", Kld::ShaderStage::Fragment },
-	{ "bloom.combine", Kld::ShaderStage::Fragment },
-	{ "smaa.resolve", Kld::ShaderStage::Fragment },
+	// The framebuffer effects: every fullscreen post pass is a compute stage.
+	{ "grade.composite", Kld::ShaderStage::Compute },
+	{ "bloom.prefilter", Kld::ShaderStage::Compute },
+	{ "bloom.downsample", Kld::ShaderStage::Compute },
+	{ "bloom.combine", Kld::ShaderStage::Compute },
+	{ "smaa.resolve", Kld::ShaderStage::Compute },
+	{ "fxaa.resolve", Kld::ShaderStage::Compute },
+	{ "blur.comp", Kld::ShaderStage::Compute },
+	{ "taa.comp", Kld::ShaderStage::Compute },
+	{ "dof.comp", Kld::ShaderStage::Compute },
+	{ "motion_blur.comp", Kld::ShaderStage::Compute },
+	{ "wboit.resolve", Kld::ShaderStage::Compute },
+	{ "ssao.comp", Kld::ShaderStage::Compute },
+	{ "fog.comp", Kld::ShaderStage::Compute },
+	{ "transmission.resolve", Kld::ShaderStage::Compute },
+	{ "ssr.comp", Kld::ShaderStage::Compute },
+	{ "decal.comp", Kld::ShaderStage::Compute },
+	{ "skybox.comp", Kld::ShaderStage::Compute },
 };
 
 } // namespace

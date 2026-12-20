@@ -58,13 +58,15 @@ public:
 	 * @param settings Step bounds and scale.
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
+	 * @param destination Storage-capable output image (a render target's colour image).
 	 */
 	void record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDepth,
 		Kld::HandleId surfaceColor, Kld::HandleId surfaceDepth,
 		Kld::HandleId surfaceNormal, Kld::HandleId transmissionData,
 		Kld::HandleId volumeData,
 		const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
-		const TransmissionSettings& settings, std::uint16_t width, std::uint16_t height);
+		const TransmissionSettings& settings, std::uint16_t width, std::uint16_t height,
+		Kld::HandleId destination);
 
 private:
 	struct Uniforms {
@@ -77,7 +79,7 @@ private:
 	static_assert(sizeof(Uniforms) == 176,
 				  "TransmissionPass uniforms must stay a 176-byte std140 block");
 	ResourceFactory* factory_ = nullptr;
-	Lotte::Pipeline pipeline_;
+	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

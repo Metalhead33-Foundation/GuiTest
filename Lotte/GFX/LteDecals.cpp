@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteDecals.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
@@ -10,33 +11,27 @@ namespace Lotte {
 namespace Gfx {
 namespace {
 
-void setTargetViewport(CommandBuffer& commands, const RenderTarget& target,
-		const ClipSpaceConventions& conventions)
-{
-	const float height = static_cast<float>(target.height());
-	const PixelRect viewport = conventions.halRect(
-		PixelRect { 0.0f, 0.0f, static_cast<float>(target.width()), height }, height);
-	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
-		0.0f, 1.0f);
-}
-
 struct Layout {
+	Kld::ShaderBinaryDescriptor shader {};
 	std::array<Kld::SampledTextureBindingLayout, 3> textures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
-			Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
-			Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
-			Kld::ShaderStage::Fragment },
+			Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
-		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 144, Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
 	} };
 	Kld::PipelineBindingLayout binding {};
-	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
 };
 
 } // namespace
@@ -205,14 +200,12 @@ DecalPass DecalPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	layout->binding.samplerCount = static_cast<std::uint32_t>(layout->samplers.size());
 	layout->binding.uniformBuffers = layout->uniforms.data();
 	layout->binding.uniformBufferCount = static_cast<std::uint32_t>(layout->uniforms.size());
-	const EmbeddedShader& vertex = embeddedShader("grade.fullscreen");
-	const EmbeddedShader& fragment = embeddedShader("decal.frag");
-	layout->binaries[0] = Kld::ShaderBinaryDescriptor { vertex.stage, vertex.words,
-		vertex.wordCount };
-	layout->binaries[1] = Kld::ShaderBinaryDescriptor { fragment.stage, fragment.words,
-		fragment.wordCount };
+	layout->binding.storageImages = layout->images.data();
+	layout->binding.storageImageCount = static_cast<std::uint32_t>(layout->images.size());
+	const EmbeddedShader& compute = embeddedShader("decal.comp");
+	layout->shader = compute.descriptor();
 	factory.retain(layout);
-	pass.pipeline_ = factory.createPipeline("LotteDecal", layout->binaries.data(), 2, nullptr,
+	pass.pipeline_ = factory.createComputePipeline("LotteDecal", &layout->shader,
 		&layout->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 		Kld::SamplerWrapping::CLAMP_TO_EDGE);
@@ -225,6 +218,9 @@ DecalPass DecalPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	description.sampleable = true;
 	pass.result_ = RenderTarget::create(factory, description);
 	pass.uniformData_ = std::make_shared<Uniforms>();
+	pass.uniformData_->targetRect = glm::fvec4(1.0f / static_cast<float>(width),
+		1.0f / static_cast<float>(height), static_cast<float>(width),
+		static_cast<float>(height));
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
 	return pass;
@@ -243,9 +239,8 @@ void DecalPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	uniformData_->worldToDecal = projection.worldToDecal;
 	uniformData_->parameters = glm::fvec4(opacity, fade, 0.0f, 0.0f);
 	uniforms_.update(0, static_cast<std::uint32_t>(sizeof(Uniforms)), uniformData_.get());
-	RenderPassScope scope = result_.beginPass(commands);
-	setTargetViewport(commands, result_, conventions_);
-	commands.push({ Kld::Opcode::BindPipeline, { .opBindPipeline = { pipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindComputePipeline,
+		{ .opBindComputePipeline = { pipeline_.id() } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 0, sceneColor, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
@@ -256,7 +251,15 @@ void DecalPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-	commands.push({ Kld::Opcode::DrawTriangles, { .opDrawTriangles = { 0, 3 } } });
+		result_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(result_.width()) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(result_.height()) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, result_.colorImage().id(), Kld::ResourceState::ShaderWrite,
+		Kld::ResourceState::ShaderRead, Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 } // namespace Gfx

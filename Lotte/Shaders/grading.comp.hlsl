@@ -23,12 +23,10 @@
     float ditherMode;     // 36: 0 ordered table, 1 blue-noise threshold
     float gradePadding0;  // 40
     float gradePadding1;  // 44
-};                        // 48 bytes, matching GradeSettings' uniform block
-
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
+    float4 targetRect;    // x/y one destination texel, z/w destination size (64 bytes)
 };
+
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float3 tonemapReinhard(float3 colour) {
     return colour / (1.0 + colour);
@@ -117,8 +115,15 @@ float3 filmGrain(float3 colour, int2 pixel, uint frame, float strength) {
     return saturate(colour + (noise - 0.5) * 2.0 * amount);
 }
 
-float4 main(VsOutput input) : SV_Target {
-    float2 uv = input.uv;
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(targetRect.z + 0.5, targetRect.w + 0.5);
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * targetRect.x, 1.0 - (pixel.y + 0.5) * targetRect.y);
+    float2 uv = uv0;
     if (flipV > 0.0) {
         // A y-down backend mirrors the picture; the triangle is symmetric, so the correction
         // belongs on the texture coordinate.
@@ -161,14 +166,14 @@ float4 main(VsOutput input) : SV_Target {
         colour = linearToSrgb(colour);
     }
     if (grain > 0.0) {
-        colour = filmGrain(colour, int2(input.position.xy), uint(grainFrame + 0.5), grain);
+        colour = filmGrain(colour, int2(pixel), uint(grainFrame + 0.5), grain);
     }
     if (dither > 0.5) {
         if (ditherMode > 0.5) {
-            colour = blueNoiseDither(colour, int2(input.position.xy));
+            colour = blueNoiseDither(colour, int2(pixel));
         } else {
-            colour = orderedDither(colour, int2(input.position.xy));
+            colour = orderedDither(colour, int2(pixel));
         }
     }
-    return float4(colour, 1.0);
+    destinationImage[pixel] = float4(colour, 1.0);
 }

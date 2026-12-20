@@ -273,7 +273,8 @@ TEST_CASE("The HDR chain selects FXAA or no anti-aliasing", "[fxaa][postchain]")
 	chain.resolve(grade, output);
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 8u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 8u);
 
 	HdrChainDescription plain = description;
 	plain.antialias = AntialiasMode::None;
@@ -288,7 +289,8 @@ TEST_CASE("The HDR chain selects FXAA or no anti-aliasing", "[fxaa][postchain]")
 	const std::vector<Kld::GfxOp> allPlain = writeOps(commands);
 	const std::vector<Kld::GfxOp> plainOps(
 		allPlain.begin() + static_cast<std::ptrdiff_t>(plainBefore), allPlain.end());
-	CHECK(countOps(plainOps, Kld::Opcode::DrawTriangles) == 7u);
+	CHECK(countOps(plainOps, Kld::Opcode::DrawTriangles) == 0u);
+	CHECK(countOps(plainOps, Kld::Opcode::DispatchCompute) == 7u);
 }
 
 TEST_CASE("The HDR chain inserts the temporal resolve before bloom", "[taa][postchain]")
@@ -323,8 +325,9 @@ TEST_CASE("The HDR chain inserts the temporal resolve before bloom", "[taa][post
 		viewProjection);
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
-	// One more fullscreen resolve than the default chain with the same bloom and AA settings.
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 9u);
+	// One more compute resolve than the default chain with the same bloom and AA settings.
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 9u);
 
 	// A second resolve swaps the history side and still records one full-screen pass.
 	const std::size_t secondBefore = writeOps(commands).size();
@@ -333,7 +336,8 @@ TEST_CASE("The HDR chain inserts the temporal resolve before bloom", "[taa][post
 	const std::vector<Kld::GfxOp> allSecond = writeOps(commands);
 	const std::vector<Kld::GfxOp> secondOps(
 		allSecond.begin() + static_cast<std::ptrdiff_t>(secondBefore), allSecond.end());
-	CHECK(countOps(secondOps, Kld::Opcode::DrawTriangles) == 9u);
+	CHECK(countOps(secondOps, Kld::Opcode::DrawTriangles) == 0u);
+	CHECK(countOps(secondOps, Kld::Opcode::DispatchCompute) == 9u);
 }
 
 TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
@@ -368,7 +372,8 @@ TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
 	chain.resolve(grade, output);
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 9u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 9u);
 }
 
 TEST_CASE("Lottes tonemapping, VDR quantization and the physical bloom variant have references",
@@ -447,11 +452,15 @@ TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passe
 	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
 
 	// Three downsample passes, two combines, the full-resolution scene+bloom composite, the tonemap
-	// and the resolve: eight brackets, each with exactly one fullscreen draw.
+	// and the resolve: eight compute dispatches, and no render-pass bracket anywhere in the chain.
 	const std::size_t expectedPasses = 3u + 2u + 1u + 2u;
-	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == expectedPasses);
-	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == expectedPasses);
-	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 0u);
+	CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == expectedPasses);
+	CHECK(countOps(ops, Kld::Opcode::ImageBarrier) == expectedPasses);
 	CHECK(countOps(ops, Kld::Opcode::BindSampler) == expectedPasses);
 	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == expectedPasses);
 	// The tonemap samples the bloom result, and its CLUT slot is a 3D texture even without a table.
@@ -504,5 +513,40 @@ TEST_CASE("The chain's plan is four passes in dependency order", "[postchain][fr
 	// The output is the frame's external resource, which is what makes the AA pass a cull root.
 	CHECK(graph.resources().back().name == "output");
 	CHECK(graph.resources().back().external);
+}
+
+TEST_CASE("The HDR chain inserts the bokeh gather when enabled", "[postchain][dof][bokeh]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.bloom.mipCount = 3;
+	HdrChain plain = HdrChain::create(factory, description);
+	REQUIRE(plain.isValid());
+	HdrChainDescription withBokeh = description;
+	withBokeh.bokehEnabled = true;
+	HdrChain chain = HdrChain::create(factory, withBokeh);
+	REQUIRE(chain.isValid());
+
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+	GradeSettings grade;
+	const std::size_t plainBefore = writeOps(commands).size();
+	plain.resolve(grade, output);
+	const std::vector<Kld::GfxOp> plainAll = writeOps(commands);
+	const std::size_t bokehBefore = plainAll.size();
+	chain.resolve(grade, output);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> plainOps(
+		plainAll.begin() + static_cast<std::ptrdiff_t>(plainBefore), plainAll.end());
+	const std::vector<Kld::GfxOp> bokehOps(
+		all.begin() + static_cast<std::ptrdiff_t>(bokehBefore), all.end());
+	CHECK(countOps(bokehOps, Kld::Opcode::DispatchCompute)
+		== countOps(plainOps, Kld::Opcode::DispatchCompute) + BokehDofPass::dispatchCount());
 }
 

@@ -13,10 +13,7 @@
     float4 texelSize;     // x/y one texel, z y-flip flag
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float henyeyGreenstein(float cosTheta, float anisotropy) {
     const float g = clamp(anisotropy, -0.99, 0.99);
@@ -24,11 +21,18 @@ float henyeyGreenstein(float cosTheta, float anisotropy) {
     return (1.0 - g * g) / (4.0 * 3.141592653589793 * denominator * sqrt(max(denominator, 1e-5)));
 }
 
-float4 main(VsOutput input) : SV_Target {
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize.xy, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
     // `texelSize.z` is the y-up flag: on a y-down backend the fullscreen triangle's attribute uv
     // counts up from the bottom and has to be flipped into the top-left uv the world
     // reconstruction below assumes. The texel read then flips the other way round.
-    const float2 topLeftUv = texelSize.z > 0.5 ? input.uv : float2(input.uv.x, 1.0 - input.uv.y);
+    const float2 topLeftUv = texelSize.z > 0.5 ? uv0 : float2(uv0.x, 1.0 - uv0.y);
     const float2 sampleUv = texelSize.z > 0.5
         ? float2(topLeftUv.x, 1.0 - topLeftUv.y) : topLeftUv;
     const float3 colour = sceneColour.SampleLevel(fogSampler, sampleUv, 0).rgb;
@@ -49,5 +53,5 @@ float4 main(VsOutput input) : SV_Target {
     const float3 lightDir = normalize(lightDirection.xyz);
     const float phase = henyeyGreenstein(dot(viewDirection, lightDir), parameters.y);
     const float3 inscatter = scattering.rgb * lightColour.rgb * phase * (1.0 - transmittance);
-    return float4(colour * transmittance + inscatter, 1.0);
+    destinationImage[pixel] = float4(colour * transmittance + inscatter, 1.0);
 }

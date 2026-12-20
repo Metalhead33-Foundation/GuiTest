@@ -720,7 +720,7 @@ materials. Dispersion builds on volume/IOR; volume requires a transmitting exten
 spellings, while Lotte, `.lss` and the renderer use the same core fields, feature bits and
 `MaterialSurfaceSample`/`shadeMaterial` references. The bounded screen-space translation is
 `Material/LteTransmission.hpp` (CPU reference) and `GFX/LteTransmission.hpp/.cpp` +
-`Shaders/transmission.frag.hlsl` (pass).
+`Shaders/transmission.comp.hlsl` (pass).
 
 **Ray policy for the extension set.** Hardware ray tracing (DXR, Vulkan
 `VK_KHR_ray_tracing`) and full path tracing are **forbidden** and remain refused in

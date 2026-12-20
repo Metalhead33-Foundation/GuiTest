@@ -15,19 +15,22 @@
     float weight;
     float pad0;
     float pad1;
-    float pad2; // 32 bytes, matching Gfx::BloomUniforms
+    float pad2;
+    float4 targetRect; // x/y one destination texel, z/w destination size (48 bytes)
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
-float4 main(VsOutput input) : SV_Target {
-    // v flipped, like every fullscreen pass: the final combine is also the copy of the scene that
-    // the tonemap reads, so an unflipped sample here turned the whole frame upside down on Vulkan.
-    const float2 uv = float2(input.uv.x, 1.0 - input.uv.y);
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(targetRect.z + 0.5, targetRect.w + 0.5);
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * targetRect.x, 1.0 - (pixel.y + 0.5) * targetRect.y);
+    const float2 uv = float2(uv0.x, 1.0 - uv0.y);
     const float3 current = levelTexture.SampleLevel(bloomSampler, uv, 0).rgb;
     const float3 accumulated = accumulatedTexture.SampleLevel(bloomSampler, uv, 0).rgb;
-    return float4(current * (1.0 - weight) + accumulated * weight, 1.0);
+    destinationImage[pixel] = float4(current * (1.0 - weight) + accumulated * weight, 1.0);
 }

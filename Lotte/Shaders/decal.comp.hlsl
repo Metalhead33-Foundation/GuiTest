@@ -8,15 +8,20 @@
     column_major float4x4 inverseViewProjection;
     column_major float4x4 worldToDecal;
     float4 parameters; // x opacity, y fade, z/w reserved
+    float4 targetRect; // x/y one destination texel, z/w destination size
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
-float4 main(VsOutput input) : SV_Target {
-    const float2 uv = input.uv;
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(targetRect.z + 0.5, targetRect.w + 0.5);
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * targetRect.x, 1.0 - (pixel.y + 0.5) * targetRect.y);
+    const float2 uv = uv0;
     const float3 background = sceneColour.SampleLevel(decalSampler, uv, 0).rgb;
     const float depth = sceneDepth.SampleLevel(decalSampler, uv, 0);
     const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
@@ -24,11 +29,11 @@ float4 main(VsOutput input) : SV_Target {
     const float3 worldPosition = world.xyz / max(world.w, 1e-6);
     const float3 local = mul(worldToDecal, float4(worldPosition, 1.0)).xyz;
     if (any(abs(local) > 1.0)) {
-        return float4(background, 1.0);
+        destinationImage[pixel] = float4(background, 1.0); return;
     }
     const float2 decalUv = local.xy * 0.5 + 0.5;
     const float4 decal = decalTexture.SampleLevel(decalSampler, decalUv, 0);
     const float edge = saturate((1.0 - max(abs(local.x), abs(local.y))) / max(parameters.y, 1e-4));
     const float alpha = saturate(decal.a * parameters.x * edge);
-    return float4(lerp(background, decal.rgb, alpha), 1.0);
+    destinationImage[pixel] = float4(lerp(background, decal.rgb, alpha), 1.0);
 }

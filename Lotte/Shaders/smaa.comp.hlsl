@@ -23,17 +23,21 @@
     float pad2; // 32 bytes, matching SmaaPass::Uniforms
 };
 
-struct VsOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
+[[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
 
 float luma(float3 colour) {
     return dot(colour, float3(0.2126, 0.7152, 0.0722));
 }
 
-float4 main(VsOutput input) : SV_Target {
-    float2 uv = input.uv;
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 pixel = dispatchId.xy;
+    const uint2 targetSize = uint2(round(1.0 / max(texelSize, float2(1e-6, 1e-6))));
+    if (pixel.x >= targetSize.x || pixel.y >= targetSize.y) {
+        return;
+    }
+    const float2 uv0 = float2((pixel.x + 0.5) * texelSize.x, 1.0 - (pixel.y + 0.5) * texelSize.y);
+    float2 uv = uv0;
     if (flipV > 0.0) {
         uv.y = 1.0 - uv.y;
     }
@@ -62,8 +66,9 @@ float4 main(VsOutput input) : SV_Target {
 
     const float range = maximum - minimum;
     if (range <= threshold || largest <= 0.0) {
-        return float4(centre, 1.0);
+        destinationImage[pixel] = float4(centre, 1.0);
+        return;
     }
     const float weight = clamp(largest / range, 0.0, 1.0) * clamp(maxBlend, 0.0, 0.5);
-    return float4(lerp(centre, partner, weight), 1.0);
+    destinationImage[pixel] = float4(lerp(centre, partner, weight), 1.0);
 }
