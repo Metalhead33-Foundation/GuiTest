@@ -659,9 +659,12 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 			    "a multisampled image cannot be bound as a storage image");
 	}
 	// `layered` binds every layer as one `image2DArray`; the slice form binds layer `op.layer` as
-	// an `image2D`, which is what GL's `glBindImageTexture` layer argument does.
-	glBindImageTexture(op.slot, object->name, op.mipLevel, op.layered ? GL_TRUE : GL_FALSE,
-			   op.layered ? 0u : op.layer, detail::storageAccess(op.access),
+	// an `image2D`, which is what GL's `glBindImageTexture` layer argument does. A 3D texture has
+	// no array layers: the whole volume must use `GL_TRUE` (passing `GL_FALSE` leaves only one z
+	// slice writable on GL drivers).
+	const bool layered = op.layered || object->target == GL_TEXTURE_3D;
+	glBindImageTexture(op.slot, object->name, op.mipLevel, layered ? GL_TRUE : GL_FALSE,
+			   layered ? 0u : op.layer, detail::storageAccess(op.access),
 			   object->internalFormat);
 	return Kld::HalOk;
 }

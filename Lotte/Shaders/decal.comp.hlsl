@@ -3,6 +3,7 @@
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
 [[vk::binding(2, 0)]] Texture2D<float4> decalTexture : register(t2);
 [[vk::binding(0, 1)]] SamplerState decalSampler : register(s0);
+[[vk::binding(1, 1)]] SamplerState decalMaterialSampler : register(s1);
 
 [[vk::binding(0, 2)]] cbuffer DecalConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
@@ -32,7 +33,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
         destinationImage[pixel] = float4(background, 1.0); return;
     }
     const float2 decalUv = local.xy * 0.5 + 0.5;
-    const float4 decal = decalTexture.SampleLevel(decalSampler, decalUv, 0);
+    const float4 decal = decalTexture.SampleLevel(decalMaterialSampler, decalUv, 0);
     const float edge = saturate((1.0 - max(abs(local.x), abs(local.y))) / max(parameters.y, 1e-4));
     const float alpha = saturate(decal.a * parameters.x * edge);
     destinationImage[pixel] = float4(lerp(background, decal.rgb, alpha), 1.0);

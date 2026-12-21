@@ -289,10 +289,20 @@ TEST_CASE("Decals project into a bounded box and record their resolve", "[decals
 	DecalPass pass = DecalPass::create(factory, 16, 16);
 	REQUIRE(pass.isValid());
 	pass.record(10, 11, 12, glm::mat4(1.0f), projection);
-	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::vector<Kld::GfxOp> ops = writeOps(commands);
 	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 3u);
 	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
 	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
+
+	DecalMaterialBinding material;
+	material.material = "stone";
+	material.texture = 13u;
+	material.sampler.filtering = Kld::SamplerFiltering::NEAREST;
+	pass.record(10, 11, material, glm::mat4(1.0f), projection, 0.5f, 0.2f);
+	ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 6u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 2u);
 }
 
 TEST_CASE("Detail blending preserves white and the Bézier seam records patches",

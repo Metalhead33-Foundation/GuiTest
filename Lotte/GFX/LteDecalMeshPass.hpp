@@ -7,6 +7,8 @@
  * Vertices and indices come from `DecalTriangle` lists (the output of
  * `batchDecalFragments`); the pass owns fixed-capacity vertex/index buffers updated once per
  * record, a 80-byte uniform block (view-projection + opacity) and the decal texture sampler.
+ * The material-aware overload binds each batch's resolved decal texture and sampler and sorts
+ * overlapping batches by the material's `RenderState::queue` / `queueOffset` (stable for ties).
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -68,7 +70,29 @@ public:
 			std::span<const DecalBatch> batches, Kld::HandleId decalTexture, float opacity = 1.0f,
 			const DecalDepthState& depth = {});
 
+	/**
+	 * @brief Uploads and records one draw per batch using resolved decal material bindings.
+	 * @param commands Command buffer to append to.
+	 * @param viewProjection View-projection of the current frame.
+	 * @param batches Clipped batches from `batchDecalFragments`.
+	 * @param materials Material bindings resolved by @ref bindDecalMaterials; a batch matches
+	 *        by material name, then an empty-name fallback, else the pass's white fallback.
+	 * @param opacity Uniform opacity multiplier in `[0, 1]`.
+	 * @param depth Depth state set before the draws and restored to opaque defaults after.
+	 * @return Number of indexed draws recorded.
+	 */
+	std::uint32_t record(CommandBuffer& commands, const glm::mat4& viewProjection,
+			std::span<const DecalBatch> batches,
+			std::span<const DecalMaterialBinding> materials, float opacity = 1.0f,
+			const DecalDepthState& depth = {});
+
 private:
+	std::uint32_t recordInternal(CommandBuffer& commands, const glm::mat4& viewProjection,
+			std::span<const DecalBatch> batches,
+			std::span<const DecalMaterialBinding> materials, Kld::HandleId fallbackTexture,
+			Kld::HandleId fallbackSampler, float opacity, const DecalDepthState& depth);
+	Kld::HandleId samplerHandle(const Material::SamplerDescription& description);
+
 	struct Uniforms {
 		glm::mat4 viewProjection { 1.0f };
 		glm::fvec4 parameters { 1.0f, 0.0f, 0.0f, 0.0f };
@@ -77,6 +101,8 @@ private:
 	ResourceFactory* factory_ = nullptr;
 	Lotte::Pipeline pipeline_;
 	Sampler sampler_;
+	Texture fallbackTexture_;
+	std::vector<std::pair<Material::SamplerDescription, Sampler>> materialSamplers_;
 	Buffer uniforms_;
 	Buffer vertexBuffer_;
 	Buffer indexBuffer_;

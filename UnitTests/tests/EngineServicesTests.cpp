@@ -570,6 +570,78 @@ TEST_CASE("Mesh-decals draw one indexed batch per material with the mesh shaders
 	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
 }
 
+TEST_CASE("Decal material bindings select base-colour textures and order overlaps",
+  "[decals][material][mesh]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	Material::MaterialDescription stone;
+	stone.name = "stone";
+	stone.textures[static_cast<std::size_t>(Material::TextureSlot::BaseColour)].texture = 0;
+	Material::SamplerDescription stoneSampler;
+	stoneSampler.filtering = Kld::SamplerFiltering::NEAREST;
+	stoneSampler.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	stone.samplerOverride = stoneSampler;
+	stone.state.queue = Material::RenderQueue::Overlay;
+	stone.state.queueOffset = 2;
+
+	Material::MaterialDescription metal;
+	metal.name = "metal";
+	metal.textures[static_cast<std::size_t>(Material::TextureSlot::BaseColour)].texture = 1;
+	Material::SamplerDescription metalSampler;
+	metalSampler.filtering = Kld::SamplerFiltering::LINEAR;
+	metalSampler.wrapS = Kld::SamplerWrapping::REPEAT;
+	metal.samplerOverride = metalSampler;
+	metal.state.queue = Material::RenderQueue::Overlay;
+	metal.state.queueOffset = -1;
+
+	const std::array<Material::MaterialDescription, 2> materials { stone, metal };
+	const std::array<Kld::HandleId, 2> textures { 101u, 202u };
+	const std::vector<DecalMaterialBinding> bindings = bindDecalMaterials(materials, textures);
+	REQUIRE(bindings.size() == 2u);
+	CHECK(bindings[0].material == "stone");
+	CHECK(bindings[0].texture == 101u);
+	CHECK(bindings[0].sampler == stoneSampler);
+	CHECK(bindings[0].queue == Material::RenderQueue::Overlay);
+	CHECK(bindings[0].queueOffset == 2);
+	CHECK(bindings[1].material == "metal");
+	CHECK(bindings[1].texture == 202u);
+	CHECK(bindings[1].sampler == metalSampler);
+	CHECK(bindings[1].queueOffset == -1);
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	DecalMeshPass pass = DecalMeshPass::create(factory);
+	REQUIRE(pass.isValid());
+	DecalTriangle triangle;
+	triangle.b = glm::vec3(1.0f, 0.0f, 0.0f);
+	triangle.c = glm::vec3(0.0f, 0.0f, 1.0f);
+	DecalBatch stoneBatch;
+	stoneBatch.material = "stone";
+	stoneBatch.triangles.push_back(triangle);
+	DecalBatch metalBatch;
+	metalBatch.material = "metal";
+	metalBatch.triangles.push_back(triangle);
+	const std::array<DecalBatch, 2> batches { stoneBatch, metalBatch };
+	CHECK(pass.record(commands, glm::mat4(1.0f), batches, bindings, 0.75f) == 2u);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::vector<Kld::HandleId> boundTextures;
+	std::vector<Kld::HandleId> boundSamplers;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindTexture)
+			boundTextures.push_back(op.opt.opBindTexture.texture);
+		if (op.opcode == Kld::Opcode::BindSampler)
+			boundSamplers.push_back(op.opt.opBindSampler.sampler);
+	}
+	// The metal batch has the lower material queue offset, so it draws first.
+	REQUIRE(boundTextures.size() == 2u);
+	CHECK(boundTextures[0] == 202u);
+	CHECK(boundTextures[1] == 101u);
+	CHECK(boundSamplers.size() == 2u);
+	CHECK(boundSamplers[0] != boundSamplers[1]);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
+}
+
 TEST_CASE("Portal pairs teleport the view and own per-depth targets", "[portal][teleport][targets]")
 {
 	using namespace Lotte;

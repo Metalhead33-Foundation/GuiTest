@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 21 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 22 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -64,6 +64,13 @@ view, GL records storage usage, D3D11 creates a `TEXTURE3D` UAV, D3D12 emits a
 `D3D12_UAV_DIMENSION_TEXTURE3D` descriptor). `FroxelFogPass` now fills a cluster-grid 3D storage
 volume in `fog.fill` and integrates the bounded view ray through it in `fog.comp`, with
 `integrateFroxelVolume` as the CPU reference (`[fog]`, `[rendertarget][volume]`).
+**Revision 22** closes the decal material-binding item: `bindDecalMaterials`/`DecalMaterialBinding`
+resolve each decal material's `TextureSlot::BaseColour` GPU handle and `Material::samplerFor`
+sampler; `DecalMeshPass` binds those per batch, caching distinct samplers and ordering
+overlapping batches by `RenderState::queue`/`queueOffset`, and `DecalPass` has a material-aware
+overload with a second decal sampler (`[decals][material]`, `[decals][mesh]`).
+The macro-variation layer (`TextureSlot::Macro`, `lambert.frag` slot 31) was already landed in
+the detail work.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -1289,6 +1296,7 @@ comparison is §9's proof 3 and waits for decision 4 above.
 | `Gfx::SmaaPass` | Records the three-pass SMAA 1x resolve (edge, weights, blend) with the embedded AreaTex/SearchTex textures and two `RGBA8U` intermediates; the caller brackets the final blend into its destination just like the other post passes | `UnitTests '[postchain]'` |
 | `Gfx::IblPrefilterPass` | Records the GPU irradiance/prefilter/BRDF dispatches into six-layer `RGBA16F` `StorageTextureArray`s and a 2D `StorageTarget`; `ForwardPass` binds the arrays at slots 12/13 through `setEnvironmentIbl` | `UnitTests '[ibl][prefilter]'`, `UnitTests '[forwardpass]'` |
 | `Gfx::FroxelFogPass` / `StorageTexture3D` | Fills a cluster-grid `RGBA16F` 3D storage volume in `fog.fill`, then samples it in the bounded-view-ray `fog.comp` composite | `UnitTests '[fog]'`, `UnitTests '[rendertarget][volume]'` |
+| `bindDecalMaterials` / `DecalMeshPass` | Resolves each decal material's `BaseColour` GPU handle and sampler, binds them per batch, and orders overlapping batches by `RenderState::queue`/`queueOffset` | `UnitTests '[decals][material]'`, `UnitTests '[decals][mesh]'` |
 | `Gfx::HdrChain` | The `RGBA16F` scene target, the `RGBA8U` intermediate, and `resolve()` = bloom -> tonemap + CLUT -> AA; `buildPlan()` describes the four passes (`scene`, `bloom`, `tonemap`, `smaa`) to a `LinearFrameGraph` | `UnitTests '[postchain][framegraph]'` |
 
 **What steps 4 and 5 deliberately do not own**: a skinned shadow caster (the palette binding in
@@ -1357,12 +1365,11 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 2 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 3 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 4 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 5 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 6 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 2 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 3 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 4 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 5 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming

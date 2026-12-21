@@ -2,13 +2,24 @@
 #define LTEDECALS_HPP
 /**
  * @file LteDecals.hpp
- * @brief Projected decal seam: CPU local-space projection and the bounded decal pass.
+ * @brief Projected decal seam: CPU local-space projection, material bindings and the bounded
+ *        decal pass.
+ *
+ * @section lte_decal_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | a decal material's texture slot and sampler | `Material::TextureSlot::BaseColour`, `Material::samplerFor`, `Material::MaterialDescription` (`Material/LteMaterialModel.hpp`) | a second decal material record |
+ * | ordering overlapping decals | `Material::RenderState::queue` / `queueOffset` | a second priority enum |
+ * | GPU texture/sampler lifetime | `ResourceFactory::createSampler`, `Kld::HandleId` | a second sampler cache in the CPU resolver |
+ * | the projected clip and batch representation | `DecalSurfaceTriangle`, `DecalFragment`, `DecalBatch`, `clipDecalToSurface`, `batchDecalFragments` | a second decal geometry path |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -77,6 +88,38 @@ struct DecalBatch {
 };
 
 /**
+ * @brief GPU material binding resolved for one decal material.
+ *
+ * The texture is the material's `TextureSlot::BaseColour` GPU handle (the decal atlas/albedo),
+ * the sampler is resolved by `Material::samplerFor`, and the queue fields come from the
+ * material's `RenderState`. The mesh-decal pass uses the queue and offset to order overlapping
+ * batches; equal entries keep first-seen order.
+ */
+struct DecalMaterialBinding {
+	/** @brief Material name matching @ref DecalBatch::material. */
+	std::string material;
+	/** @brief Base-colour texture handle; zero selects the pass's white fallback. */
+	Kld::HandleId texture = 0;
+	/** @brief Sampler resolved from the material's base-colour binding. */
+	Material::SamplerDescription sampler = Material::defaultSampler;
+	/** @brief Material render queue (decals normally use `Overlay`). */
+	Material::RenderQueue queue = Material::RenderQueue::Overlay;
+	/** @brief Signed ordering bias inside @ref queue, from `RenderState::queueOffset`. */
+	std::int16_t queueOffset = 0;
+};
+
+/**
+ * @brief Resolves decal material bindings from material descriptions and GPU texture handles.
+ * @param materials Material descriptions in scene order.
+ * @param baseColourTextures Parallel GPU handles for each material's `BaseColour` slot; a
+ *        missing entry resolves to zero (the pass fallback).
+ * @return One binding per material, in input order.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<DecalMaterialBinding> bindDecalMaterials(
+		std::span<const Material::MaterialDescription> materials,
+		std::span<const Kld::HandleId> baseColourTextures);
+
+/**
  * @brief Clips one surface triangle against the decal box and fans the result.
  * @param projection Bounded decal volume from @ref projectDecal.
  * @param surface Triangle to clip, with its normal, no-marks flag and material.
@@ -118,7 +161,26 @@ public:
 			Kld::HandleId decalTexture, const glm::mat4& inverseViewProjection,
 			const DecalProjection& projection, float opacity = 1.0f, float fade = 0.1f);
 
+	/**
+	 * @brief Records one projected decal using a resolved decal material binding.
+	 * @param sceneColor Scene radiance image.
+	 * @param sceneDepth Scene depth attachment.
+	 * @param material Binding from @ref bindDecalMaterials; its base-colour handle selects the
+	 *        decal texture and its sampler selects `decalMaterialSampler`.
+	 * @param inverseViewProjection Inverse frame view-projection.
+	 * @param projection Bounded decal volume.
+	 * @param opacity, fade Blend opacity and edge fade as in the texture overload.
+	 */
+	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
+			const DecalMaterialBinding& material, const glm::mat4& inverseViewProjection,
+			const DecalProjection& projection, float opacity = 1.0f, float fade = 0.1f);
+
 private:
+	void recordInternal(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
+			Kld::HandleId decalTexture, Kld::HandleId decalSampler,
+			const glm::mat4& inverseViewProjection, const DecalProjection& projection,
+			float opacity, float fade);
+	Kld::HandleId samplerHandle(const Material::SamplerDescription& description);
 	struct Uniforms {
 		glm::mat4 inverseViewProjection { 1.0f };
 		glm::mat4 worldToDecal { 1.0f };
@@ -132,6 +194,8 @@ private:
 	ResourceFactory* factory_ = nullptr;
 	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
+	Texture fallbackTexture_;
+	std::vector<std::pair<Material::SamplerDescription, Sampler>> materialSamplers_;
 	RenderTarget result_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

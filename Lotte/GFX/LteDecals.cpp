@@ -21,8 +21,9 @@ struct Layout {
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+	std::array<Kld::SamplerBindingLayout, 2> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
 		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Compute },
@@ -180,6 +181,25 @@ std::vector<DecalBatch> batchDecalFragments(std::span<const DecalFragment> fragm
 	return batches;
 }
 
+std::vector<DecalMaterialBinding> bindDecalMaterials(
+		std::span<const Material::MaterialDescription> materials,
+		std::span<const Kld::HandleId> baseColourTextures)
+{
+	std::vector<DecalMaterialBinding> bindings;
+	bindings.reserve(materials.size());
+	for (std::size_t index = 0; index < materials.size(); ++index) {
+		const Material::MaterialDescription& material = materials[index];
+		DecalMaterialBinding binding;
+		binding.material = material.name;
+		binding.texture = index < baseColourTextures.size() ? baseColourTextures[index] : 0u;
+		binding.sampler = Material::samplerFor(material, Material::TextureSlot::BaseColour);
+		binding.queue = material.state.queue;
+		binding.queueOffset = material.state.queueOffset;
+		bindings.push_back(std::move(binding));
+	}
+	return bindings;
+}
+
 DecalPass::DecalPass() = default;
 DecalPass::~DecalPass() = default;
 DecalPass::DecalPass(DecalPass&&) noexcept = default;
@@ -209,6 +229,9 @@ DecalPass DecalPass::create(ResourceFactory& factory, std::uint16_t width, std::
 		&layout->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 		Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	static const std::array<std::uint8_t, 4> white { 255u, 255u, 255u, 255u };
+	pass.fallbackTexture_ = factory.createTexture2D(Kld::TextureFormat::RGBA8U, 1, 1,
+		white.data());
 	RenderTargetDescription description;
 	description.width = width;
 	description.height = height;
@@ -226,9 +249,40 @@ DecalPass DecalPass::create(ResourceFactory& factory, std::uint16_t width, std::
 	return pass;
 }
 
+Kld::HandleId DecalPass::samplerHandle(const Material::SamplerDescription& description)
+{
+	for (const auto& entry : materialSamplers_) {
+		if (entry.first == description)
+			return entry.second.id();
+	}
+	Sampler sampler = factory_->createSampler(description);
+	const Kld::HandleId handle = sampler.id();
+	materialSamplers_.emplace_back(description, std::move(sampler));
+	return handle;
+}
+
 void DecalPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 		Kld::HandleId decalTexture, const glm::mat4& inverseViewProjection,
 		const DecalProjection& projection, float opacity, float fade)
+{
+	recordInternal(sceneColor, sceneDepth, decalTexture, sampler_.id(), inverseViewProjection,
+		projection, opacity, fade);
+}
+
+void DecalPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
+		const DecalMaterialBinding& material, const glm::mat4& inverseViewProjection,
+		const DecalProjection& projection, float opacity, float fade)
+{
+	const Kld::HandleId texture = material.texture != 0u ? material.texture
+		: fallbackTexture_.id();
+	recordInternal(sceneColor, sceneDepth, texture, samplerHandle(material.sampler),
+		inverseViewProjection, projection, opacity, fade);
+}
+
+void DecalPass::recordInternal(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
+		Kld::HandleId decalTexture, Kld::HandleId decalSampler,
+		const glm::mat4& inverseViewProjection, const DecalProjection& projection,
+		float opacity, float fade)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("DecalPass: the pass is invalid");
@@ -248,10 +302,11 @@ void DecalPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 2, decalTexture, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 1, decalSampler } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
-		result_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+	result_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
 	const std::uint32_t groupsX = (std::uint32_t(result_.width()) + 7u) / 8u;
 	const std::uint32_t groupsY = (std::uint32_t(result_.height()) + 7u) / 8u;
 	commands.push({ Kld::Opcode::DispatchCompute,

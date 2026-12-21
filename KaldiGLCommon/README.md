@@ -284,6 +284,9 @@ of the six bitwise operations have no ES enum.
   texture unit. `spirvSamplerUnits` records the set-1 sampler binding -> merged texture unit
   pairs, and `bindSampler` uses that map so `OpBindSampler(slot)` attaches the sampler object to
   every unit that samples through that binding (Vulkan and D3D bind the set-1 slot directly).
+`BindStorageImage` on a 3D texture binds the whole volume with `layered = GL_TRUE`; passing
+`GL_FALSE` leaves only slice 0 writable on GL drivers, so the pass uses the layer flag for
+`GL_TEXTURE_3D` regardless of the array-slice flag.
 - **OpenGL ES has no SPIR-V loader at all**, so `GlSpirvShader` is permanent for that
   dialect rather than temporary.
 - **Rendering is not covered by the automated suite.** `UnitTests` checks the recorded
