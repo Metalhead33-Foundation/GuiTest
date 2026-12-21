@@ -281,6 +281,11 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 													  Material::SurfaceFlag::Mirror)
 		|| Material::hasSurfaceFlag(material.surfaceFlags, Material::SurfaceFlag::Portal);
 	values.portal = glm::fvec4(portalSurface ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+	values.parallax = glm::fvec4(material.parallaxSilhouetteClip ? 1.0f : 0.0f,
+		material.parallaxCurvedHorizon ? 1.0f : 0.0f,
+		std::clamp(material.parallaxSelfShadow, 0.0f, 1.0f),
+		float(std::clamp<std::uint32_t>(material.parallaxSteps, 1u, 64u)));
+	values.curvature = glm::fvec4(material.parallaxCurvature, 0.0f, 0.0f);
 	for (std::size_t slot = 0; slot < Material::MaterialUniformSlotCount; ++slot) {
 		const Material::TextureBinding& binding = material.textures[slot];
 		float scaleX = 1.0f;

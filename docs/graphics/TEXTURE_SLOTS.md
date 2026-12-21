@@ -245,7 +245,7 @@ saving is bounded by the number of bucket classes, not by the map count.
 ### 6.4 What it costs
 
 - **An index block.** One integer per material slot: 21 × 4 bytes (96 bytes padded) added to
-  `MaterialSurfaceUniforms` (848 today) or a small block of its own, re-uploaded per draw like
+  `MaterialSurfaceUniforms` (880 today) or a small block of its own, re-uploaded per draw like
   the rest of the surface block.
 - **An array planner.** The work moves from the author to the upload: group maps by (format,
   resolution, sampler), allocate arrays, upload slices (`OpUpdateTexture2DArray`), and manage
@@ -337,7 +337,7 @@ What it costs — this is where the graph path currently stands:
 | Expressing the BRDF as a graph | the model has six node kinds (`Output`, `Constant`, `Time`, `Add`, `Multiply`, `TextureSample`), no control flow, no mutable state, no descriptor assignment and no coercion beyond `Colour`↔`Vec4`; the nine lobes, the shadow lookups and the clustered light loop of `lambert.frag.hlsl` would all have to be node kinds or library subgraphs |
 | A per-variant reference | `[shading]` pins *one* transcription of the BRDF against the CPU model; a graph turns that into a reference per node kind plus a graph-level check |
 | Pipelines, translations and caches | one pipeline per (variant, attachment set, state) created on first use; GL/GLES translate to GLSL per cache miss; Direct3D translates to HLSL and then *compiles* it to DXBC/DXIL per pipeline, with no bytecode cache |
-| The material model | every glTF/`.lss` material maps to a variant key *and*, eventually, to a graph: the factor block (`MaterialSurfaceUniforms`, 848 bytes, 20 uv rows) would need a graph-side model too |
+| The material model | every glTF/`.lss` material maps to a variant key *and*, eventually, to a graph: the factor block (`MaterialSurfaceUniforms`, 880 bytes, 20 uv rows) would need a graph-side model too |
 
 ### 7.3 C: the hybrid (recommended)
 

@@ -207,6 +207,16 @@ struct SurfaceScript {
 	float scatterAnisotropy = 0.0f;
 	/// @brief Parallax/displacement height scale; `0` is flat.
 	float heightScale = 0.0f;
+	/// @brief SPOM silhouette clipping switch.
+	bool parallaxSilhouetteClip = false;
+	/// @brief SPOM curved-surface horizon clipping switch.
+	bool parallaxCurvedHorizon = false;
+	/// @brief SPOM per-axis curvature for curved-surface horizon clipping.
+	glm::vec2 parallaxCurvature { 0.0f, 0.0f };
+	/// @brief SPOM light-side self-shadow strength in `[0, 1]`.
+	float parallaxSelfShadow = 0.0f;
+	/// @brief SPOM march iteration count (`1..64`).
+	std::uint32_t parallaxSteps = 16;
 	/// @brief Detail layer strength in `[0, 1]`; `0` disables the layer.
 	float detailStrength = 0.5f;
 	/// @brief Detail layer tiling multiplier, relative to the base UVs; positive.

@@ -773,6 +773,16 @@ struct MaterialDescription {
 	/// scale applied in tangent-space metres. `Material::parallaxOffset` is the reference that uses
 	/// it, so a shader binding the map has a formula rather than an invention.
 	float heightScale = 0.0f;
+	/// @brief SPOM silhouette clipping: discard fragments whose marched UV leaves the face.
+	bool parallaxSilhouetteClip = false;
+	/// @brief SPOM curved-surface horizon clipping switch.
+	bool parallaxCurvedHorizon = false;
+	/// @brief Per-axis height-field curvature for curved-surface horizon clipping.
+	glm::vec2 parallaxCurvature { 0.0f, 0.0f };
+	/// @brief SPOM light-side horizon self-shadow strength in `[0, 1]`.
+	float parallaxSelfShadow = 0.0f;
+	/// @brief Bounded SPOM march iterations (`1..64`).
+	std::uint32_t parallaxSteps = 16;
 	/// @brief Clearcoat layer weight; `0` is no layer.
 	float clearcoatFactor = 0.0f;
 	/// @brief Perceptual roughness of the clearcoat layer; `0` is the smoothest allowed.

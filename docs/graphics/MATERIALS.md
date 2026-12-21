@@ -464,11 +464,15 @@ textures/pbr/rusted_metal
 - The scalar lines are the core metallic-roughness properties: `baseColour` (RGB, optional
   A), `metallic`, `roughness`, `emissive`, `emissiveStrength`, `normalScale`,
   `occlusionStrength`.
-- `parallax 0.02` is the height scale in tangent-space metres. When it is non-zero the
-  forward shader runs a bounded parallax-occlusion march on `TextureSlot::HeightMap` and
-  shifts the base UV (and everything sampled with it) before shading; with no height map
-  bound, the height is zero and the UV is untouched. That is why the example binds the
-  height map slot.
+- `parallax 0.02` is the height scale in tangent-space metres; optional trailing switches are
+  `steps <n>`, `selfShadow <strength>`, `curvature <x> <y>`, `silhouette` and `curved`. When
+  the scale is non-zero the forward shader runs a bounded SPOM march on `TextureSlot::HeightMap` and shifts the base UV
+  (and everything sampled with it) before shading; with no height map bound, the height is zero
+  and the UV is untouched. `MaterialDescription` also carries the SPOM extras:
+  `parallaxSilhouetteClip`, `parallaxCurvedHorizon` + `parallaxCurvature`,
+  `parallaxSelfShadow` and `parallaxSteps`; the shader discards clipped fragments,
+  self-shadows the direct term and writes the marched hit depth through `SV_Depth`. That is why
+  the example binds the height map slot.
 - `detail "textures/pbr/rust_detail.png" 8 0.6` fills `TextureSlot::Detail` and sets the
   tiling multiplier (8) and the strength (0.6). `macro ... 0.25 0.4` does the same for the
   low-frequency `TextureSlot::Macro`. Both are multipliers over the base colour, white being

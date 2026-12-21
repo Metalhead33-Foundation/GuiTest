@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 26 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 27 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -266,17 +266,16 @@ from §1.
 - **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
   same TBN with a different source; there is no reason to ship it separately, and the uniform
   "bump" is a normal map that a tool generated.
-- **Parallax mapping and silhouette POM (SPOM)** - *Bounded POM march rendered; the SPOM extras
-  remain (§10).* The description carries both inputs (`TextureSlot::HeightMap` and `heightScale`);
+- **Parallax mapping and silhouette POM (SPOM)** - *SPOM extras landed.* The description carries
+  both inputs (`TextureSlot::HeightMap` and `heightScale`) plus the SPOM switches/curvature;
   `Material::parallaxOffset` is the single-step reference and `ParallaxSettings` /
-  `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`) the bounded-march reference, with
-  silhouette clipping, self-shading and a convergence tolerance already in the CPU struct.
-  `lambert.frag.hlsl` runs the 8-step lerp-refined march over the height map (slot 5) - the
-  shipped march, not a next rung. **Plain POM is not the target, though.** It moves the shading and
-  leaves the silhouette where the triangles are, so relief that should overhang clings to its
-  base outline and reads as a decal the moment the view gets grazing. The intended technique -
-  SilPOM in the games that shipped it, SPOM in the shader references - adds four
-  things on top of the march:
+  `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`) the bounded-march reference with
+  silhouette clipping, curved-horizon clipping, light-side self-shadowing and a marched
+  tangent-space depth answer. `MaterialSurfaceUniforms::parallax`/`curvature` carry the switches,
+  step bound, self-shadow strength and per-axis curvature, and `lambert.frag.hlsl` runs the
+  same bounded march over the height map (slot 5), discards clipped fragments, attenuates direct
+  visibility by the self-shadow factor, and writes the marched hit depth through `SV_Depth`.
+  **Revision 27** closes the SPOM extras item from §10.1.
 
   - **Silhouette clipping.** A ray whose landing UV leaves the surface's allowed region clips the
     fragment (through the alpha-test / alpha-to-coverage path, so MSAA or A2C decides how smooth
@@ -1405,8 +1404,7 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 2 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1425,6 +1423,7 @@ One line per closed family: the owning header and the tag that would fail if the
 
 - **normal mapping, bump (§5.1)** - `Material/LteShading.hpp` (`shadingNormal`, `decodeNormalSample`) - `[shading][normal]`.
 - **irradiance probes / GI (§5.5)** - `Material/LteProbeGrid.hpp` (`IrradianceProbeGrid`, `sampleTrilinearGrid`), `GFX/LteProbeUpdate.hpp`/`.cpp` (`ProbeUpdateSettings`, `ProbeBudget`, `updateProbeGrid`, `ProbeUpdatePass`), `Shaders/probe_update.comp.hlsl`, `ForwardPass::setProbeBuffer` / `lambert.frag.hlsl` (`sampleProbeIrradiance`) - `[gi][probes]`, `[forwardpass][probes]`.
+- **SPOM extras (§5.1)** - `Material/LteMaterialSurface.hpp` (`ParallaxSettings`, `ParallaxResult`, `parallaxOcclusion`), `Material/LteMaterialModel.hpp` (`parallax*` material options), `GFX/LteForwardPass.*` (`MaterialSurfaceUniforms::parallax`/`curvature`), `Shaders/lambert.frag.hlsl` (bounded march, discard clipping, self-shadow, `SV_Depth`) - `[extensions][parallax]`, `[forwardpass]`.
 - **SSAO family (§5.4)** - `GFX/LteScreenSpace.hpp` (`DepthNormalSource`, `computeOcclusion`, `SsaoVariant`, `computeSsaoVariant`), `GFX/LteSsao.*` + `ssao.comp.hlsl` (`SsaoSettings::variant`, the spiral and the horizon branches) - `[screenspace][ssao]`, `[screenspace][ssao][lotte]`, `[rendertarget][mrt]`.
 - **shell texturing (§5.1)** - `Material/LteShell.hpp`, `GFX/LteShellPass.hpp` (`shell.*`, `shell_shadow.*`) - `[shell][material]`, `[shell][pass]`, `[shell][shader]`, `[shell][shadow]`.
 - **tessellation and Bézier patches (§5.1)** - `GFX/LteBezier.hpp`, `GFX/LteTessellationPass.hpp`, `GFX/LteMeshFormat.*` (`LBP1`) - `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]`, `[detail][tessellation]`.

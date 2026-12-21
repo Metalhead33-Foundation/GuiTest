@@ -233,6 +233,49 @@ TEST_CASE("The parallax offset is flat at zero scale and grows with the view's t
 }
 
 
+TEST_CASE("SPOM carries curvature clipping, self-shadowing and marched depth",
+	  "[extensions][parallax]")
+{
+	ParallaxSettings settings;
+	settings.heightScale = 0.1f;
+	settings.steps = 16;
+	const ParallaxResult constant = parallaxOcclusion(glm::fvec2(0.5f),
+		glm::fvec3(0.5f, 0.0f, 1.0f), [](const glm::fvec2&) { return 0.5f; }, settings);
+	CHECK(constant.depth == Catch::Approx(0.05f));
+
+	// Curved-surface horizon clipping: a strongly curved field makes a grazing ray pass the
+	// horizon even though the height sample itself is positive.
+	ParallaxSettings curved = settings;
+	curved.heightScale = 1.0f;
+	curved.curvedHorizon = true;
+	curved.curvature = glm::fvec2(100.0f, 0.0f);
+	const ParallaxResult horizon = parallaxOcclusion(glm::fvec2(0.5f),
+		glm::fvec3(1.0f, 0.0f, 1.0f), [](const glm::fvec2&) { return 0.2f; }, curved);
+	CHECK(horizon.clipped);
+	CHECK(horizon.occlusion == Catch::Approx(0.0f));
+	curved.curvedHorizon = false;
+	const ParallaxResult uncurved = parallaxOcclusion(glm::fvec2(0.5f),
+		glm::fvec3(1.0f, 0.0f, 1.0f), [](const glm::fvec2&) { return 0.2f; }, curved);
+	CHECK_FALSE(uncurved.clipped);
+
+	// Self-shadowing: a taller sample along the light-side march darkens the hit.
+	ParallaxSettings shadowed = settings;
+	shadowed.curvedHorizon = false;
+	shadowed.selfShadowStrength = 1.0f;
+	const auto steppedHeight = [](const glm::fvec2& uv) {
+		return uv.x <= 0.5f ? 0.2f : 0.9f;
+	};
+	const ParallaxResult lit = parallaxOcclusion(glm::fvec2(0.5f), glm::fvec3(0.0f, 0.0f, 1.0f),
+		steppedHeight, shadowed, glm::fvec3(1.0f, 0.0f, 1.0f));
+	const float unshadowed = lit.occlusion;
+	ParallaxSettings noShadow = shadowed;
+	noShadow.selfShadowStrength = 0.0f;
+	const ParallaxResult plain = parallaxOcclusion(glm::fvec2(0.5f), glm::fvec3(0.0f, 0.0f, 1.0f),
+		steppedHeight, noShadow, glm::fvec3(1.0f, 0.0f, 1.0f));
+	CHECK(unshadowed < plain.occlusion);
+	CHECK(unshadowed >= 0.0f);
+}
+
 TEST_CASE("A point light is the inverse square and cuts off at its range", "[lighting]")
 {
 	PunctualLight light;

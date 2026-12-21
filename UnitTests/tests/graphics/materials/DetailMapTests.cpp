@@ -174,7 +174,7 @@ TEST_CASE("The .lss detail directive fills the slot, converts and round-trips",
 
 TEST_CASE("The forward pass packs and binds the detail layer", "[detail][forwardpass]")
 {
-	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 848u);
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 880u);
 	MaterialDescription material;
 	const Lotte::Gfx::MaterialSurfaceUniforms defaults =
 		Lotte::Gfx::materialSurfaceUniforms(material);

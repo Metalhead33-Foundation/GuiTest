@@ -219,13 +219,17 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 macro { 0.0f, 1.0f, 0.0f, 0.0f };
 	/** @brief Portal/mirror sampling: `x` enabled, `y/z` reciprocal target width/height, `w` reserved. */
 	glm::fvec4 portal { 0.0f, 0.0f, 0.0f, 0.0f };
+	/** @brief SPOM switches: `x` silhouette clip, `y` curved horizon, `z` self-shadow, `w` steps. */
+	glm::fvec4 parallax { 0.0f, 0.0f, 0.0f, 16.0f };
+	/** @brief SPOM height-field curvature: `xy` per-axis curvature, `zw` reserved. */
+	glm::fvec4 curvature { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// Per-slot affine UV rows: row0 = (a, b, offsetX, texCoordSet), row1 = (c, d, offsetY, 0).
 	/// Slots are indexed by `TextureSlot`; `HeightMap` (5) carries the identity.
 	glm::fvec4 uvRow0[Material::MaterialUniformSlotCount] {};
 	glm::fvec4 uvRow1[Material::MaterialUniformSlotCount] {};
 };
-static_assert(sizeof(MaterialSurfaceUniforms) == 848,
-			  "MaterialSurfaceUniforms must stay one 848-byte std140 uniform block");
+static_assert(sizeof(MaterialSurfaceUniforms) == 880,
+			  "MaterialSurfaceUniforms must stay one 880-byte std140 uniform block");
 
 /**
  * @brief Sampled-texture slots the forward shader declares, one per bound texture.

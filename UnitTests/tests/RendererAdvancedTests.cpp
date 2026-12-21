@@ -49,7 +49,7 @@ void dummyImageReadback(const void*, std::uint32_t, std::uint16_t, std::uint16_t
 TEST_CASE("Forward surface uniforms pack detail quality and macro factors", "[detail][forward]")
 {
 	using namespace Lotte::Material;
-	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 848u);
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 880u);
 	MaterialDescription material;
 	material.detail.strength = 0.7f;
 	material.detail.scale = 5.0f;

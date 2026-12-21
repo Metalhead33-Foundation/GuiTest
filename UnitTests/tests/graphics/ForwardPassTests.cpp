@@ -222,7 +222,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->uniformBuffers[4].slot == 3);
 	CHECK(op.bindingLayout->uniformBuffers[4].size
 		  == sizeof(Lotte::Gfx::MaterialSurfaceUniforms));
-	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 848u);
+	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 880u);
 	CHECK(op.bindingLayout->uniformBuffers[4].stages == Kld::ShaderStage::Fragment);
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
@@ -924,9 +924,20 @@ TEST_CASE("Material height scale reaches the forward surface block and height sl
 	using namespace Lotte::Gfx;
 	Lotte::Material::MaterialDescription material;
 	material.heightScale = 0.05f;
+	material.parallaxSilhouetteClip = true;
+	material.parallaxCurvedHorizon = true;
+	material.parallaxCurvature = glm::vec2(0.25f, -0.5f);
+	material.parallaxSelfShadow = 0.75f;
+	material.parallaxSteps = 32u;
 	const MaterialSurfaceUniforms uniforms = materialSurfaceUniforms(material);
 	CHECK(uniforms.surface.w == Catch::Approx(0.05f));
-	CHECK(sizeof(MaterialSurfaceUniforms) == 848u);
+	CHECK(uniforms.parallax.x == Catch::Approx(1.0f));
+	CHECK(uniforms.parallax.y == Catch::Approx(1.0f));
+	CHECK(uniforms.parallax.z == Catch::Approx(0.75f));
+	CHECK(uniforms.parallax.w == Catch::Approx(32.0f));
+	CHECK(uniforms.curvature.x == Catch::Approx(0.25f));
+	CHECK(uniforms.curvature.y == Catch::Approx(-0.5f));
+	CHECK(sizeof(MaterialSurfaceUniforms) == 880u);
 }
 
 TEST_CASE("Material samplers resolve per binding into the 16 forward sampler channels",

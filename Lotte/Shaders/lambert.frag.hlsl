@@ -134,6 +134,8 @@ struct MaterialSurfaceConstants {
     float4 detail;        // x strength, y tiling scale, z quality (0 off, 1 cheap, 2 full), w reserved
     float4 macro;         // x strength, y tiling scale, z/w reserved
     float4 portal;        // x enabled, y/z reciprocal target size, w reserved
+    float4 parallax;      // x silhouette clip, y curved horizon, z self-shadow, w steps
+    float4 curvature;     // xy per-axis curvature, zw reserved
     float4 uvRow0[20];    // per slot: a, b, offset x, texCoord set
     float4 uvRow1[20];    // per slot: c, d, offset y, unused
 };
@@ -170,6 +172,11 @@ float2 uvFor(uint slot, float2 uv0, float2 uv1) {
                   row1.x * uv.x + row1.y * uv.y + row1.z);
 }
 
+// Height-field sample for the SPOM march (slot 5, with the material's UV transform).
+float sampleParallaxHeight(float2 baseUv, float2 uv1) {
+    return saturate(heightTexture.Sample(heightSampler, uvFor(5u, baseUv, uv1)).r);
+}
+
 // A tangent frame derived from the normal, for meshes without a tangent stream. Picking the axis
 // least aligned with the normal avoids the degenerate cross product; the reference lets a caller
 // supply the tangent instead, and `shadingNormal`'s projection makes the two agree.
@@ -177,6 +184,40 @@ void tangentFrame(float3 n, out float3 tangent, out float3 bitangent) {
     const float3 helper = abs(n.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     tangent = normalize(cross(helper, n));
     bitangent = cross(n, tangent);
+}
+
+// Builds the tangent frame once, before parallax, so the SPOM view/light directions share the
+// same basis as normal mapping and anisotropy. Uses the mesh tangent when supplied, otherwise
+// the UV derivative fallback (MikkTSpace-like).
+void buildTangentFrame(float3 n, float4 tangentInput, float3 worldPosition, float2 uv,
+                       out float3 tangent, out float3 bitangent) {
+    float tangentSign = tangentInput.w >= 0.0 ? 1.0 : -1.0;
+    tangent = tangentInput.xyz;
+    tangent = tangent - n * dot(n, tangent);
+    if (dot(tangent, tangent) < 1e-8) {
+        const float3 dp1 = ddx(worldPosition);
+        const float3 dp2 = ddy(worldPosition);
+        const float2 duv1 = ddx(uv);
+        const float2 duv2 = ddy(uv);
+        const float3 dp2perp = cross(dp2, n);
+        const float3 dp1perp = cross(n, dp1);
+        const float3 uvT = dp2perp * duv1.x + dp1perp * duv2.x;
+        const float3 uvB = dp2perp * duv1.y + dp1perp * duv2.y;
+        const float uvMax = max(dot(uvT, uvT), dot(uvB, uvB));
+        if (uvMax > 1e-12) {
+            const float invMax = 1.0 / sqrt(uvMax);
+            tangent = uvT * invMax;
+            tangentSign = dot(cross(n, tangent), uvB) >= 0.0 ? 1.0 : -1.0;
+        } else {
+            float3 fallback;
+            float3 unused;
+            tangentFrame(n, fallback, unused);
+            tangent = fallback;
+            tangentSign = 1.0;
+        }
+    }
+    tangent = normalize(tangent);
+    bitangent = cross(n, tangent) * tangentSign;
 }
 
 // Split-sum BRDF integration fit, matching `Material::integrateBrdf` (Karis/UE4 §4).
@@ -248,10 +289,12 @@ struct FragmentOutput {
     float4 ambient : SV_Target2;
     float4 surfaceData : SV_Target3;
     float4 volumeData : SV_Target4;
+    float depth : SV_Depth;
 };
 
 FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 normal,
-                          uint hdr, float opacity, float4 transmissionInfo, float4 volumeInfo) {
+                          uint hdr, float opacity, float4 transmissionInfo, float4 volumeInfo,
+                          float depth) {
     FragmentOutput output;
     output.colour = float4(outputColour(linearRadiance, hdr), opacity);
     const float3 encoded = normalize(normal) * 0.5 + 0.5;
@@ -259,6 +302,7 @@ FragmentOutput makeOutput(float3 linearRadiance, float3 ambientRadiance, float3 
     output.ambient = float4(ambientRadiance, 1.0);
     output.surfaceData = transmissionInfo;
     output.volumeData = volumeInfo;
+    output.depth = depth;
     return output;
 }
 
@@ -323,30 +367,107 @@ float3 sampleProbeIrradiance(float3 worldPosition) {
 }
 
 FragmentOutput main(VsOutput input) {
-    // Bounded parallax-occlusion march: the CPU reference is
+    // SPOM parallax-occlusion march: the CPU reference is
     // `Lotte::Material::parallaxOcclusion`; the height map is slot 5 and surface.w carries
-    // the height scale. A zero height leaves the base UV untouched.
-    float2 surfaceUv = input.uv;
+    // the height scale. The four extras are material options in `materialSurface.parallax`:
+    // silhouette clipping, curved-surface horizon clipping, light-side self-shadowing, and a
+    // marched hit depth written through SV_Depth. A zero height leaves the base UV untouched.
     const float heightScale = materialSurface.surface.w;
+    const bool silhouetteClip = materialSurface.parallax.x > 0.5;
+    const bool curvedHorizon = materialSurface.parallax.y > 0.5;
+    const float selfShadowStrength = saturate(materialSurface.parallax.z);
+    const uint parallaxSteps = clamp(uint(materialSurface.parallax.w + 0.5), 1u, 64u);
+    float2 surfaceUv = input.uv;
+    const float3 n = normalize(input.normal);
+    float3 tangent;
+    float3 bitangent;
+    buildTangentFrame(n, input.tangent, input.worldPosition, input.uv, tangent, bitangent);
+    const float3 parallaxWorldView = normalize(cameraPosition.xyz - input.worldPosition);
+    const float3 parallaxTangentView = float3(dot(parallaxWorldView, tangent),
+        dot(parallaxWorldView, bitangent), dot(parallaxWorldView, n));
+    const float3 parallaxWorldLight = normalize(lightDirection.xyz);
+    const float3 parallaxTangentLight = float3(dot(parallaxWorldLight, tangent),
+        dot(parallaxWorldLight, bitangent), dot(parallaxWorldLight, n));
+    float parallaxOcclusionFactor = 1.0;
+    float fragmentDepth = input.position.z;
     if (heightScale > 0.0) {
-        const float3 viewDirection = normalize(cameraPosition.xyz - input.worldPosition);
-        const float2 slope = viewDirection.xy / max(abs(viewDirection.z), 0.1);
-        float height = saturate(heightTexture.Sample(heightSampler,
-            uvFor(5u, input.uv, input.uv1)).r);
+        float height = sampleParallaxHeight(input.uv, input.uv1);
         if (height > 0.0) {
+            const float viewDepth = max(parallaxTangentView.z, 0.1);
+            const float2 slope = parallaxTangentView.xy / viewDepth;
             float2 shifted = input.uv + slope * (height * heightScale);
-            [loop] for (uint step = 0u; step < 8u; ++step) {
-                const float sampled = saturate(heightTexture.Sample(heightSampler,
-                    uvFor(5u, shifted, input.uv1)).r);
+            bool parallaxClipped = false;
+            [loop] for (uint step = 0u; step < parallaxSteps; ++step) {
+                float sampled = sampleParallaxHeight(shifted, input.uv1);
+                if (curvedHorizon) {
+                    const float2 delta = shifted - input.uv;
+                    sampled -= 0.5 * (materialSurface.curvature.x * delta.x * delta.x
+                        + materialSurface.curvature.y * delta.y * delta.y);
+                    if (sampled < 0.0) {
+                        parallaxClipped = true;
+                        break;
+                    }
+                }
+                sampled = saturate(sampled);
                 const float next = lerp(height, sampled, 0.5);
-                shifted = input.uv + slope * (next * heightScale);
-                if (abs(next - height) < 1e-4) {
-                    height = next;
+                const float2 nextUv = input.uv + slope * (next * heightScale);
+                const bool converged = abs(next - height) <= 1e-4
+                    && length(nextUv - shifted) <= 1e-4;
+                height = next;
+                shifted = nextUv;
+                if (converged) {
                     break;
                 }
-                height = next;
             }
-            surfaceUv = shifted;
+            const bool outside = shifted.x < 0.0 || shifted.x > 1.0
+                || shifted.y < 0.0 || shifted.y > 1.0;
+            if (outside && silhouetteClip) {
+                parallaxClipped = true;
+            }
+            if (parallaxClipped) {
+                discard;
+            }
+            surfaceUv = clamp(shifted, float2(0.0, 0.0), float2(1.0, 1.0));
+            if (selfShadowStrength > 0.0) {
+                float3 light = parallaxTangentLight;
+                if (length(light) <= 1e-6) {
+                    light = float3(0.0, 0.0, 1.0);
+                }
+                light = normalize(light);
+                const float2 lightSlope = light.xy / max(light.z, 0.1);
+                const uint shadowSteps = min(parallaxSteps, 8u);
+                float occluded = 0.0;
+                for (uint step = 1u; step <= shadowSteps; ++step) {
+                    const float t = float(step) / float(shadowSteps);
+                    const float2 sampleUv = clamp(
+                        shifted + lightSlope * (t * heightScale),
+                        float2(0.0, 0.0), float2(1.0, 1.0));
+                    float sampleHeight = sampleParallaxHeight(sampleUv, input.uv1);
+                    bool horizonClip = false;
+                    if (curvedHorizon) {
+                        const float2 delta = sampleUv - input.uv;
+                        sampleHeight -= 0.5 * (materialSurface.curvature.x * delta.x * delta.x
+                            + materialSurface.curvature.y * delta.y * delta.y);
+                        horizonClip = sampleHeight < 0.0;
+                    }
+                    if (!horizonClip && saturate(sampleHeight) > height + t * 0.25) {
+                        occluded = max(occluded, t);
+                    }
+                }
+                parallaxOcclusionFactor = clamp(
+                    1.0 - occluded * selfShadowStrength, 0.0, 1.0);
+            }
+            // The marched depth answer: offset the raster depth by the projected displacement
+            // along the geometric normal; subtracting the base clip depth keeps the delta
+            // independent of the backend's clip-Z convention.
+            const float4 baseClip = mul(viewProjection, float4(input.worldPosition, 1.0));
+            const float4 hitClip = mul(viewProjection,
+                float4(input.worldPosition + n * (height * heightScale), 1.0));
+            if (abs(baseClip.w) > 1e-6 && abs(hitClip.w) > 1e-6) {
+                const float baseDepth = baseClip.z / baseClip.w;
+                const float hitDepth = hitClip.z / hitClip.w;
+                fragmentDepth = clamp(input.position.z + (hitDepth - baseDepth), 0.0, 1.0);
+            }
         }
     }
     const float4 baseSample = baseColourTexture.Sample(baseColourSampler,
@@ -405,7 +526,8 @@ FragmentOutput main(VsOutput input) {
         // KHR_materials_unlit: bypass the lighting entirely, which keeps its own colour in a scene
         // that has no light at all.
         return makeOutput(albedo + emissive, float3(0.0, 0.0, 0.0), normalize(input.normal),
-                          surface.flags.w, opacity, float4(0.0, 1.5, 0.0, 0.0), float4(1.0, 1.0, 1.0, 0.0));
+                          surface.flags.w, opacity, float4(0.0, 1.5, 0.0, 0.0),
+                          float4(1.0, 1.0, 1.0, 0.0), fragmentDepth);
     }
 
     // Named material surface slots: each map is sampled directly with its channel contract.
@@ -451,37 +573,8 @@ FragmentOutput main(VsOutput input) {
     const float scatterStrength = saturate(materialSurface.scatter.a);
     albedo *= (1.0 - transmissionFactor);
 
-    // The shading normal: the geometric normal tilted by a tangent-space sample. A mesh tangent
-    // is used when supplied; otherwise build the tangent frame from the UV derivatives so normal
-    // maps and anisotropy directions share the texture's tangent space (MikkTSpace-like).
-    const float3 n = normalize(input.normal);
-    float3 tangent = input.tangent.xyz;
-    float tangentSign = input.tangent.w >= 0.0 ? 1.0 : -1.0;
-    tangent = tangent - n * dot(n, tangent);
-    if (dot(tangent, tangent) < 1e-8) {
-        const float3 dp1 = ddx(input.worldPosition);
-        const float3 dp2 = ddy(input.worldPosition);
-        const float2 duv1 = ddx(input.uv);
-        const float2 duv2 = ddy(input.uv);
-        const float3 dp2perp = cross(dp2, n);
-        const float3 dp1perp = cross(n, dp1);
-        const float3 uvT = dp2perp * duv1.x + dp1perp * duv2.x;
-        const float3 uvB = dp2perp * duv1.y + dp1perp * duv2.y;
-        const float uvMax = max(dot(uvT, uvT), dot(uvB, uvB));
-        if (uvMax > 1e-12) {
-            const float invMax = 1.0 / sqrt(uvMax);
-            tangent = uvT * invMax;
-            tangentSign = dot(cross(n, tangent), uvB) >= 0.0 ? 1.0 : -1.0;
-        } else {
-            float3 fallback;
-            float3 unused;
-            tangentFrame(n, fallback, unused);
-            tangent = fallback;
-            tangentSign = 1.0;
-        }
-    }
-    tangent = normalize(tangent);
-    const float3 bitangent = cross(n, tangent) * tangentSign;
+    // The shading normal: the geometric normal tilted by a tangent-space sample. The tangent
+    // frame was built before the parallax march so SPOM view/light and normal mapping share it.
     const float3 sampledNormalRaw = normalTexture.Sample(normalSampler,
         uvFor(2u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
     const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
@@ -527,7 +620,8 @@ FragmentOutput main(VsOutput input) {
     // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
     // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls
     // out of the sky term while their sunlit columns stay bright.
-    const float visibility = shadowVisibility(input.worldPosition, nDotL, input.position.xy);
+    const float visibility = shadowVisibility(input.worldPosition, nDotL, input.position.xy)
+        * parallaxOcclusionFactor;
     const float lambert = pow(nDotL, kLambertExponent);
 
     // Skybox-driven IBL: the diffuse term samples a high mip of the sky cube along the normal
@@ -870,7 +964,7 @@ FragmentOutput main(VsOutput input) {
     const float4 volumeInfo = float4(saturate(materialSurface.attenuation.rgb),
         attenuationDistanceValue);
     FragmentOutput result = makeOutput(radiance, ambientContribution * (1.0 - fogAmount), n,
-                      surface.flags.w, opacity, transmissionInfo, volumeInfo);
+                      surface.flags.w, opacity, transmissionInfo, volumeInfo, fragmentDepth);
     if (materialSurface.portal.x > 0.5) {
         const float2 screenUv = input.position.xy * materialSurface.portal.yz;
         // Portal is an internal screen-space target: clamp/linear environment sampler.
