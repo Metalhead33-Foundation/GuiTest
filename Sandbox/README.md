@@ -885,9 +885,9 @@ opened directly by the font loader.
 - `sRenderer` is `forward` today; `deferred` is stored and logged as a forward fallback until
   the G-buffer renderer exists. The Graphics screen edits it without hard-coding the option list
   in C++.
-- `sAntiAliasing` selects `off` (default), `fxaa`, `smaa`, or `taa` (pre-bloom temporal resolve with
-  Halton camera jitter and history reset on scene/resize); the
-  setting is opt-in and applies when a scene is created.
+- `sAntiAliasing` selects `off` (default), `fxaa`, `smaa` (full three-pass SMAA 1x with the
+  embedded AreaTex/SearchTex LUTs), or `taa` (pre-bloom temporal resolve with Halton camera jitter
+  and history reset on scene/resize); the setting is opt-in and applies when a scene is created.
 - `bProceduralMaterial` (default `false`) runs the procedural material compute pass and its
   texture-pack pass each frame, then binds the generated base-colour, metallic-roughness, normal,
   occlusion and emissive textures to the scene's forward draws. `sProceduralRecipe` selects

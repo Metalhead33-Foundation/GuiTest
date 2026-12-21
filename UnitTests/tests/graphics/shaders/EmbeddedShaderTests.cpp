@@ -68,6 +68,8 @@ constexpr RequiredModule requiredModules[] = {
 	{ "bloom.prefilter", Kld::ShaderStage::Compute },
 	{ "bloom.downsample", Kld::ShaderStage::Compute },
 	{ "bloom.combine", Kld::ShaderStage::Compute },
+	{ "smaa.edge", Kld::ShaderStage::Compute },
+	{ "smaa.weights", Kld::ShaderStage::Compute },
 	{ "smaa.resolve", Kld::ShaderStage::Compute },
 	{ "fxaa.resolve", Kld::ShaderStage::Compute },
 	{ "blur.comp", Kld::ShaderStage::Compute },

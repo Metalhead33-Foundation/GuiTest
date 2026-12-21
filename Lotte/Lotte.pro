@@ -432,6 +432,7 @@ DISTFILES += \
     Lotte.pri \
     README.md \
     Material/LteLtcTableData.inc \
+    GFX/LteSmaaTableData.inc \
     Text/MML.md
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,8 @@ outline.comp        hlsl      compute    main   outline.comp.hlsl
 bloom.prefilter     hlsl      compute    main   bloom_prefilter.comp.hlsl
 bloom.downsample    hlsl      compute    main   bloom_downsample.comp.hlsl
 bloom.combine       hlsl      compute    main   bloom_combine.comp.hlsl
+smaa.edge           hlsl      compute    main   smaa_edge.comp.hlsl
+smaa.weights        hlsl      compute    main   smaa_weights.comp.hlsl
 smaa.resolve        hlsl      compute    main   smaa.comp.hlsl
 fxaa.resolve        hlsl      compute    main   fxaa.comp.hlsl
 taa.comp            hlsl      compute    main   taa.comp.hlsl
