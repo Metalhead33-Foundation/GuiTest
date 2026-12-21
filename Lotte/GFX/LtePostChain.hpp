@@ -76,6 +76,7 @@
 #include <Lotte/GFX/LteDepthHierarchy.hpp>
 #include <Lotte/GFX/LteTransmission.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
+#include <Lotte/GFX/LteOutlinePass.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
 #include <Lotte/GFX/LteBokehDof.hpp>
 #include <Lotte/GFX/LteAutoExposure.hpp>
@@ -550,6 +551,14 @@ struct HdrChainDescription {
 	/// (`WboitPass` picks a layer per fragment with `Material::wboitLayerIndex` and composites the
 	/// layers by mean depth). Ignored when @ref wboitEnabled is false.
 	std::uint8_t wboitLayers = 1;
+	/// @brief Optional selection-outline composite before bloom; disabled by default.
+	///
+	/// The caller fills `HdrChain::outline()`'s mask target before @ref HdrChain::resolve; the
+	/// mask is depth-tested against the scene depth in the mask pass, and the composite tints its
+	/// inner silhouette boundary over the resolved scene colour.
+	bool outlineEnabled = false;
+	/// @brief Selection-outline colour, opacity and thickness (`OutlineSettings`).
+	OutlineSettings outline;
 	/// @brief Optional bounded depth-of-field after TAA; disabled by default.
 	DofSettings dof;
 	/// @brief Enables @ref dof.
@@ -614,6 +623,7 @@ public:
 				|| (transmission_.isValid() && transmissionTarget_.isValid()
 					&& transmissionSurface_.isValid() && depthHierarchy_.isValid()))
 		&& (!description_.wboitEnabled || wboit_.isValid())
+		&& (!description_.outlineEnabled || outline_.isValid())
 		&& (!description_.dofEnabled || dof_.isValid())
 		&& (!description_.bokehEnabled || bokeh_.isValid())
 		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
@@ -758,6 +768,15 @@ public:
 		return wboit_.revealageTarget();
 	}
 
+	/** @brief The selection-outline pass, for a caller that fills its mask before @ref resolve. */
+	[[nodiscard]] OutlinePass& outline() noexcept { return outline_; }
+	[[nodiscard]] const OutlinePass& outline() const noexcept { return outline_; }
+	/** @brief The selection mask target when enabled; invalid otherwise. */
+	[[nodiscard]] const RenderTarget& outlineMaskTarget() const noexcept
+	{
+		return outline_.maskTarget();
+	}
+
 	/**
 	 * @brief Fills @p graph with the four-pass plan this chain records.
 	 * @param graph Graph to reset and rebuild; its previous contents are dropped.
@@ -801,6 +820,7 @@ private:
 	TaaPass taa_;
 	TransmissionPass transmission_;
 	WboitPass wboit_;
+	OutlinePass outline_;
 	DofPass dof_;
 	BokehDofPass bokeh_;
 	AutoExposurePass autoExposure_;

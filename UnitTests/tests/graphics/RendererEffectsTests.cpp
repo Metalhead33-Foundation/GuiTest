@@ -8,10 +8,12 @@
 #include <Lotte/GFX/LteBokehDof.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteLod.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LteMotionBlurPass.hpp>
+#include <Lotte/GFX/LteOutlinePass.hpp>
 #include <Lotte/GFX/LteParticles.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
@@ -75,6 +77,16 @@ Pipeline skinnedShadowPipeline(const VertexLayout& layout)
 {
 	const auto& vertex = Lotte::Gfx::embeddedShader("shadow_skinned.vert");
 	const auto& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+}
+
+/// @brief One outline mask pipeline: a scene vertex stage plus the constant `outline.frag`.
+Pipeline outlineMaskPipeline(const char* vertexName, const VertexLayout& layout)
+{
+	const auto& vertex = Lotte::Gfx::embeddedShader(vertexName);
+	const auto& fragment = Lotte::Gfx::embeddedShader("outline.frag");
 	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
 		ShaderBinary(fragment.stage, fragment.wordSpan()) },
 		layout.attributes(), layout.stride());
@@ -401,6 +413,183 @@ TEST_CASE("Layered WBOIT records two passes per layer and a layered resolve",
 	CHECK(countOps(resolved, Kld::Opcode::DispatchCompute) - beforeDispatch == 1u);
 	CHECK(countOps(resolved, Kld::Opcode::ImageBarrier) - beforeBarrier == 1u);
 	CHECK(countOps(resolved, Kld::Opcode::BindStorageImage) == 1u);
+}
+
+TEST_CASE("The outline pass records the mask and composites over the scene", "[outline][pass]")
+{
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::OutlinePass::create(factory, 0, 16));
+	const Kld::HandleId sharedDepth = 8888;
+	Lotte::Gfx::OutlinePass pass =
+		Lotte::Gfx::OutlinePass::create(factory, 16, 16, {}, sharedDepth);
+	REQUIRE(pass.isValid());
+	CHECK(pass.maskTarget().description().colorFormat == Kld::TextureFormat::RGBA8U);
+	CHECK(pass.maskTarget().description().depth);
+	CHECK(pass.maskTarget().description().externalDepth == sharedDepth);
+	CHECK(pass.maskTarget().depthImage().id() == 0);
+	CHECK(pass.resultTarget().description().colorFormat == Kld::TextureFormat::RGBA16F);
+	CHECK_FALSE(pass.hasMaskPipelines());
+	CHECK_THROWS(pass.recordMask(Lotte::Gfx::FrameUniforms {}, {}));
+
+	const VertexLayout layout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	CHECK_THROWS(pass.setMaskPipelines(Pipeline(),
+		outlineMaskPipeline("lambert_instanced.vert", layout)));
+	pass.setMaskPipelines(outlineMaskPipeline("lambert.vert", layout),
+		outlineMaskPipeline("lambert_instanced.vert", layout));
+	CHECK(pass.hasMaskPipelines());
+
+	MeshView mesh;
+	mesh.vertexBuffer = 1001;
+	mesh.indexBuffer = 1002;
+	mesh.layout = &layout.descriptor();
+	mesh.vertexCount = 3;
+	mesh.indexCount = 3;
+	Lotte::Gfx::OutlineDraw draw;
+	draw.mesh = mesh;
+	draw.range = MeshDrawRange { 0, 3, 0, 1 };
+
+	// An empty selection still clears the mask without a draw.
+	pass.recordMask(Lotte::Gfx::FrameUniforms {}, {});
+	const std::vector<Kld::GfxOp> cleared = writeOps(commands);
+	CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(cleared, Kld::Opcode::DrawIndexedTriangles) == 0u);
+	CHECK(countOps(cleared, Kld::Opcode::DrawIndexedTrianglesInstanced) == 0u);
+
+	// One world-space selection: depth test against the shared depth, no depth write, one draw.
+	pass.recordMask(Lotte::Gfx::FrameUniforms {},
+		std::span<const Lotte::Gfx::OutlineDraw>(&draw, 1));
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	std::vector<Kld::OpSetDepthStencilState> depths;
+	std::vector<Kld::OpSetBlendState> blends;
+	const Kld::GfxOp* begin = nullptr;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::SetDepthStencilState) {
+			depths.push_back(op.opt.opSetDepthStencilState);
+		}
+		if (op.opcode == Kld::Opcode::SetBlendState) {
+			blends.push_back(op.opt.opSetBlendState);
+		}
+		if (op.opcode == Kld::Opcode::BeginRenderPass) {
+			begin = &op;
+		}
+	}
+	// Two calls so far: the empty clear and the world-space selection record one state each.
+	REQUIRE(depths.size() == 2u);
+	for (const Kld::OpSetDepthStencilState& depth : depths) {
+		CHECK(depth.depthTestEnabled);
+		CHECK_FALSE(depth.depthWriteEnabled);
+		CHECK(depth.depthCompare == Kld::CompareOp::LessOrEqual);
+	}
+	REQUIRE(blends.size() == 2u);
+	for (const Kld::OpSetBlendState& blend : blends) {
+		CHECK_FALSE(blend.enabled);
+	}
+	REQUIRE(begin != nullptr);
+	REQUIRE(begin->opt.opBeginRenderPass.descriptor != nullptr);
+	const Kld::RenderPassDescriptor* maskPass = begin->opt.opBeginRenderPass.descriptor;
+	CHECK(maskPass->depthStencilAttachment.enabled);
+	CHECK(maskPass->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Load);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == 0u);
+
+	// Instanced selection: slot 1 storage binding and one instanced draw.
+	std::array<Lotte::Gfx::InstanceRecord, 2> records {};
+	records[0].model = glm::mat4(1.0f);
+	records[1].model = glm::mat4(1.0f);
+	Lotte::Gfx::InstanceBuffer instances = Lotte::Gfx::InstanceBuffer::create(factory, records);
+	REQUIRE(instances.isValid());
+	Lotte::Gfx::OutlineDraw instanced = draw;
+	instanced.range.instanceCount = 2;
+	instanced.instances = &instances;
+	const std::size_t beforeInstanced = writeOps(commands).size();
+	pass.recordMask(Lotte::Gfx::FrameUniforms {},
+		std::span<const Lotte::Gfx::OutlineDraw>(&instanced, 1));
+	const std::vector<Kld::GfxOp> instancedOps = writeOps(commands);
+	std::size_t storage = instancedOps.size();
+	std::size_t instancedDraw = instancedOps.size();
+	for (std::size_t index = beforeInstanced; index < instancedOps.size(); ++index) {
+		if (instancedOps[index].opcode == Kld::Opcode::BindStorageBuffer) {
+			storage = index;
+		}
+		if (instancedOps[index].opcode == Kld::Opcode::DrawIndexedTrianglesInstanced) {
+			instancedDraw = index;
+		}
+	}
+	REQUIRE(storage < instancedOps.size());
+	REQUIRE(instancedDraw < instancedOps.size());
+	const Kld::OpBindStorageBuffer& binding = instancedOps[storage].opt.opBindStorageBuffer;
+	CHECK(binding.slot == 1u);
+	CHECK(binding.buffer == instances.handle());
+	CHECK(binding.size == instances.byteSize());
+	CHECK(binding.access == Kld::StorageAccess::ReadOnly);
+	CHECK(instancedOps[instancedDraw].opt.opDrawIndexedTrianglesInstanced.instanceCount == 2u);
+
+	// Range validation: too many instances and a multi-instance world draw are refused.
+	Lotte::Gfx::OutlineDraw tooMany = instanced;
+	tooMany.range.instanceCount = 3;
+	CHECK_THROWS(pass.recordMask(Lotte::Gfx::FrameUniforms {},
+		std::span<const Lotte::Gfx::OutlineDraw>(&tooMany, 1)));
+	Lotte::Gfx::OutlineDraw multiWorld = draw;
+	multiWorld.range.instanceCount = 2;
+	CHECK_THROWS(pass.recordMask(Lotte::Gfx::FrameUniforms {},
+		std::span<const Lotte::Gfx::OutlineDraw>(&multiWorld, 1)));
+
+	// Composite: two textures, one sampler, one 32-byte uniform block and one storage image.
+	const std::size_t beforeComposite = writeOps(commands).size();
+	Lotte::Gfx::OutlineSettings settings;
+	settings.colour = glm::vec3(0.25f, 0.5f, 0.75f);
+	settings.opacity = 0.5f;
+	settings.thickness = 0u; // clamped to 1
+	pass.record(4321, settings);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> composite(
+		all.begin() + static_cast<std::ptrdiff_t>(beforeComposite), all.end());
+	CHECK(countOps(composite, Kld::Opcode::BindComputePipeline) == 1u);
+	CHECK(countOps(composite, Kld::Opcode::BindTexture) == 2u);
+	CHECK(countOps(composite, Kld::Opcode::BindSampler) == 1u);
+	CHECK(countOps(composite, Kld::Opcode::BindUniformBuffer) == 1u);
+	CHECK(countOps(composite, Kld::Opcode::BindStorageImage) == 1u);
+	CHECK(countOps(composite, Kld::Opcode::DispatchCompute) == 1u);
+	CHECK(countOps(composite, Kld::Opcode::ImageBarrier) == 1u);
+	bool sawUniform = false;
+	for (const Kld::GfxOp& op : composite) {
+		if (op.opcode != Kld::Opcode::BindUniformBuffer
+			|| op.opt.opBindUniformBuffer.size != 32u) {
+			continue;
+		}
+		const Kld::HandleId bufferId = op.opt.opBindUniformBuffer.buffer;
+		for (const Kld::GfxOp& create : all) {
+			if (create.opcode != Kld::Opcode::CreateBufferObject
+				|| create.opt.opCreateBufferObject.id != bufferId
+				|| create.opt.opCreateBufferObject.size != 32u
+				|| create.opt.opCreateBufferObject.data == nullptr) {
+				continue;
+			}
+			const float* data = static_cast<const float*>(create.opt.opCreateBufferObject.data);
+			CHECK(data[3] == Catch::Approx(1.0f));
+			CHECK(data[4] == Catch::Approx(0.25f));
+			CHECK(data[5] == Catch::Approx(0.5f));
+			CHECK(data[6] == Catch::Approx(0.75f));
+			CHECK(data[7] == Catch::Approx(0.5f));
+			sawUniform = true;
+		}
+	}
+	CHECK(sawUniform);
+
+	Lotte::Gfx::OutlinePass empty;
+	CHECK_THROWS(empty.record(1));
+	CHECK_THROWS(empty.recordMask(Lotte::Gfx::FrameUniforms {}, {}));
+	CHECK_THROWS(empty.setMaskPipelines(outlineMaskPipeline("lambert.vert", layout)));
 }
 
 TEST_CASE("DOF is an identity at focus and blurs outside it", "[postchain][dof]")

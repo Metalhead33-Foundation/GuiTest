@@ -546,6 +546,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.variant = view->ssaoVariant_;
 	hdrDescription.wboitEnabled = wboit;
 	hdrDescription.wboitLayers = view->wboitLayers_;
+	hdrDescription.outlineEnabled = true;
 	hdrDescription.dofEnabled = dof;
 	hdrDescription.motionBlurEnabled = motionBlur;
 	if (fog) {
@@ -589,6 +590,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		return view;
 	}
 	view->installWboitEmit();
+	view->installOutlineMask();
 	if (view->instanced_) {
 		// The instanced sibling (`bInstanced`): the same fragment module over
 		// `lambert_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
@@ -2695,6 +2697,29 @@ void GltfSceneView::installWboitEmit()
 		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
 }
 
+void GltfSceneView::installOutlineMask()
+{
+	if (!hdr_ || !hdr_->outline().isValid())
+		return;
+	// The mask stage reuses the scene vertex stages (world-space `lambert.vert` and the instanced
+	// sibling) over the same layout as the forward pipeline, with `outline.frag` writing a
+	// constant coverage value.
+	const Lotte::Gfx::VertexLayout layout = sceneLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const Lotte::Gfx::EmbeddedShader& instancedVertex =
+		Lotte::Gfx::embeddedShader("lambert_instanced.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("outline.frag");
+	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+	const auto outlinePipeline = [&](const Lotte::Gfx::EmbeddedShader& vertexStage) {
+		return Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertexStage.stage, vertexStage.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+	};
+	hdr_->outline().setMaskPipelines(outlinePipeline(vertex), outlinePipeline(instancedVertex));
+}
+
 void GltfSceneView::resize(glm::uvec2 targetSize)
 {
 	if (targetSize.x == 0 || targetSize.y == 0 || !context_)
@@ -2721,6 +2746,8 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	if (hdr_) {
 		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
 		hdrDescription.wboitLayers = hdr_->description().wboitLayers;
+		hdrDescription.outlineEnabled = hdr_->description().outlineEnabled;
+		hdrDescription.outline = hdr_->description().outline;
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
 		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
 		hdrDescription.motionBlur = hdr_->description().motionBlur;
@@ -2731,8 +2758,9 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
 	if (!hdr_ || !hdr_->isValid())
 		fail("the resized HDR chain could not be created");
-	// The new chain owns a fresh `WboitPass`; its emit pipelines have to be installed again.
+	// The new chain owns fresh passes; their pipelines have to be installed again.
 	installWboitEmit();
+	installOutlineMask();
 	buildFrameGraph();
 	++revision_;
 }
@@ -2767,9 +2795,29 @@ GltfSceneView::PickResult GltfSceneView::pick(glm::fvec2 pixel, glm::fvec2 viewp
 			result.primitive = item.primitive;
 			result.point = hit.point;
 			result.distance = hit.distance;
+			result.draw = reference.draw;
+			result.item = reference.item;
 		}
 	}
 	return result;
+}
+
+GltfSceneView::PickResult GltfSceneView::select(glm::fvec2 pixel, glm::fvec2 viewport)
+{
+	const PickResult result = pick(pixel, viewport);
+	if (result.hit) {
+		selectedDraw_ = result.draw;
+		selectedItem_ = result.item;
+	} else {
+		clearSelection();
+	}
+	return result;
+}
+
+void GltfSceneView::clearSelection() noexcept
+{
+	selectedDraw_ = kNoSelection;
+	selectedItem_ = kNoSelection;
 }
 
 void GltfSceneView::render()
@@ -3469,6 +3517,25 @@ void GltfSceneView::render()
 	// The frame graph's compiled order drives the three renderer-owned passes. The HDR chain's
 	// internal bloom/tonemap/AA order is its own compiled plan; this graph is the outer frame.
 	const auto recordPost = [&] {
+	// Selection outline: draw the selected item's visible fragments into the mask target
+	// (depth-tested against the scene depth). An empty list still clears the mask, so a miss
+	// cannot leave the previous selection outlined.
+	if (hdr_ && hdr_->outline().isValid()) {
+		std::vector<Lotte::Gfx::OutlineDraw> outlineDraws;
+		if (selectedDraw_ < draws_.size()) {
+			const MaterialDraw& selected = *draws_[selectedDraw_];
+			if (selected.drawable && selected.uploaded && selected.uploaded->isValid()
+				&& selectedItem_ < selected.items.size()) {
+				const DrawItem& item = selected.items[selectedItem_];
+				Lotte::Gfx::OutlineDraw outlineDraw;
+				outlineDraw.mesh = selected.uploaded->view(*selected.mesh);
+				outlineDraw.range = item.range;
+				outlineDraw.instances = item.instances.isValid() ? &item.instances : nullptr;
+				outlineDraws.push_back(outlineDraw);
+			}
+		}
+		hdr_->outline().recordMask(frame_, outlineDraws);
+	}
 	// The scene pass may have left a material cull mode behind. The post chain's fullscreen
 	// triangle/quad must not be culled, and its targets have no depth attachment: reset both
 	// fixed-function states before the resolve.

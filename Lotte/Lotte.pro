@@ -78,6 +78,7 @@ SOURCES += \
     GFX/LteBlur.cpp \
     GFX/LteDualKawase.cpp \
     GFX/LteWboitPass.cpp \
+    GFX/LteOutlinePass.cpp \
     GFX/LteDofPass.cpp \
     GFX/LteBokehDof.cpp \
     GFX/LteAutoExposure.cpp \
@@ -258,6 +259,7 @@ HEADERS += \
     GFX/LteBlur.hpp \
     GFX/LteDualKawase.hpp \
     GFX/LteWboitPass.hpp \
+    GFX/LteOutlinePass.hpp \
     GFX/LteDofPass.hpp \
     GFX/LteBokehDof.hpp \
     GFX/LteAutoExposure.hpp \

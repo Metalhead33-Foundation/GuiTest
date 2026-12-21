@@ -64,7 +64,8 @@ The consequences that matter when authoring a shader:
   `wboit_accumulate.frag`/`wboit_revealage.frag` (the two-pass-per-layer WBOIT emit stage, sharing
   `wboit_common.hlsl` and `lambert.vert`; the accumulate fragment is an MRT writer whose
   attachment 1 carries the weighted depth moment), `wboit_resolve_layered.comp` (up to three
-  stochastic layers sorted by mean depth),
+  stochastic layers sorted by mean depth), `outline.comp` (the selection-outline mask edge
+  composite),
   `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
   `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
   use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
@@ -86,8 +87,9 @@ The consequences that matter when authoring a shader:
   `Material/LteWater.hpp`). `pbr_shading.hlsl` also owns `shadeDirectionalPbr` - the one-sun core
   of `Material::shadePbr` that `shell.frag` and `grass.frag` share. The non-compute stages are
   the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned, shadow (static, skinned and
-  instanced), decal, occluder, bezier and particle pairs, `gui.*`, `text.*`), the shell pair
-  (`shell.vert`/`shell.frag`, draw
+  instanced), decal, occluder, bezier and particle pairs, `outline.frag` (the constant
+  selection-mask fragment paired with `lambert.vert`/`lambert_instanced.vert`), `gui.*`, `text.*`),
+  the shell pair (`shell.vert`/`shell.frag`, draw
   attributes at locations 0..2 plus a per-instance attribute at location 3), the grass pair
   (`grass.vert`/`grass.frag`, blade mesh channels at locations 0..2, instanced over the
   `grass_scatter.comp` storage buffer with the `GpuCullPass` visibility buffer) and the water pair

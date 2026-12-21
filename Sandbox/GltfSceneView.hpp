@@ -229,6 +229,9 @@ public:
 		std::uint32_t primitive = 0;
 		glm::vec3 point { 0.0f };
 		float distance = 0.0f;
+		/// @brief Scene draw/item indices of the hit; valid when @ref hit is true.
+		std::size_t draw = 0;
+		std::size_t item = 0;
 	};
 	/**
 	 * @brief Casts the camera ray through a pixel and returns the nearest primitive bound hit.
@@ -237,6 +240,20 @@ public:
 	 * @return The nearest hit, or a result with @ref PickResult::hit false.
 	 */
 	[[nodiscard]] PickResult pick(glm::fvec2 pixel, glm::fvec2 viewport) const;
+	/**
+	 * @brief Picks at @p pixel and stores the hit as the selected item for the outline mask.
+	 * @param pixel Pixel position, origin at the target's top-left corner.
+	 * @param viewport Target size in pixels.
+	 * @return The pick result; a miss clears the selection.
+	 */
+	[[nodiscard]] PickResult select(glm::fvec2 pixel, glm::fvec2 viewport);
+	/** @brief Clears the selection outline. */
+	void clearSelection() noexcept;
+	/** @brief True when an item is selected for the outline. */
+	[[nodiscard]] bool hasSelection() const noexcept
+	{
+		return selectedDraw_ != kNoSelection && selectedItem_ != kNoSelection;
+	}
 	/** @brief Name of the loaded scene, for the loading cover and status line. */
 	[[nodiscard]] const std::string& sceneName() const noexcept { return sceneName_; }
 	/** @brief Suggested walk speed in world units per second for this scene's scale. */
@@ -304,6 +321,11 @@ private:
 	Lotte::Gfx::ShadowPass shadowPass_;
 	/// @brief `bInstanced`: the shadow stage's instanced sibling (`shadow_instanced.vert`).
 	Lotte::Gfx::ShadowPass instancedShadowPass_;
+	/// @brief Sentinel for "nothing selected" in @ref selectedDraw_ / @ref selectedItem_.
+	static constexpr std::size_t kNoSelection = std::numeric_limits<std::size_t>::max();
+	/// @brief The selected scene draw/item indices (`select`), or @ref kNoSelection.
+	std::size_t selectedDraw_ = kNoSelection;
+	std::size_t selectedItem_ = kNoSelection;
 	/// @brief Cascade depth targets and their CPU light cameras.
 	std::array<Lotte::Gfx::RenderTarget, 3> shadowTargets_;
 	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
@@ -452,6 +474,8 @@ private:
 	void buildFrameGraph();
 	/// @brief Installs the WBOIT emit pipelines on the current `hdr_` chain (create and resize).
 	void installWboitEmit();
+	/// @brief Installs the outline mask pipelines on the current `hdr_` chain (create and resize).
+	void installOutlineMask();
 	void queueTextures();
 	void buildOneUnit();
 	void initializeAnimations();

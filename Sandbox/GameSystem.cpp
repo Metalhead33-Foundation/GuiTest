@@ -1648,7 +1648,7 @@ void GameSystem::handleMouseButtonEvent(const Sph::MouseButtonEvent& event)
 	if (event.pressed && event.button == Sph::MouseButton::Left && sceneState == SceneState::Playing
 		&& sceneView && sceneView->isReady()) {
 		const Sandbox::GltfSceneView::PickResult hit =
-			sceneView->pick(cursorPosition, glm::fvec2(sceneView->size()));
+			sceneView->select(cursorPosition, glm::fvec2(sceneView->size()));
 		if (hit.hit) {
 			Sandbox::log("Pick: node '%s' material '%s' primitive %u distance %.2f at %.2f %.2f %.2f",
 				hit.node.c_str(), hit.material.c_str(), hit.primitive, double(hit.distance),

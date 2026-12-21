@@ -333,6 +333,20 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	CHECK(vertex.find("gl_Position") != std::string::npos);
 }
 
+TEST_CASE("The outline shader carries the silhouette-edge rule", "[outline][shader]")
+{
+	const std::string composite =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("outline.comp").descriptor());
+	REQUIRE(composite.find("void main") != std::string::npos);
+	INFO(composite);
+	CHECK(composite.find("outlineMask") != std::string::npos);
+	CHECK(composite.find("outlineColour") != std::string::npos);
+	const std::string mask =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("outline.frag").descriptor());
+	REQUIRE(mask.find("void main") != std::string::npos);
+	CHECK(mask.find("1.0") != std::string::npos);
+}
+
 TEST_CASE("The instanced shadow caster reads the shared instance record",
 		  "[shadow][instanced][shader]")
 {

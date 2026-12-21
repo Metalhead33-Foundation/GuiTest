@@ -636,6 +636,48 @@ TEST_CASE("The HDR chain shares its scene depth with the WBOIT emit targets",
 	CHECK_THROWS(HdrChain::create(factory, bad));
 }
 
+TEST_CASE("The HDR chain composites the selection outline stage when enabled",
+		"[postchain][outline]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.bloom.mipCount = 3;
+	description.outlineEnabled = true;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+	CHECK(chain.outline().isValid());
+	CHECK(chain.outlineMaskTarget().description().externalDepth
+		== chain.sceneTarget().depthImage().id());
+	CHECK(chain.outlineMaskTarget().description().colorFormat == Kld::TextureFormat::RGBA8U);
+
+	LinearFrameGraph graph;
+	chain.buildPlan(graph);
+	REQUIRE(graph.passes().size() == 5u);
+	CHECK(graph.passes()[0].name == "scene");
+	CHECK(graph.passes()[1].name == "outline");
+	CHECK(graph.passes()[2].name == "bloom");
+	CHECK(graph.passes()[3].name == "tonemap");
+	CHECK(graph.passes()[4].name == "smaa");
+
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+	const std::size_t before = writeOps(commands).size();
+	GradeSettings grade;
+	chain.resolve(grade, output);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+	// The base chain (three bloom levels, default Smaa) records eight dispatches; the outline
+	// composite adds one.
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 9u);
+	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 0u);
+}
+
 TEST_CASE("The HDR chain inserts the bokeh gather when enabled", "[postchain][dof][bokeh]")
 {
 	Lotte::CommandBuffer commands;

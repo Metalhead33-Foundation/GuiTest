@@ -34,6 +34,8 @@ shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
 shadow_skinned.vert hlsl      vertex     main   shadow_skinned.vert.hlsl
 shadow_instanced.vert hlsl    vertex     main   shadow_instanced.vert.hlsl
 shadow.frag         hlsl      fragment   main   shadow.frag.hlsl
+outline.frag        hlsl      fragment   main   outline.frag.hlsl
+outline.comp        hlsl      compute    main   outline.comp.hlsl
 bloom.prefilter     hlsl      compute    main   bloom_prefilter.comp.hlsl
 bloom.downsample    hlsl      compute    main   bloom_downsample.comp.hlsl
 bloom.combine       hlsl      compute    main   bloom_combine.comp.hlsl

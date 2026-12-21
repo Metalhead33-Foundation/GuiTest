@@ -400,6 +400,12 @@ can make room.
 | mouse | Look; the pitch stops just short of vertical |
 | `Esc` | Pause the scene and show the menu (press only - the release does nothing). Press Esc again or click Continue Game to resume |
 
+A left click picks the primitive under the cursor (`GltfSceneView::select`): the hit becomes the
+selected item and the HDR chain's outline stage (`HdrChainDescription::outlineEnabled`,
+`OutlinePass`) draws an inner silhouette outline around its visible fragments, depth-tested
+against the scene depth so occluders are never painted over; a click on empty space clears the
+selection and the mask.
+
 The camera flies. There is no collision, no gravity and no step offset: those are a game's job, and
 a demo that pretended to have them would be mistaken for one.
 

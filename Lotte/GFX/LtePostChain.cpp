@@ -833,6 +833,12 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 			chain.conventions_, description.wboitLayers,
 			chain.scene_.depthImage().id());
 	}
+	if (description.outlineEnabled) {
+		// The selection mask shares the scene depth too, so an occluded part of the selection is
+		// not marked and the outline follows only the visible silhouette.
+		chain.outline_ = OutlinePass::create(factory, description.width, description.height,
+			chain.conventions_, chain.scene_.depthImage().id());
+	}
 	if (description.dofEnabled) {
 		chain.dof_ = DofPass::create(factory, description.width, description.height,
 			description.dof, chain.conventions_);
@@ -973,6 +979,15 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		description_.autoExposure.enabled && autoExposure_.isValid()
 		? autoExposure_.exposureImage()
 		: Kld::HandleId(0);
+
+	// 0d0. Optional selection outline. The mask pass depth-tested the selected geometry against
+	//      the scene depth, so the mask holds only its visible fragments; the composite tints the
+	//      mask's inner silhouette boundary over the scene colour. It runs after the exposure
+	//      measurement, so selecting an object never moves the exposure adaptation.
+	if (description_.outlineEnabled && outline_.isValid()) {
+		outline_.record(sceneColour, description_.outline);
+		sceneColour = outline_.resultImage();
+	}
 
 	// 0d1. Optional image-space lens flare. It runs after the exposure measurement - a flare is an
 	//      optical artifact and must not move the exposure - and before bloom, so the bright pass
@@ -1217,6 +1232,20 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		adaptPass.reads = { histogramId };
 		adaptPass.writes = { exposureId };
 		graph.addPass(adaptPass);
+	}
+
+	if (description_.outlineEnabled) {
+		FrameGraphResourceDesc outline;
+		outline.name = "outline";
+		outline.kind = FrameGraphResourceKind::RenderTarget;
+		outline.bytes = sceneBytes;
+		const FrameGraphResourceId outlineId = graph.declareResource(outline);
+		FrameGraphPassDesc outlinePass;
+		outlinePass.name = "outline";
+		outlinePass.reads = { bloomInputId };
+		outlinePass.writes = { outlineId };
+		graph.addPass(outlinePass);
+		bloomInputId = outlineId;
 	}
 
 	if (description_.lensFlareEnabled) {

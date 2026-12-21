@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 14 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 15 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -27,7 +27,11 @@ instanced-shadow-casters item of §10.1:
 `ShadowPass::createInstanced` and `shadow_instanced.vert.hlsl` (sharing `instance_common.hlsl`
 with `lambert_instanced.vert.hlsl`) let an `EXT_mesh_gpu_instancing` node cast every instance in
 the directional cascades, the spot map and the point atlas, with the instanced `record` overloads
-validating the range against the `InstanceBuffer`.
+validating the range against the `InstanceBuffer`. **Revision 15** closes the selection-outline
+item: `GFX/LteOutlinePass.hpp` (`OutlinePass::recordMask`, `record`, `outlineMaskEdge`/`outlinePixel`)
+renders the picked geometry into an `RGBA8U` mask depth-tested against the shared scene depth and
+composites its inner silhouette boundary with `outline.comp`, chained through
+`HdrChainDescription::outlineEnabled`; the Sandbox lets a click select an item (`GltfSceneView::select`).
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -866,11 +870,21 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   volumes with an ADL `classify` rather than assuming a hierarchy. A scene graph is an
   *application* layer (transforms, parent-child, dirty flags) - useful, well understood, and
   not something the renderer should own before there is a renderer.
-- **3D picking** - *Seam placed and Sandbox hookup landed (§10).* `Elv::Util::Ray` and `intersect` (against `Aabb`
+- **3D picking** - *Seam placed, Sandbox hookup and selection outline landed.* `Elv::Util::Ray` and `intersect` (against `Aabb`
   and `Sphere`) live in `Elvavena/Util/Math/ElvRay.hpp`, `Camera::rayThroughPixel` already builds the
   world-space ray from a screen point, and `[ray][picking]` pins the slab test and the
-  inside-the-volume cases. `GltfSceneView::pick` now maps a pixel ray to the nearest primitive
-  bound and reports its node/material; no selection outline is rendered.
+  inside-the-volume cases. `GltfSceneView::pick` maps a pixel ray to the nearest primitive bound
+  and reports its node/material plus the draw/item indices; `GltfSceneView::select` stores a hit
+  as the selection (a miss clears it). `GFX/LteOutlinePass.hpp` renders the outline:
+  `OutlinePass::recordMask` clears an `RGBA8U` mask and draws the selected mesh through
+  `lambert.vert` or `lambert_instanced.vert` plus the constant `outline.frag`, depth-testing
+  `LessOrEqual` against the shared scene depth with writes off so only visible fragments are
+  marked; `OutlinePass::record` runs `outline.comp` over the scene colour and tints the mask's
+  inner silhouette boundary (`outlineMaskEdge`/`outlinePixel` CPU reference).
+  `HdrChainDescription::outlineEnabled`/`HdrChain::outline()` chain the composite after the
+  exposure measurement and before bloom, so selecting never moves the exposure adaptation; the
+  Sandbox enables it and a click selects the picked item (`[ray][picking][outline]`,
+  `[outline][pass]`, `[outline][shader]`, `[postchain][outline]`).
 - **Large worlds** - *Floating origin rendered; local-space geometry upload and a scene origin
   manager remain (§10).* `FloatingOrigin`/`floatingOrigin` (`GFX/LteInstancing.hpp`) are the
   CPU seam; `FrameUniforms::worldOrigin` is re-added in the forward and skinned shaders and
@@ -1273,19 +1287,18 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | Selection outline (§5.8) | the pick seam (`Elvavena/Util/Math/ElvRay.hpp`, `GltfSceneView::pick`); `[ray][picking]` | the outline pass itself (a stencil shell or an id-buffer edge detect) |
-| 2 | Hi-Z box-occlusion consumer (§5.11) | `traceHiZ`, `HiZTracePass` (`GFX/LteHiZTrace.*`); `[occlusion][hiztrace]` | the consumer: feed the verdict readback into the cull list so occluded candidates are dropped before drawing |
-| 3 | Area-light LTC specular (§5.2) | `LtcTable`, `LtcMatrix`, `areaLightLtc` (`Material/LteLtc.hpp`); `[lighting][area]`, `[material][lighting][ltc]` | the forward shader's specular half is the representative-point approximation; the 64x64 Heitz `LTC_M`/magnitude tables are offline data |
-| 4 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
-| 5 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
-| 6 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
-| 7 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
-| 8 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 9 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 10 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 11 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 12 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 13 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Hi-Z box-occlusion consumer (§5.11) | `traceHiZ`, `HiZTracePass` (`GFX/LteHiZTrace.*`); `[occlusion][hiztrace]` | the consumer: feed the verdict readback into the cull list so occluded candidates are dropped before drawing |
+| 2 | Area-light LTC specular (§5.2) | `LtcTable`, `LtcMatrix`, `areaLightLtc` (`Material/LteLtc.hpp`); `[lighting][area]`, `[material][lighting][ltc]` | the forward shader's specular half is the representative-point approximation; the 64x64 Heitz `LTC_M`/magnitude tables are offline data |
+| 3 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
+| 4 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
+| 5 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
+| 6 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
+| 7 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
+| 8 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 9 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 10 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 11 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 12 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1314,6 +1327,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **HDR, tonemap, bloom, AA, DOF, motion blur, grain, TAA, auto exposure (§5.7)** - `GFX/LtePostChain.*`, `GFX/LteColorGrading.*`, `GFX/LteScreenSpace.hpp`, `GFX/LteTaa.hpp`, `GFX/LteAutoExposure.*`, `GFX/LteBokehDof.*`, `GFX/LteMotionBlurPass.*` - `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[exposure]`.
 - **instancing, large worlds (§5.8)** - `GFX/LteInstancing.hpp` (`InstanceRecord`, `InstanceBuffer`, `FloatingOrigin`), `GFX/LteForwardPass.*` + `lambert_instanced.vert.hlsl`, `GFX/LteShadowMap.*` (`ShadowPass::createInstanced`) + `shadow_instanced.vert.hlsl` + shared `instance_common.hlsl`, `Asset/LteGltfIO.hpp` (`GltfNode::instancing`) - `[instancing]`, `[vertexformat]`, `[format][vulkan]`, `[forwardpass][instancing]`, `[shadow][instanced]`, `[gltf][instancing]`, `[instancing][largeworld]`, `[world][large]`.
 - **GPU-driven draws, chunked grass (§5.8)** - `GFX/LteGpuCulling.*`, `GFX/LteGrass.*` - `[culling][gpu]`, `[elvavena][frustum]`, `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`.
+- **3D picking and selection outline (§5.8)** - `Elvavena/Util/Math/ElvRay.hpp`, `GFX/LteOutlinePass.hpp` (`OutlinePass`, `outlineMaskEdge`/`outlinePixel`, `outline.frag`/`outline.comp`), `HdrChainDescription::outlineEnabled`/`HdrChain::outline()`, Sandbox `GltfSceneView::pick`/`select` - `[ray][picking]`, `[ray][picking][outline]`, `[outline][pass]`, `[outline][shader]`, `[postchain][outline]`.
 - **sky and environment (§5.9)** - `Material/LteAtmosphere.hpp`, `GFX/LteSkybox.hpp` - `[atmosphere]`, `[ibl]`.
 - **water (§5.9)** - `GFX/LteOcean.*`, `GFX/LteWaterPass.*`, `Material/LteWater.hpp` - `[ocean]`, `[ocean][fft]`, `[ocean][spectrum]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][foam]`, `[ocean][material]`, `[ocean][water]`, `[elvavena][fft]`, `[reflection][ssr]`.
 - **decals, detail (§5.10)** - `GFX/LteDecals.hpp`, `GFX/LteDecalMeshPass.hpp`, `GFX/LteDetail.hpp`, `lambert.frag.hlsl` - `[decals][clip]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`.
