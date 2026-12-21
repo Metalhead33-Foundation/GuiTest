@@ -28,7 +28,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace {
@@ -691,6 +693,111 @@ TEST_CASE("Bézier tessellation pass records hull/domain patch draws", "[bezier]
 		}
 	}
 	CHECK(boundVertexStream);
+}
+
+TEST_CASE("Hi-Z trace readback feeds the cull list and drops occluded candidates",
+  "[occlusion][hiztrace][consumer]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	const glm::mat4 camera =
+		glm::orthoRH_ZO(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 10.0f);
+	const auto worldZ = [](float depth) { return -(0.1f + depth * 9.9f); };
+	const auto boxAtDepth = [&](float x0, float y0, float x1, float y1, float nearDepth,
+								float farDepth) {
+		Elv::Util::Aabb box;
+		box.minimum = glm::vec3(x0, y0, worldZ(farDepth));
+		box.maximum = glm::vec3(x1, y1, worldZ(nearDepth));
+		return box;
+	};
+	const std::vector<float> wall(16u * 16u, 0.5f);
+	HierarchicalDepthBuffer depth(16, 16, DepthPolarity::ZeroIsNear);
+	REQUIRE(depth.build(wall));
+	const std::vector<Elv::Util::Aabb> boxes {
+		boxAtDepth(-0.5f, -0.5f, 0.5f, 0.5f, 0.9f, 0.95f), // 0: behind the wall
+		boxAtDepth(-0.2f, -0.2f, 0.2f, 0.2f, 0.2f, 0.25f), // 1: in front of the wall
+		boxAtDepth(2.0f, 2.0f, 2.5f, 2.5f, 0.2f, 0.25f),   // 2: outside the frustum
+	};
+	const std::vector<std::uint8_t> reference = traceHiZ(depth, camera, boxes);
+	REQUIRE(reference.size() == 3u);
+	CHECK(reference[0] == 1u);
+	CHECK(reference[1] == 0u);
+	CHECK(reference[2] == 0u);
+	const Elv::Util::Frustum frustum = Elv::Util::Frustum::fromViewProjection(
+		camera, Elv::Util::ClipDepthRange::ZeroToOne);
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	HiZOcclusionConsumer consumer = HiZOcclusionConsumer::create(factory, 8, 256);
+	REQUIRE(consumer.isValid());
+	CHECK(consumer.maxCandidates() == 8u);
+	CHECK(consumer.maxDepthPixels() == 256u);
+	CHECK_FALSE(consumer.hasVerdicts());
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Unknown);
+	std::vector<std::uint32_t> visible(boxes.size(), 99u);
+	// Without a verdict only the frustum can reject (box 2 is outside).
+	CHECK(consumer.cull(frustum, boxes, visible) == 2u);
+	CHECK(visible[0] == 0u);
+	CHECK(visible[1] == 1u);
+
+	// The trace records its dispatch and a ReadBuffer whose callback is the consumer.
+	CHECK(consumer.record(commands, camera, depth, boxes) == 3u);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1u);
+	const Kld::GfxOp* readbackOp = nullptr;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::ReadBuffer) {
+			readbackOp = &op;
+		}
+	}
+	REQUIRE(readbackOp != nullptr);
+	REQUIRE(readbackOp->opt.opReadBuffer.callback != nullptr);
+	CHECK(readbackOp->opt.opReadBuffer.size == 3u * sizeof(std::uint32_t));
+	// Feed the callback the GPU verdict words (non-zero = occluded).
+	const std::array<std::uint32_t, 3> words { 1u, 0u, 0u };
+	readbackOp->opt.opReadBuffer.callback(words.data(),
+		static_cast<std::uint32_t>(words.size() * sizeof(std::uint32_t)),
+		readbackOp->opt.opReadBuffer.userData);
+	CHECK(consumer.resolvedCandidates() == 3u);
+	CHECK(consumer.hasVerdicts());
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(1) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdict(2) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdict(3) == OcclusionVerdict::Unknown);
+	std::fill(visible.begin(), visible.end(), 99u);
+	CHECK(consumer.cull(frustum, boxes, visible) == 1u);
+	CHECK(visible[0] == 1u);
+
+	// The CPU reference feeds the same table.
+	consumer.applyVerdicts(reference);
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(1) == OcclusionVerdict::Visible);
+	// A shorter payload clears the tail; a null payload clears everything.
+	const std::array<std::uint32_t, 2> shorter { 0u, 1u };
+	CHECK(consumer.applyReadback(shorter.data(),
+		static_cast<std::uint32_t>(shorter.size() * sizeof(std::uint32_t))) == 2u);
+	CHECK(consumer.verdict(0) == OcclusionVerdict::Visible);
+	CHECK(consumer.verdict(1) == OcclusionVerdict::Occluded);
+	CHECK(consumer.verdict(2) == OcclusionVerdict::Unknown);
+	CHECK(consumer.applyReadback(nullptr, 12u) == 0u);
+	CHECK_FALSE(consumer.hasVerdicts());
+
+	// A trace that cannot run clears stale verdicts instead of leaving them to hide a box.
+	consumer.applyVerdicts(reference);
+	HierarchicalDepthBuffer unbuilt(16, 16, DepthPolarity::ZeroIsNear);
+	CHECK(consumer.record(commands, camera, unbuilt, boxes) == 0u);
+	CHECK_FALSE(consumer.hasVerdicts());
+
+	// The verdict overload of cullBoxes matches the consumer's cull path.
+	const std::vector<std::uint8_t> verdicts { 1u, 0u, 0u };
+	std::vector<std::uint32_t> direct(boxes.size(), 99u);
+	CHECK(cullBoxes(frustum, std::span<const std::uint8_t>(verdicts), boxes, direct) == 1u);
+	CHECK(direct[0] == 1u);
+
+	// An empty consumer is invalid and records nothing.
+	HiZOcclusionConsumer empty;
+	CHECK_FALSE(empty.isValid());
+	CHECK(empty.record(commands, camera, depth, boxes) == 0u);
 }
 
 TEST_CASE("Bézier patch topologies round-trip through the lmesh-family format",

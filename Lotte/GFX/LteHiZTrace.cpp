@@ -2,6 +2,7 @@
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <stdexcept>
 
 namespace Lotte {
@@ -180,6 +181,97 @@ void HiZTracePass::recordReadback(CommandBuffer& commands, Kld::BufferReadbackCa
 		return;
 	commands.push({ Kld::Opcode::ReadBuffer, { .opReadBuffer = { verdictsBuffer_.id(), 0,
 		lastCount_ * static_cast<std::uint32_t>(sizeof(std::uint32_t)), callback, userData } } });
+}
+
+HiZOcclusionConsumer::HiZOcclusionConsumer() = default;
+HiZOcclusionConsumer::~HiZOcclusionConsumer() = default;
+HiZOcclusionConsumer::HiZOcclusionConsumer(HiZOcclusionConsumer&&) noexcept = default;
+HiZOcclusionConsumer& HiZOcclusionConsumer::operator=(HiZOcclusionConsumer&&) noexcept = default;
+
+HiZOcclusionConsumer HiZOcclusionConsumer::create(ResourceFactory& factory,
+		std::uint32_t maxCandidates, std::uint32_t maxDepthPixels)
+{
+	HiZOcclusionConsumer consumer;
+	consumer.trace_ = HiZTracePass::create(factory, maxCandidates, maxDepthPixels);
+	consumer.verdicts_.assign(maxCandidates, 0u);
+	consumer.resolved_ = 0;
+	return consumer;
+}
+
+std::uint32_t HiZOcclusionConsumer::record(CommandBuffer& commands,
+		const glm::mat4& viewProjection, const HierarchicalDepthBuffer& depth,
+		std::span<const Elv::Util::Aabb> bounds)
+{
+	const std::uint32_t count = trace_.record(commands, viewProjection, depth, bounds);
+	if (count == 0u) {
+		clearVerdicts();
+		return 0u;
+	}
+	trace_.recordReadback(commands, &HiZOcclusionConsumer::onReadback, this);
+	return count;
+}
+
+std::size_t HiZOcclusionConsumer::applyReadback(const void* data, std::uint32_t size) noexcept
+{
+	if (data == nullptr || size < sizeof(std::uint32_t) || verdicts_.empty()) {
+		clearVerdicts();
+		return 0u;
+	}
+	const auto* bytes = static_cast<const std::uint8_t*>(data);
+	const std::size_t count = std::min<std::size_t>(
+		size / sizeof(std::uint32_t), verdicts_.size());
+	for (std::size_t index = 0; index < count; ++index) {
+		std::uint32_t word = 0;
+		std::memcpy(&word, bytes + index * sizeof(std::uint32_t), sizeof(word));
+		verdicts_[index] = word != 0u ? 1u : 0u;
+	}
+	std::fill(verdicts_.begin() + static_cast<std::ptrdiff_t>(count), verdicts_.end(), 0u);
+	resolved_ = count;
+	return count;
+}
+
+std::size_t HiZOcclusionConsumer::applyVerdicts(std::span<const std::uint8_t> verdicts) noexcept
+{
+	if (verdicts_.empty()) {
+		resolved_ = 0;
+		return 0u;
+	}
+	const std::size_t count = std::min(verdicts.size(), verdicts_.size());
+	for (std::size_t index = 0; index < count; ++index) {
+		verdicts_[index] = verdicts[index] != 0u ? 1u : 0u;
+	}
+	std::fill(verdicts_.begin() + static_cast<std::ptrdiff_t>(count), verdicts_.end(), 0u);
+	resolved_ = count;
+	return count;
+}
+
+void HiZOcclusionConsumer::clearVerdicts() noexcept
+{
+	std::fill(verdicts_.begin(), verdicts_.end(), 0u);
+	resolved_ = 0;
+}
+
+OcclusionVerdict HiZOcclusionConsumer::verdict(std::size_t candidate) const noexcept
+{
+	if (candidate >= resolved_) {
+		return OcclusionVerdict::Unknown;
+	}
+	return verdicts_[candidate] != 0u ? OcclusionVerdict::Occluded : OcclusionVerdict::Visible;
+}
+
+std::size_t HiZOcclusionConsumer::cull(const Elv::Util::Frustum& frustum,
+		std::span<const Elv::Util::Aabb> boxes, std::span<std::uint32_t> visible) const noexcept
+{
+	return cullBoxes(frustum,
+		std::span<const std::uint8_t>(verdicts_.data(), resolved_), boxes, visible);
+}
+
+void HiZOcclusionConsumer::onReadback(const void* data, std::uint32_t size, void* userData)
+{
+	if (userData == nullptr) {
+		return;
+	}
+	static_cast<HiZOcclusionConsumer*>(userData)->applyReadback(data, size);
 }
 
 } // namespace Gfx

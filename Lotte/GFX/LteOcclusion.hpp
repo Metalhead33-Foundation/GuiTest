@@ -429,6 +429,27 @@ MH_LOTTE_API std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const Occl
 								   std::span<const Elv::Util::Aabb> boxes,
 								   std::span<std::uint32_t> visible) noexcept;
 
+/**
+ * @brief Culls a list of boxes against a per-candidate verdict array.
+ * @param frustum Frustum to reject against; it still runs before the verdicts.
+ * @param verdicts One entry per candidate, in @p boxes order; non-zero means the candidate is
+ *        known occluded (the Hi-Z trace readback's form). Missing entries have no verdict and
+ *        the candidate is kept.
+ * @param boxes Candidate boxes, in the caller's storage order.
+ * @param visible Destination for the surviving indices; its length caps the result.
+ * @return The number of indices written.
+ *
+ * This is the pull side of `HiZOcclusionConsumer`: a renderer records the Hi-Z trace for its
+ * candidate list, receives the verdict readback, and calls this overload with the verdict bytes
+ * so occluded candidates are dropped before the draws are recorded. The frustum test runs first
+ * for the same reason as the gate overload: it is six comparisons, while a stored verdict is one
+ * lookup.
+ */
+MH_LOTTE_API std::size_t cullBoxes(const Elv::Util::Frustum& frustum,
+								   std::span<const std::uint8_t> verdicts,
+								   std::span<const Elv::Util::Aabb> boxes,
+								   std::span<std::uint32_t> visible) noexcept;
+
 /** @brief Window-depth image and Hi-Z pyramid produced by the occluder depth pass. */
 struct OccluderDepthImage {
 	std::vector<float> depth;       ///< Row-major window depth, row 0 at NDC +1.

@@ -385,6 +385,21 @@ std::size_t cullBoxes(const Elv::Util::Frustum& frustum, const OcclusionGate* ga
 	return count;
 }
 
+std::size_t cullBoxes(const Elv::Util::Frustum& frustum,
+					  std::span<const std::uint8_t> verdicts,
+					  std::span<const Elv::Util::Aabb> boxes,
+					  std::span<std::uint32_t> visible) noexcept
+{
+	const std::size_t limit = std::min(boxes.size(), visible.size());
+	std::size_t count = 0;
+	for (std::size_t index = 0; index < limit; ++index) {
+		if (frustum.classify(boxes[index]) == Elv::Util::Visibility::Outside) continue;
+		if (index < verdicts.size() && verdicts[index] != 0u) continue;
+		visible[count++] = static_cast<std::uint32_t>(index);
+	}
+	return count;
+}
+
 void QueryOcclusionGate::reset(std::size_t queryCount)
 {
 	results.assign(queryCount, static_cast<std::int8_t>(-1));

@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 15 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 16 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -32,6 +32,10 @@ item: `GFX/LteOutlinePass.hpp` (`OutlinePass::recordMask`, `record`, `outlineMas
 renders the picked geometry into an `RGBA8U` mask depth-tested against the shared scene depth and
 composites its inner silhouette boundary with `outline.comp`, chained through
 `HdrChainDescription::outlineEnabled`; the Sandbox lets a click select an item (`GltfSceneView::select`).
+**Revision 16** closes the Hi-Z box-occlusion consumer: `HiZOcclusionConsumer`
+(`GFX/LteHiZTrace.hpp`) owns the trace pass, catches its `ReadBuffer` callback into a per-candidate
+verdict table and filters candidates through the new `cullBoxes` verdict overload
+(`GFX/LteOcclusion.hpp`), so occluded boxes are dropped before the draws are recorded.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -1044,10 +1048,14 @@ replaces.
 | The gate seam and frustum-then-gate composition | **Done** - `OcclusionGate`, `cullBoxes` |
 | Rendering the low-poly depth image (GPU pass or software rasteriser) | **CPU software rasteriser landed** - `rasterizeOccluderDepth` clips near-plane triangles, fills pixel centres and initialises the far plane, feeding `HierarchicalDepthBuffer::build` (`[lotte][occlusion]`). A GPU depth-pass/readback path is still open |
 | The query-pool half (`QueryOcclusionGate`) | A documented stub that answers `Unknown`, which means "draw" |
+| The consumer: verdict readback to the cull list | **Done** - `HiZOcclusionConsumer` (`GFX/LteHiZTrace.hpp`) owns `HiZTracePass`, catches its `ReadBuffer` callback into a per-candidate verdict table (the `traceHiZ` CPU reference feeds the same table) and filters candidates through the per-candidate `cullBoxes` overload (`GFX/LteOcclusion.hpp`); verdicts lag one frame and unresolved candidates stay visible (`[occlusion][hiztrace]`) |
 
 The software path needs no readback and is testable headless; a GPU occluder pass can replace it
-through the same image contract (row 0 at NDC `y = +1`) once a renderer owns the depth pass. Once
-before it.
+through the same image contract (row 0 at NDC `y = +1`) once a renderer owns the depth pass. The
+consumer above is the pull side the draw list waits for: it records the Hi-Z trace for the
+frame's candidates, applies the readback into its verdict table and drops the occluded indices
+before drawing, so a renderer only has to supply the pyramid and keep candidate indices stable
+across the one-frame readback latency.
 
 ## 6. The era checklist
 
@@ -1287,18 +1295,17 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | Hi-Z box-occlusion consumer (§5.11) | `traceHiZ`, `HiZTracePass` (`GFX/LteHiZTrace.*`); `[occlusion][hiztrace]` | the consumer: feed the verdict readback into the cull list so occluded candidates are dropped before drawing |
-| 2 | Area-light LTC specular (§5.2) | `LtcTable`, `LtcMatrix`, `areaLightLtc` (`Material/LteLtc.hpp`); `[lighting][area]`, `[material][lighting][ltc]` | the forward shader's specular half is the representative-point approximation; the 64x64 Heitz `LTC_M`/magnitude tables are offline data |
-| 3 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
-| 4 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
-| 5 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
-| 6 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
-| 7 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 8 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 9 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 10 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 11 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 12 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Area-light LTC specular (§5.2) | `LtcTable`, `LtcMatrix`, `areaLightLtc` (`Material/LteLtc.hpp`); `[lighting][area]`, `[material][lighting][ltc]` | the forward shader's specular half is the representative-point approximation; the 64x64 Heitz `LTC_M`/magnitude tables are offline data |
+| 2 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
+| 3 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
+| 4 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
+| 5 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
+| 6 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
+| 7 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 8 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 9 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 10 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 11 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1331,7 +1338,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **sky and environment (§5.9)** - `Material/LteAtmosphere.hpp`, `GFX/LteSkybox.hpp` - `[atmosphere]`, `[ibl]`.
 - **water (§5.9)** - `GFX/LteOcean.*`, `GFX/LteWaterPass.*`, `Material/LteWater.hpp` - `[ocean]`, `[ocean][fft]`, `[ocean][spectrum]`, `[ocean][assemble]`, `[ocean][pass]`, `[ocean][foam]`, `[ocean][material]`, `[ocean][water]`, `[elvavena][fft]`, `[reflection][ssr]`.
 - **decals, detail (§5.10)** - `GFX/LteDecals.hpp`, `GFX/LteDecalMeshPass.hpp`, `GFX/LteDetail.hpp`, `lambert.frag.hlsl` - `[decals][clip]`, `[detail][material]`, `[detail][surface]`, `[detail][forwardpass]`.
-- **occlusion culling, occluder pass (§5.11)** - `GFX/LteOcclusion.hpp`, `GFX/LteOccluderPass.hpp`, `GFX/LteHiZTrace.hpp` - `[lotte][occlusion]`, `[occlusion][query][occluder]`, `[occlusion][flare]`, `[portal][consumer][forward]`.
+- **occlusion culling, occluder pass (§5.11)** - `GFX/LteOcclusion.hpp` (`HierarchicalDepthBuffer`, `OcclusionGate`, `cullBoxes` gate and verdict overloads, `QueryOcclusionGate`), `GFX/LteOccluderPass.hpp`, `GFX/LteHiZTrace.hpp` (`traceHiZ`, `HiZTracePass`, `HiZOcclusionConsumer`) - `[lotte][occlusion]`, `[occlusion][query][occluder]`, `[occlusion][hiztrace]`, `[occlusion][flare]`, `[portal][consumer][forward]`.
 - **procedural materials, terrain, icon compute (§5.10)** - `GFX/LteProceduralMaterialTextures.*`, `Procedural/LteMaterialGpu.*`, `Procedural/LteIconGpuRenderer.*` - `[procedural]`, `[procedural][materials]`, `[procedural][materials][terrain]`, `[procedural][icon][gpu]`.
 
 **The Sandbox** exposes the optional stages as config keys and headless capture templates in
