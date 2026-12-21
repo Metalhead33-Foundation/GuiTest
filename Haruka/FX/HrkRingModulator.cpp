@@ -18,9 +18,9 @@ float clampFinite(float value, float fallback, float low, float high) noexcept
 } // namespace
 
 RingModulator::RingModulator(ChannelCount channels, SampleRate rate,
-	std::pmr::memory_resource* memRes)
+	AudioMemoryBudget* budget)
 	: channelCount(channels), sampleRate(rate),
-	  highpass(channels, rate, BiquadType::Highpass, SampleRate(800), 0.70710678f, 0.0f, memRes)
+	  highpass(channels, rate, BiquadType::Highpass, SampleRate(800), 0.70710678f, 0.0f, budget)
 {
 }
 

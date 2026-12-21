@@ -10,11 +10,9 @@
  */
 #include <Haruka/HarukaLib.hpp>
 #include <Haruka/Core/HrkAudioPacket.hpp>
-#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Elvavena/Util/Memory/ElvIntrusiveArray.hpp>
 #include <cstddef>
 #include <cstring>
-#include <memory>
 #include <memory_resource>
 
 namespace Hrk {
@@ -30,13 +28,6 @@ struct SoundBufferMetadata {
 	ChannelCount                channels;
 	/** @brief Interleaving layout of the stored samples. */
 	InterleavingType            interleaving;
-	/**
-	 * @brief Optional CPU/audio budget lease for the sample slab.
-	 *
-	 * The lease is destroyed with the last `SoundBufferHandle` copy, returning the sample bytes
-	 * to the owning `AudioMemoryBudget`'s Euphemy registry.
-	 */
-	std::shared_ptr<AudioMemoryReservation> budgetReservation;
 };
 
 /** @brief Reference-counted intrusive float sample buffer with audio metadata. */
@@ -55,9 +46,8 @@ typedef Elv::Util::IntrusiveArray<float, SoundBufferMetadata,32> SoundBufferHand
  * @param channels Channel count of the interleaved data.
  * @param sampleRate Rate the frames were captured at.
  * @param interleaving Layout of the interleaved data.
- * @param memRes Memory resource that owns the slab; it must outlive the last handle.
- * @param budget Optional audio RAM budget; when set the slab's sample bytes are reserved
- *        against it before allocation and return automatically with the last handle copy.
+ * @param budget Optional audio RAM budget; the slab is allocated through the budget's PMR
+ *        resource and is accounted/released automatically with the last handle copy.
  * @return The new buffer, or an invalid handle when the frame or channel count is 0 or the
  *         budget would be exceeded.
  * @note The metadata is what `SoundSource::outputTo()` checks against the mixer, and
@@ -67,7 +57,6 @@ typedef Elv::Util::IntrusiveArray<float, SoundBufferMetadata,32> SoundBufferHand
 MH_HARUKA_API SoundBufferHandle makeSoundBuffer(
 	const float* frames, FrameCount frameCount, ChannelCount channels, SampleRate sampleRate,
 	InterleavingType interleaving = InterleavingType::INTERLEAVED,
-	std::pmr::memory_resource* memRes = std::pmr::get_default_resource(),
 	AudioMemoryBudget* budget = nullptr);
 
 }

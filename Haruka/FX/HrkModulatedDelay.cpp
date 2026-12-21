@@ -1,4 +1,5 @@
 #include <Haruka/FX/HrkModulatedDelay.hpp>
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -23,8 +24,8 @@ float sampleLfo(LfoWaveform waveform, double phaseTurns) noexcept
 }
 
 ModulatedDelay::ModulatedDelay(ChannelCount channels, SampleRate rate, float maxDelaySeconds,
-	std::pmr::memory_resource* memRes)
-	: channelCount(channels), sampleRate(rate), lines(memRes), writeIndex(memRes)
+	AudioMemoryBudget* budget)
+	: channelCount(channels), sampleRate(rate), lines(audioMemoryResource(budget)), writeIndex(audioMemoryResource(budget))
 {
 	const double seconds = (std::isfinite(maxDelaySeconds) && maxDelaySeconds > 0.0f)
 		? double(maxDelaySeconds) : 0.032;

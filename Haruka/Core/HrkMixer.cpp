@@ -1,4 +1,5 @@
 #include "HrkMixer.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <algorithm>
 #include <cstring>
 #include <Haruka/Core/HrkAudioError.hpp>
@@ -84,19 +85,19 @@ FrameCount Mixer::process()
 	return largest;
 }
 
-Mixer::Mixer(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, std::pmr::memory_resource* memRes)
+Mixer::Mixer(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, AudioMemoryBudget* budget)
 	: channelCount(channelCount), interleavingType(interleavingType), sampleRate(sampleRate), frameCount(frameCount),
-	buffer(Hrk::framesToSamples(frameCount, channelCount).var * 2u, memRes), children(memRes)
+	buffer(Hrk::framesToSamples(frameCount, channelCount).var * 2u, audioMemoryResource(budget)), children(audioMemoryResource(budget))
 {}
 
-void Mixer::reset(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, std::pmr::memory_resource* memRes)
+void Mixer::reset(ChannelCount channelCount, InterleavingType interleavingType, SampleRate sampleRate, FrameCount frameCount, AudioMemoryBudget* budget)
 {
 	this->channelCount = channelCount;
 	this->interleavingType = interleavingType;
 	this->sampleRate = sampleRate;
 	this->frameCount = frameCount;
-	this->buffer = std::pmr::vector<float>(Hrk::framesToSamples(frameCount, channelCount).var * 2u, memRes);
-	this->children = MixerMap(memRes);
+	this->buffer = std::pmr::vector<float>(Hrk::framesToSamples(frameCount, channelCount).var * 2u, audioMemoryResource(budget));
+	this->children = MixerMap(audioMemoryResource(budget));
 }
 
 FrameCount Mixer::outputTo(Output& output)

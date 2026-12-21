@@ -3,6 +3,11 @@
 #include <Haruka/IO/HrAudioBudget.hpp>
 #include <Haruka/IO/HrkRingBufferedStreamer.hpp>
 #include <Haruka/IO/HrkSoundBuffer.hpp>
+#include <Haruka/Core/HrkMixer.hpp>
+#include <Haruka/Core/HrkMatrixPanner.hpp>
+#include <Haruka/Core/HrkAmbisonicPanner.hpp>
+#include <Haruka/FX/HrkReverb.hpp>
+#include <Haruka/FX/HrkImpulseResponse.hpp>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -17,7 +22,7 @@ using Euph::Asset::ResourceRegistry;
 class BudgetStreamer final : public Hrk::RingBufferedStreamer {
 public:
 	BudgetStreamer(Hrk::FrameCount capacity, Hrk::AudioMemoryBudget* budget)
-		: Hrk::RingBufferedStreamer(capacity, Hrk::get_default_memory_resource(), budget) {
+		: Hrk::RingBufferedStreamer(capacity, budget) {
 		getState().setPlayStatus(Hrk::PlayStatus::PLAYING);
 	}
 
@@ -106,20 +111,21 @@ TEST_CASE("Sound buffers reserve sample bytes and return them with the last hand
 	const std::vector<float> frames(16u, 0.5f);
 	Hrk::SoundBufferHandle buffer = Hrk::makeSoundBuffer(frames.data(),
 		Hrk::FrameCount(8u), Hrk::ChannelCount(2u), Hrk::SampleRate(44100u),
-		Hrk::InterleavingType::INTERLEAVED, std::pmr::get_default_resource(), &budget);
+		Hrk::InterleavingType::INTERLEAVED, &budget);
 	REQUIRE(buffer.valid());
-	CHECK(budget.audioUsage() == 64u);
-	CHECK(budget.cpuUsage() == 64u);
+	const std::uint64_t slabBytes = budget.audioUsage();
+	CHECK(slabBytes > 64u);
+	CHECK(budget.cpuUsage() == slabBytes);
 	Hrk::SoundBufferHandle copy = buffer;
 	buffer = Hrk::SoundBufferHandle();
-	CHECK(budget.audioUsage() == 64u);
+	CHECK(budget.audioUsage() == slabBytes);
 	copy = Hrk::SoundBufferHandle();
 	CHECK(budget.audioUsage() == 0u);
 
 	budget.setBudgets(32u, 32u);
 	CHECK_FALSE(Hrk::makeSoundBuffer(frames.data(), Hrk::FrameCount(8u),
 		Hrk::ChannelCount(2u), Hrk::SampleRate(44100u),
-		Hrk::InterleavingType::INTERLEAVED, std::pmr::get_default_resource(), &budget).valid());
+		Hrk::InterleavingType::INTERLEAVED, &budget).valid());
 	CHECK(budget.withinBudgets());
 }
 
@@ -129,7 +135,7 @@ TEST_CASE("Streamer ring buffers track configure and resize against the budget",
 	ResourceRegistry registry;
 	ResidencyManager residency(registry);
 	Hrk::AudioMemoryBudget budget(registry, residency);
-	budget.setBudgets(256u, 256u);
+	budget.setBudgets(384u, 384u);
 	{
 		BudgetStreamer streamer(Hrk::FrameCount(8u), &budget);
 		// The constructor allocates one channel's worth before the stream format is known.
@@ -144,7 +150,7 @@ TEST_CASE("Streamer ring buffers track configure and resize against the budget",
 		CHECK(budget.audioUsage() == 256u);
 		CHECK(streamer.getRingBufferFrameCapacity() == Hrk::FrameCount(32u));
 		CHECK_THROWS_AS(streamer.setRingBufferFrameCapacity(Hrk::FrameCount(64u)),
-			std::runtime_error);
+			std::bad_alloc);
 		CHECK(budget.audioUsage() == 256u);
 		CHECK(streamer.getRingBufferFrameCapacity() == Hrk::FrameCount(32u));
 	}
@@ -152,5 +158,37 @@ TEST_CASE("Streamer ring buffers track configure and resize against the budget",
 	CHECK(budget.cpuUsage() == 0u);
 
 	budget.setBudgets(16u, 16u);
-	CHECK_THROWS_AS(BudgetStreamer(Hrk::FrameCount(8u), &budget), std::runtime_error);
+	CHECK_THROWS_AS(BudgetStreamer(Hrk::FrameCount(8u), &budget), std::bad_alloc);
+}
+
+TEST_CASE("Mixers, panners, effects and impulse responses allocate through the budget",
+		"[audio][budget][alloc]")
+{
+	ResourceRegistry registry;
+	ResidencyManager residency(registry);
+	Hrk::AudioMemoryBudget budget(registry, residency);
+	budget.setBudgets(8u << 20, 8u << 20);
+	std::uint64_t allocated = 0u;
+	{
+		Hrk::Mixer mixer(Hrk::ChannelCount(2), Hrk::InterleavingType::INTERLEAVED,
+			Hrk::SampleRate(48000), Hrk::FrameCount(64), &budget);
+		Hrk::MatrixPanner panner(Hrk::ChannelCount(2), Hrk::ChannelCount(2),
+			Hrk::InterleavingType::INTERLEAVED, Hrk::FrameCount(64), &budget);
+		Hrk::AmbisonicPanner ambisonic(Hrk::InterleavingType::INTERLEAVED,
+			Hrk::FrameCount(64), &budget);
+		Hrk::FX::Reverb reverb(Hrk::ChannelCount(2), Hrk::SampleRate(48000),
+			Hrk::FX::ReverbPreset::Room, &budget);
+		Hrk::ImpulseResponse impulse(Hrk::FrameCount(256), Hrk::SampleRate(48000), &budget);
+		allocated = budget.audioUsage();
+		CHECK(allocated > 0u);
+		CHECK(budget.cpuUsage() == allocated);
+		CHECK(budget.withinBudgets());
+		(void)mixer;
+		(void)panner;
+		(void)ambisonic;
+		(void)reverb;
+		(void)impulse;
+	}
+	CHECK(budget.audioUsage() == 0u);
+	CHECK(budget.cpuUsage() == 0u);
 }

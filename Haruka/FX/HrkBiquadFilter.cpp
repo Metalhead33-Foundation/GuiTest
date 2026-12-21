@@ -1,4 +1,5 @@
 #include "HrkBiquadFilter.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
@@ -126,13 +127,13 @@ BiquadCoefficients makeBiquad(BiquadType type, SampleRate sampleRate, SampleRate
 
 BiquadFilter::BiquadFilter(ChannelCount channels, SampleRate rate, BiquadType initialType,
 	SampleRate initialCutoff, float initialQ, float initialGainDecibels,
-	std::pmr::memory_resource* memRes, bool doublePrecisionState)
+	AudioMemoryBudget* budget, bool doublePrecisionState)
 	: channelCount(channels), sampleRate(rate), type(initialType), cutoff(initialCutoff),
 	  q(initialQ), gainDecibels(initialGainDecibels),
-	  state1(uintptr_t(channels.var), 0.0f, memRes),
-	  state2(uintptr_t(channels.var), 0.0f, memRes),
-	  doubleState1(uintptr_t(channels.var), 0.0, memRes),
-	  doubleState2(uintptr_t(channels.var), 0.0, memRes),
+	  state1(uintptr_t(channels.var), 0.0f, audioMemoryResource(budget)),
+	  state2(uintptr_t(channels.var), 0.0f, audioMemoryResource(budget)),
+	  doubleState1(uintptr_t(channels.var), 0.0, audioMemoryResource(budget)),
+	  doubleState2(uintptr_t(channels.var), 0.0, audioMemoryResource(budget)),
 	  doublePrecision(doublePrecisionState)
 {
 	updateCoefficients();

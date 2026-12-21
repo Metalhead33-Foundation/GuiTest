@@ -51,10 +51,10 @@ public:
 	 * @param channels Number of channel planes.
 	 * @param sampleRate Stream sample rate in Hz.
 	 * @param maxDelaySeconds Maximum delay capacity in seconds.
-	 * @param memRes Memory resource for the delay lines.
+	 * @param budget Audio memory budget (null = default resource) for the delay lines.
 	 */
 	ModulatedDelay(ChannelCount channels, SampleRate sampleRate, float maxDelaySeconds,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/**
 	 * @brief Processes one block of planar samples.

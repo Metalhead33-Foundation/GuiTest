@@ -48,10 +48,10 @@ public:
 	 * @brief Creates a flat four-band equalizer.
 	 * @param channels Number of channel planes.
 	 * @param sampleRate Stream sample rate in Hz.
-	 * @param memRes Memory resource for the four biquad states.
+	 * @param budget Audio memory budget (null = default resource) for the four biquad states.
 	 */
 	Equalizer(ChannelCount channels, SampleRate sampleRate,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Cascades the four bands over every channel plane. */
 	void process(const ModificationStream& stream) override;

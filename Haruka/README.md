@@ -95,21 +95,29 @@ with runtime device re-selection are in place.
 
 ### Audio RAM budget
 
-Audio is not free: `SoundBufferHandle` owns its entire decoded sample slab, and a
-`RingBufferedStreamer` owns a persistent ring allocation even while it is empty. `HrAudioBudget.hpp`
-bridges both to Euphemy's `ResourceRegistry`/`ResidencyManager`:
+Audio is not free: `SoundBufferHandle` owns its entire decoded sample slab, and every scratch
+buffer, delay line, reverb network, impulse response, stream ring and panner/resampler buffer
+costs RAM too. `HrAudioBudget.hpp` bridges all Haruka PMR allocations to Euphemy's
+`ResourceRegistry`/`ResidencyManager`:
 
-- `AudioMemoryBudget` (`AudioAssetStreamer` alias) reserves bytes through an
-  `AudioMemoryReservation` RAII lease and charges both `BudgetKind::CpuBytes` and
-  `BudgetKind::AudioBytes`. Sharing one registry/residency with other asset kinds gives a combined
-  CPU RAM ceiling plus an optional audio-specific ceiling.
-- `makeSoundBuffer(..., AudioMemoryBudget*)` reserves `samples * sizeof(float)` before allocating;
-  the reservation is stored in `SoundBufferMetadata` and returns with the last handle copy.
-- `RingBufferedStreamer` (and `SoundStreamer`/`ModuleStreamer`) accept a budget, reserve the initial
-  ring, and update the cost on format reconfiguration and `setRingBufferFrameCapacity`;
-  over-budget growth throws before replacing the ring.
-- Reservations are refused when the requested bytes would exceed either ceiling; evictable entries
-  are reclaimed through the shared `ResidencyManager` when it is over budget.
+- `AudioMemoryBudget` (`AudioAssetStreamer` alias) derives from `std::pmr::memory_resource` and
+  wraps an optional backing `std::pmr::memory_resource*`. Every Haruka constructor that previously
+  took `std::pmr::memory_resource* memRes` now takes `AudioMemoryBudget* budget = nullptr`; a
+  non-null budget accounts every allocation in both `BudgetKind::CpuBytes` and
+  `BudgetKind::AudioBytes` before delegating to its backing resource. Sharing one registry/residency
+  with other asset kinds gives a combined CPU RAM ceiling plus an optional audio-specific ceiling.
+- `AudioMemoryReservation` remains the explicit RAII lease API for callers reserving outside a PMR
+  container; `makeSoundBuffer(..., AudioMemoryBudget*)` and every Haruka container allocate through
+  the budget's PMR resource directly, so their memory returns automatically with the handle/object.
+- `Mixer`, `Resampler`, `MatrixPanner`, `AmbisonicPanner`, sound effects (biquad/chorus/flanger/
+  distortion/echo/reverb/equalizer/compressor/ring modulator/effect slots), `ImpulseResponse`,
+  `Convolver` bookkeeping, spatial/HRTF renderers, streamers and sound buffers all forward the
+  budget's resource to their PMR containers. Over-budget allocations throw `std::bad_alloc` (or
+  return an invalid `SoundBufferHandle` from `makeSoundBuffer`).
+- Reservations/allocations are refused when the requested bytes would exceed either ceiling;
+  evictable entries are reclaimed through the shared `ResidencyManager` when it is over budget.
+  Codec-internal raw allocations (for example inside libsndfile/openmpt/FFTConvolver internals)
+  remain outside the PMR bridge.
 
 ## Deliberate design boundaries
 

@@ -1,4 +1,5 @@
 #include <Haruka/Advanced/HrkHrtfRenderer.hpp>
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -85,10 +86,10 @@ void listenerBasis(const ListenerPose& listener, glm::vec3& right, glm::vec3& up
 } // namespace
 
 HrtfRenderer::HrtfRenderer(std::shared_ptr<const HrtfDataset> sourceDataset,
-	std::pmr::memory_resource* memRes) noexcept
-	: dataset(std::move(sourceDataset)), memoryResource(memRes),
-	  leftHistory(memRes), rightHistory(memRes), leftDelayLine(memRes),
-	  rightDelayLine(memRes), leftHrir(memRes), rightHrir(memRes)
+	AudioMemoryBudget* budget) noexcept
+	: dataset(std::move(sourceDataset)), memoryResource(audioMemoryResource(budget)),
+	  leftHistory(audioMemoryResource(budget)), rightHistory(audioMemoryResource(budget)), leftDelayLine(audioMemoryResource(budget)),
+	  rightDelayLine(audioMemoryResource(budget)), leftHrir(audioMemoryResource(budget)), rightHrir(audioMemoryResource(budget))
 {
 }
 

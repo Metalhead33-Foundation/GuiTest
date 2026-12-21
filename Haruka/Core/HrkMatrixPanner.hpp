@@ -29,9 +29,9 @@ public:
 	/** @brief Pulls from the proxied playable, applies the matrix, and writes output. */
 	FrameCount outputTo(Output& output) override;
 	/** @brief Creates a matrix panner with a matrix plus scratch buffer. */
-	MatrixPanner(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	MatrixPanner(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, AudioMemoryBudget* budget = nullptr);
 	/** @brief Reinitializes the panner dimensions and scratch storage. */
-	void reset(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	void reset(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, AudioMemoryBudget* budget = nullptr);
 	/** @brief Returns the number of input channels. */
 	ChannelCount getInChannels() const;
 	/** @brief Returns the number of output channels. */

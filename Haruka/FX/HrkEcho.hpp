@@ -45,10 +45,10 @@ public:
 	 * @param channels Channel count of streams this effect will process.
 	 * @param sampleRate Sample rate in Hz.
 	 * @param maxDelaySeconds Capacity of each delay line in seconds.
-	 * @param memRes Memory resource for the delay lines and per-channel state.
+	 * @param budget Audio memory budget (null = default resource) for the delay lines and per-channel state.
 	 */
 	explicit Echo(ChannelCount channels, SampleRate sampleRate, float maxDelaySeconds = 2.0f,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Writes the delayed, damped feedback signal for every channel plane. */
 	void process(const ModificationStream& stream) override;

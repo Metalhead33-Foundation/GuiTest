@@ -25,7 +25,6 @@ private:
 public:
 	/** @brief Opens a sound stream from an I/O device. */
 	SoundStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames = FrameCount(8192),
-		std::pmr::memory_resource* memRes = get_default_memory_resource(),
 		AudioMemoryBudget* budget = nullptr);
 	/** @brief Returns immutable access to the sound file decoder. */
 	const Euph::Media::Audio::SoundFile& getSoundfile() const;

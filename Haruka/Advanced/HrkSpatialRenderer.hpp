@@ -111,10 +111,10 @@ public:
 	 * @param inputChannels Channel count of the wrapped source stream.
 	 * @param sampleRate Sample rate of the stream.
 	 * @param bufferSize Maximum frames processed per output call.
-	 * @param memRes Memory resource for scratch buffers.
+	 * @param budget Audio memory budget (null = default resource) for scratch buffers.
 	 */
 	explicit BinauralPanner(ChannelCount inputChannels, SampleRate sampleRate,
-		FrameCount bufferSize, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		FrameCount bufferSize, AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Pulls the source, renders through the installed renderer, and writes stereo output. */
 	FrameCount outputTo(Output& output) override;

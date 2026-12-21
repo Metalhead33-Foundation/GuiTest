@@ -18,8 +18,8 @@ float clampFinite(float value, float fallback) noexcept
 
 } // namespace
 
-Flanger::Flanger(ChannelCount channels, SampleRate rate, std::pmr::memory_resource* memRes)
-	: channelCount(channels), sampleRate(rate), delayLine(channels, rate, 0.016f, memRes)
+Flanger::Flanger(ChannelCount channels, SampleRate rate, AudioMemoryBudget* budget)
+	: channelCount(channels), sampleRate(rate), delayLine(channels, rate, 0.016f, budget)
 {
 }
 

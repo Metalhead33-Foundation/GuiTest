@@ -109,10 +109,10 @@ public:
 	 * @param channelCount Channel count of the processed stream.
 	 * @param sampleRate Sample rate of the processed stream.
 	 * @param bufferSize Maximum frames processed per @ref outputTo() call.
-	 * @param memRes Memory resource backing the scratch buffers and the chain.
+	 * @param budget Audio memory budget (null = default resource) backing the scratch buffers and the chain.
 	 */
 	EffectSlot(ChannelCount channelCount, SampleRate sampleRate, FrameCount bufferSize,
-			   std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+			   AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Pulls from the source, runs the chain, and writes the result. */
 	FrameCount outputTo(Output& output) override;

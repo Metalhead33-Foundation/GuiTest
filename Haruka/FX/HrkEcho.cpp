@@ -1,4 +1,5 @@
 #include "HrkEcho.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
@@ -19,9 +20,9 @@ float clampSeconds(float seconds, float fallback) noexcept
 } // namespace
 
 Echo::Echo(ChannelCount channels, SampleRate rate, float maxDelaySeconds,
-	std::pmr::memory_resource* memRes)
+	AudioMemoryBudget* budget)
 	: channelCount(channels), sampleRate(rate),
-	  lines(memRes), writeIndex(memRes), dampState(memRes)
+	  lines(audioMemoryResource(budget)), writeIndex(audioMemoryResource(budget)), dampState(audioMemoryResource(budget))
 {
 	const double seconds = (std::isfinite(maxDelaySeconds) && maxDelaySeconds > 0.0f)
 		? double(maxDelaySeconds) : 2.0;

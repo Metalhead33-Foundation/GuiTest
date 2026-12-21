@@ -38,10 +38,10 @@ public:
 	 * @brief Creates a distortion effect for a channel count and sample rate.
 	 * @param channels Number of channel planes.
 	 * @param sampleRate Stream sample rate in Hz.
-	 * @param memRes Memory resource for the filter states.
+	 * @param budget Audio memory budget (null = default resource) for the filter states.
 	 */
 	Distortion(ChannelCount channels, SampleRate sampleRate,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Applies pre-lowpass, waveshaping and output band-pass EQ. */
 	void process(const ModificationStream& stream) override;

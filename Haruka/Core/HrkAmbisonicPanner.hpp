@@ -28,9 +28,9 @@ private:
 	float LF, LB, RF, RB;
 public:
 	/** @brief Creates a panner with the requested interleaving and scratch frame capacity. */
-	AmbisonicPanner(InterleavingType interleavingType, FrameCount frameCount, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	AmbisonicPanner(InterleavingType interleavingType, FrameCount frameCount, AudioMemoryBudget* budget = nullptr);
 	/** @brief Reallocates the internal scratch buffer for a new frame count. */
-	void resetBuffer(FrameCount frameCount, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	void resetBuffer(FrameCount frameCount, AudioMemoryBudget* budget = nullptr);
 	/** @brief Updates source position and derived speaker gains. */
 	void updatePosition(float theta, float phi, float distInv);
 	/** @brief Returns the horizontal source angle in radians. */

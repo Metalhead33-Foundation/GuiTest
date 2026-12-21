@@ -72,10 +72,10 @@ public:
 	/**
 	 * @brief Creates a renderer around an immutable HRTF dataset.
 	 * @param dataset Parsed dataset to use; null leaves the renderer unusable.
-	 * @param memRes Memory resource for per-ear state.
+	 * @param budget Audio memory budget (null = default resource) for per-ear state.
 	 */
 	explicit HrtfRenderer(std::shared_ptr<const HrtfDataset> dataset,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource()) noexcept;
+		AudioMemoryBudget* budget = nullptr) noexcept;
 
 	/**
 	 * @brief Configures per-ear state for the stream.

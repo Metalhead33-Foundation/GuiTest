@@ -12,9 +12,15 @@
  * A caller that shares one `ResourceRegistry` / `ResidencyManager` between audio and non-audio
  * assets therefore gets one combined CPU RAM ceiling plus an optional audio-specific ceiling.
  *
- * `AudioMemoryReservation` is an RAII lease held by the allocation that actually owns the
- * memory: `SoundBufferMetadata::budgetReservation` for static WAV buffers and the ring
- * reservation inside `RingBufferedStreamer`. Releasing the last handle (or resizing the ring)
+ * `AudioMemoryBudget` derives from `std::pmr::memory_resource`: every Haruka constructor that
+ * used to accept a `std::pmr::memory_resource* memRes` now accepts an optional `AudioMemoryBudget*
+ * budget` instead. When non-null, the budget's `do_allocate`/`do_deallocate` account every PMR
+ * allocation (mixer/resampler/panner scratch buffers, delay/reverb lines, impulse responses,
+ * stream rings and sound-buffer slabs) automatically in Euphemy's `CpuBytes` and `AudioBytes`
+ * buckets, then delegate to the budget's `std::pmr::memory_resource*` backing allocator.
+ *
+ * `AudioMemoryReservation` remains available as an explicit RAII lease for callers that reserve
+ * bytes before allocating outside a PMR container. Releasing a reservation, handle or container
  * updates/clears the registry entry automatically, so usage cannot drift from live memory.
  *
  * @section hrk_audio_budget_reuse What this is built from
@@ -27,8 +33,10 @@
  */
 #include <Haruka/HarukaLib.hpp>
 #include <Euphemy/Asset/EuphAssetRuntime.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <memory_resource>
 #include <string_view>
 
 namespace Hrk {
@@ -79,23 +87,42 @@ private:
 	std::uint64_t bytes_ = 0;
 };
 
-/// @brief Audio-side bridge over Euphemy's CPU/audio budget runtime.
-class MH_HARUKA_API AudioMemoryBudget {
+/**
+ * @brief Audio-side bridge over Euphemy's CPU/audio budget runtime.
+ *
+ * It is also Haruka's PMR resource: passing a non-null budget wherever Haruka used to accept
+ * `std::pmr::memory_resource* memRes` makes every container it constructs (`Mixer`, panners,
+ * resamplers, effects, reverb/delay lines, impulse responses, streamers and sound buffers)
+ * allocate through @ref do_allocate, which accounts the bytes in both Euphemy buckets before
+ * delegating to @ref backingResource. A null budget keeps the ordinary default PMR resource
+ * path, so existing callers remain allocation-neutral.
+ */
+class MH_HARUKA_API AudioMemoryBudget : public std::pmr::memory_resource {
 public:
 	/**
 	 * @brief Creates a budget view over an existing Euphemy runtime.
 	 * @param registry Resource registry that owns the audio entries; must outlive this object
-	 *        and every reservation made through it.
+	 *        and every reservation/allocation made through it.
 	 * @param residency Residency/budget manager paired with @p registry; must outlive this object
-	 *        and every reservation.
+	 *        and every reservation/allocation.
+	 * @param memRes Optional backing allocator for actual memory; the default resource when null.
 	 */
 	AudioMemoryBudget(Euph::Asset::ResourceRegistry& registry,
-		Euph::Asset::ResidencyManager& residency);
-	~AudioMemoryBudget();
+		Euph::Asset::ResidencyManager& residency,
+		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	~AudioMemoryBudget() override;
 	AudioMemoryBudget(const AudioMemoryBudget&) = delete;
 	AudioMemoryBudget& operator=(const AudioMemoryBudget&) = delete;
 	AudioMemoryBudget(AudioMemoryBudget&&) noexcept;
 	AudioMemoryBudget& operator=(AudioMemoryBudget&&) noexcept;
+
+	/// @brief The PMR resource to hand to containers; the budget itself accounts the bytes.
+	[[nodiscard]] std::pmr::memory_resource* memoryResource() noexcept
+	{
+		return static_cast<std::pmr::memory_resource*>(this);
+	}
+	/// @brief The underlying allocator that performs actual allocation/deallocation.
+	[[nodiscard]] std::pmr::memory_resource* backingResource() const noexcept;
 
 	/// @brief Delegates one Euphemy budget bucket.
 	void setBudget(Euph::Asset::BudgetKind kind, std::uint64_t bytes);
@@ -124,8 +151,21 @@ public:
 		Euph::Asset::StreamPriority priority = {});
 
 private:
+	friend std::pmr::memory_resource* audioMemoryResource(AudioMemoryBudget* budget) noexcept;
+	void* do_allocate(std::size_t bytes, std::size_t alignment) override;
+	void do_deallocate(void* pointer, std::size_t bytes, std::size_t alignment) override;
+	bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override;
+
 	std::shared_ptr<AudioBudgetState> state_;
 };
+
+/// @brief The PMR resource for @p budget, or the default resource when it is null.
+[[nodiscard]] inline std::pmr::memory_resource* audioMemoryResource(
+		AudioMemoryBudget* budget) noexcept
+{
+	return budget != nullptr ? static_cast<std::pmr::memory_resource*>(budget)
+							 : std::pmr::get_default_resource();
+}
 
 /// @brief Convenience alias for callers describing the audio analogue of `GpuAssetStreamer`.
 using AudioAssetStreamer = AudioMemoryBudget;

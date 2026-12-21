@@ -1,4 +1,5 @@
 #include "HrkMatrixPanner.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Haruka/Core/HrkAudioError.hpp>
 #include <algorithm>
 namespace Hrk {
@@ -130,20 +131,20 @@ FrameCount MatrixPanner::outputTo(Output& output)
 	return processed;
 }
 
-MatrixPanner::MatrixPanner(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, std::pmr::memory_resource* memRes)
+MatrixPanner::MatrixPanner(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, AudioMemoryBudget* budget)
 	: inChannels(inChannels), outChannels(outChannels), interleavingType(interleavingType), frameCount(frameCount),
-	buffer(getBufferOffsetForInput().var + Hrk::framesToSamples(frameCount, inChannels).var, memRes)
+	buffer(getBufferOffsetForInput().var + Hrk::framesToSamples(frameCount, inChannels).var, audioMemoryResource(budget))
 {
 	setToIdentity();
 }
 
-void MatrixPanner::reset(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, std::pmr::memory_resource* memRes)
+void MatrixPanner::reset(ChannelCount inChannels, ChannelCount outChannels, InterleavingType interleavingType, FrameCount frameCount, AudioMemoryBudget* budget)
 {
 	this->inChannels = inChannels;
 	this->outChannels = outChannels;
 	this->interleavingType = interleavingType;
 	this->frameCount = frameCount;
-	this->buffer = std::pmr::vector<float>(getBufferOffsetForInput().var + Hrk::framesToSamples(frameCount, inChannels).var, memRes);
+	this->buffer = std::pmr::vector<float>(getBufferOffsetForInput().var + Hrk::framesToSamples(frameCount, inChannels).var, audioMemoryResource(budget));
 	setToIdentity();
 }
 

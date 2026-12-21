@@ -35,10 +35,10 @@ public:
 	 * @brief Creates a compressor for a fixed channel count and sample rate.
 	 * @param channels Number of channel planes.
 	 * @param sampleRate Stream sample rate in Hz.
-	 * @param memRes Memory resource (reserved for future per-channel state).
+	 * @param budget Audio memory budget (null = default resource) (reserved for future per-channel state).
 	 */
 	Compressor(ChannelCount channels, SampleRate sampleRate,
-		std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+		AudioMemoryBudget* budget = nullptr);
 
 	/** @brief Applies linked gain reduction and makeup gain to every channel plane. */
 	void process(const ModificationStream& stream) override;

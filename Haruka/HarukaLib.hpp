@@ -18,4 +18,8 @@
 #define MH_HARUKA_API MH33_API_IMPORT
 #endif
 
+namespace Hrk {
+class AudioMemoryBudget;
+}
+
 #endif // HARUKALIB_HPP

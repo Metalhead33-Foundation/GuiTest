@@ -17,12 +17,12 @@ float clampFinite(float value, float fallback, float low, float high) noexcept
 
 } // namespace
 
-Equalizer::Equalizer(ChannelCount channels, SampleRate rate, std::pmr::memory_resource* memRes)
+Equalizer::Equalizer(ChannelCount channels, SampleRate rate, AudioMemoryBudget* budget)
 	: channelCount(channels), sampleRate(rate),
-	  lowShelf(channels, rate, BiquadType::LowShelf, SampleRate(200), 0.70710678f, 0.0f, memRes),
-	  mid1(channels, rate, BiquadType::Peak, SampleRate(500), 1.0f, 0.0f, memRes),
-	  mid2(channels, rate, BiquadType::Peak, SampleRate(3000), 1.0f, 0.0f, memRes),
-	  highShelf(channels, rate, BiquadType::HighShelf, SampleRate(6000), 0.70710678f, 0.0f, memRes)
+	  lowShelf(channels, rate, BiquadType::LowShelf, SampleRate(200), 0.70710678f, 0.0f, budget),
+	  mid1(channels, rate, BiquadType::Peak, SampleRate(500), 1.0f, 0.0f, budget),
+	  mid2(channels, rate, BiquadType::Peak, SampleRate(3000), 1.0f, 0.0f, budget),
+	  highShelf(channels, rate, BiquadType::HighShelf, SampleRate(6000), 0.70710678f, 0.0f, budget)
 {
 }
 

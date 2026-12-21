@@ -1,10 +1,11 @@
 #include "HrkSoundPlayer.hpp"
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <algorithm>
 
 namespace Hrk {
 
-SoundPlayer::SoundPlayer(Mixer& targetMixer, std::pmr::memory_resource* memRes)
-	: mixer(&targetMixer), voices(memRes)
+SoundPlayer::SoundPlayer(Mixer& targetMixer, AudioMemoryBudget* budget)
+	: mixer(&targetMixer), voices(audioMemoryResource(budget))
 {
 }
 

@@ -54,9 +54,9 @@ public:
 	/**
 	 * @brief Creates a player that feeds one mixer.
 	 * @param mixer Mixer whose child map receives the voices; must outlive the player.
-	 * @param memRes Memory resource for the voice list.
+	 * @param budget Audio memory budget (null = default resource) for the voice list.
 	 */
-	explicit SoundPlayer(Mixer& mixer, std::pmr::memory_resource* memRes = std::pmr::get_default_resource());
+	explicit SoundPlayer(Mixer& mixer, AudioMemoryBudget* budget = nullptr);
 	/** @brief Stops every voice and unregisters them from the mixer. */
 	~SoundPlayer();
 

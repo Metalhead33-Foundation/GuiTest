@@ -21,10 +21,6 @@
 
 namespace Hrk {
 
-/** @brief Returns the default PMR resource used by Haruka streamers. */
-inline std::pmr::memory_resource* get_default_memory_resource() {
-	return std::pmr::get_default_resource();
-}
 DEFINE_CLASS_WITH_POLYMORPHIC_ALLOCATOR(RingBufferedStreamer)
 
 /** @brief Base class for pull-based decoders with a seekable ring buffer. */
@@ -40,9 +36,6 @@ private:
 	bool decoderSynced;
 	ChannelCount configuredChannels;
 	SampleRate configuredSampleRate;
-	AudioMemoryBudget* memoryBudget = nullptr;
-	std::shared_ptr<AudioMemoryReservation> ringReservation;
-	bool reserveRingBufferBytes(std::uintptr_t samples);
 	void setCursorInternal(FrameIndex newCursor);
 	void advanceCursorInternal(FrameCount advanceBy);
 	void clearBufferedFrames();
@@ -64,12 +57,10 @@ public:
 	/**
 	 * @brief Creates a streamer with the requested ring capacity.
 	 * @param ringCapacityFrames Ring capacity in frames.
-	 * @param memRes PMR allocator for the ring storage; default resource when null.
-	 * @param budget Optional audio RAM budget; the ring allocation is accounted in
-	 *        `CpuBytes` and `AudioBytes` and updated on every resize/reconfigure.
+	 * @param budget Optional audio RAM budget; its memory resource backs the ring and the
+	 *        allocation is accounted in `CpuBytes` and `AudioBytes` on every resize/reconfigure.
 	 */
 	RingBufferedStreamer(FrameCount ringCapacityFrames = FrameCount(8192),
-		std::pmr::memory_resource* memRes = get_default_memory_resource(),
 		AudioMemoryBudget* budget = nullptr);
 	~RingBufferedStreamer() override;
 	/** @brief Produces frames from the ring buffer and decoder. */
