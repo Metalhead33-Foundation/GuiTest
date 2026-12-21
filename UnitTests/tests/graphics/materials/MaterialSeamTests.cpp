@@ -795,6 +795,73 @@ TEST_CASE("Blinn-Phong, punctual/area shading and the LTC table have references"
 	CHECK(ltcMatrix.matrix[0][0] > 0.0f);
 }
 
+TEST_CASE("The Heitz LTC table, its packing and area-light LTC specular have references",
+	  "[material][lighting][ltc][area]")
+{
+	const LtcTable& table = LtcTable::defaultTable();
+	REQUIRE(table.data().size() == std::size_t(LtcTable::Size) * LtcTable::Size);
+	// (roughness 0, N·V 1) is the smooth normal-incidence cell: normalised identity transform,
+	// white-furnace magnitude 1 and no grazing term. The x axis is roughness; y is sqrt(1-N·V).
+	const LtcMatrix smooth = table.lookup(0.0f, 1.0f);
+	CHECK(smooth.matrix[0][0] == Catch::Approx(1.0f).margin(0.001f));
+	CHECK(smooth.matrix[1][1] == Catch::Approx(1.0f));
+	CHECK(smooth.matrix[2][2] < 0.001f);
+	CHECK(smooth.magnitude.x == Catch::Approx(1.0f).margin(0.001f));
+	CHECK(smooth.magnitude.y < 0.001f);
+	// Roughness 1 loses single-scattering energy (magnitude < 1), and a grazing view with a
+	// rough lobe has a non-zero Schlick grazing term.
+	const LtcMatrix rough = table.lookup(1.0f, 1.0f);
+	CHECK(rough.magnitude.x < smooth.magnitude.x);
+	CHECK(rough.magnitude.x > 0.2f);
+	const LtcMatrix grazingLobe = table.lookup(1.0f, 0.0f);
+	CHECK(grazingLobe.magnitude.x > 0.5f);
+	CHECK(grazingLobe.magnitude.y > 0.01f);
+
+	// The GPU texel form: two float4s per cell, in the order `ltc_quad.hlsl` reconstructs.
+	const std::vector<glm::fvec4> texels = ltcTableTexels();
+	REQUIRE(texels.size() == table.data().size() * 2u);
+	const LtcMatrix& first = table.data().front();
+	CHECK(texels[0].x == Catch::Approx(first.matrix[0][0]));
+	CHECK(texels[0].y == Catch::Approx(first.matrix[0][2]));
+	CHECK(texels[0].z == Catch::Approx(first.matrix[2][0]));
+	CHECK(texels[0].w == Catch::Approx(first.matrix[2][2]));
+	CHECK(texels[1].x == Catch::Approx(first.magnitude.x));
+	CHECK(texels[1].y == Catch::Approx(first.magnitude.y));
+	CHECK(texels[1].z == Catch::Approx(0.0f));
+	CHECK(texels[1].w == Catch::Approx(0.0f));
+
+	AreaLight area;
+	area.position = glm::vec3(0.0f, 2.0f, 0.0f);
+	area.right = glm::vec3(1.0f, 0.0f, 0.0f);
+	area.up = glm::vec3(0.0f, 0.0f, 1.0f);
+	area.width = 2.0f;
+	area.height = 2.0f;
+	const glm::vec3 n(0.0f, 1.0f, 0.0f);
+	const glm::vec3 v(0.0f, 0.7f, 0.7f);
+	const glm::vec3 f0(0.04f);
+	const glm::vec3 specular = areaLightLtcSpecular(area, glm::vec3(0.0f), n, v, 0.3f, f0);
+	CHECK(std::isfinite(specular.x));
+	CHECK(specular.x > 0.0f);
+	// The fitted F0 and grazing terms weight the same polygon integral: a conductor with F0=1
+	// is brighter than the dielectric, and the colour scales the whole result.
+	CHECK(areaLightLtcSpecular(area, glm::vec3(0.0f), n, v, 0.3f, glm::vec3(1.0f)).x
+		> specular.x);
+	AreaLight red = area;
+	red.colour = glm::vec3(1.0f, 0.0f, 0.0f);
+	const glm::vec3 redSpecular = areaLightLtcSpecular(red, glm::vec3(0.0f), n, v, 0.3f, f0);
+	CHECK(redSpecular.y == Catch::Approx(0.0f));
+	CHECK(redSpecular.x == Catch::Approx(specular.x));
+	// The LTC seam keeps its diffuse irradiance half and adds the LTC specular.
+	const glm::vec3 combined = areaLightLtc(area, glm::vec3(0.0f), n, v, 0.0f, 0.3f, f0);
+	CHECK(combined.x == Catch::Approx(areaLightRadiance(area, glm::vec3(0.0f), n).x
+		+ specular.x));
+	CHECK(areaLightLtc(area, glm::vec3(0.0f), -n, -v, 0.0f, 0.3f, f0) == glm::vec3(0.0f));
+	// The CPU twin of the forward shader's area loop includes the albedo diffuse term.
+	const SurfaceInputs surface = whiteSurface();
+	const MaterialSample material;
+	CHECK(shadeAreaLtc(surface, area, material).x > 0.0f);
+}
+
 TEST_CASE("Punctual lights shade as a set and ignore the sun's shadow",
 	  "[material][lighting][punctual]")
 {

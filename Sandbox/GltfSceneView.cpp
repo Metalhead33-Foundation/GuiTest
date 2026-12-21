@@ -1567,10 +1567,10 @@ void GltfSceneView::collectLights()
 			break;
 		}
 	}
-	// One authored rectangular area light keeps the LTC/representative-point path live in the
-	// Sponza demo: a warm ceiling panel over the central bay. It is deliberately modest so the
-	// sun and the skybox remain the primary lighting. Other models must not inherit a fixture
-	// floating at Sponza's coordinates.
+	// One authored rectangular area light keeps the LTC polygon path live in the Sponza demo:
+	// a warm ceiling panel over the central bay. It is deliberately modest so the sun and the
+	// skybox remain the primary lighting. Other models must not inherit a fixture floating at
+	// Sponza's coordinates.
 	if (sponza_ && Lotte::Gfx::MaxAreaLights > 0u) {
 		lights_.areaPositionWidth[0] = glm::fvec4(0.0f, 5.5f, 0.0f, 3.0f);
 		lights_.areaRightHeight[0] = glm::fvec4(1.0f, 0.0f, 0.0f, 3.0f);

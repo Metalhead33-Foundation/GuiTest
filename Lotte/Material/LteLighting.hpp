@@ -16,7 +16,7 @@
  * | Family | Seam | Reference |
  * |---|---|---|
  * | point and spot lights (§5.2) | `PunctualLight`, `incidentLight`, `shadePunctual`, `shadePunctualLights` | inverse-square with a range window and a spot cone |
- * | area lights (§5.2, LTC) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` | the solid angle of a rectangle and a representative-point approximation |
+ * | area lights (§5.2, LTC) | `AreaLight`, `rectangleSolidAngle`, `areaLightRadiance`, `areaLightSpecular` | the solid angle of a rectangle and the representative-point reference; the LTC transform/integral seam (`LtcTable`, `areaLightLtcSpecular`, `shadeAreaLtc`) is in `LteLtc.hpp` |
  * | image-based lighting (§5.2) | `EnvironmentLight` | the split-sum approximation, with `integrateBrdf` |
  * | irradiance probes and GI (§5.5) | `IrradianceField` | a constant field, the white-furnace reference every probe implementation is checked against |
  *
@@ -232,11 +232,11 @@ struct AreaLight {
  * @param normal Unit surface normal.
  * @return `colour * cos(theta) * Omega / pi`, the diffuse part of the exact integral.
  *
- * A seam, not the LTC solution: the representative point is the closest point of the rectangle
- * clamped into its extent, which is exact for a point on the emitter's axis and a visual
- * approximation elsewhere. §5.2 records the full linearly-transformed-cosine version as the next
- * rung, and this term is the diffuse part both share - so a later LTC implementation replaces the
- * specular half without changing the caller.
+ * The representative point is the closest point of the rectangle clamped into its extent, which
+ * is exact for a point on the emitter's axis and a visual approximation elsewhere. This diffuse
+ * factor is shared by the representative-point reference and the LTC seam (`LteLtc.hpp`), where
+ * `areaLightLtcSpecular` replaces the closest-point specular half with the transformed-cosine
+ * polygon integral.
  */
 [[nodiscard]] inline glm::vec3 areaLightRadiance(const AreaLight& light,
 												 const glm::vec3& worldPosition,
@@ -326,7 +326,8 @@ struct AreaLight {
  * @param surface Fragment inputs.
  * @param light Rectangle light.
  * @param material Metallic-roughness pair.
- * @return Diffuse plus GGX representative-point specular.
+ * @return Diffuse plus GGX representative-point specular; `shadeAreaLtc` (`LteLtc.hpp`) is the
+ *         LTC polygon-integral twin used by the forward shader.
  */
 [[nodiscard]] inline glm::vec3 shadeArea(const SurfaceInputs& surface,
 					  const AreaLight& light,
@@ -353,9 +354,10 @@ struct AreaLight {
  * @param f0 Fresnel reflectance at normal incidence.
  * @return The GGX specular radiance weighted by the exact rectangle solid angle.
  *
- * The full LTC formulation replaces the closest-point evaluation with a linearly transformed
- * cosine matrix lookup; the geometry (closest point, solid angle, GGX lobe) and the public
- * signature are already the ones that implementation will keep.
+ * This is the representative-point reference kept for comparison; the full linearly-transformed
+ * cosine formulation (`LtcTable`, `areaLightLtcSpecular`, `shadeAreaLtc`) lives in `LteLtc.hpp`
+ * and uses the same `AreaLight`/`areaLightRadiance` geometry with a table lookup and polygon
+ * integral instead of the closest-point GGX lobe.
  */
 [[nodiscard]] inline glm::vec3 areaLightSpecular(const AreaLight& light,
 		const glm::vec3& worldPosition, const glm::vec3& normal,

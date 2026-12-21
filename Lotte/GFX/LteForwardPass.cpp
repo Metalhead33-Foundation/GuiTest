@@ -1,4 +1,5 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
 #include <cmath>
@@ -204,7 +205,7 @@ struct ForwardPass::Layout {
 	 * non-instanced pass an identity record fallback at slot 1, which costs one descriptor each
 	 * and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 5> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 6> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		// The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per record,
@@ -215,6 +216,12 @@ struct ForwardPass::Layout {
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		Kld::StorageBufferBindingLayout { 2,
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		// The LTC area-light table (`Material::ltcTableTexels`): two `float4` texels per
+		// 64 x 64 cell, read by the fragment stage through `ltc_quad.hlsl` (`lambert.frag`).
+		Kld::StorageBufferBindingLayout { 3,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * Material::LtcTable::Size
+						   * Material::LtcTable::Size * 2u),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
 		Kld::StorageBufferBindingLayout { 4,
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u
@@ -405,6 +412,12 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	pass.probeFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
 		Kld::BUFFER_USAGE_STORAGE, pass.probeFallbackData_->data(), pass.probeFallbackData_);
+	// The 64 x 64 LTC area-light table at storage slot 3: decoded from the bundled Heitz data,
+	// two `float4` texels per cell, so `lambert.frag` evaluates LTC without extra samplers.
+	pass.ltcTableData_ = std::make_shared<std::vector<glm::fvec4>>(Material::ltcTableTexels());
+	pass.ltcTableBuffer_ = factory.createBuffer(
+		static_cast<std::uint32_t>(sizeof(glm::fvec4) * pass.ltcTableData_->size()),
+		Kld::BUFFER_USAGE_STORAGE, pass.ltcTableData_->data(), pass.ltcTableData_);
 	// A zero-light block is the steady-state default for callers that never set one (the floor
 	// scene), and it gives every draw a valid `b2` binding.
 	pass.uploadLights(PunctualLightBlock {});
@@ -815,6 +828,11 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 					{ .opBindStorageBuffer = { 2, clusterCounts, 0,
 											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
 											   Kld::StorageAccess::ReadOnly } } });
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 3, ltcTableBuffer_.id(), 0,
+										   static_cast<std::uint32_t>(sizeof(glm::fvec4)
+																   * ltcTableData_->size()),
+										   Kld::StorageAccess::ReadOnly } } });
 	commands.push({ Kld::Opcode::BindStorageBuffer,
 					{ .opBindStorageBuffer = { 4, clusterIndices, 0,
 											   static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u

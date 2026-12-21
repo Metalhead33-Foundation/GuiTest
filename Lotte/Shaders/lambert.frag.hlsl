@@ -14,6 +14,7 @@
 
 #include "pbr_shading.hlsl"
 #include "procedural_noise.hlsl"
+#include "ltc_quad.hlsl"
 // `FrameConstants` and the shadow lookups live in the shared includes.
 #include "shadow_visibility.hlsl"
 
@@ -718,10 +719,11 @@ FragmentOutput main(VsOutput input) {
         radiance += lightDiffuse * (lightLambert * attenuation * intensity) +
             lightSpecular * (lightNdotL * attenuation * intensity);
     }
-    // Rectangular area lights: representative-point diffuse plus the same GGX specular lobe
-    // evaluated at the closest emitter point, weighted by the exact rectangle solid angle.
-    // This is the shader-consumable half of `Material::AreaLight`; a full 64x64 LTC table can
-    // replace the representative point without changing the block or callers.
+    // Rectangular area lights: exact diffuse solid angle plus the linearly transformed cosine
+    // (LTC) specular half (`Material::areaLightLtc`, `ltc_quad.hlsl`). The table gives the
+    // inverse transform and magnitude/grazing terms for `(roughness, N·V)`; `ltcEvaluateQuad`
+    // clips and integrates the transformed light polygon, so the highlight widens with the
+    // emitter instead of collapsing to the closest point.
     for (uint areaIndex = 0; areaIndex < areaCount.x; ++areaIndex) {
         const float4 positionWidth = areaPositionWidth[areaIndex];
         const float4 rightHeight = areaRightHeight[areaIndex];
@@ -743,19 +745,27 @@ FragmentOutput main(VsOutput input) {
         }
         const float3 areaDirection = toLight / areaDistance;
         const float areaNdotL = saturate(dot(shadingN, areaDirection));
-        if (areaNdotL <= 0.0) {
+        // Van Oosterom-Strackee solid angle of the four corners; the LTC path below also uses
+        // these world-space corners.
+        const float3 corners[4] = {
+            centre - right * halfWidth - up * halfHeight,
+            centre + right * halfWidth - up * halfHeight,
+            centre + right * halfWidth + up * halfHeight,
+            centre - right * halfWidth + up * halfHeight,
+        };
+        bool frontSide = false;
+        [unroll] for (int corner = 0; corner < 4; ++corner) {
+            if (dot(shadingN, corners[corner] - input.worldPosition) >= 0.0) {
+                frontSide = true;
+            }
+        }
+        if (!frontSide) {
             continue;
         }
-        // Van Oosterom-Strackee solid angle of the four corners.
-        const float3 c0 = centre - right * halfWidth - up * halfHeight - input.worldPosition;
-        const float3 c1 = centre + right * halfWidth - up * halfHeight - input.worldPosition;
-        const float3 c2 = centre + right * halfWidth + up * halfHeight - input.worldPosition;
-        const float3 c3 = centre - right * halfWidth + up * halfHeight - input.worldPosition;
         float solidAngle = 0.0;
-        const float3 corners[4] = { c0, c1, c2, c3 };
         [unroll] for (int edge = 0; edge < 4; ++edge) {
-            const float3 a = corners[edge];
-            const float3 b = corners[(edge + 1) % 4];
+            const float3 a = corners[edge] - input.worldPosition;
+            const float3 b = corners[(edge + 1) % 4] - input.worldPosition;
             const float denominator = max(length(a) * length(b), 1e-6);
             solidAngle += acos(clamp(dot(a, b) / denominator, -1.0, 1.0));
         }
@@ -763,28 +773,16 @@ FragmentOutput main(VsOutput input) {
         if (solidAngle <= 1e-6) {
             continue;
         }
-        const float3 areaHalf = normalize(v + areaDirection);
         const float areaNdotV = saturate(dot(shadingN, v));
-        const float areaNdotH = saturate(dot(shadingN, areaHalf));
-        const float areaVdotH = saturate(dot(v, areaHalf));
-        float areaDistribution;
-        float areaVisibility;
-        if (anisotropyStrength > 0.0) {
-            areaDistribution = distributionGgxAnisotropic(areaNdotH, dot(areaHalf, anisoT),
-                dot(areaHalf, anisoB), alphaT, alphaB);
-            areaVisibility = visibilitySmithGgxAnisotropic(areaNdotV, areaNdotL,
-                dot(anisoT, v), dot(anisoB, v), dot(anisoT, areaDirection),
-                dot(anisoB, areaDirection), alphaT, alphaB);
-        } else {
-            areaDistribution = distributionGgx(areaNdotH, alpha);
-            areaVisibility = visibilitySmithGgx(areaNdotV, areaNdotL, alpha);
-        }
-        const float3 areaFresnel = fresnelSchlick(areaVdotH, f0);
-        const float3 areaSpecular = areaFresnel * (areaDistribution * areaVisibility);
-        const float3 areaDiffuse = (1.0 - areaFresnel) * (1.0 - metallic) * albedo *
-            kPiInverse;
-        radiance += (areaDiffuse + areaSpecular) *
-            (areaNdotL * solidAngle * colourValue.rgb);
+        float4 ltcTransform;
+        float2 ltcTerms;
+        ltcLookup(roughness, areaNdotV, ltcTransform, ltcTerms);
+        const float ltcIntegral = ltcEvaluateQuad(shadingN, v, input.worldPosition,
+            ltcTransform, corners);
+        const float3 ltcFresnel = f0 * ltcTerms.x + (1.0 - f0) * ltcTerms.y;
+        const float3 areaSpecular = ltcFresnel * ltcIntegral;
+        const float3 areaDiffuse = (1.0 - metallic) * albedo * kPiInverse;
+        radiance += (areaDiffuse * (areaNdotL * solidAngle) + areaSpecular) * colourValue.rgb;
     }
     // Material surface lobes on the main directional light, mirroring `Material::shadeMaterial`.
     // Sheen sits under clearcoat: add its direct Charlie lobe first, then attenuate the combined

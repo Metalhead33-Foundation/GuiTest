@@ -189,6 +189,7 @@ SOURCES += \
     Material/LteProceduralMaterial.cpp \
     Material/LteEnvironment.cpp \
     Material/LteProbeGrid.cpp \
+    Material/LteLtc.cpp \
     Material/LteMaterialModel.cpp \
     Material/LteSurfaceScript.cpp \
     Procedural/LteGuiAtlas.cpp \
@@ -430,6 +431,7 @@ DISTFILES += \
     ../docs/text/index.md \
     Lotte.pri \
     README.md \
+    Material/LteLtcTableData.inc \
     Text/MML.md
 
 # ---------------------------------------------------------------------------

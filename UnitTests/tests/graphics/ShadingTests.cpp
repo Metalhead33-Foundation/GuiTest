@@ -333,6 +333,20 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	CHECK(vertex.find("gl_Position") != std::string::npos);
 }
 
+TEST_CASE("The forward shader evaluates LTC area lights from the storage table",
+	  "[lighting][area][ltc][shader]")
+{
+	const std::string glsl =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert.frag").descriptor());
+	REQUIRE(glsl.find("void main") != std::string::npos);
+	INFO(glsl);
+	// The table is the storage buffer at slot 3 of set 3 (`ltc_quad.hlsl`), not two more
+	// sampled textures, and the edge polynomial is the reference LTC one.
+	CHECK(glsl.find("ltcTable") != std::string::npos);
+	CHECK(glsl.find("0.854398") != std::string::npos);
+	CHECK(glsl.find("areaPositionWidth") != std::string::npos);
+}
+
 TEST_CASE("The outline shader carries the silhouette-edge rule", "[outline][shader]")
 {
 	const std::string composite =

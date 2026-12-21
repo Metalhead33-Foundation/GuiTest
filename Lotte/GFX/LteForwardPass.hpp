@@ -800,6 +800,9 @@ private:
 	/// @brief Probe grid storage buffer and its byte size; 0 selects the zeroed fallback.
 	Kld::HandleId probeBuffer_ = 0;
 	std::uint32_t probeBytes_ = 0;
+	/// @brief The default 64 x 64 LTC table bound at storage slot 3 of set 3.
+	Buffer ltcTableBuffer_;
+	std::shared_ptr<std::vector<glm::fvec4>> ltcTableData_;
 	Sampler environmentSampler_;
 	Texture environmentFallback_;
 	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.

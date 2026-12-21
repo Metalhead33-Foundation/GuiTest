@@ -22,6 +22,7 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
+#include <Lotte/Material/LteLtc.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -264,6 +265,23 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->sampledTextures[13].type == Kld::TextureBindingType::TextureCube);
 	CHECK(op.bindingLayout->sampledTextures[14].slot == 14);
 	CHECK(op.bindingLayout->sampledTextures[14].type == Kld::TextureBindingType::Texture2D);
+	// The 64 x 64 LTC table is a storage buffer at slot 3 (two float4 texels per cell), not two
+	// more sampled textures: the fragment stage is already at the 32-sampler ceiling.
+	REQUIRE(op.bindingLayout->storageBufferCount == 6);
+	{
+		bool found = false;
+		for (std::uint32_t index = 0; index < op.bindingLayout->storageBufferCount; ++index) {
+			const Kld::StorageBufferBindingLayout& storage =
+				op.bindingLayout->storageBuffers[index];
+			if (storage.slot != 3u) continue;
+			found = true;
+			CHECK(storage.stages == Kld::ShaderStage::Fragment);
+			CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+			CHECK(storage.size == std::uint32_t(sizeof(glm::fvec4)
+				* Lotte::Material::LtcTable::Size * Lotte::Material::LtcTable::Size * 2u));
+		}
+		CHECK(found);
+	}
 	// The named glTF extension texture slots occupy 17..29, the detail layer binds at 30, macro at
 	// 31, portal at 32 and the parallax height field at 33 - one row per slot, index + 2 from 15.
 	CHECK(op.bindingLayout->sampledTextures[15].slot == 17);
@@ -377,8 +395,9 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
-		// The palette fallback, the identity instance-record fallback, cluster counts, cluster
-		// indices and the probe grid are storage buffers in set 3.
+		// The palette fallback, the identity instance-record fallback, cluster counts, the LTC area
+	// table, cluster indices and the probe grid are storage buffers in set 3.
+		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
@@ -588,7 +607,7 @@ REQUIRE(create < created.size());
 const Kld::PipelineBindingLayout* binding =
 created[create].opt.opCreatePipeline.bindingLayout;
 REQUIRE(binding != nullptr);
-REQUIRE(binding->storageBufferCount == 5);
+REQUIRE(binding->storageBufferCount == 6);
 const Kld::StorageBufferBindingLayout* instances = nullptr;
 for (std::uint32_t index = 0; index < binding->storageBufferCount; ++index) {
 if (binding->storageBuffers[index].slot == 1u)

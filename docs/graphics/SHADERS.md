@@ -69,7 +69,10 @@ The consequences that matter when authoring a shader:
   `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
   `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
   use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
-  functions shared by `lambert.frag` and the shell `shell.frag`), `procedural_noise.hlsl` (the
+  functions shared by `lambert.frag` and the shell `shell.frag`), `ltc_quad.hlsl` (the 64 x 64
+  Heitz LTC table lookup, edge polynomial, horizon clip and transformed-quad integral shared by
+  `lambert.frag`; the table is the storage buffer at slot 3 of set 3, twin of
+  `Material::LtcTable`/`LtcDetail::evaluateQuad`), `procedural_noise.hlsl` (the
   cell hash and `procInterleavedGradientNoise` the forward, grading and shell stages use), and
   `shell_common.hlsl` (`ShellConstants` plus the shell layer/coverage/AO formulas),
   `clip_volume.hlsl` (`procClipBoxVisible`, the GPU twin of `Elv::Util::clipBoxVisible`, shared
