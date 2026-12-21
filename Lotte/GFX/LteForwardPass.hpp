@@ -394,6 +394,18 @@ static_assert(sizeof(FrameUniforms) == 944,
 [[nodiscard]] MH_LOTTE_API FrameUniforms frameUniformsOf(const Camera& camera,
 														  const Material::LightSet& lights) noexcept;
 
+struct PortalChildPass;
+
+/**
+ * @brief Derives the frame block for a portal child pass from the main frame.
+ * @param parent Main-view frame block (lights, shadows, environment and probe fields reused).
+ * @param pass Child pass from @ref recordPortalChildViews; its oblique projection and virtual
+ *        eye replace the main view's camera fields.
+ * @return A frame block ready for `ForwardPass::record` into the child target.
+ */
+[[nodiscard]] MH_LOTTE_API FrameUniforms portalChildFrame(const FrameUniforms& parent,
+		const PortalChildPass& pass) noexcept;
+
 /**
  * @brief Records the forward pass: one pipeline, one mesh range, one draw.
  *

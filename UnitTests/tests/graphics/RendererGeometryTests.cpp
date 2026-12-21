@@ -12,6 +12,7 @@
 #include <Lotte/GFX/LteLensFlare.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
+#include <Lotte/GFX/LtePortalConsumer.hpp>
 #include <Lotte/GFX/LteReflection.hpp>
 #include <Lotte/GFX/LteWorldData.hpp>
 #include <Lotte/Material/LteEnvironment.hpp>
@@ -250,6 +251,53 @@ TEST_CASE("Nested mirrors recurse breadth-first without reflecting themselves",
 		+ deep[2].clipPlane.w;
 	CHECK(nestedSide >= 0.0f);
 	CHECK(glm::length(deep[2].eye - deep[0].eye) > 0.0f);
+}
+
+TEST_CASE("Portal child views clip behind the mirror and cull boxes",
+	"[portal][clip][cull]")
+{
+	Camera camera;
+	camera.lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	PortalSurface mirror;
+	mirror.centre = glm::vec3(0.0f);
+	mirror.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+	mirror.halfExtent = glm::vec2(2.0f);
+	mirror.kind = PortalKind::Mirror;
+	const std::vector<PortalChildView> views = buildPortalViews(camera, spanOf(mirror),
+		PortalViewSettings { 1u });
+	REQUIRE(views.size() == 1u);
+	const PortalChildView& child = views.front();
+	const glm::mat4 clip = portalClipViewProjection(child);
+	CHECK(glm::length(child.view[3]) > 0.0f);
+	CHECK(glm::length(child.eye - glm::vec3(0.0f, 0.0f, -3.0f)) < 1e-4f);
+	const auto inside = [&](const glm::vec3& point) {
+		const glm::vec4 value = clip * glm::fvec4(point, 1.0f);
+		if (!(value.w > 1e-5f))
+			return false;
+		const glm::vec3 ndc = glm::vec3(value) / value.w;
+		return std::abs(ndc.x) <= 1.0f && std::abs(ndc.y) <= 1.0f
+			&& ndc.z >= 0.0f && ndc.z <= 1.0f;
+	};
+	// Geometry between the eye and the mirror is reflected; geometry behind it is clipped.
+	CHECK(inside(glm::vec3(0.0f, 0.0f, 1.0f)));
+	CHECK_FALSE(inside(glm::vec3(0.0f, 0.0f, -1.0f)));
+	Elv::Util::Aabb inFront;
+	inFront.minimum = glm::vec3(-1.0f, -1.0f, 0.5f);
+	inFront.maximum = glm::vec3(1.0f, 1.0f, 1.5f);
+	Elv::Util::Aabb behind;
+	behind.minimum = glm::vec3(-1.0f, -1.0f, -1.5f);
+	behind.maximum = glm::vec3(1.0f, 1.0f, -0.5f);
+	Elv::Util::Aabb offScreen;
+	offScreen.minimum = glm::vec3(50.0f, 50.0f, 0.5f);
+	offScreen.maximum = glm::vec3(52.0f, 52.0f, 1.5f);
+	CHECK(portalBoundsVisible(child, inFront));
+	CHECK_FALSE(portalBoundsVisible(child, behind));
+	CHECK_FALSE(portalBoundsVisible(child, offScreen));
+	const std::array<Elv::Util::Aabb, 3> boxes { inFront, behind, offScreen };
+	const std::vector<std::size_t> visible = cullPortalScene(child, boxes);
+	REQUIRE(visible.size() == 1u);
+	CHECK(visible[0] == 0u);
 }
 
 TEST_CASE("Bézier topology extracts patches and stitches shared-edge tessellation",

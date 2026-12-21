@@ -436,6 +436,77 @@ bool portalVisible(const PortalSurface& portal, const glm::vec3& normal,
 
 } // namespace
 
+glm::mat4 portalClipViewProjection(const PortalChildView& view) noexcept
+{
+	const float planeLength = glm::length(glm::vec3(view.clipPlane));
+	if (planeLength <= 1e-6f)
+		return view.viewProjection;
+	const glm::mat4& projection = view.projection;
+	if (std::abs(projection[0][0]) <= 1e-6f || std::abs(projection[1][1]) <= 1e-6f
+	    || std::abs(projection[2][3]) <= 1e-6f) {
+		return view.viewProjection;
+	}
+	glm::vec4 planeView = glm::transpose(glm::inverse(view.view)) * view.clipPlane;
+	const float viewLength = glm::length(glm::vec3(planeView));
+	if (viewLength <= 1e-6f)
+		return view.viewProjection;
+	planeView /= viewLength;
+	// Pick the far-frustum corner with the largest positive plane distance and scale the
+	// replacement depth row so that corner keeps depth 1. The x/y/w rows are unchanged, so the
+	// image and the far clip stay put while the clip plane becomes the new near plane.
+	const glm::mat4 inverseProjection = glm::inverse(projection);
+	float bestDistance = 0.0f;
+	glm::vec4 bestRow(0.0f);
+	bool found = false;
+	for (int x = -1; x <= 1; x += 2) {
+		for (int y = -1; y <= 1; y += 2) {
+			const glm::vec4 cornerClip(static_cast<float>(x), static_cast<float>(y), 1.0f, 1.0f);
+			glm::vec4 cornerView = inverseProjection * cornerClip;
+			if (std::abs(cornerView.w) <= 1e-6f)
+				continue;
+			cornerView /= cornerView.w;
+			const float distance = glm::dot(planeView, cornerView);
+			if (distance > bestDistance) {
+				bestDistance = distance;
+				bestRow = planeView / distance;
+				found = true;
+			}
+		}
+	}
+	if (!found)
+		return view.viewProjection;
+	glm::mat4 clipped = projection;
+	clipped[0][2] = bestRow.x;
+	clipped[1][2] = bestRow.y;
+	clipped[2][2] = bestRow.z;
+	clipped[3][2] = bestRow.w;
+	return clipped * view.view;
+}
+
+Elv::Util::Frustum portalViewFrustum(const PortalChildView& view) noexcept
+{
+	return Elv::Util::Frustum::fromViewProjection(portalClipViewProjection(view), view.depthRange);
+}
+
+bool portalBoundsVisible(const PortalChildView& view, const Elv::Util::Aabb& bounds) noexcept
+{
+	if (bounds.isEmpty())
+		return false;
+	if (portalViewFrustum(view).classify(bounds) == Elv::Util::Visibility::Outside)
+		return false;
+	const glm::vec3 normal(view.clipPlane);
+	if (glm::length(normal) > 1e-6f) {
+		const glm::vec3 centre = bounds.centre();
+		const glm::vec3 extent = bounds.halfExtent();
+		const float maxDistance = glm::dot(normal, centre)
+			+ std::abs(normal.x) * extent.x + std::abs(normal.y) * extent.y
+			+ std::abs(normal.z) * extent.z + view.clipPlane.w;
+		if (maxDistance < 0.0f)
+			return false;
+	}
+	return true;
+}
+
 std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 		std::span<const PortalSurface> portals, PortalViewSettings settings)
 {
@@ -443,6 +514,9 @@ std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 	if (settings.maxDepth == 0 || portals.empty())
 		return views;
 	struct Work {
+		glm::mat4 view { 1.0f };
+		glm::mat4 projection { 1.0f };
+		Elv::Util::ClipDepthRange depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
 		glm::mat4 viewProjection { 1.0f };
 		glm::vec3 eye { 0.0f };
 		std::int32_t parent = -1;
@@ -450,7 +524,15 @@ std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 		std::vector<std::uint32_t> path;
 	};
 	std::deque<Work> queue;
-	queue.push_back(Work { camera.viewProjection(), camera.position(), -1, 0, {} });
+	{
+		Work root;
+		root.view = camera.viewMatrix();
+		root.projection = camera.projectionMatrix();
+		root.depthRange = camera.depthRange();
+		root.viewProjection = camera.viewProjection();
+		root.eye = camera.position();
+		queue.push_back(std::move(root));
+	}
 	while (!queue.empty()) {
 		const Work work = std::move(queue.front());
 		queue.pop_front();
@@ -470,12 +552,18 @@ std::vector<PortalChildView> buildPortalViews(const Camera& camera,
 			child.depth = work.depth;
 			child.parent = work.parent;
 			child.portal = index;
-			child.viewProjection = work.viewProjection * mirrorMatrix(plane);
+			child.view = work.view * mirrorMatrix(plane);
+			child.projection = work.projection;
+			child.depthRange = work.depthRange;
+			child.viewProjection = child.projection * child.view;
 			child.clipPlane = (glm::dot(normal, work.eye) + plane.w) >= 0.0f ? plane : -plane;
 			child.eye = reflectAcrossPlane(work.eye, plane);
 			const std::int32_t childIndex = static_cast<std::int32_t>(views.size());
 			views.push_back(child);
 			Work next;
+			next.view = child.view;
+			next.projection = child.projection;
+			next.depthRange = child.depthRange;
 			next.viewProjection = child.viewProjection;
 			next.eye = child.eye;
 			next.parent = childIndex;
@@ -532,6 +620,9 @@ std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 	if (settings.maxDepth == 0 || pairs.empty())
 		return views;
 	struct Work {
+		glm::mat4 view { 1.0f };
+		glm::mat4 projection { 1.0f };
+		Elv::Util::ClipDepthRange depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
 		glm::mat4 viewProjection { 1.0f };
 		glm::vec3 eye { 0.0f };
 		std::int32_t parent = -1;
@@ -539,7 +630,15 @@ std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 		std::vector<std::uint32_t> path;
 	};
 	std::deque<Work> queue;
-	queue.push_back(Work { camera.viewProjection(), camera.position(), -1, 0, {} });
+	{
+		Work root;
+		root.view = camera.viewMatrix();
+		root.projection = camera.projectionMatrix();
+		root.depthRange = camera.depthRange();
+		root.viewProjection = camera.viewProjection();
+		root.eye = camera.position();
+		queue.push_back(std::move(root));
+	}
 	while (!queue.empty()) {
 		const Work work = std::move(queue.front());
 		queue.pop_front();
@@ -559,7 +658,10 @@ std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 			child.depth = work.depth;
 			child.parent = work.parent;
 			child.portal = index;
-			child.viewProjection = work.viewProjection * glm::inverse(transform);
+			child.view = work.view * glm::inverse(transform);
+			child.projection = work.projection;
+			child.depthRange = work.depthRange;
+			child.viewProjection = child.projection * child.view;
 			child.eye = glm::vec3(transform * glm::fvec4(work.eye, 1.0f));
 			const glm::vec3 exitNormal = glm::normalize(pair.exit.normal);
 			const glm::vec4 plane(exitNormal, -glm::dot(exitNormal, pair.exit.centre));
@@ -567,6 +669,9 @@ std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 			const std::int32_t childIndex = static_cast<std::int32_t>(views.size());
 			views.push_back(child);
 			Work next;
+			next.view = child.view;
+			next.projection = child.projection;
+			next.depthRange = child.depthRange;
 			next.viewProjection = child.viewProjection;
 			next.eye = child.eye;
 			next.parent = childIndex;

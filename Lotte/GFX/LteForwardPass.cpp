@@ -1,4 +1,5 @@
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LtePortalConsumer.hpp>
 #include <Lotte/Material/LteLtc.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
@@ -360,6 +361,15 @@ FrameUniforms frameUniformsOf(const Camera& camera, const Material::LightSet& li
 	frame.lightColour = glm::fvec4(lights.directional.colour, 0.0f);
 	frame.ambient = glm::fvec4(lights.ambient, 0.0f);
 	frame.cameraPosition = glm::fvec4(camera.position(), 0.0f);
+	return frame;
+}
+
+FrameUniforms portalChildFrame(const FrameUniforms& parent, const PortalChildPass& pass) noexcept
+{
+	FrameUniforms frame = parent;
+	frame.viewProjection = pass.viewProjection;
+	if (pass.view != nullptr)
+		frame.cameraPosition = glm::fvec4(pass.view->eye, 0.0f);
 	return frame;
 }
 

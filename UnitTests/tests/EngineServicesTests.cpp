@@ -17,6 +17,7 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteDecalMeshPass.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
 #include <Lotte/GFX/LteHiZTrace.hpp>
 #include <Lotte/GFX/LteMeshFormat.hpp>
 #include <Lotte/GFX/LteOcclusion.hpp>
@@ -709,6 +710,67 @@ glm::vec2(2.0f, 3.0f));
 glm::vec2(1.0f));
 	REQUIRE(portal.has_value());
 	CHECK(portal->kind == PortalKind::Portal);
+}
+
+TEST_CASE("Portal child views clear targets and record culled scene passes",
+	"[portal][targets][record]")
+{
+	using namespace Lotte;
+	using namespace Lotte::Gfx;
+	Camera camera;
+	camera.lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	camera.setPerspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+	PortalSurface mirror;
+	mirror.centre = glm::vec3(0.0f);
+	mirror.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+	mirror.halfExtent = glm::vec2(2.0f);
+	mirror.kind = PortalKind::Mirror;
+	const std::array<PortalSurface, 1> surfaces { mirror };
+	const std::vector<PortalChildView> views = buildPortalViews(camera, surfaces,
+		PortalViewSettings { 1u });
+	REQUIRE(views.size() == 1u);
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	PortalViewTargets targets = PortalViewTargets::create(factory, 16, 16, 1);
+	REQUIRE(targets.isValid());
+	Elv::Util::Aabb inFront;
+	inFront.minimum = glm::vec3(-1.0f, -1.0f, 0.5f);
+	inFront.maximum = glm::vec3(1.0f, 1.0f, 1.5f);
+	Elv::Util::Aabb behind;
+	behind.minimum = glm::vec3(-1.0f, -1.0f, -1.5f);
+	behind.maximum = glm::vec3(1.0f, 1.0f, -0.5f);
+	const std::array<Elv::Util::Aabb, 2> bounds { inFront, behind };
+	std::vector<std::size_t> recorded;
+	PortalChildPass captured;
+	const std::uint32_t draws = recordPortalChildViews(commands, views, targets, bounds,
+		[&](CommandBuffer& buffer, const PortalChildPass& pass, std::size_t index) {
+			captured = pass;
+			recorded.push_back(index);
+			(void)buffer;
+		});
+	CHECK(draws == 1u);
+	REQUIRE(recorded.size() == 1u);
+	CHECK(recorded[0] == 0u);
+	REQUIRE(captured.view == &views.front());
+	CHECK(captured.target == targets.target(0));
+	CHECK(captured.depth == 0u);
+	CHECK(captured.windingFlipped);
+	CHECK(captured.viewProjection == portalClipViewProjection(views.front()));
+	FrameUniforms parent;
+	parent.viewProjection = glm::mat4(2.0f);
+	parent.cameraPosition = glm::fvec4(1.0f, 2.0f, 3.0f, 0.0f);
+	const FrameUniforms child = portalChildFrame(parent, captured);
+	CHECK(child.viewProjection == captured.viewProjection);
+	CHECK(glm::length(glm::vec3(child.cameraPosition) - views.front().eye) < 1e-4f);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 1u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 1u);
+	// Without culling both boxes reach the callback.
+	std::uint32_t uncullable = 0;
+	const std::uint32_t all = recordPortalChildViews(commands, views, targets, bounds,
+		[&](CommandBuffer&, const PortalChildPass&, std::size_t) { ++uncullable; }, false);
+	CHECK(all == 2u);
+	CHECK(uncullable == 2u);
 }
 
 TEST_CASE("Bézier tessellation pass records hull/domain patch draws", "[bezier][pipeline]")

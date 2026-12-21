@@ -15,6 +15,8 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Elvavena/Util/Math/ElvBounds.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -94,8 +96,14 @@ struct PortalChildView {
 	std::int32_t parent = -1;
 	/** @brief Index of the @ref PortalSurface this view looks through. */
 	std::uint32_t portal = 0;
-	/** @brief `parentViewProjection * mirror(portal plane)`. */
+	/** @brief `parentViewProjection * mirror(portal plane)` (or the pair teleport matrix). */
 	glm::mat4 viewProjection { 1.0f };
+	/** @brief World-to-view matrix of this child view (needed for the clip projection). */
+	glm::mat4 view { 1.0f };
+	/** @brief View-to-clip projection of this child view. */
+	glm::mat4 projection { 1.0f };
+	/** @brief Clip-depth range of @ref projection; carried for culling and oblique clipping. */
+	Elv::Util::ClipDepthRange depthRange = Elv::Util::ClipDepthRange::ZeroToOne;
 	/** @brief World clip plane `(n, d)`; positive side kept (the side the parent eye was on). */
 	glm::vec4 clipPlane { 0.0f, 0.0f, 0.0f, 1.0f };
 	/** @brief The virtual eye position (the parent eye reflected across the plane). */
@@ -144,6 +152,34 @@ struct PortalPair {
  */
 [[nodiscard]] MH_LOTTE_API std::vector<PortalChildView> buildPortalPairViews(const Camera& camera,
 		std::span<const PortalPair> pairs, PortalViewSettings settings = {});
+
+/**
+ * @brief Applies the child view's world clip plane as an oblique near plane.
+ * @param view Child view from @ref buildPortalViews / @ref buildPortalPairViews.
+ * @return `projection' * view`, or `view.viewProjection` when the view has no usable plane.
+ *
+ * This is the Lengyel oblique near-plane construction in view space; it keeps the mirrored
+ * view's depth ordering while clipping away geometry on the parent-eye side of the portal.
+ */
+[[nodiscard]] MH_LOTTE_API glm::mat4 portalClipViewProjection(
+		const PortalChildView& view) noexcept;
+
+/**
+ * @brief Extracts the world-space frustum of a portal child view.
+ * @param view Child view; its oblique clip plane is folded in.
+ * @return The six frustum planes, ready for `Elv::Util::cullByFrustum`.
+ */
+[[nodiscard]] MH_LOTTE_API Elv::Util::Frustum portalViewFrustum(
+		const PortalChildView& view) noexcept;
+
+/**
+ * @brief Tests whether an AABB is visible to a portal child view.
+ * @param view Child view with its frustum and clip plane.
+ * @param bounds World-space box to test.
+ * @return False when the box is outside the child frustum or wholly behind its clip plane.
+ */
+[[nodiscard]] MH_LOTTE_API bool portalBoundsVisible(const PortalChildView& view,
+		const Elv::Util::Aabb& bounds) noexcept;
 
 /** @brief One RGBA16F colour-plus-depth render target per portal view depth. Move-only. */
 class MH_LOTTE_API PortalViewTargets {
