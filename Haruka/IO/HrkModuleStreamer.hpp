@@ -24,7 +24,9 @@ private:
 	bool rewindDecoder(ChannelCount streamChannels, SampleRate streamSampleRate) override;
 public:
 	/** @brief Opens a module stream from an I/O device. */
-	ModuleStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames = FrameCount(8192), std::pmr::memory_resource* memRes = get_default_memory_resource());
+	ModuleStreamer(Elv::Io::uDevice&& fileDev, FrameCount ringCapacityFrames = FrameCount(8192),
+		std::pmr::memory_resource* memRes = get_default_memory_resource(),
+		AudioMemoryBudget* budget = nullptr);
 	/** @brief Reports whether the underlying module parsed successfully. */
 	bool isValid() const;
 	/** @brief Returns immutable access to the module renderer. */

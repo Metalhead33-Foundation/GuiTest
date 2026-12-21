@@ -549,6 +549,7 @@ SOURCES += \
     tests/gui/core/GuiFormHostTests.cpp \
     tests/gui/core/GuiTextureViewTests.cpp \
     tests/gui/core/GuiRenderSurfaceViewTests.cpp \
+    tests/audio/HarukaAudioBudgetTests.cpp \
     tests/audio/HarukaAudioDeviceTests.cpp \
     tests/audio/HarukaEffectsAndSpatialTests.cpp \
     tests/audio/HarukaAdvancedAudioTests.cpp \

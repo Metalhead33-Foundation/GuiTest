@@ -17,14 +17,31 @@ void RingBufferedStreamer::clearBufferedFrames()
 	ringBuffer.clear();
 }
 
+bool RingBufferedStreamer::reserveRingBufferBytes(std::uintptr_t samples)
+{
+	if (memoryBudget == nullptr) {
+		return true;
+	}
+	const std::uint64_t bytes = std::uint64_t(samples) * sizeof(float);
+	if (ringReservation) {
+		return ringReservation->update(bytes);
+	}
+	ringReservation = memoryBudget->reserve(bytes, "stream-ring");
+	return ringReservation != nullptr;
+}
+
 void RingBufferedStreamer::reconfigureIfNeeded(Euph::Media::Audio::ChannelCount streamChannels, Euph::Media::Audio::SampleRate streamSampleRate)
 {
 	if(streamChannels.var == 0) throw std::runtime_error("Invalid channel count.");
 	if(configuredChannels == streamChannels && configuredSampleRate == streamSampleRate) return;
+	const uintptr_t frameCapacity = std::max<uintptr_t>(uintptr_t(1), uintptr_t(ringCapacityFrames.var));
+	const uintptr_t samples = frameCapacity * uintptr_t(streamChannels.var);
+	if (!reserveRingBufferBytes(samples)) {
+		throw std::runtime_error("audio ring buffer exceeds the configured memory budget");
+	}
 	configuredChannels = streamChannels;
 	configuredSampleRate = streamSampleRate;
-	const uintptr_t frameCapacity = std::max<uintptr_t>(uintptr_t(1), uintptr_t(ringCapacityFrames.var));
-	ringBuffer = SampleBuffer(frameCapacity * uintptr_t(streamChannels.var),
+	ringBuffer = SampleBuffer(samples,
 		std::pmr::polymorphic_allocator<float>(memoryResource));
 	decoderSynced = false;
 }
@@ -111,14 +128,22 @@ Euph::Media::Audio::FrameCount RingBufferedStreamer::copyBufferedToOutput(Output
 	throw std::runtime_error("Invalid interleaving type.");
 }
 
-RingBufferedStreamer::RingBufferedStreamer(Euph::Media::Audio::FrameCount ringCapacityFrames, std::pmr::memory_resource* memRes)
+RingBufferedStreamer::RingBufferedStreamer(Euph::Media::Audio::FrameCount ringCapacityFrames, std::pmr::memory_resource* memRes,
+	AudioMemoryBudget* budget)
 	: ringCapacityFrames(FrameCount(std::max<FrameCount::dataType>(1, ringCapacityFrames.var))),
 	memoryResource(memRes != nullptr ? memRes : get_default_memory_resource()),
 	ringBuffer(uintptr_t(std::max<FrameCount::dataType>(1, ringCapacityFrames.var)),
 		std::pmr::polymorphic_allocator<float>(memoryResource)),
 	expectedStateCursor(FrameIndex(0)), decoderCursor(FrameIndex(0)),
-	decoderSynced(false), configuredChannels(ChannelCount(0)), configuredSampleRate(SAMPLE_RATE_DONT_CARE)
-{}
+	decoderSynced(false), configuredChannels(ChannelCount(0)), configuredSampleRate(SAMPLE_RATE_DONT_CARE),
+	memoryBudget(budget)
+{
+	if (!reserveRingBufferBytes(uintptr_t(ringCapacityFrames.var))) {
+		throw std::runtime_error("audio ring buffer exceeds the configured memory budget");
+	}
+}
+
+RingBufferedStreamer::~RingBufferedStreamer() = default;
 
 Euph::Media::Audio::FrameCount RingBufferedStreamer::outputTo(Output& output)
 {
@@ -159,9 +184,13 @@ Euph::Media::Audio::FrameCount RingBufferedStreamer::outputTo(Output& output)
 
 void RingBufferedStreamer::setRingBufferFrameCapacity(Euph::Media::Audio::FrameCount newCapacityFrames)
 {
-	ringCapacityFrames = FrameCount(std::max<FrameCount::dataType>(1, newCapacityFrames.var));
-	decoderSynced = false;
+	const FrameCount capacity(std::max<FrameCount::dataType>(1, newCapacityFrames.var));
 	const uintptr_t channels = configuredChannels.var ? configuredChannels.var : uintptr_t(1);
+	if (!reserveRingBufferBytes(uintptr_t(capacity.var) * channels)) {
+		throw std::runtime_error("audio ring buffer exceeds the configured memory budget");
+	}
+	ringCapacityFrames = capacity;
+	decoderSynced = false;
 	ringBuffer = SampleBuffer(uintptr_t(ringCapacityFrames.var) * channels,
 		std::pmr::polymorphic_allocator<float>(memoryResource));
 }

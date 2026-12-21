@@ -9,9 +9,12 @@
  * and backend implementations that include this module.
  */
 #include <Haruka/IO/HrkPlaybackStatePlayable.hpp>
+#include <Haruka/IO/HrAudioBudget.hpp>
 #include <Elvavena/Util/Containers/ElvContiguousRingBuffer.hpp>
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <memory>
 #include <memory_resource>
 #include <stdexcept>
 #include <vector>
@@ -37,6 +40,9 @@ private:
 	bool decoderSynced;
 	ChannelCount configuredChannels;
 	SampleRate configuredSampleRate;
+	AudioMemoryBudget* memoryBudget = nullptr;
+	std::shared_ptr<AudioMemoryReservation> ringReservation;
+	bool reserveRingBufferBytes(std::uintptr_t samples);
 	void setCursorInternal(FrameIndex newCursor);
 	void advanceCursorInternal(FrameCount advanceBy);
 	void clearBufferedFrames();
@@ -55,8 +61,17 @@ protected:
 	/** @brief Rewinds the decoder to the beginning of the stream. */
 	virtual bool rewindDecoder(ChannelCount streamChannels, SampleRate streamSampleRate) = 0;
 public:
-	/** @brief Creates a streamer with the requested ring capacity. */
-	RingBufferedStreamer(FrameCount ringCapacityFrames = FrameCount(8192), std::pmr::memory_resource* memRes = get_default_memory_resource());
+	/**
+	 * @brief Creates a streamer with the requested ring capacity.
+	 * @param ringCapacityFrames Ring capacity in frames.
+	 * @param memRes PMR allocator for the ring storage; default resource when null.
+	 * @param budget Optional audio RAM budget; the ring allocation is accounted in
+	 *        `CpuBytes` and `AudioBytes` and updated on every resize/reconfigure.
+	 */
+	RingBufferedStreamer(FrameCount ringCapacityFrames = FrameCount(8192),
+		std::pmr::memory_resource* memRes = get_default_memory_resource(),
+		AudioMemoryBudget* budget = nullptr);
+	~RingBufferedStreamer() override;
 	/** @brief Produces frames from the ring buffer and decoder. */
 	FrameCount outputTo(Output& output) final;
 	/** @brief Resizes the ring buffer capacity in frames. */
