@@ -186,6 +186,8 @@ public:
 	 * @param shadowFilter Shader shadow filter (`uShadowFilter`: 0 PCF, 1 PCSS, 2 VSM).
 	 * @param probeBounces Diffuse probe-grid bounces (`uProbeBounces`, clamped to
 	 *        `ProbeUpdateMaxBounces`).
+	 * @param lensFlare Add the additive image-space lens-flare look and its light sprite
+	 *        (`bLensFlare`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -202,7 +204,7 @@ public:
 		std::uint8_t wboitLayers = 1,
 		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
 		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
-		std::uint32_t probeBounces = 2u);
+		std::uint32_t probeBounces = 2u, bool lensFlare = false);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -391,6 +393,8 @@ private:
 	std::optional<Lotte::Gfx::MeshData> waterGridData_;
 	std::unique_ptr<Lotte::Gfx::UploadedMesh> waterGridMesh_;
 	std::vector<Lotte::Gfx::MeshDrawRange> waterGridRanges_;
+	/// @brief `bLensFlare`: additive lens-flare look plus its projected Sandbox light sprite.
+	bool lensFlareEnabled_ = false;
 	/// @brief Probe-grid ambient (`bProbes`): `ProbeUpdatePass` over a fixed world-space grid.
 	bool probesEnabled_ = false;
 	std::optional<Lotte::Gfx::ProbeUpdatePass> probePass_;

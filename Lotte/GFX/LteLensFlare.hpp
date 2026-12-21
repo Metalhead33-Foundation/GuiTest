@@ -26,7 +26,8 @@
  * | window | `1 - s^2 (3 - 2s)`, `s = min(|x - c| / r, 1)` | Acerola's `WindowCubic` (`AcerolaLensFlare.shader`) |
  * | ghosts | `ghostCount` discs at `lightPoint * (1 - (i + 1) * ghostSpacing)`, radius `radius * ghostSizeScale * (1 + 0.35 i)`, weight `1 / (i + 1)` | the reference samples the bright pass along the ghost vector; with an explicit light list the same axis is walked analytically |
  * | halo | a ring of radius `haloRadius` and half-width `haloThickness` around the screen centre, weight `haloWeight` | the reference's radial halo sample |
- * | streak | a horizontal band through the light, half-length `streakLength`, half-width `streakWidth`, weight `streakWeight` | the reference's noise mask selects the streak; here it is always on |
+ * | streak | a horizontal band through the light, half-length `streakLength`, half-width `streakWidth`, weight `streakWeight`, multiplied by the angular noise mask | the reference's noise mask selects the streak; `flareStreakNoise` transcribes it |
+ * | chromatic ghosts | each ghost's red/green/blue centers scale by `1 -/+ ghostChromaticAberration` around the green center | per-channel ghost split; `0` is the legacy coincident ghost |
  *
  * The sum is multiplied by `intensity` and added to the scene colour: `scene + layer`. Flares with
  * `visible == false` or `visibility <= 0` are skipped, the remainder are capped at
@@ -88,6 +89,14 @@ struct LensFlareLookSettings {
 	float streakWidth = 0.02f;
 	/// @brief Multiplier on the horizontal streak.
 	float streakWeight = 0.4f;
+	/// @brief Strength of the angular noise mask on the streak; `0` keeps the legacy flat band.
+	float streakNoiseStrength = 0.0f;
+	/// @brief Angular/radial frequency of the streak noise mask.
+	float streakNoiseFrequency = 12.0f;
+	/// @brief Seed of the deterministic angular noise mask (masked to 24 bits for GPU packing).
+	std::uint32_t streakNoiseSeed = 1337u;
+	/// @brief Per-ghost radial chromatic aberration fraction (`0` keeps the legacy ghost).
+	float ghostChromaticAberration = 0.0f;
 
 	/// @brief The most screen flares the pass draws; the rest are dropped.
 	static constexpr std::uint32_t MaximumFlares = 64;
@@ -103,6 +112,16 @@ struct LensFlareLookSettings {
  * @return `1 - s^2 (3 - 2s)` with `s = min(|x - centre| / radius, 1)`.
  */
 [[nodiscard]] MH_LOTTE_API float flareWindow(float x, float centre, float radius) noexcept;
+
+/**
+ * @brief Angular noise mask applied to the streak, mirroring the compute shader.
+ * @param offset Screen-space offset from the flare's light point in height units.
+ * @param settings Look settings; `streakNoiseStrength == 0` returns exactly `1`.
+ * @return A mask in `[0.35, 1]` interpolated by `streakNoiseStrength`; the noise is the shared
+ *         `Euph::Util::latticeGradient2D` evaluated in polar (angle, radius) coordinates.
+ */
+[[nodiscard]] MH_LOTTE_API float flareStreakNoise(const glm::fvec2& offset,
+		const LensFlareLookSettings& settings) noexcept;
 
 /**
  * @brief The additive flare layer at one screen position, mirrors `lens_flare.comp.hlsl`.
@@ -167,9 +186,11 @@ private:
 		glm::fvec4 ring { 0.45f, 0.12f, 0.35f, 0.0f };
 		glm::fvec4 ray { 0.35f, 0.02f, 0.4f, 0.0f };
 		glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };
+		/// @brief `x` streak noise frequency, `y` strength, `z` ghost CA, `w` seed (24-bit float).
+		glm::fvec4 noise { 12.0f, 0.0f, 0.0f, 1337.0f };
 	};
-	static_assert(sizeof(Uniforms) == 64,
-			"the lens-flare block must stay one 64-byte uniform block");
+	static_assert(sizeof(Uniforms) == 80,
+			"the lens-flare block must stay one 80-byte uniform block");
 
 	struct FlareRecord {
 		glm::fvec4 positionSize { 0.0f };

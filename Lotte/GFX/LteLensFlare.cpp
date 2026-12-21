@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteLensFlare.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
+#include <Euphemy/Util/EuphNoise.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -19,7 +20,7 @@ struct Layout {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 64, Kld::ShaderStage::Compute },
+		Kld::UniformBufferBindingLayout { 0, 80, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::StorageBufferBindingLayout, 1> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0,
@@ -43,6 +44,22 @@ float flareWindow(float x, float centre, float radius) noexcept
 	}
 	const float d = std::min(std::abs(x - centre) / radius, 1.0f);
 	return 1.0f - d * d * (3.0f - 2.0f * d);
+}
+
+float flareStreakNoise(const glm::fvec2& offset, const LensFlareLookSettings& settings) noexcept
+{
+	const float strength = std::clamp(settings.streakNoiseStrength, 0.0f, 1.0f);
+	if (strength <= 0.0f) {
+		return 1.0f;
+	}
+	const float angle = std::atan2(offset.y, offset.x) / 6.28318530718f;
+	const float radial = glm::length(offset);
+	const float frequency = std::max(settings.streakNoiseFrequency, 0.0f);
+	const std::uint32_t seed = settings.streakNoiseSeed & 0x00FFFFFFu;
+	const float noise = Euph::Util::Noise::latticeGradient2D(
+		angle * frequency, radial * frequency, seed);
+	const float mask = 0.35f + 0.65f * noise;
+	return glm::mix(1.0f, mask, strength);
 }
 
 glm::fvec3 lensFlareLayer(std::span<const ScreenFlare> flares, const glm::fvec2& uv,
@@ -70,20 +87,31 @@ glm::fvec3 lensFlareLayer(std::span<const ScreenFlare> flares, const glm::fvec2&
 		const glm::fvec2 lightUv = flare.ndc * 0.5f + glm::fvec2(0.5f);
 		const glm::fvec2 lightPoint = (lightUv - glm::fvec2(0.5f)) * glm::fvec2(aspect, 1.0f);
 		const float radius = 0.5f * flare.sizePixels * texelY;
+		const float chromaticAberration = std::clamp(settings.ghostChromaticAberration, 0.0f, 0.5f);
 		for (int g = 0; g < ghosts; ++g) {
 			const float t = float(g + 1) * settings.ghostSpacing;
 			const glm::fvec2 ghost = lightPoint * (1.0f - t);
 			const float ghostRadius = radius * settings.ghostSizeScale
 				* (1.0f + 0.35f * float(g));
-			sum += colour * (flareWindow(glm::length(p - ghost), 0.0f, ghostRadius)
-				/ float(g + 1));
+			if (chromaticAberration > 0.0f) {
+				const float red = flareWindow(glm::length(p - ghost * (1.0f - chromaticAberration)),
+					0.0f, ghostRadius);
+				const float green = flareWindow(glm::length(p - ghost), 0.0f, ghostRadius);
+				const float blue = flareWindow(glm::length(p - ghost * (1.0f + chromaticAberration)),
+					0.0f, ghostRadius);
+				sum += colour * glm::vec3(red, green, blue) / float(g + 1);
+			} else {
+				sum += colour * (flareWindow(glm::length(p - ghost), 0.0f, ghostRadius)
+					/ float(g + 1));
+			}
 		}
 		sum += colour * (settings.haloWeight
 			* flareWindow(glm::length(p), settings.haloRadius, settings.haloThickness));
 		const glm::fvec2 offset = p - lightPoint;
 		sum += colour * (settings.streakWeight
 			* flareWindow(offset.x, 0.0f, settings.streakLength)
-			* flareWindow(offset.y, 0.0f, settings.streakWidth));
+			* flareWindow(offset.y, 0.0f, settings.streakWidth)
+			* flareStreakNoise(offset, settings));
 	}
 	return sum * settings.intensity;
 }
@@ -148,6 +176,10 @@ LensFlarePass LensFlarePass::create(ResourceFactory& factory, std::uint16_t widt
 		settings.streakWeight, 0.0f);
 	pass.uniformData_->texelSize = glm::fvec4(1.0f / float(width), 1.0f / float(height),
 		float(width) / float(height), conventions.yDown() ? 0.0f : 1.0f);
+	pass.uniformData_->noise = glm::fvec4(std::max(settings.streakNoiseFrequency, 0.0f),
+		std::clamp(settings.streakNoiseStrength, 0.0f, 1.0f),
+		std::clamp(settings.ghostChromaticAberration, 0.0f, 0.5f),
+		float(settings.streakNoiseSeed & 0x00FFFFFFu));
 	pass.flareData_.assign(LensFlareLookSettings::MaximumFlares, FlareRecord {});
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);

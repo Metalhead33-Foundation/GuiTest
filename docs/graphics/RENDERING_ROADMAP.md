@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 27 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 28 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -851,10 +851,11 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   between the exposure measurement and bloom (the flare layer moves neither the exposure nor
   escapes the bloom). It is deliberately not part of the bounded core: it consumes the
   `ScreenFlare` list `resolveScreenFlares` already returns, so it adds no new visibility machinery
-  and stays off by default (`HdrChainDescription::lensFlareEnabled`). The reference's angular noise
-  mask for the streak and its per-ghost chromatic aberration are not implemented -
-  `[occlusion][flare][lensflare]` pins the window, the zero cases, linearity, the ghost axis, the
-  halo ring and the streak band.
+  and stays off by default (`HdrChainDescription::lensFlareEnabled`). **Revision 28** adds the
+  angular noise-mask streak (`flareStreakNoise` / `procLatticeGradient2D` in polar coordinates),
+  per-ghost radial chromatic aberration and a Sandbox light sprite (`bLensFlare`,
+  `scripts/gpu-lensflare.json`); `[occlusion][flare][lensflare]` pins the window, zero cases,
+  linearity, ghost axis, halo ring, streak band, noise mask and ghost channel split.
 - **Film grain** - *Rendered in the composite.* The hash is `Gfx::filmGrain` over
   `Material::interleavedGradientNoise`, and `GradeSettings::grain` / `grainFrame` feed it through
   `ColorGradingPass` after the sRGB curve and before the ordered dither. It is luminance-scaled
@@ -1402,9 +1403,7 @@ exactly one entry below.
 
 ### 10.1 Open rendering items
 
-| # | Item (§) | Home: seam and test tag | What is missing |
-|---|---|---|---|
-| 1 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+No open rendering items remain in this table; the closed families are in §10.2.
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1424,6 +1423,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **normal mapping, bump (§5.1)** - `Material/LteShading.hpp` (`shadingNormal`, `decodeNormalSample`) - `[shading][normal]`.
 - **irradiance probes / GI (§5.5)** - `Material/LteProbeGrid.hpp` (`IrradianceProbeGrid`, `sampleTrilinearGrid`), `GFX/LteProbeUpdate.hpp`/`.cpp` (`ProbeUpdateSettings`, `ProbeBudget`, `updateProbeGrid`, `ProbeUpdatePass`), `Shaders/probe_update.comp.hlsl`, `ForwardPass::setProbeBuffer` / `lambert.frag.hlsl` (`sampleProbeIrradiance`) - `[gi][probes]`, `[forwardpass][probes]`.
 - **SPOM extras (§5.1)** - `Material/LteMaterialSurface.hpp` (`ParallaxSettings`, `ParallaxResult`, `parallaxOcclusion`), `Material/LteMaterialModel.hpp` (`parallax*` material options), `GFX/LteForwardPass.*` (`MaterialSurfaceUniforms::parallax`/`curvature`), `Shaders/lambert.frag.hlsl` (bounded march, discard clipping, self-shadow, `SV_Depth`) - `[extensions][parallax]`, `[forwardpass]`.
+- **lens flare look (§5.11)** - `GFX/LteLensFlare.hpp`/`.cpp` (`LensFlareLookSettings`, `flareStreakNoise`, `lensFlareLayer`, `lensFlarePixel`, `LensFlarePass`), `Shaders/lens_flare.comp.hlsl`, `Sandbox` `bLensFlare`/`scripts/gpu-lensflare.json` - `[occlusion][flare][lensflare]`.
 - **SSAO family (§5.4)** - `GFX/LteScreenSpace.hpp` (`DepthNormalSource`, `computeOcclusion`, `SsaoVariant`, `computeSsaoVariant`), `GFX/LteSsao.*` + `ssao.comp.hlsl` (`SsaoSettings::variant`, the spiral and the horizon branches) - `[screenspace][ssao]`, `[screenspace][ssao][lotte]`, `[rendertarget][mrt]`.
 - **shell texturing (§5.1)** - `Material/LteShell.hpp`, `GFX/LteShellPass.hpp` (`shell.*`, `shell_shadow.*`) - `[shell][material]`, `[shell][pass]`, `[shell][shader]`, `[shell][shadow]`.
 - **tessellation and Bézier patches (§5.1)** - `GFX/LteBezier.hpp`, `GFX/LteTessellationPass.hpp`, `GFX/LteMeshFormat.*` (`LBP1`) - `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]`, `[detail][tessellation]`.

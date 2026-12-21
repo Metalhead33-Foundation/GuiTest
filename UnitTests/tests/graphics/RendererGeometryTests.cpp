@@ -568,6 +568,29 @@ TEST_CASE("The image-space lens-flare layer adds ghosts, a halo and a streak ove
 	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.65f, 0.6f), width, height,
 		streakOnly)) < 1e-6f);
 
+	// Angular noise mask: zero strength is exactly the legacy streak; a nonzero strength
+	// modulates the streak by angle/radius but stays in its [0.35, 1] band.
+	CHECK(flareStreakNoise(glm::vec2(0.2f, 0.0f), streakOnly) == Catch::Approx(1.0f));
+	LensFlareLookSettings noisy = streakOnly;
+	noisy.streakNoiseStrength = 1.0f;
+	noisy.streakNoiseFrequency = 8.0f;
+	const float noiseA = flareStreakNoise(glm::vec2(0.2f, 0.0f), noisy);
+	const float noiseB = flareStreakNoise(glm::vec2(0.0f, 0.2f), noisy);
+	CHECK(noiseA >= 0.35f);
+	CHECK(noiseA <= 1.0f);
+	CHECK(std::abs(noiseA - noiseB) > 1e-4f);
+	CHECK(glm::length(lensFlareLayer(spanOf(flare), glm::vec2(0.65f, 0.5f), width, height,
+		noisy) - lensFlareLayer(spanOf(flare), glm::vec2(0.65f, 0.5f), width, height,
+		streakOnly)) > 1e-4f);
+
+	// Per-ghost chromatic aberration separates the RGB ghost centers while the green
+	// channel keeps the legacy ghost position.
+	LensFlareLookSettings chromatic = ghostOnly;
+	chromatic.ghostChromaticAberration = 0.1f;
+	const glm::vec3 separated = lensFlareLayer(spanOf(flare), ghostUv, width, height, chromatic);
+	CHECK(separated.g > separated.r);
+	CHECK(separated.g > separated.b);
+
 	// Caps: the layer ignores flares past MaximumFlares and ghosts past MaximumGhosts.
 	const std::vector<ScreenFlare> crowd(LensFlareLookSettings::MaximumFlares + 5, flare);
 	const std::vector<ScreenFlare> full(LensFlareLookSettings::MaximumFlares, flare);

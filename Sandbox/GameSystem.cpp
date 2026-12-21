@@ -1982,6 +1982,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 			: Lotte::Gfx::ShadowFilterMode::Pcf;
 		// `uProbeBounces`: diffuse probe-grid bounces; the update clamps to its ceiling.
 		const std::uint32_t probeBounces = config.getUInteger("Graphics", "uProbeBounces", 2u);
+		const bool lensFlare = config.getBool("Graphics", "bLensFlare", false);
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -2005,7 +2006,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
-			ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces);
+			ssaoVariant, wboitLayers, shadowQuality, shadowFilter, probeBounces, lensFlare);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

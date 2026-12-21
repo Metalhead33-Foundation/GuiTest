@@ -942,6 +942,10 @@ opened directly by the font loader.
   the forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)
   samples the final buffer trilinearly for the diffuse ambient term instead of the constant
   `ambient` (or the sky cube's diffuse sample). Capture with `Sandbox/scripts/gpu-probes.json`.
+- `bLensFlare` (default `false`) enables the additive image-space lens-flare look in `HdrChain`:
+  one projected light sprite feeds `resolveScreenFlares`, and the pass runs the angular
+  noise-mask streak and per-ghost chromatic aberration over it. Capture with
+  `Sandbox/scripts/gpu-lensflare.json`.
 - `bInstanced` (default `true`) honours `EXT_mesh_gpu_instancing`: a node whose document node
   carries the extension (`GltfNode::instancing`) is built once and drawn through
   `ForwardPass::createInstanced` (`lambert_instanced.vert.hlsl`) with one `InstanceRecord` per

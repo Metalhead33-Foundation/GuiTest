@@ -441,12 +441,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
 	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
-	std::uint32_t probeBounces)
+	std::uint32_t probeBounces, bool lensFlare)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->shadowQuality_ = shadowQuality;
 	view->shadowFilter_ = shadowFilter;
 	view->probeBounces_ = std::min(probeBounces, Lotte::Gfx::ProbeUpdateMaxBounces);
+	view->lensFlareEnabled_ = lensFlare;
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
@@ -553,6 +554,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.outlineEnabled = true;
 	hdrDescription.dofEnabled = dof;
 	hdrDescription.motionBlurEnabled = motionBlur;
+	if (lensFlare) {
+		hdrDescription.lensFlareEnabled = true;
+		hdrDescription.lensFlare.intensity = 1.15f;
+		hdrDescription.lensFlare.ghostChromaticAberration = 0.08f;
+		hdrDescription.lensFlare.streakNoiseStrength = 0.65f;
+		hdrDescription.lensFlare.streakNoiseFrequency = 18.0f;
+	}
 	if (fog) {
 		hdrDescription.fog.enabled = true;
 		hdrDescription.fog.density = 0.015f;
@@ -2717,6 +2725,8 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
 		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
 		hdrDescription.motionBlur = hdr_->description().motionBlur;
+		hdrDescription.lensFlareEnabled = hdr_->description().lensFlareEnabled;
+		hdrDescription.lensFlare = hdr_->description().lensFlare;
 	} else {
 		hdrDescription.wboitLayers = wboitLayers_;
 	}
@@ -3613,9 +3623,22 @@ void GltfSceneView::render()
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = opaquePost } });
 
 	// Bloom -> ACES/tonemap -> AA, from the linear scene target into the display target that the GUI
-	// root presents. This is the single place the linear pipeline becomes display-referred.
+	// root presents. `bLensFlare` adds one screen light sprite (projected from a world point just
+	// off the view axis) through the resolved ScreenFlare list.
+	std::vector<Lotte::Gfx::ScreenFlare> screenFlares;
+	if (lensFlareEnabled_ && camera_ != nullptr) {
+		Lotte::Gfx::LensFlare flare;
+		flare.worldPosition = camera_->position + camera_->forward() * 10.0f
+			+ camera_->right() * 2.5f + camera_->up() * 1.25f;
+		flare.worldSize = 1.2f;
+		flare.colour = glm::fvec3(1.0f, 0.78f, 0.45f);
+		const std::array<Lotte::Gfx::LensFlare, 1> sprites { flare };
+		screenFlares = Lotte::Gfx::resolveScreenFlares(sprites, canonicalViewProjection,
+			glm::fvec2(float(target_.width()), float(target_.height())), nullptr);
+	}
 	hdr_->resolve(grade_, target_, 0, glm::inverse(canonicalViewProjection),
-		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_);
+		glm::vec3(frame_.cameraPosition), previousCanonicalViewProjection_, 0, 0.0f,
+		screenFlares);
 	previousCanonicalViewProjection_ = unjitteredCanonicalViewProjection;
 	};
 
