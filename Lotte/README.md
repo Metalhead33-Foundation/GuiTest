@@ -592,13 +592,13 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         and `RenderPassScope` over `OpBeginRenderPass`/`OpEndRenderPass`), and the surface
         function with its forward pass - which is what unblocks the frame graph's barriers and
         aliasing (§3, §7).
-  - [ ] **Tier 1, correct surfaces**: Cook-Torrance GGX, the sRGB output transform, the alpha
+  - [x] **Tier 1, correct surfaces**: Cook-Torrance GGX, the sRGB output transform, the alpha
         test and the directional shadow map - including the forward shader's sampling binding
         (`DirectionalShadowMap::applyTo` + the frame block's light matrix and biases) - are in
         (`Material/LteShading`, `lambert.frag.hlsl`, `GFX/LteShadowMap`, the composite pass). The
-        normal-map sampling binding is the remaining shader/resource work; the skinned and
-        instanced shadow casters are on `ShadowPass` (`shadow_skinned.vert`,
-        `shadow_instanced.vert`).
+        normal-map sampling binding (forward slot 3, `[shading][normal]`) and per-binding
+        samplers (`[forwardpass][sampler]`) are in; the skinned and instanced shadow casters are on
+        `ShadowPass` (`shadow_skinned.vert`, `shadow_instanced.vert`).
   - [x] **Tier 2, HDR and the post chain**: `GFX/LtePostChain` - `RGBA16F` scene target, the bloom
         mip chain with its energy-preserving construction and CPU reference, the tonemap + CLUT
         composite (`GFX/LteColorGrading`), and full three-pass SMAA 1x (embedded AreaTex/SearchTex
@@ -648,9 +648,9 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         plus `Gfx::ShellPass`, `shell.vert`/`shell.frag`; `[shell][material]`, `[shell][pass]`,
         `[shell][shader]`). `MeshData` carries `MeshPatch` topology and `displaceBezierTopology`
         supplies the displacement pre-pass reference; the full silhouette/horizon-clipped SPOM
-        shader, shell shadow extrusion (`recordShadow`) and GPU displacement smoke captures
-        remain (§5.1).
-  - [~] **Lighting and BRDF**: GGX Cook-Torrance is the shipping model, Blinn-Phong is the CPU
+        shader and shell shadow extrusion (`recordShadow`, `[shell][shadow]`) are in, while GPU
+        displacement smoke captures remain (§5.1).
+  - [x] **Lighting and BRDF**: GGX Cook-Torrance is the shipping model, Blinn-Phong is the CPU
         compatibility reference (`shadeBlinnPhong`), point/spot/directional lights and the
         cluster-grid consumer are in `LteLighting`/`lambert.frag.hlsl`, area lights use the
         offline 64 x 64 Heitz LTC table (`LteLtc.hpp`/`.cpp`, `LteLtcTableData.inc`,
@@ -662,24 +662,25 @@ box, a combo box and a dialog will all agree on typography without knowing what 
         a fitted Fresnel term. The forward shader also fits its per-binding samplers into the 16
         D3D11/12 sampler slots, so extension companion textures share a feature-family channel;
         more than 16 distinct sampler states in one material is outside the portable layout.
-  - [~] **Shadows**: directional, cascaded (texel-snapped), spot and point maps are in
+  - [x] **Shadows**: directional, cascaded (texel-snapped), spot and point maps are in
         `LteShadowMap`/`LteShadowCascades` with the forward binding; `visibilityPcss` and
-        `visibilityVsm` provide the CPU quality-tier references. The shader still records PCF;
-        stencil shadow volumes stay consciously deferred (§5.3); the PCSS/VSM shader variants
-        and per-light shadow tile/face culling are now in `shadow_visibility.hlsl` and
-        `LteShadowMap.hpp` (`uShadowQuality`/`uShadowFilter` capture matrix).
-  - [~] **Ambient occlusion and reflections**: the depth/normal SSAO pass and CPU reference are
-        in, with `computeHbaoOcclusion`/`computeSaoOcclusion`/`computeGtaoOcclusion` variants;
+        `visibilityVsm` provide the CPU quality-tier references. The PCSS/VSM shader variants
+        and per-light shadow tile/face culling are in `shadow_visibility.hlsl` and
+        `LteShadowMap.hpp` (`uShadowQuality`/`uShadowFilter` capture matrix, `[shadow][filters]`,
+        `[shadow][culling]`); stencil shadow volumes stay consciously deferred (§5.3).
+  - [x] **Ambient occlusion and reflections**: the depth/normal SSAO pass and CPU reference are
+        in, with `computeHbaoOcclusion`/`computeSaoOcclusion`/`computeGtaoOcclusion` variants
+        and the four-variant GPU dispatch (`SsaoSettings::variant`, `ssao.comp.hlsl`);
         SSR traverses the nearest-depth Hi-Z chain (`LteReflection`, `LteDepthHierarchy`) with
         the bounded march as its fallback; SSPR/transmission traverses the chain's farthest
         channel the same way (`LteTransmission`, `transmission.comp.hlsl`), and `LteHiZTrace` is
-        the box-occlusion test. The GPU pass
-        still uses the normal-oriented SSAO kernel; the four-variant shader dispatch remains
-        (§5.4).
-  - [ ] **Global illumination**: radiance cascades (2D first, probes later) as the flagship
-        compute experiment, with DDGI-style probes and baked lightmaps as the honest
-        alternatives. It is the one family that must wait for a frame-cost baseline (§5.5).
-  - [~] **Transparency**: sorted blending and alpha test from the existing `RenderState`,
+        the box-occlusion test.
+  - [~] **Global illumination**: the irradiance probe grid, multi-bounce `ProbeUpdatePass` and
+        forward-shader probe sampling are in (`[gi][probes]`, `[forwardpass][probes]`);
+        radiance cascades (2D first, probes later) remain the flagship compute experiment, with
+        DDGI-style probes and baked lightmaps as the honest alternatives. It is the one family
+        that must wait for a frame-cost baseline (§5.5).
+  - [x] **Transparency**: sorted blending and alpha test from the existing `RenderState`,
         hashed alpha testing (needs TAA to look right), weighted blended OIT as the default
         answer, and layered/stochastic WBOIT as the quality tier (`uWboitLayers`). `WboitPass`'s
         emit stage, shared-scene-depth rejection and 1..3-layer stochastic resolve are landed
