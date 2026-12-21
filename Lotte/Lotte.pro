@@ -94,6 +94,7 @@ SOURCES += \
     GFX/LteDecals.cpp \
     GFX/LteBezier.cpp \
     GFX/LteLensFlare.cpp \
+    GFX/LteGodRays.cpp \
     GFX/LteFlares.cpp \
     GFX/LteWorldData.cpp \
     GFX/LteProceduralMaterialTextures.cpp \
@@ -278,6 +279,7 @@ HEADERS += \
     GFX/LteDecals.hpp \
     GFX/LteBezier.hpp \
     GFX/LteLensFlare.hpp \
+    GFX/LteGodRays.hpp \
     GFX/LteFlares.hpp \
     GFX/LteWorldData.hpp \
     GFX/LteProceduralMaterialTextures.hpp \

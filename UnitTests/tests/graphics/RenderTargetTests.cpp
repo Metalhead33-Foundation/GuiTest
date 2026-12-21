@@ -296,8 +296,9 @@ TEST_CASE("A multisampled render target creates MS attachments and resolves colo
 	const std::vector<Kld::GfxOp> createOps = writeOps(commands);
 	// Two multisampled colour attachments and the multisampled depth attachment.
 	CHECK(countOps(createOps, Kld::Opcode::CreateMultisampledImage2D) == 3);
-	// One single-sample resolve image per colour attachment (not depth).
-	CHECK(countOps(createOps, Kld::Opcode::CreateImage2D) == 2);
+	// One single-sample resolve image per colour attachment plus the depth resolve image.
+	CHECK(countOps(createOps, Kld::Opcode::CreateImage2D) == 3);
+	CHECK(target.depthImage().id() != target.multisampledDepthImage().id());
 
 	const Kld::GfxOp* framebuffer = findOp(createOps, Kld::Opcode::CreateFramebuffer);
 	REQUIRE(framebuffer != nullptr);
@@ -305,17 +306,28 @@ TEST_CASE("A multisampled render target creates MS attachments and resolves colo
 	const auto& attachments = framebuffer->opt.opCreateFramebuffer.attachments;
 	CHECK(attachments[0].image == target.multisampledColorImage(0).id());
 	CHECK(attachments[1].image == target.multisampledColorImage(1).id());
-	CHECK(attachments[2].image == target.depthImage().id());
+	CHECK(attachments[2].image == target.multisampledDepthImage().id());
 
 	target.resolve(commands);
 	const std::vector<Kld::GfxOp> resolveOps = writeOps(commands);
-	CHECK(countOps(resolveOps, Kld::Opcode::ResolveImage2D) == 2);
+	CHECK(countOps(resolveOps, Kld::Opcode::ResolveImage2D) == 3);
 	const Kld::GfxOp* resolve = findOp(resolveOps, Kld::Opcode::ResolveImage2D);
 	REQUIRE(resolve != nullptr);
 	CHECK(resolve->opt.opResolveImage2D.source == target.multisampledColorImage(0).id());
 	CHECK(resolve->opt.opResolveImage2D.destination == target.colorImage(0).id());
 	CHECK(resolve->opt.opResolveImage2D.width == 64u);
 	CHECK(resolve->opt.opResolveImage2D.height == 32u);
+	std::vector<Kld::OpResolveImage2D> resolves;
+	for (const Kld::GfxOp& op : resolveOps) {
+		if (op.opcode == Kld::Opcode::ResolveImage2D) {
+			resolves.push_back(op.opt.opResolveImage2D);
+		}
+	}
+	REQUIRE(resolves.size() == 3);
+	CHECK(resolves[2].source == target.multisampledDepthImage().id());
+	CHECK(resolves[2].destination == target.depthImage().id());
+	CHECK(resolves[2].width == 64u);
+	CHECK(resolves[2].height == 32u);
 
 	// A single-sample target needs no resolve command.
 	Lotte::Gfx::RenderTargetDescription singleDescription = descriptionFor(8, 8);

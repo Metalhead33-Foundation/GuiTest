@@ -15,6 +15,7 @@
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/Procedural/LteMaterialLibrary.hpp>
+#include <Lotte/Procedural/LteSurfaceCanvas.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -108,6 +109,17 @@ static_assert(sizeof(ProceduralSample) == 32,
 /** @brief Generates the CPU reference image for the block's width and height. */
 [[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> generateProceduralSamples(
 		const ProceduralMaterialParams& params);
+
+/**
+ * @brief Bakes an arbitrary CPU `SurfaceMaterial` callback into the compute sample contract.
+ *
+ * This is the pre-bake path for custom callbacks that do not have a packed recipe block:
+ * evaluate the callback at each pixel centre `(x + 0.5, y + 0.5)` and upload the resulting
+ * `ProceduralSample` rows to a storage buffer for `ProceduralMaterialTextures::recordPack`.
+ */
+[[nodiscard]] MH_LOTTE_API std::vector<ProceduralSample> bakeSurfaceMaterial(
+		const SurfaceMaterial& material, std::uint32_t width, std::uint32_t height,
+		float signedDistance = 0.0f);
 
 /** @brief One terrain layer: a packed material and its upper elevation edge. */
 struct TerrainGpuLayer {

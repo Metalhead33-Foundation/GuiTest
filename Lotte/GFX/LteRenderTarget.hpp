@@ -89,9 +89,9 @@ struct RenderTargetDescription {
 	 *
 	 * External depth is refused for multisampled targets because Kaldi cannot query the sample
 	 * count of a caller-owned image and Vulkan requires every framebuffer attachment to agree.
-	 * Depth is not resolved by @ref RenderTarget::resolve - Kaldi's portable resolve op is
-	 * colour-only, so a multisampled target's @ref RenderTarget::depthImage() is still the
-	 * multisampled attachment and must not be sampled as a single-sample depth texture.
+	 * Depth is resolved too when present: @ref RenderTarget::resolve records a whole-subresource
+	 * depth resolve into the single-sample @ref RenderTarget::depthImage(), while
+	 * @ref RenderTarget::multisampledDepthImage() stays the render attachment.
 	 */
 	std::uint8_t samples = 1;
 	/**
@@ -230,10 +230,21 @@ public:
 	 * @brief The owned depth attachment image, or an invalid one when depth is disabled or
 	 *        supplied externally through @ref RenderTargetDescription::externalDepth.
 	 *
-	 * On a multisampled target this is the multisampled depth attachment; @ref resolve does not
-	 * produce a single-sample depth image (see @ref RenderTargetDescription::samples).
+	 * On a multisampled target this is the single-sample resolve image that @ref resolve fills;
+	 * the multisampled attachment is available through @ref multisampledDepthImage.
 	 */
-	[[nodiscard]] const Image& depthImage() const noexcept { return depth_; }
+	[[nodiscard]] const Image& depthImage() const noexcept
+	{
+		return resolvedDepth_.id() != 0 ? resolvedDepth_ : depth_;
+	}
+	/**
+	 * @brief The multisampled depth attachment, or @ref depthImage when the target is
+	 *        single-sample.
+	 */
+	[[nodiscard]] const Image& multisampledDepthImage() const noexcept
+	{
+		return resolvedDepth_.id() != 0 ? depth_ : depthImage();
+	}
 	/** @brief The framebuffer handle a pass names. */
 	[[nodiscard]] Kld::HandleId framebuffer() const noexcept { return framebuffer_.id(); }
 	/** @brief The description the target was created from. */
@@ -274,8 +285,8 @@ public:
 	 * @param commands Dispatcher that receives one `ResolveImage2D` per colour attachment.
 	 *
 	 * Call after the render pass has ended (the backend may end an active pass itself before
-	 * resolving). A single-sample target records nothing. Depth is not resolved because Kaldi's
-	 * portable resolve op is colour-only.
+	 * resolving). A single-sample target records nothing. Colour attachments resolve through
+	 * their single-sample images; an owned depth attachment resolves through `depthImage()`.
 	 */
 	void resolve(CommandBuffer& commands) const;
 
@@ -284,6 +295,7 @@ private:
 	std::uint16_t width_ = 0;
 	std::uint16_t height_ = 0;
 	Image depth_;
+	Image resolvedDepth_;
 	std::vector<Image> colors_;
 	std::vector<Image> multisampledColors_;
 	Framebuffer framebuffer_;

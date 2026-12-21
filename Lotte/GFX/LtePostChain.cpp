@@ -1391,6 +1391,7 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 	scene.depth = true;
 	scene.depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	scene.sampleable = true;
+	scene.samples = description.sceneSamples;
 	// Attachment 0 is colour, 1 geometric normal, 2 ambient-only, 3 the transmission record and 4
 	// the volume attenuation record. The AO and transmission stages are optional but the MRT layout
 	// is fixed so the forward shader has one variant.
@@ -1497,6 +1498,10 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		chain.lensFlare_ = LensFlarePass::create(factory, description.width, description.height,
 			description.lensFlare, chain.conventions_);
 	}
+	if (description.godRays.enabled) {
+		chain.godRays_ = GodRaysPass::create(factory, description.width, description.height,
+			description.godRays, chain.conventions_);
+	}
 	chain.bloom_ = BloomPass::create(factory, description.width, description.height,
 									 description.bloom);
 	chain.grade_ = ColorGradingPass::create(factory, chain.conventions_);
@@ -1518,6 +1523,10 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	if (!output.isValid()) {
 		throw std::logic_error("HdrChain: the output target is invalid");
 	}
+
+	// 0. Resolve the multisampled scene target (colour and depth) before any post stage samples
+	//    it. A single-sample scene target records nothing here.
+	scene_.resolve(factory_->commands());
 
 	// 0. Optional depth-only AO. Its output is the colour the rest of the chain consumes; the
 	// scene target itself stays untouched because a pass may not sample the image it writes.
@@ -1623,6 +1632,13 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	if (description_.outlineEnabled && outline_.isValid()) {
 		outline_.record(sceneColour, description_.outline);
 		sceneColour = outline_.resultImage();
+	}
+
+	// 0d0b. Optional screen-space god rays. The radial bright pass runs before the lens-flare
+	//       layer and bloom so the shafts are part of the scene radiance the bright pass sees.
+	if (description_.godRays.enabled && godRays_.isValid()) {
+		godRays_.record(sceneColour);
+		sceneColour = godRays_.resultImage();
 	}
 
 	// 0d1. Optional image-space lens flare. It runs after the exposure measurement - a flare is an
@@ -1882,6 +1898,20 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		outlinePass.writes = { outlineId };
 		graph.addPass(outlinePass);
 		bloomInputId = outlineId;
+	}
+
+	if (description_.godRays.enabled) {
+		FrameGraphResourceDesc godRays;
+		godRays.name = "godrays";
+		godRays.kind = FrameGraphResourceKind::RenderTarget;
+		godRays.bytes = sceneBytes;
+		const FrameGraphResourceId godRayId = graph.declareResource(godRays);
+		FrameGraphPassDesc godRayPass;
+		godRayPass.name = "godrays";
+		godRayPass.reads = { bloomInputId };
+		godRayPass.writes = { godRayId };
+		graph.addPass(godRayPass);
+		bloomInputId = godRayId;
 	}
 
 	if (description_.lensFlareEnabled) {

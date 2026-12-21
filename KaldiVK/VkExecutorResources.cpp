@@ -28,6 +28,86 @@ namespace Vk {
 
 namespace {
 
+// Vulkan 1.2 render-pass-2 / depth-stencil-resolve ABI. glad's bundled Vulkan 1.0 header
+// predates these types, but their layouts are stable and the device extension is enabled
+// dynamically by VkContext when the device advertises it. Keeping the local declarations here
+// avoids requiring a Vulkan 1.2 header for the Vulkan 1.0 baseline build.
+struct ResolveAttachmentDescription2 {
+	VkStructureType sType;
+	const void* pNext;
+	std::uint32_t flags;
+	VkFormat format;
+	VkSampleCountFlagBits samples;
+	VkAttachmentLoadOp loadOp;
+	VkAttachmentStoreOp storeOp;
+	VkAttachmentLoadOp stencilLoadOp;
+	VkAttachmentStoreOp stencilStoreOp;
+	VkImageLayout initialLayout;
+	VkImageLayout finalLayout;
+};
+
+struct ResolveSubpassDescription2 {
+	VkStructureType sType;
+	const void* pNext;
+	std::uint32_t flags;
+	VkPipelineBindPoint pipelineBindPoint;
+	std::uint32_t viewMask;
+	std::uint32_t inputAttachmentCount;
+	const VkAttachmentReference2* pInputAttachments;
+	std::uint32_t colorAttachmentCount;
+	const VkAttachmentReference2* pColorAttachments;
+	const VkAttachmentReference2* pResolveAttachments;
+	const VkAttachmentReference2* pDepthStencilAttachment;
+	std::uint32_t preserveAttachmentCount;
+	const std::uint32_t* pPreserveAttachments;
+};
+
+struct ResolveSubpassDependency2 {
+	VkStructureType sType;
+	const void* pNext;
+	std::uint32_t srcSubpass;
+	std::uint32_t dstSubpass;
+	VkPipelineStageFlags srcStageMask;
+	VkPipelineStageFlags dstStageMask;
+	VkAccessFlags srcAccessMask;
+	VkAccessFlags dstAccessMask;
+	VkDependencyFlags dependencyFlags;
+	std::int32_t viewOffset;
+};
+
+struct ResolveRenderPassCreateInfo2 {
+	VkStructureType sType;
+	const void* pNext;
+	std::uint32_t flags;
+	std::uint32_t attachmentCount;
+	const ResolveAttachmentDescription2* pAttachments;
+	std::uint32_t subpassCount;
+	const ResolveSubpassDescription2* pSubpasses;
+	std::uint32_t dependencyCount;
+	const ResolveSubpassDependency2* pDependencies;
+	std::uint32_t correlatedViewMaskCount;
+	const std::uint32_t* pCorrelatedViewMasks;
+};
+
+struct ResolveDepthStencilResolve {
+	VkStructureType sType;
+	const void* pNext;
+	std::uint32_t depthResolveMode;
+	std::uint32_t stencilResolveMode;
+	const VkAttachmentReference2* pDepthStencilResolveAttachment;
+};
+
+using PFN_vkCreateRenderPass2KHR = VkResult(VKAPI_PTR*)(VkDevice,
+	const ResolveRenderPassCreateInfo2*, const VkAllocationCallbacks*, VkRenderPass*);
+
+constexpr VkStructureType kAttachmentDescription2Type = static_cast<VkStructureType>(1000109000);
+constexpr VkStructureType kAttachmentReference2Type = static_cast<VkStructureType>(1000109001);
+constexpr VkStructureType kSubpassDescription2Type = static_cast<VkStructureType>(1000109002);
+constexpr VkStructureType kRenderPassCreateInfo2Type = static_cast<VkStructureType>(1000109004);
+constexpr VkStructureType kDepthStencilResolveType = static_cast<VkStructureType>(1000199001);
+constexpr std::uint32_t kResolveModeSampleZero = 1u;
+
+
 /** @brief Size of mip level @p level on an axis of @p size texels. */
 std::uint32_t mipExtent(std::uint32_t size, unsigned level) noexcept
 {
@@ -1603,6 +1683,109 @@ Kld::HalStatus CommandExecutor::resolveImage2D(const Kld::OpResolveImage2D& op)
 	status = ensureRecording();
 	if (!status.ok()) {
 		return status;
+	}
+	const bool depthOrStencil =
+		(source->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+	if (depthOrStencil) {
+		// vkCmdResolveImage is colour-only. Resolve depth/stencil through the render-pass
+		// depth/stencil resolve attachment (Vulkan 1.2 / VK_KHR_depth_stencil_resolve), with
+		// the mandatory sample-zero mode. The extension is enabled by VkContext when the
+		// device advertises it; older devices report UnsupportedBaseline rather than a
+		// validation error.
+		if (!context_.hasDeviceExtension("VK_KHR_depth_stencil_resolve")
+		    || !context_.hasDeviceExtension("VK_KHR_create_renderpass2")) {
+			return failUnsupported(
+				"depth/stencil resolves need VK_KHR_depth_stencil_resolve and "
+				"VK_KHR_create_renderpass2");
+		}
+		if (op.sourceX != 0 || op.sourceY != 0 || op.destinationX != 0 || op.destinationY != 0
+		    || op.width != source->width || op.height != source->height
+		    || op.width != destination->width || op.height != destination->height) {
+			return failUnsupported(
+				"a depth/stencil resolve resolves the whole subresource");
+		}
+		const auto createRenderPass2 = reinterpret_cast<PFN_vkCreateRenderPass2KHR>(
+			vkGetDeviceProcAddr(context_.device(), "vkCreateRenderPass2KHR"));
+		if (createRenderPass2 == nullptr) {
+			return failUnsupported("vkCreateRenderPass2KHR is unavailable");
+		}
+		ResolveAttachmentDescription2 attachments[2] {};
+		attachments[0].sType = kAttachmentDescription2Type;
+		attachments[0].format = source->format;
+		attachments[0].samples = source->samples;
+		attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+		attachments[0].initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+		attachments[0].finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+		attachments[1].sType = kAttachmentDescription2Type;
+		attachments[1].format = destination->format;
+		attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
+		attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+		attachments[1].initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+		attachments[1].finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+		VkAttachmentReference2 depthReference {};
+		depthReference.sType = kAttachmentReference2Type;
+		depthReference.attachment = 0;
+		depthReference.layout = VK_IMAGE_LAYOUT_GENERAL;
+		depthReference.aspectMask = source->aspect;
+		VkAttachmentReference2 resolveReference {};
+		resolveReference.sType = kAttachmentReference2Type;
+		resolveReference.attachment = 1;
+		resolveReference.layout = VK_IMAGE_LAYOUT_GENERAL;
+		resolveReference.aspectMask = source->aspect;
+		ResolveDepthStencilResolve depthResolve {};
+		depthResolve.sType = kDepthStencilResolveType;
+		depthResolve.depthResolveMode = kResolveModeSampleZero;
+		depthResolve.stencilResolveMode = kResolveModeSampleZero;
+		depthResolve.pDepthStencilResolveAttachment = &resolveReference;
+		ResolveSubpassDescription2 subpass {};
+		subpass.sType = kSubpassDescription2Type;
+		subpass.pNext = &depthResolve;
+		subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+		subpass.pDepthStencilAttachment = &depthReference;
+		ResolveRenderPassCreateInfo2 passInfo {};
+		passInfo.sType = kRenderPassCreateInfo2Type;
+		passInfo.attachmentCount = 2u;
+		passInfo.pAttachments = attachments;
+		passInfo.subpassCount = 1u;
+		passInfo.pSubpasses = &subpass;
+		VkRenderPass renderPass = VK_NULL_HANDLE;
+		if (createRenderPass2(context_.device(), &passInfo, nullptr, &renderPass) != VK_SUCCESS) {
+			return fail(Kld::HalStatusCode::BackendError, "vkCreateRenderPass2KHR failed");
+		}
+		VkFramebuffer framebuffer = VK_NULL_HANDLE;
+		const VkImageView views[2] { source->view, destination->view };
+		VkFramebufferCreateInfo frameInfo {};
+		frameInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+		frameInfo.renderPass = renderPass;
+		frameInfo.attachmentCount = 2u;
+		frameInfo.pAttachments = views;
+		frameInfo.width = source->width;
+		frameInfo.height = source->height;
+		frameInfo.layers = 1u;
+		if (vkCreateFramebuffer(context_.device(), &frameInfo, nullptr, &framebuffer)
+		    != VK_SUCCESS) {
+			vkDestroyRenderPass(context_.device(), renderPass, nullptr);
+			return fail(Kld::HalStatusCode::BackendError, "vkCreateFramebuffer failed");
+		}
+		VkRenderPassBeginInfo begin {};
+		begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+		begin.renderPass = renderPass;
+		begin.framebuffer = framebuffer;
+		begin.renderArea.offset = { 0, 0 };
+		begin.renderArea.extent = { source->width, source->height };
+		vkCmdBeginRenderPass(commandBuffer_, &begin, VK_SUBPASS_CONTENTS_INLINE);
+		vkCmdEndRenderPass(commandBuffer_);
+		DeferredDestroy deferred {};
+		deferred.framebuffer_ = framebuffer;
+		deferred.renderPass_ = renderPass;
+		defer(deferred);
+		return Kld::HalOk;
 	}
 	// vkCmdBlitImage rejects a multisampled source; only a resolve is valid there.
 	VkImageResolve region {};

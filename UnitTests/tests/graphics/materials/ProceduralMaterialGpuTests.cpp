@@ -171,6 +171,31 @@ TEST_CASE("The procedural material cache reuses identical texture sets",
 	CHECK(cache.size() == 0u);
 }
 
+TEST_CASE("A custom SurfaceMaterial callback bakes into the procedural sample contract",
+		"[procedural][materials][bake]")
+{
+	const Lotte::Procedural::SurfaceMaterial material = [](glm::fvec2 position, float distance) {
+		Lotte::Procedural::MaterialSample sample;
+		sample.albedo = glm::fvec3(position.x / 8.0f, position.y / 8.0f, distance);
+		sample.micro = 0.25f;
+		sample.metal = 0.5f;
+		sample.shine = 0.75f;
+		sample.gloss = 16.0f;
+		return sample;
+	};
+	const std::vector<Lotte::Procedural::ProceduralSample> samples =
+		Lotte::Procedural::bakeSurfaceMaterial(material, 4u, 2u, 0.5f);
+	REQUIRE(samples.size() == 8u);
+	const Lotte::Procedural::MaterialSample first =
+		Lotte::Procedural::unpackProceduralSample(samples.front());
+	CHECK(first.albedo.x == Catch::Approx(0.5f / 8.0f));
+	CHECK(first.micro == Catch::Approx(0.25f));
+	CHECK(first.metal == Catch::Approx(0.5f));
+	CHECK(first.albedo.z == Catch::Approx(0.5f));
+	CHECK(Lotte::Procedural::bakeSurfaceMaterial({}, 4u, 2u).empty());
+	CHECK(Lotte::Procedural::bakeSurfaceMaterial(material, 0u, 2u).empty());
+}
+
 TEST_CASE("GPU terrain layers reproduce the CPU terrain blend", "[procedural][materials][terrain]")
 {
 	TerrainGpuParams params;

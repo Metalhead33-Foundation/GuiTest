@@ -201,7 +201,20 @@ TEST_CASE("Atmosphere LUT is deterministic and responds to sun/view angles", "[a
 	SkyboxPass skybox = SkyboxPass::create(factory);
 	skybox.prepare(glm::mat4(1.0f), 1.0f);
 	skybox.prepareAtmosphere(glm::vec3(0.0f, 1.0f, 0.0f), true);
+	skybox.prepareSkyView(true);
 	CHECK(skybox.isValid());
+
+	const Lotte::Material::AtmosphereSkyViewLut skyView =
+		Lotte::Material::generateAtmosphereSkyViewLut(settings, 8, 4, 8, 0.0f);
+	REQUIRE(skyView.width == 8u);
+	REQUIRE(skyView.height == 4u);
+	REQUIRE(skyView.depth == 8u);
+	CHECK(skyView.texels.size() == 8u * 4u * 8u);
+	const Lotte::Material::AtmosphereSkyViewLut skyViewAgain =
+		Lotte::Material::generateAtmosphereSkyViewLut(settings, 8, 4, 8, 0.0f);
+	CHECK(skyView.texels == skyViewAgain.texels);
+	CHECK(skyView.sample(0.0f, 0.0f, 0.0f).x > 0.0f);
+	CHECK(skyView.sample(0.5f, 0.5f, 0.5f) != skyView.sample(0.5f, 0.5f, 0.0f));
 }
 
 TEST_CASE("FFT ocean spectrum, inverse DFT and forward DFT agree on a conjugate pair",

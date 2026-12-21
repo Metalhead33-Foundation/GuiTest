@@ -708,8 +708,14 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		grassSettings.lodDistance = 20.0f;
 		grassSettings.cullDistance = 60.0f;
 		view->grassSettings_ = grassSettings;
-		std::vector<Lotte::Gfx::GrassInstance> instances = Lotte::Gfx::initialiseGrassField(
-			grassSettings, [](float, float) { return 0.0f; });
+		const bool conformingTerrain = view->proceduralTerrain_
+			&& view->terrainElevation_.size()
+				== std::size_t(view->proceduralSize_) * view->proceduralSize_;
+		std::vector<Lotte::Gfx::GrassInstance> instances = conformingTerrain
+			? Lotte::Gfx::initialiseGrassField(grassSettings, view->terrainElevation_,
+				view->proceduralSize_, view->proceduralSize_)
+			: Lotte::Gfx::initialiseGrassField(grassSettings,
+				[](float, float) { return 0.0f; });
 		view->grassChunks_ = Lotte::Gfx::buildGrassChunks(instances, grassSettings);
 		view->grassScatter_ = Lotte::Gfx::GrassScatterPass::create(context.resources(), 4096u);
 		view->grassDraw_ = Lotte::Gfx::GrassDraw::create(context.resources(), 4096u, 64u);
@@ -721,7 +727,16 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 			Lotte::Gfx::uploadMesh(context.resources().commands(), *view->grassQuadData_));
 		view->grassBladeRanges_ = Lotte::Gfx::drawRangesOf(*view->grassBladeData_);
 		view->grassQuadRanges_ = Lotte::Gfx::drawRangesOf(*view->grassQuadData_);
-		view->grassScatter_.record(grassSettings);
+		Kld::HandleId grassHeight = 0;
+		if (conformingTerrain) {
+			view->terrainHeightTexture_.emplace(context.resources().createTexture2D(
+				Kld::TextureFormat::R32F,
+				static_cast<std::uint16_t>(view->proceduralSize_),
+				static_cast<std::uint16_t>(view->proceduralSize_),
+				view->terrainElevation_.data()));
+			grassHeight = view->terrainHeightTexture_->id();
+		}
+		view->grassScatter_.record(grassSettings, grassHeight);
 		view->grassEnabled_ = view->grassScatter_.isValid() && view->grassDraw_.isValid()
 			&& view->grassBladeMesh_->isValid() && view->grassQuadMesh_->isValid()
 			&& !view->grassChunks_.empty() && !view->grassBladeRanges_.empty()

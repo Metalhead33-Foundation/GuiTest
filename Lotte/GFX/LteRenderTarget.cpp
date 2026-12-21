@@ -121,12 +121,16 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 				target.depth_ = factory.createMultisampledImage2D(
 					description.depthFormat, description.width, description.height, samples,
 					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT));
+				target.resolvedDepth_ = factory.createImage2D(
+					description.depthFormat, description.width, description.height, 1,
+					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+				depthHandle = target.depth_.id();
 			} else {
 				target.depth_ = factory.createImage2D(
 					description.depthFormat, description.width, description.height, 1,
 					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+				depthHandle = target.depth_.id();
 			}
-			depthHandle = target.depth_.id();
 		}
 		target.attachments_->push_back(Kld::FramebufferAttachment {
 			depthHandle, Kld::FramebufferAttachmentRole::Depth, 0
@@ -215,6 +219,9 @@ void RenderTarget::resolve(CommandBuffer& commands) const
 		 index < multisampledColors_.size() && index < colors_.size(); ++index) {
 		multisampledColors_[index].resolveTo(colors_[index].id(), 0, 0, 0, 0,
 							 width_, height_);
+	}
+	if (depth_.id() != 0 && resolvedDepth_.id() != 0) {
+		depth_.resolveTo(resolvedDepth_.id(), 0, 0, 0, 0, width_, height_);
 	}
 }
 

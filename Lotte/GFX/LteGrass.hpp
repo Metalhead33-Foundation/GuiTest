@@ -586,6 +586,20 @@ struct GrassInstanceLists {
 }
 
 /**
+ * @brief Procedural blade silhouette coverage in `[0, 1]`.
+ * @param uv Blade UV (`uv.x` across the strip, `uv.y` the height fraction).
+ * @return `1` on the centre line, tapering to `0` at the strip edges; the HLSL twin is
+ *         `grassStrandCoverage` in `grass_common.hlsl`. Layer 0 of the base mesh stays covered.
+ */
+[[nodiscard]] inline float grassStrandCoverage(const glm::fvec2& uv) noexcept
+{
+	const float height = Elv::Util::clamp01(uv.y);
+	const float halfWidth = 0.5f + (0.08f - 0.5f) * height;
+	const float edge = std::abs(uv.x - 0.5f);
+	return 1.0f - Elv::Util::smoothStep(halfWidth * 0.75f, halfWidth, edge);
+}
+
+/**
  * @brief Builds a tapered blade strip: root at `y = 0`, tip at `y = 1`, `uv.y` = height fraction.
  * @param segments Vertical segments; clamped to at least one.
  * @return A `MeshData` with `Position`, `Normal` (flat `+z`) and `TexCoord0` channels.
@@ -607,6 +621,8 @@ struct GrassDrawOptions {
 	float time = 0.0f;
 	/// @brief The material's base-colour texture; `0` binds a 1x1 white fallback.
 	Kld::HandleId baseColourTexture = 0;
+	/// @brief Blend of the procedural blade mask (`0` = texture alpha only, `1` = full mask).
+	float strandMask = 1.0f;
 	/// @brief Pass load/clear policy; the defaults load the opaque scene colour and depth.
 	RenderPassOptions pass { false, false };
 };

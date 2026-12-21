@@ -26,7 +26,9 @@ struct VsOutput {
 
 float4 main(VsOutput input) : SV_Target {
     const float4 baseSample = baseColourTexture.Sample(grassSampler, input.uv);
-    const float opacity = saturate(baseSample.a * surface.baseColour.a);
+    const float mask = saturate(grass.colour.a);
+    const float opacity = saturate(baseSample.a * surface.baseColour.a
+        * lerp(1.0, grassStrandCoverage(input.uv), mask));
     if (alphaTestParameters.x > 0.5) {
         if (opacity < 0.999
             && procInterleavedGradientNoise(input.position.xy, uint(alphaTestParameters.y + 0.5))

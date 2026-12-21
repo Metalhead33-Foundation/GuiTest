@@ -270,6 +270,23 @@ std::vector<ProceduralSample> generateProceduralSamples(const ProceduralMaterial
 	return samples;
 }
 
+std::vector<ProceduralSample> bakeSurfaceMaterial(const SurfaceMaterial& material,
+		std::uint32_t width, std::uint32_t height, float signedDistance)
+{
+	if (width == 0 || height == 0 || !material) {
+		return {};
+	}
+	std::vector<ProceduralSample> samples(std::size_t(width) * height);
+	for (std::uint32_t y = 0; y < height; ++y) {
+		for (std::uint32_t x = 0; x < width; ++x) {
+			const glm::fvec2 position(float(x) + 0.5f, float(y) + 0.5f);
+			samples[std::size_t(y) * width + x] =
+				packProceduralSample(material(position, signedDistance));
+		}
+	}
+	return samples;
+}
+
 ProceduralSample evaluateTerrainPixel(const TerrainGpuParams& params, float height,
 		glm::fvec2 position)
 {

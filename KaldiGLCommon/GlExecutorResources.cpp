@@ -1159,6 +1159,20 @@ Kld::HalStatus CommandExecutor::resolveImage2D(const Kld::OpResolveImage2D& op)
 	if (op.width == 0 || op.height == 0) {
 		return fail(Kld::HalStatusCode::InvalidCommand, "a resolve needs a non-zero extent");
 	}
+	if (!source->multisampled) {
+		return fail(Kld::HalStatusCode::InvalidResourceState,
+			    "ResolveImage2D needs a multisampled source image");
+	}
+	if (destination->multisampled) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the resolve destination must be a single-sample image");
+	}
+	if (source->format != destination->format) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a resolve needs matching source and destination formats");
+	}
+	// `blit2D` selects the colour, depth or depth/stencil bit from the source format, so the
+	// same path resolves both colour and depth/stencil attachments.
 	return blit2D(*source, op.sourceX, op.sourceY, *destination, op.destinationX, op.destinationY,
 		      op.width, op.height);
 }

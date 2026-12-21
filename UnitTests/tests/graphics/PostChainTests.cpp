@@ -696,6 +696,34 @@ TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passe
 }
 
 
+TEST_CASE("HdrChain resolves multisampled scene colour and depth before post", "[postchain][msaa]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 32;
+	description.height = 16;
+	description.sceneSamples = 4;
+	description.antialias = AntialiasMode::None;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+	CHECK(chain.sceneTarget().samples() == 4);
+	CHECK(chain.sceneTarget().isMultisampled());
+	CHECK(chain.sceneTarget().depthImage().id() != 0);
+	RenderTargetDescription outputDescription;
+	outputDescription.width = 32;
+	outputDescription.height = 16;
+	outputDescription.depth = false;
+	const RenderTarget output = RenderTarget::create(factory, outputDescription);
+	const std::size_t before = writeOps(commands).size();
+	chain.resolve(GradeSettings {}, output);
+	const std::vector<Kld::GfxOp> all = writeOps(commands);
+	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before),
+		all.end());
+	CHECK(countOps(ops, Kld::Opcode::ResolveImage2D) == 6u);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) > 0u);
+}
+
 TEST_CASE("The chain's plan is four passes in dependency order", "[postchain][framegraph]")
 {
 	Lotte::CommandBuffer commands;

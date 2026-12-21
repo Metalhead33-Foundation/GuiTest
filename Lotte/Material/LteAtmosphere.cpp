@@ -218,6 +218,19 @@ glm::fvec3 AtmosphereLut::sample(float viewZenith01, float sunZenith01) const no
 		glm::mix(at(x0, y1), at(x1, y1), fx), fy);
 }
 
+glm::fvec3 AtmosphereSkyViewLut::sample(float viewZenith01, float sunZenith01,
+		float viewAzimuth01) const noexcept
+{
+	if (width == 0 || height == 0 || depth == 0) {
+		return glm::fvec3(0.0f);
+	}
+	const float x = std::clamp(viewZenith01, 0.0f, 1.0f) * float(width - 1);
+	const float y = std::clamp(sunZenith01, 0.0f, 1.0f) * float(height - 1);
+	const float z = std::clamp(viewAzimuth01, 0.0f, 1.0f) * float(depth - 1);
+	return Elv::Util::trilinearSample(std::span<const glm::fvec3>(texels), width, height,
+		depth, x, y, z);
+}
+
 AtmosphereLut generateAtmosphereLut(const AtmosphereSettings& settings, std::uint32_t width,
 		std::uint32_t height, float altitude)
 {
@@ -236,6 +249,38 @@ AtmosphereLut generateAtmosphereLut(const AtmosphereSettings& settings, std::uin
 				std::cos(viewZenith * kPi * 0.5f), 0.0f);
 			lut.texels[std::size_t(y) * width + x] =
 				atmosphereScattering(settings, view, sun, altitude);
+		}
+	}
+	return lut;
+}
+
+AtmosphereSkyViewLut generateAtmosphereSkyViewLut(const AtmosphereSettings& settings,
+		std::uint32_t width, std::uint32_t height, std::uint32_t depth, float altitude)
+{
+	AtmosphereSkyViewLut lut;
+	if (width == 0 || height == 0 || depth == 0) {
+		return lut;
+	}
+	lut.width = width;
+	lut.height = height;
+	lut.depth = depth;
+	lut.texels.resize(std::size_t(width) * height * depth, glm::fvec3(0.0f));
+	for (std::uint32_t z = 0; z < depth; ++z) {
+		const float azimuth = float(z) / float(std::max(depth - 1u, 1u));
+		const float angle = azimuth * kPi * 2.0f;
+		for (std::uint32_t y = 0; y < height; ++y) {
+			const float sunZenith = float(y) / float(std::max(height - 1u, 1u));
+			const glm::fvec3 sunDirection(std::sin(sunZenith * kPi * 0.5f),
+				std::cos(sunZenith * kPi * 0.5f), 0.0f);
+			for (std::uint32_t x = 0; x < width; ++x) {
+				const float viewZenith = float(x) / float(std::max(width - 1u, 1u));
+				const float sinZenith = std::sin(viewZenith * kPi * 0.5f);
+				const glm::fvec3 view(std::cos(angle) * sinZenith,
+					std::cos(viewZenith * kPi * 0.5f),
+					std::sin(angle) * sinZenith);
+				lut.texels[(std::size_t(z) * height + y) * width + x] =
+					atmosphereScattering(settings, view, sunDirection, altitude);
+			}
 		}
 	}
 	return lut;

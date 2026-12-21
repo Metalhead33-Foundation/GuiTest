@@ -5,6 +5,7 @@
  * @brief Precomputed multi-scattering atmosphere LUT and the CPU reference behind the skybox.
  */
 #include <Lotte/LotteLib.hpp>
+#include <Elvavena/Util/Math/ElvInterpolation.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <vector>
@@ -18,7 +19,8 @@ namespace Material {
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | planet/atmosphere geometry | the spherical ray tests local to `LteAtmosphere.cpp` | a second scene ray type |
- * | the sky-view table | `AtmosphereLut::sample` and `SkyboxPass`'s slot-1 `Texture2D` | a second sky lookup path |
+ * | the zenith sky-view table | `AtmosphereLut::sample` and `SkyboxPass`'s slot-1 `Texture2D` | a second sky lookup path |
+ * | the 3D azimuth sky-view table | `AtmosphereSkyViewLut::sample` via `Elv::Util::trilinearSample` and `SkyboxPass` slot 2 `Texture3D` | a private trilinear filter or LUT layout |
  * | the multi-scattering orders and ground boundary | `AtmosphereSettings::multiScatteringOrder` / `groundAlbedo` | an external atmosphere bake |
  */
 
@@ -66,6 +68,30 @@ struct AtmosphereLut {
 [[nodiscard]] MH_LOTTE_API AtmosphereLut generateAtmosphereLut(
 		const AtmosphereSettings& settings, std::uint32_t width = 32,
 		std::uint32_t height = 16, float altitude = 0.0f);
+
+/** @brief A 3D sky-view LUT: x = view zenith, y = sun zenith, z = view azimuth. */
+struct AtmosphereSkyViewLut {
+	std::uint32_t width = 0;
+	std::uint32_t height = 0;
+	std::uint32_t depth = 0;
+	std::vector<glm::fvec3> texels;
+
+	/// @brief Trilinear sample; all three coordinates are normalized in `[0, 1]`.
+	[[nodiscard]] glm::fvec3 sample(float viewZenith01, float sunZenith01,
+			float viewAzimuth01) const noexcept;
+};
+
+/**
+ * @brief Generates the full azimuth-aware sky-view LUT (the production bake).
+ *
+ * The sun is fixed in the xz-plane (azimuth 0); `viewAzimuth01` rotates the view direction
+ * around the zenith axis, so the table captures the sunrise/sunset asymmetry the 2D zenith
+ * table discards. The GPU side binds the same rows as a `Texture3D` at `SkyboxPass` slot 2.
+ */
+[[nodiscard]] MH_LOTTE_API AtmosphereSkyViewLut generateAtmosphereSkyViewLut(
+		const AtmosphereSettings& settings, std::uint32_t width = 32,
+		std::uint32_t height = 16, std::uint32_t depth = 32,
+		float altitude = 0.0f);
 
 } // namespace Material
 } // namespace Lotte

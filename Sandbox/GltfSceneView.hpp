@@ -363,6 +363,8 @@ private:
 	Lotte::Procedural::TerrainMaterialPass terrainPass_;
 	Lotte::Procedural::TerrainGpuParams terrainParams_ {};
 	std::vector<float> terrainElevation_;
+	/// @brief GPU height texture for the terrain-conforming grass scatter (`bGrass` + terrain).
+	std::optional<Lotte::Texture> terrainHeightTexture_;
 	bool proceduralMaterial_ = false;
 	bool proceduralTerrain_ = false;
 	bool proceduralReady_ = false;

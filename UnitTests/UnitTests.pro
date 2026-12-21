@@ -471,6 +471,7 @@ SOURCES += \
     tests/graphics/materials/MaterialSeamTests.cpp \
     tests/graphics/RenderSeamTests.cpp \
     tests/graphics/PostChainTests.cpp \
+    tests/graphics/GodRaysTests.cpp \
     tests/graphics/TransmissionTests.cpp \
     tests/graphics/RendererEffectsTests.cpp \
     tests/graphics/RendererWorldTests.cpp \

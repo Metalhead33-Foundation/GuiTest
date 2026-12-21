@@ -79,6 +79,17 @@ float vertexY(const MeshData& mesh, std::uint32_t vertex)
 
 } // namespace
 
+TEST_CASE("Grass procedural strand mask tapers the blade silhouette", "[grass][mask]")
+{
+	CHECK(grassStrandCoverage(glm::fvec2(0.5f, 0.0f)) == Catch::Approx(1.0f));
+	CHECK(grassStrandCoverage(glm::fvec2(0.5f, 1.0f)) == Catch::Approx(1.0f));
+	CHECK(grassStrandCoverage(glm::fvec2(0.0f, 0.5f)) == Catch::Approx(0.0f));
+	CHECK(grassStrandCoverage(glm::fvec2(1.0f, 0.5f)) == Catch::Approx(0.0f));
+	CHECK(grassStrandCoverage(glm::fvec2(0.25f, 1.0f)) == Catch::Approx(0.0f));
+	CHECK(grassStrandCoverage(glm::fvec2(0.5f, 0.5f))
+		> grassStrandCoverage(glm::fvec2(0.25f, 0.5f)));
+}
+
 TEST_CASE("Grass scatter is a deterministic jittered grid", "[grass][scatter]")
 {
 	GrassFieldSettings settings;

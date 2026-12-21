@@ -296,10 +296,11 @@ struct GrassShadowLayout {
 	std::array<Kld::ShaderBinaryDescriptor, 2> binaries {};
 	std::vector<Kld::AttributeDescriptor> attributes;
 	Kld::VertexDescriptor vertexInput {};
-	std::array<Kld::UniformBufferBindingLayout, 4> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 5> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 			Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 1, 80u, Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 1, 80u, Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 2,
 			static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::ShaderStage::Fragment },
@@ -655,7 +656,8 @@ void GrassDraw::record(const RenderTarget& target, const FrameUniforms& frame,
 		constantsData_->field = glm::fvec4(origin.x, origin.y, extent, settings.chunkSize);
 		constantsData_->lod = glm::fvec4(settings.lodDistance, farPass ? 1.0f : 0.0f, 0.0f, 0.0f);
 		constantsData_->counts = glm::uvec4(chunkCount, instanceCount, settings.seed, 0u);
-		constantsData_->colour = glm::fvec4(1.0f);
+		constantsData_->colour = glm::fvec4(1.0f, 1.0f, 1.0f,
+			Elv::Util::clamp01(options.strandMask));
 		constantsBuffer_.update(0, static_cast<std::uint32_t>(sizeof(Constants)),
 			constantsData_.get());
 
@@ -786,7 +788,8 @@ void GrassDraw::recordShadow(const RenderTarget& shadowTarget, const glm::mat4& 
 	constantsData_->field = glm::fvec4(origin.x, origin.y, extent, settings.chunkSize);
 	constantsData_->lod = glm::fvec4(0.0f, 0.0f, 0.0f, 0.0f);
 	constantsData_->counts = glm::uvec4(chunkCount, instanceCount, settings.seed, 0u);
-	constantsData_->colour = glm::fvec4(1.0f);
+	constantsData_->colour = glm::fvec4(1.0f, 1.0f, 1.0f,
+		Elv::Util::clamp01(options.strandMask));
 	constantsBuffer_.update(0, static_cast<std::uint32_t>(sizeof(Constants)),
 			constantsData_.get());
 	Kld::HandleId baseColour = options.baseColourTexture;

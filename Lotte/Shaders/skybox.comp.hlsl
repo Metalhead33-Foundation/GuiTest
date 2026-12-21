@@ -5,14 +5,17 @@
 
 [[vk::binding(0, 0)]] TextureCube<float4> skyTexture : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float4> atmosphereLut : register(t1);
+[[vk::binding(2, 0)]] Texture3D<float4> skyViewLut : register(t2);
 [[vk::binding(0, 1)]] SamplerState skySampler : register(s0);
 [[vk::binding(1, 1)]] SamplerState atmosphereSampler : register(s1);
+[[vk::binding(2, 1)]] SamplerState skyViewSampler : register(s2);
 
 [[vk::binding(0, 2)]] cbuffer SkyConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     float4 skyParameters;        // x intensity, y y-up flag (1 on OpenGL, 0 on Vulkan), zw padding
     float4 atmosphereParameters; // x enabled, yzw sun direction
     float4 targetRect;           // x/y one destination texel, z/w destination size
+    float4 skyViewParameters;    // x enables the 3D azimuth sky-view LUT
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
@@ -47,8 +50,16 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     if (atmosphereParameters.x > 0.5) {
         const float viewZenith = acos(clamp(direction.y, -1.0, 1.0)) / 3.141592653589793;
         const float sunZenith = acos(clamp(atmosphereParameters.z, -1.0, 1.0)) / 3.141592653589793;
-        const float3 atmosphere = atmosphereLut.SampleLevel(atmosphereSampler,
-            float2(viewZenith, sunZenith), 0).rgb;
+        float3 atmosphere;
+        if (skyViewParameters.x > 0.5) {
+            const float azimuth = atan2(direction.z, direction.x)
+                / 6.283185307179586 + 0.5;
+            atmosphere = skyViewLut.SampleLevel(skyViewSampler,
+                float3(viewZenith, sunZenith, saturate(azimuth)), 0).rgb;
+        } else {
+            atmosphere = atmosphereLut.SampleLevel(atmosphereSampler,
+                float2(viewZenith, sunZenith), 0).rgb;
+        }
         colour += atmosphere;
     }
     destinationImage[pixel] = float4(colour, 1.0);

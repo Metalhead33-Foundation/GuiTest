@@ -1021,11 +1021,21 @@ Kld::HalStatus CommandExecutor::resolveImage2D(const Kld::OpResolveImage2D& op)
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "ResolveImage2D needs a multisampled source image");
 	}
+	if (destination->multisampled) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the resolve destination must be a single-sample image");
+	}
+	if (source->format != destination->format) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "a resolve needs matching source and destination formats");
+	}
 	if (op.sourceX != 0 || op.sourceY != 0 || op.destinationX != 0 || op.destinationY != 0
 	    || op.width != destination->width || op.height != destination->height) {
 		return failUnsupported("ResolveSubresource resolves a whole subresource; a partial "
 				       "region would have to go through a shader pass");
 	}
+	// ResolveSubresource covers colour and depth/stencil resources on D3D11; depth takes the
+	// first sample, matching the portable OpResolveImage2D contract.
 	context_.deviceContext()->ResolveSubresource(destination->resource, 0, source->resource, 0,
 						     destination->format);
 	return Kld::HalOk;

@@ -1224,6 +1224,10 @@ Kld::HalStatus CommandExecutor::resolveImage2D(const Kld::OpResolveImage2D& op)
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "ResolveImage2D needs a multisampled source image");
 	}
+	if (destination->samples != 1) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the resolve destination must be a single-sample image");
+	}
 	if (source->format != destination->format) {
 		return failUnsupported("ResolveSubresource needs matching formats");
 	}
@@ -1235,6 +1239,8 @@ Kld::HalStatus CommandExecutor::resolveImage2D(const Kld::OpResolveImage2D& op)
 	if (!status.ok()) {
 		return status;
 	}
+	// ResolveSubresource resolves both colour and depth/stencil subresources; depth takes the
+	// first sample, matching the portable OpResolveImage2D contract.
 	slot().list->ResolveSubresource(destination->resource, 0, source->resource, 0,
 					destination->format);
 	return Kld::HalOk;

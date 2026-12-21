@@ -36,6 +36,15 @@ struct GrassCullSettings {
     uint4 limits;  // x maxInstances, yzw reserved
 };
 
+// Procedural blade silhouette, twin of `Gfx::grassStrandCoverage`: a tapered strip, 1 on the
+// centre line and 0 at the edges; the tip narrows to a point.
+float grassStrandCoverage(float2 uv) {
+    const float height = saturate(uv.y);
+    const float halfWidth = lerp(0.5, 0.08, height);
+    const float edge = abs(uv.x - 0.5);
+    return 1.0 - smoothstep(halfWidth * 0.75, halfWidth, edge);
+}
+
 // The blade's world position for a local vertex: yaw from the instance hash, height scale and the
 // wind bend (the twin of `Gfx::grassWindOffset`: the field UV is shared by the blade, the bend
 // weight is the height fraction squared so the root stays pinned, seeds are `seed + 17` and

@@ -988,4 +988,30 @@ TEST_CASE("Bokeh DOF pass records eight compute dispatches", "[postchain][dof][b
 	}
 }
 
+TEST_CASE("Automatic LOD clustering collapses close vertices", "[lod][mesh][simplify]")
+{
+	MeshData mesh { VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::TexCoord0)
+		.build() };
+	for (const glm::fvec3& position : { glm::fvec3(0.0f, 0.0f, 0.0f),
+			glm::fvec3(0.05f, 0.0f, 0.0f), glm::fvec3(1.0f, 0.0f, 0.0f),
+			glm::fvec3(0.0f, 1.0f, 0.0f) }) {
+		const std::uint32_t index = mesh.pushVertex();
+		mesh.setVertexChannel(index, VertexChannel::Position,
+			std::array<float, 3> { position.x, position.y, position.z });
+		mesh.setVertexChannel(index, VertexChannel::TexCoord0,
+			std::array<float, 2> { position.x, position.y });
+	}
+	mesh.openSubmesh();
+	mesh.appendIndices(std::array<std::uint32_t, 6> { 0, 2, 3, 1, 2, 3 });
+	mesh.closeSubmesh();
+	const MeshData simplified = simplifyMeshByClustering(mesh, 0.5f);
+	CHECK(simplified.vertexCount() < mesh.vertexCount());
+	CHECK(simplified.vertexCount() == 3u);
+	CHECK(simplified.indexCount() == 6u);
+	CHECK(simplified.submeshes().size() == 1u);
+	CHECK(simplifyMeshByClustering(mesh, 0.0f).vertexCount() == mesh.vertexCount());
+}
+
 

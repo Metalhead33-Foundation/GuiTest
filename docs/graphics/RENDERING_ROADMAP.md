@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 29 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 30 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -93,7 +93,14 @@ script the capture matrix (`[shadow][culling]`, `[shadow][filters]`).
 creates multisampled colour/depth attachments through `ResourceFactory::createMultisampledImage2D`,
 keeps one single-sample resolve image per colour attachment for sampling (`colorImage()`), and
 `RenderTarget::resolve` records colour-only `ResolveImage2D` commands; the command stream is pinned
-by `[rendertarget][msaa][gfx]`. Depth resolve and the `HdrChain` scene wiring remain open.
+by `[rendertarget][msaa][gfx]`. **Revision 30** resolves depth as well:
+`OpResolveImage2D` now covers depth/stencil (GL depth blit, D3D whole-subresource resolve,
+Vulkan `VK_KHR_depth_stencil_resolve` when advertised), `RenderTarget::resolve` records the
+single-sample depth resolve and `HdrChainDescription::sceneSamples` opts the scene target into
+MSAA with `HdrChain::resolve` resolving before every post stage. This revision also lands
+screen-space god rays (`GodRaysPass`, `god_rays.comp.hlsl`, `HdrChain::godRays()`), the grass
+strand mask and terrain height binding, the clustering LOD simplifier, the 3D azimuth
+atmosphere sky-view LUT and the `SurfaceMaterial` bake path.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -886,11 +893,18 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   view-projection, 3x3 neighbourhood clamping and `resolveTemporal`/`haltonJitter` references
   (`[screenspace][taa]`, `[postchain][taa]`). The multisampled `RenderTarget` seam is in
   (`RenderTargetDescription::samples`, `RenderTarget::multisampledColorImage`,
-  `RenderTarget::resolve`; `[rendertarget][msaa][gfx]`): Kaldi's multisampled image creation and
-  `ResolveImage2D` are recorded by `RenderTarget`, with one single-sample colour resolve image per
-  attachment. Depth resolve is not part of the portable resolve op, so MSAA scene integration in
-  `HdrChain` (which samples scene depth) remains deferred; SSAA is still deferred and 10-bit output
-  is an opt-in (§5.7) that remains unvalidated on an 8-bit device.
+  `RenderTarget::multisampledDepthImage`, `RenderTarget::resolve`; `[rendertarget][msaa][gfx]`):
+  Kaldi's multisampled image creation and `ResolveImage2D` now cover colour and depth/stencil
+  (GL depth blit, D3D whole-subresource resolve, Vulkan `VK_KHR_depth_stencil_resolve` when
+  advertised), and `HdrChain` resolves both before any post stage consumes the scene through
+  `HdrChainDescription::sceneSamples` (`[postchain][msaa]`). SSAA remains deferred and 10-bit
+  output is an opt-in (§5.7) that remains unvalidated on an 8-bit device.
+- **God rays** - *Screen-space light shafts landed.* `GodRaySettings`, `sampleGodRay`/
+  `godRayPixel` (`GFX/LteGodRays.hpp`) are the CPU twin of `Shaders/god_rays.comp.hlsl`:
+  a radial bright pass toward the projected light with threshold, decay, density, weight and
+  optional light-radius fade. `GodRaysPass` records the additive `RGBA16F` composite;
+  `HdrChainDescription::godRays` / `HdrChain::godRays()` insert the optional `godrays` node
+  before lens flare and bloom (`[godrays]`, `[godrays][postchain]`).
 
 ### 5.8 Geometry, scale and picking
 

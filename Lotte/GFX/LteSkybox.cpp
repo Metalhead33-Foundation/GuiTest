@@ -12,15 +12,18 @@ namespace {
 
 struct Layout {
 	Kld::ShaderBinaryDescriptor shader {};
-	std::array<Kld::SampledTextureBindingLayout, 2> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 3> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::TextureCube, 1,
 			Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
 			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture3D, 1,
+			Kld::ShaderStage::Compute },
 	} };
-	std::array<Kld::SamplerBindingLayout, 2> samplers { {
+	std::array<Kld::SamplerBindingLayout, 3> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Compute },
+		Kld::SamplerBindingLayout { 2, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
@@ -66,9 +69,13 @@ SkyboxPass SkyboxPass::create(ResourceFactory& factory, ClipSpaceConventions con
 					      Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	pass.atmosphereSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 					      Kld::SamplerWrapping::CLAMP_TO_EDGE);
+	pass.skyViewSampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
+				      Kld::SamplerWrapping::CLAMP_TO_EDGE);
 	static const std::array<std::uint8_t, 4> black { 0u, 0u, 0u, 255u };
 	pass.atmosphereFallback_.emplace(factory.createTexture2D(Kld::TextureFormat::RGBA8U,
 		1, 1, black.data()));
+	pass.skyViewFallback_.emplace(factory.createTexture3D(Kld::TextureFormat::RGBA8U,
+		1, 1, 1, black.data()));
 	return pass;
 }
 
@@ -84,6 +91,7 @@ void SkyboxPass::prepare(const glm::mat4& inverseViewProjection, float intensity
 	// a top-left uv: 1 on OpenGL, 0 on Vulkan, where the attribute counts up from the bottom.
 	uniformData_->skyParameters.y = conventions_.yDown() ? 0.0f : 1.0f;
 	uniformData_->atmosphereParameters = atmosphereState;
+	uniformData_->skyViewParameters = skyViewState;
 	if (uniforms_.id() == 0) {
 		uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
 						   Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(),
@@ -109,12 +117,31 @@ void SkyboxPass::prepareAtmosphere(const glm::vec3& sunDirection, bool enabled) 
 	}
 }
 
+void SkyboxPass::prepareSkyView(bool enabled) noexcept
+{
+	skyViewState = glm::fvec4(enabled ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+	if (!uniformData_) {
+		return;
+	}
+	uniformData_->skyViewParameters = skyViewState;
+	if (uniforms_.id() != 0 && factory_ != nullptr) {
+		uniforms_.update(0, static_cast<std::uint32_t>(sizeof(SkyboxUniforms)),
+			uniformData_.get());
+	}
+}
+
 void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube)
 {
-	record(target, cube, 0);
+	record(target, cube, 0, 0);
 }
 
 void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::HandleId atmosphereLut)
+{
+	record(target, cube, atmosphereLut, 0);
+}
+
+void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::HandleId atmosphereLut,
+		Kld::HandleId skyViewLut)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SkyboxPass: the pass is invalid");
@@ -141,6 +168,11 @@ void SkyboxPass::record(const RenderTarget& target, Kld::HandleId cube, Kld::Han
 			{ .opBindTexture = { 1, atmosphere, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler,
 			{ .opBindSampler = { 1, atmosphereSampler_.id() } } });
+	const Kld::HandleId skyView = skyViewLut != 0 ? skyViewLut : skyViewFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { 2, skyView, Kld::TextureBindingType::Texture3D } } });
+	commands.push({ Kld::Opcode::BindSampler,
+			{ .opBindSampler = { 2, skyViewSampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 			{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
 						   static_cast<std::uint32_t>(sizeof(SkyboxUniforms)) } } });

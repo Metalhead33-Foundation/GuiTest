@@ -66,6 +66,7 @@ exposure_histogram.comp hlsl  compute    main   exposure_histogram.comp.hlsl
 exposure_adapt.comp hlsl      compute    main   exposure_adapt.comp.hlsl
 motion_blur.comp    hlsl      compute    main   motion_blur.comp.hlsl
 lens_flare.comp     hlsl      compute    main   lens_flare.comp.hlsl
+god_rays.comp       hlsl      compute    main   god_rays.comp.hlsl
 velocity.comp       hlsl      compute    main   velocity.comp.hlsl
 particles.comp      hlsl      compute    main   particles.comp.hlsl
 particles.vert      hlsl      vertex     main   particles.vert.hlsl

@@ -90,6 +90,7 @@
 #include <Lotte/GFX/LteAutoExposure.hpp>
 #include <Lotte/GFX/LteMotionBlurPass.hpp>
 #include <Lotte/GFX/LteLensFlare.hpp>
+#include <Lotte/GFX/LteGodRays.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -592,6 +593,16 @@ struct HdrChainDescription {
 	/// @brief Scene height in pixels; must be non-zero.
 	std::uint16_t height = 0;
 	/**
+	 * @brief Multisample count for the scene target (`1` = single-sample).
+	 *
+	 * When above one, @ref HdrChain::resolve records the scene target's colour and depth
+	 * resolves before any post stage samples `sceneTarget().colorImage()` or
+	 * `sceneTarget().depthImage()`, so SSAO, TAA, fog and the other depth consumers see the
+	 * resolved single-sample images. Requires a Kaldi device that supports depth resolve for
+	 * Vulkan; GL and Direct3D resolve depth directly.
+	 */
+	std::uint8_t sceneSamples = 1;
+	/**
 	 * @brief Texel format of the display-referred LDR target (the AA source); `RGBA8U` by default.
 	 *
 	 * `RGB10A2U` opts the chain's LDR stage into a 10-bit output - the matching choice to a 10-bit
@@ -653,6 +664,8 @@ struct HdrChainDescription {
 	LensFlareLookSettings lensFlare;
 	/// @brief Enables @ref lensFlare when @ref HdrChain::resolve receives a non-empty flare list.
 	bool lensFlareEnabled = false;
+	/// @brief Optional screen-space light shafts (crepuscular rays) before bloom.
+	GodRaySettings godRays;
 	/// @brief Optional histogram auto exposure measured before bloom; disabled by default.
 	ExposureSettings autoExposure;
 };
@@ -706,7 +719,8 @@ public:
 		&& (!description_.bokehEnabled || bokeh_.isValid())
 		&& (!description_.autoExposure.enabled || autoExposure_.isValid())
 		&& (!description_.motionBlurEnabled || (motionBlur_.isValid() && velocity_.isValid()))
-		&& (!description_.lensFlareEnabled || lensFlare_.isValid());
+		&& (!description_.lensFlareEnabled || lensFlare_.isValid())
+		&& (!description_.godRays.enabled || godRays_.isValid());
 	}
 	/** @brief The `RGBA16F` target the opaque scene pass renders into. */
 	[[nodiscard]] const RenderTarget& sceneTarget() const noexcept { return scene_; }
@@ -721,6 +735,8 @@ public:
 	[[nodiscard]] Kld::HandleId bloomTexture() const noexcept { return bloom_.bloomTexture(); }
 	/** @brief The bloom pass, for a caller that wants its extents or its level count. */
 	[[nodiscard]] const BloomPass& bloom() const noexcept { return bloom_; }
+	/** @brief The optional screen-space god-ray pass. */
+	[[nodiscard]] const GodRaysPass& godRays() const noexcept { return godRays_; }
 	/** @brief The chain's description. */
 	[[nodiscard]] const HdrChainDescription& description() const noexcept { return description_; }
 	/**
@@ -905,6 +921,7 @@ private:
 	MotionBlurPass motionBlur_;
 	VelocityPass velocity_;
 	LensFlarePass lensFlare_;
+	GodRaysPass godRays_;
 	ClipSpaceConventions conventions_;
 	HdrChainDescription description_ {};
 };

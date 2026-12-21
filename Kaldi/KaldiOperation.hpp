@@ -731,7 +731,14 @@ struct OpCreateMultisampledImage2D {
 	/** @brief Documents the usage declaration. */
 	uint32_t usage;
 };
-/** @brief Resolves a rectangular region from a multisampled image into a single-sample image. */
+/**
+ * @brief Resolves a rectangular region from a multisampled image into a single-sample image.
+ *
+ * Colour formats use the backend's colour resolve; depth/stencil formats resolve sample zero
+ * into the single-sample destination (the portable resolve semantics; no averaging is implied).
+ * A depth/stencil resolve is a whole-subresource operation, matching the D3D and Vulkan
+ * resolve APIs and the framebuffer use case.
+ */
 struct OpResolveImage2D {
 	/** @brief Documents the source declaration. */
 	HandleId source;
