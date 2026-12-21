@@ -30,7 +30,7 @@ the portable slot number as the binding:
 | 1 | samplers (`BindSampler`) | `@group(1) @binding(slot) var s: sampler` |
 | 2 | uniform buffers (`BindUniformBuffer`) | `@group(2) @binding(slot) var<uniform> u: ...` |
 | 3 | storage buffers (`BindStorageBuffer`) | `@group(3) @binding(slot) var<storage, read_write> b: ...` |
-| 4 | storage images (`BindStorageImage`) | `@group(4) @binding(slot) var i: texture_storage_2d<rgba8unorm, write>` |
+| 4 | storage images (`BindStorageImage`) | `@group(4) @binding(slot) var i: texture_storage_2d<rgba8unorm, write>` or `texture_storage_3d` for a storage-capable 3D texture (`OpCreateTexture3D::usage`) |
 
 That is exactly what the offline step's compilers emit for those attributes: in HLSL a
 `[[vk::binding(slot, set)]]` attribute, in WGSL a `@group(set) @binding(slot)`, becomes the

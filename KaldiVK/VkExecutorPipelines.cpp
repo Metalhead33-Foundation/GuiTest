@@ -736,6 +736,34 @@ VkImageView CommandExecutor::layeredMipView(VkTextureObject& object, std::uint8_
 	return view;
 }
 
+VkImageView CommandExecutor::mipView3D(VkTextureObject& object, std::uint8_t mipLevel)
+{
+	// The high bit pattern is distinct from sliceView's `(mip << 16) | layer` and the layered
+	// 2D-array key (`0x80000000 | mip`).
+	const std::uint32_t key = 0x40000000u | std::uint32_t(mipLevel);
+	for (const auto& entry : object.sliceViews) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	VkImageViewCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	info.image = object.image;
+	info.viewType = VK_IMAGE_VIEW_TYPE_3D;
+	info.format = object.format;
+	info.subresourceRange.aspectMask = object.aspect;
+	info.subresourceRange.baseMipLevel = mipLevel;
+	info.subresourceRange.levelCount = 1;
+	info.subresourceRange.baseArrayLayer = 0;
+	info.subresourceRange.layerCount = 1;
+	VkImageView view = VK_NULL_HANDLE;
+	if (vkCreateImageView(context_.device(), &info, nullptr, &view) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	object.sliceViews.emplace_back(key, view);
+	return view;
+}
+
 VkImageView CommandExecutor::sliceView(VkTextureObject& object, std::uint8_t mipLevel,
 		std::uint16_t layer)
 {
@@ -1022,9 +1050,19 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 								bound = texture(imageState.image);
 							}
 							if (bound != nullptr) {
-								// A single slice needs its own 2D view; a layered array bind needs a
-								// 2D_ARRAY view with one mip, otherwise a mip > 0 would alias mip 0.
-								if (!imageState.layered) {
+								// A 3D storage image needs a 3D view; a nonzero mip needs its own
+								// view so it cannot alias mip 0. A single 2D slice needs a 2D
+								// view; a layered array bind needs a 2D_ARRAY one-mip view.
+								if (bound->imageType == VK_IMAGE_TYPE_3D) {
+									if (imageState.mipLevel == 0) {
+										info.imageView = bound->view;
+									} else {
+										const VkImageView mip = mipView3D(*bound,
+											imageState.mipLevel);
+										info.imageView = mip != VK_NULL_HANDLE ? mip
+											: bound->view;
+									}
+								} else if (!imageState.layered) {
 									if (bound->layers > 1 || imageState.mipLevel != 0) {
 										const VkImageView slice = sliceView(*bound,
 											imageState.mipLevel, imageState.layer);

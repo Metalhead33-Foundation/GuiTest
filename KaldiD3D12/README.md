@@ -90,6 +90,7 @@ Done:
 - [x] Validated the explicit swapchain contract and render-pass clear/load/dont-care readback on the
       offscreen context under vkd3d-proton; fixed the `probeFeatureReport()` declaration, the
       `probeCapabilities()` feature-level variable, and the `Device` executor teardown order.
+- [x] 3D textures with `IMAGE_USAGE_STORAGE` (`OpCreateTexture3D::usage`, `textureDesc(..., storage)`, `D3D12_UAV_DIMENSION_TEXTURE3D` descriptors with mip/`WSize`); syntax-checked on Linux against `extern/directx-headers`.
 - [x] Array textures with `IMAGE_USAGE_STORAGE` (`textureDesc(..., storage)`, `TEXTURE2D_ARRAY` UAV/SRV
       descriptions) and layered/per-slice storage binding (`OpBindStorageImage::layered`); syntax-checked
       on Linux against `extern/directx-headers` (`docs/graphics/DIRECT3D_NATIVE.md` §9).

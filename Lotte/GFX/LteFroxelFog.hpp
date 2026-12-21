@@ -2,17 +2,29 @@
 #define LTEFROXELFOG_HPP
 /**
  * @file LteFroxelFog.hpp
- * @brief Bounded volumetric fog: extinction/phase reference, a small CPU froxel volume seam and
+ * @brief Bounded volumetric fog: extinction/phase reference, a cluster-grid 3D froxel volume and
  *        the fullscreen fog composite recorder.
  *
  * The composite is a bounded screen-space integration along each view ray (distance clamped to
  * `FogSettings::maxDistance`), with the Henyey-Greenstein phase for the directional light. The
- * `FroxelVolume` CPU storage is the seam a cluster-grid compute pass can fill later; the
- * arithmetic is shared so the two paths agree.
+ * `FroxelVolume` CPU storage is filled by `buildFroxelVolume`; the GPU path fills a 3D storage
+ * texture on `ClusterGrid` dimensions in `fog.fill` and samples it in `fog.comp`.
+ *
+ * @section lte_froxel_fog_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the grid dimensions and depth convention | `ClusterGrid` (`GFX/LteLightClusters.hpp`) | a second froxel-grid struct |
+ * | the CPU volume and ray reference | `FroxelVolume`, `buildFroxelVolume`, `integrateFogSegment`, `henyeyGreenstein` | a second fog integrator |
+ * | the compute-writable volume | `StorageTexture3D` (`GFX/LteRenderTarget.hpp`), `ResourceFactory::createTexture3D`, `OpCreateTexture3D::usage` | a private 3D storage resource |
+ * | the sampled read in the composite | `TextureBindingType::Texture3D` and the pass's existing clamp sampler | a second 3D sampling path |
+ * | the barriers and destination | `recordImageBarrier` (`GFX/LteRenderTarget.hpp`) | a private barrier encoder |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
+#include <Lotte/GFX/LteLightClusters.hpp>
+#include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -50,7 +62,15 @@ struct FogSettings {
 [[nodiscard]] MH_LOTTE_API glm::fvec3 integrateFogSegment(const glm::fvec3& sceneColor,
 		const glm::fvec3& viewDirection, float distance, const FogSettings& settings) noexcept;
 
-/** @brief A small CPU froxel grid: per-cell transmittance and in-scattered radiance. */
+/**
+ * @brief A CPU froxel grid: per-cell segment transmittance and phase-free in-scattered radiance.
+ *
+ * `transmittance[cell]` is the transmittance across that cell segment.
+ * `inscatter[cell]` is phase-free scattered radiance for that segment (scattering and light
+ * colour, without the view-dependent Henyey-Greenstein phase). The composite and
+ * @ref integrateFroxelVolume apply the phase once per view ray. The layout is x fastest, then
+ * y, then z: `(z * height + y) * width + x`.
+ */
 struct FroxelVolume {
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
@@ -64,11 +84,32 @@ struct FroxelVolume {
 	[[nodiscard]] glm::fvec3 sampleInscatter(glm::fvec3 uvz) const noexcept;
 };
 
-/// @brief Builds a homogeneous froxel grid from @p settings (CPU reference/seam).
+/**
+ * @brief Builds a per-cell homogeneous froxel grid from @p settings (CPU reference).
+ *
+ * Each depth slice is one segment of thickness `maxDistance / depth`; its transmittance is
+ * `exp(-density * cellThickness)` and its phase-free in-scatter is
+ * `scattering * lightColour * (1 - transmittance)`. The view-dependent phase stays in
+ * @ref integrateFroxelVolume and the composite.
+ */
 [[nodiscard]] MH_LOTTE_API FroxelVolume buildFroxelVolume(std::uint32_t width,
 		std::uint32_t height, std::uint32_t depth, const FogSettings& settings);
 
-/** @brief Records the bounded fullscreen fog composite into the currently open pass. */
+/**
+ * @brief CPU reference for integrating a froxel volume along one bounded view ray.
+ * @param sceneColor Linear scene radiance behind the fog.
+ * @param viewDirection Normalized camera-to-point direction.
+ * @param distance Segment length in world units; clamped to `settings.maxDistance`.
+ * @param volumeUv Screen tile coordinate `(u, v)` in `[0, 1]` selecting the x/y column.
+ * @param volume Per-cell froxel volume.
+ * @param settings Fog parameters, including the Henyey-Greenstein phase.
+ * @return The fogged colour, matching the shader's per-cell front-to-back integration.
+ */
+[[nodiscard]] MH_LOTTE_API glm::fvec3 integrateFroxelVolume(const glm::fvec3& sceneColor,
+		const glm::fvec3& viewDirection, float distance, const glm::fvec2& volumeUv,
+		const FroxelVolume& volume, const FogSettings& settings) noexcept;
+
+/** @brief Records the cluster-grid fog fill and the bounded fullscreen fog composite. */
 class MH_LOTTE_API FroxelFogPass {
 public:
 	FroxelFogPass();
@@ -79,8 +120,22 @@ public:
 	FroxelFogPass& operator=(FroxelFogPass&&) noexcept;
 
 	[[nodiscard]] static FroxelFogPass create(ResourceFactory& factory,
-			ClipSpaceConventions conventions = {});
-	[[nodiscard]] bool isValid() const noexcept { return pipeline_.id() != 0; }
+			ClipSpaceConventions conventions = {}, ClusterGrid grid = {});
+	[[nodiscard]] bool isValid() const noexcept
+	{
+		return fillPipeline_.id() != 0 && pipeline_.id() != 0 && volume_.isValid()
+			&& uniforms_.id() != 0;
+	}
+	/** @brief The cluster grid the fill is dispatched over. */
+	[[nodiscard]] const ClusterGrid& grid() const noexcept { return grid_; }
+	/** @brief The 3D RGBA16F fog volume sampled by the composite. */
+	[[nodiscard]] Kld::HandleId volumeTexture() const noexcept { return volume_.imageHandle(); }
+	/** @brief Number of cells in the fog volume. */
+	[[nodiscard]] std::uint32_t volumeCellCount() const noexcept { return grid_.x * grid_.y * grid_.z; }
+	/** @brief The fill pipeline handle. */
+	[[nodiscard]] Kld::HandleId fillPipeline() const noexcept { return fillPipeline_.id(); }
+	/** @brief The composite pipeline handle. */
+	[[nodiscard]] Kld::HandleId compositePipeline() const noexcept { return pipeline_.id(); }
 
 	/**
 	 * @brief Records the fog composite.
@@ -92,6 +147,9 @@ public:
 	 * @param width Output width in pixels.
 	 * @param height Output height in pixels.
 	 * @param destination Storage-capable output image (a render target's colour image).
+	 *
+	 * Records `fog.fill` into the pass-owned 3D volume, an image barrier from compute write to
+	 * compute/fragment read, then the `fog.comp` composite reading that volume.
 	 */
 	void record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 			const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
@@ -109,12 +167,17 @@ private:
 		glm::fvec4 lightColour { 1.0f, 1.0f, 1.0f, 0.0f };
 		/// x/y one texel, z y-flip flag, w reserved.
 		glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 0.0f };
+		/// x/y/z froxel grid, w reserved.
+		glm::uvec4 froxelGrid { 0u };
 	};
-	static_assert(sizeof(Uniforms) == 160,
-				  "fog uniforms must stay a 160-byte std140 block");
+	static_assert(sizeof(Uniforms) == 176,
+				  "fog uniforms must stay a 176-byte std140 block");
 
 	ResourceFactory* factory_ = nullptr;
+	ClusterGrid grid_ {};
+	Lotte::ComputePipeline fillPipeline_;
 	Lotte::ComputePipeline pipeline_;
+	StorageTexture3D volume_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;

@@ -909,8 +909,9 @@ opened directly by the font loader.
   the frame index, and the layered resolve sorts the layers by mean depth; a temporal resolve
   (`sAntiAliasing=taa`) is what averages the stochastic layers. Capture with
   `Sandbox/headless/post_effects.json`.
-- `bFog` (default `false`) enables the bounded froxel-fog composite (`HdrChainDescription::fog`,
-  `FroxelFogPass`, `fog.comp.hlsl`): a homogeneous exponential fog over a bounded view ray with
+- `bFog` (default `false`) enables the froxel fog pass (`HdrChainDescription::fog`,
+  `FroxelFogPass`, `fog.fill` + `fog.comp`): a cluster-grid 3D storage texture is filled with
+  per-cell transmittance and phase-free in-scatter, then sampled along a bounded view ray with
   Henyey-Greenstein scattering, ordered before TAA in the chain. Capture with
   `Sandbox/scripts/gpu-fog.json`.
 - `bMotionBlur` (default `false`) enables the bounded motion-blur stage; `HdrChain` supplies the

@@ -500,6 +500,15 @@ struct OpCreateTexture3D {
 	uint16_t depth;
 	/** @brief Documents the pixels declaration. */
 	const void* pixels; // nullptr if you just want to reserve space
+	/**
+	 * @brief `IMAGE_USAGE_*` bitmask; `0` is a sampled-only 3D texture.
+	 *
+	 * `IMAGE_USAGE_STORAGE` makes the 3D texture a compute target (`OpBindStorageImage` on the
+	 * whole volume); backends that need a creation-time usage flag (Vulkan and both Direct3D
+	 * backends) translate it, while GL records it for validation. Transfer usage is added by
+	 * the backends unconditionally, so `IMAGE_USAGE_SAMPLED` is the default meaning.
+	 */
+	uint32_t usage;
 	// Same problems as with OpCreateTexture1D
 };
 /** @brief Cube texture face selector. */
@@ -567,8 +576,8 @@ struct OpCreateTexture2DArray {
 	 * @brief `IMAGE_USAGE_*` bitmask; `0` is a sampled-only array.
 	 *
 	 * Transfer usage is added by the backends unconditionally, so `IMAGE_USAGE_SAMPLED` is the
-	 * default meaning and `IMAGE_USAGE_STORAGE` is what makes an array a compute target
-	 * (`OpBindStorageImage` on its layers).
+	 * default meaning and `IMAGE_USAGE_STORAGE` is what makes an array or 3D texture a compute
+	 * target (`OpBindStorageImage` on its layers/volume).
 	 */
 	uint32_t usage;
 };

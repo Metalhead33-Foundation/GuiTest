@@ -522,6 +522,9 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	desc.Format = format;
 	desc.Usage = D3D11_USAGE_DEFAULT;
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	if ((op.usage & Kld::IMAGE_USAGE_STORAGE) != 0) {
+		desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+	}
 	if (levels > 1) {
 		desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 	}
@@ -533,12 +536,29 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	object.depth = op.depth;
 	object.levels = levels;
 	object.threeDimensional = true;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	ID3D11Texture3D* texture3D = nullptr;
 	if (FAILED(context_.device()->CreateTexture3D(&desc, nullptr, &texture3D))) {
 		return fail(Kld::HalStatusCode::AllocationFailed, "CreateTexture3D failed");
 	}
 	object.resource = texture3D;
 	object.srv = createSrv(context_.device(), object.resource, nullptr);
+	if (object.storage) {
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc {};
+		uavDesc.Format = format;
+		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+		uavDesc.Texture3D.MipSlice = 0;
+		uavDesc.Texture3D.FirstWSlice = 0;
+		uavDesc.Texture3D.WSize = op.depth;
+		ID3D11UnorderedAccessView* uav = nullptr;
+		if (FAILED(context_.device()->CreateUnorderedAccessView(object.resource, &uavDesc,
+				&uav))) {
+			releaseTexture(object);
+			return fail(Kld::HalStatusCode::AllocationFailed,
+				    "CreateUnorderedAccessView (3D storage) failed");
+		}
+		object.uav = uav;
+	}
 	if (op.pixels != nullptr) {
 		context_.deviceContext()->UpdateSubresource(object.resource, 0, nullptr, op.pixels,
 							op.width * 4u, op.width * op.height * 4u);

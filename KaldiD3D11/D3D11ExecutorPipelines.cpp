@@ -518,6 +518,35 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 		context->CSSetUnorderedAccessViews(op.slot, 1, &view, nullptr);
 		return Kld::HalOk;
 	}
+	if (object->threeDimensional) {
+		if (!object->storage) {
+			return fail(Kld::HalStatusCode::InvalidResourceState,
+				    "the 3D texture was not created with STORAGE usage");
+		}
+		if (op.mipLevel == 0 && object->uav != nullptr) {
+			context->CSSetUnorderedAccessViews(op.slot, 1, &object->uav, nullptr);
+			return Kld::HalOk;
+		}
+		if (op.mipLevel >= object->levels) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "the 3D storage image mip level is outside the chain");
+		}
+		D3D11_UNORDERED_ACCESS_VIEW_DESC viewDesc {};
+		viewDesc.Format = object->format;
+		viewDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+		viewDesc.Texture3D.MipSlice = op.mipLevel;
+		viewDesc.Texture3D.FirstWSlice = 0;
+		viewDesc.Texture3D.WSize = std::max(1u, object->depth >> op.mipLevel);
+		ID3D11UnorderedAccessView* view = nullptr;
+		if (FAILED(context_.device()->CreateUnorderedAccessView(object->resource, &viewDesc,
+				&view))) {
+			return fail(Kld::HalStatusCode::AllocationFailed,
+				    "CreateUnorderedAccessView (3D mip) failed");
+		}
+		context->CSSetUnorderedAccessViews(op.slot, 1, &view, nullptr);
+		view->Release();
+		return Kld::HalOk;
+	}
 	if (object->uav == nullptr) {
 		return fail(Kld::HalStatusCode::InvalidResourceState,
 			    "the image was not created with STORAGE usage");

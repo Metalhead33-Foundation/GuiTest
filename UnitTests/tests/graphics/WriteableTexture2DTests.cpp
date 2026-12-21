@@ -217,6 +217,7 @@ CHECK(created->opt.opCreateTexture3D.width == 4);
 CHECK(created->opt.opCreateTexture3D.height == 4);
 CHECK(created->opt.opCreateTexture3D.depth == 4);
 CHECK(created->opt.opCreateTexture3D.format == Euph::Media::Image::Format::RGBA8U);
+CHECK((created->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_STORAGE) == 0u);
 // The payload is the CLUT's own storage: no copy, so the cube must outlive submission.
 	CHECK(created->opt.opCreateTexture3D.pixels == static_cast<const void*>(voxels.data()));
 

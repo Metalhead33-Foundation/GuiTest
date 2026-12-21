@@ -598,10 +598,12 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	object.height = op.height;
 	object.depth = op.depth;
 	object.threeDimensional = true;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
+	object.unorderedAccess = object.storage;
 	object.levels = op.generateMipmaps
 		? D3D::mipLevelCount(std::max({ op.width, op.height, op.depth }), 1) : 1;
 	D3D12_HEAP_PROPERTIES heap = heapProps(D3D12_HEAP_TYPE_DEFAULT);
-	D3D12_RESOURCE_DESC desc = textureDesc(object, false, false, false);
+	D3D12_RESOURCE_DESC desc = textureDesc(object, false, false, object.storage);
 	if (FAILED(context_.device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
 							 D3D12_RESOURCE_STATE_COMMON, nullptr,
 							 IID_PPV_ARGS(&object.resource)))) {

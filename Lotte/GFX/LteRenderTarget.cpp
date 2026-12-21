@@ -264,6 +264,36 @@ void StorageTextureArray::bindStorageLayer(std::uint32_t slot, std::uint16_t lay
 	texture_.bindStorage(slot, 0, layer, access, false);
 }
 
+StorageTexture3D::StorageTexture3D() = default;
+StorageTexture3D::~StorageTexture3D() = default;
+StorageTexture3D::StorageTexture3D(StorageTexture3D&&) noexcept = default;
+StorageTexture3D& StorageTexture3D::operator=(StorageTexture3D&&) noexcept = default;
+
+StorageTexture3D StorageTexture3D::create(ResourceFactory& factory,
+		const StorageTexture3DDescription& description)
+{
+	if (description.width == 0 || description.height == 0 || description.depth == 0) {
+		throw std::invalid_argument("StorageTexture3D: zero extents");
+	}
+	StorageTexture3D target;
+	target.width_ = description.width;
+	target.height_ = description.height;
+	target.depth_ = description.depth;
+	target.format_ = description.format;
+	target.texture_ = factory.createTexture3D(description.format, description.width,
+			description.height, description.depth, nullptr, {},
+			std::uint32_t(Kld::IMAGE_USAGE_STORAGE) | std::uint32_t(Kld::IMAGE_USAGE_SAMPLED));
+	return target;
+}
+
+void StorageTexture3D::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
+{
+	if (!isValid()) {
+		throw std::logic_error("StorageTexture3D: the target is invalid");
+	}
+	texture_.bindStorage(slot, 0, 0, access, false);
+}
+
 void recordImageBarrier(CommandBuffer& commands, Kld::HandleId image,
 		Kld::ResourceState oldState, Kld::ResourceState newState,
 		std::uint32_t sourceStages, std::uint32_t destinationStages,

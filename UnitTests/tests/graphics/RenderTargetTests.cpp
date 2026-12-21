@@ -398,3 +398,46 @@ TEST_CASE("A storage array records its layers, its layered bind and its slice bi
 	CHECK_THROWS(invalid.bindStorageMip(0, 0));
 	CHECK_THROWS(invalid.bindStorageLayer(0, 0));
 }
+
+TEST_CASE("A storage 3D texture records its volume, usage and storage bind",
+	  "[rendertarget][volume]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	CHECK_THROWS(Lotte::Gfx::StorageTexture3D::create(factory,
+		Lotte::Gfx::StorageTexture3DDescription {}));
+	Lotte::Gfx::StorageTexture3DDescription description;
+	description.width = 16;
+	description.height = 8;
+	description.depth = 24;
+	Lotte::Gfx::StorageTexture3D volume =
+		Lotte::Gfx::StorageTexture3D::create(factory, description);
+	REQUIRE(volume.isValid());
+	CHECK(volume.width() == 16);
+	CHECK(volume.height() == 8);
+	CHECK(volume.depth() == 24);
+	CHECK(volume.format() == Kld::TextureFormat::RGBA16F);
+	CHECK(volume.imageHandle() != 0);
+	volume.bindStorage(0, Kld::StorageAccess::WriteOnly);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::CreateTexture3D) == 1u);
+	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateTexture3D);
+	REQUIRE(create != nullptr);
+	CHECK(create->opt.opCreateTexture3D.width == 16);
+	CHECK(create->opt.opCreateTexture3D.height == 8);
+	CHECK(create->opt.opCreateTexture3D.depth == 24);
+	CHECK(create->opt.opCreateTexture3D.format == Kld::TextureFormat::RGBA16F);
+	CHECK((create->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
+	CHECK((create->opt.opCreateTexture3D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
+	const Kld::GfxOp* bind = findOp(ops, Kld::Opcode::BindStorageImage);
+	REQUIRE(bind != nullptr);
+	CHECK(bind->opt.opBindStorageImage.image == volume.imageHandle());
+	CHECK(bind->opt.opBindStorageImage.mipLevel == 0u);
+	CHECK(bind->opt.opBindStorageImage.access == Kld::StorageAccess::WriteOnly);
+	CHECK_FALSE(bind->opt.opBindStorageImage.layered);
+
+	Lotte::Gfx::StorageTexture3D invalid;
+	CHECK_FALSE(invalid.isValid());
+	CHECK_THROWS(invalid.bindStorage(0));
+}

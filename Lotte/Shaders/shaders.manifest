@@ -51,6 +51,7 @@ blur.comp           hlsl      compute    main   blur.comp.hlsl
 dual_kawase.comp    hlsl      compute    main   dual_kawase.comp.hlsl
 ssr.comp            hlsl      compute    main   ssr.comp.hlsl
 fog.comp            hlsl      compute    main   fog.comp.hlsl
+fog.fill            hlsl      compute    main   fog_fill.comp.hlsl
 transmission.resolve hlsl     compute    main   transmission.comp.hlsl
 wboit.resolve       hlsl      compute    main   wboit_resolve.comp.hlsl
 wboit_resolve_layered.comp hlsl compute main wboit_resolve_layered.comp.hlsl

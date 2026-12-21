@@ -140,6 +140,8 @@ public:
 	 * @param pixels Optional initial voxel data, `width * height * depth` texels, `x` fastest
 	 *        and `z` slowest (the layout 3D texture uploads expect).
 	 * @param options Mip behaviour; see the note below.
+	 * @param usage `Kld::IMAGE_USAGE_*` bitmask; add `IMAGE_USAGE_STORAGE` to make the volume a
+	 *        compute target (`StorageTexture3D` does that for you).
 	 * @return The texture proxy; its destroy command is recorded by the factory.
 	 *
 	 * The HAL's `CreateTexture3D` takes a *generate mipmaps* flag rather than an explicit level
@@ -151,7 +153,8 @@ public:
 	 */
 	Texture createTexture3D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
 				std::uint16_t depth, const void* pixels = nullptr,
-				TextureCreateOptions options = {});
+				TextureCreateOptions options = {},
+				std::uint32_t usage = Kld::IMAGE_USAGE_SAMPLED);
 	/**
 	 * @brief Creates a 2D texture from the first frame of a decoded image.
 	 * @param source Decoded image; must stay alive until @ref submit().

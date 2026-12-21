@@ -1,6 +1,8 @@
-// Bounded fullscreen volumetric fog, mirroring `Lotte::Gfx::integrateFogSegment`.
+// Bounded fullscreen volumetric fog, integrating the cluster-grid 3D fog volume along one
+// view ray. The CPU twin is `Lotte::Gfx::integrateFroxelVolume`.
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColour : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> sceneDepth : register(t1);
+[[vk::binding(2, 0)]] Texture3D<float4> volumeTexture : register(t2);
 [[vk::binding(0, 1)]] SamplerState fogSampler : register(s0);
 
 [[vk::binding(0, 2)]] cbuffer FogConstants : register(b0) {
@@ -11,6 +13,7 @@
     float4 lightDirection; // xyz
     float4 lightColour;   // rgb
     float4 texelSize;     // x/y one texel, z y-flip flag
+    uint4 froxelGrid;     // x/y/z volume dimensions, w reserved
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
@@ -45,13 +48,39 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     const float3 worldPosition = world.xyz / max(world.w, 1e-6);
     const float3 toPoint = worldPosition - cameraPosition.xyz;
     const float rawDistance = length(toPoint);
-    const float distance = clamp(rawDistance, 0.0, max(parameters.z, 0.0));
-    const float3 viewDirection = distance > 1e-5 ? toPoint / max(rawDistance, 1e-5)
+    const float maxDistance = max(parameters.z, 0.0);
+    const float distance = clamp(rawDistance, 0.0, maxDistance);
+    const float3 viewDirection = rawDistance > 1e-5 ? toPoint / rawDistance
         : float3(0.0, 0.0, -1.0);
-    const float density = max(parameters.x, 0.0);
-    const float transmittance = exp(-density * distance);
+    float totalTransmittance = 1.0;
+    float3 totalInscatter = float3(0.0, 0.0, 0.0);
+    if (maxDistance > 1e-6 && froxelGrid.z > 0u) {
+        const float sliceCoordinate = distance / maxDistance * float(froxelGrid.z);
+        const float2 uv = clamp(topLeftUv, float2(0.0, 0.0), float2(1.0, 1.0));
+        [loop] for (uint z = 0u; z < froxelGrid.z; ++z) {
+            const float weight = saturate(sliceCoordinate - float(z));
+            if (weight <= 0.0) {
+                break;
+            }
+            const float zCenter = (float(z) + 0.5) / float(max(froxelGrid.z, 1u));
+            const float4 cell = volumeTexture.SampleLevel(fogSampler,
+                float3(uv.x, uv.y, zCenter), 0.0);
+            const float cellTransmittance = max(cell.a, 1e-6);
+            const float3 cellInscatter = cell.rgb;
+            float stepTransmittance = cellTransmittance;
+            float3 stepInscatter = cellInscatter;
+            if (weight < 0.9999) {
+                stepTransmittance = exp(log(cellTransmittance) * weight);
+                const float denominator = 1.0 - cellTransmittance;
+                stepInscatter = denominator > 1e-6
+                    ? cellInscatter * (1.0 - stepTransmittance) / denominator
+                    : cellInscatter * weight;
+            }
+            totalInscatter += totalTransmittance * stepInscatter;
+            totalTransmittance *= stepTransmittance;
+        }
+    }
     const float3 lightDir = normalize(lightDirection.xyz);
     const float phase = henyeyGreenstein(dot(viewDirection, lightDir), parameters.y);
-    const float3 inscatter = scattering.rgb * lightColour.rgb * phase * (1.0 - transmittance);
-    destinationImage[pixel] = float4(colour * transmittance + inscatter, 1.0);
+    destinationImage[pixel] = float4(colour * totalTransmittance + totalInscatter * phase, 1.0);
 }

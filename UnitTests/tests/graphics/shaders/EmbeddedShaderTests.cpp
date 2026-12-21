@@ -69,6 +69,7 @@ constexpr RequiredModule requiredModules[] = {
 	{ "ibl.irradiance", Kld::ShaderStage::Compute },
 	{ "ibl.prefilter", Kld::ShaderStage::Compute },
 	{ "ibl.brdf", Kld::ShaderStage::Compute },
+	{ "fog.fill", Kld::ShaderStage::Compute },
 	{ "bloom.downsample", Kld::ShaderStage::Compute },
 	{ "bloom.combine", Kld::ShaderStage::Compute },
 	{ "smaa.edge", Kld::ShaderStage::Compute },

@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 20 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 21 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -57,6 +57,13 @@ addresses each roughness mip, `ForwardPass::setEnvironmentIbl` binds arrays at s
 `ibl_common.hlsl` shares the face mapping with `lambert.frag.hlsl` (`[ibl][prefilter]`,
 `[forwardpass]`). `Material/LteAtmosphere` now ray-marches single and multiple scattering with
 transmittance/sun shadowing (`[atmosphere]`).
+**Revision 21** adds storage-capable 3D textures across every Kaldi backend:
+`OpCreateTexture3D::usage` (`IMAGE_USAGE_STORAGE`) and `StorageTexture3D` make a 3D volume
+compute-writable as `RWTexture3D` and sampleable as `Texture3D` (Vulkan adds a 3D mip storage
+view, GL records storage usage, D3D11 creates a `TEXTURE3D` UAV, D3D12 emits a
+`D3D12_UAV_DIMENSION_TEXTURE3D` descriptor). `FroxelFogPass` now fills a cluster-grid 3D storage
+volume in `fog.fill` and integrates the bounded view ray through it in `fog.comp`, with
+`integrateFroxelVolume` as the CPU reference (`[fog]`, `[rendertarget][volume]`).
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -1031,14 +1038,16 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   update + `DrawIndexedIndirect` billboard draw (`particles.comp/vert/frag`, `[particles]`).
   A production spawn/emitter system and material integration stay open (additive blending is
   inherently order-independent; alpha-blended smoke is what WBOIT's weight function exists for).
-- **Volumetric fog and light shafts** - *Bounded fullscreen composite and CPU froxel seam landed;
-  cluster-grid compute remains open.* `Gfx::FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`,
-  `Shaders/fog.comp.hlsl`) integrates extinction and the Henyey-Greenstein directional phase along
-  each bounded view ray; `integrateFogSegment`, `fogTransmittance`, `henyeyGreenstein` and the
-  trilinearly sampled `FroxelVolume` are the CPU reference (`[fog]`). The fog stage is optional
-  and ordered before TAA in `HdrChain`; Sandbox exposes it as `bFog` (`gpu-fog.json`). The
-  cluster-grid compute volume that fills per-cell froxels remains the next step; the
-  clustered-light code is the direct ancestor for it.
+- **Volumetric fog and light shafts** - *Cluster-grid 3D froxel fill and bounded composite
+  landed.* `Gfx::FroxelFogPass` (`GFX/LteFroxelFog.hpp/.cpp`, `Shaders/fog.fill` and
+  `Shaders/fog.comp`) fills a `StorageTexture3D` RGBA16F volume on the cluster-grid dimensions
+  (`16 x 8 x 24`) with per-cell segment transmittance and phase-free in-scatter, then integrates
+  the bounded view ray through that 3D texture with the Henyey-Greenstein directional phase.
+  `integrateFogSegment`, `fogTransmittance`, `henyeyGreenstein`, `buildFroxelVolume`,
+  `integrateFroxelVolume` and the trilinearly sampled `FroxelVolume` are the CPU reference
+  (`[fog]`, `[rendertarget][volume]`). The fog stage is optional and ordered before TAA in
+  `HdrChain`; Sandbox exposes it as `bFog` (`gpu-fog.json`). A world-box `FogVolumeScene` GPU
+  fill can reuse the same 3D volume format later; the homogeneous `FogSettings` fill is done.
 
 ### 5.10 Colour grading (the CLUT, and why 3D textures are already fine)
 
@@ -1123,7 +1132,7 @@ replaced it, and where it lives in this note.
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
 | Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 (**landed**: GPU prefilter passes write six-layer `Texture2DArray`s + BRDF LUT; the forward shader samples the arrays with shared cubemap face mapping) |
 | 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 (ordered + blue-noise dither landed; 10-bit output opt-in landed, unvalidated on this 8-bit device) |
-| Fixed-function fog | Froxel volumetrics and light shafts | **Partial**: bounded fullscreen volumetric fog + CPU froxel seam landed; cluster-grid compute open (§5.9) |
+| Fixed-function fog | Froxel volumetrics and light shafts | **Partial**: bounded fullscreen volumetric fog, cluster-grid 3D froxel fill and CPU froxel reference landed; world-box `FogVolumeScene` GPU fill and light shafts remain (§5.9) |
 | Multitexture (D3D7 era) | A material graph with a surface script dialect | **Done** ([`MATERIALS.md`](MATERIALS.md)) |
 | Sprite billboards and CPU particle updates | GPU particles with a compute update | §5.9 (**landed**: CPU reference + HLSL compute upload + `DrawIndexedIndirect` billboard seam, `[particles]`) |
 | Alpha-tested foliage and fences | Hashed alpha testing with a temporal resolve | **Partial**: hashed forward opt-in + TAA history/jitter landed; sorted transparent pass/open caller tiers remain (§5.6) |
@@ -1279,6 +1288,7 @@ comparison is §9's proof 3 and waits for decision 4 above.
 | `Gfx::BloomPass` | One bright pass, `levelCount - 1` downsamples, `levelCount - 1` combines and a full-resolution scene+bloom composite, each its own `RenderTarget` pass into an `RGBA16F` intermediate; the per-level block and the composite block are created once, so a frame allocates no buffer | `UnitTests '[postchain]'` (opcode counts, level extents) |
 | `Gfx::SmaaPass` | Records the three-pass SMAA 1x resolve (edge, weights, blend) with the embedded AreaTex/SearchTex textures and two `RGBA8U` intermediates; the caller brackets the final blend into its destination just like the other post passes | `UnitTests '[postchain]'` |
 | `Gfx::IblPrefilterPass` | Records the GPU irradiance/prefilter/BRDF dispatches into six-layer `RGBA16F` `StorageTextureArray`s and a 2D `StorageTarget`; `ForwardPass` binds the arrays at slots 12/13 through `setEnvironmentIbl` | `UnitTests '[ibl][prefilter]'`, `UnitTests '[forwardpass]'` |
+| `Gfx::FroxelFogPass` / `StorageTexture3D` | Fills a cluster-grid `RGBA16F` 3D storage volume in `fog.fill`, then samples it in the bounded-view-ray `fog.comp` composite | `UnitTests '[fog]'`, `UnitTests '[rendertarget][volume]'` |
 | `Gfx::HdrChain` | The `RGBA16F` scene target, the `RGBA8U` intermediate, and `resolve()` = bloom -> tonemap + CLUT -> AA; `buildPlan()` describes the four passes (`scene`, `bloom`, `tonemap`, `smaa`) to a `LinearFrameGraph` | `UnitTests '[postchain][framegraph]'` |
 
 **What steps 4 and 5 deliberately do not own**: a skinned shadow caster (the palette binding in
@@ -1299,7 +1309,7 @@ tracing - rather than from taste.
 | Mesh shaders | No GLES 3.2 or D3D11 SM 5.0 counterpart, and the geometry they replace is not our bottleneck. | Compute-based culling and `OpDrawIndexedIndirect`. |
 | Bindless / descriptor indexing | Kaldi's design is an explicit pipeline layout with a fixed binding model; bindless would change the HAL contract for every backend, not add a Lotte feature. | Explicit bindings, batched by pipeline (already the convention). |
 | Variable-rate shading, work graphs, sparse resources | Backend- or extension-specific; a feature that three backends cannot express is a portability trap. | Stable per-target quality tiers. |
-| Volumetric/voxel GI, 3D-texture fog | The resource path is not the problem: `OpCreateTexture3D`, `TextureBindingType::Texture3D` and a `maxTexture3DSize` capability exist on GL, GLES, Vulkan and both D3D backends, and the colour-grading LUT already uses them (§5.10). The feature is deferred, the plumbing is not. | Froxel volumetrics on the existing cluster grid (§5.9). |
+| Volumetric/voxel GI | Screen-space and bounded local compute work is in scope; a full voxel-GI volume is not. The 3D texture plumbing (`OpCreateTexture3D`, `OpCreateTexture3D::usage`, `StorageTexture3D`) exists on GL, GLES, Vulkan and both D3D backends and the froxel fog pass now uses it (§5.9, §5.10). | Froxel volumetrics on the existing cluster grid (§5.9); screen-space GI/probes (§5.4, §5.5). |
 | Cloth, hair strands, fluids as *simulation* | A physics engine is not part of this project, and a `PhysicsWorld` interface with no implementation would be a stub with a longer name (§1 refuses stubs). What the renderer owes a simulation is a **seam, not an API**: dynamic vertex/index buffers and SSBOs (present), instancing (tier 4), and a frame-graph pass the application owns (present). | The application plugs in its own solver and writes buffers, exactly as the procedural material library is consumed by writing pixels. |
 | Stereo/multiview VR rendering | A swapchain and projection-matrix change per backend plus per-eye culling; valuable, but it is a platform project. | The camera abstraction (§3.1) is the prerequisite, and it is already planned. |
 
@@ -1347,13 +1357,12 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
-| 2 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 3 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 4 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 5 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 6 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 7 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
+| 2 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 3 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 4 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 5 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 6 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming

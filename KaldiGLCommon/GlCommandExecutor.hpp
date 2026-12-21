@@ -147,6 +147,8 @@ struct GlTextureObject {
 	bool compressed = false;
 	/** @brief True for multisample textures. */
 	bool multisampled = false;
+	/** @brief True when the object was created with `IMAGE_USAGE_STORAGE`. */
+	bool storage = false;
 	/**
 	 * @brief True when the texture is a tiled (sparse) reservation.
 	 *

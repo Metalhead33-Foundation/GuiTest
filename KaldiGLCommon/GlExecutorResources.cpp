@@ -406,6 +406,7 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	object.width = op.width;
 	object.height = op.height;
 	object.depth = op.depth;
+	object.storage = (op.usage & Kld::IMAGE_USAGE_STORAGE) != 0;
 	if (op.generateMipmaps) {
 		std::uint32_t extent = std::max({ op.width, op.height, op.depth });
 		object.levels = 1;

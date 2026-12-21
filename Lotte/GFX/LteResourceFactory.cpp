@@ -58,7 +58,8 @@ Texture ResourceFactory::createTexture2DArray(Kld::TextureFormat format, std::ui
 
 Texture ResourceFactory::createTexture3D(Kld::TextureFormat format, std::uint16_t width,
 					 std::uint16_t height, std::uint16_t depth,
-					 const void* pixels, TextureCreateOptions options)
+					 const void* pixels, TextureCreateOptions options,
+					 std::uint32_t usage)
 {
 	requireTextureExtents(width, height);
 	if (depth == 0) {
@@ -72,7 +73,7 @@ Texture ResourceFactory::createTexture3D(Kld::TextureFormat format, std::uint16_
 	}
 	return KldOopDetail::createTexture3D(*commands_, format,
 						 options.generateMipmaps || options.mipLevels > 1, width,
-						 height, depth, pixels);
+						 height, depth, pixels, usage);
 }
 
 Texture ResourceFactory::createTexture2D(const Euph::Media::Image::DecodeTarget& source,

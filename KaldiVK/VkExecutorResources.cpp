@@ -1059,7 +1059,8 @@ Kld::HalStatus CommandExecutor::createTexture3D(const Kld::OpCreateTexture3D& op
 	if (op.generateMipmaps) {
 		object.levels = fullMipCount(std::max({ op.width, op.height, op.depth }));
 	}
-	Kld::HalStatus status = createImageStorage(object, VK_IMAGE_USAGE_SAMPLED_BIT);
+	Kld::HalStatus status = createImageStorage(object, VK_IMAGE_USAGE_SAMPLED_BIT
+		| ((op.usage & Kld::IMAGE_USAGE_STORAGE) != 0 ? VK_IMAGE_USAGE_STORAGE_BIT : 0));
 	if (!status.ok()) {
 		return status;
 	}

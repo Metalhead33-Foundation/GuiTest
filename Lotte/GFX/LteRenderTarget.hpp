@@ -425,6 +425,85 @@ private:
 	Lotte::Texture texture_;
 };
 
+/** @brief Everything a storage 3D texture needs to know at creation time. */
+struct StorageTexture3DDescription {
+	/** @brief Volume width in voxels; must be non-zero. */
+	std::uint16_t width = 0;
+	/** @brief Volume height in voxels; must be non-zero. */
+	std::uint16_t height = 0;
+	/** @brief Volume depth in voxels; must be non-zero. */
+	std::uint16_t depth = 0;
+	/** @brief Voxel format; `RGBA16F` for a compute-written volume sampled in the composite. */
+	Kld::TextureFormat format = Kld::TextureFormat::RGBA16F;
+};
+
+/**
+ * @brief A 3D texture a compute pass writes as `RWTexture3D` and a later pass samples as
+ *        `Texture3D`.
+ *
+ * The volume form of `StorageTarget`: created through `ResourceFactory::createTexture3D` with
+ * `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so @ref bindStorage binds the whole volume as
+ * `RWTexture3D` and the same handle is sampled with `BindTexture{..., TextureBindingType::
+ * Texture3D}`. `OpCreateTexture3D::usage` is the backend capability this wrapper records;
+ * `bindStorage` uses mip 0 because `OpCreateTexture3D` carries no explicit mip-level count.
+ *
+ * @section lte_storage_texture3d_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | the create/destroy command | `KldOopDetail::createTexture3D` through `ResourceFactory` | a second 3D texture proxy |
+ * | the storage binding op | `BindStorageImage` on the texture handle | a separate compute-image handle |
+ * | the barrier | `recordImageBarrier` on the texture handle | a second barrier path |
+ * | the sampled read | `TextureBindingType::Texture3D` and the existing sampler | a second 3D sampling path |
+ */
+class MH_LOTTE_API StorageTexture3D {
+public:
+	StorageTexture3D();
+	~StorageTexture3D();
+	StorageTexture3D(const StorageTexture3D&) = delete;
+	StorageTexture3D& operator=(const StorageTexture3D&) = delete;
+	StorageTexture3D(StorageTexture3D&&) noexcept;
+	StorageTexture3D& operator=(StorageTexture3D&&) noexcept;
+
+	/**
+	 * @brief Creates the 3D storage texture.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param description Extents and voxel format.
+	 * @throws std::invalid_argument When any extent is zero.
+	 */
+	[[nodiscard]] static StorageTexture3D create(ResourceFactory& factory,
+			const StorageTexture3DDescription& description);
+
+	/** @brief True when the texture handle exists. */
+	[[nodiscard]] bool isValid() const noexcept { return texture_.id() != 0; }
+	/** @brief Volume width in voxels. */
+	[[nodiscard]] std::uint16_t width() const noexcept { return width_; }
+	/** @brief Volume height in voxels. */
+	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
+	/** @brief Volume depth in voxels. */
+	[[nodiscard]] std::uint16_t depth() const noexcept { return depth_; }
+	/** @brief Voxel format. */
+	[[nodiscard]] Kld::TextureFormat format() const noexcept { return format_; }
+	/** @brief The texture handle, for `BindTexture{Texture3D}` and `recordImageBarrier`. */
+	[[nodiscard]] Kld::HandleId imageHandle() const noexcept { return texture_.id(); }
+
+	/**
+	 * @brief Records `BindStorageImage` for the whole volume as `RWTexture3D`.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param access Access the shader will use.
+	 * @throws std::logic_error When the target is invalid.
+	 */
+	void bindStorage(std::uint32_t slot,
+			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly) const;
+
+private:
+	std::uint16_t width_ = 0;
+	std::uint16_t height_ = 0;
+	std::uint16_t depth_ = 0;
+	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA16F;
+	Lotte::Texture texture_;
+};
+
 /**
  * @brief Records one explicit image dependency (`OpImageBarrier`).
  * @param commands Dispatcher that receives the command.

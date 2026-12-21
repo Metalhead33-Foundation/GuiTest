@@ -721,9 +721,9 @@ OOP_DETAIL_HEADER struct oop_detail {
 		d.push({ Opcode::CreateTexture2DFromDecodeTarget, { .opCreateTexture2DFromDecodeTarget = { id, source, mipLevels, generateMipmaps } } });
 		return Texture(id, &d);
 	}
-	static inline Texture createTexture3D(Dispatcher& d, TextureFormat format, bool generateMipmaps, uint16_t width, uint16_t height, uint16_t depth, const void* pixels = nullptr) {
+	static inline Texture createTexture3D(Dispatcher& d, TextureFormat format, bool generateMipmaps, uint16_t width, uint16_t height, uint16_t depth, const void* pixels = nullptr, uint32_t usage = 0) {
 		const HandleId id = d.acquireId(ResourceHandleKind::Texture);
-		d.push({ Opcode::CreateTexture3D, { .opCreateTexture3D = { id, format, generateMipmaps, width, height, depth, pixels } } });
+		d.push({ Opcode::CreateTexture3D, { .opCreateTexture3D = { id, format, generateMipmaps, width, height, depth, pixels, usage } } });
 		return Texture(id, &d);
 	}
 	static inline Texture createTextureCube(Dispatcher& d, TextureFormat format, uint8_t mipLevels, bool generateMipmaps, uint16_t size) {

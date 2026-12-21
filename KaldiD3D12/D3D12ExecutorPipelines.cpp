@@ -769,7 +769,16 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 	}
 	D3D12_UNORDERED_ACCESS_VIEW_DESC view {};
 	view.Format = object->format;
-	if (object->arrayTexture) {
+	if (object->threeDimensional) {
+		if (op.mipLevel >= object->levels) {
+			return fail(Kld::HalStatusCode::InvalidCommand,
+				    "the 3D storage image mip level is outside the chain");
+		}
+		view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+		view.Texture3D.MipSlice = op.mipLevel;
+		view.Texture3D.FirstWSlice = 0;
+		view.Texture3D.WSize = std::max(1u, object->depth >> op.mipLevel);
+	} else if (object->arrayTexture) {
 		view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
 		view.Texture2DArray.MipSlice = op.mipLevel;
 		view.Texture2DArray.FirstArraySlice = op.layered ? 0u
