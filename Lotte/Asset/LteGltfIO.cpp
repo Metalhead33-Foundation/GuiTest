@@ -784,6 +784,15 @@ GltfNode convertNode(const fastgltf::Node& source)
 	if (source.skinIndex)
 		node.skin = static_cast<std::uint32_t>(*source.skinIndex);
 	node.instanced = !source.instancingAttributes.empty();
+	for (const fastgltf::Attribute& attribute : source.instancingAttributes) {
+		const std::uint32_t accessor = static_cast<std::uint32_t>(attribute.accessorIndex);
+		if (attribute.name == "TRANSLATION")
+			node.instancing.translation = accessor;
+		else if (attribute.name == "ROTATION")
+			node.instancing.rotation = accessor;
+		else if (attribute.name == "SCALE")
+			node.instancing.scale = accessor;
+	}
 	return node;
 }
 

@@ -428,6 +428,70 @@ TEST_CASE("Lottes tonemapping, VDR quantization and the physical bloom variant h
 	CHECK(bloomPrefilter(glm::fvec3(0.0f), physical) == glm::fvec3(0.0f));
 }
 
+TEST_CASE("The SSAO pass uploads the variant and dispatches the AO composite",
+  "[screenspace][ssao][lotte]")
+{
+Lotte::CommandBuffer commands;
+ResourceFactory factory(commands);
+SsaoPass pass = SsaoPass::create(factory);
+REQUIRE(pass.isValid());
+
+const std::size_t before = writeOps(commands).size();
+SsaoSettings settings;
+settings.radius = 12.0f;
+settings.worldRadius = 0.75f;
+settings.intensity = 2.0f;
+settings.variant = SsaoVariant::Gtao;
+pass.record(11, 12, 13, 14, glm::mat4(1.0f), settings, 64, 32, 15);
+const std::vector<Kld::GfxOp> all = writeOps(commands);
+const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before),
+all.end());
+
+CHECK(countOps(ops, Kld::Opcode::BindComputePipeline) == 1);
+CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 1);
+CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1);
+CHECK(countOps(ops, Kld::Opcode::BindTexture) == 4);
+CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 1);
+for (const Kld::GfxOp& op : ops) {
+if (op.opcode == Kld::Opcode::BindUniformBuffer)
+CHECK(op.opt.opBindUniformBuffer.size == 176u);
+}
+
+// The uniform block is 44 floats: two matrices, `parameters`, `texelSize` and `variantInfo`
+// (variant index, directions, rings per direction, reserved) at 40..43. GTAO is variant 3
+// with six directions of four rings - the CPU reference's `SsaoDetail::horizonEstimate`
+	// counts, which `ssao.comp.hlsl` reads from `variantInfo.y`/`.z`.
+	const Kld::GfxOp* uniformBuffer = nullptr;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::CreateBufferObject
+			&& op.opt.opCreateBufferObject.data != nullptr)
+			uniformBuffer = &op;
+	}
+	REQUIRE(uniformBuffer != nullptr);
+	CHECK(uniformBuffer->opt.opCreateBufferObject.size == 176u);
+	const auto* values = static_cast<const float*>(uniformBuffer->opt.opCreateBufferObject.data);
+	CHECK(values[40] == Catch::Approx(3.0f));
+	CHECK(values[41] == Catch::Approx(6.0f));
+	CHECK(values[42] == Catch::Approx(4.0f));
+	CHECK(values[43] == Catch::Approx(0.0f));
+
+	// The default settings keep the base spiral: `variantInfo.x == 0` selects it in the shader.
+	const std::size_t baseBefore = writeOps(commands).size();
+	pass.record(11, 12, 13, 14, glm::mat4(1.0f), SsaoSettings {}, 64, 32, 15);
+	const std::vector<Kld::GfxOp> baseAll = writeOps(commands);
+	const std::vector<Kld::GfxOp> baseOps(
+baseAll.begin() + static_cast<std::ptrdiff_t>(baseBefore), baseAll.end());
+	const Kld::GfxOp* baseBuffer = nullptr;
+	for (const Kld::GfxOp& op : baseOps) {
+		if (op.opcode == Kld::Opcode::CreateBufferObject
+			&& op.opt.opCreateBufferObject.data != nullptr)
+			baseBuffer = &op;
+	}
+	REQUIRE(baseBuffer != nullptr);
+	const auto* baseValues = static_cast<const float*>(baseBuffer->opt.opCreateBufferObject.data);
+	CHECK(baseValues[40] == Catch::Approx(0.0f));
+}
+
 TEST_CASE("The HDR chain records an RGBA16F scene target and three resolve passes",
 		  "[postchain][lotte]")
 {

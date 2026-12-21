@@ -343,6 +343,49 @@ TEST_CASE("glTF geometry keeps its accessor metadata", "[gltf][geometry]")
 	CHECK_FALSE(indices.hasBounds);
 }
 
+TEST_CASE("EXT_mesh_gpu_instancing keeps its accessor indices on the node", "[gltf][instancing]")
+{
+const std::string document = R"json({
+  "asset": { "version": "2.0" },
+  "extensionsUsed": [ "EXT_mesh_gpu_instancing" ],
+  "accessors": [
+    { "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "componentType": 5126, "count": 3, "type": "VEC4" },
+    { "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "componentType": 5126, "count": 3, "type": "VEC3" }
+  ],
+  "meshes": [ { "primitives": [ { "attributes": { "POSITION": 3 } } ] } ],
+  "nodes": [
+    { "name": "Instanced", "mesh": 0,
+      "extensions": { "EXT_mesh_gpu_instancing": { "attributes": {
+        "TRANSLATION": 0, "ROTATION": 1, "SCALE": 2 } } } },
+    { "name": "Plain", "mesh": 0 }
+  ],
+  "scenes": [ { "nodes": [ 0, 1 ] } ]
+})json";
+const auto result = Lotte::Asset::importGltfText(document);
+REQUIRE(result.ok());
+REQUIRE(result.asset.nodes.size() == 2);
+const auto& instanced = result.asset.nodes[0];
+CHECK(instanced.instanced);
+CHECK(instanced.instancing.any());
+CHECK(instanced.instancing.translation == 0u);
+CHECK(instanced.instancing.rotation == 1u);
+CHECK(instanced.instancing.scale == 2u);
+// The accessors themselves are imported like any other: three instances, one per attribute.
+REQUIRE(result.asset.accessors.size() == 4);
+CHECK(result.asset.accessors[0].count == 3u);
+CHECK(result.asset.accessors[0].shape == Lotte::Asset::AccessorShape::Vec3);
+CHECK(result.asset.accessors[1].shape == Lotte::Asset::AccessorShape::Vec4);
+// A node without the extension carries none of it.
+const auto& plain = result.asset.nodes[1];
+CHECK_FALSE(plain.instanced);
+CHECK_FALSE(plain.instancing.any());
+CHECK(plain.instancing.translation == Lotte::Material::NoIndex);
+CHECK(plain.instancing.rotation == Lotte::Material::NoIndex);
+CHECK(plain.instancing.scale == Lotte::Material::NoIndex);
+}
+
 TEST_CASE("glTF cameras, nodes, skins, scenes and animations arrive", "[gltf][scene]")
 {
 	const auto result = Lotte::Asset::importGltfText(sampleDocument());

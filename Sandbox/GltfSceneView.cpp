@@ -153,6 +153,63 @@ std::vector<glm::vec4> readFloatAccessor(const Lotte::Asset::GltfAsset& asset,
 	return values;
 }
 
+/**
+ * @brief Reads a node's `EXT_mesh_gpu_instancing` accessors into world-space instance records.
+ * @param asset Document whose buffers were attached.
+ * @param node The document node (its @ref Lotte::Asset::GltfNode::instancing accessor indices).
+ * @param nodeWorld The node's world transform, which is already baked into the vertex buffer.
+ * @return One `Gfx::InstanceRecord` per instance, or empty when the node is not instanced.
+ *
+ * The document stores one `TRANSLATION` (vec3), `ROTATION` (vec4 xyzw quaternion) and `SCALE`
+ * (vec3) per instance; an omitted attribute is its identity value, and the instance count is the
+ * shortest present accessor. The geometry this build renders is *world space* (the builder bakes
+ * `nodeWorld` into the vertices, and node animation rebuilds them), so the instance matrix is
+ * conjugated by the node transform: `nodeWorld * local * inverse(nodeWorld)`. That leaves every
+ * other part of the pipeline - bounds, culling, the shadow draw, animation - describing the same
+ * world geometry, and the instanced shader applies the record exactly where the copies belong.
+ */
+std::vector<Lotte::Gfx::InstanceRecord> instanceRecordsOf(const Lotte::Asset::GltfAsset& asset,
+		const Lotte::Asset::GltfNode& node, const glm::mat4& nodeWorld)
+{
+	std::vector<Lotte::Gfx::InstanceRecord> records;
+	if (!node.instanced || !node.instancing.any())
+		return records;
+	const auto read = [&asset](std::uint32_t accessor) {
+		return accessor == Lotte::Material::NoIndex ? std::vector<glm::vec4>{}
+									 : readFloatAccessor(asset, accessor);
+	};
+	const std::vector<glm::vec4> translation = read(node.instancing.translation);
+	const std::vector<glm::vec4> rotation = read(node.instancing.rotation);
+	const std::vector<glm::vec4> scale = read(node.instancing.scale);
+	std::size_t count = std::numeric_limits<std::size_t>::max();
+	for (const std::vector<glm::vec4>* values : { &translation, &rotation, &scale }) {
+		if (!values->empty())
+			count = std::min(count, values->size());
+	}
+	if (count == std::numeric_limits<std::size_t>::max() || count == 0)
+		return records;
+	const glm::mat4 inverseWorld = glm::inverse(nodeWorld);
+	records.resize(count);
+	for (std::size_t index = 0; index < count; ++index) {
+		const glm::vec3 offset = translation.empty() ? glm::vec3(0.0f)
+			: glm::vec3(translation[index]);
+		glm::quat orientation(1.0f, 0.0f, 0.0f, 0.0f);
+		if (!rotation.empty()) {
+			const glm::vec4 value = rotation[index];
+			const glm::quat stored(value.w, value.x, value.y, value.z);
+			if (glm::dot(stored, stored) > 1e-12f)
+				orientation = glm::normalize(stored);
+		}
+		const glm::vec3 extent = scale.empty() ? glm::vec3(1.0f) : glm::vec3(scale[index]);
+		const glm::mat4 local = glm::translate(glm::mat4(1.0f), offset)
+			* glm::mat4_cast(orientation) * glm::scale(glm::mat4(1.0f), extent);
+
+		records[index].model = nodeWorld * local * inverseWorld;
+		records[index].tint = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+	return records;
+}
+
 /** @brief Samples a keyframe track at @p time; rotations slerp, others lerp or hold. */
 glm::vec4 sampleAnimationTrack(const std::vector<float>& times,
 	const std::vector<glm::vec4>& values, float time,
@@ -383,7 +440,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
-	bool fog)
+	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -392,6 +449,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->antialias_ = antialias;
 	view->hashedAlpha_ = hashedAlpha;
 	view->taa_ = taa;
+	view->instanced_ = instanced;
+	view->ssaoVariant_ = ssaoVariant;
 	view->proceduralMaterial_ = proceduralMaterial || proceduralTerrain;
 	view->proceduralTerrain_ = proceduralTerrain;
 	view->proceduralSize_ = std::max(16u, proceduralSize);
@@ -481,6 +540,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.bias = view->aoBias_;
 	hdrDescription.ao.worldRadius = view->aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
+	hdrDescription.ao.variant = view->ssaoVariant_;
 	hdrDescription.wboitEnabled = wboit;
 	hdrDescription.dofEnabled = dof;
 	hdrDescription.motionBlurEnabled = motionBlur;
@@ -523,6 +583,25 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	if (!view->pass_.isValid()) {
 		view->fail("the forward pass could not be created");
 		return view;
+	}
+	if (view->instanced_) {
+		// The instanced sibling (`bInstanced`): the same fragment module over
+		// `lambert_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
+		// from storage slot 1 of set 3.
+		const Lotte::Gfx::EmbeddedShader& instancedVertex =
+			Lotte::Gfx::embeddedShader("lambert_instanced.vert");
+		const Lotte::Gfx::Pipeline instancedPipeline(
+			{ Lotte::Gfx::ShaderBinary(instancedVertex.stage, instancedVertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragment.stage, fragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+		view->instancedPass_ =
+			Lotte::Gfx::ForwardPass::createInstanced(context.resources(), instancedPipeline);
+		if (!view->instancedPass_.isValid()) {
+			view->instanced_ = false;
+			Sandbox::log("Instancing: the instanced forward pass could not be created; "
+						 "bInstanced is ignored");
+		}
 	}
 
 	Lotte::Gfx::RenderTargetDescription shadowDescription;
@@ -684,8 +763,10 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->probePass_.emplace(Lotte::Gfx::ProbeUpdatePass::create(context.resources(), grid));
 		view->probesEnabled_ = view->probePass_->isValid();
 		if (view->probesEnabled_) {
-			view->pass_.setProbeBuffer(view->probePass_->probeBuffer(),
-				view->probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+			view->configureForwardPasses([&view](Lotte::Gfx::ForwardPass& pass) {
+				pass.setProbeBuffer(view->probePass_->probeBuffer(),
+					view->probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+			});
 		} else {
 			view->probePass_.reset();
 			Sandbox::log("Probes: the probe update pass could not be created; bProbes is ignored");
@@ -845,6 +926,10 @@ struct GltfSceneView::DrawItem {
 	Lotte::Gfx::MeshDrawRange range;
 	Elv::Util::Aabb bounds;
 	std::uint32_t primitive = 0;
+	/// @brief `EXT_mesh_gpu_instancing` records in world space, empty for a plain item.
+	std::vector<Lotte::Gfx::InstanceRecord> instanceRecords;
+	/// @brief The GPU copy of @ref instanceRecords, uploaded with the geometry.
+	Lotte::Gfx::InstanceBuffer instances;
 };
 
 struct GltfSceneView::MaterialTextures {
@@ -1586,11 +1671,36 @@ void GltfSceneView::buildOneUnit()
 		item.range.indexCount = submesh.indexCount;
 		item.bounds = bounds;
 		item.primitive = unit.primitive;
-		draw.items.push_back(item);
+		// `EXT_mesh_gpu_instancing`: the node becomes one instanced draw of these vertices, one
+		// `InstanceRecord` per instance of its document node. `bInstanced=0` leaves the records
+		// empty, which keeps the single node-transform draw the extension is an addition to.
+		if (instancedPass_.isValid() && unit.node < sceneNodes_.size()) {
+			const SceneNode& sceneNode = sceneNodes_[unit.node];
+			if (sceneNode.documentNode < source.asset.nodes.size()) {
+				item.instanceRecords = instanceRecordsOf(source.asset,
+					source.asset.nodes[sceneNode.documentNode], unit.world);
+			}
+		}
+		if (!item.instanceRecords.empty()) {
+			// The copies move and scale the baked geometry, so the cull box is the union of every
+			// instance's transformed box; the base node's box alone would cull a scaled copy.
+			Elv::Util::Aabb instanceBounds;
+			for (const Lotte::Gfx::InstanceRecord& record : item.instanceRecords) {
+				for (const glm::vec3& corner : bounds.corners()) {
+					instanceBounds.expandToInclude(glm::vec3(record.model
+						* glm::vec4(corner.x, corner.y, corner.z, 1.0f)));
+				}
+			}
+			if (!instanceBounds.isEmpty())
+				item.bounds = instanceBounds;
+			item.range.instanceCount = static_cast<std::uint32_t>(item.instanceRecords.size());
+		}
+		const Elv::Util::Aabb itemBounds = item.bounds;
+		draw.items.push_back(std::move(item));
 		if (unit.node < sceneNodes_.size()) {
 			SceneNode& node = sceneNodes_[unit.node];
 			node.items.push_back(SceneNode::Item{ unit.draw, draw.items.size() - 1u });
-			node.bounds.unionWith(bounds);
+			node.bounds.unionWith(itemBounds);
 		}
 	}
 }
@@ -1901,6 +2011,7 @@ void GltfSceneView::frameScene()
 		Lotte::Gfx::SsaoSettings ao = hdr_->description().ao;
 		ao.worldRadius = aoWorldRadius_;
 		ao.bias = aoBias_;
+		ao.variant = ssaoVariant_;
 		hdr_->setSsaoSettings(ao);
 	}
 	Sandbox::log("Scene '%s': bounds radius %.3f, camera %.3f units away, near %.3f far %.1f",
@@ -1932,6 +2043,19 @@ void GltfSceneView::uploadGeometry()
 		draw.geometryBytes = bytes;
 		geometryGpuBytes_ += bytes;
 		triangles_ += draw.mesh->indexCount() / 3u;
+		for (DrawItem& item : draw.items) {
+			if (item.instanceRecords.empty())
+				continue;
+			item.instances = Lotte::Gfx::InstanceBuffer::create(context_->resources(),
+				item.instanceRecords);
+			if (!item.instances.isValid()) {
+				Sandbox::log("Instancing: the instance buffer could not be created; "
+							 "the item is drawn once");
+				item.range.instanceCount = 1;
+			}
+			item.instanceRecords.clear();
+			item.instanceRecords.shrink_to_fit();
+		}
 	}
 	const Kld::HalStatus status = context_->submit();
 	if (!status.ok()) {
@@ -2362,8 +2486,10 @@ void GltfSceneView::buildClusterMap()
 	lights_.clusterGrid = glm::uvec4(0u);
 	lights_.clusterViewport = glm::fvec4(0.0f);
 	if (lights_.count.x == 0) {
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 	const float flipY = context_->resources().conventions().yDown() ? 1.0f : 0.0f;
@@ -2405,13 +2531,17 @@ void GltfSceneView::buildClusterMap()
 		lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 2u);
 		lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
 			float(clusterPass_.capacity()), flipY);
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(clusterPass_.countsBuffer(), clusterPass_.indicesBuffer());
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(clusterPass_.countsBuffer(), clusterPass_.indicesBuffer());
+		});
 		return;
 	}
 	if (!clusterMap_.isValid()) {
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 
@@ -2421,16 +2551,20 @@ void GltfSceneView::buildClusterMap()
 		// The CPU RGBA8 map only stores three indices. If any cell overflowed, drawing with
 		// that truncated list would silently cull a light; fall back to the bounded array,
 		// which evaluates every light and is conservative.
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 	const std::uint16_t mapWidth = clusterMap_.width();
 	const std::uint16_t mapHeight = clusterMap_.height();
 	std::uint8_t* pixels = clusterMap_.pixels();
 	if (pixels == nullptr || mapWidth < grid.x || mapHeight < grid.y * grid.z) {
-		pass_.setClusterTexture(0);
-		pass_.setClusterBuffers(0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setClusterTexture(0);
+			pass.setClusterBuffers(0, 0);
+		});
 		return;
 	}
 	std::fill(pixels, pixels + std::size_t(mapWidth) * mapHeight * 4u, std::uint8_t(0));
@@ -2452,8 +2586,10 @@ void GltfSceneView::buildClusterMap()
 	lights_.clusterGrid = glm::uvec4(grid.x, grid.y, grid.z, 1u);
 	lights_.clusterViewport = glm::fvec4(float(target_.width()), float(target_.height()),
 		3.0f, flipY);
-	pass_.setClusterTexture(clusterMap_.handle());
-	pass_.setClusterBuffers(0, 0);
+	configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+		pass.setClusterTexture(clusterMap_.handle());
+		pass.setClusterBuffers(0, 0);
+	});
 }
 
 void GltfSceneView::buildFrameGraph()
@@ -2535,6 +2671,7 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.ao.bias = aoBias_;
 	hdrDescription.ao.worldRadius = aoWorldRadius_;
 	hdrDescription.ao.sampleCount = 24;
+	hdrDescription.ao.variant = ssaoVariant_;
 	if (hdr_) {
 		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
@@ -2620,12 +2757,16 @@ void GltfSceneView::render()
 		: glm::fvec4(0.0f);
 	grade_.grainFrame = animFrame_++;
 	if (skyCube_.id() != 0) {
-		pass_.setEnvironmentTexture(skyCube_.id());
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setEnvironmentTexture(skyCube_.id());
+		});
 		if (environmentIbl_) {
 			// The preprocessed set (`buildEnvironmentIbl`): convoluted irradiance, the
 			// prefiltered radiance mip chain and the BRDF LUT; `x = 2` selects it and `w` is the
 			// last roughness mip (`environmentSample` maps roughness to the mip chain).
-			pass_.setEnvironmentIbl(irradianceCube_.id(), prefilteredCube_.id(), brdfLut_.id());
+			configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+				pass.setEnvironmentIbl(irradianceCube_.id(), prefilteredCube_.id(), brdfLut_.id());
+			});
 			frame_.environmentParameters = glm::fvec4(2.0f, environmentIntensity_, 0.0f,
 				float(environmentMips_ - 1u));
 		} else {
@@ -2635,8 +2776,10 @@ void GltfSceneView::render()
 			frame_.environmentParameters = glm::fvec4(1.0f, environmentIntensity_, 6.0f, 9.0f);
 		}
 	} else {
-		pass_.setEnvironmentTexture(0);
-		pass_.setEnvironmentIbl(0, 0, 0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) {
+			pass.setEnvironmentTexture(0);
+			pass.setEnvironmentIbl(0, 0, 0);
+		});
 		frame_.environmentParameters = glm::fvec4(0.0f, 1.0f, 6.0f, 9.0f);
 	}
 	if (probesEnabled_ && probePass_) {
@@ -2681,19 +2824,23 @@ void GltfSceneView::render()
 	frame_.shadowCascadeSplits.w = cascades.size() > 1 ? 0.1f : 0.0f;
 	if (spotShadowMap_.isValid() && spotLightIndex_ != Lotte::Material::NoIndex) {
 		spotShadowMap_.applyTo(frame_, spotLightIndex_);
-		pass_.setSpotShadowTexture(spotShadowTarget_.isValid()
-			? spotShadowTarget_.depthImage().id() : Kld::HandleId{ 0 });
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setSpotShadowTexture(spotShadowTarget_.isValid()
+				? spotShadowTarget_.depthImage().id() : Kld::HandleId{ 0 });
+		});
 	} else {
 		frame_.spotShadowParameters = glm::fvec4(0.0f);
-		pass_.setSpotShadowTexture(0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) { pass.setSpotShadowTexture(0); });
 	}
 	if (pointShadowMap_.isValid() && pointLightIndex_ != Lotte::Material::NoIndex) {
 		pointShadowMap_.applyTo(frame_, pointLightIndex_);
-		pass_.setPointShadowAtlas(pointShadowAtlas_.isValid()
-			? pointShadowAtlas_.depthImage().id() : Kld::HandleId{ 0 });
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setPointShadowAtlas(pointShadowAtlas_.isValid()
+				? pointShadowAtlas_.depthImage().id() : Kld::HandleId{ 0 });
+		});
 	} else {
 		frame_.pointShadowParameters = glm::fvec4(0.0f);
-		pass_.setPointShadowAtlas(0);
+		configureForwardPasses([](Lotte::Gfx::ForwardPass& pass) { pass.setPointShadowAtlas(0); });
 	}
 
 	// A render pass is a state change, not a stack. The host restores depth/blend for the GUI after
@@ -2953,7 +3100,7 @@ void GltfSceneView::render()
 	}
 
 	// Upload the punctual-light block once per frame; the pass binds it for every draw.
-	pass_.setLights(lights_);
+	configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) { pass.setLights(lights_); });
 
 	std::uint32_t drawnItems = 0;
 	const auto drawReference = [&](std::size_t drawIndex, std::size_t itemIndex) {
@@ -3006,7 +3153,14 @@ void GltfSceneView::render()
 			surface.surfaceParameters.y = 1.0f;
 			surface.surfaceParameters.z = 1.0f;
 		}
-		pass_.setMaterialSurface(draw.materialSurface);
+		// An item with `EXT_mesh_gpu_instancing` records is drawn through `instancedPass_`, one
+		// instance per record; every other item goes through the world-space pass. Both carry
+		// the same material surface.
+		const bool instancedItem = instancedPass_.isValid() && item.instances.isValid();
+		if (instancedItem)
+			instancedPass_.setMaterialSurface(draw.materialSurface);
+		else
+			pass_.setMaterialSurface(draw.materialSurface);
 		renderStateCache_.record(commands, draw.state,
 			context_->resources().conventions().frontFace(
 				Kld::FrontFace::CounterClockwise));
@@ -3021,8 +3175,14 @@ void GltfSceneView::render()
 		const Lotte::Gfx::RenderTarget& drawTarget = draw.transmissive
 			&& hdr_->transmissionSurfaceTarget().isValid()
 			? hdr_->transmissionSurfaceTarget() : hdr_->sceneTarget();
-		pass_.record(drawTarget, frame_, surface, mesh, item.range,
-			shadowMaps, textures, options);
+		if (instancedItem) {
+			instancedPass_.setInstanceBuffer(item.instances.handle(), item.instances.count());
+			instancedPass_.record(drawTarget, frame_, surface, mesh, item.range,
+				shadowMaps, textures, options);
+		} else {
+			pass_.record(drawTarget, frame_, surface, mesh, item.range,
+				shadowMaps, textures, options);
+		}
 		++drawnItems;
 	};
 	struct VisibleRef {

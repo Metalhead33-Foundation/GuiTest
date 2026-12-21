@@ -172,6 +172,17 @@ Pipeline skinnedPipeline(const VertexLayout& layout)
 					layout.attributes(), layout.stride());
 }
 
+/// @brief The instanced vertex module over the standard GGX fragment module.
+Pipeline instancedPipeline(const VertexLayout& layout)
+{
+	const Lotte::Gfx::EmbeddedShader& vertex =
+		Lotte::Gfx::embeddedShader("lambert_instanced.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
 
 } // namespace
 
@@ -366,8 +377,9 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
-		// The palette fallback, cluster counts, cluster indices and the probe grid are storage
-		// buffers in set 3.
+		// The palette fallback, the identity instance-record fallback, cluster counts, cluster
+		// indices and the probe grid are storage buffers in set 3.
+		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
 		Kld::Opcode::BindStorageBuffer,
@@ -549,6 +561,117 @@ TEST_CASE("A skinned pass uploads the palette and binds it before the draw", "[f
 	CHECK(storage.buffer == palette.bufferHandle());
 	CHECK(storage.size == palette.sizeBytes());
 	CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+}
+
+TEST_CASE("An instanced pass binds the instance records and draws one instance per record",
+  "[forwardpass][instancing]")
+{
+CommandBuffer commands;
+ResourceFactory factory(commands);
+const VertexLayout layout = quadLayout();
+const MeshData mesh = quad();
+const UploadedMesh uploaded = uploadMesh(commands, mesh);
+const MeshView view = uploaded.view(mesh);
+const MeshDrawRange range = drawRangesOf(mesh).front();
+const RenderTarget target = smallTarget(factory);
+
+ForwardPass pass = ForwardPass::createInstanced(factory, instancedPipeline(layout));
+REQUIRE(pass.isValid());
+CHECK(pass.instanced());
+
+// Slot 1 of set 3 is the per-instance record stream: five `float4`s per instance, read by the
+// vertex stage and declared for every pipeline the pass creates.
+{
+const std::vector<Kld::GfxOp> created = writeOps(commands);
+const std::size_t create = findOp(created, Kld::Opcode::CreatePipeline);
+REQUIRE(create < created.size());
+const Kld::PipelineBindingLayout* binding =
+created[create].opt.opCreatePipeline.bindingLayout;
+REQUIRE(binding != nullptr);
+REQUIRE(binding->storageBufferCount == 5);
+const Kld::StorageBufferBindingLayout* instances = nullptr;
+for (std::uint32_t index = 0; index < binding->storageBufferCount; ++index) {
+if (binding->storageBuffers[index].slot == 1u)
+instances = &binding->storageBuffers[index];
+}
+REQUIRE(instances != nullptr);
+CHECK(instances->stages == Kld::ShaderStage::Vertex);
+CHECK(instances->access == Kld::StorageAccess::ReadOnly);
+CHECK(instances->size
+  == std::uint32_t(sizeof(glm::fvec4) * InstanceTexels * ForwardPassInstanceLimit));
+}
+
+// An instanced pass has no records to read until the caller uploads them, and it refuses a
+// draw that would index past the upload.
+CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+ view, range));
+const std::vector<InstanceRecord> records(3);
+const InstanceBuffer instances = InstanceBuffer::create(factory, records);
+REQUIRE(instances.isValid());
+REQUIRE(instances.count() == 3u);
+pass.setInstanceBuffer(instances.handle(), instances.count());
+CHECK(pass.instanceBuffer() == instances.handle());
+CHECK(pass.instanceCount() == 3u);
+MeshDrawRange tooMany = range;
+tooMany.instanceCount = 4;
+CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+ view, tooMany));
+
+MeshDrawRange instancedRange = range;
+instancedRange.instanceCount = 3;
+pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view,
+instancedRange);
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+const std::size_t passBegin = findOp(ops, Kld::Opcode::BeginRenderPass);
+const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTrianglesInstanced);
+REQUIRE(passBegin < ops.size());
+REQUIRE(draw < ops.size());
+CHECK(passBegin < draw);
+// An instanced pass never emits the plain draw opcode.
+CHECK(findOp(ops, Kld::Opcode::DrawIndexedTriangles) == ops.size());
+
+bool boundInstances = false;
+for (std::size_t at = passBegin; at < draw; ++at) {
+if (ops[at].opcode != Kld::Opcode::BindStorageBuffer)
+continue;
+const Kld::OpBindStorageBuffer& storage = ops[at].opt.opBindStorageBuffer;
+if (storage.slot != 1u)
+continue;
+boundInstances = true;
+CHECK(storage.buffer == instances.handle());
+CHECK(storage.size == std::uint32_t(sizeof(glm::fvec4) * InstanceTexels * 3u));
+CHECK(storage.access == Kld::StorageAccess::ReadOnly);
+}
+CHECK(boundInstances);
+const Kld::OpDrawIndexedTrianglesInstanced& instancedDraw =
+ops[draw].opt.opDrawIndexedTrianglesInstanced;
+CHECK(instancedDraw.instanceCount == 3u);
+CHECK(instancedDraw.firstInstance == 0u);
+CHECK(instancedDraw.indexCount == range.indexCount);
+CHECK(instancedDraw.vertexOffset == range.vertexOffset);
+}
+
+TEST_CASE("The world-space forward pass refuses an instanced range", "[forwardpass][instancing]")
+{
+CommandBuffer commands;
+ResourceFactory factory(commands);
+const VertexLayout layout = quadLayout();
+const MeshData mesh = quad();
+const UploadedMesh uploaded = uploadMesh(commands, mesh);
+const MeshView view = uploaded.view(mesh);
+MeshDrawRange range = drawRangesOf(mesh).front();
+range.instanceCount = 2;
+ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+REQUIRE(pass.isValid());
+CHECK_FALSE(pass.instanced());
+const RenderTarget target = smallTarget(factory);
+CHECK_THROWS(pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+ view, range));
+range.instanceCount = 1;
+pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {}, view, range);
+const std::vector<Kld::GfxOp> ops = writeOps(commands);
+CHECK(findOp(ops, Kld::Opcode::DrawIndexedTriangles) < ops.size());
+CHECK(findOp(ops, Kld::Opcode::DrawIndexedTrianglesInstanced) == ops.size());
 }
 
 TEST_CASE("The probe grid is bound at storage slot 5 and the constant ambient is the fallback",

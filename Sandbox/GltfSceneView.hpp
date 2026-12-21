@@ -28,6 +28,7 @@
 #include <Lotte/Asset/LteGltfIO.hpp>
 #include <Lotte/Asset/LteGpuAssetStreamer.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteClusterPass.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
@@ -63,6 +64,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Elv {
@@ -170,6 +172,12 @@ public:
 	 *        world-space grid per frame and the forward shader samples it for its ambient term
 	 *        (storage-buffer slot 5, bound through `ForwardPass::setProbeBuffer`).
 	 * @param fog Enable the bounded froxel-fog composite (`bFog`) in `HdrChainDescription::fog`.
+	 * @param instanced Honour `EXT_mesh_gpu_instancing` (`bInstanced`): a node whose document node
+	 *        carries the extension is drawn through the instanced forward pass with one
+	 *        `InstanceBuffer` record per instance, instead of once at the node's own transform.
+	 *        Off, the extension is ignored and the node is drawn once - the A/B for a capture.
+	 * @param ssaoVariant Which SSAO estimator the AO stage runs (`uSsaoVariant`): the default
+	 *        golden-angle spiral, or the HBAO/SAO/GTAO horizon variants (`SsaoVariant`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -181,7 +189,8 @@ public:
 		const Lotte::Procedural::ProceduralMaterialParams& proceduralParams = {},
 		bool proceduralTerrain = false, bool wboit = false, bool dof = false,
 		bool grass = false, bool water = false, bool motionBlur = false, bool probes = false,
-		bool fog = false);
+		bool fog = false, bool instanced = false,
+		Lotte::Gfx::SsaoVariant ssaoVariant = Lotte::Gfx::SsaoVariant::DepthDifference);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -240,6 +249,16 @@ private:
 	struct AnimationChannelRuntime;
 	struct AnimationClipRuntime;
 	struct MaterialAnimationRuntime;
+	/**
+	 * @brief Applies one forward-pass setting to the world-space pass and, when instancing is on,
+	 *        to the instanced pass as well, so both describe the same frame.
+	 */
+	template <typename Applicator> void configureForwardPasses(Applicator&& apply)
+	{
+		apply(pass_);
+		if (instancedPass_.isValid())
+			apply(instancedPass_);
+	}
 	/** @brief One runtime scene node: the glTF hierarchy plus the primitives it owns. */
 	struct SceneNode {
 		std::string name;
@@ -271,6 +290,11 @@ private:
 	std::uint32_t animFrame_ = 0u;
 	Lotte::Gfx::LinearFrameGraph frameGraph_;
 	Lotte::Gfx::ForwardPass pass_;
+	/// @brief The instanced sibling of @ref pass_ (`bInstanced`); invalid when the stage is off.
+	Lotte::Gfx::ForwardPass instancedPass_;
+	bool instanced_ = false;
+	/// @brief The SSAO estimator every `HdrChain` (re)creation hands to `SsaoSettings::variant`.
+	Lotte::Gfx::SsaoVariant ssaoVariant_ = Lotte::Gfx::SsaoVariant::DepthDifference;
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;

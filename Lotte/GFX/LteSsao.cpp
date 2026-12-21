@@ -22,6 +22,9 @@ struct SsaoPass::Uniforms {
 	glm::fvec4 parameters { 160.0f, 2.0f, 0.02f, 24.0f };
 	/// x/y one source texel, z y-flip, w world-space falloff radius.
 	glm::fvec4 texelSize { 0.0f, 0.0f, 0.0f, 2.0f };
+	/// x variant index (0 depth difference, 1 HBAO, 2 SAO, 3 GTAO), y directions,
+	/// z radii per direction, w reserved.
+	glm::fvec4 variantInfo { 0.0f, 8.0f, 2.0f, 0.0f };
 };
 
 namespace {
@@ -42,7 +45,7 @@ struct Layout {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 160, Kld::ShaderStage::Compute },
+		Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::StorageImageBindingLayout, 1> images { {
 		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
@@ -92,8 +95,8 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	const SsaoSettings& settings, std::uint16_t width, std::uint16_t height,
 	Kld::HandleId destination)
 {
-	static_assert(sizeof(Uniforms) == 160,
-				  "SsaoPass uniforms must stay a 160-byte std140 block");
+	static_assert(sizeof(Uniforms) == 176,
+				  "SsaoPass uniforms must stay a 176-byte std140 block");
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("SsaoPass: the pass is invalid");
 	}
@@ -106,6 +109,21 @@ void SsaoPass::record(Kld::HandleId sceneColor, Kld::HandleId sceneDepth,
 	uniformData_->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
 		height > 0 ? 1.0f / float(height) : 0.0f,
 		conventions_.yDown() ? 0.0f : 1.0f, std::max(settings.worldRadius, 0.01f));
+	// The variant's direction/ring counts are the CPU reference's (`SsaoDetail::horizonEstimate`):
+	// HBAO 8x2, SAO 6x3, GTAO 6x4; the base spiral ignores the field.
+	switch (settings.variant) {
+	case SsaoVariant::Hbao:
+		uniformData_->variantInfo = glm::fvec4(1.0f, 8.0f, 2.0f, 0.0f);
+		break;
+	case SsaoVariant::Sao:
+		uniformData_->variantInfo = glm::fvec4(2.0f, 6.0f, 3.0f, 0.0f);
+		break;
+	case SsaoVariant::Gtao:
+		uniformData_->variantInfo = glm::fvec4(3.0f, 6.0f, 4.0f, 0.0f);
+		break;
+	case SsaoVariant::DepthDifference:
+		break;
+	}
 	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 	CommandBuffer& commands = factory_->commands();

@@ -1951,6 +1951,16 @@ bool GameSystem::startScene(const std::string& sceneName)
 		const bool motionBlur = config.getBool("Graphics", "bMotionBlur", false);
 		const bool probes = config.getBool("Graphics", "bProbes", false);
 		const bool fog = config.getBool("Graphics", "bFog", false);
+		// `EXT_mesh_gpu_instancing` is honoured by default; `bInstanced=0` draws a node once at
+		// its own transform, which is the A/B for a capture.
+		const bool instanced = config.getBool("Graphics", "bInstanced", true);
+		// `uSsaoVariant`: 0 the default spiral, 1 HBAO, 2 SAO, 3 GTAO (`SsaoVariant`).
+		const std::uint32_t ssaoVariantValue = config.getUInteger("Graphics", "uSsaoVariant", 0);
+		const Lotte::Gfx::SsaoVariant ssaoVariant =
+			ssaoVariantValue == 1 ? Lotte::Gfx::SsaoVariant::Hbao
+			: ssaoVariantValue == 2 ? Lotte::Gfx::SsaoVariant::Sao
+			: ssaoVariantValue == 3 ? Lotte::Gfx::SsaoVariant::Gtao
+			: Lotte::Gfx::SsaoVariant::DepthDifference;
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -1973,7 +1983,8 @@ bool GameSystem::startScene(const std::string& sceneName)
 		sceneView = Sandbox::GltfSceneView::create(*kaldi, iosys,
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
-			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog);
+			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
+			ssaoVariant);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

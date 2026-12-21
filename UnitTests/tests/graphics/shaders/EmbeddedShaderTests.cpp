@@ -55,9 +55,11 @@ constexpr RequiredModule requiredModules[] = {
 	{ "gui.textured.frag", Kld::ShaderStage::Fragment },
 	{ "text.vert", Kld::ShaderStage::Vertex },
 	{ "text.frag", Kld::ShaderStage::Fragment },
-	// The Lambert surface pass and its skinned variant, plus the shadow depth-only pass.
+	// The Lambert surface pass, its hard-skinned and instanced vertex variants, and the shadow
+	// depth-only pass.
 	{ "lambert.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_skinned.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_instanced.vert", Kld::ShaderStage::Vertex },
 	{ "lambert.frag", Kld::ShaderStage::Fragment },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
 	{ "shadow.frag", Kld::ShaderStage::Fragment },

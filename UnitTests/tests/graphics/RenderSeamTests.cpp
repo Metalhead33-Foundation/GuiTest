@@ -271,6 +271,18 @@ TEST_CASE("SSAO is one on a flat plane and darker next to a step", "[screenspace
 	CHECK(computeSaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
 	CHECK(computeGtaoOcclusion(plane, 16, 16, settings) == Catch::Approx(1.0f));
 	CHECK(computeGtaoOcclusion(stepped, 41, 32, settings) < 1.0f);
+
+	// The settings default to the spiral, and the dispatcher routes each variant to its own
+	// reference - the shader's `variantInfo.x` mirrors that table.
+	CHECK(settings.variant == SsaoVariant::DepthDifference);
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::DepthDifference)
+		  == Catch::Approx(computeOcclusion(stepped, 41, 32, settings)));
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::Hbao)
+		  == Catch::Approx(computeHbaoOcclusion(stepped, 41, 32, settings)));
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::Sao)
+		  == Catch::Approx(computeSaoOcclusion(stepped, 41, 32, settings)));
+	CHECK(computeSsaoVariant(stepped, 41, 32, settings, SsaoVariant::Gtao)
+		  == Catch::Approx(computeGtaoOcclusion(stepped, 41, 32, settings)));
 }
 
 TEST_CASE("The circle of confusion is zero at focus and clamped at infinity", "[screenspace][dof]")

@@ -376,7 +376,9 @@ ordered-dither table before the RGBA8 write. The demo also feeds one warm rectan
 the first point light's six-face cube shadow through the forward pass. Every other sample-asset
 scene is auto-framed from its bounds, scales the SSAO world radius/bias to its size, uses the
 generic sun/sky/exposure balance and one directional shadow cascade instead of Sponza's three.
-The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048).
+The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048), and
+`uSsaoVariant` picks the SSAO estimator (0 the golden-angle spiral, 1 HBAO, 2 SAO, 3 GTAO) for
+every `HdrChain` the view creates (`SsaoSettings::variant`).
 Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
 back-to-front, so they blend over what is already drawn instead of being overwritten by the
 opaque bed behind them. Shadow visibility uses a bilinear-weighted 2x2 PCF footprint (direction
@@ -915,6 +917,16 @@ opened directly by the font loader.
   forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)
   samples it trilinearly for the diffuse ambient term instead of the constant `ambient` (or the
   sky cube's diffuse sample). Capture with `Sandbox/scripts/gpu-probes.json`.
+- `bInstanced` (default `true`) honours `EXT_mesh_gpu_instancing`: a node whose document node
+  carries the extension (`GltfNode::instancing`) is built once and drawn through
+  `ForwardPass::createInstanced` (`lambert_instanced.vert.hlsl`) with one `InstanceRecord` per
+  instance (`TRANSLATION`/`ROTATION`/`SCALE` read through `readFloatAccessor`). The records are
+  world-space conjugates of the node transform, because the vertex buffer is baked in world space
+  like every other Sandbox draw; the item's cull box is the union of every transformed instance
+  box. `bInstanced=0` ignores the extension and draws the node once at its own transform - the
+  A/B for `Sandbox/scripts/gpu-instancing.json` `sScene=SimpleInstancing` (125 instances).
+  The shadow cascades still draw the node's own transform once (the shadow stage has no instanced
+  vertex module yet).
 - `bGrass` (default `false`) adds the chunked grass field (`GrassScatterPass` + `GrassDraw`):
   a 64 x 64 procedural field, the chunk cull, the vote/compact passes and one indexed-indirect
   draw per LOD, plus the depth-only `recordShadow` into the directional cascades. Capture with

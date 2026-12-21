@@ -2,6 +2,17 @@
 // reads the forward pass's geometric-normal G-buffer attachment and runs a hemisphere test over a
 // short spiral of neighbours. The output is the AO-modulated linear scene colour.
 //
+// `variantInfo.x` selects the estimator (`SsaoSettings::variant`, `SsaoVariant`):
+//   0  the golden-angle spiral (`Material::computeOcclusion`, the default)
+//   1  HBAO - horizon estimate weighted by the screen-plane orientation: max(0, dot(n, axis) + 0.5)
+//   2  SAO  - the same horizon estimate with the (1 - t)^2 radius falloff
+//   3  GTAO - the same with (1 - t) * (0.5 + 0.5 * |axis.x|), the cosine weight
+// The variants mirror `SsaoDetail::horizonEstimate`'s direction/ring structure (`variantInfo.y`
+// directions, `variantInfo.z` rings) and differ in the weight a sample gets. The separation stays
+// WORLD space, like the spiral: the CPU reference's normalized-depth bias is unusable at this
+// pass's near/far ratio. `screenNormal` is the view-space direction of the geometric normal
+// (the clip-space image of the normal, whose xy is the screen-plane normal).
+//
 // The occlusion test is deliberately in WORLD space, not normalized-depth space: the camera far
 // plane is 16384 and the near plane is 0.1, so a fixed NDC bias like 0.002 rejects neighbours up
 // to metres away. Distance and bias are both world units here; only the spiral itself is measured
@@ -17,6 +28,7 @@
     column_major float4x4 viewProjection;
     float4 parameters; // x maximum pixel radius, y strength, z world bias, w sample count
     float4 texelSize;  // x/y one texel, z y-flip, w world-space radius
+    float4 variantInfo; // x variant, y directions, z rings per direction, w reserved
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
@@ -81,37 +93,95 @@ void main(uint3 dispatchId : SV_DispatchThreadID) {
     const float projectedRadius = worldRadius * 0.5 * resolutionY *
         abs(viewProjection[1][1]) / centreW;
     const float pixelRadius = clamp(projectedRadius, 1.0, max(parameters.x, 1.0));
-    float occlusion = 0.0;
-    [loop] for (uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
-        const float2 offset = offsets[sampleIndex] * texelSize.xy * pixelRadius;
-        const float2 neighbourTopLeft = topLeftUv + offset;
-        if (any(neighbourTopLeft < float2(0.0, 0.0)) || any(neighbourTopLeft > float2(1.0, 1.0))) {
-            continue;
+    float ao = 1.0;
+    if (variantInfo.x < 0.5) {
+        // The default estimator: the golden-angle spiral (`Material::computeOcclusion`).
+        float occlusion = 0.0;
+        [loop] for (uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+            const float2 offset = offsets[sampleIndex] * texelSize.xy * pixelRadius;
+            const float2 neighbourTopLeft = topLeftUv + offset;
+            if (any(neighbourTopLeft < float2(0.0, 0.0)) || any(neighbourTopLeft > float2(1.0, 1.0))) {
+                continue;
+            }
+            const float2 neighbourSampleUv = texelSize.z > 0.5
+                ? float2(neighbourTopLeft.x, 1.0 - neighbourTopLeft.y) : neighbourTopLeft;
+            const float neighbourDepth = sceneDepth.SampleLevel(aoSampler, neighbourSampleUv, 0);
+            if (neighbourDepth >= 0.999999) {
+                continue;
+            }
+            const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
+            const float3 toNeighbour = neighbourWorld - centreWorld;
+            const float distance = length(toNeighbour);
+            if (distance <= bias || distance >= worldRadius) {
+                continue;
+            }
+            // Normal-oriented hemisphere test: an occluder has to sit in front of the tangent plane
+            // (the same side as the surface normal). Depth-only AO darkened flat walls and columns
+            // where a grazing neighbour was on the wrong side of the plane; the G-buffer normal
+            // removes that halo and keeps the contact shadow only where geometry actually covers it.
+            const float hemisphere = dot(centreNormal, toNeighbour / max(distance, 1e-5));
+            if (hemisphere <= 0.0) {
+                continue;
+            }
+            const float falloff = saturate(1.0 - distance / worldRadius);
+            occlusion += saturate(hemisphere) * falloff;
         }
-        const float2 neighbourSampleUv = texelSize.z > 0.5
-            ? float2(neighbourTopLeft.x, 1.0 - neighbourTopLeft.y) : neighbourTopLeft;
-        const float neighbourDepth = sceneDepth.SampleLevel(aoSampler, neighbourSampleUv, 0);
-        if (neighbourDepth >= 0.999999) {
-            continue;
+        ao = saturate(1.0 - parameters.y * occlusion / float(sampleCount));
+    } else {
+        // The horizon estimator (`SsaoDetail::horizonEstimate`, in world space): `variantInfo.y`
+        // directions of `variantInfo.z` rings each, weighted by the selected variant.
+        const uint directions = uint(clamp(variantInfo.y, 1.0, 8.0));
+        const uint rings = uint(clamp(variantInfo.z, 1.0, 4.0));
+        // The clip-space image of the geometric normal has the screen-plane normal in its xy:
+        // HBAO weighs each sample axis against that direction.
+        const float3 clipNormal = mul(viewProjection, float4(centreNormal, 0.0)).xyz;
+        const float2 rawScreenNormal = float2(clipNormal.x, clipNormal.y);
+        const float2 screenNormal = dot(rawScreenNormal, rawScreenNormal) > 1e-12
+            ? normalize(rawScreenNormal) : float2(1.0, 0.0);
+        float occlusion = 0.0;
+        float weightSum = 0.0;
+        [loop] for (uint direction = 0; direction < directions; ++direction) {
+            const float angle = float(direction) * 6.283185307179586 / float(directions);
+            const float2 axis = float2(cos(angle), sin(angle));
+            [loop] for (uint ring = 1; ring <= rings; ++ring) {
+                const float t = float(ring) / float(rings);
+                const float2 offset = axis * (t * pixelRadius) * texelSize.xy;
+                const float2 neighbourTopLeft = topLeftUv + offset;
+                if (any(neighbourTopLeft < float2(0.0, 0.0))
+                    || any(neighbourTopLeft > float2(1.0, 1.0))) {
+                    continue;
+                }
+                const float2 neighbourSampleUv = texelSize.z > 0.5
+                    ? float2(neighbourTopLeft.x, 1.0 - neighbourTopLeft.y) : neighbourTopLeft;
+                const float neighbourDepth = sceneDepth.SampleLevel(aoSampler, neighbourSampleUv, 0);
+                if (neighbourDepth >= 0.999999) {
+                    continue;
+                }
+                const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
+                const float3 toNeighbour = neighbourWorld - centreWorld;
+                const float distance = length(toNeighbour);
+                if (distance <= bias || distance >= worldRadius) {
+                    continue;
+                }
+                const float hemisphere = dot(centreNormal, toNeighbour / max(distance, 1e-5));
+                if (hemisphere <= 0.0) {
+                    continue;
+                }
+                float weight = 1.0;
+                if (variantInfo.x < 1.5) {
+                    weight = max(0.0, dot(screenNormal, axis) + 0.5);
+                } else if (variantInfo.x < 2.5) {
+                    weight = (1.0 - t) * (1.0 - t);
+                } else {
+                    weight = max(0.0, 1.0 - t) * (0.5 + 0.5 * abs(axis.x));
+                }
+                const float separation = saturate(1.0 - distance / worldRadius);
+                occlusion += saturate(hemisphere) * separation * weight;
+                weightSum += weight;
+            }
         }
-        const float3 neighbourWorld = worldAt(neighbourTopLeft, neighbourDepth);
-        const float3 toNeighbour = neighbourWorld - centreWorld;
-        const float distance = length(toNeighbour);
-        if (distance <= bias || distance >= worldRadius) {
-            continue;
-        }
-        // Normal-oriented hemisphere test: an occluder has to sit in front of the tangent plane
-        // (the same side as the surface normal). Depth-only AO darkened flat walls and columns
-        // where a grazing neighbour was on the wrong side of the plane; the G-buffer normal
-        // removes that halo and keeps the contact shadow only where geometry actually covers it.
-        const float hemisphere = dot(centreNormal, toNeighbour / max(distance, 1e-5));
-        if (hemisphere <= 0.0) {
-            continue;
-        }
-        const float falloff = saturate(1.0 - distance / worldRadius);
-        occlusion += saturate(hemisphere) * falloff;
+        ao = saturate(1.0 - parameters.y * occlusion / max(weightSum, 1.0));
     }
-    const float ao = saturate(1.0 - parameters.y * occlusion / float(sampleCount));
     const float3 colour = sceneColour.SampleLevel(aoSampler, sampleUv, 0).rgb;
     const float3 ambient = sceneAmbient.SampleLevel(aoSampler, sampleUv, 0).rgb;
     const float3 direct = max(colour - ambient, 0.0);

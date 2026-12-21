@@ -196,16 +196,23 @@ struct ForwardPass::Layout {
 	 * from; the actual bind uses the uploaded palette's full byte size.
 	 */
 	/**
-	 * @brief The declared storage blocks: the optional joint palette at slot 0, and the GPU
-	 * cluster counts/indices at slots 2 and 4.
+	 * @brief The declared storage blocks: the optional joint palette at slot 0, the per-instance
+	 * records at slot 1, and the GPU cluster counts/indices at slots 2 and 4.
 	 *
 	 * The cluster descriptors are always declared so one pipeline serves both the CPU-map and the
-	 * compute-list paths. A non-skinned pass binds a 1-word palette fallback at slot 0, which costs
-	 * one descriptor and no branch in the shader.
+	 * compute-list paths. A non-skinned pass binds a 1-word palette fallback at slot 0 and a
+	 * non-instanced pass an identity record fallback at slot 1, which costs one descriptor each
+	 * and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 4> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 5> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
+		// The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per record,
+		// read by the vertex stage at `SV_InstanceID` (`lambert_instanced.vert.hlsl`).
+		Kld::StorageBufferBindingLayout { 1,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels
+									   * ForwardPassInstanceLimit),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		Kld::StorageBufferBindingLayout { 2,
 			static_cast<std::uint32_t>(sizeof(std::uint32_t) * 16u * 8u * 24u),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
@@ -291,6 +298,18 @@ ForwardPass& ForwardPass::operator=(ForwardPass&&) noexcept = default;
 ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 				GraphicsPipelineCache* cache)
 {
+	return build(factory, pipeline, skinned, false, cache);
+}
+
+ForwardPass ForwardPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+									   GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, false, true, cache);
+}
+
+ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+								bool instanced, GraphicsPipelineCache* cache)
+{
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ForwardPass: the pipeline has no shader binary");
 	}
@@ -299,6 +318,7 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
+	pass.instanced_ = instanced;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
@@ -367,6 +387,17 @@ ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeli
 		Kld::BUFFER_USAGE_STORAGE);
 	pass.paletteFallback_ = factory.createBuffer(
 		static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
+	// One identity `InstanceRecord` in its texel form keeps the slot-1 binding valid for a pass
+	// that never declares the instanced vertex module.
+	{
+		const InstanceRecord identity {};
+		pass.instanceFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(
+			instanceTexels(std::span<const InstanceRecord>(&identity, 1)));
+		pass.instanceFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+			Kld::BUFFER_USAGE_STORAGE, pass.instanceFallbackData_->data(),
+			pass.instanceFallbackData_);
+	}
 	// A zeroed probe grid keeps the slot-5 binding valid for callers that set no probe buffer;
 	// the shader's `probeBoundsMin.w`/`probeCounts.x` gate keeps the constant ambient term active.
 	pass.probeFallbackData_ = std::make_shared<std::vector<glm::fvec4>>(ForwardPassProbeLimit,
@@ -576,6 +607,15 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	if (palette != nullptr && !palette->isValid()) {
 		throw std::logic_error("ForwardPass: the skin palette has no storage buffer");
 	}
+	if (instanced_ && instanceBuffer_ == 0) {
+		throw std::logic_error("ForwardPass: the instanced pipeline has no instance buffer");
+	}
+	if (instanced_ && range.instanceCount > instanceCount_) {
+		throw std::logic_error("ForwardPass: the draw asks for more instances than were uploaded");
+	}
+	if (!instanced_ && range.instanceCount > 1) {
+		throw std::logic_error("ForwardPass: the pipeline was not created for instancing");
+	}
 	if (!mesh.isValid() || range.indexCount == 0) {
 		// Nothing to draw: opening a pass that would clear the target is a different decision from
 		// drawing zero triangles, and it belongs to the caller.
@@ -759,6 +799,14 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 												   static_cast<std::uint32_t>(sizeof(glm::mat4)),
 												   Kld::StorageAccess::ReadOnly } } });
 	}
+	commands.push({ Kld::Opcode::BindStorageBuffer,
+					{ .opBindStorageBuffer = { 1,
+										instanced_ ? instanceBuffer_ : instanceFallback_.id(), 0,
+										instanced_
+											? static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels
+																		  * instanceCount_)
+											: static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+										Kld::StorageAccess::ReadOnly } } });
 	const Kld::HandleId clusterCounts =
 		clusterCounts_ != 0 ? clusterCounts_ : clusterCountsFallback_.id();
 	const Kld::HandleId clusterIndices =
@@ -780,7 +828,12 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 															   : static_cast<std::uint32_t>(
 																	 sizeof(glm::fvec4) * ForwardPassProbeLimit),
 												Kld::StorageAccess::ReadOnly } } });
-	Lotte::Gfx::recordDraw(commands, mesh, range);
+	if (instanced_) {
+		// `recordDrawInstanced` takes the count from `range.instanceCount`, validated above.
+		recordDrawInstanced(commands, mesh, range, 0);
+	} else {
+		Lotte::Gfx::recordDraw(commands, mesh, range);
+	}
 	// `pass` records `EndRenderPass` here, after the draw and before the caller's next command.
 }
 

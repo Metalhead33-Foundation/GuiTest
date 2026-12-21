@@ -49,6 +49,26 @@
  *    `DirectionalShadowMap::applyTo(FrameUniforms&)`. The CPU reference for the same lookup is
  *    `DirectionalShadowMap::visibility`, and `[shadow]` pins the two against each other.
  *
+ * @section lte_forward_pass_instancing The instanced variant
+ *
+ * `createInstanced` builds the same pass around `lambert_instanced.vert.hlsl` instead of
+ * `lambert.vert.hlsl`: the vertex module reads one `Gfx::InstanceRecord` per `SV_InstanceID` from
+ * the read-only storage buffer at slot 1 of set 3 (the slot beside `palette`'s slot 0 and the
+ * cluster lists' slots 2/4), applies its model matrix to the *local* vertex position, its cofactor
+ * to the normal and tangent and its tint to the vertex colour, and the floating origin is added
+ * after the transform - the same order `lambert_skinned.vert.hlsl` applies a palette in. The
+ * fragment module is the unchanged `lambert.frag`, so every material feature the world-space pass
+ * has (textures, shadows, clusters, the BRDF ladder) is the same code for an instance.
+ *
+ * The layout declares slot 1 for every pipeline, like the palette at slot 0: a non-instanced pass
+ * binds a one-record identity fallback, so the descriptor is valid and the vertex shader never
+ * reads it. An instanced pass takes the caller's `InstanceBuffer::handle()` through
+ * @ref Lotte::Gfx::ForwardPass::setInstanceBuffer and refuses a draw whose
+ * `MeshDrawRange::instanceCount` exceeds the uploaded count, rather than reading past the
+ * buffer. The draw itself is
+ * `Gfx::recordDrawInstanced` (`GFX/LteMesh.hpp`) - the same op-stream vocabulary, one
+ * `instanceCount` field the range already carries.
+ *
  * @section lte_forward_pass_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
@@ -58,6 +78,8 @@
  * | the pass bracket and its descriptor | `RenderTarget::beginPass` / `RenderPassScope` | a second begin/end pair |
  * | the camera and its backend-adapted projection | `Gfx::Camera` | a second view-projection |
  * | the mesh bindings and the indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` (`GFX/LteMesh.hpp`) | a third copy of the stride and byte-offset arithmetic |
+ * | the per-instance record and its upload | `InstanceRecord`, `instanceTexels`, `InstanceBuffer` (`GFX/LteInstancing.hpp`) | a second matrix-texel packing or a fatter instance struct |
+ * | the instanced draw | `recordDrawInstanced` (`GFX/LteMesh.hpp`), `MeshDrawRange::instanceCount` | a second draw op |
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
  * | pipelines, buffers and their payload lifetime | `Gfx::ResourceFactory`, `Gfx::Pipeline` | a second resource cache |
  *
@@ -72,6 +94,7 @@
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
 #include <Lotte/GFX/LteCamera.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
@@ -175,6 +198,15 @@ inline constexpr std::uint32_t ForwardPassSampledTextureSlotLimit = 32;
 inline constexpr std::uint32_t ForwardPassSampledTextureSlotCount = 32;
 /// @brief Most probes the forward shader's probe grid binding reads (`counts.x*y*z`).
 inline constexpr std::uint32_t ForwardPassProbeLimit = 1024;
+/**
+ * @brief Most instances the instanced pipeline's storage binding declares.
+ *
+ * The instance record is `InstanceTexels` (five) `float4`s (`GFX/LteInstancing.hpp`), the same
+ * texel form `Gfx::instanceTexels` packs and `lambert_instanced.vert.hlsl` indexes by
+ * `SV_InstanceID`. A GPU-driven path that uploads more binds its own buffer and its own byte
+ * size, exactly like the skin palette: this is the declared range, not a hard limit of the draw.
+ */
+inline constexpr std::uint32_t ForwardPassInstanceLimit = 256;
 
 /**
  * @brief Packs a material's core surface fields into the forward shader's factor block.
@@ -363,6 +395,25 @@ public:
 							  bool skinned = false,
 							  GraphicsPipelineCache* cache = nullptr);
 
+	/**
+	 * @brief Creates the instanced pipeline: the per-instance SSBO at slot 1 of set 3.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param pipeline The shader binaries and vertex input; the vertex module is
+	 *        `lambert_instanced.vert.hlsl`, which reads the `Gfx::InstanceRecord` texel form by
+	 *        `SV_InstanceID`, and the fragment module is the same `lambert.frag` a world-space
+	 *        pass draws with.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle.
+	 * @return The pass.
+	 * @throws std::invalid_argument When @p pipeline has no shader binary.
+	 *
+	 * One vertex buffer is drawn once per instance, so the caller supplies an `InstanceBuffer`
+	 * through @ref setInstanceBuffer and the draw count rides `MeshDrawRange::instanceCount`.
+	 * The instance transform is applied to the *local* vertex position and the floating origin is
+	 * added afterwards, the same order `lambert_skinned.vert.hlsl` applies its palette in.
+	 */
+	static ForwardPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+									   GraphicsPipelineCache* cache = nullptr);
+
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
@@ -393,6 +444,28 @@ public:
 		clusterCounts_ = countsBuffer;
 		clusterIndices_ = indicesBuffer;
 	}
+
+	/**
+	 * @brief Selects the per-instance storage buffer bound at slot 1 of set 3.
+	 * @param buffer `InstanceBuffer::handle()` of the `instanceTexels` upload, or `0` to clear.
+	 * @param count Instances in @p buffer; the bound byte size is `count * InstanceTexels` `vec4`s.
+	 *
+	 * The instanced pipeline reads the record by `SV_InstanceID`, so the count is the upper bound
+	 * of the `MeshDrawRange::instanceCount` a draw may request: `record` refuses a range that
+	 * draws more instances than were uploaded rather than reading past the buffer. A non-instanced
+	 * pass ignores the setting - its vertex shader never declares the binding.
+	 */
+	void setInstanceBuffer(Kld::HandleId buffer, std::uint32_t count) noexcept
+	{
+		instanceBuffer_ = buffer;
+		instanceCount_ = buffer != 0 ? count : 0;
+	}
+	/** @brief True when the pass was created through @ref createInstanced. */
+	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
+	/** @brief The per-instance storage buffer set through @ref setInstanceBuffer, or `0`. */
+	[[nodiscard]] Kld::HandleId instanceBuffer() const noexcept { return instanceBuffer_; }
+	/** @brief Number of instances in @ref instanceBuffer(). */
+	[[nodiscard]] std::uint32_t instanceCount() const noexcept { return instanceCount_; }
 
 	/** @brief Selects the spot shadow depth image bound at sampled-texture slot 9. */
 	void setSpotShadowTexture(Kld::HandleId texture) noexcept { spotShadowTexture_ = texture; }
@@ -620,6 +693,9 @@ public:
 private:
 	/// @brief The heap block `CreatePipeline` keeps pointers into until submission.
 	struct Layout;
+	/// @brief Shared creation path; @p skinned and @p instanced select the storage layouts.
+	static ForwardPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+							 bool instanced, GraphicsPipelineCache* cache);
 	/// @brief Rebuilds the frame buffer when @p frame differs from the last upload.
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
@@ -677,6 +753,15 @@ private:
 	Material::SurfaceConstants lastSurface_ {};
 	/// @brief True when the pipeline was created with the palette storage layout.
 	bool skinning_ = false;
+	/// @brief True when the pipeline was created with the instance storage layout.
+	bool instanced_ = false;
+	/// @brief Per-instance storage buffer set by the caller, or `0`.
+	Kld::HandleId instanceBuffer_ = 0;
+	/// @brief Number of instances in @ref instanceBuffer_.
+	std::uint32_t instanceCount_ = 0;
+	/// @brief One identity `InstanceRecord` bound when an instanced pass has no buffer set.
+	Buffer instanceFallback_;
+	std::shared_ptr<std::vector<glm::fvec4>> instanceFallbackData_;
 	/// @brief The sampler every shadow lookup uses.
 	Sampler shadowSampler_;
 	/// @brief 1x1 `R32F` texture holding `1.0`, bound when the caller passes no map.

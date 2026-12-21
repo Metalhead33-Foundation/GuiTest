@@ -98,6 +98,22 @@ private:
 	glm::vec3 normal_ { 0.0f, 0.0f, 1.0f };
 };
 
+/**
+ * @brief Ambient-occlusion estimator variants in the SSAO family.
+ *
+ * `DepthDifference` is the Crytek-style golden-angle spiral (`computeOcclusion`) and the estimate
+ * `ssao.comp.hlsl` runs by default. The other three are the horizon estimator's variants
+ * (`computeSsaoVariant`): they share the direction/ring structure and differ in the weight a
+ * sample gets - HBAO's screen-plane orientation, SAO's `(1 - t)^2` radius falloff, GTAO's cosine
+ * weight. The GPU shader mirrors that structure in world space (see `ssao.comp.hlsl`).
+ */
+enum class SsaoVariant : std::uint8_t {
+	DepthDifference, ///< Existing golden-angle depth-difference estimate.
+	Hbao,            ///< Horizon-based ambient occlusion: eight directional horizon samples.
+	Sao,             ///< Scalable ambient obscurance: multi-radius normal-weighted taps.
+	Gtao             ///< Ground-truth ambient occlusion: horizon integration with cosine weights.
+};
+
 /** @brief SSAO's shape. */
 struct SsaoSettings {
 	/// @brief Sampling radius in pixels; the spiral's outermost ring.
@@ -116,6 +132,16 @@ struct SsaoSettings {
 	float worldRadius = 1.5f;
 	/// @brief Number of taps in the spiral; more is smoother and slower.
 	std::uint32_t sampleCount = 8;
+	/**
+	 * @brief Which estimator the pass runs.
+	 *
+	 * `DepthDifference` is the default and the only one `ssao.comp.hlsl` ran before the variants
+	 * landed; the other three select the horizon estimate (`computeSsaoVariant` is the CPU
+	 * reference). `sampleCount` and `radius` keep their meaning for the spirals; a variant uses
+	 * its own direction/ring counts (`SsaoVariant`: 8x2, 6x3, 6x4) and the same `pixelRadius`
+	 * projected from `worldRadius`.
+	 */
+	SsaoVariant variant = SsaoVariant::DepthDifference;
 };
 
 /**
@@ -164,14 +190,6 @@ struct SsaoSettings {
 	const float estimate = occlusion / float(taps);
 	return Elv::Util::clamp01(1.0f - estimate * std::max(settings.intensity, 0.0f));
 }
-
-/** @brief Ambient-occlusion estimator variants in the SSAO family. */
-enum class SsaoVariant : std::uint8_t {
-	DepthDifference, ///< Existing golden-angle depth-difference estimate.
-	Hbao,            ///< Horizon-based ambient occlusion: eight directional horizon samples.
-	Sao,             ///< Scalable ambient obscurance: multi-radius normal-weighted taps.
-	Gtao             ///< Ground-truth ambient occlusion: horizon integration with cosine weights.
-};
 
 namespace SsaoDetail {
 
