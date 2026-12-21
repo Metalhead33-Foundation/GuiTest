@@ -217,6 +217,7 @@ StorageTextureArray StorageTextureArray::create(ResourceFactory& factory,
 	target.width_ = description.width;
 	target.height_ = description.height;
 	target.layers_ = description.layers;
+	target.mipLevels_ = std::max<std::uint8_t>(1, description.mipLevels);
 	target.format_ = description.format;
 	TextureCreateOptions options;
 	options.mipLevels = description.mipLevels;
@@ -228,10 +229,19 @@ StorageTextureArray StorageTextureArray::create(ResourceFactory& factory,
 
 void StorageTextureArray::bindStorage(std::uint32_t slot, Kld::StorageAccess access) const
 {
+	bindStorageMip(slot, 0, access);
+}
+
+void StorageTextureArray::bindStorageMip(std::uint32_t slot, std::uint8_t mipLevel,
+					 Kld::StorageAccess access) const
+{
 	if (!isValid()) {
 		throw std::logic_error("StorageTextureArray: the target is invalid");
 	}
-	texture_.bindStorage(slot, 0, 0, access, true);
+	if (mipLevel >= mipLevels_) {
+		throw std::invalid_argument("StorageTextureArray: the mip level is outside the chain");
+	}
+	texture_.bindStorage(slot, mipLevel, 0, access, true);
 }
 
 void StorageTextureArray::generateMipmaps() const

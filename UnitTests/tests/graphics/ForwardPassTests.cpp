@@ -259,12 +259,12 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->sampledTextures[11].slot == 11);
 	CHECK(op.bindingLayout->sampledTextures[11].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[11].stages == Kld::ShaderStage::Fragment);
-	// The precomputed IBL set at 12..14: the irradiance cube, the prefiltered cube and the
+	// The precomputed IBL set at 12..14: the irradiance array, the prefiltered array and the
 	// split-sum BRDF LUT.
 	CHECK(op.bindingLayout->sampledTextures[12].slot == 12);
-	CHECK(op.bindingLayout->sampledTextures[12].type == Kld::TextureBindingType::TextureCube);
+	CHECK(op.bindingLayout->sampledTextures[12].type == Kld::TextureBindingType::ArrayTexture2D);
 	CHECK(op.bindingLayout->sampledTextures[13].slot == 13);
-	CHECK(op.bindingLayout->sampledTextures[13].type == Kld::TextureBindingType::TextureCube);
+	CHECK(op.bindingLayout->sampledTextures[13].type == Kld::TextureBindingType::ArrayTexture2D);
 	CHECK(op.bindingLayout->sampledTextures[14].slot == 14);
 	CHECK(op.bindingLayout->sampledTextures[14].type == Kld::TextureBindingType::Texture2D);
 	// The 64 x 64 LTC table is a storage buffer at slot 3 (two float4 texels per cell), not two
@@ -394,8 +394,8 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindSampler,
 		Kld::Opcode::BindSampler,
-		// Environment cubemap and sampler, the precomputed IBL set (irradiance cube, prefiltered
-		// cube, BRDF LUT at slots 12..14), the point-shadow face atlas (one binding for all six
+		// Environment cubemap and sampler, the precomputed IBL set (irradiance array, prefiltered
+		// array, BRDF LUT at slots 12..14), the point-shadow face atlas (one binding for all six
 		// faces), then the cluster map.
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindSampler,

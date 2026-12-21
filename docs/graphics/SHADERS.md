@@ -57,7 +57,8 @@ The consequences that matter when authoring a shader:
 - **A framebuffer effect is a compute dispatch, not a fullscreen fragment pass.** Every effect
   whose vertex stage only emitted the full-screen triangle is now a compute shader: `blur.comp`,
   the three `bloom.*` stages, `grade.composite`, the three SMAA stages (`smaa.edge`, `smaa.weights`,
-  `smaa.resolve`, sharing `smaa_common.hlsl`), `fxaa.resolve`, `taa.comp`,
+  `smaa.resolve`, sharing `smaa_common.hlsl`), the IBL prefilter stages (`ibl.irradiance`,
+  `ibl.prefilter`, `ibl.brdf`, sharing `ibl_common.hlsl`), `fxaa.resolve`, `taa.comp`,
   `dof.comp`, the four bokeh stages (`bokeh_coc.comp`, `bokeh_fill.comp`, `bokeh_gather.comp`,
   `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
   `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),

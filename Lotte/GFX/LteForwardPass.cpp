@@ -143,12 +143,12 @@ struct ForwardPass::Layout {
 		// enforces; the atlas leaves the pass at `ForwardPassSampledTextureSlotCount` samplers.
 		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
-		// Precomputed IBL (`Material::CubemapEnvironment`): irradiance cube, prefiltered cube,
-		// BRDF LUT. `environmentParameters.x > 1.5` selects the set; the sky-cube approximation
-		// stays at slot 10 for `x == 1`.
-		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::TextureCube, 1,
+		// Precomputed IBL (`IblPrefilterPass` / `Material::CubemapEnvironment`): irradiance array,
+		// prefiltered array, BRDF LUT. `environmentParameters.x > 1.5` selects the set; the
+		// sky-cube approximation stays at slot 10 for `x == 1`.
+		Kld::SampledTextureBindingLayout { 12, Kld::TextureBindingType::ArrayTexture2D, 1,
 										   Kld::ShaderStage::Fragment },
-		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::TextureCube, 1,
+		Kld::SampledTextureBindingLayout { 13, Kld::TextureBindingType::ArrayTexture2D, 1,
 										   Kld::ShaderStage::Fragment },
 		Kld::SampledTextureBindingLayout { 14, Kld::TextureBindingType::Texture2D, 1,
 										   Kld::ShaderStage::Fragment },
@@ -448,6 +448,15 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 					    blackFace.data());
 		}
 		pass.environmentFallback_ = std::move(cube);
+	}
+	// One black 1x1x6 array keeps the precomputed IBL bindings valid when no set is supplied.
+	{
+		static const std::array<std::uint8_t, 6u * 4u> blackArray {
+			0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u,
+			0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u, 0u, 0u, 0u, 255u,
+		};
+		pass.environmentArrayFallback_ = factory.createTexture2DArray(
+			Kld::TextureFormat::RGBA8U, 1, 1, 6, blackArray.data());
 	}
 	// One-word storage-buffer descriptors keep the declared cluster/palette bindings valid when
 	// the caller has no compute producer or no skin palette.
@@ -873,18 +882,18 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 10, environment, Kld::TextureBindingType::TextureCube } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 6, environmentSampler_.id() } } });
-	// Precomputed IBL (slots 12, 13, 14): the irradiance cube, the prefiltered cube and the
-	// BRDF LUT, all sampled with the environment sampler. Zero handles bind the pass's black
-	// cube / black 1x1 fallback; the shader's `environmentParameters.x > 1.5` gate decides.
+	// Precomputed IBL (slots 12, 13, 14): the six-layer irradiance and prefiltered arrays and
+	// the BRDF LUT, all sampled with the environment sampler. Zero handles bind the pass's black
+	// array / black 1x1 fallback; `environmentParameters.x > 1.5` decides.
 	const Kld::HandleId irradiance = irradianceCube_ != 0 ? irradianceCube_
-		: environmentFallback_.id();
+		: environmentArrayFallback_.id();
 	const Kld::HandleId prefiltered = prefilteredCube_ != 0 ? prefilteredCube_
-		: environmentFallback_.id();
+		: environmentArrayFallback_.id();
 	const Kld::HandleId brdfLut = brdfLut_ != 0 ? brdfLut_ : blackFallback_->id();
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 12u, irradiance, Kld::TextureBindingType::TextureCube } } });
+		{ .opBindTexture = { 12u, irradiance, Kld::TextureBindingType::ArrayTexture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
-		{ .opBindTexture = { 13u, prefiltered, Kld::TextureBindingType::TextureCube } } });
+		{ .opBindTexture = { 13u, prefiltered, Kld::TextureBindingType::ArrayTexture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 14u, brdfLut, Kld::TextureBindingType::Texture2D } } });
 	// The point-shadow face atlas (slot 11): one 2D depth image holding the six 3x2 face

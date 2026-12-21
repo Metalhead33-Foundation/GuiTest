@@ -5,10 +5,12 @@
  * @brief CPU cubemap environment utilities: irradiance convolution, GGX prefiltering and the
  *        split-sum BRDF lookup table.
  *
- * These are the offline/CPU halves of the §5.2 image-based-lighting family. They operate on plain
- * six-face `RGBA`-like radiance arrays with no device dependency, so the white-furnace
+ * These are the CPU reference halves of the §5.2 image-based-lighting family. They operate on
+ * plain six-face `RGBA`-like radiance arrays with no device dependency, so the white-furnace
  * properties can be pinned by `[ibl][prefilter]` and a `CubemapEnvironment` can implement the
- * existing `EnvironmentLight` seam without changing the shading function.
+ * existing `EnvironmentLight` seam without changing the shading function. The runtime GPU twin
+ * is `Gfx::IblPrefilterPass` (`GFX/LteIblPrefilter.hpp`), which writes the same face order as
+ * six-layer `Texture2DArray`s.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteLighting.hpp>

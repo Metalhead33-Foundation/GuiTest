@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 19 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 20 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -50,6 +50,13 @@ own sampler (`[forwardpass][sampler]`). **Revision 19** closes the full SMAA ite
 canonical AreaTex/SearchTex LUTs in `GFX/LteSmaaTableData.inc`, neighbourhood blending), the CPU
 reference `smaaResolveImage`/`smaaResolve` runs the same LUT-driven chain, and the shaders
 `smaa.edge`/`smaa.weights`/`smaa.resolve` share `smaa_common.hlsl` (`[smaa]`, `[postchain]`).
+**Revision 20** closes the IBL GPU-prefilter item: `Gfx::IblPrefilterPass`
+(`GFX/LteIblPrefilter.hpp`) records `ibl.irradiance`, `ibl.prefilter` and `ibl.brdf` into
+six-layer `StorageTextureArray`s and a `StorageTarget` BRDF LUT, `StorageTextureArray::bindStorageMip`
+addresses each roughness mip, `ForwardPass::setEnvironmentIbl` binds arrays at slots 12/13 and
+`ibl_common.hlsl` shares the face mapping with `lambert.frag.hlsl` (`[ibl][prefilter]`,
+`[forwardpass]`). `Material/LteAtmosphere` now ray-marches single and multiple scattering with
+transmittance/sun shadowing (`[atmosphere]`).
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -356,8 +363,12 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
    `generateBrdfLut`/`BrdfLut`, and `CubemapEnvironment` implementing `EnvironmentLight` with the
    table lookup (`EnvironmentLight::brdf` defaults to `integrateBrdf`; `shadeEnvironment` uses the
    override). Pinned by `[ibl][prefilter]`: white-furnace irradiance/prefilter, BRDF LUT endpoints,
-   and `CubemapEnvironment` in `shadeEnvironment`. The asset pipeline/GPU upload of these maps and
-   the forward shader's LUT fetch remain open.
+   and `CubemapEnvironment` in `shadeEnvironment`. `Gfx::IblPrefilterPass` is the GPU twin:
+   `ibl.irradiance`/`ibl.prefilter`/`ibl.brdf` write six-layer `RGBA16F` `StorageTextureArray`s
+   and a 2D `StorageTarget` BRDF LUT; the forward shader samples the arrays as `Texture2DArray`
+   with the shared `ibl_common.hlsl` face mapping, and the Sandbox records the pass from the
+   skybox cube at load (`[ibl][prefilter]`, `[forwardpass]`). `lambert.frag` retains the sky-cube
+   high-mip approximation for callers that only supply slot 10.
 7. **BSDF beyond metallic-roughness** - *core material surface, plus bounded screen-space
    transmission.* Transmission, sheen, clearcoat, iridescence, volume, IOR, anisotropy,
    dispersion and specular are glTF *extensions* only at the importer boundary; in Lotte they
@@ -943,15 +954,18 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   view ray with the inverse view-projection. The same cubemap feeds the forward pass's runtime
   IBL at texture slot 10: the diffuse term samples a high mip along the shading normal and the
   specular term samples the reflection vector at a roughness-selected mip with `integrateBrdf`.
-  The offline clamped-cosine convolution and GGX prefilter remain the asset pipeline's job.
-- **Atmosphere** - *Single-scattering LUT rendered; a full multi-scattering model remains
-  (§10).* `AtmosphereSettings`, `atmosphereScattering` and `AtmosphereLut`
-  (`Material/LteAtmosphere.hpp`) build the sky LUT on the CPU, and `SkyboxPass` takes an
-  optional atmosphere LUT texture at slot 1 (`atmosphereParameters`: enabled, sun direction) so
-  the sky and the directional light share one scattering function (`[atmosphere]`). It is the
-  one place where "physically based" changes the *look* of the whole scene rather than one
-  surface; the sky-driven IBL upload has since landed (see §10 row "IBL"), the full Bruneton
-  multi-scattering is the remainder.
+  The GPU prefilter (`GFX/LteIblPrefilter`: `ibl.irradiance`, `ibl.prefilter`, `ibl.brdf`) writes
+  the six-layer irradiance/prefiltered `Texture2DArray`s and the split-sum BRDF LUT from the sky
+  cube at load; the forward pass binds those arrays at slots 12/13 with the shared
+  `ibl_common.hlsl` face mapping (`[ibl][prefilter]`).
+- **Atmosphere** - *Ray-marched multi-scattering LUT rendered.* `AtmosphereSettings`,
+  `atmosphereScattering` and `AtmosphereLut` (`Material/LteAtmosphere.hpp`) integrate spherical
+  atmosphere geometry, Rayleigh/Mie transmittance, sun shadowing and configured
+  multiple-scattering orders (plus ground albedo); `SkyboxPass` takes the optional atmosphere LUT
+  texture at slot 1 (`atmosphereParameters`: enabled, sun direction) so the sky and the
+  directional light share one scattering function (`[atmosphere]`). The LUT remains the existing
+  view/sun-zenith parameterization; a full 3D azimuth/altitude sky-view LUT would need a new
+  skybox binding and is the remaining parameterization limit.
 - **FFT ocean** - *Rendered (tier 6).* `GFX/LteOcean.hpp/.cpp` holds the reference pair
   (`buildOceanSpectrum`, `inverseDftHeights`, `forwardDft`, `OceanComputePass`) and, alongside it,
   the production FFT ocean of Acerola's `FFTWater.compute` (MIT): the JONSWAP + TMA spectrum with
@@ -1107,7 +1121,7 @@ replaced it, and where it lives in this note.
 | BSP tree with a precomputed PVS | Frustum culling plus a hierarchical occlusion gate | **Done** ([`CULLING.md`](CULLING.md)) |
 | Portals and mirrors | Occlusion queries and Hi-Z against a low-poly occluder depth (§5.11); planar reflections for a floor | **Partial**: software occluder rasterizer, planar-reflection math, bounded SSR reference/pass and the recursive portal/mirror child-view builder landed; GPU Hi-Z trace, a mirror material consumer and GPU occluder/query path open (§5.11, §5.4) |
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
-| Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 (**landed**: CPU convolution/prefilter/LUT, uploaded to cubes + LUT texture and sampled by the forward shader; a GPU prefilter pass is the next quality step) |
+| Sphere/cylinder environment maps with texgen | Cubemap IBL, split-sum specular | §5.2, §5.9 (**landed**: GPU prefilter passes write six-layer `Texture2DArray`s + BRDF LUT; the forward shader samples the arrays with shared cubemap face mapping) |
 | 8-bit framebuffer with ordered dithering | HDR `RGBA16F`, filmic tonemap, blue-noise dither, 10-bit output | §5.7 (ordered + blue-noise dither landed; 10-bit output opt-in landed, unvalidated on this 8-bit device) |
 | Fixed-function fog | Froxel volumetrics and light shafts | **Partial**: bounded fullscreen volumetric fog + CPU froxel seam landed; cluster-grid compute open (§5.9) |
 | Multitexture (D3D7 era) | A material graph with a surface script dialect | **Done** ([`MATERIALS.md`](MATERIALS.md)) |
@@ -1264,6 +1278,7 @@ comparison is §9's proof 3 and waits for decision 4 above.
 | `Gfx::SmaaSettings`, `smaaResolveImage`/`smaaResolve` | Full SMAA 1x CPU twin: luma edges -> AreaTex/SearchTex weight calculation (diagonal + orthogonal search, corner rounding) -> neighbourhood blend over the canonical embedded tables; flat regions untouched, staircase edges softened | `UnitTests '[smaa]'` |
 | `Gfx::BloomPass` | One bright pass, `levelCount - 1` downsamples, `levelCount - 1` combines and a full-resolution scene+bloom composite, each its own `RenderTarget` pass into an `RGBA16F` intermediate; the per-level block and the composite block are created once, so a frame allocates no buffer | `UnitTests '[postchain]'` (opcode counts, level extents) |
 | `Gfx::SmaaPass` | Records the three-pass SMAA 1x resolve (edge, weights, blend) with the embedded AreaTex/SearchTex textures and two `RGBA8U` intermediates; the caller brackets the final blend into its destination just like the other post passes | `UnitTests '[postchain]'` |
+| `Gfx::IblPrefilterPass` | Records the GPU irradiance/prefilter/BRDF dispatches into six-layer `RGBA16F` `StorageTextureArray`s and a 2D `StorageTarget`; `ForwardPass` binds the arrays at slots 12/13 through `setEnvironmentIbl` | `UnitTests '[ibl][prefilter]'`, `UnitTests '[forwardpass]'` |
 | `Gfx::HdrChain` | The `RGBA16F` scene target, the `RGBA8U` intermediate, and `resolve()` = bloom -> tonemap + CLUT -> AA; `buildPlan()` describes the four passes (`scene`, `bloom`, `tonemap`, `smaa`) to a `LinearFrameGraph` | `UnitTests '[postchain][framegraph]'` |
 
 **What steps 4 and 5 deliberately do not own**: a skinned shadow caster (the palette binding in
@@ -1332,14 +1347,13 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
-| 2 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
-| 3 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 4 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 5 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 6 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 7 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 8 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
+| 2 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
+| 3 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 4 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 5 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 6 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 7 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1369,6 +1383,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **sorted blending, hashed alpha and weighted blended OIT (§5.6)** - `Material/LteTransparency.hpp` (`weightedBlendedWeight`, `wboitLayerIndex`, `LayeredWeightedBlendedBuffer`, `compositeLayeredWeightedBlended`), the hashed-alpha path in `HdrChain`, `GFX/LteWboitPass.*` (`setEmitPipelines`, `recordClear`, `recordEmit`, `layerCount`, `setLayerSeed`, shared scene depth via `RenderTargetDescription::externalDepth`) + `wboit_accumulate.frag.hlsl`/`wboit_revealage.frag.hlsl`/`wboit_resolve_layered.comp.hlsl` - `[transparency]`, `[taa]`, `[transparency][wboit]`, `[transparency][wboit][shader]`, `[postchain][wboit]`.
 - **HDR, tonemap, bloom, AA, DOF, motion blur, grain, TAA, auto exposure (§5.7)** - `GFX/LtePostChain.*`, `GFX/LteColorGrading.*`, `GFX/LteScreenSpace.hpp`, `GFX/LteTaa.hpp`, `GFX/LteAutoExposure.*`, `GFX/LteBokehDof.*`, `GFX/LteMotionBlurPass.*` - `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[exposure]`.
 - **full SMAA 1x (§5.7)** - `GFX/LtePostChain.hpp`/`.cpp` (`SmaaPass`, `SmaaSettings`, `smaaResolveImage`, `smaaResolve`, `smaaAreaTexels`, `smaaSearchTexels`), `GFX/LteSmaaTableData.inc`, `Shaders/smaa_common.hlsl`, `Shaders/smaa_edge.comp.hlsl`, `Shaders/smaa_weights.comp.hlsl`, `Shaders/smaa.comp.hlsl` - `[smaa]`, `[postchain]`, `[shader][embedded]`.
+- **IBL GPU prefilter and multi-scattering atmosphere (§5.2, §5.9)** - `GFX/LteIblPrefilter.hpp`/`.cpp` (`IblPrefilterPass`, `IblPrefilterSettings`), `Shaders/ibl_common.hlsl`, `Shaders/ibl_irradiance.comp.hlsl`, `Shaders/ibl_prefilter.comp.hlsl`, `Shaders/ibl_brdf.comp.hlsl`, `GFX/LteForwardPass.*` (`setEnvironmentIbl` array bindings), `Material/LteAtmosphere.*` - `[ibl][prefilter]`, `[forwardpass]`, `[atmosphere]`, `[shader][embedded]`.
 - **instancing, large worlds (§5.8)** - `GFX/LteInstancing.hpp` (`InstanceRecord`, `InstanceBuffer`, `FloatingOrigin`), `GFX/LteForwardPass.*` + `lambert_instanced.vert.hlsl`, `GFX/LteShadowMap.*` (`ShadowPass::createInstanced`) + `shadow_instanced.vert.hlsl` + shared `instance_common.hlsl`, `Asset/LteGltfIO.hpp` (`GltfNode::instancing`) - `[instancing]`, `[vertexformat]`, `[format][vulkan]`, `[forwardpass][instancing]`, `[shadow][instanced]`, `[gltf][instancing]`, `[instancing][largeworld]`, `[world][large]`.
 - **GPU-driven draws, chunked grass (§5.8)** - `GFX/LteGpuCulling.*`, `GFX/LteGrass.*` - `[culling][gpu]`, `[elvavena][frustum]`, `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`.
 - **3D picking and selection outline (§5.8)** - `Elvavena/Util/Math/ElvRay.hpp`, `GFX/LteOutlinePass.hpp` (`OutlinePass`, `outlineMaskEdge`/`outlinePixel`, `outline.frag`/`outline.comp`), `HdrChainDescription::outlineEnabled`/`HdrChain::outline()`, Sandbox `GltfSceneView::pick`/`select` - `[ray][picking]`, `[ray][picking][outline]`, `[outline][pass]`, `[outline][shader]`, `[postchain][outline]`.

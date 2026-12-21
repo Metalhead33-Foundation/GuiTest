@@ -13,6 +13,7 @@
 // dithering happen once, in the composite pass (`Gfx::ColorGradingPass`), never here.
 
 #include "pbr_shading.hlsl"
+#include "ibl_common.hlsl"
 #include "procedural_noise.hlsl"
 #include "ltc_quad.hlsl"
 // `FrameConstants` and the shadow lookups live in the shared includes.
@@ -43,13 +44,13 @@
 // pipeline. `Texture2D<float>` reads the depth attachment as a single channel; a comparison sampler
 // would be a filterable-depth format, which is a later tier (`GFX/LteShadowMap.hpp`).
 [[vk::binding(10, 0)]] TextureCube<float4> environmentCube : register(t12);
-// The precomputed IBL set (`Material::CubemapEnvironment` uploaded by the caller): the
-// clamped-cosine irradiance cube (slot 12), the GGX-prefiltered radiance cube with one mip per
-// roughness level (slot 13) and the split-sum BRDF LUT (slot 14), all sampled with
-// `environmentSampler`. `environmentParameters.x` selects the set: `0` no environment, `1` the
-// sky-cube approximation above, `2` or more the prefiltered set.
-[[vk::binding(12, 0)]] TextureCube<float4> irradianceCube : register(t10);
-[[vk::binding(13, 0)]] TextureCube<float4> prefilteredCube : register(t11);
+// The precomputed IBL set (`IblPrefilterPass` / `Material::CubemapEnvironment`): six-layer
+// `Texture2DArray`s whose layers are the `+X,-X,+Y,-Y,+Z,-Z` faces (slots 12/13), plus the
+// split-sum BRDF LUT (slot 14), all sampled with `environmentSampler`. `environmentParameters.x`
+// selects the set: `0` no environment, `1` the sky-cube approximation above, `2` or more the
+// prefiltered set.
+[[vk::binding(12, 0)]] Texture2DArray<float4> irradianceCube : register(t10);
+[[vk::binding(13, 0)]] Texture2DArray<float4> prefilteredCube : register(t11);
 [[vk::binding(14, 0)]] Texture2D<float4> brdfLutTexture : register(t13);
 // The point light's six 90-degree face maps packed into one 3x2 atlas (slot 11): one sampled
 // texture instead of six. Every OpenGL profile caps the fragment stage at 32 samplers, and this
@@ -272,12 +273,16 @@ float sheenVisibility(float nDotL, float nDotV) {
     return 1.0 / max(4.0 * (nDotL + nDotV - nDotL * nDotV), 0.001);
 }
 
-// Prefiltered specular radiance from the bound environment: the GGX-prefiltered cube when the
+// Prefiltered specular radiance from the bound environment: the GGX-prefiltered array when the
 // prefiltered set is bound (`environmentParameters.x > 1.5`), the sky cube at @p mip otherwise.
 float3 environmentSample(float3 direction, float mip) {
-    return environmentParameters.x > 1.5
-        ? prefilteredCube.SampleLevel(environmentSampler, direction, mip).rgb
-        : environmentCube.SampleLevel(environmentSampler, direction, mip).rgb;
+    if (environmentParameters.x > 1.5) {
+        uint face = 0u;
+        const float2 uv = iblCubeFaceUv(direction, face);
+        return prefilteredCube.SampleLevel(environmentSampler,
+            float3(uv, float(face)), mip).rgb;
+    }
+    return environmentCube.SampleLevel(environmentSampler, direction, mip).rgb;
 }
 
 // One probe of the grid, x-major: `(z * cy + y) * cx + x` - the index `probe_update.comp.hlsl`
@@ -536,8 +541,11 @@ FragmentOutput main(VsOutput input) {
     const bool probesActive = probeBoundsMin.w > 0.5 && probeCounts.x > 0.5;
     const bool prefilteredEnvironment = environmentParameters.x > 1.5;
     if (environmentParameters.x > 0.5) {
+        uint irradianceFace = 0u;
+        const float2 irradianceUv = iblCubeFaceUv(shadingN, irradianceFace);
         const float3 skyIrradiance = prefilteredEnvironment
-            ? irradianceCube.SampleLevel(environmentSampler, shadingN, 0).rgb
+            ? irradianceCube.SampleLevel(environmentSampler,
+                float3(irradianceUv, float(irradianceFace)), 0).rgb
             : environmentCube.SampleLevel(environmentSampler, shadingN,
                 environmentParameters.z).rgb;
         const float3 diffuseIrradiance = probesActive

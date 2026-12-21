@@ -2,7 +2,7 @@
 #define LTEATMOSPHERE_HPP
 /**
  * @file LteAtmosphere.hpp
- * @brief Precomputed single-scattering atmosphere LUT and the CPU reference behind the skybox.
+ * @brief Precomputed multi-scattering atmosphere LUT and the CPU reference behind the skybox.
  */
 #include <Lotte/LotteLib.hpp>
 #include <glm/glm.hpp>
@@ -12,6 +12,16 @@
 namespace Lotte {
 namespace Material {
 
+/**
+ * @section lte_atmosphere_reuse What this is built from
+ *
+ * | Need | Existing type used | Not invented here |
+ * |---|---|---|
+ * | planet/atmosphere geometry | the spherical ray tests local to `LteAtmosphere.cpp` | a second scene ray type |
+ * | the sky-view table | `AtmosphereLut::sample` and `SkyboxPass`'s slot-1 `Texture2D` | a second sky lookup path |
+ * | the multi-scattering orders and ground boundary | `AtmosphereSettings::multiScatteringOrder` / `groundAlbedo` | an external atmosphere bake |
+ */
+
 /** @brief Planet/atmosphere radii, scale heights and scattering coefficients. */
 struct AtmosphereSettings {
 	float planetRadius = 6360000.0f;
@@ -19,12 +29,27 @@ struct AtmosphereSettings {
 	float rayleighScaleHeight = 8000.0f;
 	float mieScaleHeight = 1200.0f;
 	glm::vec3 rayleighScattering { 5.8e-6f, 13.5e-6f, 33.1e-6f };
+	/** @brief Additional Rayleigh absorption; extinction is scattering + absorption. */
+	glm::vec3 rayleighAbsorption { 0.0f };
 	float mieScattering = 2.1e-5f;
+	/** @brief Additional Mie absorption; extinction is scattering + absorption. */
+	float mieAbsorption = 0.0f;
 	float mieAnisotropy = 0.76f;
 	float sunIntensity = 20.0f;
+	/** @brief Ground albedo used by the multiple-scattering boundary term. */
+	float groundAlbedo = 0.3f;
+	/** @brief Multiple-scattering orders: `0` = single scattering, `2` = one extra bounce. */
+	std::uint32_t multiScatteringOrder = 2;
 };
 
-/** @brief CPU single-scattering reference for one view/sun direction at an altitude. */
+/**
+ * @brief CPU reference for one view/sun direction at an altitude.
+ *
+ * Ray-marches the view segment through the spherical atmosphere with exponential Rayleigh/Mie
+ * densities, sun shadowing and transmittance, and adds the configured multiple-scattering
+ * orders using an isotropic sphere average. The LUT below folds the same result into the
+ * existing view/sun-zenith parameterization the skybox samples.
+ */
 [[nodiscard]] MH_LOTTE_API glm::vec3 atmosphereScattering(const AtmosphereSettings& settings,
 		const glm::vec3& viewDirection, const glm::vec3& sunDirection, float altitude) noexcept;
 

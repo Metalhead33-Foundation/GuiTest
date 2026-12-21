@@ -66,6 +66,9 @@ constexpr RequiredModule requiredModules[] = {
 	// The framebuffer effects: every fullscreen post pass is a compute stage.
 	{ "grade.composite", Kld::ShaderStage::Compute },
 	{ "bloom.prefilter", Kld::ShaderStage::Compute },
+	{ "ibl.irradiance", Kld::ShaderStage::Compute },
+	{ "ibl.prefilter", Kld::ShaderStage::Compute },
+	{ "ibl.brdf", Kld::ShaderStage::Compute },
 	{ "bloom.downsample", Kld::ShaderStage::Compute },
 	{ "bloom.combine", Kld::ShaderStage::Compute },
 	{ "smaa.edge", Kld::ShaderStage::Compute },

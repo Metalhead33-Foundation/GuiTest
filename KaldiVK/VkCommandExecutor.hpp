@@ -837,6 +837,8 @@ private:
 	};
 	/** @brief Returns (and caches) a 2D view of one mip level and array slice. */
 	VkImageView sliceView(VkTextureObject& object, std::uint8_t mipLevel, std::uint16_t layer);
+	/** @brief A cached `2D_ARRAY` view of one mip with every layer, for layered storage binds. */
+	VkImageView layeredMipView(VkTextureObject& object, std::uint8_t mipLevel);
 	std::vector<VertexBinding> vertexBindings_;
 	IndexBinding indexBinding_;
 	BoundTexture boundTextures_[64] {};

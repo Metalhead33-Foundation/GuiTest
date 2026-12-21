@@ -334,9 +334,9 @@ struct StorageTextureArrayDescription {
  *
  * The array form of `StorageTarget`: created through `ResourceFactory::createTexture2DArray`
  * with `IMAGE_USAGE_STORAGE | IMAGE_USAGE_SAMPLED`, so @ref bindStorage binds the whole array as
- * `RWTexture2DArray` (one dispatch writes every layer) and @ref bindStorageLayer binds one slice
- * as `RWTexture2D`; the same handle is sampled by the next pass with
- * `BindTexture{..., TextureBindingType::ArrayTexture2D}`.
+ * `RWTexture2DArray` (one dispatch writes every layer), @ref bindStorageMip selects one mip of
+ * the layered array and @ref bindStorageLayer binds one slice as `RWTexture2D`; the same handle
+ * is sampled by the next pass with `BindTexture{..., TextureBindingType::ArrayTexture2D}`.
  *
  * @section lte_storage_texture_array_reuse What this is built from
  *
@@ -396,6 +396,16 @@ public:
 	void bindStorage(std::uint32_t slot,
 			Kld::StorageAccess access = Kld::StorageAccess::ReadWrite) const;
 	/**
+	 * @brief Binds one mip level of the whole array as a layered storage image.
+	 * @param slot Storage-image slot the shader declares.
+	 * @param mipLevel Mip level to bind; must be below the created mip count.
+	 * @param access Access the shader will use.
+	 * @throws std::logic_error When the target is invalid.
+	 * @throws std::invalid_argument When @p mipLevel is outside the created chain.
+	 */
+	void bindStorageMip(std::uint32_t slot, std::uint8_t mipLevel,
+			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly) const;
+	/**
 	 * @brief Binds one 2D slice as a storage image (`RWTexture2D`).
 	 * @param slot Storage-image slot the shader declares.
 	 * @param layer Slice index; must be below @ref layers.
@@ -410,6 +420,7 @@ private:
 	std::uint16_t width_ = 0;
 	std::uint16_t height_ = 0;
 	std::uint16_t layers_ = 0;
+	std::uint8_t mipLevels_ = 1;
 	Kld::TextureFormat format_ = Kld::TextureFormat::RGBA32F;
 	Lotte::Texture texture_;
 };

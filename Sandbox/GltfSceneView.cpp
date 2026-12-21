@@ -11,7 +11,6 @@
 #include <Lotte/GFX/LteImageDecode.hpp>
 #include <Lotte/GFX/LteKaldiContext.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
-#include <Lotte/Material/LteEnvironment.hpp>
 #include <Lotte/GFX/LteVertexFormat.hpp>
 #include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <Elvavena/Io/ElvIoDevice.hpp>
@@ -2422,89 +2421,34 @@ void GltfSceneView::loadSkybox()
 	skyCube_.generateMipmaps();
 	Sandbox::log("Skybox: loaded %s (%ux%u faces, %u mip level(s))", path.c_str(),
 		faceSize, faceSize, mipLevels);
-	buildEnvironmentIbl(faceSize);
+	recordEnvironmentIbl();
 }
 
-void GltfSceneView::buildEnvironmentIbl(std::uint32_t faceSize)
+void GltfSceneView::recordEnvironmentIbl()
 {
-	// The sky faces are linear RGBA8 radiance; build a `CubemapImage` from them and run the CPU
-	// preprocessing once (`Material/LteEnvironment`): the clamped-cosine irradiance cube, the
-	// GGX-prefiltered radiance mip chain and the split-sum BRDF LUT. The forward shader samples
-	// the set instead of the sky cube when `environmentParameters.x > 1.5`.
-	if (faceSize == 0 || context_ == nullptr)
+	// The sky faces are uploaded as a `TextureCube`; the GPU prefilter writes the irradiance and
+	// GGX-prefiltered radiance as six-layer `Texture2DArray`s and the split-sum BRDF LUT as a
+	// 2D target. The forward shader samples those arrays with the shared cubemap face mapping.
+	if (skyCube_.id() == 0 || context_ == nullptr) {
 		return;
-	Lotte::Material::CubemapImage source;
-	source.size = faceSize;
-	for (std::size_t face = 0; face < 6; ++face) {
-		const std::vector<std::uint8_t>& bytes = skyFaceData_[face];
-		if (bytes.size() < std::size_t(faceSize) * faceSize * 4u)
-			return;
-		source.faces[face].resize(std::size_t(faceSize) * faceSize);
-		for (std::size_t texel = 0; texel < source.faces[face].size(); ++texel) {
-			source.faces[face][texel] = glm::vec3(float(bytes[texel * 4u + 0u]),
-				float(bytes[texel * 4u + 1u]), float(bytes[texel * 4u + 2u])) / 255.0f;
-		}
 	}
-	if (!source.valid())
+	Lotte::Gfx::IblPrefilterSettings settings;
+	settings.irradianceSamples = 32u;
+	settings.prefilterSamples = 32u;
+	settings.brdfSamples = 64u;
+	Lotte::Gfx::IblPrefilterPass pass =
+		Lotte::Gfx::IblPrefilterPass::create(context_->resources(), settings);
+	if (!pass.isValid()) {
+		environmentIbl_ = false;
 		return;
-	const Lotte::Material::CubemapImage irradiance = Lotte::Material::convolveIrradiance(
-		source, 16u, 32u);
-	const std::vector<Lotte::Material::CubemapImage> prefiltered =
-		Lotte::Material::prefilterRadiance(source, 5u, 64u, 32u);
-	const Lotte::Material::BrdfLut lut = Lotte::Material::generateBrdfLut(64u, 64u);
-	if (!irradiance.valid() || prefiltered.empty() || lut.size == 0u)
-		return;
-
-	Lotte::CommandBuffer& commands = context_->resources().commands();
-	static const Kld::TextureCubeFace faces[6] = { Kld::TextureCubeFace::PositiveX,
-		Kld::TextureCubeFace::NegativeX, Kld::TextureCubeFace::PositiveY,
-		Kld::TextureCubeFace::NegativeY, Kld::TextureCubeFace::PositiveZ,
-		Kld::TextureCubeFace::NegativeZ };
-	// RGBA16F payload per face: half-float `toHalfFloat` (`LteMeshData.hpp`), one 8-byte texel.
-	// Kaldi reads the pixel pointers at submit time, so every upload's buffer is kept alive in
-	// `iblUploads_` rather than reusing one local vector.
-	const auto uploadFace = [&](Lotte::Texture& cube, const Lotte::Material::CubemapImage& image,
-			std::uint8_t mip) {
-		for (std::size_t face = 0; face < 6; ++face) {
-			auto payload = std::make_shared<std::vector<std::uint16_t>>(
-				std::size_t(image.size) * image.size * 4u);
-			for (std::size_t texel = 0; texel < std::size_t(image.size) * image.size; ++texel) {
-				const glm::vec3& radiance = image.faces[face][texel];
-				(*payload)[texel * 4u + 0u] = Lotte::Gfx::toHalfFloat(radiance.x);
-				(*payload)[texel * 4u + 1u] = Lotte::Gfx::toHalfFloat(radiance.y);
-				(*payload)[texel * 4u + 2u] = Lotte::Gfx::toHalfFloat(radiance.z);
-				(*payload)[texel * 4u + 3u] = Lotte::Gfx::toHalfFloat(1.0f);
-			}
-			cube.updateCubeFace(faces[face], Kld::TextureFormat::RGBA16F, mip, 0, 0,
-				static_cast<std::uint16_t>(image.size), static_cast<std::uint16_t>(image.size),
-				payload->data());
-			iblUploads_.push_back(std::move(payload));
-		}
-	};
-	const std::uint8_t mipLevels = static_cast<std::uint8_t>(prefiltered.size());
-	irradianceCube_ = Lotte::KldOopDetail::createTextureCube(commands,
-		Kld::TextureFormat::RGBA16F, 1u, false, static_cast<std::uint16_t>(irradiance.size));
-	uploadFace(irradianceCube_, irradiance, 0u);
-	prefilteredCube_ = Lotte::KldOopDetail::createTextureCube(commands,
-		Kld::TextureFormat::RGBA16F, mipLevels, false,
-		static_cast<std::uint16_t>(prefiltered.front().size));
-	for (std::size_t level = 0; level < prefiltered.size(); ++level)
-		uploadFace(prefilteredCube_, prefiltered[level], static_cast<std::uint8_t>(level));
-	auto lutTexels = std::make_shared<std::vector<std::uint16_t>>(lut.texels.size() * 4u);
-	for (std::size_t texel = 0; texel < lut.texels.size(); ++texel) {
-		(*lutTexels)[texel * 4u + 0u] = Lotte::Gfx::toHalfFloat(lut.texels[texel].x);
-		(*lutTexels)[texel * 4u + 1u] = Lotte::Gfx::toHalfFloat(lut.texels[texel].y);
-		(*lutTexels)[texel * 4u + 2u] = Lotte::Gfx::toHalfFloat(0.0f);
-		(*lutTexels)[texel * 4u + 3u] = Lotte::Gfx::toHalfFloat(1.0f);
 	}
-	brdfLut_ = Lotte::KldOopDetail::createTexture2D(commands, Kld::TextureFormat::RGBA16F, 1u,
-		false, static_cast<std::uint16_t>(lut.size), static_cast<std::uint16_t>(lut.size),
-		lutTexels->data());
-	iblUploads_.push_back(std::move(lutTexels));
-	environmentMips_ = prefiltered.size();
-	environmentIbl_ = irradianceCube_.id() != 0 && prefilteredCube_.id() != 0 && brdfLut_.id() != 0;
-	Sandbox::log("IBL: irradiance %u, prefiltered %ux%u with %u mip(s), BRDF LUT %u",
-		irradiance.size, prefiltered.front().size, prefiltered.front().size, mipLevels, lut.size);
+	pass.record(skyCube_.id());
+	environmentMips_ = pass.prefilteredMipCount();
+	environmentIbl_ = true;
+	iblPrefilter_.emplace(std::move(pass));
+	Sandbox::log("IBL (GPU): irradiance %u, prefiltered %ux%u with %u mip(s), BRDF LUT %u",
+		settings.irradianceSize, settings.prefilterBaseSize, settings.prefilterBaseSize,
+		settings.prefilterLevelCount, settings.brdfSize);
 }
 
 void GltfSceneView::buildClusterMap()
@@ -2862,12 +2806,13 @@ void GltfSceneView::render()
 		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
 			pass.setEnvironmentTexture(skyCube_.id());
 		});
-		if (environmentIbl_) {
-			// The preprocessed set (`buildEnvironmentIbl`): convoluted irradiance, the
-			// prefiltered radiance mip chain and the BRDF LUT; `x = 2` selects it and `w` is the
+		if (environmentIbl_ && iblPrefilter_) {
+			// The GPU-preprocessed set: the six-layer irradiance array, the prefiltered radiance
+			// array with one mip per roughness and the BRDF LUT; `x = 2` selects it and `w` is the
 			// last roughness mip (`environmentSample` maps roughness to the mip chain).
 			configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
-				pass.setEnvironmentIbl(irradianceCube_.id(), prefilteredCube_.id(), brdfLut_.id());
+				pass.setEnvironmentIbl(iblPrefilter_->irradianceTexture(),
+					iblPrefilter_->prefilteredTexture(), iblPrefilter_->brdfLutTexture());
 			});
 			frame_.environmentParameters = glm::fvec4(2.0f, environmentIntensity_, 0.0f,
 				float(environmentMips_ - 1u));

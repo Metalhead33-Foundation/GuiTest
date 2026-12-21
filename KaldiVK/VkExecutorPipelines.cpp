@@ -700,9 +700,40 @@ Kld::HalStatus CommandExecutor::bindStorageImage(const Kld::OpBindStorageImage& 
 		return fail(Kld::HalStatusCode::InvalidCommand,
 			    "the storage image layer is outside the array");
 	}
+	if (op.mipLevel >= object->levels) {
+		return fail(Kld::HalStatusCode::InvalidCommand,
+			    "the storage image mip level is outside the chain");
+	}
 	boundStorageImages_[op.slot] =
 		BoundImage { op.image, op.mipLevel, op.layer, op.access, true, op.layered };
 	return Kld::HalOk;
+}
+
+VkImageView CommandExecutor::layeredMipView(VkTextureObject& object, std::uint8_t mipLevel)
+{
+	// The high bit separates layered views from single-slice keys in the shared cache.
+	const std::uint32_t key = 0x80000000u | std::uint32_t(mipLevel);
+	for (const auto& entry : object.sliceViews) {
+		if (entry.first == key) {
+			return entry.second;
+		}
+	}
+	VkImageViewCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	info.image = object.image;
+	info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+	info.format = object.format;
+	info.subresourceRange.aspectMask = object.aspect;
+	info.subresourceRange.baseMipLevel = mipLevel;
+	info.subresourceRange.levelCount = 1;
+	info.subresourceRange.baseArrayLayer = 0;
+	info.subresourceRange.layerCount = object.layers;
+	VkImageView view = VK_NULL_HANDLE;
+	if (vkCreateImageView(context_.device(), &info, nullptr, &view) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	object.sliceViews.emplace_back(key, view);
+	return view;
 }
 
 VkImageView CommandExecutor::sliceView(VkTextureObject& object, std::uint8_t mipLevel,
@@ -991,13 +1022,21 @@ Kld::HalStatus CommandExecutor::updateDescriptors(VkPipelineObject& object)
 								bound = texture(imageState.image);
 							}
 							if (bound != nullptr) {
-								// A single slice of a 2D array (or a nonzero mip) needs its own 2D view;
-								// a layered bind uses the array view the texture already owns.
-								if (!imageState.layered
-								    && (bound->layers > 1 || imageState.mipLevel != 0)) {
-									const VkImageView slice = sliceView(*bound,
-										imageState.mipLevel, imageState.layer);
-									info.imageView = slice != VK_NULL_HANDLE ? slice
+								// A single slice needs its own 2D view; a layered array bind needs a
+								// 2D_ARRAY view with one mip, otherwise a mip > 0 would alias mip 0.
+								if (!imageState.layered) {
+									if (bound->layers > 1 || imageState.mipLevel != 0) {
+										const VkImageView slice = sliceView(*bound,
+											imageState.mipLevel, imageState.layer);
+										info.imageView = slice != VK_NULL_HANDLE ? slice
+											: bound->view;
+									} else {
+										info.imageView = bound->view;
+									}
+								} else if (bound->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY) {
+									const VkImageView layered = layeredMipView(*bound,
+										imageState.mipLevel);
+									info.imageView = layered != VK_NULL_HANDLE ? layered
 										: bound->view;
 								} else {
 									info.imageView = bound->view;

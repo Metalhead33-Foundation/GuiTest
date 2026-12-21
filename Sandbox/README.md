@@ -364,8 +364,7 @@ colour, packed metallic/roughness, normal and emissive slots - with decode-targe
 generating a mip chain and trilinear filtering. The older `SponzaPBR_textures.zip` is mounted for
 compatibility but the New Sponza document does not reference it. The scene also mounts the three
 skybox packs under `/skybox/{cloudy,planet,seamless}` and loads
-`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass and the forward
-pass's skybox-driven IBL: the sky tints the diffuse and specular ambient terms, the constant
+`Cubemap_Sky_21-512x512.png` as a horizontal-cross cube map for the skybox pass. `GltfSceneView::recordEnvironmentIbl()` runs the GPU `IblPrefilterPass` over that cube, producing the six-layer irradiance and prefiltered-radiance `Texture2DArray`s and the split-sum BRDF LUT the forward pass samples through `setEnvironmentIbl`: the sky tints the diffuse and specular ambient terms, the constant
 ambient fallback is small, and SSAO (using the MRT geometric-normal and ambient-only attachments,
 a world-space falloff radius and a projected tap radius) darkens only the ambient term where
 geometry is occluded. The sky intensity is held at 0.3 against a 13.75/13.2/12.1 sun with

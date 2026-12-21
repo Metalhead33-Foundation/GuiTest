@@ -31,6 +31,7 @@
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteFrameGraph.hpp>
 #include <Lotte/GFX/LteClusterPass.hpp>
+#include <Lotte/GFX/LteIblPrefilter.hpp>
 #include <Lotte/GFX/LteLightClusters.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteGrass.hpp>
@@ -386,15 +387,10 @@ private:
 	glm::uvec3 probeCounts_ { 8u, 4u, 8u };
 	Lotte::Texture skyCube_;
 	std::array<std::vector<std::uint8_t>, 6> skyFaceData_;
-	/// @brief CPU-preprocessed IBL uploaded from the sky faces (`buildEnvironmentIbl`).
-	Lotte::Texture irradianceCube_;
-	Lotte::Texture prefilteredCube_;
-	Lotte::Texture brdfLut_;
+	/// @brief GPU-preprocessed IBL targets owned by the prefilter pass (`recordEnvironmentIbl`).
+	std::optional<Lotte::Gfx::IblPrefilterPass> iblPrefilter_;
 	bool environmentIbl_ = false;
 	std::uint32_t environmentMips_ = 1u;
-	/// @brief Half-float payloads behind the IBL uploads: Kaldi reads them at submit time, so
-	///        they have to outlive the frame that recorded the update.
-	std::vector<std::shared_ptr<std::vector<std::uint16_t>>> iblUploads_;
 	std::uint32_t textureLimit_ = 1024u;
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	bool hashedAlpha_ = false;
@@ -468,8 +464,8 @@ private:
 	void createDrawsAndBuildUnits();
 	void collectLights();
 	void loadSkybox();
-	/// @brief Convolves/prefilters the uploaded sky faces and uploads the IBL cubes + BRDF LUT.
-	void buildEnvironmentIbl(std::uint32_t faceSize);
+	/// @brief Records the GPU irradiance/prefilter/BRDF-LUT dispatches from the uploaded sky cube.
+	void recordEnvironmentIbl();
 	void buildClusterMap();
 	void buildFrameGraph();
 	/// @brief Installs the WBOIT emit pipelines on the current `hdr_` chain (create and resize).

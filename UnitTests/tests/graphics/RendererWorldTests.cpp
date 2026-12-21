@@ -175,6 +175,26 @@ TEST_CASE("Atmosphere LUT is deterministic and responds to sun/view angles", "[a
 	CHECK(day.x > 0.0f);
 	CHECK(night.x < day.x);
 	CHECK(lut.sample(0.0f, 0.0f).x > 0.0f);
+	// Multiple scattering adds a positive, finite contribution and responds to the ground
+	// albedo boundary term; the single-scattering-only setting stays below it.
+	Lotte::Material::AtmosphereSettings single = settings;
+	single.multiScatteringOrder = 0;
+	Lotte::Material::AtmosphereSettings multi = settings;
+	multi.multiScatteringOrder = 3;
+	const glm::vec3 singleDay = Lotte::Material::atmosphereScattering(single,
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	const glm::vec3 multiDay = Lotte::Material::atmosphereScattering(multi,
+		glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	CHECK(std::isfinite(multiDay.x));
+	CHECK(multiDay.x > singleDay.x);
+	Lotte::Material::AtmosphereSettings highAlbedo = multi;
+	highAlbedo.groundAlbedo = 0.8f;
+	const glm::vec3 horizonView(0.8f, 0.6f, 0.0f);
+	const glm::vec3 lowGround = Lotte::Material::atmosphereScattering(multi, horizonView,
+		glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	const glm::vec3 highGround = Lotte::Material::atmosphereScattering(highAlbedo, horizonView,
+		glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+	CHECK(highGround.x >= lowGround.x);
 	// The LUT is sampled through the skybox path with two textures bound.
 	Lotte::CommandBuffer commands;
 	Lotte::Gfx::ResourceFactory factory(commands);

@@ -62,6 +62,7 @@ SOURCES += \
     GFX/LteClusterPass.cpp \
     GFX/LteSsao.cpp \
     GFX/LteSkybox.cpp \
+    GFX/LteIblPrefilter.cpp \
     GFX/LteTransmission.cpp \
     GFX/LteInstancing.cpp \
     GFX/LtePipeline.cpp \
@@ -241,6 +242,7 @@ HEADERS += \
     GFX/LteClusterPass.hpp \
     GFX/LteSsao.hpp \
     GFX/LteSkybox.hpp \
+    GFX/LteIblPrefilter.hpp \
     GFX/LteTransmission.hpp \
     GFX/LteMesh.hpp \
     GFX/LteMeshData.hpp \

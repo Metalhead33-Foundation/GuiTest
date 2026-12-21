@@ -341,6 +341,7 @@ TEST_CASE("A storage array records its layers, its layered bind and its slice bi
 	description.width = 16;
 	description.height = 8;
 	description.layers = 4;
+	description.mipLevels = 3;
 	Lotte::Gfx::StorageTextureArray array =
 		Lotte::Gfx::StorageTextureArray::create(factory, description);
 	REQUIRE(array.isValid());
@@ -353,6 +354,8 @@ TEST_CASE("A storage array records its layers, its layered bind and its slice bi
 	array.bindStorage(0, Kld::StorageAccess::ReadWrite);
 	array.bindStorageLayer(1, 2, Kld::StorageAccess::WriteOnly);
 	CHECK_THROWS(array.bindStorageLayer(1, 4));
+	array.bindStorageMip(3, 2, Kld::StorageAccess::WriteOnly);
+	CHECK_THROWS(array.bindStorageMip(3, 3));
 	Lotte::Gfx::recordBindStorageImage(commands, array.imageHandle(), 2, 0, true,
 		Kld::StorageAccess::WriteOnly);
 	Lotte::Gfx::recordImageBarrier(commands, array.imageHandle(),
@@ -365,6 +368,7 @@ TEST_CASE("A storage array records its layers, its layered bind and its slice bi
 	const Kld::GfxOp* create = findOp(ops, Kld::Opcode::CreateTexture2DArray);
 	REQUIRE(create != nullptr);
 	CHECK(create->opt.opCreateTexture2DArray.layers == 4);
+	CHECK(create->opt.opCreateTexture2DArray.mipLevels == 3);
 	CHECK((create->opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_STORAGE) != 0u);
 	CHECK((create->opt.opCreateTexture2DArray.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
 
@@ -374,7 +378,7 @@ TEST_CASE("A storage array records its layers, its layered bind and its slice bi
 			binds.push_back(op);
 		}
 	}
-	REQUIRE(binds.size() == 3u);
+	REQUIRE(binds.size() == 4u);
 	// The whole-array bind is layered; the slice bind names layer 2 and is not layered.
 	CHECK(binds[0].opt.opBindStorageImage.slot == 0u);
 	CHECK(binds[0].opt.opBindStorageImage.layered);
@@ -382,11 +386,15 @@ TEST_CASE("A storage array records its layers, its layered bind and its slice bi
 	CHECK(binds[1].opt.opBindStorageImage.slot == 1u);
 	CHECK(binds[1].opt.opBindStorageImage.layered == false);
 	CHECK(binds[1].opt.opBindStorageImage.layer == 2u);
-	CHECK(binds[2].opt.opBindStorageImage.slot == 2u);
+	CHECK(binds[2].opt.opBindStorageImage.slot == 3u);
 	CHECK(binds[2].opt.opBindStorageImage.layered);
+	CHECK(binds[2].opt.opBindStorageImage.mipLevel == 2u);
+	CHECK(binds[3].opt.opBindStorageImage.slot == 2u);
+	CHECK(binds[3].opt.opBindStorageImage.layered);
 
 	Lotte::Gfx::StorageTextureArray invalid;
 	CHECK_FALSE(invalid.isValid());
 	CHECK_THROWS(invalid.bindStorage(0));
+	CHECK_THROWS(invalid.bindStorageMip(0, 0));
 	CHECK_THROWS(invalid.bindStorageLayer(0, 0));
 }

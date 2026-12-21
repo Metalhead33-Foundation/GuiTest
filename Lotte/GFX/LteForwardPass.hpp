@@ -83,6 +83,7 @@
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
  * | pipelines, buffers and their payload lifetime | `Gfx::ResourceFactory`, `Gfx::Pipeline` | a second resource cache |
  * | per-binding material samplers | `Material::SamplerDescription`, `Material::samplerFor`, `ResourceFactory::createSampler` | a second sampler-resolution order or a private sampler cache |
+ * | precomputed IBL arrays | `Gfx::IblPrefilterPass` outputs (`GFX/LteIblPrefilter.hpp`), `StorageTextureArray` layout, `ibl_common.hlsl` face mapping | a cubemap upload/readback path or a second face-mapping table |
  *
  * @section lte_forward_pass_limits What this pass deliberately is not
  *
@@ -526,12 +527,13 @@ public:
 	/**
 	 * @brief Selects the precomputed IBL set at sampled-texture slots 12, 13 and 14.
 	 *
-	 * `irradianceCube` is the clamped-cosine irradiance cube (`Material::convolveIrradiance`,
-	 * slot 12), `prefilteredCube` the GGX-prefiltered radiance cube with one mip per roughness
-	 * level (`Material::prefilterRadiance`, slot 13) and `brdfLut` the split-sum table
-	 * (`Material::generateBrdfLut`, slot 14, sampled with `environmentSampler`). The shader uses
-	 * the set when `FrameUniforms::environmentParameters.x > 1.5`; a zero handle binds the
-	 * pass's black cube / black 1x1 and the sky-cube approximation stays active at `x == 1`.
+	 * `irradianceCube` and `prefilteredCube` are six-layer `Texture2DArray` handles in the
+	 * canonical face order `+X,-X,+Y,-Y,+Z,-Z` (the layout `IblPrefilterPass` writes and
+	 * `Material::CubemapEnvironment` documents); the irradiance array is slot 12, the GGX-prefiltered
+	 * radiance array with one roughness mip per level is slot 13, and `brdfLut` is the 2D
+	 * split-sum table sampled at slot 14 as `(roughness, N dot V)`. The shader uses the set
+	 * when `FrameUniforms::environmentParameters.x > 1.5`; a zero handle binds the pass's
+	 * black 1x1x6 array / black 1x1 LUT and the sky-cube approximation stays active at `x == 1`.
 	 */
 	void setEnvironmentIbl(Kld::HandleId irradianceCube, Kld::HandleId prefilteredCube,
 			Kld::HandleId brdfLut) noexcept
@@ -864,7 +866,7 @@ private:
 	Kld::HandleId spotShadowTexture_ = 0;
 	/// @brief Environment cubemap for sky IBL, or 0 for the black fallback cube.
 	Kld::HandleId environmentTexture_ = 0;
-	/// @brief Precomputed IBL set (irradiance cube, prefiltered cube, BRDF LUT); 0 = fallbacks.
+	/// @brief Precomputed IBL set (irradiance array, prefiltered array, BRDF LUT); 0 = fallbacks.
 	Kld::HandleId irradianceCube_ = 0;
 	Kld::HandleId prefilteredCube_ = 0;
 	Kld::HandleId brdfLut_ = 0;
@@ -878,6 +880,7 @@ private:
 	std::shared_ptr<std::vector<glm::fvec4>> ltcTableData_;
 	Sampler environmentSampler_;
 	Texture environmentFallback_;
+	Texture environmentArrayFallback_;
 	/// @brief Storage-buffer descriptors for the cluster lists and an empty palette.
 	Buffer clusterCountsFallback_;
 	Buffer clusterIndicesFallback_;
