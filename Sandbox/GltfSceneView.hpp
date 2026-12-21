@@ -184,6 +184,8 @@ public:
 	 *        variant; ignored when @p wboit is false.
 	 * @param shadowQuality Shadow tier preset (`uShadowQuality`: 0 Low, 1 Medium, 2 High).
 	 * @param shadowFilter Shader shadow filter (`uShadowFilter`: 0 PCF, 1 PCSS, 2 VSM).
+	 * @param probeBounces Diffuse probe-grid bounces (`uProbeBounces`, clamped to
+	 *        `ProbeUpdateMaxBounces`).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -198,8 +200,9 @@ public:
 		bool fog = false, bool instanced = false,
 		Lotte::Gfx::SsaoVariant ssaoVariant = Lotte::Gfx::SsaoVariant::DepthDifference,
 		std::uint8_t wboitLayers = 1,
-		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Low,
-		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf);
+		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Medium,
+		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf,
+		std::uint32_t probeBounces = 2u);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -391,6 +394,7 @@ private:
 	/// @brief Probe-grid ambient (`bProbes`): `ProbeUpdatePass` over a fixed world-space grid.
 	bool probesEnabled_ = false;
 	std::optional<Lotte::Gfx::ProbeUpdatePass> probePass_;
+	std::uint32_t probeBounces_ = 2u;
 	glm::fvec3 probeBoundsMin_ { -30.0f, -15.0f, -30.0f };
 	glm::fvec3 probeBoundsMax_ { 30.0f, 20.0f, 30.0f };
 	glm::uvec3 probeCounts_ { 8u, 4u, 8u };

@@ -120,12 +120,24 @@ float cascadeVsm(uint cascade, float2 uv, float compare, float texel) {
     return clamp(p, 0.0, 1.0);
 }
 
+// Interleaved-gradient rotation for the PCF grid: a screen-space-stable per-pixel rotation breaks
+// the regular texel-grid stair steps into a finer, less jagged edge pattern without temporal noise.
+float2 pcfRotatedOffset(float2 offset, float2 screenPosition) {
+    const float noise = frac(52.9829189 * frac(
+        dot(screenPosition, float2(0.06711056, 0.00583715))));
+    const float angle = noise * 6.2831853;
+    const float sine = sin(angle);
+    const float cosine = cos(angle);
+    return float2(offset.x * cosine - offset.y * sine,
+                  offset.x * sine + offset.y * cosine);
+}
+
 // Direct-light visibility from one cascade: the transcription of
 // `DirectionalShadowMap::visibility`, term for term. The receiver is projected with the light
 // camera, the bias is subtracted in light-space depth units (`z` normal, `w` slope-scaled), and a
 // 2x2 bilinear-weighted PCF footprint is compared. Outside the map, behind the light, or with no
 // map bound, the answer is 1: "not proven shadowed" is lit.
-float cascadeVisibility(float3 world, float nDotL, uint cascade) {
+float cascadeVisibility(float3 world, float nDotL, uint cascade, float2 screenPosition) {
     float4 clip;
     if (cascade == 0u) {
         clip = mul(lightViewProjection, float4(world, 1.0));
@@ -163,7 +175,9 @@ float cascadeVisibility(float3 world, float nDotL, uint cascade) {
         float lit = 0.0;
         for (int y = -half; y <= half; ++y) {
             for (int x = -half; x <= half; ++x) {
-                const float2 sampleUv = clamp(uv + float2(float(x), float(y)) * texel,
+                const float2 offset = pcfRotatedOffset(
+                    float2(float(x), float(y)), screenPosition);
+                const float2 sampleUv = clamp(uv + offset * texel,
                                               float2(0.0, 0.0), float2(1.0, 1.0));
                 const float stored = sampleCascadeDepth(cascade, sampleUv);
                 lit += compare <= stored ? 1.0 : 0.0;
@@ -206,14 +220,14 @@ void considerCascadeBlend(float distanceToBoundary, float split, float fraction,
 // Direct-light visibility across cascades (`Lotte::Gfx::selectCascade`): the primary cascade is
 // selected by distance, and near a split boundary the adjacent cascade is blended in over a
 // `shadowCascadeSplits.w` fraction band so crossing a boundary does not pop.
-float shadowVisibility(float3 world, float nDotL) {
+float shadowVisibility(float3 world, float nDotL, float2 screenPosition) {
     if (shadowParameters.x < 0.5) {
         return 1.0;
     }
     const uint cascadeCount = shadowCascadeSplits.z < 1.5 ? 1u
         : (shadowCascadeSplits.z < 2.5 ? 2u : 3u);
     if (cascadeCount <= 1u) {
-        return cascadeVisibility(world, nDotL, 0u);
+        return cascadeVisibility(world, nDotL, 0u, screenPosition);
     }
     const float distance = length(world - cameraPosition.xyz);
     const float split0 = shadowCascadeSplits.x;
@@ -241,11 +255,13 @@ float shadowVisibility(float3 world, float nDotL) {
             considerCascadeBlend(distance - split1, split1, fraction, 1u, blend, secondary);
         }
     }
-    const float primaryVisibility = cascadeVisibility(world, nDotL, primary);
+    const float primaryVisibility =
+        cascadeVisibility(world, nDotL, primary, screenPosition);
     if (blend <= 0.0) {
         return primaryVisibility;
     }
-    return lerp(primaryVisibility, cascadeVisibility(world, nDotL, secondary), blend);
+    return lerp(primaryVisibility,
+                cascadeVisibility(world, nDotL, secondary, screenPosition), blend);
 }
 
 float spotVisibility(float3 world, float nDotL, uint lightIndex) {

@@ -440,11 +440,13 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
 	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
-	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter)
+	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter,
+	std::uint32_t probeBounces)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->shadowQuality_ = shadowQuality;
 	view->shadowFilter_ = shadowFilter;
+	view->probeBounces_ = std::min(probeBounces, Lotte::Gfx::ProbeUpdateMaxBounces);
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
@@ -786,12 +788,17 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 			Sandbox::log("Water: the ocean pass could not be created; bWater is ignored");
 	}
 	if (probes) {
-		// A fixed world-space grid; the ambient of each probe comes from the frame's ambient term
-		// and one point light above the grid, and `lambert.frag.hlsl` samples the buffer
+		// A fixed world-space grid; each probe is filled from the scene's punctual lights plus
+		// `uProbeBounces` diffuse neighbour bounces, and `lambert.frag.hlsl` samples the buffer
 		// trilinearly through `FrameUniforms::probeBoundsMin/Max/Counts` at storage slot 5.
 		Lotte::Material::IrradianceProbeGrid grid(view->probeBoundsMin_, view->probeBoundsMax_,
 			view->probeCounts_);
-		view->probePass_.emplace(Lotte::Gfx::ProbeUpdatePass::create(context.resources(), grid));
+		Lotte::Gfx::ProbeBudget probeBudget;
+		probeBudget.maxProbes = std::max<std::uint32_t>(256u,
+			view->probeCounts_.x * view->probeCounts_.y * view->probeCounts_.z);
+		probeBudget.maxBounces = Lotte::Gfx::ProbeUpdateMaxBounces;
+		view->probePass_.emplace(Lotte::Gfx::ProbeUpdatePass::create(context.resources(), grid,
+			probeBudget));
 		view->probesEnabled_ = view->probePass_->isValid();
 		if (view->probesEnabled_) {
 			view->configureForwardPasses([&view](Lotte::Gfx::ForwardPass& pass) {
@@ -2847,8 +2854,8 @@ void GltfSceneView::render()
 		frame_.probeCounts = glm::fvec4(probeCounts_, 0.0f);
 	}
 
-	// Three camera-following, texel-snapped cascades share separate 1024 depth targets. The shader
-	// selects by view distance; the split distances travel in `shadowCascadeSplits`.
+	// Three camera-following, texel-snapped cascades share one depth atlas tile per cascade. The
+	// shader selects by view distance; the split distances travel in `shadowCascadeSplits`.
 	Lotte::Gfx::CascadeView cascadeView;
 	cascadeView.view = camera.viewMatrix();
 	cascadeView.fovYRadians = camera_->fovY;
@@ -2861,6 +2868,9 @@ void GltfSceneView::render()
 	cascadeSettings.count = sponza_ ? 3 : 1;
 	cascadeSettings.resolution = cascadeShadowAtlas_.isValid()
 		? cascadeShadowAtlas_.tileSize() : shadowTierSettings(shadowQuality_).resolution;
+	// The default 0.25-world quantum is several texels at the Low/Medium atlas sizes and makes the
+	// light box scale jump as the view rotates; a finer quantum keeps the box stable while moving.
+	cascadeSettings.radiusQuantum = 0.05f;
 	const std::vector<Lotte::Gfx::Cascade> cascades =
 		Lotte::Gfx::computeCascades(cascadeView, glm::vec3(frame_.lightDirection),
 			cascadeSettings);
@@ -2990,6 +3000,9 @@ void GltfSceneView::render()
 		if (!node.bounds.isEmpty())
 			shadowCasterBounds.push_back(node.bounds);
 	}
+	// With no conservative caster bounds (or while animations may move them) every light tile
+	// stays eligible; an empty list must not silently hide every point/spot shadow.
+	const bool cullLightVolumes = !animationsActive && !shadowCasterBounds.empty();
 	const Lotte::Gfx::RenderTarget* cascadeAtlas = cascadeShadowAtlas_.target();
 	if (cascadeAtlas == nullptr) {
 		// The atlas is created with the view; an invalid one means the frame has no cascades.
@@ -3079,7 +3092,7 @@ void GltfSceneView::render()
 			const Lotte::Gfx::SpotShadowMap* map = spotShadowArray_.map(slot);
 			if (map == nullptr || !map->isValid())
 				continue;
-			if (!animationsActive
+			if (cullLightVolumes
 				&& !Lotte::Gfx::spotShadowIntersectsBounds(*map, shadowCasterBounds))
 				continue;
 			const Elv::Util::Frustum spotFrustum = Elv::Util::Frustum::fromViewProjection(
@@ -3124,9 +3137,8 @@ void GltfSceneView::render()
 			const Lotte::Gfx::PointShadowMap* map = pointShadowArray_.map(slot);
 			if (map == nullptr || !map->isValid())
 				continue;
-			const std::uint32_t faceMask = animationsActive
-				? 0x3Fu
-				: Lotte::Gfx::cullPointShadowFaces(*map, shadowCasterBounds);
+			const std::uint32_t faceMask = cullLightVolumes
+				? Lotte::Gfx::cullPointShadowFaces(*map, shadowCasterBounds) : 0x3Fu;
 			if (faceMask == 0u)
 				continue;
 			for (std::size_t face = 0; face < Lotte::Gfx::PointShadowFaceCount; ++face) {
@@ -3177,17 +3189,42 @@ void GltfSceneView::render()
 		oceanSettings_.frameTime = float(animFrame_) / 60.0f;
 		oceanPass_.record(commands, oceanSettings_);
 	}
-	// The probe grid (`bProbes`): one compute dispatch before the render pass fills the `float4`
-	// probes from the frame's ambient term and one point light; the forward shader reads the
-	// buffer at storage slot 5.
+	// The probe grid (`bProbes`): one direct dispatch plus `probeBounces_` diffuse ping-pong
+	// dispatches fills the `float4` probes from the frame's ambient term and the scene's
+	// punctual lights; the forward shader reads the final buffer at storage slot 5.
 	if (probesEnabled_ && probePass_) {
 		Lotte::Gfx::ProbeUpdateSettings probeSettings;
 		probeSettings.ambient = glm::vec3(frame_.ambient);
-		probeSettings.lightPosition = glm::vec3(frame_.cameraPosition)
-			+ glm::normalize(glm::vec3(frame_.lightDirection)) * 20.0f;
-		probeSettings.lightColour = glm::vec3(frame_.lightColour);
-		probeSettings.lightRange = 60.0f;
+		probeSettings.bounces = probeBounces_;
+		probeSettings.bounceAlbedo = glm::vec3(0.35f);
+		const std::uint32_t lightCount = std::min<std::uint32_t>(lights_.count.x,
+			Lotte::Gfx::ProbeUpdateMaxLights);
+		if (lightCount > 0u) {
+			probeSettings.lights.reserve(lightCount);
+			for (std::uint32_t index = 0u; index < lightCount; ++index) {
+				Lotte::Material::PunctualLight light;
+				light.position = glm::vec3(lights_.positionRange[index]);
+				light.intensity = lights_.positionRange[index].w;
+				light.colour = glm::vec3(lights_.colourIntensity[index]);
+				light.range = lights_.colourIntensity[index].w;
+				light.kind = lights_.directionKind[index].w > 0.5f
+					? Lotte::Material::LightKind::Spot : Lotte::Material::LightKind::Point;
+				light.direction = glm::vec3(lights_.directionKind[index]);
+				light.innerConeRadians = std::acos(std::clamp(lights_.cone[index].x, -1.0f, 1.0f));
+				light.outerConeRadians = std::acos(std::clamp(lights_.cone[index].y, -1.0f, 1.0f));
+				probeSettings.lights.push_back(light);
+			}
+		} else {
+			probeSettings.lightPosition = glm::vec3(frame_.cameraPosition)
+				+ glm::normalize(glm::vec3(frame_.lightDirection)) * 20.0f;
+			probeSettings.lightColour = glm::vec3(frame_.lightColour);
+			probeSettings.lightRange = 60.0f;
+		}
 		probePass_->record(commands, probeSettings);
+		configureForwardPasses([this](Lotte::Gfx::ForwardPass& pass) {
+			pass.setProbeBuffer(probePass_->probeBuffer(),
+				probePass_->probeCount() * static_cast<std::uint32_t>(sizeof(glm::fvec4)));
+		});
 	}
 	// Build the CPU cluster map and record its upload before the render pass opens. The shader
 	// consumes the packed map from sampled-texture slot 6.

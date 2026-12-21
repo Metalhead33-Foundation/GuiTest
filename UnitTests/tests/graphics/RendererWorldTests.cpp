@@ -270,6 +270,62 @@ TEST_CASE("Probe updates fill every probe and record a compute dispatch", "[gi][
 	CHECK_THROWS(ProbeUpdatePass::create(factory, empty));
 }
 
+TEST_CASE("Probe updates support multiple lights, diffuse bounces and a GPU budget",
+		"[gi][probes]")
+{
+	Lotte::Material::IrradianceProbeGrid grid(glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f),
+		glm::uvec3(5u, 1u, 1u), glm::vec3(0.0f));
+	ProbeUpdateSettings settings;
+	settings.ambient = glm::vec3(0.0f);
+	Lotte::Material::PunctualLight red;
+	red.position = glm::vec3(0.0f, 0.5f, 0.0f);
+	red.colour = glm::vec3(1.0f, 0.0f, 0.0f);
+	red.range = 10.0f;
+	Lotte::Material::PunctualLight blue;
+	blue.position = glm::vec3(4.0f, 0.5f, 0.0f);
+	blue.colour = glm::vec3(0.0f, 0.0f, 1.0f);
+	blue.range = 10.0f;
+	settings.lights = { red, blue };
+	CHECK(updateProbeGrid(grid, settings) == 5u);
+	CHECK(grid.probe(glm::uvec3(0u, 0u, 0u)).r
+		> grid.probe(glm::uvec3(0u, 0u, 0u)).b);
+	CHECK(grid.probe(glm::uvec3(4u, 0u, 0u)).b
+		> grid.probe(glm::uvec3(4u, 0u, 0u)).r);
+
+	settings.lights.clear();
+	settings.lightPosition = glm::vec3(0.0f);
+	settings.lightColour = glm::vec3(1.0f);
+	settings.lightRange = 4.0f;
+	settings.bounces = 1u;
+	settings.bounceAlbedo = glm::vec3(0.5f);
+	CHECK(updateProbeGrid(grid, settings) == 5u);
+	const glm::vec3 indirectEnd = grid.probe(glm::uvec3(4u, 0u, 0u));
+	CHECK(indirectEnd.x > 0.0f);
+	// The bounce term propagates a direct value outwards to a probe that is beyond the range.
+	settings.bounces = 0u;
+	updateProbeGrid(grid, settings);
+	CHECK(grid.probe(glm::uvec3(4u, 0u, 0u)).x == Catch::Approx(0.0f));
+
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	ProbeUpdatePass pass = ProbeUpdatePass::create(factory, grid);
+	REQUIRE(pass.isValid());
+	ProbeBudget budget;
+	budget.maxProbes = 4u;
+	CHECK_THROWS(ProbeUpdatePass::create(factory, grid, budget));
+	budget.maxProbes = 8u;
+	budget.maxBounces = 2u;
+	ProbeUpdatePass limited = ProbeUpdatePass::create(factory, grid, budget);
+	REQUIRE(limited.isValid());
+	settings.bounces = 5u;
+	Lotte::CommandBuffer recordCommands;
+	limited.record(recordCommands, settings);
+	CHECK(limited.lastBounces() == 2u);
+	const std::vector<Kld::GfxOp> ops = writeOps(recordCommands);
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 3u);
+	CHECK(countOps(ops, Kld::Opcode::BindStorageBuffer) == 12u);
+}
+
 TEST_CASE("Decals project into a bounded box and record their resolve", "[decals]")
 {
 	const DecalProjection projection = projectDecal(glm::vec3(0.0f, 0.0f, -2.0f),

@@ -380,13 +380,15 @@ generic sun/sky/exposure balance and one directional shadow cascade instead of S
 The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048), and
 `uSsaoVariant` picks the SSAO estimator (0 the golden-angle spiral, 1 HBAO, 2 SAO, 3 GTAO) for
 every `HdrChain` the view creates (`SsaoSettings::variant`). `uShadowQuality` (0 Low 512/2x2,
-1 Medium 1024/3x3, 2 High 2048/5x5) selects the cascade shadow tier and `uShadowFilter`
-(0 PCF, 1 PCSS, 2 VSM) selects the shader shadow filter.
+1 Medium 1024/3x3, 2 High 2048/5x5; default `1`) selects the cascade shadow tier and `uShadowFilter`
+(0 PCF, 1 PCSS, 2 VSM) selects the shader shadow filter; Sponza's three cascades therefore use
+the 3x3 PCF Medium grid out of the box instead of the undersampled 512/2x2 Low preset.
 Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
 back-to-front, so they blend over what is already drawn instead of being overwritten by the
-opaque bed behind them. Shadow visibility uses the selected PCF grid, PCSS blocker/variable
-penumbra or VSM moment filter over the cascade atlas and the four-slot spot/point shadow atlases,
-so shadow edges vary continuously across texel boundaries rather
+opaque bed behind them. Shadow visibility uses the selected PCF grid (rotated per pixel by a
+screen-space interleaved-gradient dither), PCSS blocker/variable penumbra or VSM moment filter
+over the cascade atlas and the four-slot spot/point shadow atlases, so shadow edges vary
+continuously across texel boundaries rather
 than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
 as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
 `KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph
@@ -934,10 +936,12 @@ opened directly by the font loader.
   so. The X11 capture decodes through the visual's channel masks, so a 30-bit visual captures
   like a 24-bit one.
 - `bProbes` (default `false`) adds an irradiance probe grid: `ProbeUpdatePass` fills a fixed
-  8 x 4 x 8 grid over the scene each frame from the frame ambient and one point light, and the
-  forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)
-  samples it trilinearly for the diffuse ambient term instead of the constant `ambient` (or the
-  sky cube's diffuse sample). Capture with `Sandbox/scripts/gpu-probes.json`.
+  8 x 4 x 8 grid over the scene each frame from the frame ambient and the scene's punctual
+  lights (`Material::PunctualLight`/`incidentLight`), then runs `[Graphics] uProbeBounces`
+  (default `2`) diffuse ping-pong passes over the six grid neighbours capped by `ProbeBudget`;
+  the forward shader (`lambert.frag.hlsl`, storage-buffer slot 5, `ForwardPass::setProbeBuffer`)
+  samples the final buffer trilinearly for the diffuse ambient term instead of the constant
+  `ambient` (or the sky cube's diffuse sample). Capture with `Sandbox/scripts/gpu-probes.json`.
 - `bInstanced` (default `true`) honours `EXT_mesh_gpu_instancing`: a node whose document node
   carries the extension (`GltfNode::instancing`) is built once and drawn through
   `ForwardPass::createInstanced` (`lambert_instanced.vert.hlsl`) with one `InstanceRecord` per

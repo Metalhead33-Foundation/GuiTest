@@ -527,7 +527,7 @@ FragmentOutput main(VsOutput input) {
     // ambient/IBL term by `ambient.a` (kept at zero by default so the CPU reference and the
     // `[shading]` parity rows are unchanged); a scene with a roof uses it to keep recessed walls
     // out of the sky term while their sunlit columns stay bright.
-    const float visibility = shadowVisibility(input.worldPosition, nDotL);
+    const float visibility = shadowVisibility(input.worldPosition, nDotL, input.position.xy);
     const float lambert = pow(nDotL, kLambertExponent);
 
     // Skybox-driven IBL: the diffuse term samples a high mip of the sky cube along the normal

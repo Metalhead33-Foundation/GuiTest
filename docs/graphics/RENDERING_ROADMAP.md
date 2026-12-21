@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 25 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 26 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -468,7 +468,10 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   `spotShadowIntersectsBounds` and `cullPointShadowFaces` skip shadow tiles/faces whose light
   volume contains no caster. Sandbox `[Graphics] uShadowQuality`/`uShadowFilter` and the
   `headless/shadow_quality_*`/`shadow_filter_*` scripts provide the capture matrix for the
-  presets and filters.
+  presets and filters. The PCF grid branches rotate their tap lattice with a screen-space
+  interleaved-gradient dither (`pcfRotatedOffset`) to break texel stair-steps; Sandbox defaults
+  to `Medium` (1024/3x3) so Sponza's three cascades are not undersampled, and uses a finer
+  `radiusQuantum` (0.05) so the light box scale does not jump while the camera moves.
 - **Stencil shadow volumes** - *Deferred, kept for the era table (§6)*. `DEPTH24_STENCIL8`
   exists and `glStencilOpSeparate`-style face ops are in the HAL, so shadow volumes are
   implementable; they lose to shadow maps on fill rate once a scene has more than a couple of
@@ -658,8 +661,12 @@ pixel.
   `sampleProbeIrradiance` in `lambert.frag.hlsl` mirrors `Material::sampleTrilinearGrid` and
   replaces the diffuse ambient term when `FrameUniforms::probeBoundsMin.w`/`probeCounts.x` are
   set, with the constant `ambient` (or the sky cube) as the fallback. Sandbox `bProbes` +
-  `gpu-probes.json` exercise it. Radiance-cascade multi-bounce quality stays the open GPU work;
-  the grid is a data seam, not a baked level asset.
+  `gpu-probes.json` exercise it. **Revision 26** extends the update to multi-light and
+  multi-bounce quality: `ProbeUpdateSettings::lights` reuses `Material::PunctualLight` and
+  `Material::incidentLight`, `bounces`/`bounceAlbedo` run a bounded six-neighbour Jacobi diffuse
+  ping-pong (`probe_update.comp.hlsl`, two buffers, direct plus `bounces` dispatches), and
+  `ProbeBudget` caps probes and bounces so the GPU pass stays inside the forward pass's
+  1024-probe storage budget; Sandbox exposes `[Graphics] uProbeBounces`.
 - **The alternatives, and why they are not first:** probe grids with octahedral depth (DDGI) and
   L2 spherical harmonics from a cubemap. Baked lightmaps are **not** on the list: the project
   targets open worlds, and a per-level bake that has to run before a level can ship is exactly
@@ -1166,7 +1173,7 @@ replaced it, and where it lives in this note.
 | Then (1996-2003) | Now | Where |
 |---|---|---|
 | Software transform and lighting, fixed-function pipeline | Vertex shaders driven by a vertex descriptor and a material | **Done** (`LteMeshData`, `Kld::VertexDescriptor`, `MaterialDescription`) |
-| Vertex-coloured lightmaps baked per level | **Not replaced by a bake**: open worlds cannot pay a per-level pre-bake, so the ambient term moves to radiance cascades or probes | §5.5 (CPU `IrradianceProbeGrid` + `ProbeUpdatePass` compute update landed; forward-shader probe binding open) |
+| Vertex-coloured lightmaps baked per level | **Not replaced by a bake**: open worlds cannot pay a per-level pre-bake, so the ambient term moves to radiance cascades or probes | §5.5 (CPU `IrradianceProbeGrid` + `ProbeUpdatePass` multi-light/multi-bounce compute update and forward-shader probe binding landed; radiance-cascade screen-space hierarchy remains future work) |
 | BSP tree with a precomputed PVS | Frustum culling plus a hierarchical occlusion gate | **Done** ([`CULLING.md`](CULLING.md)) |
 | Portals and mirrors | Occlusion queries and Hi-Z against a low-poly occluder depth (§5.11); planar reflections for a floor | **Partial**: software occluder rasterizer, planar-reflection math, bounded SSR reference/pass, recursive portal/mirror child views with oblique clipping, per-view culling and target pass recording landed; GPU Hi-Z trace, host child-view traversal and a GPU capture pair remain open (§5.11, §5.4) |
 | Stencil shadow volumes (Doom 3) | Shadow maps, cascades, point maps | §5.3 (volumes deferred) |
@@ -1398,9 +1405,8 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 2 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 3 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 2 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1418,6 +1424,7 @@ atlas and a terrain-conforming grass scene (§5.8); validation of the 10-bit out
 One line per closed family: the owning header and the tag that would fail if the contract changed.
 
 - **normal mapping, bump (§5.1)** - `Material/LteShading.hpp` (`shadingNormal`, `decodeNormalSample`) - `[shading][normal]`.
+- **irradiance probes / GI (§5.5)** - `Material/LteProbeGrid.hpp` (`IrradianceProbeGrid`, `sampleTrilinearGrid`), `GFX/LteProbeUpdate.hpp`/`.cpp` (`ProbeUpdateSettings`, `ProbeBudget`, `updateProbeGrid`, `ProbeUpdatePass`), `Shaders/probe_update.comp.hlsl`, `ForwardPass::setProbeBuffer` / `lambert.frag.hlsl` (`sampleProbeIrradiance`) - `[gi][probes]`, `[forwardpass][probes]`.
 - **SSAO family (§5.4)** - `GFX/LteScreenSpace.hpp` (`DepthNormalSource`, `computeOcclusion`, `SsaoVariant`, `computeSsaoVariant`), `GFX/LteSsao.*` + `ssao.comp.hlsl` (`SsaoSettings::variant`, the spiral and the horizon branches) - `[screenspace][ssao]`, `[screenspace][ssao][lotte]`, `[rendertarget][mrt]`.
 - **shell texturing (§5.1)** - `Material/LteShell.hpp`, `GFX/LteShellPass.hpp` (`shell.*`, `shell_shadow.*`) - `[shell][material]`, `[shell][pass]`, `[shell][shader]`, `[shell][shadow]`.
 - **tessellation and Bézier patches (§5.1)** - `GFX/LteBezier.hpp`, `GFX/LteTessellationPass.hpp`, `GFX/LteMeshFormat.*` (`LBP1`) - `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]`, `[detail][tessellation]`.

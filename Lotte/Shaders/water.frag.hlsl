@@ -60,7 +60,7 @@ float4 main(VsOutput input) : SV_Target {
     const float nDotL = saturate(dot(normal, lightDir));
     const float nDotH = saturate(dot(normal, halfDir));
     const float vDotH = saturate(dot(viewDir, halfDir));
-    const float visibility = shadowVisibility(input.worldPosition, nDotL);
+    const float visibility = shadowVisibility(input.worldPosition, nDotL, input.position.xy);
     const float3 sunIrradiance = lightColour.rgb * visibility;
     const float fresnel = waterFresnel(nDotV);
     const float foam = waterFoam(foamField, input.fade);
