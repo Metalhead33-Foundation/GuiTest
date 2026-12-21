@@ -370,6 +370,8 @@ private:
 	std::uint32_t textureLimit_ = 1024u;
 	Lotte::Gfx::AntialiasMode antialias_ = Lotte::Gfx::AntialiasMode::Smaa;
 	bool hashedAlpha_ = false;
+	/// @brief `bWboit`: the transparent queue runs through the WBOIT emit stage, not blended draws.
+	bool wboit_ = false;
 	bool taa_ = false;
 	/// @brief Previous frame's unjittered canonical view-projection for temporal AA history.
 	glm::mat4 previousCanonicalViewProjection_ { 1.0f };

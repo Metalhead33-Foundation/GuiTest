@@ -467,6 +467,17 @@ TEST_CASE("Weighted blended OIT does not depend on the order", "[transparency]")
 
 	// An empty buffer resolves to nothing at all.
 	CHECK(resolveWeightedBlended(WeightedBlendedBuffer {}).w == Catch::Approx(0.0f));
+
+	// The weight twin the emit shader transcribes: depth-shaped, clamped at both ends.
+	CHECK(weightedBlendedWeight(0.0f) == Catch::Approx(kWboitWeightCeiling));
+	CHECK(weightedBlendedWeight(-1.0f) == Catch::Approx(kWboitWeightCeiling));
+	CHECK(weightedBlendedWeight(nearDepth) > weightedBlendedWeight(farDepth));
+	CHECK(weightedBlendedWeight(1.0e6f) == Catch::Approx(kWboitWeightFloor));
+	// The accumulation multiplies coverage into the weight, so a zero-alpha fragment adds nothing.
+	WeightedBlendedBuffer none;
+	accumulateWeightedBlended(none, glm::fvec3(1.0f), 0.0f, nearDepth);
+	CHECK(none.accumulation == glm::fvec4(0.0f));
+	CHECK(none.revealage == Catch::Approx(1.0f));
 }
 
 TEST_CASE("The descriptor language carries the extensions into the material", "[material][surface]")

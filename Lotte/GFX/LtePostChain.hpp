@@ -737,6 +737,10 @@ public:
 		return depthHierarchy_.isValid() ? depthHierarchy_.levelCount() : 0u;
 	}
 
+	/** @brief The WBOIT pass, for a caller that fills its emit targets before @ref resolve. */
+	[[nodiscard]] WboitPass& wboit() noexcept { return wboit_; }
+	[[nodiscard]] const WboitPass& wboit() const noexcept { return wboit_; }
+
 	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
 	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
 	{

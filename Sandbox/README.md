@@ -893,7 +893,11 @@ opened directly by the font loader.
   `uIconSize` sets the icon canvas edge (default 128). Capture with
   `Sandbox/headless/icon_compute.json`.
 - `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
-  depth-of-field stages in `HdrChainDescription`; capture with
+  depth-of-field stages in `HdrChainDescription`. With `bWboit` on, the view installs the emit
+  pipelines (`wboit_accumulate.frag`/`wboit_revealage.frag` over `lambert.vert`) and routes the
+  transparent queue through `WboitPass::recordEmit` (clear plus the additive accumulate and
+  multiplicative revealage passes) instead of blending those draws into the scene target; the
+  chain's resolve then composites the result. Capture with
   `Sandbox/headless/post_effects.json`.
 - `bFog` (default `false`) enables the bounded froxel-fog composite (`HdrChainDescription::fog`,
   `FroxelFogPass`, `fog.comp.hlsl`): a homogeneous exponential fog over a bounded view ray with

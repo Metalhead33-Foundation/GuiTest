@@ -61,6 +61,8 @@ The consequences that matter when authoring a shader:
   `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
   `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
   `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
+  `wboit_accumulate.frag`/`wboit_revealage.frag` (the two-pass WBOIT emit stage, sharing
+  `wboit_common.hlsl` and `lambert.vert`),
   `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
   `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
   use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and

@@ -449,6 +449,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->antialias_ = antialias;
 	view->hashedAlpha_ = hashedAlpha;
 	view->taa_ = taa;
+	view->wboit_ = wboit;
 	view->instanced_ = instanced;
 	view->ssaoVariant_ = ssaoVariant;
 	view->proceduralMaterial_ = proceduralMaterial || proceduralTerrain;
@@ -583,6 +584,21 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	if (!view->pass_.isValid()) {
 		view->fail("the forward pass could not be created");
 		return view;
+	}
+	if (view->wboit_ && view->hdr_->wboit().isValid()) {
+		// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the
+		// two fragment variants (`wboit_accumulate.frag`, `wboit_revealage.frag`) over the same
+		// vertex layout as the forward pipeline.
+		const auto wboitPipeline = [&](const Lotte::Gfx::EmbeddedShader& fragmentStage) {
+			return Lotte::Gfx::Pipeline(
+				{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+				  Lotte::Gfx::ShaderBinary(fragmentStage.stage, fragmentStage.wordSpan()) },
+				std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+				layout.stride());
+		};
+		view->hdr_->wboit().setEmitPipelines(
+			wboitPipeline(Lotte::Gfx::embeddedShader("wboit_accumulate.frag")),
+			wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
 	}
 	if (view->instanced_) {
 		// The instanced sibling (`bInstanced`): the same fragment module over
@@ -3042,6 +3058,11 @@ void GltfSceneView::render()
 	};
 
 	const auto recordScene = [&] {
+	// `bWboit` with the emit pipelines installed: the transparent queue is summed into the WBOIT
+	// accumulation/revealage targets (`WboitPass::recordEmit`) instead of being blended into the
+	// scene target; `HdrChain::resolve` composites the resolved result.
+	const bool wboitActive =
+		wboit_ && hdr_->wboit().isValid() && hdr_->wboit().hasEmit();
 	// The FFT ocean dispatches (`bWater`): spectrum, evolution, the two FFT passes, assemble and
 	// the foam diffusion, recorded outside any render pass so the arrays are ready when the water
 	// draw samples them.
@@ -3239,8 +3260,61 @@ void GltfSceneView::render()
 		});
 	for (const VisibleRef& reference : opaqueRefs)
 		drawReference(reference.draw, reference.item);
-	for (const VisibleRef& reference : transparentRefs)
-		drawReference(reference.draw, reference.item);
+	if (wboitActive) {
+		// The caller's queue run: the transparent list goes through the emit stage (which clears
+		// both targets and records the additive accumulate and multiplicative revealage passes),
+		// and nothing is blended into the scene target here. The emit stage has no depth test, so
+		// the list is still the frustum-culled, depth-sorted one collected above.
+		std::vector<Lotte::Gfx::WboitEmitDraw> emits;
+		emits.reserve(transparentRefs.size());
+		const auto handleFor = [this](Euph::Asset::AssetId asset) -> Kld::HandleId {
+			if (asset == 0)
+				return 0;
+			const std::optional<Kld::HandleId> handle = gpuStreamer_.handle(asset);
+			return handle ? *handle : 0;
+		};
+		for (const VisibleRef& reference : transparentRefs) {
+			if (reference.draw >= draws_.size())
+				continue;
+			const MaterialDraw& draw = *draws_[reference.draw];
+			if (!draw.drawable || !draw.uploaded || !draw.uploaded->isValid()
+				|| reference.item >= draw.items.size())
+				continue;
+			const DrawItem& item = draw.items[reference.item];
+			if (!animationsActive
+				&& Elv::Util::classify(frustum, item.bounds) == Elv::Util::Visibility::Outside)
+				continue;
+			Lotte::Gfx::WboitEmitDraw emit;
+			emit.mesh = draw.uploaded->view(*draw.mesh);
+			emit.range = item.range;
+			// One draw per item: an instanced item emits its base geometry once, because the
+			// emit stage's vertex module is `lambert.vert` (the instanced shadow/emit module is
+			// a separate item).
+			emit.range.instanceCount = 1u;
+			emit.surface = draw.surface;
+			emit.baseColourTexture = handleFor(draw.textures.baseColour);
+			emit.metallicRoughnessTexture = handleFor(draw.textures.metallicRoughness);
+			emit.cull = draw.state.cull;
+			if (proceduralReady_) {
+				const Lotte::Gfx::MaterialTextureHandles procedural =
+					proceduralTextures_.handles();
+				emit.baseColourTexture = procedural.baseColour;
+				emit.metallicRoughnessTexture = procedural.metallicRoughness;
+				emit.surface.baseColour =
+					glm::fvec4(1.0f, 1.0f, 1.0f, emit.surface.baseColour.a);
+				emit.surface.surfaceParameters.x = 1.0f;
+				emit.surface.surfaceParameters.y = 1.0f;
+				emit.surface.surfaceParameters.z = 1.0f;
+			}
+			emits.push_back(emit);
+		}
+		// Empty still records the two clears, so a frame with no transparent geometry cannot keep
+		// last frame's accumulation or revealage.
+		hdr_->wboit().recordEmit(frame_, emits);
+	} else {
+		for (const VisibleRef& reference : transparentRefs)
+			drawReference(reference.draw, reference.item);
+	}
 	// The grass field's main draws: the compaction was recorded per view already (the shadow
 	// cascades above and here), so this records the cull, the vote, the scan and the two
 	// indexed-indirect draws over the scene colour.

@@ -2,21 +2,22 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 11 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 12 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
 
-Revisions 4-10 recorded the built tiers and their proofs: the skinned draw, the shadow maps and
+Revisions 4-11 recorded the built tiers and their proofs: the skinned draw, the shadow maps and
 cascades, the frame graph's barrier/alias/cull plan, the tier-2 HDR chain (bloom, tonemap + CLUT,
 one-pass AA), the per-family seams of §5 with a CPU reference and a test each, the shadow-stability
-metrics, the LOD and KTX2 gates, and the status audit that corrected every "planned" line the tree
-already rendered. **Revision 11** records the instanced forward pass (`ForwardPass::createInstanced`,
+metrics, the LOD and KTX2 gates, the status audit that corrected every "planned" line the tree
+already rendered, the instanced forward pass (`ForwardPass::createInstanced`,
 `lambert_instanced.vert.hlsl`, `GltfNode::instancing`, rendered through `SimpleInstancing`) and
-the SSAO estimator variants in `ssao.comp.hlsl` (`SsaoSettings::variant`, Sandbox `uSsaoVariant`),
-and compacts §10 into the pickup list it was meant to be: §10.1 is the open rendering items, §10.2 the
-closed families one line each, and the asset-pipeline work is named separately so it is not
-mistaken for a renderer gap.
+the SSAO estimator variants in `ssao.comp.hlsl` (`SsaoSettings::variant`, Sandbox `uSsaoVariant`).
+**Revision 12** lands the weighted-blended OIT emit stage - `WboitPass::setEmitPipelines`,
+`recordClear` and `recordEmit`, the `wboit_accumulate.frag`/`wboit_revealage.frag` pair over
+`lambert.vert`, and the Sandbox's `bWboit` transparent-queue run - closing the WBOIT accumulate item
+of §10.1.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -575,14 +576,23 @@ transparent fragments find an order.
   (`GFX/LteTaa.hpp/.cpp`, `Shaders/taa.comp.hlsl`) provides the pre-bloom history/jitter resolve
   with a 3x3 neighbourhood clamp. The weighted-blended OIT pass remains open; hashed alpha still
   wants a temporal quality tier in its caller (not every pipeline enables TAA).
-- **Weighted blended OIT** - *Seam placed (§10), and the default answer.*
+- **Weighted blended OIT** - *Rendered: emit stage and resolve in the tree; the default answer.*
   `WeightedBlendedBuffer` with its `accumulateWeightedBlended`/`resolveWeightedBlended` pair is
-  the reference the pass transcribes, asserted order-independent. Two extra targets: one
+  the reference the pass transcribes, asserted order-independent; `weightedBlendedWeight` is the
+  named depth-shaped weight both the CPU reference and the shaders own. Two extra targets: one
   accumulating `colour * alpha * weight` (premultiplied, HDR), one accumulating `alpha *
-  weight`; a resolve divides and composites. Order-independent, one geometry pass, no
-  atomics, no per-pixel lists - which is why it is the only OIT technique that fits all five
-  targets as-is. Its weakness is depth perception: a purely weighted blend cannot show a
-  nearer object occluding a farther one unless the weight function encodes distance.
+  weight`; a resolve divides and composites. `WboitPass` owns the targets, the clear (accumulation
+  to 0, revealage to 1), the two-pass emit stage (`setEmitPipelines`, `recordEmit`: additive
+  accumulate, then multiplicative revealage, because `OpSetBlendState` is one global state) and
+  the `wboit.resolve` compute resolve. The emit shaders `wboit_accumulate.frag`/`wboit_revealage.frag`
+  reuse `lambert.vert` and `pbr_shading.hlsl`; `HdrChain::wboit()` hands the pass to the caller
+  whose queue run submits transparent draws (the Sandbox's `bWboit` routes its transparent list
+  through it). Order-independent, no atomics, no per-pixel lists - which is why it is the only
+  OIT technique that fits all five targets as-is. Its weakness is depth perception: a purely
+  weighted blend cannot show a nearer object occluding a farther one unless the weight function
+  encodes distance. The emit targets carry no depth attachment, so the stage does not reject
+  fragments behind opaque geometry yet; layered/stochastic WBOIT remain the quality tiers below
+  (`[transparency][wboit]`, `[transparency][wboit][shader]`).
 - **Layered weighted blended OIT and stochastic layered blending** - *Deferred quality tiers.*
   Both keep a small number of layers per pixel instead of one accumulated bucket (`k` render
   targets, or a fixed-size per-pixel array), trading bandwidth for order fidelity;
@@ -753,7 +763,7 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   indices, `Asset/LteGltfIO.hpp`); the Sandbox honours it under `bInstanced` and draws
   `SimpleInstancing` (125 instances) through the instanced pass, with the world-space vertex buffer
   conjugated by the node transform so bounds, culling and animation stay unchanged. Open: the
-  shadow stage has no instanced vertex module yet (§10.1 row 3), and a GPU-driven renderer still
+  shadow stage has no instanced vertex module yet (§10.1 row 1), and a GPU-driven renderer still
   wants a base instance on Vulkan 1.0 (§10.2 GPU-driven draws).
 - **Batching** - *Partly there.* The GUI renderer already batches by pipeline and flushes on
   texture change; the 3D equivalent is per-material and per-mesh merges, which is a *content
@@ -1235,21 +1245,20 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | WBOIT accumulate (§5.6) | `WeightedBlendedBuffer`, `accumulateWeightedBlended`, `compositeWeightedBlended` (`Material/LteTransparency.hpp`), `WboitPass` + `wboit_resolve.comp.hlsl`; `[transparency][wboit]` | nothing fills the accumulation/revealage targets: no emit shader, no clear, no caller queue run, so `bWboit` resolves cleared targets. `OpSetBlendState` is one global state, so the emit stage is two passes (additive accumulate, multiplicative revealage) or a HAL per-attachment blend extension; layered/stochastic quality tiers follow |
-| 2 | Instanced shadow casters (§5.3, §5.8) | `ShadowPass` (`GFX/LteShadowMap.hpp`), `shadow.vert.hlsl`; `Sandbox/scripts/gpu-instancing.json` | the shadow stage has no instanced vertex module: an `EXT_mesh_gpu_instancing` node casts one shadow at its own transform |
-| 3 | Selection outline (§5.8) | the pick seam (`Elvavena/Util/Math/ElvRay.hpp`, `GltfSceneView::pick`); `[ray][picking]` | the outline pass itself (a stencil shell or an id-buffer edge detect) |
-| 4 | Hi-Z box-occlusion consumer (§5.11) | `traceHiZ`, `HiZTracePass` (`GFX/LteHiZTrace.*`); `[occlusion][hiztrace]` | the consumer: feed the verdict readback into the cull list so occluded candidates are dropped before drawing |
-| 5 | Area-light LTC specular (§5.2) | `LtcTable`, `LtcMatrix`, `areaLightLtc` (`Material/LteLtc.hpp`); `[lighting][area]`, `[material][lighting][ltc]` | the forward shader's specular half is the representative-point approximation; the 64x64 Heitz `LTC_M`/magnitude tables are offline data |
-| 6 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
-| 7 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
-| 8 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
-| 9 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
-| 10 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 11 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 12 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 13 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 14 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 15 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Instanced shadow casters (§5.3, §5.8) | `ShadowPass` (`GFX/LteShadowMap.hpp`), `shadow.vert.hlsl`; `Sandbox/scripts/gpu-instancing.json` | the shadow stage has no instanced vertex module: an `EXT_mesh_gpu_instancing` node casts one shadow at its own transform |
+| 2 | Selection outline (§5.8) | the pick seam (`Elvavena/Util/Math/ElvRay.hpp`, `GltfSceneView::pick`); `[ray][picking]` | the outline pass itself (a stencil shell or an id-buffer edge detect) |
+| 3 | Hi-Z box-occlusion consumer (§5.11) | `traceHiZ`, `HiZTracePass` (`GFX/LteHiZTrace.*`); `[occlusion][hiztrace]` | the consumer: feed the verdict readback into the cull list so occluded candidates are dropped before drawing |
+| 4 | Area-light LTC specular (§5.2) | `LtcTable`, `LtcMatrix`, `areaLightLtc` (`Material/LteLtc.hpp`); `[lighting][area]`, `[material][lighting][ltc]` | the forward shader's specular half is the representative-point approximation; the 64x64 Heitz `LTC_M`/magnitude tables are offline data |
+| 5 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
+| 6 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
+| 7 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
+| 8 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
+| 9 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
+| 10 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 11 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 12 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 13 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 14 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1274,7 +1283,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **BSDF beyond metallic-roughness (§5.2)** - `Material/LteMaterialModel.hpp`, `Material/LteMaterialSurface.hpp`, `GFX/LteTransmission.*` + `Material/LteTransmission.hpp` - `[material][extensions]`, `[extensions][shading]`, `[transmission]`, `[transmission][lotte]`.
 - **cascaded, spot and point shadow maps (§5.3)** - `GFX/LteShadowMap.hpp`, `GFX/LteShadowCascades.hpp`, `GFX/LteShadowStability.hpp` - `[shadow]`, `[shadow][stability]`, `[cascades]`.
 - **reflections and refractions (§5.4)** - `GFX/LteReflection.*` + `ssr.comp.hlsl`, `GFX/LteDepthHierarchy.*` + `depth_hierarchy.comp.hlsl`, `GFX/LteTransmission.*` + `transmission.comp.hlsl`, the one `HdrChain` chain - `[reflection]`, `[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`.
-- **sorted blending and hashed alpha (§5.6)** - `Material/LteTransparency.hpp`, the hashed-alpha path in `HdrChain` - `[transparency]`, `[taa]`.
+- **sorted blending, hashed alpha and weighted blended OIT (§5.6)** - `Material/LteTransparency.hpp` (`weightedBlendedWeight`), the hashed-alpha path in `HdrChain`, `GFX/LteWboitPass.*` (`setEmitPipelines`, `recordClear`, `recordEmit`) + `wboit_accumulate.frag.hlsl`/`wboit_revealage.frag.hlsl` - `[transparency]`, `[taa]`, `[transparency][wboit]`, `[transparency][wboit][shader]`.
 - **HDR, tonemap, bloom, AA, DOF, motion blur, grain, TAA, auto exposure (§5.7)** - `GFX/LtePostChain.*`, `GFX/LteColorGrading.*`, `GFX/LteScreenSpace.hpp`, `GFX/LteTaa.hpp`, `GFX/LteAutoExposure.*`, `GFX/LteBokehDof.*`, `GFX/LteMotionBlurPass.*` - `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[exposure]`.
 - **instancing, large worlds (§5.8)** - `GFX/LteInstancing.hpp` (`InstanceRecord`, `InstanceBuffer`, `FloatingOrigin`), `GFX/LteForwardPass.*` + `lambert_instanced.vert.hlsl`, `Asset/LteGltfIO.hpp` (`GltfNode::instancing`) - `[instancing]`, `[vertexformat]`, `[format][vulkan]`, `[forwardpass][instancing]`, `[gltf][instancing]`, `[instancing][largeworld]`, `[world][large]`.
 - **GPU-driven draws, chunked grass (§5.8)** - `GFX/LteGpuCulling.*`, `GFX/LteGrass.*` - `[culling][gpu]`, `[elvavena][frustum]`, `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`.

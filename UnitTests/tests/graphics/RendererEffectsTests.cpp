@@ -80,6 +80,16 @@ Pipeline skinnedShadowPipeline(const VertexLayout& layout)
 		layout.attributes(), layout.stride());
 }
 
+/// @brief One WBOIT emit pipeline: `lambert.vert` plus one of the two emit fragment variants.
+Pipeline wboitEmitPipeline(const char* fragmentName, const VertexLayout& layout)
+{
+	const auto& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const auto& fragment = Lotte::Gfx::embeddedShader(fragmentName);
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+}
+
 } // namespace
 
 TEST_CASE("WBOIT accumulation is order independent and composites over the scene",
@@ -124,6 +134,93 @@ TEST_CASE("The WBOIT pass records three texture bindings and a resolve draw",
 	CHECK(countOps(ops, Kld::Opcode::BindStorageImage) == 1u);
 	Lotte::Gfx::WboitPass empty;
 	CHECK_THROWS(empty.record(1));
+}
+
+TEST_CASE("The WBOIT emit stage clears, accumulates and multiplies revealage",
+		  "[transparency][wboit]")
+{
+	CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::WboitPass pass = Lotte::Gfx::WboitPass::create(factory, 16, 16);
+	REQUIRE(pass.isValid());
+	// The two targets clear to "nothing accumulated" and "nothing in front".
+	CHECK(pass.accumulationTarget().description().clearColor == glm::fvec4(0.0f));
+	CHECK(pass.revealageTarget().description().clearColor == glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f));
+
+	const VertexLayout layout = VertexLayoutBuilder {}
+		.with(VertexChannel::Position)
+		.with(VertexChannel::Normal)
+		.with(VertexChannel::Tangent)
+		.with(VertexChannel::Colour0)
+		.with(VertexChannel::TexCoord0)
+		.with(VertexChannel::TexCoord1)
+		.build();
+	// The emit stage refuses to record before its pipelines exist.
+	CHECK_FALSE(pass.hasEmit());
+	CHECK_THROWS(pass.recordEmit(Lotte::Gfx::FrameUniforms {}, {}));
+	CHECK_THROWS(pass.setEmitPipelines(Pipeline(), wboitEmitPipeline("wboit_revealage.frag",
+		layout)));
+	pass.setEmitPipelines(wboitEmitPipeline("wboit_accumulate.frag", layout),
+		wboitEmitPipeline("wboit_revealage.frag", layout));
+	CHECK(pass.hasEmit());
+
+	// A clear alone opens and closes one pass per target.
+	pass.recordClear();
+	const std::vector<Kld::GfxOp> cleared = writeOps(commands);
+	CHECK(countOps(cleared, Kld::Opcode::BeginRenderPass) == 2u);
+	CHECK(countOps(cleared, Kld::Opcode::EndRenderPass) == 2u);
+	CHECK(countOps(cleared, Kld::Opcode::DrawIndexedTriangles) == 0u);
+
+	// One transparent triangle: each pass binds the mesh, both maps and the two blocks, and
+	// draws once; the blend states are additive accumulation and multiplicative revealage.
+	MeshView mesh;
+	mesh.vertexBuffer = 1001;
+	mesh.indexBuffer = 1002;
+	mesh.layout = &layout.descriptor();
+	mesh.vertexCount = 3;
+	mesh.indexCount = 3;
+	Lotte::Gfx::WboitEmitDraw draw;
+	draw.mesh = mesh;
+	draw.range = MeshDrawRange { 0, 3, 0, 1 };
+	draw.surface.baseColour = glm::fvec4(1.0f, 0.0f, 0.0f, 0.5f);
+	draw.cull = Kld::CullMode::Back;
+	pass.recordEmit(Lotte::Gfx::FrameUniforms {}, std::span<const Lotte::Gfx::WboitEmitDraw>(
+		&draw, 1));
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	CHECK(countOps(ops, Kld::Opcode::BeginRenderPass) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::EndRenderPass) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::BindPipeline) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::SetBlendState) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::SetDepthStencilState) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::SetRasterizerState) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::SetViewport) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::BindSampler) == 2u);
+	CHECK(countOps(ops, Kld::Opcode::BindTexture) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::BindUniformBuffer) == 4u);
+	CHECK(countOps(ops, Kld::Opcode::DrawIndexedTriangles) == 2u);
+	std::vector<Kld::OpSetBlendState> blends;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::SetBlendState) {
+			blends.push_back(op.opt.opSetBlendState);
+		}
+	}
+	REQUIRE(blends.size() == 2u);
+	// Accumulate: One/One. Revealage: Zero/OneMinusSrcAlpha.
+	CHECK(blends[0].enabled);
+	CHECK(blends[0].srcColor == Kld::BlendFactor::One);
+	CHECK(blends[0].dstColor == Kld::BlendFactor::One);
+	CHECK(blends[0].srcAlpha == Kld::BlendFactor::One);
+	CHECK(blends[0].dstAlpha == Kld::BlendFactor::One);
+	CHECK(blends[1].srcColor == Kld::BlendFactor::Zero);
+	CHECK(blends[1].dstColor == Kld::BlendFactor::OneMinusSrcAlpha);
+	CHECK(blends[1].srcAlpha == Kld::BlendFactor::Zero);
+	CHECK(blends[1].dstAlpha == Kld::BlendFactor::OneMinusSrcAlpha);
+
+	// An empty frame still clears both targets and records no draw.
+	pass.recordEmit(Lotte::Gfx::FrameUniforms {}, {});
+	const std::vector<Kld::GfxOp> emptyOps = writeOps(commands);
+	CHECK(countOps(emptyOps, Kld::Opcode::BeginRenderPass) == 6u);
+	CHECK(countOps(emptyOps, Kld::Opcode::DrawIndexedTriangles) == 2u);
 }
 
 TEST_CASE("DOF is an identity at focus and blurs outside it", "[postchain][dof]")

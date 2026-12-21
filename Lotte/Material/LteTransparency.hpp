@@ -158,27 +158,56 @@ struct WeightedBlendedBuffer {
 	float revealage = 1.0f;
 };
 
+/// @brief Default WBOIT weight scale: the numerator of the depth-shaped weight.
+inline constexpr float kWboitWeightScale = 10.0f;
+/// @brief Epsilon keeping the depth-shaped weight finite at zero distance.
+inline constexpr float kWboitWeightEpsilon = 1e-5f;
+/// @brief Lower clamp on the shaped weight, so a distant fragment still contributes.
+inline constexpr float kWboitWeightFloor = 1e-2f;
+/// @brief Upper clamp on the shaped weight, so a near fragment cannot wash the sum out.
+inline constexpr float kWboitWeightCeiling = 3.0e3f;
+
+/**
+ * @brief The depth-shaped WBOIT weight, before coverage is folded in.
+ * @param depth View-space depth or camera distance; larger is farther. The emit shader feeds
+ *        the Euclidean camera distance (`length(cameraPosition - worldPosition)`), which has the
+ *        same ordering and keeps the same twin; the formula only needs a positive distance.
+ * @param weightScale Tuning knob for the depth weight; the default follows the paper's shape.
+ * @return `clamp(weightScale / (epsilon + depth^3), floor, ceiling)`.
+ *
+ * This is the half of @ref accumulateWeightedBlended both the CPU reference and the emit shaders
+ * (`Lotte/Shaders/wboit_common.hlsl`, `wboitWeight`) own: a depth-shaped ramp that keeps a near
+ * surface from being washed out by a far one, with clamps so neither extreme diverges. The named
+ * constants are what `[transparency][wboit][shader]` checks the embedded fragments against.
+ */
+[[nodiscard]] inline float weightedBlendedWeight(float depth,
+												 float weightScale = kWboitWeightScale) noexcept
+{
+	const float distance = std::max(depth, 0.0f);
+	const float shaped = weightScale / (kWboitWeightEpsilon + distance * distance * distance);
+	return std::clamp(shaped, kWboitWeightFloor, kWboitWeightCeiling);
+}
+
 /**
  * @brief Accumulates one transparent fragment into a WBOIT pixel.
  * @param buffer The pixel's buffer.
  * @param colour Linear colour of the fragment.
  * @param alpha Its opacity, `[0, 1]`.
- * @param depth View-space depth; fed to the weight so nearby surfaces dominate.
+ * @param depth View-space depth or camera distance; fed to the weight so nearby surfaces
+ *        dominate.
  * @param weightScale Tuning knob for the depth weight; the default follows the paper's shape.
  */
 inline void accumulateWeightedBlended(WeightedBlendedBuffer& buffer, const glm::fvec3& colour,
 									  float alpha, float depth,
-									  float weightScale = 10.0f) noexcept
+									  float weightScale = kWboitWeightScale) noexcept
 {
 	const float coverage = Elv::Util::clamp01(alpha);
 	if (coverage <= 0.0f) {
 		return;
 	}
-	const float distance = std::max(depth, 0.0f);
 	// The paper's weight: a depth-shaped ramp that keeps a near surface from being washed out by a
 	// far one, plus a floor so a barely visible fragment still contributes its revealage.
-	const float shaped = weightScale / (1e-5f + distance * distance * distance);
-	const float weight = coverage * std::clamp(shaped, 1e-2f, 3e3f);
+	const float weight = coverage * weightedBlendedWeight(depth, weightScale);
 	buffer.accumulation += glm::fvec4(colour * coverage * weight, coverage * weight);
 	buffer.revealage *= (1.0f - coverage);
 }

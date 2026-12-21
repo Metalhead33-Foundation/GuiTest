@@ -22,6 +22,7 @@
 #include <KaldiGLCommon/GlSpirvShader.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/Material/LteShading.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cctype>
@@ -330,6 +331,30 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert.vert").descriptor());
 	CHECK(vertex.find("viewProjection") != std::string::npos);
 	CHECK(vertex.find("gl_Position") != std::string::npos);
+}
+
+TEST_CASE("The embedded WBOIT emit shaders carry the weight's constants",
+		  "[transparency][wboit][shader]")
+{
+	// The accumulation fragment transcribes `Material::weightedBlendedWeight` and the one-sun
+	// PBR core; the revealage fragment is the coverage half. Both are validated as Vulkan SPIR-V
+	// 1.0 by `[shader][embedded]`; here the constants that make the answer what it is are checked
+	// against the CPU header.
+	const std::string accumulate =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_accumulate.frag").descriptor());
+	REQUIRE(accumulate.find("void main") != std::string::npos);
+	INFO(accumulate);
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightScale));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightEpsilon));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightFloor));
+	CHECK(containsConstant(accumulate, Lotte::Material::kWboitWeightCeiling));
+	CHECK(containsConstant(accumulate, Lotte::Material::kDielectricF0));
+	CHECK(containsConstant(accumulate, Lotte::Material::kMinRoughness));
+
+	const std::string revealage =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_revealage.frag").descriptor());
+	REQUIRE(revealage.find("void main") != std::string::npos);
+	CHECK(revealage.find("baseColourTexture") != std::string::npos);
 }
 
 TEST_CASE("GGX's alpha is the squared, clamped roughness", "[shading][ggx]")

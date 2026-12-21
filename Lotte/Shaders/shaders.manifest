@@ -45,6 +45,8 @@ ssr.comp            hlsl      compute    main   ssr.comp.hlsl
 fog.comp            hlsl      compute    main   fog.comp.hlsl
 transmission.resolve hlsl     compute    main   transmission.comp.hlsl
 wboit.resolve       hlsl      compute    main   wboit_resolve.comp.hlsl
+wboit_accumulate.frag hlsl    fragment   main   wboit_accumulate.frag.hlsl
+wboit_revealage.frag hlsl     fragment   main   wboit_revealage.frag.hlsl
 dof.comp            hlsl      compute    main   dof.comp.hlsl
 bokeh_coc.comp      hlsl      compute    main   bokeh_coc.comp.hlsl
 bokeh_fill.comp     hlsl      compute    main   bokeh_fill.comp.hlsl
