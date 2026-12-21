@@ -42,6 +42,10 @@
 #include <vector>
 
 namespace Lotte {
+namespace Material {
+struct SamplerDescription;
+} // namespace Material
+
 namespace Gfx {
 
 /** @brief Options accepted by the 2D texture creation helpers. */
@@ -195,6 +199,12 @@ public:
 	Sampler createSampler(Kld::SamplerFiltering filtering, const Kld::SamplerWrapping (&wrapping)[3],
 			      float maxAnisotropy = 1.0f, float maxLod = 1000.0f,
 			      float minLod = 0.0f, float lodBias = 0.0f);
+	/**
+	 * @brief Creates a sampler from the material model's description.
+	 * @param description Per-texture sampler resolved by `Material::samplerFor`.
+	 * @return The sampler with the description's filtering, wrapping, anisotropy and LOD bias.
+	 */
+	Sampler createSampler(const Material::SamplerDescription& description);
 
 	/**
 	 * @brief Records a graphics pipeline creation.

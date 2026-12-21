@@ -989,6 +989,8 @@ struct GltfSceneView::MaterialDraw {
 	glm::fvec4 baseColour { 1.0f, 1.0f, 1.0f, 1.0f };
 	Lotte::Material::RenderState state;
 	MaterialTextures textures;
+	/// @brief Per-binding sampler descriptions resolved at material build time.
+	Lotte::Gfx::MaterialSamplerDescriptions samplers;
 	std::vector<DrawItem> items;
 	bool drawable = true;
 	/// @brief True when the forward draw belongs in the transmissive-surface G-buffer.
@@ -1381,6 +1383,7 @@ void GltfSceneView::createDrawsAndBuildUnits()
 				draw->textures.multiscatterColour = textureForMaterial(source, materialIndex,
 					Lotte::Material::TextureSlot::MultiscatterColour);
 				draw->materialSurface = Lotte::Gfx::materialSurfaceUniforms(material);
+				draw->samplers = Lotte::Gfx::materialSamplerDescriptions(material);
 			}
 			slot = draws_.size();
 			draws_.push_back(std::move(draw));
@@ -3299,10 +3302,10 @@ void GltfSceneView::render()
 		if (instancedItem) {
 			instancedPass_.setInstanceBuffer(item.instances.handle(), item.instances.count());
 			instancedPass_.record(drawTarget, frame_, surface, mesh, item.range,
-				shadowMaps, textures, options);
+				shadowMaps, textures, draw.samplers, options);
 		} else {
 			pass_.record(drawTarget, frame_, surface, mesh, item.range,
-				shadowMaps, textures, options);
+				shadowMaps, textures, draw.samplers, options);
 		}
 		++drawnItems;
 	};

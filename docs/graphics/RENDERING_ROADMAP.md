@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 17 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 18 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -40,7 +40,12 @@ verdict table and filters candidates through the new `cullBoxes` verdict overloa
 decodes the offline 64 x 64 Heitz GGX table (`LteLtcTableData.inc`), `areaLightLtcSpecular` and
 `shadeAreaLtc` evaluate the transformed-cosine polygon integral, `ltc_quad.hlsl` is the forward
 shader's twin and `ForwardPass` binds the table as the storage buffer at slot 3 of set 3 (the
-32-sampler table is full).
+32-sampler table is full). **Revision 18** closes the per-binding sampler selection item:
+`ForwardPass::materialSamplerDescriptions` resolves `Material::samplerFor` into the 16 sampler
+binding slots the forward shader declares (0 shadow, 6 environment/IBL/portal, 14 material
+channels), `ResourceFactory::createSampler(SamplerDescription)` creates and the pass caches one
+sampler per distinct description, and `lambert.frag.hlsl` samples each material channel with its
+own sampler (`[forwardpass][sampler]`).
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -202,10 +207,19 @@ from §1.
 - **Texture sampling and texture quality** - *Rendered.* Scene textures upload through the
   decode-target path with a backend-generated full mip chain (`TextureUploadOptions` requests up
   to 16 levels; `GpuAssetStreamer` clamps to the decoded dimensions; Kaldi GL and Vulkan both
-  generate the chain) and the forward material sampler is `LINEAR_MIPMAP_LINEAR` for trilinear
-  filtering. `[Graphics] uTextureSize` caps the decoded extent (512/1024/2048) before upload and
-  raises the scene CPU/GPU budgets for the 2K tier. This removes the shimmer/aliasing of the
-  former single-level bilinear path without adding any post-process grain or dither.
+  generate the chain). The forward pass now selects samplers **per binding**: the model's
+  `Material::samplerFor` order (binding sampler -> material override -> `defaultSampler`) is
+  resolved by `ForwardPass::materialSamplerDescriptions` into the 16 sampler binding slots the
+  shader declares (D3D11/12's per-stage cap): slot 0 shadow, slot 6 environment/IBL/portal, and
+  14 material channels. Core maps own channels 1..5; extension companion textures share a
+  feature-family channel (first bound slot chooses it): clearcoat (7), sheen (8),
+  transmission/thickness (9), iridescence (10), anisotropy/multiscatter (11),
+  specular/specularColour (12); detail (13), macro (14) and height (15) are separate.
+  `ResourceFactory::createSampler(SamplerDescription)` creates the cached samplers and
+  `[forwardpass][sampler]` pins the mapping and bindings. `[Graphics] uTextureSize` caps the
+  decoded extent (512/1024/2048) before upload and raises the scene CPU/GPU budgets for the 2K
+  tier. This removes the shimmer/aliasing of the former single-level bilinear path without adding
+  any post-process grain or dither.
 - **Bump mapping** - *Ready, free*. A height field differentiated in the fragment shader is the
   same TBN with a different source; there is no reason to ship it separately, and the uniform
   "bump" is a normal map that a tool generated.
@@ -322,9 +336,11 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
    `ForwardPass` binds the table as the `StructuredBuffer<float4>` at storage slot 3 of set 3
    (`[lighting][area][ltc][shader]`), because the fragment stage already uses all 32 sampler
    slots. The table is an isotropic GGX fit; anisotropic materials still use that isotropic lobe
-   for area lights while their directional and punctual lobes stay anisotropic. The table is
-   *data*, generated offline like the shader modules, so it can be replaced without changing the
-   block or callers.
+   for area lights while their directional and punctual lobes stay anisotropic. The diffuse half
+   remains the representative-point solid-angle factor, area lights have no shadow/SSAO
+   attenuation, emitters are two-sided (the unsigned polygon integral), and the table is a
+   64 x 64 binary16 approximation with a fitted Fresnel term. The table is *data*, generated
+   offline like the shader modules, so it can be replaced without changing the block or callers.
 6. **Image-based lighting** - tier 4; *skybox-backed runtime IBL rendered.* `EnvironmentLight` is
    the two-lookup contract (irradiance, prefiltered radiance), `integrateBrdf` is the split-sum
    fit and `ConstantEnvironment` is the tested degenerate case. The forward pass binds the scene's
@@ -1307,16 +1323,15 @@ exactly one entry below.
 
 | # | Item (§) | Home: seam and test tag | What is missing |
 |---|---|---|---|
-| 1 | Per-binding sampler selection (§5.2) | `SurfaceScript::textures` (`Material/LteSurfaceScript.*`); `[material][script]` | the model is complete; the forward shader binds the shared material sampler for the extra slots |
-| 2 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
-| 3 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
-| 4 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
-| 5 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
-| 6 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
-| 7 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
-| 8 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
-| 9 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
-| 10 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
+| 1 | Full SMAA (§5.7) | the one-pass morphological AA in `HdrChain` (`GFX/LtePostChain.*`, `smaa.comp.hlsl`); `[postchain]` | precomputed area/search LUTs |
+| 2 | IBL GPU prefilter (§5.2, §5.9) | `convolveIrradiance`, `prefilterRadiance`, `generateBrdfLut`, `CubemapEnvironment` (`Material/LteEnvironment.*`), `ForwardPass::setEnvironmentIbl`; `[ibl][prefilter]` | the convolution/prefilter is one CPU pass at load; the full multi-scattering sky model (with the atmosphere) |
+| 3 | Froxel fog GPU fill (§5.9) | `FroxelVolume`, `FroxelFogPass` (`GFX/LteFroxelFog.*`, `fog.comp.hlsl`), Sandbox `bFog`; `[fog]` | the cluster-grid compute fill; the composite integrates one bounded view ray per pixel |
+| 4 | Decal material binding (§5.10) | `LteDecals`, `LteDecalMeshPass` (`GFX/LteDecalMeshPass.*`), `decal*.hlsl`; `[decals]`, `[decals][mesh]` | decal texture-slot binding from materials, multi-decal overlap ordering, a macro-variation layer beyond the detail map |
+| 5 | Portals and mirrors (§5.10) | `PortalConsumer`, `bindPortalConsumers` (`GFX/LtePortalConsumer.*`), `LteReflection.hpp`; `[portal][mirror]`, `[portal][targets]` | per-view scene culling and recording the child passes into the targets |
+| 6 | Shadow arrays and tiers (§5.3) | `SpotShadowMap`, `PointShadowMap` (`GFX/LteShadowMap.hpp`), `measureShadowStability` (`GFX/LteShadowStability.hpp`), `headless/shadow_{static,translate,rotate}.json`; `[shadow][point]`, `[cascades]`, `[shadow][stability]` | arrays beyond the first spot and first point light; a cascade depth atlas; the PCF filter/bias/resolution tiers wait on that capture baseline |
+| 7 | Probe/GI quality (§5.5) | `IrradianceProbeGrid` (`Material/LteProbeGrid.hpp`), `ProbeUpdatePass` (`GFX/LteProbeUpdate.*`); `[gi][probes]`, `[forwardpass][probes]` | radiance-cascade multi-bounce quality and GPU budget; the update is one ambient-plus-point-light fill |
+| 8 | SPOM extras (§5.1) | `ParallaxSettings`, `parallaxOcclusion` (`Material/LteMaterialSurface.hpp`), the 8-step march in `lambert.frag.hlsl`; `[extensions][parallax]` | silhouette clipping, curved-surface horizon clipping, self-shadowing and the marched depth answer |
+| 9 | Lens flare fidelity (§5.11) | `LteFlares`, `LensFlarePass` (`GFX/LteLensFlare.*`, `lens_flare.comp.hlsl`); `[occlusion][flare][lensflare]` | the angular noise-mask streak, per-ghost chromatic aberration and a Sandbox light sprite |
 
 **Not rendering work.** Listed so it is not lost, and explicitly not a pickup item: the `.lmesh`
 multi-mesh producer and the automatic LOD simplifier (§5.8); texture compression and a streaming
@@ -1339,6 +1354,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **tessellation and Bézier patches (§5.1)** - `GFX/LteBezier.hpp`, `GFX/LteTessellationPass.hpp`, `GFX/LteMeshFormat.*` (`LBP1`) - `[bezier][tessellation]`, `[bezier][pipeline]`, `[bezier][asset]`, `[detail][tessellation]`.
 - **directional, point and spot lights (§5.2)** - `Material/LteLighting.hpp` (`PunctualLight`, `incidentLight`, `shadePunctualLights`), `GFX/LteClusterPass.hpp` - `[lighting]`, `[material][lighting][punctual]`.
 - **area lights (LTC) (§5.2)** - `Material/LteLtc.hpp`/`.cpp` (`LtcTable`, `LtcMatrix`, `ltcTableTexels`, `areaLightLtcSpecular`, `areaLightLtc`, `shadeAreaLtc`), `Material/LteLtcTableData.inc`, `Shaders/ltc_quad.hlsl`, `ForwardPass` storage slot 3 - `[material][lighting][ltc][area]`, `[lighting][area][ltc][shader]`, `[forwardpass][lotte]`.
+- **per-binding material samplers (§5.2)** - `Material/LteMaterialModel.hpp` (`SamplerDescription`, `samplerFor`), `Material/LteSurfaceScript.*` (`sampler` directives), `GFX/LteForwardPass.hpp` (`MaterialSamplerDescriptions`, `materialSamplerDescriptions`, `forwardSamplerSlotFor`, `ForwardPassSamplerSlotLimit`), `GFX/LteResourceFactory.*` (`createSampler(SamplerDescription)`), `Shaders/lambert.frag.hlsl` - `[forwardpass][sampler]`, `[material][script]`.
 - **BSDF beyond metallic-roughness (§5.2)** - `Material/LteMaterialModel.hpp`, `Material/LteMaterialSurface.hpp`, `GFX/LteTransmission.*` + `Material/LteTransmission.hpp` - `[material][extensions]`, `[extensions][shading]`, `[transmission]`, `[transmission][lotte]`.
 - **cascaded, spot and point shadow maps (§5.3)** - `GFX/LteShadowMap.hpp` (`ShadowPass::createInstanced`, `shadow_instanced.vert.hlsl`, shared `instance_common.hlsl`), `GFX/LteShadowCascades.hpp`, `GFX/LteShadowStability.hpp` - `[shadow]`, `[shadow][stability]`, `[cascades]`, `[shadow][instanced]`, `[shadow][instanced][shader]`.
 - **reflections and refractions (§5.4)** - `GFX/LteReflection.*` + `ssr.comp.hlsl`, `GFX/LteDepthHierarchy.*` + `depth_hierarchy.comp.hlsl`, `GFX/LteTransmission.*` + `transmission.comp.hlsl`, the one `HdrChain` chain - `[reflection]`, `[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`.

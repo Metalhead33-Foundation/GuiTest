@@ -82,6 +82,7 @@
  * | the instanced draw | `recordDrawInstanced` (`GFX/LteMesh.hpp`), `MeshDrawRange::instanceCount` | a second draw op |
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
  * | pipelines, buffers and their payload lifetime | `Gfx::ResourceFactory`, `Gfx::Pipeline` | a second resource cache |
+ * | per-binding material samplers | `Material::SamplerDescription`, `Material::samplerFor`, `ResourceFactory::createSampler` | a second sampler-resolution order or a private sampler cache |
  *
  * @section lte_forward_pass_limits What this pass deliberately is not
  *
@@ -90,6 +91,13 @@
  * later step. No MSAA (§3.2), no resize policy (the caller recreates the target), and no frame graph
  * translation (§7.1 lists all three as not yet owned). What it does own is the ordering, because the
  * ordering is the part a backend cannot fix for you.
+ *
+ * The sampler table is capped at 16 bindings by D3D11/12. Slot 0 is the shadow lookup and slot 6
+ * the environment/IBL/portal lookup; the 14 material channels cover the five core textures
+ * individually and share a channel for the extension companion textures (`forwardSamplerSlotFor`
+ * documents the exact mapping). A caller with >16 distinct sampler states in one material is
+ * outside what the portable shader can express; the family channel uses the first bound slot's
+ * sampler.
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -107,6 +115,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace Lotte {
 namespace Gfx {
@@ -148,6 +158,41 @@ struct MaterialTextureHandles {
 	/** @brief Portal/mirror target colour bound at slot 32; `0` binds the white fallback. */
 	Kld::HandleId portal = 0;
 };
+
+/// @brief Sampler binding slots the forward shader declares: D3D11/12's per-stage ceiling.
+inline constexpr std::uint32_t ForwardPassSamplerSlotLimit = 16;
+
+/**
+ * @brief The sampler description each forward material sampler binding uses for one draw.
+ *
+ * Indexed by the forward shader's sampler binding slot (`0..15`). Slot 0 is the shadow lookup
+ * and slot 6 the environment/IBL/portal lookup, both owned by the pass; the material channels
+ * are 1..5 and 7..15. `materialSamplerDescriptions(material)` fills them from
+ * `Material::samplerFor`, so the model's per-binding -> override -> default order is reused
+ * rather than re-derived here.
+ */
+struct MaterialSamplerDescriptions {
+	std::array<Material::SamplerDescription, ForwardPassSamplerSlotLimit> slots {};
+};
+
+/**
+ * @brief The forward shader's sampler binding slot for one material texture slot.
+ * @param slot Material texture slot.
+ * @return `1..5` or `7..15` for a slot the forward shader binds; `0` for a legacy/unbound slot.
+ *
+ * There are 16 sampler bindings on every backend (D3D11/12's per-stage limit): 0 shadow, 6
+ * environment/IBL/portal, and 14 material channels. The five core textures each own a channel;
+ * the extension companion textures share a feature-family channel (clearcoat, sheen,
+ * transmission, iridescence, anisotropy/multiscatter, specular), while detail, macro and height
+ * have their own. `materialSamplerDescriptions` resolves a family channel from the first bound
+ * slot in it, which is the documented limit of fitting the forward shader inside 16 bindings.
+ */
+[[nodiscard]] MH_LOTTE_API std::uint32_t forwardSamplerSlotFor(
+	Material::TextureSlot slot) noexcept;
+
+/// @brief Resolves the 16 sampler binding descriptions from @p material's bindings.
+[[nodiscard]] MH_LOTTE_API MaterialSamplerDescriptions materialSamplerDescriptions(
+	const Material::MaterialDescription& material) noexcept;
 
 /**
  * @brief The extension factors the forward fragment shader reads, in its `b3` block layout.
@@ -634,6 +679,30 @@ public:
 				const MaterialTextureHandles& textures, const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one draw with the material's resolved per-binding sampler descriptions.
+	 * @param target Target whose pass brackets the draw.
+	 * @param frame Camera and lights for this frame.
+	 * @param surface The drawn surface's constants.
+	 * @param mesh Uploaded mesh to bind.
+	 * @param range Submesh range to draw.
+	 * @param shadowDepthMaps Cascade 0/1/2 depth images; a zero entry binds the fully-lit fallback.
+	 * @param textures Material texture handles.
+	 * @param samplers Resolved sampler descriptions for the 16 sampler binding slots; see
+	 *        @ref materialSamplerDescriptions and @ref forwardSamplerSlotFor.
+	 * @param options Clear choices of the pass.
+	 *
+	 * The pass creates and caches one @ref Kld::Sampler per distinct
+	 * `Material::SamplerDescription` before opening the pass, reusing
+	 * @ref ResourceFactory::createSampler.
+	 */
+	void record(const RenderTarget& target, const FrameUniforms& frame,
+				const Material::SurfaceConstants& surface, const MeshView& mesh,
+				const MeshDrawRange& range, const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				const MaterialTextureHandles& textures,
+				const MaterialSamplerDescriptions& samplers,
+				const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one pass and one draw into a target, without a shadow map.
 	 * @param target Target whose pass brackets the draw.
 	 * @param frame Camera and lights for this frame.
@@ -714,12 +783,15 @@ private:
 	Kld::HandleId flatNormalTexture(Kld::HandleId texture);
 	/// @brief A black fallback for the emissive slot.
 	Kld::HandleId blackTexture(Kld::HandleId texture);
+	/// @brief Returns the cached or newly created sampler for @p description.
+	Kld::HandleId samplerHandle(const Material::SamplerDescription& description);
 	/// @brief Shared recording path; @p palette is null for an unskinned draw.
 	void recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 					const Material::SurfaceConstants& surface, const MeshView& mesh,
 					const MeshDrawRange& range, UploadedSkinPalette* palette,
 					const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 					const MaterialTextureHandles& textures,
+					const MaterialSamplerDescriptions& samplers,
 					const RenderPassOptions& options);
 
 	ResourceFactory* factory_ = nullptr;
@@ -768,10 +840,11 @@ private:
 	std::optional<Texture> shadowFallback_;
 	/// @brief What @ref shadowFallback_'s texel points at; the upload reads it at submission.
 	std::shared_ptr<float> shadowFallbackData_;
-	/// @brief The sampler every base-colour lookup uses: linear filtering, wrapping. A level's
-	///        textures tile, and the shadow sampler's nearest/clamp would turn a tiled wall into
-	///        a smear of its edge texels.
+	/// @brief The default material sampler (repeat, trilinear), reused for every channel whose
+	///        description is `Material::defaultSampler`.
 	Sampler baseSampler_;
+	/// @brief Created material samplers keyed by their `SamplerDescription`, kept alive by the pass.
+	std::vector<std::pair<Material::SamplerDescription, Sampler>> materialSamplers_;
 	/// @brief 1x1 white texture bound when the material names no base-colour texture.
 	std::optional<Texture> baseFallback_;
 	/// @brief What @ref baseFallback_'s texel points at.

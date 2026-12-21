@@ -638,7 +638,11 @@ opt-in for a multi-texture material whose author decided one sampler is the whol
 that is empty too, `defaultSampler` (repeat, trilinear) applies. `samplerFor()` performs the
 resolution, so no caller re-implements it and no importer has to collapse two textures'
 samplers into one. A `.lss` script writes `sampler` at surface level for the override or in
-a stage for that stage's texture.
+a stage for that stage's texture. The forward pass consumes those descriptions through
+`ForwardPass::materialSamplerDescriptions` and binds them in the 16 sampler slots the shader
+declares (D3D11/12's per-stage cap): core maps own a slot each, extension companion textures share
+a feature-family slot (the first bound slot resolves it), and detail/macro/height have their own;
+`[forwardpass][sampler]` pins the mapping.
 
 Document indices are preserved everywhere: a message that names material 7 still names
 material 7 after the import, which matters when the log line and the file are compared.

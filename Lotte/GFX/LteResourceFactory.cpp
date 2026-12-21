@@ -1,4 +1,5 @@
 #include "LteResourceFactory.hpp"
+#include <Lotte/Material/LteMaterialModel.hpp>
 #include <algorithm>
 #include <stdexcept>
 #include <string>
@@ -130,6 +131,14 @@ Sampler ResourceFactory::createSampler(Kld::SamplerFiltering filtering,
 {
 	return KldOopDetail::createSampler(*commands_, filtering, wrapping, maxAnisotropy,
 					   maxLod, minLod, lodBias);
+}
+
+Sampler ResourceFactory::createSampler(const Material::SamplerDescription& description)
+{
+	const Kld::SamplerWrapping wrapping[3] = { description.wrapS, description.wrapT,
+						   description.wrapR };
+	return createSampler(description.filtering, wrapping, description.maxAnisotropy, 1000.0f,
+			     0.0f, description.lodBias);
 }
 
 Lotte::Pipeline ResourceFactory::createPipeline(const char* name,

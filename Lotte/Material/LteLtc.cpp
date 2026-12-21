@@ -7,14 +7,27 @@
  * truth for both the CPU reference and the forward shader's `StructuredBuffer<float4>`.
  */
 #include <Lotte/Material/LteLtc.hpp>
-#include <Lotte/GFX/LteMeshData.hpp>
+#include <Elvavena/Util/Math/half.hpp>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace Lotte {
 namespace Material {
 namespace {
 #include "LteLtcTableData.inc"
+
+/// @brief Decodes one IEEE-754 binary16 bit pattern through the tree's half owner.
+/// @param bits Raw half bits from `LteLtcTableData.inc`.
+/// @return The value widened to float.
+[[nodiscard]] float halfToFloat(std::uint16_t bits) noexcept
+{
+	static_assert(sizeof(half_float::half) == sizeof(std::uint16_t),
+		      "half_float::half must be one 16-bit word");
+	half_float::half value;
+	std::memcpy(&value, &bits, sizeof(bits));
+	return static_cast<float>(value);
+}
 } // namespace
 
 LtcTable::LtcTable()
@@ -24,10 +37,10 @@ LtcTable::LtcTable()
 		for (std::uint32_t x = 0; x < Size; ++x) {
 			const std::size_t index = std::size_t(y) * Size + x;
 			const std::uint16_t* matrixHalf = &kLtcMatrixHalf[index * 4u];
-			const float inv00 = Gfx::fromHalfFloat(matrixHalf[0]);
-			const float inv02 = Gfx::fromHalfFloat(matrixHalf[1]);
-			const float inv20 = Gfx::fromHalfFloat(matrixHalf[2]);
-			const float inv22 = Gfx::fromHalfFloat(matrixHalf[3]);
+			const float inv00 = halfToFloat(matrixHalf[0]);
+			const float inv02 = halfToFloat(matrixHalf[1]);
+			const float inv20 = halfToFloat(matrixHalf[2]);
+			const float inv22 = halfToFloat(matrixHalf[3]);
 			LtcMatrix cell;
 			cell.matrix = glm::mat3(1.0f);
 			// GLM is column-major: these are the four non-zero entries of the normalized
@@ -38,8 +51,8 @@ LtcTable::LtcTable()
 			cell.matrix[2][0] = inv20;
 			cell.matrix[2][2] = inv22;
 			cell.magnitude = glm::fvec2(
-				Gfx::fromHalfFloat(kLtcGrazingHalf[index * 2u + 0u]),
-				Gfx::fromHalfFloat(kLtcGrazingHalf[index * 2u + 1u]));
+				halfToFloat(kLtcGrazingHalf[index * 2u + 0u]),
+				halfToFloat(kLtcGrazingHalf[index * 2u + 1u]));
 			matrices_[index] = cell;
 		}
 	}

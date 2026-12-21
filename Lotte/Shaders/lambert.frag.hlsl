@@ -56,7 +56,7 @@
 // module's slot table sits at that ceiling - the faces used to be six bindings (11..16). The
 // tiles are laid out row-major from the target's top-left, which is the order
 // `Gfx::pointShadowAtlasTile` renders them in; `pointVisibility` remaps the face uv into its cell.
-[[vk::binding(6, 1)]] SamplerState environmentSampler : register(s3);
+[[vk::binding(6, 1)]] SamplerState environmentSampler : register(s6);
 
 // The material's base-colour texture, and its own sampler: a level's textures want linear filtering
 // and wrapping, the shadow lookup wants nearest and clamping, so one sampler cannot serve both.
@@ -64,7 +64,6 @@
 // element of the albedo product below - that is what makes the binding optional without a second
 // shader variant.
 [[vk::binding(1, 0)]] Texture2D<float4> baseColourTexture : register(t1);
-[[vk::binding(1, 1)]] SamplerState baseSampler : register(s1);
 [[vk::binding(2, 0)]] Texture2D<float4> metallicRoughnessTexture : register(t2);
 [[vk::binding(3, 0)]] Texture2D<float4> normalTexture : register(t3);
 [[vk::binding(4, 0)]] Texture2D<float4> occlusionTexture : register(t4);
@@ -99,7 +98,25 @@
 // `float4` per probe (rgb irradiance), x-major. Read when `probeBoundsMin.w > 0.5` and
 // `probeCounts.x > 0.5`; the constant `ambient` term (or the sky cube) is the fallback.
 [[vk::binding(5, 3)]] StructuredBuffer<float4> probeIrradiance : register(t9);
-[[vk::binding(2, 1)]] SamplerState materialSampler : register(s2);
+// Material samplers: the forward pass declares 16 sampler bindings (the D3D11/12 per-stage
+// cap): 0 shadow, 6 environment/IBL/portal, and 14 material channels. The five core textures
+// own channels 1..5; extension companion textures share their feature family's channel (the
+// first bound slot in a family chooses the sampler); detail, macro and height have their own.
+// `Gfx::ForwardPass::forwardSamplerSlotFor` is the same mapping on the C++ side.
+[[vk::binding(1, 1)]] SamplerState baseColourSampler : register(s1);
+[[vk::binding(2, 1)]] SamplerState metallicRoughnessSampler : register(s2);
+[[vk::binding(3, 1)]] SamplerState normalSampler : register(s3);
+[[vk::binding(4, 1)]] SamplerState occlusionSampler : register(s4);
+[[vk::binding(5, 1)]] SamplerState emissiveSampler : register(s5);
+[[vk::binding(7, 1)]] SamplerState clearcoatSampler : register(s7);
+[[vk::binding(8, 1)]] SamplerState sheenSampler : register(s8);
+[[vk::binding(9, 1)]] SamplerState transmissionSampler : register(s9);
+[[vk::binding(10, 1)]] SamplerState iridescenceSampler : register(s10);
+[[vk::binding(11, 1)]] SamplerState anisotropySampler : register(s11);
+[[vk::binding(12, 1)]] SamplerState specularSampler : register(s12);
+[[vk::binding(13, 1)]] SamplerState detailSampler : register(s13);
+[[vk::binding(14, 1)]] SamplerState macroSampler : register(s14);
+[[vk::binding(15, 1)]] SamplerState heightSampler : register(s15);
 
 struct MaterialSurfaceConstants {
     float4 clearcoat;     // x factor, y roughness, z normal scale
@@ -308,12 +325,12 @@ FragmentOutput main(VsOutput input) {
     if (heightScale > 0.0) {
         const float3 viewDirection = normalize(cameraPosition.xyz - input.worldPosition);
         const float2 slope = viewDirection.xy / max(abs(viewDirection.z), 0.1);
-        float height = saturate(heightTexture.Sample(materialSampler,
+        float height = saturate(heightTexture.Sample(heightSampler,
             uvFor(5u, input.uv, input.uv1)).r);
         if (height > 0.0) {
             float2 shifted = input.uv + slope * (height * heightScale);
             [loop] for (uint step = 0u; step < 8u; ++step) {
-                const float sampled = saturate(heightTexture.Sample(materialSampler,
+                const float sampled = saturate(heightTexture.Sample(heightSampler,
                     uvFor(5u, shifted, input.uv1)).r);
                 const float next = lerp(height, sampled, 0.5);
                 shifted = input.uv + slope * (next * heightScale);
@@ -326,7 +343,7 @@ FragmentOutput main(VsOutput input) {
             surfaceUv = shifted;
         }
     }
-    const float4 baseSample = baseColourTexture.Sample(baseSampler,
+    const float4 baseSample = baseColourTexture.Sample(baseColourSampler,
         uvFor(0u, surfaceUv, input.uv1));
     const float3 baseAlbedo = srgbToLinear(baseSample.rgb);
     float3 albedo = saturate(surface.baseColour.rgb * baseAlbedo * input.colour.rgb);
@@ -339,14 +356,14 @@ FragmentOutput main(VsOutput input) {
     if (detailStrength > 0.0) {
         const float2 detailCoordinates = uvFor(19u, input.uv, input.uv1)
             * materialSurface.detail.y;
-        const float3 detailSample = max(detailTexture.Sample(materialSampler,
+        const float3 detailSample = max(detailTexture.Sample(detailSampler,
             detailCoordinates).rgb, 0.0);
         albedo *= lerp(float3(1.0, 1.0, 1.0), detailSample, detailStrength);
     }
     const float macroStrength = saturate(materialSurface.macro.x);
     if (macroStrength > 0.0) {
         const float2 macroCoordinates = input.uv * materialSurface.macro.y;
-        const float3 macroSample = max(macroTexture.Sample(materialSampler,
+        const float3 macroSample = max(macroTexture.Sample(macroSampler,
             macroCoordinates).rgb, 0.0);
         albedo *= lerp(float3(1.0, 1.0, 1.0), macroSample, macroStrength);
     }
@@ -366,16 +383,16 @@ FragmentOutput main(VsOutput input) {
             discard;
         }
     }
-    const float4 metallicRoughness = metallicRoughnessTexture.Sample(materialSampler,
+    const float4 metallicRoughness = metallicRoughnessTexture.Sample(metallicRoughnessSampler,
         uvFor(1u, input.uv, input.uv1));
     const float metallic = saturate(surface.surfaceParameters.x * metallicRoughness.b);
     const float roughness = saturate(surface.surfaceParameters.y * metallicRoughness.g);
     const float normalScale = surface.surfaceParameters.z;
     const float occlusion = lerp(1.0,
-        occlusionTexture.Sample(materialSampler, uvFor(3u, input.uv, input.uv1)).r,
+        occlusionTexture.Sample(occlusionSampler, uvFor(3u, input.uv, input.uv1)).r,
         saturate(surface.flags.z));
     const float3 emissive = surface.emissive.rgb * surface.emissive.a *
-        srgbToLinear(emissiveTexture.Sample(materialSampler,
+        srgbToLinear(emissiveTexture.Sample(emissiveSampler,
             uvFor(4u, input.uv, input.uv1)).rgb);
 
     if (surface.flags.x != 0) {
@@ -387,43 +404,43 @@ FragmentOutput main(VsOutput input) {
 
     // Named material surface slots: each map is sampled directly with its channel contract.
     const float clearcoatFactor = saturate(materialSurface.clearcoat.x *
-        clearcoatTexture.Sample(materialSampler, uvFor(6u, input.uv, input.uv1)).r);
+        clearcoatTexture.Sample(clearcoatSampler, uvFor(6u, input.uv, input.uv1)).r);
     const float clearcoatRoughness = saturate(materialSurface.clearcoat.y *
-        clearcoatRoughnessTexture.Sample(materialSampler,
+        clearcoatRoughnessTexture.Sample(clearcoatSampler,
             uvFor(7u, input.uv, input.uv1)).g);
     const float3 clearcoatNormalEncoded =
-        clearcoatNormalTexture.Sample(materialSampler, uvFor(8u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
+        clearcoatNormalTexture.Sample(clearcoatSampler, uvFor(8u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
     const float3 clearcoatNormalSample =
         dot(clearcoatNormalEncoded, clearcoatNormalEncoded) < 1e-8
         ? float3(0.0, 0.0, 1.0) : clearcoatNormalEncoded;
     const float3 sheenColour = srgbToLinear(
-        sheenColourTexture.Sample(materialSampler, uvFor(9u, input.uv, input.uv1)).rgb)
+        sheenColourTexture.Sample(sheenSampler, uvFor(9u, input.uv, input.uv1)).rgb)
         * materialSurface.sheen.rgb;
     const float sheenRoughness = saturate(materialSurface.sheen.a *
-        sheenRoughnessTexture.Sample(materialSampler, uvFor(10u, input.uv, input.uv1)).a);
+        sheenRoughnessTexture.Sample(sheenSampler, uvFor(10u, input.uv, input.uv1)).a);
     const float transmissionFactor = saturate(materialSurface.transmission.x *
-        transmissionTexture.Sample(materialSampler, uvFor(11u, input.uv, input.uv1)).r);
+        transmissionTexture.Sample(transmissionSampler, uvFor(11u, input.uv, input.uv1)).r);
     const float volumeThickness = max(materialSurface.transmission.y *
-        thicknessTexture.Sample(materialSampler, uvFor(12u, input.uv, input.uv1)).g, 0.0);
+        thicknessTexture.Sample(transmissionSampler, uvFor(12u, input.uv, input.uv1)).g, 0.0);
     const float iridescenceFactor = saturate(materialSurface.transmission.w *
-        iridescenceTexture.Sample(materialSampler, uvFor(13u, input.uv, input.uv1)).r);
+        iridescenceTexture.Sample(iridescenceSampler, uvFor(13u, input.uv, input.uv1)).r);
     const float iridescenceThickness = lerp(materialSurface.iridescence.y, materialSurface.iridescence.z,
-        saturate(iridescenceThicknessTexture.Sample(materialSampler,
+        saturate(iridescenceThicknessTexture.Sample(iridescenceSampler,
             uvFor(14u, input.uv, input.uv1)).g));
     const float anisotropyStrength = saturate(materialSurface.anisotropy.x *
-        anisotropyTexture.Sample(materialSampler, uvFor(15u, input.uv, input.uv1)).b);
+        anisotropyTexture.Sample(anisotropySampler, uvFor(15u, input.uv, input.uv1)).b);
     const float2 anisotropyDirection =
-        anisotropyTexture.Sample(materialSampler, uvFor(15u, input.uv, input.uv1)).rg * 2.0 - 1.0;
+        anisotropyTexture.Sample(anisotropySampler, uvFor(15u, input.uv, input.uv1)).rg * 2.0 - 1.0;
     const float anisotropyRotation = materialSurface.anisotropy.y +
         (dot(anisotropyDirection, anisotropyDirection) > 1e-8
         ? atan2(anisotropyDirection.y, anisotropyDirection.x) : 0.0);
     const float specularFactor = saturate(materialSurface.specular.x *
-        specularTexture.Sample(materialSampler, uvFor(16u, input.uv, input.uv1)).a);
+        specularTexture.Sample(specularSampler, uvFor(16u, input.uv, input.uv1)).a);
     const float3 specularColour = srgbToLinear(
-        specularColourTexture.Sample(materialSampler, uvFor(17u, input.uv, input.uv1)).rgb) *
+        specularColourTexture.Sample(specularSampler, uvFor(17u, input.uv, input.uv1)).rgb) *
         float3(materialSurface.specular.y, materialSurface.specular.z, materialSurface.specular.w);
     const float3 multiscatterColour = srgbToLinear(
-        multiscatterColourTexture.Sample(materialSampler, uvFor(18u, input.uv, input.uv1)).rgb) *
+        multiscatterColourTexture.Sample(anisotropySampler, uvFor(18u, input.uv, input.uv1)).rgb) *
         materialSurface.scatter.rgb;
     const float scatterStrength = saturate(materialSurface.scatter.a);
     albedo *= (1.0 - transmissionFactor);
@@ -459,7 +476,7 @@ FragmentOutput main(VsOutput input) {
     }
     tangent = normalize(tangent);
     const float3 bitangent = cross(n, tangent) * tangentSign;
-    const float3 sampledNormalRaw = normalTexture.Sample(materialSampler,
+    const float3 sampledNormalRaw = normalTexture.Sample(normalSampler,
         uvFor(2u, input.uv, input.uv1)).xyz * 2.0 - 1.0;
     const float3 sampledNormal = dot(sampledNormalRaw, sampledNormalRaw) < 1e-8
         ? float3(0.0, 0.0, 1.0) : sampledNormalRaw;
@@ -847,7 +864,8 @@ FragmentOutput main(VsOutput input) {
                       surface.flags.w, opacity, transmissionInfo, volumeInfo);
     if (materialSurface.portal.x > 0.5) {
         const float2 screenUv = input.position.xy * materialSurface.portal.yz;
-        result.colour = float4(portalTexture.Sample(materialSampler, screenUv).rgb, opacity);
+        // Portal is an internal screen-space target: clamp/linear environment sampler.
+        result.colour = float4(portalTexture.Sample(environmentSampler, screenUv).rgb, opacity);
     }
     return result;
 }

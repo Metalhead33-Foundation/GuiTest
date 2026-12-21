@@ -238,14 +238,16 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	CHECK(op.bindingLayout->sampledTextures[0].slot == 0);
 	CHECK(op.bindingLayout->sampledTextures[0].type == Kld::TextureBindingType::Texture2D);
 	CHECK(op.bindingLayout->sampledTextures[0].stages == Kld::ShaderStage::Fragment);
-	REQUIRE(op.bindingLayout->samplerCount == 7);
+	REQUIRE(op.bindingLayout->samplerCount == Lotte::Gfx::ForwardPassSamplerSlotLimit);
+	REQUIRE(op.bindingLayout->samplerCount == 16);
 	REQUIRE(op.bindingLayout->samplers != nullptr);
-	CHECK(op.bindingLayout->samplers[0].slot == 0);
-	CHECK(op.bindingLayout->samplers[0].stages == Kld::ShaderStage::Fragment);
-	// The material samplers: linear and wrapping, because a level's textures tile.
-	for (std::uint32_t slot = 1; slot < 6; ++slot) {
+	for (std::uint32_t slot = 0; slot < Lotte::Gfx::ForwardPassSamplerSlotLimit; ++slot) {
 		CHECK(op.bindingLayout->samplers[slot].slot == slot);
+		CHECK(op.bindingLayout->samplers[slot].count == 1);
 		CHECK(op.bindingLayout->samplers[slot].stages == Kld::ShaderStage::Fragment);
+	}
+	// The core material textures occupy sampled slots 1..5 and sampler channels 1..5.
+	for (std::uint32_t slot = 1; slot < 6; ++slot) {
 		CHECK(op.bindingLayout->sampledTextures[slot].slot == slot);
 		CHECK(op.bindingLayout->sampledTextures[slot].type ==
 			Kld::TextureBindingType::Texture2D);
@@ -381,6 +383,17 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
+		// The remaining material sampler channels 7..15 (clearcoat, sheen, transmission,
+		// iridescence, anisotropy/multiscatter, specular, detail, macro, height).
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
+		Kld::Opcode::BindSampler,
 		// Environment cubemap and sampler, the precomputed IBL set (irradiance cube, prefiltered
 		// cube, BRDF LUT at slots 12..14), the point-shadow face atlas (one binding for all six
 		// faces), then the cluster map.
@@ -914,4 +927,139 @@ TEST_CASE("Material height scale reaches the forward surface block and height sl
 	const MaterialSurfaceUniforms uniforms = materialSurfaceUniforms(material);
 	CHECK(uniforms.surface.w == Catch::Approx(0.05f));
 	CHECK(sizeof(MaterialSurfaceUniforms) == 848u);
+}
+
+TEST_CASE("Material samplers resolve per binding into the 16 forward sampler channels",
+	  "[forwardpass][sampler]")
+{
+	using namespace Lotte::Gfx;
+	using Lotte::Material::SamplerDescription;
+	using Lotte::Material::TextureSlot;
+	Lotte::Material::MaterialDescription material;
+	SamplerDescription base;
+	base.filtering = Kld::SamplerFiltering::NEAREST;
+	base.wrapS = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	base.wrapT = Kld::SamplerWrapping::CLAMP_TO_EDGE;
+	material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)].texture = 0;
+	material.textures[static_cast<std::size_t>(TextureSlot::BaseColour)].sampler = base;
+	material.textures[static_cast<std::size_t>(TextureSlot::Normal)].texture = 0;
+	SamplerDescription normal;
+	normal.filtering = Kld::SamplerFiltering::LINEAR;
+	normal.wrapS = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	normal.wrapT = Kld::SamplerWrapping::MIRRORED_REPEAT;
+	material.textures[static_cast<std::size_t>(TextureSlot::Normal)].sampler = normal;
+	material.textures[static_cast<std::size_t>(TextureSlot::Detail)].texture = 0;
+	SamplerDescription detail;
+	detail.filtering = Kld::SamplerFiltering::NEAREST;
+	detail.wrapS = Kld::SamplerWrapping::REPEAT;
+	detail.wrapT = Kld::SamplerWrapping::REPEAT;
+	detail.lodBias = -0.5f;
+	material.textures[static_cast<std::size_t>(TextureSlot::Detail)].sampler = detail;
+	// A family channel resolves from the first bound slot in it: clearcoat wins over roughness.
+	SamplerDescription clearcoat;
+	clearcoat.filtering = Kld::SamplerFiltering::LINEAR;
+	clearcoat.wrapS = Kld::SamplerWrapping::CLAMP_TO_BORDER;
+	clearcoat.wrapT = Kld::SamplerWrapping::CLAMP_TO_BORDER;
+	material.textures[static_cast<std::size_t>(TextureSlot::Clearcoat)].texture = 0;
+	material.textures[static_cast<std::size_t>(TextureSlot::Clearcoat)].sampler = clearcoat;
+	material.textures[static_cast<std::size_t>(TextureSlot::ClearcoatRoughness)].texture = 1;
+	material.textures[static_cast<std::size_t>(TextureSlot::ClearcoatRoughness)].sampler = normal;
+
+	CHECK(forwardSamplerSlotFor(TextureSlot::BaseColour) == 1u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Normal) == 3u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::ClearcoatRoughness) == 7u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Detail) == 13u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Macro) == 14u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::HeightMap) == 15u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Ambient) == 0u);
+	CHECK(forwardSamplerSlotFor(TextureSlot::Unknown) == 0u);
+
+	const MaterialSamplerDescriptions descriptions = materialSamplerDescriptions(material);
+	CHECK(descriptions.slots[0] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[1] == base);
+	CHECK(descriptions.slots[2] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[3] == normal);
+	CHECK(descriptions.slots[6] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[7] == clearcoat);
+	CHECK(descriptions.slots[13] == detail);
+	CHECK(descriptions.slots[14] == Lotte::Material::defaultSampler);
+	CHECK(descriptions.slots[15] == Lotte::Material::defaultSampler);
+
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	REQUIRE(!ranges.empty());
+	ForwardPass pass = ForwardPass::create(factory, surfacePipeline(layout));
+	const RenderTarget target = smallTarget(factory);
+	const std::size_t before = writeOps(commands).size();
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+		uploaded.view(mesh), ranges.front(), std::array<Kld::HandleId, 3>{},
+		MaterialTextureHandles{}, descriptions);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+
+	std::vector<Kld::OpCreateSampler> created;
+	for (std::size_t index = before; index < ops.size(); ++index) {
+		if (ops[index].opcode == Kld::Opcode::CreateSampler) {
+			created.push_back(ops[index].opt.opCreateSampler);
+		}
+	}
+	REQUIRE(created.size() == 4u);
+	const auto handleFor = [&](const SamplerDescription& description) -> Kld::HandleId {
+		for (const Kld::OpCreateSampler& sampler : created) {
+			if (sampler.filtering == description.filtering
+				&& sampler.wrapping[0] == description.wrapS
+				&& sampler.wrapping[1] == description.wrapT
+				&& sampler.wrapping[2] == description.wrapR
+				&& sampler.maxAnisotropy == description.maxAnisotropy
+				&& sampler.lodBias == description.lodBias) {
+				return sampler.id;
+			}
+		}
+		return 0;
+	};
+	const Kld::HandleId baseHandle = handleFor(base);
+	const Kld::HandleId normalHandle = handleFor(normal);
+	const Kld::HandleId detailHandle = handleFor(detail);
+	const Kld::HandleId clearcoatHandle = handleFor(clearcoat);
+	REQUIRE(baseHandle != 0);
+	REQUIRE(normalHandle != 0);
+	REQUIRE(detailHandle != 0);
+	REQUIRE(clearcoatHandle != 0);
+
+	std::array<Kld::HandleId, ForwardPassSamplerSlotLimit> bound {};
+	std::array<std::uint32_t, ForwardPassSamplerSlotLimit> bindCount {};
+	bool insidePass = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BeginRenderPass) {
+			insidePass = true;
+			continue;
+		}
+		if (op.opcode == Kld::Opcode::EndRenderPass) {
+			break;
+		}
+		if (!insidePass || op.opcode != Kld::Opcode::BindSampler) {
+			continue;
+		}
+		const std::uint32_t slot = op.opt.opBindSampler.slot;
+		if (slot < ForwardPassSamplerSlotLimit) {
+			bound[slot] = op.opt.opBindSampler.sampler;
+			++bindCount[slot];
+		}
+	}
+	for (std::uint32_t slot = 0; slot < ForwardPassSamplerSlotLimit; ++slot) {
+		CHECK(bindCount[slot] == 1u);
+	}
+	CHECK(bound[1] == baseHandle);
+	CHECK(bound[3] == normalHandle);
+	CHECK(bound[7] == clearcoatHandle);
+	CHECK(bound[13] == detailHandle);
+	// Default channels share the pass's default material sampler; channel 6 is environment.
+	CHECK(bound[2] == bound[4]);
+	CHECK(bound[2] == bound[5]);
+	CHECK(bound[2] == bound[14]);
+	CHECK(bound[0] != 0);
+	CHECK(bound[6] != 0);
 }

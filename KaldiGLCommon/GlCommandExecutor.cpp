@@ -157,6 +157,7 @@ void CommandExecutor::releaseAll() noexcept
 	currentProgram_ = 0;
 	currentVertexArray_ = 0;
 	boundPipeline_ = 0;
+	boundComputePipeline_ = 0;
 	boundFramebuffer_ = Kld::DefaultFramebuffer;
 	debugLabelDepth_ = 0;
 	frameActive_ = false;

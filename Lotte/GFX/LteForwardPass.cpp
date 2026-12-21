@@ -180,7 +180,9 @@ struct ForwardPass::Layout {
 	static_assert(ForwardPassSampledTextureSlotCount <= ForwardPassSampledTextureSlotLimit,
 		      "the forward shader cannot declare more sampled textures than a GL fragment "
 		      "stage has sampler units");
-	std::array<Kld::SamplerBindingLayout, 7> samplers { {
+	static_assert(ForwardPassSamplerSlotLimit == 16,
+		"the forward shader declares exactly the 16 sampler slots D3D11/12 allow per stage");
+	std::array<Kld::SamplerBindingLayout, ForwardPassSamplerSlotLimit> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 1, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 2, 1, Kld::ShaderStage::Fragment },
@@ -188,6 +190,15 @@ struct ForwardPass::Layout {
 		Kld::SamplerBindingLayout { 4, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 5, 1, Kld::ShaderStage::Fragment },
 		Kld::SamplerBindingLayout { 6, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 7, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 8, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 9, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 10, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 11, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 12, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 13, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 14, 1, Kld::ShaderStage::Fragment },
+		Kld::SamplerBindingLayout { 15, 1, Kld::ShaderStage::Fragment },
 	} };
 	/**
 	 * @brief The optional joint-palette storage block: one `mat4` per joint, read by the vertex
@@ -283,6 +294,61 @@ MaterialSurfaceUniforms materialSurfaceUniforms(
 		values.uvRow1[slot] = glm::fvec4(sine * scaleX, cosine * scaleY, offsetY, 0.0f);
 	}
 	return values;
+}
+
+std::uint32_t forwardSamplerSlotFor(Material::TextureSlot slot) noexcept
+{
+	switch (slot) {
+	case Material::TextureSlot::BaseColour: return 1u;
+	case Material::TextureSlot::MetallicRoughness: return 2u;
+	case Material::TextureSlot::Normal: return 3u;
+	case Material::TextureSlot::Occlusion: return 4u;
+	case Material::TextureSlot::Emissive: return 5u;
+	case Material::TextureSlot::Clearcoat:
+	case Material::TextureSlot::ClearcoatRoughness:
+	case Material::TextureSlot::ClearcoatNormal: return 7u;
+	case Material::TextureSlot::SheenColour:
+	case Material::TextureSlot::SheenRoughness: return 8u;
+	case Material::TextureSlot::Transmission:
+	case Material::TextureSlot::Thickness: return 9u;
+	case Material::TextureSlot::Iridescence:
+	case Material::TextureSlot::IridescenceThickness: return 10u;
+	case Material::TextureSlot::Anisotropy:
+	case Material::TextureSlot::MultiscatterColour: return 11u;
+	case Material::TextureSlot::Specular:
+	case Material::TextureSlot::SpecularColour: return 12u;
+	case Material::TextureSlot::Detail: return 13u;
+	case Material::TextureSlot::Macro: return 14u;
+	case Material::TextureSlot::HeightMap: return 15u;
+	default: return 0u;
+	}
+}
+
+MaterialSamplerDescriptions materialSamplerDescriptions(
+	const Material::MaterialDescription& material) noexcept
+{
+	MaterialSamplerDescriptions result;
+	std::array<bool, ForwardPassSamplerSlotLimit> initialized {};
+	for (std::size_t index = 0; index < Material::TextureSlotCount; ++index) {
+		const auto slot = static_cast<Material::TextureSlot>(index);
+		const std::uint32_t binding = forwardSamplerSlotFor(slot);
+		if (binding == 0u || initialized[binding]) continue;
+		result.slots[binding] = Material::samplerFor(material, slot);
+		initialized[binding] = true;
+	}
+	// A shared family channel (for example clearcoat/clearcoatRoughness/clearcoatNormal) uses
+	// the sampler of the first bound slot in it; an unbound family keeps the override/default.
+	std::array<bool, ForwardPassSamplerSlotLimit> chosen {};
+	for (std::size_t index = 0; index < Material::TextureSlotCount; ++index) {
+		const auto slot = static_cast<Material::TextureSlot>(index);
+		const std::uint32_t binding = forwardSamplerSlotFor(slot);
+		if (binding == 0u || chosen[binding]) continue;
+		const Material::TextureBinding& texture = Material::textureAt(material, slot);
+		if (!texture.isBound()) continue;
+		result.slots[binding] = Material::samplerFor(material, texture);
+		chosen[binding] = true;
+	}
+	return result;
 }
 
 FrameUniforms frameUniformsOf(const Camera& camera, const Material::LightSet& lights) noexcept
@@ -490,7 +556,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, nullptr, shadows,
-		MaterialTextureHandles{}, options);
+		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -499,7 +565,8 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 						 const MaterialTextureHandles& textures, const RenderPassOptions& options)
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
-	recordDraw(target, frame, surface, mesh, range, nullptr, shadows, textures, options);
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadows, textures,
+		MaterialSamplerDescriptions{}, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -509,7 +576,19 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 					 const MaterialTextureHandles& textures, const RenderPassOptions& options)
 {
 	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMaps, textures,
-		options);
+		MaterialSamplerDescriptions{}, options);
+}
+
+void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
+				 const Material::SurfaceConstants& surface, const MeshView& mesh,
+				 const MeshDrawRange& range,
+				 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
+				 const MaterialTextureHandles& textures,
+				 const MaterialSamplerDescriptions& samplers,
+				 const RenderPassOptions& options)
+{
+	recordDraw(target, frame, surface, mesh, range, nullptr, shadowDepthMaps, textures,
+		samplers, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -519,7 +598,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 {
 	const std::array<Kld::HandleId, 3> shadows { shadowDepthMap, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, nullptr, shadows,
-		MaterialTextureHandles{ baseColourTexture }, options);
+		MaterialTextureHandles{ baseColourTexture }, MaterialSamplerDescriptions{}, options);
 }
 
 void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
@@ -531,7 +610,7 @@ void ForwardPass::record(const RenderTarget& target, const FrameUniforms& frame,
 	// shadow pass too, which is a change to `ShadowPass`, not a second argument here.
 	const std::array<Kld::HandleId, 3> shadows { 0, 0, 0 };
 	recordDraw(target, frame, surface, mesh, range, &palette, shadows,
-		MaterialTextureHandles{}, options);
+		MaterialTextureHandles{}, MaterialSamplerDescriptions{}, options);
 }
 
 Kld::HandleId ForwardPass::shadowTexture(Kld::HandleId shadowDepthMap)
@@ -604,11 +683,28 @@ Kld::HandleId ForwardPass::blackTexture(Kld::HandleId texture)
 	return blackFallback_->id();
 }
 
+Kld::HandleId ForwardPass::samplerHandle(const Material::SamplerDescription& description)
+{
+	if (description == Material::defaultSampler) {
+		return baseSampler_.id();
+	}
+	for (const auto& entry : materialSamplers_) {
+		if (entry.first == description) {
+			return entry.second.id();
+		}
+	}
+	Sampler created = factory_->createSampler(description);
+	const Kld::HandleId id = created.id();
+	materialSamplers_.emplace_back(description, std::move(created));
+	return id;
+}
+
 void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& frame,
 							 const Material::SurfaceConstants& surface, const MeshView& mesh,
 							 const MeshDrawRange& range, UploadedSkinPalette* palette,
 							 const std::array<Kld::HandleId, 3>& shadowDepthMaps,
 							 const MaterialTextureHandles& textures,
+							 const MaterialSamplerDescriptions& samplers,
 							 const RenderPassOptions& options)
 {
 	if (!isValid() || factory_ == nullptr) {
@@ -702,6 +798,15 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	if (palette != nullptr) {
 		palette->recordUpdate(commands);
 	}
+	// A sampler cannot be created inside a render pass either. Resolve every material channel
+	// here, before the pass opens, with one cached Kaldi sampler per distinct description.
+	std::array<Kld::HandleId, ForwardPassSamplerSlotLimit> materialSamplerHandles {};
+	for (std::uint32_t slot = 0; slot < ForwardPassSamplerSlotLimit; ++slot) {
+		if (slot == 0u || slot == 6u) {
+			continue; // shadow and environment/IBL/portal are pass-owned fixed samplers
+		}
+		materialSamplerHandles[slot] = samplerHandle(samplers.slots[slot]);
+	}
 	RenderPassScope pass = target.beginPass(commands, options);
 
 	// Top-left pixels in, HAL rectangle out: the y flip is the convention object's job, never the
@@ -730,7 +835,7 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		commands.push({ Kld::Opcode::BindTexture,
 			{ .opBindTexture = { slot + 1u, maps[slot], Kld::TextureBindingType::Texture2D } } });
 		commands.push({ Kld::Opcode::BindSampler,
-			{ .opBindSampler = { slot + 1u, baseSampler_.id() } } });
+			{ .opBindSampler = { slot + 1u, materialSamplerHandles[slot + 1u] } } });
 	}
 	for (std::uint32_t slot = 0; slot < extensionMaps.size(); ++slot) {
 		commands.push({ Kld::Opcode::BindTexture,
@@ -754,6 +859,13 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 32u, whiteTexture(textures.portal),
 							 Kld::TextureBindingType::Texture2D } } });
+	// Remaining material sampler channels 7..15 (clearcoat, sheen, transmission, iridescence,
+	// anisotropy/multiscatter, specular, detail, macro, height). The core channels 1..5 were
+	// bound beside their textures; channel 6 is the environment look below.
+	for (std::uint32_t slot = 7u; slot < ForwardPassSamplerSlotLimit; ++slot) {
+		commands.push({ Kld::Opcode::BindSampler,
+			{ .opBindSampler = { slot, materialSamplerHandles[slot] } } });
+	}
 	// Environment cubemap (slot 10) and its sampler (slot 6). A zero handle binds the pass's
 	// black cube; `environmentParameters.x` selects the fallback term, so the fetch is still valid.
 	const Kld::HandleId environment = environmentTexture_ != 0

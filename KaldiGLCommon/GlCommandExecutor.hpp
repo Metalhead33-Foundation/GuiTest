@@ -101,6 +101,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace KALDIGL_NS {
@@ -237,6 +238,14 @@ struct GlPipelineObject {
 	std::uint32_t patchControlPoints = 0;
 	/** @brief Optional debug name from the create command. */
 	std::string name;
+	/**
+	 * @brief Merged sampler binding -> GL texture unit pairs used by the linked program.
+	 *
+	 * `glBindSampler` addresses texture units, while `OpBindSampler` addresses the SPIR-V
+	 * sampler binding (set 1). The pipeline records which units each sampler binding serves so
+	 * `bindSampler` can attach the sampler to every matching unit.
+	 */
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> samplerUnits;
 };
 
 /** @brief A `GLsync` plus the timeline value it represents. */
@@ -448,7 +457,8 @@ private:
 	GLuint imageName(Kld::HandleId id) const;
 
 	Kld::HalStatus linkProgram(const Kld::ShaderBinaryDescriptor* binaries, std::uint32_t count,
-				   GLuint& program, const Kld::OpCreatePipeline* pipeline = nullptr);
+				   GLuint& program, const Kld::OpCreatePipeline* pipeline = nullptr,
+				   GlPipelineObject* object = nullptr);
 	Kld::HalStatus makeVertexArray(GlPipelineObject& object, const Kld::VertexDescriptor* descriptor);
 	Kld::HalStatus buildGraphicsPipeline(GlPipelineObject& object, const Kld::OpCreatePipeline& op);
 	Kld::HalStatus buildComputePipeline(GlPipelineObject& object,
@@ -513,6 +523,7 @@ private:
 	GLuint currentProgram_ = 0;
 	GLuint currentVertexArray_ = 0;
 	Kld::HandleId boundPipeline_ = 0;
+	Kld::HandleId boundComputePipeline_ = 0;
 	bool computePipelineActive_ = false;
 	Kld::HandleId boundFramebuffer_ = Kld::DefaultFramebuffer;
 	std::vector<VertexBindingState> vertexBindings_;

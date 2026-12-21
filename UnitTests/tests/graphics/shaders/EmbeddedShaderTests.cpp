@@ -190,6 +190,31 @@ TEST_CASE("The modules the renderers need are part of the build", "[shader][embe
 	CHECK_THROWS_AS(embeddedShader("does.not.exist"), std::out_of_range);
 }
 
+TEST_CASE("The GL combined-sampler map keeps per-binding sampler units",
+	  "[shader][embedded][gl][sampler]")
+{
+	using namespace Lotte::Gfx;
+	const std::vector<GL::GlSamplerUnit> units =
+		GL::spirvSamplerUnits(embeddedShader("lambert.frag").descriptor());
+	const auto unitsFor = [&units](std::uint32_t samplerBinding) {
+		std::vector<std::uint32_t> result;
+		for (const GL::GlSamplerUnit& unit : units) {
+			if (unit.samplerBinding == samplerBinding) {
+				result.push_back(unit.textureUnit);
+			}
+		}
+		return result;
+	};
+	CHECK(unitsFor(0) == std::vector<std::uint32_t> { 0, 7, 8, 9, 11 });
+	CHECK(unitsFor(1) == std::vector<std::uint32_t> { 1 });
+	CHECK(unitsFor(3) == std::vector<std::uint32_t> { 3 });
+	CHECK(unitsFor(6) == std::vector<std::uint32_t> { 10, 12, 13, 14, 32 });
+	CHECK(unitsFor(7) == std::vector<std::uint32_t> { 17, 18, 19 });
+	CHECK(unitsFor(11) == std::vector<std::uint32_t> { 26, 29 });
+	CHECK(unitsFor(13) == std::vector<std::uint32_t> { 30 });
+	CHECK(unitsFor(15) == std::vector<std::uint32_t> { 33 });
+}
+
 TEST_CASE("A pipeline built from embedded modules keeps their words", "[shader][embedded]")
 {
 	using namespace Lotte::Gfx;

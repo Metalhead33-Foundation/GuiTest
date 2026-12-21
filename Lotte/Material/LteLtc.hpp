@@ -11,8 +11,19 @@
  * the clamped cosine analytically over the resulting polygon. The table is offline data
  * (`LteLtcTableData.inc`), generated from the reference fit; `LtcTable` decodes it once, the
  * CPU reference and the forward shader read the same values, and a caller can still supply its
- * own `LtcTable` without changing the seam. The fit is the isotropic GGX lobe; anisotropic
- * area-light lobes are not part of this table.
+ * own `LtcTable` without changing the seam. The binary16 words in `LteLtcTableData.inc` are
+ * decoded through `half_float::half` (`Elvavena/Util/Math/half.hpp`).
+ *
+ * @section lte_ltc_limits What the LTC path does not cover
+ *
+ * | Limit | Current behaviour |
+ * |---|---|
+ * | Isotropic GGX only | the table is the isotropic Heitz fit; an anisotropic material's area-light highlight uses that isotropic lobe while its directional and punctual lobes stay anisotropic |
+ * | Diffuse is not LTC | `areaLightRadiance` remains the representative-point exact-solid-angle factor; only the specular half is the transformed-cosine integral |
+ * | No area-light shadows or occlusion | the forward loop does not multiply area lights by a shadow map or SSAO; an emitter is only culled when it is entirely behind the receiver's tangent plane |
+ * | Two-sided emitters | `AreaLight` has no one-sided flag; the winding-independent unsigned integral is used, and the emitter's own normal is not tested |
+ * | 64 x 64 binary16 table | lookup is bilinear over the offline half-precision table; there is no higher-resolution table or runtime table selection through `ForwardPass` (a caller can still pass a custom `LtcTable` to the CPU functions) |
+ * | Fitted Fresnel | the table carries the lobe magnitude and the Schlick grazing integral; `f0` is multiplied into the fitted lobe rather than evaluated per light direction |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/Material/LteLighting.hpp>
