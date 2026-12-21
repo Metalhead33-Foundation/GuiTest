@@ -333,6 +333,25 @@ TEST_CASE("The embedded Lambert shader carries the reference's constants", "[sha
 	CHECK(vertex.find("gl_Position") != std::string::npos);
 }
 
+TEST_CASE("The instanced shadow caster reads the shared instance record",
+		  "[shadow][instanced][shader]")
+{
+	// `shadow_instanced.vert.hlsl` and `lambert_instanced.vert.hlsl` both decode the same
+	// `Gfx::InstanceRecord` texel form through `instance_common.hlsl` at slot 1 of set 3.
+	const std::string shadowVertex =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("shadow_instanced.vert").descriptor());
+	REQUIRE(shadowVertex.find("void main") != std::string::npos);
+	INFO(shadowVertex);
+	CHECK(shadowVertex.find("instanceTexels") != std::string::npos);
+	CHECK(shadowVertex.find("lightViewProjection") != std::string::npos);
+	CHECK(shadowVertex.find("worldOrigin") != std::string::npos);
+
+	const std::string forwardVertex =
+		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("lambert_instanced.vert").descriptor());
+	REQUIRE(forwardVertex.find("void main") != std::string::npos);
+	CHECK(forwardVertex.find("instanceTexels") != std::string::npos);
+}
+
 TEST_CASE("The embedded WBOIT emit shaders carry the weight's constants",
 		  "[transparency][wboit][shader]")
 {

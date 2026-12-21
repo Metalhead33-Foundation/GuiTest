@@ -664,6 +664,25 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the shadow pass could not be created");
 		return view;
 	}
+	if (view->instanced_) {
+		// The instanced shadow sibling (`bInstanced`): the same fragment module over
+		// `shadow_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
+		// from storage slot 1 of set 3 (`instance_common.hlsl`, shared with the forward stage).
+		const Lotte::Gfx::EmbeddedShader& instancedShadowVertex =
+			Lotte::Gfx::embeddedShader("shadow_instanced.vert");
+		const Lotte::Gfx::Pipeline instancedShadowPipeline(
+			{ Lotte::Gfx::ShaderBinary(instancedShadowVertex.stage,
+				instancedShadowVertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(shadowFragment.stage, shadowFragment.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+		view->instancedShadowPass_ = Lotte::Gfx::ShadowPass::createInstanced(
+			context.resources(), instancedShadowPipeline);
+		if (!view->instancedShadowPass_.isValid()) {
+			Sandbox::log("Instancing: the instanced shadow pass could not be created; "
+					 "instanced casters draw one shadow");
+		}
+	}
 	if (grass) {
 		Lotte::Gfx::GrassFieldSettings grassSettings;
 		grassSettings.dimension = 64u;
@@ -2984,8 +3003,14 @@ void GltfSceneView::render()
 				Lotte::Gfx::RenderPassOptions shadowOptions;
 				shadowOptions.clearColor = firstShadow;
 				shadowOptions.clearDepth = firstShadow;
-				shadowPass_.record(target, shadowMaps_[cascade].lightViewProjection(), mesh,
-					item.range, shadowOptions);
+				const glm::mat4& shadowViewProjection =
+					shadowMaps_[cascade].lightViewProjection();
+				if (instancedShadowPass_.isValid() && item.instances.isValid())
+					instancedShadowPass_.record(target, shadowViewProjection, mesh,
+						item.range, item.instances, shadowOptions);
+				else
+					shadowPass_.record(target, shadowViewProjection, mesh, item.range,
+						shadowOptions);
 				firstShadow = false;
 			}
 			for (std::uint32_t child : node.children)
@@ -3023,8 +3048,14 @@ void GltfSceneView::render()
 				Lotte::Gfx::RenderPassOptions shadowOptions;
 				shadowOptions.clearColor = firstSpot;
 				shadowOptions.clearDepth = firstSpot;
-				shadowPass_.record(spotShadowTarget_, spotShadowMap_.lightViewProjection(), mesh,
-					item.range, shadowOptions);
+				if (instancedShadowPass_.isValid() && item.instances.isValid())
+					instancedShadowPass_.record(spotShadowTarget_,
+						spotShadowMap_.lightViewProjection(), mesh, item.range,
+						item.instances, shadowOptions);
+				else
+					shadowPass_.record(spotShadowTarget_,
+						spotShadowMap_.lightViewProjection(), mesh, item.range,
+						shadowOptions);
 				firstSpot = false;
 			}
 		}
@@ -3055,9 +3086,14 @@ void GltfSceneView::render()
 					Lotte::Gfx::RenderPassOptions shadowOptions;
 					shadowOptions.clearColor = firstTile;
 					shadowOptions.clearDepth = firstTile;
-					shadowPass_.record(pointShadowAtlas_, tile,
-						pointShadowMap_.viewProjection(face), mesh, item.range,
-						shadowOptions);
+					if (instancedShadowPass_.isValid() && item.instances.isValid())
+						instancedShadowPass_.record(pointShadowAtlas_, tile,
+							pointShadowMap_.viewProjection(face), mesh, item.range,
+							item.instances, shadowOptions);
+					else
+						shadowPass_.record(pointShadowAtlas_, tile,
+							pointShadowMap_.viewProjection(face), mesh, item.range,
+							shadowOptions);
 					firstTile = false;
 				}
 			}

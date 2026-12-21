@@ -77,14 +77,17 @@ The consequences that matter when authoring a shader:
   grass stages), `grass_common.hlsl` (`GrassInstance`, `GrassConstants`, used by
   `grass.vert`/`grass.frag`), `wboit_common.hlsl` (the emit info block, the weight and stochastic
   layer twins, and the one-sun shade the two WBOIT emit fragments share),
+  `instance_common.hlsl` (`InstanceTexel`/`instanceRecord`, the `Gfx::InstanceRecord` texel
+  decode shared by `lambert_instanced.vert` and `shadow_instanced.vert`),
   `shadow_visibility.hlsl` (the cascade/spot/point shadow lookups
   shared by `lambert.frag` and `water.frag`), `ocean_common.hlsl` (`OceanFftBlock` and the JONSWAP
   / TMA / dispersion / evolve twins of `GFX/LteOcean.hpp`, used by the four `ocean_*.comp`
   modules) and `water_common.hlsl` (`WaterBlock` and the water normal/Fresnel/scatter twins of
   `Material/LteWater.hpp`). `pbr_shading.hlsl` also owns `shadeDirectionalPbr` - the one-sun core
   of `Material::shadePbr` that `shell.frag` and `grass.frag` share. The non-compute stages are
-  the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned, shadow, decal, occluder,
-  bezier and particle pairs, `gui.*`, `text.*`), the shell pair (`shell.vert`/`shell.frag`, draw
+  the geometry/UI ones (`lambert.vert`/`lambert.frag`, the skinned, shadow (static, skinned and
+  instanced), decal, occluder, bezier and particle pairs, `gui.*`, `text.*`), the shell pair
+  (`shell.vert`/`shell.frag`, draw
   attributes at locations 0..2 plus a per-instance attribute at location 3), the grass pair
   (`grass.vert`/`grass.frag`, blade mesh channels at locations 0..2, instanced over the
   `grass_scatter.comp` storage buffer with the `GpuCullPass` visibility buffer) and the water pair

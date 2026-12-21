@@ -932,8 +932,10 @@ opened directly by the font loader.
   like every other Sandbox draw; the item's cull box is the union of every transformed instance
   box. `bInstanced=0` ignores the extension and draws the node once at its own transform - the
   A/B for `Sandbox/scripts/gpu-instancing.json` `sScene=SimpleInstancing` (125 instances).
-  The shadow cascades still draw the node's own transform once (the shadow stage has no instanced
-  vertex module yet).
+  The shadow stage has the instanced sibling too: `ShadowPass::createInstanced`
+  (`shadow_instanced.vert.hlsl`, sharing `instance_common.hlsl` with the forward module) draws
+  every instance into the directional cascades, the spot map and the point atlas, so an
+  `EXT_mesh_gpu_instancing` node casts all of its shadows instead of one.
 - `bGrass` (default `false`) adds the chunked grass field (`GrassScatterPass` + `GrassDraw`):
   a 64 x 64 procedural field, the chunk cull, the vote/compact passes and one indexed-indirect
   draw per LOD, plus the depth-only `recordShadow` into the directional cascades. Capture with

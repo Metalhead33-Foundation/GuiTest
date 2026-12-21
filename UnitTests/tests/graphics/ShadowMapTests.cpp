@@ -6,11 +6,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Lotte/GFX/LteEmbeddedShader.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteShadowStability.hpp>
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace {
@@ -52,6 +54,15 @@ MeshData triangle()
 Pipeline shadowPipeline(const VertexLayout& layout)
 {
 	const auto& vertex = Lotte::Gfx::embeddedShader("shadow.vert");
+	const auto& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
+	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
+					layout.attributes(), layout.stride());
+}
+
+Pipeline instancedShadowPipeline(const VertexLayout& layout)
+{
+	const auto& vertex = Lotte::Gfx::embeddedShader("shadow_instanced.vert");
 	const auto& fragment = Lotte::Gfx::embeddedShader("shadow.frag");
 	return Pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
 					  ShaderBinary(fragment.stage, fragment.wordSpan()) },
@@ -284,6 +295,100 @@ TEST_CASE("The shadow pass records a depth-only draw", "[shadow][lotte]")
 	CHECK(begin < pipeline);
 	CHECK(pipeline < uniform);
 	CHECK(uniform < draw);
+}
+
+TEST_CASE("An instanced shadow pass binds the instance buffer and draws every instance",
+	  "[shadow][instanced]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const MeshData mesh = triangle();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const MeshView view = uploaded.view(mesh);
+	MeshDrawRange range = drawRangesOf(mesh).front();
+	range.instanceCount = 3;
+
+	std::array<InstanceRecord, 3> records {};
+	for (std::size_t index = 0; index < records.size(); ++index) {
+		records[index].model = glm::mat4(1.0f);
+		records[index].model[3] = glm::fvec4(float(index) * 2.0f, 0.0f, 0.0f, 1.0f);
+		records[index].tint = glm::fvec4(1.0f, 1.0f, 1.0f, float(index + 1));
+	}
+	InstanceBuffer instances = InstanceBuffer::create(factory, records);
+	REQUIRE(instances.isValid());
+
+	CHECK_THROWS(ShadowPass::createInstanced(factory, Pipeline()));
+	ShadowPass pass = ShadowPass::createInstanced(factory,
+		instancedShadowPipeline(mesh.vertexLayout()));
+	REQUIRE(pass.isValid());
+	CHECK(pass.instanced());
+
+	RenderTargetDescription targetDescription;
+	targetDescription.width = 32;
+	targetDescription.height = 32;
+	targetDescription.depth = true;
+	const RenderTarget target = RenderTarget::create(factory, targetDescription);
+	REQUIRE(target.isValid());
+
+	pass.record(target, glm::mat4(1.0f), view, range, instances);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	const std::size_t begin = findOp(ops, Kld::Opcode::BeginRenderPass);
+	const std::size_t pipeline = findOp(ops, Kld::Opcode::BindPipeline);
+	const std::size_t uniform = findOp(ops, Kld::Opcode::BindUniformBuffer);
+	const std::size_t storage = findOp(ops, Kld::Opcode::BindStorageBuffer);
+	const std::size_t draw = findOp(ops, Kld::Opcode::DrawIndexedTrianglesInstanced);
+	REQUIRE(begin < ops.size());
+	REQUIRE(pipeline < ops.size());
+	REQUIRE(uniform < ops.size());
+	REQUIRE(storage < ops.size());
+	REQUIRE(draw < ops.size());
+	CHECK(begin < pipeline);
+	CHECK(pipeline < uniform);
+	CHECK(uniform < storage);
+	CHECK(storage < draw);
+	const Kld::OpBindStorageBuffer& binding = ops[storage].opt.opBindStorageBuffer;
+	CHECK(binding.slot == 1u);
+	CHECK(binding.buffer == instances.handle());
+	CHECK(binding.size == instances.byteSize());
+	CHECK(binding.access == Kld::StorageAccess::ReadOnly);
+	const Kld::OpDrawIndexedTrianglesInstanced& instancedDraw =
+		ops[draw].opt.opDrawIndexedTrianglesInstanced;
+	CHECK(instancedDraw.instanceCount == 3u);
+	CHECK(instancedDraw.indexCount == range.indexCount);
+	CHECK(instancedDraw.firstInstance == 0u);
+	CHECK(findOp(ops, Kld::Opcode::DrawIndexedTriangles) == ops.size());
+
+	// The static record overload is refused on the instanced pass and the instanced overload on
+	// a static pass; asking for more instances than were uploaded is refused too.
+	CHECK_THROWS(pass.record(target, glm::mat4(1.0f), view, range));
+	ShadowPass staticPass = ShadowPass::create(factory, shadowPipeline(mesh.vertexLayout()));
+	CHECK_THROWS(staticPass.record(target, glm::mat4(1.0f), view, range, instances));
+	MeshDrawRange tooMany = range;
+	tooMany.instanceCount = 4;
+	CHECK_THROWS(pass.record(target, glm::mat4(1.0f), view, tooMany, instances));
+
+	// Zero instances records no pass at all.
+	MeshDrawRange none = range;
+	none.instanceCount = 0;
+	const std::size_t beforeNone = writeOps(commands).size();
+	pass.record(target, glm::mat4(1.0f), view, none, instances);
+	CHECK(writeOps(commands).size() == beforeNone);
+
+	// The tile overload carries the same instanced binding and draw into a face tile.
+	const std::size_t beforeTile = writeOps(commands).size();
+	pass.record(target, PixelRect { 8.0f, 4.0f, 16.0f, 12.0f }, glm::mat4(1.0f), view, range,
+		instances);
+	const std::vector<Kld::GfxOp> tileOps = writeOps(commands);
+	CHECK(count_if(tileOps.begin() + static_cast<std::ptrdiff_t>(beforeTile), tileOps.end(),
+			  [](const Kld::GfxOp& op) {
+				  return op.opcode == Kld::Opcode::DrawIndexedTrianglesInstanced;
+			  }) == 1);
+	CHECK(count_if(tileOps.begin() + static_cast<std::ptrdiff_t>(beforeTile), tileOps.end(),
+			  [&instances](const Kld::GfxOp& op) {
+				  return op.opcode == Kld::Opcode::BindStorageBuffer &&
+					  op.opt.opBindStorageBuffer.slot == 1u &&
+					  op.opt.opBindStorageBuffer.buffer == instances.handle();
+			  }) == 1);
 }
 
 TEST_CASE("The frame block carries the map's camera, texel size and biases", "[shadow][lotte]")

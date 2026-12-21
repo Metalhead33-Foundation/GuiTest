@@ -850,7 +850,14 @@ TEST_CASE("A graphics pipeline cache reuses equal pipelines and passes borrow it
 	CHECK(shadow.isValid());
 	CHECK(shadow.pipeline() != 0);
 	CHECK(shadowAgain.pipeline() == shadow.pipeline());
-	CHECK(cache.size() >= 4u);
+	// The instanced shadow layout (slot 1 storage) is a distinct cache entry and reuses its own.
+	ShadowPass shadowInstanced = ShadowPass::createInstanced(factory, pipeline, &cache);
+	ShadowPass shadowInstancedAgain = ShadowPass::createInstanced(factory, pipeline, &cache);
+	CHECK(shadowInstanced.isValid());
+	CHECK(shadowInstanced.pipeline() != 0);
+	CHECK(shadowInstanced.pipeline() != shadow.pipeline());
+	CHECK(shadowInstancedAgain.pipeline() == shadowInstanced.pipeline());
+	CHECK(cache.size() >= 5u);
 }
 
 TEST_CASE("Render state cache coalesces unchanged material fixed-function state",

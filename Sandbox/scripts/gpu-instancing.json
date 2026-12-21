@@ -1,5 +1,5 @@
 {
-  "//": "Instancing capture: [Game] sScene=SimpleInstancing with a non-fullscreen 1280x800 [Video] window (the built-in Xvfb is 1280x800), click New Game (640,270), wait for the scene, capture and quit. The scene's one node carries EXT_mesh_gpu_instancing (125 TRANSLATION/ROTATION/SCALE records); with [Graphics] bInstanced=1 (the default) it is drawn through the instanced forward pass, one InstanceBuffer record per instance, and bInstanced=0 draws the node once at its own transform for the A/B diff.",
+  "//": "Instancing capture: [Game] sScene=SimpleInstancing with a non-fullscreen 1280x800 [Video] window (the built-in Xvfb is 1280x800), click New Game (640,270), wait for the scene, capture and quit. The scene's one node carries EXT_mesh_gpu_instancing (125 TRANSLATION/ROTATION/SCALE records); with [Graphics] bInstanced=1 (the default) it is drawn through the instanced forward pass, one InstanceBuffer record per instance, and casts shadows at every instance through ShadowPass::createInstanced (cascades, spot and point); bInstanced=0 draws the node once at its own transform for the A/B diff.",
   "steps": [
     {
       "wait": 8

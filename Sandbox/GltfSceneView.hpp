@@ -302,6 +302,8 @@ private:
 	Lotte::Gfx::RenderTarget shadowTarget_;
 	Lotte::Gfx::DirectionalShadowMap shadowMap_;
 	Lotte::Gfx::ShadowPass shadowPass_;
+	/// @brief `bInstanced`: the shadow stage's instanced sibling (`shadow_instanced.vert`).
+	Lotte::Gfx::ShadowPass instancedShadowPass_;
 	/// @brief Cascade depth targets and their CPU light cameras.
 	std::array<Lotte::Gfx::RenderTarget, 3> shadowTargets_;
 	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;

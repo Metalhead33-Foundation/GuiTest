@@ -28,12 +28,25 @@
  * caster; the shader module is `shadow_skinned.vert.hlsl`, which mirrors the forward skinned
  * vertex path's palette binding at slot 0 of set 3.
  *
+ * @section lte_shadow_map_instanced Instanced casters
+ *
+ * `ShadowPass::createInstanced` builds the depth-only pass around `shadow_instanced.vert.hlsl`,
+ * which reads one `Gfx::InstanceRecord` per `SV_InstanceID` from storage slot 1 of set 3 - the
+ * same slot `ForwardPass::createInstanced` uses, decoded by the shared `instance_common.hlsl` -
+ * and transforms each instance into the light camera. The instanced `record` overloads take the
+ * caller's `InstanceBuffer`; the draw count is `MeshDrawRange::instanceCount` and a range asking
+ * for more instances than were uploaded is refused, exactly like the forward instanced pass. The
+ * Sandbox routes an `EXT_mesh_gpu_instancing` node through it in the cascades, the spot map and
+ * the point atlas, so every instance casts a shadow instead of only the node's own transform.
+ *
  * @section lte_shadow_map_reuse What this is built from
  *
  * | Need | Existing type used | Not invented here |
  * |---|---|---|
  * | the pass bracket and target depth image | `RenderTarget` / `RenderPassScope` | a second begin/end pair |
- * | the mesh binding and indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` | another stride/byte-offset recorder |
+ * | the mesh binding and indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` / `Gfx::recordDrawInstanced` (`GFX/LteMesh.hpp`) | another stride/byte-offset or instanced-draw recorder |
+ * | the per-instance record and its upload | `InstanceRecord`, `instanceTexels`, `InstanceBuffer` (`GFX/LteInstancing.hpp`) | a second matrix packing or instance buffer |
+ * | the HLSL instance-record decode | `instance_common.hlsl` (`InstanceTexel`, `instanceRecord`), shared with `lambert_instanced.vert.hlsl` | a second `StructuredBuffer` layout |
  * | pipelines and payload lifetime | `ResourceFactory` / `Pipeline` | a second resource cache |
  * | light-space camera math | `glm` | a private matrix type |
  */
@@ -55,6 +68,7 @@ namespace Lotte {
 namespace Gfx {
 
 class GraphicsPipelineCache;
+class InstanceBuffer;
 struct FrameUniforms;
 class UploadedSkinPalette;
 
@@ -327,11 +341,28 @@ public:
 	static ShadowPass create(ResourceFactory& factory, const Pipeline& pipeline,
 			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
+	/**
+	 * @brief Records the instanced pipeline (`shadow_instanced.vert.hlsl`) and its uniform block.
+	 * @param factory Factory that records every create/destroy command.
+	 * @param pipeline `shadow_instanced.vert` + `shadow.frag` and the caster's vertex layout.
+	 * @param cache Optional pipeline cache; when given the pass borrows its handle instead of
+	 *        creating a private pipeline.
+	 * @return The pass; its draws require an @ref InstanceBuffer through the instanced @ref record
+	 *         overloads.
+	 *
+	 * Declares the per-instance storage buffer at slot 1 of set 3, the same slot the instanced
+	 * forward pipeline uses (`instance_common.hlsl` decodes the record for both).
+	 */
+	static ShadowPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+			GraphicsPipelineCache* cache = nullptr);
+
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
 	{
 		return (cachedPipeline_ != 0 ? cachedPipeline_ : pipelineHandle_.id()) != 0;
 	}
+	/** @brief True when the pass was created through @ref createInstanced. */
+	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -367,6 +398,38 @@ public:
 				UploadedSkinPalette& palette, const RenderPassOptions& options = {});
 
 	/**
+	 * @brief Records one depth-only pass for an instanced caster.
+	 * @param target Target whose depth attachment becomes the map.
+	 * @param lightViewProjection Light camera matrix from @ref DirectionalShadowMap.
+	 * @param mesh Static caster mesh (one vertex buffer, drawn once per instance).
+	 * @param range Submesh range to draw; `range.instanceCount` is the number of instances.
+	 * @param instances Uploaded per-instance records (`InstanceBuffer::create`).
+	 * @param options Clear choices; the default clears depth to 1.
+	 * @throws std::logic_error When the pass is invalid or was not created through
+	 *         @ref createInstanced, when @p instances is invalid, or when the range asks for more
+	 *         instances than were uploaded.
+	 */
+	void record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+				const MeshView& mesh, const MeshDrawRange& range,
+				const InstanceBuffer& instances, const RenderPassOptions& options = {});
+
+	/**
+	 * @brief Records one instanced depth-only pass into a rectangular tile of @p target.
+	 * @param target Target whose depth attachment becomes the atlas.
+	 * @param tile Tile rectangle in top-left pixels.
+	 * @param lightViewProjection Light camera matrix of this face.
+	 * @param mesh Static caster mesh.
+	 * @param range Submesh range to draw; `range.instanceCount` is the number of instances.
+	 * @param instances Uploaded per-instance records.
+	 * @param options Clear choices.
+	 * @throws std::logic_error Under the same conditions as the whole-target instanced overload.
+	 */
+	void record(const RenderTarget& target, const PixelRect& tile,
+				const glm::mat4& lightViewProjection, const MeshView& mesh,
+				const MeshDrawRange& range, const InstanceBuffer& instances,
+				const RenderPassOptions& options = {});
+
+	/**
 	 * @brief Records one depth-only pass into a rectangular tile of @p target.
 	 *
 	 * The viewport and the scissor are both restricted to @p tile, in the target's top-left
@@ -391,10 +454,12 @@ public:
 				const MeshDrawRange& range, const RenderPassOptions& options = {});
 
 private:
+	static ShadowPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			bool instanced, GraphicsPipelineCache* cache);
 	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 			const MeshView& mesh, const MeshDrawRange& range,
 			UploadedSkinPalette* palette, const RenderPassOptions& options,
-			const PixelRect* tile = nullptr);
+			const PixelRect* tile = nullptr, const InstanceBuffer* instances = nullptr);
 
 	struct ShadowUniforms {
 		glm::mat4 lightViewProjection { 1.0f };
@@ -414,6 +479,7 @@ private:
 	glm::vec3 lastWorldOrigin_ { 0.0f };
 	bool hasUniform_ = false;
 	bool skinning_ = false;
+	bool instanced_ = false;
 	Buffer paletteFallback_;
 };
 

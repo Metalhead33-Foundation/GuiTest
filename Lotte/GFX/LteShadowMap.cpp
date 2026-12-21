@@ -1,5 +1,6 @@
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <Lotte/GFX/LteSkinPalette.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -312,6 +313,13 @@ struct ShadowPass::Layout {
 		0, static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::StorageAccess::ReadOnly,
 		Kld::ShaderStage::Vertex
 	};
+	/// @brief The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per
+	///        record, read by the vertex stage at `SV_InstanceID` (`instance_common.hlsl`). The
+	///        declared range is one record; the bind uses the uploaded buffer's full byte size.
+	Kld::StorageBufferBindingLayout instances {
+		1, static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
+		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
+	};
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -323,6 +331,18 @@ ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 			      GraphicsPipelineCache* cache)
 {
+	return build(factory, pipeline, skinned, false, cache);
+}
+
+ShadowPass ShadowPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
+			      GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, false, true, cache);
+}
+
+ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
+			bool instanced, GraphicsPipelineCache* cache)
+{
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
 	}
@@ -330,6 +350,7 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 	pass.factory_ = &factory;
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
+	pass.instanced_ = instanced;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
@@ -338,6 +359,9 @@ ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline
 	layout->binding.uniformBufferCount = 1;
 	if (skinned) {
 		layout->binding.storageBuffers = &layout->palette;
+		layout->binding.storageBufferCount = 1;
+	} else if (instanced) {
+		layout->binding.storageBuffers = &layout->instances;
 		layout->binding.storageBufferCount = 1;
 	}
 	factory.retain(layout);
@@ -370,6 +394,14 @@ void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewPr
 	recordInternal(target, lightViewProjection, mesh, range, &palette, options);
 }
 
+void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
+						const MeshView& mesh, const MeshDrawRange& range,
+						const InstanceBuffer& instances, const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, nullptr,
+				   &instances);
+}
+
 void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
 						const glm::mat4& lightViewProjection, const MeshView& mesh,
 						const MeshDrawRange& range, const RenderPassOptions& options)
@@ -377,10 +409,19 @@ void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
 	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile);
 }
 
+void ShadowPass::record(const RenderTarget& target, const PixelRect& tile,
+						const glm::mat4& lightViewProjection, const MeshView& mesh,
+						const MeshDrawRange& range, const InstanceBuffer& instances,
+						const RenderPassOptions& options)
+{
+	recordInternal(target, lightViewProjection, mesh, range, nullptr, options, &tile,
+				   &instances);
+}
+
 void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 						const MeshView& mesh, const MeshDrawRange& range,
 						UploadedSkinPalette* palette, const RenderPassOptions& options,
-						const PixelRect* tile)
+						const PixelRect* tile, const InstanceBuffer* instances)
 {
 	if (!isValid() || factory_ == nullptr) {
 		throw std::logic_error("ShadowPass: the pass is invalid");
@@ -391,7 +432,20 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 	if (palette != nullptr && !palette->isValid()) {
 		throw std::logic_error("ShadowPass: the skin palette has no storage buffer");
 	}
-	if (!mesh.isValid() || range.indexCount == 0) {
+	if (instances != nullptr && !instanced_) {
+		throw std::logic_error("ShadowPass: the pipeline was not created for instancing");
+	}
+	if (instanced_ && instances == nullptr) {
+		throw std::logic_error("ShadowPass: the instanced pipeline has no instance buffer");
+	}
+	if (instances != nullptr && !instances->isValid()) {
+		throw std::logic_error("ShadowPass: the instance buffer has no storage buffer");
+	}
+	if (instances != nullptr && range.instanceCount > instances->count()) {
+		throw std::logic_error("ShadowPass: the draw asks for more instances than were uploaded");
+	}
+	if (!mesh.isValid() || range.indexCount == 0
+		|| (instances != nullptr && range.instanceCount == 0)) {
 		return;
 	}
 	if (target.depthImage().id() == 0) {
@@ -443,7 +497,17 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 						{ .opBindStorageBuffer = { 0, paletteBuffer, 0, paletteBytes,
 												   Kld::StorageAccess::ReadOnly } } });
 	}
-	Lotte::Gfx::recordDraw(commands, mesh, range);
+	if (instanced_) {
+		// Slot 1 of set 3, the same binding the instanced forward pipeline declares; the bind
+		// carries the uploaded buffer's full byte size.
+		instances->recordBind(commands, 1);
+	}
+	if (instanced_) {
+		// `recordDrawInstanced` takes the count from `range.instanceCount`, validated above.
+		Lotte::Gfx::recordDrawInstanced(commands, mesh, range, 0);
+	} else {
+		Lotte::Gfx::recordDraw(commands, mesh, range);
+	}
 }
 
 } // namespace Gfx

@@ -4,10 +4,9 @@
 // into the vertex buffer. An instanced draw cannot do that: one vertex buffer is drawn many
 // times, so the object-to-world matrix has to arrive per instance. It reads the
 // `Gfx::InstanceRecord` texel form (`Gfx::instanceTexels`, `GFX/LteInstancing.hpp`) from the
-// storage buffer the forward pass declares at slot 1 of set 3: four `float4` columns of the model
-// matrix followed by one `float4` tint, five texels per instance, indexed by `SV_InstanceID`.
-// The packed form is the one `Gfx::SkinPalette::texels()` already uses for its palette, so a
-// module that reads a skin palette reads instances the same way.
+// storage buffer the forward pass declares at slot 1 of set 3, through `instance_common.hlsl`
+// (shared with `shadow_instanced.vert.hlsl`): four `float4` columns of the model matrix followed
+// by one `float4` tint, five texels per instance, indexed by `SV_InstanceID`.
 //
 // Normals and tangents take the cofactor (the adjugate transpose) of the model's upper 3x3 rather
 // than its plain 3x3 part, so a non-uniform scale transforms them correctly without a second
@@ -15,17 +14,7 @@
 // rotation with uniform scale it is that rotation times the squared scale - which normalises back
 // to the same direction. The floating origin is added after the instance transform, exactly as
 // `lambert_skinned.vert.hlsl` adds it after the palette.
-
-// One `float4` of an `InstanceRecord`'s texel form. The element is a named struct rather than a
-// bare `float4` on purpose: SPIRV-Cross names an anonymous storage block after its type
-// (`type_StructuredBuffer_v4float`), which is the same block name the fragment module's probe
-// grid gets at another binding - and a GL program whose two stages declare a same-named buffer
-// block at different bindings fails to link with *buffer block with binding 5 has mismatching
-// definitions*. The struct gives the vertex block its own name; the byte layout is unchanged.
-struct InstanceTexel {
-    float4 value;
-};
-[[vk::binding(1, 3)]] StructuredBuffer<InstanceTexel> instanceTexels : register(t1);
+#include "instance_common.hlsl"
 
 [[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
@@ -72,10 +61,9 @@ struct VsOutput {
 
 VsOutput main(VsInput input, uint instanceId : SV_InstanceID) {
     VsOutput output;
-    const uint base = instanceId * 5;
-    const float4x4 model = float4x4(instanceTexels[base + 0].value, instanceTexels[base + 1].value,
-                                    instanceTexels[base + 2].value, instanceTexels[base + 3].value);
-    const float4 tint = instanceTexels[base + 4].value;
+    const InstanceTransform instance = instanceRecord(instanceId);
+    const float4x4 model = instance.model;
+    const float4 tint = instance.tint;
     // The cofactor of the upper 3x3: `cross(b, c)`, `cross(c, a)`, `cross(a, b)`.
     const float3 axisX = model[0].xyz;
     const float3 axisY = model[1].xyz;
