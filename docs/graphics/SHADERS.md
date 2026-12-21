@@ -61,8 +61,10 @@ The consequences that matter when authoring a shader:
   `bokeh_composite.comp`), the auto exposure stages (`exposure_histogram.comp` with a
   `groupshared` 256-bin histogram and `exposure_adapt.comp` with a 256-thread reduction),
   `motion_blur.comp`, `wboit.resolve`, `ssao.comp`, `fog.comp`, `transmission.resolve`, `ssr.comp`,
-  `wboit_accumulate.frag`/`wboit_revealage.frag` (the two-pass WBOIT emit stage, sharing
-  `wboit_common.hlsl` and `lambert.vert`),
+  `wboit_accumulate.frag`/`wboit_revealage.frag` (the two-pass-per-layer WBOIT emit stage, sharing
+  `wboit_common.hlsl` and `lambert.vert`; the accumulate fragment is an MRT writer whose
+  attachment 1 carries the weighted depth moment), `wboit_resolve_layered.comp` (up to three
+  stochastic layers sorted by mean depth),
   `decal.comp` and `skybox.comp`. Shared includes hold the code the stages transcribe once:
   `luminance.hlsl` (the Rec. 709 dot product the grading, bloom, AA, bokeh and histogram stages
   use; CPU twin `Elv::Util::rec709Luminance`), `pbr_shading.hlsl` (the GGX/Lambert constants and
@@ -73,7 +75,9 @@ The consequences that matter when authoring a shader:
   by `gpu_cull.comp`), `frame_constants.hlsl` (the `FrameUniforms` block, included by
   `shell_common.hlsl`, `shadow_visibility.hlsl`, `ocean_common.hlsl`, `water_common.hlsl` and the
   grass stages), `grass_common.hlsl` (`GrassInstance`, `GrassConstants`, used by
-  `grass.vert`/`grass.frag`), `shadow_visibility.hlsl` (the cascade/spot/point shadow lookups
+  `grass.vert`/`grass.frag`), `wboit_common.hlsl` (the emit info block, the weight and stochastic
+  layer twins, and the one-sun shade the two WBOIT emit fragments share),
+  `shadow_visibility.hlsl` (the cascade/spot/point shadow lookups
   shared by `lambert.frag` and `water.frag`), `ocean_common.hlsl` (`OceanFftBlock` and the JONSWAP
   / TMA / dispersion / evolve twins of `GFX/LteOcean.hpp`, used by the four `ocean_*.comp`
   modules) and `water_common.hlsl` (`WaterBlock` and the water normal/Fresnel/scatter twins of

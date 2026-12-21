@@ -613,6 +613,29 @@ TEST_CASE("The chain's plan is four passes in dependency order", "[postchain][fr
 	CHECK(graph.resources().back().external);
 }
 
+TEST_CASE("The HDR chain shares its scene depth with the WBOIT emit targets",
+		"[postchain][wboit]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	HdrChainDescription description;
+	description.width = 64;
+	description.height = 32;
+	description.wboitEnabled = true;
+	description.wboitLayers = 2;
+	HdrChain chain = HdrChain::create(factory, description);
+	REQUIRE(chain.isValid());
+	CHECK(chain.wboit().layerCount() == 2u);
+	CHECK(chain.wboitAccumulationTarget().description().externalDepth
+		== chain.sceneTarget().depthImage().id());
+	CHECK(chain.wboitRevealageTarget().description().externalDepth
+		== chain.sceneTarget().depthImage().id());
+	// An out-of-range layer count is refused rather than silently clamped.
+	HdrChainDescription bad = description;
+	bad.wboitLayers = 0;
+	CHECK_THROWS(HdrChain::create(factory, bad));
+}
+
 TEST_CASE("The HDR chain inserts the bokeh gather when enabled", "[postchain][dof][bokeh]")
 {
 	Lotte::CommandBuffer commands;

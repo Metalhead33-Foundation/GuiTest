@@ -895,9 +895,12 @@ opened directly by the font loader.
 - `bWboit` and `bDof` (default `false`) enable the existing weighted-blended OIT and bounded
   depth-of-field stages in `HdrChainDescription`. With `bWboit` on, the view installs the emit
   pipelines (`wboit_accumulate.frag`/`wboit_revealage.frag` over `lambert.vert`) and routes the
-  transparent queue through `WboitPass::recordEmit` (clear plus the additive accumulate and
-  multiplicative revealage passes) instead of blending those draws into the scene target; the
-  chain's resolve then composites the result. Capture with
+  transparent queue through `WboitPass::recordEmit` instead of blending those draws into the scene
+  target; the emit targets share the scene depth, so fragments behind opaque geometry are rejected,
+  and the chain's resolve then composites the result. `uWboitLayers` (1..3, default 1) selects the
+  stochastic layered variant: each fragment picks a layer from `Material::wboitLayerIndex` seeded by
+  the frame index, and the layered resolve sorts the layers by mean depth; a temporal resolve
+  (`sAntiAliasing=taa`) is what averages the stochastic layers. Capture with
   `Sandbox/headless/post_effects.json`.
 - `bFog` (default `false`) enables the bounded froxel-fog composite (`HdrChainDescription::fog`,
   `FroxelFogPass`, `fog.comp.hlsl`): a homogeneous exponential fog over a bounded view ray with

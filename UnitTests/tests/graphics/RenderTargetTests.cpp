@@ -81,6 +81,43 @@ TEST_CASE("A render target creates two images and a framebuffer", "[rendertarget
 	CHECK((image->opt.opCreateImage2D.usage & Kld::IMAGE_USAGE_SAMPLED) != 0u);
 }
 
+TEST_CASE("A render target can attach an externally owned depth image",
+		"[rendertarget][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(64, 32);
+	description.depth = false;
+	description.externalDepth = 4242;
+	const Lotte::Gfx::RenderTarget target = Lotte::Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.description().depth);
+	CHECK(target.description().externalDepth == 4242);
+	CHECK(target.depthImage().id() == 0);
+
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	// Only the colour image is created; the depth attachment is the caller's.
+	CHECK(countOps(ops, Kld::Opcode::CreateImage2D) == 1);
+	const Kld::GfxOp* framebuffer = findOp(ops, Kld::Opcode::CreateFramebuffer);
+	REQUIRE(framebuffer != nullptr);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachmentCount == 2);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachments[1].image == 4242);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachments[1].role
+		== Kld::FramebufferAttachmentRole::Depth);
+
+	{
+		Lotte::Gfx::RenderPassScope pass =
+			target.beginPass(commands, Lotte::Gfx::RenderPassOptions { true, false });
+	}
+	const std::vector<Kld::GfxOp> passOps = writeOps(commands);
+	const Kld::GfxOp* begin = findOp(passOps, Kld::Opcode::BeginRenderPass);
+	REQUIRE(begin != nullptr);
+	const Kld::RenderPassDescriptor* descriptor = begin->opt.opBeginRenderPass.descriptor;
+	REQUIRE(descriptor != nullptr);
+	CHECK(descriptor->depthStencilAttachment.enabled);
+	CHECK(descriptor->depthStencilAttachment.depthLoadOp == Kld::AttachmentLoadOp::Load);
+}
+
 TEST_CASE("A render target creates a colour and normal framebuffer for MRT",
 		"[rendertarget][gfx][mrt]")
 {

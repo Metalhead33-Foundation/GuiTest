@@ -14,6 +14,7 @@
 
 #include "frame_constants.hlsl"
 #include "pbr_shading.hlsl"
+#include "procedural_noise.hlsl"
 
 // `Material::SurfaceConstants`, member for member (64 bytes): base-colour factor (rgb) and
 // opacity (a), flags, surface parameters (x metallic, y roughness, z normal scale, w alpha cutoff)
@@ -25,6 +26,12 @@ struct SurfaceConstants {
     float4 emissive;
 };
 [[vk::binding(1, 2)]] cbuffer Surface : register(b1) { SurfaceConstants surface; };
+
+// `WboitPass::EmitInfo`, member for member (16 bytes): x layer count, y the layer this pass
+// writes, z the frame seed the stochastic selection reads, w reserved.
+[[vk::binding(2, 2)]] cbuffer WboitEmit : register(b2) {
+    float4 wboitLayerInfo;
+};
 
 [[vk::binding(0, 0)]] Texture2D<float4> baseColourTexture : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float4> metallicRoughnessTexture : register(t1);
@@ -52,6 +59,28 @@ float wboitWeight(float distance) {
     const float d = max(distance, 0.0);
     const float shaped = kWboitWeightScale / (kWboitWeightEpsilon + d * d * d);
     return clamp(shaped, kWboitWeightFloor, kWboitWeightCeiling);
+}
+
+// `Material::wboitLayerIndex`: the stochastic layer for a fragment. Drawn from the same
+// interleaved-gradient noise hashed alpha uses, so the expected selection is uniform and the
+// temporal resolve sees the same kind of pattern; one layer leaves the index at zero.
+uint wboitLayerFor(float2 screenPosition, float layerCount, float frameSeed) {
+    if (!(layerCount > 1.0)) {
+        return 0u;
+    }
+    const float noise = procInterleavedGradientNoise(screenPosition,
+        uint(max(frameSeed, 0.0) + 0.5));
+    return min(uint(noise * layerCount), uint(layerCount) - 1u);
+}
+
+// True when this fragment belongs to the layer the current emit pass writes.
+bool wboitAcceptsLayer(float2 screenPosition) {
+    const float layerCount = wboitLayerInfo.x;
+    if (!(layerCount > 1.0)) {
+        return true;
+    }
+    return wboitLayerFor(screenPosition, layerCount, wboitLayerInfo.z)
+        == uint(max(wboitLayerInfo.y, 0.0) + 0.5);
 }
 
 struct WboitFragment {

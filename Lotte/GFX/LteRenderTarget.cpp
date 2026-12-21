@@ -53,7 +53,11 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 	}
 	RenderTarget target;
 	target.factory_ = &factory;
+	// An external depth image implies depth testing even when `depth` was left at its default
+	// false: the pass attaches that image and `beginPass` must enable the depth-stencil slot.
+	const bool hasDepth = description.depth || description.externalDepth != 0;
 	target.description_ = description;
+	target.description_.depth = hasDepth;
 	target.width_ = description.width;
 	target.height_ = description.height;
 	target.attachments_ = std::make_shared<std::vector<Kld::FramebufferAttachment>>();
@@ -81,12 +85,16 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 			static_cast<std::uint32_t>(index)
 		});
 	}
-	if (description.depth) {
-		target.depth_ = factory.createImage2D(
-			description.depthFormat, description.width, description.height, 1,
-			std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+	if (hasDepth) {
+		Kld::HandleId depthHandle = description.externalDepth;
+		if (depthHandle == 0) {
+			target.depth_ = factory.createImage2D(
+				description.depthFormat, description.width, description.height, 1,
+				std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+			depthHandle = target.depth_.id();
+		}
 		target.attachments_->push_back(Kld::FramebufferAttachment {
-			target.depth_.id(), Kld::FramebufferAttachmentRole::Depth, 0
+			depthHandle, Kld::FramebufferAttachmentRole::Depth, 0
 		});
 	}
 	target.attachmentCount_ = static_cast<std::uint32_t>(target.attachments_->size());

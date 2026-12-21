@@ -27,7 +27,9 @@
 #include <Lotte/Gui/Core/LteThemeColorScheme.hpp>
 #include <Lotte/Procedural/LteGuiAtlas.hpp>
 #include <Lotte/Procedural/LteMaterialGpu.hpp>
+#include <Lotte/Material/LteTransparency.hpp>
 #include <Lotte/Text/LteRichText.hpp>
+#include <algorithm>
 #include <Lotte/Text/LteUtf.hpp>
 #include <algorithm>
 #include <cmath>
@@ -1945,6 +1947,10 @@ bool GameSystem::startScene(const std::string& sceneName)
 		const bool proceduralTerrain = proceduralEnabled && proceduralRecipe == "terrain";
 		const bool proceduralMaterial = proceduralEnabled || proceduralTerrain;
 		const bool wboit = config.getBool("Graphics", "bWboit", false);
+		// `uWboitLayers`: 1 plain WBOIT, 2..3 stochastic layered WBOIT (`kWboitMaxLayers`).
+		const std::uint32_t wboitLayersValue = config.getUInteger("Graphics", "uWboitLayers", 1);
+		const std::uint8_t wboitLayers = static_cast<std::uint8_t>(
+			std::clamp<std::uint32_t>(wboitLayersValue, 1u, Lotte::Material::kWboitMaxLayers));
 		const bool dof = config.getBool("Graphics", "bDof", false);
 		const bool grass = config.getBool("Graphics", "bGrass", false);
 		const bool water = config.getBool("Graphics", "bWater", false) || scene.waterViewer;
@@ -1984,7 +1990,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
-			ssaoVariant);
+			ssaoVariant, wboitLayers);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

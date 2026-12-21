@@ -827,8 +827,11 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 			description.taa, chain.conventions_);
 	}
 	if (description.wboitEnabled) {
+		// The emit targets share the scene depth: a transparent fragment behind opaque geometry
+		// is rejected by the hardware depth test with the opaque pass's own projection.
 		chain.wboit_ = WboitPass::create(factory, description.width, description.height,
-			chain.conventions_);
+			chain.conventions_, description.wboitLayers,
+			chain.scene_.depthImage().id());
 	}
 	if (description.dofEnabled) {
 		chain.dof_ = DofPass::create(factory, description.width, description.height,

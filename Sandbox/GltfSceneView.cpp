@@ -440,7 +440,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
-	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant)
+	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
 	view->context_ = &context;
@@ -450,6 +450,8 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	view->hashedAlpha_ = hashedAlpha;
 	view->taa_ = taa;
 	view->wboit_ = wboit;
+	view->wboitLayers_ = static_cast<std::uint8_t>(std::clamp<std::uint32_t>(
+		wboitLayers, 1u, Lotte::Material::kWboitMaxLayers));
 	view->instanced_ = instanced;
 	view->ssaoVariant_ = ssaoVariant;
 	view->proceduralMaterial_ = proceduralMaterial || proceduralTerrain;
@@ -543,6 +545,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	hdrDescription.ao.sampleCount = 24;
 	hdrDescription.ao.variant = view->ssaoVariant_;
 	hdrDescription.wboitEnabled = wboit;
+	hdrDescription.wboitLayers = view->wboitLayers_;
 	hdrDescription.dofEnabled = dof;
 	hdrDescription.motionBlurEnabled = motionBlur;
 	if (fog) {
@@ -585,21 +588,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 		view->fail("the forward pass could not be created");
 		return view;
 	}
-	if (view->wboit_ && view->hdr_->wboit().isValid()) {
-		// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the
-		// two fragment variants (`wboit_accumulate.frag`, `wboit_revealage.frag`) over the same
-		// vertex layout as the forward pipeline.
-		const auto wboitPipeline = [&](const Lotte::Gfx::EmbeddedShader& fragmentStage) {
-			return Lotte::Gfx::Pipeline(
-				{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
-				  Lotte::Gfx::ShaderBinary(fragmentStage.stage, fragmentStage.wordSpan()) },
-				std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
-				layout.stride());
-		};
-		view->hdr_->wboit().setEmitPipelines(
-			wboitPipeline(Lotte::Gfx::embeddedShader("wboit_accumulate.frag")),
-			wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
-	}
+	view->installWboitEmit();
 	if (view->instanced_) {
 		// The instanced sibling (`bInstanced`): the same fragment module over
 		// `lambert_instanced.vert.hlsl`, which reads one `InstanceRecord` per `SV_InstanceID`
@@ -2665,6 +2654,28 @@ void GltfSceneView::buildFrameGraph()
 	}
 }
 
+void GltfSceneView::installWboitEmit()
+{
+	if (!wboit_ || !hdr_ || !hdr_->wboit().isValid())
+		return;
+	// The WBOIT emit stage reuses `lambert.vert` for the world-space transform and adds the two
+	// fragment variants (`wboit_accumulate.frag`, `wboit_revealage.frag`) over the same vertex
+	// layout as the forward pipeline.
+	const Lotte::Gfx::VertexLayout layout = sceneLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex = Lotte::Gfx::embeddedShader("lambert.vert");
+	const std::span<const Kld::AttributeDescriptor> attributes = layout.attributes();
+	const auto wboitPipeline = [&](const Lotte::Gfx::EmbeddedShader& fragmentStage) {
+		return Lotte::Gfx::Pipeline(
+			{ Lotte::Gfx::ShaderBinary(vertex.stage, vertex.wordSpan()),
+			  Lotte::Gfx::ShaderBinary(fragmentStage.stage, fragmentStage.wordSpan()) },
+			std::vector<Kld::AttributeDescriptor>(attributes.begin(), attributes.end()),
+			layout.stride());
+	};
+	hdr_->wboit().setEmitPipelines(
+		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_accumulate.frag")),
+		wboitPipeline(Lotte::Gfx::embeddedShader("wboit_revealage.frag")));
+}
+
 void GltfSceneView::resize(glm::uvec2 targetSize)
 {
 	if (targetSize.x == 0 || targetSize.y == 0 || !context_)
@@ -2690,14 +2701,19 @@ void GltfSceneView::resize(glm::uvec2 targetSize)
 	hdrDescription.ao.variant = ssaoVariant_;
 	if (hdr_) {
 		hdrDescription.wboitEnabled = hdr_->description().wboitEnabled;
+		hdrDescription.wboitLayers = hdr_->description().wboitLayers;
 		hdrDescription.dofEnabled = hdr_->description().dofEnabled;
 		hdrDescription.motionBlurEnabled = hdr_->description().motionBlurEnabled;
 		hdrDescription.motionBlur = hdr_->description().motionBlur;
+	} else {
+		hdrDescription.wboitLayers = wboitLayers_;
 	}
 	hdr_ = std::make_unique<Lotte::Gfx::HdrChain>(
 		Lotte::Gfx::HdrChain::create(context_->resources(), hdrDescription));
 	if (!hdr_ || !hdr_->isValid())
 		fail("the resized HDR chain could not be created");
+	// The new chain owns a fresh `WboitPass`; its emit pipelines have to be installed again.
+	installWboitEmit();
 	buildFrameGraph();
 	++revision_;
 }
@@ -3261,6 +3277,9 @@ void GltfSceneView::render()
 	for (const VisibleRef& reference : opaqueRefs)
 		drawReference(reference.draw, reference.item);
 	if (wboitActive) {
+		// Advance the stochastic layer seed per frame; with more than one layer the noise pattern
+		// changes every frame and a temporal resolve averages the layers to full coverage.
+		hdr_->wboit().setLayerSeed(animFrame_);
 		// The caller's queue run: the transparent list goes through the emit stage (which clears
 		// both targets and records the additive accumulate and multiplicative revealage passes),
 		// and nothing is blended into the scene target here. The emit stage has no depth test, so

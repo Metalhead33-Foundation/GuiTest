@@ -11,5 +11,8 @@ float4 main(VsOutput input) : SV_Target {
     if (surface.flags.y != 0 && fragment.coverage < surface.surfaceParameters.w) {
         discard;
     }
+    if (!wboitAcceptsLayer(input.position.xy)) {
+        discard;
+    }
     return float4(fragment.coverage, fragment.coverage, fragment.coverage, fragment.coverage);
 }

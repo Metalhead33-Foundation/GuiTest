@@ -21,6 +21,7 @@
  * | the draw order a sorted pass needs | `std::stable_sort` over one entry array | a hand-rolled insertion sort |
  * | which answer a material takes | `AlphaMode` / `RenderState` (`LteMaterialModel.hpp`) | a second alpha policy |
  * | the noise for hashed alpha | an interleaved-gradient hash, the same family `Elv::Util::OrderedDither` uses | a texture lookup |
+ * | the stochastic layer index | `interleavedGradientNoise` in this header | a second hash or a blue-noise table |
  * | the `[0, 1]` clamps | `Elv::Util::clamp01` | a private `clamp` |
  *
  * The *pipeline state* (blend factors, depth-write off, the transparent queue) is
@@ -30,8 +31,11 @@
 #include <Elvavena/Util/Math/ElvMathUtil.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace Lotte {
@@ -248,6 +252,149 @@ inline void accumulateWeightedBlended(WeightedBlendedBuffer& buffer, const glm::
 	const float alpha = 1.0f - Elv::Util::clamp01(buffer.revealage);
 	const glm::vec3 weighted = glm::fvec3(buffer.accumulation) / buffer.accumulation.a;
 	return glm::mix(background, weighted, alpha);
+}
+
+/// @brief Maximum layers a @ref LayeredWeightedBlendedBuffer holds (`kWboitMaxLayers`).
+inline constexpr std::uint32_t kWboitMaxLayers = 3u;
+
+/**
+ * @brief The stochastic WBOIT layer index for one fragment.
+ * @param screenPosition Pixel coordinate of the fragment.
+ * @param frame Frame index (the same seed the shaders read from `WboitEmitInfo`).
+ * @param layerCount Number of layers in use, `1..kWboitMaxLayers`.
+ * @return A layer in `[0, layerCount)`, or `0` when there is only one layer.
+ *
+ * The layer is drawn from @ref interleavedGradientNoise, so every fragment goes to exactly one
+ * layer and the expected selection across pixels/frames is uniform. Stochastic selection is
+ * what removes the banding a hard depth-bucketed layer count produces; the noise is what the
+ * temporal resolve hides, exactly like the hashed-alpha path. The shader twin is
+ * `wboitLayerFor` in `Lotte/Shaders/wboit_common.hlsl`.
+ */
+[[nodiscard]] inline std::uint32_t wboitLayerIndex(const glm::fvec2& screenPosition,
+												   std::uint32_t frame,
+												   std::uint32_t layerCount) noexcept
+{
+	if (layerCount <= 1u) {
+		return 0u;
+	}
+	const float noise = interleavedGradientNoise(screenPosition, frame);
+	const std::uint32_t layer = static_cast<std::uint32_t>(noise * float(layerCount));
+	return std::min(layer, layerCount - 1u);
+}
+
+/**
+ * @brief One pixel's layered WBOIT state: `kWboitMaxLayers` weighted buckets and their depth
+ *        moments.
+ *
+ * Each layer is an independent @ref WeightedBlendedBuffer, so within a bucket the commutative
+ * sums keep WBOIT's order independence. Layers are composited in depth order at resolve, which
+ * is the order fidelity the single-bucket version lacks. `depthMoment[layer]` is the sum of
+ * `weight * distance` (the same weight mass that lands in `accumulation.a`), so the layer's
+ * mean depth is `depthMoment / accumulation.a`; the emit shaders write the same moment into
+ * attachment 1 of the accumulation target with the same additive blend.
+ */
+struct LayeredWeightedBlendedBuffer {
+	/// @brief One weighted bucket per layer.
+	std::array<WeightedBlendedBuffer, kWboitMaxLayers> layers {};
+	/// @brief Sum of `weight * distance` per layer; the mean depth divides by `accumulation.a`.
+	std::array<float, kWboitMaxLayers> depthMoment {};
+};
+
+/**
+ * @brief Accumulates one fragment into @p layer of a layered buffer.
+ * @param buffer The pixel's layered buffer.
+ * @param colour Linear colour of the fragment.
+ * @param alpha Its opacity, `[0, 1]`.
+ * @param depth View-space depth or camera distance.
+ * @param layer Layer index, `0..kWboitMaxLayers-1`; ignored when out of range.
+ * @param weightScale Tuning knob for the depth weight.
+ */
+inline void accumulateLayeredWeightedBlended(LayeredWeightedBlendedBuffer& buffer,
+											 const glm::fvec3& colour, float alpha, float depth,
+											 std::uint32_t layer,
+											 float weightScale = kWboitWeightScale) noexcept
+{
+	if (layer >= kWboitMaxLayers) {
+		return;
+	}
+	const float coverage = Elv::Util::clamp01(alpha);
+	if (coverage <= 0.0f) {
+		return;
+	}
+	const float distance = std::max(depth, 0.0f);
+	const float weight = coverage * weightedBlendedWeight(distance, weightScale);
+	const float contribution = coverage * weight;
+	buffer.layers[layer].accumulation += glm::fvec4(colour * contribution, contribution);
+	buffer.layers[layer].revealage *= (1.0f - coverage);
+	buffer.depthMoment[layer] += contribution * distance;
+}
+
+/**
+ * @brief Accumulates one fragment into the stochastic layer for @p screenPosition / @p frame.
+ * @param buffer The pixel's layered buffer.
+ * @param colour Linear colour of the fragment.
+ * @param alpha Its opacity, `[0, 1]`.
+ * @param depth View-space depth or camera distance.
+ * @param screenPosition Pixel coordinate of the fragment.
+ * @param frame Frame index.
+ * @param layerCount Number of layers in use.
+ * @param weightScale Tuning knob for the depth weight.
+ */
+inline void scatterWeightedBlended(LayeredWeightedBlendedBuffer& buffer, const glm::fvec3& colour,
+								   float alpha, float depth, const glm::fvec2& screenPosition,
+								   std::uint32_t frame, std::uint32_t layerCount,
+								   float weightScale = kWboitWeightScale) noexcept
+{
+	const std::uint32_t layer = wboitLayerIndex(screenPosition, frame, layerCount);
+	accumulateLayeredWeightedBlended(buffer, colour, alpha, depth, layer, weightScale);
+}
+
+/**
+ * @brief Composites the non-empty layers of a layered buffer over @p background.
+ * @param background Linear opaque scene colour.
+ * @param buffer The pixel's layered buffer.
+ * @param layerCount Number of layers to composite, clamped to `kWboitMaxLayers`.
+ * @return The layers sorted by mean depth and composited back to front, each with
+ *         @ref compositeWeightedBlended's own `mix(background, weightedColour, 1 - revealage)`.
+ *
+ * With one layer (or one non-empty layer) this is exactly @ref compositeWeightedBlended. With
+ * several layers the farthest mean depth is applied first, so a near layer's coverage sits over
+ * the far layer's colour instead of the two sharing one weighted average. The layered resolve
+ * shader (`wboit_resolve_layered.comp.hlsl`) transcribes the same selection sort and mix.
+ */
+[[nodiscard]] inline glm::vec3 compositeLayeredWeightedBlended(
+		const glm::vec3& background, const LayeredWeightedBlendedBuffer& buffer,
+		std::uint32_t layerCount = kWboitMaxLayers) noexcept
+{
+	struct LayerEntry {
+		float meanDepth = 0.0f;
+		std::uint32_t layer = 0;
+	};
+	std::array<LayerEntry, kWboitMaxLayers> order {};
+	std::size_t count = 0;
+	const std::uint32_t limit = std::min<std::uint32_t>(layerCount, kWboitMaxLayers);
+	for (std::uint32_t layer = 0; layer < limit; ++layer) {
+		const WeightedBlendedBuffer& entry = buffer.layers[layer];
+		if (entry.accumulation.a <= 1e-5f) {
+			continue;
+		}
+		order[count++] = LayerEntry {
+			buffer.depthMoment[layer] / entry.accumulation.a, layer
+		};
+	}
+	// Back-to-front: the farthest mean depth is composited first, so nearer layers sit over it.
+	std::stable_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(count),
+					 [](const LayerEntry& left, const LayerEntry& right) {
+						 return left.meanDepth > right.meanDepth;
+					 });
+	glm::vec3 result = background;
+	for (std::size_t index = 0; index < count; ++index) {
+		const WeightedBlendedBuffer& entry = buffer.layers[order[index].layer];
+		const float alpha = 1.0f - Elv::Util::clamp01(entry.revealage);
+		const glm::vec3 weighted = glm::fvec3(entry.accumulation) / entry.accumulation.a;
+		result = glm::mix(result, weighted, alpha);
+	}
+	return result;
 }
 
 } // namespace Material

@@ -178,6 +178,9 @@ public:
 	 *        Off, the extension is ignored and the node is drawn once - the A/B for a capture.
 	 * @param ssaoVariant Which SSAO estimator the AO stage runs (`uSsaoVariant`): the default
 	 *        golden-angle spiral, or the HBAO/SAO/GTAO horizon variants (`SsaoVariant`).
+	 * @param wboitLayers WBOIT layers per pixel (`uWboitLayers`, clamped to
+	 *        `1..Material::kWboitMaxLayers`): `1` is plain WBOIT, `2`/`3` the stochastic layered
+	 *        variant; ignored when @p wboit is false.
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -190,7 +193,8 @@ public:
 		bool proceduralTerrain = false, bool wboit = false, bool dof = false,
 		bool grass = false, bool water = false, bool motionBlur = false, bool probes = false,
 		bool fog = false, bool instanced = false,
-		Lotte::Gfx::SsaoVariant ssaoVariant = Lotte::Gfx::SsaoVariant::DepthDifference);
+		Lotte::Gfx::SsaoVariant ssaoVariant = Lotte::Gfx::SsaoVariant::DepthDifference,
+		std::uint8_t wboitLayers = 1);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -372,6 +376,8 @@ private:
 	bool hashedAlpha_ = false;
 	/// @brief `bWboit`: the transparent queue runs through the WBOIT emit stage, not blended draws.
 	bool wboit_ = false;
+	/// @brief `uWboitLayers`: WBOIT layers per pixel (`1..Material::kWboitMaxLayers`).
+	std::uint8_t wboitLayers_ = 1;
 	bool taa_ = false;
 	/// @brief Previous frame's unjittered canonical view-projection for temporal AA history.
 	glm::mat4 previousCanonicalViewProjection_ { 1.0f };
@@ -442,6 +448,8 @@ private:
 	void buildEnvironmentIbl(std::uint32_t faceSize);
 	void buildClusterMap();
 	void buildFrameGraph();
+	/// @brief Installs the WBOIT emit pipelines on the current `hdr_` chain (create and resize).
+	void installWboitEmit();
 	void queueTextures();
 	void buildOneUnit();
 	void initializeAnimations();

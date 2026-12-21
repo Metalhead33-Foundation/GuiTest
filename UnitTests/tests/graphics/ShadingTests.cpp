@@ -355,6 +355,16 @@ TEST_CASE("The embedded WBOIT emit shaders carry the weight's constants",
 		GL::spirvToGlsl(Lotte::Gfx::embeddedShader("wboit_revealage.frag").descriptor());
 	REQUIRE(revealage.find("void main") != std::string::npos);
 	CHECK(revealage.find("baseColourTexture") != std::string::npos);
+	// Both emit fragments read the layer info block for the stochastic layer discard.
+	CHECK(accumulate.find("wboitLayerInfo") != std::string::npos);
+	CHECK(revealage.find("wboitLayerInfo") != std::string::npos);
+
+	// The layered resolve carries the same empty-layer epsilon as the single-bucket resolve and
+	// the CPU reference.
+	const std::string layered = GL::spirvToGlsl(
+		Lotte::Gfx::embeddedShader("wboit_resolve_layered.comp").descriptor());
+	REQUIRE(layered.find("void main") != std::string::npos);
+	CHECK(containsConstant(layered, 1e-5));
 }
 
 TEST_CASE("GGX's alpha is the squared, clamped roughness", "[shading][ggx]")

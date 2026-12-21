@@ -8,7 +8,7 @@
     float flipV;
     float targetTexelX;
     float targetTexelY;
-    float wboitPadding; // 16 bytes, matching WboitPass::Uniforms
+    float layerCount; // 16 bytes, matching WboitPass::Uniforms (`1` for this single-layer path)
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);

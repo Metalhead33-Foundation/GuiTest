@@ -91,6 +91,18 @@ struct RenderTargetDescription {
 	bool storage = true;
 	/** @brief Create a depth attachment. */
 	bool depth = true;
+	/**
+	 * @brief Externally owned depth image to attach instead of creating one.
+	 *
+	 * `0` (the default) keeps the owned-depth behaviour: a fresh depth image is created when
+	 * @ref depth is set. A non-zero handle attaches the caller's image as this target's depth
+	 * attachment - the target does not own or destroy it - which is how a pass depth-tests
+	 * against a buffer another pass already filled. The WBOIT emit stage is the first user: its
+	 * accumulation/revealage targets share the opaque scene's depth so transparent fragments
+	 * behind opaque geometry are rejected. @ref depth is implied when this is non-zero, and
+	 * @ref RenderTarget::depthImage stays invalid because the image is not owned here.
+	 */
+	Kld::HandleId externalDepth = 0;
 	/** @brief Depth attachment format; ignored when @ref depth is false. */
 	Kld::TextureFormat depthFormat = Kld::TextureFormat::DEPTH_COMPONENT24;
 	/** @brief Clear colour used by @ref RenderPassOptions defaults. */
@@ -182,7 +194,10 @@ public:
 	{
 		return colors_[index];
 	}
-	/** @brief The depth attachment image, or an invalid one when depth is disabled. */
+	/**
+	 * @brief The owned depth attachment image, or an invalid one when depth is disabled or
+	 *        supplied externally through @ref RenderTargetDescription::externalDepth.
+	 */
 	[[nodiscard]] const Image& depthImage() const noexcept { return depth_; }
 	/** @brief The framebuffer handle a pass names. */
 	[[nodiscard]] Kld::HandleId framebuffer() const noexcept { return framebuffer_.id(); }

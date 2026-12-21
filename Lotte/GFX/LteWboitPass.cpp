@@ -32,11 +32,49 @@ struct Layout {
 	Kld::PipelineBindingLayout binding {};
 };
 
-/// @brief Binding layout shared by the two emit pipelines (frame, surface, two maps, sampler).
+/// @brief Binding layout of the layered resolve: background plus three textures per layer.
+struct LayeredLayout {
+	Kld::ShaderBinaryDescriptor shader {};
+	std::array<Kld::SampledTextureBindingLayout, 10> textures { {
+		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 3, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 6, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 7, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 8, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 9, Kld::TextureBindingType::Texture2D, 1,
+			Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::SamplerBindingLayout, 1> samplers { {
+		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
+		Kld::UniformBufferBindingLayout { 0, 16, Kld::ShaderStage::Compute },
+	} };
+	std::array<Kld::StorageImageBindingLayout, 1> images { {
+		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
+			Kld::ShaderStage::Compute, 1 },
+	} };
+	Kld::PipelineBindingLayout binding {};
+};
+
+/// @brief Binding layout shared by the two emit pipelines (frame, surface, info, two maps, sampler).
 struct EmitLayout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
-	std::array<Kld::UniformBufferBindingLayout, 3> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 4> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 			Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
@@ -44,6 +82,8 @@ struct EmitLayout {
 		Kld::UniformBufferBindingLayout { 1,
 			static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::ShaderStage::Fragment },
+		// `WboitPass::EmitInfo` (static_asserted 16 bytes): layer count, layer, seed.
+		Kld::UniformBufferBindingLayout { 2, 16u, Kld::ShaderStage::Fragment },
 	} };
 	std::array<Kld::SampledTextureBindingLayout, 2> sampledTextures { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1,
@@ -86,13 +126,17 @@ WboitPass::WboitPass(WboitPass&&) noexcept = default;
 WboitPass& WboitPass::operator=(WboitPass&&) noexcept = default;
 
 WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
-		std::uint16_t height, ClipSpaceConventions conventions)
+		std::uint16_t height, ClipSpaceConventions conventions, std::uint8_t layers,
+		Kld::HandleId sharedDepth)
 {
 	if (width == 0 || height == 0)
 		throw std::invalid_argument("WboitPass: the target extent is zero");
+	if (layers == 0 || layers > Material::kWboitMaxLayers)
+		throw std::invalid_argument("WboitPass: the layer count must be 1..kWboitMaxLayers");
 	WboitPass pass;
 	pass.factory_ = &factory;
 	pass.conventions_ = conventions;
+	pass.layerCount_ = layers;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binding.sampledTextures = layout->textures.data();
@@ -108,6 +152,24 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	factory.retain(layout);
 	pass.pipeline_ = factory.createComputePipeline("LotteWboit", &layout->shader,
 		&layout->binding);
+
+	auto layered = std::make_shared<LayeredLayout>();
+	layered->binding.sampledTextures = layered->textures.data();
+	layered->binding.sampledTextureCount =
+		static_cast<std::uint32_t>(layered->textures.size());
+	layered->binding.samplers = layered->samplers.data();
+	layered->binding.samplerCount = static_cast<std::uint32_t>(layered->samplers.size());
+	layered->binding.uniformBuffers = layered->uniforms.data();
+	layered->binding.uniformBufferCount =
+		static_cast<std::uint32_t>(layered->uniforms.size());
+	layered->binding.storageImages = layered->images.data();
+	layered->binding.storageImageCount =
+		static_cast<std::uint32_t>(layered->images.size());
+	const EmbeddedShader& layeredCompute = embeddedShader("wboit_resolve_layered.comp");
+	layered->shader = layeredCompute.descriptor();
+	factory.retain(layered);
+	pass.layeredPipeline_ = factory.createComputePipeline("LotteWboitLayered",
+		&layered->shader, &layered->binding);
 	pass.sampler_ = factory.createSampler(Kld::SamplerFiltering::LINEAR,
 		Kld::SamplerWrapping::CLAMP_TO_EDGE);
 
@@ -115,21 +177,34 @@ WboitPass WboitPass::create(ResourceFactory& factory, std::uint16_t width,
 	description.width = width;
 	description.height = height;
 	description.colorFormat = Kld::TextureFormat::RGBA16F;
-	description.depth = false;
+	description.depth = sharedDepth != 0;
+	description.externalDepth = sharedDepth;
 	description.mipLevels = 1;
 	description.sampleable = true;
-	// Accumulation clears to transparent black; revealage clears to 1 ("nothing in front").
+	// Accumulation clears to transparent black in both attachments (weighted colour/weight and
+	// the weighted depth moment); revealage clears to 1 ("nothing in front").
+	description.extraColorFormats = { Kld::TextureFormat::RGBA16F };
+	description.extraClearColors = { glm::fvec4(0.0f) };
 	description.clearColor = glm::fvec4(0.0f);
-	pass.accumulation_ = RenderTarget::create(factory, description);
+	for (std::uint8_t layer = 0; layer < layers; ++layer)
+		pass.accumulation_.push_back(RenderTarget::create(factory, description));
+	description.extraColorFormats.clear();
+	description.extraClearColors.clear();
 	description.clearColor = glm::fvec4(1.0f, 0.0f, 0.0f, 0.0f);
-	pass.revealage_ = RenderTarget::create(factory, description);
+	for (std::uint8_t layer = 0; layer < layers; ++layer)
+		pass.revealage_.push_back(RenderTarget::create(factory, description));
+	description.depth = false;
+	description.externalDepth = 0;
 	description.clearColor = glm::fvec4(0.0f);
 	pass.result_ = RenderTarget::create(factory, description);
 
 	pass.uniformData_ = std::make_shared<Uniforms>();
-	pass.uniformData_->flipV = 1.0f;
+	// The resolve's compute rows run top-left; the sampled targets are row 0 = bottom on an
+	// OpenGL-family backend and row 0 = top on a y-down one.
+	pass.uniformData_->flipV = conventions.yDown() ? 0.0f : 1.0f;
 	pass.uniformData_->targetTexelX = 1.0f / float(width);
 	pass.uniformData_->targetTexelY = 1.0f / float(height);
+	pass.uniformData_->layerCount = float(layers);
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(), pass.uniformData_);
 	return pass;
@@ -167,11 +242,11 @@ void WboitPass::recordClear()
 	RenderPassOptions options;
 	options.clearColor = true;
 	options.clearDepth = false;
-	{
-		RenderPassScope pass = accumulation_.beginPass(commands, options);
+	for (const RenderTarget& accumulation : accumulation_) {
+		RenderPassScope pass = accumulation.beginPass(commands, options);
 	}
-	{
-		RenderPassScope pass = revealage_.beginPass(commands, options);
+	for (const RenderTarget& revealage : revealage_) {
+		RenderPassScope pass = revealage.beginPass(commands, options);
 	}
 }
 
@@ -179,7 +254,46 @@ void WboitPass::record(Kld::HandleId background)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("WboitPass: the pass is invalid");
-	record(background, accumulation_.colorImage().id(), revealage_.colorImage().id());
+	if (layerCount_ <= 1) {
+		recordSingle(background, accumulation_.front().colorImage().id(),
+			revealage_.front().colorImage().id());
+		return;
+	}
+	CommandBuffer& commands = factory_->commands();
+	commands.push({ Kld::Opcode::BindComputePipeline,
+		{ .opBindComputePipeline = { layeredPipeline_.id() } } });
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 0, background, Kld::TextureBindingType::Texture2D } } });
+	// Three bindings per layer: accumulation attachment 0 (weighted colour/weight), attachment 1
+	// (depth moment) and revealage. Slots beyond `layerCount_` repeat layer 0's targets so every
+	// declared descriptor is valid; the shader only reads the active layers.
+	for (std::uint32_t layer = 0; layer < Material::kWboitMaxLayers; ++layer) {
+		const std::size_t index = layer < accumulation_.size() ? layer : 0;
+		const std::uint32_t slot = 1u + layer * 3u;
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { slot, accumulation_[index].colorImage(0).id(),
+				Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { slot + 1u, accumulation_[index].colorImage(1).id(),
+				Kld::TextureBindingType::Texture2D } } });
+		commands.push({ Kld::Opcode::BindTexture,
+			{ .opBindTexture = { slot + 2u, revealage_[index].colorImage().id(),
+				Kld::TextureBindingType::Texture2D } } });
+	}
+	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,
+			static_cast<std::uint32_t>(sizeof(Uniforms)) } } });
+	result_.bindStorage(commands, 0, Kld::StorageAccess::WriteOnly);
+	const std::uint32_t groupsX = (std::uint32_t(result_.width()) + 7u) / 8u;
+	const std::uint32_t groupsY = (std::uint32_t(result_.height()) + 7u) / 8u;
+	commands.push({ Kld::Opcode::DispatchCompute,
+		{ .opDispatchCompute = { std::max(groupsX, 1u), std::max(groupsY, 1u), 1u } } });
+	recordImageBarrier(commands, result_.colorImage().id(),
+		Kld::ResourceState::ShaderWrite, Kld::ResourceState::ShaderRead,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER,
+		Kld::PIPELINE_STAGE_COMPUTE_SHADER | Kld::PIPELINE_STAGE_FRAGMENT_SHADER,
+		Kld::ACCESS_SHADER_WRITE, Kld::ACCESS_SHADER_READ);
 }
 
 void WboitPass::recordEmit(const FrameUniforms& frame, std::span<const WboitEmitDraw> draws)
@@ -188,12 +302,22 @@ void WboitPass::recordEmit(const FrameUniforms& frame, std::span<const WboitEmit
 		throw std::logic_error("WboitPass: the pass is invalid");
 	if (!hasEmit() || !emitWhiteFallback_)
 		throw std::logic_error("WboitPass: the emit stage has no pipeline");
-	// The frame block and every per-draw surface block are created before either render pass
-	// opens: creating a resource inside a pass is invalid on every backend.
+	// The frame block, the per-layer emit info blocks and every per-draw surface block are
+	// created before any render pass opens: creating a resource inside a pass is invalid on
+	// every backend.
 	emitFrameData_ = std::make_shared<FrameUniforms>(frame);
 	emitFrameBuffer_ = factory_->createBuffer(
 		static_cast<std::uint32_t>(sizeof(FrameUniforms)), Kld::BUFFER_USAGE_UNIFORM,
 		emitFrameData_.get(), emitFrameData_);
+	emitInfoBuffers_.clear();
+	emitInfoBuffers_.reserve(layerCount_);
+	for (std::uint8_t layer = 0; layer < layerCount_; ++layer) {
+		auto payload = std::make_shared<EmitInfo>();
+		payload->layerInfo = glm::fvec4(float(layerCount_), float(layer), float(layerSeed_), 0.0f);
+		emitInfoBuffers_.push_back(factory_->createBuffer(
+			static_cast<std::uint32_t>(sizeof(EmitInfo)), Kld::BUFFER_USAGE_UNIFORM,
+			payload.get(), payload));
+	}
 	emitSurfaceBuffers_.clear();
 	emitSurfaceBuffers_.reserve(draws.size());
 	for (const WboitEmitDraw& draw : draws) {
@@ -202,11 +326,13 @@ void WboitPass::recordEmit(const FrameUniforms& frame, std::span<const WboitEmit
 			static_cast<std::uint32_t>(sizeof(Material::SurfaceConstants)),
 			Kld::BUFFER_USAGE_UNIFORM, payload.get(), payload));
 	}
-	recordEmitPass(accumulation_, true, draws, emitSurfaceBuffers_);
-	recordEmitPass(revealage_, false, draws, emitSurfaceBuffers_);
+	for (std::uint8_t layer = 0; layer < layerCount_; ++layer) {
+		recordEmitPass(accumulation_[layer], true, layer, draws, emitSurfaceBuffers_);
+		recordEmitPass(revealage_[layer], false, layer, draws, emitSurfaceBuffers_);
+	}
 }
 
-void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate,
+void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate, std::size_t emitInfo,
 		std::span<const WboitEmitDraw> draws, std::span<const Buffer> surfaceBuffers)
 {
 	CommandBuffer& commands = factory_->commands();
@@ -219,10 +345,14 @@ void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate,
 	const PixelRect viewport = conventions_.halRect(pixels, height);
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 		0.0f, 1.0f);
+	// With a shared depth image attached the pass depth-tests `LessOrEqual` (never writing), so a
+	// transparent fragment behind opaque geometry is rejected by the same projection the opaque
+	// pass used. Without one there is no depth slot and the test stays off.
+	const bool hasDepth = target.description().depth;
 	Kld::OpSetDepthStencilState depth {};
-	depth.depthTestEnabled = false;
+	depth.depthTestEnabled = hasDepth;
 	depth.depthWriteEnabled = false;
-	depth.depthCompare = Kld::CompareOp::AlwaysPass;
+	depth.depthCompare = hasDepth ? Kld::CompareOp::LessOrEqual : Kld::CompareOp::AlwaysPass;
 	depth.stencilTestEnabled = false;
 	commands.push({ Kld::Opcode::SetDepthStencilState,
 		{ .opSetDepthStencilState = depth } });
@@ -250,6 +380,11 @@ void WboitPass::recordEmitPass(const RenderTarget& target, bool accumulate,
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, emitFrameBuffer_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(FrameUniforms)) } } });
+	const Kld::HandleId info = emitInfo < emitInfoBuffers_.size()
+		? emitInfoBuffers_[emitInfo].id() : Kld::HandleId(0);
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 2, info, 0,
+			static_cast<std::uint32_t>(sizeof(EmitInfo)) } } });
 	const Kld::HandleId white = emitWhiteFallback_ ? emitWhiteFallback_->id() : Kld::HandleId(0);
 	Kld::CullMode lastCull = Kld::CullMode::NoCulling;
 	bool hasCull = false;
@@ -290,6 +425,12 @@ void WboitPass::record(Kld::HandleId background, Kld::HandleId accumulation,
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("WboitPass: the pass is invalid");
+	recordSingle(background, accumulation, revealage);
+}
+
+void WboitPass::recordSingle(Kld::HandleId background, Kld::HandleId accumulation,
+		Kld::HandleId revealage)
+{
 	CommandBuffer& commands = factory_->commands();
 	commands.push({ Kld::Opcode::BindComputePipeline,
 		{ .opBindComputePipeline = { pipeline_.id() } } });

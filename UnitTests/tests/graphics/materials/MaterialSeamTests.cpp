@@ -480,6 +480,84 @@ TEST_CASE("Weighted blended OIT does not depend on the order", "[transparency]")
 	CHECK(none.revealage == Catch::Approx(1.0f));
 }
 
+TEST_CASE("Layered weighted blended OIT sorts layers by mean depth", "[transparency][wboit]")
+{
+	const glm::vec3 background(0.1f, 0.2f, 0.3f);
+	const glm::vec3 red(1.0f, 0.0f, 0.0f);
+	const glm::vec3 blue(0.0f, 0.0f, 1.0f);
+
+	// One layer is exactly the single-bucket composite.
+	LayeredWeightedBlendedBuffer single;
+	accumulateLayeredWeightedBlended(single, red, 0.5f, 2.0f, 0u);
+	WeightedBlendedBuffer bucket;
+	accumulateWeightedBlended(bucket, red, 0.5f, 2.0f);
+	const glm::vec3 singleComposite = compositeLayeredWeightedBlended(background, single, 1u);
+	const glm::vec3 bucketComposite = compositeWeightedBlended(background, bucket);
+	CHECK(singleComposite.x == Catch::Approx(bucketComposite.x));
+	CHECK(singleComposite.y == Catch::Approx(bucketComposite.y));
+	CHECK(singleComposite.z == Catch::Approx(bucketComposite.z));
+	// The mean depth is the weighted moment divided by the layer's weight mass.
+	CHECK(single.depthMoment[0] / single.layers[0].accumulation.a == Catch::Approx(2.0f));
+
+	// Two opaque layers: the near one wins whichever layer index it landed in.
+	LayeredWeightedBlendedBuffer nearInOne;
+	accumulateLayeredWeightedBlended(nearInOne, red, 1.0f, 2.0f, 1u);
+	accumulateLayeredWeightedBlended(nearInOne, blue, 1.0f, 9.0f, 0u);
+	const glm::vec3 resolved = compositeLayeredWeightedBlended(background, nearInOne, 2u);
+	CHECK(resolved.x == Catch::Approx(1.0f));
+	CHECK(resolved.y == Catch::Approx(0.0f));
+	CHECK(resolved.z == Catch::Approx(0.0f));
+
+	// Out-of-range layers and zero coverage are ignored.
+	LayeredWeightedBlendedBuffer ignored;
+	accumulateLayeredWeightedBlended(ignored, red, 1.0f, 2.0f, kWboitMaxLayers);
+	accumulateLayeredWeightedBlended(ignored, red, 0.0f, 2.0f, 0u);
+	CHECK(compositeLayeredWeightedBlended(background, ignored, 2u) == background);
+
+	// A half-opacity near red layer over an opaque far blue layer mixes in depth order.
+	LayeredWeightedBlendedBuffer mixed;
+	accumulateLayeredWeightedBlended(mixed, red, 0.5f, 2.0f, 0u);
+	accumulateLayeredWeightedBlended(mixed, blue, 1.0f, 8.0f, 1u);
+	const glm::vec3 mixedResolved = compositeLayeredWeightedBlended(background, mixed, 2u);
+	CHECK(mixedResolved.x == Catch::Approx(0.5f));
+	CHECK(mixedResolved.y == Catch::Approx(0.0f));
+	CHECK(mixedResolved.z == Catch::Approx(0.5f));
+
+	// Scatter puts the fragment into the layer `wboitLayerIndex` predicts.
+	LayeredWeightedBlendedBuffer scattered;
+	const glm::fvec2 pixel(17.0f, 5.0f);
+	scatterWeightedBlended(scattered, red, 0.75f, 3.0f, pixel, 4u, 3u);
+	const std::uint32_t layer = wboitLayerIndex(pixel, 4u, 3u);
+	REQUIRE(layer < 3u);
+	CHECK(scattered.layers[layer].accumulation.a > 0.0f);
+	for (std::uint32_t other = 0; other < 3u; ++other) {
+		if (other != layer)
+			CHECK(scattered.layers[other].accumulation.a == 0.0f);
+	}
+}
+
+TEST_CASE("The stochastic WBOIT layer index is uniform and bounded", "[transparency][wboit]")
+{
+	CHECK(wboitLayerIndex(glm::fvec2(1.0f, 2.0f), 0u, 1u) == 0u);
+	std::array<std::uint32_t, kWboitMaxLayers> counts {};
+	for (std::uint32_t frame = 0; frame < 4u; ++frame) {
+		for (std::uint32_t y = 0; y < 16u; ++y) {
+			for (std::uint32_t x = 0; x < 16u; ++x) {
+				const std::uint32_t index =
+					wboitLayerIndex(glm::fvec2(float(x), float(y)), frame, 3u);
+				REQUIRE(index < 3u);
+				++counts[index];
+			}
+		}
+	}
+	// Uniform selection: each of three layers gets roughly a third of the 1024 samples.
+	const std::uint32_t total = 4u * 16u * 16u;
+	for (std::uint32_t index = 0; index < 3u; ++index) {
+		const float share = float(counts[index]) / float(total);
+		CHECK(share == Catch::Approx(1.0f / 3.0f).margin(0.08f));
+	}
+}
+
 TEST_CASE("The descriptor language carries the extensions into the material", "[material][surface]")
 {
 	std::istringstream text(R"lss(

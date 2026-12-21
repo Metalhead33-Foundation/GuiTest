@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 12 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 13 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -14,10 +14,15 @@ metrics, the LOD and KTX2 gates, the status audit that corrected every "planned"
 already rendered, the instanced forward pass (`ForwardPass::createInstanced`,
 `lambert_instanced.vert.hlsl`, `GltfNode::instancing`, rendered through `SimpleInstancing`) and
 the SSAO estimator variants in `ssao.comp.hlsl` (`SsaoSettings::variant`, Sandbox `uSsaoVariant`).
-**Revision 12** lands the weighted-blended OIT emit stage - `WboitPass::setEmitPipelines`,
+**Revision 12** landed the weighted-blended OIT emit stage - `WboitPass::setEmitPipelines`,
 `recordClear` and `recordEmit`, the `wboit_accumulate.frag`/`wboit_revealage.frag` pair over
 `lambert.vert`, and the Sandbox's `bWboit` transparent-queue run - closing the WBOIT accumulate item
-of §10.1.
+of §10.1. **Revision 13** closes the two follow-ups that entry named: the emit targets attach the
+opaque scene depth (`RenderTargetDescription::externalDepth`) so transparent fragments behind
+opaque geometry are hardware-rejected, and layered/stochastic WBOIT is un-deferred - up to three
+stochastic layers (`WboitPass::layerCount`, `wboit_resolve_layered.comp`, the CPU
+`LayeredWeightedBlendedBuffer`, `HdrChainDescription::wboitLayers`, Sandbox `uWboitLayers`) with
+per-layer depth moments and a back-to-front composite.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -574,8 +579,9 @@ transparent fragments find an order.
   `hashedAlpha` and `interleavedGradientNoise` are the reference, with coverage equal to alpha;
   the forward shader opts into the hash behind `[Graphics] bHashedAlpha`, and `TaaPass`
   (`GFX/LteTaa.hpp/.cpp`, `Shaders/taa.comp.hlsl`) provides the pre-bloom history/jitter resolve
-  with a 3x3 neighbourhood clamp. The weighted-blended OIT pass remains open; hashed alpha still
-  wants a temporal quality tier in its caller (not every pipeline enables TAA).
+  with a 3x3 neighbourhood clamp. Hashed alpha still wants a temporal quality tier in its caller
+  (not every pipeline enables TAA); the weighted-blended OIT pass and its layered variant are
+  rendered below.
 - **Weighted blended OIT** - *Rendered: emit stage and resolve in the tree; the default answer.*
   `WeightedBlendedBuffer` with its `accumulateWeightedBlended`/`resolveWeightedBlended` pair is
   the reference the pass transcribes, asserted order-independent; `weightedBlendedWeight` is the
@@ -587,17 +593,28 @@ transparent fragments find an order.
   the `wboit.resolve` compute resolve. The emit shaders `wboit_accumulate.frag`/`wboit_revealage.frag`
   reuse `lambert.vert` and `pbr_shading.hlsl`; `HdrChain::wboit()` hands the pass to the caller
   whose queue run submits transparent draws (the Sandbox's `bWboit` routes its transparent list
-  through it). Order-independent, no atomics, no per-pixel lists - which is why it is the only
-  OIT technique that fits all five targets as-is. Its weakness is depth perception: a purely
+  through it). The emit targets attach the opaque scene depth through
+  `RenderTargetDescription::externalDepth`, load it without clearing and depth-test `LessOrEqual`
+  with writes off (the `HdrChain` path hands over `sceneTarget().depthImage()`), so transparent
+  fragments behind opaque geometry are hardware-rejected; a pass created without a shared depth
+  keeps the test off. Order-independent, no atomics, no per-pixel lists - which is why it is the
+  only OIT technique that fits all five targets as-is. Its weakness is depth perception: a purely
   weighted blend cannot show a nearer object occluding a farther one unless the weight function
-  encodes distance. The emit targets carry no depth attachment, so the stage does not reject
-  fragments behind opaque geometry yet; layered/stochastic WBOIT remain the quality tiers below
+  encodes distance, which is what the layered variant addresses below
   (`[transparency][wboit]`, `[transparency][wboit][shader]`).
-- **Layered weighted blended OIT and stochastic layered blending** - *Deferred quality tiers.*
-  Both keep a small number of layers per pixel instead of one accumulated bucket (`k` render
-  targets, or a fixed-size per-pixel array), trading bandwidth for order fidelity;
-  stochastic coverage in layers removes the banding a hard layer count produces. They are the
-  honest upgrade path *after* the two-target version is measured, not an alternative to it.
+- **Layered weighted blended OIT and stochastic layered blending** - *Rendered (1..3 layers).*
+  `WboitPass` takes a layer count (`HdrChainDescription::wboitLayers`, Sandbox `uWboitLayers`):
+  each layer has its own accumulation target (attachment 0 weighted colour/weight, attachment 1
+  the weighted depth moment, both additive) and revealage target, so `k` layers cost `2k` render
+  targets plus `k` depth-moment attachments rather than a bandwidth-neutral list structure. The
+  emit fragments choose one layer stochastically with `Material::wboitLayerIndex`
+  (`procInterleavedGradientNoise` seeded by `WboitPass::setLayerSeed`, the frame index) and discard
+  in the other passes - stochastic coverage is what removes the banding a hard layer count
+  produces, and the temporal resolve hides the pattern exactly like hashed alpha. The layered
+  resolve (`wboit_resolve_layered.comp`, CPU twin `Material::compositeLayeredWeightedBlended`)
+  sorts the non-empty layers by mean depth (`depthMoment / accumulation.a`) and composites them
+  back to front with the single-bucket mix; one layer reduces to the plain WBOIT path
+  (`[transparency][wboit]`, `[transparency][wboit][shader]`, `[postchain][wboit]`).
 
 **Does deferred shading kill order-independent transparency?** For one technique, yes; for the
 others, no - the conflict is narrower than it looks, and it is about *where coverage is
@@ -1283,7 +1300,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **BSDF beyond metallic-roughness (§5.2)** - `Material/LteMaterialModel.hpp`, `Material/LteMaterialSurface.hpp`, `GFX/LteTransmission.*` + `Material/LteTransmission.hpp` - `[material][extensions]`, `[extensions][shading]`, `[transmission]`, `[transmission][lotte]`.
 - **cascaded, spot and point shadow maps (§5.3)** - `GFX/LteShadowMap.hpp`, `GFX/LteShadowCascades.hpp`, `GFX/LteShadowStability.hpp` - `[shadow]`, `[shadow][stability]`, `[cascades]`.
 - **reflections and refractions (§5.4)** - `GFX/LteReflection.*` + `ssr.comp.hlsl`, `GFX/LteDepthHierarchy.*` + `depth_hierarchy.comp.hlsl`, `GFX/LteTransmission.*` + `transmission.comp.hlsl`, the one `HdrChain` chain - `[reflection]`, `[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`.
-- **sorted blending, hashed alpha and weighted blended OIT (§5.6)** - `Material/LteTransparency.hpp` (`weightedBlendedWeight`), the hashed-alpha path in `HdrChain`, `GFX/LteWboitPass.*` (`setEmitPipelines`, `recordClear`, `recordEmit`) + `wboit_accumulate.frag.hlsl`/`wboit_revealage.frag.hlsl` - `[transparency]`, `[taa]`, `[transparency][wboit]`, `[transparency][wboit][shader]`.
+- **sorted blending, hashed alpha and weighted blended OIT (§5.6)** - `Material/LteTransparency.hpp` (`weightedBlendedWeight`, `wboitLayerIndex`, `LayeredWeightedBlendedBuffer`, `compositeLayeredWeightedBlended`), the hashed-alpha path in `HdrChain`, `GFX/LteWboitPass.*` (`setEmitPipelines`, `recordClear`, `recordEmit`, `layerCount`, `setLayerSeed`, shared scene depth via `RenderTargetDescription::externalDepth`) + `wboit_accumulate.frag.hlsl`/`wboit_revealage.frag.hlsl`/`wboit_resolve_layered.comp.hlsl` - `[transparency]`, `[taa]`, `[transparency][wboit]`, `[transparency][wboit][shader]`, `[postchain][wboit]`.
 - **HDR, tonemap, bloom, AA, DOF, motion blur, grain, TAA, auto exposure (§5.7)** - `GFX/LtePostChain.*`, `GFX/LteColorGrading.*`, `GFX/LteScreenSpace.hpp`, `GFX/LteTaa.hpp`, `GFX/LteAutoExposure.*`, `GFX/LteBokehDof.*`, `GFX/LteMotionBlurPass.*` - `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[exposure]`.
 - **instancing, large worlds (§5.8)** - `GFX/LteInstancing.hpp` (`InstanceRecord`, `InstanceBuffer`, `FloatingOrigin`), `GFX/LteForwardPass.*` + `lambert_instanced.vert.hlsl`, `Asset/LteGltfIO.hpp` (`GltfNode::instancing`) - `[instancing]`, `[vertexformat]`, `[format][vulkan]`, `[forwardpass][instancing]`, `[gltf][instancing]`, `[instancing][largeworld]`, `[world][large]`.
 - **GPU-driven draws, chunked grass (§5.8)** - `GFX/LteGpuCulling.*`, `GFX/LteGrass.*` - `[culling][gpu]`, `[elvavena][frustum]`, `[grass][scatter]`, `[grass][cull]`, `[grass][lod]`, `[grass][wind]`, `[grass][mesh]`, `[grass][pass]`, `[grass][compact]`, `[grass][shadow]`.

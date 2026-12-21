@@ -544,6 +544,12 @@ struct HdrChainDescription {
 	bool transmissionEnabled = false;
 	/// @brief Optional weighted-blended OIT resolve before fog/TAA; disabled by default.
 	bool wboitEnabled = false;
+	/// @brief WBOIT layers per pixel, `1..Material::kWboitMaxLayers` (`Material/LteTransparency.hpp`).
+	///
+	/// `1` is the plain single-bucket WBOIT; `2` or `3` enables the stochastic layered variant
+	/// (`WboitPass` picks a layer per fragment with `Material::wboitLayerIndex` and composites the
+	/// layers by mean depth). Ignored when @ref wboitEnabled is false.
+	std::uint8_t wboitLayers = 1;
 	/// @brief Optional bounded depth-of-field after TAA; disabled by default.
 	DofSettings dof;
 	/// @brief Enables @ref dof.
