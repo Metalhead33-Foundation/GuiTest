@@ -51,6 +51,21 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 	if (description.width == 0 || description.height == 0) {
 		throw std::invalid_argument("RenderTarget: zero extents");
 	}
+	const std::uint8_t samples = description.samples;
+	if (samples == 0
+		|| (samples > 1 && ((samples & (samples - 1)) != 0 || samples > 64))) {
+		throw std::invalid_argument(
+			"RenderTarget: samples must be 1 or a power of two in 2..64");
+	}
+	const bool multisampled = samples > 1;
+	if (multisampled && description.externalDepth != 0) {
+		throw std::invalid_argument(
+			"RenderTarget: an external depth image cannot be attached to a multisampled target");
+	}
+	if (multisampled && description.mipLevels > 1) {
+		throw std::invalid_argument(
+			"RenderTarget: a multisampled target cannot have mip levels");
+	}
 	RenderTarget target;
 	target.factory_ = &factory;
 	// An external depth image implies depth testing even when `depth` was left at its default
@@ -70,27 +85,47 @@ RenderTarget RenderTarget::create(ResourceFactory& factory,
 		description.sampleable ? std::uint32_t(Kld::IMAGE_USAGE_SAMPLED) : 0u;
 	const std::uint32_t storage =
 		description.storage ? std::uint32_t(Kld::IMAGE_USAGE_STORAGE) : 0u;
+	const std::uint32_t colorUsage =
+		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage;
 	target.colors_.reserve(1u + description.extraColorFormats.size());
 	target.colors_.push_back(factory.createImage2D(
 		description.colorFormat, description.width, description.height, description.mipLevels,
-		std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage));
+		colorUsage));
 	for (const Kld::TextureFormat format : description.extraColorFormats) {
 		target.colors_.push_back(factory.createImage2D(
-			format, description.width, description.height, 1,
-			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT) | sampled | storage));
+			format, description.width, description.height, 1, colorUsage));
 	}
-	for (std::size_t index = 0; index < target.colors_.size(); ++index) {
+	if (multisampled) {
+		target.multisampledColors_.reserve(target.colors_.size());
+		target.multisampledColors_.push_back(factory.createMultisampledImage2D(
+			description.colorFormat, description.width, description.height, samples,
+			std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT)));
+		for (const Kld::TextureFormat format : description.extraColorFormats) {
+			target.multisampledColors_.push_back(factory.createMultisampledImage2D(
+				format, description.width, description.height, samples,
+				std::uint32_t(Kld::IMAGE_USAGE_COLOR_ATTACHMENT)));
+		}
+	}
+	const std::vector<Image>& renderColors =
+		multisampled ? target.multisampledColors_ : target.colors_;
+	for (std::size_t index = 0; index < renderColors.size(); ++index) {
 		target.attachments_->push_back(Kld::FramebufferAttachment {
-			target.colors_[index].id(), Kld::FramebufferAttachmentRole::Color,
+			renderColors[index].id(), Kld::FramebufferAttachmentRole::Color,
 			static_cast<std::uint32_t>(index)
 		});
 	}
 	if (hasDepth) {
 		Kld::HandleId depthHandle = description.externalDepth;
 		if (depthHandle == 0) {
-			target.depth_ = factory.createImage2D(
-				description.depthFormat, description.width, description.height, 1,
-				std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+			if (multisampled) {
+				target.depth_ = factory.createMultisampledImage2D(
+					description.depthFormat, description.width, description.height, samples,
+					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT));
+			} else {
+				target.depth_ = factory.createImage2D(
+					description.depthFormat, description.width, description.height, 1,
+					std::uint32_t(Kld::IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT) | sampled);
+			}
 			depthHandle = target.depth_.id();
 		}
 		target.attachments_->push_back(Kld::FramebufferAttachment {
@@ -169,6 +204,18 @@ void RenderTarget::bindStorage(CommandBuffer& commands, std::uint32_t slot,
 		throw std::logic_error("RenderTarget: the target was created without storage usage");
 	}
 	recordBindStorageImage(commands, colors_[colorIndex].id(), slot, access);
+}
+
+void RenderTarget::resolve(CommandBuffer& commands) const
+{
+	if (!isValid() || !isMultisampled()) {
+		return;
+	}
+	for (std::size_t index = 0;
+		 index < multisampledColors_.size() && index < colors_.size(); ++index) {
+		multisampledColors_[index].resolveTo(colors_[index].id(), 0, 0, 0, 0,
+							 width_, height_);
+	}
 }
 
 StorageTarget::StorageTarget() = default;

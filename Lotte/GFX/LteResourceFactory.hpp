@@ -236,6 +236,17 @@ public:
 	/** @brief Records a storage/render image creation. */
 	Image createImage2D(Kld::TextureFormat format, std::uint16_t width, std::uint16_t height,
 			    std::uint8_t mipLevels, std::uint32_t usage);
+	/**
+	 * @brief Records a multisampled 2D image creation.
+	 * @param format Texel/depth format.
+	 * @param width Width in pixels; must be non-zero.
+	 * @param height Height in pixels; must be non-zero.
+	 * @param samples Sample count; at least 2.
+	 * @param usage `Kld::IMAGE_USAGE_*` bitmask.
+	 */
+	Image createMultisampledImage2D(Kld::TextureFormat format, std::uint16_t width,
+					std::uint16_t height, std::uint8_t samples,
+					std::uint32_t usage);
 
 	/**
 	 * @brief Records a framebuffer creation.

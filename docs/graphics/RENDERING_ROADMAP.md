@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 28 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 29 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -89,6 +89,11 @@ the shader-side PCSS blocker/variable-penumbra and VSM moment branches in
 `shadow_visibility.hlsl`, and `[Graphics] uShadowQuality`/`uShadowFilter` plus
 `headless/shadow_quality_{low,medium,high}.json` and `headless/shadow_filter_{pcf,pcss,vsm}.json`
 script the capture matrix (`[shadow][culling]`, `[shadow][filters]`).
+**Revision 29** lands the multisampled `RenderTarget` seam: `RenderTargetDescription::samples`
+creates multisampled colour/depth attachments through `ResourceFactory::createMultisampledImage2D`,
+keeps one single-sample resolve image per colour attachment for sampling (`colorImage()`), and
+`RenderTarget::resolve` records colour-only `ResolveImage2D` commands; the command stream is pinned
+by `[rendertarget][msaa][gfx]`. Depth resolve and the `HdrChain` scene wiring remain open.
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -879,9 +884,13 @@ first, because it reuses the forward surface function of §3.3 unchanged.
   resolve with Halton camera jitter and history reset). TAA has landed as `Gfx::TaaPass` in
   `HdrChain`: ping-pong `RGBA16F` history targets, reprojection through the previous unjittered
   view-projection, 3x3 neighbourhood clamping and `resolveTemporal`/`haltonJitter` references
-  (`[screenspace][taa]`, `[postchain][taa]`). MSAA/SSAA remain deferred: Kaldi has the
-  multisample image and resolve ops, but Lotte has no multisampled `RenderTarget` pass yet
-  (§3.2); 10-bit output is an opt-in (§5.7) that remains unvalidated on an 8-bit device.
+  (`[screenspace][taa]`, `[postchain][taa]`). The multisampled `RenderTarget` seam is in
+  (`RenderTargetDescription::samples`, `RenderTarget::multisampledColorImage`,
+  `RenderTarget::resolve`; `[rendertarget][msaa][gfx]`): Kaldi's multisampled image creation and
+  `ResolveImage2D` are recorded by `RenderTarget`, with one single-sample colour resolve image per
+  attachment. Depth resolve is not part of the portable resolve op, so MSAA scene integration in
+  `HdrChain` (which samples scene depth) remains deferred; SSAA is still deferred and 10-bit output
+  is an opt-in (§5.7) that remains unvalidated on an 8-bit device.
 
 ### 5.8 Geometry, scale and picking
 

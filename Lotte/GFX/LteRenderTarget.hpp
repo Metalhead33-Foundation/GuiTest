@@ -80,6 +80,21 @@ struct RenderTargetDescription {
 	/** @brief Declare the colour image sampleable (`IMAGE_USAGE_SAMPLED`). */
 	bool sampleable = true;
 	/**
+	 * @brief Multisample count for the attachment images.
+	 *
+	 * `1` keeps the ordinary single-sample target. A power-of-two value in `2..64` creates
+	 * multisampled colour (and, when @ref depth is set, depth) images for the framebuffer and a
+	 * single-sample resolve image per colour attachment; call @ref RenderTarget::resolve after
+	 * the pass to copy the colour samples into those resolve images.
+	 *
+	 * External depth is refused for multisampled targets because Kaldi cannot query the sample
+	 * count of a caller-owned image and Vulkan requires every framebuffer attachment to agree.
+	 * Depth is not resolved by @ref RenderTarget::resolve - Kaldi's portable resolve op is
+	 * colour-only, so a multisampled target's @ref RenderTarget::depthImage() is still the
+	 * multisampled attachment and must not be sampled as a single-sample depth texture.
+	 */
+	std::uint8_t samples = 1;
+	/**
 	 * @brief Declare the colour images storage-writable (`IMAGE_USAGE_STORAGE`).
 	 *
 	 * A framebuffer effect is a compute pass, and a compute pass writes a storage image; the
@@ -189,14 +204,34 @@ public:
 	[[nodiscard]] std::uint16_t height() const noexcept { return height_; }
 	/** @brief Number of colour attachments (1 for a normal target, more for MRT). */
 	[[nodiscard]] std::size_t colorAttachmentCount() const noexcept { return colors_.size(); }
-	/** @brief Colour attachment @p index; index 0 is the primary colour image. */
+	/** @brief Sample count of the attachment images (1 for a single-sample target). */
+	[[nodiscard]] std::uint8_t samples() const noexcept { return description_.samples; }
+	/** @brief True when the target renders into multisampled attachments. */
+	[[nodiscard]] bool isMultisampled() const noexcept { return description_.samples > 1; }
+	/**
+	 * @brief Colour attachment @p index; index 0 is the primary colour image.
+	 *
+	 * For a multisampled target this is the single-sample resolve image that @ref resolve fills;
+	 * the multisampled attachment is available through @ref multisampledColorImage.
+	 */
 	[[nodiscard]] const Image& colorImage(std::size_t index = 0) const noexcept
 	{
 		return colors_[index];
 	}
 	/**
+	 * @brief The multisampled colour attachment @p index, or @ref colorImage when the target is
+	 *        single-sample.
+	 */
+	[[nodiscard]] const Image& multisampledColorImage(std::size_t index = 0) const noexcept
+	{
+		return multisampledColors_.empty() ? colors_[index] : multisampledColors_[index];
+	}
+	/**
 	 * @brief The owned depth attachment image, or an invalid one when depth is disabled or
 	 *        supplied externally through @ref RenderTargetDescription::externalDepth.
+	 *
+	 * On a multisampled target this is the multisampled depth attachment; @ref resolve does not
+	 * produce a single-sample depth image (see @ref RenderTargetDescription::samples).
 	 */
 	[[nodiscard]] const Image& depthImage() const noexcept { return depth_; }
 	/** @brief The framebuffer handle a pass names. */
@@ -234,12 +269,23 @@ public:
 			Kld::StorageAccess access = Kld::StorageAccess::WriteOnly,
 			std::size_t colorIndex = 0) const;
 
+	/**
+	 * @brief Resolves every multisampled colour attachment into its single-sample image.
+	 * @param commands Dispatcher that receives one `ResolveImage2D` per colour attachment.
+	 *
+	 * Call after the render pass has ended (the backend may end an active pass itself before
+	 * resolving). A single-sample target records nothing. Depth is not resolved because Kaldi's
+	 * portable resolve op is colour-only.
+	 */
+	void resolve(CommandBuffer& commands) const;
+
 private:
 	RenderTargetDescription description_;
 	std::uint16_t width_ = 0;
 	std::uint16_t height_ = 0;
 	Image depth_;
 	std::vector<Image> colors_;
+	std::vector<Image> multisampledColors_;
 	Framebuffer framebuffer_;
 	// Shared and retained by the factory: `CreateFramebuffer` keeps this pointer, so the array
 	// has to survive both the move of the target and the target's own destruction.

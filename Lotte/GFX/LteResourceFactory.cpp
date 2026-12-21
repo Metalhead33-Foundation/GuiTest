@@ -174,6 +174,19 @@ Image ResourceFactory::createImage2D(Kld::TextureFormat format, std::uint16_t wi
 			std::max<std::uint8_t>(1, mipLevels), usage);
 }
 
+Image ResourceFactory::createMultisampledImage2D(Kld::TextureFormat format,
+						 std::uint16_t width, std::uint16_t height,
+						 std::uint8_t samples, std::uint32_t usage)
+{
+	requireTextureExtents(width, height);
+	if (samples < 2 || (samples & (samples - 1)) != 0 || samples > 64) {
+		throw std::invalid_argument(
+			"ResourceFactory: a multisampled image needs a power-of-two sample count in 2..64");
+	}
+	return KldOopDetail::createMultisampledImage2D(*commands_, format, width, height,
+						       samples, usage);
+}
+
 Framebuffer ResourceFactory::createFramebuffer(std::uint16_t width, std::uint16_t height,
 					       const Kld::FramebufferAttachment* attachments,
 					       std::uint32_t attachmentCount)

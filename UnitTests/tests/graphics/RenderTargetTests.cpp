@@ -274,6 +274,82 @@ TEST_CASE("A render target refuses an empty description", "[rendertarget][gfx]")
 	CHECK_THROWS(empty.beginPass(commands));
 }
 
+TEST_CASE("A multisampled render target creates MS attachments and resolves colour",
+		"[rendertarget][msaa][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(64, 32);
+	description.colorFormat = Kld::TextureFormat::RGBA16F;
+	description.extraColorFormats.push_back(Kld::TextureFormat::RGBA16F);
+	description.samples = 4;
+
+	const Lotte::Gfx::RenderTarget target =
+		Lotte::Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	CHECK(target.samples() == 4);
+	CHECK(target.isMultisampled());
+	CHECK(target.colorAttachmentCount() == 2);
+	CHECK(target.colorImage().id() != target.multisampledColorImage().id());
+	CHECK(target.colorImage(1).id() != target.multisampledColorImage(1).id());
+
+	const std::vector<Kld::GfxOp> createOps = writeOps(commands);
+	// Two multisampled colour attachments and the multisampled depth attachment.
+	CHECK(countOps(createOps, Kld::Opcode::CreateMultisampledImage2D) == 3);
+	// One single-sample resolve image per colour attachment (not depth).
+	CHECK(countOps(createOps, Kld::Opcode::CreateImage2D) == 2);
+
+	const Kld::GfxOp* framebuffer = findOp(createOps, Kld::Opcode::CreateFramebuffer);
+	REQUIRE(framebuffer != nullptr);
+	CHECK(framebuffer->opt.opCreateFramebuffer.attachmentCount == 3);
+	const auto& attachments = framebuffer->opt.opCreateFramebuffer.attachments;
+	CHECK(attachments[0].image == target.multisampledColorImage(0).id());
+	CHECK(attachments[1].image == target.multisampledColorImage(1).id());
+	CHECK(attachments[2].image == target.depthImage().id());
+
+	target.resolve(commands);
+	const std::vector<Kld::GfxOp> resolveOps = writeOps(commands);
+	CHECK(countOps(resolveOps, Kld::Opcode::ResolveImage2D) == 2);
+	const Kld::GfxOp* resolve = findOp(resolveOps, Kld::Opcode::ResolveImage2D);
+	REQUIRE(resolve != nullptr);
+	CHECK(resolve->opt.opResolveImage2D.source == target.multisampledColorImage(0).id());
+	CHECK(resolve->opt.opResolveImage2D.destination == target.colorImage(0).id());
+	CHECK(resolve->opt.opResolveImage2D.width == 64u);
+	CHECK(resolve->opt.opResolveImage2D.height == 32u);
+
+	// A single-sample target needs no resolve command.
+	Lotte::Gfx::RenderTargetDescription singleDescription = descriptionFor(8, 8);
+	singleDescription.samples = 1;
+	singleDescription.depth = false;
+	const Lotte::Gfx::RenderTarget single =
+		Lotte::Gfx::RenderTarget::create(factory, singleDescription);
+	CHECK_FALSE(single.isMultisampled());
+	const std::size_t before = writeOps(commands).size();
+	single.resolve(commands);
+	CHECK(writeOps(commands).size() == before);
+}
+
+TEST_CASE("A multisampled render target validates its description", "[rendertarget][msaa][gfx]")
+{
+	Lotte::CommandBuffer commands;
+	Lotte::Gfx::ResourceFactory factory(commands);
+	Lotte::Gfx::RenderTargetDescription description = descriptionFor(16, 16);
+
+	description.samples = 0;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+	description.samples = 3;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+	description.samples = 128;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+
+	description.samples = 4;
+	description.externalDepth = 4242;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+	description.externalDepth = 0;
+	description.mipLevels = 2;
+	CHECK_THROWS(Lotte::Gfx::RenderTarget::create(factory, description));
+}
+
 TEST_CASE("A storage target records its image and an explicit image barrier", "[rendertarget][storage]")
 {
 	Lotte::CommandBuffer commands;
