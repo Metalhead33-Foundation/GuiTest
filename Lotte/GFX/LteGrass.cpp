@@ -715,7 +715,7 @@ void GrassDraw::recordShadow(const RenderTarget& shadowTarget, const glm::mat4& 
 		const glm::vec3& lightPosition, const FrameUniforms& frame,
 		const Material::SurfaceConstants& surface, const GrassScatterPass& scatter,
 		std::span<const GrassChunk> chunks, const MeshView& mesh, const MeshDrawRange& range,
-		const GrassDrawOptions& options)
+		const GrassDrawOptions& options, const PixelRect* tile)
 {
 	if (!isValid()) {
 		throw std::logic_error("GrassDraw: the pass is invalid");
@@ -800,10 +800,16 @@ void GrassDraw::recordShadow(const RenderTarget& shadowTarget, const glm::mat4& 
 
 	RenderPassScope pass = shadowTarget.beginPass(commands, options.pass);
 	const float height = static_cast<float>(shadowTarget.height());
-	const PixelRect viewport = factory_->conventions().halRect(
-			PixelRect { 0.0f, 0.0f, static_cast<float>(shadowTarget.width()), height }, height);
+	const PixelRect pixels = tile != nullptr
+		? *tile
+		: PixelRect { 0.0f, 0.0f, static_cast<float>(shadowTarget.width()), height };
+	const PixelRect viewport = factory_->conventions().halRect(pixels, height);
 	KldOopDetail::setViewport(commands, viewport.x, viewport.y, viewport.width, viewport.height,
 			0.0f, 1.0f);
+	KldOopDetail::setScissor(commands, static_cast<std::int32_t>(std::lround(viewport.x)),
+			static_cast<std::int32_t>(std::lround(viewport.y)),
+			static_cast<std::uint32_t>(std::lround(viewport.width)),
+			static_cast<std::uint32_t>(std::lround(viewport.height)));
 	Material::RenderState state;
 	state.cull = Kld::CullMode::NoCulling;
 	stateCache_.reset();

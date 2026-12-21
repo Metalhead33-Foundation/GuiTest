@@ -327,16 +327,17 @@ private:
 	/// @brief The selected scene draw/item indices (`select`), or @ref kNoSelection.
 	std::size_t selectedDraw_ = kNoSelection;
 	std::size_t selectedItem_ = kNoSelection;
-	/// @brief Cascade depth targets and their CPU light cameras.
-	std::array<Lotte::Gfx::RenderTarget, 3> shadowTargets_;
+	/// @brief Cascade depth atlas and the CPU light cameras for its tiles.
+	Lotte::Gfx::CascadeShadowAtlas cascadeShadowAtlas_;
 	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
-	/// @brief One spot light shadow map (the first spot light in the scene).
+	/// @brief Spot shadow maps sharing one 2x2 atlas target.
 	Lotte::Gfx::RenderTarget spotShadowTarget_;
-	Lotte::Gfx::SpotShadowMap spotShadowMap_;
-	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
-	/// @brief First point light's six cube-shadow faces, packed into one 3x2 atlas target.
+	Lotte::Gfx::SpotShadowArray spotShadowArray_;
+	/// @brief Point shadow maps sharing one multi-light 6x4 face atlas target.
 	Lotte::Gfx::RenderTarget pointShadowAtlas_;
-	Lotte::Gfx::PointShadowMap pointShadowMap_;
+	Lotte::Gfx::PointShadowArray pointShadowArray_;
+	/// @brief Compatibility sentinel for the old single-spot/point selection paths.
+	std::uint32_t spotLightIndex_ = Lotte::Material::NoIndex;
 	std::uint32_t pointLightIndex_ = Lotte::Material::NoIndex;
 	/// @brief CPU-assigned cluster light map: 16 x (8 x 24) RGBA8 texels.
 	Lotte::Gfx::WriteableTexture2D clusterMap_;

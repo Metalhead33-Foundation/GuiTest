@@ -1,4 +1,4 @@
-// `Gfx::FrameUniforms` (`Lotte/GFX/LteForwardPass.hpp`), member for member (944 bytes): the block
+// `Gfx::FrameUniforms` (`Lotte/GFX/LteForwardPass.hpp`), member for member (2896 bytes): the block
 // `frameUniformsOf(camera, lights)` fills and the shell and grass pass-level shaders upload.
 // Included by `shell_common.hlsl`, `grass.vert.hlsl` and `grass.frag.hlsl` so the layout exists
 // once; `lambert.vert`/`lambert.frag` still carry their own copies from before the include.
@@ -27,6 +27,12 @@
     float4 probeBoundsMin;      // xyz probe grid minimum, w 1 when a probe grid is bound
     float4 probeBoundsMax;      // xyz probe grid maximum
     float4 probeCounts;         // xyz probe counts; a zero count disables the probe lookup
+    float4 shadowAtlas;         // x/y cascade atlas columns/rows, z spot columns, w point columns
+    float4 shadowQuality;       // x PCF grid size, y spot rows, z point rows, w reserved
+    float4 spotShadowArrayParameters[4]; // slot: enabled, one texel, normal bias, light index
+    column_major float4x4 spotShadowViewProjections[4];
+    float4 pointShadowArrayParameters[4]; // slot: enabled, one texel, normal bias, light index
+    column_major float4x4 pointShadowViewProjections[24];
 };
 
 #endif // LOTTE_FRAME_CONSTANTS_HLSL

@@ -383,7 +383,7 @@ every `HdrChain` the view creates (`SsaoSettings::variant`).
 Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
 back-to-front, so they blend over what is already drawn instead of being overwritten by the
 opaque bed behind them. Shadow visibility uses a bilinear-weighted 2x2 PCF footprint (direction
-and the first spot/point maps), so shadow edges vary continuously across texel boundaries rather
+and the four-slot spot/point shadow atlases), so shadow edges vary continuously across texel boundaries rather
 than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
 as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
 `KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph

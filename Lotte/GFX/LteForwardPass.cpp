@@ -35,7 +35,13 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.worldOrigin == right.worldOrigin &&
 		left.probeBoundsMin == right.probeBoundsMin &&
 		left.probeBoundsMax == right.probeBoundsMax &&
-		left.probeCounts == right.probeCounts;
+		left.probeCounts == right.probeCounts &&
+		left.shadowAtlas == right.shadowAtlas &&
+		left.shadowQuality == right.shadowQuality &&
+		left.spotShadowArrayParameters == right.spotShadowArrayParameters &&
+		left.spotShadowViewProjections == right.spotShadowViewProjections &&
+		left.pointShadowArrayParameters == right.pointShadowArrayParameters &&
+		left.pointShadowViewProjections == right.pointShadowViewProjections;
 }
 
 /// @brief True when two surface blocks carry the same values.
@@ -138,8 +144,8 @@ struct ForwardPass::Layout {
 		// Environment cubemap for sky IBL.
 		Kld::SampledTextureBindingLayout { 10, Kld::TextureBindingType::TextureCube, 1,
 										   Kld::ShaderStage::Fragment },
-		// The first point light's six face maps, packed into one 3x2 atlas (`pointShadowAtlas`, the
-		// `Gfx::PointShadowAtlasColumns` x `Gfx::PointShadowAtlasRows` tile grid). Six separate
+		// The point-light face maps, packed into one multi-light 6x4 atlas (`pointShadowAtlas`, the
+		// `Gfx::PointShadowArrayColumns` x `Gfx::PointShadowArrayRows` tile grid). Separate
 		// bindings pushed the module over the 32-sampler fragment-stage ceiling every GL profile
 		// enforces; the atlas leaves the pass at `ForwardPassSampledTextureSlotCount` samplers.
 		Kld::SampledTextureBindingLayout { 11, Kld::TextureBindingType::Texture2D, 1,
@@ -906,9 +912,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 		{ .opBindTexture = { 13u, prefiltered, Kld::TextureBindingType::ArrayTexture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 14u, brdfLut, Kld::TextureBindingType::Texture2D } } });
-	// The point-shadow face atlas (slot 11): one 2D depth image holding the six 3x2 face
-	// tiles. Without an atlas the 1x1 "fully lit" fallback keeps the descriptor valid; the
-	// shader's `pointShadowParameters.x` gate decides whether it is sampled at all.
+	// The multi-light point-shadow atlas (slot 11): one 2D depth image holding four 3x2 face
+	// blocks. Without an atlas the 1x1 "fully lit" fallback keeps the descriptor valid; the
+	// shader's per-slot `pointShadowArrayParameters[slot].x` gate decides whether it is sampled.
 	const Kld::HandleId pointAtlas = pointShadowAtlas_ != 0 ? pointShadowAtlas_ : depthFallback;
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 11u, pointAtlas, Kld::TextureBindingType::Texture2D } } });

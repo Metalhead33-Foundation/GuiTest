@@ -9,6 +9,7 @@
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMeshData.hpp>
 #include <Lotte/GFX/LteMeshUpload.hpp>
+#include <Lotte/GFX/LteShadowCascades.hpp>
 #include <Lotte/GFX/LteShadowMap.hpp>
 #include <Lotte/GFX/LteShadowStability.hpp>
 #include <algorithm>
@@ -492,6 +493,140 @@ TEST_CASE("PCSS and VSM shadow quality tiers filter a depth map", "[shadow][pcss
 	map.clear();
 	CHECK(map.visibilityPcss(receiver, 1.0f, pcss) == Catch::Approx(1.0f));
 	CHECK(map.visibilityVsm(receiver, 1.0f, vsm) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("Spot and point shadow arrays fill per-slot frame entries", "[shadow][arrays]")
+{
+	FrameUniforms frame;
+	SpotShadowArray spots;
+	CHECK_FALSE(spots.isValid());
+	CHECK(spots.count() == 0u);
+	SpotShadowMapDescription spot;
+	spot.resolution = 64;
+	spot.position = glm::vec3(2.0f, 5.0f, 0.0f);
+	spot.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	CHECK(spots.configure(0u, 3u, spot));
+	spot.position = glm::vec3(-4.0f, 5.0f, 1.0f);
+	CHECK(spots.configure(1u, 7u, spot));
+	CHECK_FALSE(spots.configure(Lotte::Gfx::MaxSpotShadowLights, 0u, spot));
+	CHECK(spots.isValid());
+	CHECK(spots.count() == 2u);
+	spots.applyTo(frame);
+	CHECK(frame.spotShadowArrayParameters[0].x == Catch::Approx(1.0f));
+	CHECK(frame.spotShadowArrayParameters[0].y == Catch::Approx(1.0f / 64.0f));
+	CHECK(frame.spotShadowArrayParameters[0].w == Catch::Approx(3.0f));
+	CHECK(frame.spotShadowArrayParameters[1].w == Catch::Approx(7.0f));
+	CHECK(frame.spotShadowViewProjections[0] == spots.map(0u)->lightViewProjection());
+	CHECK(frame.spotShadowViewProjections[1] == spots.map(1u)->lightViewProjection());
+	// Slot 0 mirrors the legacy single-spot fields, and the spot atlas is 2x2.
+	CHECK(frame.spotShadowParameters.w == Catch::Approx(3.0f));
+	CHECK(frame.spotViewProjection == frame.spotShadowViewProjections[0]);
+	CHECK(frame.shadowAtlas.z == Catch::Approx(float(SpotShadowAtlasColumns)));
+	CHECK(frame.shadowQuality.y == Catch::Approx(float(SpotShadowAtlasRows)));
+	CHECK(spotShadowAtlasTile(0u, 64).x == Catch::Approx(0.0f));
+	CHECK(spotShadowAtlasTile(1u, 64).x == Catch::Approx(64.0f));
+	CHECK(spotShadowAtlasTile(2u, 64).y == Catch::Approx(64.0f));
+	CHECK(spotShadowAtlasTile(Lotte::Gfx::MaxSpotShadowLights, 64).width == Catch::Approx(0.0f));
+
+	PointShadowArray points;
+	CHECK_FALSE(points.isValid());
+	PointShadowMapDescription point;
+	point.resolution = 128;
+	point.position = glm::vec3(1.0f, 2.0f, 3.0f);
+	CHECK(points.configure(1u, 9u, point));
+	CHECK(points.isValid());
+	CHECK(points.count() == 1u);
+	points.applyTo(frame);
+	CHECK(frame.pointShadowArrayParameters[1].x == Catch::Approx(1.0f));
+	CHECK(frame.pointShadowArrayParameters[1].y == Catch::Approx(1.0f / 128.0f));
+	CHECK(frame.pointShadowArrayParameters[1].w == Catch::Approx(9.0f));
+	CHECK(frame.pointShadowViewProjections[1][0] == points.map(1u)->viewProjection(0u));
+	CHECK(frame.shadowAtlas.w == Catch::Approx(float(PointShadowArrayColumns)));
+	CHECK(frame.shadowQuality.z == Catch::Approx(float(PointShadowArrayRows)));
+	CHECK(PointShadowArrayColumns == 6u);
+	CHECK(PointShadowArrayRows == 4u);
+	// Slot 0 is the top-left 3x2 block; slot 1 is the block to its right; slot 2 is below it.
+	CHECK(pointShadowArrayAtlasTile(0u, 0u, 64).x == Catch::Approx(0.0f));
+	CHECK(pointShadowArrayAtlasTile(0u, 0u, 64).y == Catch::Approx(0.0f));
+	CHECK(pointShadowArrayAtlasTile(1u, 0u, 64).x == Catch::Approx(3.0f * 64.0f));
+	CHECK(pointShadowArrayAtlasTile(2u, 0u, 64).y == Catch::Approx(2.0f * 64.0f));
+	CHECK(pointShadowArrayAtlasTile(2u, 5u, 64).right() <= Catch::Approx(6.0f * 64.0f));
+	CHECK(pointShadowArrayAtlasTile(2u, 5u, 64).bottom() <= Catch::Approx(4.0f * 64.0f));
+	CHECK(pointShadowArrayAtlasTile(Lotte::Gfx::MaxPointShadowLights, 0u, 64).width
+		== Catch::Approx(0.0f));
+}
+
+TEST_CASE("A cascade depth atlas packs the three cascades into tiles",
+	"[shadow][atlas][cascades]")
+{
+	Lotte::CommandBuffer commands;
+	ResourceFactory factory(commands);
+	CascadeShadowAtlas atlas = CascadeShadowAtlas::create(factory, 64, 3);
+	REQUIRE(atlas.isValid());
+	REQUIRE(atlas.target() != nullptr);
+	CHECK(atlas.target()->width() == 192u);
+	CHECK(atlas.target()->height() == 64u);
+	CHECK(atlas.cascadeCount() == 3u);
+	CHECK(atlas.columns() == 3u);
+	CHECK(atlas.rows() == 1u);
+	CHECK(atlas.depthImage() != 0u);
+	CHECK(atlas.tile(0u).x == Catch::Approx(0.0f));
+	CHECK(atlas.tile(1u).x == Catch::Approx(64.0f));
+	CHECK(atlas.tile(2u).x == Catch::Approx(128.0f));
+	CHECK(atlas.tile(3u).width == Catch::Approx(0.0f));
+	CHECK(cascadeShadowAtlasTile(2u, 64).x == Catch::Approx(128.0f));
+	CHECK(cascadeShadowAtlasTile(3u, 64).width == Catch::Approx(0.0f));
+	CHECK_THROWS(CascadeShadowAtlas::create(factory, 0, 3));
+	CHECK_THROWS(CascadeShadowAtlas::create(factory, 64, 0));
+	CHECK_THROWS(CascadeShadowAtlas::create(factory, 64, 4));
+
+	FrameUniforms frame;
+	atlas.applyTo(frame);
+	CHECK(frame.shadowAtlas.x == Catch::Approx(3.0f));
+	CHECK(frame.shadowAtlas.y == Catch::Approx(1.0f));
+	CHECK(frame.shadowAtlas.z == Catch::Approx(float(SpotShadowAtlasColumns)));
+	CHECK(frame.shadowAtlas.w == Catch::Approx(float(PointShadowArrayColumns)));
+}
+
+TEST_CASE("Shadow quality tiers select resolution, bias and PCF grid",
+	"[shadow][tiers][stability]")
+{
+	const ShadowTierSettings low = shadowTierSettings(ShadowQualityTier::Low);
+	const ShadowTierSettings medium = shadowTierSettings(ShadowQualityTier::Medium);
+	const ShadowTierSettings high = shadowTierSettings(ShadowQualityTier::High);
+	CHECK(low.resolution < medium.resolution);
+	CHECK(medium.resolution < high.resolution);
+	CHECK(low.pcfGridSize == 2u);
+	CHECK(medium.pcfGridSize == 3u);
+	CHECK(high.pcfGridSize == 5u);
+	CHECK(high.normalBias <= low.normalBias);
+	CHECK(high.slopeBias <= low.slopeBias);
+
+	DirectionalShadowMapDescription description;
+	description.resolution = 4;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.nearPlane = 0.1f;
+	description.farPlane = 40.0f;
+	description.normalBias = 0.0f;
+	description.slopeBias = 0.0f;
+	DirectionalShadowMap map(description);
+	// One occluded texel in a 4x4 map: the weighted 2x2 tier sees 3/4 lit, the 3x3 tier 8/9.
+	map.setDepth(1u, 1u, 0.1f);
+	const float bilinear = map.visibility(glm::fvec3(0.0f), 1.0f, ShadowQualityTier::Low);
+	const float wide = map.visibility(glm::fvec3(0.0f), 1.0f, ShadowQualityTier::Medium);
+	CHECK(bilinear == Catch::Approx(0.75f));
+	CHECK(wide > bilinear);
+	CHECK(wide == Catch::Approx(8.0f / 9.0f));
+	map.setQualityTier(ShadowQualityTier::High);
+	FrameUniforms frame;
+	map.applyTo(frame);
+	CHECK(frame.shadowQuality.x == Catch::Approx(5.0f));
+	DirectionalShadowMapDescription tuned;
+	applyShadowTier(tuned, ShadowQualityTier::Medium);
+	CHECK(tuned.resolution == medium.resolution);
+	CHECK(tuned.normalBias == Catch::Approx(medium.normalBias));
+	CHECK(tuned.qualityTier == ShadowQualityTier::Medium);
 }
 
 TEST_CASE("Shadow stability measures coverage and edge flicker over time", "[shadow][stability]")

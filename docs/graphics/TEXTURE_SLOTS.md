@@ -21,14 +21,14 @@ The forward fragment module `Shaders/lambert.frag.hlsl` declares **29** sampled 
 fragment stage at `GL_MAX_TEXTURE_IMAGE_UNITS` = 32, and NVidia's driver refuses a program
 with more ("profile doesn't support more than 32 samplers"). SPIR-V to GLSL turns every
 statically used image into one combined sampler, so **the number of declared slots is the
-number of samplers**: 29 of 32, three units left.
+number of samplers**: 32 of 32, no units left.
 
 | Group | Set-0 binding | Register | Slot |
 |---|---|---|---|
-| Shadow cascades | 0, 7, 8 | t0, t9, t10 | `shadowMap`, `shadowMap1`, `shadowMap2` |
-| Spot shadow | 9 | t11 | `spotShadowMap` |
+| Shadow cascades | 0, 7, 8 | t0, t9, t10 | `shadowMap`, `shadowMap1`, `shadowMap2` (one atlas, three tiles) |
+| Spot shadow atlas | 9 | t11 | `spotShadowMap` (one 2x2 atlas for four spot slots) |
 | Environment | 10 | t12 | `environmentCube` |
-| Point shadow atlas | 11 | t13 | `pointShadowAtlas` (3 x 2 tiles, one binding since the atlas) |
+| Point shadow atlas | 11 | t13 | `pointShadowAtlas` (one 6x4 multi-light atlas for four point slots) |
 | Cluster lights | 6 | t6 | `clusterLights` |
 | Portal/mirror target | 32 | t32 | `portalTexture` |
 | Core material | 1, 2, 3, 4, 5 | t1..t5 | `baseColour`, `metallicRoughness`, `normal`, `occlusion`, `emissive` |
@@ -45,10 +45,12 @@ entries: the first 20 (`MaterialUniformSlotCount = 20`) carry per-slot UV rows, 
 slot 27 with its own two factors, and the seven legacy slots (`Ambient` through `Unknown`)
 are carried by the model and `.lss` but never bound by the forward pass.
 
-Binding numbers 12..16 are *holes* left by folding the six point-shadow faces into one atlas
-— they buy nothing, because the ceiling is the sampler **count**, not the highest index. The
-headroom is three slots. That is the budget every future surface feature (per-light spot
-arrays, area-light maps, reflection probes) spends.
+The four spot-shadow slots share one 2x2 atlas at binding 9 and the four point-shadow slots
+share one 6x4 multi-light face atlas at binding 11, so the multi-light arrays spend no new
+samplers. Binding numbers 12..16 are *holes* in the index range — they buy nothing, because the
+ceiling is the sampler **count**, not the highest index. The headroom is zero slots; a future
+surface feature (area-light maps, reflection probes) has to fold into an existing atlas or array
+or replace a binding.
 
 ## 2. What one slot costs, and what one permutation costs
 
@@ -454,7 +456,7 @@ Each is cheap to measure, and any of them moves the balance between the two path
 
 ## 11. References
 
-- `Shaders/lambert.frag.hlsl` - the 29 sampled-texture bindings, the per-draw uniform blocks
+- `Shaders/lambert.frag.hlsl` - the 32 sampled-texture bindings, the per-draw uniform blocks
   and the uniform branches the study counts.
 - `GFX/LteForwardPass.hpp` - `ForwardPassSampledTextureSlotCount` (29),
   `ForwardPassSampledTextureSlotLimit` (32), the slot-table comment and the fallback textures.

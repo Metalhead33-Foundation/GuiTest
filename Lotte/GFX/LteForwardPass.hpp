@@ -25,7 +25,7 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (464 and 64 bytes; 864 with point-shadow matrices) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (2896 bytes with the shadow arrays and 64 bytes surface) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
  * alternative is one GPU buffer allocation per frame for a 464-byte payload.
@@ -282,6 +282,11 @@ inline constexpr std::size_t MaxPunctualLights = 32;
 /// @brief Maximum number of rectangular area lights one frame carries.
 inline constexpr std::size_t MaxAreaLights = 8;
 
+/** @brief Maximum number of spot lights with a shadow map in one frame. */
+inline constexpr std::uint32_t MaxSpotShadowLights = 4;
+/** @brief Maximum number of point lights with a shadow atlas in one frame. */
+inline constexpr std::uint32_t MaxPointShadowLights = 4;
+
 /** @brief The punctual-light uniform block, kept separate from the frame block. */
 struct PunctualLightBlock {
 	std::array<glm::fvec4, MaxPunctualLights> positionRange {};
@@ -349,7 +354,7 @@ struct FrameUniforms {
 	glm::fvec4 shadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
 	/// @brief `x`/`y` are the first/second cascade far distances; `z` is count; `w` the blend band fraction.
 	glm::fvec4 shadowCascadeSplits { 1.0e9f, 1.0e9f, 1.0f, 0.0f };
-	/// @brief The first spot light's perspective shadow camera.
+	/// @brief Legacy single-spot mirror of slot 0 (`spotShadowViewProjections[0]`).
 	glm::mat4 spotViewProjection { 1.0f };
 	/// @brief `x` enabled, `y` one texel, `z` normal bias, `w` light index.
 	glm::fvec4 spotShadowParameters { 0.0f, 1.0f, 0.0f, 0.0f };
@@ -379,11 +384,26 @@ struct FrameUniforms {
 	glm::fvec4 probeBoundsMax { 0.0f, 0.0f, 0.0f, 0.0f };
 	/// @brief Probe counts along x/y/z; `w` reserved. A zero count disables the grid lookup.
 	glm::fvec4 probeCounts { 0.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief Shadow atlas metadata: `x/y` cascade atlas columns/rows (`0` = separate cascade
+	 * textures); `z` spot atlas columns; `w` point atlas columns.
+	 */
+	glm::fvec4 shadowAtlas { 0.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief `x` PCF grid size (2, 3 or 5), `y` spot atlas rows, `z/w` reserved.
+	glm::fvec4 shadowQuality { 2.0f, 0.0f, 0.0f, 0.0f };
+	/// @brief Per-slot spot shadow constants: enabled, texel, normal bias, light index.
+	std::array<glm::fvec4, MaxSpotShadowLights> spotShadowArrayParameters {};
+	/// @brief Per-slot spot shadow light camera.
+	std::array<glm::mat4, MaxSpotShadowLights> spotShadowViewProjections {};
+	/// @brief Per-slot point shadow constants: enabled, texel, normal bias, light index.
+	std::array<glm::fvec4, MaxPointShadowLights> pointShadowArrayParameters {};
+	/// @brief Per-slot, per-face point shadow light cameras (`[slot][face]`).
+	std::array<std::array<glm::mat4, 6>, MaxPointShadowLights> pointShadowViewProjections {};
 };
 
-/// @brief The frame block must stay one 944-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 944,
-			  "FrameUniforms must stay one 944-byte std140 uniform block");
+/// @brief The frame block must stay one 2896-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 2896,
+			  "FrameUniforms must stay one 2896-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.

@@ -52,11 +52,12 @@
 [[vk::binding(12, 0)]] Texture2DArray<float4> irradianceCube : register(t10);
 [[vk::binding(13, 0)]] Texture2DArray<float4> prefilteredCube : register(t11);
 [[vk::binding(14, 0)]] Texture2D<float4> brdfLutTexture : register(t13);
-// The point light's six 90-degree face maps packed into one 3x2 atlas (slot 11): one sampled
-// texture instead of six. Every OpenGL profile caps the fragment stage at 32 samplers, and this
-// module's slot table sits at that ceiling - the faces used to be six bindings (11..16). The
-// tiles are laid out row-major from the target's top-left, which is the order
-// `Gfx::pointShadowAtlasTile` renders them in; `pointVisibility` remaps the face uv into its cell.
+// The point-light cube faces packed into one multi-light 6x4 atlas (slot 11): up to four point
+// slots each own a 3x2 face block, one sampled texture instead of twenty-four. Every OpenGL
+// profile caps the fragment stage at 32 samplers, and this module's slot table sits at that
+// ceiling - the faces used to be six bindings (11..16). The tiles are laid out row-major from the
+// target's top-left, which is the order `Gfx::pointShadowArrayAtlasTile` renders them in;
+// `pointVisibility` remaps the face uv into its cell.
 [[vk::binding(6, 1)]] SamplerState environmentSampler : register(s6);
 
 // The material's base-colour texture, and its own sampler: a level's textures want linear filtering

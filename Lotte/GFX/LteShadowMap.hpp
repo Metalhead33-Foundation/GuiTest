@@ -49,6 +49,8 @@
  * | the HLSL instance-record decode | `instance_common.hlsl` (`InstanceTexel`, `instanceRecord`), shared with `lambert_instanced.vert.hlsl` | a second `StructuredBuffer` layout |
  * | pipelines and payload lifetime | `ResourceFactory` / `Pipeline` | a second resource cache |
  * | light-space camera math | `glm` | a private matrix type |
+ * | multi-light map arrays and atlases | `SpotShadowMap`/`PointShadowMap`, `pointShadowAtlasTile` (`GFX/LteShadowMap.hpp`), `RenderTarget` tiles | a second per-light map type |
+ * | shadow quality tiers | `DirectionalShadowMapDescription` biases/resolution, `PcssSettings`/`VsmSettings` CPU references | a second shadow-filter vocabulary |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -57,6 +59,7 @@
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
+#include <Lotte/GFX/LteForwardPass.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -71,6 +74,21 @@ class GraphicsPipelineCache;
 class InstanceBuffer;
 struct FrameUniforms;
 class UploadedSkinPalette;
+
+/** @brief Preset shadow quality tiers: resolution, bias and PCF grid size. */
+enum class ShadowQualityTier : std::uint8_t {
+	Low,    ///< 512 map, 2x2 weighted PCF.
+	Medium, ///< 1024 map, 3x3 PCF.
+	High    ///< 2048 map, 5x5 PCF.
+};
+
+/** @brief Values one @ref ShadowQualityTier contributes to a shadow-map description. */
+struct ShadowTierSettings {
+	std::uint16_t resolution = 1024; ///< Map edge in texels.
+	float normalBias = 0.0015f;      ///< Constant normal offset in light-space depth units.
+	float slopeBias = 0.003f;        ///< Slope-scaled offset at grazing light angles.
+	std::uint8_t pcfGridSize = 2;    ///< PCF tap grid edge (`2`, `3` or `5`).
+};
 
 /** @brief The light camera and depth map's shape. */
 struct DirectionalShadowMapDescription {
@@ -92,7 +110,20 @@ struct DirectionalShadowMapDescription {
 	float normalBias = 0.0015f;
 	/// @brief Slope-scaled depth bias applied when the light is grazing.
 	float slopeBias = 0.003f;
+	/// @brief PCF tier applied by @ref DirectionalShadowMap::configure.
+	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
 };
+
+/**
+ * @brief Returns the resolution, bias and PCF-grid preset for @p tier.
+ * @param tier Quality tier selected by the caller or a capture config.
+ * @return The preset; `Low` keeps the historical 2x2 path.
+ */
+[[nodiscard]] MH_LOTTE_API ShadowTierSettings shadowTierSettings(ShadowQualityTier tier) noexcept;
+
+/** @brief Applies a quality tier's resolution and biases to a directional description. */
+MH_LOTTE_API void applyShadowTier(DirectionalShadowMapDescription& description,
+		ShadowQualityTier tier) noexcept;
 
 /** @brief Settings for soft shadow filtering quality tiers. */
 struct PcssSettings {
@@ -162,6 +193,18 @@ public:
 	 * @return `1` fully lit, `0` fully shadowed; outside the map is lit.
 	 */
 	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL = 1.0f) const noexcept;
+	/**
+	 * @brief Visibility using an explicit PCF quality tier.
+	 * @param world Receiver position.
+	 * @param nDotL Clamped normal/light cosine for slope bias.
+	 * @param tier PCF grid preset; `Low` keeps the bilinear 2x2 path.
+	 */
+	[[nodiscard]] float visibility(const glm::fvec3& world, float nDotL,
+			ShadowQualityTier tier) const noexcept;
+	/** @brief Selects the PCF tier written by @ref applyTo. */
+	void setQualityTier(ShadowQualityTier tier) noexcept { tier_ = tier; }
+	/// @brief Current PCF tier.
+	[[nodiscard]] ShadowQualityTier qualityTier() const noexcept { return tier_; }
 
 	/**
 	 * @brief Percentage-closer soft shadow visibility from a blocker search and variable PCF.
@@ -202,14 +245,15 @@ private:
 	DirectionalShadowMapDescription desc;
 	glm::mat4 viewProjection { 1.0f };
 	std::vector<float> depth;
+	ShadowQualityTier tier_ = ShadowQualityTier::Low;
 };
 
 /**
  * @brief One spot light's perspective shadow camera.
  *
  * The pass is the same `ShadowPass`; only the projection differs (a perspective cone instead of
- * an orthographic box). The forward shader samples this single map for the first spot light that
- * carries a valid cone, selected by `spotShadowParameters.w`.
+ * an orthographic box). `SpotShadowArray` packs up to four of these into a 2x2 atlas and the
+ * forward shader selects a slot by the light index stored in its parameters.
  */
 struct SpotShadowMapDescription {
 	std::uint16_t resolution = 1024;
@@ -222,6 +266,8 @@ struct SpotShadowMapDescription {
 	float farPlane = 40.0f;
 	float normalBias = 0.0015f;
 	float slopeBias = 0.003f;
+	/// @brief PCF tier used by the host when this spot map is configured.
+	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
 };
 
 class MH_LOTTE_API SpotShadowMap {
@@ -230,14 +276,68 @@ public:
 	void configure(const SpotShadowMapDescription& description);
 	[[nodiscard]] bool isValid() const noexcept { return valid_; }
 	[[nodiscard]] const glm::mat4& lightViewProjection() const noexcept { return viewProjection; }
-	/// @brief Writes this map's matrix and lookup constants into @p frame for @p lightIndex.
-	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+	/**
+	 * @brief Writes this map's matrix and lookup constants into @p frame for @p lightIndex.
+	 * @param frame Frame block to update.
+	 * @param lightIndex Index into the punctual-light block.
+	 * @param slot Spot-shadow array slot; `0` also fills the legacy single-spot fields.
+	 */
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex,
+			std::uint32_t slot = 0u) const noexcept;
 
 private:
 	SpotShadowMapDescription desc;
 	glm::mat4 viewProjection { 1.0f };
 	bool valid_ = false;
 };
+
+/// @brief Columns of the multi-spot shadow atlas (`SpotShadowAtlasRows * Columns == 4`).
+inline constexpr std::uint32_t SpotShadowAtlasColumns = 2;
+/// @brief Rows of the multi-spot shadow atlas.
+inline constexpr std::uint32_t SpotShadowAtlasRows = 2;
+
+/**
+ * @brief The tile of one spot shadow slot in the shared spot atlas.
+ * @param slot Spot shadow slot in `[0, MaxSpotShadowLights)`.
+ * @param tileSize Edge length of one square spot tile in pixels.
+ * @return The tile rectangle in top-left pixels; empty for an invalid slot.
+ */
+[[nodiscard]] MH_LOTTE_API PixelRect spotShadowAtlasTile(std::uint32_t slot,
+		std::uint16_t tileSize) noexcept;
+
+/** @brief Fixed-capacity spot shadow array sharing one 2x2 atlas and one sampler slot. */
+class MH_LOTTE_API SpotShadowArray {
+public:
+	SpotShadowArray() = default;
+	/**
+	 * @brief Configures one array slot.
+	 * @param slot Shadow slot in `[0, MaxSpotShadowLights)`.
+	 * @param lightIndex Index of the spot light in the punctual-light block.
+	 * @param description Spot camera description.
+	 * @return True when @p slot is in range; out-of-range slots are ignored.
+	 */
+	bool configure(std::uint32_t slot, std::uint32_t lightIndex,
+			const SpotShadowMapDescription& description);
+	/// @brief The map in @p slot, or null when out of range.
+	[[nodiscard]] const SpotShadowMap* map(std::uint32_t slot) const noexcept;
+	/// @brief Punctual-light index for @p slot, or 0 when out of range.
+	[[nodiscard]] std::uint32_t lightIndex(std::uint32_t slot) const noexcept;
+	/// @brief True when at least one slot is valid.
+	[[nodiscard]] bool isValid() const noexcept;
+	/// @brief Number of valid slots.
+	[[nodiscard]] std::uint32_t count() const noexcept;
+	/// @brief Writes every configured slot into @p frame's spot shadow arrays.
+	void applyTo(FrameUniforms& frame) const noexcept;
+
+private:
+	std::array<SpotShadowMap, MaxSpotShadowLights> maps_ {};
+	std::array<std::uint32_t, MaxSpotShadowLights> lightIndices_ {};
+	std::array<bool, MaxSpotShadowLights> valid_ {};
+};
+
+/** @brief Applies a quality tier's resolution and biases to a spot description. */
+MH_LOTTE_API void applyShadowTier(SpotShadowMapDescription& description,
+		ShadowQualityTier tier) noexcept;
 
 /**
  * @brief One point light's six-face cube shadow.
@@ -253,6 +353,8 @@ struct PointShadowMapDescription {
 	float nearPlane = 0.1f;
 	float normalBias = 0.0015f;
 	float slopeBias = 0.003f;
+	/// @brief PCF tier used by the host when this point map is configured.
+	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
 };
 
 /// @brief Number of faces of one point light's cube shadow (+X, -X, +Y, -Y, +Z, -Z).
@@ -300,8 +402,14 @@ public:
 	{
 		return viewProjections;
 	}
-	/// @brief Writes the six matrices and lookup constants into @p frame for @p lightIndex.
-	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex) const noexcept;
+	/**
+	 * @brief Writes the six matrices and lookup constants into @p frame for @p lightIndex.
+	 * @param frame Frame block to update.
+	 * @param lightIndex Index into the punctual-light block.
+	 * @param slot Point-atlas array slot; `0` also fills the legacy single-atlas fields.
+	 */
+	void applyTo(FrameUniforms& frame, std::uint32_t lightIndex,
+			std::uint32_t slot = 0u) const noexcept;
 
 private:
 	PointShadowMapDescription desc;
@@ -311,6 +419,63 @@ private:
 	};
 	bool valid_ = false;
 };
+
+/// @brief Point-light blocks in one multi-light face atlas (`2 x 2` blocks of six faces).
+inline constexpr std::uint32_t PointShadowArrayLightColumns = 2;
+/// @brief Rows of point-light blocks in the multi-light face atlas.
+inline constexpr std::uint32_t PointShadowArrayLightRows = 2;
+/// @brief Total atlas columns: `PointShadowAtlasColumns * PointShadowArrayLightColumns`.
+inline constexpr std::uint32_t PointShadowArrayColumns =
+	PointShadowAtlasColumns * PointShadowArrayLightColumns;
+/// @brief Total atlas rows: `PointShadowAtlasRows * PointShadowArrayLightRows`.
+inline constexpr std::uint32_t PointShadowArrayRows =
+	PointShadowAtlasRows * PointShadowArrayLightRows;
+static_assert(PointShadowArrayLightColumns * PointShadowArrayLightRows == MaxPointShadowLights,
+	      "the multi-point atlas must hold one 3x2 block per point shadow slot");
+
+/**
+ * @brief The tile of one point-shadow face in the multi-light atlas.
+ * @param lightSlot Point shadow slot in `[0, MaxPointShadowLights)`.
+ * @param face Face index in +X,-X,+Y,-Y,+Z,-Z order.
+ * @param tileSize Edge length of one square face tile in pixels.
+ * @return The tile rectangle in top-left pixels; empty for an invalid slot/face.
+ */
+[[nodiscard]] MH_LOTTE_API PixelRect pointShadowArrayAtlasTile(std::uint32_t lightSlot,
+		std::size_t face, std::uint16_t tileSize) noexcept;
+
+/** @brief Fixed-capacity point shadow array sharing one multi-light 6x4 face atlas. */
+class MH_LOTTE_API PointShadowArray {
+public:
+	PointShadowArray() = default;
+	/**
+	 * @brief Configures one array slot.
+	 * @param slot Shadow slot in `[0, MaxPointShadowLights)`.
+	 * @param lightIndex Index of the point light in the punctual-light block.
+	 * @param description Point camera description.
+	 * @return True when @p slot is in range; out-of-range slots are ignored.
+	 */
+	bool configure(std::uint32_t slot, std::uint32_t lightIndex,
+			const PointShadowMapDescription& description);
+	/// @brief The map in @p slot, or null when out of range.
+	[[nodiscard]] const PointShadowMap* map(std::uint32_t slot) const noexcept;
+	/// @brief Punctual-light index for @p slot, or 0 when out of range.
+	[[nodiscard]] std::uint32_t lightIndex(std::uint32_t slot) const noexcept;
+	/// @brief True when at least one slot is valid.
+	[[nodiscard]] bool isValid() const noexcept;
+	/// @brief Number of valid slots.
+	[[nodiscard]] std::uint32_t count() const noexcept;
+	/// @brief Writes every configured slot into @p frame's point shadow arrays.
+	void applyTo(FrameUniforms& frame) const noexcept;
+
+private:
+	std::array<PointShadowMap, MaxPointShadowLights> maps_ {};
+	std::array<std::uint32_t, MaxPointShadowLights> lightIndices_ {};
+	std::array<bool, MaxPointShadowLights> valid_ {};
+};
+
+/** @brief Applies a quality tier's resolution and biases to a point description. */
+MH_LOTTE_API void applyShadowTier(PointShadowMapDescription& description,
+		ShadowQualityTier tier) noexcept;
 
 /**
  *

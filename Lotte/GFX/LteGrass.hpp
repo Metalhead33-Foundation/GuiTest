@@ -738,6 +738,7 @@ public:
 	 * @param mesh,range Blade mesh and range to cast; the vote keeps every instance of a visible
 	 *        chunk in one list (the shadow has a single mesh, no LOD split).
 	 * @param options Wind time and base-colour texture; `pass` controls the depth load.
+	 * @param tile Optional atlas tile rectangle; null draws the whole target.
 	 * @throws std::logic_error When the pass, the scatter or the target is invalid.
 	 * @throws std::invalid_argument When the field exceeds the cull/binding capacity.
 	 */
@@ -745,7 +746,7 @@ public:
 			const glm::vec3& lightPosition, const FrameUniforms& frame,
 			const Material::SurfaceConstants& surface, const GrassScatterPass& scatter,
 			std::span<const GrassChunk> chunks, const MeshView& mesh, const MeshDrawRange& range,
-			const GrassDrawOptions& options = {});
+			const GrassDrawOptions& options = {}, const PixelRect* tile = nullptr);
 
 private:
 	struct Constants;
