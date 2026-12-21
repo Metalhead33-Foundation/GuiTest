@@ -554,3 +554,80 @@ TEST_CASE("ForwardPass object uniforms upload only when the model changes", "[fo
 	CHECK(createCount == createCountAfterSame);
 }
 
+
+TEST_CASE("SceneRenderAdapter records a SceneMorphNode through a morph pass",
+	"[scene][render][morph]")
+{
+	CommandBuffer commands;
+	Gfx::ResourceFactory factory(commands);
+	const auto resource = quadResource();
+	auto morphSet = std::make_shared<Gfx::MorphTargetSet>();
+	morphSet->setVertexCount(4);
+	Gfx::MorphTarget morphTarget;
+	morphTarget.positions = { glm::fvec3(0.1f, 0.0f, 0.0f), glm::fvec3(0.0f, 0.1f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 0.1f), glm::fvec3(0.1f, 0.1f, 0.0f) };
+	REQUIRE(morphSet->addTarget(morphTarget));
+	morphSet->setWeight(0, 0.75f);
+	auto node = std::make_shared<SceneMorphNode>(resource, nullptr, morphSet, "morph");
+
+	SceneGraph graph;
+	REQUIRE(graph.addChild(node));
+	updateScene(graph, SceneUpdateContext {});
+	const SceneDrawList draws = cullScene(graph, cameraLookingAtOrigin());
+	REQUIRE(draws.size() == 1u);
+	CHECK(draws.front().morphTargets == morphSet.get());
+
+	const Gfx::Pipeline pipeline = pipelineFor(resource->mesh->vertexLayout(),
+		"lambert_morph.vert", "lambert.frag");
+	Gfx::ForwardPass pass = Gfx::ForwardPass::createMorphed(factory, pipeline);
+	REQUIRE(pass.isValid());
+	REQUIRE(pass.morphing());
+	Gfx::RenderTargetDescription description;
+	description.width = 64;
+	description.height = 32;
+	const Gfx::RenderTarget target = Gfx::RenderTarget::create(factory, description);
+	REQUIRE(target.isValid());
+	SceneRenderCache cache;
+	SceneRenderAdapter adapter(factory, cache);
+	adapter.recordForward(pass, target, Gfx::FrameUniforms {}, draws);
+	const Gfx::UploadedMorphTargets* uploaded =
+		cache.acquireMorphTargets(factory, *morphSet);
+	REQUIRE(uploaded != nullptr);
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	bool morphUniform = false;
+	bool morphStorage = false;
+	for (const Kld::GfxOp& op : ops) {
+		if (op.opcode == Kld::Opcode::BindUniformBuffer && op.opt.opBindUniformBuffer.slot == 5u)
+			morphUniform = true;
+		if (op.opcode == Kld::Opcode::BindStorageBuffer && op.opt.opBindStorageBuffer.slot == 6u
+			&& op.opt.opBindStorageBuffer.buffer == uploaded->handle())
+			morphStorage = true;
+	}
+	CHECK(morphUniform);
+	CHECK(morphStorage);
+
+	Gfx::ShadowPass shadow = Gfx::ShadowPass::createMorphed(factory,
+		pipelineFor(resource->mesh->vertexLayout(), "shadow_morph.vert", "shadow.frag"));
+	REQUIRE(shadow.isValid());
+	REQUIRE(shadow.morphing());
+	Gfx::RenderTargetDescription shadowDescription;
+	shadowDescription.width = 32;
+	shadowDescription.height = 32;
+	shadowDescription.depth = true;
+	const Gfx::RenderTarget shadowTarget = Gfx::RenderTarget::create(factory, shadowDescription);
+	REQUIRE(shadowTarget.isValid());
+	adapter.recordShadow(shadow, shadowTarget, glm::mat4(1.0f), draws);
+	const std::vector<Kld::GfxOp> shadowOps = writeOps(commands);
+	bool shadowMorphUniform = false;
+	bool shadowMorphStorage = false;
+	for (const Kld::GfxOp& op : shadowOps) {
+		if (op.opcode == Kld::Opcode::BindUniformBuffer && op.opt.opBindUniformBuffer.slot == 5u)
+			shadowMorphUniform = true;
+		if (op.opcode == Kld::Opcode::BindStorageBuffer && op.opt.opBindStorageBuffer.slot == 6u
+			&& op.opt.opBindStorageBuffer.buffer == uploaded->handle())
+			shadowMorphStorage = true;
+	}
+	CHECK(shadowMorphUniform);
+	CHECK(shadowMorphStorage);
+}
+

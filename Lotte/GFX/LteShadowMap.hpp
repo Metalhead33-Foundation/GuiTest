@@ -581,6 +581,15 @@ public:
 	 */
 	static ShadowPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 			GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates a depth pass with morph-target bindings (`shadow_morph[_skinned].vert`).
+	 * @param factory Resource factory.
+	 * @param pipeline `shadow_morph.vert` or `shadow_morph_skinned.vert` + `shadow.frag`.
+	 * @param skinned True for the hard-skinned morph caster.
+	 * @param cache Optional pipeline cache.
+	 */
+	static ShadowPass createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
@@ -589,6 +598,13 @@ public:
 	}
 	/** @brief True when the pass was created through @ref createInstanced. */
 	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
+	/** @brief True when the pass was created through @ref createMorphed. */
+	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
+	/** @brief Selects the morph buffer for subsequent shadow draws, or null to clear. */
+	void setMorphTargets(const UploadedMorphTargets* targets);
+	/** @brief Clears the morph selection. */
+	void clearMorphTargets() noexcept { setMorphTargets(nullptr); }
+	[[nodiscard]] Kld::HandleId morphBuffer() const noexcept { return morphBuffer_; }
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -691,7 +707,7 @@ public:
 
 private:
 	static ShadowPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
-			bool instanced, GraphicsPipelineCache* cache);
+			bool instanced, bool morphing, GraphicsPipelineCache* cache);
 	void recordInternal(const RenderTarget& target, const glm::mat4& lightViewProjection,
 			const MeshView& mesh, const MeshDrawRange& range,
 			UploadedSkinPalette* palette, const RenderPassOptions& options,
@@ -715,6 +731,15 @@ private:
 	bool hasObject_ = false;
 	ObjectUniforms lastObject_ {};
 	void uploadObject(const ObjectUniforms& object);
+	void uploadMorphUniforms(const MorphUniforms& morph);
+	bool morphing_ = false;
+	Buffer morphUniformBuffer_;
+	std::shared_ptr<MorphUniforms> morphUniformData_;
+	MorphUniforms lastMorph_ {};
+	bool hasMorph_ = false;
+	Kld::HandleId morphBuffer_ = 0;
+	std::uint32_t morphBytes_ = 0;
+	Buffer morphFallback_;
 	glm::mat4 lastViewProjection_ { 1.0f };
 	glm::vec3 worldOrigin_ { 0.0f };
 	glm::vec3 lastWorldOrigin_ { 0.0f };

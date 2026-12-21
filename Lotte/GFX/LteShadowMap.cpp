@@ -559,10 +559,12 @@ void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) 
 struct ShadowPass::Layout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
-	Kld::UniformBufferBindingLayout uniformBuffers[2] {
+	Kld::UniformBufferBindingLayout uniformBuffers[3] {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(ShadowPass::ShadowUniforms)),
 										  Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 5, static_cast<std::uint32_t>(sizeof(MorphUniforms)),
 										  Kld::ShaderStage::Vertex }
 	};
 	Kld::StorageBufferBindingLayout palette {
@@ -576,6 +578,11 @@ struct ShadowPass::Layout {
 		1, static_cast<std::uint32_t>(sizeof(glm::fvec4) * InstanceTexels),
 		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
 	};
+	Kld::StorageBufferBindingLayout morph {
+		6, static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+		Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex
+	};
+	Kld::StorageBufferBindingLayout storageBuffers[2] {};
 	Kld::PipelineBindingLayout binding {};
 };
 
@@ -587,17 +594,23 @@ ShadowPass& ShadowPass::operator=(ShadowPass&&) noexcept = default;
 ShadowPass ShadowPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 			      GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, skinned, false, cache);
+	return build(factory, pipeline, skinned, false, false, cache);
 }
 
 ShadowPass ShadowPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 			      GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, false, true, cache);
+	return build(factory, pipeline, false, true, false, cache);
+}
+
+ShadowPass ShadowPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+		bool skinned, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, skinned, false, true, cache);
 }
 
 ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
-			bool instanced, GraphicsPipelineCache* cache)
+			bool instanced, bool morphing, GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ShadowPass: the pipeline has no shader binary");
@@ -607,18 +620,23 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
 	pass.instanced_ = instanced;
+	pass.morphing_ = morphing;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers;
-	layout->binding.uniformBufferCount = 2;
-	if (skinned) {
-		layout->binding.storageBuffers = &layout->palette;
-		layout->binding.storageBufferCount = 1;
-	} else if (instanced) {
-		layout->binding.storageBuffers = &layout->instances;
-		layout->binding.storageBufferCount = 1;
+	layout->binding.uniformBufferCount = morphing ? 3u : 2u;
+	std::uint32_t storageCount = 0;
+	if (skinned)
+		layout->storageBuffers[storageCount++] = layout->palette;
+	else if (instanced)
+		layout->storageBuffers[storageCount++] = layout->instances;
+	if (morphing)
+		layout->storageBuffers[storageCount++] = layout->morph;
+	if (storageCount > 0) {
+		layout->binding.storageBuffers = layout->storageBuffers;
+		layout->binding.storageBufferCount = storageCount;
 	}
 	factory.retain(layout);
 	if (cache != nullptr) {
@@ -634,12 +652,44 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
 	}
 	pass.uploadObject(ObjectUniforms {});
+	if (morphing) {
+		pass.morphFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)), Kld::BUFFER_USAGE_STORAGE);
+		pass.uploadMorphUniforms(MorphUniforms {});
+	}
 	return pass;
 }
 
 void ShadowPass::setObjectUniforms(const ObjectUniforms& object)
 {
 	uploadObject(object);
+}
+
+void ShadowPass::setMorphTargets(const UploadedMorphTargets* targets)
+{
+	if (!morphing_)
+		return;
+	if (targets == nullptr || !targets->isValid()) {
+		morphBuffer_ = 0;
+		morphBytes_ = 0;
+		uploadMorphUniforms(MorphUniforms {});
+		return;
+	}
+	morphBuffer_ = targets->handle();
+	morphBytes_ = targets->byteSize();
+	uploadMorphUniforms(targets->uniforms());
+}
+
+void ShadowPass::uploadMorphUniforms(const MorphUniforms& morph)
+{
+	if (hasMorph_ && std::memcmp(&morph, &lastMorph_, sizeof(MorphUniforms)) == 0)
+		return;
+	morphUniformData_ = std::make_shared<MorphUniforms>(morph);
+	morphUniformBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, morphUniformData_.get(), morphUniformData_);
+	lastMorph_ = morph;
+	hasMorph_ = true;
 }
 
 void ShadowPass::uploadObject(const ObjectUniforms& object)
@@ -767,6 +817,11 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 					{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
 											static_cast<std::uint32_t>(
 												sizeof(ObjectUniforms)) } } });
+	if (morphing_) {
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 5, morphUniformBuffer_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+	}
 	if (skinning_) {
 		const Kld::HandleId paletteBuffer = palette != nullptr
 			? palette->bufferHandle() : paletteFallback_.id();
@@ -780,6 +835,13 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 		// Slot 1 of set 3, the same binding the instanced forward pipeline declares; the bind
 		// carries the uploaded buffer's full byte size.
 		instances->recordBind(commands, 1);
+	}
+	if (morphing_) {
+		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
+		const std::uint32_t bytes = morphBuffer_ != 0 ? morphBytes_
+			: static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 6, buffer, 0, bytes, Kld::StorageAccess::ReadOnly } } });
 	}
 	if (instanced_) {
 		// `recordDrawInstanced` takes the count from `range.instanceCount`, validated above.

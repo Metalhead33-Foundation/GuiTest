@@ -243,8 +243,25 @@ context.endFrame();
 | `Asset/LteAssimpMesh.hpp` / `.cpp` | `aiMesh` to `MeshData`: positions/normals/tangents/bitangents/8 UV sets/4 colour sets, per-bone `mWeights` inverted into per-vertex influences with a four-influence cap and renormalisation, and quads fan-triangulated. The only mesh file that includes an Assimp header |
 | `GFX/LteMeshUpload.hpp` / `.cpp` | The last hop: `uploadMesh()` records the vertex and index buffer creations from a `MeshData` (payloads point at its bytes, so it outlives the commands), `UploadedMesh::view()` borrows the layout, `drawRangesOf()` turns submeshes into `MeshDrawRange`s |
 | `GFX/LteSkinPalette.hpp` / `.cpp` | The joint palette: `jointWorld * inverseBind` per joint, `UploadedSkinPalette` recording the SSBO (one `mat4` per joint), and `texels()` producing the `RGBA32F` fallback image (four texels per matrix; two for a dual quaternion) |
-| `GFX/LteMorphTarget.hpp` / `.cpp` | `MorphTarget`/`MorphTargetSet`: per-vertex position/normal/tangent deltas, clamped weights and the CPU weighted sum. The importer records glTF targets and default weights; the GPU delta buffer stays paired with the skinning palette rather than the vertex layout |
+| `GFX/LteMorphTarget.hpp` / `.cpp` | `MorphTarget`/`MorphTargetSet`: per-vertex position/normal/tangent deltas, clamped weights and the CPU weighted sum. The importer records glTF targets and default weights |
+| `GFX/LteMorphUpload.hpp` / `.cpp` | `UploadedMorphTargets`/`MorphUniforms`: one storage buffer with weight texels first and three `float4` delta texels per target/vertex (position, normal, tangent), weight-only updates, and the existing `MorphTargetSet` as the sole CPU model. Forward/shadow morph variants (`lambert_morph*.vert.hlsl`, `shadow_morph*.vert.hlsl`) read it at slot 6 of set 3 with uniform slot 5; base passes keep their original bindings |
 | `GFX/LteShadowMap.hpp` / `.cpp` | `DirectionalShadowMap`: an orthographic light camera, world-to-shadow coordinates, a bilinear-weighted 2x2 PCF tap, `visibilityPcss`/`visibilityVsm` soft-shadow references and normal/slope bias, plus `applyTo(FrameUniforms&)` / `applyTo(FrameUniforms&, cascade)`, which write the light matrices and the four lookup parameters into the forward frame block (an unconfigured map writes the "no map" flag); `SpotShadowMap`: one perspective spot camera using the same depth pass; `SpotShadowArray`: up to four spot maps sharing a 2x2 atlas (`SpotShadowAtlasColumns`/`Rows`, `spotShadowAtlasTile`) and the per-slot `FrameUniforms::spotShadowArrayParameters`/`spotShadowViewProjections`; `PointShadowMap`: six 90-degree face cameras (+X,-X,+Y,-Y,+Z,-Z) written into `FrameUniforms::pointViewProjection` with a light-indexed lookup block; `PointShadowArray`: up to four point maps in one 6x4 multi-light atlas (`PointShadowArrayColumns`/`Rows`, `pointShadowArrayAtlasTile`) and the per-slot `FrameUniforms::pointShadowArrayParameters`/`pointShadowViewProjections`; `ShadowQualityTier`/`ShadowTierSettings`/`shadowTierSettings`/`applyShadowTier` select 512/2x2, 1024/3x3 or 2048/5x5 PCF presets and `FrameUniforms::shadowQuality` carries the grid; `ShadowPass`: the depth-only pipeline + uniform (80 bytes with `worldOrigin`) + indexed draw into a target's depth image, the skinned palette overload using `shadow_skinned.vert.hlsl` (slot 0 of set 3), and the instanced sibling `ShadowPass::createInstanced` + `shadow_instanced.vert.hlsl` (slot 1 of set 3, shared `instance_common.hlsl`; `record` overloads validate `MeshDrawRange::instanceCount` against the uploaded `InstanceBuffer`). The forward fragment shader's transcription of the same lookups lives in `Shaders/shadow_visibility.hlsl`, and `[shadow][point]`, `[shadow][arrays]`, `[shadow][skinned]`, `[shadow][instanced]`, `[shadow][tiers]` pin the halves; camera-motion shadow stability is measured by `[shadow][stability]` (`docs/graphics/RENDERING_ROADMAP.md` §5.3) |
+
+### `Scene/` - backend-neutral scene graph and seams
+
+| Header | Contents |
+|---|---|
+| `Scene/LteSceneNode.hpp` / `.cpp` | Single-parent `SceneNode`/`SceneGroup`, double-precision `SceneTransform`/`SceneMatrixTransform`, `SceneSwitch`, `SceneLod` (`Gfx::LodChain`), `SceneLayer`, `SceneStaticMesh`, `SceneMorphNode` (`Gfx::MorphTargetSet`), `SceneInstancedMesh` (`Gfx::InstanceRecord`), `SceneCamera`, `SceneLight`, and `SceneGraph` with node lookup and the embedder physics seam |
+| `Scene/LteSceneTraversal.hpp` / `.cpp` | Typed `SceneVisitor`, update/bounds/cull visitors, `SceneCullSettings`, `SceneDrawList` sorting, `SceneDraw` (world, material, caster/receiver, morph target, instancing) and `updateScene`/`cullScene` helpers |
+| `Scene/LteScenePicking.hpp` / `.cpp` | `ScenePickVisitor`/`ScenePickResult` over `Elv::Util::Ray` and `SceneNode::worldBounds` with root-to-hit `nodePath` |
+| `Scene/LteSceneAnimation.hpp` / `.cpp` | `SceneAnimationTrack`/`SceneAnimation`/`SceneAnimationManager` for translation, rotation, scale, visibility and morph weights; notify times through `Asset::advanceAnimationNotifies` |
+| `Scene/LteSceneRender.hpp` / `.cpp` | `SceneRenderCache` (`UploadedMesh`, `InstanceBuffer`, `UploadedMorphTargets`, material bindings), `SceneRenderAdapter` (forward/shadow recording, `ObjectUniforms`, `FloatingOrigin`, morph weight updates), `collectSceneLights` into `FrameUniforms`/`PunctualLightBlock` |
+| `Scene/LteScenePaging.hpp` / `.cpp` | Deferred paging seam: `ScenePageProvider`/`ScenePageRequest`, `SceneProxy`, `ScenePageEntry`/`ScenePagedNode` (synchronous provider loading; async `GpuAssetStreamer` residency TODO) |
+| `Scene/LteSceneTerrain.hpp` / `.cpp` | Deferred terrain seam: `SceneTerrainTileKey`/`SceneTerrainTile`/`SceneTerrainNode` (tile metadata and bounds; height field/LOD/`TerrainMaterialPass` TODO) |
+| `Scene/LteSceneParticles.hpp` / `.cpp` | Deferred particle seam: `SceneParticleNode` wraps `Gfx::ParticlePool`/`ParticleSettings` and runs the existing CPU update (`ParticlesPass` binding TODO) |
+| `Scene/LteSceneManipulator.hpp` / `.cpp` | Deferred editor seam: `SceneManipulator`/`SceneTransformManipulator`/`SceneManipulatorDelta` (minimal transform gesture; ray projection/constraints/undo TODO) |
+| `Scene/LteSceneVolume.hpp` / `.cpp` | Deferred volume seam: `SceneVolumeSettings`/`SceneVolumeNode` (bounds/settings only; volume renderer TODO) |
+| `Scene/LteScenePhysics.hpp`, `Scene/LteSceneTypes.hpp`, `Scene/LteSceneResource.hpp` | Embedder `ScenePhysics` bridge, node/mask/update/pick vocabulary, shared mesh/material resources |
 
 ### `Gui/` and `GFX/` - geometry and draw vocabulary
 
@@ -538,11 +555,13 @@ box, a combo box and a dialog will all agree on typography without knowing what 
       hard skinning ships as `GFX/LteSkinPalette` (SSBO) plus the `lambert_skinned.vert` module and
       `Gfx::ForwardPass`'s palette binding/`record()` overload. `GltfMeshOptions` still carries
       instancing and animation keyframe playback as the next pieces, not a second mesh path.
-- [x] Morph (blend-shape) targets have a **seam, not a shader path**: glTF's
-      `primitives[].targets[]` and the weight vectors are recorded by the importer, and
-      `GFX/LteMorphTarget` owns the per-vertex deltas plus the CPU weighted sum. The GPU half
-      belongs with the skinning palette, as `docs/graphics/MATERIALS.md` §8.2 records, rather than
-      with the vertex layout itself.
+- [x] Morph (blend-shape) targets have **both the CPU seam and a shader path**: glTF's
+      `primitives[].targets[]` and the weight vectors are recorded by the importer,
+      `GFX/LteMorphTarget` owns the per-vertex deltas plus the CPU weighted sum, and
+      `GFX/LteMorphUpload` uploads a weight/delta storage buffer read by the
+      `lambert_morph`/`lambert_morph_skinned`/`shadow_morph` vertex variants. The base forward
+      and shadow modules keep their original layouts; `SceneMorphNode`/`MorphWeights` drive the
+      weights through the scene render adapter, as `docs/graphics/MATERIALS.md` §8.2 records.
 - [x] A GUI base hierarchy exists: `Renderable`, `Widget`, `TexturedWidget` and
       `RootNode`, plus the abstract `Theme`/`ThemeSkin`/`ThemeMetrics` contract.
       `TexturedWidget` selects its atlas rectangle from the state bitmask and is

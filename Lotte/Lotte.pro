@@ -46,6 +46,12 @@ SOURCES += \
     Scene/LteScenePicking.cpp \
     Scene/LteSceneAnimation.cpp \
     Scene/LteSceneRender.cpp \
+    Scene/LteScenePaging.cpp \
+    Scene/LteSceneTerrain.cpp \
+    Scene/LteSceneParticles.cpp \
+    Scene/LteSceneManipulator.cpp \
+    Scene/LteSceneVolume.cpp \
+    GFX/LteMorphUpload.cpp \
     GFX/LteDecalMeshPass.cpp \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
@@ -234,6 +240,12 @@ HEADERS += \
     Scene/LteScenePicking.hpp \
     Scene/LteSceneAnimation.hpp \
     Scene/LteSceneRender.hpp \
+    Scene/LteScenePaging.hpp \
+    Scene/LteSceneTerrain.hpp \
+    Scene/LteSceneParticles.hpp \
+    Scene/LteSceneManipulator.hpp \
+    Scene/LteSceneVolume.hpp \
+    GFX/LteMorphUpload.hpp \
     GFX/LteDecalMeshPass.hpp \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \

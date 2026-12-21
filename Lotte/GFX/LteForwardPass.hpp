@@ -79,6 +79,7 @@
  * | the camera and its backend-adapted projection | `Gfx::Camera` | a second view-projection |
  * | the mesh bindings and the indexed draw | `Gfx::recordBind` / `Gfx::recordDraw` (`GFX/LteMesh.hpp`) | a third copy of the stride and byte-offset arithmetic |
  * | the per-instance record and its upload | `InstanceRecord`, `instanceTexels`, `InstanceBuffer` (`GFX/LteInstancing.hpp`) | a second matrix-texel packing or a fatter instance struct |
+ * | morph target upload and weights | `MorphTargetSet`, `UploadedMorphTargets`, `MorphUniforms` (`GFX/LteMorphUpload.hpp`) | a second morph data model or weight format |
  * | the instanced draw | `recordDrawInstanced` (`GFX/LteMesh.hpp`), `MeshDrawRange::instanceCount` | a second draw op |
  * | the viewport rectangle | `ClipSpaceConventions::halRect` | a top-left/bottom-left conversion |
  * | pipelines, buffers and their payload lifetime | `Gfx::ResourceFactory`, `Gfx::Pipeline` | a second resource cache |
@@ -105,6 +106,7 @@
 #include <Lotte/GFX/LteCamera.hpp>
 #include <Lotte/GFX/LteInstancing.hpp>
 #include <Lotte/GFX/LteMesh.hpp>
+#include <Lotte/GFX/LteMorphUpload.hpp>
 #include <Lotte/GFX/LtePipeline.hpp>
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
@@ -515,6 +517,19 @@ public:
 	 */
 	static ForwardPass createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 									   GraphicsPipelineCache* cache = nullptr);
+	/**
+	 * @brief Creates a pass with the morph-target bindings (`lambert_morph[_skinned].vert`).
+	 * @param factory Resource factory that owns the buffers and pipeline.
+	 * @param pipeline `lambert_morph.vert` or `lambert_morph_skinned.vert` + `lambert.frag`.
+	 * @param skinned True for the hard-skinned morph vertex module.
+	 * @param cache Optional pipeline cache.
+	 *
+	 * The layout adds uniform slot 5 (`MorphUniforms`) and storage slot 6 (`morphTexels`) to the
+	 * base layout; a pass without `setMorphTargets` binds the pass-owned zero-target fallback,
+	 * which is identical to the non-morph vertex path.
+	 */
+	static ForwardPass createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+			bool skinned = false, GraphicsPipelineCache* cache = nullptr);
 
 	/** @brief True when the Kaldi pipeline exists. */
 	[[nodiscard]] bool isValid() const noexcept
@@ -564,6 +579,19 @@ public:
 	}
 	/** @brief True when the pass was created through @ref createInstanced. */
 	[[nodiscard]] bool instanced() const noexcept { return instanced_; }
+	/** @brief True when the pass was created through @ref createMorphed. */
+	[[nodiscard]] bool morphing() const noexcept { return morphing_; }
+	/**
+	 * @brief Selects the morph buffer bound by subsequent draws.
+	 * @param targets Uploaded morph targets, or null to bind the zero-target fallback.
+	 *
+	 * Only a pass created through @ref createMorphed has the slot-5/slot-6 bindings.
+	 */
+	void setMorphTargets(const UploadedMorphTargets* targets);
+	/** @brief Clears the morph target selection (zero-target fallback). */
+	void clearMorphTargets() noexcept { setMorphTargets(nullptr); }
+	[[nodiscard]] Kld::HandleId morphBuffer() const noexcept { return morphBuffer_; }
+	[[nodiscard]] const MorphUniforms& morphUniforms() const noexcept { return lastMorph_; }
 	/** @brief The per-instance storage buffer set through @ref setInstanceBuffer, or `0`. */
 	[[nodiscard]] Kld::HandleId instanceBuffer() const noexcept { return instanceBuffer_; }
 	/** @brief Number of instances in @ref instanceBuffer(). */
@@ -832,7 +860,7 @@ private:
 	struct Layout;
 	/// @brief Shared creation path; @p skinned and @p instanced select the storage layouts.
 	static ForwardPass build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
-							 bool instanced, GraphicsPipelineCache* cache);
+							 bool instanced, bool morphing, GraphicsPipelineCache* cache);
 	/// @brief Rebuilds the frame buffer when @p frame differs from the last upload.
 	void uploadFrame(const FrameUniforms& frame);
 	/// @brief Rebuilds the surface buffer when @p surface differs from the last upload.
@@ -843,6 +871,8 @@ private:
 	void uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
 	/// @brief Rebuilds the per-object transform/tint buffer when it changed.
 	void uploadObject(const ObjectUniforms& object);
+	/// @brief Rebuilds the morph descriptor buffer when it changed.
+	void uploadMorphUniforms(const MorphUniforms& morph);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
 	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
@@ -891,6 +921,15 @@ private:
 	std::shared_ptr<ObjectUniforms> objectData_;
 	bool hasObject_ = false;
 	ObjectUniforms lastObject_ {};
+	/// @brief Morph bindings (slot 5 uniform / slot 6 storage), created only for createMorphed.
+	bool morphing_ = false;
+	Buffer morphUniformBuffer_;
+	std::shared_ptr<MorphUniforms> morphUniformData_;
+	MorphUniforms lastMorph_ {};
+	bool hasMorph_ = false;
+	Kld::HandleId morphBuffer_ = 0;
+	std::uint32_t morphBytes_ = 0;
+	Buffer morphFallback_;
 	/// @brief Neutral fallbacks for the iridescence-thickness and anisotropy slots.
 	std::optional<Texture> halfGrayFallback_;
 	std::optional<Texture> anisotropyFallback_;

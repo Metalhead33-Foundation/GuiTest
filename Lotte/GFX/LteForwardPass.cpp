@@ -95,7 +95,7 @@ struct ForwardPass::Layout {
 	 * same slot into one binding whose stage mask is the union - so "vertex and fragment" is spelled
 	 * as two rows, not as a mask the vocabulary does not have.
 	 */
-	std::array<Kld::UniformBufferBindingLayout, 6> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 7> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 										  Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
@@ -108,6 +108,8 @@ struct ForwardPass::Layout {
 		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)),
 										  Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 5, static_cast<std::uint32_t>(sizeof(MorphUniforms)),
 										  Kld::ShaderStage::Vertex },
 	} };
 	/**
@@ -227,7 +229,7 @@ struct ForwardPass::Layout {
 	 * non-instanced pass an identity record fallback at slot 1, which costs one descriptor each
 	 * and no branch in the shader.
 	 */
-	std::array<Kld::StorageBufferBindingLayout, 6> storageBuffers { {
+	std::array<Kld::StorageBufferBindingLayout, 7> storageBuffers { {
 		Kld::StorageBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(glm::mat4)),
 										  Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 		// The per-instance records (`Gfx::instanceTexels`): `InstanceTexels` `float4`s per record,
@@ -253,6 +255,10 @@ struct ForwardPass::Layout {
 		Kld::StorageBufferBindingLayout { 5,
 			static_cast<std::uint32_t>(sizeof(glm::fvec4) * ForwardPassProbeLimit),
 			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Fragment },
+		// Morph target texels (`UploadedMorphTargets`): vertex stage, only in morph pipelines.
+		Kld::StorageBufferBindingLayout { 6,
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)),
+			Kld::StorageAccess::ReadOnly, Kld::ShaderStage::Vertex },
 	} };
 	/// @brief The layout the pipeline is created with.
 	Kld::PipelineBindingLayout binding {};
@@ -396,17 +402,23 @@ ForwardPass& ForwardPass::operator=(ForwardPass&&) noexcept = default;
 ForwardPass ForwardPass::create(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
 				GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, skinned, false, cache);
+	return build(factory, pipeline, skinned, false, false, cache);
 }
 
 ForwardPass ForwardPass::createInstanced(ResourceFactory& factory, const Pipeline& pipeline,
 									   GraphicsPipelineCache* cache)
 {
-	return build(factory, pipeline, false, true, cache);
+	return build(factory, pipeline, false, true, false, cache);
+}
+
+ForwardPass ForwardPass::createMorphed(ResourceFactory& factory, const Pipeline& pipeline,
+		bool skinned, GraphicsPipelineCache* cache)
+{
+	return build(factory, pipeline, skinned, false, true, cache);
 }
 
 ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipeline, bool skinned,
-								bool instanced, GraphicsPipelineCache* cache)
+								bool instanced, bool morphing, GraphicsPipelineCache* cache)
 {
 	if (pipeline.shaderBinaries().empty()) {
 		throw std::invalid_argument("ForwardPass: the pipeline has no shader binary");
@@ -417,6 +429,7 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	pass.pipeline_ = pipeline;
 	pass.skinning_ = skinned;
 	pass.instanced_ = instanced;
+	pass.morphing_ = morphing;
 
 	auto layout = std::make_shared<Layout>();
 	layout->binaries = pass.pipeline_.shaderDescriptors();
@@ -424,8 +437,7 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	// the pointer. The span inside still points at `pass.pipeline_`, which outlives submission.
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers.data();
-	layout->binding.uniformBufferCount =
-		static_cast<std::uint32_t>(layout->uniformBuffers.size());
+	layout->binding.uniformBufferCount = morphing ? 7u : 6u;
 	layout->binding.sampledTextures = layout->sampledTextures.data();
 	layout->binding.sampledTextureCount =
 		static_cast<std::uint32_t>(layout->sampledTextures.size());
@@ -434,8 +446,7 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	// The palette slot is harmless for an unskinned pass: a one-word fallback keeps the declared
 	// descriptor valid, and the vertex shader never selects it.
 	layout->binding.storageBuffers = layout->storageBuffers.data();
-	layout->binding.storageBufferCount =
-		static_cast<std::uint32_t>(layout->storageBuffers.size());
+	layout->binding.storageBufferCount = morphing ? 7u : 6u;
 	factory.retain(layout);
 
 	if (cache != nullptr) {
@@ -523,6 +534,11 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	pass.uploadLights(PunctualLightBlock {});
 	pass.uploadMaterialSurface(MaterialSurfaceUniforms {});
 	pass.uploadObject(ObjectUniforms {});
+	if (morphing) {
+		pass.morphFallback_ = factory.createBuffer(
+			static_cast<std::uint32_t>(sizeof(glm::fvec4)), Kld::BUFFER_USAGE_STORAGE);
+		pass.uploadMorphUniforms(MorphUniforms {});
+	}
 	return pass;
 }
 
@@ -579,6 +595,33 @@ void ForwardPass::uploadObject(const ObjectUniforms& object)
 		Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
 	lastObject_ = object;
 	hasObject_ = true;
+}
+
+void ForwardPass::setMorphTargets(const UploadedMorphTargets* targets)
+{
+	if (!morphing_)
+		return;
+	if (targets == nullptr || !targets->isValid()) {
+		morphBuffer_ = 0;
+		morphBytes_ = 0;
+		uploadMorphUniforms(MorphUniforms {});
+		return;
+	}
+	morphBuffer_ = targets->handle();
+	morphBytes_ = targets->byteSize();
+	uploadMorphUniforms(targets->uniforms());
+}
+
+void ForwardPass::uploadMorphUniforms(const MorphUniforms& morph)
+{
+	if (hasMorph_ && std::memcmp(&morph, &lastMorph_, sizeof(MorphUniforms)) == 0)
+		return;
+	morphUniformData_ = std::make_shared<MorphUniforms>(morph);
+	morphUniformBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(MorphUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, morphUniformData_.get(), morphUniformData_);
+	lastMorph_ = morph;
+	hasMorph_ = true;
 }
 
 void ForwardPass::uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
@@ -969,6 +1012,11 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
 			static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
+	if (morphing_) {
+		commands.push({ Kld::Opcode::BindUniformBuffer,
+			{ .opBindUniformBuffer = { 5, morphUniformBuffer_.id(), 0,
+				static_cast<std::uint32_t>(sizeof(MorphUniforms)) } } });
+	}
 	if (palette != nullptr) {
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 						{ .opBindStorageBuffer = { 0, palette->bufferHandle(), 0,
@@ -1014,6 +1062,13 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 															   : static_cast<std::uint32_t>(
 																	 sizeof(glm::fvec4) * ForwardPassProbeLimit),
 												Kld::StorageAccess::ReadOnly } } });
+	if (morphing_) {
+		const Kld::HandleId buffer = morphBuffer_ != 0 ? morphBuffer_ : morphFallback_.id();
+		const std::uint32_t bytes = morphBuffer_ != 0 ? morphBytes_
+			: static_cast<std::uint32_t>(sizeof(glm::fvec4));
+		commands.push({ Kld::Opcode::BindStorageBuffer,
+			{ .opBindStorageBuffer = { 6, buffer, 0, bytes, Kld::StorageAccess::ReadOnly } } });
+	}
 	if (instanced_) {
 		// `recordDrawInstanced` takes the count from `range.instanceCount`, validated above.
 		recordDrawInstanced(commands, mesh, range, 0);

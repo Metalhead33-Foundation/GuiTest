@@ -494,6 +494,7 @@ SOURCES += \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
     tests/graphics/SceneGraphTests.cpp \
+    tests/graphics/SceneSeamsTests.cpp \
     tests/graphics/RendererGeometryTests.cpp \
     tests/EngineServicesTests.cpp \
     tests/EngineRuntimeTests.cpp \

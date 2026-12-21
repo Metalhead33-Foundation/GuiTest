@@ -380,6 +380,8 @@ void SceneCullVisitor::emit(SceneStaticMesh& node)
 		draw.distance = distanceTo(node);
 		draw.castsShadow = node.castsShadow();
 		draw.receivesShadow = node.receivesShadow();
+		if (const auto* morph = dynamic_cast<const SceneMorphNode*>(&node))
+			draw.morphTargets = morph->morphTargets().get();
 		draws_.push_back(std::move(draw));
 	}
 }

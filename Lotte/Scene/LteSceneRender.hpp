@@ -81,6 +81,9 @@ public:
 	/** @brief Returns (and uploads when the instance revision changed) the GPU instance buffer. */
 	[[nodiscard]] const Gfx::InstanceBuffer* acquireInstances(Gfx::ResourceFactory& factory,
 			const SceneInstancedMesh& node);
+	/** @brief Returns (and uploads on first use) the GPU morph-target buffer for @p set. */
+	[[nodiscard]] const Gfx::UploadedMorphTargets* acquireMorphTargets(
+			Gfx::ResourceFactory& factory, const Gfx::MorphTargetSet& set);
 
 	/** @brief Stores the texture/sampler binding for @p material. */
 	void setMaterialBinding(const SceneMaterial* material, Gfx::MaterialTextureHandles textures,
@@ -97,6 +100,7 @@ private:
 	};
 	std::unordered_map<const SceneMeshResource*, std::unique_ptr<Gfx::UploadedMesh>> meshes_;
 	std::unordered_map<const SceneInstancedMesh*, InstanceEntry> instances_;
+	std::unordered_map<const Gfx::MorphTargetSet*, Gfx::UploadedMorphTargets> morphs_;
 	std::unordered_map<const SceneMaterial*, SceneMaterialBinding> materials_;
 };
 

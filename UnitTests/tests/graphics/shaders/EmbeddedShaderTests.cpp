@@ -60,8 +60,12 @@ constexpr RequiredModule requiredModules[] = {
 	{ "lambert.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "lambert_instanced.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph.vert", Kld::ShaderStage::Vertex },
+	{ "lambert_morph_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "lambert.frag", Kld::ShaderStage::Fragment },
 	{ "shadow.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph.vert", Kld::ShaderStage::Vertex },
+	{ "shadow_morph_skinned.vert", Kld::ShaderStage::Vertex },
 	{ "shadow.frag", Kld::ShaderStage::Fragment },
 	// The framebuffer effects: every fullscreen post pass is a compute stage.
 	{ "grade.composite", Kld::ShaderStage::Compute },

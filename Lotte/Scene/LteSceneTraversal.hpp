@@ -128,6 +128,8 @@ struct SceneDraw {
 	bool instanced = false;
 	bool castsShadow = true;
 	bool receivesShadow = true;
+	/// @brief Morph targets for a morphed mesh draw, or null for the base vertex path.
+	const Gfx::MorphTargetSet* morphTargets = nullptr;
 };
 
 using SceneDrawList = std::vector<SceneDraw>;

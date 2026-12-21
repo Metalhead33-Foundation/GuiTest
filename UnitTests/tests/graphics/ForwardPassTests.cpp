@@ -1078,3 +1078,68 @@ TEST_CASE("Material samplers resolve per binding into the 16 forward sampler cha
 	CHECK(bound[0] != 0);
 	CHECK(bound[6] != 0);
 }
+
+TEST_CASE("A morphing forward pass declares and binds the morph target blocks",
+	"[forwardpass][morph]")
+{
+	CommandBuffer commands;
+	ResourceFactory factory(commands);
+	const VertexLayout layout = quadLayout();
+	const Lotte::Gfx::EmbeddedShader& vertex =
+		Lotte::Gfx::embeddedShader("lambert_morph.vert");
+	const Lotte::Gfx::EmbeddedShader& fragment = Lotte::Gfx::embeddedShader("lambert.frag");
+	const Pipeline pipeline({ ShaderBinary(vertex.stage, vertex.wordSpan()),
+		ShaderBinary(fragment.stage, fragment.wordSpan()) },
+		layout.attributes(), layout.stride());
+	ForwardPass pass = ForwardPass::createMorphed(factory, pipeline);
+	REQUIRE(pass.isValid());
+	CHECK(pass.morphing());
+
+	const std::vector<Kld::GfxOp> createOps = writeOps(commands);
+	const std::size_t create = findOp(createOps, Kld::Opcode::CreatePipeline);
+	REQUIRE(create < createOps.size());
+	const Kld::OpCreatePipeline& op = createOps[create].opt.opCreatePipeline;
+	REQUIRE(op.bindingLayout != nullptr);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 7u);
+	CHECK(op.bindingLayout->uniformBuffers[6].slot == 5u);
+	CHECK(op.bindingLayout->uniformBuffers[6].size
+		  == sizeof(Lotte::Gfx::MorphUniforms));
+	CHECK(op.bindingLayout->uniformBuffers[6].stages == Kld::ShaderStage::Vertex);
+	REQUIRE(op.bindingLayout->storageBufferCount == 7u);
+	CHECK(op.bindingLayout->storageBuffers[6].slot == 6u);
+	CHECK(op.bindingLayout->storageBuffers[6].stages == Kld::ShaderStage::Vertex);
+
+	MorphTargetSet morphSet;
+	morphSet.setVertexCount(4);
+	MorphTarget morphTarget;
+	morphTarget.positions = { glm::fvec3(0.1f, 0.0f, 0.0f), glm::fvec3(0.0f, 0.1f, 0.0f),
+		glm::fvec3(0.0f, 0.0f, 0.1f), glm::fvec3(0.1f, 0.1f, 0.0f) };
+	REQUIRE(morphSet.addTarget(morphTarget));
+	morphSet.setWeight(0, 0.5f);
+	UploadedMorphTargets uploadedMorph = UploadedMorphTargets::create(factory, morphSet);
+	REQUIRE(uploadedMorph.isValid());
+	pass.setMorphTargets(&uploadedMorph);
+
+	const MeshData mesh = quad();
+	const UploadedMesh uploaded = uploadMesh(commands, mesh);
+	const std::vector<MeshDrawRange> ranges = drawRangesOf(mesh);
+	const RenderTarget target = smallTarget(factory);
+	pass.record(target, frameFromPlusZ(), Lotte::Material::SurfaceConstants {},
+		uploaded.view(mesh), ranges.front());
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
+	bool morphUniform = false;
+	bool morphStorage = false;
+	for (const Kld::GfxOp& recorded : ops) {
+		if (recorded.opcode == Kld::Opcode::BindUniformBuffer
+			&& recorded.opt.opBindUniformBuffer.slot == 5u
+			&& recorded.opt.opBindUniformBuffer.size == sizeof(Lotte::Gfx::MorphUniforms))
+			morphUniform = true;
+		if (recorded.opcode == Kld::Opcode::BindStorageBuffer
+			&& recorded.opt.opBindStorageBuffer.slot == 6u
+			&& recorded.opt.opBindStorageBuffer.buffer == uploadedMorph.handle())
+			morphStorage = true;
+	}
+	CHECK(morphUniform);
+	CHECK(morphStorage);
+	CHECK(pass.morphBuffer() == uploadedMorph.handle());
+}

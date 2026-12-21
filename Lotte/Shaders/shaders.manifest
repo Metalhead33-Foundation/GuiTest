@@ -29,10 +29,14 @@ grade.composite     hlsl      compute    main   grading.comp.hlsl
 lambert.vert        hlsl      vertex     main   lambert.vert.hlsl
 lambert_skinned.vert hlsl     vertex     main   lambert_skinned.vert.hlsl
 lambert_instanced.vert hlsl   vertex     main   lambert_instanced.vert.hlsl
+lambert_morph.vert  hlsl      vertex     main   lambert_morph.vert.hlsl
+lambert_morph_skinned.vert hlsl vertex    main   lambert_morph_skinned.vert.hlsl
 lambert.frag        hlsl      fragment   main   lambert.frag.hlsl
 shadow.vert         hlsl      vertex     main   shadow.vert.hlsl
 shadow_skinned.vert hlsl      vertex     main   shadow_skinned.vert.hlsl
 shadow_instanced.vert hlsl    vertex     main   shadow_instanced.vert.hlsl
+shadow_morph.vert   hlsl      vertex     main   shadow_morph.vert.hlsl
+shadow_morph_skinned.vert hlsl vertex    main   shadow_morph_skinned.vert.hlsl
 shadow.frag         hlsl      fragment   main   shadow.frag.hlsl
 outline.frag        hlsl      fragment   main   outline.frag.hlsl
 outline.comp        hlsl      compute    main   outline.comp.hlsl

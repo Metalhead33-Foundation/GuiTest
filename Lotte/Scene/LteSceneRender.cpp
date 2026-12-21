@@ -1,5 +1,6 @@
 #include <Lotte/Scene/LteSceneRender.hpp>
 #include <algorithm>
+#include <stdexcept>
 
 namespace Lotte {
 namespace Scene {
@@ -129,6 +130,21 @@ const Gfx::InstanceBuffer* SceneRenderCache::acquireInstances(Gfx::ResourceFacto
 	return entry.buffer && entry.buffer->isValid() ? entry.buffer.get() : nullptr;
 }
 
+const Gfx::UploadedMorphTargets* SceneRenderCache::acquireMorphTargets(
+		Gfx::ResourceFactory& factory, const Gfx::MorphTargetSet& set)
+{
+	if (set.targetCount() == 0u || set.vertexCount() == 0u)
+		return nullptr;
+	const auto found = morphs_.find(&set);
+	if (found != morphs_.end())
+		return found->second.isValid() ? &found->second : nullptr;
+	auto uploaded = Gfx::UploadedMorphTargets::create(factory, set);
+	if (!uploaded.isValid())
+		return nullptr;
+	auto [inserted, ok] = morphs_.emplace(&set, std::move(uploaded));
+	return ok && inserted->second.isValid() ? &inserted->second : nullptr;
+}
+
 void SceneRenderCache::setMaterialBinding(const SceneMaterial* material,
 		Gfx::MaterialTextureHandles textures, Gfx::MaterialSamplerDescriptions samplers)
 {
@@ -149,6 +165,7 @@ void SceneRenderCache::clear() noexcept
 {
 	meshes_.clear();
 	instances_.clear();
+	morphs_.clear();
 	materials_.clear();
 }
 
@@ -194,6 +211,21 @@ void SceneRenderAdapter::recordForward(Gfx::ForwardPass& pass, const Gfx::Render
 		Gfx::ObjectUniforms object;
 		object.model = objectModel(draw.world, origin_);
 		pass.setObjectUniforms(object);
+		if (draw.morphTargets != nullptr) {
+			if (!pass.morphing())
+				throw std::logic_error(
+					"SceneRenderAdapter: morph draw requires a morphing ForwardPass");
+			const Gfx::UploadedMorphTargets* morph =
+				cache_.acquireMorphTargets(*factory_, *draw.morphTargets);
+			if (morph == nullptr) {
+				pass.clearMorphTargets();
+			} else {
+				morph->recordUpdateWeights(factory_->commands(), *draw.morphTargets);
+				pass.setMorphTargets(morph);
+			}
+		} else if (pass.morphing()) {
+			pass.clearMorphTargets();
+		}
 		pass.setMaterialSurface(Gfx::materialSurfaceUniforms(description));
 		stateCache_.record(factory_->commands(), description.state, frontFace);
 		pass.record(target, frame, surfaceConstantsFor(description),
@@ -237,6 +269,21 @@ void SceneRenderAdapter::recordShadow(Gfx::ShadowPass& pass, const Gfx::RenderTa
 			Gfx::ObjectUniforms object;
 			object.model = objectModel(draw.world, origin_);
 			pass.setObjectUniforms(object);
+			if (draw.morphTargets != nullptr) {
+				if (!pass.morphing())
+					throw std::logic_error(
+						"SceneRenderAdapter: morph caster requires a morphing ShadowPass");
+				const Gfx::UploadedMorphTargets* morph =
+					cache_.acquireMorphTargets(*factory_, *draw.morphTargets);
+				if (morph == nullptr) {
+					pass.clearMorphTargets();
+				} else {
+					morph->recordUpdateWeights(factory_->commands(), *draw.morphTargets);
+					pass.setMorphTargets(morph);
+				}
+			} else if (pass.morphing()) {
+				pass.clearMorphTargets();
+			}
 			pass.record(target, lightViewProjection, uploaded->view(*draw.mesh->mesh), range,
 				options);
 		}

@@ -874,7 +874,7 @@ sampler count) and the channel table (`GltfAnimationClip`: target node, translat
 scale path, interpolation mode, input/output accessor indices). The keyframe bytes stay in the
 asset buffers, because external `.bin` payloads are attached after JSON import. The Sandbox
 reads those accessors, loops node TRS clips and `KHR_animation_pointer` `baseColorFactor`
-channels, and uploads updated baked vertex ranges; skin keyframes and morph weights are still
+channels, and uploads updated baked vertex ranges; skin keyframes are still
 deferred, so the plan below keeps the boundary honest:
 
 - **Hard skinning only.** Four influences per vertex, weights normalised at import. Soft
@@ -924,9 +924,9 @@ deferred, so the plan below keeps the boundary honest:
   `Gfx::ForwardPass` declares the palette at slot 0 of set 3 and its skinned `record()` overload
   calls `recordUpdate()` before every draw. The Sandbox plays node TRS and material base-colour
   pointer clips by refreshing baked world-space vertex ranges (`UploadedMesh::recordVertexUpdate`)
-  and the material surface; a skin-keyframe playback layer, a texture-fallback shader variant and
-  morph-weight evaluation remain the next pieces. This is a pipeline variant decision, not a
-  missing mesh path.
+  and the material surface; morph weights now have the `UploadedMorphTargets`/morph vertex path
+  above, while a skin-keyframe playback layer and a texture-fallback shader variant remain the
+  next pieces. This is a pipeline variant decision, not a missing mesh path.
 
 A real rigged asset (73 nodes, one skin, **66 joints**, an inverse-bind-matrix accessor,
 `JOINTS_0`/`WEIGHTS_0` streams and no animation) imports today with every one of those
@@ -985,23 +985,27 @@ no longer absent: `Kld::VertexStepMode::Instance` puts an attribute on the per-i
 `VertexLayoutBuilder::withInstance` builds one. Each remaining item is a change to one small
 layer, not a redesign.
 
-### 8.2 Morph targets: the seam landed, the shader path is deferred
+### 8.2 Morph targets: CPU seam and shader path
 
-Morph (blend-shape) animation - a face whose nose, jaw and chin follow sliders - is a feature
-this engine intends to support. glTF expresses it as `primitives[].targets[]` (an array of
-attribute deltas) plus `mesh.weights` and per-node `weights`; the importer now records all three in
-`GltfMorphTarget`/`GltfMesh::weights`, and `Gfx::MorphTargetSet` owns the deltas, the clamped weights
-and the CPU weighted sum. The plan for the GPU half is unchanged:
+Morph (blend-shape) animation - a face whose nose, jaw and chin follow sliders - is supported
+without a second mesh type. glTF expresses it as `primitives[].targets[]` (an array of attribute
+deltas) plus `mesh.weights` and per-node `weights`; the importer records all three in
+`GltfMorphTarget`/`GltfMesh::weights`, and `Gfx::MorphTargetSet` owns the deltas, clamped weights
+and CPU weighted sum.
 
-- **A target is a channel, not a struct.** A morph target is per-vertex *deltas* for the
-  channels it touches, so it is the same channel vocabulary as §8.1 with an index: the
-  builder grows an optional second attribute array per target, and the shader blends by
-  weight in the vertex stage.
-- **Weights are uniform data, not vertex data.** A handful of scalars per mesh, uploaded like
-  the joint palette, which is why morph targets and skinning should land together: both are
-  "per-mesh parameters the vertex shader reads from a buffer".
-- **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`;
-  there is no new asset concept, only the existing weight vector.
+- **A target is per-vertex deltas, not a struct.** `Gfx::UploadedMorphTargets` packs weights first,
+  then three `float4` texels (position, normal, tangent) per target/vertex into one storage
+  buffer. Weight-only updates rewrite the prefix without re-uploading deltas.
+- **Weights are uniform data, not vertex data.** A per-draw `MorphUniforms` block carries
+  target/vertex counts and the delta offset; the morph buffer and block are slot 6/slot 5 of the
+  morph vertex variants (`lambert_morph`, `lambert_morph_skinned`, `shadow_morph`,
+  `shadow_morph_skinned`). Existing base pipelines keep their original layouts.
+- **Order.** Morph deltas are applied in local space before skinning and before `ObjectUniforms`;
+  zero weights skip reads and bounds checks keep invalid indices inert.
+- **A slider is a UI concept.** The face-slider use case is `Gui` driving `mesh.weights`; there is
+  no new asset concept, only the existing weight vector. `SceneMorphNode`/`MorphWeights` and the
+  scene render adapter connect the scene weights to the upload; instanced and motion-vector
+  previous-weight support remain future extensions.
 
 ### 8.3 The mesh pipeline: three inputs, one type, one file
 
