@@ -41,6 +41,11 @@ SOURCES += \
     Asset/LteAssimpMaterial.cpp \
     Asset/LteAssimpMesh.cpp \
     Asset/LteAnimationMetadata.cpp \
+    Scene/LteSceneNode.cpp \
+    Scene/LteSceneTraversal.cpp \
+    Scene/LteScenePicking.cpp \
+    Scene/LteSceneAnimation.cpp \
+    Scene/LteSceneRender.cpp \
     GFX/LteDecalMeshPass.cpp \
     GFX/LtePortalConsumer.cpp \
     GFX/LteTessellationPass.cpp \
@@ -221,6 +226,14 @@ HEADERS += \
     Asset/LteAssimpMaterial.hpp \
     Asset/LteAssimpMesh.hpp \
     Asset/LteAnimationMetadata.hpp \
+    Scene/LteSceneTypes.hpp \
+    Scene/LteScenePhysics.hpp \
+    Scene/LteSceneResource.hpp \
+    Scene/LteSceneNode.hpp \
+    Scene/LteSceneTraversal.hpp \
+    Scene/LteScenePicking.hpp \
+    Scene/LteSceneAnimation.hpp \
+    Scene/LteSceneRender.hpp \
     GFX/LteDecalMeshPass.hpp \
     GFX/LtePortalConsumer.hpp \
     GFX/LteTessellationPass.hpp \

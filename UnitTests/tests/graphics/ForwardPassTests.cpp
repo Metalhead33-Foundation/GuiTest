@@ -207,7 +207,7 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 	// The frame block is declared for both stages (two rows, one slot), the surface block only for
 	// the fragment stage - which is what the shaders read.
 	REQUIRE(op.bindingLayout != nullptr);
-	REQUIRE(op.bindingLayout->uniformBufferCount == 5);
+	REQUIRE(op.bindingLayout->uniformBufferCount == 6);
 	CHECK(op.bindingLayout->uniformBuffers[0].slot == 0);
 	CHECK(op.bindingLayout->uniformBuffers[0].size == sizeof(FrameUniforms));
 	CHECK(op.bindingLayout->uniformBuffers[0].stages == Kld::ShaderStage::Vertex);
@@ -224,6 +224,9 @@ TEST_CASE("A forward pass records its pipeline and its two uniform blocks", "[fo
 		  == sizeof(Lotte::Gfx::MaterialSurfaceUniforms));
 	CHECK(sizeof(Lotte::Gfx::MaterialSurfaceUniforms) == 880u);
 	CHECK(op.bindingLayout->uniformBuffers[4].stages == Kld::ShaderStage::Fragment);
+	CHECK(op.bindingLayout->uniformBuffers[5].slot == 4);
+	CHECK(op.bindingLayout->uniformBuffers[5].size == sizeof(Lotte::Gfx::ObjectUniforms));
+	CHECK(op.bindingLayout->uniformBuffers[5].stages == Kld::ShaderStage::Vertex);
 
 	// The shadow map: one 2D texture unit and one sampler, both read by the fragment stage. They are
 	// declared once, unconditionally, and `shadowParameters.x` gates the fetch.
@@ -404,6 +407,7 @@ TEST_CASE("A forward pass records the documented sequence", "[forwardpass][lotte
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
 		Kld::Opcode::BindTexture,
+		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,
 		Kld::Opcode::BindUniformBuffer,

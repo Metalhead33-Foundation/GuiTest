@@ -4,6 +4,7 @@
 #include <Lotte/GFX/LtePipelineCache.hpp>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -94,7 +95,7 @@ struct ForwardPass::Layout {
 	 * same slot into one binding whose stage mask is the union - so "vertex and fragment" is spelled
 	 * as two rows, not as a mask the vocabulary does not have.
 	 */
-	std::array<Kld::UniformBufferBindingLayout, 5> uniformBuffers { {
+	std::array<Kld::UniformBufferBindingLayout, 6> uniformBuffers { {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
 										  Kld::ShaderStage::Vertex },
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(FrameUniforms)),
@@ -106,6 +107,8 @@ struct ForwardPass::Layout {
 										  Kld::ShaderStage::Fragment },
 		Kld::UniformBufferBindingLayout { 3, static_cast<std::uint32_t>(sizeof(MaterialSurfaceUniforms)),
 										  Kld::ShaderStage::Fragment },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+										  Kld::ShaderStage::Vertex },
 	} };
 	/**
 	 * @brief The shadow map's texture unit and its sampler, both read by the fragment stage.
@@ -519,6 +522,7 @@ ForwardPass ForwardPass::build(ResourceFactory& factory, const Pipeline& pipelin
 	// scene), and it gives every draw a valid `b2` binding.
 	pass.uploadLights(PunctualLightBlock {});
 	pass.uploadMaterialSurface(MaterialSurfaceUniforms {});
+	pass.uploadObject(ObjectUniforms {});
 	return pass;
 }
 
@@ -557,6 +561,24 @@ void ForwardPass::setLights(const PunctualLightBlock& lights)
 void ForwardPass::setMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
 {
 	uploadMaterialSurface(materialSurface);
+}
+
+void ForwardPass::setObjectUniforms(const ObjectUniforms& object)
+{
+	uploadObject(object);
+}
+
+void ForwardPass::uploadObject(const ObjectUniforms& object)
+{
+	if (hasObject_
+	    && std::memcmp(&object, &lastObject_, sizeof(ObjectUniforms)) == 0)
+		return;
+	objectData_ = std::make_shared<ObjectUniforms>(object);
+	objectBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
+	lastObject_ = object;
+	hasObject_ = true;
 }
 
 void ForwardPass::uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface)
@@ -944,6 +966,9 @@ void ForwardPass::recordDraw(const RenderTarget& target, const FrameUniforms& fr
 					{ .opBindUniformBuffer = { 3, materialSurfaceBuffer_.id(), 0,
 									   static_cast<std::uint32_t>(
 										   sizeof(MaterialSurfaceUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+		{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
+			static_cast<std::uint32_t>(sizeof(ObjectUniforms)) } } });
 	if (palette != nullptr) {
 		commands.push({ Kld::Opcode::BindStorageBuffer,
 						{ .opBindStorageBuffer = { 0, palette->bufferHandle(), 0,

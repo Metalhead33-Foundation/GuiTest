@@ -1,8 +1,8 @@
 // The instanced sibling of `lambert.vert.hlsl` (`docs/graphics/RENDERING_ROADMAP.md` §5.8).
 //
-// `lambert.vert.hlsl` draws world-space geometry because the caller bakes each node's transform
-// into the vertex buffer. An instanced draw cannot do that: one vertex buffer is drawn many
-// times, so the object-to-world matrix has to arrive per instance. It reads the
+// `lambert.vert.hlsl` draws local geometry through the per-object `ObjectUniforms` matrix. An
+// instanced draw adds one matrix per instance on top of that: one vertex buffer is drawn many
+// times, so each instance has its own object-to-world transform. It reads the
 // `Gfx::InstanceRecord` texel form (`Gfx::instanceTexels`, `GFX/LteInstancing.hpp`) from the
 // storage buffer the forward pass declares at slot 1 of set 3, through `instance_common.hlsl`
 // (shared with `shadow_instanced.vert.hlsl`): four `float4` columns of the model matrix followed
@@ -12,9 +12,16 @@
 // than its plain 3x3 part, so a non-uniform scale transforms them correctly without a second
 // record: the cofactor's columns are the three cross products of the basis columns, and for a
 // rotation with uniform scale it is that rotation times the squared scale - which normalises back
-// to the same direction. The floating origin is added after the instance transform, exactly as
-// `lambert_skinned.vert.hlsl` adds it after the palette.
+// to the same direction. The object uniform composes as `objectModel * instance.model`; its
+// identity default leaves existing world-space instance batches unchanged. The floating origin
+// is added after the instance transform, exactly as `lambert_skinned.vert.hlsl` adds it after the
+// palette.
 #include "instance_common.hlsl"
+
+[[vk::binding(4, 2)]] cbuffer ObjectConstants : register(b4) {
+    column_major float4x4 objectModel;
+    float4 objectTint;
+};
 
 [[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
@@ -69,8 +76,8 @@ struct VsOutput {
 VsOutput main(VsInput input, uint instanceId : SV_InstanceID) {
     VsOutput output;
     const InstanceTransform instance = instanceRecord(instanceId);
-    const float4x4 model = instance.model;
-    const float4 tint = instance.tint;
+    const float4x4 model = mul(objectModel, instance.model);
+    const float4 tint = instance.tint * objectTint;
     // The cofactor of the upper 3x3: `cross(b, c)`, `cross(c, a)`, `cross(a, b)`.
     const float3 axisX = model[0].xyz;
     const float3 axisY = model[1].xyz;

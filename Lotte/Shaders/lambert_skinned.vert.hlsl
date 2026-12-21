@@ -12,6 +12,10 @@
 // matrix, and the world position answers the fragment shader's view vector.
 
 [[vk::binding(0, 3)]] StructuredBuffer<float4> skinColumns : register(t0);
+[[vk::binding(4, 2)]] cbuffer ObjectConstants : register(b4) {
+    column_major float4x4 objectModel;
+    float4 objectTint;
+};
 
 [[vk::binding(0, 2)]] cbuffer FrameConstants : register(b0) {
     column_major float4x4 viewProjection;
@@ -71,10 +75,12 @@ VsOutput main(VsInput input) {
                         + paletteMatrix(input.joints.y) * input.weights.y
                         + paletteMatrix(input.joints.z) * input.weights.z
                         + paletteMatrix(input.joints.w) * input.weights.w;
-    const float4 world = mul(skin, float4(input.position, 1.0)) + float4(worldOrigin.xyz, 0.0);
+    const float4x4 combined = mul(objectModel, skin);
+    const float4 world = mul(combined, float4(input.position, 1.0))
+                       + float4(worldOrigin.xyz, 0.0);
     output.position = mul(viewProjection, world);
-    output.normal = normalize(mul((float3x3)skin, input.normal));
-    output.colour = input.colour;
+    output.normal = normalize(mul((float3x3)combined, input.normal));
+    output.colour = input.colour * objectTint;
     output.worldPosition = world.xyz;
     return output;
 }

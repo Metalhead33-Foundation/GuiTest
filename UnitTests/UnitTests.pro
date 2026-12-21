@@ -493,6 +493,7 @@ SOURCES += \
     tests/elvavena/FixedPointStringTests.cpp \
     tests/text/FontRoundTripTests.cpp \
     tests/graphics/ForwardPassTests.cpp \
+    tests/graphics/SceneGraphTests.cpp \
     tests/graphics/RendererGeometryTests.cpp \
     tests/EngineServicesTests.cpp \
     tests/EngineRuntimeTests.cpp \

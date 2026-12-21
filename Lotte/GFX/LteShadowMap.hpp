@@ -596,6 +596,16 @@ public:
 	}
 	/** @brief Sets the floating-origin translation added back to local caster positions. */
 	void setWorldOrigin(const glm::vec3& origin) noexcept { worldOrigin_ = origin; }
+	/**
+	 * @brief Selects the per-caster model/tint block used by subsequent shadow draws.
+	 * @param object Model matrix (local-to-world) and unused tint.
+	 *
+	 * Defaults to identity, preserving the existing world-space caster path. The block is
+	 * uploaded before the next render pass opens.
+	 */
+	void setObjectUniforms(const ObjectUniforms& object);
+	/** @brief The current per-object block (identity unless set). */
+	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
 
 	/**
 	 * @brief Records one depth-only pass.
@@ -700,6 +710,11 @@ private:
 	Kld::HandleId cachedPipeline_ = 0;
 	Buffer uniformBuffer_;
 	std::shared_ptr<ShadowUniforms> uniformData_;
+	Buffer objectBuffer_;
+	std::shared_ptr<ObjectUniforms> objectData_;
+	bool hasObject_ = false;
+	ObjectUniforms lastObject_ {};
+	void uploadObject(const ObjectUniforms& object);
 	glm::mat4 lastViewProjection_ { 1.0f };
 	glm::vec3 worldOrigin_ { 0.0f };
 	glm::vec3 lastWorldOrigin_ { 0.0f };

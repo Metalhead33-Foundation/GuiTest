@@ -228,6 +228,21 @@ struct MaterialSurfaceUniforms {
 	glm::fvec4 uvRow0[Material::MaterialUniformSlotCount] {};
 	glm::fvec4 uvRow1[Material::MaterialUniformSlotCount] {};
 };
+/**
+ * @brief Per-object transform and tint block (`b4`, vertex stage).
+ *
+ * `model` maps local vertex positions/normals/tangents into world space before the floating-origin
+ * offset; `tint` multiplies the vertex colour. The layout is the same model-columns-plus-tint
+ * convention as `Gfx::InstanceRecord` (four `float4` columns + one `float4`), so a scene graph
+ * node can feed either the static or the instanced vertex module with one convention. The default
+ * is identity, which keeps every existing world-space caller and capture unchanged.
+ */
+struct ObjectUniforms {
+	glm::mat4 model { 1.0f };
+	glm::fvec4 tint { 1.0f, 1.0f, 1.0f, 1.0f };
+};
+static_assert(sizeof(ObjectUniforms) == 80,
+			  "ObjectUniforms must stay the 80-byte model-columns-plus-tint block");
 static_assert(sizeof(MaterialSurfaceUniforms) == 880,
 			  "MaterialSurfaceUniforms must stay one 880-byte std140 uniform block");
 
@@ -625,6 +640,16 @@ public:
 	 * blocks, and a default block leaves every surface feature inert.
 	 */
 	void setMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
+	/**
+	 * @brief Selects the per-object transform/tint block used by subsequent draws.
+	 * @param object Model matrix (local-to-world) and vertex tint.
+	 *
+	 * Defaults to identity; a caller that draws world-space geometry can leave it untouched.
+	 * The block is uploaded before the next render pass opens, like the material block.
+	 */
+	void setObjectUniforms(const ObjectUniforms& object);
+	/** @brief The current per-object block (identity unless set). */
+	[[nodiscard]] const ObjectUniforms& objectUniforms() const noexcept { return lastObject_; }
 	/** @brief The graphics pipeline handle the pass binds. */
 	[[nodiscard]] Kld::HandleId pipeline() const noexcept
 	{
@@ -816,6 +841,8 @@ private:
 	void uploadLights(const PunctualLightBlock& lights);
 	/// @brief Rebuilds the material-surface factor buffer when it changed.
 	void uploadMaterialSurface(const MaterialSurfaceUniforms& materialSurface);
+	/// @brief Rebuilds the per-object transform/tint buffer when it changed.
+	void uploadObject(const ObjectUniforms& object);
 	/// @brief Binds @p shadowDepthMap, or the pass's fully-lit fallback when it is `0`.
 	Kld::HandleId shadowTexture(Kld::HandleId shadowDepthMap);
 	/// @brief @p baseColourTexture, or a 1x1 white texel when the material has none.
@@ -859,6 +886,11 @@ private:
 	std::shared_ptr<MaterialSurfaceUniforms> materialSurfaceData_;
 	bool hasMaterialSurface_ = false;
 	MaterialSurfaceUniforms lastMaterialSurface_ {};
+	/// @brief The per-object model/tint block at uniform binding 4.
+	Buffer objectBuffer_;
+	std::shared_ptr<ObjectUniforms> objectData_;
+	bool hasObject_ = false;
+	ObjectUniforms lastObject_ {};
 	/// @brief Neutral fallbacks for the iridescence-thickness and anisotropy slots.
 	std::optional<Texture> halfGrayFallback_;
 	std::optional<Texture> anisotropyFallback_;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace Lotte {
@@ -558,8 +559,10 @@ void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) 
 struct ShadowPass::Layout {
 	std::vector<Kld::ShaderBinaryDescriptor> binaries;
 	Kld::VertexDescriptor vertexInput {};
-	Kld::UniformBufferBindingLayout uniformBuffers[1] {
+	Kld::UniformBufferBindingLayout uniformBuffers[2] {
 		Kld::UniformBufferBindingLayout { 0, static_cast<std::uint32_t>(sizeof(ShadowPass::ShadowUniforms)),
+										  Kld::ShaderStage::Vertex },
+		Kld::UniformBufferBindingLayout { 4, static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
 										  Kld::ShaderStage::Vertex }
 	};
 	Kld::StorageBufferBindingLayout palette {
@@ -609,7 +612,7 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 	layout->binaries = pass.pipeline_.shaderDescriptors();
 	layout->vertexInput = pass.pipeline_.vertexInput();
 	layout->binding.uniformBuffers = layout->uniformBuffers;
-	layout->binding.uniformBufferCount = 1;
+	layout->binding.uniformBufferCount = 2;
 	if (skinned) {
 		layout->binding.storageBuffers = &layout->palette;
 		layout->binding.storageBufferCount = 1;
@@ -630,7 +633,26 @@ ShadowPass ShadowPass::build(ResourceFactory& factory, const Pipeline& pipeline,
 		pass.paletteFallback_ = factory.createBuffer(
 			static_cast<std::uint32_t>(sizeof(glm::mat4)), Kld::BUFFER_USAGE_STORAGE);
 	}
+	pass.uploadObject(ObjectUniforms {});
 	return pass;
+}
+
+void ShadowPass::setObjectUniforms(const ObjectUniforms& object)
+{
+	uploadObject(object);
+}
+
+void ShadowPass::uploadObject(const ObjectUniforms& object)
+{
+	if (hasObject_
+	    && std::memcmp(&object, &lastObject_, sizeof(ObjectUniforms)) == 0)
+		return;
+	objectData_ = std::make_shared<ObjectUniforms>(object);
+	objectBuffer_ = factory_->createBuffer(
+		static_cast<std::uint32_t>(sizeof(ObjectUniforms)),
+		Kld::BUFFER_USAGE_UNIFORM, objectData_.get(), objectData_);
+	lastObject_ = object;
+	hasObject_ = true;
 }
 
 void ShadowPass::record(const RenderTarget& target, const glm::mat4& lightViewProjection,
@@ -741,6 +763,10 @@ void ShadowPass::recordInternal(const RenderTarget& target, const glm::mat4& lig
 					{ .opBindUniformBuffer = { 0, uniformBuffer_.id(), 0,
 											   static_cast<std::uint32_t>(
 												   sizeof(ShadowUniforms)) } } });
+	commands.push({ Kld::Opcode::BindUniformBuffer,
+					{ .opBindUniformBuffer = { 4, objectBuffer_.id(), 0,
+											static_cast<std::uint32_t>(
+												sizeof(ObjectUniforms)) } } });
 	if (skinning_) {
 		const Kld::HandleId paletteBuffer = palette != nullptr
 			? palette->bufferHandle() : paletteFallback_.id();
