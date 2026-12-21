@@ -379,11 +379,14 @@ scene is auto-framed from its bounds, scales the SSAO world radius/bias to its s
 generic sun/sky/exposure balance and one directional shadow cascade instead of Sponza's three.
 The Graphics page's `uTextureSize` continues to select the decode cap (512/1024/2048), and
 `uSsaoVariant` picks the SSAO estimator (0 the golden-angle spiral, 1 HBAO, 2 SAO, 3 GTAO) for
-every `HdrChain` the view creates (`SsaoSettings::variant`).
+every `HdrChain` the view creates (`SsaoSettings::variant`). `uShadowQuality` (0 Low 512/2x2,
+1 Medium 1024/3x3, 2 High 2048/5x5) selects the cascade shadow tier and `uShadowFilter`
+(0 PCF, 1 PCSS, 2 VSM) selects the shader shadow filter.
 Transparent (`BLEND`) materials are ordered after the opaque and alpha-tested queues,
 back-to-front, so they blend over what is already drawn instead of being overwritten by the
-opaque bed behind them. Shadow visibility uses a bilinear-weighted 2x2 PCF footprint (direction
-and the four-slot spot/point shadow atlases), so shadow edges vary continuously across texel boundaries rather
+opaque bed behind them. Shadow visibility uses the selected PCF grid, PCSS blocker/variable
+penumbra or VSM moment filter over the cascade atlas and the four-slot spot/point shadow atlases,
+so shadow edges vary continuously across texel boundaries rather
 than stepping through a nearest grid. glTF node rotation/translation/scale channels are imported
 as accessor-backed clips and played by refreshing the affected baked vertex ranges each frame;
 `KHR_animation_pointer` `baseColorFactor` channels drive the material colour as well (morph
@@ -508,7 +511,10 @@ hint, the pop-up stack and a live layout change. `headless/nested.json` exercise
 A `camera` step sets the active scene camera (`position`, `yaw`, `pitch`, `fov` are all optional),
 and `--fixed-dt <seconds>` replaces the wall-clock frame delta for deterministic animations. The
 shadow stability capture sets live in `headless/shadow_static.json`,
-`headless/shadow_translate.json` and `headless/shadow_rotate.json`; run them with `--headless
+`headless/shadow_translate.json` and `headless/shadow_rotate.json`; the shadow quality/filter
+capture matrix lives in `headless/shadow_quality_{low,medium,high}.json` and
+`headless/shadow_filter_{pcf,pcss,vsm}.json` (set `[Graphics] uShadowQuality=0..2` and
+`uShadowFilter=0..2` in `overwrite/config.ini` before each run). Run them with `--headless
 --fixed-dt 0.0166667`, then analyse their PNG directory without creating a display:
 
 ```bash

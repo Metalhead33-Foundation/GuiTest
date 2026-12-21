@@ -629,6 +629,97 @@ TEST_CASE("Shadow quality tiers select resolution, bias and PCF grid",
 	CHECK(tuned.qualityTier == ShadowQualityTier::Medium);
 }
 
+TEST_CASE("Shadow frustum culling skips light volumes with no casters", "[shadow][culling]")
+{
+	Elv::Util::Aabb nearBox;
+	nearBox.minimum = glm::vec3(-1.0f, -1.0f, -1.0f);
+	nearBox.maximum = glm::vec3(1.0f, 1.0f, 1.0f);
+	Elv::Util::Aabb farBox;
+	farBox.minimum = glm::vec3(900.0f, 900.0f, 900.0f);
+	farBox.maximum = glm::vec3(901.0f, 901.0f, 901.0f);
+	const std::array<Elv::Util::Aabb, 2> bounds { nearBox, farBox };
+	const std::array<Elv::Util::Aabb, 1> farOnly { farBox };
+
+	DirectionalShadowMapDescription directional;
+	directional.resolution = 8;
+	directional.radius = 10.0f;
+	directional.distance = 20.0f;
+	directional.nearPlane = 0.1f;
+	directional.farPlane = 40.0f;
+	DirectionalShadowMap map(directional);
+	CHECK(shadowFrustumIntersectsBounds(map.lightViewProjection(), bounds));
+	CHECK_FALSE(shadowFrustumIntersectsBounds(map.lightViewProjection(), farOnly));
+	CHECK_FALSE(shadowFrustumIntersectsBounds(map.lightViewProjection(), {}));
+
+	SpotShadowMapDescription spotDescription;
+	spotDescription.position = glm::vec3(0.0f, 5.0f, 0.0f);
+	spotDescription.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	spotDescription.outerConeCosine = 0.8f;
+	spotDescription.farPlane = 20.0f;
+	SpotShadowMap spot;
+	CHECK_FALSE(spotShadowIntersectsBounds(spot, bounds));
+	spot.configure(spotDescription);
+	CHECK(spotShadowIntersectsBounds(spot, bounds));
+	CHECK_FALSE(spotShadowIntersectsBounds(spot, farOnly));
+
+	PointShadowMapDescription pointDescription;
+	pointDescription.position = glm::vec3(0.0f);
+	pointDescription.range = 20.0f;
+	PointShadowMap point;
+	CHECK(cullPointShadowFaces(point, bounds) == 0u);
+	point.configure(pointDescription);
+	Elv::Util::Aabb plusX;
+	plusX.minimum = glm::vec3(5.0f, -0.1f, -0.1f);
+	plusX.maximum = glm::vec3(5.2f, 0.1f, 0.1f);
+	const std::array<Elv::Util::Aabb, 1> one { plusX };
+	CHECK(cullPointShadowFaces(point, one) == 1u);
+	Elv::Util::Aabb plusY = plusX;
+	plusY.minimum = glm::vec3(-0.1f, 5.0f, -0.1f);
+	plusY.maximum = glm::vec3(0.1f, 5.2f, 0.1f);
+	const std::array<Elv::Util::Aabb, 1> up { plusY };
+	CHECK(cullPointShadowFaces(point, up) == (1u << 2u));
+	CHECK(cullPointShadowFaces(point, farOnly) == 0u);
+}
+
+TEST_CASE("Shadow filter modes write their shader parameters", "[shadow][filters]")
+{
+	DirectionalShadowMapDescription description;
+	description.resolution = 8;
+	description.radius = 10.0f;
+	description.distance = 20.0f;
+	description.filterMode = ShadowFilterMode::Pcss;
+	DirectionalShadowMap map(description);
+	CHECK(map.filterMode() == ShadowFilterMode::Pcss);
+	PcssSettings pcss;
+	pcss.lightSize = 0.03f;
+	pcss.blockerSearchRadius = 0.04f;
+	pcss.samples = 20u;
+	pcss.maxPenumbra = 0.2f;
+	map.setPcssSettings(pcss);
+	FrameUniforms frame;
+	map.applyTo(frame);
+	CHECK(frame.shadowQuality.w == Catch::Approx(1.0f));
+	CHECK(frame.shadowFilterParameters.x == Catch::Approx(pcss.lightSize));
+	CHECK(frame.shadowFilterParameters.y == Catch::Approx(pcss.blockerSearchRadius));
+	CHECK(frame.shadowFilterParameters.z == Catch::Approx(float(pcss.samples)));
+	CHECK(frame.shadowFilterParameters.w == Catch::Approx(pcss.maxPenumbra));
+
+	map.setFilterMode(ShadowFilterMode::Vsm);
+	VsmSettings vsm;
+	vsm.minVariance = 0.002f;
+	vsm.lightBleedReduction = 0.4f;
+	map.setVsmSettings(vsm);
+	map.applyTo(frame);
+	CHECK(frame.shadowQuality.w == Catch::Approx(2.0f));
+	CHECK(frame.shadowFilterParameters.x == Catch::Approx(vsm.minVariance));
+	CHECK(frame.shadowFilterParameters.y == Catch::Approx(vsm.lightBleedReduction));
+	CHECK(frame.shadowFilterParameters.z == Catch::Approx(0.0f));
+	map.setFilterMode(ShadowFilterMode::Pcf);
+	map.applyTo(frame);
+	CHECK(frame.shadowQuality.w == Catch::Approx(0.0f));
+	CHECK(frame.shadowFilterParameters == glm::fvec4(0.0f));
+}
+
 TEST_CASE("Shadow stability measures coverage and edge flicker over time", "[shadow][stability]")
 {
 	constexpr std::uint32_t width = 8;

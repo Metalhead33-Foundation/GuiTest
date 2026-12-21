@@ -49,6 +49,77 @@ float sampleCascadeDepth(uint cascade, float2 localUv) {
     return shadowMap2.SampleLevel(shadowSampler, atlasUv, 0);
 }
 
+// PCSS: blocker search followed by a variable-penumbra spiral, mirroring
+// `DirectionalShadowMap::visibilityPcss`. `shadowFilterParameters` carries
+// (lightSize, blockerSearchRadius, samples, maxPenumbra).
+float cascadePcss(uint cascade, float2 uv, float compare) {
+    const int samples = max(int(shadowFilterParameters.z + 0.5), 1);
+    const float lightSize = max(shadowFilterParameters.x, 0.0);
+    const float searchRadius = max(shadowFilterParameters.y, 0.0);
+    const float maxPenumbra = max(shadowFilterParameters.w, 0.0);
+    float blockerSum = 0.0;
+    uint blockers = 0u;
+    for (int i = 0; i < samples; ++i) {
+        const float angle = float(i) * 2.39996323;
+        const float distance = searchRadius * sqrt((float(i) + 0.5) / float(samples));
+        const float2 sampleUv = clamp(uv + float2(cos(angle), sin(angle)) * distance,
+                                      float2(0.0, 0.0), float2(1.0, 1.0));
+        const float stored = sampleCascadeDepth(cascade, sampleUv);
+        if (stored < compare) {
+            blockerSum += stored;
+            ++blockers;
+        }
+    }
+    if (blockers == 0u) {
+        return 1.0;
+    }
+    const float averageBlocker = blockerSum / float(blockers);
+    const float penumbra = min(maxPenumbra,
+        lightSize * max(compare - averageBlocker, 0.0) / max(averageBlocker, 1e-4));
+    float lit = 0.0;
+    for (int i = 0; i < samples; ++i) {
+        const float angle = float(i) * 2.39996323;
+        const float distance = penumbra * sqrt((float(i) + 0.5) / float(samples));
+        const float2 sampleUv = clamp(uv + float2(cos(angle), sin(angle)) * distance,
+                                      float2(0.0, 0.0), float2(1.0, 1.0));
+        const float stored = sampleCascadeDepth(cascade, sampleUv);
+        if (compare <= stored) {
+            lit += 1.0;
+        }
+    }
+    return lit / float(samples);
+}
+
+// VSM: 3x3 depth-moment estimate over the regular depth map, mirroring
+// `DirectionalShadowMap::visibilityVsm`. `shadowFilterParameters` carries
+// (minVariance, lightBleedReduction, 0, 0).
+float cascadeVsm(uint cascade, float2 uv, float compare, float texel) {
+    float sum = 0.0;
+    float squareSum = 0.0;
+    float count = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const float2 sampleUv = clamp(uv + float2(float(x), float(y)) * texel,
+                                          float2(0.0, 0.0), float2(1.0, 1.0));
+            const float stored = sampleCascadeDepth(cascade, sampleUv);
+            sum += stored;
+            squareSum += stored * stored;
+            count += 1.0;
+        }
+    }
+    const float mean = sum / count;
+    const float variance = max(squareSum / count - mean * mean,
+                               max(shadowFilterParameters.x, 1e-8));
+    if (compare <= mean) {
+        return 1.0;
+    }
+    const float delta = compare - mean;
+    const float pMax = variance / (variance + delta * delta);
+    const float bleed = clamp(shadowFilterParameters.y, 0.0, 0.9);
+    const float p = (pMax - bleed) / max(1.0 - bleed, 1e-4);
+    return clamp(p, 0.0, 1.0);
+}
+
 // Direct-light visibility from one cascade: the transcription of
 // `DirectionalShadowMap::visibility`, term for term. The receiver is projected with the light
 // camera, the bias is subtracted in light-space depth units (`z` normal, `w` slope-scaled), and a
@@ -79,6 +150,13 @@ float cascadeVisibility(float3 world, float nDotL, uint cascade) {
                        max(shadowParameters.w, 0.0) * (1.0 - saturate(nDotL));
     const float compare = receiverDepth - bias;
     const float texel = shadowParameters.y;
+    const uint filterMode = uint(shadowQuality.w + 0.5);
+    if (filterMode == 1u) {
+        return cascadePcss(cascade, uv, compare);
+    }
+    if (filterMode == 2u) {
+        return cascadeVsm(cascade, uv, compare, texel);
+    }
     const int grid = max(int(shadowQuality.x + 0.5), 2);
     if (grid > 2) {
         const int half = (grid - 1) / 2;

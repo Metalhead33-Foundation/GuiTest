@@ -38,6 +38,7 @@ bool sameFrame(const FrameUniforms& left, const FrameUniforms& right) noexcept
 		left.probeCounts == right.probeCounts &&
 		left.shadowAtlas == right.shadowAtlas &&
 		left.shadowQuality == right.shadowQuality &&
+		left.shadowFilterParameters == right.shadowFilterParameters &&
 		left.spotShadowArrayParameters == right.spotShadowArrayParameters &&
 		left.spotShadowViewProjections == right.spotShadowViewProjections &&
 		left.pointShadowArrayParameters == right.pointShadowArrayParameters &&

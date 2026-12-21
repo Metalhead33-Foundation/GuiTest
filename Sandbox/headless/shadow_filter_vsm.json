@@ -1,0 +1,17 @@
+{
+    "//": "VSM shader filter capture: set [Graphics] uShadowQuality=1 and uShadowFilter=2 in overwrite/config.ini. Run with --headless --fixed-dt 0.0166667 and compare the shadow edge penumbra against shadow_filter_pcf.json and shadow_filter_pcss.json.",
+    "steps": [
+        { "wait": 10 },
+        { "move": [320, 150] },
+        { "click": [320, 150] },
+        { "waitScene": true },
+        { "camera": { "position": [-8.80743, 1.592219, -0.858258], "yaw": 1.7574, "pitch": 0.1956, "fov": 1.021226 } },
+        { "wait": 2 },
+        { "frame": "frame-00" },
+        { "wait": 2 },
+        { "frame": "frame-01" },
+        { "wait": 2 },
+        { "frame": "frame-02" },
+        { "quit": true }
+    ]
+}

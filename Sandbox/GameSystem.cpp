@@ -1967,6 +1967,18 @@ bool GameSystem::startScene(const std::string& sceneName)
 			: ssaoVariantValue == 2 ? Lotte::Gfx::SsaoVariant::Sao
 			: ssaoVariantValue == 3 ? Lotte::Gfx::SsaoVariant::Gtao
 			: Lotte::Gfx::SsaoVariant::DepthDifference;
+		// `uShadowQuality`: 0 Low (512/2x2), 1 Medium (1024/3x3), 2 High (2048/5x5).
+		const std::uint32_t shadowQualityValue = config.getUInteger("Graphics", "uShadowQuality", 0);
+		const Lotte::Gfx::ShadowQualityTier shadowQuality =
+			shadowQualityValue == 1 ? Lotte::Gfx::ShadowQualityTier::Medium
+			: shadowQualityValue == 2 ? Lotte::Gfx::ShadowQualityTier::High
+			: Lotte::Gfx::ShadowQualityTier::Low;
+		// `uShadowFilter`: 0 PCF, 1 PCSS, 2 VSM.
+		const std::uint32_t shadowFilterValue = config.getUInteger("Graphics", "uShadowFilter", 0);
+		const Lotte::Gfx::ShadowFilterMode shadowFilter =
+			shadowFilterValue == 1 ? Lotte::Gfx::ShadowFilterMode::Pcss
+			: shadowFilterValue == 2 ? Lotte::Gfx::ShadowFilterMode::Vsm
+			: Lotte::Gfx::ShadowFilterMode::Pcf;
 		Lotte::Procedural::ProceduralMaterialParams proceduralParams;
 		if (proceduralRecipe == "brick")
 			proceduralParams = Lotte::Procedural::proceduralParams(
@@ -1990,7 +2002,7 @@ bool GameSystem::startScene(const std::string& sceneName)
 			std::uint16_t(windowPixels.x), std::uint16_t(windowPixels.y), textureLimit, scene,
 			antialias, hashedAlpha, taa, proceduralMaterial, proceduralSize, proceduralParams,
 			proceduralTerrain, wboit, dof, grass, water, motionBlur, probes, fog, instanced,
-			ssaoVariant, wboitLayers);
+			ssaoVariant, wboitLayers, shadowQuality, shadowFilter);
 	} catch (const std::exception& error) {
 		Sandbox::log("Scene creation threw: %s", error.what());
 		sceneStatus = std::string("Cannot create the 3D scene: ") + error.what();

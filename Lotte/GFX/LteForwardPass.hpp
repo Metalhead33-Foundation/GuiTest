@@ -25,7 +25,7 @@
  * | 0 | `FrameUniforms`: `mat4 viewProjection`, `mat4 lightViewProjection`, the light direction, the light colour, ambient, the camera position, the shadow parameters | the pass, from @ref Lotte::Gfx::frameUniformsOf or @ref Lotte::Gfx::ForwardPass::record |
  * | 1 | `Material::SurfaceConstants`: base-colour factor and the unlit flag | the caller, per draw |
  *
- * Both are std140 blocks (2896 bytes with the shadow arrays and 64 bytes surface) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
+ * Both are std140 blocks (2912 bytes with the shadow arrays and 64 bytes surface) and both are created by @ref Lotte::Gfx::ResourceFactory, so their
  * payloads are retained until submission exactly like every other recorded command. A block is
  * rebuilt only when its contents change, the same policy `Gfx::ColorGradingPass` uses - the
  * alternative is one GPU buffer allocation per frame for a 464-byte payload.
@@ -389,8 +389,13 @@ struct FrameUniforms {
 	 * textures); `z` spot atlas columns; `w` point atlas columns.
 	 */
 	glm::fvec4 shadowAtlas { 0.0f, 0.0f, 0.0f, 0.0f };
-	/// @brief `x` PCF grid size (2, 3 or 5), `y` spot atlas rows, `z/w` reserved.
+	/// @brief `x` PCF grid size (2, 3 or 5), `y` spot atlas rows, `z` point atlas rows, `w` filter mode.
 	glm::fvec4 shadowQuality { 2.0f, 0.0f, 0.0f, 0.0f };
+	/**
+	 * @brief Shader-side soft-shadow parameters: PCSS uses `(lightSize, blockerRadius, samples,
+	 * maxPenumbra)`; VSM uses `(minVariance, lightBleedReduction, 0, 0)`.
+	 */
+	glm::fvec4 shadowFilterParameters { 0.02f, 0.02f, 12.0f, 0.1f };
 	/// @brief Per-slot spot shadow constants: enabled, texel, normal bias, light index.
 	std::array<glm::fvec4, MaxSpotShadowLights> spotShadowArrayParameters {};
 	/// @brief Per-slot spot shadow light camera.
@@ -401,9 +406,9 @@ struct FrameUniforms {
 	std::array<std::array<glm::mat4, 6>, MaxPointShadowLights> pointShadowViewProjections {};
 };
 
-/// @brief The frame block must stay one 2896-byte std140 block.
-static_assert(sizeof(FrameUniforms) == 2896,
-			  "FrameUniforms must stay one 2896-byte std140 uniform block");
+/// @brief The frame block must stay one 2912-byte std140 block.
+static_assert(sizeof(FrameUniforms) == 2912,
+			  "FrameUniforms must stay one 2912-byte std140 uniform block");
 
 /**
  * @brief Fills the per-frame block from a camera and a light set.

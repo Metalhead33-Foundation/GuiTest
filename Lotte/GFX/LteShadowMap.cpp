@@ -32,6 +32,7 @@ void applyShadowTier(DirectionalShadowMapDescription& description, ShadowQuality
 	description.normalBias = preset.normalBias;
 	description.slopeBias = preset.slopeBias;
 	description.qualityTier = tier;
+	description.filterMode = preset.filterMode;
 }
 
 void applyShadowTier(SpotShadowMapDescription& description, ShadowQualityTier tier) noexcept
@@ -61,6 +62,7 @@ void DirectionalShadowMap::configure(const DirectionalShadowMapDescription& desc
 {
 	desc = description;
 	tier_ = description.qualityTier;
+	filterMode_ = description.filterMode;
 	desc.resolution = std::max<std::uint16_t>(desc.resolution, 1);
 	desc.radius = std::max(desc.radius, 0.001f);
 	desc.distance = std::max(desc.distance, desc.nearPlane);
@@ -480,6 +482,42 @@ void PointShadowArray::applyTo(FrameUniforms& frame) const noexcept
 	}
 }
 
+bool shadowFrustumIntersectsBounds(const glm::mat4& lightViewProjection,
+		std::span<const Elv::Util::Aabb> bounds, Elv::Util::ClipDepthRange depthRange) noexcept
+{
+	if (bounds.empty())
+		return false;
+	const Elv::Util::Frustum frustum =
+		Elv::Util::Frustum::fromViewProjection(lightViewProjection, depthRange);
+	for (const Elv::Util::Aabb& bound : bounds) {
+		if (!bound.isEmpty()
+			&& frustum.classify(bound) != Elv::Util::Visibility::Outside)
+			return true;
+	}
+	return false;
+}
+
+bool spotShadowIntersectsBounds(const SpotShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept
+{
+	if (!map.isValid())
+		return false;
+	return shadowFrustumIntersectsBounds(map.lightViewProjection(), bounds);
+}
+
+std::uint32_t cullPointShadowFaces(const PointShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept
+{
+	if (!map.isValid())
+		return 0u;
+	std::uint32_t mask = 0u;
+	for (std::size_t face = 0; face < PointShadowFaceCount; ++face) {
+		if (shadowFrustumIntersectsBounds(map.viewProjection(face), bounds))
+			mask |= (1u << face);
+	}
+	return mask;
+}
+
 void DirectionalShadowMap::applyTo(FrameUniforms& frame) const noexcept
 {
 	applyTo(frame, 0u);
@@ -501,6 +539,20 @@ void DirectionalShadowMap::applyTo(FrameUniforms& frame, std::uint32_t cascade) 
 		enabled ? 1.0f : 0.0f, enabled ? 1.0f / float(desc.resolution) : 1.0f,
 		std::max(desc.normalBias, 0.0f), std::max(desc.slopeBias, 0.0f));
 	frame.shadowQuality.x = float(shadowTierSettings(tier_).pcfGridSize);
+	frame.shadowQuality.w = float(filterMode_);
+	switch (filterMode_) {
+	case ShadowFilterMode::Pcss:
+		frame.shadowFilterParameters = glm::fvec4(pcss_.lightSize, pcss_.blockerSearchRadius,
+			float(pcss_.samples), pcss_.maxPenumbra);
+		break;
+	case ShadowFilterMode::Vsm:
+		frame.shadowFilterParameters = glm::fvec4(vsm_.minVariance,
+			vsm_.lightBleedReduction, 0.0f, 0.0f);
+		break;
+	case ShadowFilterMode::Pcf:
+		frame.shadowFilterParameters = glm::fvec4(0.0f);
+		break;
+	}
 }
 
 struct ShadowPass::Layout {

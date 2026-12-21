@@ -19,8 +19,10 @@
  *
  * @section lte_shadow_map_scope What is not in this file
  *
- * Cascades and spot/point maps live below this header's directional reference; shadow-volume
- * and soft-shadow quality tiers are later work. The bilinear-weighted 2x2 filter here is the tier-1 PCF contract; the forward fragment shader's transcription of it lives in
+ * Cascades and spot/point maps live below this header's directional reference; shadow volumes are
+ * later work. The bilinear-weighted 2x2 filter here is the tier-1 PCF contract; `ShadowQualityTier`
+ * selects 2x2/3x3/5x5 grids and `ShadowFilterMode` also selects the PCSS/VSM shader branches. The
+ * forward fragment shader's transcription of it lives in
  * `Lotte/Shaders/lambert.frag.hlsl` and reads the block
  * `Lotte::Gfx::DirectionalShadowMap::applyTo` fills,
  * so the two halves are pinned against each other by `UnitTests '[shadow]'` rather than by a
@@ -50,7 +52,8 @@
  * | pipelines and payload lifetime | `ResourceFactory` / `Pipeline` | a second resource cache |
  * | light-space camera math | `glm` | a private matrix type |
  * | multi-light map arrays and atlases | `SpotShadowMap`/`PointShadowMap`, `pointShadowAtlasTile` (`GFX/LteShadowMap.hpp`), `RenderTarget` tiles | a second per-light map type |
- * | shadow quality tiers | `DirectionalShadowMapDescription` biases/resolution, `PcssSettings`/`VsmSettings` CPU references | a second shadow-filter vocabulary |
+ * | shadow quality tiers and filter variants | `DirectionalShadowMapDescription` biases/resolution, `PcssSettings`/`VsmSettings` CPU references | a second shadow-filter vocabulary |
+ * | per-light face culling | `Elv::Util::Aabb`, `Elv::Util::Frustum::fromViewProjection`, `Visibility` (`Elvavena/Util/Math`) | a second culling or light-volume test |
  */
 #include <Lotte/LotteLib.hpp>
 #include <Lotte/LteKld.hpp>
@@ -60,6 +63,8 @@
 #include <Lotte/GFX/LteRenderTarget.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <Lotte/GFX/LteForwardPass.hpp>
+#include <Elvavena/Util/Math/ElvBounds.hpp>
+#include <Elvavena/Util/Math/ElvFrustum.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
@@ -82,12 +87,20 @@ enum class ShadowQualityTier : std::uint8_t {
 	High    ///< 2048 map, 5x5 PCF.
 };
 
+/** @brief Shadow filtering mode selected in `FrameUniforms::shadowQuality.w`. */
+enum class ShadowFilterMode : std::uint8_t {
+	Pcf,  ///< Weighted 2x2 or tier-grid PCF (default).
+	Pcss, ///< Blocker search plus variable-penumbra PCF.
+	Vsm   ///< 3x3 depth-moment variance shadow map.
+};
+
 /** @brief Values one @ref ShadowQualityTier contributes to a shadow-map description. */
 struct ShadowTierSettings {
 	std::uint16_t resolution = 1024; ///< Map edge in texels.
 	float normalBias = 0.0015f;      ///< Constant normal offset in light-space depth units.
 	float slopeBias = 0.003f;        ///< Slope-scaled offset at grazing light angles.
 	std::uint8_t pcfGridSize = 2;    ///< PCF tap grid edge (`2`, `3` or `5`).
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf; ///< Filter variant for the tier.
 };
 
 /** @brief The light camera and depth map's shape. */
@@ -112,6 +125,8 @@ struct DirectionalShadowMapDescription {
 	float slopeBias = 0.003f;
 	/// @brief PCF tier applied by @ref DirectionalShadowMap::configure.
 	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
+	/// @brief Shader filter variant written to `shadowQuality.w`.
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf;
 };
 
 /**
@@ -205,6 +220,18 @@ public:
 	void setQualityTier(ShadowQualityTier tier) noexcept { tier_ = tier; }
 	/// @brief Current PCF tier.
 	[[nodiscard]] ShadowQualityTier qualityTier() const noexcept { return tier_; }
+	/** @brief Selects the shader filter mode (PCF, PCSS or VSM). */
+	void setFilterMode(ShadowFilterMode mode) noexcept { filterMode_ = mode; }
+	/// @brief Current shader filter mode.
+	[[nodiscard]] ShadowFilterMode filterMode() const noexcept { return filterMode_; }
+	/** @brief Settings the PCSS shader variant reads when @ref filterMode is `Pcss`. */
+	void setPcssSettings(const PcssSettings& settings) noexcept { pcss_ = settings; }
+	/// @brief Current PCSS shader settings.
+	[[nodiscard]] const PcssSettings& pcssSettings() const noexcept { return pcss_; }
+	/** @brief Settings the VSM shader variant reads when @ref filterMode is `Vsm`. */
+	void setVsmSettings(const VsmSettings& settings) noexcept { vsm_ = settings; }
+	/// @brief Current VSM shader settings.
+	[[nodiscard]] const VsmSettings& vsmSettings() const noexcept { return vsm_; }
 
 	/**
 	 * @brief Percentage-closer soft shadow visibility from a blocker search and variable PCF.
@@ -246,6 +273,9 @@ private:
 	glm::mat4 viewProjection { 1.0f };
 	std::vector<float> depth;
 	ShadowQualityTier tier_ = ShadowQualityTier::Low;
+	ShadowFilterMode filterMode_ = ShadowFilterMode::Pcf;
+	PcssSettings pcss_ {};
+	VsmSettings vsm_ {};
 };
 
 /**
@@ -268,6 +298,8 @@ struct SpotShadowMapDescription {
 	float slopeBias = 0.003f;
 	/// @brief PCF tier used by the host when this spot map is configured.
 	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
+	/// @brief Shader filter variant (the cascade map owns the global filter selector).
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf;
 };
 
 class MH_LOTTE_API SpotShadowMap {
@@ -355,6 +387,8 @@ struct PointShadowMapDescription {
 	float slopeBias = 0.003f;
 	/// @brief PCF tier used by the host when this point map is configured.
 	ShadowQualityTier qualityTier = ShadowQualityTier::Low;
+	/// @brief Shader filter variant (the cascade map owns the global filter selector).
+	ShadowFilterMode filterMode = ShadowFilterMode::Pcf;
 };
 
 /// @brief Number of faces of one point light's cube shadow (+X, -X, +Y, -Y, +Z, -Z).
@@ -476,6 +510,33 @@ private:
 /** @brief Applies a quality tier's resolution and biases to a point description. */
 MH_LOTTE_API void applyShadowTier(PointShadowMapDescription& description,
 		ShadowQualityTier tier) noexcept;
+
+/**
+ * @brief Tests whether any scene bound intersects a shadow camera's frustum.
+ * @param lightViewProjection Light camera matrix.
+ * @param bounds Caster bounds in world space.
+ * @param depthRange Clip depth range of @p lightViewProjection.
+ * @return False when every bound is empty or outside the light frustum.
+ *
+ * The per-light face culling seam: a light slot/face whose frustum contains no caster can skip
+ * its depth tile record, because the atlas was cleared to depth 1 once before the slot loop.
+ */
+[[nodiscard]] MH_LOTTE_API bool shadowFrustumIntersectsBounds(
+		const glm::mat4& lightViewProjection, std::span<const Elv::Util::Aabb> bounds,
+		Elv::Util::ClipDepthRange depthRange = Elv::Util::ClipDepthRange::ZeroToOne) noexcept;
+
+/// @brief True when @p map's spot cone contains at least one caster bound.
+[[nodiscard]] MH_LOTTE_API bool spotShadowIntersectsBounds(const SpotShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept;
+
+/**
+ * @brief Returns the point-shadow cube faces whose frustums contain at least one caster bound.
+ * @param map Point light map; invalid maps yield no faces.
+ * @param bounds Caster bounds in world space.
+ * @return Bitmask indexed by face (`+X,-X,+Y,-Y,+Z,-Z`), bit `f` = face `f` has a caster.
+ */
+[[nodiscard]] MH_LOTTE_API std::uint32_t cullPointShadowFaces(const PointShadowMap& map,
+		std::span<const Elv::Util::Aabb> bounds) noexcept;
 
 /**
  *

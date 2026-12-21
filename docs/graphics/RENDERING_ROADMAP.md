@@ -2,7 +2,7 @@
 
 *A feature list, a modern API, and the order in which Lotte grows into it*
 
-Status: roadmap note (revision 24 — 2026-12-21). **Documentation only.** It plans the feature
+Status: roadmap note (revision 25 — 2026-12-21). **Documentation only.** It plans the feature
 families, the order they can be built in, and how each one is proved; it ships no code and no
 stub. Every technique below is written against the API that exists today, names the seam it waits
 for (§3), and says which of the five shader targets constrains it.
@@ -82,7 +82,13 @@ per-slot `FrameUniforms` arrays the shader loops over; `CascadeShadowAtlas` pack
 cascades into one 3x1 depth target (`FrameUniforms::shadowAtlas` remaps the cascade lookup); and
 `ShadowQualityTier`/`shadowTierSettings`/`applyShadowTier` provide 512/2x2, 1024/3x3 and 2048/5x5
 resolution/bias/PCF presets carried by `FrameUniforms::shadowQuality` (`[shadow][arrays]`,
-`[shadow][atlas][cascades]`, `[shadow][tiers]`).
+`[shadow][atlas][cascades]`, `[shadow][tiers]`). **Revision 25** closes the shadow follow-ups:
+`shadowFrustumIntersectsBounds`/`spotShadowIntersectsBounds`/`cullPointShadowFaces` cull caster
+bounds per light tile/face before the pass record, `ShadowFilterMode` (`Pcf`/`Pcss`/`Vsm`) drives
+the shader-side PCSS blocker/variable-penumbra and VSM moment branches in
+`shadow_visibility.hlsl`, and `[Graphics] uShadowQuality`/`uShadowFilter` plus
+`headless/shadow_quality_{low,medium,high}.json` and `headless/shadow_filter_{pcf,pcss,vsm}.json`
+script the capture matrix (`[shadow][culling]`, `[shadow][filters]`).
 
 Audience: whoever picks the next rendering feature, or asks whether one is planned at all.
 
@@ -455,8 +461,14 @@ be a detour; implementing it in the reference is cheap and makes the GGX step te
   separate per-light bindings would push it past 32). `ShadowQualityTier`, `shadowTierSettings`
   and `applyShadowTier` provide 512/2x2, 1024/3x3 and 2048/5x5 resolution/bias/PCF presets,
   written to `FrameUniforms::shadowQuality`; `shadow_visibility.hlsl` runs the selected grid for
-  cascades and keeps the weighted 2x2 path for `Low`. Remaining: per-light face culling, shader
-  PCSS/VSM variants, and a capture-based validation of the tiers.
+  cascades and keeps the weighted 2x2 path for `Low`. `ShadowFilterMode` (`Pcf`/`Pcss`/`Vsm`)
+  selects either the grid, the PCSS blocker-search/variable-penumbra spiral, or the 3x3 VSM
+  moment estimate, with `FrameUniforms::shadowFilterParameters` carrying the same settings as
+  `PcssSettings`/`VsmSettings`. `shadowFrustumIntersectsBounds`,
+  `spotShadowIntersectsBounds` and `cullPointShadowFaces` skip shadow tiles/faces whose light
+  volume contains no caster. Sandbox `[Graphics] uShadowQuality`/`uShadowFilter` and the
+  `headless/shadow_quality_*`/`shadow_filter_*` scripts provide the capture matrix for the
+  presets and filters.
 - **Stencil shadow volumes** - *Deferred, kept for the era table (§6)*. `DEPTH24_STENCIL8`
   exists and `glStencilOpSeparate`-style face ops are in the HAL, so shadow volumes are
   implementable; they lose to shadow maps on fill rate once a scene has more than a couple of
@@ -1413,7 +1425,7 @@ One line per closed family: the owning header and the tag that would fail if the
 - **area lights (LTC) (§5.2)** - `Material/LteLtc.hpp`/`.cpp` (`LtcTable`, `LtcMatrix`, `ltcTableTexels`, `areaLightLtcSpecular`, `areaLightLtc`, `shadeAreaLtc`), `Material/LteLtcTableData.inc`, `Shaders/ltc_quad.hlsl`, `ForwardPass` storage slot 3 - `[material][lighting][ltc][area]`, `[lighting][area][ltc][shader]`, `[forwardpass][lotte]`.
 - **per-binding material samplers (§5.2)** - `Material/LteMaterialModel.hpp` (`SamplerDescription`, `samplerFor`), `Material/LteSurfaceScript.*` (`sampler` directives), `GFX/LteForwardPass.hpp` (`MaterialSamplerDescriptions`, `materialSamplerDescriptions`, `forwardSamplerSlotFor`, `ForwardPassSamplerSlotLimit`), `GFX/LteResourceFactory.*` (`createSampler(SamplerDescription)`), `Shaders/lambert.frag.hlsl` - `[forwardpass][sampler]`, `[material][script]`.
 - **BSDF beyond metallic-roughness (§5.2)** - `Material/LteMaterialModel.hpp`, `Material/LteMaterialSurface.hpp`, `GFX/LteTransmission.*` + `Material/LteTransmission.hpp` - `[material][extensions]`, `[extensions][shading]`, `[transmission]`, `[transmission][lotte]`.
-- **cascaded, spot and point shadow maps (§5.3)** - `GFX/LteShadowMap.hpp` (`SpotShadowArray`, `PointShadowArray`, `ShadowQualityTier`, `ShadowPass::createInstanced`, `shadow_instanced.vert.hlsl`, shared `instance_common.hlsl`), `GFX/LteShadowCascades.hpp` (`CascadeShadowAtlas`), `GFX/LteShadowStability.hpp`, `Shaders/shadow_visibility.hlsl` - `[shadow]`, `[shadow][stability]`, `[cascades]`, `[shadow][arrays]`, `[shadow][atlas][cascades]`, `[shadow][tiers]`, `[shadow][instanced]`, `[shadow][instanced][shader]`.
+- **cascaded, spot and point shadow maps (§5.3)** - `GFX/LteShadowMap.hpp` (`SpotShadowArray`, `PointShadowArray`, `ShadowQualityTier`, `ShadowFilterMode`, `cullPointShadowFaces`, `ShadowPass::createInstanced`, `shadow_instanced.vert.hlsl`, shared `instance_common.hlsl`), `GFX/LteShadowCascades.hpp` (`CascadeShadowAtlas`), `GFX/LteShadowStability.hpp`, `Shaders/shadow_visibility.hlsl` - `[shadow]`, `[shadow][stability]`, `[cascades]`, `[shadow][arrays]`, `[shadow][atlas][cascades]`, `[shadow][tiers]`, `[shadow][filters]`, `[shadow][culling]`, `[shadow][instanced]`, `[shadow][instanced][shader]`.
 - **reflections and refractions (§5.4)** - `GFX/LteReflection.*` + `ssr.comp.hlsl`, `GFX/LteDepthHierarchy.*` + `depth_hierarchy.comp.hlsl`, `GFX/LteTransmission.*` + `transmission.comp.hlsl`, the one `HdrChain` chain - `[reflection]`, `[reflection][ssr][hiz]`, `[transmission][screenspace][hiz]`.
 - **sorted blending, hashed alpha and weighted blended OIT (§5.6)** - `Material/LteTransparency.hpp` (`weightedBlendedWeight`, `wboitLayerIndex`, `LayeredWeightedBlendedBuffer`, `compositeLayeredWeightedBlended`), the hashed-alpha path in `HdrChain`, `GFX/LteWboitPass.*` (`setEmitPipelines`, `recordClear`, `recordEmit`, `layerCount`, `setLayerSeed`, shared scene depth via `RenderTargetDescription::externalDepth`) + `wboit_accumulate.frag.hlsl`/`wboit_revealage.frag.hlsl`/`wboit_resolve_layered.comp.hlsl` - `[transparency]`, `[taa]`, `[transparency][wboit]`, `[transparency][wboit][shader]`, `[postchain][wboit]`.
 - **HDR, tonemap, bloom, AA, DOF, motion blur, grain, TAA, auto exposure (§5.7)** - `GFX/LtePostChain.*`, `GFX/LteColorGrading.*`, `GFX/LteScreenSpace.hpp`, `GFX/LteTaa.hpp`, `GFX/LteAutoExposure.*`, `GFX/LteBokehDof.*`, `GFX/LteMotionBlurPass.*` - `[postchain]`, `[bloom]`, `[grading]`, `[taa]`, `[screenspace][dof]`, `[screenspace][taa]`, `[screenspace][grain]`, `[postchain][dof]`, `[postchain][dof][bokeh]`, `[postchain][exposure]`, `[postchain][motionblur]`, `[exposure]`.

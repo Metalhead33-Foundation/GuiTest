@@ -439,9 +439,12 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	bool proceduralMaterial, std::uint32_t proceduralSize,
 	const Lotte::Procedural::ProceduralMaterialParams& proceduralParams,
 	bool proceduralTerrain, bool wboit, bool dof, bool grass, bool water, bool motionBlur, bool probes,
-	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers)
+	bool fog, bool instanced, Lotte::Gfx::SsaoVariant ssaoVariant, std::uint8_t wboitLayers,
+	Lotte::Gfx::ShadowQualityTier shadowQuality, Lotte::Gfx::ShadowFilterMode shadowFilter)
 {
 	auto view = std::unique_ptr<GltfSceneView>(new GltfSceneView());
+	view->shadowQuality_ = shadowQuality;
+	view->shadowFilter_ = shadowFilter;
 	view->context_ = &context;
 	view->io_ = &io;
 	view->textureLimit_ = std::max(64u, textureLimit);
@@ -619,7 +622,7 @@ std::unique_ptr<GltfSceneView> GltfSceneView::create(Lotte::Gfx::KaldiContext& c
 	shadowDescription.sampleable = true;
 	shadowDescription.clearColor = glm::fvec4(0.0f, 0.0f, 0.0f, 1.0f);
 	view->cascadeShadowAtlas_ = Lotte::Gfx::CascadeShadowAtlas::create(context.resources(),
-		1024, 3);
+		Lotte::Gfx::shadowTierSettings(view->shadowQuality_).resolution, 3);
 	if (!view->cascadeShadowAtlas_.isValid()) {
 		view->fail("the cascade shadow atlas could not be created");
 		return view;
@@ -1595,7 +1598,8 @@ void GltfSceneView::collectLights()
 	// shadow target is already created. The map's centre covers Sponza's playable interior; the
 	// radius is deliberately larger than the corridor so a wall does not fall out of the light box.
 	Lotte::Gfx::DirectionalShadowMapDescription shadowDescription;
-	shadowDescription.resolution = 1024;
+	Lotte::Gfx::applyShadowTier(shadowDescription, shadowQuality_);
+	shadowDescription.filterMode = shadowFilter_;
 	shadowDescription.lightDirection = glm::vec3(frame_.lightDirection);
 	shadowDescription.centre = sponza_ ? glm::vec3(0.0f, 4.0f, 0.0f) : glm::vec3(0.0f);
 	shadowDescription.radius = sponza_ ? 24.0f : 10.0f;
@@ -2580,7 +2584,9 @@ void GltfSceneView::buildFrameGraph()
 	const std::uint32_t height = target_.height();
 	const std::uint32_t sceneBytes = width * height * 8u;
 	const std::uint32_t outputBytes = width * height * 4u;
-	const std::uint32_t shadowBytes = 1024u * 1024u * 8u
+	const std::uint32_t shadowTile = cascadeShadowAtlas_.isValid()
+		? std::uint32_t(cascadeShadowAtlas_.tileSize()) : 1024u;
+	const std::uint32_t shadowBytes = shadowTile * shadowTile * 8u
 		* Lotte::Gfx::CascadeShadowAtlasColumns * Lotte::Gfx::CascadeShadowAtlasRows;
 
 	Lotte::Gfx::FrameGraphResourceDesc shadow;
@@ -2853,7 +2859,8 @@ void GltfSceneView::render()
 	// Sponza needs three camera-following cascades for its long corridor; an isolated Sample
 	// Asset fits comfortably in one box covering the whole auto-framed view.
 	cascadeSettings.count = sponza_ ? 3 : 1;
-	cascadeSettings.resolution = 1024;
+	cascadeSettings.resolution = cascadeShadowAtlas_.isValid()
+		? cascadeShadowAtlas_.tileSize() : shadowTierSettings(shadowQuality_).resolution;
 	const std::vector<Lotte::Gfx::Cascade> cascades =
 		Lotte::Gfx::computeCascades(cascadeView, glm::vec3(frame_.lightDirection),
 			cascadeSettings);
@@ -2861,6 +2868,8 @@ void GltfSceneView::render()
 	for (std::size_t index = 0; index < shadowMaps_.size() && index < cascades.size(); ++index) {
 		const Lotte::Gfx::Cascade& cascade = cascades[index];
 		Lotte::Gfx::DirectionalShadowMapDescription shadow;
+		Lotte::Gfx::applyShadowTier(shadow, shadowQuality_);
+		shadow.filterMode = shadowFilter_;
 		shadow.resolution = cascadeSettings.resolution;
 		shadow.lightDirection = glm::vec3(frame_.lightDirection);
 		shadow.centre = cascade.lightSpaceOrigin;
@@ -2975,6 +2984,12 @@ void GltfSceneView::render()
 	shadowBlend.alphaOp = Kld::BlendOp::Add;
 	shadowBlend.colorWriteMask = std::uint8_t(Kld::COLOR_WRITE_ALL);
 	commands.push({ Kld::Opcode::SetBlendState, { .opSetBlendState = shadowBlend } });
+	std::vector<Elv::Util::Aabb> shadowCasterBounds;
+	shadowCasterBounds.reserve(sceneNodes_.size());
+	for (const SceneNode& node : sceneNodes_) {
+		if (!node.bounds.isEmpty())
+			shadowCasterBounds.push_back(node.bounds);
+	}
 	const Lotte::Gfx::RenderTarget* cascadeAtlas = cascadeShadowAtlas_.target();
 	if (cascadeAtlas == nullptr) {
 		// The atlas is created with the view; an invalid one means the frame has no cascades.
@@ -3064,6 +3079,11 @@ void GltfSceneView::render()
 			const Lotte::Gfx::SpotShadowMap* map = spotShadowArray_.map(slot);
 			if (map == nullptr || !map->isValid())
 				continue;
+			if (!animationsActive
+				&& !Lotte::Gfx::spotShadowIntersectsBounds(*map, shadowCasterBounds))
+				continue;
+			const Elv::Util::Frustum spotFrustum = Elv::Util::Frustum::fromViewProjection(
+				map->lightViewProjection(), Elv::Util::ClipDepthRange::ZeroToOne);
 			const Lotte::Gfx::PixelRect tile = Lotte::Gfx::spotShadowAtlasTile(slot, 1024);
 			for (const auto& holder : draws_) {
 				const MaterialDraw& draw = *holder;
@@ -3071,6 +3091,10 @@ void GltfSceneView::render()
 					continue;
 				const MeshView mesh = draw.uploaded->view(*draw.mesh);
 				for (const DrawItem& item : draw.items) {
+					if (!animationsActive && !item.bounds.isEmpty()
+						&& Elv::Util::classify(spotFrustum, item.bounds)
+							== Elv::Util::Visibility::Outside)
+						continue;
 					Lotte::Gfx::RenderPassOptions shadowOptions;
 					shadowOptions.clearColor = false;
 					shadowOptions.clearDepth = false;
@@ -3100,7 +3124,16 @@ void GltfSceneView::render()
 			const Lotte::Gfx::PointShadowMap* map = pointShadowArray_.map(slot);
 			if (map == nullptr || !map->isValid())
 				continue;
+			const std::uint32_t faceMask = animationsActive
+				? 0x3Fu
+				: Lotte::Gfx::cullPointShadowFaces(*map, shadowCasterBounds);
+			if (faceMask == 0u)
+				continue;
 			for (std::size_t face = 0; face < Lotte::Gfx::PointShadowFaceCount; ++face) {
+				if ((faceMask & (1u << face)) == 0u)
+					continue;
+				const Elv::Util::Frustum faceFrustum = Elv::Util::Frustum::fromViewProjection(
+					map->viewProjection(face), Elv::Util::ClipDepthRange::ZeroToOne);
 				const Lotte::Gfx::PixelRect tile = Lotte::Gfx::pointShadowArrayAtlasTile(
 					slot, face, pointShadowFaceSize);
 				for (const auto& holder : draws_) {
@@ -3109,6 +3142,10 @@ void GltfSceneView::render()
 						continue;
 					const MeshView mesh = draw.uploaded->view(*draw.mesh);
 					for (const DrawItem& item : draw.items) {
+						if (!animationsActive && !item.bounds.isEmpty()
+							&& Elv::Util::classify(faceFrustum, item.bounds)
+								== Elv::Util::Visibility::Outside)
+							continue;
 						Lotte::Gfx::RenderPassOptions shadowOptions;
 						shadowOptions.clearColor = false;
 						shadowOptions.clearDepth = false;

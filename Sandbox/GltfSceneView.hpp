@@ -182,6 +182,8 @@ public:
 	 * @param wboitLayers WBOIT layers per pixel (`uWboitLayers`, clamped to
 	 *        `1..Material::kWboitMaxLayers`): `1` is plain WBOIT, `2`/`3` the stochastic layered
 	 *        variant; ignored when @p wboit is false.
+	 * @param shadowQuality Shadow tier preset (`uShadowQuality`: 0 Low, 1 Medium, 2 High).
+	 * @param shadowFilter Shader shadow filter (`uShadowFilter`: 0 PCF, 1 PCSS, 2 VSM).
 	 * @return The view; @ref error() says why it is invalid.
 	 */
 	[[nodiscard]] static std::unique_ptr<GltfSceneView> create(Lotte::Gfx::KaldiContext& context,
@@ -195,7 +197,9 @@ public:
 		bool grass = false, bool water = false, bool motionBlur = false, bool probes = false,
 		bool fog = false, bool instanced = false,
 		Lotte::Gfx::SsaoVariant ssaoVariant = Lotte::Gfx::SsaoVariant::DepthDifference,
-		std::uint8_t wboitLayers = 1);
+		std::uint8_t wboitLayers = 1,
+		Lotte::Gfx::ShadowQualityTier shadowQuality = Lotte::Gfx::ShadowQualityTier::Low,
+		Lotte::Gfx::ShadowFilterMode shadowFilter = Lotte::Gfx::ShadowFilterMode::Pcf);
 
 	[[nodiscard]] bool isValid() const noexcept override;
 	[[nodiscard]] const std::string& error() const noexcept { return error_; }
@@ -327,6 +331,10 @@ private:
 	/// @brief The selected scene draw/item indices (`select`), or @ref kNoSelection.
 	std::size_t selectedDraw_ = kNoSelection;
 	std::size_t selectedItem_ = kNoSelection;
+	/// @brief Shadow quality tier selected for the cascade atlas (`uShadowQuality`).
+	Lotte::Gfx::ShadowQualityTier shadowQuality_ = Lotte::Gfx::ShadowQualityTier::Low;
+	/// @brief Shader shadow filter (`uShadowFilter`: PCF/PCSS/VSM).
+	Lotte::Gfx::ShadowFilterMode shadowFilter_ = Lotte::Gfx::ShadowFilterMode::Pcf;
 	/// @brief Cascade depth atlas and the CPU light cameras for its tiles.
 	Lotte::Gfx::CascadeShadowAtlas cascadeShadowAtlas_;
 	std::array<Lotte::Gfx::DirectionalShadowMap, 3> shadowMaps_;
