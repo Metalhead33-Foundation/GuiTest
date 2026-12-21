@@ -795,6 +795,11 @@ HdrChain HdrChain::create(ResourceFactory& factory, const HdrChainDescription& d
 		transmission.sampleable = true;
 		chain.transmissionTarget_ = RenderTarget::create(factory, transmission);
 		chain.transmission_ = TransmissionPass::create(factory, chain.conventions_);
+		// The scene's two-channel Hi-Z chain: recorded once per frame by `recordDepthHierarchy`
+		// (a caller with a pre-resolve consumer) or by `resolve` itself before the transmission
+		// pass, whose march skips with the farthest channel.
+		chain.depthHierarchy_ = DepthHierarchyPass::create(factory, description.width,
+			description.height);
 	}
 
 	// The display-referred intermediate exists only so the AA pass has a full-resolution, LDR image
@@ -885,6 +890,16 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 	// colour, depth, geometric normal and the two forward MRT records and writes a separate
 	// resolved scene-colour target (a pass may not sample the image it writes).
 	if (description_.transmissionEnabled && transmission_.isValid() && transmissionTarget_.isValid()) {
+		// The Hi-Z chain: a caller that recorded it early (`recordDepthHierarchy`, for a pass
+		// ahead of this resolve) has already published it; otherwise build it from the scene
+		// depth now. Either way the transmission pass reads the farthest channel.
+		if (depthHierarchy_.isValid() && !depthHierarchyRecorded_) {
+			depthHierarchy_.record(scene_.depthImage().id());
+		}
+		const Kld::HandleId hierarchy =
+			depthHierarchy_.isValid() ? depthHierarchy_.farthestImageHandle() : 0u;
+		const std::uint32_t hierarchyLevels =
+			depthHierarchy_.isValid() ? depthHierarchy_.levelCount() : 0u;
 		transmission_.record(scene_.colorImage().id(), scene_.depthImage().id(),
 			transmissionSurface_.colorImage().id(),
 			transmissionSurface_.depthImage().id(),
@@ -893,7 +908,9 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 			transmissionSurface_.colorImage(4).id(),
 			inverseViewProjection, cameraPosition,
 			description_.transmission, transmissionTarget_.width(),
-			transmissionTarget_.height(), transmissionTarget_.colorImage().id());
+			transmissionTarget_.height(), transmissionTarget_.colorImage().id(),
+			hierarchy, hierarchyLevels);
+		depthHierarchyRecorded_ = false;
 		sceneColour = transmissionTarget_.colorImage().id();
 	}
 
@@ -986,6 +1003,15 @@ void HdrChain::resolve(const GradeSettings& grade, const RenderTarget& output, K
 		smaa_.record(ldr_.colorImage().id(), output.colorImage().id());
 }
 
+void HdrChain::recordDepthHierarchy(Kld::HandleId sceneDepth)
+{
+	if (!depthHierarchy_.isValid() || sceneDepth == 0u) {
+		return;
+	}
+	depthHierarchy_.record(sceneDepth);
+	depthHierarchyRecorded_ = true;
+}
+
 void HdrChain::recordExposureReadback(CommandBuffer& commands, Kld::ImageReadbackCallback callback,
 		void* userData) const
 {
@@ -1044,6 +1070,19 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 
 	FrameGraphResourceId transmissionId = sceneId;
 	if (description_.transmissionEnabled) {
+		// The scene's two-channel Hi-Z chain: the transmission march skips with its farthest
+		// channel (bytes: the two R32F chains at level 0, one per channel).
+		FrameGraphResourceDesc hierarchy;
+		hierarchy.name = "depthHierarchy";
+		hierarchy.kind = FrameGraphResourceKind::Texture;
+		hierarchy.bytes = std::uint32_t(description_.width) * description_.height * 4u * 2u;
+		const FrameGraphResourceId hierarchyId = graph.declareResource(hierarchy);
+		FrameGraphPassDesc hierarchyPass;
+		hierarchyPass.name = "depthHierarchy";
+		hierarchyPass.reads = { sceneId };
+		hierarchyPass.writes = { hierarchyId };
+		hierarchyPass.queue = FrameGraphQueue::Compute;
+		graph.addPass(hierarchyPass);
 		FrameGraphResourceDesc transmission;
 		transmission.name = "transmission";
 		transmission.kind = FrameGraphResourceKind::RenderTarget;
@@ -1051,7 +1090,7 @@ void HdrChain::buildPlan(LinearFrameGraph& graph) const
 		transmissionId = graph.declareResource(transmission);
 		FrameGraphPassDesc transmissionPass;
 		transmissionPass.name = "transmission";
-		transmissionPass.reads = { sceneId };
+		transmissionPass.reads = { sceneId, hierarchyId };
 		transmissionPass.writes = { transmissionId };
 		graph.addPass(transmissionPass);
 	}

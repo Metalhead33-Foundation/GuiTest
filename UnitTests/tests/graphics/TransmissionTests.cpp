@@ -13,6 +13,18 @@
 
 using namespace Lotte::Material;
 
+namespace {
+
+std::vector<Kld::GfxOp> writeOps(Lotte::CommandBuffer& commands)
+{
+	std::vector<Kld::GfxOp> ops;
+	commands.getCommandBuffer().onWriteBuffer(
+		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	return ops;
+}
+
+} // namespace
+
 TEST_CASE("Refraction bends toward the normal and dispersion splits the IORs",
 		  "[transmission][screenspace]")
 {
@@ -74,6 +86,113 @@ TEST_CASE("The screen-space march hits geometry behind the entry surface", "[tra
 	CHECK(composed.z == Catch::Approx(0.25f));
 }
 
+TEST_CASE("The refraction Hi-Z traversal skips the tiles in front of the entry plane",
+		  "[transmission][screenspace][hiz]")
+{
+	// A 16 x 16 frame: everything in front of the transmissive entry plane (depth 0.2 against
+	// 0.3) except a background column at x >= 13 (depth 0.9). The ray travels along +x.
+	constexpr std::uint32_t width = 16;
+	constexpr std::uint32_t height = 16;
+	std::vector<float> depths(std::size_t(width) * height, 0.2f);
+	std::vector<glm::vec3> colours(std::size_t(width) * height, glm::vec3(0.0f));
+	for (std::uint32_t y = 0; y < height; ++y) {
+		for (std::uint32_t x = 13; x < width; ++x) {
+			const std::size_t index = std::size_t(y) * width + x;
+			depths[index] = 0.9f;
+			colours[index] = glm::vec3(0.0f, 1.0f, 0.0f);
+		}
+	}
+	Lotte::Gfx::HierarchicalDepthBuffer hierarchy(width, height,
+		Lotte::Gfx::DepthPolarity::ZeroIsNear);
+	REQUIRE(hierarchy.build(depths));
+	// The farthest channel is what the traversal reads: the column is the frame's farthest depth.
+	CHECK(hierarchy.nearestDepth(0u, 13u, 0u) == Catch::Approx(0.9f));
+	CHECK(hierarchy.conservativeDepth(4u, 0u, 0u) == Catch::Approx(0.9f));
+
+	RefractionFrame frame;
+	frame.depths = depths;
+	frame.colours = colours;
+	frame.width = width;
+	frame.height = height;
+
+	const glm::vec2 entry(0.2f, 0.5f);
+	RefractionSettings settings;
+	settings.stepLength = 0.1f;
+	settings.maxSteps = 8;
+	// The entry plane is 0.3, the near field 0.2 and the background 0.9 at `uv.x >= 0.8125`.
+	// Eight bounded steps reach `uv.x = 0.6`; the background is first sampled at `uv.x = 0.85`.
+	const RefractionResult bounded = marchScreenSpaceRefraction(frame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, settings);
+	CHECK_FALSE(bounded.hit);
+
+	// The Hi-Z traversal skips the empty tiles and reaches the background in the same budget.
+	frame.hierarchy = &hierarchy;
+	const RefractionResult hiz = marchScreenSpaceRefraction(frame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, settings);
+	REQUIRE(hiz.hit);
+	CHECK(hiz.colour == glm::vec3(0.0f, 1.0f, 0.0f));
+	CHECK(hiz.uv.x == Catch::Approx(0.85f).margin(1e-4f));
+	CHECK(hiz.travelled == Catch::Approx(1.3f / 4.0f).margin(1e-4f));
+
+	// A budget the bounded march can afford too: both find the same hit, uv and colour.
+	RefractionSettings reach = settings;
+	reach.maxSteps = 40;
+	frame.hierarchy = nullptr;
+	const RefractionResult boundedReach = marchScreenSpaceRefraction(frame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, reach);
+	frame.hierarchy = &hierarchy;
+	const RefractionResult hizReach = marchScreenSpaceRefraction(frame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, reach);
+	REQUIRE(boundedReach.hit);
+	REQUIRE(hizReach.hit);
+	CHECK(hizReach.uv.x == Catch::Approx(boundedReach.uv.x).margin(1e-4f));
+	CHECK(hizReach.uv.y == Catch::Approx(boundedReach.uv.y).margin(1e-4f));
+	CHECK(hizReach.colour == boundedReach.colour);
+	CHECK(hizReach.travelled == Catch::Approx(boundedReach.travelled).margin(1e-4f));
+
+	// A tile that holds a background is never skipped: a frame whose background is behind the
+	// entry plane everywhere hits at the very first sample on both traversals.
+	std::vector<float> openDepths(std::size_t(width) * height, 0.9f);
+	Lotte::Gfx::HierarchicalDepthBuffer openHierarchy(width, height,
+		Lotte::Gfx::DepthPolarity::ZeroIsNear);
+	REQUIRE(openHierarchy.build(openDepths));
+	RefractionFrame openFrame;
+	openFrame.depths = openDepths;
+	openFrame.colours = colours;
+	openFrame.width = width;
+	openFrame.height = height;
+	RefractionSettings oneStep;
+	oneStep.stepLength = 0.1f;
+	oneStep.maxSteps = 1;
+	const RefractionResult openBounded = marchScreenSpaceRefraction(openFrame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, oneStep);
+	openFrame.hierarchy = &openHierarchy;
+	const RefractionResult openHiz = marchScreenSpaceRefraction(openFrame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, oneStep);
+	REQUIRE(openBounded.hit);
+	REQUIRE(openHiz.hit);
+	CHECK(openHiz.uv.x == Catch::Approx(openBounded.uv.x).margin(1e-4f));
+	CHECK(openHiz.travelled == Catch::Approx(openBounded.travelled).margin(1e-4f));
+
+	// An unbuilt hierarchy falls back to the bounded march (no level to read).
+	Lotte::Gfx::HierarchicalDepthBuffer unbuilt(width, height,
+		Lotte::Gfx::DepthPolarity::ZeroIsNear);
+	RefractionFrame unbuiltFrame = frame;
+	unbuiltFrame.hierarchy = &unbuilt;
+	const RefractionResult fallback = marchScreenSpaceRefraction(unbuiltFrame, entry, 0.3f,
+		glm::vec2(0.5f, 0.0f), 4.0f, settings);
+	CHECK_FALSE(fallback.hit);
+	CHECK(fallback.colour == frame.colourAt(entry));
+
+	// A miss keeps the entry colour and coordinate on the traversal too.
+	frame.hierarchy = &hierarchy;
+	const RefractionResult miss = marchScreenSpaceRefraction(frame, entry, 0.3f,
+		glm::vec2(0.0f, 0.5f), 0.5f, settings);
+	CHECK_FALSE(miss.hit);
+	CHECK(miss.uv == entry);
+	CHECK(miss.colour == frame.colourAt(entry));
+}
+
 TEST_CASE("The refraction march stops at the first background it reaches", "[transmission][screenspace]")
 {
 	// A wide frame with two accepted surfaces along the same ray: the nearer one is what the eye
@@ -104,7 +223,7 @@ TEST_CASE("The refraction march stops at the first background it reaches", "[tra
 	CHECK(result.uv.x == Catch::Approx(0.2f + 0.5f * 0.3f));
 }
 
-TEST_CASE("The transmission pass records its five inputs and one fullscreen draw",
+TEST_CASE("The transmission pass records its inputs, the Hi-Z slot and one fullscreen draw",
 		  "[transmission][lotte]")
 {
 	Lotte::CommandBuffer commands;
@@ -113,9 +232,7 @@ TEST_CASE("The transmission pass records its five inputs and one fullscreen draw
 	REQUIRE(pass.isValid());
 	pass.record(1, 2, 3, 4, 5, 6, 7, glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 2.0f),
 		Lotte::Gfx::TransmissionSettings {}, 64, 32, 8);
-	std::vector<Kld::GfxOp> ops;
-	commands.getCommandBuffer().onWriteBuffer(
-		[&ops](const auto& vec) { ops.assign(vec.begin(), vec.end()); });
+	const std::vector<Kld::GfxOp> ops = writeOps(commands);
 	std::size_t textures = 0;
 	std::size_t samplers = 0;
 	std::size_t uniforms = 0;
@@ -127,12 +244,40 @@ TEST_CASE("The transmission pass records its five inputs and one fullscreen draw
 			++samplers;
 		else if (op.opcode == Kld::Opcode::BindUniformBuffer) {
 			++uniforms;
-			CHECK(op.opt.opBindUniformBuffer.size == 176u);
+			CHECK(op.opt.opBindUniformBuffer.size == 192u);
 		} else if (op.opcode == Kld::Opcode::DispatchCompute)
 			++dispatches;
 	}
-	CHECK(textures == 7u);
+	CHECK(textures == 8u);
 	CHECK(samplers == 1u);
 	CHECK(uniforms == 1u);
 	CHECK(dispatches == 1u);
+
+	// A Hi-Z chain (`DepthHierarchyPass::farthestImageHandle`) binds at slot 7: with a chain the
+	// recorded uniform carries the level count and the traversal flag, without one the slot holds
+	// the pass's own 1x1 fallback.
+	const auto slotSeven = [](const std::vector<Kld::GfxOp>& list) -> Kld::HandleId {
+		for (const Kld::GfxOp& op : list) {
+			if (op.opcode == Kld::Opcode::BindTexture && op.opt.opBindTexture.slot == 7u)
+				return op.opt.opBindTexture.texture;
+		}
+		return 0u;
+	};
+	const Kld::HandleId fallback = slotSeven(ops);
+	CHECK(fallback != 0u);
+	const std::size_t hierarchyBefore = writeOps(commands).size();
+	pass.record(1, 2, 3, 4, 5, 6, 7, glm::mat4(1.0f), glm::vec3(0.0f), Lotte::Gfx::TransmissionSettings {},
+		64, 32, 8, 61, 5);
+	const std::vector<Kld::GfxOp> hierarchyAll = writeOps(commands);
+	const std::vector<Kld::GfxOp> hierarchyOps(
+		hierarchyAll.begin() + static_cast<std::ptrdiff_t>(hierarchyBefore), hierarchyAll.end());
+	CHECK(slotSeven(hierarchyOps) == 61u);
+	// Levels without a handle keep the fallback (the flag is `hierarchy != 0 && levels > 0`).
+	const std::size_t halfBefore = writeOps(commands).size();
+	pass.record(1, 2, 3, 4, 5, 6, 7, glm::mat4(1.0f), glm::vec3(0.0f), Lotte::Gfx::TransmissionSettings {},
+		64, 32, 8, 61, 0);
+	const std::vector<Kld::GfxOp> halfAll = writeOps(commands);
+	const std::vector<Kld::GfxOp> halfOps(
+		halfAll.begin() + static_cast<std::ptrdiff_t>(halfBefore), halfAll.end());
+	CHECK(slotSeven(halfOps) == fallback);
 }

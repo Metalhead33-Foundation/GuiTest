@@ -73,6 +73,7 @@
 #include <Lotte/GFX/LteSsao.hpp>
 #include <Lotte/GFX/LteFroxelFog.hpp>
 #include <Lotte/GFX/LteTaa.hpp>
+#include <Lotte/GFX/LteDepthHierarchy.hpp>
 #include <Lotte/GFX/LteTransmission.hpp>
 #include <Lotte/GFX/LteWboitPass.hpp>
 #include <Lotte/GFX/LteDofPass.hpp>
@@ -605,7 +606,7 @@ public:
 			&& (!description_.taa.enabled || taa_.isValid())
 			&& (!description_.transmissionEnabled
 				|| (transmission_.isValid() && transmissionTarget_.isValid()
-					&& transmissionSurface_.isValid()))
+					&& transmissionSurface_.isValid() && depthHierarchy_.isValid()))
 		&& (!description_.wboitEnabled || wboit_.isValid())
 		&& (!description_.dofEnabled || dof_.isValid())
 		&& (!description_.bokehEnabled || bokeh_.isValid())
@@ -705,6 +706,37 @@ public:
 		Kld::HandleId velocityTexture = 0, float deltaSeconds = 0.0f,
 		std::span<const ScreenFlare> screenFlares = {});
 
+	/**
+	 * @brief Records this frame's Hi-Z chain from @p sceneDepth (the scene target's depth).
+	 *
+	 * The chain is the scene's, built once per frame: a caller that records a pass consuming it
+	 * *before* @ref resolve (a screen-space reflection resolve recorded ahead of the chain) calls
+	 * this first and takes the handles from @ref depthHierarchyNearestImage /
+	 * @ref depthHierarchyFarthestImage; @ref resolve then reuses the recorded chain for the
+	 * transmission resolve instead of building it again. Without a call, @ref resolve records it
+	 * itself before the transmission pass. Call at most once per frame; the flag clears when
+	 * @ref resolve uses the chain.
+	 *
+	 * The chain exists when @ref HdrChainDescription::transmissionEnabled is set; otherwise the
+	 * handles are `0` and @ref resolve keeps the bounded transmission march.
+	 */
+	void recordDepthHierarchy(Kld::HandleId sceneDepth);
+	/** @brief The chain's nearest-channel image (reflection skip), or `0` when it has none. */
+	[[nodiscard]] Kld::HandleId depthHierarchyNearestImage() const noexcept
+	{
+		return depthHierarchy_.isValid() ? depthHierarchy_.nearestImageHandle() : 0u;
+	}
+	/** @brief The chain's farthest-channel image (refraction skip), or `0` when it has none. */
+	[[nodiscard]] Kld::HandleId depthHierarchyFarthestImage() const noexcept
+	{
+		return depthHierarchy_.isValid() ? depthHierarchy_.farthestImageHandle() : 0u;
+	}
+	/** @brief The chain's level count, or `0` when it has no chain. */
+	[[nodiscard]] std::uint32_t depthHierarchyLevels() const noexcept
+	{
+		return depthHierarchy_.isValid() ? depthHierarchy_.levelCount() : 0u;
+	}
+
 	/** @brief The WBOIT accumulation target when enabled; invalid otherwise. */
 	[[nodiscard]] const RenderTarget& wboitAccumulationTarget() const noexcept
 	{
@@ -722,7 +754,7 @@ public:
 	 *
 	 * The resources are the scene target, the bloom result, the LDR intermediate and the frame's
 	 * output, and the passes are `scene` -> `bloom` -> `tonemap` -> `smaa`; optional stages add
-	 * their own nodes (`transmission`, `wboit`, `fog`, `taa`, `dof`, `bokeh`, `velocity`,
+	 * their own nodes (`depthHierarchy` -> `transmission`, `wboit`, `fog`, `taa`, `dof`, `bokeh`, `velocity`,
 	 * `motionblur`, `lensflare`) and
 	 * auto exposure adds `exposure.histogram` -> `exposure.adapt` before bloom, with the tonemap
 	 * reading the `exposure` resource. Compiling the graph is the caller's job, because only the
@@ -745,6 +777,11 @@ private:
 	RenderTarget transmissionSurface_;
 	/// @brief Optional transmission-resolved scene colour.
 	RenderTarget transmissionTarget_;
+	/// @brief The scene's two-channel Hi-Z chain (nearest for SSR, farthest for the transmission
+	///        march); created with @ref HdrChainDescription::transmissionEnabled.
+	DepthHierarchyPass depthHierarchy_;
+	/// @brief True between @ref recordDepthHierarchy and the @ref resolve that consumes the chain.
+	bool depthHierarchyRecorded_ = false;
 	BloomPass bloom_;
 	ColorGradingPass grade_;
 	SmaaPass smaa_;

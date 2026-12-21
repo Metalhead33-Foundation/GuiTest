@@ -280,7 +280,11 @@ TEST_CASE("The depth hierarchy pass records one dispatch per level", "[reflectio
 	CHECK(pass.levelHeight(4u) == 1u);
 	CHECK(pass.levelWidth(5u) == 1u);
 	CHECK(pass.levelHeight(5u) == 1u);
-	CHECK(pass.imageHandle() != 0u);
+	// Two channels: the nearest one the reflection pass skips with, the farthest one the
+	// transmissive march skips with.
+	CHECK(pass.nearestImageHandle() != 0u);
+	CHECK(pass.farthestImageHandle() != 0u);
+	CHECK(pass.farthestImageHandle() != pass.nearestImageHandle());
 
 	const std::size_t before = writeOps(commands).size();
 	pass.record(77);
@@ -290,33 +294,50 @@ TEST_CASE("The depth hierarchy pass records one dispatch per level", "[reflectio
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
 		return op.opcode == Kld::Opcode::DispatchCompute;
 	}) == 6);
+	// Each dispatch writes both channels: the nearest mip at storage slot 0 and the farthest mip
+	// at slot 1, walking the levels in order.
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
 		return op.opcode == Kld::Opcode::BindStorageImage;
-	}) == 6);
-	// One barrier per level: the last one publishes the chain to the reflection pass.
+	}) == 12);
+	// One barrier per image per level: the last pair publishes the chain to the consuming passes.
 	CHECK(std::count_if(ops.begin(), ops.end(), [](const Kld::GfxOp& op) {
 		return op.opcode == Kld::Opcode::ImageBarrier;
-	}) == 6);
-	// Level 0 reads the scene depth, the levels above read the chain itself, and the storage
-	// bindings walk the mips in order.
-	std::vector<std::uint8_t> boundMips;
-	std::vector<Kld::HandleId> boundTextures;
+	}) == 12);
+	// Level 0 reads the scene depth into both channels, the levels above read each channel's own
+	// previous level (a maximum of per-cell minima is not a maximum).
+	std::vector<std::uint8_t> nearestMips;
+	std::vector<std::uint8_t> farthestMips;
+	std::vector<Kld::HandleId> boundZero;
+	std::vector<Kld::HandleId> boundOne;
 	for (const Kld::GfxOp& op : ops) {
 		if (op.opcode == Kld::Opcode::BindStorageImage) {
-			boundMips.push_back(op.opt.opBindStorageImage.mipLevel);
+			if (op.opt.opBindStorageImage.slot == 0u) {
+				nearestMips.push_back(op.opt.opBindStorageImage.mipLevel);
+			} else {
+				farthestMips.push_back(op.opt.opBindStorageImage.mipLevel);
+			}
 		}
 		if (op.opcode == Kld::Opcode::BindTexture) {
-			boundTextures.push_back(op.opt.opBindTexture.texture);
+			if (op.opt.opBindTexture.slot == 0u) {
+				boundZero.push_back(op.opt.opBindTexture.texture);
+			} else {
+				boundOne.push_back(op.opt.opBindTexture.texture);
+			}
 		}
 	}
-	REQUIRE(boundMips.size() == 6u);
+	REQUIRE(nearestMips.size() == 6u);
+	REQUIRE(farthestMips.size() == 6u);
 	for (std::uint8_t index = 0u; index < 6u; ++index) {
-		CHECK(boundMips[index] == index);
+		CHECK(nearestMips[index] == index);
+		CHECK(farthestMips[index] == index);
 	}
-	REQUIRE(boundTextures.size() == 6u);
-	CHECK(boundTextures[0] == 77u);
-	for (std::size_t index = 1; index < boundTextures.size(); ++index) {
-		CHECK(boundTextures[index] == pass.imageHandle());
+	REQUIRE(boundZero.size() == 6u);
+	REQUIRE(boundOne.size() == 6u);
+	CHECK(boundZero[0] == 77u);
+	CHECK(boundOne[0] == 77u);
+	for (std::size_t index = 1; index < boundZero.size(); ++index) {
+		CHECK(boundZero[index] == pass.nearestImageHandle());
+		CHECK(boundOne[index] == pass.farthestImageHandle());
 	}
 	DepthHierarchyPass empty;
 	CHECK_FALSE(empty.isValid());

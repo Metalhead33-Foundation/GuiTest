@@ -317,9 +317,8 @@ private:
 	Lotte::Gfx::OceanFftPass oceanPass_;
 	Lotte::Gfx::WaterPass waterPass_;
 	/// @brief Screen-space reflections over the opaque scene for the water surface (slot 17).
+	///        Its Hi-Z chain is the HDR chain's (`HdrChain::recordDepthHierarchy`).
 	Lotte::Gfx::ScreenSpaceReflectionPass reflectionPass_;
-	/// @brief Nearest-depth Hi-Z chain the reflection pass skips empty tiles with.
-	Lotte::Gfx::DepthHierarchyPass reflectionHierarchy_;
 	std::optional<Lotte::Gfx::RenderTarget> reflectionTarget_;
 	/// @brief Water surface prepass: encoded meso normal (colour) + surface depth (depth attachment).
 	std::optional<Lotte::Gfx::RenderTarget> reflectionSurface_;

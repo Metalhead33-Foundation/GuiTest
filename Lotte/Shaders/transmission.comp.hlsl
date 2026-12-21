@@ -3,6 +3,9 @@
 // The opaque scene (colour + depth) is the refraction source; transmissive surfaces live in a
 // separate forward MRT target so they cannot hide the background they refract. Mirrors
 // `Material::marchScreenSpaceRefraction` and `Material::compositeTransmission`; no ray tracing.
+// `farthestHierarchy` (slot 7, `Gfx::DepthHierarchyPass::farthestImageHandle`) is the Hi-Z
+// chain's farthest channel: when `hierarchyInfo.y > 0.5` the refracted ray is traced through it
+// (`traceHierarchy`), skipping the tiles whose every depth is in front of the entry plane.
 
 [[vk::binding(0, 0)]] Texture2D<float4> opaqueColor : register(t0);
 [[vk::binding(1, 0)]] Texture2D<float> opaqueDepth : register(t1);
@@ -11,14 +14,16 @@
 [[vk::binding(4, 0)]] Texture2D<float4> surfaceNormal : register(t4);
 [[vk::binding(5, 0)]] Texture2D<float4> transmissionData : register(t5);
 [[vk::binding(6, 0)]] Texture2D<float4> volumeData : register(t6);
+[[vk::binding(7, 0)]] Texture2D<float> farthestHierarchy : register(t7);
 [[vk::binding(0, 1)]] SamplerState resolveSampler : register(s0);
 
 [[vk::binding(0, 2)]] cbuffer TransmissionConstants : register(b0) {
     column_major float4x4 inverseViewProjection;
     column_major float4x4 viewProjection;
     float4 cameraPosition;
-    float4 parameters; // x step length, y hit tolerance, z thickness scale, w max steps
-    float4 texelSize;  // x/y one texel, z y-flip, w unused
+    float4 parameters;     // x step length, y hit tolerance, z thickness scale, w max steps
+    float4 texelSize;      // x/y one texel, z y-flip, w unused
+    float4 hierarchyInfo;  // x level count, y 1 = traverse the Hi-Z chain, z/w reserved
 };
 
 [[vk::binding(0, 4)]] RWTexture2D<float4> destinationImage : register(u0);
@@ -54,6 +59,92 @@ float3 refractOrReflect(float3 incident, float3 normal, float ior) {
     return dot(refracted, refracted) < 1e-8 ? reflect(incident, normal) : refracted;
 }
 
+// The texel a top-left uv addresses in the hierarchy chain. The chain is written in the depth
+// image's own texel rows (`DepthHierarchyPass` copies level 0 texel for texel), which run y-up on
+// OpenGL (`texelSize.z > 0.5`): the lookup goes through `sampleUvOf` like the sampled reads do,
+// so the hierarchy texel is the depth texel the sampled march would read at the same uv.
+int3 hierarchyTexel(float2 topLeftUv, uint2 size, uint level) {
+    const float2 sampleUv = sampleUvOf(topLeftUv);
+    const uint2 texel = min(uint2(sampleUv * float2(size)), size - 1u);
+    return int3(int(texel.x), int(texel.y), int(level));
+}
+
+// Distance along the UV-linear ray `origin + direction * d` at which it leaves its cell of one
+// level. Mirrors `cellExitDistanceUv` in `Material/LteTransmission.hpp`: the refraction march
+// walks a UV-linear model on both twins, so a cell boundary is a plain line crossing.
+float cellExitDistanceUv(float2 origin, float2 direction, float distance, uint tilesX, uint tilesY) {
+    const float2 uv = origin + direction * distance;
+    if (tilesX == 0u || tilesY == 0u || any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0))) {
+        return -1.0;
+    }
+    float exit = 1e30;
+    if (abs(direction.x) > 1e-9) {
+        const float cell = min(floor(uv.x * float(tilesX)), float(tilesX - 1u));
+        const float edge = (direction.x > 0.0 ? cell + 1.0 : cell) / float(tilesX);
+        const float crossed = (edge - origin.x) / direction.x;
+        if (crossed > distance) {
+            exit = min(exit, crossed);
+        }
+    }
+    if (abs(direction.y) > 1e-9) {
+        const float cell = min(floor(uv.y * float(tilesY)), float(tilesY - 1u));
+        const float edge = (direction.y > 0.0 ? cell + 1.0 : cell) / float(tilesY);
+        const float crossed = (edge - origin.y) / direction.y;
+        if (crossed > distance) {
+            exit = min(exit, crossed);
+        }
+    }
+    return exit < 1e29 ? exit : -1.0;
+}
+
+// The Hi-Z traversal: mirrors `TransmissionDetail::marchRefractionHierarchy` - the bounded march
+// with the tiles whose every depth is in front of the entry plane skipped. A hit needs a
+// background behind `entryDepth + hitTolerance`, and no depth in a tile exceeds its farthest
+// value, so a tile whose farthest depth is not behind that plane cannot hold one.
+bool traceHierarchy(float2 entryUv, float entryDepth, float2 directionPerUnit, float stepLength,
+    float hitTolerance, float travel, uint steps, uint baseWidth, uint baseHeight, uint maxLevel,
+    out float2 hitUv, out float hitDistance) {
+    hitUv = float2(0.0, 0.0);
+    hitDistance = 0.0;
+    const uint2 baseSize = max(uint2(baseWidth, baseHeight), uint2(1u, 1u));
+    float distance = min(stepLength, travel);
+    for (uint step = 0u; step < steps; ++step) {
+        const float2 uv = entryUv + directionPerUnit * distance;
+        if (any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0))) {
+            return false;
+        }
+        // Level 0 of the chain is the depth image, so the hit criterion is the bounded march's.
+        const float scene = farthestHierarchy.Load(hierarchyTexel(uv, baseSize, 0u));
+        if (scene >= 0.999999 || scene > entryDepth + hitTolerance) {
+            hitUv = uv;
+            hitDistance = distance;
+            return true;
+        }
+        if (distance >= travel) {
+            return false;
+        }
+        float advance = stepLength;
+        for (int level = int(maxLevel); level >= 1; --level) {
+            const uint tilesX = max(1u, baseWidth >> uint(level));
+            const uint tilesY = max(1u, baseHeight >> uint(level));
+            const float tileFarthest = farthestHierarchy.Load(
+                hierarchyTexel(uv, uint2(tilesX, tilesY), uint(level)));
+            if (tileFarthest > entryDepth + hitTolerance) {
+                continue;
+            }
+            const float exit = cellExitDistanceUv(entryUv, directionPerUnit, distance,
+                tilesX, tilesY);
+            if (!(exit > distance)) {
+                continue;
+            }
+            advance = max(advance, min(exit, travel) - distance);
+            break;
+        }
+        distance = min(distance + advance, travel);
+    }
+    return false;
+}
+
 TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld,
                             float3 worldDirection, float thickness) {
     TraceResult result;
@@ -65,6 +156,22 @@ TraceResult traceRefraction(float2 entryUv, float entryDepth, float3 centreWorld
     const float2 directionPerUnit = (projectedStep - projectedAtEntry) / stepLength;
     const uint steps = uint(clamp(parameters.w, 1.0, 64.0));
     const float hitTolerance = max(parameters.y, 0.0);
+    // Hi-Z traversal when a chain is bound (`TransmissionPass::record`), otherwise the bounded
+    // march below.
+    if (hierarchyInfo.y > 0.5 && hierarchyInfo.x >= 1.0) {
+        uint baseWidth = 0u;
+        uint baseHeight = 0u;
+        farthestHierarchy.GetDimensions(baseWidth, baseHeight);
+        const uint maxLevel = uint(hierarchyInfo.x) > 1u ? uint(hierarchyInfo.x) - 1u : 0u;
+        float2 hitUv;
+        float hitDistance = 0.0;
+        if (traceHierarchy(entryUv, entryDepth, directionPerUnit, stepLength, hitTolerance,
+                thickness, steps, baseWidth, baseHeight, maxLevel, hitUv, hitDistance)) {
+            result.colour = opaqueColor.SampleLevel(resolveSampler, sampleUvOf(hitUv), 0).rgb;
+            result.travelled = hitDistance / max(thickness, 1e-4);
+        }
+        return result;
+    }
     [loop] for (uint step = 1; step <= steps; ++step) {
         if (step > 1 && stepLength * float(step - 1) >= thickness) {
             break;

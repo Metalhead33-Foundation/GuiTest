@@ -14,8 +14,10 @@
 #include <Lotte/GFX/LteClipSpaceConventions.hpp>
 #include <Lotte/GFX/LteResourceFactory.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace Lotte {
 namespace Gfx {
@@ -59,6 +61,14 @@ public:
 	 * @param width Target width in pixels.
 	 * @param height Target height in pixels.
 	 * @param destination Storage-capable output image (a render target's colour image).
+	 * @param hierarchy Optional farthest-channel Hi-Z chain (`DepthHierarchyPass::farthestImageHandle()`,
+	 *        built from @p opaqueDepth this frame); `0` runs the bounded step march.
+	 * @param hierarchyLevels Level count of @p hierarchy (`DepthHierarchyPass::levelCount()`);
+	 *        ignored when @p hierarchy is `0`. With a chain bound the shader traverses its
+	 *        farthest channel (`transmission.comp.hlsl`: `traceHierarchy`), the GPU twin of
+	 *        `marchScreenSpaceRefraction`'s Hi-Z path: tiles whose every depth is in front of the
+	 *        transmissive entry plane are skipped, because a refraction hit needs a background
+	 *        *behind* it.
 	 */
 	void record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDepth,
 		Kld::HandleId surfaceColor, Kld::HandleId surfaceDepth,
@@ -66,7 +76,8 @@ public:
 		Kld::HandleId volumeData,
 		const glm::mat4& inverseViewProjection, const glm::vec3& cameraPosition,
 		const TransmissionSettings& settings, std::uint16_t width, std::uint16_t height,
-		Kld::HandleId destination);
+		Kld::HandleId destination, Kld::HandleId hierarchy = 0,
+		std::uint32_t hierarchyLevels = 0);
 
 private:
 	struct Uniforms {
@@ -75,15 +86,21 @@ private:
 		glm::fvec4 cameraPosition { 0.0f };
 		glm::fvec4 parameters { 0.05f, 0.01f, 1.0f, 24.0f };
 		glm::fvec4 texelSize { 0.0f };
+		/// x level count of the Hi-Z chain, y 1 to traverse it, z/w reserved.
+		glm::fvec4 hierarchyInfo { 0.0f, 0.0f, 0.0f, 0.0f };
 	};
-	static_assert(sizeof(Uniforms) == 176,
-				  "TransmissionPass uniforms must stay a 176-byte std140 block");
+	static_assert(sizeof(Uniforms) == 192,
+				  "TransmissionPass uniforms must stay a 192-byte std140 block");
 	ResourceFactory* factory_ = nullptr;
 	Lotte::ComputePipeline pipeline_;
 	Sampler sampler_;
 	Buffer uniforms_;
 	std::shared_ptr<Uniforms> uniformData_;
 	ClipSpaceConventions conventions_;
+	/// @brief "No Hi-Z chain" fallback bound at slot 7: one `R32F` texel, never read when the
+	///        traversal flag is clear (a declared binding must still have a descriptor).
+	std::optional<Texture> hierarchyFallback_;
+	std::array<float, 1> hierarchyFallbackTexel_ { 0.0f };
 };
 
 }

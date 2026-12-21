@@ -86,6 +86,16 @@ float cellExitDistance(float4 origin, float4 slope, float distance, uint tilesX,
     return exit < 1e29 ? exit : -1.0;
 }
 
+// The texel a top-left uv addresses in the hierarchy chain. The chain is written in the depth
+// image's own texel rows (`DepthHierarchyPass` copies level 0 texel for texel), which run y-up on
+// OpenGL (`texelSize.z > 0.5`): the lookup goes through `sampleUvOf` like the sampled reads do, so
+// the hierarchy texel is the depth texel the sampled march would read at the same uv.
+int3 hierarchyTexel(float2 topLeftUv, uint2 size, uint level) {
+    const float2 sampleUv = sampleUvOf(topLeftUv);
+    const uint2 texel = min(uint2(sampleUv * float2(size)), size - 1u);
+    return int3(int(texel.x), int(texel.y), int(level));
+}
+
 // The Hi-Z traversal: mirrors `marchHierarchy` in `LteReflection.cpp` - the bounded march with
 // the empty tiles of the nearest-depth chain skipped. Returns true on a hit.
 bool traceHierarchy(float3 entryWorld, float3 direction, float stepLength, float hitTolerance,
@@ -107,8 +117,7 @@ bool traceHierarchy(float3 entryWorld, float3 direction, float stepLength, float
         }
         const float rayDepth = clip.z / clip.w;
         // Level 0 of the chain is the depth image, so the hit criterion is the bounded march's.
-        const uint2 texel = min(uint2(uv * float2(baseSize)), baseSize - 1u);
-        const float scene = depthHierarchy.Load(int3(int(texel.x), int(texel.y), 0));
+        const float scene = depthHierarchy.Load(hierarchyTexel(uv, baseSize, 0u));
         if (scene < 0.999999 && rayDepth >= scene - hitTolerance && rayDepth <= scene + thickness) {
             hitUv = uv;
             return true;
@@ -124,9 +133,8 @@ bool traceHierarchy(float3 entryWorld, float3 direction, float stepLength, float
         for (int level = int(maxLevel); level >= 1; --level) {
             const uint tilesX = max(1u, baseWidth >> uint(level));
             const uint tilesY = max(1u, baseHeight >> uint(level));
-            const uint2 tile = min(uint2(uv * float2(float(tilesX), float(tilesY))),
-                uint2(tilesX, tilesY) - 1u);
-            const float tileNearest = depthHierarchy.Load(int3(int(tile.x), int(tile.y), level));
+            const float tileNearest = depthHierarchy.Load(
+                hierarchyTexel(uv, uint2(tilesX, tilesY), uint(level)));
             if (!(rayDepth < tileNearest - hitTolerance)) {
                 continue;
             }

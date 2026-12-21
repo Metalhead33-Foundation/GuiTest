@@ -355,12 +355,20 @@ TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
 	CHECK(chain.sceneTarget().colorAttachmentCount() == 5);
 	LinearFrameGraph graph;
 	chain.buildPlan(graph);
-	REQUIRE(graph.passes().size() == 5);
+	REQUIRE(graph.passes().size() == 6);
 	CHECK(graph.passes()[0].name == "scene");
-	CHECK(graph.passes()[1].name == "transmission");
-	CHECK(graph.passes()[2].name == "bloom");
-	CHECK(graph.passes()[3].name == "tonemap");
-	CHECK(graph.passes()[4].name == "smaa");
+	CHECK(graph.passes()[1].name == "depthHierarchy");
+	CHECK(graph.passes()[2].name == "transmission");
+	CHECK(graph.passes()[3].name == "bloom");
+	CHECK(graph.passes()[4].name == "tonemap");
+	CHECK(graph.passes()[5].name == "smaa");
+
+	// The chain owns the scene's Hi-Z chain (six levels for 32 x 16) and the transmission march
+	// skips with its farthest image: the resolve builds it once, before the transmission pass.
+	CHECK(chain.depthHierarchyNearestImage() != 0u);
+	CHECK(chain.depthHierarchyFarthestImage() != 0u);
+	CHECK(chain.depthHierarchyFarthestImage() != chain.depthHierarchyNearestImage());
+	CHECK(chain.depthHierarchyLevels() == 6u);
 
 	RenderTargetDescription outputDescription;
 	outputDescription.width = 32;
@@ -373,7 +381,23 @@ TEST_CASE("The HDR chain inserts the transmission resolve when enabled",
 	const std::vector<Kld::GfxOp> all = writeOps(commands);
 	const std::vector<Kld::GfxOp> ops(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
 	CHECK(countOps(ops, Kld::Opcode::DrawTriangles) == 0u);
-	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 9u);
+	// 9 dispatches for the stages plus one per hierarchy level (6): the chain is built once.
+	CHECK(countOps(ops, Kld::Opcode::DispatchCompute) == 15u);
+
+	// A chain recorded before the resolve (`recordDepthHierarchy`, for a pass ahead of the chain)
+	// is reused, not built twice: the same 15 dispatches, the six of them before the resolve.
+	const std::size_t earlyBefore = writeOps(commands).size();
+	chain.recordDepthHierarchy(chain.sceneTarget().depthImage().id());
+	const std::vector<Kld::GfxOp> earlyAll = writeOps(commands);
+	const std::vector<Kld::GfxOp> earlyOps(
+		earlyAll.begin() + static_cast<std::ptrdiff_t>(earlyBefore), earlyAll.end());
+	CHECK(countOps(earlyOps, Kld::Opcode::DispatchCompute) == 6u);
+	const std::size_t resolveBefore = writeOps(commands).size();
+	chain.resolve(grade, output);
+	const std::vector<Kld::GfxOp> resolveAll = writeOps(commands);
+	const std::vector<Kld::GfxOp> resolveOps(
+		resolveAll.begin() + static_cast<std::ptrdiff_t>(resolveBefore), resolveAll.end());
+	CHECK(countOps(resolveOps, Kld::Opcode::DispatchCompute) == 9u);
 }
 
 TEST_CASE("Lottes tonemapping, VDR quantization and the physical bloom variant have references",

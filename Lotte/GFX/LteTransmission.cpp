@@ -23,7 +23,7 @@ namespace {
 
 struct Layout {
 	Kld::ShaderBinaryDescriptor shader {};
-	std::array<Kld::SampledTextureBindingLayout, 7> sampled { {
+	std::array<Kld::SampledTextureBindingLayout, 8> sampled { {
 		Kld::SampledTextureBindingLayout { 0, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 1, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 2, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
@@ -31,12 +31,13 @@ struct Layout {
 		Kld::SampledTextureBindingLayout { 4, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 5, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 		Kld::SampledTextureBindingLayout { 6, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
+		Kld::SampledTextureBindingLayout { 7, Kld::TextureBindingType::Texture2D, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::SamplerBindingLayout, 1> samplers { {
 		Kld::SamplerBindingLayout { 0, 1, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::UniformBufferBindingLayout, 1> uniforms { {
-		Kld::UniformBufferBindingLayout { 0, 176, Kld::ShaderStage::Compute },
+		Kld::UniformBufferBindingLayout { 0, 192, Kld::ShaderStage::Compute },
 	} };
 	std::array<Kld::StorageImageBindingLayout, 1> images { {
 		Kld::StorageImageBindingLayout { 0, Kld::StorageAccess::WriteOnly,
@@ -78,6 +79,10 @@ TransmissionPass TransmissionPass::create(ResourceFactory& factory,
 	pass.uniforms_ = factory.createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 										  Kld::BUFFER_USAGE_UNIFORM, pass.uniformData_.get(),
 										  pass.uniformData_);
+	// The "no Hi-Z chain" fallback: slot 7 is bound to a 1x1 texture and `hierarchyInfo.y` is 0,
+	// so the shader takes the bounded step march.
+	pass.hierarchyFallback_ = factory.createTexture2D(Kld::TextureFormat::R32F, 1, 1,
+		pass.hierarchyFallbackTexel_.data());
 	return pass;
 }
 
@@ -86,7 +91,8 @@ void TransmissionPass::record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDep
 							  Kld::HandleId surfaceNormal, Kld::HandleId transmissionData,
 							  Kld::HandleId volumeData, const glm::mat4& inverseViewProjection,
 							  const glm::vec3& cameraPosition, const TransmissionSettings& settings,
-							  std::uint16_t width, std::uint16_t height, Kld::HandleId destination)
+							  std::uint16_t width, std::uint16_t height, Kld::HandleId destination,
+							  Kld::HandleId hierarchy, std::uint32_t hierarchyLevels)
 {
 	if (!isValid() || factory_ == nullptr)
 		throw std::logic_error("TransmissionPass: the pass is invalid");
@@ -100,6 +106,9 @@ void TransmissionPass::record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDep
 	uniformData_->texelSize = glm::fvec4(width > 0 ? 1.0f / float(width) : 0.0f,
 		height > 0 ? 1.0f / float(height) : 0.0f,
 		conventions_.yDown() ? 0.0f : 1.0f, 0.0f);
+	// The Hi-Z chain is opt-in per record call: no handle (or no levels) keeps the bounded march.
+	uniformData_->hierarchyInfo = glm::fvec4(float(hierarchyLevels),
+		hierarchy != 0u && hierarchyLevels > 0u ? 1.0f : 0.0f, 0.0f, 0.0f);
 	uniforms_ = factory_->createBuffer(static_cast<std::uint32_t>(sizeof(Uniforms)),
 		Kld::BUFFER_USAGE_UNIFORM, uniformData_.get(), uniformData_);
 	CommandBuffer& commands = factory_->commands();
@@ -119,6 +128,10 @@ void TransmissionPass::record(Kld::HandleId opaqueColor, Kld::HandleId opaqueDep
 		{ .opBindTexture = { 5, transmissionData, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindTexture,
 		{ .opBindTexture = { 6, volumeData, Kld::TextureBindingType::Texture2D } } });
+	const Kld::HandleId hierarchyTexture = hierarchy != 0u && hierarchyLevels > 0u
+		? hierarchy : hierarchyFallback_->id();
+	commands.push({ Kld::Opcode::BindTexture,
+		{ .opBindTexture = { 7, hierarchyTexture, Kld::TextureBindingType::Texture2D } } });
 	commands.push({ Kld::Opcode::BindSampler, { .opBindSampler = { 0, sampler_.id() } } });
 	commands.push({ Kld::Opcode::BindUniformBuffer,
 		{ .opBindUniformBuffer = { 0, uniforms_.id(), 0,

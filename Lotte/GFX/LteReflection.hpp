@@ -274,7 +274,7 @@ public:
 	 *        attachment, same size as the output); `0` means none. Where it is nearer than
 	 *        @p sceneDepth the trace starts from that surface, while hits are still tested against
 	 *        @p sceneDepth - that is what lets a water surface reflect the geometry above it.
-	 * @param hierarchy Optional nearest-depth Hi-Z chain (`DepthHierarchyPass::imageHandle()`,
+	 * @param hierarchy Optional nearest-depth Hi-Z chain (`DepthHierarchyPass::nearestImageHandle()`,
 	 *        built from @p sceneDepth this frame); `0` runs the bounded uniform-step march.
 	 * @param hierarchyLevels Level count of @p hierarchy (`DepthHierarchyPass::levelCount()`);
 	 *        ignored when @p hierarchy is `0`. With a chain bound the shader traverses it
