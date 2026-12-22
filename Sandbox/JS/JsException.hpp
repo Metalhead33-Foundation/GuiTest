@@ -1,7 +1,8 @@
 #ifndef JSEXCEPTION_MH33_HPP
 #define JSEXCEPTION_MH33_HPP
 #include <exception>
-#include <mozjs-153/jsapi.h>
+#include <string>
+#include <JS/JsCompat.hpp>
 
 namespace JS {
 class Exception : public std::exception
@@ -9,10 +10,9 @@ class Exception : public std::exception
 private:
 	std::string err_str;
 public:
-	Exception(JSContext *cx);
+	explicit Exception(JSContext* cx);
 	Exception(JSContext* cx, JS::HandleValue error);
-	Exception(JSContext* cx, const char* message, JSErrorReport* report);
-	const char *what() const noexcept;
+	const char* what() const noexcept override;
 };
 
 }

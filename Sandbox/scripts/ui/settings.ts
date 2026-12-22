@@ -6,8 +6,8 @@
 // under the controls says so. Fullscreen is the exception that applies immediately.
 
 import * as GUI from 'GUI';
-import CONFIG = require('CONFIG');
-import System = require('System');
+import * as CONFIG from 'CONFIG';
+import * as System from 'System';
 import * as Layout from '../lib/layout';
 import * as Localization from '../lib/localization';
 import * as Sound from '../audio/sound';

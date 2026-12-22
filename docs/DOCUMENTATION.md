@@ -336,16 +336,27 @@ visible on the run rather than silently ignored.
 
 The site renders the Markdown notes as pages. Doxygen nests a page only when another page
 names it with `\subpage`; without that every note is a *sibling* at the top level, which is
-what a flat tree is. The hierarchy is therefore built by six index pages:
+what a flat tree is. The root hierarchy is therefore built by six index pages:
 
 | Index page | Id | Children |
 |---|---|---|
-| [`index.md`](index.md) | `docs_index` | The five folder nodes plus the five notes that live in `docs/` (`ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
+| [`index.md`](index.md) | `docs_index` | The five root folder nodes, the WasmJIT note-tree node, and the six notes that live in `docs/` (`ASSET_PIPELINE.md`, `ASSET_STREAMING.md`, `DOCUMENTATION.md`, `PROCEDURAL.md`, `REUSE.md`, `SCRIPTING.md`) |
 | [`graphics/index.md`](graphics/index.md) | `docs_graphics_index` | The seventeen graphics notes |
 | [`gui/index.md`](gui/index.md) | `docs_gui_index` | The four GUI notes |
-| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the seventeen `<Module>/README.md` files |
+| [`modules/index.md`](modules/index.md) | `docs_modules_index` | One page per module: the eighteen `<Module>/README.md` files |
 | [`networking/index.md`](networking/index.md) | `docs_networking_index` | The netcode note, the HTTP note and the platform I/O note |
 | [`text/index.md`](text/index.md) | `docs_text_index` | The combined MML specification and CSS integration study (which lives in `Lotte/Text/`) |
+
+`WasmJIT/README.md` is one of those module pages, and the imported module keeps its own
+self-contained note tree under `WasmJIT/docs/`. Its root `docs_wasmjit_index` is a
+`\subpage` child of `docs/index.md`, while `WasmJIT/docs/index.md` links back to the
+module page (`\ref mod_wasmjit`) and the module README links to the note tree
+(`\ref docs_wasmjit_index`); neither reference reparents the other. Its notes use the
+same explicit page-id style and its own `DOCUMENTATION.md`, but it is not part of the
+root `docs/` folder set; the root `Doxyfile` includes it in `INPUT`, and the `[docs]`
+check validates its module page, its index id, and every Markdown table in the
+repository. Two ids that collided with the root tree were namespaced on import
+(`docs_wasmjit_index`, `doc_wasmjit_documentation`).
 
 A note declares its own id on the title line, and its folder's index lists that id in a
 `\subpage` row:
@@ -361,7 +372,7 @@ which produces:
 MhLib                     (README.md, the main page)
 ├── Overview              (the README's own sections, grouped)
 └── Documentation         (docs/index.md)
-    ├── Asset streaming, Documentation policy, Procedural content, Reuse before invention, Scripting the sandbox
+    ├── Asset pipeline, Asset streaming, Documentation policy, Procedural content, Reuse before invention, Scripting the sandbox
     ├── Graphics          (docs/graphics/index.md)
     │   ├── Using Kaldi
     │   ├── Shader pipeline
@@ -373,7 +384,8 @@ MhLib                     (README.md, the main page)
     │   └── Render surfaces
     ├── Modules           (docs/modules/index.md)
     │   ├── Elvavena, Euphemy, Haruka, Kaldi, …
-    │   └── UnitTests, Sandbox
+    │   └── WasmJIT, UnitTests, Sandbox
+    ├── WasmJIT docs      (WasmJIT/docs/index.md)
     ├── Networking        (docs/networking/index.md)
     │   ├── Netcode foundation
     │   ├── HTTP

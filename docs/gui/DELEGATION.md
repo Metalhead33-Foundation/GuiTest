@@ -131,7 +131,7 @@ The original limits are now closed:
 ## 5. Adding another delegated class
 
 1. Derive from the Lotte interface in `Sandbox/JS/Wrappers/` (never in `Lotte` itself:
-   the library must not link SpiderMonkey). Hold a `JS::Delegate` member.
+   the library must not link QuickJS or another script engine). Hold a `JS::Delegate` member.
 2. Implement each virtual as a `Delegate::call` with natives converted both ways; catch
    `std::exception`, log, and return a safe default.
 3. Register a `ClassCreator` wrapper in the same translation unit and add its `Register…`
@@ -149,16 +149,18 @@ widget is the one case that should become a native primitive instead.
 ## 6. Where this goes
 
 The bridge is intentionally made of the same pieces a Wasm host would need: a rooted
-handle, a call with positional arguments, a small value conversion. When SpiderMonkey is
-replaced by QuickJS and WasmJIT, `JS::Delegate` becomes the Wasm call adapter and the
-handwritten `.d.ts` surface becomes the WIT description. Neither the model nor the
-composite API has to change for that.
+handle, a call with positional arguments, a small value conversion. QuickJS is now the
+Sandbox JavaScript runtime; when the project replaces that layer with a WasmJIT/Wasm host,
+`JS::Delegate` becomes the Wasm call adapter and the handwritten `.d.ts` surface becomes the
+WIT description. Neither the model nor the composite API has to change for that.
 
 The broader tooling, canonical-format and Qt form-editor ideas are recorded in
-[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); they are directional and speculative. This
-section only names the delegation seam's part in that direction: extend the bridge toward
-JavaScript and WebAssembly, and decide what non-programmatic control-data file a form editor
-would emit before designing the editor itself.
+[`../ASSET_PIPELINE.md`](../ASSET_PIPELINE.md); they are directional and speculative. The
+`WasmJIT/` module is now imported, so the Wasm side has a runtime to target; wiring it into
+the Sandbox still belongs to that future work. This section only names the delegation seam's
+part in that direction: extend the bridge toward JavaScript and WebAssembly, and decide what
+non-programmatic control-data file a form editor would emit before designing the editor
+itself.
 
 ## 7. References
 

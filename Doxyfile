@@ -27,11 +27,12 @@ USE_MDFILE_AS_MAINPAGE = README.md
 # every generated or third-party file is out of scope.
 #
 # The Markdown files are pages, not appendices: `README.md` is the main page and
-# `docs/` is the note tree, nested by five index pages (`docs/index.md` plus the
-# `graphics/`, `text/`, `networking/` and `modules/` ones). Doxygen nests a page only
-# when another page names it with `\subpage`, so a note missing from its folder index
-# is a *sibling* of the whole sub-tree — which is why UnitTests '[docs]' checks it
-# (docs/DOCUMENTATION.md §11).
+# `docs/` is the note tree, nested by six root index pages (`docs/index.md` plus the
+# `graphics/`, `gui/`, `modules/`, `networking/` and `text/` ones). WasmJIT keeps its
+# own module-owned note tree under `WasmJIT/docs/`, attached to its module page.
+# Doxygen nests a page only when another page names it with `\subpage`, so a note
+# missing from its folder index is a *sibling* of the whole sub-tree — which is why
+# UnitTests '[docs]' checks it (docs/DOCUMENTATION.md §11).
 #
 # Every module `README.md` carries one `\page mod_<module> <Title>` line at the top.
 # Without it Doxygen 1.18 renders a subdirectory README as *directory documentation*,
@@ -44,14 +45,14 @@ INPUT                  = README.md \
                          Elvavena Euphemy Haruka Kaldi Sepha \
                          KaldiGL KaldiGLCommon KaldiGLES KaldiVK \
                          KaldiD3D11 KaldiD3D12 KaldiD3DCommon \
-                         Lotte ShaderGen SpirvAsm Sandbox UnitTests docs
+                         Lotte ShaderGen SpirvAsm Sandbox UnitTests WasmJIT docs
 FILE_PATTERNS          = *.h *.hpp *.md
 RECURSIVE              = YES
 # `Sandbox/slop_advice/` is reference material (external model output plus the images it
 # produced), not documentation of this project: it is not a note in the tree, it has no
 # page id and its LaTeX would only add warnings. It is excluded for the same reason
 # `extern/` is.
-EXCLUDE                = extern build Sandbox/slop_advice Elvavena/Util/Math/half.hpp Euphemy/Media/Audio/FFTConvolver Elvavena/Util/Serialization/r128.h
+EXCLUDE                = extern build Sandbox/slop_advice WasmJIT/AGENTS.md Elvavena/Util/Math/half.hpp Euphemy/Media/Audio/FFTConvolver Elvavena/Util/Serialization/r128.h
 EXCLUDE_PATTERNS       = */build/* */node_modules/* *.inc
 INPUT_ENCODING         = UTF-8
 

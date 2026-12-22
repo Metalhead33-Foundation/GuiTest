@@ -37,10 +37,11 @@ one page per module, and the rules they are written under. A module page
 | `KaldiD3D11/`, `KaldiD3D12/` | The Direct3D backends: device ownership, capability probes and the command executor, validated on Linux through DXVK Native and vkd3d-proton |
 | `Lotte/` | The graphics/GUI layer above Kaldi: GPU asset streaming, font/vector formats, rich text, geometry batches, GUI base and the first renderer passes. Shaders are compiled offline by `ShaderGen` and embedded |
 | `Sepha/` | The window layer: the abstract `Window` contract, the per-system backends, the null window and the factory - the hand-rolled replacement for a third-party windowing library |
+| `WasmJIT/` | The WebAssembly runtime/JIT: the backend-neutral `WasmBase` core, the LibJIT, SLJIT and AsmJit code generators, the managed-WebAssembly and binding tools, and its own test harness |
 | `UnitTests/` | The Catch2 suite — the automated gate, including the documentation-tree checks |
 | `Sandbox/` | The manual playground; hardcoded paths and experiments are allowed here and it gates nothing |
 | `docs/` | The note tree (`docs/index.md` is its root) |
-| `extern/` | Submodules (doxygen-awesome-css theme, directx-headers, dxvk, vkd3d-proton, …); never documented by this project. `extern/netsurf/` holds the CSS engine (libcss + libparserutils + libwapcaplet) and is built by its own buildsystem into `build/`, so the engine is the pinned checkout rather than the host copy |
+| `extern/` | Submodules (doxygen-awesome-css theme, directx-headers, dxvk, vkd3d-proton, sljit, WasmTestsuite, component-model, …); never documented by this project. `extern/netsurf/` holds the CSS engine (libcss + libparserutils + libwapcaplet) and is built by its own buildsystem into `build/`, so the engine is the pinned checkout rather than the host copy |
 | `build/` | Shadow build output — **every** generated artefact goes here, never into the source tree |
 
 ### Module status
@@ -60,6 +61,7 @@ list, and the headers are the API reference.
 | [Sepha](Sepha/README.md) | Partial | The window layer: the abstract `Sph::Window` contract (drawable, events, keyboard/mouse/text input, fullscreen, cursor) with its input vocabulary, the platform-independent `NullWindow`, `createWindow()` picking native-else-null, and **five backends**: X11 (Xlib) and XCB validated against a live server including a `libKaldiGL` frame read back through X, plus Win32, Cocoa and Android written and reviewed. Produces the `Kld::SystemWindowInfo` a Kaldi backend is created from, and takes nothing else from Kaldi | Build Win32/Cocoa/Android on their own platforms; Wayland; X11 composition (XIM); physical-key scancodes; scripted input for the application headless mode |
 | [ShaderGen](ShaderGen/README.md) | Implemented (experiment) | The offline shader compiler: a console tool that drives `dxc` (HLSL) or `naga` (WGSL), validates and optimizes the modules with SPIRV-Tools, and generates the `const std::uint32_t` tables Lotte links. Build-time only; neither compiler is vendored | Nothing pending; a WGSL manifest entry needs `naga` on `PATH` |
 | [SpirvAsm](SpirvAsm/README.md) | Implemented (experiment, milestones i-iv) | Programmatic SPIR-V assembly: modules built in `uint32_t` from code - no compiler, no text input - plus the node-graph model and its JSON round trip that a future editor and code generator will use (see [`docs/graphics/SPIRV_ASM.md`](docs/graphics/SPIRV_ASM.md)) | Milestone v (the editor itself) and the first shipped consumer outside the suite |
+| [WasmJIT](WasmJIT/README.md) | Partial | The experimental WebAssembly runtime/JIT: the backend-neutral `WasmBase` core, `WasmStub` pretty-printer, GNU LibJIT/SLJIT/AsmJit code generators, the managed-WebAssembly and bindings tools, and the Catch2/spec test harness | Portability outside x86-64 Linux, a Wasm bridge into the Sandbox's QuickJS scripting layer, and integration with the MhLib asset/scripting roadmap |
 | [UnitTests](UnitTests/README.md) | Working | Catch2 suite: asset runtime behaviour, zstd/Snappy round-trips, PNG/TGA round-trips, font `WODF`/`WODI` round-trips, configuration round-trip, shader compilation, Vulkan/DXGI format tables, the Kaldi window descriptor, backend config clamping, bit-stream/loopback/session netcode, clock/RPC/replication core, snapshot delta baselines and field deltas, interpolation/jitter, prediction/rollback, lockstep, reference pipeline, HTTP parser/TCP/UDP client-server, ring-buffer/event-loop/event-poller/io_uring paths, localhost UDP, and the `[docs]` note-tree checks | More codec and Kaldi backend coverage; WinSock/IPv6/kqueue paths |
 | [Sandbox](Sandbox/README.md) | Manual playground | Ad-hoc scenarios: GPU asset streamer, async I/O, image dumps, audio effects, text pipeline, signals, geometry batches, netcode loopback replication | Grows as needed by hand; not part of the gate |
 
@@ -87,6 +89,11 @@ expected to be edited and run by hand.
 Use the absolute `make`/`qmake6` paths: a terminal may rewrite `argv[0]`, and GNU make
 then derives a wrong `MAKE` variable and spawns new IDE windows instead of recursive
 builds. See `AGENTS.md` for the full rule.
+
+`WasmJIT` is part of the same root build and lands under `build/<config>/WasmJIT/`. It
+additionally expects GNU LibJIT, AsmJit, `libffi`, Highway, `nlohmann_json` and Catch2 3.x;
+its own test target also needs `wasm-tools` and Node.js. See
+[`WasmJIT/README.md`](WasmJIT/README.md) for its module-specific build notes.
 
 The build also needs the **shader compilers the offline pipeline drives**, and vendors
 none of them:
@@ -117,7 +124,9 @@ The `[docs]` tag is the documentation gate: it checks that every note declares a
 id and is listed in its folder index, that every `\subpage` row resolves, that every
 module README is a page listed in [`docs/modules/index.md`](docs/modules/index.md), and
 that `## References` is the last section of every note
-([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §11).
+([`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md) §11). WasmJIT carries its own
+Catch2/spec harness at `build/Desktop-Debug/WasmJIT/Test/WasmJit` (see
+[`WasmJIT/docs/TESTING.md`](WasmJIT/docs/TESTING.md)).
 
 ### Rendering the documentation
 

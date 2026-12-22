@@ -1,0 +1,13 @@
+prefix=$${WASMJIT_PREFIX}
+exec_prefix=$${WASMJIT_PREFIX}
+libdir=$${WASMJIT_PREFIX}/lib
+includedir=$${WASMJIT_PREFIX}/include
+
+Name: wasmjit
+Description: Embeddable WebAssembly runtime with a pluggable code generator
+Version: 1.0.0
+# The core package names no backend: code generators are separate objects,
+# selected by name or loaded through WASMJIT_BACKEND_PATH.
+Libs: -L${libdir} -lWasmBase -lElvavena -lEuphemy
+Libs.private: -lhwy -ldl -lffi
+Cflags: -I${includedir} -I${includedir}/wasmjit -I${includedir}/wasmjit/internal

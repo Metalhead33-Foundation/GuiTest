@@ -4,11 +4,11 @@
 // the key itself otherwise. That fallback is visible but never empty, which keeps a
 // missing translation a cosmetic defect instead of a blank button.
 
-import Localization = require('Localization');
+import * as Localization from 'Localization';
 
 /** Caption for a key: the translation when it exists, the key itself otherwise. */
 export function t(key: string): string {
-    const value = Localization[key];
+    const value = (Localization as unknown as Record<string, unknown>)[key];
     return typeof value === 'string' ? value : Localization.get(key);
 }
 

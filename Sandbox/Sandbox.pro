@@ -17,11 +17,13 @@ include($$PWD/../Sepha/Sepha.pri)
 # `--headless` reads the window back with XGetImage, which is how a captured frame is made.
 unix:!macx: LIBS += -lX11
 
-# mozjs / SpiderMonkey is a temporary dependency!
-# pkg-config --libs --cflags mozjs-153
-QMAKE_CXXFLAGS += -isystem /usr/include/mozjs-153
-LIBS += -lmozjs-153
-INCLUDEPATH += -I/usr/include/nspr
+# QuickJS is the Sandbox script engine. The installed library lives under
+# /usr/local/{include,lib}/quickjs; vendoring bellard/quickjs is an alternative
+# (see Sandbox/README.md and docs/SCRIPTING.md). Override QUICKJS_PREFIX when
+# using a vendored or non-standard install.
+isEmpty(QUICKJS_PREFIX): QUICKJS_PREFIX = /usr/local
+QMAKE_CXXFLAGS += -isystem $$QUICKJS_PREFIX/include/quickjs
+LIBS += -L$$QUICKJS_PREFIX/lib/quickjs -lquickjs -lm -ldl -lpthread
 
 # Lotte's dependencies come in through the library; nothing here compiles shaders at
 # run time any more. The offline-shader rule below calls `dxc` from PATH (override with
@@ -55,6 +57,7 @@ SOURCES += main.cpp sandbox.cpp \
     LocalizationYaml.cpp \
     ThemeDemo.cpp \
     ThemeJson.cpp \
+    JS/JsCompat.cpp \
     JS/JsCore.cpp \
     JS/JsException.cpp \
     JS/JsUtil.cpp \
@@ -128,7 +131,7 @@ COPIES += cursorImages
 # ─────────────────────────────────────────────────────────────────────────────
 # TypeScript -> JavaScript
 #
-# `scripts/*.ts` is the source of truth. `tsc` transpiles it into the CommonJS modules
+# `scripts/*.ts` is the source of truth. `tsc` transpiles it into native ES modules
 # `JS::Core` loads, in the shadow build's `scripts/` directory; the source tree never
 # gains a `.js` file. This is the same offline-tool model as the shader pipeline:
 # `tsc` comes from PATH (or from a local `npm install` in this directory) and is never

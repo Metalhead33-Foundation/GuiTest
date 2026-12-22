@@ -1,6 +1,6 @@
 #include "JsLocalization.hpp"
 #include <ScriptHost.hpp>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
 #include <stdexcept>
 #include <string>
 

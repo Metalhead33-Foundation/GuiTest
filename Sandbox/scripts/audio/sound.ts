@@ -5,9 +5,9 @@
 // hears. A missing sound file is not an error: `valid` is false and `play()` does
 // nothing, which is exactly "play it if it exists".
 
-import CONFIG = require('CONFIG');
-import Audio = require('Audio');
-import System = require('System');
+import * as CONFIG from 'CONFIG';
+import * as Audio from 'Audio';
+import * as System from 'System';
 
 export const volumes = {
     master: CONFIG.Audio?.fVolumeMaster ?? 1,

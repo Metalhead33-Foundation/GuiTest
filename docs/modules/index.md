@@ -2,7 +2,7 @@
 
 *One page per module: what it implements, what is still a TODO*
 
-Status: index (revision 2 — 2026-12-19). Each module has exactly one document —
+Status: index (revision 3 — 2026-12-22). Each module has exactly one document —
 `<Module>/README.md` — and that file is also its Doxygen page. It is the source of truth
 for **what exists and what is missing**; the headers are the API reference and
 [`../index.md`](../index.md) is where the design reasoning lives. The status words are
@@ -22,6 +22,7 @@ fixed ([`../DOCUMENTATION.md`](../DOCUMENTATION.md) §3): **Implemented**, **Par
 | \subpage mod_sepha | Partial | The window layer: one abstract `Window` (drawable, events, keyboard/mouse/text input, fullscreen), a backend per windowing system (X11/Xlib and XCB validated, Win32/Cocoa/Android written), the null window, and the factory that picks one. |
 | \subpage mod_shadergen | Implemented (experiment) | The offline shader compiler: a console tool that turns a manifest of HLSL/WGSL sources into `dxc`/`naga` SPIR-V, validates and optimizes it, and generates the byte arrays Lotte links. |
 | \subpage mod_spirvasm | Implemented (experiment, milestones i-iv) | Programmatic SPIR-V assembly: a word-level module writer, three hand-built reference modules, the node-graph model with its registry and validation, and a JSON round trip. **No compiler and no text input**. |
+| \subpage mod_wasmjit | Partial | The experimental WebAssembly runtime/JIT: the backend-neutral `WasmBase` core, the `WasmStub` pretty-printer, the GNU LibJIT, SLJIT and AsmJit code generators, the managed-WebAssembly and bindings tools, and its Catch2/spec test harness. |
 
 **The graphics backends**
 

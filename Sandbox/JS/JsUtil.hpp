@@ -1,11 +1,12 @@
 #ifndef JSUTIL_MH33_HPP
 #define JSUTIL_MH33_HPP
-#include <jsapi.h>
-#include <mozjs-153/js/Object.h>
-#include <mozjs-153/js/Array.h>
-#include <mozjs-153/js/MapAndSet.h>
-#include <mozjs-153/js/Id.h>
+#include "JsCompat.hpp"
+#include <concepts>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <variant>
 #include <vector>
 #include <array>
 #include <unordered_map>
@@ -62,63 +63,8 @@ struct ClassCreator {
  */
 void clearAllClassPrototypes();
 
-/*
-using JSNative = bool (*)(JSContext* cx, unsigned argc, JS::Value* vp);
-typedef bool (*JSAddPropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::HandleValue v);
-typedef bool (*JSDeletePropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::ObjectOpResult& result);
-typedef bool (*JSNewEnumerateOp)(JSContext* cx, JS::HandleObject obj, JS::MutableHandleIdVector properties, bool enumerableOnly);
-typedef bool (*JSEnumerateOp)(JSContext* cx, JS::HandleObject obj);
-typedef JSString* (*JSFunToStringOp)(JSContext* cx, JS::HandleObject obj, bool isToSource);
-typedef bool (*JSResolveOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, bool* resolvedp);
-typedef bool (*JSMayResolveOp)(const JSAtomState& names, jsid id, JSObject* maybeObj);
-typedef void (*JSFinalizeOp)(JS::GCContext* gcx, JSObject* obj);
-typedef void (*JSTraceOp)(JSTracer* trc, JSObject* obj);
-typedef size_t (*JSObjectMovedOp)(JSObject* obj, JSObject* old);
-typedef bool (*LookupPropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::MutableHandleObject objp, PropertyResult* propp);
-typedef bool (*DefinePropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::Handle<JS::PropertyDescriptor> desc, JS::ObjectOpResult& result);
-typedef bool (*HasPropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, bool* foundp);
-typedef bool (*GetPropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleValue receiver, JS::HandleId id, JS::MutableHandleValue vp);
-typedef bool (*SetPropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::HandleValue v, JS::HandleValue receiver, JS::ObjectOpResult& result);
-typedef bool (*GetOwnPropertyOp)( JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::MutableHandle<mozilla::Maybe<JS::PropertyDescriptor>> desc);
-typedef bool (*DeletePropertyOp)(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::ObjectOpResult& result);
-*/
 typedef std::function<bool(JSContext* cx, unsigned argc, JS::Value* vp)> JSNativeFunctionWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::HandleValue v)> JSAddPropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::ObjectOpResult& result)> JSDeletePropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::MutableHandleIdVector properties, bool enumerableOnly)> JSNewEnumerateOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj)> JSEnumerateOpWrapper;
-typedef std::function<JSString*(JSContext* cx, JS::HandleObject obj, bool isToSource)> JSFunToStringOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, bool* resolvedp)> JSResolveOpWrapper;
-typedef std::function<bool(const JSAtomState& names, jsid id, JSObject* maybeObj)> JSMayResolveOpWrapper;
-typedef std::function<void(JS::GCContext* gcx, JSObject* obj)> JSFinalizeOpWrapper;
-typedef std::function<void(JSTracer* trc, JSObject* obj)> JSTraceOpWrapper;
-typedef std::function<size_t(JSObject* obj, JSObject* old)> JSObjectMovedOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::MutableHandleObject objp, js::PropertyResult* propp)> LookupPropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::Handle<JS::PropertyDescriptor> desc, JS::ObjectOpResult& result)> DefinePropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, bool* foundp)> HasPropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleValue receiver, JS::HandleId id, JS::MutableHandleValue vp)> GetPropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::HandleValue v, JS::HandleValue receiver, JS::ObjectOpResult& result)> SetPropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::MutableHandle<mozilla::Maybe<JS::PropertyDescriptor>> desc)> GetOwnPropertyOpWrapper;
-typedef std::function<bool(JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::ObjectOpResult& result)> DeletePropertyOpWrapper;
-
 bool executeJSNative(const JSNativeFunctionWrapper& fun, JSContext* cx, unsigned argc, JS::Value* vp);
-bool executeJSAddPropertyOp(const JSAddPropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::HandleValue v);
-bool executeJSDeletePropertyOp(const JSDeletePropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::ObjectOpResult& result);
-bool executeJSNewEnumerateOp(const JSNewEnumerateOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::MutableHandleIdVector properties, bool enumerableOnly);
-bool executeJSEnumerateOp(const JSEnumerateOpWrapper& fun, JSContext* cx, JS::HandleObject obj);
-JSString* executeJSFunToStringOp(const JSFunToStringOpWrapper& fun, JSContext* cx, JS::HandleObject obj, bool isToSource);
-bool executeJSResolveOp(const JSResolveOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, bool* resolvedp);
-bool executeJSMayResolveOp(const JSMayResolveOpWrapper& fun, const JSAtomState& names, jsid id, JSObject* maybeObj);
-void executeJSFinalizeOp(const JSFinalizeOpWrapper& fun, JS::GCContext* gcx, JSObject* obj);
-void executeJSTraceOp(const JSTraceOpWrapper& fun, JSTracer* trc, JSObject* obj);
-size_t executeJSObjectMovedOp(const JSObjectMovedOpWrapper& fun, JSObject* obj, JSObject* old);
-bool executeLookupPropertyOp(const LookupPropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::MutableHandleObject objp, js::PropertyResult* propp);
-bool executeDefinePropertyOp(const DefinePropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::Handle<JS::PropertyDescriptor> desc, JS::ObjectOpResult& result);
-bool executeHasPropertyOp(const HasPropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, bool* foundp);
-bool executeGetPropertyOp(const GetPropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleValue receiver, JS::HandleId id, JS::MutableHandleValue vp);
-bool executeSetPropertyOp(const SetPropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::HandleValue v, JS::HandleValue receiver, JS::ObjectOpResult& result);
-bool executeGetOwnPropertyOp(const GetOwnPropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::MutableHandle<mozilla::Maybe<JS::PropertyDescriptor>> desc);
-bool executeDeletePropertyOp(const DeletePropertyOpWrapper& fun, JSContext* cx, JS::HandleObject obj, JS::HandleId id, JS::ObjectOpResult& result);
 
 /**
  * @brief Stores a native object in a reserved slot of its JavaScript wrapper.
@@ -614,6 +560,11 @@ void setReturnValue(JSContext* cx, JS::MutableHandleValue rval, const T& value) 
 	ReturnValueWrapper<std::decay_t<T>>::setReturnValue(cx, rval, value);
 }
 
+template <typename T>
+void setReturnValue(JSContext* cx, JS::Value& rval, const T& value) {
+	setReturnValue(cx, JS::MutableHandleValue(&rval), value);
+}
+
 // Argument extraction
 template <typename... Args, std::size_t... Is>
 auto getNativeArgumentsImpl(JSContext* cx, const JS::CallArgs& args, std::index_sequence<Is...>) {
@@ -628,6 +579,7 @@ auto getNativeArguments(JSContext* cx, const JS::CallArgs& args) {
 // Convert C++ arguments into a JS::RootedValueVector in forward order (0 .. N-1)
 template <typename... Args, std::size_t... Is>
 void setJSValuesImpl(JSContext* cx, JS::RootedValueVector& valarr, std::index_sequence<Is...>, Args&&... args) {
+	(void)cx;
 	(setReturnValue(cx, valarr[Is], std::forward<Args>(args)), ...);
 }
 
@@ -737,8 +689,6 @@ void invokeJSCallback(JSContext* cx, JS::HandleObject jsObject, const char* prop
 		return;
 	}
 
-	JS::RootedFunction rootedFunc(cx, JS_ValueToFunction(cx, funcVal));
-
 	JS::RootedValueVector valarr(cx);
 	if (!valarr.resize(sizeof...(Args))) {
 		throw std::runtime_error("Failed to allocate JS argument vector");
@@ -746,7 +696,7 @@ void invokeJSCallback(JSContext* cx, JS::HandleObject jsObject, const char* prop
 	setJSValues(cx, valarr, std::forward<Args>(args)...);
 
 	JS::RootedValue rval(cx);
-	if (!JS_CallFunction(cx, jsObject, rootedFunc, valarr, &rval)) {
+	if (!JS_CallFunctionValue(cx, jsObject, funcVal, valarr.asArray(), &rval)) {
 		throw std::runtime_error("Failed to call JS function");
 	}
 }

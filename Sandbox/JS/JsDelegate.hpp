@@ -16,9 +16,6 @@
  */
 #include "JsException.hpp"
 #include "JsUtil.hpp"
-#include <jsapi.h>
-#include <js/Conversions.h>
-#include <js/Realm.h>
 #include <string>
 #include <utility>
 

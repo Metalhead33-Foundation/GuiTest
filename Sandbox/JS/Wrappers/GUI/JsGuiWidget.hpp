@@ -10,8 +10,8 @@
  * handler is a JavaScript function. That is enough to build a control (a spin box,
  * a toolbar, a badge) out of existing controls without a C++ class per composition.
  */
-#include <jsapi.h>
-#include <js/RootingAPI.h>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
 
 namespace Sandbox { struct ScriptHost; }
 

@@ -2,8 +2,8 @@
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Controls/LteDial.hpp>
-#include <js/Array.h>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>

@@ -1,0 +1,100 @@
+# Doxygen configuration for WasmJit.
+#
+# The headers are the API and the design reference: every comment in them is
+# written in Qt's Doxygen style (`//!`, `/*!`, `\brief`, `\param`, …), so this
+# file is the one place that renders them. See docs/DOCUMENTATION.md for the
+# rule and for the check that enforces it.
+#
+# The MhLib root `Doxyfile` is the canonical renderer in the monorepo. This
+# standalone configuration remains for rendering WasmJIT alone from its own
+# directory; generate into the shared shadow build tree, never into the source:
+#
+#     cd WasmJIT && doxygen Doxyfile
+#     $BROWSER ../build/doxygen-wasmjit/html/index.html
+
+PROJECT_NAME           = "WasmJit"
+PROJECT_BRIEF          = "A WebAssembly engine with a backend-neutral core"
+OUTPUT_DIRECTORY       = ../build/doxygen-wasmjit
+OUTPUT_LANGUAGE        = English
+CREATE_SUBDIRS         = NO
+MARKDOWN_SUPPORT       = YES
+AUTOLINK_SUPPORT       = YES
+BUILTIN_STL_SUPPORT    = YES
+CPP_CLI_SUPPORT        = NO
+IDL_PROPERTY_SUPPORT   = YES
+USE_MDFILE_AS_MAINPAGE = README.md
+
+# The project's own headers and its Markdown notes. `extern/` is a submodule, and
+# every generated or third-party file is out of scope.
+#
+# The notes are pages, and Doxygen nests a page only when another page names it
+# with `\subpage`. The four index pages below do exactly that, so the tree view is
+# README -> docs -> {proposals, languages, backends} instead of a flat list of 100+
+# pages: `docs/index.md` is the `docs` node, and the other three are its children
+# (docs/DOCUMENTATION.md §9; `./Test/WasmJit '[docs]'` keeps them complete).
+INPUT                  = WasmBase LibJit Sljit Asmjit WasmStub Test README.md docs docs/proposals
+FILE_PATTERNS          = *.h *.hpp *.md
+RECURSIVE              = YES
+EXCLUDE                = extern build
+EXCLUDE_PATTERNS       = */build/* */node_modules/* *.inc
+INPUT_ENCODING         = UTF-8
+
+# A header is a documentation artifact here: show every declaration, including
+# the internal ones, so the reference renders the header as it reads.
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_LOCAL_CLASSES  = YES
+EXTRACT_ANON_NSPACES   = YES
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+MARKDOWN_SUPPORT       = YES
+
+# Qt style: `//!` and `/*!` open a doc block, and its first sentence is the
+# brief. This is what the headers are written in.
+QT_AUTOBRIEF           = YES
+JAVADOC_AUTOBRIEF      = NO
+MULTILINE_CPP_IS_BRIEF = NO
+
+SORT_MEMBER_DOCS       = NO
+SORT_BRIEF_DOCS        = NO
+SORT_BY_SCOPE_NAME     = NO
+TAB_SIZE               = 8
+ALIASES                =
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_LATEX         = NO
+GENERATE_MAN           = NO
+GENERATE_RTF           = NO
+GENERATE_XML           = NO
+GENERATE_DOCBOOK       = NO
+GENERATE_AUTOGEN_DEF   = NO
+GENERATE_PERLMOD       = NO
+GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+
+# Warnings that matter: a malformed command, a broken block, or a documented
+# function whose \param list does not match its signature. A declaration without
+# any doc comment is not a warning here — the tree predates the policy and
+# docs/DOCUMENTATION.md §3.1 records how that is paid down.
+#
+# \param completeness is enforced: every parameter of a *documented* function has
+# a \param (and \tparam for every template parameter), so a new doc block that
+# omits one fails a Doxygen run.
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_AS_ERROR          = NO
+WARN_FORMAT            = "$file:$line: $text"
+
+HTML_EXTRA_STYLESHEET  = ../extern/doxygen-awesome-css/doxygen-awesome.css \
+                         ../extern/doxygen-awesome-css/doxygen-awesome-sidebar-only.css
+HTML_EXTRA_FILES       = ../extern/doxygen-awesome-css/doxygen-awesome-darkmode-toggle.js \
+                         ../extern/doxygen-awesome-css/doxygen-awesome-fragment-copy-button.js \
+                         ../extern/doxygen-awesome-css/doxygen-awesome-paragraph-link.js \
+                         ../extern/doxygen-awesome-css/doxygen-awesome-interactive-toc.js
+HTML_COLORSTYLE        = LIGHT

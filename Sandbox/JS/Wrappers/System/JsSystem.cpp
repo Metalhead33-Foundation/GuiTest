@@ -2,8 +2,8 @@
 #include <ScriptHost.hpp>
 #include <GuiScene.hpp>
 #include <Lotte/Gui/Core/LteThemeDefinition.hpp>
-#include <js/Array.h>
-#include <js/Object.h>
+#include <JS/JsCompat.hpp>
+#include <JS/JsCompat.hpp>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -16,10 +16,10 @@ namespace {
 
 /// @brief The host the registered functions talk to.
 ///
-/// A file static, not a hidden parameter, because SpiderMonkey has no user-data
-/// slot on a native function and `this` is the module object. The sandbox runs
-/// one script context at a time (`Core::CONTEXT_MAP` makes the same assumption),
-/// and the host outlives that context, so a single pointer is enough here.
+/// A file static, not a hidden parameter: the wrapper layer keeps one host
+/// pointer for the native function and `this` is the module object. The sandbox
+/// runs one script context at a time (`Core::CONTEXT_MAP` makes the same
+/// assumption), and the host outlives that context, so one pointer is enough.
 Sandbox::ScriptHost* gHost = nullptr;
 
 /// @brief The `System.Texture` wrapper class.
